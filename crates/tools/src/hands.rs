@@ -93,8 +93,6 @@ impl Hands {
     }
 }
 
-const DENIED: &str = "\n[The sandbox denied part of this command, so it counts as failed.]";
-
 fn marker(id: &Identity) -> String {
     format!("{:032x}", u128::from_be_bytes(id.launch_id))
 }
@@ -266,7 +264,6 @@ impl Tools for Hands {
                             gone: true,
                             text: process.partial(),
                         },
-                        Ok(text) if process.denied() => completed(text + DENIED, process.cut, true),
                         Ok(text) => completed(text, process.cut, process.failed()),
                         Err(_) => ActResult::Stopped {
                             gone: false,

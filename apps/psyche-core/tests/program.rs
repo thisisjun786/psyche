@@ -567,7 +567,7 @@ fn reopened_folder_notes_follow_the_original_registered_order_and_keep_the_front
 }
 
 #[test]
-fn unreadable_guide_warns_and_delivers_words_with_the_last_snapshot() {
+fn a_guide_that_turns_unreadable_is_skipped_with_a_warning_and_words_still_arrive() {
     let script = Script::default();
     let path = script.dir.join("AGENTS.md");
     fs::write(&path, "original").unwrap();
@@ -597,19 +597,14 @@ fn unreadable_guide_warns_and_delivers_words_with_the_last_snapshot() {
         Exit::Success
     );
     let warning = String::from_utf8(err).unwrap();
-    assert!(warning.contains("AGENTS.md") && warning.contains("keeping previous"));
+    assert!(warning.contains("AGENTS.md") && warning.contains("Skipping"));
     let items = script.items("local");
     assert_eq!(prompts(&items), ["go"]);
     assert!(matches!(&items[1].event, Entry::Note(_, note) if note.text == "original"));
-    assert!(matches!(items[2].event, Entry::Words(_)));
-    assert_eq!(
-        script.traces.lock().unwrap()["local"]
-            .lock()
-            .unwrap()
-            .guides[0]
-            .1,
-        "original"
-    );
+    assert!(matches!(items[2].event, Entry::Note(..)));
+    assert!(matches!(items[3].event, Entry::Words(_)));
+    let traces = script.traces.lock().unwrap();
+    assert!(traces["local"].lock().unwrap().guides.is_empty());
 }
 
 #[test]

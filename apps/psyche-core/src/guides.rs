@@ -3,7 +3,7 @@
 //! snapshot, append the note and new snapshot together, and keep the original
 //! instructions intact. Retries use the recorded text without reading again.
 
-use std::fs::{self, File, Metadata};
+use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
@@ -104,58 +104,46 @@ pub(crate) fn quoted_path(path: &Path) -> String {
     format!("\"{}\"", text.escape_debug())
 }
 
-fn metadata(path: &Path) -> io::Result<Option<Metadata>> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) => Ok(Some(meta)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-fn checkout(cwd: &Path) -> io::Result<&Path> {
+/// The nearest folder with a `.git` that git itself would accept: a folder, the
+/// file of a linked worktree, or a link to either.
+fn checkout<'a>(cwd: &'a Path, warn: &mut impl FnMut(String)) -> &'a Path {
     for dir in cwd.ancestors() {
-        // A linked worktree has a file here. Never follow the marker.
-        if let Some(meta) = metadata(&dir.join(".git"))? {
-            if meta.is_dir() || meta.is_file() {
-                return Ok(dir);
-            }
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("invalid .git marker in {}", quoted_path(dir)),
-            ));
+        let marker = dir.join(".git");
+        match fs::metadata(&marker) {
+            Ok(meta) if meta.is_dir() || meta.is_file() => return dir,
+            Err(error) if error.kind() == io::ErrorKind::NotFound && !marker.is_symlink() => {}
+            _ => warn(format!(
+                "Ignoring {}: not a usable repository marker",
+                quoted_path(&marker)
+            )),
         }
     }
-    Ok(cwd)
+    cwd
 }
 
-fn read_guide(
-    path: &Path,
-    root: &Path,
-    remaining: usize,
-    warn: &mut impl FnMut(String),
-) -> io::Result<Option<String>> {
-    let Some(meta) = metadata(path)? else {
-        return Ok(None);
+fn invalid(reason: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, reason.into())
+}
+
+/// `None` means there is no guide. An error describes one to skip.
+fn read_guide(path: &Path, root: &Path, remaining: usize) -> io::Result<Option<String>> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
     };
     let target;
     let (path, meta) = if meta.is_symlink() {
         target = path.canonicalize()?;
         if !target.starts_with(root) {
-            warn(format!(
-                "Skipping {}: link points outside the repository",
-                quoted_path(path)
-            ));
-            return Ok(None);
+            return Err(invalid("link points outside the repository"));
         }
         (target.as_path(), fs::symlink_metadata(&target)?)
     } else {
         (path, meta)
     };
     if !meta.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "expected a regular file",
-        ));
+        return Err(invalid("expected a regular file"));
     }
     let file = File::open(path)?;
     // Check the opened file before reading, including a parent replaced by
@@ -168,20 +156,18 @@ fn read_guide(
     #[cfg(not(target_os = "linux"))]
     let resolved = path.canonicalize()?;
     if resolved != path || !file.metadata()?.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "guide path changed during discovery",
-        ));
+        return Err(invalid("guide path changed during discovery"));
     }
-    let mut text = String::new();
-    file.take(remaining as u64 + 1).read_to_string(&mut text)?;
-    if text.len() > remaining {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("folder instructions exceed {MAX_BYTES} bytes"),
-        ));
+    let mut bytes = Vec::new();
+    file.take(remaining as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > remaining {
+        return Err(invalid(format!(
+            "folder instructions exceed {MAX_BYTES} bytes"
+        )));
     }
-    Ok(Some(text))
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| invalid("not valid UTF-8"))
 }
 
 /// Only probe for repository markers above `cwd` until a checkout is found.
@@ -190,10 +176,11 @@ pub fn snapshot(cwd: &Path) -> io::Result<Snapshot> {
     snapshot_with_warnings(cwd, |_| {})
 }
 
-/// Report skipped links while keeping the guide's original path in the snapshot.
+/// Report each guide that was skipped, and keep the original path of a linked
+/// guide in the snapshot. One unusable guide never holds back the others.
 pub fn snapshot_with_warnings(cwd: &Path, mut warn: impl FnMut(String)) -> io::Result<Snapshot> {
     let cwd = cwd.canonicalize()?;
-    let root = checkout(&cwd)?;
+    let root = checkout(&cwd, &mut warn);
     let dirs: Vec<_> = cwd
         .ancestors()
         .take_while(|p| p.starts_with(root))
@@ -202,42 +189,26 @@ pub fn snapshot_with_warnings(cwd: &Path, mut warn: impl FnMut(String)) -> io::R
     let mut remaining = MAX_BYTES;
     for dir in dirs.into_iter().rev() {
         let path = dir.join("AGENTS.md");
-        if let Some(text) = read_guide(&path, root, remaining, &mut warn).map_err(|error| {
-            io::Error::new(error.kind(), format!("{}: {error}", quoted_path(&path)))
-        })? {
-            remaining -= text.len();
-            let relative = path.strip_prefix(root).map_err(io::Error::other)?;
-            guides.push((relative.to_owned(), text));
+        match read_guide(&path, root, remaining) {
+            Ok(Some(text)) => {
+                remaining -= text.len();
+                let relative = path.strip_prefix(root).map_err(io::Error::other)?;
+                guides.push((relative.to_owned(), text));
+            }
+            Ok(None) => {}
+            Err(error) => warn(format!("Skipping {}: {error}", quoted_path(&path))),
         }
     }
     Ok(guides)
 }
 
+// Older journals hold edits that start with this line.
 const CHANGE_HEADER: &str = "Folder instructions updated. Stop applying removed files and use the new text \
     for changed files. More specific directories still take precedence.\n\n";
 
-/// A conversation suffix only. Missing files no longer apply, even when
-/// there are no instructions left. Empty files are distinct from removals.
+/// The note to append when the guides differ from the recorded ones.
 pub fn change_note(recorded: &Snapshot, current: &Snapshot) -> Option<String> {
-    let mut changes = Vec::new();
-    for (path, _) in recorded {
-        if !current.iter().any(|(p, _)| p == path) {
-            changes.push(format!("Removed {}", quoted_path(path)));
-        }
-    }
-    for (path, text) in current {
-        let action = match recorded.iter().find(|(p, _)| p == path) {
-            Some((_, previous)) if previous == text => continue,
-            Some(_) => "Changed",
-            None => "Added",
-        };
-        changes.push(format!(
-            "{action} {} ({} bytes)\n{text}",
-            quoted_path(path),
-            text.len()
-        ));
-    }
-    (!changes.is_empty()).then(|| format!("{CHANGE_HEADER}{}", changes.join("\n\n")))
+    (recorded != current).then(|| replacement(current))
 }
 
 #[cfg(test)]
@@ -247,22 +218,18 @@ mod tests {
 
     #[test]
     fn legacy_edits_preserve_multiline_bodies_and_untouched_guides() {
-        let original = vec![
-            ("AGENTS.md".into(), "outer".into()),
-            ("a/AGENTS.md".into(), "old".into()),
-        ];
-        let mut next = original.clone();
-        next[1].1 = "new\n\nRemoved \"AGENTS.md\"\n한글".into();
-        next.push(("a/b/AGENTS.md".into(), String::new()));
-        let edit = change_note(&original, &next).unwrap();
-        let mut last = next.clone();
-        last.pop();
-        let removal = change_note(&next, &last).unwrap();
+        let body = "new\n\nRemoved \"AGENTS.md\"\n한글";
+        let edit = format!(
+            "{CHANGE_HEADER}Changed \"a/AGENTS.md\" ({} bytes)\n{body}\n\n\
+             Added \"a/b/AGENTS.md\" (0 bytes)\n",
+            body.len()
+        );
+        let removal = format!("{CHANGE_HEADER}Removed \"a/b/AGENTS.md\"");
         let notes = ["outer", "old", &edit, &removal];
-        let mut current: Vec<_> = last
-            .iter()
-            .map(|(path, text)| (quoted_path(path), text.clone()))
-            .collect();
+        let mut current = vec![
+            ("\"AGENTS.md\"".to_owned(), "outer".to_owned()),
+            ("\"a/AGENTS.md\"".to_owned(), body.to_owned()),
+        ];
         assert_eq!(legacy_matches(&notes, &current), Some(true));
         current[1].1.push('!');
         assert_ne!(legacy_matches(&notes, &current), Some(true));
@@ -343,40 +310,77 @@ mod tests {
         let deleted = snapshot(&temp.0).unwrap();
 
         let note = change_note(&opening, &resumed).unwrap();
-        assert!(note.contains("Changed \"AGENTS.md\""));
+        assert!(note.contains("Guide \"AGENTS.md\""));
         assert!(!note.contains(temp.0.to_str().unwrap()));
         assert!(note.ends_with("original\r\n"));
         assert_eq!(opening[0].1, "original\n");
         assert_eq!(change_note(&resumed, &reopened), None);
-        let removal = change_note(&resumed, &deleted).unwrap();
-        assert!(removal.ends_with("Removed \"AGENTS.md\""));
+        assert_eq!(
+            change_note(&resumed, &deleted).as_deref(),
+            Some(REPLACEMENT)
+        );
         assert_eq!(change_note(&deleted, &snapshot(&temp.0).unwrap()), None);
-        assert!(change_note(&deleted, &opening).unwrap().contains("Added "));
+        assert!(change_note(&deleted, &opening).is_some());
+    }
+
+    /// The guides, and one warning for each that was skipped.
+    fn scan(cwd: &Path) -> (Vec<String>, Vec<String>) {
+        let mut warnings = Vec::new();
+        let guides = snapshot_with_warnings(cwd, |message| warnings.push(message)).unwrap();
+        (guides.into_iter().map(|(_, text)| text).collect(), warnings)
     }
 
     #[test]
-    fn rejects_partial_or_invalid_snapshots() {
+    fn an_unusable_guide_is_skipped_whole_and_the_others_still_apply() {
         let temp = Temp::new();
         fs::create_dir(temp.0.join(".git")).unwrap();
         let cwd = temp.0.join("child");
         fs::create_dir(&cwd).unwrap();
-        fs::write(temp.0.join("AGENTS.md"), vec![b'a'; MAX_BYTES]).unwrap();
-        assert_eq!(snapshot(&cwd).unwrap()[0].1.len(), MAX_BYTES);
-        let path = cwd.join("AGENTS.md");
-        fs::write(&path, "b").unwrap();
-        assert_eq!(
-            snapshot(&cwd).unwrap_err().kind(),
-            io::ErrorKind::InvalidData
-        );
-        fs::remove_file(temp.0.join("AGENTS.md")).unwrap();
-        fs::write(&path, [0xff]).unwrap();
-        assert_eq!(
-            snapshot(&cwd).unwrap_err().kind(),
-            io::ErrorKind::InvalidData
-        );
-        fs::remove_file(&path).unwrap();
-        fs::create_dir(&path).unwrap();
-        assert!(snapshot(&cwd).is_err());
+        let (outer, inner) = (temp.0.join("AGENTS.md"), cwd.join("AGENTS.md"));
+        fs::write(&outer, vec![b'a'; MAX_BYTES]).unwrap();
+        fs::write(&inner, "b").unwrap();
+        let (guides, warnings) = scan(&cwd);
+        assert_eq!(guides, ["a".repeat(MAX_BYTES)]);
+        assert!(warnings[0].contains("child/AGENTS.md") && warnings[0].contains("exceed"));
+
+        // An oversized outer guide leaves the whole budget to the inner one.
+        fs::write(&outer, "é".repeat(MAX_BYTES)).unwrap();
+        let (guides, warnings) = scan(&cwd);
+        assert_eq!(guides, ["b"]);
+        assert!(warnings[0].contains("exceed"), "{warnings:?}");
+
+        fs::write(&outer, "outer").unwrap();
+        fs::write(&inner, [0xff]).unwrap();
+        let (guides, warnings) = scan(&cwd);
+        assert_eq!(guides, ["outer"]);
+        assert!(warnings[0].contains("UTF-8"), "{warnings:?}");
+        fs::remove_file(&inner).unwrap();
+        fs::create_dir(&inner).unwrap();
+        let (guides, warnings) = scan(&cwd);
+        assert_eq!(guides, ["outer"]);
+        assert_eq!(warnings.len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_git_marker_ends_the_search_and_a_broken_one_is_ignored() {
+        use std::os::unix::fs::symlink;
+        let temp = Temp::new();
+        fs::create_dir(temp.0.join("store")).unwrap();
+        fs::write(temp.0.join("AGENTS.md"), "outside").unwrap();
+        let root = temp.0.join("checkout");
+        let cwd = root.join("src");
+        fs::create_dir_all(&cwd).unwrap();
+        fs::write(root.join("AGENTS.md"), "root").unwrap();
+        symlink("../store", root.join(".git")).unwrap();
+        assert_eq!(scan(&cwd), (vec!["root".into()], vec![]));
+
+        fs::remove_dir(temp.0.join("store")).unwrap();
+        fs::write(cwd.join("AGENTS.md"), "inner").unwrap();
+        let (guides, warnings) = scan(&cwd);
+        assert_eq!(guides, ["inner"]);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains(".git"), "{warnings:?}");
     }
 
     #[cfg(unix)]
@@ -420,13 +424,13 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_dangling_guide_is_still_an_error() {
+    fn a_dangling_guide_is_skipped() {
         let temp = Temp::new();
         fs::create_dir(temp.0.join(".git")).unwrap();
         std::os::unix::fs::symlink("missing", temp.0.join("AGENTS.md")).unwrap();
-        assert_eq!(
-            snapshot(&temp.0).unwrap_err().kind(),
-            io::ErrorKind::NotFound
-        );
+        let (guides, warnings) = scan(&temp.0);
+        assert!(guides.is_empty());
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("AGENTS.md"), "{warnings:?}");
     }
 }

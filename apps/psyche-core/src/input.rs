@@ -24,7 +24,7 @@ fn file_error(path: &Path, cause: io::Error) -> io::Error {
 fn open_input(cwd: &Path, path: &Path) -> io::Result<File> {
     let path = cwd.join(path);
     // Check before opening so a named pipe cannot stall an ordinary file read.
-    if !fs::symlink_metadata(&path)?.is_file() {
+    if !fs::metadata(&path)?.is_file() {
         return Err(invalid("expected a regular file"));
     }
     let file = File::open(path)?;
@@ -173,6 +173,18 @@ mod tests {
         assert!(report.contains(&cause.to_string()));
         assert!(!report.contains(char::is_control));
         assert!(!report.contains('\u{202e}'));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_file_is_read_and_a_linked_folder_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("notes.md"), "linked text").unwrap();
+        std::os::unix::fs::symlink("notes.md", dir.path().join("link.md")).unwrap();
+        std::os::unix::fs::symlink(".", dir.path().join("folder")).unwrap();
+        let read = |name: &str| first_message(&[Input::File(name.into())], dir.path(), io::empty());
+        assert_eq!(read("link.md").unwrap().as_deref(), Some("linked text"));
+        assert!(read("folder").unwrap_err().to_string().contains("regular"));
     }
 
     #[test]

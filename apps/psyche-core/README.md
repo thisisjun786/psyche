@@ -554,23 +554,21 @@ psyche cache --session first --jsonl
 
 ### What runs without a question
 
-The coding agent works in the current folder without asking. It reads, edits,
-runs commands, builds and tests, and hands tasks to children there. When
-you ask, it also saves or corrects a memory in your own words. Psyche asks once,
-about that exact call, before the call:
+The coding agent works without asking. It reads, edits, runs commands, builds
+and tests, looks things up, pushes and deploys, also outside the current folder,
+and hands tasks to children. When you ask, it also saves or corrects a memory in
+your own words. Psyche asks once, about that exact call, before a command that
+wipes the whole computer, your whole home folder or a raw disk, such as
+`rm -rf /`, `rm -rf ~` or `dd of=/dev/sda`.
 
-- reads or changes something outside the folder, through a link as well
-- sends something out, such as `git push`, `curl` to another computer, a
-  publish command or mail
-- deletes broadly, such as `rm -rf src` or `git reset --hard`, or writes into
-  `.git`. Generated folders like `target` and `node_modules` are exempt
-- is a command Psyche cannot read with certainty
+A local test or build that was cut off may run again without a question. When
+the outcome of a push or another outside act is unknown, Psyche asks first.
 
 A refusal blocks the call. An approval covers one start of it. `run` has nobody
 to ask, so it refuses such a call unless `--allow` names its tool.
 
-Commands run as your account in an ordinary shell. Psyche reads the command,
-not the programs it starts, so a build script or test can still reach further.
+Commands run as your account in an ordinary shell. This check prevents
+accidents. It does not see what a script does or contain hostile code.
 For code you do not trust, use the setting below or a container.
 
 `PSYCHE_APPROVALS=every` asks before every write, command and delegation and
@@ -578,15 +576,15 @@ runs commands in the sandbox described next. It is the default for the companion
 for `PSYCHE_PRODUCT`. `PSYCHE_APPROVALS=workspace` selects the rule above there.
 The T3 bridge always asks.
 
-A child cannot ask, so its calls that cross the edge fail and the parent has to
-make them.
+A child cannot ask, so a call that needs an answer fails there and the parent
+has to make it.
 
 ### Delegation and the sandbox
 
 In a new session the model can `delegate` a named task. Each child
 uses its own journal and the parent's model, unless the request names another
 model you configured on the same connection. The child can use file, web and
-shell tools within its granted directory. It cannot delegate, change
+shell tools and starts in its granted directory. It cannot delegate, change
 memory or ask for permission. The task must also grant the tool.
 
 With `PSYCHE_APPROVALS=every`, approve the delegation in chat or use

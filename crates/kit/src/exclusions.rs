@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-use words::{Kind, Kinds, Late, Previous, Turn};
+use words::{Echo, Kind, Kinds, Late, Previous, Turn};
 
 const PRIVATE: &str = "Core left this detail out of the record. The provider may receive it for this turn. Tools stay available, and a call that uses the detail is recorded as it ran. Earlier records are unchanged.";
 const PARTLY: &str = "Core left out what it could tell apart and recorded your other words as written. The provider may receive all of it for this turn. Say 'Forget message N' to remove a message.";
@@ -62,7 +62,7 @@ pub struct Exclusions {
     /// Messages of the current run that the model reads with their values.
     pending: Arc<Mutex<Vec<Turn>>>,
     /// Values that an earlier message holds and later answers must not record.
-    late: Arc<Mutex<Vec<(Kind, String)>>>,
+    late: Arc<Mutex<Vec<(Kind, Echo)>>>,
     /// Recent requests of the parent conversation.
     sends: Arc<Mutex<VecDeque<Sent>>>,
 }
@@ -240,7 +240,10 @@ impl Exclusions {
                 .is_empty()
             {
                 let details = [earlier.as_slice(), &turn.values].concat();
+                let echoes = turn.echoes;
                 turn = words::filter_with(text, &kinds, &details);
+                // The earlier messages already hold the others.
+                turn.echoes = echoes;
             }
             if kinds.len() < before.len() {
                 let mut late = self.late.lock().map_err(|_| UNAVAILABLE)?;
@@ -288,7 +291,11 @@ impl Exclusions {
     /// What the messages of the current run asked not to record.
     fn echoes(&self) -> Result<Vec<String>, &'static str> {
         let pending = self.pending.lock().map_err(|_| UNAVAILABLE)?;
-        Ok(pending.iter().flat_map(|t| t.echoes.clone()).collect())
+        Ok(pending
+            .iter()
+            .flat_map(|t| &t.echoes)
+            .map(|e| e.text.clone())
+            .collect())
     }
 
     /// Remember a message that holds a detail, and the ones that follow it, so

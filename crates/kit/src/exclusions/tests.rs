@@ -205,7 +205,10 @@ fn releasing_one_late_rule_keeps_the_other_value_out_of_answers() {
         .unwrap();
     user.input("Don't keep my locker number.".into(), None, false)
         .unwrap();
-    *user.late.lock().unwrap() = vec![(Kind::Room, "4417".into()), (Kind::Locker, "5528".into())];
+    *user.late.lock().unwrap() = vec![
+        (Kind::Room, "4417".to_owned().into()),
+        (Kind::Locker, "5528".to_owned().into()),
+    ];
     user.input("You can keep my room number now.".into(), None, false)
         .unwrap();
     assert_eq!(user.recordable("4417, 5528"), "4417, [not kept]");

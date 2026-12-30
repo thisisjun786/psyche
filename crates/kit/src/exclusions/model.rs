@@ -5,7 +5,7 @@
 //! leaves the value out.
 use super::{
     Exclusions,
-    words::{self, Turn},
+    words::{self, Echo, Turn},
 };
 use psys_outlets::{
     BoxFuture,
@@ -109,7 +109,7 @@ impl Exclusions {
 
     /// Hide the values of this run and of earlier messages from a recorded text.
     pub(super) fn recordable(&self, text: &str) -> String {
-        let late: Vec<String> = match self.late.lock() {
+        let late: Vec<Echo> = match self.late.lock() {
             Ok(late) => late.iter().map(|(_, value)| value.clone()).collect(),
             Err(_) => Vec::new(),
         };
@@ -124,14 +124,11 @@ impl Exclusions {
 
     /// Whether the raw bytes of a provider item repeat such a value.
     pub(super) fn repeats(&self, raw: &str) -> bool {
-        let held = |values: &[String]| words::holds(raw, values);
-        self.late.lock().is_ok_and(|late| {
-            late.iter()
-                .any(|(_, value)| held(std::slice::from_ref(value)))
-        }) || self
-            .pending
-            .lock()
-            .is_ok_and(|pending| pending.iter().any(|turn| held(&turn.echoes)))
+        let held = |echo: &Echo| words::holds(raw, std::slice::from_ref(&echo.text));
+        let late = self.late.lock();
+        let pending = self.pending.lock();
+        late.is_ok_and(|late| late.iter().any(|(_, echo)| held(echo)))
+            || pending.is_ok_and(|turns| turns.iter().flat_map(|t| &t.echoes).any(held))
     }
 
     /// A provider can quote the request in its error, which the journal keeps.
@@ -472,7 +469,7 @@ mod tests {
     async fn duplicate_fields_cannot_hide_a_late_value_in_a_signed_block() {
         let dir = tempfile::tempdir().unwrap();
         let user = open(dir.path());
-        *user.late.lock().unwrap() = vec![(Kind::Room, "4417".into())];
+        *user.late.lock().unwrap() = vec![(Kind::Room, "4417".to_owned().into())];
         let safe = opaque(r#"{"type":"reasoning", "id":"r1","id":"r2"}"#);
         let pieces = [
             safe.clone(),
@@ -497,7 +494,7 @@ mod tests {
             false,
         )
         .unwrap();
-        *user.late.lock().unwrap() = vec![(Kind::Room, "4417".into())];
+        *user.late.lock().unwrap() = vec![(Kind::Room, "4417".to_owned().into())];
         let pieces = vec![
             Piece::Text("Locker 5528 is near room 4417.".into()),
             Piece::End(Stop::Done),

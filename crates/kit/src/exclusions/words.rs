@@ -1050,14 +1050,27 @@ fn targets(plain: &str, direct: &str) -> Result<Targets, Unclear> {
     Ok(found)
 }
 
+/// Words that an answer must not record again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Echo {
+    pub text: String,
+    /// A value with no certain end can hold ordinary words. It is hidden only
+    /// as a whole, so that those words stay readable elsewhere.
+    whole: bool,
+}
+
+impl From<String> for Echo {
+    fn from(text: String) -> Self {
+        Self { text, whole: false }
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Turn {
     pub stored: String,
     pub values: Vec<String>,
-    /// What an answer must not record again. For a value with a certain end
-    /// this is the value. Otherwise it is only the codes in it, so that the
-    /// ordinary words around them stay readable.
-    pub echoes: Vec<String>,
+    /// The values, and the codes in a value that has no certain end.
+    pub echoes: Vec<Echo>,
     /// Some words the person may have meant are still in `stored`, or more
     /// than one value was left out.
     pub unsure: bool,
@@ -1421,7 +1434,7 @@ fn withhold(
         .iter()
         .map(|value| (value.clone(), "detail".to_owned()))
         .collect();
-    let mut echoes = details.to_vec();
+    let mut echoes: Vec<Echo> = details.iter().cloned().map(Echo::from).collect();
     let mut unsure = false;
     for (at, kind, label) in mentions(&lower, rules) {
         if !rules.contains(&kind) {
@@ -1465,7 +1478,7 @@ fn withhold(
         named = true;
         match phrase::value(&plain, &direct, &lower, after, &kind, is_asked) {
             Ok(Some(value)) => {
-                echoes.push(value.clone());
+                echoes.push(value.clone().into());
                 found.push((value, label.to_owned()));
                 kinds.insert(kind);
                 continue;
@@ -1477,7 +1490,14 @@ fn withhold(
                 let said = plain[span.clone()].trim();
                 if !said.is_empty() {
                     unsure = true;
-                    echoes.extend(phrase::codes(&plain, &direct, span));
+                    let codes = phrase::codes(&plain, &direct, span);
+                    echoes.extend(codes.into_iter().map(Echo::from));
+                    echoes.push(Echo {
+                        text: said
+                            .trim_end_matches(['.', '!', '?', ';', '\u{3002}'])
+                            .to_owned(),
+                        whole: true,
+                    });
                     found.push((said.to_owned(), label.to_owned()));
                     kinds.insert(kind);
                     continue;
@@ -1514,7 +1534,7 @@ fn withhold(
                 spare.push(said.to_owned());
             }
         }
-        echoes.extend(spare.iter().cloned());
+        echoes.extend(spare.iter().cloned().map(Echo::from));
         found.extend(spare.into_iter().map(|value| (value, label.to_owned())));
     }
     if found.is_empty() && named {
@@ -1541,7 +1561,7 @@ fn withhold(
                 return Err(Unclear);
             }
             unsure = true;
-            echoes.extend(codes.iter().cloned());
+            echoes.extend(codes.iter().cloned().map(Echo::from));
             found.extend(codes.into_iter().map(|value| (value, label.to_owned())));
         }
     }
@@ -1629,7 +1649,7 @@ fn written(text: &str, values: &[String]) -> bool {
 
 /// Remove an answer's echo of a value, including its distinctive words. The
 /// words the person let us keep stay readable.
-pub(super) fn conceal(answer: &str, values: &[String], stored: &str) -> String {
+pub(super) fn conceal(answer: &str, values: &[Echo], stored: &str) -> String {
     let kept: BTreeSet<String> = stored
         .split(|c: char| !c.is_alphanumeric())
         .map(str::to_lowercase)
@@ -1637,8 +1657,11 @@ pub(super) fn conceal(answer: &str, values: &[String], stored: &str) -> String {
     // "12" does not change "2012", and "Will" does not change "Willow".
     let mut hidden: Vec<&str> = Vec::new();
     for value in values {
-        hidden.push(value);
-        for word in value.split(|c: char| !c.is_alphanumeric()) {
+        hidden.push(&value.text);
+        if value.whole {
+            continue;
+        }
+        for word in value.text.split(|c: char| !c.is_alphanumeric()) {
             let lower = word.to_lowercase();
             let common = matches!(
                 lower.as_str(),
@@ -1904,7 +1927,7 @@ mod tests {
             "It\u{2019}s new. My wifi password is \"[not kept: wifi password]\", don\u{2019}t keep it."
         );
         for echo in ["Curly'Key7", "curly\u{2019}key7"] {
-            assert_eq!(conceal(echo, &turn.values, ""), "[not kept]");
+            assert_eq!(conceal(echo, &turn.echoes, ""), "[not kept]");
         }
     }
 
@@ -2045,19 +2068,19 @@ mod tests {
 
     #[test]
     fn an_echo_loses_the_value_and_its_distinctive_words() {
-        let hidden = ["Priya Rao".to_owned()];
+        let hidden = ["Priya Rao".to_owned().into()];
         assert_eq!(
             conceal("PRIYA RAO or Priya? Call the rao family.", &hidden, ""),
             "[not kept] or [not kept]? Call the [not kept] family."
         );
-        assert_eq!(conceal("Go on.", &["no".to_owned()], ""), "Go on.");
+        assert_eq!(conceal("Go on.", &["no".to_owned().into()], ""), "Go on.");
         assert_eq!(
-            conceal("abc4417xyz", &["4417".to_owned()], ""),
+            conceal("abc4417xyz", &["4417".to_owned().into()], ""),
             "abc[not kept]xyz"
         );
         let report = "line 312 of the 2012 report, not 12";
         assert_eq!(
-            conceal(report, &["12".to_owned()], ""),
+            conceal(report, &["12".to_owned().into()], ""),
             "line 312 of the 2012 report, not [not kept]"
         );
     }
@@ -2101,7 +2124,7 @@ mod tests {
             }
             let mut rules = Kinds::new();
             let turn = prepare(text.clone(), &mut rules);
-            conceal(&text, &turn.values, &turn.stored);
+            conceal(&text, &turn.echoes, &turn.stored);
             let _ = filter(turn.stored, &rules);
             late(&text);
             previous(&text, Reference::One);
@@ -2847,7 +2870,7 @@ mod tests {
 
     #[test]
     fn an_echo_keeps_words_that_only_contain_the_value() {
-        let hide = |answer: &str, value: &str| conceal(answer, &[value.into()], "");
+        let hide = |answer: &str, value: &str| conceal(answer, &[value.to_owned().into()], "");
         assert_eq!(hide("10000 rows", "0000"), "10000 rows");
         assert_eq!(hide("Willow and Will", "Will"), "Willow and [not kept]");
     }
@@ -2904,10 +2927,11 @@ mod tests {
     #[test]
     fn a_rule_never_costs_an_answer_its_ordinary_words() {
         let rules = Kinds::from([Kind::Named("password".into())]);
-        let text = "The password is validated in auth.rs and the token has 3 parts. Fix it.";
-        let turn = filter(text.into(), &rules);
-        assert!(turn.stored.ends_with(". Fix it."));
-        let answer = "The token parts are validated in auth.rs.";
-        assert_eq!(conceal(answer, &turn.echoes, &turn.stored), answer);
+        let turn = filter("My password is wicked and wild. Fix it.".into(), &rules);
+        assert_eq!(turn.stored, "My password is [not kept: password]. Fix it.");
+        let hide = |answer: &str| conceal(answer, &turn.echoes, &turn.stored);
+        assert_eq!(hide("It is Wicked and wild."), "It is [not kept].");
+        let answer = "A wild test fails and a wicked bug remains.";
+        assert_eq!(hide(answer), answer);
     }
 }

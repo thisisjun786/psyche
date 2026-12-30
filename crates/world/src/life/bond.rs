@@ -11,6 +11,9 @@ mod tests;
 /// what is over as one more matter, so it answers for each held one.
 pub(super) const MATTERS: &str = "A matter is a concrete unresolved exchange, like a debt or an unanswered question. Never record a mood, a taste or a judgment about a relationship. Something to do is a plan, never a matter. In matters.held list every matter you hold, by id, and say whether it is over: what was asked has been answered or what was owed has been given back. In matters.new add one only if something else now stands between you, never what is over or already held. If the question has changed, end the old one and add the new. Both lists can be empty.";
 
+/// Follows [`MATTERS`] after a talk with a guest, whose offers the witness records as plans.
+pub(super) const AGREED: &str = "What either of you offered, agreed to or promised in this talk is kept apart already, with who said it. Never add it as a matter.";
+
 /// The shape of an answer to [`MATTERS`].
 pub(super) fn matters_schema() -> Value {
     let list = |fields: Value, required: [&str; 2]| {

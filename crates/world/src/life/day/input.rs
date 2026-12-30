@@ -50,7 +50,9 @@ impl Day<'_> {
 
     /// What two agreed on stands until both change it. Alone, one can only call it off.
     pub(super) fn agreed(&self, plan: &Plan) -> bool {
-        plan.agents.len() > 1 && plan.next.as_ref().is_some_and(|n| n.at >= self.at)
+        // One with a guest has no step to move: nobody can tell when they are here.
+        plan.by.is_some()
+            || plan.agents.len() > 1 && plan.next.as_ref().is_some_and(|n| n.at >= self.at)
     }
 
     /// The plans that `next`, `done` and `drop` may name now.

@@ -27,6 +27,7 @@ fn a_body_reads_back_as_it_was_recorded() {
                 place: "pier".into(),
                 what: "Read the old marks.".into(),
             }),
+            basis: None,
         }],
         sides: vec![Side {
             agent: "reed".into(),
@@ -37,6 +38,7 @@ fn a_body_reads_back_as_it_was_recorded() {
                 matter: "tie/reed+kite".into(),
             }],
         }],
+        proposed: vec![],
     });
     let recorded = record(1, "meet/1/kite+reed/close", at(0, 14, 0), &close);
     assert_eq!(super::body(&recorded).unwrap(), Some(close));

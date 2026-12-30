@@ -180,7 +180,9 @@ fn agreement() -> Step {
                 over: false,
                 aim: "Copy the marks.".into(),
                 next: Some(next(1)),
+                basis: None,
             }],
+            proposed: vec![],
         }),
     )
 }

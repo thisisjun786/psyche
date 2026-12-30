@@ -875,6 +875,8 @@ field is optional, and an empty object is a silence. When input ends the
 meeting pauses with exit code 5. Run the command again to continue it with
 the turns so far. A guest who stays away for two hours of world time counts
 as gone.
+What the two agree on, promise or only offer in plain words is recorded when the
+talk ends, with who said it. The resident brings it to the next visit.
 
 `--world-at UNIX_MS` on `chat` and `run` starts Cradle's clock at that time.
 It runs on from there, and nothing else sees it. Pass it again when you

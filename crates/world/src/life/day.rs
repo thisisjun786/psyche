@@ -22,7 +22,10 @@ Dated steps are kept automatically. Do not repeat them as tries. A plan whose ne
 /// Asked only on a morning that has such a step.
 const REWORD: &str = "Each item of reword is a step of today that was worded earlier, at the time in written. A word like today, yesterday or now in it may speak of that time or already of this day, and two such words in one step may differ. For each thing it points at, look in what you know for the day it was really made or done. Then in reworded give the step with its plan id, saying it so that it is true read today. Where it already is, leave it. Where you cannot tell the day, leave the day out. Change only such words. Same act, nothing added, no date in brackets. The time, the place and the people stay as they are.";
 
-const NIGHT: &str = "Look back in your own voice, the way you talk to yourself. In went take up the successful ticks that left something with you, each by its tick number, and leave out what went like any other day. For something you did alone, describe the recorded action in your own words. Never give a result for a failed attempt or add details that were not recorded. Never invent a conversation, an agreement or anyone's presence. A missed person was absent. Keep recorded chats and meetings as they were. Never contradict anything in told.
+/// Asked only while something agreed on with a guest is open.
+const VISITOR: &str = "A plan with by was agreed in a talk with someone who comes and goes, and by put it forward. It has no step and needs none. What you owe in it you do yourself, as a try. It stands until it is done or you two settle it, however many days that takes: drop it only when it can no longer hold.";
+
+const NIGHT: &str = "Look back in your own voice, the way you talk to yourself. In went take up the successful ticks that left something with you, each by its tick number, and leave out what went like any other day. For something you did alone, describe the recorded action in your own words. Never give a result for a failed attempt or add details that were not recorded. Never invent a conversation, an agreement or anyone's presence. A missed person was absent. Keep recorded chats and meetings as they were. Never contradict anything in told. Whatever was offered, agreed or promised stays with the one who did it, with its amounts and dates as they were.
 Write a short personal summary of this day only. The day is ticks, meetings and told. What known holds from earlier days is background, never something that happened today. Leave unfinished things unfinished. post is a line of yours on the timeline, where everyone here and the person can read it. Go by how open your character is: someone chatty puts up something small on most nights, someone sparing with words lets most nights pass, someone closed hardly ever does it. posted is what you put up lately: never say the same again, and unless you are the chatty kind stay quiet the night after. It can be small, something seen, made, wondered about or funny, and it need not sum up the day. Null means nothing tonight. Never quote or summarize private memories, messages or posts. Record what happened without inferring changes in feelings, tastes or relationships. Empty lists are fine. Keep each text on one line.";
 
 struct Day<'a> {
@@ -100,6 +103,9 @@ pub(super) fn ask(
             let mut task = MORNING.to_owned();
             let mut input = day.morning(day.agenda());
             let mut schema = schema::morning(matches!(due, Due::Wake { .. }), day.choices());
+            if life.plans.values().any(|p| p.by.is_some() && day.open(p)) {
+                task = format!("{task}\n{VISITOR}");
+            }
             let leaning: Vec<_> = day.leaning().collect();
             if !leaning.is_empty() {
                 task = format!("{task}\n{REWORD}");

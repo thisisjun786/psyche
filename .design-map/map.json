@@ -2297,6 +2297,10 @@
         {
           "name": "Wants and secrets",
           "line": "A want may be said, but not one that repeats a secret before a first talk. Only holders of secrets guard them. A talk settles what it can and ends on goodbyes."
+        },
+        {
+          "name": "Terms and notes",
+          "line": "Terms of a guest's talk are plans with their proposer, read from its lines. Open ones outlast the two-day detail. Notes return only to their author."
         }
       ],
       "target_repo": "thisisjun786/psyche",

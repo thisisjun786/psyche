@@ -30,6 +30,7 @@ fn close(hour: u64, told: &[&str]) -> Body {
         what: Some("Compared notes.".into()),
         agreed: vec![],
         sides: vec![side("kite", &["Hidden story."]), side("reed", told)],
+        proposed: vec![],
     })
 }
 

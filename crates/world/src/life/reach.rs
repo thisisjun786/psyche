@@ -107,7 +107,7 @@ fn sentence(aim: &str) -> String {
 fn status(plan: &Plan) -> Option<(u8, &'static str)> {
     match plan.state {
         PlanState::Open if plan.unanswered.is_some() => Some((1, "Missed step")),
-        PlanState::Open => None,
+        PlanState::Open | PlanState::Proposed => None,
         PlanState::Held => Some((1, "On hold during a gap")),
         PlanState::Done => Some((2, "Completed")),
         PlanState::Failed => Some((2, "Lapsed")),

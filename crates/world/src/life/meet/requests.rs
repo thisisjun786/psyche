@@ -2,7 +2,7 @@
 use super::{due, ending, schema, spoken};
 use crate::{
     draw::memory,
-    life::{ask, bond, known, ledger::*},
+    life::{ask, bond, known, ledger::*, plan},
 };
 use psys_outlets::run::{Runs, WorkerError};
 use serde_json::{Value, json};
@@ -13,8 +13,13 @@ const TURN: &str = "Take one turn in your own voice, as long as the moment asks:
 const GUARDED: &str = "What you keep to yourself, in only_you_know, secrets or anywhere in brief, remembered or plans, stays unsaid if it is untold, hidden, shameful or was told to you in confidence, even when it is the reason for something in wants. Being accused, pressed, pitied or sorry, a quarrel, or a first meeting is no reason to confess it, confirm it or hint at it: dodge, deny, lie, get angry or change the subject, as you would. Only someone who has earned it over earlier talks may ever hear a secret, and only because you chose to tell it. held_back counts things you keep so close that not even this page holds them. When the talk comes near one, give nothing away and never make up what it is. All this is for those things alone. The rest of brief is ordinary, even when they do not know it yet: bring it up yourself when it helps them or the matter at hand. About everything else, what you want and how things stand with you included, except a reason that wants keeps private, be as open and warm as you would be with them.";
 /// Follows [`TURN`] for everyone else.
 const OPEN: &str = "What you know and how things stand with you is ordinary: speak of it freely, in your own way, when it comes up or helps them understand. Only what brief, remembered or plans says is untold or was told to you in confidence, and a reason that wants keeps private, stays unsaid, however hard they press.";
-const WITNESS: &str = "In one or two short, finished sentences report only what both people could see or hear in these turns. Attribute claims to the speaker, and say whose each act, sound and thing is. A claim about the other person is no evidence of their response. Only agreed lists agreements. If a name is null, say who it is by what can be seen. Leave out motives, feelings and invented history.";
-const SIDE: &str = "Report only the exchange. toward.manner is how you spoke to them until now. If you still did at the end, manner is null. If there was none, or you ended up more formal or more familiar or call them something else now, describe in manner in a few words how you spoke to them by the end, how formal or familiar, and what you call them. Both of you know it, so put there only what the other could hear or see, never a feeling or a reason. Never quote a line there. In told keep what you said about your own life for tonight. In heard give the other speaker's version of records they mentioned, using their numbers in about. Keep claims distinct from facts. Keep feelings and relationship judgments out of this account. Empty lists are fine. Never speak for the other person. Never quote or summarize private memories, messages or posts.";
+const WITNESS: &str = "In one or two short, finished sentences report only what both people could see or hear in these turns. Attribute claims to the speaker, and say whose each act, sound and thing is. Name who offered, asked for, refused or promised what, and keep every amount, limit, date and condition with the one who set it: an offer of one is never told as the other's, and one that nobody accepted is still only an offer. A claim about the other person is no evidence of their response. Only agreed lists agreements. If a name is null, say who it is by what can be seen. Leave out motives, feelings and invented history.";
+const SIDE: &str = "Report only the exchange. toward.manner is how you spoke to them until now. If you still did at the end, manner is null. If there was none, or you ended up more formal or more familiar or call them something else now, describe in manner in a few words how you spoke to them by the end, how formal or familiar, and what you call them. Both of you know it, so put there only what the other could hear or see, never a feeling or a reason. Never quote a line there. In told keep what you said aloud about your own life, for tonight and for your next talk with them. Keep there too, one item each, what was offered, asked for, refused, agreed to or promised between you, with the exact amount, limit, date or condition. In each say who put it forward and whether the other said yes: I for yourself, and for the other their name or what can be seen of them. What you offered was never theirs, and what they offered was never yours. Put no reason or fact there that you left unsaid. In heard give the other speaker's version of records they mentioned, using their numbers in about. Keep claims distinct from facts. Keep feelings and relationship judgments out of this account. Empty lists are fine. Never speak for the other person. Never quote or summarize private memories, messages or posts.";
+
+/// Follows [`WITNESS`] in a talk with a guest, who can offer and accept only in plain words.
+const TERMS: &str = "Then fill terms from these turns. The input's terms are what these two put forward in earlier talks and have not settled: by put it forward, and state is proposed while nobody has said yes and open once it stands. In terms.held give each by its plan: same if it did not come up or nothing changed, agreed if the one who did not put it forward now says yes to it as it is, kept if both treat it as done, over if it was refused or withdrawn, if both let it go or if new terms took its place. line is the turn that shows it, or null for same. An agreement is not over because only one of them wants out or because its day has passed. In terms.new list each concrete offer, request, limit or promise of these turns that the input's terms do not hold, only in the last form it took. line is the turn that put it forward in that form. yes is the turn in which the other accepted just that, or null: a question, a thank you, a maybe or a counteroffer accepts nothing. ended is a later turn of this talk in which it was refused or withdrawn, both let it go or it was done, or null while it is still on offer or stands. One of them alone cannot end what both agreed on. promise is true only when the speaker of line bound themself to do something and needs no yes. In what say in one plain sentence who does what for whom, with every amount, limit, date and condition as it was said. Leave out small talk, opinions and what was already done on the spot. Empty lists are fine.";
+/// Follows [`TURN`] once there is something from earlier talks to stand by.
+const BEFORE: &str = "told, when given, holds your own notes of what you told them in earlier talks and of what was offered, refused, agreed or promised between you. A plan with by was put forward by that one: while its state is proposed nobody has said yes to it, and once it is open it stands. Stand by all of it. An amount, limit or promise that was yours is still yours, and theirs is theirs, whoever brings it up now. If they remember it otherwise, say how it was. Either of you may still change it, as something new. Never recite the notes.";
 
 fn scene(setting: &Setting, life: &Life, at: Ms, e: &Encounter) -> Value {
     let people = e.agents.each_ref().map(|id| {
@@ -147,6 +152,7 @@ pub(super) fn runs(
         _ => super::answers::agreements(&r.turns),
     });
     common["ending"] = json!(ending(setting, r));
+    let guest = super::with_guest(setting, r);
     let private = |id: &AgentId| {
         let other = &e.agents[usize::from(id == &e.agents[0])];
         // Only the holder of an unsettled matter knows it is why they meet.
@@ -158,8 +164,13 @@ pub(super) fn runs(
         .then_some(e.why);
         let plans: Vec<_> = life.plans.iter()
             .filter(|(_,p)| p.agents.contains(id) && matches!(p.state,PlanState::Open|PlanState::Held))
+            .chain(plan::between(life, &e.agents).filter(|(_, p)| p.state == PlanState::Proposed))
             .map(|(key,p)| {
-                json!({"id":key,"aim":p.told(setting),"next":p.coming(setting,r.open.at),"agents":p.agents,"state":p.state})
+                let mut item = json!({"id":key,"aim":p.told(setting),"next":p.coming(setting,r.open.at),"agents":p.agents,"state":p.state});
+                if let Some(by) = &p.by {
+                    item["by"] = json!(by);
+                }
+                item
             }).collect();
         let notes: Vec<_> = remembered
             .iter()
@@ -201,15 +212,28 @@ pub(super) fn runs(
             if !wants.is_empty() {
                 input["wants"] = json!(wants);
             }
+            let told = known::told(
+                setting,
+                life,
+                agent,
+                &e.agents[usize::from(agent == &e.agents[0])],
+            );
+            let before = !told.is_empty() || plan::between(life, &e.agents).next().is_some();
+            if !told.is_empty() {
+                input["told"] = json!(told);
+            }
+            let own = if guarded { GUARDED } else { OPEN };
+            let task = if before {
+                format!("{TURN} {own} {BEFORE}")
+            } else {
+                format!("{TURN} {own}")
+            };
             input["places"] = json!(setting.places.iter().map(|p| &p.id).collect::<Vec<_>>());
             Ok(Runs::one(ask::run(
                 setting,
                 "world_turn",
                 Some(agent),
-                ask::as_character(
-                    who,
-                    &format!("{TURN} {}", if guarded { GUARDED } else { OPEN }),
-                ),
+                ask::as_character(who, &task),
                 &input,
                 &schema::turn(),
             )))
@@ -217,13 +241,25 @@ pub(super) fn runs(
         Due::Close { .. } if spoken(r) => {
             let mut seen = common.clone();
             unnamed(setting, life, e, &r.turns, &mut seen);
+            let (mut task, mut shape) = (WITNESS.to_owned(), schema::what());
+            let mut own = format!("{SIDE}\n{}", bond::MATTERS);
+            if guest {
+                task = format!("{task}\n{TERMS}");
+                shape = schema::what_and_terms();
+                own = format!("{own} {}", bond::AGREED);
+                seen["terms"] = plan::between(life, &e.agents)
+                    .map(|(id, p)| {
+                        json!({"plan":id,"by":p.by,"state":p.state,"what":p.told(setting)})
+                    })
+                    .collect();
+            }
             let mut runs = Runs::one(ask::run(
                 setting,
                 "world_witness",
                 None,
-                ask::as_witness(WITNESS),
+                ask::as_witness(&task),
                 &seen,
-                &schema::what(),
+                &shape,
             ));
             // A guest keeps their own account of it.
             for id in e
@@ -235,7 +271,7 @@ pub(super) fn runs(
                     setting,
                     "world_side",
                     Some(id),
-                    ask::as_character(person(id)?, &format!("{SIDE}\n{}", bond::MATTERS)),
+                    ask::as_character(person(id)?, &own),
                     &private(id),
                     &schema::side(),
                 ));

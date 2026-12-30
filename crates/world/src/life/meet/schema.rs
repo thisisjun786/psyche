@@ -23,6 +23,20 @@ pub(super) fn what() -> Value {
     object(json!({"what":{"type":"string","pattern":crate::prose::FINISHED}}))
 }
 
+/// What the witness of a guest's talk answers.
+pub(super) fn what_and_terms() -> Value {
+    let text = json!({"type":"string"});
+    let number = json!({"type":"integer"});
+    let held = object(json!({"plan":text,"line":optional(number.clone()),
+        "now":{"type":"string","enum":["same","agreed","kept","over"]}}));
+    let new = object(json!({"line":number,"yes":optional(number.clone()),
+        "ended":optional(number.clone()),"promise":{"type":"boolean"},"what":text}));
+    let mut shape = what();
+    shape["properties"]["terms"] = object(json!({"held":list(held),"new":list(new)}));
+    shape["required"] = json!(["what", "terms"]);
+    shape
+}
+
 pub(super) fn turn() -> Value {
     let text = json!({"type":"string"});
     let number = json!({"type":"integer"});

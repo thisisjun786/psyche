@@ -713,8 +713,10 @@ fn agreed_plan(hour: u64, what: &str, plan: Option<&str>, next: Option<Next>) ->
             aim: "Find the original.".into(),
             next,
             over: false,
+            basis: None,
         }],
         sides: sides.to_vec(),
+        proposed: vec![],
     });
     (format!("meet/{time}/kite+reed/close"), time, close)
 }

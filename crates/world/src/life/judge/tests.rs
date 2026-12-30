@@ -123,6 +123,7 @@ fn nobody_sets_out_for_a_promise_before_it_was_made() {
                 trail: vec![],
                 changed: 0,
                 set,
+                by: None,
             },
         );
         assert_eq!(tick(&s, &life, t).verdicts[0].result, result);
@@ -392,6 +393,7 @@ fn only_words_make_strangers_known_to_each_other() {
             what: None,
             agreed: vec![],
             sides: vec![],
+            proposed: vec![],
         });
         life.apply(&s, &record(life.seq + 1, "close", t, &close))
             .unwrap();
@@ -485,6 +487,7 @@ fn an_open_matter_starts_one_talk_a_day_unless_someone_seeks_the_other() {
         what: None,
         agreed: vec![],
         sides: vec![],
+        proposed: vec![],
     });
     for (key, body) in [("open", open), ("close", close)] {
         life.apply(&s, &record(life.seq + 1, key, t, &body))
@@ -852,6 +855,7 @@ fn meeting_holds_both_until_close_without_shortening_a_stay() {
         what: None,
         agreed: vec![],
         sides: vec![],
+        proposed: vec![],
     });
     life.apply(&s, &record(7, "close", t, &close)).unwrap();
     life.meeting = None;

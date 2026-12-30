@@ -53,6 +53,15 @@ returns their words for each turn. The resident answers as in any meeting.
 turn the world waits for. The wait survives a restart and ends after
 `rules.grace_ms`.
 
+A guest offers and accepts in plain words only. When a talk with one closes, the
+witness names the lines in which something was put forward, accepted or promised,
+and code takes from those lines who said it. `Close.agreed` holds what stands and
+`Close.proposed` what nobody accepted. Each becomes a `Plan` whose `by` names who
+put it forward. It has no dated step, since nobody can tell when a guest is here,
+and it stays open until a later talk says it was kept or let go, or the resident
+drops it. Taking back a line it rests on takes it back too. One that repeats a
+character's secret is not recorded.
+
 A meeting does not supply `Character.secrets` before the two have talked in an
 earlier one. Until then the character only learns how many they hold, and an
 answer that repeats one is refused. The character's own day requests do hold
@@ -81,6 +90,16 @@ or the last third of a shorter talk, they open nothing new and settle what is
 still open. Line breaks in what they say become spaces.
 
 ## Events and memory
+
+After a talk each resident notes what they said and what was offered, agreed or
+promised, with who did it. `Life::told` keeps the notes of the last three talks
+with each person. Only their author sees them, and only in the next talk with
+that same person. They are left out once a line of that talk is taken back, and
+a note of a secret that was never said aloud is not kept.
+
+A character has the last two days in mind in detail and older ones as nightly
+summaries. A meeting that left an agreement or a matter open stays in mind until
+that is settled, up to 16 meetings.
 
 Each optional timeline post belongs to its event and shares its commit. It has
 an author and text. The worker assigns the event time as posting time. The product decides

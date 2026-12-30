@@ -273,9 +273,11 @@ fn responses_header(
         if i > 0 {
             out.push(',');
         }
+        // Left out, the provider may turn strict mode on. The model then has to
+        // fill in every optional argument, for example with an empty string.
         write!(
             out,
-            r#"{{"type":"function","name":{},"description":{},"parameters":{}}}"#,
+            r#"{{"type":"function","name":{},"description":{},"strict":false,"parameters":{}}}"#,
             quote(&tool.name),
             quote(&tool.about),
             raw(&tool.schema)?

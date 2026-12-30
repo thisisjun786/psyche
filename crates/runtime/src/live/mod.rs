@@ -227,7 +227,8 @@ pub struct Parts {
     /// Called when an opening waits for `seat`, before `Live::events` exists.
     pub opening_waits: Option<Arc<dyn Fn() + Send + Sync>>,
     pub classify: fn(&str) -> Kind,
-    /// Reminders for unattended work. Off unless the host names its tools.
+    /// Reminders for repeated failures and unchecked work. The default only
+    /// suggests another approach after three failures. None turns both off.
     pub guards: Option<WorkGuards>,
     pub hidden: Vec<String>,
     pub(crate) external_tool: Option<String>,
@@ -263,7 +264,7 @@ impl Parts {
             opening_waits: None,
             world: false,
             classify: |_| Kind::Outward,
-            guards: None,
+            guards: Some(WorkGuards::default()),
             hidden: vec![],
             external_tool: None,
             sessions: Box::new(move |key| sessions(key).map(Journal::new)),

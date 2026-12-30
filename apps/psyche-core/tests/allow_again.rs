@@ -247,8 +247,9 @@ fn stopping_with_an_unanswered_sibling_never_repeats_the_approved_shell() {
         let approved = restore(|e| matches!(e, Entry::QuestionClosed { yes: true, .. }));
         assert!(approved.launches.is_empty());
         fs::remove_file(&marker).unwrap();
-        // A refusal arriving during model generation can require another reply.
-        reopen(6, 2);
+        // The answer and the check for the changed file take two replies. A
+        // refusal arriving during model generation can require a third.
+        reopen(6, 3);
     }
 }
 

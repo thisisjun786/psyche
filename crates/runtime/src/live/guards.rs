@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Short reminders for unattended work, added after the recorded history.
+//! Short reminders about the work, added after the recorded history.
 //! The instructions, tools and earlier messages never change, so a provider
 //! can keep its cached prefix. The journal alone decides whether to add one.
 use super::driver::Driver;
@@ -23,6 +23,17 @@ pub struct WorkGuards {
     /// Ask for a check before accepting an answer that follows an unchecked
     /// edit. Set this only when `runs` tools need no further approval.
     pub verify: bool,
+}
+
+/// Names no tools and asks for no check. Repeated failures are still noticed.
+impl Default for WorkGuards {
+    fn default() -> Self {
+        Self {
+            edits: |_| false,
+            runs: |_| false,
+            verify: false,
+        }
+    }
 }
 
 const CHECK: &str = "work-check";
@@ -84,7 +95,8 @@ impl Progress {
                     }
                 }
             }
-        } else if how != Outcome::Unknown {
+        } else if matches!(how, Outcome::Failed | Outcome::Cut) {
+            // A refused permission is an answer, not a fault to work around.
             // Parallel failures are one attempt, not a repetition.
             let (count, last) = self.failing.entry(tool.to_owned()).or_default();
             if *last != round {

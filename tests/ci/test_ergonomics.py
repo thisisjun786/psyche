@@ -117,3 +117,8 @@ def test_a_reason_retires_one_line_or_a_whole_file(repo: Path):
 
 def test_an_unread_base_is_an_error_and_never_a_pass(repo: Path):
     assert _run(repo, "--base", "nowhere").returncode == 2
+
+
+def test_ci_compares_with_the_base():
+    workflow = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "run: python3 scripts/ci/check_ergonomics.py --base HEAD^1\n" in workflow

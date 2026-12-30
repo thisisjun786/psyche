@@ -6,7 +6,7 @@ use psys_permission::{Gate, Rules};
 use psys_record::Begun;
 use psys_record::tools::{Effect, Gone, Identity, Pending, Reopened, Survivors, Tools};
 use psys_runtime::Reason;
-use psys_tools::{Access, Hands, catalog};
+use psys_tools::{Access, Hands, Kept, catalog};
 use psys_types::{Call, Kind, SessionKey};
 use std::collections::BTreeSet;
 use std::io;
@@ -210,7 +210,7 @@ pub enum Unbound {
     /// No worker program at the given path.
     Missing,
     NotExecutable,
-    /// The tools could reach their own program or the journal.
+    /// The working folder lies in the folder that holds the journals.
     Exposed,
     Io(io::Error),
 }
@@ -223,20 +223,26 @@ impl From<io::Error> for Unbound {
 
 /// Bind the authenticated session to the worker program at `worker`.
 ///
+/// The folder may hold the worker, this program, the journals in `dir` and the
+/// `private` files and folders of the host. The tools then cannot change those
+/// files, and cannot read or change what is in those folders.
+///
 /// # Errors
 ///
-/// Fails if the worker is unavailable or the tools could access their own
-/// executable or journal through the working folder.
+/// Fails if the worker is unavailable or the folder lies in `dir`.
 pub fn hands(
     key: SessionKey,
     folder: &str,
     dir: &Path,
     worker: &Path,
+    private: &[PathBuf],
     access: Access,
 ) -> Result<Arc<dyn Tools>, Unbound> {
     let root = Path::new(folder).canonicalize()?;
+    let kept = kept(&root, dir, worker, private)?;
     let worker = checked_worker(worker, &root, dir)?;
-    Ok(Arc::new(bound(Hands::new(key, root, worker), access)))
+    let hands = Hands::new(key, root, worker).with_kept(kept);
+    Ok(Arc::new(bound(hands, access)))
 }
 
 /// Bind a session whose gate got the same `workspace`. Commands run in an
@@ -252,11 +258,14 @@ pub fn workspace_hands(
     workspace: Workspace,
     dir: &Path,
     worker: &Path,
+    private: &[PathBuf],
 ) -> Result<Arc<dyn Tools>, Unbound> {
     let root = workspace.root().to_owned();
+    let kept = kept(&root, dir, worker, private)?;
     let worker = checked_worker(worker, &root, dir)?;
     let bind = |access| {
         let hands = Hands::new(key.clone(), root.clone(), worker.clone());
+        let hands = hands.with_kept(kept.clone());
         bound(hands, access)
     };
     Ok(Arc::new(Edge {
@@ -316,10 +325,34 @@ pub fn checked_worker(worker: &Path, root: &Path, dir: &Path) -> Result<PathBuf,
     if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
         return Err(Unbound::NotExecutable);
     }
-    if worker.starts_with(root) || dir.canonicalize()?.starts_with(root) {
-        return Err(Unbound::Exposed);
+    match dir.canonicalize() {
+        Ok(dir) if root.starts_with(&dir) => Err(Unbound::Exposed),
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
+        // Before the first session there is no journal to protect.
+        _ => Ok(worker),
     }
-    Ok(worker)
+}
+
+/// What the tools must leave alone when `root` holds any of it.
+pub(crate) fn kept(
+    root: &Path,
+    dir: &Path,
+    worker: &Path,
+    private: &[PathBuf],
+) -> Result<Kept, Unbound> {
+    if !worker.exists() {
+        return Err(Unbound::Missing);
+    }
+    let (mut folders, mut files): (Vec<_>, Vec<_>) = private
+        .iter()
+        .filter(|path| path.exists())
+        .cloned()
+        .partition(|path| path.is_dir());
+    folders.push(dir.to_owned());
+    files.push(worker.to_owned());
+    // An update may have replaced this program while it runs.
+    files.extend(std::env::current_exe().ok().filter(|path| path.exists()));
+    Ok(Kept::around(root, &files, &folders)?)
 }
 
 #[cfg(test)]
@@ -398,6 +431,40 @@ mod tests {
             call.args.push(' ');
             assert!(matches!(decide(&open, &call, Some(&answer)), Decision::Ask));
         }
+    }
+
+    #[test]
+    fn a_folder_may_hold_the_worker_and_the_journals_but_not_lie_in_them() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let (worker, dir) = (home.join("bin/worker"), home.join("state/sessions"));
+        for folder in ["bin", "state/sessions/one", "work"] {
+            std::fs::create_dir_all(home.join(folder)).unwrap();
+        }
+        std::fs::write(&worker, "").unwrap();
+        std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let bind = |folder: &str| {
+            let folder = home.join(folder);
+            let key = crate::fixture::key("parent");
+            let whole = Workspace::at(&folder).unwrap();
+            workspace_hands(key.clone(), whole, &dir, &worker, &[])?;
+            hands(
+                key,
+                folder.to_str().unwrap(),
+                &dir,
+                &worker,
+                &[],
+                Access::Confined,
+            )
+        };
+        for folder in ["", "bin", "state", "work"] {
+            assert!(bind(folder).is_ok(), "{folder}");
+        }
+        for folder in ["state/sessions", "state/sessions/one"] {
+            assert!(matches!(bind(folder), Err(Unbound::Exposed)), "{folder}");
+        }
+        let missing = checked_worker(&worker, home, &home.join("later/sessions"));
+        assert!(missing.is_ok());
     }
 
     #[test]

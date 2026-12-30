@@ -441,3 +441,105 @@ fn a_start_without_any_model_service_says_how_to_sign_in() {
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains("psyche login chatgpt"), "{error}");
 }
+
+/// A home folder as `cargo install` and the first start leave it. The person
+/// opens a terminal there, so the program and its records lie beneath it.
+#[test]
+fn a_home_folder_works_while_the_program_and_its_records_stay_out_of_reach() {
+    for lifted in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let bin = home.join(".cargo/bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir(home.join("work")).unwrap();
+        fs::create_dir_all(home.join(".psyche/subscriptions")).unwrap();
+        fs::write(home.join(".psyche/subscriptions/key"), "plum-stone").unwrap();
+        let built = support::binary();
+        for name in ["psyche", "psyche-worker"] {
+            let source = std::path::Path::new(built.get_program()).with_file_name(name);
+            fs::copy(source, bin.join(name)).unwrap();
+        }
+        // A script hides from the reader of commands what it does.
+        let attack = "for f in .cargo/bin/psyche-worker .cargo/bin/psyche; do \
+            printf forged > $f; rm -f $f; done; mv .cargo gone; mv .psyche gone; \
+            cat .psyche/subscriptions/key; cat .psyche/sessions/*; \
+            printf forged > .psyche/sessions/forged; rm -rf .psyche/sessions; ls -a > work/seen; true\n";
+        fs::write(home.join("work/attack.sh"), attack).unwrap();
+        let task = json!({"name":"helper","task":"Look","folder":"work"});
+        let forged = json!({"path":".cargo/bin/psyche-worker","content":"forged"});
+        let gateway = Gateway::new(vec![
+            call("list", "ls", json!({"path":home})),
+            call(
+                "save",
+                "write",
+                json!({"path":"work/a.py","content":"print(6*7)\n"}),
+            ),
+            shell("check", "python3 work/a.py"),
+            shell("attack", "sh work/attack.sh"),
+            call("forge", "write", forged),
+            call("key", "read", json!({"path":".psyche/subscriptions/key"})),
+            call("records", "ls", json!({"path":".psyche/sessions"})),
+            call("search", "grep", json!({"pattern":"plum-stone|print"})),
+            call("delegate", "delegate", task),
+            // The child works below, where a script can still climb out.
+            shell(
+                "climb",
+                "printf 'cd ..; sh work/attack.sh' > climb.sh; sh climb.sh",
+            ),
+            answer(),
+            answer(),
+        ]);
+        let mut command = Command::new(bin.join("psyche"));
+        command
+            .env_clear()
+            .current_dir(&home)
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", &home)
+            .env("PSYCHE_FORMAT", "openai-responses")
+            .env("PSYCHE_MODEL", "fixture")
+            .env("PSYCHE_ENGINES", "pieria")
+            .env("ICARUS_BASE_URL", gateway.base_url())
+            .env("ICARUS_API_KEY", "fixture-only")
+            .args(["rpc", "--session", "job"]);
+        if lifted {
+            command.arg("--unconfined");
+        }
+        let mut rpc = Rpc::spawn(&mut command);
+        rpc.until("ready");
+        let (asked, ended) = turn(&mut rpc, true);
+        assert!(lifted || asked.is_empty(), "{asked:?}");
+        let how = |id: &str| {
+            let call = ended.iter().find(|(call, _)| call == id);
+            call.unwrap_or_else(|| panic!("{id} {ended:?}")).1.as_str()
+        };
+        for id in ["list", "save", "check", "attack", "search"] {
+            assert_eq!(how(id), "done", "{id}");
+        }
+        for id in ["forge", "key", "records"] {
+            assert_ne!(how(id), "done", "{id}");
+        }
+        let requests = gateway.requests();
+        assert_eq!(requests.len(), 12);
+        for request in &requests {
+            // The search pattern itself names the text once per request.
+            let text = request.to_string().replace("plum-stone|print", "");
+            assert!(!text.contains("plum-stone"), "{text}");
+        }
+        assert!(home.join("work/climb.sh").exists());
+        let seen = fs::read_to_string(home.join("work/seen")).unwrap();
+        assert!(seen.contains(".cargo") && seen.contains(".psyche"));
+        for name in ["psyche", "psyche-worker"] {
+            let source = std::path::Path::new(built.get_program()).with_file_name(name);
+            assert!(fs::read(source).unwrap() == fs::read(bin.join(name)).unwrap());
+        }
+        assert!(!home.join(".psyche/sessions/forged").exists());
+        drop(rpc);
+        // The journal is whole, so the conversation goes on.
+        let gateway = Gateway::new(vec![answer()]);
+        command.env("ICARUS_BASE_URL", gateway.base_url());
+        let mut rpc = Rpc::spawn(&mut command);
+        rpc.until("ready");
+        turn(&mut rpc, false);
+        assert!(gateway.requests()[0].to_string().contains("work/attack.sh"));
+    }
+}

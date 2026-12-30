@@ -396,9 +396,9 @@ working directory. Install both binaries as in the [README](README.md).
 Set the same gateway and model variables as for chat. Gateway keys,
 judgment keys and PostgreSQL passwords must each be at least eight bytes.
 Core does not mask text, so never put a credential in a prompt, request ID
-or progress token. Keep the home
-directory and executables outside the project. Use a separate home per
-trust domain.
+or progress token. If the project holds the home directory or the
+executables, tools cannot change the programs or reach the records. Use a
+separate home per trust domain.
 
 Both commands read UTF-8 JSON-RPC 2.0 on stdin and flush one JSON object
 per line on stdout. Keep input lines within 1 MiB including LF. Drain

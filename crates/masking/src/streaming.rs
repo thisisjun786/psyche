@@ -51,8 +51,9 @@ fn field_start(text: &str) -> usize {
     }
     if text.contains(['"', '\'']) {
         for pattern in &FIELD_PATTERNS.0 {
+            // A cursor can still complete an escaped credential at its closing quote.
             if let Some(caps) = pattern.open.captures(text)
-                && Field::of(&caps["name"]).is_some()
+                && (Field::of(&caps["name"]).is_some() || super::pagination_token(&caps["name"]))
                 && let Some(value) = caps.name("value")
             {
                 start = start.min(value.start());
@@ -90,7 +91,7 @@ fn field_start(text: &str) -> usize {
     let mut at = 0;
     while let Some(caps) = VALUE.captures_at(text, at) {
         let Some(value) = caps.get(2) else { break };
-        if Field::of(&caps[1]).is_some() {
+        if Field::of(&caps[1]).is_some() || super::pagination_token(&caps[1]) {
             start = start.min(value.start());
             break;
         }
@@ -139,6 +140,7 @@ pub fn continues_line(text: &str) -> bool {
         .unwrap_or_default();
     if !name.is_empty()
         && (Field::of(name).is_some()
+            || super::pagination_token(name)
             || name.eq_ignore_ascii_case("code")
             || matches!(
                 name,

@@ -15,6 +15,9 @@ enum Case {
     HiddenId,
     Thinking,
     Repeated,
+    Changed,
+    DistinctUntilLimit,
+    Interrupted,
 }
 
 struct Replies {
@@ -59,6 +62,7 @@ impl Model for Replies {
             let reply: Box<dyn Answering> = if std::str::from_utf8(&wire.bytes)
                 .unwrap()
                 .contains("next input")
+                || (turn == 2 && matches!(self.case, Case::Changed | Case::Interrupted))
                 || (turn > 0
                     && matches!(
                         self.case,
@@ -90,10 +94,14 @@ impl Model for Replies {
                 } else {
                     format!("before {HIDDEN} after")
                 };
+                let name = match self.case {
+                    Case::Changed | Case::DistinctUntilLimit => format!("file-{turn}"),
+                    _ => "sample".into(),
+                };
                 let args = if self.case == Case::Detected {
                     json!({"name":"password=spring882"})
                 } else {
-                    json!({"name":"sample", "nested":[{"value":value}]})
+                    json!({"name":name, "nested":[{"value":value}]})
                 };
                 let raw = if self.case == Case::Escaped {
                     r#"{"name":"pass\u0077ord=spring882","name":"sample"}"#.to_owned()
@@ -103,7 +111,9 @@ impl Model for Replies {
                     args.to_string()
                 };
                 let blocked = call(&format!("bad_{turn}"), &raw);
-                if matches!(self.case, Case::Mixed | Case::Detected | Case::Escaped) {
+                if matches!(self.case, Case::Mixed | Case::Detected | Case::Escaped)
+                    || (self.case == Case::Interrupted && turn == 0)
+                {
                     Box::new(Pieces([blocked, call("clean", ARGS), done].into_iter()))
                 } else {
                     Box::new(Pieces([blocked, done].into_iter()))
@@ -116,6 +126,7 @@ impl Model for Replies {
 
 fn check_reason(text: &str) {
     let reason = text.to_lowercase();
+    assert!(!text.contains("private-782") && !text.contains("spring882"));
     assert!(
         reason.contains("hidden") && reason.contains("not run") && reason.contains("retry"),
         "{text}"
@@ -138,12 +149,17 @@ async fn exercise(format: Format, case: Case) {
     settings.grant.limits.turns = 3;
     settings.grant.limits.retries = 1;
     let immutable = matches!(case, Case::HiddenId | Case::Thinking);
-    let mixed = matches!(case, Case::Mixed | Case::Detected | Case::Escaped);
+    let mixed = matches!(
+        case,
+        Case::Mixed | Case::Detected | Case::Escaped | Case::Interrupted
+    );
     let (why, answer, blocked, sends) = match case {
         Case::Alone | Case::Mixed | Case::Detected | Case::Escaped => {
             ("Answer", Some("finished"), 1, 2)
         }
         Case::HiddenId | Case::Thinking => ("LocalPolicyBlock", None, 0, 1),
+        Case::Changed | Case::Interrupted => ("Answer", Some("finished"), 2, 3),
+        Case::DistinctUntilLimit => ("Limit", None, 3, 3),
         Case::Repeated => ("LocalPolicyBlock", None, 2, 2),
     };
     let first = Some(("go".into(), Delivery::Immediate));
@@ -181,11 +197,24 @@ async fn exercise(format: Format, case: Case) {
         .map(|i| (format!("bad_{i}"), Outcome::Blocked))
         .collect();
     if mixed {
-        expected.push(("clean".into(), Outcome::Done));
+        expected.insert(1, ("clean".into(), Outcome::Done));
     }
     assert_eq!(outcomes, expected);
     let journal = fs::read_to_string(&path).unwrap();
     assert!(!journal.contains("private-782") && !journal.contains("spring882"));
+    let category = match case {
+        Case::Detected | Case::Escaped => "secret pattern",
+        _ => "configured secret",
+    };
+    if !immutable {
+        assert!(journal.contains(category));
+        let requests = model.requests.lock().unwrap();
+        assert!(
+            std::str::from_utf8(&requests[1].bytes)
+                .unwrap()
+                .contains(category)
+        );
+    }
     if case == Case::Alone {
         // Restore exactly after Called, without the original masking configuration.
         let mut prefix = String::new();
@@ -324,7 +353,17 @@ scenario!(responses_immutable_thinking, Responses, Thinking);
 scenario!(messages_policy_limit, Messages, Repeated);
 scenario!(responses_policy_limit, Responses, Repeated);
 
-fn check_pair(format: Format, request: &Wire, index: usize, mixed: bool) {
+scenario!(messages_changed_arguments, Messages, Changed);
+scenario!(responses_changed_arguments, Responses, Changed);
+scenario!(
+    distinct_refusals_obey_turn_budget,
+    Messages,
+    DistinctUntilLimit
+);
+scenario!(success_resets_repetition, Messages, Interrupted);
+
+fn check_pair(format: Format, request: &Wire, index: usize, first_mixed: bool) {
+    let mixed = first_mixed && index == 0;
     let body: Value = serde_json::from_slice(&request.bytes).unwrap();
     let id = format!("bad_{index}");
     let count = if mixed { 2 } else { 1 };
@@ -358,7 +397,7 @@ fn check_pair(format: Format, request: &Wire, index: usize, mixed: bool) {
         }
         Format::Responses => {
             let input = body["input"].as_array().unwrap();
-            let start = 1 + 2 * index;
+            let start = 1 + 2 * index + 2 * usize::from(first_mixed && index > 0);
             assert_eq!(input.len(), start + 2 * count);
             let call = &input[start];
             let result = &input[start + count];
@@ -423,12 +462,21 @@ async fn ambiguous_schema_fails_closed_before_the_first_send() {
 
 #[tokio::test]
 async fn consecutive_copies_of_private_session_instructions_also_stop_the_turn() {
+    private_copies(Case::Repeated, "LocalPolicyBlock", None, 2).await;
+}
+
+#[tokio::test]
+async fn changed_arguments_with_private_context_do_not_count_as_a_repeat() {
+    private_copies(Case::Changed, "Answer", Some("finished"), 3).await;
+}
+
+async fn private_copies(case: Case, why: &str, answer: Option<&str>, sends: usize) {
     let dir = tempfile::tempdir().unwrap();
     let (parts, model, counts) = fixture(
         &dir.path().join("chat"),
         Replies {
             format: Format::Messages,
-            case: Case::Repeated,
+            case,
             requests: Mutex::default(),
         },
         false,
@@ -457,11 +505,17 @@ async fn consecutive_copies_of_private_session_instructions_also_stop_the_turn()
     assert_eq!(
         next_action(&mut events).await,
         EventKind::Ended {
-            why: "LocalPolicyBlock".into(),
-            answer: None,
+            why: why.into(),
+            answer: answer.map(str::to_owned),
         }
     );
     live.close().await.unwrap();
     assert_eq!(counts.launches.load(SeqCst), 0);
-    assert_eq!(model.requests.lock().unwrap().len(), 2);
+    let requests = model.requests.lock().unwrap();
+    assert_eq!(requests.len(), sends);
+    assert!(
+        std::str::from_utf8(&requests[1].bytes)
+            .unwrap()
+            .contains("private session context")
+    );
 }

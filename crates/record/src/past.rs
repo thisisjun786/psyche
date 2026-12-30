@@ -7,7 +7,16 @@ use psys_outlets::{
     past::{By, GroupedStretch, Line, LineGroup, Past, Stretch, What},
 };
 use psys_types::*;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    sync::Arc,
+};
+
+mod outline;
+use outline::Journal;
+pub(super) use outline::Outlines;
+#[cfg(test)]
+mod tests;
 
 /// Arrival alone does not put queued words into a conversation.
 pub(super) fn placements(items: &[Item]) -> HashMap<MessageId, u64> {
@@ -71,11 +80,7 @@ pub(super) fn line_source(session: &str, seq: u64, part: usize, revision: u64) -
 /// wording, so it is lost too, and so is what another session made of that.
 /// A handoff clears a conversation only if no such reply went into it.
 /// The person's own words always stay.
-fn repeated(
-    key: &SessionKey,
-    journal: &crate::Validated,
-    fallen: &HashSet<SourceRef>,
-) -> Vec<SourceRef> {
+fn repeated(key: &SessionKey, journal: &Journal, fallen: &HashSet<SourceRef>) -> Vec<SourceRef> {
     let session = |name: &str| {
         let key = SessionKey {
             owner: key.owner.clone(),
@@ -172,7 +177,7 @@ fn repeated(
 }
 
 /// Follow lost lines through every session whose notes repeat them.
-fn spread(journals: &[(SessionKey, crate::Validated)], fallen: &mut HashSet<SourceRef>) {
+fn spread(journals: &[(SessionKey, Arc<Journal>)], fallen: &mut HashSet<SourceRef>) {
     if fallen.is_empty() {
         return;
     }
@@ -213,7 +218,7 @@ struct CallSite {
 
 fn stretches(
     key: &SessionKey,
-    journal: crate::Validated,
+    journal: Journal,
     fallen: &HashSet<SourceRef>,
     readable_through: &HashMap<String, u64>,
 ) -> Result<Vec<(GroupedStretch, At)>, Unsure> {
@@ -403,32 +408,50 @@ fn stretches(
         .collect())
 }
 
+/// The session a stretch belongs to, as [`stretches`] wrote it into the ID.
+fn session_of(source: &SourceRef) -> Option<&str> {
+    Some(source.id.strip_prefix("run/")?.rsplit_once('/')?.0)
+}
+
 impl Sessions {
-    fn read_past(&self, owner: &Owner) -> Result<Vec<(GroupedStretch, At)>, Unsure> {
-        let mut history = Vec::new();
-        let error = |e| Unsure(format!("cannot read session: {e:?}"));
-        let mut journals = Vec::new();
+    /// Every ended run without its words, or with `wanted` the sessions of those stretches in
+    /// full. Withdrawals and copies cross sessions, so both consult every journal's outline.
+    fn read_past(
+        &self,
+        owner: &Owner,
+        wanted: Option<&[SourceRef]>,
+    ) -> Result<Vec<(GroupedStretch, At)>, Unsure> {
+        let wanted: Option<HashSet<_>> =
+            wanted.map(|sources| sources.iter().filter_map(session_of).collect());
+        if wanted.as_ref().is_some_and(HashSet::is_empty) {
+            return Ok(vec![]);
+        }
+        let full = |key: &SessionKey| {
+            wanted
+                .as_ref()
+                .is_some_and(|w| w.contains(crate::identity(key).to_string().as_str()))
+        };
+        let journals = self
+            .outlined(owner, full)
+            .map_err(|e| Unsure(format!("cannot read session: {e:?}")))?;
         let mut fallen = HashSet::new();
         // Only trust copies covered by the same snapshots that supplied withdrawals.
         let mut readable_through = HashMap::new();
-        for key in self.keys(owner).map_err(error)? {
-            if let Ok(journal) = self.journal(&key) {
-                if let Some(last) = journal.items.last() {
-                    readable_through.insert(key.name.clone(), last.seq);
-                }
-                fallen.extend(withdrawals(&journal.items));
-                journals.push((key, journal));
+        for (key, journal) in &journals {
+            if let Some(last) = journal.last {
+                readable_through.insert(key.name.clone(), last);
             }
+            fallen.extend(withdrawals(&journal.items));
         }
         spread(&journals, &mut fallen);
+        let mut history = Vec::new();
         for (key, journal) in journals {
             // The agent wrote a delegated task and its result returns to the
             // conversation that asked. Neither is something the person said.
-            if matches!(journal.items.first().map(|i| &i.event),
-                Some(Entry::Opened(o)) if o.parent.is_some())
-            {
+            if journal.delegated || wanted.is_some() && !full(&key) {
                 continue;
             }
+            let journal = Arc::unwrap_or_clone(journal);
             if let Ok(runs) = stretches(&key, journal, &fallen, &readable_through) {
                 history.extend(runs);
             }
@@ -448,7 +471,7 @@ impl Past for Sessions {
     ) -> BoxFuture<'a, Result<Vec<(SourceRef, At)>, Unsure>> {
         Box::pin(async move {
             Ok(self
-                .read_past(owner)?
+                .read_past(owner, None)?
                 .into_iter()
                 .map(|(s, at)| (s.stretch.source, at))
                 .collect())
@@ -461,7 +484,7 @@ impl Past for Sessions {
     ) -> BoxFuture<'a, Result<Option<Stretch>, Unsure>> {
         Box::pin(async move {
             Ok(self
-                .read_past(owner)?
+                .read_past(owner, Some(std::slice::from_ref(source)))?
                 .into_iter()
                 .map(|(s, _)| s.stretch)
                 .find(|s| &s.source == source))
@@ -489,7 +512,7 @@ impl Past for Sessions {
         Box::pin(async move {
             let wanted: HashSet<_> = sources.iter().collect();
             Ok(self
-                .read_past(owner)?
+                .read_past(owner, Some(sources))?
                 .into_iter()
                 .map(|(s, _)| s)
                 .filter(|s| wanted.contains(&s.stretch.source))

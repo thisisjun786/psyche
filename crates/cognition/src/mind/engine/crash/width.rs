@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod pages;
+mod reads;
 mod selective;
 use super::*;
 use crate::mind::{claim::Claim, recall::MemoryView};

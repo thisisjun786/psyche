@@ -651,4 +651,34 @@ fn stale_or_unreadable_answers_cannot_become_claims() {
     assert!(block(worker.next(&owner(), NOW)).is_err());
 }
 
+#[test]
+fn a_reply_to_any_other_request_is_refused_before_it_is_read() {
+    let (_dir, _seat, worker) = setup();
+    let (step, run) = ask(&worker);
+    assert_eq!(run.label, "form_draw");
+    let good = fixture::answer(&run);
+    let changes: [fn(&mut Private); 8] = [
+        |r| r.owner = Owner::new("app", "Ben", "agent").unwrap(),
+        |r| r.model.push('x'),
+        |r| r.effort = "high".into(),
+        |r| r.instructions.push('x'),
+        |r| r.input = r.input.replace("Oslo", "Rome"),
+        |r| r.shape.schema = Json("{}".into()),
+        |r| r.limits.turns += 1,
+        |r| r.limits.ms += 1,
+    ];
+    for (n, change) in changes.into_iter().enumerate() {
+        let mut other = run.clone();
+        change(&mut other);
+        assert_ne!(other, run, "change {n}");
+        let asked = [Asked {
+            run: &other,
+            answer: &good,
+        }];
+        let refused = worker.read(&step, &asked).unwrap_err();
+        assert_eq!(refused.0, "request changed", "change {n}");
+    }
+    assert_eq!(read(&worker, &step, &run, &good).len(), 3);
+}
+
 mod revisions;

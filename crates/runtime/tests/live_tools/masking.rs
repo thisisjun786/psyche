@@ -23,6 +23,7 @@ enum Case {
 struct Replies {
     format: Format,
     case: Case,
+    read_first: bool,
     requests: Mutex<Vec<Wire>>,
 }
 
@@ -111,7 +112,9 @@ impl Model for Replies {
                     args.to_string()
                 };
                 let blocked = call(&format!("bad_{turn}"), &raw);
-                if matches!(self.case, Case::Mixed | Case::Detected | Case::Escaped)
+                if self.read_first && turn == 0 {
+                    Box::new(Pieces([call("clean", ARGS), blocked, done].into_iter()))
+                } else if matches!(self.case, Case::Mixed | Case::Detected | Case::Escaped)
                     || (self.case == Case::Interrupted && turn == 0)
                 {
                     Box::new(Pieces([blocked, call("clean", ARGS), done].into_iter()))
@@ -139,6 +142,7 @@ async fn exercise(format: Format, case: Case) {
     let script = Replies {
         format,
         case,
+        read_first: false,
         requests: Mutex::default(),
     };
     let (mut parts, model, counts) = fixture(&path, script, false);
@@ -232,6 +236,7 @@ async fn exercise(format: Format, case: Case) {
         let script = Replies {
             format,
             case,
+            read_first: false,
             requests: Mutex::new(vec![model.requests.lock().unwrap()[0].clone()]),
         };
         let (mut parts, resumed, launches) = fixture(&cut, script, false);
@@ -432,6 +437,7 @@ async fn ambiguous_schema_fails_closed_before_the_first_send() {
     let script = Replies {
         format: Format::Messages,
         case: Case::Alone,
+        read_first: false,
         requests: Mutex::default(),
     };
     let (parts, model, counts) = fixture(&dir.path().join("chat"), script, false);
@@ -477,12 +483,15 @@ async fn changed_arguments_with_private_context_do_not_count_as_a_repeat() {
 }
 
 async fn private_copies(case: Case, why: &str, answer: Option<&str>, sends: usize) {
+    // A denial waiting behind an earlier read must keep its reason.
+    let read_first = case == Case::Changed;
     let dir = tempfile::tempdir().unwrap();
     let (parts, model, counts) = fixture(
         &dir.path().join("chat"),
         Replies {
             format: Format::Messages,
             case,
+            read_first,
             requests: Mutex::default(),
         },
         false,
@@ -499,6 +508,19 @@ async fn private_copies(case: Case, why: &str, answer: Option<&str>, sends: usiz
         .await
         .unwrap();
     let mut events = live.events();
+    if read_first {
+        assert!(matches!(
+            next_action(&mut events).await,
+            EventKind::ToolStarted { .. }
+        ));
+        assert_eq!(
+            next_action(&mut events).await,
+            EventKind::ToolEnded {
+                call_id: "clean".into(),
+                how: Outcome::Done,
+            }
+        );
+    }
     for index in 0..2 {
         assert_eq!(
             next_action(&mut events).await,
@@ -516,7 +538,7 @@ async fn private_copies(case: Case, why: &str, answer: Option<&str>, sends: usiz
         }
     );
     live.close().await.unwrap();
-    assert_eq!(counts.launches.load(SeqCst), 0);
+    assert_eq!(counts.launches.load(SeqCst), usize::from(read_first));
     let requests = model.requests.lock().unwrap();
     assert_eq!(requests.len(), sends);
     assert!(

@@ -117,18 +117,20 @@ impl Driver {
         )
     }
 
+    fn policy_denied(&self, act: u64) -> Result<bool, Error> {
+        Ok(self.session.items()?.iter().rev().any(|item| {
+            item.run == self.session.run()
+                && matches!(item.event, Entry::Loop(Input::PolicyDenied { id, .. }) if id == act)
+        }))
+    }
+
     // Only adjacent policy refusals count, independent of provider ids.
     fn repeated_refusal(&self, call: &Call) -> Result<bool, Error> {
         let Some(previous) = call.act.id.checked_sub(1) else {
             return Ok(false);
         };
         let (act, mark) = self.run.acts[previous as usize];
-        if mark != Mark::Blocked
-            || !self.session.items()?.iter().rev().any(|item| {
-                item.run == self.session.run()
-                    && matches!(item.event, Entry::Loop(Input::PolicyDenied { id, .. }) if id == previous)
-            })
-        {
+        if mark != Mark::Blocked || !self.policy_denied(previous)? {
             return Ok(false);
         }
         let (_, prior) = self.call(act)?;
@@ -390,7 +392,9 @@ impl Driver {
                         && let Some(text) = workers::cut_output(&self.session, a.id)
                     {
                         text
-                    } else if how == Outcome::Blocked && call.args == psys_record::MASKED_ARGUMENTS
+                    } else if how == Outcome::Blocked
+                        && (call.args == psys_record::MASKED_ARGUMENTS
+                            || self.policy_denied(a.id)?)
                     {
                         self.refusal_reason(&call)
                     } else {

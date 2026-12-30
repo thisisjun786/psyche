@@ -446,3 +446,34 @@ fn only_a_fact_that_says_so_or_holds_a_secret_is_kept_back() {
     // A plan is seen by onlookers, so a day still learns of everything nobody else knows.
     assert_eq!(alone(&s, reed), [&kept[..], &ordinary].concat());
 }
+
+#[test]
+fn a_plain_negation_or_two_secrets_side_by_side_keep_nothing_back() {
+    let mut s = setting();
+    let kept = [
+        "Has not told Kite about the letter.",
+        "Hasn\u{2019}t told Moss either.",
+        "Must never tell the crew.",
+        "Won't tell who broke the lamp.",
+    ];
+    let ordinary = [
+        "Can't tell the twins apart.",
+        "The sign doesn't tell when the ferry leaves.",
+        "Was not told about the new timetable.",
+        "Wasn't told either.",
+        "Could never tell port from starboard.",
+        // The end of one secret and the start of the other, but neither of them.
+        "At the old mill Reed owes nobody a favour.",
+    ];
+    let reed = s.cast.iter_mut().find(|p| p.id == "reed").unwrap();
+    reed.secrets = vec![
+        "Slept in the old mill.".into(),
+        "Reed owes Moss money.".into(),
+    ];
+    reed.knows = kept
+        .iter()
+        .chain(&ordinary)
+        .map(|k| k.to_string())
+        .collect();
+    assert_eq!(kept_back(&s, s.person("reed").unwrap()), kept);
+}

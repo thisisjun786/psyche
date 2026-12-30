@@ -370,8 +370,8 @@ pub(super) fn alone<'a>(setting: &'a Setting, who: &'a Character) -> Vec<&'a Str
 }
 
 /// Words by which a line of `knows` says of itself that it is not for others.
-/// `t told` stands for every `n't told`, since an apostrophe parts words.
-const KEPT: [&str; 34] = [
+/// Only telling someone counts: "can't tell" and "was not told" are ordinary.
+const KEPT: [&str; 43] = [
     "secret",
     "secrets",
     "secretly",
@@ -390,11 +390,20 @@ const KEPT: [&str; 34] = [
     "shame",
     "shameful",
     "never told",
-    "never tell",
-    "not told",
-    "not tell",
-    "t told",
-    "t tell",
+    "must never tell",
+    "must not tell",
+    "mustn't tell",
+    "will never tell",
+    "will not tell",
+    "won't tell",
+    "did not tell",
+    "didn't tell",
+    "has not told",
+    "hasn't told",
+    "have not told",
+    "haven't told",
+    "had not told",
+    "hadn't told",
     "told nobody",
     "told no one",
     "nobody knows",
@@ -412,9 +421,11 @@ const KEPT: [&str; 34] = [
 /// The part of [`alone`] to keep from others: what says so itself or holds part of a secret.
 /// That nobody else knows a thing yet does not make it private.
 pub(super) fn kept_back<'a>(setting: &'a Setting, who: &'a Character) -> Vec<&'a String> {
-    let secrets: Vec<_> = who.secrets.iter().map(String::as_str).collect();
+    // Each on its own: given together, the end of one and the start of the next also match.
+    let secrets = who.secrets.iter().map(String::as_str);
+    let marks: Vec<_> = secrets.chain(KEPT).collect();
     let mut kept = alone(setting, who);
-    kept.retain(|k| memory::holds(k, &secrets) || KEPT.iter().any(|w| memory::holds(k, &[w])));
+    kept.retain(|k| marks.iter().any(|mark| memory::holds(k, &[mark])));
     kept
 }
 

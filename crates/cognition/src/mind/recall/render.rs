@@ -785,11 +785,16 @@ impl Evidence {
 /// The best matching reply of the agent and its place in the order. One side
 /// of a change or a dispute must not be shown alone, and a statement that
 /// repeats a reply already shows it, so the next best reply counts then.
+///
+/// A request often shares more words with the question than its reply does.
+/// The long reply right after a matching request by the person therefore ranks
+/// with that request. A short one needs no more than its preview.
 fn asked(
     data: &Evidence,
     order: &[&Group],
     protected: &BTreeSet<&Ref>,
     agent: &str,
+    preview_chars: usize,
 ) -> Option<(usize, Ref)> {
     let sides: BTreeSet<_> = order
         .iter()
@@ -810,9 +815,24 @@ fn asked(
         let at = order.iter().position(|group| group.holds(&own));
         at.unwrap_or(order.len())
     };
+    let next = |line: &Said| {
+        let request = line.person
+            && !sides.contains(&line.source)
+            && !data.superseded(&Item::Said(line.source.clone()));
+        let place = line.place.checked_add(1).filter(|_| request)?;
+        data.lines.values().find(|next| {
+            next.session == line.session
+                && next.place == place
+                && next.text.chars().nth(preview_chars).is_some()
+                && open(next)
+        })
+    };
     order.iter().enumerate().find_map(|(at, group)| {
-        let lines = group.lines.iter().filter_map(|id| data.lines.get(id));
-        let line = lines.filter(open).min_by_key(rank)?;
+        let lines = || group.lines.iter().filter_map(|id| data.lines.get(id));
+        let own = lines().filter(open).map(|line| (rank(&line), line));
+        let after = lines().filter_map(|line| Some((rank(&line), next(line)?)));
+        // On a tie, the reply that matched or was cited itself comes first.
+        let (_, line) = own.chain(after).min_by_key(|(rank, _)| *rank)?;
         Some((at, line.source.clone()))
     })
 }
@@ -944,15 +964,17 @@ pub(super) fn select(
     let mut due = None;
     if query.limits.full_items > 0
         && wording::replied(query.question, agent)
-        && let Some((at, line)) = asked(data, &order, &protected, agent)
+        && let Some((at, line)) = asked(data, &order, &protected, agent, query.limits.preview_chars)
     {
-        // A statement drawn from the reply goes with it.
-        let better = at + usize::from(!order[at].claims.is_empty());
+        // A statement drawn from the reply, or the request before it, goes
+        // with it. That request also comes first among the long originals.
+        let request = order[at].claims.is_empty() && !order[at].holds(&Item::Said(line.clone()));
+        let better = at + usize::from(request || !order[at].claims.is_empty());
         pack.asked = Some(line);
         let better = better.max(linked);
         if let Some(long) = pack.answer(data, needs.iter().take(better).sum()) {
             passed = better;
-            due = long.then_some(at);
+            due = long.then_some(at + usize::from(request));
         }
     }
     for (index, &group) in order.iter().enumerate() {

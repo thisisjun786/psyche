@@ -73,6 +73,16 @@ The [workflow](.github/workflows/ci.yml) gives the full Checks and Toolbox comma
   cannot grant permission. Preserve the core's ability to stop work.
 - If a call ends without a receipt, establish what happened before retrying
   an external action. Cover the uncertain outcome in a test.
+- The safety floor ([0010](docs/decisions/0010-protect-the-act-not-the-tool.md)) and ordinary coding carry equal weight.
+  A false block, false mask or needless prompt on ordinary coding or everyday input is a release-blocking defect.
+- Use the narrowest protection that covers the harm. Never refuse startup, ban a folder, disable all tools
+  or block a whole tool when one path, call or value can be protected.
+- Automatic runtime masking is off by default. Only the owner brings back a rule.
+- Command readers and any masking rule prevent accidents. They do not contain hostile code. Use an explicit sandbox when
+  containment is wanted, and never chase obfuscated or theoretical parser bypasses at the expense of ordinary work.
+- Decline an automated or human safety finding unless it shows a realistic input that breaks the floor. Reply
+  `Declined: <reason>` naming the ordinary use a fix would harm, then resolve the thread. Do not add defensive code
+  or edge-case patches for theoretical bypasses. Ordinary bugs still get fixed.
 - Keep engine crates independent of `apps/psyche-core/`. The whole repository is AGPL-3.0-only with a
   commercial licence, so third-party dependencies must stay permissive, never GPL or AGPL
   ([0009](docs/decisions/0009-agpl-dual-license-and-cla.md)).

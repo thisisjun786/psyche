@@ -2,7 +2,7 @@
 
 [Documentation map](../README.md)
 
-This folder holds only constitutional boundary decisions (safety, withdrawal, core/product ownership, contract versioning, licensing). Feature specs and implementation criteria live in `.design-map/map.json`, crate READMEs, and issues. Product-specific LINA records live in LINA's repository.
+This folder holds only constitutional boundary decisions (safety, balance between safety and ordinary use, withdrawal, core/product ownership, contract versioning, licensing). Feature specs and implementation criteria live in `.design-map/map.json`, crate READMEs, and issues. Product-specific LINA records live in LINA's repository.
 
 | Record | Decision | Status |
 | --- | --- | --- |
@@ -15,11 +15,12 @@ This folder holds only constitutional boundary decisions (safety, withdrawal, co
 | [0007](0007-release-number-names-the-contract.md) | A release number says which contract it keeps, and counts releases | Accepted, not built |
 | [0008](0008-licence-boundary.md) | The core slot is MIT and Psyche Core is source-available | Superseded by 0009 |
 | [0009](0009-agpl-dual-license-and-cla.md) | All of Psyche is AGPL-3.0-only with a commercial licence, and contributors sign a CLA | Accepted |
+| [0010](0010-protect-the-act-not-the-tool.md) | Protect the one harmful act, and leave the tool and ordinary work alone | Accepted, partly built |
 
 ## Reading the safety records
 
-Records 0001–0005 define the quiet engineering floor every agent takes for granted. They are not the product's identity, selling point, or frontline prompt stance. The core enforces these boundaries underneath, so engine design, prompts, and product framing center on capable, natural agency and never turn guardrails or refusal into the agent's character.
+Record 0010 closes the safety floor at three items, turns automatic masking off by default and gives ordinary use equal weight. Records 0001–0005 define the quiet engineering floor every agent takes for granted. They are not the product's identity, selling point, or frontline prompt stance. The core enforces these boundaries underneath, so engine design, prompts, and product framing center on capable, natural agency and never turn guardrails or refusal into the agent's character.
 
 ## Adding a record
 
-Add a record only for durable boundary choices (safety, withdrawal, core/product ownership, contract versioning, licensing) that would be costly to reverse later. Keep feature specs and implementation criteria in `.design-map/map.json`, crate READMEs, and issues.
+Add a record only for durable boundary choices (safety, balance between safety and ordinary use, withdrawal, core/product ownership, contract versioning, licensing) that would be costly to reverse later. Keep feature specs and implementation criteria in `.design-map/map.json`, crate READMEs, and issues.

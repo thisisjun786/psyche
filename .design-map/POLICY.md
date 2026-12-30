@@ -4,7 +4,7 @@
 
 ## Rules
 
-1. **Constitutional ADRs only (`adr_mode: constitutional-only`):** `docs/decisions/` keeps only durable boundary records (safety, withdrawal, core/product ownership, contract versioning, licensing). Never add feature specs or routine design notes there.
+1. **Constitutional ADRs only (`adr_mode: constitutional-only`):** `docs/decisions/` keeps only durable boundary records (safety, balance between safety and ordinary use, withdrawal, core/product ownership, contract versioning, licensing). Never add feature specs or routine design notes there.
 2. **No long spec docs (`long_spec_docs: forbidden`):** Capture module mechanisms and cross-cutting guardrails in normalized `.design-map/map.json` cards within the strict length ceilings (`scene` <= 140, bullets <= 110, `current_gap` / decision lines <= 160).
 3. **Anti-shallow Pre-Code Gate & Issue Lifecycle:** Before implementing any mapped item:
    - Confirm `dialogue` is `aligned` (never implement while `dialogue: needed` or an open `gate` references the item).
@@ -16,3 +16,4 @@
 5. **Proof required for `verified` (never delete completed cards):** Close the tracking issue via `Closes #<n>` in the PR, keep the card permanently in `.design-map/map.json` as regression armor, and promote its status to `verified` only with `proof: { commit, checked_at, evidence }` citing a real commit SHA and passing verification output.
 6. **Zero drift:** Every Cargo workspace member in `Cargo.toml` must be covered by `engines[].live_paths`, and every `live_paths` entry must exist on disk. Feature PRs run `bash scripts/ci/check_design_map.sh` and leave `docs/DESIGN-MAP.md` to the publisher. CI builds and verifies a temporary summary. After a merge, the publisher runs `bash scripts/ci/check_design_map.sh --write-doc` on the latest `main` and submits only the generated summary for the required checks and review.
 7. **Fast local Rust builds:** Iterate with `cargo check -p <crate>` and targeted `cargo nextest run -p <crate>` (or `cargo test -p <crate>`) instead of full workspace rebuilds. Use `RUSTC_WRAPPER=sccache` locally when `sccache` is installed, and run full `cargo nextest run --locked --workspace` plus `cargo test --locked --workspace --doc` before pushing.
+8. **Two-sided safety cards:** A card that blocks, masks or asks names both the harm it stops and the ordinary work it must not touch, with a `(test)` for each. Fix the rule itself instead of adding patches for one syntax, bypass or false positive at a time. The floor is the closed list in [0010](../docs/decisions/0010-protect-the-act-not-the-tool.md).

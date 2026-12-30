@@ -40,6 +40,8 @@ pub(super) struct Driver {
     pub(super) summary: Option<compact::Summary>,
     pub(super) wake: Option<(Instant, u64)>,
     pub(super) answer: Option<String>,
+    /// Indexed by act id, never by a reusable provider call id.
+    pub(super) masked: HashMap<u64, refusal::MaskedCall>,
     pub(super) allowed: HashMap<u64, psys_permission::Allowed>,
     pub(super) projector: events::Projector,
     pub(super) published: u64,

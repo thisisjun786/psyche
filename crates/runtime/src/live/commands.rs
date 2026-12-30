@@ -65,6 +65,7 @@ impl Driver {
             self.run = Run::new(self.run.limits);
             self.active = false;
             self.answer = None;
+            self.masked.clear();
             self.allowed.clear();
             self.wake = None;
         }

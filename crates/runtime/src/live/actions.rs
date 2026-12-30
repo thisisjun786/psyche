@@ -10,7 +10,6 @@ mod dispatch;
 
 // No plug can have this name, since a plug's name is lower case.
 pub(super) const RUNNING: &str = "Icarus";
-const HIDDEN_CALL: &str = "Local policy detected a hidden value in the tool arguments. The tool was not run. Remove sensitive data and retry.";
 
 // A provider ID identifies only the currently unanswered proposal. A late
 // result can finish an older answer after a newer one has been recorded.
@@ -105,25 +104,54 @@ impl Driver {
             .find(|(_, c)| c.act == a)
             .ok_or(Error::Invalid("missing call"))
     }
-    // The journal drops the sensitive arguments. Compare the same policy and
-    // tool on adjacent proposals, independent of provider IDs and whitespace.
+    fn refusal_reason(&self, call: &Call) -> String {
+        let category = if call.args == psys_record::MASKED_ARGUMENTS {
+            self.masked
+                .get(&call.act.id)
+                .map_or("protected arguments", |m| m.category)
+        } else {
+            "private session context"
+        };
+        format!(
+            "Local policy blocked hidden data ({category}). The tool was not run. Remove the sensitive data from the arguments and retry."
+        )
+    }
+
+    fn policy_denied(&self, act: u64) -> Result<bool, Error> {
+        Ok(self.session.items()?.iter().rev().any(|item| {
+            item.run == self.session.run()
+                && matches!(
+                    item.event,
+                    Entry::Loop(Input::PolicyDenied { id, .. } | Input::PolicyBlocked { id, .. })
+                        if id == act
+                )
+        }))
+    }
+
+    // Only adjacent policy refusals count, independent of provider ids.
     fn repeated_refusal(&self, call: &Call) -> Result<bool, Error> {
         let Some(previous) = call.act.id.checked_sub(1) else {
             return Ok(false);
         };
         let (act, mark) = self.run.acts[previous as usize];
-        if mark != Mark::Blocked
-            || !self.session.items()?.iter().rev().any(|item| {
-                item.run == self.session.run()
-                    && matches!(item.event, Entry::Loop(Input::PolicyDenied { id, .. }) if id == previous)
-            })
-        {
+        if mark != Mark::Blocked || !self.policy_denied(previous)? {
             return Ok(false);
         }
         let (_, prior) = self.call(act)?;
-        Ok(prior.tool == call.tool
-            && (prior.args == psys_record::MASKED_ARGUMENTS)
-                == (call.args == psys_record::MASKED_ARGUMENTS))
+        if prior.tool != call.tool {
+            return Ok(false);
+        }
+        let masked = psys_record::MASKED_ARGUMENTS;
+        Ok(match (prior.args == masked, call.args == masked) {
+            // After revival two journal markers alone cannot prove equality.
+            (true, true) => self
+                .masked
+                .get(&previous)
+                .zip(self.masked.get(&call.act.id))
+                .is_some_and(|(a, b)| a == b),
+            (false, false) => refusal::signature(&prior.args) == refusal::signature(&call.args),
+            _ => false,
+        })
     }
 
     pub(super) async fn finished(&mut self, act: Act, result: ActResult) -> Result<(), Error> {
@@ -368,9 +396,11 @@ impl Driver {
                         && let Some(text) = workers::cut_output(&self.session, a.id)
                     {
                         text
-                    } else if how == Outcome::Blocked && call.args == psys_record::MASKED_ARGUMENTS
+                    } else if how == Outcome::Blocked
+                        && (call.args == psys_record::MASKED_ARGUMENTS
+                            || self.policy_denied(a.id)?)
                     {
-                        HIDDEN_CALL.into()
+                        self.refusal_reason(&call)
                     } else {
                         format!("{how:?}")
                     },

@@ -1,0 +1,8 @@
+{
+  "ref": "pillar/violation-routing-diagnostics #376",
+  "kind": "Scripted file-journal tests",
+  "date": "2026-12-30",
+  "finding": "Changing a file name after a masked call stopped both Messages and Responses. Both continue with the fix. Reformatting an identical call still stops on the second refusal. The journal and follow-up requests contain a category and omit the secret.",
+  "takeaway": "Compare arguments locally before masking. Report only fixed categories.",
+  "limit": "Masked signatures do not survive restart. The turn budget still applies. Tests use no live provider."
+}

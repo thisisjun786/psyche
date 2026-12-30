@@ -772,6 +772,17 @@
       ]
     },
     {
+      "id": "runtime-refusal-identity",
+      "kind": "changed",
+      "date": "2026-12-30",
+      "title": "Distinguish repaired arguments from a repeated privacy refusal",
+      "was": "The same tool and masking status could stop two different calls. Feedback gave no rule category.",
+      "now": "Compare normalized arguments before redaction. A saved marker still blocks execution but cannot establish a repeat after reopening.",
+      "item_ids": [
+        "pillar/violation-routing-diagnostics"
+      ]
+    },
+    {
       "id": "violation-routing-diagnostics",
       "kind": "decided",
       "date": "2026-12-28",

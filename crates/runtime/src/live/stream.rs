@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One model send. Only a matching terminal piece makes its blocks replayable.
+use super::refusal::{MaskedCall, mask_fields};
 use crate::host::outbound::Privacy;
 use psys_outlets::model::{Diagnostic, Model};
 use psys_outlets::usage;
@@ -26,6 +27,7 @@ pub(super) struct Attempt {
 }
 
 pub(super) struct Report {
+    pub masked: Vec<(usize, MaskedCall)>,
     pub receipt: Option<Receipt>,
     pub answer: Answer,
     pub text: String,
@@ -46,6 +48,7 @@ pub(super) fn now_ms() -> u64 {
 impl Attempt {
     pub async fn send(mut self, cancel: Cancel, mut preview: impl FnMut(String) + Send) -> Report {
         let mut report = Report {
+            masked: vec![],
             receipt: None,
             answer: Answer {
                 blocks: vec![],
@@ -161,7 +164,7 @@ impl Attempt {
         // Mask editable fields before checking immutable metadata. The journal
         // then checks the exact representation used for dispatch and revival.
         let blocks = &mut report.answer.blocks;
-        if psys_record::mask_received_fields(blocks, &self.hidden).is_none()
+        if mask_fields(blocks, &self.hidden, &mut report.masked).is_none()
             || privacy.received(blocks).is_err()
         {
             blocks.clear();

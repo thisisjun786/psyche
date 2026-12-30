@@ -296,6 +296,7 @@ impl Driver {
                 }
                 _ => None,
             }),
+            masked: Default::default(),
             allowed: Default::default(),
             projector: Default::default(),
             // Opening publishes the entire history once, including any stop

@@ -1727,11 +1727,11 @@ fn possible_possessive(text: &str) -> bool {
     !rest.starts_with(['{', '['])
 }
 
-// An operator may lead the next line. A YAML item starts a sibling,
+// An operator or tagged template may lead the next line. A YAML item starts a sibling,
 // even though its dash also looks like a subtraction operator.
 static EXPRESSION_CONTINUATION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"\A{}(?:[?.!<>=+*/%&|^(\[-]|\\\r?\n|\b(?:if|else|or|and|is|not|in|instanceof)\b)",
+        r"\A{}(?:[`?.!<>=+*/%&|^(\[-]|\\\r?\n|\b(?:if|else|or|and|is|not|in|instanceof)\b)",
         *JS_GAP
     ))
     .unwrap()

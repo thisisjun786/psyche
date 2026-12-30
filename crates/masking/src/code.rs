@@ -313,7 +313,8 @@ static FIELD: LazyLock<Regex> = LazyLock::new(|| {
 // A line break after a call or member may precede another operator.
 // Keep the value until the same expression scanner sees a real boundary.
 pub(super) fn pending(text: &str) -> usize {
-    static START: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A[A-Za-z_]+[.(\[]").unwrap());
+    static START: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\A[A-Za-z_]+(?:[.(\[]|[ \t]*[\r\n`])").unwrap());
     if !text.contains(['=', ':']) {
         return text.len();
     }
@@ -351,7 +352,7 @@ pub(super) fn literals(
 ) {
     static EXPRESSION: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r#"\A{PATH}(?:::{IDENT})*(?:\[[^\]\r\n]+\])?(?:\(|(?:\s|\\[rnt])*(?:\+|&&|\|\||\?\?)|(?:\s|\\[rnt])+(?:if|or|and)[ \t])"#
+            r#"\A{PATH}(?:::{IDENT})*(?:\[[^\]\r\n]+\])?(?:\(|(?:\s|\\[rnt])*(?:`|\+|&&|\|\||\?\?)|(?:\s|\\[rnt])+(?:if|or|and)[ \t])"#
         ))
         .unwrap()
     });

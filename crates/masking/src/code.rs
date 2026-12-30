@@ -40,6 +40,37 @@ fn argument(before: &str) -> bool {
     false
 }
 
+fn first_word(rest: &str) -> &str {
+    rest.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .next()
+        .unwrap()
+}
+
+fn constant(word: &str) -> bool {
+    matches!(word, "True" | "False" | "None" | "null" | "true" | "false")
+}
+
+// A forwarded parameter, typed constant or variable can be the first
+// operand of a longer expression. Keep its suffix for the boundary check.
+fn simple_tail<'a>(name: &str, separator: &str, rest: &'a str) -> Option<&'a str> {
+    if !separator.contains('=') {
+        return None;
+    }
+    if rest.starts_with('$') {
+        return super::VARIABLE.find(rest).map(|m| &rest[m.end()..]);
+    }
+    let symbol = first_word(rest);
+    if symbol.is_empty() {
+        return None;
+    }
+    ((separator.contains(':') && constant(symbol))
+        || (separator.contains([' ', '\t'])
+            && name
+                .rsplit_once('.')
+                .is_some_and(|(_, member)| member == symbol)))
+    .then_some(&rest[symbol.len()..])
+}
+
 // The raw scan also sees escaped newlines and quotes in tool arguments.
 // The decoded string goes through the same checks again.
 pub(super) fn reference(text: &str, name: Match, start: usize) -> bool {
@@ -67,11 +98,17 @@ pub(super) fn reference(text: &str, name: Match, start: usize) -> bool {
     let before = text[..name.start()].trim_end_matches([' ', '\t']);
     let separator = &text[name.end()..start];
     let rest = &text[start..];
-    if rest.starts_with('$')
-        && let Some((variable, _)) = rest.split_once(r"\n")
-        && super::variable(variable)
-    {
-        return true;
+    if let Some(suffix) = simple_tail(name.as_str(), separator, rest) {
+        let end = suffix.trim_start_matches([' ', '\t']);
+        if end.starts_with(['\r', '\n']) || end.starts_with(r"\n") || end.starts_with(r"\r") {
+            return !super::EXPRESSION_CONTINUATION.is_match(after_space(end));
+        }
+        if end.is_empty()
+            || end.starts_with([';', '"'])
+            || (separator.contains(':') && end.starts_with([',', ')']))
+        {
+            return true;
+        }
     }
     let container = before.trim_end_matches(['"', '\'', '\\']).trim_end();
     let argument = argument(before);
@@ -79,32 +116,16 @@ pub(super) fn reference(text: &str, name: Match, start: usize) -> bool {
         return true;
     }
     // A keyword argument can forward the parameter with the same name.
-    let word = rest
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-        .next()
-        .unwrap();
+    let word = first_word(rest);
     let typed = separator.contains(':') && separator.contains('=');
     if !word.is_empty() && separator.contains('=') {
         let end = rest[word.len()..].trim_start_matches([' ', '\t']);
-        let constant = matches!(word, "True" | "False" | "None" | "null" | "true" | "false");
-        if typed && constant && (end.is_empty() || end.starts_with([',', ')', ';', '"', '\n'])) {
-            return true;
-        }
         if argument
             && end.starts_with([',', ')'])
-            && (constant
+            && (constant(word)
                 || word == name.as_str()
                 || (word.bytes().all(|b| b.is_ascii_alphabetic() || b == b'_')
                     && Field::of(word).is_some_and(|field| field.label == Label::Secret)))
-        {
-            return true;
-        }
-        if separator.contains([' ', '\t'])
-            && name
-                .as_str()
-                .rsplit_once('.')
-                .is_some_and(|(_, member)| member == word)
-            && (end.is_empty() || end.starts_with([';', '\n', '"']))
         {
             return true;
         }
@@ -293,12 +314,16 @@ static FIELD: LazyLock<Regex> = LazyLock::new(|| {
 // Keep the value until the same expression scanner sees a real boundary.
 pub(super) fn pending(text: &str) -> usize {
     static START: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A[A-Za-z_]+[.(\[]").unwrap());
-    if !text.contains(['=', ':']) || !text.contains(['.', '(', '[']) {
+    if !text.contains(['=', ':']) {
         return text.len();
     }
     for caps in FIELD.captures_iter(text) {
         let start = caps.get(0).unwrap().end();
-        if !START.is_match(&text[start..]) || Field::of(&caps["key"]).is_none() {
+        let key = caps.name("key").unwrap();
+        if (!START.is_match(&text[start..])
+            && simple_tail(key.as_str(), &text[key.end()..start], &text[start..]).is_none())
+            || Field::of(key.as_str()).is_none()
+        {
             continue;
         }
         let Some(end) = expression_end(text, start, false, &mut Default::default()) else {
@@ -379,6 +404,8 @@ pub(super) fn literals(
             assignment && TUPLE.is_match(rest) && !argument(text[..name.start()].trim_end());
         let expression = tuple
             || EXPRESSION.is_match(rest)
+            || simple_tail(name.as_str(), &text[name.end()..start], rest)
+                .is_some_and(|tail| super::EXPRESSION_CONTINUATION.is_match(after_space(tail)))
             || MEMBER.find(rest).is_some_and(|member| {
                 let tail = &rest[member.end()..];
                 (tail.starts_with(char::is_whitespace) || tail.starts_with(r"\n"))

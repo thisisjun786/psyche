@@ -1405,15 +1405,16 @@ fn template(text: &str) -> bool {
         })
 }
 
+static VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
+    let id = r"[A-Za-z_][A-Za-z_0-9]*";
+    Regex::new(&format!(
+        r"\A\$(?:{id}(?:(?:->|/\.?|:){id})*|\{{(?:{id}(?:\.{id})*|[0-9])(?::-)?\}}|\{{\{{\s*{id}(?:\.{id})*\s*\}}\}}|[0-9@]|\({id}(?:[ \t]+[-./A-Za-z_0-9]+)*\)?)"
+    ))
+    .unwrap()
+});
+
 fn variable(value: &str) -> bool {
-    static VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
-        let id = r"[A-Za-z_][A-Za-z_0-9]*";
-        Regex::new(&format!(
-            r"\A\$(?:{id}(?:(?:->|/\.?|:){id})*|\{{(?:{id}(?:\.{id})*|[0-9])(?::-)?\}}|\{{\{{\s*{id}(?:\.{id})*\s*\}}\}}|[0-9@]|\({id}(?:[ \t]+[-./A-Za-z_0-9]+)*\)?)\z"
-        ))
-        .unwrap()
-    });
-    VARIABLE.is_match(value)
+    VARIABLE.find(value).is_some_and(|m| m.end() == value.len())
 }
 
 fn is_safe_value(value: &str, password: bool) -> bool {

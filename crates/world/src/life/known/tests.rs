@@ -115,6 +115,7 @@ fn retelling_keeps_the_original_time_but_only_the_tellers_version() {
                     }],
                 ),
             ],
+            proposed: vec![],
         }),
     );
     let items = &life.known["kite"];
@@ -186,6 +187,7 @@ fn a_day_keeps_its_own_verdicts_meetings_and_words_until_the_next_waking() {
             what: Some("They spoke.".into()),
             agreed: vec![],
             sides: vec![side("fern", "The spring broke."), side("kite", "I slept.")],
+            proposed: vec![],
         }),
     );
     let fern = &life.today["fern"];
@@ -278,6 +280,7 @@ fn shared_changes_reach_only_the_other_partners() {
             trail: vec![],
             changed: 0,
             set: 0,
+            by: None,
         },
     );
     teach(
@@ -476,4 +479,89 @@ fn a_plain_negation_or_two_secrets_side_by_side_keep_nothing_back() {
         .map(|k| k.to_string())
         .collect();
     assert_eq!(kept_back(&s, s.person("reed").unwrap()), kept);
+}
+
+#[test]
+fn a_talk_stays_known_for_as_long_as_what_it_left_is_open() {
+    let s = setting();
+    let night = |life: &mut Life, day: u64| {
+        let sleep = Sleep {
+            agent: "fern".into(),
+            day: day.try_into().unwrap(),
+            at: at(day, 23, 0),
+            next_wake: at(day + 1, 7, 0),
+            went: vec![],
+            summary: Some("Swept the shop.".into()),
+            post: None,
+            matters: vec![],
+        };
+        teach(life, at(day, 23, 0), Body::Sleep(sleep));
+    };
+    let talk = |life: &mut Life, hour: u64, what: &str| {
+        let item = Known {
+            how: How::Met,
+            with: vec!["kite".into()],
+            ..Known::direct(life.seq + 1, at(0, hour, 0), what)
+        };
+        life.known.entry("fern".into()).or_default().push(item);
+        life.seq += 1;
+        life.seq
+    };
+    let mut life = Life::default();
+    let promised = talk(&mut life, 9, "Kite will write by five tomorrow.");
+    let owed = talk(&mut life, 10, "Fern asked for the ladder back.");
+    let idle = talk(&mut life, 11, "They spoke of the fog.");
+    let agreement = Plan {
+        agents: vec!["fern".into(), "kite".into()],
+        by: None,
+        aim: "Kite writes to Fern.".into(),
+        written: Some(at(0, 9, 0)),
+        worded: None,
+        next: None,
+        state: PlanState::Open,
+        kept: vec![],
+        unanswered: None,
+        ended: None,
+        trail: vec![promised],
+        changed: 0,
+        set: 0,
+    };
+    life.plans.insert("p".into(), agreement);
+    let matter = Matter {
+        of: "fern".into(),
+        toward: "kite".into(),
+        text: "The ladder is still out.".into(),
+        opened: owed,
+        settled: None,
+    };
+    life.matters.insert("m".into(), matter);
+    let shown = |life: &Life| -> Vec<Seq> {
+        let all = recent(life, "fern").into_iter();
+        all.filter(|k| k.how == How::Met).map(|k| k.seq).collect()
+    };
+    for day in 0..2 {
+        night(&mut life, day);
+        assert_eq!(shown(&life), [promised, owed, idle]);
+    }
+    // From the third day on only what binds someone is left, however many days go by.
+    for day in 2..200 {
+        night(&mut life, day);
+        assert_eq!(shown(&life), [promised, owed], "day {day}");
+        assert!(recent(&life, "fern").len() <= LIMIT);
+    }
+    let all = brief(&s, &life, "fern")["recent"].clone();
+    assert_eq!(all[0]["what"], "Kite will write by five tomorrow.");
+    // Kept, let go or settled, it fades like any other talk.
+    for state in [
+        PlanState::Done,
+        PlanState::Dropped,
+        PlanState::Failed,
+        PlanState::Proposed,
+    ] {
+        let mut over = life.clone();
+        over.plans.get_mut("p").unwrap().state = state;
+        assert_eq!(shown(&over), [owed]);
+        over.matters.get_mut("m").unwrap().settled = Some(99);
+        assert!(shown(&over).is_empty());
+    }
 }

@@ -562,6 +562,7 @@ fn close(sim: &mut Sim, open: &Open, now: Ms, agreed: Vec<Offer>) -> String {
             what: None,
             agreed,
             sides: vec![],
+            proposed: vec![],
         }),
     );
     sim.life.meeting = None;
@@ -677,6 +678,7 @@ fn a_completed_meeting_reopens_what_is_left_of_the_day() {
         what: Some("They spoke.".into()),
         agreed: vec![],
         sides: vec![side("fern"), side("kite")],
+        proposed: vec![],
     });
     early.commit(&due, close.clone());
     early.life.meeting = None;
@@ -748,6 +750,7 @@ fn agreement() -> (Sim, String) {
         over: false,
         aim: "Draw a map.".into(),
         next: Some(date(t)),
+        basis: None,
     });
     let words = |offer, answer| {
         Some(Words {
@@ -1403,6 +1406,7 @@ fn moving_then_dropping_changes_the_other_schedule() {
             trail: vec![sim.life.seq],
             changed: 0,
             set: 0,
+            by: None,
         },
     );
     let moved = at(0, 17, 0);

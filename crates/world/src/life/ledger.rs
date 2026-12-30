@@ -458,6 +458,23 @@ pub struct Offer {
     /// Let go of `plan` together.
     #[serde(default)]
     pub over: bool,
+    /// Set when it was read from the lines of a talk with a guest, who has no other way to offer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis: Option<Basis>,
+}
+
+/// The lines an offer in a guest's talk rests on. Taking one of them back takes the offer too.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Basis {
+    /// Who put it forward. Code takes it from the line, never from a model's account.
+    pub by: AgentId,
+    /// The turn in which it was put forward, or in which an earlier one was settled.
+    pub line: u32,
+    /// The turn in which the other said yes. A promise binds its speaker without one.
+    pub yes: Option<u32>,
+    /// It ended because it was done, not because it was let go.
+    #[serde(default)]
+    pub kept: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -477,6 +494,9 @@ pub struct Close {
     pub what: Option<String>,
     /// From the turns, by code.
     pub agreed: Vec<Offer>,
+    /// What one of them put forward in a talk with a guest and the other has not accepted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proposed: Vec<Offer>,
     pub sides: Vec<Side>,
 }
 
@@ -603,6 +623,8 @@ pub struct Life {
     pub known: BTreeMap<AgentId, Vec<Known>>,
     /// `known`: each character's day since they last woke.
     pub today: BTreeMap<AgentId, Today>,
+    /// `known`: what each speaker, the outer key, told each other person in their last talks.
+    pub told: BTreeMap<AgentId, BTreeMap<AgentId, Vec<Told>>>,
     /// `known`: every waking of each character so far.
     pub woke: BTreeMap<AgentId, Vec<Ms>>,
     /// `post`
@@ -648,6 +670,10 @@ pub struct Running {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Plan {
     pub agents: Vec<AgentId>,
+    /// Who put it forward, for one that came out of a talk with a guest. The guest comes and
+    /// goes, so it holds no dated step.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<AgentId>,
     /// As it was written. What anyone reads later is `told`.
     pub aim: String,
     /// When, unless it stood from the start.
@@ -676,6 +702,8 @@ pub struct Plan {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlanState {
+    /// One of them put it forward and the other has not said yes. It binds nobody.
+    Proposed,
     Open,
     /// The next step fell into a gap. Nobody broke it. It needs a new date.
     Held,
@@ -703,6 +731,13 @@ pub struct Today {
     /// The day's chats and meetings as this character knows them.
     pub meetings: Vec<Known>,
     /// What they said about their own life. Bedtime must not contradict it.
+    pub told: Vec<String>,
+}
+
+/// What a character said of themselves and settled in one talk, in their own notes.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Told {
+    pub at: Ms,
     pub told: Vec<String>,
 }
 

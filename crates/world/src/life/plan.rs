@@ -23,6 +23,7 @@ impl Plan {
     ) -> Self {
         Self {
             agents,
+            by: None,
             aim: aim.into(),
             written: origin.map(|o| o.1),
             next,
@@ -69,6 +70,14 @@ impl Plan {
             && self.agents.iter().any(|a| a == agent)
     }
 
+    /// Whether it has ended, however it did.
+    pub(super) fn over(&self) -> bool {
+        matches!(
+            self.state,
+            PlanState::Done | PlanState::Failed | PlanState::Dropped
+        )
+    }
+
     fn touch(&mut self, seq: Seq) {
         if self.trail.last() != Some(&seq) {
             self.trail.push(seq);
@@ -81,6 +90,55 @@ impl Plan {
         self.next = None;
         self.unanswered = None;
     }
+}
+
+/// What two people put forward or agreed on in talks with a guest and have not settled.
+pub(super) fn between<'a>(
+    life: &'a Life,
+    [a, b]: &[AgentId; 2],
+) -> impl Iterator<Item = (&'a PlanId, &'a Plan)> {
+    let (a, b) = (a.clone(), b.clone());
+    life.plans.iter().filter(move |(_, p)| {
+        p.by.is_some() && !p.over() && p.agents.contains(&a) && p.agents.contains(&b)
+    })
+}
+
+/// Records what came of a talk with a guest. An offer that was accepted keeps who made it.
+fn settle(
+    life: &mut Life,
+    id: PlanId,
+    agents: &[AgentId],
+    offer: &Offer,
+    (seq, close): (Seq, &Close),
+    accepted: bool,
+) {
+    let Some(basis) = &offer.basis else { return };
+    if offer.plan.is_none() {
+        let origin = Some((seq, close.at));
+        let mut plan = Plan::open(agents.to_vec(), &offer.aim, None, origin, close.until);
+        plan.by = Some(basis.by.clone());
+        if !accepted {
+            plan.state = PlanState::Proposed;
+        }
+        life.plans.insert(id, plan);
+        return;
+    }
+    let ours = |p: &&mut Plan| !p.over() && agents.iter().all(|a| p.agents.contains(a));
+    let Some(plan) = life.plans.get_mut(&id).filter(ours) else {
+        return;
+    };
+    if !offer.over {
+        plan.state = PlanState::Open;
+    } else if plan.state == PlanState::Proposed {
+        // It never stood, so its end is no news to anyone.
+        life.plans.remove(&id);
+        return;
+    } else if basis.kept {
+        plan.end(PlanState::Done, "It was done.");
+    } else {
+        plan.end(PlanState::Dropped, "It no longer stands between them.");
+    }
+    plan.touch(seq);
 }
 
 pub(super) fn start(life: &mut Life, setting: &Setting) {
@@ -240,7 +298,17 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 })
                 .unwrap_or_else(|| close.sides.iter().map(|s| s.agent.clone()).collect());
             if agents.len() == 2 {
+                for (n, offer) in meet::proposed(before, close) {
+                    let id = format!("{}#open{n}", entry.key);
+                    settle(life, id, &agents, &offer, (entry.seq, close), false);
+                }
                 for (n, offer) in meet::standing(setting, before, close) {
+                    if offer.basis.is_some() {
+                        let new = || format!("{}#{n}", entry.key);
+                        let id = offer.plan.clone().unwrap_or_else(new);
+                        settle(life, id, &agents, &offer, (entry.seq, close), true);
+                        continue;
+                    }
                     if let Some(id) = &offer.plan {
                         let shared = |p: &&mut Plan| agents.iter().all(|a| p.active_for(a));
                         if let Some(plan) = life.plans.get_mut(id).filter(shared) {

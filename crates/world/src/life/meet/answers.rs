@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::{
     draw::{draft::parse, memory},
-    life::{ask, bond, known, ledger::*},
+    life::{ask, bond, known, ledger::*, plan},
 };
 use psys_outlets::run::{Asked, WorkerError};
 use serde_json::Value;
@@ -64,7 +64,95 @@ fn offer(setting: &Setting, life: &Life, r: &Running, v: &Value) -> Option<Offer
         aim,
         next,
         over,
+        basis: None,
     })
+}
+
+/// What the witness of a guest's talk read from its lines: what stands, and what is only put
+/// forward. The model names lines, and code takes from them who offered and who said yes.
+pub(super) fn terms(
+    setting: &Setting,
+    life: &Life,
+    r: &Running,
+    one: &Asked<'_>,
+) -> Result<(Vec<Offer>, Vec<Offer>), WorkerError> {
+    const NEW: usize = 8;
+    let v: Value = parse(&one.answer.0)?;
+    let terms = &v["terms"];
+    let pair = &r.open.encounter.agents;
+    let speaker = |n: &Value| {
+        let n = u32::try_from(n.as_u64()?).ok()?;
+        let turn = r.turns.iter().find(|t| t.n == n)?;
+        let words = turn.words.as_ref()?;
+        (!words.say.trim().is_empty() || words.does.is_some()).then_some((n, &turn.agent))
+    };
+    let held: Vec<_> = plan::between(life, pair).collect();
+    let (mut agreed, mut proposed) = (vec![], vec![]);
+    let mut named = BTreeSet::new();
+    for item in items(&terms["held"]) {
+        let found = held.iter().find(|(id, _)| item["plan"] == id.as_str());
+        let Some((&(id, plan), (line, agent))) = found.zip(speaker(&item["line"])) else {
+            continue;
+        };
+        let Some(by) = plan.by.clone() else { continue };
+        let now = item["now"].as_str().unwrap_or_default();
+        let accepts = now == "agreed" && plan.state == PlanState::Proposed && *agent != by;
+        let kept = now == "kept";
+        if !(accepts || kept || now == "over") || !named.insert(id) {
+            continue;
+        }
+        agreed.push(Offer {
+            plan: Some(id.clone()),
+            aim: plan.told(setting),
+            next: None,
+            over: !accepts,
+            basis: Some(Basis {
+                by,
+                line,
+                yes: accepts.then_some(line),
+                kept,
+            }),
+        });
+    }
+    // Nobody reads a secret here that was not said aloud. Still, a note that lasts holds none.
+    let secrets: Vec<_> = pair
+        .iter()
+        .filter_map(|id| setting.person(id))
+        .flat_map(|p| p.secrets.iter().map(String::as_str))
+        .collect();
+    let mut aims: BTreeSet<_> = held
+        .iter()
+        .filter(|(id, _)| !named.contains(id))
+        .map(|(_, p)| p.aim.clone())
+        .collect();
+    for item in items(&terms["new"]) {
+        let Some((line, by)) = speaker(&item["line"]) else {
+            continue;
+        };
+        let aim = text(&item["what"]).map(|t| ask::undated(&t));
+        let Some(aim) = aim.filter(|t| !t.trim().is_empty() && !memory::holds(t, &secrets)) else {
+            continue;
+        };
+        if agreed.len() + proposed.len() == NEW + named.len() || !aims.insert(aim.clone()) {
+            continue;
+        }
+        let yes = speaker(&item["yes"]).filter(|(n, agent)| *n > line && *agent != by);
+        let stands = yes.is_some() || item["promise"] == true;
+        let offer = Offer {
+            plan: None,
+            aim,
+            next: None,
+            over: false,
+            basis: Some(Basis {
+                by: by.clone(),
+                line,
+                yes: yes.map(|(n, _)| n),
+                kept: false,
+            }),
+        };
+        if stands { &mut agreed } else { &mut proposed }.push(offer);
+    }
+    Ok((agreed, proposed))
 }
 
 fn outstanding<'a>(turns: &'a [Turn], agent: &str, n: u32) -> Option<&'a Offer> {
@@ -191,7 +279,29 @@ fn quotes(note: &str, turns: &[Turn]) -> bool {
     said.iter().any(whole) || memory::copied(&note.into(), &said, &[])
 }
 
+/// Whether a note of what someone said holds something they keep to themselves and that neither
+/// of the two said aloud. Read again before the next talk, it would pass for told.
+fn unsaid(setting: &Setting, r: &Running, agent: &str, note: &str) -> bool {
+    let Some(person) = setting.person(agent) else {
+        return false;
+    };
+    let words = r.turns.iter().filter_map(|t| t.words.as_ref());
+    let said: Vec<_> = words
+        .flat_map(|w| [Some(w.say.as_str()), w.does.as_deref()])
+        .flatten()
+        .collect();
+    let mut kept = person
+        .secrets
+        .iter()
+        .chain(known::kept_back(setting, person));
+    kept.any(|k| {
+        let part = [k.as_str()];
+        memory::holds(note, &part) && !said.iter().any(|line| memory::holds(line, &part))
+    })
+}
+
 pub(super) fn side(
+    setting: &Setting,
     life: &Life,
     r: &Running,
     index: usize,
@@ -231,7 +341,10 @@ pub(super) fn side(
     Ok(Side {
         agent: agent.clone(),
         manner: text(&v["manner"]).filter(|t| bond::text_ok(t) && !quotes(t, &r.turns)),
-        told: items(&v["told"]).filter_map(text).collect(),
+        told: items(&v["told"])
+            .filter_map(text)
+            .filter(|note| !unsaid(setting, r, agent, note))
+            .collect(),
         heard,
         matters,
     })

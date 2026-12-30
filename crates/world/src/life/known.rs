@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What each character knows, how, and since when.
-use super::{Entry, ledger::*};
+use super::{Entry, ledger::*, meet};
 use crate::draw::memory;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -213,10 +213,10 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
         Body::Rethink(r) => changes(setting, before, seq, (&r.agent, r.at, &r.plans), add),
         Body::Turn(_) | Body::Open(_) | Body::Gap(_) => {}
     }
-    day_so_far(life, entry);
+    day_so_far(life, before, setting, entry);
 }
 
-fn day_so_far(life: &mut Life, entry: &Entry<'_>) {
+fn day_so_far(life: &mut Life, before: &Life, setting: &Setting, entry: &Entry<'_>) {
     match entry.body {
         Body::Wake(wake) => {
             life.today.insert(wake.agent.clone(), Today::default());
@@ -247,10 +247,73 @@ fn day_so_far(life: &mut Life, entry: &Entry<'_>) {
                     let day = life.today.entry(side.agent.clone()).or_default();
                     day.told.extend_from_slice(&side.told);
                 }
+                remember_told(life, before, setting, close);
             }
         }
         _ => {}
     }
+}
+
+/// Keeps what each said for their next talk with the same person, and with nobody else.
+fn remember_told(life: &mut Life, before: &Life, setting: &Setting, close: &Close) {
+    const TALKS: usize = 3;
+    let running = before.meeting.as_ref();
+    let Some(r) = running.filter(|r| r.open.meeting == close.meeting) else {
+        return;
+    };
+    // The notes may hold what a line said that was taken back since. It leaves a gap, or a talk
+    // that has not come to its end.
+    let ended = matches!(meet::due(setting, before), Some(Due::Close { .. }));
+    if !ended || r.turns.iter().zip(1..).any(|(t, n)| t.n != n) {
+        return;
+    }
+    let [a, b] = &r.open.encounter.agents;
+    for side in close.sides.iter().filter(|s| !s.told.is_empty()) {
+        let other = if side.agent == *a { b } else { a };
+        let from = life.told.entry(side.agent.clone()).or_default();
+        let talks = from.entry(other.clone()).or_default();
+        talks.push(Told {
+            at: close.at,
+            told: side.told.clone(),
+        });
+        talks.drain(..talks.len().saturating_sub(TALKS));
+    }
+}
+
+/// What `agent` told `other` in their last talks, oldest first and the newest within a limit.
+/// Until the two have talked, nothing that holds a secret of theirs is shown.
+pub(super) fn told(setting: &Setting, life: &Life, agent: &str, other: &str) -> Vec<Told> {
+    const ITEMS: usize = 16;
+    const BYTES: usize = 4096;
+    let closed = !have_talked(life, agent, other);
+    let secrets = setting.person(agent).map_or(&[][..], |p| &p.secrets);
+    let secrets: Vec<_> = secrets.iter().map(String::as_str).collect();
+    let (mut items, mut bytes) = (ITEMS, BYTES);
+    let mut shown = vec![];
+    let talks = life.told.get(agent).and_then(|to| to.get(other));
+    for talk in talks.into_iter().flatten().rev() {
+        let mut lines = vec![];
+        for line in talk.told.iter().rev() {
+            if closed && memory::holds(line, &secrets) {
+                continue;
+            }
+            if items == 0 || line.len() > bytes {
+                break;
+            }
+            items -= 1;
+            bytes -= line.len();
+            lines.push(line.clone());
+        }
+        lines.reverse();
+        if !lines.is_empty() {
+            shown.push(Told {
+                at: talk.at,
+                told: lines,
+            });
+        }
+    }
+    shown.reverse();
+    shown
 }
 
 fn changes(
@@ -294,6 +357,26 @@ fn changes(
 
 // At most 128 recent items, keeping newest details ahead of older summaries.
 const LIMIT: usize = 128;
+/// Of those, the talks that still bind someone, however long ago they were.
+const OWED: usize = 16;
+
+/// The talks behind what is still open for `agent`: an agreement neither kept nor let go, or a
+/// matter they hold. Once it is settled, the talk is as old as any other.
+fn owed(life: &Life, agent: &str) -> BTreeSet<Seq> {
+    let plans = life.plans.values().filter(|p| p.active_for(agent));
+    let matters = life.matters.values();
+    let open = matters.filter(|m| m.of == agent && m.settled.is_none());
+    let records: BTreeSet<_> = plans
+        .flat_map(|p| p.trail.iter().copied())
+        .chain(open.map(|m| m.opened))
+        .collect();
+    let talks = history(life, agent).iter().rev();
+    talks
+        .filter(|k| k.how == How::Met && !k.what.is_empty() && records.contains(&k.seq))
+        .map(|k| k.seq)
+        .take(OWED)
+        .collect()
+}
 
 pub(super) fn brief(setting: &Setting, life: &Life, agent: &str) -> Value {
     let always = setting.person(agent).map_or(&[][..], |c| &c.knows);
@@ -314,17 +397,23 @@ pub(super) fn news<'a>(life: &'a Life, agent: &str, about: &[Seq]) -> Vec<&'a Kn
 }
 
 pub(super) fn recent<'a>(life: &'a Life, agent: &str) -> Vec<&'a Known> {
+    let owed = owed(life, agent);
+    let mut room = LIMIT - owed.len();
     let mut recent = Vec::new();
     let mut days = usize::from(life.days.get(agent).is_some_and(|d| d.awake));
     for item in history(life, agent).iter().rev() {
+        if item.how == How::Met && owed.contains(&item.seq) {
+            recent.push(item);
+            continue;
+        }
         if item.how == How::Summary {
             days += 1;
         } else if days > 2 {
             continue;
         }
-        recent.push(item);
-        if recent.len() == LIMIT {
-            break;
+        if room > 0 {
+            room -= 1;
+            recent.push(item);
         }
     }
     recent.reverse();

@@ -57,6 +57,7 @@ fn apology() -> (String, Ms, Body) {
             what: Some("Kite apologized.".into()),
             agreed: vec![],
             sides: vec![side("kite", "reed"), side("reed", "kite")],
+            proposed: vec![],
         }),
     )
 }

@@ -223,6 +223,31 @@ pub(super) fn standing(setting: &Setting, before: &Life, close: &Close) -> Vec<(
     kept.into_iter().map(|(_, n, offer)| (n, offer)).collect()
 }
 
+/// What was put forward to or by a guest in lines that are still there, and not accepted.
+pub(super) fn proposed(before: &Life, close: &Close) -> Vec<(usize, Offer)> {
+    let running = before.meeting.as_ref();
+    let running = running.filter(|r| r.open.meeting == close.meeting);
+    let there = |o: &Offer| match (running, &o.basis) {
+        (Some(r), Some(basis)) => rests(r, basis).is_some(),
+        _ => true,
+    };
+    let offers = close.proposed.iter().cloned().enumerate();
+    offers.filter(|(_, o)| there(o)).collect()
+}
+
+/// Where the line of an offer in a guest's talk is, if it and the yes to it are there.
+fn rests(r: &Running, basis: &Basis) -> Option<usize> {
+    let place = |n: u32| r.turns.iter().position(|t| t.n == n && t.words.is_some());
+    basis.yes.is_none_or(|n| place(n).is_some()).then_some(())?;
+    place(basis.line)
+}
+
+/// Whether one of the two is spoken for from outside. A guest can only say yes in plain words.
+fn with_guest(setting: &Setting, r: &Running) -> bool {
+    let mut pair = r.open.encounter.agents.iter();
+    pair.any(|id| setting.person(id).is_some_and(|p| p.outside))
+}
+
 /// Where in what they said this agreement still is, if its lines are there.
 fn stands(
     setting: &Setting,
@@ -231,6 +256,9 @@ fn stands(
     said: &[Offer],
     offer: &Offer,
 ) -> Option<usize> {
+    if let Some(basis) = &offer.basis {
+        return rests(r, basis);
+    }
     let same = |a: &Offer, b: &Offer| (&a.plan, &a.aim, a.over) == (&b.plan, &b.aim, b.over);
     let dated = |said: &Offer, kept: &Offer| {
         same(said, kept)
@@ -256,6 +284,7 @@ fn close(setting: &Setting, life: &Life, r: &Running) -> Close {
         ending: ending(setting, r).unwrap_or(Ending::Limit),
         what: None,
         agreed: agreed(setting, life, r, until),
+        proposed: vec![],
         sides: vec![],
     }
 }
@@ -289,6 +318,7 @@ pub(super) fn give_up(setting: &Setting, life: &Life, step: &Due) -> Body {
                         ending: Ending::Silent,
                         what: None,
                         agreed: vec![],
+                        proposed: vec![],
                         sides: vec![],
                     })
                 },
@@ -326,10 +356,15 @@ pub(super) fn read(
                 return Err(WorkerError("wrong answers for meeting".into()));
             }
             c.what = Some(answers::what(witness)?);
+            if with_guest(setting, r) {
+                let (agreed, proposed) = answers::terms(setting, life, r, witness)?;
+                c.agreed.extend(agreed);
+                c.proposed = proposed;
+            }
             c.sides = minds
                 .into_iter()
                 .zip(sides)
-                .map(|((i, _), side)| answers::side(life, r, i, side))
+                .map(|((i, _), side)| answers::side(setting, life, r, i, side))
                 .collect::<Result<_, _>>()?;
         }
         _ => return Err(WorkerError("wrong answers for meeting".into())),

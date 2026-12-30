@@ -1198,7 +1198,8 @@ fn invalid_step_loses_only_the_step_and_bad_lines_retry() {
                 plan: None,
                 over: false,
                 aim: "check tide".into(),
-                next: None
+                next: None,
+                basis: None,
             })
         );
     }
@@ -1275,4 +1276,74 @@ fn a_spoken_line_resets_silence_and_still_needs_three_accounts() {
     let step = due(&s, &l).unwrap();
     assert_eq!(ask(&s, &l, &step, &[]).unwrap().iter().count(), 3);
     assert!(read(&s, &l, &step, &[]).is_err());
+}
+
+#[test]
+fn what_one_told_the_other_comes_back_only_in_their_next_talk() {
+    const MINE: &str = "I asked 300 for the map. Reed said 250 was his limit.";
+    const THEIRS: &str = "I offered 250 and no more. Kite wanted 300.";
+    let mut s = setting();
+    s.rules.turns = 2;
+    let mut l = start(&s);
+    speak(&s, &mut l, say("300 for the map."));
+    speak(&s, &mut l, say("250 is my limit."));
+    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
+    // A first talk is asked as it was, and residents settle things by offers, not by this.
+    assert!(!runs.first.instructions.contains("terms") && !runs.first.input.contains("terms"));
+    for (run, part) in [
+        (&*runs.first, "an offer of one is never told as the other's"),
+        (&runs.others[0], "What you offered was never theirs"),
+    ] {
+        assert!(run.instructions.contains(part), "{part}");
+    }
+    let account =
+        |told: &str| json!({"manner":null,"told":[told],"heard":[],"matters":{"held":[],"new":[]}});
+    let what = json!({"what":"Kite asked 300 and Reed offered 250."});
+    let b = script(&s, &l, &[what, account(MINE), account(THEIRS)]).unwrap();
+    push(&s, &mut l, &b);
+
+    let meets = |other: &str| {
+        let mut e = encounter(Meaning::Sought);
+        e.agents = [other.into(), "reed".into()];
+        let tick = Body::Tick(Tick {
+            at: AT + HOUR,
+            verdicts: vec![],
+            sights: vec![],
+            encounters: vec![e.clone()],
+        });
+        let mut l = l.clone();
+        l.apply(&s, &record(l.seq + 1, "tick/2", AT + HOUR, &tick))
+            .unwrap();
+        let held = open(&s, &l, AT + HOUR, &e, &[]);
+        push(&s, &mut l, &Body::Open(held));
+        l
+    };
+    let turn = |l: &Life| {
+        let run = *ask(&s, l, &due(&s, l).unwrap(), &[]).unwrap().first;
+        let input: Value = serde_json::from_str(&run.input).unwrap();
+        (run.instructions, input)
+    };
+    let mut again = meets("kite");
+    let mut asked = vec![];
+    for _ in 0..2 {
+        let (told, input) = turn(&again);
+        let own = if input["you"] == "kite" { MINE } else { THEIRS };
+        assert_eq!(
+            input["told"][0]["told"],
+            json!([own]),
+            "each their own notes"
+        );
+        assert!(told.contains("Stand by all of it."));
+        asked.push(input["you"].clone());
+        speak(&s, &mut again, say("About that map."));
+    }
+    assert_ne!(asked[0], asked[1]);
+    // Someone else hears nothing of it, and nothing says that there is something.
+    let mut stranger = meets("fern");
+    for _ in 0..2 {
+        let (told, input) = turn(&stranger);
+        assert!(input.get("told").is_none() && !told.contains("Stand by all of it."));
+        assert!(!input["brief"]["always"].to_string().contains("300"));
+        speak(&s, &mut stranger, say("Hello."));
+    }
 }

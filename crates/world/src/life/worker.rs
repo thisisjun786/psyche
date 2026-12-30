@@ -443,6 +443,15 @@ fn omit_ledger_fields(value: &mut Value) {
                     fields.remove("what");
                 }
             }
+            // Accepted offers come from turns that were checked. What was read from a guest's
+            // words is new prose.
+            if let Some(Value::Array(agreed)) = fields.get_mut("agreed") {
+                agreed.retain(|offer| offer["basis"].is_object());
+                if !agreed.is_empty() {
+                    let read = Value::Array(std::mem::take(agreed));
+                    fields.insert("read".into(), read);
+                }
+            }
             fields.retain(|key, _| {
                 !matches!(
                     key.as_str(),

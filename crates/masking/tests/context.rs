@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psys_masking::{SECRET, captured, captured_json, file_content, model_content, undecided_start};
+use psys_masking::rules::{
+    SECRET, captured, captured_json, file_content, model_content, undecided_start,
+};
 use serde_json::json;
 
 #[test]
@@ -97,9 +99,9 @@ fn a_stream_can_release_closed_secret_sections() {
         ("password: {\n  note: {},\n}\n", "public: 42\n"),
         ("password = \"\"\"\nexample\n", "\"\"\"\n"),
     ] {
-        assert!(psys_masking::continues_line(open), "{open}");
+        assert!(psys_masking::rules::continues_line(open), "{open}");
         assert!(
-            !psys_masking::continues_line(&format!("{open}{close}")),
+            !psys_masking::rules::continues_line(&format!("{open}{close}")),
             "{open}{close}"
         );
     }
@@ -117,7 +119,7 @@ fn early_field_checks_preserve_token_markers() {
 fn a_stream_retains_payment_context_until_the_value_arrives() {
     for label in ["card", "payment", "Billing", "Paid with", "결제"] {
         let line = format!("{label}\n");
-        assert!(psys_masking::continues_line(&line), "{label}");
+        assert!(psys_masking::rules::continues_line(&line), "{label}");
         assert_eq!(
             model_content(&format!("{line}4111111111111111")),
             format!("{line}{SECRET}")

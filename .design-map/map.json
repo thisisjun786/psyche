@@ -3324,7 +3324,7 @@
         "가리기를 끈다면서 일부 경로에 글을 바꾸거나 호출을 막는 검사를 남기는 구현",
         "소유자의 결정 없이 새 규칙이나 예외를 붙여 자동 가리기를 다시 켜는 구현"
       ],
-      "current_gap": "Runtime masking still runs on model, tool and session paths. The next wave turns it off. The proof covers the earlier masking rules.",
+      "current_gap": "Conversation, tools and journals pass text unchanged. Embedding, reranking and image requests still refuse text with their own key.",
       "evidence": [
         "masking-failure-incidents",
         "masking-detection-practice",
@@ -3360,9 +3360,9 @@
         474
       ],
       "proof": {
-        "commit": "7d7421b800ce4a856f1a06e48eeb896b7621fb96",
+        "commit": "83e4519121c8ef59f41c821919bb27fb0386707e",
         "checked_at": "2026-12-30",
-        "evidence": "125 masking and 190 record tests passed. Quoted braces after possessives preserve secret boundaries across streamed lines. Closed strings leave later public versions readable."
+        "evidence": "3,790 workspace and 72 replay and kit tests passed. Code, registered values, signed items and tool results stay unchanged on the wire and in the journal."
       }
     },
     {
@@ -3395,7 +3395,7 @@
         "오류 문구를 보고 원인을 추측하는 구현",
         "기억 발췌가 섞였거나 남기지 말라는 요청이 있다는 이유로 로컬 도구 전체를 막는 구현"
       ],
-      "current_gap": "Masked arguments are still refused and two equal refusals stop a turn. Recalled snippets and exclusion turns can still withhold local tools.",
+      "current_gap": "Recalled text no longer blocks tools and refusals never stop a turn. Turns with an exclusion request can still withhold local tools.",
       "evidence": [
         "masking-failure-incidents",
         "agent-violation-feedback",
@@ -3447,9 +3447,9 @@
         376
       ],
       "proof": {
-        "commit": "8dd7e7812c1c24d12434812f120c799b51e20528",
+        "commit": "83e4519121c8ef59f41c821919bb27fb0386707e",
         "checked_at": "2026-12-30",
-        "evidence": "21 live_tools masking tests and 3 refusal unit tests passed, covering changed arguments, repeats, recovery, delayed and terminal feedback, safe siblings and turn limits."
+        "evidence": "live_tools and gateway_keys tests passed for repeated refusals, a corrected call, remembered commands, delegated memory, restart and turn limits."
       }
     },
     {

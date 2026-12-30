@@ -11,7 +11,7 @@ fn limited(id: &str, text: &str, cut: usize, failed: bool) -> Entry {
 }
 
 #[tokio::test]
-async fn only_trusted_cuts_mask_a_partial_value_and_only_normal_results_reopen() {
+async fn trusted_cuts_reopen_as_normal_results() {
     let mut seed = session().await;
     seed.record(calls(&["a", "b", "c", "d"])).await.unwrap();
     let dir = std::env::temp_dir().join(format!("limited-{}", std::process::id()));
@@ -47,8 +47,8 @@ async fn only_trusted_cuts_mask_a_partial_value_and_only_normal_results_reopen()
     let all = reopen(&path, 1).await.items().unwrap().to_vec();
     assert_eq!(&all[2..], saved);
     for (item, (expected, status)) in saved.iter().zip([
-        ("[limit]\n日 «redacted-secret»", How::Done),
-        (r"«redacted-secret» \u2603", How::Failed),
+        (text, How::Done),
+        (r"vi\u006flet \u2603", How::Failed),
         (text, How::Done),
         ("ordinary words", How::Done),
     ]) {
@@ -87,7 +87,5 @@ async fn a_limited_late_result_keeps_its_slot() {
     .await
     .unwrap();
     let item = s.record(limited("a", "violet", 6, true)).await.unwrap();
-    assert!(
-        matches!(item.event,Entry::LateTool{text,how:How::Failed,..} if text==psys_masking::SECRET)
-    );
+    assert!(matches!(item.event,Entry::LateTool{text,how:How::Failed,..} if text=="violet"));
 }

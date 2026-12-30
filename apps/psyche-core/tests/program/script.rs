@@ -412,33 +412,6 @@ fn offline_cache_reports_exact_positions_while_the_writer_is_open() {
 }
 
 #[test]
-fn a_saved_question_cannot_export_a_private_note() {
-    let script = Script::default();
-    let mut journal = script.interrupted_with_note(Some(psys_types::Note {
-        text: "private memory".into(),
-        from: vec![],
-        seen: psys_types::Seen::ModelOnly,
-    }));
-    let question = journal.append(Entry::Question {
-        why: psys_types::QuestionWhy::Unknown,
-        id: QuestionId(9),
-        call_id: "call-1".into(),
-        call: Call {
-            act: Act {
-                id: 0,
-                rev: 2,
-                kind: Kind::Outward,
-            },
-            tool: "shell".into(),
-            args: r#"{"command":"echo private memory"}"#.into(),
-        },
-    });
-    let err = protocol::permission(&journal.session, &question).unwrap_err();
-    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-    assert!(!err.to_string().contains("private memory"));
-}
-
-#[test]
 fn reopened_permission_uses_first_proposal_and_exact_revised_arguments() {
     let script = Script::default();
     drop(script.interrupted());

@@ -458,7 +458,6 @@ impl<S: Store> Session<S> {
                 });
             }
         }
-        let mut output_cut = None;
         if let Entry::Truncated {
             id,
             text,
@@ -471,7 +470,6 @@ impl<S: Store> Session<S> {
                     seq: self.lines.len() as u64 + batch.len() as u64 + 1,
                 });
             }
-            output_cut = Some(cut);
             event = Entry::ToolResult {
                 id,
                 text,
@@ -497,7 +495,7 @@ impl<S: Store> Session<S> {
             Entry::ToolResult { view, .. } | Entry::LateTool { view, .. }
             if *view == (0..usize::MAX));
         let base = self.lines.len() as u64 + 1;
-        crate::text::prepare(&mut event, self, output_cut).ok_or(StoreError::Damaged {
+        crate::text::prepare(&mut event).ok_or(StoreError::Damaged {
             seq: base + batch.len() as u64,
         })?;
         if let Entry::Words(message) = &event {
@@ -507,7 +505,7 @@ impl<S: Store> Session<S> {
         for filter in self.filters() {
             filter.scrub(&mut event);
         }
-        // Bound the view last, when masking no longer moves any byte.
+        // Bound the view last, when no filter moves any byte.
         if unbounded
             && let Entry::ToolResult {
                 id,
@@ -542,9 +540,6 @@ impl<S: Store> Session<S> {
             }
             Entry::RebuildProgress { from, summary, .. } if lost(from) => summary.clear(),
             _ => {}
-        }
-        if batch.is_empty() && !self.hidden.is_empty() {
-            crate::text::check(&crate::identity(self.key()), &self.hidden, base)?;
         }
         let start = batch.len();
         let first = base + start as u64;
@@ -581,7 +576,7 @@ impl<S: Store> Session<S> {
             // A read preceding an unknown outcome need not have had a
             // question or a child start. Preserve that exception on replay.
             let recovery_pending = recovering && index + 1 < batch.len();
-            if crate::text::check(&data["data"], &self.hidden, item.seq).is_err()
+            if crate::text::check(&data["data"], item.seq).is_err()
                 || codec::decode(&data).as_ref() != Ok(item)
                 || !self.checked.check(
                     self.writer.key(),

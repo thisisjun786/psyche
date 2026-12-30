@@ -110,7 +110,7 @@ fn limited() -> Value {
 }
 
 #[test]
-fn psyche_checks_masks_and_records_every_tool_call() {
+fn psyche_checks_and_records_every_tool_call() {
     let setup = Setup::new(json!({"first":{"replies":[
         {"helper":true,"calls":[
             ["r1", "read", r#"{"path":"note.txt"}"#],
@@ -137,9 +137,14 @@ fn psyche_checks_masks_and_records_every_tool_call() {
         .collect();
     assert_eq!(results.len(), 2);
     let read = results.iter().find(|r| r["call_id"] == "r1").unwrap();
-    assert!(read["output"].as_str().unwrap().contains("The key is"));
+    assert!(
+        read["output"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("The key is {KEY}"))
+    );
     let log = fs::read_to_string(setup.path().join("client/log.jsonl")).unwrap();
-    assert!(!log.contains(KEY) && !log.contains("paid-key-marker"));
+    assert!(!log.contains("paid-key-marker"));
 
     // The client's own helper ends with it.
     let helper = setup.log("helper")[0]["helper"].to_string();

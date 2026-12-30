@@ -1269,19 +1269,6 @@ impl Backend for App {
             .block_on(Session::open(key.clone(), RunId(1), &gate, store.clone()))
             .map_err(storage)?;
         let journal = journal.with_hidden(hidden.clone());
-        // A rotated credential may now match a previously public message or
-        // immutable tool argument. Reject before recovery can send or replay it.
-        if self.bridge_scope.is_some()
-            && journal
-                .read()
-                .iter()
-                .any(|line| journal.stored_text(&line.0) != line.0)
-        {
-            return Err(Failure::new(
-                Exit::Session,
-                "bridge history requires masking",
-            ));
-        }
         let items = journal.items().map_err(storage)?.to_vec();
         let approvals = product.approvals_for(&items);
         let reach = reach(approvals);

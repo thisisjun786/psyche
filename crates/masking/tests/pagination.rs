@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psys_masking::{
+use psys_masking::rules::{
     SECRET, captured, captured_json, marker_len, model_content, stored_json, undecided_start,
 };
 use serde_json::json;
@@ -192,7 +192,7 @@ fn cursor_names_bind_values_on_the_next_line() {
         ("pageToken\n", r#"="ghp\u005fabcdefghij12345""#),
         ("\"next_page_token\"\r\n", r#": "ghp%5fabcdefghij12345""#),
     ] {
-        assert!(psys_masking::continues_line(label));
+        assert!(psys_masking::rules::continues_line(label));
         let text = format!("{label}{value}");
         assert!(!model_content(&text).contains("abcdefghij"));
     }

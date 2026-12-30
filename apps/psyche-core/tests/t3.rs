@@ -72,7 +72,7 @@ impl Client {
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let line = line.unwrap();
-                assert!(!line.contains(key) && !line.contains(PRIVATE));
+                assert!(!line.contains(PRIVATE));
                 if tx.send(serde_json::from_str(&line).unwrap()).is_err() {
                     break;
                 }
@@ -217,7 +217,7 @@ impl Drop for Client {
 }
 
 #[test]
-fn acp_masks_stream_and_reloads_only_bridge_history() {
+fn acp_streams_text_unchanged_and_reloads_only_bridge_history() {
     let root = tempfile::tempdir().unwrap();
     let server = Gateway::new(vec![
         text(&format!("first {KEY} answer")),
@@ -232,7 +232,7 @@ fn acp_masks_stream_and_reloads_only_bridge_history() {
     assert!(c.next().get("error").is_some());
     let s = c.open(3, root.path());
     c.prompt(4, &s, "remember blue");
-    c.finished(4, "«redacted-secret»");
+    c.finished(4, &format!("first {KEY} answer"));
     drop(c);
     let mut c = Client::start(root.path(), &server, "acp");
     c.call(
@@ -434,24 +434,22 @@ fn a_replacement_folder_cannot_receive_a_previously_proposed_write_or_resume() {
 }
 
 #[test]
-fn identifiers_and_malformed_packets_cannot_echo_credentials() {
+fn identifiers_are_echoed_and_malformed_packets_are_not() {
     let root = tempfile::tempdir().unwrap();
     let server = Gateway::new(vec![]);
     let mut c = Client::start(root.path(), &server, "mcp");
     c.send(json!({"jsonrpc":"2.0","id":KEY,"method":"ping"}));
-    assert!(c.next()["id"].is_null());
+    assert_eq!(c.next()["id"], KEY);
     writeln!(c.child.stdin.as_mut().unwrap(), "bad {KEY}").unwrap();
-    assert!(c.next().get("error").is_some());
-    let s = c.open(3, root.path());
-    c.call(4,"tools/call",json!({"name":"psyche_prompt","arguments":{"sessionId":s,"text":"test"},"_meta":{"progressToken":KEY}}));
-    assert!(c.next().get("error").is_some());
+    let error = c.next();
+    assert!(error.get("error").is_some() && !error.to_string().contains(KEY));
     assert!(server.requests().is_empty());
 }
 
 #[test]
-fn rotating_the_key_prevents_replay_or_resending_previously_visible_credentials() {
+fn a_session_reopens_after_its_text_becomes_the_key() {
     let root = tempfile::tempdir().unwrap();
-    let server = Gateway::new(vec![text("recorded")]);
+    let server = Gateway::new(vec![text("recorded"), text("again"), text("again")]);
     let mut c = Client::start(root.path(), &server, "acp");
     let s = c.open(3, root.path());
     c.prompt(4, &s, "remember synthetic-rotation-phrase");
@@ -471,6 +469,8 @@ fn rotating_the_key_prevents_replay_or_resending_previously_visible_credentials(
                 "session/load",
                 json!({"sessionId":s,"cwd":root.path().join("work"),"mcpServers":[]}),
             );
+            assert!(c.next().to_string().contains("synthetic-rotation-phrase"));
+            assert!(c.next().to_string().contains("recorded"));
         } else {
             c.call(
                 3,
@@ -478,20 +478,11 @@ fn rotating_the_key_prevents_replay_or_resending_previously_visible_credentials(
                 json!({"name":"psyche_open","arguments":{"sessionId":s}}),
             );
         }
-        assert!(c.next().get("error").is_some());
+        c.result(3);
         c.prompt(4, &s, "next");
-        assert!(c.next().get("error").is_some());
+        c.finished(4, "again");
     }
-    assert_eq!(server.requests().len(), 1);
-}
-
-#[test]
-fn numeric_request_ids_are_also_checked_before_echo() {
-    let root = tempfile::tempdir().unwrap();
-    let server = Gateway::new(vec![]);
-    let mut c = Client::with_key(root.path(), &server, "acp", json!({}), "83742913");
-    c.call(83742913, "ping", json!({}));
-    assert!(c.next()["id"].is_null());
+    assert_eq!(server.requests().len(), 3);
 }
 
 #[test]
@@ -715,36 +706,13 @@ fn probe_ids(mode: &str, address: &str, ids: &[&str]) -> std::process::Output {
 }
 
 #[test]
-fn auxiliary_credentials_are_never_echoed_as_rpc_ids() {
-    for mode in ["acp", "mcp"] {
-        let result = probe_ids(
-            mode,
-            "postgres://local:seat%2Dfixture@localhost/db",
-            &["judgment-fixture", "seat-fixture", "seat%2Dfixture"],
-        );
-        assert!(result.status.success());
-        let replies: Vec<Value> = serde_json::Deserializer::from_slice(&result.stdout)
-            .into_iter()
-            .map(Result::unwrap)
-            .collect();
-        assert_eq!(replies.len(), 3);
-        assert!(
-            replies
-                .iter()
-                .all(|reply| reply["id"].is_null() && reply["error"]["code"] == -32600)
-        );
-    }
-}
-
-#[test]
-fn a_short_socket_address_is_masked_but_only_passwords_need_eight_bytes() {
+fn a_short_socket_address_is_allowed_but_passwords_need_eight_bytes() {
     for mode in ["acp", "mcp"] {
         let address = "host=/a";
         let result = probe_ids(mode, address, &[address]);
         assert!(result.status.success());
         let reply: Value = serde_json::from_slice(&result.stdout).unwrap();
-        assert!(reply["id"].is_null());
-        assert_eq!(reply["error"]["code"], -32600);
+        assert_eq!(reply["id"], address);
 
         let refused = probe_ids(mode, "host=/a password=tiny", &[]);
         assert_eq!(refused.status.code(), Some(3));

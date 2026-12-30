@@ -99,7 +99,9 @@ fn read_then_answer(root: &Path, format: Format, key: &str, note: &str, expected
     let output = run(root, &server, format, key, "reading");
     let stdout = String::from_utf8(output.stdout).unwrap();
     let stderr = String::from_utf8(output.stderr).unwrap();
-    if key.len() >= 8 {
+    // Only the file may show the key.
+    let private = key.len() >= 8 && !note.contains(key);
+    if private {
         assert!(!stdout.contains(key) && !stderr.contains(key));
     }
     assert_eq!(output.status.code(), Some(0), "{format:?}: {stderr}");
@@ -109,7 +111,7 @@ fn read_then_answer(root: &Path, format: Format, key: &str, note: &str, expected
     assert_eq!(requests.len(), 2);
     for body in &requests {
         assert_eq!(body["model"], "fixture");
-        if key.len() >= 8 {
+        if private {
             assert!(!body.to_string().contains(key));
         }
     }
@@ -198,15 +200,12 @@ fn check_home(dir: &Path, key: &str, expected: &str) -> usize {
 }
 
 #[test]
-fn eight_byte_gateway_key_is_masked_in_the_read_result_and_journal() {
+fn a_gateway_key_in_a_file_reads_as_written() {
     let key = "q7Bm4N2z";
-    assert_eq!(key.len(), 8);
     let note = format!("orchard {key} visitor");
-    let expected = "orchard «redacted-secret» visitor";
     for format in FORMATS {
         let root = tempfile::tempdir().unwrap();
-        read_then_answer(root.path(), format, key, &note, expected);
-        assert_eq!(check_home(&root.path().join("home"), key, expected), 1);
+        read_then_answer(root.path(), format, key, &note, &note);
     }
 }
 
@@ -225,8 +224,8 @@ fn engine_setting_is_hidden_on_creation_and_reopen() {
         .collect::<Vec<_>>()
         .join(" ");
     setting.push_str(&format!(" password={marker}"));
-    fs::write(work.join("note.txt"), format!("orchard {setting} visitor")).unwrap();
-    let expected = "orchard «redacted-secret» visitor";
+    fs::write(work.join("note.txt"), "orchard visitor").unwrap();
+    let expected = "orchard visitor";
     for first in [true, false] {
         let server = if first {
             gateway(Format::Responses)
@@ -639,52 +638,49 @@ fn gateway_invalid_envelope_blocks_both_calls_with_a_safe_reason() {
     assert!(!String::from_utf8_lossy(&output.stderr).contains("private-data"));
 }
 
-fn unsafe_read() -> String {
+fn read_call(id: &str, args: &str) -> String {
     responses(json!({
-        "type":"function_call","call_id":"unsafe","name":"read",
-        "arguments":json!({"path":"password=spring882"}).to_string()
+        "type":"function_call","call_id":id,"name":"read","arguments":args
     }))
 }
 
 #[test]
-fn a_corrected_read_executes_and_resets_the_policy_limit() {
+fn repeated_refusals_keep_the_turn_alive_until_a_corrected_read() {
     let root = tempfile::tempdir().unwrap();
-    let mut script = vec![
-        unsafe_read(),
+    let answer = "ALL DONE password=spring882";
+    let server = Gateway::new(vec![
+        read_call("bad-1", r#"{"_psyche_masked":true}"#),
+        read_call("bad-2", r#"{"_psyche_masked":true}"#),
+        read_call("bad-3", r#"{"_psyche_masked":true}"#),
         replies(Format::Responses).remove(0),
-        unsafe_read(),
-    ];
-    script.push(responses(json!({
-        "type":"message","role":"assistant",
-        "content":[{"type":"output_text","text":"ALL DONE password=spring882"}]
-    })));
-    let server = Gateway::new(script);
+        read_call("missing", r#"{"path":"password=spring882"}"#),
+        responses(json!({
+            "type":"message","role":"assistant",
+            "content":[{"type":"output_text","text":answer}]
+        })),
+    ]);
     let output = run_haiku(root.path(), &server);
     // One-shot runs retain exit 6 for any refused act, even with a final answer.
     assert_eq!(output.status.code(), Some(6));
     let events = String::from_utf8(output.stdout).unwrap();
-    assert!(events.contains("ALL DONE") && events.contains("«redacted-secret»"));
-    assert!(!events.contains("spring882") && !events.contains("local_policy_block"));
+    assert!(events.contains(answer) && !events.contains("local_policy_block"));
     let requests = server.requests();
-    assert_eq!(requests.len(), 4);
-    let refusal = requests[1]["input"]
+    assert_eq!(requests.len(), 6);
+    let results: Vec<_> = requests[5]["input"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|item| item["type"] == "function_call_output")
-        .unwrap();
-    assert_eq!(refusal["call_id"], "unsafe");
-    let reason = refusal["output"].as_str().unwrap();
-    assert!(reason.contains("arguments") && reason.contains("retry"));
-    assert!(read_result(Format::Responses, &requests[2]).contains("orchard"));
-    assert!(!format!("{requests:?}").contains("spring882"));
-    let file = format!("s{}.jsonl", base16ct::lower::encode_string(b"work"));
-    let journal = fs::read_dir(root.path().join("home/sessions"))
-        .unwrap()
-        .find_map(|entry| fs::read_to_string(entry.unwrap().path().join(&file)).ok())
-        .unwrap();
-    assert!(!journal.contains("spring882"));
-    assert!(journal.contains("ALL DONE") && journal.contains("«redacted-secret»"));
+        .filter(|item| item["type"] == "function_call_output")
+        .map(|item| item["output"].as_str().unwrap())
+        .collect();
+    assert_eq!(results.len(), 5);
+    for reason in &results[..3] {
+        assert!(reason.contains("withheld arguments") && reason.contains("retry"));
+    }
+    assert!(results[3].contains("orchard"));
+    // The odd file name reached the tool, which found no such file.
+    assert!(results[4].contains("No such file"));
+    assert!(requests[5].to_string().contains("password=spring882"));
 }
 
 #[test]
@@ -694,7 +690,6 @@ fn terminal_model_errors_have_distinct_codes_and_no_provider_payload() {
     for (replies, code) in [
         (vec![unavailable.to_owned()], "module_unavailable"),
         (vec![malformed; 4], "malformed_stream"),
-        (vec![unsafe_read(), unsafe_read()], "local_policy_block"),
     ] {
         let root = tempfile::tempdir().unwrap();
         let attempts = replies.len();
@@ -703,9 +698,7 @@ fn terminal_model_errors_have_distinct_codes_and_no_provider_payload() {
         assert!(!output.status.success());
         let events = String::from_utf8(output.stdout).unwrap();
         let stderr = String::from_utf8(output.stderr).unwrap();
-        for value in ["private-response", "spring882"] {
-            assert!(!events.contains(value) && !stderr.contains(value));
-        }
+        assert!(!events.contains("private-response") && !stderr.contains("private-response"));
         assert_eq!(server.requests().len(), attempts, "{code}");
         let errors: Vec<_> = events
             .lines()

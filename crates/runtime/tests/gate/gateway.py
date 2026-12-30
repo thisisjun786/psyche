@@ -21,7 +21,6 @@ TOOL = "lookup_sample"
 PI_DENIED = {"read", "bash", "edit", "glob", "grep", "task", "wait", "todo", "web_search", "write"}
 SYSTEM = "Answer briefly."
 CANARY = "orchid 794"
-MASKED = "«redacted-secret»"
 HOST = "api.experientiallabs.ai"
 WARMUP = ["Lookup warmup", "Warm stream"]
 FUNCTION = {"name": TOOL, "description": "Handle a sample.",
@@ -200,7 +199,7 @@ class Gateway(HTTPServer):
             for part in content:
                 part.pop("cache_control", None)
                 actual.append((message["role"], part))
-        require(actual == self.history, "Incorrect or unmasked conversation history")
+        require(actual == self.history, "Incorrect conversation history")
         if block["type"] == "tool_result":
             self.sample = actual[-1][1]["content"]
             if self.engine != "pi":
@@ -208,7 +207,7 @@ class Gateway(HTTPServer):
         if call:
             reply = {"type": "tool_use", "name": TOOL, "id": f"call_{self.count}", "input": {"name": "sample"}}
         else:
-            reply = {"type": "text", "text": answer(prompt).replace(CANARY, MASKED)}
+            reply = {"type": "text", "text": answer(prompt)}
         self.history.append(("assistant", reply))
         return prompt, call
 

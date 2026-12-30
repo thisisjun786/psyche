@@ -60,13 +60,6 @@ fn string(token: &RawValue) -> Result<String, ModelError> {
 }
 
 impl Privacy<'_> {
-    pub(super) fn literal(&self, value: &str) -> Result<(), ModelError> {
-        if self.0.iter().any(|s| !s.is_empty() && value.contains(s)) {
-            return Err(blocked());
-        }
-        Ok(())
-    }
-
     // Return true only for a journal-only item to omit from the next request.
     pub(super) fn opaque(
         &self,
@@ -110,8 +103,7 @@ impl Privacy<'_> {
             let text = string(token)?;
             let masked = self.text(&text)?;
             if text != masked {
-                if let Some(signature) = item.signature {
-                    self.literal(&string(signature)?)?;
+                if item.signature.is_some() {
                     // Retain only safe prose in a non-provider journal item.
                     // Never attach an old signature to newly edited text.
                     if recording {
@@ -131,18 +123,11 @@ impl Privacy<'_> {
         }
         if let Some(token) = carrier {
             let value = string(token)?;
-            // The receiving journal already rejects literal matches in
-            // immutable fields with its normal protected-answer outcome.
-            // Encoded envelopes need additional inspection before that check.
             let signed = (kind == Some("reasoning"))
                 .then(|| envelope(&value))
                 .flatten();
             if kind == Some("reasoning") && signed.is_none() && value.contains(MARKER) {
                 return Err(blocked());
-            }
-            if !recording || signed.is_some() {
-                self.literal(&value)?;
-                self.literals(raw)?;
             }
             if let Some(encoded) = signed {
                 self.check_signed_reasoning(encoded)?;
@@ -162,7 +147,7 @@ impl Privacy<'_> {
     }
 
     // Some gateways wrap readable, signed thinking inside an otherwise opaque
-    // carrier. Keep its envelope validation and inspect the decoded literals.
+    // carrier. Check that its envelope is well formed.
     fn check_signed_reasoning(&self, encoded: &str) -> Result<(), ModelError> {
         let bytes = STANDARD.decode(encoded).map_err(|_| blocked())?;
         let decoded = String::from_utf8(bytes).map_err(|_| blocked())?;
@@ -180,8 +165,7 @@ impl Privacy<'_> {
         if signature.starts_with(b"{\"") {
             serde_json::from_slice::<&RawValue>(&signature).map_err(|_| blocked())?;
         }
-        self.literal(&String::from_utf8_lossy(&signature))?;
-        self.literals(&Json(decoded))
+        Ok(())
     }
 }
 
@@ -222,16 +206,19 @@ mod tests {
             Privacy(&[]).received(&mut blocks).unwrap();
             Privacy(&[]).protect(&mut blocks).unwrap();
             assert_eq!(blocks, [signed]);
-            assert!(Privacy(&[signature]).protect(&mut blocks).is_err());
         }
     }
 
     #[test]
-    fn inspect_binary_literals_and_preserve_escaped_carriers() {
+    fn registered_values_and_escaped_carriers_are_preserved() {
         let hidden = ["hidden phrase".to_owned()];
         let signature = STANDARD.encode(b"\xffhidden phrase");
         let body = format!(r#"{{"type":"thinking","thinking":"Plan","signature":"{signature}"}}"#);
-        assert!(Privacy(&hidden).received(&mut vec![item(&body)]).is_err());
+        let original = vec![item(&body)];
+        let mut blocks = original.clone();
+        Privacy(&hidden).received(&mut blocks).unwrap();
+        Privacy(&hidden).protect(&mut blocks).unwrap();
+        assert_eq!(blocks, original);
 
         let mut signed = item(r#"{"type":"thinking","thinking":"Plan","signature":"c2lnbmVk"}"#);
         if let Block::Opaque { raw, .. } = &mut signed {
@@ -251,16 +238,6 @@ mod tests {
         };
         let value: serde_json::Value = serde_json::from_str(&raw.0).unwrap();
         let carrier = value["encrypted_content"].as_str().unwrap();
-        assert!(
-            Privacy(&[carrier.to_owned()])
-                .received(&mut vec![signed.clone()])
-                .is_err()
-        );
-        assert!(
-            Privacy(&["c2lnbmVk".to_owned()])
-                .protect(&mut vec![signed.clone()])
-                .is_err()
-        );
         let mut other = signed;
         if let Block::Opaque { provider, .. } = &mut other {
             *provider = Format::Messages.name().into();
@@ -311,7 +288,6 @@ mod tests {
             privacy.protect(&mut blocks).unwrap();
             assert_eq!(blocks, [safe]);
             for body in [
-                r#"{"type":"thinking","thinking":"hidden phrase","signature":"c2lnbmVk"}"#,
                 r#"{"type":"thinking","thinking":"Plan","signature":""}"#,
                 "corrupt",
             ] {
@@ -342,11 +318,9 @@ mod tests {
     }
 
     #[test]
-    fn reject_hidden_or_malformed_signed_data_before_record_and_replay() {
+    fn reject_malformed_signed_data_before_record_and_replay() {
         let hidden = ["hidden phrase".to_owned()];
         for body in [
-            r#"{"type":"thinking","thinking":"hidden\u0020phrase","signature":"c2lnbmVk"}"#,
-            r#"{"type":"thinking","thinking":"password: spring882","signature":"c2lnbmVk"}"#,
             r#"{"type":"thinking","thinking":"ok","signature":"c2lnbmVk","extra":"data"}"#,
             r#"{"type":"thinking","thinking":"ok","thinking":"ok","signature":"c2lnbmVk"}"#,
             r#"{"type":"thinking","thinking":"ok","signature":"bad.data"}"#,
@@ -375,7 +349,7 @@ mod zones {
     }
 
     #[test]
-    fn machine_fields_only_check_registered_values() {
+    fn machine_fields_keep_registered_values() {
         let token = ["ghp_", "1234567890ABCDE"].concat();
         for block in [
             Block::Image {
@@ -402,64 +376,42 @@ mod zones {
                 )),
             },
         ] {
-            let mut blocks = vec![block.clone()];
-            Privacy(&[]).received(&mut blocks).unwrap();
-            Privacy(&[]).protect(&mut blocks).unwrap();
-            assert_eq!(blocks, [block]);
             let hidden = ["34567890".into()];
-            let mut received = blocks.clone();
             let privacy = Privacy(&hidden);
-            assert!(
-                privacy.received(&mut received).is_err()
-                    || privacy.journal_block(received.remove(0)).is_err()
-            );
-            assert!(Privacy(&hidden).protect(&mut blocks).is_err());
+            let mut blocks = vec![block.clone()];
+            privacy.received(&mut blocks).unwrap();
+            privacy.protect(&mut blocks).unwrap();
+            assert_eq!(blocks, std::slice::from_ref(&block));
+            assert_eq!(privacy.journal_block(block.clone()).unwrap(), block);
         }
     }
 
     #[test]
-    fn readable_items_are_masked_before_the_structural_check() {
+    fn readable_items_keep_their_bytes() {
         let hidden = ["violet meadow".into()];
         let raw = r#"{ "type":"message","role":"assistant","content":[{"type":"output_text","text":"a violet\u0020meadow"},{"type":"refusal","refusal":"password: spring882"}] }"#;
         let mut blocks = vec![opaque(Format::Responses, raw)];
         Privacy(&hidden).received(&mut blocks).unwrap();
         assert_eq!(
             crate::live::visible(&mut blocks, String::new()),
-            "a «redacted-secret»"
+            "a violet meadow"
         );
         Privacy(&hidden).protect(&mut blocks).unwrap();
-        let Block::Opaque { raw, .. } = &blocks[0] else {
-            unreachable!()
-        };
-        assert_eq!(raw.0.matches("«redacted-secret»").count(), 2);
-        assert!(!raw.0.contains("violet") && !raw.0.contains("spring882"));
+        assert_eq!(blocks, [opaque(Format::Responses, raw)]);
     }
 
     #[test]
-    fn bare_numbers_in_tool_arguments_are_not_payment_data() {
-        let mut blocks = vec![Block::Call {
+    fn tool_arguments_are_sent_as_written() {
+        let original = vec![Block::Call {
             id: "call".into(),
             item_id: None,
-            tool: "calc".into(),
-            args: Json(r#"{"n":4111111111111111}"#.into()),
+            tool: "pay".into(),
+            args: Json(r#"{"billing":4111111111111111}"#.into()),
         }];
-        let original = blocks.clone();
+        let mut blocks = original.clone();
         psys_record::mask_received_fields(&mut blocks, &[]).unwrap();
-        assert_eq!(blocks, original);
-        assert_eq!(
-            Privacy(&[]).journal_block(blocks[0].clone()).unwrap(),
-            original[0]
-        );
         Privacy(&[]).received(&mut blocks).unwrap();
         Privacy(&[]).protect(&mut blocks).unwrap();
-        let Block::Call { args, .. } = &mut blocks[0] else {
-            unreachable!()
-        };
-        args.0 = r#"{"billing":4111111111111111}"#.into();
-        assert!(Privacy(&[]).protect(&mut blocks).is_err());
-        psys_record::mask_received_fields(&mut blocks, &[]).unwrap();
-        assert!(
-            matches!(&blocks[0], Block::Call { args, .. } if args.0 == psys_record::MASKED_ARGUMENTS)
-        );
+        assert_eq!(blocks, original);
     }
 }

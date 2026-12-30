@@ -47,7 +47,6 @@ fn main() {
                 | "changed"
                 | "extra"
                 | "wait"
-                | "masked"
                 | "patch"
                 | "no-receipt"
                 | "duplicate"
@@ -78,7 +77,6 @@ fn main() {
         );
     }
     let text = match task {
-        "masked" => "hidden-credential",
         "patch" => "--- a/file\n+++ b/file\n@@ -1 +1 @@\n-before\n+after\n",
         _ => "Check the empty branch.",
     };

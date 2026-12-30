@@ -41,10 +41,10 @@ A set value always wins, and nothing replaces it if it fails.
 ### The system keychain
 
 `psyche key check NAME` tests an entry and `psyche key delete NAME` removes it.
-No command shows a key. A keychain key has 8 to 4096 visible ASCII characters,
-so the core can always mask it. Psyche reads it once at startup and masks it in
-the journal, model requests and output. It is never put in an environment
-variable, a command argument or a file.
+No command shows a key. A keychain key has 8 to 4096 visible ASCII characters.
+Psyche reads it once at startup and never puts it in an environment variable, a
+command argument or a file. It does not mask conversation text, so a key that a
+person or tool puts in the conversation stays there.
 
 - **macOS** uses the login keychain. Only the program that stored a key may read
   it without asking. After Psyche is rebuilt or updated, macOS asks for
@@ -61,8 +61,7 @@ variable, a command argument or a file.
 
 Keep the file outside the agent's working folder and session store, and out of
 reach of tools. An unrestricted shell runs with the user's file access. Do not
-approve commands that can expose the key. The core can mask the file reference,
-but it does not have the key to redact arbitrary shell output.
+approve commands that can expose the key. The core does not redact shell output.
 
 Use HTTPS except for a loopback test server. The journal keeps the Responses
 format. For each attempt the [transport](../crates/model/src/live/transport.rs)

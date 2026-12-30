@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psys_masking::{SECRET, file_content, model_content};
+use psys_masking::rules::{SECRET, file_content, model_content};
 use serde_json::json;
 
 fn in_code_and_arguments(source: &str) -> [String; 2] {
@@ -254,7 +254,7 @@ fn a_reference_can_still_gain_a_literal_on_the_next_line() {
         assert!(!expected.contains("hidden"), "{expected}");
         for (i, _) in source.char_indices() {
             let prefix = &source[..i];
-            let ready = psys_masking::undecided_start(prefix);
+            let ready = psys_masking::rules::undecided_start(prefix);
             let emitted = model_content(&prefix[..ready]);
             assert!(
                 expected.starts_with(&emitted),

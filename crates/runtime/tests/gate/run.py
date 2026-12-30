@@ -12,7 +12,7 @@ from statistics import median
 from time import perf_counter_ns
 
 from gateway import (
-    CANARY, FUNCTION, MASKED, MESSAGES_LIMIT, MODEL, SAMPLE, SYSTEM, TOOL, WARMUP,
+    FUNCTION, MESSAGES_LIMIT, MODEL, SAMPLE, SYSTEM, TOOL, WARMUP,
     GateError, Gateway, answer, credential, require,
 )
 
@@ -51,7 +51,6 @@ def turn(child, prompt, engine, gateway):
     calls = 0
     first = None
     text = ""
-    visible = ""
     start = perf_counter_ns()
     send(child, {"type": "say", "text": prompt, "when": "now"} if engine == "pi" else prompt)
     while True:
@@ -67,15 +66,10 @@ def turn(child, prompt, engine, gateway):
             send(child, {"type": "tool_result", "id": frame["id"],
                          "text": read_sample(gateway.workspace), "is_error": False})
         elif kind == "mask":
-            send(child, {"type": "masked", "id": frame["id"],
-                         "texts": [s.replace(CANARY, MASKED) for s in frame["texts"]]})
+            send(child, {"type": "masked", "id": frame["id"], "texts": frame["texts"]})
         elif kind == "piece":
-            # pi hands raw text to its host. Hold any possible suffix of the split canary.
             text += frame["text"]
-            masked = text.replace(CANARY, MASKED)
-            pending = max((n for n in range(1, len(CANARY)) if masked.endswith(CANARY[:n])), default=0)
-            visible = masked[:len(masked) - pending]
-            if first is None and visible:
+            if first is None and text:
                 first = perf_counter_ns()
         elif kind == "settled":
             elapsed = perf_counter_ns() - start
@@ -84,7 +78,7 @@ def turn(child, prompt, engine, gateway):
             if engine == "pi":
                 require(calls == int(prompt.startswith("Lookup ")), "Wrong pi tool count")
             require(first is not None and start <= gateway.first_delta <= first, "Missing or premature text")
-            return {"turn_ns": elapsed, "first_ns": first - start, "text": visible,
+            return {"turn_ns": elapsed, "first_ns": first - start, "text": text,
                     "delivery_ns": first - gateway.first_delta}
         elif kind == "usage":
             require(not frame["failed"] and frame["model"] == MODEL
@@ -146,7 +140,7 @@ def session(exe, engine, prompts, key=None, long=False):
                         result = turn(child, prompt, engine, gateway)
                     finally:
                         deadline.cancel()
-                    expected = answer(prompt).replace(CANARY, MASKED)
+                    expected = answer(prompt)
                     require(result["text"] == expected and 0 < result["first_ns"] <= result["turn_ns"],
                             f"{engine} failed output or timing check at turn {pos}")
                     if prompt.startswith("Lookup "):
@@ -218,13 +212,11 @@ def checks(bins):
         "live": ["interrupt::pending_model_stop_to_drop",
                  "a_session_cannot_open_or_replay_another_owners_record_without_plugs",
                  "a_broken_tool_stream_retries_without_replaying_or_running_the_call",
-                 "live_masking_releases_decided_text_before_end_and_flushes_once",
-                 "live_previews_protect_values_split_between_deltas"],
+                 "live_previews_show_every_piece_unchanged_before_the_end"],
         "damage": ["deleted_journal_stops_the_session_without_recreating_the_file"],
         "child_actions": ["isolation::only_the_exact_task_reaches_the_question_and_child",
-                          "isolation::a_private_note_copied_into_arguments_never_becomes_a_question_or_task",
-                          "isolation::child_cannot_use_a_read_the_parent_cannot_make",
-                          "isolation::reopening_an_old_private_call_neither_reissues_it_nor_starts_the_child"],
+                          "isolation::remembered_text_in_arguments_reaches_the_question_unchanged",
+                          "isolation::child_cannot_use_a_read_the_parent_cannot_make"],
         "delegation": ["parallel::stop_waits_for_both_parallel_children_and_ends_output",
                        "refusal::wider_filter_cannot_expand_a_recorded_child_on_reopen",
                        "status::a_product_gets_its_own_field_back_unread_even_after_a_restart"],

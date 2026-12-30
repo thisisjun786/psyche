@@ -200,7 +200,7 @@ never acknowledged them. Consume these events together
 with `Ended` before advancing their shared cursor. `events_after(n)`
 reads the durable history after cursor `n` without repeating reminders.
 Consume `ToolOutput` and `ToolEnded` together before advancing their shared
-cursor. Only journaled, masked tool output is published. Text previews and
+cursor. Only journaled tool output is published. Text previews and
 failure notifications have no durable cursor. Use `Ended.answer` for the
 finished answer. Slow readers do not block the writer. The handle keeps
 every event except text previews in memory for its lifetime, so `events_after`
@@ -256,33 +256,25 @@ request finishes any erasure that the stop left out. A stop never interrupts
 and `parts.opening_stop` ends it. The opening still succeeds, so call
 `live.stop()` on it to record the stop.
 
-Opening validates plug names after applying the session's masking rules.
-Two names that would be stored alike prevent creation or resume.
+Opening validates plug names. Two equal names prevent creation or resume.
 
-Live checks text across provider deltas for both recognized secrets and
-values in `parts.hidden`. Sessions with a seat or active memory or world
+Text is published as the model wrote it. Sessions with a seat or active memory or world
 publish text only after the final answer is durable. Tool requests and
 failed attempts supply no preview in those sessions. In standalone sessions
-without these dependencies, subscribers see safe prefixes as the reply arrives.
-Long fields and possible secrets can wait for a line break or the end. After a
+without these dependencies, subscribers see text as the reply arrives. After a
 successful reply, only the remaining suffix of the checked answer is
 shown. If the final text differs, the recorded answer is authoritative.
-Failed or interrupted attempts can already have shown a safe prefix.
-Their pending text is discarded. Summaries never emit text previews.
+Failed or interrupted attempts can already have shown part of their text. Summaries never emit text previews.
 
-An answer containing hidden arguments keeps the call ID and replaces the
-arguments with `psys_record::MASKED_ARGUMENTS`. This JSON value is reserved.
-The writer returns a blocked result before permission checks, even on resume
-with a different masking configuration. Feedback uses fixed policy categories
-because argument names can also contain secrets. Other calls keep their own
-decisions.
+A call whose arguments are not valid JSON keeps its ID and records
+`psys_record::MASKED_ARGUMENTS` in their place. A host can store the same
+reserved value to withhold a call it must not keep. The writer returns a
+refusal that names the category and how to retry, before permission checks and
+also after a resume. Other calls keep their own decisions.
 
-Two adjacent privacy refusals stop the turn when the tool, policy and arguments
-match. Changing the arguments allows another attempt within the turn budget.
-The writer keeps masked argument signatures in memory only. After a restart,
-a saved marker still blocks execution but cannot establish a repeat.
-A hidden identifier or signed block invalidates the whole reply and consumes
-the configured retry budget. A failed append stops the writer.
+Refusals never stop the turn, however often they repeat. The model gets the
+reason each time and a corrected call runs. The turn budget is the only limit.
+A failed append stops the writer.
 
 When a model failure schedules a retry, the same batch records the delay.
 Recovery waits the remaining interval without resetting the retry count.
@@ -331,9 +323,7 @@ The parent receives verified receipts in journal order, even if the next
 model request is refused, its response is truncated or the child runs out of turns.
 If the gateway becomes unavailable, the whole run stops. After repair the
 parent receives the saved receipt without launching the worker again.
-A model answer cannot replace them. Masking that changes a receipt makes
-it uncertain.
-Re-delegating the same task after uncertainty requires a risk decision,
+A model answer cannot replace them. Re-delegating the same task after uncertainty requires a risk decision,
 even with a new child name.
 
 Keep the per-launch proof alongside its journal for recovery. The host owns

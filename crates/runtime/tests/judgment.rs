@@ -400,81 +400,19 @@ async fn a_slow_provider_gets_the_time_it_asks_for_and_its_own_budget_reason() {
 }
 
 #[tokio::test]
-async fn judgment_prompts_are_masked_before_the_provider_sees_them() {
+async fn judgment_questions_reach_the_provider_as_written() {
     let (runner, host) = runner("vision");
-    let budget = call_budget(1);
-    let runner = runner
-        .with_hidden(vec!["restricted term".into()])
-        .with_budget(budget.clone());
-    let mut request = batch(2);
-    request.questions[0].prompt = [
-        "Compare restricted term\npassword: spring882\n4111 1111 ",
-        "1111 1111\naccount number: 98237",
-        "065432\n900101-",
-        "1234567",
-    ]
-    .concat();
+    let runner = runner.with_hidden(vec!["restricted term".into()]);
+    let mut request = batch(3);
+    request.questions[0].prompt = "Compare restricted term\npassword: spring882".into();
+    request.questions[1].prompt = "4111 1111 ".into();
+    request.questions[2].prompt = "1111 1111".into();
+    request.questions[2].primitive = Primitive::Choice {
+        options: vec!["password: string".into(), "other".into()],
+    };
+    let questions = request.questions.clone();
     runner.judge(request, &Cancel::default()).await.unwrap();
-    assert_eq!(budget.totals(Task::Judgment).tokens, 2);
-    let sent = host.sent.lock().unwrap();
-    assert_eq!(sent.len(), 2);
-    assert_eq!(sent[1], question(2));
-    assert!(sent[0].prompt.starts_with("Compare"));
-    assert!(!sent[0].prompt.contains("restricted term"));
-    for fragment in [
-        "spring882",
-        "4111 1111",
-        "98237",
-        "065432",
-        "900101",
-        "1234567",
-    ] {
-        assert!(
-            !sent[0].prompt.contains(fragment),
-            "sensitive judgment prompt"
-        );
-    }
-}
-
-#[tokio::test]
-async fn a_protected_judgment_field_blocks_even_the_first_chunk() {
-    for case in 0..5 {
-        let (runner, host) = runner("vision");
-        let mut request = batch(3);
-        match case {
-            0 => {
-                request.questions[2].primitive = Primitive::Choice {
-                    options: vec!["password: spring882".into(), "other".into()],
-                }
-            }
-            1 => {
-                request.questions[2].primitive = Primitive::Box {
-                    images: vec!["https://user:pass@example.com/frame".into()],
-                }
-            }
-            2 => {
-                for q in &mut request.questions {
-                    q.scope.visibility_scope = "account number: 98237065432".into();
-                }
-            }
-            3 => {
-                request.questions[1].prompt = "4111 1111 ".into();
-                request.questions[2].prompt = "1111 1111".into();
-            }
-            _ => {
-                request.questions[2].prompt = "4111 1111 ".into();
-                request.questions[2].primitive = Primitive::Choice {
-                    options: vec!["1111 1111".into(), "other".into()],
-                };
-            }
-        }
-        assert_eq!(
-            runner.judge(request, &Cancel::default()).await,
-            Err(JudgmentError::InvalidRequest)
-        );
-        assert!(host.sent.lock().unwrap().is_empty());
-        assert!(host.receipts.lock().unwrap().is_empty());
-    }
+    assert_eq!(*host.sent.lock().unwrap(), questions);
 }
 
 #[tokio::test]
@@ -759,23 +697,6 @@ async fn one_failed_call_spends_no_more_of_the_same_batch() {
         assert_eq!(out, vec![Err(reason); 5]);
         assert_eq!(host.sends.load(SeqCst), 1);
     }
-}
-
-#[tokio::test]
-async fn a_protected_value_in_any_group_stops_before_the_first_charge() {
-    let (runner, host) = runner("vision");
-    let mut later = question(2);
-    later.scope.visibility_scope = "shared".into();
-    later.primitive = Primitive::Choice {
-        options: vec!["password: spring882".into(), "other".into()],
-    };
-    assert_eq!(
-        runner
-            .judge_independent(vec![question(1), later], &Cancel::default())
-            .await,
-        Err(JudgmentError::InvalidRequest)
-    );
-    assert!(host.receipts.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

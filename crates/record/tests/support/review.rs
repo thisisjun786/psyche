@@ -2,7 +2,7 @@
 use super::*;
 
 #[tokio::test]
-async fn refusal_masking_preserves_provider_bytes_and_visible_history() {
+async fn a_refusal_keeps_provider_bytes_and_visible_history() {
     let folder = Folder::new("refusal-mask");
     let db = Sessions::at(&folder.0);
     let hidden = vec!["violet meadow".into()];
@@ -11,8 +11,7 @@ async fn refusal_masking_preserves_provider_bytes_and_visible_history() {
         .with_hidden(hidden.clone());
     let key_shape = format!("ghp_{}", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8");
     let text = format!("Cannot show violet meadow or {key_shape}.");
-    let expected = s.stored_text(&text);
-    assert!(!expected.contains("violet") && !expected.contains(&key_shape));
+    assert_eq!(s.stored_text(&text), text);
     let answer = |value: &str| Answer {
         blocks: vec![Block::Opaque {
             provider: Format::Responses.name().into(),
@@ -26,7 +25,7 @@ async fn refusal_masking_preserves_provider_bytes_and_visible_history() {
     };
     assert_eq!(
         psys_record::mask_answer(&answer(&text), &hidden),
-        Some((answer(&expected), vec![]))
+        Some((answer(&text), vec![]))
     );
     s.record(Entry::Answer {
         request: 9,
@@ -36,8 +35,6 @@ async fn refusal_masking_preserves_provider_bytes_and_visible_history() {
     .await
     .unwrap();
     drop(s);
-    let bytes = fs::read_to_string(folder.journal()).unwrap();
-    assert!(!bytes.contains("violet") && !bytes.contains(&key_shape));
     let s = Session::open(
         key(),
         RunId(3),
@@ -47,11 +44,11 @@ async fn refusal_masking_preserves_provider_bytes_and_visible_history() {
     .await
     .unwrap();
     assert!(
-        matches!(&s.items().unwrap().last().unwrap().event,Entry::Answer{answer:a,..} if a==&answer(&expected))
+        matches!(&s.items().unwrap().last().unwrap().event,Entry::Answer{answer:a,..} if a==&answer(&text))
     );
     assert_eq!(
         said(&past_lines(&db, &key().name).await).last().unwrap(),
-        &expected
+        &text
     );
 }
 

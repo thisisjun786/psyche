@@ -273,7 +273,7 @@ fn refusal_words_belong_only_to_the_accepted_decision_receipt() {
             Some("  keep my draft\nfor now  "),
             Some("  keep my draft\nfor now  "),
         ),
-        (Some("avoid fixture-only"), Some("avoid «redacted-secret»")),
+        (Some("avoid fixture-only"), Some("avoid fixture-only")),
     ] {
         let root = tempfile::tempdir().unwrap();
         let work = root.path().join("work");

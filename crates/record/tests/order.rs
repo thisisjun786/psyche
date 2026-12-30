@@ -443,83 +443,9 @@ async fn words_can_be_read_while_a_person_is_asked() {
         "the question may stay open for days"
     );
 }
-#[tokio::test]
-async fn redaction_markers_survive_repeated_checks_without_hiding_neighboring_values() {
-    let mut s = session()
-        .await
-        .with_hidden(vec!["redacted".into(), "secret".into()]);
-    let marker = psys_masking::SECRET;
-    let key = format!("ghp_{}", "A1".repeat(18));
-    let text = format!("redacted {marker} secret {key} «redacted:secret…»");
-    let expected = format!("{marker} {marker} {marker} «redacted:ghp_…» «{marker}:{marker}…»");
-    assert_eq!(s.stored_text(&text), expected);
-    assert_eq!(s.stored_text(&expected), expected);
-    s.record(calls(&["c1"])).await.unwrap();
-    let item = s.record(result("c1", &text)).await.unwrap();
-    assert!(matches!(item.event, Entry::ToolResult { text, .. } if text == expected));
-}
 
 #[tokio::test]
-async fn interrupted_child_masks_only_a_terminal_prefix() {
-    for how in [ChildHow::Cut, ChildHow::Unknown, ChildHow::Done] {
-        let mut s = session()
-            .await
-            .with_hidden(vec!["correct horse battery".into()]);
-        s.record(calls(&["c1"])).await.unwrap();
-        s.record(started("c1")).await.unwrap();
-        let item = s
-            .record(Entry::ChildSettled(ChildSettled {
-                call_id: "c1".into(),
-                how,
-                result: "correct! correct\\nhorse ba".into(),
-            }))
-            .await
-            .unwrap();
-        let Entry::ChildSettled(child) = item.event else {
-            panic!("missing child")
-        };
-        assert_eq!(child.how, how);
-        let expected = if how == ChildHow::Done {
-            "correct! correct\\nhorse ba"
-        } else {
-            "correct! «redacted-secret»"
-        };
-        assert_eq!(child.result, expected);
-    }
-}
-
-#[tokio::test]
-async fn late_output_masks_only_matching_escape_spans() {
-    let mut s = session().await.with_hidden(vec![
-        "a🦀/Ω".into(),
-        "b\"\\\x08\x0c\n\r\tz".into(),
-        "pa&ss-word-1".into(),
-    ]);
-    record_all(
-        &mut s,
-        vec![
-            calls(&["c1"]),
-            asked(1, "c1"),
-            yes(1),
-            Entry::Pending { id: "c1".into() },
-        ],
-    )
-    .await;
-    let raw = r#"HTTP 200
-  {"dsn":"pa\u0026ss-word-1", "other":"\u0061\uD83e\uDD80\/\u03a9"} b\"\\\b\f\n\r\tz \u0041"#;
-    let item = s.record(result("c1", raw)).await.unwrap();
-    let Entry::LateTool { text, .. } = item.event else {
-        panic!("missing late result")
-    };
-    assert_eq!(
-        text,
-        r#"HTTP 200
-  {"dsn":"«redacted-secret»", "other":"«redacted-secret»"} «redacted-secret» \u0041"#
-    );
-}
-
-#[tokio::test]
-async fn uninspectable_results_keep_their_outcome() {
+async fn json_like_results_keep_their_text_and_outcome() {
     let mut s = session()
         .await
         .with_hidden(vec!["line one\nline two".into()]);
@@ -529,7 +455,7 @@ async fn uninspectable_results_keep_their_outcome() {
     let tool = s.record(result("c2", output)).await.unwrap();
     assert!(
         matches!(tool.event, Entry::ToolResult { how: How::Done, text, .. }
-        if text.contains(psys_masking::SECRET) && !text.contains("line two"))
+        if text == output)
     );
     let child = s
         .record(Entry::ChildSettled(ChildSettled {
@@ -606,7 +532,7 @@ async fn placement_waits_for_ordered_results_and_happens_once() {
 }
 
 #[tokio::test]
-async fn a_question_gets_one_placeholder_and_one_masked_late_message() {
+async fn a_question_gets_one_placeholder_and_one_late_message() {
     let mut s = session().await.with_hidden(vec!["private-value".into()]);
     s.record(calls(&["a", "b"])).await.unwrap();
     s.record(Entry::Question {
@@ -643,7 +569,7 @@ async fn a_question_gets_one_placeholder_and_one_masked_late_message() {
         panic!("missing late result");
     };
     assert_eq!(id, "a");
-    assert_eq!(text, psys_masking::SECRET);
+    assert_eq!(text, "private-value");
     assert!(text.get(view).is_some());
     assert!(s.record(result("a", "again")).await.is_err());
 }
@@ -820,26 +746,7 @@ async fn rejected_batch_leaves_arrival_and_placement_retryable() {
 }
 
 #[tokio::test]
-async fn only_the_interrupted_suffix_is_a_partial_value() {
-    let mut s = session().await.with_hidden(vec!["violet meadow".into()]);
-    s.record(calls(&["a"])).await.unwrap();
-    let item = s
-        .record(Entry::ToolResult {
-            id: "a".into(),
-            text: "violet sky\nviolet".into(),
-            how: How::Cut,
-            view: 0..usize::MAX,
-        })
-        .await
-        .unwrap();
-    let Entry::ToolResult { text, .. } = item.event else {
-        unreachable!()
-    };
-    assert_eq!(text, "violet sky\n«redacted-secret»\n[tool stopped]");
-}
-
-#[tokio::test]
-async fn partial_output_is_masked_even_for_a_surviving_worker() {
+async fn partial_output_is_kept_even_for_a_surviving_worker() {
     use psys_record::tools::Stopped;
     let mut s = session().await.with_hidden(vec!["hidden phrase".into()]);
     s.record(calls(&["a", "b"])).await.unwrap();
@@ -862,21 +769,16 @@ async fn partial_output_is_masked_even_for_a_surviving_worker() {
         } else {
             "tool outcome unknown"
         };
-        assert_eq!(
-            &text[view],
-            format!("before {}\n[{status}]", psys_masking::SECRET)
-        );
+        assert_eq!(&text[view], format!("before hidden phrase\n[{status}]"));
     }
 }
 
 #[tokio::test]
 async fn an_oversized_result_is_stored_whole_and_shown_in_part() {
     use psys_types::output::VIEW;
-    const SECRET: &str = "violet meadow";
-    // The secret straddles the edge of an unmasked view from either side.
     let edge = "a".repeat(VIEW - 5);
-    let raw = format!("{edge}{SECRET}{}{SECRET}{edge}", "🍊".repeat(VIEW));
-    let mut s = session().await.with_hidden(vec![SECRET.into()]);
+    let raw = format!("{edge}{}{edge}", "🍊".repeat(VIEW));
+    let mut s = session().await;
     let call = |id: &str, tool: &str| Block::Call {
         id: id.into(),
         item_id: None,
@@ -911,11 +813,9 @@ async fn an_oversized_result_is_stored_whole_and_shown_in_part() {
         let Entry::ToolResult { text, view, .. } = item.event else {
             unreachable!()
         };
-        assert!(text.len() > VIEW * 4 && !text.contains(SECRET));
+        assert!(text.starts_with(&raw));
         assert!(view.len() <= VIEW && view.len() > VIEW - 4);
         assert_eq!((view.start == 0, view.end == text.len()), (!tail, tail));
-        let shown = &text[view];
-        assert!(!shown.contains("violet") && !shown.contains("meadow"));
     }
     // A view chosen by the caller stays as it is.
     s.record(calls(&["d"])).await.unwrap();

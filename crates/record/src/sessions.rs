@@ -20,7 +20,6 @@ pub use whole::{Entries, Launch, RebuildView};
 #[derive(Clone)]
 pub struct Sessions {
     pub(super) root: PathBuf,
-    pub(super) hidden: Vec<String>,
 }
 
 impl std::fmt::Debug for Sessions {
@@ -81,17 +80,12 @@ impl Sessions {
     pub fn at(folder: impl Into<PathBuf>) -> Self {
         Self {
             root: folder.into(),
-            hidden: vec![],
         }
     }
-    /// Directory operations have no live writer from which to read hidden values.
-    pub fn with_hidden(mut self, hidden: Vec<String>) -> Self {
-        self.hidden = hidden;
+    /// Accepted for callers. These values change nothing while automatic
+    /// masking is off by default.
+    pub fn with_hidden(self, _hidden: Vec<String>) -> Self {
         self
-    }
-    fn check_key(&self, key: &SessionKey) -> io::Result<()> {
-        crate::text::check(&crate::identity(key), &self.hidden, 1)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "sensitive session key"))
     }
     pub(super) fn path(&self, key: &SessionKey) -> PathBuf {
         self.root
@@ -118,7 +112,6 @@ impl Sessions {
                 "session name exceeds 111 bytes",
             ));
         }
-        self.check_key(key)?;
         let path = self.path(key);
         let dir = self.root.join(owner_id(&key.owner));
         let mut folders = fs::DirBuilder::new();
@@ -134,7 +127,6 @@ impl Sessions {
         FileStore::options(&path, true, true).map(|s| s.in_directory(key, guard))
     }
     pub fn resume(&self, key: &SessionKey) -> io::Result<FileStore> {
-        self.check_key(key)?;
         let guard = self.writing()?;
         FileStore::options(&self.path(key), false, false).map(|s| s.in_directory(key, guard))
     }
@@ -332,9 +324,7 @@ impl Sessions {
         Ok(result)
     }
     pub fn set_title(&self, key: &SessionKey, title: &str) -> io::Result<()> {
-        self.check_key(key)?;
         let _guard = self.writing()?;
-        let title = crate::text::mask_input(title, &self.hidden);
         let path = self.path(key);
         fs::metadata(&path)?;
         let temp = Temporary::path(&path);
@@ -427,7 +417,6 @@ impl Sessions {
             owner: from.owner.clone(),
             name: new_name.into(),
         };
-        crate::text::check(&crate::identity(&key), &self.hidden, seq)?;
         let mut prefix = Vec::new();
         let mut position = 0;
         let mut last_copied = 0;
@@ -525,11 +514,6 @@ impl Sessions {
             serde_json::from_str(&prefix[0].0).map_err(|_| bad.clone())?;
         opening["origins"] = serde_json::json!(origins);
         prefix[0] = Json(opening.to_string());
-        if !self.hidden.is_empty() {
-            for line in &prefix {
-                crate::text::check_copy(&line.0, &self.hidden, seq)?;
-            }
-        }
         if !validate(&key, &prefix)?.checked.settled() {
             return Err(bad);
         }

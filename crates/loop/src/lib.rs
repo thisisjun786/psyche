@@ -704,12 +704,13 @@ impl Run {
                 }
                 None => vec![],
             },
-            (State::Judging, Event::PolicyBlocked { id, rev }) if judged(id, rev).is_some() => {
-                self.end(Why::LocalPolicyBlock)
-            }
-            (State::Judging, Event::Denied { id, rev } | Event::PolicyDenied { id, rev })
-                if judged(id, rev).is_some() =>
-            {
+            // Older journals hold PolicyBlocked. It refuses the call like the rest.
+            (
+                State::Judging,
+                Event::Denied { id, rev }
+                | Event::PolicyDenied { id, rev }
+                | Event::PolicyBlocked { id, rev },
+            ) if judged(id, rev).is_some() => {
                 self.mark(id, Mark::Blocked);
                 self.settle()
             }

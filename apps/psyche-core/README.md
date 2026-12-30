@@ -192,8 +192,8 @@ and `ICARUS_API_KEY` through the environment of the process. Keep both
 out of arguments, project files and session logs. With the built-in gateway,
 `psyche key set ACCOUNT` keeps the key in the
 [system keychain](../../model-gateway/README.md#the-system-keychain) instead.
-Psyche automatically masks gateway keys of eight bytes or more, treats
-shorter gateway keys as ordinary text, and always masks explicitly hidden values.
+Psyche does not mask conversation text. A key that appears in a message, a
+file the agent reads or command output reaches the model and the journal.
 
 ### Engine storage
 
@@ -230,11 +230,8 @@ open, even with all engines disabled. If the server goes away during a
 conversation, operations that need it report an engine storage error.
 Psyche stops before sending a request whose sources it cannot check.
 
-Psyche always masks the full setting. A database password shorter than
-eight bytes is **not masked in conversation text**. A password of eight
-bytes or more is masked wherever it occurs, even if it is a common word
-in a message or tool result. Local socket authentication without a
-password avoids both problems.
+Psyche does not mask the setting or its password if they appear in a message
+or tool result. Local socket authentication without a password avoids that.
 
 Keep `engines.postgres` with the sessions folder when moving or restoring
 it. A copied folder shares the same memory. Use only one copy.

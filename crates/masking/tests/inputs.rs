@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::Deserialize;
 
-use psys_masking::{KEY_MASK, SECRET, captured};
+use psys_masking::rules::{KEY_MASK, SECRET, captured};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

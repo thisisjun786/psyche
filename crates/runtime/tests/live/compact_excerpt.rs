@@ -19,7 +19,6 @@ async fn compact(earlier: &str) -> String {
     live.say(earlier, Delivery::Immediate).await.unwrap();
     through_end(&mut events).await;
     live.close().await.unwrap();
-    let old = std::fs::read(&path).unwrap();
 
     let mut parts = parts(&dir, model.clone());
     parts.hidden.push(HIDDEN.into());
@@ -35,8 +34,6 @@ async fn compact(earlier: &str) -> String {
         &event.kind, EventKind::Used(r) if r.reset == Some(Reset::Shortened)
     )));
 
-    let journal = std::fs::read(&path).unwrap();
-    let appended = journal.strip_prefix(old.as_slice()).unwrap();
     let gate = Gate::new(Box::new(Deny));
     let session =
         psys_record::Session::open(key(), RunId(1), &gate, FileStore::open(path).unwrap())
@@ -53,51 +50,22 @@ async fn compact(earlier: &str) -> String {
     let sent = model.sent.lock().unwrap();
     assert_eq!(sent.len(), 4);
     assert_eq!(common::input(&sent[0]), earlier);
-    // Only the original request predates the new hidden value. Both
-    // overflow attempts must protect history before the excerpt is built.
-    for request in &sent[1..=2] {
-        for fragment in HIDDEN.as_bytes().windows(4) {
-            assert!(!request.bytes.windows(4).any(|part| part == fragment));
-        }
-    }
     assert_eq!(common::input(&sent[3]), summary);
     let retry: serde_json::Value = serde_json::from_slice(&sent[3].bytes).unwrap();
     assert_eq!(retry["messages"][1]["role"], "assistant");
     assert_eq!(retry["messages"][1]["content"][0]["text"], "reply 1");
     assert_eq!(retry["messages"][2]["content"][0]["text"], "continue");
-    for bytes in [summary.as_bytes(), &sent[3].bytes[..], appended] {
-        for fragment in HIDDEN.as_bytes().windows(4) {
-            assert!(!bytes.windows(4).any(|part| part == fragment));
-        }
-    }
     // The accepted request ends before the answer. Only its user text
     // moves into the excerpt. The answer remains a separate message.
-    let start = summary.find("User: ").expect("missing masked excerpt");
+    let start = summary.find("User: ").expect("missing excerpt");
     summary[start..].to_owned()
 }
 
-async fn check_cut(value: &str) {
-    let prefix = "abc ".repeat(59);
-    assert!(prefix.len() + value.len() > 256);
-    let summary = compact(&format!("{prefix}{value} after")).await;
-    assert!(summary.starts_with(&format!("User: {prefix}«redacted-secret»")));
-}
-
 #[tokio::test]
-async fn masks_old_values_before_the_excerpt_cut() {
-    check_cut("orchid \t  \t tangerine").await;
-}
-
-#[tokio::test]
-async fn masks_escaped_values_before_the_excerpt_cut() {
-    check_cut(r"orchid\u0020tangerine").await;
-}
-
-#[tokio::test]
-async fn exact_match_preserves_both_neighbors() {
+async fn a_registered_value_stays_in_the_excerpt() {
     assert_eq!(
         compact("before orchid tangerine after").await,
-        "User: before «redacted-secret» after"
+        "User: before orchid tangerine after"
     );
 }
 

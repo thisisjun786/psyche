@@ -165,15 +165,9 @@ impl Driver {
         match effect {
             Do::Judge(a) => {
                 self.settled().await?;
-                let (call_id, call) = self.call(a)?;
-                let private = call.args == psys_record::MASKED_ARGUMENTS
-                    || psys_record::copies_private_context(
-                        self.session.items()?,
-                        self.caller,
-                        &call_id,
-                        &call,
-                    );
-                let refusal = if private {
+                let (_, call) = self.call(a)?;
+                let withheld = call.args == psys_record::MASKED_ARGUMENTS;
+                let refusal = if withheld {
                     Some(self.refusal_reason(&call))
                 } else if a.kind == Kind::Outward
                     && let Some(workers) = &mut self.workers
@@ -186,12 +180,11 @@ impl Driver {
                     let entries =
                         self.ordered_slots(vec![], Some((a, Outcome::Blocked, &reason)))?;
                     let Act { id, rev, .. } = a;
-                    let event = if !private {
-                        Input::Denied { id, rev }
-                    } else if self.repeated_refusal(&call)? {
-                        Input::PolicyBlocked { id, rev }
-                    } else {
+                    // A repeat gets the same feedback. Turn limits end the run.
+                    let event = if withheld {
                         Input::PolicyDenied { id, rev }
+                    } else {
+                        Input::Denied { id, rev }
                     };
                     return self.transition(event, entries).await;
                 }
@@ -276,16 +269,6 @@ impl Driver {
                                 .child_carry
                                 .as_ref()
                                 .and_then(|ask| ask(self.session.key(), grant.call()));
-                            // Masking would change it, and the journal must not hold it unmasked.
-                            if carry
-                                .as_ref()
-                                .is_some_and(|c| self.session.stored_text(&c.0) != c.0)
-                            {
-                                let text = "The child could not be started with its product data.";
-                                let entries =
-                                    self.ordered_slots(vec![], Some((a, Outcome::Blocked, text)))?;
-                                return self.transition(Input::Denied { id, rev }, entries).await;
-                            }
                             return self.authorize_child(grant, child, carry).await;
                         }
                         self.allowed.insert(id, grant);
@@ -308,8 +291,6 @@ impl Driver {
                                 && matches!(&x.event,Entry::QuestionClosed{id:q,..} if id==q)
                         })
                 });
-                let private =
-                    psys_record::copies_private_context(items, self.caller, &call_id, &call);
                 if !open {
                     let why = if items
                         .iter()
@@ -328,20 +309,6 @@ impl Driver {
                     } else {
                         QuestionWhy::Permission
                     };
-                    if private {
-                        // No question exists to close. Deny a recovered ask
-                        // without creating a new copy of the private call.
-                        let entries = self.declined(a, why)?;
-                        self.transition(
-                            Input::No {
-                                id: a.id,
-                                rev: a.rev,
-                            },
-                            entries,
-                        )
-                        .await?;
-                        return self.settled().await;
-                    }
                     let id = QuestionId(self.session.read().len() as u64 + 1);
                     self.session
                         .record(Entry::Question {
@@ -352,7 +319,7 @@ impl Driver {
                         })
                         .await?;
                 }
-                if self.app.child || private {
+                if self.app.child {
                     self.refuse_question(a).await?;
                 }
                 self.settled().await?;

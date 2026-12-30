@@ -107,7 +107,7 @@ means the answer arrived late. Resume reissues unanswered questions.
 Only a refusal can include a string in `refusal_reason`. Omission, null
 and blank text mean no reason. On an accepted refusal, Core records the
 words in the matching `decision` receipt, preserving whitespace and applying
-the session's exclusions and secret masks. If filtering fails, Core omits
+the session's exclusions. If filtering fails, Core omits
 the words and the refusal still stands. Late decisions have no reason in
 their receipt. Only the decision is durable. The words stay out of the
 journal, replay, conversation history and model requests.
@@ -236,8 +236,8 @@ endings. `Prompt` and `Words` get `accepted` with the request `id`. Multiple
 requests can refer to one run. Join text chunks without adding spaces.
 Match concurrent tool starts and ends by `call`. Each `tool_ended` names
 the `tool` even when policy blocks it before `tool_started`.
-The stream never shows raw tool progress. The journal masks the entire
-final result before shortening it and stores the full masked text with
+The stream never shows raw tool progress. The journal stores
+the full final result unchanged with
 the bounds of the view sent to the model. The model gets at most 48 KiB of one
 result and a note of how many bytes were left out.
 
@@ -394,11 +394,11 @@ No code was copied.
 Run either command as a child of one trusted client in the approved
 working directory. Install both binaries as in the [README](README.md).
 Set the same gateway and model variables as for chat. Gateway keys,
-judgment keys and PostgreSQL passwords must each be at least eight bytes
-so Core can mask them. Core rejects request IDs and progress tokens that
-would expose a credential, even before a session opens. If the project
-holds the home directory or the executables, tools cannot change the
-programs or reach the records. Use a separate home per trust domain.
+judgment keys and PostgreSQL passwords must each be at least eight bytes.
+Core does not mask text, so never put a credential in a prompt, request ID
+or progress token. If the project holds the home directory or the
+executables, tools cannot change the programs or reach the records. Use a
+separate home per trust domain.
 
 Both commands read UTF-8 JSON-RPC 2.0 on stdin and flush one JSON object
 per line on stdout. Keep input lines within 1 MiB including LF. Drain
@@ -409,10 +409,7 @@ session IDs private. To resume after exit, use the same working directory,
 home, product and agent. A new directory at the same path has a different
 identity. Bridge journals live under the home directory in a separate
 workspace-specific store. Chat journals, automatic folder guides, memory
-recall and world simulation stay out of the bridge. If current masking
-rules would change saved records, Core refuses to reopen the session
-before replaying history or sending anything to the model. Start a new
-session with the current credentials in that case.
+recall and world simulation stay out of the bridge.
 
 ### Agent Client Protocol
 
@@ -426,7 +423,7 @@ directory with the canonical launch path and S with the returned session ID.
 {"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"S","prompt":[{"type":"text","text":"Read notes.txt."}]}}
 ```
 
-Read masked agent_message_chunk updates until the prompt returns
+Read agent_message_chunk updates until the prompt returns
 end_turn. To interrupt, send the notification below during the turn.
 Wait for cancelled on the prompt. An error or a broken pipe leaves
 termination unconfirmed. On restart, use the load request in place of
@@ -446,7 +443,7 @@ advertise elicitation only when a person can answer. To resume, supply
 sessionId in the open arguments. Read the session ID from structuredContent.
 A recovered turn also returns its answer there, and `notice` lists a message
 removal that is not finished. Supply a progress token on either
-`psyche_open` or `psyche_prompt` to receive masked text as a turn runs.
+`psyche_open` or `psyche_prompt` to receive text as a turn runs.
 Use a distinct token for each pending call. Core rejects a duplicate
 before starting or resuming work. The final tool result contains the answer.
 

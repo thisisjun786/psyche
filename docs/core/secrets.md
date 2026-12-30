@@ -1,5 +1,9 @@
 # Masking secrets in text
 
+Psyche does not run these rules. Automatic masking is off until the owner sets a
+boundary ([0010](../decisions/0010-protect-the-act-not-the-tool.md)). A program can
+call them through `psys_masking::rules`.
+
 A field name first tells the masker how much evidence it needs. For
 example, a password can be a short word, while a plain key can also be the
 name of a setting. Masking replaces the value and keeps the field name.

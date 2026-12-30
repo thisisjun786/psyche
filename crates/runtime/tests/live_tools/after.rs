@@ -33,7 +33,6 @@ impl Plug<ActsAfter> for CountedNote {
 async fn check(
     batches: &'static [&'static [&'static str]],
     ask: bool,
-    hidden: bool,
     expected: &str,
     launches: usize,
 ) {
@@ -57,11 +56,6 @@ async fn check(
             settings.tools.extend(opening(name).tools);
             settings.grant.tools.push(name.into());
         }
-    }
-    if hidden {
-        // Keep the hidden value exclusive to ARGS.
-        settings.tools[0].about = "Read a file.".into();
-        parts.hidden.push("sample".into());
     }
     timeout(Duration::from_secs(5), async {
         let first = Some(("go".into(), Delivery::Immediate));
@@ -111,7 +105,6 @@ async fn policy_denies_every_call() {
     check(
         &[&["read_denied", "read_denied"]],
         false,
-        false,
         "read_denied Blocked, read_denied Blocked",
         0,
     )
@@ -120,14 +113,13 @@ async fn policy_denies_every_call() {
 
 #[tokio::test]
 async fn person_refuses_the_only_call() {
-    check(&[&["read"]], true, false, "read Blocked", 0).await;
+    check(&[&["read"]], true, "read Blocked", 0).await;
 }
 
 #[tokio::test]
 async fn completed_read_precedes_the_final_denial() {
     check(
         &[&["read", "read_denied"]],
-        false,
         false,
         "read Done, read_denied Blocked",
         1,
@@ -137,17 +129,5 @@ async fn completed_read_precedes_the_final_denial() {
 
 #[tokio::test]
 async fn person_denies_the_last_call_after_a_completed_read() {
-    check(
-        &[&["read", "send"]],
-        true,
-        false,
-        "read Done, send Blocked",
-        1,
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn hidden_arguments_block_the_only_call() {
-    check(&[&["read"]], false, true, "read Blocked", 0).await;
+    check(&[&["read", "send"]], true, "read Done, send Blocked", 1).await;
 }

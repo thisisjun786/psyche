@@ -39,7 +39,7 @@ folder variable named in that README to `$XDG_STATE_HOME` and replaces itself
 with the runtime's headless JSON-line session (`exec`).
 
 - Five pairs alternate run order. Both engines warm up on the same two
-  turns before repeating a tool turn and a masked text turn. Each Icarus
+  turns before repeating a tool turn and a text turn. Each Icarus
   median must match or beat pi. One host times both line protocols, excluding
   startup. Icarus runs its live session API and synchronizes its file journal.
   Both hosts read the same sample file in separate fresh workspaces. Each
@@ -76,7 +76,7 @@ compares provider fingerprints when supplied. A bare alias cannot establish
 the underlying model revision. Each pair uses the same synthetic prompt.
 Each engine must execute the model's single
 validated tool call and return its result before the gateway streams the
-continuation with a synthetic secret to mask. The gate checks the complete
+continuation with a synthetic value. The gate checks the complete
 answer and compares `tool_ns` and `delivery_ns`. Live `first_ns` and `turn_ns`
 both cover the tool turn, including provider latency, and are reported
 separately. Warmup turns always use local responses.
@@ -144,8 +144,8 @@ after pending result slots have been filled. A repeated answer from one
 heard Plug is omitted while that entire answer remains in the request.
 Compare Plug names and note text as stored by the journal. Equality also
 includes note order, visibility and exact source revisions. When binding a
-dispatcher to a writer, call `SessionOutlets::validate_names`. If masking
-collapses two names from opening, heard or acts-after into one, the journal
+dispatcher to a writer, call `SessionOutlets::validate_names`. If two
+names from opening, heard or acts-after are equal, the journal
 cannot attribute those notes after restart. This returns `AmbiguousNoteNames`
 without exposing the names. `open`, `place` and nonempty `after` check this
 before dispatch. Keep these stored identities stable across restarts.
@@ -154,7 +154,7 @@ call before policy evaluation. Record each result in call order, including
 `Pending` where a child or question is parked. Call `after` once when all
 acts from the answer have settled. Supply `shorten` a complete `Shortened`
 with its source revisions and anchors. Key each view by the result entry's
-journal sequence and supply a byte range within its masked text. Runs can
+journal sequence and supply a byte range within its text. Runs can
 reuse provider call IDs. Withdrawal preserves the recorded views.
 Notify `ended`, `child_ended`, `stopped`
 and `uncertain` after the outcome is durable. Reopen after an uncertain write.
@@ -164,8 +164,7 @@ share one durable batch, as do withdrawal and replacement.
 Call `host::history::prepare` before **every** send. Supply an async
 compactor that accepts surviving originals and returns a completed summary.
 Summary extraction checks adjacent text together before cutting excerpts.
-Live and private calls mask free text before encoding. A protected value in
-an immutable field such as a signed item prevents the send.
+Live and private calls send text and signed items unchanged.
 The compactor owns chunk boundaries and progress. A failed rebuild leaves
 the original record intact. A changed source set invalidates the result.
 Two failed source checks stop the request. An absent seat is
@@ -181,9 +180,7 @@ The runtime never links a model crate. Hand it a `Model`, a `MeasuredModel` and 
 `budget::Allowance` from [psys-outlets](../outlets/README.md).
 
 The judgment runner takes any `JudgmentProvider`, waits as long as its
-`time_limit_ms` allows and masks prompts before sending any part of a
-batch. A protected value in a choice, image reference or scope blocks the
-whole batch. Use `JudgmentRunner::with_hidden` for product-specific literals.
+`time_limit_ms` allows and sends prompts unchanged.
 Pass originals that can be withdrawn through `judge_while`. The runner rechecks
 them before every split send and before releasing answers.
 `judge` requires one scope for the whole batch. `judge_independent` groups
@@ -284,7 +281,7 @@ frontier. A child has its own key. The host controls who may see each warning.
 
 - Before a tool decision, `object` can request a second look. Approval still
   goes through the permission gate. An objection cannot narrow or widen a grant.
-- Before publishing the final answer, `assess` receives masked text and tool
+- Before publishing the final answer, `assess` receives the text and tool
   result sequences from the current request. Link claims to the specific results
   they require. Report missing support or a conflict with other visible sources.
   The fallback recognizes simple English execution claims. It cannot establish
@@ -295,7 +292,7 @@ frontier. A child has its own key. The host controls who may see each warning.
 - An automatic reduction offers the dropped exchanges for scoring. Separately,
   `Parts::unfinished` can supply the trusted outstanding work and remaining
   note allowance in tokens on each cut. Include all source revisions. The
-  driver masks the text and charges the same framing estimate as other notes.
+  driver charges the same framing estimate as other notes.
   Invalid work or insufficient room fails the cut. Children receive no such notes.
 
 Every `Site` has an advisory mode. `eligible` requires an explicit paired win

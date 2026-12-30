@@ -399,9 +399,6 @@ async fn postgres_replays_later_forget_and_exclusion_from_the_tracked_ledger() {
     };
     let mut sets = open(ledger);
     let files = LargeFiles::built_in(root.join("data"));
-    db.set_title(&other, "never-archive").unwrap();
-    assert!(sets.run(&mut source, &files, true).await.is_err());
-    assert!(sets.list().unwrap().is_empty());
     db.set_title(&other, "independent title").unwrap();
     let archive = sets.run(&mut source, &files, true).await.unwrap().unwrap();
     drop(sets);

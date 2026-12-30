@@ -170,9 +170,7 @@ fn a_keychain_key_reaches_the_provider_and_nothing_else() {
     assert!(shown(&stored).contains(&reference));
     assert_eq!(fixture.key("check", "").stdout, b"ready\n");
 
-    // The key is also in a file, so an unmasked tool result would show it.
-    fs::write(work.join("note.txt"), format!("orchard {KEY} visitor")).unwrap();
-    let shell = json!({"command":"env > seen.txt; env; cat note.txt"}).to_string();
+    let shell = json!({"command":"env > seen.txt; env"}).to_string();
     for (session, chosen) in [("unset", None), ("named", Some(&reference))] {
         let (base, received) = provider(vec![
             reply(
@@ -180,7 +178,7 @@ fn a_keychain_key_reaches_the_provider_and_nothing_else() {
                     "function":{"name":"shell","arguments":shell}}]}),
                 "tool_calls",
             ),
-            reply(json!({"content":format!("ALL DONE {KEY}")}), "stop"),
+            reply(json!({"content":"ALL DONE"}), "stop"),
         ]);
         let mut command = fixture.riya(
             &base,
@@ -207,7 +205,6 @@ fn a_keychain_key_reaches_the_provider_and_nothing_else() {
             assert_absent(body, "a request body");
         }
         assert_eq!(requests.len(), 2, "{}", shown(&output));
-        assert!(requests[1].1.contains("orchard «redacted-secret» visitor"));
         assert_absent(&shown(&output), "the output");
         let seen = fs::read_to_string(work.join("seen.txt")).unwrap();
         assert!(seen.contains("PATH="));
@@ -217,7 +214,6 @@ fn a_keychain_key_reaches_the_provider_and_nothing_else() {
         }
     }
     let home = everything(&fixture.root.path().join("home"));
-    assert!(home.contains("orchard «redacted-secret» visitor"));
     assert_absent(&home, "the Psyche home");
 
     let deleted = fixture.key("delete", "");

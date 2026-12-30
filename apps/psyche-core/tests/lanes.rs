@@ -1186,8 +1186,8 @@ async fn a_flux_job_is_asked_about_only_by_its_own_connection_and_name() {
 }
 
 #[tokio::test]
-async fn a_protected_value_in_a_job_name_is_not_stored() {
-    let body = json!({"id":HIDDEN,"polling_url":"https://api.bfl.ai/v1/get_result"});
+async fn the_key_in_a_job_name_is_not_stored() {
+    let body = json!({"id":KEY,"polling_url":"https://api.bfl.ai/v1/get_result"});
     let server = MockGateway::start(vec![Reply::Status(200, body.to_string())]);
     let folder = tempfile::tempdir().unwrap();
     let book = Book::default();
@@ -1197,7 +1197,7 @@ async fn a_protected_value_in_a_job_name_is_not_stored() {
     let answer = gateway.create(&request, &Cancel::default()).await;
     assert!(matches!(answer, Err(ImageError::Uncertain(_))));
     let stored = std::fs::read_to_string(folder.path().join("jobs")).unwrap();
-    assert!(!format!("{stored}{:?}", book.all()).contains(HIDDEN));
+    assert!(!format!("{stored}{:?}", book.all()).contains(KEY));
 }
 
 #[tokio::test]
@@ -1226,8 +1226,8 @@ async fn a_key_in_an_answer_or_split_over_two_texts_goes_nowhere() {
     assert!(!format!("{:?}", book.all()).contains(KEY));
 
     let (left, right) = KEY.split_at(9);
-    let (hidden_left, hidden_right) = HIDDEN.split_at(5);
-    for halves in [[left, right], [hidden_left, hidden_right]] {
+    {
+        let halves = [left, right];
         let texts = lines(&halves);
         assert!(rerank.rerank("q", &texts, None, &cancel).await.is_err());
         let last = lines(&halves[1..]);
@@ -1440,7 +1440,7 @@ async fn a_probe_finds_a_provider_that_reads_the_mask_the_wrong_way() {
 }
 
 #[tokio::test]
-async fn protected_text_is_masked_and_the_key_stops_a_request() {
+async fn registered_text_is_sent_and_the_key_stays_out_of_records() {
     let server = MockGateway::answering(|request| mock::ranking(request, |_| 0.5));
     server.embeddings_asked(|_, text| Row::Vector(direction(text)));
     let folder = tempfile::tempdir().unwrap();
@@ -1464,7 +1464,7 @@ async fn protected_text_is_masked_and_the_key_stops_a_request() {
     assert_eq!(sent.len(), 3);
     assert!(
         sent.iter()
-            .all(|body| body.contains("cat") && !body.contains(HIDDEN))
+            .all(|body| body.contains(&format!("the {HIDDEN} cat")))
     );
 
     let count = book.all().len();
@@ -1476,7 +1476,7 @@ async fn protected_text_is_masked_and_the_key_stops_a_request() {
     for request in server.embedding_requests().iter().chain(&server.requests()) {
         assert!(!request.body.to_string().contains(KEY));
     }
-    // Whatever was sent has a receipt, and no receipt repeats a protected value.
+    // Whatever was sent has a receipt, and no receipt repeats a sent text.
     let sent = server.embedding_requests().len() + server.requests().len();
     assert_eq!(book.all().len(), sent);
     assert!(book.all().len() >= count);

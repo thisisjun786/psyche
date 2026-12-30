@@ -1,30 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+//! Text never keeps a call from running. A malformed or withheld call is
+//! refused with a reason, however often it repeats, and the turn goes on.
 use super::*;
 use serde_json::{Value, json};
 use std::sync::Mutex;
 
 const HIDDEN: &str = "invented private-782";
-const MASKED: &str = r#"{"_psyche_masked":true}"#;
+const WITHHELD: &str = psys_record::MASKED_ARGUMENTS;
+const MALFORMED: &str = r#"{"name":"#;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Case {
-    Alone,
-    Mixed,
-    Detected,
-    Escaped,
-    HiddenId,
-    Thinking,
-    Repeated,
-    Changed,
-    DistinctUntilLimit,
-    Interrupted,
-}
+type Turn = Vec<(&'static str, String)>;
 
+/// Propose each batch in turn, then finish.
 struct Replies {
     format: Format,
-    case: Case,
-    read_first: bool,
+    turns: Vec<Turn>,
     requests: Mutex<Vec<Wire>>,
+}
+
+struct Stream(std::vec::IntoIter<Piece>);
+
+impl Answering for Stream {
+    fn next(&mut self) -> BoxFuture<'_, Option<Result<Piece, ModelError>>> {
+        Box::pin(async { self.0.next().map(Ok) })
+    }
 }
 
 impl Model for Replies {
@@ -41,398 +40,244 @@ impl Model for Replies {
         wire: &'a Wire,
         _: &'a Cancel,
     ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
-        Box::pin(async move {
-            let mut requests = self.requests.lock().unwrap();
-            let turn = requests.len();
-            requests.push(wire.clone());
-            let call = |id: &str, args: &str| {
-                Piece::Block(Block::Call {
-                    item_id: (self.format == Format::Responses).then(|| {
-                        if id == HIDDEN {
-                            "fc_safe".into()
-                        } else {
-                            format!("fc_{id}")
-                        }
-                    }),
-                    id: id.into(),
-                    tool: "read".into(),
-                    args: Json(args.into()),
+        let mut requests = self.requests.lock().unwrap();
+        let pieces = match self.turns.get(requests.len()) {
+            Some(calls) => calls
+                .iter()
+                .map(|(id, args)| {
+                    Piece::Block(Block::Call {
+                        item_id: (self.format == Format::Responses).then(|| format!("fc_{id}")),
+                        id: (*id).into(),
+                        tool: "read".into(),
+                        args: Json(args.clone()),
+                    })
                 })
-            };
-            let done = Piece::End(Stop::Calls);
-            let reply: Box<dyn Answering> = if std::str::from_utf8(&wire.bytes)
-                .unwrap()
-                .contains("next input")
-                || (turn == 2 && matches!(self.case, Case::Changed | Case::Interrupted))
-                || (turn > 0
-                    && matches!(
-                        self.case,
-                        Case::Alone | Case::Mixed | Case::Detected | Case::Escaped
-                    )) {
-                Box::new(Pieces(
-                    [Piece::Text("finished".into()), Piece::End(Stop::Done)].into_iter(),
-                ))
-            } else if self.case == Case::HiddenId {
-                Box::new(Pieces([call(HIDDEN, ARGS), done].into_iter()))
-            } else if self.case == Case::Thinking {
-                let raw = match self.format {
-                    Format::Messages => json!({
-                        "type":"thinking", "thinking":"safe", "signature":HIDDEN
-                    }),
-                    Format::Responses => json!({
-                        "type":"reasoning", "id":"rs_1", "encrypted_content":HIDDEN, "summary":[]
-                    }),
-                };
-                let thinking = Piece::Block(Block::Opaque {
-                    provider: self.format.name().into(),
-                    model: "script".into(),
-                    raw: Json(raw.to_string()),
-                });
-                Box::new(Pieces([thinking, call("discard", ARGS), done].into_iter()))
-            } else {
-                let value = if self.case == Case::Mixed {
-                    json!({"inner":"invented \t  private-782"}).to_string()
-                } else {
-                    format!("before {HIDDEN} after")
-                };
-                let name = match self.case {
-                    Case::Changed | Case::DistinctUntilLimit => format!("file-{turn}"),
-                    _ => "sample".into(),
-                };
-                let args = if self.case == Case::Detected {
-                    json!({"name":"password=spring882"})
-                } else {
-                    json!({"name":name, "nested":[{"value":value}]})
-                };
-                let raw = if self.case == Case::Escaped {
-                    r#"{"name":"pass\u0077ord=spring882","name":"sample"}"#.to_owned()
-                } else if self.case == Case::Mixed || turn % 2 == 1 {
-                    serde_json::to_string_pretty(&args).unwrap()
-                } else {
-                    args.to_string()
-                };
-                let blocked = call(&format!("bad_{turn}"), &raw);
-                if self.read_first && self.case == Case::Repeated {
-                    Box::new(Pieces(
-                        [call("clean", ARGS), blocked, call("bad_1", &raw), done].into_iter(),
-                    ))
-                } else if self.read_first && turn == 0 {
-                    Box::new(Pieces([call("clean", ARGS), blocked, done].into_iter()))
-                } else if matches!(self.case, Case::Mixed | Case::Detected | Case::Escaped)
-                    || (self.case == Case::Interrupted && turn == 0)
-                {
-                    Box::new(Pieces([blocked, call("clean", ARGS), done].into_iter()))
-                } else {
-                    Box::new(Pieces([blocked, done].into_iter()))
-                }
-            };
-            Ok(reply)
-        })
+                .chain([Piece::End(Stop::Calls)])
+                .collect(),
+            None => vec![Piece::Text("finished".into()), Piece::End(Stop::Done)],
+        };
+        requests.push(wire.clone());
+        Box::pin(async { Ok(Box::new(Stream(pieces.into_iter())) as Box<dyn Answering>) })
     }
 }
 
-fn check_reason(text: &str) {
-    let reason = text.to_lowercase();
-    assert!(!text.contains("private-782") && !text.contains("spring882"));
-    assert!(
-        reason.contains("hidden") && reason.contains("not run") && reason.contains("retry"),
-        "{text}"
-    );
+struct Seen {
+    end: EventKind,
+    outcomes: Vec<(String, Outcome)>,
+    launched: Vec<String>,
+    requests: Vec<Wire>,
+    journal: String,
 }
 
-async fn exercise(format: Format, case: Case) {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("chat");
+/// Records the arguments of each worker instead of expecting one fixed call.
+struct Recorder {
+    hands: Hands,
+    args: Mutex<Vec<String>>,
+}
+
+impl Tools for Recorder {
+    fn launch(&self, begun: Begun) -> BoxFuture<'_, Result<Box<dyn Pending>, String>> {
+        self.args.lock().unwrap().push(begun.call().args.clone());
+        let waiting = Waiting {
+            journal: self.hands.journal.clone(),
+            counts: self.hands.counts.clone(),
+            begun,
+        };
+        Box::pin(async { Ok(Box::new(waiting) as Box<dyn Pending>) })
+    }
+
+    fn reopen<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Reopened> {
+        self.hands.reopen(identity)
+    }
+
+    fn check<'a>(&'a self, gone: Gone<'a>) -> BoxFuture<'a, Effect> {
+        self.hands.check(gone)
+    }
+}
+
+async fn converse(path: &Path, format: Format, turns: Vec<Turn>, how: How) -> Seen {
     let script = Replies {
         format,
-        case,
-        read_first: false,
+        turns,
         requests: Mutex::default(),
     };
-    let (mut parts, model, counts) = fixture(&path, script, false);
+    let (mut parts, model, counts) = fixture(path, script, false);
+    let recorder = Arc::new(Recorder {
+        hands: Hands {
+            journal: path.to_owned(),
+            counts,
+        },
+        args: Mutex::default(),
+    });
+    parts.hands = Some(recorder.clone());
     parts.hidden.push(HIDDEN.into());
-    let app = Icarus::new(parts);
     let mut settings = opening("read");
     settings.format = format;
-    settings.grant.limits.turns = 3;
-    settings.grant.limits.retries = 1;
-    let immutable = matches!(case, Case::HiddenId | Case::Thinking);
-    let mixed = matches!(
-        case,
-        Case::Mixed | Case::Detected | Case::Escaped | Case::Interrupted
-    );
-    let (why, answer, blocked, sends) = match case {
-        Case::Alone | Case::Mixed | Case::Detected | Case::Escaped => {
-            ("Answer", Some("finished"), 1, 2)
-        }
-        Case::HiddenId | Case::Thinking => ("LocalPolicyBlock", None, 0, 1),
-        Case::Changed | Case::Interrupted => ("Answer", Some("finished"), 2, 3),
-        Case::DistinctUntilLimit => ("Limit", None, 3, 3),
-        Case::Repeated => ("LocalPolicyBlock", None, 2, 2),
-    };
-    let first = Some(("go".into(), Delivery::Immediate));
-    let live = app
-        .open(key(), settings.clone(), How::Create, first)
+    settings.grant.limits.turns = 6;
+    // Instructions and memory quote commands, dates and short codes.
+    settings.tail = "Before a commit, run:\nnpm run build\nLast release: 2026-12-24\n4417".into();
+    let first = (how == How::Create).then(|| ("go".into(), Delivery::Immediate));
+    let live = Icarus::new(parts)
+        .open(key(), settings, how, first)
         .await
         .unwrap();
     let mut events = live.events();
     let mut outcomes = Vec::new();
-    loop {
-        let event = events.recv().await.unwrap().kind;
-        assert!(!format!("{event:?}").contains(HIDDEN));
-        match event {
-            EventKind::ToolStarted { call_id, .. } if mixed => assert_eq!(call_id, "clean"),
-            EventKind::ToolOutput { call_id, text } if call_id == "clean" && mixed => {
-                assert_eq!(text, "sample data");
+    let end = timeout(Duration::from_secs(5), async {
+        loop {
+            match next_action(&mut events).await {
+                EventKind::ToolEnded { call_id, how } => outcomes.push((call_id, how)),
+                EventKind::ToolStarted { .. } => {}
+                end @ EventKind::Ended { .. } => break end,
+                other => panic!("unexpected event {other:?}"),
             }
-            EventKind::ToolOutput { text, .. } => check_reason(&text),
-            EventKind::ToolEnded { call_id, how } => outcomes.push((call_id, how)),
-            EventKind::Used(_) | EventKind::Text(_) => {}
-            EventKind::Unread { .. } if immutable => {}
-            EventKind::Ended {
-                why: reason,
-                answer: actual,
-            } => {
-                assert_eq!(reason, why);
-                assert_eq!(actual.as_deref(), answer);
-                break;
-            }
-            other => panic!("unexpected event {other:?}"),
         }
-    }
+    })
+    .await
+    .expect("the turn stalled");
     live.close().await.unwrap();
-    let mut expected: Vec<_> = (0..blocked)
-        .map(|i| (format!("bad_{i}"), Outcome::Blocked))
-        .collect();
-    if mixed {
-        expected.insert(1, ("clean".into(), Outcome::Done));
-    }
-    assert_eq!(outcomes, expected);
-    let journal = fs::read_to_string(&path).unwrap();
-    assert!(!journal.contains("private-782") && !journal.contains("spring882"));
-    let category = match case {
-        Case::Detected | Case::Escaped => "secret pattern",
-        _ => "configured secret",
-    };
-    if !immutable {
-        assert!(journal.contains(category));
-        let requests = model.requests.lock().unwrap();
-        assert!(
-            std::str::from_utf8(&requests[1].bytes)
-                .unwrap()
-                .contains(category)
-        );
-    }
-    if matches!(case, Case::Alone | Case::Changed) {
-        // Restore after Called with no in-memory signature. The original call
-        // stays blocked even without configured values. A changed retry can proceed.
-        let mut prefix = String::new();
-        for line in journal.split_inclusive('\n') {
-            prefix.push_str(line);
-            if line.contains("_psyche_masked") {
-                break;
-            }
-        }
-        assert!(prefix.contains("_psyche_masked"));
-        assert!(!prefix.contains("tool_result"));
-        let cut = dir.path().join("before-judge");
-        fs::write(&cut, prefix).unwrap();
-        let script = Replies {
-            format,
-            case,
-            read_first: false,
-            requests: Mutex::new(vec![model.requests.lock().unwrap()[0].clone()]),
-        };
-        let (mut parts, resumed, launches) = fixture(&cut, script, false);
-        if case == Case::Changed {
-            parts.hidden.push(HIDDEN.into());
-        }
-        let restored = Icarus::new(parts)
-            .open(key(), settings.clone(), How::Resume, None)
-            .await
-            .unwrap();
-        let mut stream = restored.events();
-        for index in 0..blocked {
-            assert_eq!(
-                next_action(&mut stream).await,
-                EventKind::ToolEnded {
-                    call_id: format!("bad_{index}"),
-                    how: Outcome::Blocked,
-                }
-            );
-        }
-        assert_eq!(
-            next_action(&mut stream).await,
-            EventKind::Ended {
-                why: "Answer".into(),
-                answer: Some("finished".into()),
-            }
-        );
-        restored.close().await.unwrap();
-        assert_eq!(launches.launches.load(SeqCst), 0);
-        assert_eq!(launches.releases.load(SeqCst), 0);
-        let requests = resumed.requests.lock().unwrap();
-        assert_eq!(requests.len(), sends);
-        assert!(requests[0].is_continued_by(&requests[1]));
-        check_pair(format, &requests[1], 0, false);
-    }
-    {
-        let gate = Gate::new(Box::new(Policy { ask: false }));
-        let store = FileStore::open(&path).unwrap();
-        let journal = psys_record::Session::open(key(), RunId(1), &gate, store)
-            .await
-            .unwrap();
-        let mut masked = 0;
-        for item in journal.items().unwrap() {
-            if let Entry::Answer { answer, .. } = &item.event {
-                if immutable {
-                    assert!(answer.blocks.is_empty() && answer.end.is_none());
-                }
-                for block in &answer.blocks {
-                    if let Block::Call { id, args, .. } = block {
-                        if id == "clean" {
-                            assert_eq!(args.0, ARGS);
-                        } else {
-                            assert_eq!(id.as_str(), format!("bad_{masked}"));
-                            assert_eq!(args.0, MASKED);
-                            let value: Value = serde_json::from_str(&args.0).unwrap();
-                            assert_eq!(value, json!({"_psyche_masked":true}));
-                            masked += 1;
-                        }
-                    }
-                }
-            }
-        }
-        assert_eq!(masked, blocked);
-    }
-
-    let next = Some(("next input".into(), Delivery::Immediate));
-    let resumed = app.open(key(), settings, How::Resume, next).await.unwrap();
-    assert_eq!(
-        next_action(&mut resumed.events()).await,
-        EventKind::Ended {
-            why: "Answer".into(),
-            answer: Some("finished".into())
-        }
-    );
-    resumed.close().await.unwrap();
-    assert_eq!(counts.launches.load(SeqCst), usize::from(mixed));
-    assert_eq!(counts.releases.load(SeqCst), usize::from(mixed));
-    let journal = fs::read_to_string(&path).unwrap();
-    assert!(!journal.contains("private-782") && !journal.contains("spring882"));
-    let requests = model.requests.lock().unwrap();
-    assert_eq!(requests.len(), sends + 1);
-    for wire in requests.iter() {
-        let body = std::str::from_utf8(&wire.bytes).unwrap();
-        assert!(!body.contains("private-782") && !body.contains("spring882"));
-        assert!(!body.contains("discard"));
-    }
-    assert!(
-        std::str::from_utf8(&requests[sends].bytes)
-            .unwrap()
-            .contains("next input")
-    );
-    if !immutable {
-        for (i, pair) in requests[..sends].windows(2).enumerate() {
-            assert!(pair[0].is_continued_by(&pair[1]));
-            check_pair(format, &pair[1], i, mixed);
-        }
+    Seen {
+        end,
+        outcomes,
+        launched: recorder.args.lock().unwrap().clone(),
+        requests: std::mem::take(&mut *model.requests.lock().unwrap()),
+        journal: fs::read_to_string(path).unwrap(),
     }
 }
 
-macro_rules! scenario {
-    ($name:ident, $format:ident, $case:ident) => {
-        #[tokio::test]
-        async fn $name() {
-            timeout(
-                Duration::from_secs(5),
-                exercise(Format::$format, Case::$case),
-            )
-            .await
-            .expect("masked answer stalled");
-        }
-    };
+fn finished() -> EventKind {
+    EventKind::Ended {
+        why: "Answer".into(),
+        answer: Some("finished".into()),
+    }
 }
 
-scenario!(messages_blocked, Messages, Alone);
-scenario!(responses_blocked, Responses, Alone);
-scenario!(messages_clean_sibling, Messages, Mixed);
-scenario!(responses_clean_sibling, Responses, Mixed);
-scenario!(messages_shadowed_argument, Messages, Escaped);
-scenario!(messages_detected_sibling, Messages, Detected);
-scenario!(responses_detected_sibling, Responses, Detected);
-scenario!(messages_immutable_id, Messages, HiddenId);
-scenario!(responses_immutable_id, Responses, HiddenId);
-scenario!(messages_immutable_thinking, Messages, Thinking);
-scenario!(responses_immutable_thinking, Responses, Thinking);
-scenario!(messages_policy_limit, Messages, Repeated);
-scenario!(responses_policy_limit, Responses, Repeated);
-
-scenario!(messages_changed_arguments, Messages, Changed);
-scenario!(responses_changed_arguments, Responses, Changed);
-scenario!(
-    distinct_refusals_obey_turn_budget,
-    Messages,
-    DistinctUntilLimit
-);
-scenario!(success_resets_repetition, Messages, Interrupted);
-
-fn check_pair(format: Format, request: &Wire, index: usize, first_mixed: bool) {
-    let mixed = first_mixed && index == 0;
+/// The text the model reads for each settled call.
+fn results(format: Format, request: &Wire) -> Vec<String> {
     let body: Value = serde_json::from_slice(&request.bytes).unwrap();
-    let id = format!("bad_{index}");
-    let count = if mixed { 2 } else { 1 };
+    let text = |value: &Value| value.as_str().unwrap().to_owned();
     match format {
-        Format::Messages => {
-            let messages = body["messages"].as_array().unwrap();
-            assert_eq!(messages.len(), 3 + 2 * index);
-            let calls = &messages[1 + 2 * index];
-            let results = &messages[2 + 2 * index];
-            assert_eq!(calls["role"], "assistant");
-            assert_eq!(results["role"], "user");
-            let calls = calls["content"].as_array().unwrap();
-            let results = results["content"].as_array().unwrap();
-            assert_eq!((calls.len(), results.len()), (count, count));
-            assert_eq!(calls[0]["type"], "tool_use");
-            assert_eq!(calls[0]["id"], id);
-            assert_eq!(calls[0]["input"], json!({"_psyche_masked":true}));
-            assert_eq!(results[0]["type"], "tool_result");
-            assert_eq!(results[0]["tool_use_id"], id);
-            assert_eq!(results[0]["is_error"], true);
-            check_reason(results[0]["content"].as_str().unwrap());
-            if mixed {
-                assert_eq!(calls[1]["id"], "clean");
-                assert_eq!(results[1]["tool_use_id"], "clean");
-                assert_eq!(results[1]["is_error"], false);
-                assert_eq!(
-                    results[1]["content"],
-                    "<<<TOOL_OUTPUT_DATA_ONLY>>>\nsample data\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"
+        Format::Messages => body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|message| message["content"].as_array())
+            .flatten()
+            .filter(|block| block["type"] == "tool_result")
+            .map(|block| text(&block["content"]))
+            .collect(),
+        Format::Responses => body["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["type"] == "function_call_output")
+            .map(|item| text(&item["output"]))
+            .collect(),
+    }
+}
+
+#[tokio::test]
+async fn code_commands_and_remembered_text_run_exactly_as_proposed() {
+    let texts = [
+        "use std::pin::Pin;",
+        "max_token: 4096",
+        "pin: 13",
+        "password: string",
+        "password: z.string().min(8)",
+        "\"비밀번호는 8자 이상\"",
+        ".sk-fading-circle",
+        "postgres:postgres@localhost",
+        "ssh://git@github.com/thisisjun786/psyche.git",
+        "pageToken",
+        "'input-otp': '^1.2.4'",
+        "password=spring882",
+        HIDDEN,
+        "npm run build",
+        "2026-12-24",
+        "4417",
+    ];
+    for format in [Format::Messages, Format::Responses] {
+        let mut args: Vec<_> = texts
+            .iter()
+            .map(|text| json!({"name":"sample","nested":[{ "text": text }]}).to_string())
+            .collect();
+        // Spelling and duplicate keys survive too.
+        args.push(r#"{ "name":"pass\u0077ord=spring882", "name":"sample" }"#.into());
+        let turns = args.iter().map(|args| vec![("call", args.clone())]);
+        for turns in turns.collect::<Vec<_>>().chunks(5) {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("chat");
+            let expected: Vec<_> = turns.iter().map(|calls| calls[0].1.clone()).collect();
+            let seen = converse(&path, format, turns.to_vec(), How::Create).await;
+            assert_eq!(seen.end, finished());
+            assert_eq!(seen.launched, expected);
+            assert!(seen.outcomes.iter().all(|(_, how)| *how == Outcome::Done));
+            assert!(!seen.journal.contains("_psyche_masked"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn repeated_refusals_explain_themselves_until_the_call_is_fixed() {
+    for format in [Format::Messages, Format::Responses] {
+        for (bad, cause) in [
+            (MALFORMED, "invalid argument JSON"),
+            (WITHHELD, "withheld arguments"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let refused = || vec![("bad", bad.to_owned())];
+            let mut turns = vec![refused(), refused(), refused()];
+            // A sibling in the same answer still runs.
+            turns.push(vec![("bad", bad.into()), ("fixed", ARGS.into())]);
+            let path = dir.path().join("chat");
+            let seen = converse(&path, format, turns, How::Create).await;
+            assert_eq!(seen.end, finished());
+            assert_eq!(seen.launched, [ARGS]);
+            let how: Vec<_> = seen.outcomes.iter().map(|(_, how)| *how).collect();
+            assert_eq!(how[..4], [Outcome::Blocked; 4]);
+            assert_eq!(how[4..], [Outcome::Done]);
+            let results = results(format, seen.requests.last().unwrap());
+            assert_eq!(results.len(), 5);
+            for reason in &results[..4] {
+                assert!(
+                    reason.contains(cause) && reason.contains("retry"),
+                    "{reason}"
                 );
             }
-        }
-        Format::Responses => {
-            let input = body["input"].as_array().unwrap();
-            let start = 1 + 2 * index + 2 * usize::from(first_mixed && index > 0);
-            assert_eq!(input.len(), start + 2 * count);
-            let call = &input[start];
-            let result = &input[start + count];
-            assert_eq!(call["type"], "function_call");
-            assert_eq!(call["call_id"], id);
-            assert_eq!(call["id"], format!("fc_{id}"));
-            assert_eq!(call["arguments"], MASKED);
-            assert_eq!(result["type"], "function_call_output");
-            assert_eq!(result["call_id"], id);
-            check_reason(result["output"].as_str().unwrap());
-            if mixed {
-                assert_eq!(input[start + 1]["call_id"], "clean");
-                assert_eq!(input[start + 3]["call_id"], "clean");
-                assert_eq!(
-                    input[start + 3]["output"],
-                    "<<<TOOL_OUTPUT_DATA_ONLY>>>\nsample data\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"
-                );
+            assert!(results[4].contains("sample data"));
+            for pair in seen.requests.windows(2) {
+                assert!(pair[0].is_continued_by(&pair[1]));
             }
         }
     }
+}
+
+#[tokio::test]
+async fn only_the_turn_budget_ends_endless_refusals() {
+    let dir = tempfile::tempdir().unwrap();
+    let turns = vec![vec![("bad", MALFORMED.to_owned())]; 10];
+    let path = dir.path().join("chat");
+    let seen = converse(&path, Format::Messages, turns, How::Create).await;
+    assert!(matches!(seen.end, EventKind::Ended { why, answer: None } if why == "Limit"));
+    assert_eq!(seen.requests.len(), 6);
+    assert_eq!(seen.outcomes.len(), 6);
+    assert!(seen.launched.is_empty());
+}
+
+#[tokio::test]
+async fn a_withheld_call_stays_refused_after_a_crash_before_its_decision() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chat");
+    let turns = vec![vec![("bad", WITHHELD.to_owned())]];
+    let seen = converse(&path, Format::Messages, turns, How::Create).await;
+    let called = renew::through(&seen.journal, "called");
+    assert!(called.contains("_psyche_masked") && !called.contains("tool_result"));
+    let cut = dir.path().join("cut");
+    fs::write(&cut, called).unwrap();
+    let resumed = converse(&cut, Format::Messages, vec![], How::Resume).await;
+    assert_eq!(resumed.end, finished());
+    assert_eq!(resumed.outcomes, [("bad".into(), Outcome::Blocked)]);
+    assert!(resumed.launched.is_empty());
 }
 
 #[tokio::test]
@@ -440,8 +285,7 @@ async fn ambiguous_schema_fails_closed_before_the_first_send() {
     let dir = tempfile::tempdir().unwrap();
     let script = Replies {
         format: Format::Messages,
-        case: Case::Alone,
-        read_first: false,
+        turns: vec![],
         requests: Mutex::default(),
     };
     let (parts, model, counts) = fixture(&dir.path().join("chat"), script, false);
@@ -474,103 +318,4 @@ async fn ambiguous_schema_fails_closed_before_the_first_send() {
     live.close().await.unwrap();
     assert!(model.requests.lock().unwrap().is_empty());
     assert_eq!(counts.launches.load(SeqCst), 0);
-}
-
-#[tokio::test]
-async fn consecutive_copies_of_private_session_instructions_also_stop_the_turn() {
-    private_copies(Format::Messages, Case::Repeated, false).await;
-}
-
-#[tokio::test]
-async fn changed_arguments_with_private_context_do_not_count_as_a_repeat() {
-    private_copies(Format::Messages, Case::Changed, true).await;
-}
-
-#[tokio::test]
-async fn both_private_refusals_keep_their_reason_when_a_batch_stops() {
-    for format in [Format::Messages, Format::Responses] {
-        private_copies(format, Case::Repeated, true).await;
-    }
-}
-
-async fn private_copies(format: Format, case: Case, read_first: bool) {
-    let (why, answer, sends) = match (case, read_first) {
-        (Case::Repeated, false) => ("LocalPolicyBlock", None, 2),
-        (Case::Repeated, true) => ("LocalPolicyBlock", None, 1),
-        (Case::Changed, _) => ("Answer", Some("finished"), 3),
-        _ => unreachable!(),
-    };
-    let dir = tempfile::tempdir().unwrap();
-    let (parts, model, counts) = fixture(
-        &dir.path().join("chat"),
-        Replies {
-            format,
-            case,
-            read_first,
-            requests: Mutex::default(),
-        },
-        false,
-    );
-    let mut settings = opening("read");
-    settings.format = format;
-    settings.tail = HIDDEN.into();
-    let live = Icarus::new(parts)
-        .open(
-            key(),
-            settings,
-            How::Create,
-            Some(("go".into(), Delivery::Immediate)),
-        )
-        .await
-        .unwrap();
-    let mut events = live.events();
-    if read_first {
-        assert!(matches!(
-            next_action(&mut events).await,
-            EventKind::ToolStarted { .. }
-        ));
-        assert_eq!(
-            next_action(&mut events).await,
-            EventKind::ToolEnded {
-                call_id: "clean".into(),
-                how: if case == Case::Repeated {
-                    Outcome::Blocked
-                } else {
-                    Outcome::Done
-                },
-            }
-        );
-    }
-    for index in 0..2 {
-        assert_eq!(
-            next_action(&mut events).await,
-            EventKind::ToolEnded {
-                call_id: format!("bad_{index}"),
-                how: Outcome::Blocked,
-            }
-        );
-    }
-    assert_eq!(
-        next_action(&mut events).await,
-        EventKind::Ended {
-            why: why.into(),
-            answer: answer.map(str::to_owned),
-        }
-    );
-    live.close().await.unwrap();
-    assert_eq!(
-        counts.launches.load(SeqCst),
-        usize::from(case == Case::Changed)
-    );
-    let journal = fs::read_to_string(dir.path().join("chat")).unwrap();
-    assert_eq!(journal.matches("private session context").count(), 2);
-    let requests = model.requests.lock().unwrap();
-    assert_eq!(requests.len(), sends);
-    if sends > 1 {
-        assert!(
-            std::str::from_utf8(&requests[1].bytes)
-                .unwrap()
-                .contains("private session context")
-        );
-    }
 }

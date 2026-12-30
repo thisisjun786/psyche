@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Which tool calls stay in the working folder and which ones cross its edge.
-//! A gate can let the first kind run and ask the person once for the second.
+//! Which tool calls of a coding session need the person first. Coding work is
+//! open: a call runs at once unless it would wipe the whole computer or a whole
+//! home folder, or belongs to an engine that has its own approval. A product
+//! that wants a question before every write or command passes no [`Workspace`]
+//! to [`live_gate`](crate::hands::live_gate).
 //!
-//! The check reads a call. It cannot see what a program does once it runs, so
-//! a build script or a test can still reach further than its command says. Use
+//! The check reads a call. It cannot see what a program does once it runs. Use
 //! a sandbox where that matters.
 use crate::hands::worker_tool;
 use psys_tools::catalog::{self, Action};
@@ -16,20 +18,18 @@ mod shell;
 /// Why a call needs the person.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Crossing {
-    /// It names a place outside the folder or changes the computer itself.
-    Outside,
-    /// It sends something to another machine or service.
-    Outward,
-    /// It removes the repository, its history or a broad set of files.
-    Destructive,
-    /// The command cannot be read well enough to tell.
-    Unclear,
+    /// It wipes the whole computer, a whole home folder or a raw disk.
+    Wipe,
+    /// It is an engine's action, which keeps its own approval.
+    Engine,
 }
 
 /// One working folder.
 #[derive(Clone, Debug)]
 pub struct Workspace {
     root: PathBuf,
+    /// The home folder as written and with its links followed.
+    homes: Vec<PathBuf>,
     /// Engine actions that only save the person's own words on this computer.
     local: Vec<String>,
 }
@@ -39,8 +39,11 @@ impl Workspace {
     ///
     /// Fails if the folder does not exist.
     pub fn at(folder: &Path) -> io::Result<Self> {
+        let home = std::env::home_dir().filter(|home| home.is_absolute());
+        let real = home.as_ref().and_then(|home| home.canonicalize().ok());
         Ok(Self {
             root: folder.canonicalize()?,
+            homes: home.into_iter().chain(real).collect(),
             local: Vec::new(),
         })
     }
@@ -59,33 +62,21 @@ impl Workspace {
         &self.root
     }
 
-    /// `None` if the call stays in the folder. Tools the worker does not own
-    /// keep their own approval, except reads, delegation and the actions named
-    /// in [`Self::with_local`]. A child's calls are judged one by one.
+    /// `None` if the call runs without a question. Tools the worker does not
+    /// own keep their own approval, except reads, delegation and the actions
+    /// named in [`Self::with_local`]. A child's calls are judged one by one.
     #[must_use]
     pub fn crossing(&self, call: &Call) -> Option<Crossing> {
         if !worker_tool(&call.tool) {
             let asks = call.act.kind == Kind::Outward && !self.local.contains(&call.tool);
-            return asks.then_some(Crossing::Unclear);
+            return asks.then_some(Crossing::Engine);
         }
-        // The worker refuses the same arguments before it does anything.
-        let action = catalog::parse(&call.tool, &call.args).ok()?;
-        match action {
-            Action::Shell { command, .. } => shell::crossing(self, &command),
-            // A lookup is a read. It carries no login and changes nothing.
-            Action::WebFetch { .. } | Action::WebSearch { .. } => None,
-            Action::Read { path, .. }
-            | Action::Find { path, .. }
-            | Action::Grep { path, .. }
-            | Action::Ls { path } => self.leaves(&path).then_some(Crossing::Outside),
-            Action::Write { path, .. } | Action::Edit { path, .. } => {
-                if self.leaves(&path) {
-                    Some(Crossing::Outside)
-                } else {
-                    self.repository(&self.root, &path)
-                        .then_some(Crossing::Destructive)
-                }
+        // The worker refuses arguments it cannot parse before it does anything.
+        match catalog::parse(&call.tool, &call.args) {
+            Ok(Action::Shell { command, .. }) => {
+                shell::wipes(&command, &self.root, &self.homes).then_some(Crossing::Wipe)
             }
+            _ => None,
         }
     }
 
@@ -110,29 +101,6 @@ impl Workspace {
         written.starts_with(&self.root)
             && !path.components().any(|part| part == Component::ParentDir)
             && resolve(&self.root, path) == Some(written)
-    }
-
-    fn leaves(&self, path: &str) -> bool {
-        !self.contains(&self.root, Path::new(path))
-    }
-
-    /// Whether `path`, seen from `from`, ends up in the folder. Links count
-    /// as the place they lead to, and a link that leads nowhere as outside.
-    fn contains(&self, from: &Path, path: &Path) -> bool {
-        resolve(from, path).is_some_and(|path| path.starts_with(&self.root))
-    }
-
-    /// The repository's own records, or a folder that holds all of them.
-    fn repository(&self, from: &Path, path: &str) -> bool {
-        resolve(from, Path::new(path)).is_some_and(|path| self.root.starts_with(&path))
-            || self.records(from, path)
-    }
-
-    fn records(&self, from: &Path, path: &str) -> bool {
-        resolve(from, Path::new(path)).is_some_and(|path| {
-            path.strip_prefix(&self.root)
-                .is_ok_and(|rest| rest.iter().any(|part| part == ".git"))
-        })
     }
 }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What each character knows, how, and since when.
 use super::{Entry, ledger::*};
+use crate::draw::memory;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -366,6 +367,55 @@ pub(super) fn alone<'a>(setting: &'a Setting, who: &'a Character) -> Vec<&'a Str
         .flat_map(|c| c.knows.iter().chain(&c.secrets))
         .collect();
     who.knows.iter().filter(|k| !shared.contains(k)).collect()
+}
+
+/// Words by which a line of `knows` says of itself that it is not for others.
+/// `t told` stands for every `n't told`, since an apostrophe parts words.
+const KEPT: [&str; 34] = [
+    "secret",
+    "secrets",
+    "secretly",
+    "private",
+    "privately",
+    "in confidence",
+    "confidential",
+    "hidden",
+    "hide",
+    "hides",
+    "hiding",
+    "hid",
+    "untold",
+    "unsaid",
+    "ashamed",
+    "shame",
+    "shameful",
+    "never told",
+    "never tell",
+    "not told",
+    "not tell",
+    "t told",
+    "t tell",
+    "told nobody",
+    "told no one",
+    "nobody knows",
+    "nobody else knows",
+    "no one knows",
+    "no one else knows",
+    // The same in Korean: a secret, hiding (three forms) and "nobody knows".
+    "\u{be44}\u{bc00}",
+    "\u{c228}\u{ae30}",
+    "\u{c228}\u{ae34}",
+    "\u{c228}\u{acbc}",
+    "\u{c544}\u{bb34}\u{b3c4} \u{baa8}\u{b974}",
+];
+
+/// The part of [`alone`] to keep from others: what says so itself or holds part of a secret.
+/// That nobody else knows a thing yet does not make it private.
+pub(super) fn kept_back<'a>(setting: &'a Setting, who: &'a Character) -> Vec<&'a String> {
+    let secrets: Vec<_> = who.secrets.iter().map(String::as_str).collect();
+    let mut kept = alone(setting, who);
+    kept.retain(|k| memory::holds(k, &secrets) || KEPT.iter().any(|w| memory::holds(k, &[w])));
+    kept
 }
 
 pub(super) fn knows(life: &Life, agent: &str, seq: Seq) -> bool {

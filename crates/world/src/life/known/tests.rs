@@ -410,3 +410,39 @@ fn forty_days_keep_two_in_detail_and_older_summaries() {
     );
     assert!(knows(&life, "fern", 1));
 }
+
+#[test]
+fn only_a_fact_that_says_so_or_holds_a_secret_is_kept_back() {
+    let mut s = setting();
+    let kept = [
+        "Nobody knows that the skiff is gone.",
+        "Hasn't told Kite about the letter.",
+        "Is ASHAMED of the old boat.",
+        "Once forged the tide records for the harbour.",
+        // "Hides the fact of being ill" and "a secret from the family", in Korean.
+        "\u{c544}\u{d508} \u{ac83}\u{c744} \u{c228}\u{ae30}\u{ace0} \u{c788}\u{b2e4}.",
+        "\u{ac00}\u{c871}\u{c5d0}\u{ac8c}\u{b294} \u{be44}\u{bc00}\u{c774}\u{b2e4}.",
+    ];
+    let ordinary = [
+        "Moss and Fern are friends.",
+        "The secretary keeps the harbour keys.",
+        "The ferry leaves at six.",
+        "",
+    ];
+    let shared = "Nobody knows who built the pier.";
+    s.cast.iter_mut().find(|p| p.id == "kite").unwrap().knows = vec![shared.into()];
+    let reed = s.cast.iter_mut().find(|p| p.id == "reed").unwrap();
+    reed.secrets = vec![
+        "Reed forged the tide records for a whole winter.".into(),
+        String::new(),
+    ];
+    reed.knows = [&kept[..], &ordinary, &[shared]]
+        .concat()
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let reed = s.person("reed").unwrap();
+    assert_eq!(kept_back(&s, reed), kept);
+    // A plan is seen by onlookers, so a day still learns of everything nobody else knows.
+    assert_eq!(alone(&s, reed), [&kept[..], &ordinary].concat());
+}

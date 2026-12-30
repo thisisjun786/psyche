@@ -56,9 +56,11 @@ turn the world waits for. The wait survives a restart and ends after
 A meeting does not supply `Character.secrets` before the two have talked in an
 earlier one. Until then the character only learns how many they hold, and an
 answer that repeats one is refused. The character's own day requests do hold
-them. Text in `knows` is ordinary knowledge. A character with secrets is told
-which of it nobody else shares and to stay on guard. One without secrets may
-speak of it in a talk, so put nothing there that must stay hidden.
+them. Text in `knows` is ordinary knowledge. A character may bring it up in a
+talk when it helps, even if the other does not know it yet. A character with
+secrets is also told which lines to keep back: those that repeat part of a
+secret, or say in English or Korean that they are secret, hidden or untold.
+This is guidance to the model, so put what must stay hidden in `secrets`.
 
 `Character.wants` is optional and separate from both. It holds what the
 character hopes to get out of a talk, such as a refund a practice customer asks
@@ -74,8 +76,9 @@ circumstances in `wants`, and what must stay hidden in `secrets`.
 things out. A first refusal does not end a talk, nor does a plan to talk later.
 Characters settle on the spot what they can, and leave after both have said
 goodbye. They may still walk out on someone hostile. `Rules.turns` ends a talk
-after 20 turns unless the product sets another limit. Line breaks in what
-they say become spaces.
+after 20 turns unless the product sets another limit. For the last four turns,
+or the last third of a shorter talk, they open nothing new and settle what is
+still open. Line breaks in what they say become spaces.
 
 ## Events and memory
 

@@ -420,18 +420,14 @@ async fn token_counts_are_required_even_when_unknown_everywhere() {
 }
 
 #[test]
-fn a_key_visible_in_the_route_is_rejected() {
-    let build = |url, model| {
-        JudgmentGateway::new(
-            url,
-            SystemOne,
-            model,
-            Some("hunter2"),
-            2.try_into().unwrap(),
-            false,
-        )
-    };
-    assert!(build("https://gateway.invalid/judge", "Clef").is_ok());
-    assert!(build("https://gateway.invalid/hunter2", "Clef").is_err());
-    assert!(build("https://gateway.invalid/judge", "Clef-hunter2").is_err());
+fn a_short_key_that_is_part_of_the_route_opens() {
+    let open = JudgmentGateway::new(
+        "http://localhost:1234/judge",
+        SystemOne,
+        "local-judge",
+        Some("local"),
+        2.try_into().unwrap(),
+        false,
+    );
+    assert!(open.is_ok());
 }

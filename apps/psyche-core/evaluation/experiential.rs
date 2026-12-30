@@ -210,9 +210,9 @@ pub fn unfenced(content: &str) -> &str {
         .trim()
 }
 
-/// RIYA refuses an answer that repeats the key. The harness decodes model JSON
-/// a second time, so also check the decoded strings. Content that cannot be
-/// inspected is dropped, but its usage still counts.
+/// The harness keeps decoded answers in its reports, so refuse JSON that holds
+/// the key in any decoded string. Content that cannot be inspected is dropped,
+/// but its usage still counts.
 fn inspect(content: String, key: &str) -> Result<String, Failure> {
     let found = Cell::new(false);
     let mut json = serde_json::Deserializer::from_str(unfenced(&content));

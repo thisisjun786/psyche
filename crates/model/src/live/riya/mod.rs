@@ -61,35 +61,6 @@ fn load_file(path: &str) -> Result<String, ModelError> {
     Ok(key.into())
 }
 
-fn check_arguments(raw: &str, secret: &str) -> Result<(), ModelError> {
-    super::validate_arguments(raw)?;
-    check_json(raw, secret)
-}
-
-/// Check serialized JSON and the strings that the recipient will decode.
-/// Tool arguments are JSON within a string and need their own pass.
-pub(crate) fn check_json(mut raw: &str, secret: &str) -> Result<(), ModelError> {
-    if raw.contains(secret) {
-        return Err(ModelError::LocalPolicyBlock);
-    }
-    // Decoding into a map would discard duplicate field names and values.
-    if raw.contains('\\') {
-        while let Some(start) = raw.find('"') {
-            raw = &raw[start..];
-            let mut strings = serde_json::Deserializer::from_str(raw).into_iter::<String>();
-            let decoded = strings
-                .next()
-                .ok_or_else(malformed)?
-                .map_err(|_| malformed())?;
-            if decoded.contains(secret) {
-                return Err(ModelError::LocalPolicyBlock);
-            }
-            raw = &raw[strings.byte_offset()..];
-        }
-    }
-    Ok(())
-}
-
 /// A provider's cumulative bill for one attempt, including interrupted attempts.
 /// The core can turn `measurement` into its regular journal receipt and retain
 /// the inclusive prompt count and exact decimal charge alongside it.

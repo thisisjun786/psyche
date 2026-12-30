@@ -9,7 +9,7 @@ pub use wire::DecisionProtocol;
 
 use crate::{
     lanes::{Attempt, address, key_header, same_record, secret},
-    live::{Clock, check_json, http_client},
+    live::{Clock, http_client},
 };
 use psys_outlets::{
     At, BoxFuture, Cancel, Owner,
@@ -98,11 +98,8 @@ impl JudgmentGateway {
         let key = api_key
             .map(|key| {
                 let key = secret(key).map_err(|_| INVALID)?;
-                if model.contains(&key) || endpoint.as_str().contains(&key) {
-                    return Err(INVALID);
-                }
                 let header = key_header("Bearer ", &key).ok_or(INVALID)?;
-                Ok((key, header))
+                Ok::<_, &'static str>((key, header))
             })
             .transpose()?;
         Ok(Self {
@@ -351,13 +348,6 @@ impl JudgmentGateway {
             Err(wire::Unsent::Invalid) => return transient(),
             Err(wire::Unsent::Unsupported) => return failed(ProviderError::Unsupported),
         };
-        // Two questions can hold the two halves of it.
-        let prompts: String = questions.iter().map(|q| q.prompt.as_str()).collect();
-        if let Some((key, _)) = &self.key
-            && (check_json(&encoded.body, key).is_err() || prompts.contains(key))
-        {
-            return transient();
-        }
         if cancel.is_cancelled() || until <= Instant::now() {
             return transient();
         }
@@ -379,10 +369,7 @@ impl JudgmentGateway {
                 Lane::Decision,
                 self.model.clone(),
                 ledger.account,
-                {
-                    let gateway = self.clone();
-                    Arc::new(move |text| gateway.reveals(text))
-                },
+                Arc::new(|_| false),
                 ledger.clock,
                 ledger.receipts,
             )

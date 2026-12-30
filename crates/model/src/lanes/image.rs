@@ -209,7 +209,7 @@ impl ImageGateway {
             ImageProtocol::Flux => flux::encode(model, &prompt, request),
             ImageProtocol::Gemini => gemini::encode(model, &prompt, request),
         }?;
-        let body = self.route.body(&call.body).map_err(failure)?;
+        let body = call.body.to_string();
         if cancel.is_cancelled() {
             return Err(ImageError::Cancelled);
         }
@@ -386,7 +386,7 @@ impl ImageGateway {
             && url.password().is_none()
             && url.fragment().is_none()
             && poll.len() <= 2000
-            && !self.route.address_reveals(&url);
+            && !self.route.address_hides(&url);
         (sound && (own || flux::family(&url) && flux::family(root))).then_some(url)
     }
 
@@ -446,7 +446,7 @@ impl ImageGateway {
         let url = Url::parse(body["result"]["sample"].as_str()?).ok()?;
         let root = &self.route.root;
         let known = flux::family(&url) || url.origin() == root.origin();
-        if !known || self.route.address_reveals(&url) {
+        if !known || self.route.address_hides(&url) {
             return None;
         }
         let get = self.route.client.get(url);

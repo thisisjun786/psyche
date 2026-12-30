@@ -99,7 +99,7 @@ impl RemoteRerank {
                 "v1/rerank"
             }
         };
-        let body = self.route.body(&body)?;
+        let body = body.to_string();
         if cancel.is_cancelled() {
             return Err(Fault::Cancelled);
         }

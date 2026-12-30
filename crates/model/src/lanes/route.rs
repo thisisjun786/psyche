@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Where a request goes, on whose account and under which limits.
 use super::{Attempt, Fault};
-use crate::live::{Clock, check_json, http_client, is_reference, load_key, loopback};
+use crate::live::{Clock, http_client, is_reference, load_key, loopback};
 use psys_outlets::{
     Cancel, PortError, Screen,
     budget::{Allowance, Task},
@@ -138,13 +138,6 @@ impl Route {
         {
             return Err(invalid());
         }
-        if let Some(key) = &key
-            && [root.as_str(), &settings.model, &settings.account]
-                .iter()
-                .any(|text| text.contains(key.as_str()))
-        {
-            return Err(invalid());
-        }
         Ok(Self {
             client: http_client(&root)
                 .and_then(|client| client.build().ok())
@@ -228,23 +221,23 @@ impl Route {
         }
     }
 
+    /// For [`Subject`](psys_outlets::capability::Subject): a stored registration
+    /// holds no key. Requests and answers are not checked.
     pub(super) fn reveals(&self, text: &str) -> bool {
         self.key.as_ref().is_some_and(|key| text.contains(key))
     }
 
-    /// An address can spell the key in percent codes.
-    pub(super) fn address_reveals(&self, address: &Url) -> bool {
+    /// Whether an address holds a protected value, also in percent codes.
+    pub(super) fn address_hides(&self, address: &Url) -> bool {
         // The host's own address can be one of its protected values.
         let rest = &format!("{}?{}", address.path(), address.query().unwrap_or_default());
-        self.reveals(address.as_str()) || self.hides()(rest) || self.hides()(&plain(rest))
+        self.screen.holds(rest) || self.screen.holds(&plain(rest))
     }
 
-    /// Whether a text from a provider repeats the key or a protected value.
+    /// Whether a text from a provider repeats one of the host's protected values.
     pub(super) fn hides(&self) -> super::Hides {
-        let (key, screen) = (self.key.clone(), self.screen.clone());
-        Arc::new(move |text| {
-            key.as_ref().is_some_and(|key| text.contains(key)) || screen.holds(text)
-        })
+        let screen = self.screen.clone();
+        Arc::new(move |text| screen.holds(text))
     }
 
     pub(super) fn clean(&self, text: &str) -> Result<String, Fault> {
@@ -258,19 +251,10 @@ impl Route {
             .collect::<Result<_, _>>()?;
         // Neighbors can hold the two halves of a protected value.
         let joined = clean.concat();
-        if self.hides()(&joined) {
+        if self.screen.holds(&joined) {
             return Err(Fault::Protected);
         }
         Ok(clean)
-    }
-
-    /// The final body. It must not repeat the key.
-    pub(super) fn body(&self, value: &serde_json::Value) -> Result<String, Fault> {
-        let body = value.to_string();
-        if let Some(key) = &self.key {
-            check_json(&body, key).map_err(|_| Fault::Protected)?;
-        }
-        Ok(body)
     }
 
     /// `path` starts with its version, which the root may already end with.

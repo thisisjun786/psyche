@@ -1393,14 +1393,19 @@ fn mask_fields<'a>(text: &'a str, pattern: &Regex, tier: Tier) -> Cow<'a, str> {
 
 fn variable(value: &str) -> bool {
     static VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\A\$(?:[A-Za-z_][A-Za-z_0-9]*|\{[A-Za-z_][A-Za-z_0-9]*\})\z").unwrap()
+        let id = r"[A-Za-z_][A-Za-z_0-9]*";
+        Regex::new(&format!(
+            r"\A\$(?:{id}(?:(?:->|/){id})*|\{{{id}\}}|[0-9]|\({id}\))\z"
+        ))
+        .unwrap()
     });
     VARIABLE.is_match(value)
 }
 
 fn is_safe_value(value: &str, password: bool) -> bool {
     value.is_empty()
-        || (value.starts_with('$') && variable(value))
+        || (value.starts_with('$')
+            && (variable(value) || value.strip_suffix(')').is_some_and(variable)))
         || value.starts_with("«redacted")
         || value == "***"
         || (value.starts_with(['/', '~']) && !password)

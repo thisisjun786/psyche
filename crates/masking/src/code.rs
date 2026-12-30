@@ -40,9 +40,32 @@ pub(super) fn reference(text: &str, name: Match, start: usize) -> bool {
     {
         return true;
     }
+    let container = before.trim_end_matches(['"', '\'', '\\']).trim_end();
     let argument = before.ends_with(['(', ',']);
     if separator.contains(':') && argument && PARAM.is_match(rest) {
         return true;
+    }
+    // A keyword argument can forward the parameter with the same name.
+    let word = rest
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .next()
+        .unwrap();
+    if !word.is_empty() && separator.contains('=') {
+        let end = rest[word.len()..].trim_start_matches([' ', '\t']);
+        if argument
+            && end.starts_with([',', ')'])
+            && (word == name.as_str() || matches!(word, "None" | "null"))
+        {
+            return true;
+        }
+        if name
+            .as_str()
+            .rsplit_once('.')
+            .is_some_and(|(_, member)| member == word)
+            && (end.is_empty() || end.starts_with([';', '\n', '"']))
+        {
+            return true;
+        }
     }
     let Some(caps) = EXPRESSION.captures(rest) else {
         return false;
@@ -57,11 +80,11 @@ pub(super) fn reference(text: &str, name: Match, start: usize) -> bool {
             || separator.contains([' ', '\t'])
             || tail.starts_with(';')
     } else {
-        tail.starts_with(',')
-            && (argument
-                || before.ends_with('{')
-                || name.as_str().starts_with(|c: char| c.is_ascii_uppercase())
-                || (before.ends_with('\\') && name.as_str().starts_with(['t', 'n'])))
+        (container.ends_with(['{', ',']) && tail.starts_with([',', '}']))
+            || tail.starts_with(',')
+                && (argument
+                    || name.as_str().starts_with(|c: char| c.is_ascii_uppercase())
+                    || (before.ends_with('\\') && name.as_str().starts_with(['t', 'n'])))
     };
     if !in_code
         || before.ends_with("export")
@@ -156,7 +179,7 @@ static FIELD: LazyLock<Regex> = LazyLock::new(|| {
     let escape = ESCAPE.as_str();
     let key = format!(r"(?:[a-zA-Z0-9_.-]|{escape})+");
     Regex::new(&format!(
-        r#"(?P<key>{key})["'\x60]?[ \t]*\]?[ \t]*(?:(?P<typed>:[ \t]*{PATH}[ \t]*=)|[:=])[ \t]*"#
+        r#"(?P<key>{key})["'\x60]?[ \t]*\]?[ \t]*(?:(?P<typed>:[ \t]*&?{PATH}[ \t]*=)|[:=])[ \t]*"#
     ))
     .unwrap()
 });
@@ -198,12 +221,17 @@ pub(super) fn literals(
 ) {
     static EXPRESSION: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r"\A{PATH}(?:\(|(?:\s|\\[rnt])*(?:\+|\|\||\?\?)|(?:\s|\\[rnt])+or[ \t])"
+            r#"\A{PATH}(?:\[[^\]\r\n]+\])?(?:\(|(?:\s|\\[rnt])*(?:\+|\|\||\?\?)|(?:\s|\\[rnt])+(?:if|or|and)[ \t])"#
         ))
         .unwrap()
     });
+    // Never read the backslash of a JSON-escaped opening quote as a
+    // scalar. The decoded pass must still be able to read the whole string.
     static SCALAR: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"\A(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^"'{\[\s,;}]+))"#).unwrap()
+        Regex::new(
+            r#"\A(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^"'\\{\[\s,;}][^"'{\[\s,;}]*))"#,
+        )
+        .unwrap()
     });
     // A cut expression in one JSON string cannot consume another field.
     static STRING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""(?:\\.|[^"\\])*""#).unwrap());
@@ -235,10 +263,10 @@ pub(super) fn literals(
         let Some(field) = Field::of(&decoded) else {
             continue;
         };
+        if (expression || caps.name("typed").is_some()) && reference(text, name, start) {
+            continue;
+        }
         if expression && field.label == Label::Secret {
-            if reference(text, name, start) {
-                continue;
-            }
             if let Some(string) = strings
                 .get(strings.partition_point(|s| s.end() <= start))
                 .filter(|s| s.start() < start)

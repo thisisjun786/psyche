@@ -1151,7 +1151,9 @@ fn quoted_values(
         };
         let from = caps.name("name").unwrap();
         if !closes(text, value.start() - 1, at)
-            && (conceal(name, judged, pattern.plain) || protected_cursor(from, judged, protected))
+            && (conceal(name, judged, pattern.plain)
+                || protected_cursor(from, judged, protected)
+                || (value.as_str().contains('\\') && pagination_token(name)))
             && (!pattern.plain
                 || plain_value(text, from, value.start(), value.start() + judged.len()))
         {
@@ -2477,6 +2479,7 @@ fn json(content: &Value, mask: fn(&str) -> String, numbers: Option<Tier>) -> Val
     ) -> Value {
         let concealed = |text: &str| {
             above.iter().any(|above| above.hides(text))
+                || encoded_cursor_secret(field, text)
                 || numbers.is_some_and(|tier| {
                     numbers::named(field, text, tier) || (content.is_number() && mask(text) != text)
                 })

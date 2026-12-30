@@ -510,3 +510,68 @@ fn no_secret_is_kept_with_what_a_guest_was_offered() {
     let kept = json!([kept.plans, kept.told]).to_string();
     assert!(kept.contains("two lamps") && !kept.contains("forged"));
 }
+
+#[test]
+fn what_is_refused_or_withdrawn_in_the_same_talk_is_not_brought_up_again() {
+    let mut harbour = Harbour::new();
+    harbour.script = |lane, input| {
+        if !lane.contains("witness") {
+            return days(lane, input);
+        }
+        let new = |line: u32, ended: Value, promise: bool, what: &str| json!({"line":line,"yes":null,"ended":ended,"promise":promise,"what":what});
+        Some(json!({"what":"They spoke.","terms":{"held":[],"new":[
+            new(1, json!(2), false, "Reed lends Wren the skiff."),
+            new(3, json!(5), true, "Wren mends the net."),
+            // It cannot end before it began, or in a line that nobody spoke.
+            new(5, json!(4), true, "Wren brings two lamps."),
+            new(5, json!(40), false, "Reed adds a rope.")]}}))
+    };
+    let lines = [
+        "Lend me the skiff?",
+        "I will mend the net.",
+        "No, two lamps instead.",
+        "Bye.",
+    ];
+    let close = harbour.visit(NOON, &lines);
+    let aims = |offers: &[Offer]| -> Vec<_> { offers.iter().map(|o| o.aim.clone()).collect() };
+    assert_eq!(aims(&close.agreed), ["Wren brings two lamps."]);
+    assert_eq!(aims(&close.proposed), ["Reed adds a rope."]);
+}
+
+#[test]
+fn a_promise_outlives_the_thanks_for_it_and_every_open_offer_comes_back() {
+    let mut harbour = Harbour::new();
+    harbour.script = |lane, input| {
+        let seen = input["terms"]
+            .as_array()
+            .filter(|_| lane.contains("witness"));
+        let Some(seen) = seen else {
+            return days(lane, input);
+        };
+        let mut new: Vec<_> = (0..6)
+            .map(|n| {
+                let what = format!("Reed sells Wren lot {} for 5 crowns.", seen.len() + n);
+                json!({"line":1,"yes":null,"ended":null,"promise":false,"what":what})
+            })
+            .collect();
+        if seen.is_empty() {
+            new.push(json!({"line":1,"yes":2,"ended":null,"promise":true,"what":"Wren writes."}));
+        }
+        Some(json!({"what":"They spoke.","terms":{"held":[],"new":new}}))
+    };
+    let close = harbour.visit(NOON, &["I will write. Any lots to sell?", "Bye."]);
+    assert_eq!(close.agreed[0].basis.as_ref().unwrap().yes, None);
+    let mut life = Life::start(&harbour.setting);
+    for row in &harbour.seat.rows {
+        if !matches!(body(row), Ok(Some(Body::Turn(t))) if t.n == 2) {
+            life.apply(&harbour.setting, row).unwrap();
+        }
+    }
+    assert!(life.plans.values().any(|p| p.aim == "Wren writes."));
+
+    harbour.visit(at(0, 15, 0), &["More lots?", "Bye."]);
+    harbour.visit(at(0, 17, 0), &["Which lots again?", "Bye."]);
+    let (_, input) = harbour.asked("turn");
+    let plans = input["plans"].as_array().unwrap().iter();
+    assert_eq!(plans.filter(|p| p["state"] == "proposed").count(), 12);
+}

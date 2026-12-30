@@ -30,7 +30,7 @@ pub(super) fn what_and_terms() -> Value {
     let held = object(json!({"plan":text,"line":optional(number.clone()),
         "now":{"type":"string","enum":["same","agreed","kept","over"]}}));
     let new = object(json!({"line":number,"yes":optional(number.clone()),
-        "promise":{"type":"boolean"},"what":text}));
+        "ended":optional(number.clone()),"promise":{"type":"boolean"},"what":text}));
     let mut shape = what();
     shape["properties"]["terms"] = object(json!({"held":list(held),"new":list(new)}));
     shape["required"] = json!(["what", "terms"]);

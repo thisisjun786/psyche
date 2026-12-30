@@ -129,6 +129,10 @@ pub(super) fn terms(
         let Some((line, by)) = speaker(&item["line"]) else {
             continue;
         };
+        // Refused, withdrawn or done before the talk was over, it leaves nothing open.
+        if speaker(&item["ended"]).is_some_and(|(n, _)| n > line) {
+            continue;
+        }
         let aim = text(&item["what"]).map(|t| ask::undated(&t));
         let Some(aim) = aim.filter(|t| !t.trim().is_empty() && !memory::holds(t, &secrets)) else {
             continue;
@@ -136,8 +140,10 @@ pub(super) fn terms(
         if agreed.len() + proposed.len() == NEW + named.len() || !aims.insert(aim.clone()) {
             continue;
         }
-        let yes = speaker(&item["yes"]).filter(|(n, agent)| *n > line && *agent != by);
-        let stands = yes.is_some() || item["promise"] == true;
+        let promise = item["promise"] == true;
+        // A promise binds without a yes, so it does not rest on one either.
+        let yes = speaker(&item["yes"]).filter(|(n, agent)| !promise && *n > line && *agent != by);
+        let stands = yes.is_some() || promise;
         let offer = Offer {
             plan: None,
             aim,

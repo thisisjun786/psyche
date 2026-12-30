@@ -17,7 +17,7 @@ const WITNESS: &str = "In one or two short, finished sentences report only what 
 const SIDE: &str = "Report only the exchange. toward.manner is how you spoke to them until now. If you still did at the end, manner is null. If there was none, or you ended up more formal or more familiar or call them something else now, describe in manner in a few words how you spoke to them by the end, how formal or familiar, and what you call them. Both of you know it, so put there only what the other could hear or see, never a feeling or a reason. Never quote a line there. In told keep what you said aloud about your own life, for tonight and for your next talk with them. Keep there too, one item each, what was offered, asked for, refused, agreed to or promised between you, with the exact amount, limit, date or condition. In each say who put it forward and whether the other said yes: I for yourself, and for the other their name or what can be seen of them. What you offered was never theirs, and what they offered was never yours. Put no reason or fact there that you left unsaid. In heard give the other speaker's version of records they mentioned, using their numbers in about. Keep claims distinct from facts. Keep feelings and relationship judgments out of this account. Empty lists are fine. Never speak for the other person. Never quote or summarize private memories, messages or posts.";
 
 /// Follows [`WITNESS`] in a talk with a guest, who can offer and accept only in plain words.
-const TERMS: &str = "Then fill terms from these turns. The input's terms are what these two put forward in earlier talks and have not settled: by put it forward, and state is proposed while nobody has said yes and open once it stands. In terms.held give each by its plan: same if it did not come up or nothing changed, agreed if the one who did not put it forward now says yes to it as it is, kept if both treat it as done, over if it was refused or withdrawn, if both let it go or if new terms took its place. line is the turn that shows it, or null for same. An agreement is not over because only one of them wants out or because its day has passed. In terms.new list each concrete offer, request, limit or promise of these turns that the input's terms do not hold, only in the last form it took. line is the turn that put it forward in that form. yes is the turn in which the other accepted just that, or null: a question, a thank you, a maybe or a counteroffer accepts nothing. promise is true only when the speaker of line bound themself to do something and needs no yes. In what say in one plain sentence who does what for whom, with every amount, limit, date and condition as it was said. Leave out small talk, opinions and what was already done on the spot. Empty lists are fine.";
+const TERMS: &str = "Then fill terms from these turns. The input's terms are what these two put forward in earlier talks and have not settled: by put it forward, and state is proposed while nobody has said yes and open once it stands. In terms.held give each by its plan: same if it did not come up or nothing changed, agreed if the one who did not put it forward now says yes to it as it is, kept if both treat it as done, over if it was refused or withdrawn, if both let it go or if new terms took its place. line is the turn that shows it, or null for same. An agreement is not over because only one of them wants out or because its day has passed. In terms.new list each concrete offer, request, limit or promise of these turns that the input's terms do not hold, only in the last form it took. line is the turn that put it forward in that form. yes is the turn in which the other accepted just that, or null: a question, a thank you, a maybe or a counteroffer accepts nothing. ended is a later turn of this talk in which it was refused or withdrawn, both let it go or it was done, or null while it is still on offer or stands. One of them alone cannot end what both agreed on. promise is true only when the speaker of line bound themself to do something and needs no yes. In what say in one plain sentence who does what for whom, with every amount, limit, date and condition as it was said. Leave out small talk, opinions and what was already done on the spot. Empty lists are fine.";
 /// Follows [`TURN`] once there is something from earlier talks to stand by.
 const BEFORE: &str = "told, when given, holds your own notes of what you told them in earlier talks and of what was offered, refused, agreed or promised between you. A plan with by was put forward by that one: while its state is proposed nobody has said yes to it, and once it is open it stands. Stand by all of it. An amount, limit or promise that was yours is still yours, and theirs is theirs, whoever brings it up now. If they remember it otherwise, say how it was. Either of you may still change it, as something new. Never recite the notes.";
 
@@ -71,17 +71,6 @@ fn earlier(life: &Life, at: Ms, e: &Encounter) -> Vec<Value> {
         .collect();
     last.reverse();
     last
-}
-
-/// The latest things these two put forward and nobody has accepted, oldest first.
-fn offered<'a>(life: &'a Life, pair: &[AgentId; 2]) -> Vec<(&'a PlanId, &'a Plan)> {
-    const LIMIT: usize = 8;
-    let mut offers: Vec<_> = plan::between(life, pair)
-        .filter(|(_, p)| p.state == PlanState::Proposed)
-        .collect();
-    offers.sort_by_key(|(_, p)| p.changed);
-    offers.drain(..offers.len().saturating_sub(LIMIT));
-    offers
 }
 
 /// Whether a step of one shared plan is what both are in the middle of here.
@@ -175,7 +164,7 @@ pub(super) fn runs(
         .then_some(e.why);
         let plans: Vec<_> = life.plans.iter()
             .filter(|(_,p)| p.agents.contains(id) && matches!(p.state,PlanState::Open|PlanState::Held))
-            .chain(offered(life, &e.agents))
+            .chain(plan::between(life, &e.agents).filter(|(_, p)| p.state == PlanState::Proposed))
             .map(|(key,p)| {
                 let mut item = json!({"id":key,"aim":p.told(setting),"next":p.coming(setting,r.open.at),"agents":p.agents,"state":p.state});
                 if let Some(by) = &p.by {

@@ -2,6 +2,17 @@
   "version": 1,
   "entries": [
     {
+      "id": "deferred-live-recovery",
+      "kind": "changed",
+      "date": "2026-12-30",
+      "title": "Allow a host to reconcile receipts before continuing an interrupted run",
+      "was": "Opening an unfinished session always started recovery before the host received its handle.",
+      "now": "Parts::auto_resume defaults to true. When false, the writer waits for the host to resume or stop the unfinished run.",
+      "item_ids": [
+        "icarus/rust-session-loop"
+      ]
+    },
+    {
       "id": "masking-dependency-versions",
       "kind": "changed",
       "date": "2026-12-30",

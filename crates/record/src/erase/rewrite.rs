@@ -15,6 +15,7 @@ pub(crate) struct Snapshot {
     journal: Validated,
     losses: BTreeMap<u64, SourceRef>,
     markers: BTreeMap<SourceRef, u64>,
+    locks: Locks,
 }
 
 impl Snapshot {
@@ -27,6 +28,7 @@ impl Snapshot {
             }
         }
         Ok(Self {
+            locks: locks(&lines)?,
             key,
             lines,
             journal,
@@ -44,7 +46,6 @@ impl Snapshot {
         copies: &mut Copies,
         codes: &mut Codes,
     ) -> Result<(), StoreError> {
-        copies.tokens.extend(Copies::read(&self.lines)?.tokens);
         for item in &self.journal.items {
             let seq = item.seq;
             let mut origin = self.key.clone();
@@ -122,7 +123,31 @@ impl Snapshot {
                 }
             }
         }
+        // A phrase that this person uses again is not removed elsewhere.
+        let mut stored = Copies {
+            tokens: self.locks.keys().cloned().collect(),
+            ..Copies::default()
+        };
+        let restated = self.restated(&stored);
+        stored.tokens.retain(|token| !restated.contains(token));
+        copies.tokens.append(&mut stored.tokens);
         Ok(())
+    }
+
+    /// Withdrawn messages no longer count, so a phrase returns to the filter
+    /// when the person withdraws the message that restated it. A parent model
+    /// writes the messages of a child, and cannot restate a phrase.
+    fn restated(&self, copies: &Copies) -> BTreeSet<Token> {
+        if self.parent().is_some() {
+            return BTreeSet::new();
+        }
+        let kept = self
+            .journal
+            .items
+            .iter()
+            .filter(|item| !self.losses.contains_key(&item.seq))
+            .map(|item| &item.event);
+        copies.restated(&self.locks, kept)
     }
 
     fn parent(&self) -> Option<&SessionKey> {
@@ -157,11 +182,7 @@ impl Snapshot {
     /// affected items get a replacement payload. Keep markers even across a
     /// second sweep so the cleaned original cannot revive an old handoff.
     pub fn rewrite(&mut self, copies: &Copies, requesting: bool) -> Result<bool, StoreError> {
-        // The requesting session can withdraw a line that only exists in
-        // a fork. Its marker alone cannot catch a reply after restart.
-        let mut changed = requesting
-            && !self.markers.is_empty()
-            && Copies::read(&self.lines)?.tokens != copies.tokens;
+        let mut changed = false;
         let child = self
             .journal
             .items
@@ -274,11 +295,36 @@ impl Snapshot {
             changed = true;
             self.batches.push(self.lines.len() - before);
         }
+        // Keep a restated token too. It applies again if the person withdraws
+        // the message that restated it.
+        let count = self.lines.len() - before
+            + self
+                .journal
+                .items
+                .iter()
+                .filter(|item| matches!(item.event, Entry::Withdrawn { .. }))
+                .count();
+        let mut locks = if child {
+            Locks::new()
+        } else {
+            self.locks.clone()
+        };
+        for token in &copies.tokens {
+            let since = match self.locks.get(token) {
+                Some(&since) if !copies.fresh.contains(token) => since,
+                _ => count,
+            };
+            locks.insert(token.clone(), since);
+        }
+        // The requesting session can withdraw a line that only exists in
+        // a fork. Its marker alone cannot catch a reply after restart.
+        changed |= requesting && !self.markers.is_empty() && locks != self.locks;
         if changed {
             let first = &mut self.lines[0];
             let mut opening: Value =
                 serde_json::from_str(&first.0).map_err(|_| StoreError::Damaged { seq: 1 })?;
-            opening["erased"] = json!(copies);
+            opening["erased"] = json!(locks.keys().collect::<Vec<_>>());
+            opening["erased_since"] = json!(locks.values().collect::<Vec<_>>());
             first.0 = opening.to_string();
             crate::validate(&self.key, &self.lines)?;
         }
@@ -295,13 +341,20 @@ pub(crate) fn scope(journals: &[&Snapshot], copies: &Copies, codes: &Codes) -> V
         .map(|start| {
             let mut all = copies.clone();
             let mut next = Some(start);
+            let mut root = start;
             for _ in 0..journals.len() {
                 let Some(at) = next else { break };
+                root = at;
                 all.codes.extend(own[at].codes.iter().cloned());
                 next = journals[at]
                     .parent()
                     .and_then(|parent| journals.iter().position(|j| j.key == *parent));
             }
+            // A child follows the person's words in the conversation it serves.
+            let restated = journals[root].restated(&all);
+            let fresh = &all.fresh;
+            all.tokens
+                .retain(|token| fresh.contains(token) || !restated.contains(token));
             all
         })
         .collect()

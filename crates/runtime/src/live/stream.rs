@@ -169,7 +169,13 @@ impl Attempt {
         let Some((answer, blocked)) = psys_record::mask_answer(&report.answer, &[]) else {
             report.answer.blocks.clear();
             report.text.clear();
-            report.error = Some(ModelError::LocalPolicyBlock);
+            // The provider sent an item that is not JSON. The stream is at
+            // fault, not a local rule, so the driver can retry it.
+            report.error = Some(match result {
+                Err(error) => error,
+                Ok(_) if cancel.is_cancelled() => ModelError::Cancelled,
+                Ok(_) => ModelError::MalformedStream("Invalid model stream"),
+            });
             return report;
         };
         report.refused = refusals(&report.answer.blocks, &blocked);

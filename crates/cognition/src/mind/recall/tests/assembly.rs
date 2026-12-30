@@ -551,3 +551,131 @@ fn a_question_about_a_reply_still_shows_it_at_length() {
     let q = Query::new(&o, "How many museums have I visited?", Moment(900));
     assert!(note(&view, &q).text.contains(&lines[1].text));
 }
+
+/// Rank what the person said about the garden first, then the planting list,
+/// then every other reply.
+struct ReplyFifth;
+impl Judge for ReplyFifth {
+    fn score<'a>(
+        &'a self,
+        _: &'a str,
+        texts: &'a [String],
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<f32>, PortError>> {
+        let score = |text: &String| match text {
+            text if text.contains("My garden notes") => 0.9,
+            text if text.contains("planting list") => 0.5,
+            _ => 0.1,
+        };
+        Box::pin(async move { Ok(texts.iter().map(score).collect()) })
+    }
+}
+
+/// Four long notes by the person, then a long reply whose last item is what a
+/// question can be about, and other long replies.
+fn garden() -> (Vec<Said>, String) {
+    let mut lines = Vec::new();
+    for n in 0..4 {
+        let filler = "The garden soil was dry again this morning. ".repeat(60);
+        let mut said = turn(
+            &format!("n{n}"),
+            n + 1,
+            &format!("My garden notes {n}. {filler}"),
+        );
+        said.person = true;
+        lines.push(said);
+    }
+    let items = "Water the garden bed and wait for a dry day. ".repeat(60);
+    let list = format!("Here is a planting list. {items}Item 27: sow the blue flax by the gate.");
+    assert!((2_600..=2_950).contains(&list.chars().count()));
+    for n in 0..4 {
+        let other = "The garden can rest over the winter. ".repeat(70);
+        let text = if n == 0 {
+            list.clone()
+        } else {
+            format!("Garden reply {n}. {other}")
+        };
+        let mut reply = turn(&format!("r{n}"), n + 10, &text);
+        reply.speaker = "a".into();
+        lines.push(reply);
+    }
+    (lines, list)
+}
+
+const ABOUT_THE_REPLY: &str = "What did you recommend for my garden?";
+
+#[test]
+fn the_reply_in_question_keeps_its_end_behind_better_matches() {
+    let (lines, list) = garden();
+    let view = load(lines, vec![]);
+    let o = owner("a");
+    let mut q = Query::new(&o, ABOUT_THE_REPLY, Moment(900));
+    q.judge = Some(&ReplyFifth);
+    q.chars = 14_000;
+    let shown = note(&view, &q);
+    assert!(shown.text.contains(&list), "{}", shown.text);
+    assert!(shown.text.chars().count() <= q.chars);
+    // The matches above it keep a place, and the other replies stay short.
+    for n in 0..4 {
+        assert!(shown.text.contains(&format!("My garden notes {n}.")), "{n}");
+    }
+    let whole = |row: &&Value| row["who"] == "a" && row["shortened"].is_null();
+    assert_eq!(entries(&shown).iter().filter(whole).count(), 1);
+}
+
+#[test]
+fn other_questions_do_not_favor_a_reply() {
+    let (lines, list) = garden();
+    let view = load(lines, vec![]);
+    let o = owner("a");
+    for question in [
+        "What is new in my garden?",
+        "How many garden notes did I write?",
+        "In what order did I write the garden notes?",
+    ] {
+        let mut q = Query::new(&o, question, Moment(900));
+        q.judge = Some(&ReplyFifth);
+        q.chars = 14_000;
+        let shown = note(&view, &q);
+        assert!(!shown.text.contains(&list), "{question}");
+        // The person's own long notes come first, as they rank.
+        let whole = |row: &&Value| row["who"] != "a" && row["shortened"].is_null();
+        assert!(
+            entries(&shown).iter().filter(whole).count() >= 3,
+            "{question}"
+        );
+    }
+}
+
+#[test]
+fn the_reply_in_question_never_exceeds_the_note_or_its_own_allowance() {
+    let (mut lines, _) = garden();
+    let view = load(lines.clone(), vec![]);
+    let o = owner("a");
+    let mut q = Query::new(&o, ABOUT_THE_REPLY, Moment(900));
+    q.judge = Some(&ReplyFifth);
+    for chars in (200..16_000).step_by(300) {
+        q.chars = chars;
+        if let Some(note) = run(recall(&view, &q)).unwrap().note {
+            assert!(note.text.chars().count() <= chars, "{chars}");
+        }
+    }
+    // A tight note still leads with the best match.
+    q.chars = 3_500;
+    assert!(note(&view, &q).text.contains("My garden notes 0."));
+    // A longer reply is shortened to the allowance, not shown whole.
+    lines[4].text = format!("{} {}", lines[4].text, "Rake the garden path. ".repeat(100));
+    let view = load(lines, vec![]);
+    q.chars = Query::new(&o, ABOUT_THE_REPLY, Moment(900)).chars;
+    let shown = entries(&note(&view, &q));
+    let row = shown
+        .iter()
+        .find(|row| row["original"].as_str().unwrap().contains("planting list"))
+        .unwrap();
+    let size = row["original"].as_str().unwrap().chars().count();
+    assert_eq!(row["shortened"], true);
+    assert!(
+        (q.limits.person_chars..=q.limits.full_chars).contains(&size),
+        "{size}"
+    );
+}

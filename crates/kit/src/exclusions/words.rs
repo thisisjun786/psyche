@@ -1473,7 +1473,8 @@ fn withhold(
         }
         let is_asked = asked.contains(&kind);
         let (joins, start) = separator(&lower, after);
-        if !is_asked && joins && phrase::described(&plain, &direct, start, &kind) {
+        let owned = phrase::owned(&lower, at);
+        if !is_asked && joins && phrase::described(&plain, &direct, start, &kind, owned) {
             continue;
         }
         named = true;
@@ -1515,7 +1516,11 @@ fn withhold(
         let reversed = [" is my ", " is our "]
             .iter()
             .filter(|_| matches!(kind, Kind::Named(_)))
-            .find_map(|p| lower[..at].strip_suffix(p));
+            .find_map(|p| lower[..at].strip_suffix(p))
+            .filter(|before| {
+                let start = sentences(before).last().map_or(0, |(at, _)| *at);
+                !phrase::pointer(&before[start..])
+            });
         if !numbered && reversed.is_none() {
             continue;
         }
@@ -1532,6 +1537,7 @@ fn withhold(
             let said = plain[start..before.len()].trim();
             if !said.is_empty() {
                 spare.push(said.to_owned());
+                kinds.insert(kind);
             }
         }
         unsure |= !spare.is_empty();
@@ -2263,6 +2269,26 @@ mod tests {
         ] {
             let turn = filter(text.into(), &rules);
             assert!(!turn.stored.contains(value), "{}", turn.stored);
+        }
+    }
+
+    #[test]
+    fn a_value_before_its_name_counts_and_a_question_does_not() {
+        let kind = Kind::of("wifi password");
+        let rules: Kinds = [kind.clone()].into();
+        let turn = filter("Zebra is my wifi password.".into(), &rules);
+        assert_eq!(
+            turn.stored,
+            "[not kept: wifi password] is my wifi password."
+        );
+        assert!(turn.kinds.contains(&kind));
+        for text in [
+            "What is my wifi password?",
+            "Where is my wifi password stored?",
+        ] {
+            let turn = filter(text.into(), &rules);
+            assert_eq!(turn.stored, text);
+            assert!(turn.kinds.is_empty(), "{text}");
         }
     }
 

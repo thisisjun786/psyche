@@ -606,9 +606,15 @@ pub(super) fn codes(plain: &str, direct: &str, span: Range<usize>) -> Vec<String
 }
 
 /// Whether a number counts things, as in "3 digits", or gives a position, as in
-/// "line 3".
+/// "line 3" or "the 3rd".
 fn counted(words: &[&str], i: usize) -> bool {
     let number = words[i].trim_end_matches([',', '.', ';', '!', '?', ')']);
+    let ordinal = ["st", "nd", "rd", "th"]
+        .iter()
+        .find_map(|end| number.strip_suffix(end));
+    if ordinal.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
+        return true;
+    }
     if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
         return false;
     }
@@ -710,6 +716,22 @@ pub(super) fn owned(lower: &str, at: usize) -> bool {
                 .strip_suffix(owner)
                 .is_some_and(|rest| !rest.ends_with(char::is_alphanumeric))
         })
+}
+
+/// "What is my password?" and "This is my password" put no value before the name.
+pub(super) fn pointer(before: &str) -> bool {
+    let words: Vec<&str> = before.split_whitespace().collect();
+    let asks = |word: Option<&&str>| {
+        word.is_some_and(|w| {
+            matches!(
+                *w,
+                "what" | "where" | "which" | "how" | "who" | "when" | "why"
+            )
+        })
+    };
+    asks(words.first())
+        || asks(words.last())
+        || matches!(words[..], ["this" | "that" | "it" | "here" | "there"])
 }
 
 /// A one-word name such as "code" is also an ordinary word. "My code is slow"
@@ -850,6 +872,9 @@ fn discussed(sentence: &str) -> bool {
             "incorrect",
             "expired",
             "misspelled",
+            "misleading",
+            "nullable",
+            "unique",
             "spelled wrong",
             "too short",
             "too long",
@@ -891,47 +916,117 @@ fn discussed(sentence: &str) -> bool {
         .contains(&state)
 }
 
-/// "The password is validated in auth.rs and the token has 3 parts" describes
-/// work in its first clause and states no value in the rest.
-pub(super) fn described(plain: &str, direct: &str, start: usize, kind: &Kind) -> bool {
+/// Whether a statement describes the detail, as in "The password is validated in
+/// auth.rs and the token has 3 parts", and gives no value. `owned` marks
+/// "my password", where more of the words can be the value.
+pub(super) fn described(plain: &str, direct: &str, start: usize, kind: &Kind, owned: bool) -> bool {
     let end = sentence_end(direct, start);
     let sentence = &direct[start..end];
+    if !codes(plain, direct, start..end).is_empty() {
+        return false;
+    }
     let cut = [", ", " and ", " but ", " (", " \u{2014} "]
         .iter()
         .filter_map(|mark| sentence.find(mark))
         .min()
         .unwrap_or(sentence.len());
     let (clause, rest) = sentence.split_at(cut);
-    let clause = clause.trim_end_matches(['.', '!', '?', ';', ' ', '\n']);
+    let clause = clause.trim_end_matches(['.', '!', '?', ';', ',', ' ', '\n']);
+    // "password: String,"
+    if matches!(
+        clause,
+        "string" | "&str" | "str" | "bool" | "text" | "varchar" | "int"
+    ) {
+        return true;
+    }
+    if [" it's ", " it is ", " is "]
+        .iter()
+        .any(|verb| rest.contains(verb))
+    {
+        return false;
+    }
+    let noun = kind.name().rsplit(' ').next().unwrap_or_default();
+    if !matches!(kind, Kind::Named(_)) || matches!(noun, "port" | "number" | "phone" | "email") {
+        // Such a value has a digit or an at sign, unless it is spelled out.
+        return !sentence.contains('@') && !spelled(sentence);
+    }
+    if plain[start..].starts_with(char::is_uppercase) {
+        return false;
+    }
     let mut words = clause.split(' ');
     let first = words.next().unwrap_or_default();
     let next = words.next().unwrap_or_default();
-    let handled = first != "changed"
-        && (discussed(first)
-            || matches!(
+    let state = discussed(first)
+        || matches!(
+            first,
+            "read"
+                | "loaded"
+                | "parsed"
+                | "compared"
+                | "handled"
+                | "displayed"
+                | "shown"
+                | "printed"
+                | "rendered"
+                | "formatted"
+                | "passed"
+                | "sent"
+                | "truncated"
+        );
+    let placed = matches!(
+        next,
+        "in" | "on"
+            | "by"
+            | "with"
+            | "from"
+            | "before"
+            | "after"
+            | "at"
+            | "to"
+            | "as"
+            | "for"
+            | "when"
+            | "if"
+            | "against"
+            | "twice"
+    );
+    discussed(clause)
+        || (state && first != "changed" && placed && (!owned || claims::work(clause)))
+        || (!owned
+            && !next.is_empty()
+            && matches!(
                 first,
-                "read"
-                    | "loaded"
-                    | "parsed"
-                    | "compared"
-                    | "handled"
-                    | "displayed"
-                    | "shown"
-                    | "printed"
-                    | "rendered"
-                    | "formatted"
+                "a" | "an" | "already" | "always" | "never" | "not" | "too"
             ))
-        && matches!(next, "in" | "on" | "by" | "with" | "from" | "before")
-        && claims::work(clause);
-    // The other names always stand for a number, so "a string" is not a value.
-    let typed = !matches!(kind, Kind::Named(_)) && matches!(first, "a" | "an");
-    let restated = [" it's ", " it is ", " is "]
-        .iter()
-        .any(|verb| rest.contains(verb));
-    !plain[start..].starts_with(char::is_uppercase)
-        && (handled || typed || discussed(clause))
-        && !restated
-        && codes(plain, direct, start..end).is_empty()
+}
+
+/// "Four four one seven" is a number too.
+fn spelled(sentence: &str) -> bool {
+    let digit = |word: &&str| {
+        matches!(
+            *word,
+            "zero"
+                | "one"
+                | "two"
+                | "three"
+                | "four"
+                | "five"
+                | "six"
+                | "seven"
+                | "eight"
+                | "nine"
+                | "ten"
+                | "eleven"
+                | "twelve"
+                | "twenty"
+                | "hundred"
+        )
+    };
+    sentence
+        .split(|c: char| !c.is_alphabetic())
+        .filter(digit)
+        .count()
+        > 0
 }
 
 /// Read the value that follows a name. `asked` marks a detail this message

@@ -1057,6 +1057,17 @@ fn server_ok() -> Gateway {
 }
 
 #[test]
+fn a_late_rule_finds_a_value_stated_before_its_name() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let server = Gateway::new(vec![reply("OK"), reply("I will not keep Zebra.")]);
+    success(run(root, &server, "visit", "Zebra is my wifi password."));
+    success(run(root, &server, "visit", "Don't keep my wifi password."));
+    let history = journal(root, "visit");
+    assert!(history.contains("I will not keep [not kept]."), "{history}");
+}
+
+#[test]
 fn a_one_shot_late_rule_names_the_messages_and_still_answers() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();

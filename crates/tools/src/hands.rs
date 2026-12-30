@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::{
     catalog::{self, Access},
+    kept::Kept,
     process::Process,
     tree,
 };
@@ -19,7 +20,8 @@ use std::sync::{
 };
 use tokio::sync::oneshot;
 
-/// A trusted session binding. The worker executable must be outside the session.
+/// A trusted session binding. If the session folder holds the worker executable
+/// or the journal, name them with [`Hands::with_kept`].
 ///
 /// ```compile_fail,E0308
 /// use psys_tools::Hands;
@@ -43,6 +45,7 @@ pub struct Hands {
     worker: PathBuf,
     access: Access,
     search: Option<String>,
+    kept: Kept,
 }
 
 impl Hands {
@@ -53,6 +56,7 @@ impl Hands {
             worker,
             access: Access::Session,
             search: None,
+            kept: Kept::default(),
         }
     }
 
@@ -60,6 +64,13 @@ impl Hands {
     /// default. Only a web lookup's worker receives it.
     pub fn with_search(mut self, url: Option<String>) -> Self {
         self.search = url.filter(|url| !url.is_empty());
+        self
+    }
+
+    /// Keep these paths out of reach of every tool in any access mode. A shell
+    /// is refused where the system cannot enforce it.
+    pub fn with_kept(mut self, kept: Kept) -> Self {
+        self.kept = kept;
         self
     }
 
@@ -218,6 +229,7 @@ impl Tools for Hands {
                 &call.args,
                 self.access,
                 self.search.as_deref(),
+                &self.kept,
             )
             .map_err(|e| format!("cannot launch worker: {e}"))?;
             let identity = Identity {

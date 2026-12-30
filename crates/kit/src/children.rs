@@ -131,13 +131,21 @@ fn pin(dir: &Path, key: &SessionKey, root: &File) -> io::Result<()> {
     }
 }
 
+/// Each child leaves alone what its parent must, even from a folder deeper
+/// down. See [`hands::hands`] for `private`.
+///
+/// # Errors
+///
+/// Fails if a folder is unavailable.
 pub fn factory(
     parent: &ChildGrant,
     dir: &Path,
     program: &Path,
+    private: &[PathBuf],
     access: Access,
 ) -> io::Result<Arc<ChildHands>> {
     let program = program.to_owned();
+    let private = private.to_vec();
     let dir = dir.canonicalize()?;
     let parent = parent.clone();
     let whole = match access {
@@ -151,6 +159,8 @@ pub fn factory(
             return Err(invalid());
         }
         let worker = hands::checked_worker(&program, &root, &dir).map_err(|_| invalid())?;
+        let kept = hands::kept(Path::new(&parent.folder), &dir, &program, &private)
+            .map_err(|_| invalid())?;
         let handle = File::open(&root).map_err(|_| invalid())?;
         if !same_directory(&root, &handle).map_err(|_| invalid())? {
             return Err(invalid());
@@ -165,7 +175,7 @@ pub fn factory(
         let cwd = root.clone();
         let bind = |access| {
             let hands = Hands::new(key.clone(), cwd.clone(), worker.clone());
-            hands::bound(hands, access)
+            hands::bound(hands.with_kept(kept.clone()), access)
         };
         let edge = match &whole {
             Some(whole) => Some(Edge {

@@ -1,12 +1,16 @@
 //! Session tools. Parsing arguments does not authorize execution.
 pub mod catalog;
 mod hands;
+mod kept;
 pub mod location;
 pub mod output;
 mod process;
 mod tree;
 pub use catalog::Access;
 pub use hands::Hands;
+pub use kept::Kept;
+#[doc(hidden)]
+pub use kept::location as open_location;
 #[doc(hidden)]
 pub use tree::Background;
 

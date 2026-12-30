@@ -382,9 +382,6 @@ pub(crate) fn serve(
         .recursive(true)
         .mode(0o700)
         .create(&home)?;
-    if home.canonicalize()?.starts_with(&cwd) {
-        return Err(config("keep the Psyche home outside the working folder"));
-    }
     let (tx, rx) = mpsc::sync_channel(64);
     let mut server = Server {
         wire: Wire {

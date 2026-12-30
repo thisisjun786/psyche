@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 /// The private launch protocol is tested with the matching workspace build.
 pub const WORKER_HELLO: &[u8] =
-    concat!("psyche-worker/1 ", env!("CARGO_PKG_VERSION"), "\n").as_bytes();
+    concat!("psyche-worker/2 ", env!("CARGO_PKG_VERSION"), "\n").as_bytes();
 
 const DEFAULT_LIMIT: usize = 2_000;
 const MAX_LIMIT: usize = 10_000;

@@ -10,9 +10,11 @@ mod tree;
 #[cfg(target_os = "macos")]
 #[path = "workers/detached.rs"]
 mod detached;
+#[path = "workers/kept.rs"]
+mod kept;
 
 use process::Process;
-use psys_tools::{Access, CLEANUP_UNCONFIRMED, SEARCH_URL, TOOL_FAILED, catalog, output};
+use psys_tools::{Access, CLEANUP_UNCONFIRMED, Kept, SEARCH_URL, TOOL_FAILED, catalog, output};
 use serde_json::json;
 use std::fs;
 use std::io::Write;
@@ -44,6 +46,7 @@ impl Session {
             &args.to_string(),
             access,
             None,
+            &Kept::default(),
         )
         .unwrap()
     }
@@ -419,6 +422,7 @@ fn explicit_confinement_restricts_writes_or_refuses_to_launch() {
         &args.to_string(),
         Access::Confined,
         None,
+        &Kept::default(),
     )
     .unwrap();
     worker.release().unwrap();
@@ -479,6 +483,7 @@ fn confined_shell_and_children_stay_in_the_session() {
         &json!({"command": command}).to_string(),
         Access::Confined,
         None,
+        &Kept::default(),
     )
     .unwrap();
     worker.release().unwrap();
@@ -620,6 +625,7 @@ fn an_incompatible_worker_never_gets_the_request() {
         r#"{"command":"echo work"}"#,
         Access::Session,
         None,
+        &Kept::default(),
     );
     let error = result.err().expect("launched an incompatible worker");
     assert!(error.to_string().contains("version"), "{error}");
@@ -1054,6 +1060,7 @@ fn look_up(session: &Session, name: &str, args: serde_json::Value, search: &str)
         &args.to_string(),
         Access::Confined,
         Some(search),
+        &Kept::default(),
     )
     .unwrap();
     worker.release().unwrap();

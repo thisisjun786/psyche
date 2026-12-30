@@ -527,7 +527,7 @@ fn non_coding_agents_can_decline_the_entire_file_toolset() {
 }
 
 #[test]
-fn a_mode_change_must_survive_journal_masking() {
+fn a_mode_named_like_a_configured_value_still_applies() {
     let root = tempfile::tempdir().unwrap();
     let gateway = Gateway::new(vec![answer()]);
     let output = pieria(root.path(), &gateway, "masked")
@@ -535,8 +535,10 @@ fn a_mode_change_must_survive_journal_masking() {
         .args(["--mode", "plan", "Inspect this."])
         .output()
         .unwrap();
-    assert!(!output.status.success());
-    assert!(gateway.requests().is_empty());
+    assert!(output.status.success(), "{output:?}");
+    let requests = gateway.requests();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].to_string().contains("Mode: plan"));
 }
 
 #[test]

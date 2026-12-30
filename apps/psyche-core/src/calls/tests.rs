@@ -122,7 +122,8 @@ fn the_table_overrides_the_background_model_variable() {
     )
     .unwrap();
     let plan = plan_on(&calls, Format::Messages, false).unwrap();
-    assert!(plan.models().all(|model| model == "table"));
+    let mut routes = plan.kinds.values().chain([&plan.background]);
+    assert!(routes.all(|route| route.profile.model == "table"));
     let error = read(None, Some(" \n")).err().unwrap();
     assert_eq!(error, "invalid PSYCHE_BACKGROUND_MODEL");
 }
@@ -315,7 +316,7 @@ fn an_endpoint_is_one_unit_and_its_errors_never_show_a_key() {
 
     let calls = read(Some(json!({"extract":{"endpoint":valid}})), None).unwrap();
     assert_eq!(calls.hidden(), ["https://one.invalid", "first-key-marker"]);
-    assert!(calls.maskable() && calls.probe().is_ok());
+    assert!(calls.probe().is_ok());
     let plain = at("http://one.invalid", "openai-chat", "PSYCHE_KEY_ONE");
     let calls = read(Some(json!({"extract":{"endpoint":plain}})), None).unwrap();
     let error = calls.probe().unwrap_err();
@@ -337,7 +338,7 @@ fn a_subscription_serves_one_kind_or_everything() {
     let subscribed = |endpoint: &Option<Endpoint>| matches!(endpoint, Some(Endpoint::Subscription(s)) if s.provider == Provider::Claude);
     let table = json!({"world":{"model":"haiku","endpoint":{"subscription":"claude"}}});
     let one = on(Some(table), None).unwrap();
-    assert!(one.hidden().is_empty() && one.maskable());
+    assert!(one.hidden().is_empty());
     let plan = plan_on(&one, Format::Messages, false).unwrap();
     assert!(subscribed(&plan.route(CallKind::World).endpoint));
     assert!(plan.route(CallKind::Extract).endpoint.is_none() && plan.chat.is_none());

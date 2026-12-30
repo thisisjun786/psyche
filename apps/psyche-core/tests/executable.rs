@@ -82,15 +82,18 @@ fn help_names_the_engines_and_explains_which_ones_are_selectable() {
 }
 
 #[test]
-fn opening_a_sensitive_session_reports_the_journal_reason_without_the_key() {
+fn a_session_may_be_named_after_a_configured_value() {
     let home = tempfile::tempdir().unwrap();
-    let output = binary(&["rpc", "--session", "private-marker"])
+    let output = binary(&["rpc", "--session", "psyche-local"])
         .env("ICARUS_BASE_URL", "https://example.invalid")
-        .env("ICARUS_API_KEY", "private-marker")
+        .env("ICARUS_API_KEY", "psyche-local")
+        .env("PSYCHE_MODEL", "opus")
         .env("PSYCHE_HOME", home.path())
         .output()
         .unwrap();
-    failure(output, 4, "sensitive session key");
+    assert!(output.status.success(), "{output:?}");
+    let ready = String::from_utf8(output.stdout).unwrap();
+    assert!(ready.contains(r#""type":"ready""#), "{ready}");
 }
 
 #[test]

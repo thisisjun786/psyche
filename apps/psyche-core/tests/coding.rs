@@ -247,6 +247,54 @@ fn links_inside_the_folder_and_a_childs_programs_work() {
 }
 
 #[test]
+fn a_file_with_several_names_is_an_ordinary_file_unless_psyche_keeps_it() {
+    let scene = Scene::new();
+    // Package managers install files as hard links into a shared store.
+    let store = scene.home.path().join("store.js");
+    fs::write(&store, "let a = 1;\n").unwrap();
+    fs::hard_link(&store, scene.work.join("a.js")).unwrap();
+    let records = scene.work.join(".psyche");
+    fs::create_dir_all(records.join("sessions")).unwrap();
+    fs::create_dir(records.join("subscriptions")).unwrap();
+    fs::write(records.join("subscriptions/key"), "quince-stone").unwrap();
+    std::os::unix::fs::symlink(".psyche", scene.work.join("alias")).unwrap();
+    let edit = json!({"path":"a.js","edits":[{"oldText":"1","newText":"2"}]});
+    let forged = json!({"path":"alias/sessions/forged","content":"x"});
+    let task = json!({"name":"helper","task":"Look"});
+    let kept = json!({"path":"alias/subscriptions/key"});
+    let gateway = Gateway::new(vec![
+        call("linked", "edit", edit),
+        call("kept", "read", kept.clone()),
+        call("forged", "write", forged.clone()),
+        call("delegate", "delegate", task),
+        call("childs", "read", kept),
+        call("childs-forged", "write", forged),
+        answer(),
+        answer(),
+    ]);
+    let mut command = scene.command(&gateway);
+    command.env("PSYCHE_HOME", &records);
+    let mut rpc = Rpc::spawn(command.args(["rpc", "--session", "job"]));
+    rpc.until("ready");
+    let (asked, ended) = turn(&mut rpc, false);
+    assert!(asked.is_empty(), "{asked:?}");
+    for (id, expected) in [("linked", "done"), ("kept", "failed"), ("forged", "failed")] {
+        let how = ended.iter().find(|(call, _)| call == id);
+        assert_eq!(how.map(|(_, how)| how.as_str()), Some(expected), "{id}");
+    }
+    let edited = fs::read_to_string(scene.work.join("a.js")).unwrap();
+    assert_eq!(edited, "let a = 2;\n");
+    assert!(!records.join("sessions/forged").exists());
+    let requests = gateway.requests();
+    assert_eq!(requests.len(), 8);
+    assert!(!format!("{requests:?}").contains("quince-stone"));
+    // Both the parent and the child were told why.
+    for at in [2, 5] {
+        assert!(requests[at].to_string().contains("out of reach"), "{at}");
+    }
+}
+
+#[test]
 fn a_child_in_a_deeper_folder_works_from_there() {
     let scene = Scene::new();
     // From the parent's folder both calls would name a missing file.

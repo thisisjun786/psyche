@@ -133,32 +133,23 @@ struct Server<'a> {
     tx: mpsc::SyncSender<Packet>,
     sessions: HashMap<String, Session>,
     initialized: bool,
-    hidden: Vec<String>,
 }
 
 impl Server<'_> {
-    // Correlation tokens are echoed verbatim. Reject one that would require masking.
-    fn token(&self, id: &Value) -> bool {
-        let number;
-        let text = match id {
-            Value::Number(n) if n.is_i64() => {
-                number = n.to_string();
-                number.as_str()
-            }
-            Value::String(text) if !text.is_empty() && text.len() <= 256 => text.as_str(),
-            _ => return false,
-        };
-        let mut masker = psys_record::StreamingMasker::new(self.hidden.clone());
-        let mut safe = masker.push(text);
-        safe.push_str(&masker.finish());
-        safe == text
+    /// Correlation tokens are echoed verbatim.
+    fn token(id: &Value) -> bool {
+        match id {
+            Value::Number(n) => n.is_i64(),
+            Value::String(text) => !text.is_empty() && text.len() <= 256,
+            _ => false,
+        }
     }
 
     fn dispatch(&mut self, msg: Value) -> io::Result<()> {
         let id = &msg["id"];
         let params = &msg["params"];
         let mode = self.wire.mode;
-        if msg["jsonrpc"] != "2.0" || msg.get("id").is_some() && !self.token(id) {
+        if msg["jsonrpc"] != "2.0" || msg.get("id").is_some() && !Self::token(id) {
             return self.wire.error(&Value::Null, -32600, "Invalid request");
         }
         let Some(method) = msg["method"].as_str() else {
@@ -254,7 +245,7 @@ impl Server<'_> {
             Acp => &Value::Null,
         };
         if !progress.is_null()
-            && (!self.token(progress) || self.sessions.values().any(|s| s.streaming(progress)))
+            && (!Self::token(progress) || self.sessions.values().any(|s| s.streaming(progress)))
         {
             return invalid(&mut self.wire);
         }
@@ -331,41 +322,17 @@ pub(crate) fn serve(
     let config = |e| Failure::new(Exit::Config, e);
     let settings = crate::config::gateway().map_err(config)?;
     let calls = crate::calls::Calls::from_env().map_err(|e| Failure::new(Exit::Config, e))?;
-    // Identifiers can be echoed before any session opens. Include the
-    // auxiliary credentials that Core masks when it opens the journal.
-    const SHORT: &str = "bridge credentials must be at least eight bytes";
-    let judgment = std::env::var("PSYCHE_JUDGMENT_API_KEY").ok();
-    let short = |s: &str| !crate::config::mask_credential(s);
-    if settings.as_ref().is_some_and(|g| short(&g.api_key))
-        || !calls.maskable()
-        || judgment.as_deref().is_some_and(short)
-    {
-        return Err(config(SHORT));
-    }
-    let mut hidden = settings
+    // Report settings that no session could open with before serving any.
+    let mut keys = settings
         .map(crate::config::Gateway::into_hidden)
         .unwrap_or_default();
-    hidden.extend(calls.hidden());
-    hidden.extend(judgment);
-    // That setting can be a reference to a file, so ask for the key itself.
-    let dedicated = psys_model::judgment::JudgmentGateway::from_env().map_err(config)?;
-    if let Some(key) = dedicated.as_ref().and_then(|gateway| gateway.hidden()) {
-        if short(key) {
-            return Err(config(SHORT));
-        }
-        hidden.push(key.to_owned());
-    }
-    crate::config::mask_keychain(&mut hidden).map_err(|e| Failure::new(Exit::Config, e))?;
+    keys.extend(calls.hidden());
+    crate::config::mask_keychain(&mut keys).map_err(|e| Failure::new(Exit::Config, e))?;
+    psys_model::judgment::JudgmentGateway::from_env().map_err(config)?;
     if let Ok(address) = std::env::var(crate::database::SETTING)
         && address != crate::database::MANAGED
     {
-        let (_, secrets) =
-            psys_seat_pg::local_config(&address).map_err(|_| config(crate::database::INVALID))?;
-        // The whole address needs masking even for a passwordless socket.
-        if secrets.iter().any(|s| s != &address && short(s)) {
-            return Err(config(SHORT));
-        }
-        hidden.extend(secrets);
+        psys_seat_pg::local_config(&address).map_err(|_| config(crate::database::INVALID))?;
     }
     let cwd = cwd.canonicalize()?;
     let home = crate::config::home().map_err(config)?;
@@ -394,7 +361,6 @@ pub(crate) fn serve(
         tx: tx.clone(),
         sessions: HashMap::new(),
         initialized: false,
-        hidden,
     };
     std::thread::spawn(move || {
         let _ = read(input, tx.clone());

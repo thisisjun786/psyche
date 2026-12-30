@@ -6,7 +6,6 @@ use psys_contract::{AgentEntry, Contract, Feature, Setting};
 use psys_method::start::{Procedure, Registration};
 use psys_outlets::outlets::Plugs;
 use psys_types::{Instructions, Owner, Tool};
-use sha2::{Digest, Sha256};
 use std::{env, fs, path::Path};
 
 pub(crate) mod contacts;
@@ -363,11 +362,6 @@ impl Product {
         method
     }
 
-    /// The method as sessions saved it before the priority line existed.
-    fn legacy_method(&self, world: bool, feelings: bool) -> String {
-        self.method(world, feelings).replacen(PRIORITY, "", 1)
-    }
-
     fn definition<'a>(&'a self, conduct: Conduct, method: &'a str) -> Definition<'a> {
         fn default<'a>(text: &'a str, fallback: &'a str) -> &'a str {
             if text.trim().is_empty() {
@@ -476,72 +470,6 @@ impl Product {
         .map_err(|error| config(&format!("invalid worker instructions: {error}")))?;
         Ok(psys_runtime::Worker { fixed, kit_tools })
     }
-
-    /// Only compare the complete addition. Never re-select a procedure on resume.
-    pub fn matches_legacy_additions(&self, saved: &str, additions: &str) -> bool {
-        let Some(prefix) = saved
-            .strip_suffix(additions)
-            .and_then(|s| s.strip_suffix('\n'))
-        else {
-            return false;
-        };
-        // Earlier releases did not separate additions from the bundled preset.
-        matches!(
-            base16ct::lower::encode_string(&Sha256::digest(prefix)).as_str(),
-            "19ee202d90764b0c1a500898165f1e38f2784dd36b37736ff6b707cdbe41c906"
-                    | "978b9b136ad95a7dbf755ff04729ba283a97ef4af0e1d83ca16d862032e11acd"
-                    // Five-door Courtyard with feelings on or off.
-                    | "c37018ff645b821d795b94cca84e5df24233f5dc5b53d5009360238b9be62af3"
-                    | "530490c9d31137b8c1c688a120475de55c69a006458be2ea5902be445a9f62c9"
-                    // Last six-line floor, with all combinations of world and feelings.
-                    | "57429ccbd0a1346b93914ef6a9ee58b67c785cbe1bf5dc5d882f2e0239645fe7"
-                    | "d43c262c7f908700ed9e3303e3a957f4cd17f2965cc40844e590f4e77b955167"
-                    | "7c0bd6a749aea68f40eb8dfca703352e079e4f21a758852fd9662f96a92849c1"
-                    | "fc751be26734a8758cb1bc8e1368e330991edd95636b463249e403b129075845"
-        ) || self.legacy_product(prefix)
-    }
-
-    // Match the complete earlier external definition, including an embedded
-    // common block, without using that text to assemble any new session.
-    fn legacy_product(&self, prefix: &str) -> bool {
-        const OLD_FLOOR_BYTES: usize = 602;
-        let rules = self.rules.trim();
-        let (before, after) = rules.split_once("{{shared}}").unwrap_or(("", rules));
-        let Some((old, rest)) = prefix
-            .strip_prefix(before)
-            .and_then(|s| s.split_at_checked(OLD_FLOOR_BYTES))
-        else {
-            return false;
-        };
-        if base16ct::lower::encode_string(&Sha256::digest(old))
-            != "1162564f49383abfded5039ba43ca112823990bc84c0ae203fd57fd875f5685f"
-        {
-            return false;
-        }
-        let separator = if !rules.is_empty() && !rules.contains("{{shared}}") {
-            "\n\n"
-        } else {
-            ""
-        };
-        [(true, true), (true, false), (false, true), (false, false)]
-            .into_iter()
-            .any(|(world, feelings)| {
-                let method = self.legacy_method(world, feelings).replacen(
-                    "Distinguish preparing a result",
-                    "Work within the available tools and permissions. Distinguish creating a file",
-                    1,
-                );
-                let d = self.definition(Conduct::Work, &method);
-                rest == format!(
-                    "{separator}{after}\n\nYou are {}, a {} agent.\nYour domain: {}\n\n{}\n{}",
-                    d.name,
-                    d.product,
-                    d.duties.trim(),
-                    d.voice.trim(),
-                    method.trim()
-                )
-            })
-    }
 }
 
 /// The number of the message being answered. The host records a repeated note
@@ -628,48 +556,12 @@ mod tests {
             append_instructions: vec!["one".into(), " two\n".into()],
             ..Options::default()
         };
-        let product = companion();
         let front = opening(&options, "/work").await;
         assert!(front.fixed.ends_with("\none\n two\n"));
         options.instructions = Some("custom".into());
         let replaced = opening(&options, "/work").await;
         assert_eq!(replaced.fixed, "custom\none\n two\n");
         assert_eq!(replaced.session, front.session);
-        assert!(!product.matches_legacy_additions(&replaced.fixed, "one\n two\n"));
-    }
-
-    #[test]
-    fn additions_to_an_earlier_default_are_recognized() {
-        let product = companion();
-        // A session from before contract loading. No legacy definition is
-        // available for opening a new conversation.
-        let saved = include_str!("../tests/fixtures/previous-opening.txt")
-            .trim_end()
-            .to_owned()
-            + "\none";
-        assert!(product.matches_legacy_additions(&saved, "one"));
-        assert!(!product.matches_legacy_additions(&saved, "two"));
-    }
-
-    #[test]
-    fn legacy_external_additions_must_match_in_full() {
-        let mut product = companion();
-        product.rules = "Chart tides.{{shared}}Be precise.".into();
-        product.name = "Harbor".into();
-        product.agent.name = "Mara".into();
-        product.agent.voice = "Be brief.".into();
-        product.agent.specialty = "Sailing".into();
-        let old = include_str!("../tests/fixtures/previous-opening.txt")
-            .split_once("\n\n")
-            .unwrap()
-            .0;
-        let saved = format!(
-            "Chart tides.{old}Be precise.\n\nYou are Mara, a Harbor agent.\nYour domain: Sailing\n\nBe brief.\nWork within the available tools and permissions. Distinguish creating a file from confirming its delivery.\nMetric\n\n# Additional instructions\nUnits"
-        );
-        assert!(
-            product.matches_legacy_additions(&saved, "Metric\n\n# Additional instructions\nUnits")
-        );
-        assert!(!product.matches_legacy_additions(&saved, "Units"));
     }
 
     /// Beside a Korean copula the name lost its last syllable, so it has to
@@ -705,81 +597,6 @@ mod tests {
         // A world without a setting adds no words.
         product.setting = None;
         assert_eq!(product.manner(true, false), DELIVERY);
-    }
-
-    #[test]
-    fn an_earlier_external_product_matches_with_its_setting_and_feelings() {
-        let mut product = companion();
-        product.rules = "Chart tides.{{shared}}".into();
-        product.name = "Harbor".into();
-        product.agent.name = "Mara".into();
-        product.agent.voice = "Be brief.".into();
-        product.agent.specialty = "Sailing".into();
-        product.setting = Some(Setting {
-            setting: "A small harbor.".into(),
-            places: vec!["the net loft".into()],
-        });
-        let old = include_str!("../tests/fixtures/previous-opening.txt")
-            .split_once("\n\n")
-            .unwrap()
-            .0;
-        let saved = format!(
-            "Chart tides.{old}\n\nYou are Mara, a Harbor agent.\nYour domain: Sailing\n\nBe brief.\nWork within the available tools and permissions. Distinguish creating a file from confirming its delivery.\nLet your own perspective and feelings show quietly when relevant. Never claim to remember an experience without a source.\n\nA small harbor.\n- the net loft\nMetric"
-        );
-        assert!(product.matches_legacy_additions(&saved, "Metric"));
-        assert!(!product.matches_legacy_additions(&saved, "Imperial"));
-    }
-
-    #[test]
-    fn additions_to_the_previous_product_still_match() {
-        let mut product = companion();
-        // Those sessions saved the name inside the sentence.
-        product.agent.specialty = product
-            .agent
-            .specialty
-            .replace("Your Korean name is '모이라이' (Moirai). ", "")
-            .replace("실행하는 동반자다.", "실행하는 동반자 모이라이다.");
-        product.setting = Some(Setting {
-            setting: include_str!("../tests/fixtures/previous-setting.txt")
-                .trim_end()
-                .into(),
-            places: vec![],
-        });
-        let previous = include_str!("../tests/fixtures/previous-opening.txt")
-            .split_once("\n\n")
-            .unwrap()
-            .0;
-        for world in [true, false] {
-            for feelings in [true, false] {
-                // The last door as those sessions saved it.
-                let method = product
-                    .legacy_method(world, feelings)
-                    .replace(
-                        "Distinguish preparing a result",
-                        "Work within the available tools and permissions. Distinguish creating a file",
-                    )
-                    .replace(
-                        "where a call takes the route the core chose, by default an external gateway",
-                        "the planned route to model providers. This build uses an external gateway.",
-                    );
-                let old_rules = product.rules.split_once("In a group,").unwrap().0.trim();
-                let saved = format!(
-                    "{previous}\n\n{old_rules}\n\nYou are Moirai, a Psyche agent.\nYour domain: {}\n\n{}\n{method}\nMetric",
-                    product.agent.specialty, product.agent.voice
-                );
-                assert!(product.matches_legacy_additions(&saved, "Metric"));
-                assert!(!product.matches_legacy_additions(&saved, "Imperial"));
-                if world {
-                    let five = saved
-                        .split_once("\n- The Studio (Pieria)")
-                        .unwrap()
-                        .0
-                        .replace("Seven doors", "Five doors")
-                        + "\nMetric";
-                    assert!(product.matches_legacy_additions(&five, "Metric"));
-                }
-            }
-        }
     }
 
     #[test]

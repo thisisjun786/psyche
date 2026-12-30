@@ -531,6 +531,76 @@ fn a_secret_cannot_come_out_at_a_first_meeting_even_in_a_quarrel() {
 }
 
 #[test]
+fn an_ordinary_fact_is_not_kept_back_only_because_the_other_does_not_know_it() {
+    const SECRET: &str = "Reed forged the tide records for a whole winter.";
+    const ORDINARY: [&str; 2] = [
+        "Fern and Moss are friends of Reed's.",
+        "The secretary at the harbour office lends out lamps.",
+    ];
+    const KEPT: [&str; 3] = [
+        "Has never told anyone about the lost skiff.",
+        "Moss told Reed about the loan in confidence.",
+        "Once forged the tide records for the harbour.",
+    ];
+    let mut s = setting();
+    let reed = s.cast.iter_mut().find(|p| p.id == "reed").unwrap();
+    reed.secrets = vec![SECRET.into()];
+    reed.knows = ORDINARY
+        .iter()
+        .chain(&KEPT)
+        .map(|k| k.to_string())
+        .collect();
+    let mut l = start(&s);
+    speak(&s, &mut l, say("Who could lend me a lamp?"));
+    let request = |l: &Life| {
+        let run = *ask(&s, l, &due(&s, l).unwrap(), &[]).unwrap().first;
+        let input: Value = serde_json::from_str(&run.input).unwrap();
+        (run.instructions, input)
+    };
+    let (told, input) = request(&l);
+    assert_eq!(input["you"], "reed");
+    // What everyone may hear stands only with what they know. The rest is marked as theirs.
+    assert_eq!(
+        input["brief"]["always"],
+        json!(s.person("reed").unwrap().knows)
+    );
+    assert_eq!(input["only_you_know"], json!(KEPT));
+    for part in [
+        "The rest of brief is ordinary, even when they do not know it yet",
+        "stays unsaid if it is untold, hidden, shameful or was told to you in confidence",
+        "dodge, deny, lie",
+    ] {
+        assert!(told.contains(part), "{part}");
+    }
+    // The secret is as closed as before, and the ordinary fact can be said.
+    assert_eq!(input["held_back"], 1);
+    assert!(input.get("secrets").is_none() && !input.to_string().contains(SECRET));
+    assert!(
+        script(
+            &s,
+            &l,
+            &[say("The secretary at the harbour office lends out lamps.")]
+        )
+        .is_ok()
+    );
+    assert!(
+        script(
+            &s,
+            &l,
+            &[say("I forged the tide records for a whole winter.")]
+        )
+        .is_err()
+    );
+
+    // Having talked before changes what they hold of the secret, not what is ordinary.
+    let both = [("kite", "reed"), ("reed", "kite")];
+    l.met.extend(both.map(|(a, b)| (a.into(), b.into())));
+    let (_, input) = request(&l);
+    assert_eq!(input["secrets"], json!([SECRET]));
+    assert_eq!(input["only_you_know"], json!(KEPT));
+}
+
+#[test]
 fn a_want_is_for_its_owner_to_say_and_never_carries_a_secret() {
     const SECRET: &str = "Reed forged the tide records for a whole winter.";
     const WANT: &str = "Needs a dry place to sleep, since the roof fell in.";

@@ -830,6 +830,8 @@ fn a_talk_settles_what_it_can_and_ends_on_a_goodbye_of_both() {
         "take your leave as you would with leaves still false",
         "never draw out a talk that is over",
         "When closing is true, few are left: open nothing new",
+        "still settle what is open between you",
+        "how to reach each other",
     ] {
         assert!(run.instructions.contains(part), "{part}");
     }
@@ -852,8 +854,11 @@ fn a_talk_starts_closing_late_however_short_it_may_be() {
         (2, None),
         (4, Some(4)),
         (6, Some(5)),
+        (9, Some(7)),
+        (11, Some(9)),
         (12, Some(9)),
-        (20, Some(15)),
+        (13, Some(10)),
+        (20, Some(17)),
     ] {
         let mut s = setting();
         s.rules.turns = turns;

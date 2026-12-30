@@ -2,6 +2,23 @@
   "version": 1,
   "entries": [
     {
+      "id": "open-first-anti-overblocking",
+      "kind": "decided",
+      "date": "2026-12-30",
+      "title": "Ordinary work comes first and the safety floor is a closed list of four",
+      "was": "Coding asked once for outside or risky acts. Label guesses blocked code, and two equal refusals ended a turn.",
+      "now": "ADR 0010, option A: coding runs unprompted like OMP yolo. Safety cards test both sides. Resolved low-priority findings may be declined with a reason.",
+      "item_ids": [
+        "psyche-core/coding-agent-v001",
+        "pillar/masking-precision",
+        "pillar/violation-routing-diagnostics",
+        "core-slot/propose-commit-safety",
+        "pillar/safety-isolation",
+        "pillar/failure-mode-policy",
+        "pillar/ci-cd-delivery-gate"
+      ]
+    },
+    {
       "id": "deferred-live-recovery",
       "kind": "changed",
       "date": "2026-12-30",

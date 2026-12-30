@@ -1,0 +1,44 @@
+# 0010. Protect the one harmful act, and leave the tool and ordinary work alone
+
+**Accepted, partly built** · 2026-12-30 · [Decision index](README.md) · Extends [0002](0002-approve-the-exact-act.md), [0004](0004-check-before-retry.md) and [0006](0006-lina-is-built-on-psyche.md)
+
+## The choice
+
+A developer asks for a fix, a test run and a push. The code contains `max_token: 4096`, the build writes to `/tmp`, and the agent reads a pull request with `gh pr view`. How much of this may a safety rule stop?
+
+None of it. **Safety and ordinary use carry equal weight.** A false block, a false mask or a needless prompt is a defect, as a leak is. Protection covers the one path, call or value that does harm. The tool, the folder and the session stay available.
+
+**The floor is a closed list of four.**
+
+1. Registered secrets, private keys and recognized provider tokens do not leak.
+2. Stop works, and an unknown external outcome is not blindly repeated. Running a local test or build again in the workspace is not an external act.
+3. Catastrophic destruction, such as wiping `/` or `~`, keeps its required check. So does an outward act that a product has configured for approval, such as a companion's messages or payments.
+4. One person's data stays apart from another's.
+
+Only an explicit decision by the owner extends this list. Every other protection is a default, and it has to justify its benefit against the ordinary work it stops by mistake.
+
+**Psyche Core's coding preset is open first.** Starting it is the owner's standing decision for coding work. Edits, `/tmp`, web and command-line lookups, subagents, `git push` and deploys run without a prompt. The owner can add gates.
+
+**A stricter rule for one product is an opt-in setting of that product.** It never tightens a default that the engines share. LINA may ask before every message it sends, and a coding agent on the same engines is not asked.
+
+## What does not change
+
+The safety rules in [0006](0006-lina-is-built-on-psyche.md) are how the core keeps the four items, and no product can remove them. An act that needs a decision and has none is still refused. The product's preset says which acts need one. Where approval is configured, it still covers [one exact act](0002-approve-the-exact-act.md).
+
+## Alternatives
+
+**Ask before anything outside the folder.** One prompt looks cheap. Coding crosses that line many times an hour, and people learn to approve without reading.
+
+**Block whatever a parser cannot prove safe.** Each new shell syntax then breaks ordinary commands. A parser still cannot contain hostile code. That is the work of a sandbox, which a person can choose.
+
+**Ship with no floor.** A leaked key or an erased home folder cannot be taken back.
+
+## Consequences
+
+Some harmful commands outside the floor will run. Command readers and masking prevent accidents and are not a boundary against an attacker. A gate is added when real use shows real harm, with a test for the harm and a test for the ordinary work it must not touch.
+
+A review finding is declined unless a realistic input breaks one of the four items or the change has an ordinary bug. The reply reads `Declined: <reason>` and names the ordinary use a fix would harm.
+
+Parts of today's code are stricter than this record. The design map lists what has to be relaxed.
+
+A later change must not add to the floor without the owner, and must not move one product's stricter rule into a shared default.

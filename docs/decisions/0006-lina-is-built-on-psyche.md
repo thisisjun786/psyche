@@ -41,7 +41,7 @@ The rules give every core five duties:
 - Every session names its product, its person and its agent. Without a name it does not open.
 - An outside act is noted before it starts. If its outcome is unknown after a crash, it is checked, and it is not repeated without asking.
 
-**LINA is not a special case.** It uses the same contracts as any product. When LINA needs something Psyche lacks, the shared part changes for every product, or the contract gains a setting that every product can use.
+**LINA is not a special case.** It uses the same contracts as any product. When LINA needs something Psyche lacks, the shared part changes for every product, or the contract gains a setting that every product can use. A stricter need becomes an opt-in setting and never tightens a shared default ([0010](0010-protect-the-act-not-the-tool.md)).
 
 **Psyche also runs by itself, in a terminal**, on Psyche Core. It starts with an agent that has a life and feelings of its own, in a small world that is not LINA's. A person can turn either off, and work goes on as before.
 

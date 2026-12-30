@@ -188,3 +188,52 @@ fn a_reference_can_still_gain_a_literal_on_the_next_line() {
         }
     }
 }
+
+#[test]
+fn source_references_in_arguments_and_dictionaries_remain_usable() {
+    for source in [
+        "x = {'password': get_password(), 'n': 2}",
+        r#"cfg = {"token": session.get_token()}"#,
+        "x = {'password': os.getenv(name)}",
+        "f(token=token)",
+        "f(token=None)",
+        "f(password=password, x=1)",
+        "Client(api_key=api_key)",
+        "self.token = token",
+        "cfg.password = settings.password",
+        "token: str = cfg.token",
+        "TOKEN=$(get_token)",
+        "TOKEN=$1",
+        "f(token=$TOKEN)",
+        "token=$TOKEN/x",
+        "token = $this->token;",
+        r#"def f(token: str = ""):"#,
+    ] {
+        for text in in_code_and_arguments(source) {
+            assert_eq!(model_content(&text), text, "{source}");
+        }
+    }
+}
+
+#[test]
+fn double_quoted_defaults_and_fallbacks_keep_siblings_parseable() {
+    for source in [
+        r#"def f(password: str = "privateValue"):"#,
+        r#"let password: &str = "privateValue";"#,
+        r#"token = cfg.token if ok else "privateValue""#,
+        r#"token = os.environ["TOKEN"] or "privateValue""#,
+        r#"let token: String = "privateValue";"#,
+        r#"const password: string = "privateValue";"#,
+        r#"let pass\u0077ord = "privateValue";"#,
+        r#"x = {'password': load("privateValue")}"#,
+    ] {
+        let masked = model_content(source);
+        assert!(!masked.contains("privateValue"), "{masked}");
+        let text = json!({"text":source, "path":"file.rs"}).to_string();
+        let masked = model_content(&text);
+        let parsed: serde_json::Value =
+            serde_json::from_str(&masked).unwrap_or_else(|e| panic!("{masked}: {e}"));
+        assert_eq!(parsed["path"], "file.rs");
+        assert!(!masked.contains("privateValue"), "{masked}");
+    }
+}

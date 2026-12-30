@@ -2,6 +2,7 @@
 //! Private process transport. The journal-facing adapter owns the only
 //! production call site. The request travels over stdin to the worker.
 use crate::CLEANUP_UNCONFIRMED;
+use crate::Kept;
 use crate::catalog::{Access, Action, WORKER_HELLO, is_web, parse};
 use crate::output::MAX_BYTES;
 use crate::tree;
@@ -85,6 +86,7 @@ impl Process {
         args: &str,
         access: Access,
         search: Option<&str>,
+        kept: &Kept,
     ) -> io::Result<Self> {
         let mut random = [0; 16];
         File::open("/dev/urandom")?.read_exact(&mut random)?;
@@ -124,6 +126,7 @@ impl Process {
         }
         command
             .arg("--handshake")
+            .args(kept.args())
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(writer)

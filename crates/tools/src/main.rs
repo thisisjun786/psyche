@@ -5,10 +5,13 @@ mod confine;
 mod files;
 #[cfg(any(target_os = "macos", test))]
 mod seatbelt;
+#[cfg(target_os = "linux")]
+mod shelter;
 mod web;
 
 use catalog::Action;
 use files::Reach;
+use psys_tools::Kept;
 use psys_tools::catalog;
 use psys_tools::output::MAX_BYTES;
 use std::fs::File;
@@ -95,6 +98,7 @@ fn supervise(command: &str) -> Result<(String, bool), String> {
     }
     let required = mode("--confined");
     let full = mode("--unconfined");
+    let kept = Kept::from_args(std::env::args_os().skip(1));
     if full {
         // Only a program that ignores hangups by itself counts as detached.
         // SAFETY: this worker is single-threaded and installs no handler.
@@ -109,7 +113,10 @@ fn supervise(command: &str) -> Result<(String, bool), String> {
     let mut shell = if required {
         let root = std::fs::canonicalize(".")
             .map_err(|e| format!("shell confinement unavailable: {e}"))?;
-        seatbelt::shell(&root)?
+        seatbelt::confined(&root, &kept)
+            .ok_or("shell confinement requires a private session directory")?
+    } else if !kept.is_empty() {
+        seatbelt::around(&kept, program)
     } else {
         Command::new(program)
     };
@@ -152,9 +159,11 @@ fn supervise(command: &str) -> Result<(String, bool), String> {
             .map_err(|e| format!("cannot wait for shell: {e}"))?
     };
     #[cfg(not(target_os = "macos"))]
-    let status = if required {
-        shell.env("PATH", "/usr/lib/klibc/bin:/usr/bin:/bin");
-        confined(shell)?
+    let status = if required || !kept.is_empty() {
+        if required {
+            shell.env("PATH", "/usr/lib/klibc/bin:/usr/bin:/bin");
+        }
+        confined(shell, required, &kept)?
     } else {
         shell
             .status()
@@ -200,13 +209,13 @@ fn supervise(command: &str) -> Result<(String, bool), String> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn confined(mut shell: Command) -> Result<ExitStatus, String> {
-    confine::restrict_shell()?;
+fn confined(mut shell: Command, _: bool, kept: &Kept) -> Result<ExitStatus, String> {
+    confine::restrict_shell(Some(kept))?;
     shell.status().map_err(|e| e.to_string())
 }
 
 #[cfg(target_os = "linux")]
-fn confined(mut shell: Command) -> Result<ExitStatus, String> {
+fn confined(mut shell: Command, required: bool, kept: &Kept) -> Result<ExitStatus, String> {
     // SAFETY: this standalone worker never creates threads. The child
     // inherits no runtime locks and immediately confines itself and execs.
     let pid = unsafe { libc::fork() };
@@ -214,7 +223,7 @@ fn confined(mut shell: Command) -> Result<ExitStatus, String> {
         return Err("could not start shell".into());
     }
     if pid == 0 {
-        confine::restrict_shell()?;
+        restrict(required, kept)?;
         return Err(format!("could not start shell: {}", shell.exec()));
     }
     loop {
@@ -231,6 +240,26 @@ fn confined(mut shell: Command) -> Result<ExitStatus, String> {
             return Err(format!("shell wait failed: {error}"));
         }
     }
+}
+
+/// Protect the kept paths first, then apply the sandbox if it is required.
+#[cfg(target_os = "linux")]
+fn restrict(required: bool, kept: &Kept) -> Result<(), String> {
+    let covered = !kept.is_empty() && shelter::can_mount(kept);
+    if covered {
+        shelter::mount(kept).map_err(|e| format!("cannot protect Psyche's own files: {e}"))?;
+    }
+    let beside = (!kept.is_empty() && !covered).then_some(kept);
+    if required {
+        return confine::restrict_shell(beside);
+    }
+    let Some(kept) = beside else { return Ok(()) };
+    shelter::landlock(kept).map_err(|e| {
+        format!(
+            "this folder holds Psyche's own files and the system cannot protect them \
+             from a shell. Start in a project folder instead ({e})"
+        )
+    })
 }
 
 fn main() -> ExitCode {

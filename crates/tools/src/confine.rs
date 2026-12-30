@@ -7,21 +7,25 @@
 
 /// Call once in a dedicated child with trusted stdio and the session directory
 /// already selected. On error exit the child. On success immediately exec sh.
-pub(crate) fn restrict_shell() -> Result<(), String> {
+/// With `beside`, leave the kept paths and the folders above them out.
+pub(crate) fn restrict_shell(beside: Option<&psys_tools::Kept>) -> Result<(), String> {
     #[cfg(all(
         target_os = "linux",
         target_arch = "x86_64",
         target_pointer_width = "64"
     ))]
     {
-        linux::restrict().map_err(|e| format!("shell confinement unavailable: {e}"))
+        linux::restrict(beside).map_err(|e| format!("shell confinement unavailable: {e}"))
     }
     #[cfg(not(all(
         target_os = "linux",
         target_arch = "x86_64",
         target_pointer_width = "64"
     )))]
-    Err("shell confinement requires native x86-64 Linux".into())
+    {
+        let _ = beside;
+        Err("shell confinement requires native x86-64 Linux".into())
+    }
 }
 
 #[cfg(all(
@@ -30,6 +34,8 @@ pub(crate) fn restrict_shell() -> Result<(), String> {
     target_pointer_width = "64"
 ))]
 mod linux {
+    use crate::shelter::{self, Grant};
+    use psys_tools::Kept;
     use std::fs::OpenOptions;
     use std::io;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -37,7 +43,9 @@ mod linux {
     use std::path::Path;
 
     const EXECUTE: u64 = 1;
+    const WRITE_FILE: u64 = 1 << 1;
     const READ_FILE: u64 = 1 << 2;
+    const TRUNCATE: u64 = 1 << 14;
     // Handle all rights through ABI 6, including REFER, TRUNCATE and IOCTL_DEV.
     const HANDLED: u64 = (1 << 16) - 1;
     const MAKE_SPECIAL: u64 = (1 << 6) | (1 << 9) | (1 << 10) | (1 << 11);
@@ -137,7 +145,7 @@ mod linux {
         Ok(())
     }
 
-    pub(super) fn restrict() -> io::Result<()> {
+    pub(super) fn restrict(beside: Option<&Kept>) -> io::Result<()> {
         // No ABI downgrade. The scoped field requires Landlock ABI 6, and
         // isolates both abstract sockets and signals from outside processes.
         let attr = RulesetAttr {
@@ -156,11 +164,20 @@ mod linux {
         })?;
         // SAFETY: the successful syscall transferred one descriptor to us.
         let rules = unsafe { OwnedFd::from_raw_fd(fd as i32) };
-        allow(
-            &rules,
-            Path::new("."),
-            HANDLED & !(MAKE_SPECIAL | IOCTL_DEV),
-        )?;
+        let session = HANDLED & !(MAKE_SPECIAL | IOCTL_DEV);
+        match beside {
+            None => allow(&rules, Path::new("."), session)?,
+            Some(kept) => {
+                shelter::beside(&std::env::current_dir()?, kept, &mut |path, right| {
+                    let rights = match right {
+                        Grant::Folder => session,
+                        Grant::File => EXECUTE | WRITE_FILE | READ_FILE | TRUNCATE,
+                        Grant::Read => EXECUTE | READ_FILE,
+                    };
+                    allow(&rules, path, rights)
+                })?;
+            }
+        }
         runtime(&rules)?;
 
         // Landlock does not revoke inherited descriptors. Keep the exec
@@ -308,7 +325,7 @@ mod linux {
                     env::current_dir().unwrap(),
                     fs::canonicalize(session).unwrap()
                 );
-                super::super::restrict_shell().expect("install shell confinement");
+                super::super::restrict_shell(None).expect("install shell confinement");
                 // SAFETY: no user pointers. Signal 0 only queries permission.
                 unsafe {
                     assert_eq!(libc::kill(libc::getppid(), 0), -1);

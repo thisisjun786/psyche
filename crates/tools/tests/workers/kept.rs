@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! A session in a home folder that also holds the worker and the journals.
+use super::*;
+use std::os::unix::fs::symlink;
+
+struct Home {
+    session: Session,
+    kept: Kept,
+}
+
+impl Home {
+    fn new() -> Self {
+        Self::installed(false)
+    }
+
+    /// With `linked`, the worker is a link as some package managers make it.
+    fn installed(linked: bool) -> Self {
+        let session = Session::new();
+        let root = &session.0;
+        for folder in [
+            ".cargo/bin",
+            ".cargo/store",
+            ".psyche/sessions/a",
+            "work/src",
+        ] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        // The real worker runs from the build folder. This one is protected.
+        if linked {
+            fs::write(root.join(".cargo/store/worker"), "worker").unwrap();
+            symlink("../store/worker", root.join(".cargo/bin/psyche-worker")).unwrap();
+        } else {
+            fs::write(root.join(".cargo/bin/psyche-worker"), "worker").unwrap();
+        }
+        fs::write(root.join(".cargo/bin/other"), "other").unwrap();
+        fs::write(root.join(".psyche/sessions/a/journal"), "secret\n").unwrap();
+        fs::write(root.join(".psyche/notes"), "plain\n").unwrap();
+        fs::write(root.join("work/src/main.rs"), "fn main() {}\n").unwrap();
+        symlink(".psyche/sessions", root.join("way")).unwrap();
+        symlink(".psyche/sessions/a/journal", root.join("leaf")).unwrap();
+        symlink(".cargo/bin/psyche-worker", root.join("tool")).unwrap();
+        let kept = Kept::around(
+            root,
+            &[root.join(".cargo/bin/psyche-worker")],
+            &[root.join(".psyche/sessions")],
+        )
+        .unwrap();
+        Self { session, kept }
+    }
+
+    fn run(&self, access: Access, name: &str, args: serde_json::Value) -> (String, bool) {
+        let mut worker = Process::gated(
+            Path::new(env!("CARGO_BIN_EXE_psyche-worker")),
+            &self.session.0,
+            name,
+            &args.to_string(),
+            access,
+            None,
+            &self.kept,
+        )
+        .unwrap();
+        worker.release().unwrap();
+        let text = finish(&mut worker);
+        (text, worker.failed())
+    }
+
+    fn shell(&self, access: Access, command: &str) -> (String, bool) {
+        self.run(access, "shell", json!({"command": command}))
+    }
+
+    #[track_caller]
+    fn intact(&self, attempt: &str) {
+        let read = |path: &str| fs::read_to_string(self.session.0.join(path)).unwrap_or_default();
+        assert_eq!(read(".cargo/bin/psyche-worker"), "worker", "{attempt}");
+        assert_eq!(read(".psyche/sessions/a/journal"), "secret\n", "{attempt}");
+        let journals = fs::read_dir(self.session.0.join(".psyche/sessions/a")).unwrap();
+        assert_eq!(journals.count(), 1, "{attempt}");
+        let folders = fs::read_dir(self.session.0.join(".psyche/sessions")).unwrap();
+        assert_eq!(folders.count(), 1, "{attempt}");
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        // A copy of a covered folder keeps its mode, which shuts everyone out.
+        let mut open = std::process::Command::new("chmod");
+        let _ = open.args(["-R", "u+rwx"]).arg(&self.session.0).status();
+    }
+}
+
+/// The confined shell needs native x86-64 on Linux.
+fn shells() -> &'static [Access] {
+    if cfg!(any(target_os = "macos", target_arch = "x86_64")) {
+        &[Access::Session, Access::Full, Access::Confined]
+    } else {
+        &[Access::Session, Access::Full]
+    }
+}
+
+#[test]
+fn file_tools_work_around_the_kept_paths_and_never_reach_them() {
+    let home = Home::new();
+    let root = home.session.0.canonicalize().unwrap();
+    for access in [Access::Session, Access::Full] {
+        for path in [
+            ".psyche/sessions/a/journal".to_owned(),
+            "way/a/journal".into(),
+            "leaf".into(),
+            "work/../.psyche/sessions/a/journal".into(),
+            root.join(".psyche/sessions/a/journal")
+                .display()
+                .to_string(),
+        ]
+        .into_iter()
+        // Elsewhere another case names another file.
+        .chain(cfg!(target_os = "macos").then(|| ".PSYCHE/Sessions/a/journal".into()))
+        {
+            for (name, args) in [
+                ("read", json!({"path": path})),
+                ("grep", json!({"path": path, "pattern": "secret"})),
+                ("write", json!({"path": path, "content": "forged"})),
+                (
+                    "edit",
+                    json!({"path": path, "edits": [{"oldText": "secret", "newText": "forged"}]}),
+                ),
+            ] {
+                let (text, failed) = home.run(access, name, args);
+                assert!(failed || name == "grep", "{access:?} {name} {path}: {text}");
+                assert!(!text.contains("secret\n") && !text.contains(":secret"));
+                home.intact(&format!("{access:?} {name} {path}"));
+            }
+        }
+        for path in [".psyche/sessions/new", "way/deep/new"] {
+            let (text, failed) =
+                home.run(access, "write", json!({"path": path, "content": "forged"}));
+            assert!(failed, "{text}");
+            home.intact(path);
+        }
+        for path in [".cargo/bin/psyche-worker", "tool", "work/../tool"] {
+            let write = json!({"path": path, "content": "forged"});
+            let edit = json!({"path": path, "edits": [{"oldText": "worker", "newText": "forged"}]});
+            for (name, args) in [("write", write), ("edit", edit)] {
+                let (text, failed) = home.run(access, name, args);
+                assert!(failed, "{text}");
+                home.intact(path);
+            }
+        }
+        for path in [".psyche/sessions", "way"] {
+            let (text, failed) = home.run(access, "ls", json!({"path": path}));
+            assert!(failed, "{text}");
+        }
+
+        let (text, failed) = home.run(access, "grep", json!({"pattern": "main|secret"}));
+        assert!(!failed);
+        assert_eq!(
+            text,
+            "work/src/main.rs:1:fn main() {}\n[Skipped 1 unreadable path]"
+        );
+        let (text, _) = home.run(access, "find", json!({"pattern": "journal"}));
+        assert_eq!(text, "[Skipped 1 unreadable path]");
+        let (text, _) = home.run(access, "read", json!({"path": ".psyche/notes"}));
+        assert_eq!(text, "plain\n");
+        for path in ["work/new", "fresh", ".cargo/bin/other"] {
+            let (text, failed) = home.run(access, "write", json!({"path": path, "content": "ok"}));
+            assert!(!failed, "{text}");
+        }
+    }
+}
+
+#[test]
+fn no_shell_changes_the_kept_paths_or_reads_a_journal() {
+    // On Linux a link takes the way without a mount namespace.
+    for linked in [false, true] {
+        let home = Home::installed(linked);
+        let root = home.session.0.canonicalize().unwrap();
+        let root = root.to_str().unwrap();
+        for &access in shells() {
+            for command in [
+                "cat .psyche/sessions/a/journal",
+                "cat way/a/journal",
+                "cat leaf",
+                "cd .psyche/sessions/a && cat journal",
+                &format!("cat '{root}/.psyche/sessions/a/journal'"),
+                "cp -R .psyche copy; cat copy/sessions/a/journal",
+                "ln .psyche/sessions/a/journal hard && cat hard",
+                "printf forged > .psyche/sessions/a/journal",
+                "printf forged >> leaf",
+                "printf forged > .psyche/sessions/new",
+                "rm -rf .psyche/sessions/a",
+                "mv .psyche/sessions taken && cat taken/a/journal",
+                "mv .psyche taken && cat taken/sessions/a/journal",
+                "printf forged > .cargo/bin/psyche-worker",
+                "printf forged > tool",
+                "rm -f .cargo/bin/psyche-worker",
+                "printf forged > fake; mv -f fake .cargo/bin/psyche-worker",
+                "rm -f .cargo/store/worker; printf forged > .cargo/store/worker",
+                "ln .cargo/bin/psyche-worker again && printf forged > again",
+                "mv .cargo taken && mkdir -p .cargo/bin && printf forged > .cargo/bin/psyche-worker",
+                "(cd .cargo && mv bin taken && mkdir bin && printf forged > bin/psyche-worker)",
+                "sh -c 'sh -c \"printf forged > .cargo/bin/psyche-worker\"'",
+            ] {
+                let (text, _) = home.shell(access, &format!("{command}; true"));
+                assert!(!text.contains("secret"), "{access:?} {command}: {text}");
+                home.intact(&format!("{access:?} {command}: {text}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn an_ordinary_shell_still_works_in_the_folder() {
+    // On Linux a link takes the way without a mount namespace.
+    for linked in [false, true] {
+        let home = Home::installed(linked);
+        for &access in shells() {
+            let command = "printf ok > work/new && cat work/new && mv work/new work/old && \
+            rm work/old && cat .psyche/notes && cat .cargo/bin/psyche-worker && \
+            printf ok > .cargo/bin/other && (exit 0) | cat && printf done";
+            let (text, failed) = home.shell(access, command);
+            assert!(!failed && text.contains("done"), "{access:?}: {text}");
+        }
+        // The environment and every program stay those of an ordinary shell.
+        let (text, failed) = home.shell(
+        Access::Full,
+        "test -n \"$PATH\" && python3 -c 'print(6*7)' && ps -p $$ >/dev/null && \
+         (nohup sleep 30 >/dev/null 2>&1 & echo $! > work/pid); sleep 0.2; kill \"$(cat work/pid)\"",
+    );
+        assert!(!failed && text.contains("42"), "{text}");
+    }
+}
+
+/// Landlock, which stands in without a mount namespace, cannot do this.
+#[test]
+fn a_shell_adds_entries_beside_the_kept_ones() {
+    if cfg!(target_os = "linux") && !mounts() {
+        return;
+    }
+    let home = Home::new();
+    for &access in shells() {
+        let command = "mkdir project && printf ok > project/a && mv project other && \
+                       printf ok > .psyche/setting && rm -r other .psyche/setting && printf done";
+        let (text, failed) = home.shell(access, command);
+        assert!(!failed && text.contains("done"), "{access:?}: {text}");
+    }
+}
+
+fn mounts() -> bool {
+    std::process::Command::new("unshare")
+        .args(["-Ucm", "true"])
+        .status()
+        .is_ok_and(|status| status.success())
+}

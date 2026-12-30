@@ -36,7 +36,8 @@ Choose it only when the person asked to run unconfined. The host account's
 own permissions are then the only limit.
 
 The host must supply a trusted worker executable and a private session folder.
-Keep the journal and executable outside it. Exclude external hard links,
+Name the executable and the journal with [`with_kept`](#kept-paths) if the
+folder holds them. Exclude external hard links,
 nested mounts and concurrent moves out of the folder. The file tools open
 one component at a time without following links. Writes publish by rename.
 Interrupted writes may leave a staging file. Edits match the original UTF-8
@@ -49,6 +50,32 @@ can appear even when `grep` cannot read the contents. Both tools report
 permission-denied paths they had to skip in one line. A skipped directory
 counts once. `read` and `grep` allow appends to the same single-link
 regular file while opening it.
+
+## Kept paths
+
+A session folder can be a home folder that also holds the worker and the
+journals. `Kept::around` takes files that nothing may change and folders that
+nothing may read or change, and `Hands::with_kept` applies them in every access
+mode. It is empty if the session folder holds none of them. Links on the way to
+a kept path and the folders above it cannot be replaced or moved either.
+
+File tools check each file and folder they opened, so another spelling, a link
+or `..` makes no difference. A search counts a kept folder as skipped. The
+shell and everything it starts are held by the system:
+
+- macOS adds rules to the Seatbelt profile. An ordinary shell gets a profile
+  that allows everything else. Programs that change their user, such as `sudo`,
+  and programs that start a sandbox of their own fail there. `ps` and `top` work.
+- Linux covers the paths in a private user and mount namespace, where `sudo`
+  fails too. Without one, as for root or under Ubuntu's AppArmor default, or when
+  a replaceable link leads to a kept path, Landlock ABI 3 protects them. The
+  shell then cannot add, move or delete entries directly in a folder above a kept
+  path, such as the home folder itself. The file tools still can add them.
+- If neither works, the shell call fails and the file tools keep working.
+
+This does not hold a program that asks a system service to act for it, such as
+`launchctl` or `systemd-run`. A file that already has another hard link can
+change through that name. Use a container for code you do not trust.
 
 ## File tool limits
 

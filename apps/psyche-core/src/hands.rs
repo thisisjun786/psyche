@@ -52,6 +52,19 @@ fn worker() -> io::Result<PathBuf> {
     Ok(std::env::current_exe()?.with_file_name("psyche-worker"))
 }
 
+/// What a home folder holds besides the sessions of this run: every journal,
+/// sign-in and database of Psyche, and the programs installed beside this one.
+fn private() -> io::Result<Vec<PathBuf>> {
+    let program = std::env::current_exe()?;
+    let programs = ["psyche", "psyche-terminal", "psys"].map(|name| program.with_file_name(name));
+    let records = crate::config::home()
+        .map(|home| ["sessions", "t3", "subscriptions", "postgres"].map(|name| home.join(name)));
+    Ok(programs
+        .into_iter()
+        .chain(records.into_iter().flatten())
+        .collect())
+}
+
 fn unbound(cause: Unbound) -> Failure {
     let why = match cause {
         Unbound::Missing => {
@@ -63,7 +76,7 @@ fn unbound(cause: Unbound) -> Failure {
         }
         Unbound::NotExecutable => "psyche-worker must be executable",
         Unbound::Exposed => {
-            "keep psyche-worker and the sessions directory outside the working folder"
+            "the working folder is inside Psyche's own sessions directory, choose another one"
         }
         Unbound::Io(error) => return error.into(),
     };
@@ -72,17 +85,15 @@ fn unbound(cause: Unbound) -> Failure {
 
 /// Look for what would stop [`hands`] before the sessions folder exists.
 pub(crate) fn check(folder: &Path, dir: &Path) -> Result<(), Failure> {
-    let dir = std::path::absolute(dir)?;
-    let existing = dir.ancestors().find(|path| path.exists()).unwrap_or(&dir);
-    psys_kit::hands::checked_worker(&worker()?, &folder.canonicalize()?, existing)
+    psys_kit::hands::checked_worker(&worker()?, &folder.canonicalize()?, dir)
         .map(drop)
         .map_err(unbound)
 }
 
 /// # Errors
 ///
-/// Fails if the worker is unavailable or the tools could access their own
-/// executable or journal through the working folder.
+/// Fails if the worker is unavailable or the folder lies in the sessions
+/// directory.
 pub(crate) fn hands(
     key: SessionKey,
     folder: &str,
@@ -91,11 +102,13 @@ pub(crate) fn hands(
 ) -> Result<Arc<dyn Tools>, Failure> {
     use psys_kit::hands;
     let worker = worker()?;
+    let private = private()?;
     match reach {
-        Reach::Confined => hands::hands(key, folder, dir, &worker, Access::Confined),
-        Reach::Full => hands::hands(key, folder, dir, &worker, Access::Full),
+        Reach::Confined => hands::hands(key, folder, dir, &worker, &private, Access::Confined),
+        Reach::Full => hands::hands(key, folder, dir, &worker, &private, Access::Full),
         Reach::Workspace => {
-            hands::workspace_hands(key, Workspace::at(Path::new(folder))?, dir, &worker)
+            let workspace = Workspace::at(Path::new(folder))?;
+            hands::workspace_hands(key, workspace, dir, &worker, &private)
         }
     }
     .map_err(unbound)
@@ -110,6 +123,7 @@ pub(crate) fn children(
         parent,
         dir,
         &worker()?,
+        &private()?,
         reach.child(),
     )?)
 }

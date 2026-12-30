@@ -12,6 +12,7 @@
 //! `Reach::Any` drops the containment rules for a caller that already has the
 //! host account's full access. The kernel resolves links, parents and mounts.
 
+use psys_tools::Kept;
 use psys_tools::output::MAX_BYTES;
 use regex::Regex;
 use std::borrow::Cow;
@@ -23,6 +24,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 const LIMIT: Duration = Duration::from_secs(120);
@@ -195,7 +197,55 @@ fn create(dir: &File, name: &CStr, flags: i32, reach: Reach, mode: u16) -> io::R
         return Err(io::Error::last_os_error());
     }
     // SAFETY: openat transferred a new descriptor to us.
-    Ok(unsafe { File::from_raw_fd(fd) })
+    let file = unsafe { File::from_raw_fd(fd) };
+    KEPT.admit(&file, flags & libc::O_ACCMODE != libc::O_RDONLY)?;
+    Ok(file)
+}
+
+/// The paths the host keeps out of reach. A file with several names and a
+/// folder reached by another mount still have the same device and inode.
+struct Guard {
+    kept: Kept,
+    files: Vec<(u64, u64)>,
+    folders: Vec<(u64, u64)>,
+}
+
+static KEPT: LazyLock<Guard> =
+    LazyLock::new(|| Guard::new(Kept::from_args(std::env::args_os().skip(1))));
+
+impl Guard {
+    fn new(kept: Kept) -> Self {
+        let identity = |path: &Path| path.metadata().ok().map(|info| (info.dev(), info.ino()));
+        Self {
+            files: kept.files().filter_map(identity).collect(),
+            folders: kept.folders().filter_map(identity).collect(),
+            kept,
+        }
+    }
+
+    /// Check what was opened rather than its name, so a link, a parent
+    /// component or a different spelling makes no difference.
+    fn admit(&self, file: &File, change: bool) -> io::Result<()> {
+        if self.kept.is_empty() {
+            return Ok(());
+        }
+        let info = file.metadata()?;
+        let identity = (info.dev(), info.ino());
+        let inside = || {
+            let place = psys_tools::open_location(file)?;
+            Ok::<_, io::Error>(self.kept.folders().any(|folder| place.starts_with(folder)))
+        };
+        if (change && self.files.contains(&identity))
+            || self.folders.contains(&identity)
+            || inside()?
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Psyche keeps its own programs and records out of reach of its tools",
+            ));
+        }
+        Ok(())
+    }
 }
 
 fn beneath(dir: &File, name: &CStr, flags: i32, mode: u16) -> i32 {

@@ -751,3 +751,31 @@ fn a_short_socket_address_is_masked_but_only_passwords_need_eight_bytes() {
         assert!(String::from_utf8_lossy(&refused.stderr).contains("eight bytes"));
     }
 }
+
+#[test]
+fn a_working_folder_may_hold_the_home_whose_records_stay_out_of_reach() {
+    for mode in ["acp", "mcp"] {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("work/.psyche")).unwrap();
+        std::os::unix::fs::symlink("work/.psyche", root.path().join("home")).unwrap();
+        let server = Gateway::new(vec![
+            write(".psyche/t3/forged"),
+            text("refused"),
+            write("agreed"),
+            text("saved"),
+        ]);
+        let mut c = Client::start(root.path(), &server, mode);
+        let s = c.open(3, root.path());
+        c.prompt(4, &s, "first");
+        let first = c.question(".psyche/t3/forged");
+        c.decide(&first, true);
+        c.finished(4, "refused");
+        c.prompt(5, &s, "second");
+        let second = c.question("agreed");
+        c.decide(&second, true);
+        c.finished(5, "saved");
+        assert!(root.path().join("work/.psyche/t3").is_dir());
+        assert!(!root.path().join("work/.psyche/t3/forged").exists());
+        assert!(root.path().join("work/agreed").exists());
+    }
+}

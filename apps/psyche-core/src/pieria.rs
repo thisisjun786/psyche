@@ -641,7 +641,7 @@ mod tests {
             "{agent}"
         );
         for words in [
-            "Your Korean name is '프시케' (Psyche).",
+            "Your Korean name is '\u{d504}\u{c2dc}\u{cf00}' (Psyche).",
             "Stay calm, cool and exact.",
         ] {
             assert!(agent.contains(words), "{agent}");

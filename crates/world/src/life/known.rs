@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What each character knows, how, and since when.
 use super::{Entry, ledger::*};
+use crate::draw::memory;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -366,6 +367,66 @@ pub(super) fn alone<'a>(setting: &'a Setting, who: &'a Character) -> Vec<&'a Str
         .flat_map(|c| c.knows.iter().chain(&c.secrets))
         .collect();
     who.knows.iter().filter(|k| !shared.contains(k)).collect()
+}
+
+/// Words by which a line of `knows` says of itself that it is not for others.
+/// Only telling someone counts: "can't tell" and "was not told" are ordinary.
+const KEPT: [&str; 43] = [
+    "secret",
+    "secrets",
+    "secretly",
+    "private",
+    "privately",
+    "in confidence",
+    "confidential",
+    "hidden",
+    "hide",
+    "hides",
+    "hiding",
+    "hid",
+    "untold",
+    "unsaid",
+    "ashamed",
+    "shame",
+    "shameful",
+    "never told",
+    "must never tell",
+    "must not tell",
+    "mustn't tell",
+    "will never tell",
+    "will not tell",
+    "won't tell",
+    "did not tell",
+    "didn't tell",
+    "has not told",
+    "hasn't told",
+    "have not told",
+    "haven't told",
+    "had not told",
+    "hadn't told",
+    "told nobody",
+    "told no one",
+    "nobody knows",
+    "nobody else knows",
+    "no one knows",
+    "no one else knows",
+    // The same in Korean: a secret, hiding (three forms) and "nobody knows".
+    "\u{be44}\u{bc00}",
+    "\u{c228}\u{ae30}",
+    "\u{c228}\u{ae34}",
+    "\u{c228}\u{acbc}",
+    "\u{c544}\u{bb34}\u{b3c4} \u{baa8}\u{b974}",
+];
+
+/// The part of [`alone`] to keep from others: what says so itself or holds part of a secret.
+/// That nobody else knows a thing yet does not make it private.
+pub(super) fn kept_back<'a>(setting: &'a Setting, who: &'a Character) -> Vec<&'a String> {
+    // Each on its own: given together, the end of one and the start of the next also match.
+    let secrets = who.secrets.iter().map(String::as_str);
+    let marks: Vec<_> = secrets.chain(KEPT).collect();
+    let mut kept = alone(setting, who);
+    kept.retain(|k| marks.iter().any(|mark| memory::holds(k, &[mark])));
+    kept
 }
 
 pub(super) fn knows(life: &Life, agent: &str, seq: Seq) -> bool {

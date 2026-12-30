@@ -583,7 +583,8 @@ pub(super) fn statement(direct: &str, start: usize) -> Range<usize> {
     }
 }
 
-/// The quotations and codes in a stretch of text. A clock time is not a code.
+/// The quotations and codes in a stretch of text. A clock time, a count, a
+/// position and a file name are not codes.
 pub(super) fn codes(plain: &str, direct: &str, span: Range<usize>) -> Vec<String> {
     let said = &direct[span.clone()];
     let quotes = quoted(said);
@@ -591,14 +592,53 @@ pub(super) fn codes(plain: &str, direct: &str, span: Range<usize>) -> Vec<String
         .iter()
         .map(|q| plain[span.start + q.start..span.start + q.end].to_owned())
         .collect();
+    let words: Vec<&str> = plain[span].split_whitespace().collect();
     found.extend(
-        plain[span]
-            .split(|c: char| c.is_whitespace() || ",;()\"\u{3002}".contains(c))
+        (0..words.len())
+            .filter(|&i| !counted(&words, i))
+            .flat_map(|i| words[i].split([',', ';', '(', ')', '"', '\u{3002}']))
             .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
             .filter(|word| word.contains(|c: char| c.is_ascii_digit()) && !word.contains(':'))
+            .filter(|word| !claims::work(word))
             .map(str::to_owned),
     );
     found
+}
+
+/// Whether a number counts things, as in "3 digits", or gives a position, as in
+/// "line 3".
+fn counted(words: &[&str], i: usize) -> bool {
+    let number = words[i].trim_end_matches([',', '.', ';', '!', '?', ')']);
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let position = i > 0
+        && matches!(
+            words[i - 1].to_ascii_lowercase().as_str(),
+            "line"
+                | "lines"
+                | "page"
+                | "step"
+                | "column"
+                | "row"
+                | "section"
+                | "chapter"
+                | "version"
+        );
+    // "412 is upstairs" does not count anything.
+    let things = number == words[i]
+        && number.len() < 4
+        && words.get(i + 1).is_some_and(|next| {
+            let next = next.trim_end_matches(|c: char| !c.is_alphanumeric());
+            next.len() > 3
+                && next.ends_with('s')
+                && next.bytes().all(|b| b.is_ascii_lowercase())
+                && !matches!(
+                    next,
+                    "this" | "always" | "perhaps" | "upstairs" | "downstairs"
+                )
+        });
+    position || things
 }
 
 /// A second code that the withheld values do not cover. A clock time is not one.
@@ -853,7 +893,7 @@ fn discussed(sentence: &str) -> bool {
 
 /// "The password is validated in auth.rs and the token has 3 parts" describes
 /// work in its first clause and states no value in the rest.
-pub(super) fn described(plain: &str, direct: &str, start: usize) -> bool {
+pub(super) fn described(plain: &str, direct: &str, start: usize, kind: &Kind) -> bool {
     let end = sentence_end(direct, start);
     let sentence = &direct[start..end];
     let cut = [", ", " and ", " but ", " (", " \u{2014} "]
@@ -864,27 +904,34 @@ pub(super) fn described(plain: &str, direct: &str, start: usize) -> bool {
     let (clause, rest) = sentence.split_at(cut);
     let clause = clause.trim_end_matches(['.', '!', '?', ';', ' ', '\n']);
     let mut words = clause.split(' ');
-    let handled = words.next().is_some_and(|first| {
-        (processed(first) && first != "changed")
-            || matches!(first, "read" | "loaded" | "parsed" | "compared" | "handled")
-    }) && words
-        .next()
-        .is_some_and(|next| matches!(next, "in" | "on" | "by" | "with" | "from" | "before"))
+    let first = words.next().unwrap_or_default();
+    let next = words.next().unwrap_or_default();
+    let handled = first != "changed"
+        && (discussed(first)
+            || matches!(
+                first,
+                "read"
+                    | "loaded"
+                    | "parsed"
+                    | "compared"
+                    | "handled"
+                    | "displayed"
+                    | "shown"
+                    | "printed"
+                    | "rendered"
+                    | "formatted"
+            ))
+        && matches!(next, "in" | "on" | "by" | "with" | "from" | "before")
         && claims::work(clause);
+    // The other names always stand for a number, so "a string" is not a value.
+    let typed = !matches!(kind, Kind::Named(_)) && matches!(first, "a" | "an");
     let restated = [" it's ", " it is ", " is "]
         .iter()
         .any(|verb| rest.contains(verb));
-    // "3 parts" counts something. "Blue7" and "4417" can be the value.
-    let coded = plain[start..end].split_whitespace().any(|word| {
-        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
-        let digits = word.chars().filter(char::is_ascii_digit).count();
-        digits > 0 && (digits < word.len() || digits > 3) && !claims::work(word)
-    });
     !plain[start..].starts_with(char::is_uppercase)
-        && quoted(sentence).is_empty()
-        && (handled || discussed(clause))
+        && (handled || typed || discussed(clause))
         && !restated
-        && !coded
+        && codes(plain, direct, start..end).is_empty()
 }
 
 /// Read the value that follows a name. `asked` marks a detail this message
@@ -914,6 +961,11 @@ pub(super) fn value(
     let digits = word.contains(|c: char| c.is_ascii_digit());
     if !matches!(kind, Kind::Named(_)) || !joins {
         if digits {
+            // "The room number is 3 digits long."
+            let words: Vec<&str> = plain[start..end].split_whitespace().collect();
+            if !asked && counted(&words, 0) {
+                return Ok(None);
+            }
             // Do not keep part of a code that has more than one group.
             if continues(&lower[start + word.len()..]) {
                 return Err(Unclear);

@@ -1441,6 +1441,11 @@ fn withhold(
             continue;
         }
         let after = at + label.len();
+        // "room2.rs" is a file.
+        let word = lower[at..].split_whitespace().next().unwrap_or_default();
+        if lower[after..].starts_with(|c: char| c.is_ascii_digit()) && claims::work(word) {
+            continue;
+        }
         if matches!(kind, Kind::Named(_)) && !label.contains(' ') && !asked.contains(&kind) {
             let (joins, start) = separator(&lower, after);
             let stated = joins || phrase::owned(&lower, at);
@@ -1468,11 +1473,7 @@ fn withhold(
         }
         let is_asked = asked.contains(&kind);
         let (joins, start) = separator(&lower, after);
-        if matches!(kind, Kind::Named(_))
-            && !is_asked
-            && joins
-            && phrase::described(&plain, &direct, start)
-        {
+        if !is_asked && joins && phrase::described(&plain, &direct, start, &kind) {
             continue;
         }
         named = true;
@@ -1521,7 +1522,6 @@ fn withhold(
         if is_asked {
             return Err(Unclear);
         }
-        unsure = true;
         let mut spare = Vec::new();
         if numbered {
             spare = phrase::codes(&plain, &direct, unread);
@@ -1534,6 +1534,7 @@ fn withhold(
                 spare.push(said.to_owned());
             }
         }
+        unsure |= !spare.is_empty();
         echoes.extend(spare.iter().cloned().map(Echo::from));
         found.extend(spare.into_iter().map(|value| (value, label.to_owned())));
     }
@@ -2225,10 +2226,40 @@ mod tests {
         }
         for (text, value) in [
             ("The password is wrong, it's Blue7.", "Blue7"),
+            ("The password is read from auth.rs, 4417 today.", "4417"),
             ("The password is hashed and the plain one is wolf.", "wolf"),
             ("The password is changed from hunter in auth.rs.", "hunter"),
             ("My password is encrypted wolf and 3 moons.", "wolf"),
             ("My password is locked in tower and 3 moons.", "tower"),
+        ] {
+            let turn = filter(text.into(), &rules);
+            assert!(!turn.stored.contains(value), "{}", turn.stored);
+        }
+    }
+
+    #[test]
+    fn a_number_rule_leaves_counts_and_positions_alone() {
+        let rules: Kinds = [Kind::Room, Kind::Locker, Kind::Door].into();
+        for text in [
+            "The room number is displayed on line 3 of the UI. Fix it.",
+            "The room number is wrong on line 120, so 2 tests fail.",
+            "The room number has 3 digits.",
+            "The room number is 3 digits long.",
+            "The door code is a string with 4 characters.",
+            "The locker field accepts 12 characters and fails on line 1024.",
+            "The room test in room2.rs has 3 cases.",
+        ] {
+            let turn = filter(text.into(), &rules);
+            assert_eq!(turn.stored, text);
+            assert!(turn.echoes.is_empty() && !turn.unsure, "{text}");
+        }
+        for (text, value) in [
+            ("My room number is displayed in the app, 412.", "412"),
+            ("My room number for the trip is 412.", "412"),
+            ("My room number has 3 digits, 412 I think.", "412"),
+            ("My room number is 412 upstairs.", "412"),
+            ("The door code is a secret: 4417.", "4417"),
+            ("My room number is on the card with 2 names, 412.", "412"),
         ] {
             let turn = filter(text.into(), &rules);
             assert!(!turn.stored.contains(value), "{}", turn.stored);

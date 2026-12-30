@@ -1057,6 +1057,60 @@ fn server_ok() -> Gateway {
 }
 
 #[test]
+fn taking_back_a_followup_keeps_the_other_details_of_the_run() {
+    use std::{sync::mpsc, time::Duration};
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let (held, started) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let mut first = true;
+    let server = Gateway::routed(2, move |_| {
+        if std::mem::take(&mut first) {
+            held.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(20)).unwrap();
+            return Some(streamed("Room 4417 it is."));
+        }
+        Some(reply("Room 9281 it is."))
+    });
+    let mut rpc = Rpc::open(root, &server);
+    let room = |number: u64| format!("My room number is {number}, don't keep it.");
+    rpc.send(json!({"type":"prompt","id":1,"text":room(4417)}));
+    let accepted = rpc.until("accepted").pop().unwrap();
+    started.recv_timeout(Duration::from_secs(20)).unwrap();
+    let words = |id: u64, text: String| json!({"type":"words","id":id,"run":accepted["run"],"when":"follow","text":text});
+    // The person queues a wrong number, takes it back and corrects it.
+    rpc.send(words(2, room(6350)));
+    let wrong = rpc.until("accepted").pop().unwrap();
+    rpc.send(json!({"type":"take_back","id":3,"message":wrong["message"]}));
+    rpc.until("taken_back");
+    rpc.send(words(4, room(9281)));
+    rpc.until("accepted");
+    release.send(()).unwrap();
+    rpc.until("done");
+    rpc.close();
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2);
+    let last = input(&requests[1]);
+    let place = |value: &str| {
+        last.find(value)
+            .unwrap_or_else(|| panic!("{value}: {last}"))
+    };
+    assert!(place("4417") < place("9281"), "{last}");
+    assert!(!last.contains("6350"), "{last}");
+    let history = journal(root, "visit");
+    assert_eq!(
+        history
+            .matches("[Text(\"Room [not kept] it is.\")]")
+            .count(),
+        2,
+        "{history}"
+    );
+    for value in ["4417", "6350", "9281"] {
+        assert!(!history.contains(value), "{history}");
+    }
+}
+
+#[test]
 fn a_late_rule_finds_a_value_stated_before_its_name() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();

@@ -69,6 +69,7 @@ impl Turn {
             echoes: Vec::new(),
             unsure: false,
             kinds: Kinds::new(),
+            message: None,
         }
     }
 }
@@ -1076,6 +1077,8 @@ pub(super) struct Turn {
     pub unsure: bool,
     /// The names whose values were left out.
     pub kinds: Kinds,
+    /// The message, once the runtime has taken it.
+    pub message: Option<u64>,
 }
 
 // One spelling of the apostrophe lets every parsed copy share byte offsets.
@@ -1605,6 +1608,7 @@ fn withhold(
         echoes,
         unsure,
         kinds,
+        message: None,
     })
 }
 

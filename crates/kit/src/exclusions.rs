@@ -308,6 +308,23 @@ impl Exclusions {
         Ok(())
     }
 
+    /// Name the message that the last [`input`](Self::input) became.
+    pub fn sent(&self, message: u64) {
+        if let Ok(mut pending) = self.pending.lock()
+            && let Some(turn) = pending.last_mut()
+        {
+            turn.message.get_or_insert(message);
+        }
+    }
+
+    /// Forget the detail of one message that the model never got, or of the
+    /// last one if it was not [`sent`](Self::sent). The run keeps the others.
+    pub fn take_back(&self, message: Option<u64>) {
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.retain(|turn| turn.message != message);
+        }
+    }
+
     /// Forget the values that the current run could still use.
     pub fn clear(&self) {
         if let Ok(mut pending) = self.pending.lock() {

@@ -549,7 +549,7 @@ impl Bridge {
                 if self.live.take_back(MessageId(number)).await? == Status::Late {
                     return Err(Error::Invalid("message already sent"));
                 }
-                self.exclusions.clear();
+                self.exclusions.take_back(Some(number));
                 Event::TakenBack { id }
             }
             // Controller::check has matched the run, act and revision. The driver
@@ -844,14 +844,15 @@ impl Bridge {
                 Err(cause) => Err(cause),
             };
             closed = result
-                .inspect_err(|_| self.exclusions.clear())
+                .inspect_err(|_| self.exclusions.take_back(None))
                 .map_err(Error::Invalid)?;
         }
         let message = self
             .live
             .say(text, delivery)
             .await
-            .inspect_err(|_| self.exclusions.clear())?;
+            .inspect_err(|_| self.exclusions.take_back(None))?;
+        self.exclusions.sent(message.0);
         let (run, _) = self
             .journal
             .latest()?

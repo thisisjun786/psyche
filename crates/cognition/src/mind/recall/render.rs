@@ -532,6 +532,8 @@ struct Pack<'a> {
     brief: Option<&'a str>,
     /// The best matching reply, if the question is about what the agent said.
     asked: Option<Ref>,
+    /// Whether it was shown ahead of its turn, which has yet to come.
+    early: bool,
     chars: usize,
     limits: Limits,
     /// Long originals shown beyond a preview so far.
@@ -577,9 +579,10 @@ impl Pack<'_> {
             return self.line(data, line, self.preview(line));
         }
         let long = line.text.chars().nth(self.limits.preview_chars).is_some();
-        if long && self.asked.as_ref() == Some(&line.source) && self.lines.contains(&line.source) {
-            // It was shown ahead of its turn and still counts in its turn.
-            self.long += 1;
+        if self.early && self.asked.as_ref() == Some(&line.source) {
+            // It counts once, in its first turn.
+            self.early = false;
+            self.long += usize::from(long);
             return true;
         }
         if !long || self.long >= self.limits.full_items || self.lines.contains(&line.source) {
@@ -598,7 +601,7 @@ impl Pack<'_> {
             && !self.lines.contains(&line.source)
         {
             self.held = held;
-            self.fit(data, line, self.limits.full_chars);
+            self.early = self.fit(data, line, self.limits.full_chars);
             self.held = 0;
         }
     }
@@ -788,17 +791,37 @@ impl Evidence {
 
 /// The best matching reply of the agent and its place in the order. One side
 /// of a change or a dispute must not be shown alone, and a statement that
-/// repeats the reply already shows it.
-fn asked(data: &Evidence, order: &[&Group], agent: &str) -> Option<(usize, Ref)> {
-    let (at, line) = order.iter().enumerate().find_map(|(at, group)| {
-        let mut lines = group.lines.iter().filter_map(|id| data.lines.get(id));
-        Some((at, lines.find(|line| reply(Some(agent), line))?))
-    })?;
-    let side = order
+/// repeats a reply already shows it, so the next best reply counts then.
+fn asked(
+    data: &Evidence,
+    order: &[&Group],
+    protected: &BTreeSet<&Ref>,
+    agent: &str,
+) -> Option<(usize, Ref)> {
+    let sides: BTreeSet<_> = order
         .iter()
-        .any(|group| (group.change || group.disputed) && group.lines.contains(&line.source));
-    let gone = data.superseded(&Item::Said(line.source.clone()));
-    (!side && !gone && !data.restated(line)).then(|| (at, line.source.clone()))
+        .filter(|group| group.change || group.disputed)
+        .flat_map(|group| &group.lines)
+        .collect();
+    let open = |line: &&Said| {
+        reply(Some(agent), line)
+            && !sides.contains(&line.source)
+            && !protected.contains(&line.source)
+            && !data.superseded(&Item::Said(line.source.clone()))
+            && !data.restated(line)
+    };
+    // A statement lists what it cites in no order of relevance. The originals
+    // that also matched on their own have one.
+    let rank = |line: &&Said| {
+        let own = Item::Said(line.source.clone());
+        let at = order.iter().position(|group| group.holds(&own));
+        at.unwrap_or(order.len())
+    };
+    order.iter().enumerate().find_map(|(at, group)| {
+        let lines = group.lines.iter().filter_map(|id| data.lines.get(id));
+        let line = lines.filter(open).min_by_key(rank)?;
+        Some((at, line.source.clone()))
+    })
 }
 
 /// Matches that get at least a preview before any other gets more than that.
@@ -855,6 +878,7 @@ pub(super) fn select(
         question: query.question,
         brief,
         asked: None,
+        early: false,
         chars,
         limits: query.limits,
         long: 0,
@@ -923,8 +947,7 @@ pub(super) fn select(
         .collect();
     if query.limits.full_items > 0
         && wording::replied(query.question, agent)
-        && let Some((at, line)) = asked(data, &order, agent)
-        && !protected.contains(&line)
+        && let Some((at, line)) = asked(data, &order, &protected, agent)
     {
         // A statement drawn from the reply goes with it.
         let better = at + usize::from(!order[at].claims.is_empty());

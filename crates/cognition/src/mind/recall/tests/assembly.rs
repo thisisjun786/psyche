@@ -552,24 +552,25 @@ fn a_question_about_a_reply_still_shows_it_at_length() {
     assert!(note(&view, &q).text.contains(&lines[1].text));
 }
 
-/// Rank what the person said about the garden first, then the planting list,
-/// then every other reply.
-struct ReplyFifth;
-impl Judge for ReplyFifth {
+/// Score a text by the first of these words that it contains.
+struct Words(&'static [(&'static str, f32)]);
+impl Judge for Words {
     fn score<'a>(
         &'a self,
         _: &'a str,
         texts: &'a [String],
         _: &'a Cancel,
     ) -> BoxFuture<'a, Result<Vec<f32>, PortError>> {
-        let score = |text: &String| match text {
-            text if text.contains("My garden notes") => 0.9,
-            text if text.contains("planting list") => 0.5,
-            _ => 0.1,
+        let score = |text: &String| {
+            let found = self.0.iter().find(|(word, _)| text.contains(word));
+            found.map_or(0.1, |(_, score)| *score)
         };
         Box::pin(async move { Ok(texts.iter().map(score).collect()) })
     }
 }
+
+/// Every note by the person first, then the planting list, then the rest.
+const REPLY_FIFTH: Words = Words(&[("My garden notes", 0.9), ("planting list", 0.5)]);
 
 /// Four long notes by the person, then a long reply whose last item is what a
 /// question can be about, and other long replies.
@@ -610,7 +611,7 @@ fn the_reply_in_question_keeps_its_end_behind_better_matches() {
     let view = load(lines, vec![]);
     let o = owner("a");
     let mut q = Query::new(&o, ABOUT_THE_REPLY, Moment(900));
-    q.judge = Some(&ReplyFifth);
+    q.judge = Some(&REPLY_FIFTH);
     q.chars = 14_000;
     let shown = note(&view, &q);
     assert!(shown.text.contains(&list), "{}", shown.text);
@@ -634,7 +635,7 @@ fn other_questions_do_not_favor_a_reply() {
         "In what order did I write the garden notes?",
     ] {
         let mut q = Query::new(&o, question, Moment(900));
-        q.judge = Some(&ReplyFifth);
+        q.judge = Some(&REPLY_FIFTH);
         q.chars = 14_000;
         let shown = note(&view, &q);
         assert!(!shown.text.contains(&list), "{question}");
@@ -653,7 +654,7 @@ fn the_reply_in_question_never_exceeds_the_note_or_its_own_allowance() {
     let view = load(lines.clone(), vec![]);
     let o = owner("a");
     let mut q = Query::new(&o, ABOUT_THE_REPLY, Moment(900));
-    q.judge = Some(&ReplyFifth);
+    q.judge = Some(&REPLY_FIFTH);
     for chars in (200..16_000).step_by(300) {
         q.chars = chars;
         if let Some(note) = run(recall(&view, &q)).unwrap().note {
@@ -678,4 +679,90 @@ fn the_reply_in_question_never_exceeds_the_note_or_its_own_allowance() {
         (q.limits.person_chars..=q.limits.full_chars).contains(&size),
         "{size}"
     );
+}
+
+/// A statement about the garden that cites these lines.
+fn citing(n: u64, text: &str, lines: &[&Said]) -> (u64, Claim) {
+    let mut found = claim(n, text);
+    found.evidence = lines
+        .iter()
+        .map(|line| Quote {
+            line: line.source.clone(),
+            start: 0,
+            end: line.text.len().try_into().unwrap(),
+        })
+        .collect();
+    (n, found)
+}
+
+#[test]
+fn the_better_of_two_cited_replies_is_favored() {
+    let (lines, list) = garden();
+    let cites = citing(30, "Garden advice was given.", &[&lines[5], &lines[4]]);
+    let view = load(lines, vec![cites]);
+    let o = owner("a");
+    let mut q = Query::new(&o, ABOUT_THE_REPLY, Moment(900));
+    let judge = Words(&[
+        ("Garden advice", 0.95),
+        ("My garden notes", 0.9),
+        ("planting list", 0.5),
+    ]);
+    q.judge = Some(&judge);
+    q.chars = 14_000;
+    assert!(note(&view, &q).text.contains(&list));
+}
+
+#[test]
+fn a_reply_that_a_statement_repeats_leaves_the_favor_to_the_next() {
+    let (mut lines, list) = garden();
+    lines[5].text = "Garden reply: mulch it.".into();
+    let mut same = citing(30, &lines[5].text, &[&lines[5]]);
+    same.1.holder = "a".into();
+    let view = load(lines, vec![same]);
+    let o = owner("a");
+    let mut q = Query::new(&o, ABOUT_THE_REPLY, Moment(900));
+    let judge = Words(&[
+        ("mulch", 0.95),
+        ("My garden notes", 0.9),
+        ("planting list", 0.5),
+    ]);
+    q.judge = Some(&judge);
+    for chars in (7_000..=14_000).step_by(500) {
+        q.chars = chars;
+        let shown = note(&view, &q);
+        assert!(shown.text.contains("mulch it."), "{chars}");
+        assert!(shown.text.contains(&list), "{chars}");
+    }
+}
+
+#[test]
+fn the_reply_in_question_counts_once_as_a_long_original() {
+    let (lines, list) = garden();
+    // Two reports too long to show, so their originals stand in for them.
+    let report = |n: u64| format!("Garden report {n}. {}", "It was a dry day. ".repeat(200));
+    let cited = [&lines[4]];
+    let claims = vec![
+        citing(30, &report(1), &cited),
+        citing(31, &report(2), &cited),
+    ];
+    let whole = [list, lines[0].text.clone(), lines[1].text.clone()];
+    let view = load(lines, claims);
+    decide(&view, 30, 31, Standing::Repeats, None);
+    let o = owner("a");
+    let mut q = Query::new(&o, ABOUT_THE_REPLY, Moment(900));
+    let judge = Words(&[
+        ("Garden report", 0.95),
+        ("planting list", 0.93),
+        ("My garden notes 0", 0.92),
+        ("My garden notes 1", 0.91),
+        ("My garden notes", 0.9),
+    ]);
+    q.judge = Some(&judge);
+    q.chars = 12_000;
+    // Context would otherwise show the last one first, at its own share.
+    q.limits.zoom_around = 0;
+    let shown = note(&view, &q);
+    for text in &whole {
+        assert!(shown.text.contains(text), "{}", &text[..30]);
+    }
 }

@@ -12,7 +12,7 @@ from statistics import median
 from time import perf_counter_ns
 
 from gateway import (
-    CANARY, FUNCTION, MESSAGES_LIMIT, MODEL, SAMPLE, SYSTEM, TOOL, WARMUP,
+    FUNCTION, MESSAGES_LIMIT, MODEL, SAMPLE, SYSTEM, TOOL, WARMUP,
     GateError, Gateway, answer, credential, require,
 )
 

@@ -21,6 +21,25 @@ fn after_space(mut text: &str) -> &str {
     }
 }
 
+// Commas also separate configuration pairs and Python tuple elements.
+// Require a still-open call on the same line to recognize an argument.
+fn argument(before: &str) -> bool {
+    if !before.ends_with(['(', ',']) {
+        return false;
+    }
+    let mut depth = 0;
+    for (i, ch) in before.char_indices().rev().take(1024) {
+        match ch {
+            '\n' | ';' => break,
+            ')' => depth += 1,
+            '(' if depth > 0 => depth -= 1,
+            '(' => return before[..i].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_'),
+            _ => {}
+        }
+    }
+    false
+}
+
 // The raw scan also sees escaped newlines and quotes in tool arguments.
 // The decoded string goes through the same checks again.
 pub(super) fn reference(text: &str, name: Match, start: usize) -> bool {
@@ -55,7 +74,7 @@ pub(super) fn reference(text: &str, name: Match, start: usize) -> bool {
         return true;
     }
     let container = before.trim_end_matches(['"', '\'', '\\']).trim_end();
-    let argument = before.ends_with(['(', ',']);
+    let argument = argument(before);
     if separator.contains(':') && argument && PARAM.is_match(rest) {
         return true;
     }
@@ -109,14 +128,25 @@ pub(super) fn reference(text: &str, name: Match, start: usize) -> bool {
         let member = caps.name("member").is_some();
         let receiver = |s: &str| s.starts_with("self.") || s.starts_with("this.");
         let forwarded = source.rsplit_once('.').is_some_and(|(_, field)| {
-            field.eq_ignore_ascii_case(target.rsplit('.').next().unwrap())
-                && (field.contains('_') || field.bytes().any(|b| b.is_ascii_uppercase()))
+            let target = target.rsplit('.').next().unwrap();
+            field == target
+                && (field.bytes().any(|b| b.is_ascii_uppercase())
+                    || (field.contains('_')
+                        && super::has_part(
+                            super::SECRET_NAMES,
+                            &field.replace('_', "").to_ascii_uppercase(),
+                        )))
         });
         let expression = if member {
             receiver(source) || receiver(target) || forwarded
         } else {
+            let callee = source.split_once('(').map(|(f, _)| f);
+            let call = callee
+                .is_some_and(|f| f.len() == 1 || f.contains(['.', '_']) || source.ends_with("()"));
+            let index = source.contains('.') && source.contains('[');
+            let offset = source.ends_with(" + 1") || source.ends_with(" - 1");
             source.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
-                && (source.contains('(') || source.contains('.') || source.contains(['+', '-']))
+                && (call || index || offset)
         };
         argument
             || typed
@@ -149,6 +179,7 @@ pub(super) fn reference(text: &str, name: Match, start: usize) -> bool {
                 }))
     };
     if !in_code
+        || (tail.starts_with(',') && separator.contains('=') && !argument)
         || before.ends_with("export")
         || (caps.name("numeric").is_some() && !(typed || argument))
         || caps.name("member").is_some_and(|m| {
@@ -171,7 +202,10 @@ pub(super) fn reference(text: &str, name: Match, start: usize) -> bool {
         return header || !super::EXPRESSION_CONTINUATION.is_match(next);
     }
     if suffix.len() != tail.len() && (tail.starts_with('#') || tail.starts_with("//")) {
-        return true;
+        return tail
+            .split_once('\n')
+            .or_else(|| tail.split_once(r"\n"))
+            .is_none_or(|(_, next)| !super::EXPRESSION_CONTINUATION.is_match(after_space(next)));
     }
     // A closing delimiter may be part of an unquoted password. Check
     // what follows it rather than accepting a prefix of the scalar.
@@ -323,7 +357,13 @@ pub(super) fn literals(
         let rest = &text[start..];
         static MEMBER: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(&format!(r"\A{PATH}\.{IDENT}")).unwrap());
-        let expression = EXPRESSION.is_match(rest)
+        static TUPLE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(&format!(r"\A{PATH}(?:\[[^\]\r\n]+\])?[ \t]*,")).unwrap());
+        let assignment = text[name.end()..start].contains('=');
+        let tuple =
+            assignment && TUPLE.is_match(rest) && !argument(text[..name.start()].trim_end());
+        let expression = tuple
+            || EXPRESSION.is_match(rest)
             || MEMBER.find(rest).is_some_and(|member| {
                 let tail = &rest[member.end()..];
                 (tail.starts_with(char::is_whitespace) || tail.starts_with(r"\n"))
@@ -374,6 +414,26 @@ pub(super) fn literals(
                 covered += suffix
                     .find(|c: char| c.is_whitespace() || ",;)]}".contains(c))
                     .unwrap_or(suffix.len());
+            }
+            // A top-level comma may continue a Python tuple. Do not
+            // hide only the call and leave the next literal in clear text.
+            if assignment && !argument(text[..name.start()].trim_end()) {
+                static SIBLING: LazyLock<Regex> = LazyLock::new(|| {
+                    Regex::new(&format!(r"\A[ \t]*{}[ \t]*=", super::FIELD_NAME)).unwrap()
+                });
+                while let Some(rest) = text[covered..]
+                    .trim_start_matches([' ', '\t'])
+                    .strip_prefix(',')
+                {
+                    if SIBLING.is_match(rest)
+                        || rest.trim_start_matches([' ', '\t']).starts_with('\n')
+                    {
+                        break;
+                    }
+                    let next = text.len() - rest.len();
+                    covered = expression_end(text, next, false, &mut Default::default())
+                        .unwrap_or(text.len());
+                }
             }
             found.push((start, covered));
         } else if (escaped || caps.name("typed").is_some())

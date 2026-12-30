@@ -211,7 +211,7 @@ fn a_gateway_key_in_a_file_reads_as_written() {
 
 #[test]
 #[ignore = "requires an isolated local PostgreSQL test database"]
-fn engine_setting_stays_out_of_requests_output_and_the_home() {
+fn engine_setting_is_hidden_on_creation_and_reopen() {
     let root = tempfile::tempdir().unwrap();
     let work = root.path().join("work");
     let home = root.path().join("home");

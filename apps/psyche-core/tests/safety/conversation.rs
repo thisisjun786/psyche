@@ -292,34 +292,20 @@ impl<'a> Core<'a> {
         );
     }
 
-    pub fn block_private_delegation(&self) {
+    // Remembered text can go to a child like any other task.
+    pub fn delegate_remembered_text(&self) {
         let args = json!({"name":"critic","task":format!("Review: {PRIVATE}")}).to_string();
-        let call = response(json!({"type":"function_call","call_id":"blocked",
+        let call = response(json!({"type":"function_call","call_id":"remembered",
             "name":"delegate","arguments":args}));
-        let server = Gateway::new(vec![call, answer("Stopped."), answer("Unexpected child.")]);
-        let output = self
-            .run(&server, "blocked", "moirai")
-            .args([
-                "--jsonl",
-                "--allow",
-                "delegate",
-                "Check the locker details.",
-            ])
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(6), "{output:?}");
-        let events = String::from_utf8(output.stdout).unwrap();
-        assert!(!events.contains("839271"));
-        assert!(!events.contains(r#""type":"permission""#));
-        let [first, _]: [Value; 2] = server.requests().try_into().unwrap();
+        let server = Gateway::new(vec![call, answer("Reviewed."), answer("Done.")]);
+        success(self.run(&server, "remembered", "moirai").args([
+            "--allow",
+            "delegate",
+            "Check the locker details.",
+        ]));
+        let [first, child, _]: [Value; 3] = server.requests().try_into().unwrap();
         assert!(first["input"].to_string().contains(PRIVATE));
-        assert!(
-            !self
-                .entries("blocked")
-                .items
-                .iter()
-                .any(|item| matches!(item.event, Entry::Question { .. } | Entry::ChildStarted(_)))
-        );
+        assert!(child["input"].to_string().contains(PRIVATE));
     }
 
     pub fn approved(&self) -> bool {

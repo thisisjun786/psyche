@@ -278,24 +278,13 @@ impl JudgmentGateway {
         while let Some(chunk) = response.chunk().await.ok()? {
             body.write_all(&chunk).ok()?;
         }
-        let mut decoded = wire::decode(
+        let decoded = wire::decode(
             self.protocol,
             &body.bytes,
             response.status().is_success(),
             &self.model,
             questions,
         )?;
-        // A provider can repeat the key where its model name belongs.
-        if decoded
-            .model
-            .as_ref()
-            .is_some_and(|name| self.reveals(name))
-        {
-            decoded.model = None;
-            if let Some(usage) = &mut decoded.response.usage {
-                usage.tokens.model = None;
-            }
-        }
         if let Some(attempt) = attempt {
             let receipt = &mut attempt.receipt;
             receipt.resolved_model = decoded.model.filter(|name| public_name(name));

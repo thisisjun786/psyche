@@ -221,6 +221,7 @@ fn split(text: &str) -> Option<Vec<Part>> {
     let mut word: Option<String> = None;
     // Whether the next word names a file to write or one to ignore.
     let mut target: Option<bool> = None;
+    let mut open = 0_usize;
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
@@ -245,16 +246,24 @@ fn split(text: &str) -> Option<Vec<Part>> {
                 word.take_if(|w| c == '>' && w.bytes().all(|b| b.is_ascii_digit()));
                 if let Some(word) = word.take() {
                     match target.take() {
-                        Some(writes) => part.writes |= writes && !scratch(&word),
+                        // `>&2` joins two streams, but `>&file` writes a file.
+                        Some(writes) => {
+                            let stream = word.bytes().all(|b| b == b'-' || b.is_ascii_digit());
+                            part.writes |= writes && !stream && !scratch(&word);
+                        }
                         None => part.words.push(word),
                     }
                 }
                 match c {
+                    '(' => open += 1,
+                    // The pattern of a `case` branch, not a command.
+                    ')' if open == 0 => part.words.clear(),
+                    ')' => open -= 1,
                     '<' => target = Some(false),
                     '>' => {
                         chars.next_if(|c| matches!(c, '>' | '|'));
-                        // `>&2` joins two streams.
-                        target = Some(chars.next_if_eq(&'&').is_none());
+                        chars.next_if_eq(&'&');
+                        target = Some(true);
                     }
                     '&' if chars.peek() == Some(&'>') => {}
                     '\n' | ';' | '|' | '&' => {

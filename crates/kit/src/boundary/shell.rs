@@ -14,6 +14,8 @@ pub(super) fn wipes(command: &str, folder: &Path, homes: &[PathBuf]) -> bool {
     let mut reader = Reader {
         homes,
         folder: Some(folder.to_owned()),
+        stayed: None,
+        left: Vec::new(),
         depth: 0,
         found: false,
     };
@@ -25,6 +27,10 @@ struct Reader<'a> {
     homes: &'a [PathBuf],
     /// Where the next command runs, if known.
     folder: Option<PathBuf>,
+    /// Where it runs instead once the `&&` chain of a `cd` that fails ends.
+    stayed: Option<PathBuf>,
+    /// The folders that `popd` returns to.
+    left: Vec<Option<PathBuf>>,
     depth: usize,
     found: bool,
 }
@@ -126,6 +132,11 @@ impl Reader<'_> {
                         ';' | '&' | '|' | '(' | ')' | '\n' => {
                             self.command(&words);
                             words.clear();
+                            let chained = c == '&' && text.get(at) == Some(&'&');
+                            at += usize::from(chained);
+                            if !chained && let Some(folder) = self.stayed.take() {
+                                self.folder = Some(folder);
+                            }
                             next = Next::Argument;
                             match c {
                                 '(' => outer.push(self.folder.clone()),
@@ -212,7 +223,7 @@ impl Reader<'_> {
             words = match first.rsplit('/').next().unwrap_or_default() {
                 "if" | "then" | "elif" | "else" | "while" | "until" | "do" | "!" | "{" => rest,
                 "sudo" | "doas" | "env" | "command" | "exec" | "nohup" | "time" | "timeout"
-                | "nice" | "ionice" => program(rest),
+                | "nice" | "ionice" | "xargs" => program(rest),
                 _ if first.contains('=') => rest,
                 _ => break,
             };
@@ -226,16 +237,23 @@ impl Reader<'_> {
             options.any(|a| a.starts_with('-') && a.contains(flags))
         };
         self.found |= match name.rsplit('/').next().unwrap_or_default() {
-            "cd" | "pushd" => {
+            name @ ("cd" | "pushd") => {
+                let from = self.folder.clone();
                 self.folder = match operands().next() {
                     None if args.is_empty() => Some(PathBuf::from(self.home())),
                     Some(to) if !to.contains(['$', GLOB]) => self.place(to),
                     _ => None,
                 };
+                if self.folder.as_ref().is_some_and(|to| !to.is_dir()) {
+                    self.stayed = self.stayed.take().or_else(|| from.clone());
+                }
+                if name == "pushd" {
+                    self.left.push(from);
+                }
                 false
             }
             "popd" => {
-                self.folder = None;
+                self.folder = self.left.pop().flatten();
                 false
             }
             "sh" | "bash" | "dash" | "zsh" | "ksh" => {
@@ -259,9 +277,15 @@ impl Reader<'_> {
             }
             // A test such as `-name` narrows what it deletes.
             "find" => {
-                args.iter().any(|a| a == "-delete")
-                    && args.iter().filter(|a| a.starts_with('-')).all(|a| {
+                let run = args.iter().position(|a| a.starts_with("-exec"));
+                let (tests, runs) = args.split_at(run.unwrap_or(args.len()));
+                let removes = runs.get(1).is_some_and(|a| a == "rm" || a.ends_with("/rm"));
+                (removes || tests.iter().any(|a| a == "-delete"))
+                    && tests.iter().filter(|a| a.starts_with('-')).all(|a| {
                         [
+                            "-H",
+                            "-L",
+                            "-P",
                             "-delete",
                             "-depth",
                             "-mindepth",
@@ -272,7 +296,7 @@ impl Reader<'_> {
                         ]
                         .contains(&a.as_str())
                     })
-                    && operands().any(|a| self.whole(a))
+                    && tests.iter().any(|a| !a.starts_with('-') && self.whole(a))
             }
             "dd" => (args.iter().filter_map(|a| a.strip_prefix("of="))).any(disk),
             "shred" | "wipefs" | "blkdiscard" => args.iter().any(|a| disk(a)),
@@ -332,7 +356,13 @@ impl Reader<'_> {
             "" => ".",
             what => what,
         };
-        self.place(what).is_some_and(|place| {
+        // What stands below a link is in the folder that the link leads to.
+        let below = word.ends_with(['/', GLOB]);
+        let real = |place: PathBuf| match place.canonicalize() {
+            Ok(real) if below => real,
+            _ => place,
+        };
+        self.place(what).map(real).is_some_and(|place| {
             place == Path::new("/") || self.homes.iter().any(|home| home.starts_with(&place))
         })
     }

@@ -136,8 +136,13 @@ const CHECKS: &[&str] = &[
 fn is_check(words: &[&str]) -> bool {
     let (program, args) = (words[0], &words[1..]);
     let mut names = args.iter().filter(|arg| !arg.starts_with(['-', '+']));
-    // `test:unit` is a test.
-    let check = |name: &str| CHECKS.contains(&name.split(':').next().unwrap_or_default());
+    // `test:unit` is a test, and `build:deploy` is not only a build.
+    let check = |name: &str| {
+        CHECKS.contains(&name.split(':').next().unwrap_or_default())
+            && !["deploy", "publish", "push", "release"]
+                .iter()
+                .any(|sends| name.contains(sends))
+    };
     match program {
         "timeout" => args.len() > 1 && is_check(&args[1..]),
         "pytest" | "jest" | "vitest" | "tsc" | "eslint" | "ruff" | "mypy" | "ctest" | "rustc" => {
@@ -227,6 +232,8 @@ fn an_external_act_is_not_a_local_check() {
         "cargo test; curl -X POST https://example.com/pay",
         "cargo test $(curl https://example.com)",
         "npm run deploy",
+        "npm run build:deploy",
+        "make test:publish",
         "npm publish",
         "make deploy",
         "make build deploy",

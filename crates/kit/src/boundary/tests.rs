@@ -104,6 +104,10 @@ fn narrower_deletes_and_quoted_wipes_run_without_a_question() {
         "find . -name '*.pyc' -delete",
         "find ~ -name .DS_Store -delete",
         "find / -name core",
+        "find ~ -name '*.pyc' -exec rm {} +",
+        "find . -type f -exec rm {} +",
+        "find ~ -type f -exec grep -l x {} +",
+        "git ls-files -o | xargs rm -rf",
         "cd ~/work && rm -rf *",
         "cd /tmp; rm -rf *",
         "(cd ~ && ls); rm -rf *",
@@ -157,7 +161,10 @@ fn wiping_the_computer_or_the_home_folder_asks() {
         "cd / ; rm -rf ./*",
         "cat <<EOF > a\ntext\nEOF\nrm -rf /",
         "echo \"$(echo \"don't\")\"; rm -rf /",
+        "ls | xargs rm -rf ~",
         "find / -delete",
+        "find / -exec rm -rf {} +",
+        "find -L ~ -type d -exec /bin/rm -r {} \\;",
         "find ~ -type f -delete",
         "dd if=/dev/zero of=/dev/sda bs=1M",
         "dd if=a.img of=/dev/rdisk4",
@@ -176,10 +183,30 @@ fn wiping_the_computer_or_the_home_folder_asks() {
 fn a_session_in_the_home_folder_can_clean_up_but_not_empty_it() {
     let (_temp, mut workspace) = scene();
     workspace.homes = vec![workspace.root.clone()];
-    for command in ["rm -rf *", "rm -rf .", "cd src && rm -rf ../*"] {
+    symlink(".", workspace.root.join("self")).unwrap();
+    for command in [
+        "rm -rf *",
+        "rm -rf .",
+        "cd src && rm -rf ../*",
+        // The first command fails, and the second then runs in the home folder.
+        "cd scr; rm -rf *",
+        "cd scr && ls\nrm -rf *",
+        "pushd src; ls; popd; rm -rf *",
+        "cd self && rm -rf *",
+        "rm -rf self/*",
+    ] {
         assert_eq!(shell(&workspace, command), Some(Wipe), "{command}");
     }
-    for command in ["rm -rf src", "rm -rf out/*", "cd src && rm -rf *"] {
+    for command in [
+        "rm -rf src",
+        "rm -rf out/*",
+        "cd src && rm -rf *",
+        "cd src; rm -rf *",
+        "mkdir new && cd new && rm -rf *",
+        "pushd src && rm -rf *",
+        "rm self",
+        "rm -rf self",
+    ] {
         assert_eq!(shell(&workspace, command), None, "{command}");
     }
 }

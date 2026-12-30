@@ -98,7 +98,32 @@ pub(super) fn reference(text: &str, name: Match, start: usize) -> bool {
     let suffix = &rest[caps.get(0).unwrap().end()..];
     let tail = suffix.trim_start_matches([' ', '\t']);
     let in_code = if separator.contains('=') {
-        argument || name.as_str().contains('.') || separator.contains([' ', '\t'])
+        static DECLARATION: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r#"(?:\A|[\s;{"']|\\[rnt])(?:let|const|var|mut)\z"#).unwrap()
+        });
+        let declared = DECLARATION.is_match(before);
+        let target = name.as_str();
+        let source = caps.get(0).unwrap().as_str();
+        // INI and dotenv allow spaces around '='. Require independent
+        // source syntax. A dotted password may itself end in "password".
+        let member = caps.name("member").is_some();
+        let receiver = |s: &str| s.starts_with("self.") || s.starts_with("this.");
+        let forwarded = source.rsplit_once('.').is_some_and(|(_, field)| {
+            field.eq_ignore_ascii_case(target.rsplit('.').next().unwrap())
+                && (field.contains('_') || field.bytes().any(|b| b.is_ascii_uppercase()))
+        });
+        let expression = if member {
+            receiver(source) || receiver(target) || forwarded
+        } else {
+            source.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+                && (source.contains('(') || source.contains('.') || source.contains(['+', '-']))
+        };
+        argument
+            || typed
+            || declared
+            || (target.bytes().any(|b| b.is_ascii_lowercase())
+                && (target.contains('.') || separator.contains([' ', '\t']))
+                && expression)
     } else {
         (before.ends_with(['"', '\''])
             && container.ends_with(['{', ','])

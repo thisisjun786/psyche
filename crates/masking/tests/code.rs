@@ -32,10 +32,10 @@ fn complete_references_survive_both_scans() {
         "token: str = get_token()",
         "token = ${API_KEY}\nnext = 1",
         "send(token=get_token(ctx))",
-        "password = cfg.password # local setting",
+        "let password = cfg.password # local setting",
         "def read(token: str, password: str):",
         "next_token = pos + 1",
-        "token = cfg.token\npassword = cfg.password\n",
+        "let token = cfg.token\nlet password = cfg.password\n",
     ] {
         for text in in_code_and_arguments(source) {
             assert_eq!(model_content(&text), text, "{source}");
@@ -157,6 +157,8 @@ fn configuration_values_do_not_inherit_source_syntax() {
         ("env DB_PASSWORD=Winter.password", "Winter.password"),
         ("DB_PASSWORD = summer.password", "summer.password"),
         ("password = summer.password", "summer.password"),
+        ("password = cfg.password # local setting", "cfg.password"),
+        ("cfg.password = settings.password", "settings.password"),
         ("[db]\npassword = summer.password", "summer.password"),
         ("DB_PASSWORD = Correct(horse)", "Correct(horse)"),
         ("DB_PASSWORD = Winter[42]", "Winter[42]"),
@@ -222,7 +224,7 @@ fn source_references_in_arguments_and_dictionaries_remain_usable() {
         "f(password=password, x=1)",
         "Client(api_key=api_key)",
         "self.token = token",
-        "cfg.password = settings.password",
+        "self.password = settings.password",
         "token: str = cfg.token",
         "TOKEN=$(get_token)",
         "TOKEN=$1",

@@ -1346,7 +1346,8 @@ fn mask_fields<'a>(text: &'a str, pattern: &Regex, tier: Tier) -> Cow<'a, str> {
         let whole = caps.get(0).unwrap();
         let value = caps.name("value").unwrap();
         let (mut val, mut end) = (value.as_str(), value.end());
-        if yaml_tag(text, value)
+        if template(&text[value.start()..])
+            || yaml_tag(text, value)
             || caps.name("marks").is_some_and(|m| {
                 matches!(m.as_str(), "&mut" | "&dyn")
                     || (m.as_str().contains('&') && caps.name("more").is_some())
@@ -1389,6 +1390,19 @@ fn mask_fields<'a>(text: &'a str, pattern: &Regex, tier: Tier) -> Cow<'a, str> {
         let w = whole.as_str();
         format!("{}{SECRET}{}", &w[..start], &w[end..])
     })
+}
+
+// The shell and inline scanners normally stop at the first space.
+// Validate the full template before allowing a fragment such as "${{".
+fn template(text: &str) -> bool {
+    text.starts_with("${{")
+        && text.find("}}").is_some_and(|i| {
+            variable(&text[..i + 2])
+                && text[i + 2..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| c.is_whitespace() || ",;)]}\"'".contains(c))
+        })
 }
 
 fn variable(value: &str) -> bool {
@@ -1712,6 +1726,16 @@ fn possible_possessive(text: &str) -> bool {
     !rest.starts_with(['{', '['])
 }
 
+// An operator may lead the next line. A YAML item starts a sibling,
+// even though its dash also looks like a subtraction operator.
+static EXPRESSION_CONTINUATION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"\A{}(?:[?.!<>=+*/%&|^(\[-]|\\\r?\n|\b(?:if|else|or|and|is|not|in|instanceof)\b)",
+        *JS_GAP
+    ))
+    .unwrap()
+});
+
 // A collection can be the condition or either branch of a larger value.
 // Only an outer separator ends that value. A cut or mismatched collection
 // has no reliable boundary, so keep protecting the rest.
@@ -1741,15 +1765,6 @@ fn expression_end(
     let mut stack = Vec::new();
     let mut python_strings = 0;
     let bytes = text.as_bytes();
-    // An operator may lead the next line. A YAML item starts a sibling,
-    // even though its dash also looks like a subtraction operator.
-    static NEXT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(&format!(
-            r"\A{}(?:[?.!<>=+*/%&|^(\[-]|\\\r?\n|\b(?:if|else|or|and|is|not|in|instanceof)\b)",
-            *JS_GAP
-        ))
-        .unwrap()
-    });
     // A field name can start with an operator word (e.g. "is-enabled").
     // A complete sibling field also ends an unquoted path ending in '\'.
     static SIBLING: LazyLock<Regex> = LazyLock::new(|| {
@@ -1830,7 +1845,9 @@ fn expression_end(
                 b':' => questions = questions.saturating_sub(1),
                 b'\n' if questions == 0 => {
                     let unfinished = previous.is_some_and(|op| b"?:&|>!=<+*/%^.-\\".contains(&op));
-                    if SIBLING.is_match(&text[i..]) || (!unfinished && !NEXT.is_match(&text[i..])) {
+                    if SIBLING.is_match(&text[i..])
+                        || (!unfinished && !EXPRESSION_CONTINUATION.is_match(&text[i..]))
+                    {
                         return Some(i);
                     }
                 }
@@ -1870,7 +1887,10 @@ fn expression_end(
                 if stack.pop() != Some(Frame::Close(byte)) {
                     return None;
                 }
-                if stack.is_empty() && questions == 0 && !NEXT.is_match(&text[i + 1..]) {
+                if stack.is_empty()
+                    && questions == 0
+                    && !EXPRESSION_CONTINUATION.is_match(&text[i + 1..])
+                {
                     return Some(i + 1);
                 }
             }
@@ -2603,6 +2623,9 @@ fn reads_as_name(body: &str) -> bool {
 }
 
 fn assigned(name: &str, value: &str) -> String {
+    if template(value) {
+        return value.to_owned();
+    }
     let parts: Vec<String> = name.split('_').map(str::to_ascii_uppercase).collect();
     let (quote, inner, rest) = match value
         .chars()

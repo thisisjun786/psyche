@@ -10,6 +10,17 @@ use std::{cell::LazyCell, sync::LazyLock};
 const IDENT: &str = "[a-zA-Z_]+";
 const PATH: &str = r"[a-zA-Z_]+(?:\.[a-zA-Z_]+)*";
 
+fn after_space(mut text: &str) -> &str {
+    loop {
+        text = text.trim_start();
+        if text.starts_with(r"\r") || text.starts_with(r"\n") || text.starts_with(r"\t") {
+            text = &text[2..];
+        } else {
+            return text;
+        }
+    }
+}
+
 // The raw scan also sees escaped newlines and quotes in tool arguments.
 // The decoded string goes through the same checks again.
 pub(super) fn reference(text: &str, name: Match, start: usize) -> bool {
@@ -87,17 +98,30 @@ pub(super) fn reference(text: &str, name: Match, start: usize) -> bool {
     let suffix = &rest[caps.get(0).unwrap().end()..];
     let tail = suffix.trim_start_matches([' ', '\t']);
     let in_code = if separator.contains('=') {
-        argument
-            || name.as_str().contains('.')
-            || separator.contains([' ', '\t'])
-            || tail.starts_with(';')
+        argument || name.as_str().contains('.') || separator.contains([' ', '\t'])
     } else {
         (before.ends_with(['"', '\''])
             && container.ends_with(['{', ','])
             && tail.starts_with([',', '}']))
-            || tail.starts_with(',')
-                && (name.as_str().starts_with(|c: char| c.is_ascii_uppercase())
-                    || (before.ends_with('\\') && name.as_str().starts_with(['t', 'n'])))
+            || (tail.starts_with(',')
+                && caps.name("member").is_some_and(|member| {
+                    // A Go initializer can be a fragment of a longer struct.
+                    // A capitalized YAML key alone says nothing about the value.
+                    let key = if before.ends_with('\\') {
+                        name.as_str()
+                            .strip_prefix(['t', 'n'])
+                            .unwrap_or(name.as_str())
+                    } else {
+                        name.as_str()
+                    };
+                    key.starts_with(|c: char| c.is_ascii_uppercase())
+                        && member.as_str().rsplit('.').next() == Some(key)
+                        && (before.is_empty()
+                            || before.ends_with(['\n', '\\', '"'])
+                            || before
+                                .strip_suffix('{')
+                                .is_some_and(|s| s.ends_with(|c: char| c.is_ascii_alphanumeric())))
+                }))
     };
     if !in_code
         || before.ends_with("export")
@@ -110,10 +134,16 @@ pub(super) fn reference(text: &str, name: Match, start: usize) -> bool {
     {
         return false;
     }
-    static CONTINUATION: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\A(?:\s|\\[rnt])*(?:[+.|?]|\bor\b|\band\b)").unwrap());
     if tail.starts_with(['\r', '\n']) || tail.starts_with(r"\r") || tail.starts_with(r"\n") {
-        return !CONTINUATION.is_match(tail);
+        let next = after_space(tail);
+        // A Python block header is a new statement, not the condition
+        // of a conditional expression on the preceding line.
+        let header = next.starts_with("if ")
+            && next
+                .split(['\r', '\n', '\\'])
+                .next()
+                .is_some_and(|line| line.trim_end().ends_with(':'));
+        return header || !super::EXPRESSION_CONTINUATION.is_match(next);
     }
     if suffix.len() != tail.len() && (tail.starts_with('#') || tail.starts_with("//")) {
         return true;
@@ -237,7 +267,7 @@ pub(super) fn literals(
 ) {
     static EXPRESSION: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r#"\A{PATH}(?:::{IDENT})*(?:\[[^\]\r\n]+\])?(?:\(|(?:\s|\\[rnt])*(?:\+|\|\||\?\?)|(?:\s|\\[rnt])+(?:if|or|and)[ \t])"#
+            r#"\A{PATH}(?:::{IDENT})*(?:\[[^\]\r\n]+\])?(?:\(|(?:\s|\\[rnt])*(?:\+|&&|\|\||\?\?)|(?:\s|\\[rnt])+(?:if|or|and)[ \t])"#
         ))
         .unwrap()
     });
@@ -265,7 +295,15 @@ pub(super) fn literals(
         let name = caps.name("key").unwrap();
         let start = caps.get(0).unwrap().end();
         let escaped = name.as_str().contains('\\');
-        let expression = EXPRESSION.is_match(&text[start..]);
+        let rest = &text[start..];
+        static MEMBER: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(&format!(r"\A{PATH}\.{IDENT}")).unwrap());
+        let expression = EXPRESSION.is_match(rest)
+            || MEMBER.find(rest).is_some_and(|member| {
+                let tail = &rest[member.end()..];
+                (tail.starts_with(char::is_whitespace) || tail.starts_with(r"\n"))
+                    && super::EXPRESSION_CONTINUATION.is_match(after_space(tail))
+            });
         if start < covered || (!escaped && !expression && caps.name("typed").is_none()) {
             continue;
         }

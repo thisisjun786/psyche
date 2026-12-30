@@ -999,6 +999,16 @@
         "larnax/agent-skills-layers",
         "larnax/design-map-integration"
       ]
+    },
+    {
+      "id": "psyche-core-persona-tone",
+      "kind": "decided",
+      "date": "2026-12-30",
+      "title": "Psyche Core speaks as a calm, cool orchestrator",
+      "now": "Psyche (프시케) is terse and formal. PSYCHE SYSTEM opens alone. It greets only when greeted, reports results only, and Pieria and workers stay neutral.",
+      "item_ids": [
+        "psyche-core/coding-agent-v001"
+      ]
     }
   ]
 }

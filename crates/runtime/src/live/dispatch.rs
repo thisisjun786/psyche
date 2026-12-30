@@ -174,7 +174,7 @@ impl Driver {
                         &call,
                     );
                 let refusal = if private {
-                    Some(HIDDEN_CALL.to_owned())
+                    Some(self.refusal_reason(&call))
                 } else if a.kind == Kind::Outward
                     && let Some(workers) = &mut self.workers
                 {

@@ -20,6 +20,7 @@ mod model;
 mod opening;
 mod publication;
 use psys_record::publication::Publication;
+mod refusal;
 mod replay;
 mod risk;
 mod stream;

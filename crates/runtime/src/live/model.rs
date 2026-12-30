@@ -428,7 +428,15 @@ impl Driver {
             self.answer = Some(report.text);
             Input::Answered { attempt }
         };
+        let first = self.run.acts.len();
         self.transition(event, entries).await?;
+        // Only accepted calls allocate acts, in proposal order.
+        let accepted = &self.run.acts[first..];
+        for (offset, call) in report.masked {
+            if let Some((act, _)) = accepted.get(offset) {
+                self.masked.insert(act.id, call);
+            }
+        }
         if let Some(text) = tail {
             self.feed
                 .transient(self.session.run(), EventKind::Text(text));

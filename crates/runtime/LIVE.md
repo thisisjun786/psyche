@@ -269,7 +269,14 @@ Their pending text is discarded. Summaries never emit text previews.
 An answer containing hidden arguments keeps the call ID and replaces the
 arguments with `psys_record::MASKED_ARGUMENTS`. This JSON value is reserved.
 The writer returns a blocked result before permission checks, even on resume
-with a different masking configuration. Other calls keep their own decisions.
+with a different masking configuration. Feedback uses fixed policy categories
+because argument names can also contain secrets. Other calls keep their own
+decisions.
+
+Two adjacent privacy refusals stop the turn when the tool, policy and arguments
+match. Changing the arguments allows another attempt within the turn budget.
+The writer keeps masked argument signatures in memory only. After a restart,
+a saved marker still blocks execution but cannot establish a repeat.
 A hidden identifier or signed block invalidates the whole reply and consumes
 the configured retry budget. A failed append stops the writer.
 

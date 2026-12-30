@@ -215,8 +215,9 @@ async fn exercise(format: Format, case: Case) {
                 .contains(category)
         );
     }
-    if case == Case::Alone {
-        // Restore exactly after Called, without the original masking configuration.
+    if matches!(case, Case::Alone | Case::Changed) {
+        // Restore after Called with no in-memory signature. The original call
+        // stays blocked even without configured values. A changed retry can proceed.
         let mut prefix = String::new();
         for line in journal.split_inclusive('\n') {
             prefix.push_str(line);
@@ -233,19 +234,24 @@ async fn exercise(format: Format, case: Case) {
             case,
             requests: Mutex::new(vec![model.requests.lock().unwrap()[0].clone()]),
         };
-        let (parts, resumed, launches) = fixture(&cut, script, false);
+        let (mut parts, resumed, launches) = fixture(&cut, script, false);
+        if case == Case::Changed {
+            parts.hidden.push(HIDDEN.into());
+        }
         let restored = Icarus::new(parts)
             .open(key(), settings.clone(), How::Resume, None)
             .await
             .unwrap();
         let mut stream = restored.events();
-        assert_eq!(
-            next_action(&mut stream).await,
-            EventKind::ToolEnded {
-                call_id: "bad_0".into(),
-                how: Outcome::Blocked,
-            }
-        );
+        for index in 0..blocked {
+            assert_eq!(
+                next_action(&mut stream).await,
+                EventKind::ToolEnded {
+                    call_id: format!("bad_{index}"),
+                    how: Outcome::Blocked,
+                }
+            );
+        }
         assert_eq!(
             next_action(&mut stream).await,
             EventKind::Ended {
@@ -257,7 +263,7 @@ async fn exercise(format: Format, case: Case) {
         assert_eq!(launches.launches.load(SeqCst), 0);
         assert_eq!(launches.releases.load(SeqCst), 0);
         let requests = resumed.requests.lock().unwrap();
-        assert_eq!(requests.len(), 2);
+        assert_eq!(requests.len(), sends);
         assert!(requests[0].is_continued_by(&requests[1]));
         check_pair(format, &requests[1], 0, false);
     }

@@ -9,13 +9,11 @@ See the [Larnax guide](LIBRARY-GUIDE.md) ([한국어](LIBRARY-GUIDE.ko.md)) to d
 [`psys-method`](src/lib.rs) selects methods without a model or an application dependency. Start with one `Library` per agent and authorized scope. Its reviewed release includes [aim](skills/aim/SKILL.md) and [tdd](skills/tdd/SKILL.md). The host supplies any additional user or team packages. It controls file access, runs tests and tools, records the selected name, layer and hash with the run, and decides completion.
 
 - [`Package::index`](src/package.rs) reads only the header of `SKILL.md` (or `skill.md` if absent). Give `Asset::deferred` a digest from the host manifest and a reader for that exact version. The catalog exposes only names and descriptions. The host can call `locate` for the layer, folder and filename. Selection reads the procedure. A resource opens on request and fails if its contents changed.
-- User, team, official and agent methods share that format. This is also their default priority. A host can move the team layer. User overrides always win and learning cannot shadow a release. A second normalized name in one published layer is an error.
+- User, team, official and agent methods share that format. This is also their priority. User overrides always win and learning cannot shadow a release. A second normalized name in one published layer is an error.
 - `Package::draft` freezes a candidate for testing. The host submits case results for its hash and domain through `Library::review`. Keep the results and replay them when restoring the library. Failures become required regression cases. `withdraw` rolls back that domain only. A permanent handoff exports just the requested agent files for independent review by the next owner.
 - A [kit](src/kit.rs) assembles a pinned skill with a scenario in the same domain, advice, tools and required checks. Only failed or missing requirements create blockers. Evidence must match the scenario and kit.
 
 Use [`format`](src/format/mod.rs) to read a kit manifest or scenario supplied by the host. The readers check declarations without opening files, approving actions or executing scripts.
-
-Use [`service_change`](src/service_change.rs) to change a running service, verify its recovery and roll it back. The host supplies the actions and permissions through `Host`. See the [service-change workflow](workflows/service-change/README.md).
 
 Run `cargo nextest run --locked -p psys-method` for the library tests. `tests/shipped.rs` checks the shipped skills, kits and scenarios below.
 
@@ -43,7 +41,7 @@ need no files on disk. `Library::offered` lists all of them for a person.
   [code manifest](kits/code/manifest.yaml), and `design-dialogue`, checked
   against the [design map kit](kits/design-map/manifest.yaml).
 
-A layer the host ranks above the release replaces a bundled skill of its name.
+A user or team skill replaces a bundled skill of its name.
 Append the requested revision to the turn history after the opening.
 
 ## Design map

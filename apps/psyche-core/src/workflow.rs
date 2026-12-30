@@ -173,7 +173,7 @@ fn library(folder: &Path) -> (Library, u64) {
     let mut skipped = 0;
     for name in folders(folder) {
         let path = folder.join(SKILLS).join(&name);
-        let installed = read(&path).is_ok_and(|page| {
+        let installed = read(folder, &path).is_ok_and(|page| {
             let files = [("SKILL.md".into(), Asset::from(page))].into();
             Package::index(&name, files)
                 .and_then(|package| library.install(Publisher::Team, package))
@@ -184,22 +184,24 @@ fn library(folder: &Path) -> (Library, u64) {
     (library, skipped)
 }
 
-/// Links could lead out of the project, so none is followed.
-fn directory(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
+/// Where a path really is, if that is still in the project.
+fn inside(project: &Path, path: &Path) -> Option<PathBuf> {
+    let project = project.canonicalize().ok()?;
+    path.canonicalize()
+        .ok()
+        .filter(|path| path.starts_with(project))
 }
 
 fn folders(folder: &Path) -> Vec<String> {
-    let root = folder.join(SKILLS);
-    if !directory(&folder.join(".agents")) || !directory(&root) {
+    let Some(root) = inside(folder, &folder.join(SKILLS)) else {
         return Vec::new();
-    }
+    };
     let Ok(entries) = fs::read_dir(&root) else {
         return Vec::new();
     };
     let mut names: Vec<_> = entries
         .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter(|entry| inside(folder, &entry.path()).is_some_and(|path| path.is_dir()))
         // A name that is not UTF-8 opens no file here and counts as skipped.
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect();
@@ -207,14 +209,11 @@ fn folders(folder: &Path) -> Vec<String> {
     names
 }
 
-fn read(folder: &Path) -> io::Result<Vec<u8>> {
+fn read(project: &Path, skill: &Path) -> io::Result<Vec<u8>> {
+    let page = inside(project, &skill.join("SKILL.md")).ok_or(io::ErrorKind::NotFound)?;
     // A pipe in place of the file must not block the conversation.
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let file = File::from(rustix::fs::open(
-        folder.join("SKILL.md"),
-        flags,
-        Mode::empty(),
-    )?);
+    let file = File::from(rustix::fs::open(page, flags, Mode::empty())?);
     let meta = file.metadata()?;
     if !meta.is_file() || meta.len() > MAX_SKILL {
         return Err(io::ErrorKind::InvalidData.into());
@@ -243,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    fn a_project_adds_and_replaces_skills_and_follows_no_link() {
+    fn a_project_adds_and_replaces_skills_and_follows_no_link_out_of_it() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("work").join(SKILLS);
         write(&root, "deploy", &page("deploy", "Check the staging host."));
@@ -302,10 +301,40 @@ mod tests {
         assert_eq!(skills.iter().filter(|s| s.project).count(), 153);
         assert_eq!(skipped, 3);
 
-        // A linked folder of skills is ignored as a whole.
+        // A folder of skills linked from elsewhere is ignored as a whole.
         let linked = dir.path().join("linked-work");
         fs::create_dir(&linked).unwrap();
         symlink(dir.path().join("work/.agents"), linked.join(".agents")).unwrap();
         assert!(folders(&linked).is_empty());
+    }
+
+    #[test]
+    fn links_within_the_project_lead_to_its_skills() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path();
+        write(
+            &project.join(".claude/skills"),
+            "deploy",
+            &page("deploy", "Go."),
+        );
+        write(&project.join("shared"), "audit", &page("audit", "Look."));
+        symlink("../../shared/audit", project.join(".claude/skills/audit")).unwrap();
+        fs::create_dir(project.join(".claude/skills/notes")).unwrap();
+        fs::write(project.join("notes.md"), page("notes", "Write.")).unwrap();
+        symlink(
+            "../../../notes.md",
+            project.join(".claude/skills/notes/SKILL.md"),
+        )
+        .unwrap();
+        fs::create_dir(project.join(".agents")).unwrap();
+        symlink("../.claude/skills", project.join(SKILLS)).unwrap();
+
+        assert_eq!(folders(project), ["audit", "deploy", "notes"]);
+        let (library, skipped) = library(project);
+        assert_eq!(skipped, 0);
+        for name in ["audit", "deploy", "notes"] {
+            let skill = library.on_request(DOMAIN, name).unwrap();
+            assert_eq!(skill.layer(), Layer::Team);
+        }
     }
 }

@@ -357,27 +357,23 @@ fn stat_with(dir: &File, name: &CStr, flags: i32) -> io::Result<libc::stat> {
     Ok(unsafe { info.assume_init() })
 }
 
-// Another link could be a way out of the session directory.
-fn regular(info: &libc::stat, reach: Reach) -> bool {
-    info.st_mode & libc::S_IFMT == libc::S_IFREG && (reach == Reach::Any || info.st_nlink == 1)
+fn regular(info: &libc::stat) -> bool {
+    info.st_mode & libc::S_IFMT == libc::S_IFREG
 }
 
-fn same_file(before: &libc::stat, now: &libc::stat, reach: Reach) -> io::Result<()> {
-    if !regular(before, reach)
-        || !regular(now, reach)
+fn same_file(before: &libc::stat, now: &libc::stat) -> io::Result<()> {
+    if !regular(before)
+        || !regular(now)
         || before.st_dev != now.st_dev
         || before.st_ino != now.st_ino
     {
-        return Err(invalid(match reach {
-            Reach::Session => "file changed or is not a single-link regular file",
-            Reach::Any => "file changed or is not a regular file",
-        }));
+        return Err(invalid("file changed or is not a regular file"));
     }
     Ok(())
 }
 
-fn unchanged(before: &libc::stat, now: &libc::stat, reach: Reach) -> io::Result<()> {
-    same_file(before, now, reach)?;
+fn unchanged(before: &libc::stat, now: &libc::stat) -> io::Result<()> {
+    same_file(before, now)?;
     if before.st_size != now.st_size
         || before.st_mtime != now.st_mtime
         || before.st_mtime_nsec != now.st_mtime_nsec
@@ -408,18 +404,15 @@ struct Original {
 
 fn open_regular(dir: &File, name: &CStr, access: i32, reach: Reach) -> io::Result<Original> {
     let info = named(dir, name, reach)?;
-    if !regular(&info, reach) {
-        return Err(invalid(match reach {
-            Reach::Session => "expected a single-link regular file",
-            Reach::Any => "expected a regular file",
-        }));
+    if !regular(&info) {
+        return Err(invalid("expected a regular file"));
     }
     let file = open(dir, name, access, reach)?;
     let opened = descriptor_stat(&file)?;
     if access == libc::O_RDONLY {
-        same_file(&info, &opened, reach)?;
+        same_file(&info, &opened)?;
     } else {
-        unchanged(&info, &opened, reach)?;
+        unchanged(&info, &opened)?;
     }
     Ok(Original { file, before: info })
 }
@@ -535,13 +528,13 @@ fn replace(
         file.sync_all()?;
         #[cfg(test)]
         changes::after_staging();
-        unchanged(&descriptor_stat(&file)?, &stat(dir, &temp)?, reach)?;
+        unchanged(&descriptor_stat(&file)?, &stat(dir, &temp)?)?;
         deadline.check()?;
         let fd = dir.as_raw_fd();
         let rc = if let Some(old) = original {
             // A fresh fstat of the original descriptor would also see an
             // in-place save. Compare the name to the pre-read snapshot.
-            unchanged(&old.before, &stat(dir, name)?, reach)?;
+            unchanged(&old.before, &stat(dir, name)?)?;
             deadline.check()?;
             // SAFETY: both names are live, single components on the same fd.
             unsafe { libc::renameat(fd, temp.as_ptr(), fd, name.as_ptr()) }
@@ -1152,13 +1145,13 @@ fn search_path(
         let (parent, name) = parent(named_path, false, reach)?;
         let info = named(&parent, &name, reach)?;
         deadline.check()?;
-        if regular(&info, reach) {
+        if regular(&info) {
             let lines = match query {
                 Query::Name(text) => return Ok(!base.contains(text) || output.row(&[base])),
                 Query::Line(lines) => lines,
             };
             let file = open(&parent, &name, libc::O_RDONLY, reach)?;
-            same_file(&info, &descriptor_stat(&file)?, reach)?;
+            same_file(&info, &descriptor_stat(&file)?)?;
             let (text, more) = match prefix(&mut BufReader::new(file), usize::MAX, deadline) {
                 Ok(page) => page,
                 Err(e) if e.kind() == io::ErrorKind::InvalidData => return Ok(true),
@@ -1199,7 +1192,7 @@ fn search_path(
         };
         if info.st_mode & libc::S_IFMT == libc::S_IFDIR {
             pending.push(&format!("{base}{separator}{child}/"));
-        } else if regular(&info, reach) {
+        } else if regular(&info) {
             pending.push(&format!("{base}{separator}{child}"));
         }
         Ok(())
@@ -1325,11 +1318,10 @@ mod tests {
         fs::write(&target, "untouched").unwrap();
         symlink(format!("../{target}"), tree.path("link")).unwrap();
         symlink(format!("../{}", other.0), tree.path("dir")).unwrap();
-        fs::hard_link(&target, tree.path("hard")).unwrap();
         let fifo = CString::new(tree.path("fifo")).unwrap();
         // SAFETY: the path is a live C string within the test directory.
         assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
-        for leaf in ["link", "dir/file", "hard", "fifo"] {
+        for leaf in ["link", "dir/file", "fifo"] {
             let path = tree.path(leaf);
             assert!(read(&path, 1, 1).is_err());
             assert!(write(&path, "bad").is_err());
@@ -1341,6 +1333,31 @@ mod tests {
         assert_eq!(ls(&other.0).unwrap(), "file");
         assert_eq!(search(&tree.0, "untouched", false).unwrap(), "");
         assert_eq!(fs::read_to_string(target).unwrap(), "untouched");
+    }
+
+    // A package manager such as pnpm links each file from a shared store.
+    #[test]
+    fn a_hard_linked_file_is_read_found_and_edited_without_changing_its_other_name() {
+        let store = Tree::new();
+        let project = Tree::new();
+        let original = store.path("index.js");
+        fs::write(&original, "let a = 1;").unwrap();
+        let path = project.path("index.js");
+        for change in [
+            (|path| edit(path, &[("1", "2")])) as fn(&str) -> _,
+            |path| write(path, "let a = 2;"),
+        ] {
+            fs::hard_link(&original, &path).unwrap();
+            assert_eq!(read(&path, 1, 1).unwrap(), "let a = 1;");
+            let hit = format!("{path}:1:let a = 1;");
+            assert_eq!(search(&project.0, "let a", false).unwrap(), hit);
+            assert_eq!(search(&path, "let a", false).unwrap(), hit);
+            assert_eq!(search(&project.0, "index", true).unwrap(), path);
+            change(&path).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), "let a = 2;");
+            assert_eq!(fs::read_to_string(&original).unwrap(), "let a = 1;");
+            fs::remove_file(&path).unwrap();
+        }
     }
 
     #[test]

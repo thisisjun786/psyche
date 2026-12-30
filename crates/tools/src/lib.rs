@@ -2,7 +2,6 @@
 pub mod catalog;
 mod hands;
 mod kept;
-pub mod location;
 pub mod output;
 mod process;
 mod tree;

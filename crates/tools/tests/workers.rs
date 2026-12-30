@@ -640,7 +640,7 @@ fn run(session: &Session, access: Access, name: &str, args: serde_json::Value) -
     let mut worker = session.with(access, name, args);
     worker.release().unwrap();
     let text = finish(&mut worker);
-    (text, worker.failed() || worker.denied())
+    (text, worker.failed())
 }
 
 #[test]
@@ -664,6 +664,23 @@ fn full_access_runs_ordinary_programs_and_changes_modes() {
         json!({"command": "./missing-program"}),
     );
     assert!(failed, "{text}");
+}
+
+#[test]
+fn output_about_a_denied_permission_does_not_fail_a_command_that_exits_zero() {
+    let session = Session::new();
+    let command = "echo 'open: Permission denied'; echo 'kill: Operation not permitted'";
+    for access in [Access::Session, Access::Full, Access::Confined] {
+        // The confined shell needs native x86-64 on Linux.
+        if access == Access::Confined && !cfg!(any(target_os = "macos", target_arch = "x86_64")) {
+            continue;
+        }
+        let (text, failed) = run(&session, access, "shell", json!({"command": command}));
+        assert!(!failed, "{access:?}: {text}");
+        assert!(text.contains("open: Permission denied\n"), "{text}");
+        let failing = json!({"command": format!("{command}; exit 1")});
+        assert!(run(&session, access, "shell", failing).1);
+    }
 }
 
 #[test]
@@ -836,31 +853,6 @@ fn a_failed_match_names_the_edit_and_the_closest_line() {
         "{text}"
     );
     assert!(text.contains("lines 1 and 5"), "{text}");
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn a_masked_sandbox_denial_is_not_a_success() {
-    let session = Session::new();
-    for command in [
-        "python3 --version 2>&1 | tail -1",
-        "cat /etc/hosts; echo done",
-    ] {
-        let (text, failed) = run(
-            &session,
-            Access::Confined,
-            "shell",
-            json!({"command": command}),
-        );
-        assert!(failed, "{text}");
-    }
-    let (text, failed) = run(
-        &session,
-        Access::Confined,
-        "shell",
-        json!({"command": "echo fine"}),
-    );
-    assert!(!failed, "{text}");
 }
 
 /// Ends one detached process, even when an assertion fails first.

@@ -300,10 +300,10 @@ fn each_subsecond_timestamp_can_invalidate_the_original() {
     let before = stat(&dir, &name).unwrap();
     let mut after = before;
     after.st_mtime_nsec ^= 1;
-    assert!(unchanged(&before, &after, Reach::Session).is_err());
+    assert!(unchanged(&before, &after).is_err());
     after = before;
     after.st_ctime_nsec ^= 1;
-    assert!(unchanged(&before, &after, Reach::Session).is_err());
+    assert!(unchanged(&before, &after).is_err());
 }
 
 #[test]

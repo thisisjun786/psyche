@@ -120,7 +120,11 @@ impl Driver {
     fn policy_denied(&self, act: u64) -> Result<bool, Error> {
         Ok(self.session.items()?.iter().rev().any(|item| {
             item.run == self.session.run()
-                && matches!(item.event, Entry::Loop(Input::PolicyDenied { id, .. }) if id == act)
+                && matches!(
+                    item.event,
+                    Entry::Loop(Input::PolicyDenied { id, .. } | Input::PolicyBlocked { id, .. })
+                        if id == act
+                )
         }))
     }
 

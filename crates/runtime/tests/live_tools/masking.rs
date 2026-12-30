@@ -112,7 +112,11 @@ impl Model for Replies {
                     args.to_string()
                 };
                 let blocked = call(&format!("bad_{turn}"), &raw);
-                if self.read_first && turn == 0 {
+                if self.read_first && self.case == Case::Repeated {
+                    Box::new(Pieces(
+                        [call("clean", ARGS), blocked, call("bad_1", &raw), done].into_iter(),
+                    ))
+                } else if self.read_first && turn == 0 {
                     Box::new(Pieces([call("clean", ARGS), blocked, done].into_iter()))
                 } else if matches!(self.case, Case::Mixed | Case::Detected | Case::Escaped)
                     || (self.case == Case::Interrupted && turn == 0)
@@ -474,22 +478,33 @@ async fn ambiguous_schema_fails_closed_before_the_first_send() {
 
 #[tokio::test]
 async fn consecutive_copies_of_private_session_instructions_also_stop_the_turn() {
-    private_copies(Case::Repeated, "LocalPolicyBlock", None, 2).await;
+    private_copies(Format::Messages, Case::Repeated, false).await;
 }
 
 #[tokio::test]
 async fn changed_arguments_with_private_context_do_not_count_as_a_repeat() {
-    private_copies(Case::Changed, "Answer", Some("finished"), 3).await;
+    private_copies(Format::Messages, Case::Changed, true).await;
 }
 
-async fn private_copies(case: Case, why: &str, answer: Option<&str>, sends: usize) {
-    // A denial waiting behind an earlier read must keep its reason.
-    let read_first = case == Case::Changed;
+#[tokio::test]
+async fn both_private_refusals_keep_their_reason_when_a_batch_stops() {
+    for format in [Format::Messages, Format::Responses] {
+        private_copies(format, Case::Repeated, true).await;
+    }
+}
+
+async fn private_copies(format: Format, case: Case, read_first: bool) {
+    let (why, answer, sends) = match (case, read_first) {
+        (Case::Repeated, false) => ("LocalPolicyBlock", None, 2),
+        (Case::Repeated, true) => ("LocalPolicyBlock", None, 1),
+        (Case::Changed, _) => ("Answer", Some("finished"), 3),
+        _ => unreachable!(),
+    };
     let dir = tempfile::tempdir().unwrap();
     let (parts, model, counts) = fixture(
         &dir.path().join("chat"),
         Replies {
-            format: Format::Messages,
+            format,
             case,
             read_first,
             requests: Mutex::default(),
@@ -497,6 +512,7 @@ async fn private_copies(case: Case, why: &str, answer: Option<&str>, sends: usiz
         false,
     );
     let mut settings = opening("read");
+    settings.format = format;
     settings.tail = HIDDEN.into();
     let live = Icarus::new(parts)
         .open(
@@ -517,7 +533,11 @@ async fn private_copies(case: Case, why: &str, answer: Option<&str>, sends: usiz
             next_action(&mut events).await,
             EventKind::ToolEnded {
                 call_id: "clean".into(),
-                how: Outcome::Done,
+                how: if case == Case::Repeated {
+                    Outcome::Blocked
+                } else {
+                    Outcome::Done
+                },
             }
         );
     }
@@ -538,12 +558,19 @@ async fn private_copies(case: Case, why: &str, answer: Option<&str>, sends: usiz
         }
     );
     live.close().await.unwrap();
-    assert_eq!(counts.launches.load(SeqCst), usize::from(read_first));
+    assert_eq!(
+        counts.launches.load(SeqCst),
+        usize::from(case == Case::Changed)
+    );
+    let journal = fs::read_to_string(dir.path().join("chat")).unwrap();
+    assert_eq!(journal.matches("private session context").count(), 2);
     let requests = model.requests.lock().unwrap();
     assert_eq!(requests.len(), sends);
-    assert!(
-        std::str::from_utf8(&requests[1].bytes)
-            .unwrap()
-            .contains("private session context")
-    );
+    if sends > 1 {
+        assert!(
+            std::str::from_utf8(&requests[1].bytes)
+                .unwrap()
+                .contains("private session context")
+        );
+    }
 }

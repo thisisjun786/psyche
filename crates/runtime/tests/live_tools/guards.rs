@@ -58,6 +58,19 @@ impl Answering for Batch {
 
 /// Runs one script and returns how often each request shows each reminder.
 async fn play(steps: &'static [&'static str], turns: u64, verify: bool) -> Vec<(usize, usize)> {
+    let guards = WorkGuards {
+        edits: |tool| tool == "edit",
+        runs: |tool| tool == "shell",
+        verify,
+    };
+    play_with(steps, turns, |parts| parts.guards = Some(guards)).await
+}
+
+async fn play_with(
+    steps: &'static [&'static str],
+    turns: u64,
+    set: impl FnOnce(&mut Parts),
+) -> Vec<(usize, usize)> {
     let dir = tempfile::tempdir().unwrap();
     let script = Steps {
         steps,
@@ -65,17 +78,13 @@ async fn play(steps: &'static [&'static str], turns: u64, verify: bool) -> Vec<(
     };
     let (mut parts, model, _) = fixture(&dir.path().join("chat"), script, false);
     parts.classify = |tool| match tool {
-        "read_limited" => Kind::Read,
+        "read_limited" | "read_denied" => Kind::Read,
         _ => Kind::Outward,
     };
-    parts.guards = Some(WorkGuards {
-        edits: |tool| tool == "edit",
-        runs: |tool| tool == "shell",
-        verify,
-    });
+    set(&mut parts);
     let mut settings = opening("edit");
     settings.grant.limits.turns = turns;
-    for name in ["shell", "read_limited"] {
+    for name in ["shell", "read_limited", "read_denied"] {
         let tool = Tool {
             name: name.into(),
             ..settings.tools[0].clone()
@@ -148,4 +157,25 @@ async fn three_failing_rounds_of_one_tool_suggest_another_approach() {
     // A parallel batch is one attempt, whatever its size.
     let steps = &["read_limited+read_limited+read_limited", FAIL, "answer"];
     assert_eq!(play(steps, 20, true).await.last(), Some(&(0, 0)));
+}
+
+#[tokio::test]
+async fn a_host_that_sets_nothing_gets_only_the_pivot_and_can_turn_it_off() {
+    const FAIL: &str = "read_limited";
+    let steps = &["edit", FAIL, FAIL, FAIL, "answer"];
+    let seen = play_with(steps, 20, |_| {}).await;
+    assert_eq!(seen, [(0, 0), (0, 0), (0, 0), (0, 0), (0, 1)]);
+    let seen = play_with(steps, 20, |parts| parts.guards = None).await;
+    assert!(seen.iter().all(|count| *count == (0, 0)));
+    // Two failures and a retry that works are ordinary.
+    let steps = &["shell", "shell", "shell", FAIL, FAIL, "answer"];
+    let seen = play_with(steps, 20, |_| {}).await;
+    assert!(seen.iter().all(|count| *count == (0, 0)));
+}
+
+#[tokio::test]
+async fn a_refused_permission_is_not_a_failure_to_work_around() {
+    const NO: &str = "read_denied";
+    let seen = play_with(&[NO, NO, NO, NO, "answer"], 20, |_| {}).await;
+    assert_eq!(seen, [(0, 0); 5]);
 }

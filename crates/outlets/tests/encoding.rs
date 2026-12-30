@@ -346,6 +346,35 @@ fn only_the_automatic_mark_and_stable_anchors_are_inserted() {
     assert!(b.get("previous_response_id").is_none());
 }
 
+// Without the field the provider may turn strict mode on, which makes a model
+// fill in every optional argument.
+#[test]
+fn responses_tools_keep_optional_arguments_optional_in_every_dialect() {
+    use psys_outlets::wire::{self, Dialect};
+    let schema = r#"{"type":"object","properties":{"query":{"type":"string"},"pageToken":{"type":"string"}},"required":["query"],"additionalProperties":false}"#;
+    let mut r = request();
+    r.thinking = None;
+    r.tools[0].schema = Json(schema.into());
+    for dialect in [
+        Dialect::Direct,
+        Dialect::Client,
+        Dialect::Chat("route"),
+        Dialect::ChatGpt("tag"),
+    ] {
+        let sent = body(&wire::encode(&r, Format::Responses, "account", None, dialect).unwrap());
+        let tools = sent["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 2);
+        assert!(tools.iter().all(|tool| tool["strict"] == false));
+        assert_eq!(
+            tools[1]["parameters"],
+            serde_json::from_str::<Value>(schema).unwrap()
+        );
+    }
+    // Messages has no such default, so its tools stay as they were.
+    let sent = body(&encode(&r, Format::Messages));
+    assert!(sent["tools"][0].get("strict").is_none());
+}
+
 #[test]
 fn account_and_shared_front_have_independent_scopes() {
     let a = request();

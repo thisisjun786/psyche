@@ -829,10 +829,12 @@ fn asked(
     };
     order.iter().enumerate().find_map(|(at, group)| {
         let lines = || group.lines.iter().filter_map(|id| data.lines.get(id));
-        let own = lines().filter(open).map(|line| (rank(&line), line));
-        let after = lines().filter_map(|line| Some((rank(&line), next(line)?)));
-        // On a tie, the reply that matched or was cited itself comes first.
-        let (_, line) = own.chain(after).min_by_key(|(rank, _)| *rank)?;
+        // A request that a statement cites counts where it matched itself.
+        let matched = lines().filter(|_| group.claims.is_empty());
+        let line = lines()
+            .filter(open)
+            .min_by_key(rank)
+            .or_else(|| matched.filter_map(next).next())?;
         Some((at, line.source.clone()))
     })
 }

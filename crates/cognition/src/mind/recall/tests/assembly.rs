@@ -888,37 +888,27 @@ fn only_the_agents_reply_in_the_next_place_ranks_with_the_request() {
 }
 
 #[test]
-fn a_cited_request_and_a_cited_reply_compete_by_their_own_ranks() {
+fn a_statement_does_not_lend_its_rank_to_the_reply_after_a_cited_request() {
     let (lines, list) = answered();
     let other = lines[2].text.clone();
-    // The statement cites both. Whichever matches better on its own counts.
-    let cites = citing(
-        60,
-        "Please plan: advice was given.",
-        &[&lines[0], &lines[2]],
-    );
+    let cites = citing(60, "Please plan: beds were asked for.", &[&lines[0]]);
     let view = load(lines, vec![cites]);
     let o = owner("a");
     let mut q = Query::new(&o, ABOUT_THE_REPLY, Moment(900));
     q.chars = 8_000;
-    const REPLY_BETTER: Words = Words(&[
+    // Only the request's own place counts, behind and then ahead of the other.
+    const BEHIND: Words = Words(&[
         ("Please plan:", 0.95),
-        ("My garden notes", 0.9),
-        ("Garden reply", 0.8),
-        ("Please plan my", 0.7),
+        ("Garden reply", 0.9),
+        ("Please plan my", 0.85),
+        ("My garden notes", 0.8),
         ("planting list", 0.5),
     ]);
-    const REQUEST_BETTER: Words = Words(&[
-        ("Please plan:", 0.95),
-        ("My garden notes", 0.9),
-        ("Please plan my", 0.8),
-        ("Garden reply", 0.7),
-        ("planting list", 0.5),
-    ]);
-    for (judge, favored) in [(&REPLY_BETTER, &other), (&REQUEST_BETTER, &list)] {
-        q.judge = Some(judge);
-        assert!(note(&view, &q).text.contains(favored), "{}", &favored[..20]);
-    }
+    q.judge = Some(&BEHIND);
+    let shown = note(&view, &q).text;
+    assert!(shown.contains(&other) && !shown.contains(&list));
+    q.judge = Some(&ANSWER_SIXTH);
+    assert!(note(&view, &q).text.contains(&list));
 }
 
 #[test]
@@ -929,21 +919,25 @@ fn a_request_keeps_its_own_place_ahead_of_its_reply() {
         "They were dry. ".repeat(150)
     );
     let request = lines[0].text.clone();
-    let view = load(lines, vec![]);
+    let cites = citing(60, "Please plan: beds were asked for.", &[&lines[0]]);
     let o = owner("a");
     let mut q = Query::new(&o, ABOUT_THE_REPLY, Moment(900));
     q.judge = Some(&ANSWER_SIXTH);
     q.limits.full_items = 1;
     q.limits.zoom_around = 0;
-    for chars in (1_000..=9_000).step_by(200) {
-        q.chars = chars;
-        let shown = note(&view, &q).text;
-        assert!(shown.chars().count() <= chars, "{chars}");
-        // The reply never pushes out the request that it was favored for.
-        assert!(shown.contains("Please plan my garden beds."), "{chars}");
-        if chars >= 7_000 {
-            assert!(shown.contains(&request), "{chars}");
-            assert!(shown.contains(&list), "{chars}");
+    // A statement that cites the request changes nothing about its place.
+    for claims in [vec![], vec![cites]] {
+        let view = load(lines.clone(), claims);
+        for chars in (1_000..=9_000).step_by(200) {
+            q.chars = chars;
+            let shown = note(&view, &q).text;
+            assert!(shown.chars().count() <= chars, "{chars}");
+            // The reply never pushes out the request that it was favored for.
+            assert!(shown.contains("Please plan my garden beds."), "{chars}");
+            if chars >= 7_000 {
+                assert!(shown.contains(&request), "{chars}");
+                assert!(shown.contains(&list), "{chars}");
+            }
         }
     }
 }

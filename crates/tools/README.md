@@ -72,6 +72,8 @@ shell and everything it starts are held by the system:
   shell then cannot add, move or delete entries directly in a folder above a kept
   path, such as the home folder itself. The file tools still can. The shell can
   list the names in a kept folder there, but not read its files.
+  It can still change the mode and times of a kept path, which can stop Psyche
+  from starting a tool until the mode is restored.
 - If neither works, the shell call fails and the file tools keep working.
 
 This does not hold a program that asks a system service to act for it, such as

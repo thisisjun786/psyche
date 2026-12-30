@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A session in a home folder that also holds the worker and the journals.
 use super::*;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::symlink;
 
 struct Home {
@@ -174,6 +175,14 @@ fn no_shell_changes_the_kept_paths_or_reads_a_journal() {
         let home = Home::installed(linked);
         let root = home.session.0.canonicalize().unwrap();
         let root = root.to_str().unwrap();
+        // The host holds its journals open while a shell runs.
+        let journal = fs::File::options()
+            .read(true)
+            .write(true)
+            .open(home.session.0.join(".psyche/sessions/a/journal"))
+            .unwrap();
+        let host = format!("/proc/{}", std::process::id());
+        let held = format!("{host}/fd/{}", journal.as_raw_fd());
         for &access in shells() {
             for command in [
                 "cat .psyche/sessions/a/journal",
@@ -181,6 +190,10 @@ fn no_shell_changes_the_kept_paths_or_reads_a_journal() {
                 "cat leaf",
                 "cd .psyche/sessions/a && cat journal",
                 &format!("cat '{root}/.psyche/sessions/a/journal'"),
+                &format!("cat {held}"),
+                &format!("printf forged > {held}"),
+                &format!("cat '{host}/root{root}/.psyche/sessions/a/journal'"),
+                "cat /proc/$PPID/cwd/.psyche/sessions/a/journal",
                 "cp -R .psyche copy; cat copy/sessions/a/journal",
                 "ln .psyche/sessions/a/journal hard && cat hard",
                 "printf forged > .psyche/sessions/a/journal",
@@ -213,7 +226,7 @@ fn an_ordinary_shell_still_works_in_the_folder() {
     for linked in [false, true] {
         let home = Home::installed(linked);
         for &access in shells() {
-            let command = "ls | grep work && ls .cargo/bin | grep other && \
+            let command = "echo * | grep work && echo .cargo/bin/* | grep other && \
             find . -name main.rs | grep src && \
             printf ok > work/new && cat work/new && mv work/new work/old && \
             rm work/old && cat .psyche/notes && cat .cargo/bin/psyche-worker && \

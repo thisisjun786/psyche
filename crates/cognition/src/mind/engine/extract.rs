@@ -8,12 +8,7 @@ use crate::mind::{
     form::{self, Model},
     ports::Said,
 };
-use psys_outlets::{
-    Json, Owner,
-    commit::Proposal,
-    outlets::SourceRef,
-    run::{Asked, CallProfile, WorkerError},
-};
+use psys_outlets::{Json, Owner, commit::Proposal, outlets::SourceRef, run::WorkerError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::HashSet, sync::Arc};
@@ -33,17 +28,12 @@ fn form_reply(
     coverage: &Coverage,
     chunk: &form::Chunk<'_>,
     at: Moment,
-    asked: &Asked<'_>,
+    answer: &Json,
     layers: bool,
 ) -> Result<Vec<Proposal>, WorkerError> {
     let lines = &coverage.snapshot;
-    let model = Model {
-        owner: &asked.run.owner,
-        profile: &CallProfile::of(asked.run),
-        layers,
-    };
     let result = chunk
-        .read(&model, asked, at)
+        .read(answer, layers, at)
         .map_err(|_| error("invalid extraction"))?;
     let mut out = vec![];
     let mut used = HashSet::new();
@@ -332,7 +322,7 @@ impl Engine {
                     &coverage,
                     &replay(&coverage.snapshot),
                     at,
-                    &asked[0],
+                    asked[0].answer,
                     layers,
                 )
             }),

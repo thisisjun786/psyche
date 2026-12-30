@@ -4,10 +4,8 @@ use crate::life::support::*;
 
 fn teach(life: &mut Life, at: Ms, body: Body) {
     let n = life.seq + 1;
-    let before = life.clone();
     apply(
         life,
-        &before,
         &setting(),
         &Entry {
             seq: n,

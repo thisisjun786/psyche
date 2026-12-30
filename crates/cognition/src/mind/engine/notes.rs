@@ -217,9 +217,9 @@ impl Engine {
                 .map_err(|e| PlugError(e.0))?;
             // A view that could not catch up may still hold words that were
             // edited away. Nothing can be served from it.
-            if stopped(cx) || current.is_none() {
+            let Some((_, ended)) = current.filter(|_| !stopped(cx)) else {
                 return Ok(vec![]);
-            }
+            };
             // A slow start must not cost the whole note. The view is current,
             // so a short search without a judge still answers. The first cut
             // leaves the host time to receive what was found.
@@ -251,8 +251,8 @@ impl Engine {
                             .map_err(|e| PlugError(e.0))?
                             .into_iter()
                             .collect();
-                        let talks = self.talks(owner).await.map_err(|e| PlugError(e.0))?;
-                        let last = self.last_talk(owner, &talks).await?;
+                        let runs = self.runs(owner, &ended).await.map_err(|e| PlugError(e.0))?;
+                        let last = self.last_talk(owner, &runs).await?;
                         // Work from the projected prefix. A later independent
                         // append need not invalidate this selection.
                         let prefix =
@@ -327,15 +327,18 @@ impl Engine {
                                     || !habits.archived.contains(&r.seq)
                             });
                         }
-                        let selection = opening::select(
+                        let candidates = opening::candidates(
                             (owner.agent(), self.person_label(owner)),
-                            (&talks, last),
+                            last,
                             &rows,
                             prefix,
-                            visible,
-                            chars,
                             now,
                         )?;
+                        let words = self
+                            .words(owner, &runs, &opening::cited(&candidates))
+                            .await
+                            .map_err(|e| PlugError(e.0))?;
+                        let selection = opening::select(candidates, &words, visible, chars, now)?;
                         self.remember(owner, ledger);
                         omitted = selection.omitted;
                         selection.note
@@ -439,21 +442,20 @@ impl Engine {
     async fn last_talk(
         &self,
         owner: &Owner,
-        talks: &[super::follow::Talk],
+        runs: &[super::follow::Run],
     ) -> Result<Option<Moment>, PlugError> {
-        let Some(scope) = &self.workspace else {
-            return Ok(talks.iter().map(|talk| talk.at).max());
+        let local = match &self.workspace {
+            Some(scope) => {
+                let lines = runs.iter().flat_map(|run| run.lines.iter());
+                let ids = lines.map(|line| line.id.clone()).collect();
+                let local = scope.local(owner, ids).await;
+                Some(local.map_err(|e| PlugError(e.0))?)
+            }
+            None => None,
         };
-        let lines = talks.iter().flat_map(|talk| &talk.lines);
-        let local = scope
-            .local(owner, lines.map(|line| line.source.id.clone()).collect())
+        self.latest(runs, local.as_ref())
             .await
-            .map_err(|e| PlugError(e.0))?;
-        Ok(talks
-            .iter()
-            .filter(|talk| talk.lines.iter().any(|l| local.contains(&l.source.id)))
-            .map(|talk| talk.at)
-            .max())
+            .map_err(|e| PlugError(e.0))
     }
 
     // Search hits can be derived from claims that did not themselves rank.

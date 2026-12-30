@@ -260,7 +260,7 @@ fn judge(life: &mut Life, setting: &Setting, tick: &Tick, seq: Seq) {
     }
 }
 
-pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &Entry<'_>) {
+pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>, terms: &meet::Terms) {
     match entry.body {
         Body::Sleep(sleep) => {
             overdue(life, &sleep.agent, sleep.at, entry.seq);
@@ -287,7 +287,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
         }
         Body::Rethink(r) => moves(life, entry, &r.agent, r.at, &r.plans),
         Body::Close(close) => {
-            let agents = before
+            let agents = life
                 .meeting
                 .as_ref()
                 .filter(|m| m.open.meeting == close.meeting)
@@ -298,15 +298,15 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 })
                 .unwrap_or_else(|| close.sides.iter().map(|s| s.agent.clone()).collect());
             if agents.len() == 2 {
-                for (n, offer) in meet::proposed(before, close) {
+                for (n, offer) in &terms.proposed {
                     let id = format!("{}#open{n}", entry.key);
-                    settle(life, id, &agents, &offer, (entry.seq, close), false);
+                    settle(life, id, &agents, offer, (entry.seq, close), false);
                 }
-                for (n, offer) in meet::standing(setting, before, close) {
+                for (n, offer) in &terms.standing {
                     if offer.basis.is_some() {
                         let new = || format!("{}#{n}", entry.key);
                         let id = offer.plan.clone().unwrap_or_else(new);
-                        settle(life, id, &agents, &offer, (entry.seq, close), true);
+                        settle(life, id, &agents, offer, (entry.seq, close), true);
                         continue;
                     }
                     if let Some(id) = &offer.plan {

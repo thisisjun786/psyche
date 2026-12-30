@@ -381,7 +381,6 @@ fn each_goes_on_speaking_to_the_other_as_they_last_did() {
     let mut same = l.clone();
     crate::life::bond::apply(
         &mut same,
-        &l,
         &s,
         &Entry {
             seq: l.seq + 1,

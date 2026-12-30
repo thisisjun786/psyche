@@ -59,6 +59,13 @@ pub(super) struct Talk {
     pub groups: HashMap<u64, (psys_outlets::past::LineGroup, usize)>,
 }
 
+/// An ended run as `follow` indexed it: which lines it holds, without their words.
+pub(super) struct Run {
+    source: SourceRef,
+    pub at: Moment,
+    pub lines: Arc<[Ref]>,
+}
+
 #[derive(Default)]
 pub(super) struct SyncState(Mutex<HashMap<Owner, Arc<Progress>>>);
 
@@ -125,22 +132,98 @@ impl Engine {
                     .chain(talk.lines.iter().map(|line| SourceRef::from(&line.source)))
             })
             .collect();
-        let mut fallen = HashSet::new();
-        for chunk in sources.chunks(PAGE) {
-            fallen.extend(
-                self.seat
-                    .fallen(chunk)
-                    .await
-                    .map_err(unsure)?
-                    .into_iter()
-                    .map(|s| s.id),
-            );
-        }
+        let fallen = self.fallen_ids(&sources).await?;
         talks.retain_mut(|talk| {
             talk.lines.retain(|line| !fallen.contains(&line.source.id));
             !fallen.contains(&talk.source.id) && !talk.lines.is_empty()
         });
         Ok(talks)
+    }
+
+    /// A withdrawal applies to every revision of an identity.
+    async fn fallen_ids(&self, sources: &[SourceRef]) -> Result<HashSet<String>, WorkerError> {
+        let mut fallen = HashSet::new();
+        for chunk in sources.chunks(PAGE) {
+            let found = self.seat.fallen(chunk).await.map_err(unsure)?;
+            fallen.extend(found.into_iter().map(|s| s.id));
+        }
+        Ok(fallen)
+    }
+
+    /// The runs behind [`Engine::talks`], withdrawn ones included. Only a run that the last
+    /// follow did not index is read from the journal.
+    pub(super) async fn runs(
+        &self,
+        owner: &Owner,
+        ended: &[(SourceRef, At)],
+    ) -> Result<Vec<Run>, WorkerError> {
+        let saved = self.progress(owner)?;
+        let (_, mut positions) = self
+            .journal(owner, ended, &saved.stretches, &Cancel::default(), None)
+            .await?;
+        let runs = ended.iter().filter_map(|(source, at)| {
+            Some(Run {
+                lines: positions.remove(source)?.lines,
+                source: source.clone(),
+                at: journal::past_time(self.past_epoch, *at),
+            })
+        });
+        Ok(runs.collect())
+    }
+
+    /// The end of the latest run that still has a line, and one in `local` if that is given.
+    pub(super) async fn latest(
+        &self,
+        runs: &[Run],
+        local: Option<&HashSet<String>>,
+    ) -> Result<Option<Moment>, WorkerError> {
+        let mut runs: Vec<_> = runs.iter().collect();
+        runs.sort_by_key(|run| std::cmp::Reverse(run.at));
+        for run in runs {
+            let mut sources = vec![run.source.clone()];
+            let here = |line: &&Ref| local.is_none_or(|ids| ids.contains(&line.id));
+            sources.extend(run.lines.iter().filter(here).map(SourceRef::from));
+            if sources.len() == 1 {
+                continue;
+            }
+            let fallen = self.fallen_ids(&sources).await?;
+            if !fallen.contains(&run.source.id)
+                && sources[1..].iter().any(|line| !fallen.contains(&line.id))
+            {
+                return Ok(Some(run.at));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The words of these lines, as far as they stand in one of the runs. The view can hold
+    /// others that no run contains.
+    pub(super) async fn words(
+        &self,
+        owner: &Owner,
+        runs: &[Run],
+        wanted: &HashSet<&Ref>,
+    ) -> Result<HashMap<Ref, String>, WorkerError> {
+        if wanted.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut found = Vec::new();
+        for run in runs {
+            let lines = run.lines.iter().filter(|line| wanted.contains(line));
+            found.extend(lines.map(|line| (&run.source, line)));
+        }
+        let sources: Vec<_> = found
+            .iter()
+            .flat_map(|(run, line)| [(*run).clone(), SourceRef::from(*line)])
+            .collect();
+        let fallen = self.fallen_ids(&sources).await?;
+        found.retain(|(run, line)| !fallen.contains(&run.id) && !fallen.contains(&line.id));
+        let lines: Vec<_> = found.into_iter().map(|(_, line)| line.clone()).collect();
+        if lines.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let said = self.view.lines(owner, &lines, 0).await.map_err(unsure)?;
+        Ok(said.into_iter().map(|l| (l.source, l.text)).collect())
     }
 
     async fn cleared(

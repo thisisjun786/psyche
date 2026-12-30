@@ -277,7 +277,7 @@ fn opening_row(original: &Said, kind: Kind, learned_at: Moment) -> (Kept, Record
 fn pre_epoch_replacement_is_new_only_after_the_last_conversation() {
     use crate::mind::{
         claim::{Standing, Verdict, Why},
-        engine::{follow::Talk, kind},
+        engine::kind,
     };
     use psys_outlets::{Json, commit::Proposal};
 
@@ -302,17 +302,17 @@ fn pre_epoch_replacement_is_new_only_after_the_last_conversation() {
     };
     let ledger = [source, change];
     for (last, expected) in [(-3, true), (-2, false), (-1, false)] {
-        let talk = Talk {
-            groups: Default::default(),
-            source: record(1),
-            at: Moment(last),
-            lines: vec![],
-        };
-        let selection = opening::select(
+        let candidates = opening::candidates(
             (owner().agent(), owner().person()),
-            (&[talk], Some(Moment(last))),
+            Some(Moment(last)),
             std::slice::from_ref(&row),
             &ledger,
+            Moment(1),
+        )
+        .unwrap();
+        let selection = opening::select(
+            candidates,
+            &HashMap::new(),
             &[],
             Heard::MAX_CHARS,
             Moment(1),
@@ -330,11 +330,13 @@ fn pre_epoch_replacement_is_new_only_after_the_last_conversation() {
 fn opening_keeps_record_and_support_without_hiding_the_paraphrased_line() {
     let original = line(1, "orchid");
     let (row, source) = opening_row(&original, Kind::Reading, Moment(6));
+    let (rows, ledger) = ([row], [source]);
+    let who = (owner().agent().to_owned(), owner().person().to_owned());
+    let candidates =
+        opening::candidates((&who.0, &who.1), None, &rows, &ledger, Moment(7)).unwrap();
     let (note, _) = opening::select(
-        (owner().agent(), owner().person()),
-        (&[], None),
-        &[row],
-        &[source],
+        candidates,
+        &HashMap::new(),
         &[],
         Heard::MAX_CHARS,
         Moment(7),

@@ -272,3 +272,159 @@ fn an_opening_does_not_repeat_an_interpretation_of_the_corrected_value() {
     assert!(fresh[0].text.contains("Seoul"));
     assert!(!fresh[0].text.contains("Oslo"));
 }
+
+/// Several ended runs, each with its end, counting how often their words are read.
+struct Runs {
+    runs: Vec<(Stretch, u64)>,
+    reads: std::sync::atomic::AtomicUsize,
+}
+
+impl Runs {
+    fn new(runs: Vec<(Stretch, u64)>) -> Arc<Self> {
+        Arc::new(Self {
+            runs,
+            reads: Default::default(),
+        })
+    }
+
+    fn reads(&self) -> usize {
+        self.reads.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl Past for Runs {
+    fn ended<'a>(&'a self, _: &'a Owner) -> BoxFuture<'a, Result<Vec<(SourceRef, At)>, Unsure>> {
+        let ended = self.runs.iter().map(|(s, at)| (s.source.clone(), At(*at)));
+        Box::pin(std::future::ready(Ok(ended.collect())))
+    }
+
+    fn stretch<'a>(
+        &'a self,
+        _: &'a Owner,
+        id: &'a SourceRef,
+    ) -> BoxFuture<'a, Result<Option<Stretch>, Unsure>> {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let found = self.runs.iter().find(|(s, _)| s.source == *id);
+        Box::pin(std::future::ready(Ok(found.map(|(s, _)| s.clone()))))
+    }
+}
+
+fn run(session: &str, id: &str, text: &str) -> Stretch {
+    let mut stretch = Journal::new(id, text).0;
+    stretch.session = session.into();
+    stretch
+}
+
+fn engine(f: &Fixture, past: Arc<Runs>) -> (Engine, Arc<MemoryView>) {
+    let view = Arc::new(MemoryView::default());
+    let engine = Engine::new(f.seat.clone(), past, view.clone(), "test".into());
+    block(engine.follow(&owner(), &Cancel::default())).unwrap();
+    (engine, view)
+}
+
+#[test]
+fn an_opening_cites_the_exact_line_without_reading_the_runs_again() {
+    let text = "Use metric units for project 001.";
+    let f = requests(1, |_, _| {});
+    let range = |notes: &[Note]| {
+        let index = body(notes)["moirai_ranges"][0][0].as_u64().unwrap();
+        notes[0].from[usize::try_from(index).unwrap()].clone()
+    };
+    let mut talks: Vec<_> = (0..20)
+        .map(|n| (run(&format!("s{n}"), &format!("talk{n}"), "Hello."), n))
+        .collect();
+    let elsewhere = Runs::new(talks.clone());
+    talks.push((run("asked", "request1", text), 20));
+    let past = Runs::new(talks);
+    let (worker, view) = engine(&f, past.clone());
+    let before = past.reads();
+    assert_eq!(before, 21);
+    assert_eq!(range(&open(&worker, 1000)), source("request1"));
+    assert_eq!(past.reads(), before);
+
+    // A line that only the index holds belongs to no run, so nobody can have seen it here.
+    let said = block(view.lines(&owner(), &[Ref::from(&source("request1"))], 0)).unwrap();
+    assert_eq!(said[0].text, text);
+    let (worker, view) = engine(&f, elsewhere);
+    let mark = block(view.mark(&owner())).unwrap();
+    assert!(block(view.supplement(&owner(), mark, &said, &[])).unwrap());
+    assert_eq!(range(&open(&worker, 1000)), record(2));
+}
+
+#[test]
+fn only_a_standing_run_of_this_workspace_makes_a_change_old() {
+    use crate::mind::workspace::{Workspace, WorkspaceScope, Workspaces};
+    struct Origins;
+    impl Workspaces for Origins {
+        fn of<'a>(
+            &'a self,
+            _: &'a Owner,
+            lines: &'a [String],
+        ) -> BoxFuture<'a, Result<Vec<Option<Workspace>>, Unsure>> {
+            let of = |id: &String| Workspace::from_id(if id == "away" { "there" } else { "here" });
+            Box::pin(std::future::ready(Ok(lines.iter().map(of).collect())))
+        }
+    }
+    let changed = |scoped: bool, later: &str, withdrawn: bool| {
+        let f = setup_with(Kind::Fact, |claim| claim.always = false);
+        // Learned at 30, between the two runs.
+        assert_eq!(f.correct(), Ok(2));
+        let past = Runs::new(vec![
+            (f.journal.0.clone(), 20),
+            (run("later", later, "Hello."), 40),
+        ]);
+        let mut worker = engine(&f, past.clone()).0;
+        if scoped {
+            let here = Workspace::from_id("here").unwrap();
+            worker = worker.with_workspace(WorkspaceScope::new(here, Arc::new(Origins)));
+        }
+        if withdrawn {
+            f.seat.withdraw(later);
+        }
+        let before = past.reads();
+        let notes = open(&worker, 1000);
+        assert_eq!(past.reads(), before);
+        if let [note] = notes.as_slice() {
+            assert!(note.text.contains("서울"), "{}", note.text);
+        }
+        !notes.is_empty()
+    };
+    for scoped in [false, true] {
+        assert!(!changed(scoped, "chat", false));
+        assert!(changed(scoped, "chat", true));
+    }
+    assert!(!changed(false, "away", false));
+    assert!(changed(true, "away", false));
+}
+
+#[test]
+fn a_restricted_claim_on_the_same_line_does_not_move_a_quote() {
+    let text = "Use metric units for project 001.";
+    for line in [text.to_owned(), format!("{text} Ben must not hear it.")] {
+        let f = requests(1, |_, _| {});
+        let mut private = f.list().claims.remove(0).claim;
+        assert_eq!(private.text, text);
+        private.holder = "Ben".into();
+        private.visibility = Visibility::Private;
+        private.text = "Ben is left out.".into();
+        private.evidence[0].end = line.len().try_into().unwrap();
+        let proposal = Proposal {
+            kind: kind::CLAIM.into(),
+            at: At(600),
+            made_from: private.rests_on(),
+            body: Json(json!(private).to_string()),
+        };
+        write(&*f.seat, "private", vec![proposal]);
+        let past = Runs::new(vec![(run("asked", "request1", &line), 20)]);
+        let (worker, view) = engine(&f, past);
+        // The index keeps the restricted words back, never the ones a shown claim quotes.
+        let said = block(view.lines(&owner(), &[Ref::from(&source("request1"))], 0)).unwrap();
+        assert_eq!(said[0].text.trim_end(), text);
+        let notes = open(&worker, 1000);
+        let range = body(&notes)["moirai_ranges"][0].clone();
+        let index = usize::try_from(range[0].as_u64().unwrap()).unwrap();
+        assert_eq!(notes[0].from[index], source("request1"));
+        assert_eq!((&range[1], &range[2]), (&json!(0), &json!(text.len())));
+        assert!(!notes[0].text.contains("Ben"));
+    }
+}

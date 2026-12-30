@@ -68,22 +68,43 @@ impl Exclusions {
         if !continues {
             return Ok(None);
         }
-        let mut private = request.clone();
-        let mut supplied = false;
-        for turn in pending.iter().filter(|turn| !turn.values.is_empty()) {
-            // The same words can stand earlier, from a run that has ended.
-            let Some(message) = private.messages.iter_mut().rev().find(|message| {
-                message.role == Role::User && message.blocks.iter().any(|b| states(b, turn))
-            }) else {
+        let mut places: Vec<(usize, usize, &Turn)> = Vec::new();
+        for (i, turn) in pending.iter().enumerate() {
+            if turn.values.is_empty() {
                 continue;
-            };
-            message.blocks.push(Block::Text(format!(
-                "The person asked not to keep these values, which the record leaves out in this order: {}. Use them for this turn, also in tool calls that need them.",
+            }
+            let found: Vec<(usize, usize)> = request
+                .messages
+                .iter()
+                .enumerate()
+                .filter(|(_, message)| message.role == Role::User)
+                .flat_map(|(m, message)| (0..message.blocks.len()).map(move |b| (m, b)))
+                .filter(|&(m, b)| states(&request.messages[m].blocks[b], turn))
+                .collect();
+            // Two messages can differ only in their values, so they take their
+            // places in order. The last can still be on its way. The same words
+            // can also stand earlier, from a run that has ended.
+            let same = |turns: &[Turn]| turns.iter().filter(|t| t.stored == turn.stored).count();
+            let arrived = same(&pending).min(found.len());
+            let before = same(&pending[..i]);
+            if before < arrived {
+                let (m, b) = found[found.len() - arrived + before];
+                places.push((m, b, turn));
+            }
+        }
+        if places.is_empty() {
+            return Ok(None);
+        }
+        // Insert from the end, so that the earlier places stay valid.
+        places.sort_by_key(|&(m, b, _)| std::cmp::Reverse((m, b)));
+        let mut private = request.clone();
+        for (m, b, turn) in places {
+            private.messages[m].blocks.insert(b + 1, Block::Text(format!(
+                "The person asked not to keep these values, which the record leaves out of the text above in this order: {}. Use them for this turn, also in tool calls that need them.",
                 serde_json::json!(turn.values)
             )));
-            supplied = true;
         }
-        Ok(supplied.then_some(private))
+        Ok(Some(private))
     }
 
     /// Hide the values of this run and of earlier messages from a recorded text.

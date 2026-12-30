@@ -851,6 +851,42 @@ fn discussed(sentence: &str) -> bool {
         .contains(&state)
 }
 
+/// "The password is validated in auth.rs and the token has 3 parts" describes
+/// work in its first clause and states no value in the rest.
+pub(super) fn described(plain: &str, direct: &str, start: usize) -> bool {
+    let end = sentence_end(direct, start);
+    let sentence = &direct[start..end];
+    let cut = [", ", " and ", " but ", " (", " \u{2014} "]
+        .iter()
+        .filter_map(|mark| sentence.find(mark))
+        .min()
+        .unwrap_or(sentence.len());
+    let (clause, rest) = sentence.split_at(cut);
+    let clause = clause.trim_end_matches(['.', '!', '?', ';', ' ', '\n']);
+    let mut words = clause.split(' ');
+    let handled = words.next().is_some_and(|first| {
+        (processed(first) && first != "changed")
+            || matches!(first, "read" | "loaded" | "parsed" | "compared" | "handled")
+    }) && words
+        .next()
+        .is_some_and(|next| matches!(next, "in" | "on" | "by" | "with" | "from" | "before"))
+        && claims::work(clause);
+    let restated = [" it's ", " it is ", " is "]
+        .iter()
+        .any(|verb| rest.contains(verb));
+    // "3 parts" counts something. "Blue7" and "4417" can be the value.
+    let coded = plain[start..end].split_whitespace().any(|word| {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+        let digits = word.chars().filter(char::is_ascii_digit).count();
+        digits > 0 && (digits < word.len() || digits > 3) && !claims::work(word)
+    });
+    !plain[start..].starts_with(char::is_uppercase)
+        && quoted(sentence).is_empty()
+        && (handled || discussed(clause))
+        && !restated
+        && !coded
+}
+
 /// Read the value that follows a name. `asked` marks a detail this message
 /// tells us to leave out, so a missing value cannot be ignored.
 pub(super) fn value(

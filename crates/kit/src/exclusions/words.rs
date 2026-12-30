@@ -1453,8 +1453,16 @@ fn withhold(
         {
             continue;
         }
-        named = true;
         let is_asked = asked.contains(&kind);
+        let (joins, start) = separator(&lower, after);
+        if matches!(kind, Kind::Named(_))
+            && !is_asked
+            && joins
+            && phrase::described(&plain, &direct, start)
+        {
+            continue;
+        }
+        named = true;
         match phrase::value(&plain, &direct, &lower, after, &kind, is_asked) {
             Ok(Some(value)) => {
                 echoes.push(value.clone());
@@ -1465,7 +1473,7 @@ fn withhold(
             Ok(None) => {}
             Err(Unclear) if is_asked => return Err(Unclear),
             Err(Unclear) => {
-                let span = phrase::statement(&direct, separator(&lower, after).1);
+                let span = phrase::statement(&direct, start);
                 let said = plain[span.clone()].trim();
                 if !said.is_empty() {
                     unsure = true;
@@ -2175,6 +2183,32 @@ mod tests {
                 matches!(previous(text, Reference::One), Previous::Nothing),
                 "{text}"
             );
+        }
+    }
+
+    #[test]
+    fn a_password_rule_leaves_descriptions_of_code_alone() {
+        let rules: Kinds = [Kind::of("password")].into();
+        for text in [
+            "The password is validated in auth.rs and the token has 3 parts. Fix it.",
+            "The password is validated in auth.rs.",
+            "The password is hashed, but 2 tests fail.",
+            "My password is read from config.toml and compared 3 times.",
+            "The password is wrong, so the login test fails after 5 tries.",
+        ] {
+            let turn = filter(text.into(), &rules);
+            assert_eq!(turn.stored, text);
+            assert!(turn.values.is_empty() && turn.echoes.is_empty(), "{text}");
+        }
+        for (text, value) in [
+            ("The password is wrong, it's Blue7.", "Blue7"),
+            ("The password is hashed and the plain one is wolf.", "wolf"),
+            ("The password is changed from hunter in auth.rs.", "hunter"),
+            ("My password is encrypted wolf and 3 moons.", "wolf"),
+            ("My password is locked in tower and 3 moons.", "tower"),
+        ] {
+            let turn = filter(text.into(), &rules);
+            assert!(!turn.stored.contains(value), "{}", turn.stored);
         }
     }
 

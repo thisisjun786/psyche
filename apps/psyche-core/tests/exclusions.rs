@@ -622,6 +622,10 @@ fn followups_during_compaction_join_the_answer_with_its_detail() {
     let last = input(requests.last().unwrap());
     assert!(last.contains("above 5?"), "{last}");
     assert!(last.contains("890216") && last.contains("998877"), "{last}");
+    // Two messages with the same recorded words keep their own values.
+    let at = |text: &str| last.find(text).unwrap();
+    let second = last.rfind("Is it even?").unwrap();
+    assert!(at("890216") < second && second < at("998877"), "{last}");
     let saved = journal(root, "long");
     assert!(!saved.contains("890216") && !saved.contains("998877"));
 }

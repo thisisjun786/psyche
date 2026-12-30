@@ -140,6 +140,7 @@ pub fn continues_line(text: &str) -> bool {
         .unwrap_or_default();
     if !name.is_empty()
         && (Field::of(name).is_some()
+            || super::pagination_token(name)
             || name.eq_ignore_ascii_case("code")
             || matches!(
                 name,

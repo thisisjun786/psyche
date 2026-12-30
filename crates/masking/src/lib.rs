@@ -690,6 +690,7 @@ fn json_fields(text: &str, tier: Tier) -> Cow<'_, str> {
             _ => continue,
         };
         if numbers::named(&name, &value, tier)
+            || encoded_cursor_secret(&name, &value)
             || (Field::of(&name).is_some_and(|field| field.hides(&value))
                 && (!package_version(&name, &value) || protected(start)))
             || (rest[..fields.byte_offset()].contains('\\') && decoded(&value) != value)
@@ -1122,7 +1123,10 @@ fn quoted_values(
             && pagination_token(name.as_str())
             && serde_json::from_str::<String>(&text[value.start() - 1..=value.end()])
                 .ok()
-                .is_none_or(|decoded| tier.decoded()(&decoded) != decoded);
+                .is_none_or(|decoded| {
+                    encoded_cursor_secret(name.as_str(), &decoded)
+                        || tier.decoded()(&decoded) != decoded
+                });
         if escaped_cursor
             || protected_cursor(name, value.as_str(), protected)
             || conceal(name.as_str(), &text[value.start()..end], pattern.plain)
@@ -2540,8 +2544,21 @@ fn encoded_cursor_secret(name: &str, value: &str) -> bool {
     if !value.contains(['%', '+']) || !pagination_token(name) {
         return false;
     }
-    let decoded = form_decoded(value);
-    decoded != value && stored(&decoded) != decoded
+    // Bound the work as for URL parameter names. Check userinfo at each
+    // layer before a literal plus in the password can turn into whitespace.
+    let mut decoded = value.to_owned();
+    for _ in 0..3 {
+        let next = form_decoded(&decoded);
+        if next == decoded {
+            break;
+        }
+        if URL_USERINFO.is_match(&next) {
+            return true;
+        }
+        decoded = next;
+    }
+    // Keep deeper encodings private rather than recursing into more layers.
+    decoded != value && (form_decoded(&decoded) != decoded || stored(&decoded) != decoded)
 }
 
 fn url_param_label(name: &str) -> Option<Label> {

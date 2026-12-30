@@ -151,6 +151,7 @@ fn splitting_pagination_arguments_never_releases_a_partial_key() {
 fn form_encoding_does_not_hide_credentials_in_cursors() {
     for value in [
         "https%3A%2F%2Fuser%3Aprivate123%40example.org",
+        "https%3A%2F%2Fuser%3Aprivate%2B123%40example.org",
         "-----BEGIN+PRIVATE+KEY-----%0Afixture%0A-----END+PRIVATE+KEY-----",
         "ghp%5fabcdefghij12345",
         "ghp%255fabcdefghij12345",

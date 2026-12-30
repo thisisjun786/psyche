@@ -236,28 +236,38 @@ pub(super) fn reference(text: &str, name: Match, start: usize) -> bool {
         || (after.len() < tail.len() && after.starts_with(char::is_whitespace))
 }
 
+// Python source may choose between a delimiter and its escaped spelling.
+// An additional operand or tuple element makes this a different expression.
+fn delimiter_choice(source: &str) -> bool {
+    static CHOICE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\A'([[:punct:]])' if [A-Za-z_][A-Za-z_0-9]* else r'\\{1,2}([[:punct:]])'")
+            .unwrap()
+    });
+    let Some(choice) = CHOICE.captures(source) else {
+        return false;
+    };
+    if choice[1] != choice[2] {
+        return false;
+    }
+    let tail = source[choice.get(0).unwrap().end()..].trim_start_matches([' ', '\t']);
+    tail.is_empty()
+        || tail.starts_with([';', '#'])
+        || tail
+            .strip_prefix('"')
+            .is_some_and(|s| s.trim_start().starts_with([',', '}', ']']))
+        || ((tail.starts_with(['\r', '\n']) || tail.starts_with(r"\n") || tail.starts_with(r"\r"))
+            && !super::EXPRESSION_CONTINUATION.is_match(after_space(tail)))
+}
+
 pub(super) fn quoted(text: &str, name: Match, value: Match) -> bool {
     let key = name.as_str();
     let word = value.as_str();
     let prefix = &text[..name.start()];
     let after = &text[value.end() + 1..];
     let assigned = text[name.end()..value.start()].contains('=');
-    if assigned
-        && key.eq_ignore_ascii_case("token")
-        && word.len() == 1
-        && word.starts_with(|c: char| c.is_ascii_punctuation())
-        && let Some((condition, other)) = after
-            .strip_prefix(" if ")
-            .and_then(|s| s.split_once(" else r'\\"))
+    if assigned && key.eq_ignore_ascii_case("token") && delimiter_choice(&text[value.start() - 1..])
     {
-        return condition
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            && other
-                .strip_prefix('\\')
-                .unwrap_or(other)
-                .strip_prefix(word)
-                .is_some_and(|s| s.starts_with('\''));
+        return true;
     }
     if key.eq_ignore_ascii_case("Sec-WebSocket-Key") {
         // RFC 6455 section 4.1: the client sends a public 16-byte nonce.
@@ -315,6 +325,8 @@ static FIELD: LazyLock<Regex> = LazyLock::new(|| {
 pub(super) fn pending(text: &str) -> usize {
     static START: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\A[A-Za-z_]+(?:[.(\[]|[ \t]*[\r\n`])").unwrap());
+    static DELIMITER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\A'(?:[[:punct:]](?:'|$)|$)").unwrap());
     if !text.contains(['=', ':']) {
         return text.len();
     }
@@ -322,6 +334,7 @@ pub(super) fn pending(text: &str) -> usize {
         let start = caps.get(0).unwrap().end();
         let key = caps.name("key").unwrap();
         if (!START.is_match(&text[start..])
+            && !DELIMITER.is_match(&text[start..])
             && simple_tail(key.as_str(), &text[key.end()..start], &text[start..]).is_none())
             || Field::of(key.as_str()).is_none()
         {
@@ -356,6 +369,8 @@ pub(super) fn literals(
         ))
         .unwrap()
     });
+    static CONDITIONAL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\A'[[:punct:]]'[ \t]+if[ \t]").unwrap());
     // Never read the backslash of a JSON-escaped opening quote as a
     // scalar. The decoded pass must still be able to read the whole string.
     static SCALAR: LazyLock<Regex> = LazyLock::new(|| {
@@ -404,6 +419,7 @@ pub(super) fn literals(
         let tuple =
             assignment && TUPLE.is_match(rest) && !argument(text[..name.start()].trim_end());
         let expression = tuple
+            || (assignment && CONDITIONAL.is_match(rest) && !delimiter_choice(rest))
             || EXPRESSION.is_match(rest)
             || simple_tail(name.as_str(), &text[name.end()..start], rest)
                 .is_some_and(|tail| super::EXPRESSION_CONTINUATION.is_match(after_space(tail)))

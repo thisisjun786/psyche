@@ -595,11 +595,13 @@ fn run_haiku(root: &Path, server: &Gateway) -> Output {
 }
 
 #[test]
-fn gateway_signed_reasoning_survives_both_tool_turns() {
-    for with_message in [false, true] {
+fn gateway_reasoning_survives_both_tool_turns() {
+    // Only the gateway can read its envelope, so an unfamiliar one stays as is.
+    let unfamiliar = format!("{THINKING}.more");
+    for (with_message, reasoning) in [(false, THINKING), (true, THINKING), (false, &unfamiliar)] {
         let root = tempfile::tempdir().unwrap();
         let server = Gateway::new(vec![
-            haiku_reply(with_message, THINKING),
+            haiku_reply(with_message, reasoning),
             replies(Format::Responses).pop().unwrap(),
         ]);
         let output = run_haiku(root.path(), &server);
@@ -611,7 +613,7 @@ fn gateway_signed_reasoning_survives_both_tool_turns() {
         let requests = server.requests();
         assert_eq!(requests.len(), 2);
         let items = requests[1]["input"].as_array().unwrap();
-        assert!(items.iter().any(|i| i["encrypted_content"] == THINKING));
+        assert!(items.iter().any(|i| i["encrypted_content"] == reasoning));
         let results: Vec<_> = items
             .iter()
             .filter(|i| i["type"] == "function_call_output")
@@ -624,24 +626,8 @@ fn gateway_signed_reasoning_survives_both_tool_turns() {
                 )
             );
         }
-        assert!(!String::from_utf8_lossy(&output.stdout).contains(THINKING));
+        assert!(!String::from_utf8_lossy(&output.stdout).contains(reasoning));
     }
-}
-
-#[test]
-fn gateway_invalid_envelope_blocks_both_calls_with_a_safe_reason() {
-    let root = tempfile::tempdir().unwrap();
-    let bad = format!("{THINKING}.private-data");
-    let server = Gateway::new(vec![haiku_reply(false, &bad)]);
-    let output = run_haiku(root.path(), &server);
-    assert!(!output.status.success());
-    assert_eq!(server.requests().len(), 1);
-    let events = String::from_utf8(output.stdout).unwrap();
-    assert!(events.contains("local_policy_block"));
-    assert!(!events.contains("module_unavailable"));
-    assert!(events.contains("protected model field"));
-    assert!(!events.contains("private-data") && !events.contains("toolu_"));
-    assert!(!String::from_utf8_lossy(&output.stderr).contains("private-data"));
 }
 
 fn read_call(id: &str, args: &str) -> String {

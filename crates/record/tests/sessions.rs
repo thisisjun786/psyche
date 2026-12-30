@@ -370,15 +370,11 @@ async fn code_passes_through_arguments_results_and_the_journal_untouched() {
     let db = Sessions::at(&folder.0);
     let hidden = vec!["violet meadow".to_owned()];
     let mut s = start(&db).await.with_hidden(hidden.clone());
-    // The detectors would hide the last three.
-    let found = [
+    let sensitive = [
         format!("token = \"{}\"", ["ghp_", "1234567890ABCDE"].concat()),
         "카드 4111 1111 1111 1111".into(),
         "https://user:hunter2pass@example.org".into(),
     ];
-    for text in &found {
-        assert_ne!(&psys_masking::rules::file_content(text, false), text);
-    }
     let texts = [
         "use std::pin::Pin;",
         "max_token: 4096",
@@ -394,7 +390,7 @@ async fn code_passes_through_arguments_results_and_the_journal_untouched() {
         "violet meadow",
     ]
     .into_iter()
-    .chain(found.iter().map(String::as_str));
+    .chain(sensitive.iter().map(String::as_str));
     for (n, text) in texts.enumerate() {
         assert_eq!(s.stored_text(text), text);
         assert_eq!(psys_record::mask_input(text, &hidden), text);

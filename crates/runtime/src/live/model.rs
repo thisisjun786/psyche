@@ -7,7 +7,6 @@ use super::{
 use crate::host::session::Placement;
 use psys_loop::{Event as Input, ModelError as Failure};
 use psys_outlets::outlets::SelectNotes;
-use psys_record::StreamingMasker;
 use psys_types::{Block, Cancel, Entry, ModelError, Stop};
 
 // Signed and encrypted items belong to the provider that made them. Another
@@ -223,7 +222,6 @@ impl Driver {
         let mut send = Attempt {
             health: self.app.health.clone(),
             model,
-            hidden: self.app.parts.hidden.clone(),
             request,
             format,
             reset,
@@ -253,36 +251,30 @@ impl Driver {
         let feed = self.feed.clone();
         let defer_preview = self.defer_preview();
         let withdrawals = self.session.withdrawal_filter();
-        let hidden = self
-            .summary
-            .is_none()
-            .then(|| self.app.parts.hidden.clone());
+        let answering = self.summary.is_none();
         let id = self.session.run();
         let cancel = self.cancel.clone();
         let host = self.app.private.clone();
         self.flight = Some(tokio::spawn(async move {
             let _person = host.person();
-            let mut masker = hidden.map(StreamingMasker::model);
             // A preview cannot be retracted if the seat or a required
             // engine fails while the model is still answering.
             let mut shown = None;
             let model = send.model.clone();
             let mut report = send
                 .send(cancel, |piece| {
-                    if defer_preview {
+                    if defer_preview || !answering {
                         return;
                     }
-                    let Some(masker) = &mut masker else { return };
                     // A withdrawal can arrive mid-stream. Wait for the
                     // complete, checked reply before showing another delta.
                     if withdrawals.requires_buffering() {
                         shown.get_or_insert_with(String::new);
                         return;
                     }
-                    let text = masker.push(&piece);
-                    shown.get_or_insert_with(String::new).push_str(&text);
-                    if !text.is_empty() {
-                        feed.transient(id, EventKind::Text(text));
+                    shown.get_or_insert_with(String::new).push_str(&piece);
+                    if !piece.is_empty() {
+                        feed.transient(id, EventKind::Text(piece));
                     }
                 })
                 .await;
@@ -386,16 +378,13 @@ impl Driver {
         self.session.redact_copies(&mut report.text);
         let tail = match report.shown {
             _ if self.defer_preview() || report.error.is_some() || report.text.is_empty() => None,
-            Some(shown) => self
-                .session
-                .stored_text(&report.text)
+            Some(shown) => report
+                .text
                 .strip_prefix(&shown)
                 .filter(|rest| !rest.is_empty())
                 .map(str::to_owned),
             // Keep the existing block-only preview policy.
-            None if !self.app.parts.hidden.is_empty() => {
-                Some(self.session.stored_text(&report.text))
-            }
+            None if !self.app.parts.hidden.is_empty() => Some(report.text.clone()),
             None => None,
         };
         // Validation can run product code. A stop during that work still
@@ -432,9 +421,9 @@ impl Driver {
         self.transition(event, entries).await?;
         // Only accepted calls allocate acts, in proposal order.
         let accepted = &self.run.acts[first..];
-        for (offset, call) in report.masked {
+        for (offset, cause) in report.refused {
             if let Some((act, _)) = accepted.get(offset) {
-                self.masked.insert(act.id, call);
+                self.refused.insert(act.id, cause);
             }
         }
         if let Some(text) = tail {
@@ -462,7 +451,7 @@ impl Driver {
                 Failure::TooLong
             }
             ModelError::Fatal(reason) | ModelError::Refused(reason) => {
-                self.failure(self.session.stored_text(&reason));
+                self.failure(reason);
                 Failure::Fatal
             }
             ModelError::BudgetDeferred(reason) => {

@@ -163,7 +163,7 @@ fn main() {
         _ => {}
     }
     let id = if mode == "wrong" { "different" } else { id };
-    let text = "review";
+    let text = "api_token: password=spring882";
     if mode != "missing" {
         fs::write(
             "result.txt",

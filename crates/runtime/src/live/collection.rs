@@ -50,7 +50,7 @@ impl Driver {
         // A dedicated kit replaces the shared caller prefix. Parent plug
         // contributions and the parent's session tail never cross this boundary.
         opening.fixed = match &self.app.parts.worker {
-            Some(worker) => self.session.stored_text(&worker.fixed),
+            Some(worker) => worker.fixed.clone(),
             None => opening
                 .fixed
                 .get(..self.caller[0])
@@ -81,10 +81,7 @@ impl Driver {
             act,
             start: start.clone(),
             opening,
-            // An old start may already be durable. Reconcile the original
-            // child, but never create or rerun it with a private task.
-            task: (!psys_record::copies_private_context(context, self.caller, &id, &call))
-                .then(|| task.prompt()),
+            task: task.prompt(),
             sources,
             parent_filter: self.session.withdrawal_filter(),
             expires: at.0.saturating_add(start.grant.limits.ms),
@@ -218,7 +215,7 @@ impl Driver {
         let mut book = self.children_book(self.session.items()?)?;
         let start = start.clone();
         // The protocol takes a synchronous writer. Keep the async session
-        // on its owner and return the actual masked receipt to the callback.
+        // on its owner and return the actual receipt to the callback.
         let (send, receive) = oneshot::channel();
         let (reply, receipt) = oneshot::channel();
         let worker = tokio::task::spawn_blocking(move || {

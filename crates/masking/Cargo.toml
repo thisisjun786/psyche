@@ -1,6 +1,6 @@
 [package]
 name = "psys-masking"
-description = "Opt-in rules that mask secrets in text. The default changes nothing. Unstable."
+description = "The default text policy, which passes text through unchanged. Unstable."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,13 +10,3 @@ readme = "README.md"
 keywords = ["secrets", "pii", "masking", "redaction"]
 categories = ["text-processing", "development-tools"]
 publish = true
-
-[dependencies]
-base64 = "0.23.1"
-regex = "1.13.2"
-serde_json = { version = "1.0.149", features = ["arbitrary_precision", "preserve_order"] }
-url = "2.5.8"
-uuid = "1.20.0"
-
-[dev-dependencies]
-serde = { version = "1.0.228", features = ["derive"] }

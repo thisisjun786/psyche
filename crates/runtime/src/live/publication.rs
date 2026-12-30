@@ -7,9 +7,6 @@ use psys_types::Entry;
 
 impl Driver {
     async fn decision(&mut self, note: &str) -> Result<(), Error> {
-        if self.session.stored_text(note) != note {
-            return Err(Error::Unavailable(crate::Module::Mnemosyne));
-        }
         self.session.note(note).await?;
         let saved = self
             .session

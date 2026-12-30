@@ -16,20 +16,11 @@ use std::{borrow::Cow, collections::BTreeSet};
 
 // Work backwards so a long opening cannot crowd out the last exchange.
 // Never turn signed blocks, call arguments or images into instructions.
-fn extract(messages: &[ConversationItem], hidden: &[String]) -> String {
+fn extract(messages: &[ConversationItem]) -> String {
     let mut remaining = 1024usize;
     let mut excerpts = Vec::new();
     'history: for message in messages.iter().rev() {
-        // Mask adjacent fragments before slicing the excerpt. Signed
-        // fields that cannot safely be reused disqualify the message.
-        let mut blocks = message.blocks.clone();
-        if crate::host::outbound::Privacy(hidden)
-            .protect(&mut blocks)
-            .is_err()
-        {
-            continue;
-        }
-        for block in blocks.iter().rev() {
+        for block in message.blocks.iter().rev() {
             let (label, text) = match block {
                 Block::Text(text) => match message.role {
                     Role::User => ("User", text),
@@ -113,11 +104,7 @@ impl Driver {
         if !self.app.child
             && let Some(outstanding) = &self.app.parts.unfinished
         {
-            let (room, mut tasks) = outstanding(self.advice_context()?);
-            for task in &mut tasks {
-                task.obligation = self.session.stored_text(&task.obligation);
-                task.evidence = self.session.stored_text(&task.evidence);
-            }
+            let (room, tasks) = outstanding(self.advice_context()?);
             crate::compact::retain_unfinished(summary, tasks, room, |note| {
                 (note.text.len() as u64).div_ceil(4) + 8
             })
@@ -151,11 +138,10 @@ impl Driver {
         self.check_storage().await?;
         self.sync_withdrawals(None).await?;
         let seat = self.storage(self.stop.token.clone());
-        let parts = &self.app.parts;
         history::prepare(
             &mut self.session,
             seat.as_ref().map(|seat| seat as &dyn Commit),
-            |part| std::future::ready(Ok(extract(&part, &parts.hidden))),
+            |part| std::future::ready(Ok(extract(&part))),
         )
         .await
         .map_err(|e| match e {
@@ -379,7 +365,7 @@ impl Driver {
         let text = match report.error.take() {
             Some(ModelError::TooLong) => None,
             None if report.answer.end == Some(Stop::Done) && !report.text.trim().is_empty() => {
-                Some(self.session.stored_text(&report.text))
+                Some(std::mem::take(&mut report.text))
             }
             _ if overflow => {
                 self.receipt(&mut report).await?;
@@ -423,9 +409,7 @@ impl Driver {
             let (_, request, _) = replay(self.session.key(), &prefix)
                 .map_err(|_| Error::Invalid("invalid recovery prefix"))?;
             shortened.summary.push('\n');
-            shortened
-                .summary
-                .push_str(&extract(&request.messages, &self.app.parts.hidden));
+            shortened.summary.push_str(&extract(&request.messages));
         }
         if let Err(error) = self.preserve_work(&mut shortened) {
             self.receipt(&mut report).await?;

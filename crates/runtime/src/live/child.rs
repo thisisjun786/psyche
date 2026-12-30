@@ -14,7 +14,7 @@ pub(super) struct Job {
     pub act: Act,
     pub start: ChildStarted,
     pub opening: Opening,
-    pub task: Option<String>,
+    pub task: String,
     pub sources: Vec<psys_types::SourceRef>,
     pub parent_filter: psys_record::WithdrawalFilter,
     pub expires: u64,
@@ -154,13 +154,12 @@ impl Job {
                 .ok_or(Error::Invalid("missing child tools"))?;
             Some(bind(key, grant)?)
         };
-        let withheld = self.task.is_none();
         let mut driver = Driver::open(
             app.clone(),
             key.clone(),
             self.opening.clone(),
-            if withheld { How::Resume } else { How::Either },
-            self.task.take().map(|task| (task, Delivery::Immediate)),
+            How::Either,
+            Some((std::mem::take(&mut self.task), Delivery::Immediate)),
             self.feed.clone(),
             self.stop.clone(),
         )
@@ -208,11 +207,7 @@ impl Job {
             .and_then(|line| serde_json::from_str::<serde_json::Value>(&line.0).ok())
             .is_some_and(|line| line["dedicated_worker"] == true);
         let inherited = items.iter().any(|item| match &item.event {
-            Entry::Opened(o) => {
-                !o.tail.is_empty()
-                    || (o.fixed != self.opening.fixed
-                        && (!dedicated || driver.session.stored_text(&o.fixed) != o.fixed))
-            }
+            Entry::Opened(o) => !o.tail.is_empty() || (o.fixed != self.opening.fixed && !dedicated),
             Entry::Note(..) => true,
             Entry::Shortened(s) => !s.notes.is_empty(),
             _ => false,
@@ -222,8 +217,7 @@ impl Job {
             .worker
             .as_ref()
             .is_some_and(|worker| !worker.compatible(grant));
-        if withheld
-            || incompatible
+        if incompatible
             || inherited
             || matches!(action, Action::Stop(_))
             || initial == Control::Stop

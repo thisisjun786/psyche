@@ -71,9 +71,9 @@ Shared schemas and the module graph live in [`contracts/`](../../contracts/READM
 | `psys-record` | [`crates/record/`](../../crates/record/README.md) | Icarus | AGPL-3.0-only | File-backed session journals, crash recovery and durable approval records |
 | `psys-model` | [`crates/model/`](../../crates/model/README.md) | Icarus, RIYA | AGPL-3.0-only | RIYA transport, subscriptions, stream collection, the budget ledger and judgments |
 | `psys-tools` | [`crates/tools/`](../../crates/tools/README.md) | Icarus | AGPL-3.0-only | Tool runner and `psyche-worker` helper |
-| `psys-masking` | [`crates/masking/`](../../crates/masking/README.md) | Icarus | AGPL-3.0-only | Optional masking rules, not applied by default |
+| `psys-masking` | [`crates/masking/`](../../crates/masking/README.md) | Icarus | AGPL-3.0-only | The default text policy, which passes text through unchanged |
 
-Code that only the runtime uses is a module of `psys-runtime`. Two small packages stay separate for a reason. `psys-loop` builds with `no_std` and takes no external library, which a module could not enforce. `psys-masking` uses no other Psyche package, so any program can mask text with it.
+Code that only the runtime uses is a module of `psys-runtime`. Two small packages stay separate for a reason. `psys-loop` builds with `no_std` and takes no external library, which a module could not enforce. `psys-masking` uses no other Psyche package, so any program can take the same default.
 
 ## Other engines and adapters
 

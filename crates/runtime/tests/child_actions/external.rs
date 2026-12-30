@@ -264,7 +264,8 @@ fn result(items: &[Item]) -> (How, &str) {
 async fn two_cores_release_once_and_receive_verified_artifacts() {
     for protocol in [Protocol::JsonLines, Protocol::JsonRpc] {
         let (task, expected) = match protocol {
-            Protocol::JsonLines => ("ok", "review"),
+            // Ordinary results can look like credentials.
+            Protocol::JsonLines => ("ok", "api_token: password=spring882"),
             Protocol::JsonRpc => ("quality report", "2 words"),
         };
         let mut scene = Scene::start(task, protocol).await;

@@ -3,7 +3,6 @@
 //! model path and owns source visibility, accounting and the stop signal.
 pub use crate::drive::receipts::JudgmentReceipt;
 use crate::host::dispatch::{Clock, SystemClock};
-use crate::host::outbound::Privacy;
 use psys_outlets::{
     At, BoxFuture, Cancel,
     budget::{Allowance, Charge, Completion, Settle, Task},
@@ -33,7 +32,6 @@ pub trait JudgmentHost: Send + Sync {
 pub struct JudgmentRunner {
     provider: Option<Arc<dyn JudgmentProvider>>,
     host: Arc<dyn JudgmentHost>,
-    hidden: Vec<String>,
     clock: SystemClock,
     outage: Cancel,
     alert: Once,
@@ -42,13 +40,9 @@ pub struct JudgmentRunner {
 
 impl JudgmentRunner {
     pub fn new(provider: Option<Arc<dyn JudgmentProvider>>, host: Arc<dyn JudgmentHost>) -> Self {
-        if provider.is_some() {
-            Privacy::prepare();
-        }
         Self {
             provider,
             host,
-            hidden: Vec::new(),
             clock: SystemClock::default(),
             outage: Cancel::default(),
             alert: Once::new(),
@@ -56,9 +50,9 @@ impl JudgmentRunner {
         }
     }
 
-    /// Apply the product's hidden literals to judgment requests as well.
-    pub fn with_hidden(mut self, hidden: Vec<String>) -> Self {
-        self.hidden = hidden;
+    /// Accepted for callers. These values change nothing while automatic
+    /// masking is off by default.
+    pub fn with_hidden(self, _hidden: Vec<String>) -> Self {
         self
     }
 
@@ -135,14 +129,9 @@ impl JudgmentRunner {
             groups[group].0.questions.push(question);
             groups[group].1.push(index);
         }
-        // Reject dependent work and protected values before the first paid call.
+        // Reject dependent work before the first paid call.
         for (request, _) in &groups {
             request.validate()?;
-            let mut sendable = request.questions.clone();
-            if !self.provider.as_ref().is_some_and(|p| p.supports_box()) {
-                sendable.retain(|q| !matches!(q.primitive, Primitive::Box { .. }));
-            }
-            self.mask(&mut sendable)?;
         }
         for (request, positions) in groups {
             for (index, outcome) in positions
@@ -163,12 +152,6 @@ impl JudgmentRunner {
             }
         }
         Ok(results)
-    }
-
-    fn mask(&self, questions: &mut [JudgmentQuestion]) -> Result<(), JudgmentError> {
-        Privacy(&self.hidden)
-            .judgments(questions)
-            .map_err(|_| JudgmentError::InvalidRequest)
     }
 
     async fn run(
@@ -201,7 +184,6 @@ impl JudgmentRunner {
                 questions.push(q);
             }
         }
-        self.mask(&mut questions)?;
         let cap = provider.batch_cap().get();
         for (offset, (chunk, indices)) in
             questions.chunks(cap).zip(positions.chunks(cap)).enumerate()

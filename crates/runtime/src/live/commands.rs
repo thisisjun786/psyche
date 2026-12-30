@@ -65,7 +65,7 @@ impl Driver {
             self.run = Run::new(self.run.limits);
             self.active = false;
             self.answer = None;
-            self.masked.clear();
+            self.refused.clear();
             self.allowed.clear();
             self.wake = None;
         }
@@ -76,9 +76,6 @@ impl Driver {
                 let Some(marker) = part.marker() else {
                     continue;
                 };
-                if self.session.stored_text(&marker) != marker {
-                    return Err(Error::Unavailable(part.clone()));
-                }
                 self.session.note(&marker).await?;
             }
         }
@@ -267,9 +264,6 @@ impl Driver {
         let count = if success { 0 } else { prior.saturating_add(1) };
         if prior != count {
             let marker = format!("{prefix}{count}");
-            if self.session.stored_text(&marker) != marker {
-                return Err(Error::Unavailable(part));
-            }
             self.session.note(&marker).await?;
         }
         if success && let Some(workers) = &mut self.held {

@@ -41,7 +41,8 @@ pub(super) struct Driver {
     pub(super) wake: Option<(Instant, u64)>,
     pub(super) answer: Option<String>,
     /// Indexed by act id, never by a reusable provider call id.
-    pub(super) masked: HashMap<u64, refusal::MaskedCall>,
+    /// Why the answer that proposed a call made it unusable.
+    pub(super) refused: HashMap<u64, &'static str>,
     pub(super) allowed: HashMap<u64, psys_permission::Allowed>,
     pub(super) projector: events::Projector,
     pub(super) published: u64,
@@ -113,10 +114,7 @@ impl Driver {
             // Stays at the maximum until opening is finished.
             self.published = self.published.max(latest);
         } else if latest > self.published {
-            for event in self
-                .projector
-                .advance(items, self.session.read(), self.caller)
-            {
+            for event in self.projector.advance(items, self.session.read()) {
                 if event.seq.is_some_and(|n| n > self.published) {
                     self.feed.push(event)
                 }
@@ -188,19 +186,12 @@ impl Driver {
                 let prior = self.run.acts[act.id as usize].0;
                 let (call_id, mut call) = self.call(prior)?;
                 call.act = *act;
-                if !psys_record::copies_private_context(
-                    self.session.items()?,
-                    self.caller,
-                    &call_id,
-                    &call,
-                ) {
-                    entries.push(Entry::Question {
-                        id: QuestionId((self.session.read().len() + entries.len()) as u64 + 1),
-                        call_id,
-                        call,
-                        why,
-                    });
-                }
+                entries.push(Entry::Question {
+                    id: QuestionId((self.session.read().len() + entries.len()) as u64 + 1),
+                    call_id,
+                    call,
+                    why,
+                });
             }
         }
         if let Err(err) = self.session.record_batch(entries).await {
@@ -383,11 +374,10 @@ impl Driver {
             }
             if let (Some(advisor), Some(text)) = (&self.app.parts.advisor, &answer) {
                 let context = self.advice_context()?;
-                let safe = self.session.stored_text(text);
                 let evidence = crate::advice::results(self.session.items()?, context.run);
                 if advisor
-                    .assess(context, &safe, &evidence)
-                    .recheck(&safe, &evidence)
+                    .assess(context, text, &evidence)
+                    .recheck(text, &evidence)
                 {
                     advisor.warn(context, crate::advice::Warning::RecheckAnswer);
                 }

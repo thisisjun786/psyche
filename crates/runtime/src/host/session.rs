@@ -6,7 +6,7 @@ use super::history::{Gone, known, survives};
 use psys_outlets::{Cancel, Json, outlets::*, store::StoreError};
 use psys_record::{Session, Store};
 use psys_types::{Call, Entry, Item, Kind, MessageId, Opening as Settings, SessionKey, Shortened};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 // For unranked answers each plug contributes one contiguous group.
 // Ranked offers can interleave, so also compare individual retained notes.
@@ -76,12 +76,7 @@ struct Retained<'a> {
 }
 
 impl<'a> Retained<'a> {
-    fn read<S: Store>(
-        session: &Session<S>,
-        items: &'a [Item],
-        gone: &Gone,
-        names: &HashMap<String, &str>,
-    ) -> Option<Self> {
+    fn read<S: Store>(session: &Session<S>, items: &'a [Item], gone: &Gone) -> Option<Self> {
         let mut view = Self::default();
         let summary = items
             .iter()
@@ -119,8 +114,7 @@ impl<'a> Retained<'a> {
                 && survives(&note.from, gone)
             {
                 view.sources.extend(&note.from);
-                let plug = names.get(name).copied().unwrap_or(name);
-                view.notes.push((plug.to_owned(), note.clone()));
+                view.notes.push((name.clone(), note.clone()));
             }
         }
         Some(view)
@@ -164,7 +158,7 @@ fn failures(errors: Vec<Failure>) -> Vec<Entry> {
         .collect()
 }
 
-fn live_notes(items: &[Item], gone: &Gone, names: &HashMap<String, &str>) -> Notes {
+fn live_notes(items: &[Item], gone: &Gone) -> Notes {
     let cut = items
         .iter()
         .rev()
@@ -177,10 +171,9 @@ fn live_notes(items: &[Item], gone: &Gone, names: &HashMap<String, &str>) -> Not
         .iter()
         .filter(|i| i.seq > cut)
         .filter_map(|i| match &i.event {
-            Entry::Note(name, note) if survives(&note.from, gone) => Some((
-                names.get(name).copied().unwrap_or(name).to_owned(),
-                note.clone(),
-            )),
+            Entry::Note(name, note) if survives(&note.from, gone) => {
+                Some((name.clone(), note.clone()))
+            }
             _ => None,
         })
         .collect()
@@ -244,24 +237,6 @@ pub async fn opening_batch(
 }
 
 impl<'a, S: Store> SessionOutlets<'a, S> {
-    /// Check when binding a dispatcher to a writer. Only the writer knows
-    /// which names would become indistinguishable after a restart.
-    pub fn validate_names(&self) -> Result<(), Error> {
-        self.note_names().map(drop)
-    }
-
-    // Both selection and delivery use the dispatcher's names. Only the
-    // masked identifiers belong in the journal.
-    fn note_names(&self) -> Result<HashMap<String, &'a str>, Error> {
-        let mut names = HashMap::new();
-        for name in self.plugs.note_names() {
-            if names.insert(self.session.stored_text(name), name).is_some() {
-                return Err(Error::AmbiguousNoteNames);
-            }
-        }
-        Ok(names)
-    }
-
     fn parent(&self) -> Result<Option<&SessionKey>, Error> {
         match self.session.items()?.first().map(|i| &i.event) {
             Some(Entry::Opened(o)) => Ok(o.parent.as_ref().map(|first| &first.parent)),
@@ -283,7 +258,6 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
     /// Resume uses the frozen settings and calls no outlet. The session
     /// owner checks Create/Resume and compares caller-supplied settings.
     pub async fn open(&mut self, settings: Settings) -> Result<(), Error> {
-        self.validate_names()?;
         if !self.session.items()?.is_empty() {
             return Ok(());
         }
@@ -319,7 +293,6 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
         policy: Option<&dyn SelectNotes>,
         restore: &Restore<'_>,
     ) -> Result<Placement, Error> {
-        let names = self.note_names()?;
         let mut items = self.session.items()?.to_vec();
         super::history::Withdrawals::project(self.session, &mut items);
         let mut words = None;
@@ -353,15 +326,15 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
         let child = self.parent()?.is_some();
         let track = !child && (policy.is_some() || self.plugs.restore.is_some());
         let mut retained = if let Some(policy) = policy {
-            let Some(view) = Retained::read(self.session, &items, &gone, &names)
-                .filter(|v| v.allowed(policy, &input))
+            let Some(view) =
+                Retained::read(self.session, &items, &gone).filter(|v| v.allowed(policy, &input))
             else {
                 return Ok(Placement::UnavailableHistory);
             };
             view
         } else if track {
             Retained {
-                notes: live_notes(&items, &gone, &names),
+                notes: live_notes(&items, &gone),
                 ..Default::default()
             }
         } else {
@@ -393,18 +366,14 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
         }
         batch.push(Entry::Placed(id));
         let mut offers = Notes::new();
-        let mut preview = Notes::new();
         for (name, notes) in report.value {
             if notes.is_empty() {
                 continue;
             }
-            let stored_name = self.session.stored_text(&name);
-            let last = previous(&items, &stored_name, &gone);
+            let last = previous(&items, &name, &gone);
             if last.len() == notes.len()
                 && last.iter().zip(&notes).all(|(old, new)| {
-                    old.seen == new.seen
-                        && old.from == new.from
-                        && old.text == self.session.stored_text(&new.text)
+                    old.seen == new.seen && old.from == new.from && old.text == new.text
                 })
             {
                 continue;
@@ -424,21 +393,15 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
                 {
                     continue;
                 }
-                // Compare and meter the masked representation. Only the
-                // writer applies that transformation to the original note.
-                let stored = Note {
-                    text: self.session.stored_text(&note.text),
-                    ..note.clone()
-                };
-                group.push((note, stored));
+                group.push(note);
             }
             // A ranked answer may span placements and other plugs. An
             // intervening snapshot outside this answer ends the match, so
             // a mood can change back to an earlier value.
             let snapshots: HashSet<_> = group
                 .iter()
-                .filter(|(_, n)| n.from.is_empty())
-                .map(|(_, n)| (n.text.as_str(), n.seen == Seen::Everyone))
+                .filter(|n| n.from.is_empty())
+                .map(|n| (n.text.as_str(), n.seen == Seen::Everyone))
                 .collect();
             let prior = retained
                 .deliveries()
@@ -452,14 +415,13 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
                 .map(|n| (n.text.as_str(), n.seen == Seen::Everyone))
                 .take_while(|key| snapshots.contains(key))
                 .collect();
-            for (note, stored) in group {
-                let duplicate = if stored.from.is_empty() {
-                    repeated.contains(&(stored.text.as_str(), stored.seen == Seen::Everyone))
+            for note in group {
+                let duplicate = if note.from.is_empty() {
+                    repeated.contains(&(note.text.as_str(), note.seen == Seen::Everyone))
                 } else {
-                    prior.clone().any(|old| old == &stored)
+                    prior.clone().any(|old| old == &note)
                 };
                 if !duplicate {
-                    preview.push((name.clone(), stored));
                     offers.push((name.clone(), note));
                 }
             }
@@ -470,7 +432,7 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
             if !retained.allowed(policy, &input) {
                 return Ok(Placement::UnavailableHistory);
             }
-            let Ok(indices) = policy.select(&input, request, &retained.notes, &preview) else {
+            let Ok(indices) = policy.select(&input, request, &retained.notes, &offers) else {
                 return Ok(Placement::NeedsCompaction);
             };
             if !retained.allowed(policy, &input) {
@@ -490,7 +452,7 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
         }
         let recorded = self.session.record_batch(batch).await?;
         if track {
-            retained.notes.extend(live_notes(&recorded, &gone, &names));
+            retained.notes.extend(live_notes(&recorded, &gone));
             restore(self.session.key(), retained.deliveries());
         }
         Ok(Placement::Recorded)
@@ -537,7 +499,6 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
         if self.parent()?.is_some() {
             return Ok(vec![]);
         }
-        self.validate_names()?;
         let OpeningIn { owner, session } = self.input();
         let report = self
             .plugs

@@ -20,7 +20,6 @@ mod model;
 mod opening;
 mod publication;
 use psys_record::publication::Publication;
-mod refusal;
 mod replay;
 mod risk;
 mod stream;
@@ -91,7 +90,9 @@ impl From<crate::host::session::Error> for Error {
         match e {
             Host::Unavailable(part) => Self::Unavailable(part),
             Host::Record(error) => Self::Store(error),
-            Host::AmbiguousNoteNames => Self::Failure("AmbiguousNoteNames".into()),
+            Host::AmbiguousNoteNames => {
+                Self::Failure("Two note sources have the same name after masking.".into())
+            }
             Host::Cancelled => Self::Failure("The session operation was cancelled.".into()),
             Host::Sequence => Self::Failure("The session entries are out of order.".into()),
             Host::Instructions(failures) => {
@@ -105,27 +106,6 @@ impl From<crate::host::session::Error> for Error {
         }
     }
 }
-impl Error {
-    // The session factory can fail before a Session exists. Use the journal's
-    // text policy here too, before an error leaves the runtime.
-    fn masked(mut self, hidden: &[String]) -> Self {
-        use psys_types::{Answer, Block};
-        if let Self::Failure(text) | Self::Store(StoreError::Unsure(text)) = &mut self {
-            let answer = Answer {
-                blocks: vec![Block::Text(std::mem::take(text))],
-                end: None,
-                native_stop: None,
-            };
-            *text = match psys_record::mask_answer(&answer, hidden)
-                .and_then(|(mut answer, _)| answer.blocks.pop())
-            {
-                Some(Block::Text(safe)) => safe,
-                _ => "The error details contained private data.".into(),
-            };
-        }
-        self
-    }
-}
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -136,9 +116,6 @@ impl std::fmt::Display for Error {
             Self::Closed => f.write_str("The session is closed."),
             Self::Busy => f.write_str("The session is still working."),
             Self::Invalid(reason) => write!(f, "The session cannot continue because of {reason}."),
-            Self::Failure(text) if text == "AmbiguousNoteNames" => {
-                f.write_str("Two note sources have the same name after masking.")
-            }
             Self::Failure(text) => f.write_str(text),
             Self::Store(StoreError::Taken) => f.write_str("Another writer holds the session."),
             Self::Store(StoreError::Damaged { seq }) => {
@@ -212,7 +189,7 @@ pub struct Parts {
     /// A separately assembled worker opening, never the parent's transcript.
     pub worker: Option<crate::children::worker::Worker>,
     /// Asked once a delegation is approved. The answer is recorded with the child and comes back unread in
-    /// `ChildIn::carry`. A delegation whose answer holds a hidden value is blocked, since it could not be kept whole.
+    /// `ChildIn::carry`.
     pub child_carry: Option<Arc<ChildCarry>>,
     pub plugs: Dispatcher,
     /// A scheduled world may have no resident in the conversation.
@@ -230,6 +207,8 @@ pub struct Parts {
     /// Reminders for repeated failures and unchecked work. The default only
     /// suggests another approach after three failures. None turns both off.
     pub guards: Option<WorkGuards>,
+    /// Accepted for hosts. These values change no text while automatic masking
+    /// is off. With any set, an answer that arrives whole is also previewed.
     pub hidden: Vec<String>,
     pub(crate) external_tool: Option<String>,
     sessions: Box<Sessions>,
@@ -367,23 +346,18 @@ impl Icarus {
             feed.clone(),
             Default::default(),
         )
-        .await
-        .map_err(|e| e.masked(&self.parts.hidden))?;
+        .await?;
         let workers = driver
             .worker_counts()
             .map(|(module, n)| (module, std::sync::atomic::AtomicU32::new(n)))
             .collect();
         let opened = driver.opened;
         let stop = Arc::new(Mutex::new(driver.stop.clone()));
-        let start = driver
-            .publish_open()
-            .map_err(|e| e.masked(&self.parts.hidden))?;
+        let start = driver.publish_open()?;
         let (done, closed) = watch::channel(None);
         tokio::spawn(async move {
             let result = driver.run(rx).await;
-            let result = result
-                .and(driver.children.park().await)
-                .map_err(|e| e.masked(&driver.app.parts.hidden));
+            let result = result.and(driver.children.park().await);
             if let Err(err) = &result {
                 driver.failure(
                     driver
@@ -399,7 +373,6 @@ impl Icarus {
         Ok(Live {
             workers,
             health,
-            hidden: self.parts.hidden.clone().into(),
             tx,
             slots: Arc::new(tokio::sync::Semaphore::new(64)),
             stop,
@@ -620,7 +593,6 @@ enum Command {
 pub struct Live {
     workers: Arc<[(Module, std::sync::atomic::AtomicU32)]>,
     health: RunHealth,
-    hidden: Arc<[String]>,
     tx: mpsc::UnboundedSender<Queued>,
     slots: Arc<tokio::sync::Semaphore>,
     stop: Arc<Mutex<Arc<StopSignal>>>,
@@ -740,9 +712,7 @@ impl Live {
         self.tx
             .send((build(send), Some(slot)))
             .map_err(|_| Error::Closed)?;
-        recv.await
-            .map_err(|_| Error::Closed)?
-            .map_err(|e| e.masked(&self.hidden))
+        recv.await.map_err(|_| Error::Closed)?
     }
     /// Release deferred recovery once. Returns Late if there is no deferred run.
     /// Taken acknowledges the decision. Observe events for the outcome.
@@ -780,9 +750,7 @@ impl Live {
                 .send((Command::Stop(signal.clone(), send), None))
                 .map_err(|_| Error::Closed)?;
         }
-        recv.await
-            .map_err(|_| Error::Closed)?
-            .map_err(|e| e.masked(&self.hidden))
+        recv.await.map_err(|_| Error::Closed)?
     }
     /// Stop one worker by its session name and leave the parent running. The
     /// parent receives the worker's end as cut once its processes are gone.

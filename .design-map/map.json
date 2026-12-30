@@ -3324,7 +3324,7 @@
         "가리기를 끈다면서 일부 경로에 글을 바꾸거나 호출을 막는 검사를 남기는 구현",
         "소유자의 결정 없이 새 규칙이나 예외를 붙여 자동 가리기를 다시 켜는 구현"
       ],
-      "current_gap": "Conversation, tools and journals pass text unchanged. Embedding, reranking and image requests still refuse text with their own key.",
+      "current_gap": "Conversation, tools, journals and every model lane pass text unchanged. Registering a model still refuses a name or option that contains its key.",
       "evidence": [
         "masking-failure-incidents",
         "masking-detection-practice",

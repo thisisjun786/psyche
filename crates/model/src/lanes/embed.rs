@@ -219,7 +219,7 @@ impl RemoteEmbed {
             if cancel.is_cancelled() {
                 return Err(Fault::Cancelled);
             }
-            let body = self.route.body(&self.body(part, purpose))?;
+            let body = self.body(part, purpose).to_string();
             let request = self.route.client.post(self.route.path(&self.path()));
             let request = match self.protocol {
                 EmbedProtocol::Gemini => self.route.header(request, "x-goog-api-key", ""),

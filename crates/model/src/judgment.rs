@@ -9,7 +9,7 @@ pub use wire::DecisionProtocol;
 
 use crate::{
     lanes::{Attempt, address, key_header, same_record, secret},
-    live::{Clock, check_json, http_client},
+    live::{Clock, http_client},
 };
 use psys_outlets::{
     At, BoxFuture, Cancel, Owner,
@@ -98,11 +98,8 @@ impl JudgmentGateway {
         let key = api_key
             .map(|key| {
                 let key = secret(key).map_err(|_| INVALID)?;
-                if model.contains(&key) || endpoint.as_str().contains(&key) {
-                    return Err(INVALID);
-                }
                 let header = key_header("Bearer ", &key).ok_or(INVALID)?;
-                Ok((key, header))
+                Ok::<_, &'static str>((key, header))
             })
             .transpose()?;
         Ok(Self {
@@ -281,24 +278,13 @@ impl JudgmentGateway {
         while let Some(chunk) = response.chunk().await.ok()? {
             body.write_all(&chunk).ok()?;
         }
-        let mut decoded = wire::decode(
+        let decoded = wire::decode(
             self.protocol,
             &body.bytes,
             response.status().is_success(),
             &self.model,
             questions,
         )?;
-        // A provider can repeat the key where its model name belongs.
-        if decoded
-            .model
-            .as_ref()
-            .is_some_and(|name| self.reveals(name))
-        {
-            decoded.model = None;
-            if let Some(usage) = &mut decoded.response.usage {
-                usage.tokens.model = None;
-            }
-        }
         if let Some(attempt) = attempt {
             let receipt = &mut attempt.receipt;
             receipt.resolved_model = decoded.model.filter(|name| public_name(name));
@@ -351,13 +337,6 @@ impl JudgmentGateway {
             Err(wire::Unsent::Invalid) => return transient(),
             Err(wire::Unsent::Unsupported) => return failed(ProviderError::Unsupported),
         };
-        // Two questions can hold the two halves of it.
-        let prompts: String = questions.iter().map(|q| q.prompt.as_str()).collect();
-        if let Some((key, _)) = &self.key
-            && (check_json(&encoded.body, key).is_err() || prompts.contains(key))
-        {
-            return transient();
-        }
         if cancel.is_cancelled() || until <= Instant::now() {
             return transient();
         }
@@ -379,10 +358,7 @@ impl JudgmentGateway {
                 Lane::Decision,
                 self.model.clone(),
                 ledger.account,
-                {
-                    let gateway = self.clone();
-                    Arc::new(move |text| gateway.reveals(text))
-                },
+                Arc::new(|_| false),
                 ledger.clock,
                 ledger.receipts,
             )

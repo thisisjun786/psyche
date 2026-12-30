@@ -688,13 +688,9 @@ async fn no_connection_opens_without_a_statement_that_paid_usage_is_off() {
 }
 
 #[tokio::test]
-async fn tokens_stay_private_and_with_their_own_client() {
-    let xai = Xai::new(|_, _| answer("echo access-token-of-work-0")).await;
+async fn tokens_stay_with_their_own_client() {
+    let xai = Xai::new(|_, _| answer("no")).await;
     xai.sign_in("work", 3600);
-    assert_eq!(
-        ask(&xai.open(&["work"])).await,
-        Err(ModelError::LocalPolicyBlock)
-    );
     // Another client's sign-in is not reused.
     let other = OAuthClient::with_servers("another-client", &xai.url, &xai.url).unwrap();
     let file = xai.root.path().join("work/grok-direct.json");

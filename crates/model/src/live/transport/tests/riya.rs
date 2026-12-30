@@ -65,6 +65,7 @@ fn with_key(root: &str, account: Option<&str>, key: &str) -> Result<Gateway, Mod
 }
 
 struct Fixture {
+    key: String,
     peer: TcpListener,
     gateway: Gateway,
     wire: Wire,
@@ -82,11 +83,15 @@ struct Attempt {
 
 impl Fixture {
     async fn new() -> Self {
+        Self::with_key(SECRET).await
+    }
+
+    async fn with_key(key: &str) -> Self {
         let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let root = format!("http://{}/v1/", peer.local_addr().unwrap());
         let (tx, bills) = mpsc::unbounded_channel();
         let (record, samples) = mpsc::unbounded_channel();
-        let gateway = configured(&root, Some(ACCOUNT))
+        let gateway = with_key(&root, Some(ACCOUNT), key)
             .unwrap()
             .with_riya_receipts(move |m| tx.send(m).unwrap())
             .with_observer(move |m| record.send(m).unwrap());
@@ -95,6 +100,7 @@ impl Fixture {
         call.effort = "high".into();
         let wire = gateway.wire(&call).unwrap();
         Self {
+            key: key.into(),
             peer,
             gateway,
             wire,
@@ -131,9 +137,8 @@ impl Fixture {
         let server = async {
             let (mut conn, headers, body) = broken::receive_request(&self.peer).await;
             assert!(headers.starts_with("POST /v1/chat/completions HTTP/1.1\r\n"));
-            assert!(headers.contains(&format!("authorization: Bearer {SECRET}\r\n")));
+            assert!(headers.contains(&format!("authorization: Bearer {}\r\n", self.key)));
             assert!(!headers.contains("session_id") && !headers.contains("x-api-key"));
-            assert!(!std::str::from_utf8(&body).unwrap().contains(SECRET));
             let request: Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(request["model"], MODEL);
             assert_eq!(request["reasoning_effort"], "high");
@@ -273,7 +278,6 @@ fn selection_fails_closed_and_preserves_the_external_default() {
         selected(root, Some("RIYA"), Some(ACCOUNT), "RIYA_KEYCHAIN:-x"),
         selected(root, Some("typo"), Some(ACCOUNT), SECRET),
         configured(root, None),
-        configured(root, Some(SECRET)),
         configured("http://remote.invalid", Some(ACCOUNT)),
     ] {
         assert!(matches!(invalid, Err(ModelError::Fatal(_))));
@@ -307,48 +311,54 @@ fn a_refused_selection_names_the_setting_to_change_and_never_the_key() {
 }
 
 #[tokio::test]
-async fn escaped_credentials_in_history_fail_before_connecting() {
+async fn history_that_repeats_the_key_is_sent_unchanged() {
     use psys_types::{ConversationItem, Json, Role};
-    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let root = format!("http://{}", peer.local_addr().unwrap());
-    let cancel = Cancel::default();
-    for key in [r#"test"credential"#, r"test\credential"] {
-        let gateway = with_key(&root, Some(ACCOUNT), key).unwrap();
-        for (instructions, message, path, result) in [
-            (key, "read", "file", "ok"),
-            ("help", key, "file", "ok"),
-            ("help", "read", key, "ok"),
-            ("help", "read", "file", key),
-        ] {
-            let mut r = request();
-            r.instructions.fixed = instructions.into();
-            r.messages[0].blocks = vec![Block::Text(message.into())];
-            r.messages.push(ConversationItem {
-                role: Role::Assistant,
-                blocks: vec![Block::Call {
-                    id: "t".into(),
-                    item_id: None,
-                    tool: "read".into(),
-                    args: Json(json!({"path":path}).to_string()),
-                }],
-            });
-            r.messages.push(ConversationItem {
-                role: Role::User,
-                blocks: vec![Block::Result {
-                    id: "t".into(),
-                    text: result.into(),
-                    error: false,
-                }],
-            });
-            let wire = gateway.wire(&r).unwrap();
-            tokio::select! {
-                _ = peer.accept() => panic!("credential reached the dispatch path"),
-                sent = gateway.send(&wire, &cancel) => {
-                    assert!(matches!(sent, Err(ModelError::Fatal(reason)) if !reason.contains(key)));
-                }
-            }
-        }
+    let code = "def find(x=None):\n    return 'none' if x is None else x\n";
+    for (key, text) in [
+        ("none", code),
+        (r#"test"credential"#, r#"a test"credential here"#),
+        (r"test\credential", r"a test\credential here"),
+    ] {
+        let mut f = Fixture::with_key(key).await;
+        let arguments = json!({"path":"find.py","content":text}).to_string();
+        let mut r = request();
+        r.model = MODEL.into();
+        r.effort = "high".into();
+        r.instructions.fixed = text.into();
+        r.messages[0].blocks = vec![Block::Text(text.into())];
+        r.messages.push(ConversationItem {
+            role: Role::Assistant,
+            blocks: vec![Block::Call {
+                id: "none-1".into(),
+                item_id: None,
+                tool: "write".into(),
+                args: Json(arguments.clone()),
+            }],
+        });
+        r.messages.push(ConversationItem {
+            role: Role::User,
+            blocks: vec![Block::Result {
+                id: "none-1".into(),
+                text: text.into(),
+                error: false,
+            }],
+        });
+        f.wire = f.gateway.wire(&r).unwrap();
+        let attempt = f.exchange(&(chat() + DONE)).await;
+        assert!(attempt.result.is_ok(), "{key}: {:?}", attempt.result);
+        let body: Value = serde_json::from_slice(&attempt.body).unwrap();
+        let sent = body["messages"].as_array().unwrap();
+        assert!(sent[0]["content"].as_str().unwrap().contains(text));
+        assert_eq!(sent[1]["content"], text);
+        let call = &sent[2]["tool_calls"][0]["function"];
+        assert_eq!(call["arguments"], arguments);
+        assert!(sent[3]["content"].as_str().unwrap().contains(text));
     }
+}
+
+#[test]
+fn a_short_key_that_is_part_of_the_address_or_label_opens() {
+    assert!(with_key("http://localhost:1234", Some("local-work"), "local").is_ok());
 }
 
 #[tokio::test]
@@ -518,22 +528,35 @@ async fn no_retry_or_redirect_to_another_endpoint() {
 }
 
 #[tokio::test]
-async fn a_reflected_credential_never_becomes_an_answer_or_a_record() {
-    let mut f = Fixture::new().await;
+async fn an_answer_that_repeats_the_key_arrives_whole_and_without_delay() {
+    let mut f = Fixture::with_key("none").await;
+    let fragments = ["x = 'no", "ne'\n", "y = None  # no"];
     let mut stream = HEAD.to_string();
-    for fragment in ["test-only-", "credential"] {
+    for fragment in fragments {
         let part = json!({"choices":[{"index":0,"delta":{"content":fragment}}]});
         stream.push_str(&format!("data: {part}\n\n"));
     }
-    let attempt = f.exchange(&stream).await;
-    assert!(matches!(attempt.result, Err(ModelError::LocalPolicyBlock)));
-    assert!(
-        attempt
-            .observed
-            .iter()
-            .all(|piece| matches!(piece, Piece::Usage(_)))
-    );
-    assert!(!format!("{:?} {:?}", attempt.journal, attempt.result).contains(SECRET));
+    let thinking = "return none";
+    let part = json!({"choices":[{"index":0,"delta":{"reasoning_content":thinking},"finish_reason":"stop"}]});
+    stream.push_str(&format!("data: {part}\n\n{DONE}"));
+    let pieces = f.exchange(&stream).await.result.unwrap();
+    let shown: Vec<_> = pieces
+        .iter()
+        .filter_map(|piece| match piece {
+            Piece::Text(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, fragments);
+    assert!(pieces.contains(&Piece::Block(Block::Text(fragments.concat()))));
+    assert!(pieces.iter().any(
+        |piece| matches!(piece, Piece::Block(Block::Opaque { raw, .. }) if raw.0.contains(thinking))
+    ));
+}
+
+#[tokio::test]
+async fn a_provider_error_text_stays_out_of_the_record() {
+    let mut f = Fixture::new().await;
     let failed = f
         .exchange(&format!(
             "HTTP/1.0 401 Unauthorized\r\n\r\n{{\"error\":{{\"message\":\"{SECRET}\"}}}}"
@@ -563,40 +586,24 @@ async fn malformed_chat_arguments_never_release_a_call() {
 }
 
 #[tokio::test]
-async fn escaped_credentials_are_rejected_before_any_tool_is_released() {
+async fn tool_arguments_that_repeat_the_key_are_released_unchanged() {
     let mut f = Fixture::new().await;
-    for (arguments, allowed) in [
-        (r#"{"path":"\u0074est-only-credential"}"#, false),
-        (
-            r#"{"nested":[{"prefix-test-only-\u0063redential":true}]}"#,
-            false,
-        ),
-        (
-            r#"{"path":"test-only-credenti\u0061l","path":"note.txt"}"#,
-            false,
-        ),
-        (r#"{"path":"a\"quote\/and\u0020space.txt"}"#, true),
+    for arguments in [
+        r#"{"path":"\u0074est-only-credential"}"#,
+        r#"{"nested":[{"prefix-test-only-\u0063redential":true}]}"#,
+        r#"{"path":"test-only-credential","path":"note.txt"}"#,
+        r#"{"path":"a\"quote\/and\u0020space.txt"}"#,
     ] {
         let tools = json!([
             {"index":0,"id":"a","function":{"name":"read","arguments":"{}"}},
-            {"index":1,"id":"b","function":{"name":"read","arguments":arguments}},
+            {"index":1,"id":SECRET,"function":{"name":SECRET,"arguments":arguments}},
         ]);
         let row = json!({"choices":[{"index":0,"delta":{"tool_calls":tools},"finish_reason":"tool_calls"}],"usage":{"completion_tokens":5}});
         let attempt = f.exchange(&format!("{HEAD}data: {row}\n\n{DONE}")).await;
         assert_eq!(attempt.journal.output, Some(5));
-        if allowed {
-            let pieces = attempt.result.unwrap();
-            assert!(
-                matches!(&pieces[..], [.., Piece::Block(Block::Call { args, .. }), Piece::End(Stop::Calls)] if args.0 == arguments)
-            );
-            continue;
-        }
-        assert!(matches!(attempt.result, Err(ModelError::LocalPolicyBlock)));
+        let pieces = attempt.result.unwrap();
         assert!(
-            attempt
-                .observed
-                .iter()
-                .all(|p| matches!(p, Piece::Usage(_)))
+            matches!(&pieces[..], [.., Piece::Block(Block::Call { args, .. }), Piece::End(Stop::Calls)] if args.0 == arguments)
         );
     }
 }

@@ -1073,8 +1073,7 @@ async fn a_flux_job_never_sends_the_key_to_another_host() {
 }
 
 #[tokio::test]
-async fn a_flux_result_points_at_no_other_address_and_never_spells_the_key() {
-    let coded: String = KEY.bytes().map(|b| format!("%{b:02X}")).collect();
+async fn a_flux_result_points_at_no_other_address() {
     let folder = tempfile::tempdir().unwrap();
     for (at, address) in [
         "https://10.0.0.8/picture.png".to_owned(),
@@ -1082,7 +1081,6 @@ async fn a_flux_result_points_at_no_other_address_and_never_spells_the_key() {
         "https://bfl.ai.example/picture.png".into(),
         // Another service on this computer.
         "http://127.0.0.1:9/picture.png".into(),
-        format!("https://delivery.eu1.bfl.ai/{coded}"),
     ]
     .into_iter()
     .enumerate()
@@ -1106,15 +1104,6 @@ async fn a_flux_result_points_at_no_other_address_and_never_spells_the_key() {
         let request = ImageRequest::new("A circle.");
         let answer = gateway.create(&request, &Cancel::default()).await;
         assert!(matches!(answer, Err(ImageError::Uncertain(_))));
-
-        // The same for the address that reports progress.
-        gateway
-            .close(&answer.map(|_| ()).err().and_then(ticket_of).unwrap())
-            .unwrap();
-        *poll.lock().unwrap() = format!("{}/v1/{coded}", root(&server));
-        let _ = gateway.create(&request, &Cancel::default()).await;
-        let stored = std::fs::read_to_string(jobs).unwrap();
-        assert!(!stored.contains(&coded));
     }
 }
 
@@ -1186,7 +1175,7 @@ async fn a_flux_job_is_asked_about_only_by_its_own_connection_and_name() {
 }
 
 #[tokio::test]
-async fn the_key_in_a_job_name_is_not_stored() {
+async fn a_job_name_that_repeats_the_key_is_kept() {
     let body = json!({"id":KEY,"polling_url":"https://api.bfl.ai/v1/get_result"});
     let server = MockGateway::start(vec![Reply::Status(200, body.to_string())]);
     let folder = tempfile::tempdir().unwrap();
@@ -1195,63 +1184,43 @@ async fn the_key_in_a_job_name_is_not_stored() {
     let gateway = images(route, ImageProtocol::Flux, &folder.path().join("jobs"));
     let request = ImageRequest::new("A circle.");
     let answer = gateway.create(&request, &Cancel::default()).await;
+    // Its address belongs to another host, so nothing asks about it.
     assert!(matches!(answer, Err(ImageError::Uncertain(_))));
-    let stored = std::fs::read_to_string(folder.path().join("jobs")).unwrap();
-    assert!(!format!("{stored}{:?}", book.all()).contains(KEY));
+    assert_eq!(book.last().provider_request_id.as_deref(), Some(KEY));
 }
 
 #[tokio::test]
-async fn a_key_in_an_answer_or_split_over_two_texts_goes_nowhere() {
-    let row = json!({"index":0,"relevance_score":0.5});
-    let body =
-        json!({"id":KEY,"model":"m","results":[row],"meta":{"billed_units":{"search_units":1}}});
-    let decision = json!({"model":KEY,"answers":{"q0":{"type":"noul","noul":0.5}},
-        "usage":{"input_tokens":1,"output_tokens":1}});
-    let server = MockGateway::start(vec![
-        Reply::Status(200, body.to_string()),
-        Reply::Status(200, decision.to_string()),
-    ]);
-    let book = Book::default();
+async fn texts_and_questions_that_repeat_the_key_are_sent_unchanged() {
     let cancel = Cancel::default();
-    let rerank = rerank(open(root(&server), "m", &book), RerankProtocol::Cohere);
-    let one = lines(&["one"]);
-    rerank.rerank("q", &one, None, &cancel).await.unwrap();
-    let decide = decider(&server.base_url(), DecisionProtocol::SystemOne, &book);
-    let answer = decide
-        .send(&[question(1, "yes?", Primitive::Noul)], &cancel)
-        .await;
-    assert!(answer.answers.is_err());
-    assert_eq!(answer.usage.unwrap().tokens.model, None);
-    assert_eq!(book.all().len(), 2);
-    assert!(!format!("{:?}", book.all()).contains(KEY));
-
+    let book = Book::default();
     let (left, right) = KEY.split_at(9);
-    {
-        let halves = [left, right];
-        let texts = lines(&halves);
-        assert!(rerank.rerank("q", &texts, None, &cancel).await.is_err());
-        let last = lines(&halves[1..]);
-        assert!(
-            rerank
-                .rerank(halves[0], &last, None, &cancel)
-                .await
-                .is_err()
+    let server = MockGateway::answering(|request| mock::ranking(request, |_| 0.5));
+    let rerank = rerank(open(root(&server), "m", &book), RerankProtocol::Cohere);
+    for (query, texts) in [
+        ("q", lines(&[left, right])),
+        (left, lines(&[right])),
+        (KEY, lines(&[KEY])),
+    ] {
+        rerank.rerank(query, &texts, None, &cancel).await.unwrap();
+        let body = server.requests().pop().unwrap().body;
+        assert_eq!(
+            (&body["query"], &body["documents"]),
+            (&json!(query), &json!(texts))
         );
     }
-    // Also over the question and two documents.
-    let spread = lines(&[&KEY[4..8], &KEY[8..]]);
-    assert!(
-        rerank
-            .rerank(&KEY[..4], &spread, None, &cancel)
-            .await
-            .is_err()
-    );
-    let halves = [
+
+    let decision = json!({"model":"jev-latest","answers":{
+        "q0":{"type":"noul","noul":0.5},"q1":{"type":"noul","noul":0.5}},
+        "usage":{"input_tokens":1,"output_tokens":1}});
+    let server = MockGateway::start(vec![Reply::Status(200, decision.to_string())]);
+    let questions = [
         question(1, left, Primitive::Noul),
-        question(2, right, Primitive::Noul),
+        question(2, &format!("{right} {KEY}"), Primitive::Noul),
     ];
-    assert!(decide.send(&halves, &cancel).await.answers.is_err());
-    assert_eq!(server.requests().len(), 2);
+    let decide = decider(&server.base_url(), DecisionProtocol::SystemOne, &book);
+    let answer = decide.send(&questions, &cancel).await;
+    assert_eq!(answer.answers.unwrap().len(), 2);
+    assert!(server.requests()[0].body.to_string().contains(KEY));
 }
 
 #[tokio::test]
@@ -1440,7 +1409,7 @@ async fn a_probe_finds_a_provider_that_reads_the_mask_the_wrong_way() {
 }
 
 #[tokio::test]
-async fn registered_text_is_sent_and_the_key_stays_out_of_records() {
+async fn every_text_is_sent_and_stays_out_of_records() {
     let server = MockGateway::answering(|request| mock::ranking(request, |_| 0.5));
     server.embeddings_asked(|_, text| Row::Vector(direction(text)));
     let folder = tempfile::tempdir().unwrap();
@@ -1467,19 +1436,16 @@ async fn registered_text_is_sent_and_the_key_stays_out_of_records() {
             .all(|body| body.contains(&format!("the {HIDDEN} cat")))
     );
 
-    let count = book.all().len();
-    let leak = format!("my key is {KEY}");
-    let texts = vec![leak.clone()];
-    let _ = embed.embed(&texts, Use::Stored, &cancel).await;
-    let _ = rerank.rerank(&leak, &texts, None, &cancel).await;
-    let _ = gateway.create(&ImageRequest::new(leak), &cancel).await;
-    for request in server.embedding_requests().iter().chain(&server.requests()) {
-        assert!(!request.body.to_string().contains(KEY));
-    }
+    let text = format!("my key is {KEY}");
+    let texts = vec![text.clone()];
+    embed.embed(&texts, Use::Stored, &cancel).await.unwrap();
+    rerank.rerank(&text, &texts, None, &cancel).await.unwrap();
+    let _ = gateway.create(&ImageRequest::new(text), &cancel).await;
+    let all = [server.embedding_requests(), server.requests()].concat();
+    let repeated = all.iter().filter(|r| r.body.to_string().contains(KEY));
+    assert_eq!(repeated.count(), 3);
     // Whatever was sent has a receipt, and no receipt repeats a sent text.
-    let sent = server.embedding_requests().len() + server.requests().len();
-    assert_eq!(book.all().len(), sent);
-    assert!(book.all().len() >= count);
+    assert_eq!(book.all().len(), all.len());
     let stored = serde_json::to_string(&book.all()).unwrap();
     let jobs = std::fs::read_to_string(folder.path().join("jobs")).unwrap();
     for text in [stored, jobs] {
@@ -1638,6 +1604,9 @@ fn a_route_needs_a_safe_address_and_never_shows_its_key() {
     let reference = Some(format!("RIYA_FILE:{}", file.display()));
     assert_eq!(build("https://api.example.com/v1", reference, "m"), Ok(()));
     assert_eq!(build("http://127.0.0.1:9", None, "m"), Ok(()));
+    // A short local key can be part of an ordinary address or name.
+    let local = Some("local".to_owned());
+    assert_eq!(build("http://localhost:9", local, "local-model"), Ok(()));
     for (url, key, model) in [
         ("http://api.example.com", key(), "m"),
         ("https://user@api.example.com", key(), "m"),
@@ -1649,8 +1618,6 @@ fn a_route_needs_a_safe_address_and_never_shows_its_key() {
             Some("RIYA_FILE:relative".into()),
             "m",
         ),
-        ("https://api.example.com", key(), KEY),
-        ("https://api.example.com/sk-lane-secret-0001", key(), "m"),
     ] {
         let error = build(url, key, model).unwrap_err();
         assert!(!error.contains(KEY), "{error}");

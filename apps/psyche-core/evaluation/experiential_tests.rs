@@ -246,13 +246,12 @@ fn an_unnamed_model_cannot_enter_a_paired_suite() {
 }
 
 #[test]
-fn an_answer_cannot_reflect_the_key() {
+fn a_json_answer_cannot_reflect_the_key() {
     let escaped = json!({"answer": [KEY]})
         .to_string()
         .replace("test", "\\u0074est");
     let name = json!({KEY: 1}).to_string().replace("test", "\\u0074est");
     for content in [
-        format!("echo {KEY}"),
         escaped.clone(),
         name,
         format!("```json\u{a0}{escaped}\u{2003}```"),
@@ -265,7 +264,8 @@ fn an_answer_cannot_reflect_the_key() {
 fn content_that_cannot_be_inspected_keeps_only_its_usage() {
     let hidden = json!(KEY).to_string().replace("test", "\\u0074est");
     let repeated = format!(r#"{{"answer":{hidden},"answer":null,"sources":[]}}"#);
-    for content in ["", "unparseable", "{} {}", &repeated] {
+    let echo = format!("echo {KEY}");
+    for content in ["", "unparseable", &echo, "{} {}", &repeated] {
         let done = ask(answer(content)).unwrap();
         assert_eq!((done.content.as_str(), done.tokens), ("", Some(29)));
     }

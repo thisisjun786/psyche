@@ -13,7 +13,7 @@ use psys_outlets::usage::Measurement;
 use psys_types::{At, Format, Usage};
 pub use responses::{recorded_diagnostic, responses_diagnostic};
 pub use riya::{RiyaReceipt, keychain};
-pub(crate) use riya::{check_json, is_reference, load_key};
+pub(crate) use riya::{is_reference, load_key};
 use std::sync::{Arc, Mutex, PoisonError};
 pub use subscription::{
     AuthError, BrowserLogin, DeviceLogin, DevicePrompt, GrokSession, Login, OAuthClient, Provider,

@@ -419,19 +419,26 @@ async fn token_counts_are_required_even_when_unknown_everywhere() {
     }
 }
 
-#[test]
-fn a_key_visible_in_the_route_is_rejected() {
-    let build = |url, model| {
-        JudgmentGateway::new(
-            url,
-            SystemOne,
-            model,
-            Some("hunter2"),
-            2.try_into().unwrap(),
-            false,
-        )
-    };
-    assert!(build("https://gateway.invalid/judge", "Clef").is_ok());
-    assert!(build("https://gateway.invalid/hunter2", "Clef").is_err());
-    assert!(build("https://gateway.invalid/judge", "Clef-hunter2").is_err());
+#[tokio::test]
+async fn a_short_key_that_is_part_of_the_route_changes_nothing() {
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1/systemone", server.local_addr().unwrap());
+    let gateway = JudgmentGateway::new(
+        &url,
+        SystemOne,
+        "fixture-judge",
+        Some("fixture"),
+        2.try_into().unwrap(),
+        false,
+    )
+    .unwrap();
+    let mut asked = question(1, Primitive::Noul);
+    asked.scope.model_path = "fixture-judge".into();
+    asked.prompt = "Is this a fixture?".into();
+    let body = json!({"model":"fixture-judge","usage":{"input_tokens":7,"output_tokens":2},
+        "answers":{"q0":{"type":"noul","noul":0.64}}});
+    let (response, _) = exchange(&gateway, &server, &[asked], 200, body).await;
+    assert!(response.answers.is_ok());
+    let usage = response.usage.unwrap().tokens;
+    assert_eq!(usage.model.as_deref(), Some("fixture-judge"));
 }

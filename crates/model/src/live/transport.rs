@@ -351,9 +351,8 @@ impl Gateway {
         Self::open(format, affinity, (url, &key), recorder, Some(route))
     }
 
-    // Neither the public label nor the URL may hold the key.
     fn chat_route(base: &str, account: String, key: &str) -> Result<Riya, ModelError> {
-        if key.is_empty() || account.contains(key) || base.contains(key) {
+        if key.is_empty() {
             return Err(ModelError::Fatal("Invalid RIYA route".into()));
         }
         Ok(Riya::new(base, account))
@@ -587,19 +586,13 @@ impl Gateway {
             .header("accept", "text/event-stream");
         let (request, decoder) = match (&http.riya, self.format) {
             (Some(_), _) => {
-                let secret = http
-                    .key
-                    .to_str()
-                    .ok()
-                    .and_then(|key| key.strip_prefix("Bearer "))
-                    .ok_or_else(invalid_wire)?;
                 if model.contains(char::is_control) {
                     return Err(ModelError::Fatal("Invalid RIYA request".into()));
                 }
-                let body = chat_body(wire, secret)?;
+                let body = chat_body(wire)?;
                 (
                     request.header("authorization", &http.key).body(body),
-                    Decoder::Chat(Chat::default(), secret.to_owned()),
+                    Decoder::Chat(Chat::default()),
                 )
             }
             (None, Format::Messages) => (
@@ -616,7 +609,7 @@ impl Gateway {
                     .header("session_id", affinity)
                     .header("x-client-request-id", affinity)
                     .body(wire.bytes.clone()),
-                Decoder::Responses(Responses::new(model.clone())),
+                Decoder::Responses(Box::new(Responses::new(model.clone()))),
             ),
         };
         let deadline = tokio::time::Instant::now() + MAX_ATTEMPT;
@@ -689,7 +682,8 @@ impl Gateway {
             }
         };
         let label = served.slot.account.clone();
-        let decoder = Decoder::Responses(Responses::subscription(model, label, served.tag));
+        let decoder =
+            Decoder::Responses(Box::new(Responses::subscription(model, label, served.tag)));
         attempt.served = Some(Serving {
             lane,
             slot: served.slot,
@@ -737,7 +731,7 @@ impl Gateway {
             slots.serve(&model, None, &mut account, &opening).await
         };
         attempt.usage.account = account;
-        let (response, secret) = match reached {
+        let response = match reached {
             Ok(reached) => reached,
             Err(error) => return unanswered(attempt, cancel, error),
         };
@@ -746,7 +740,7 @@ impl Gateway {
             attempt: Some(attempt),
             response: Some(response),
             cancel,
-            decoder: Decoder::Chat(Chat::default(), secret),
+            decoder: Decoder::Chat(Chat::default()),
             incoming: Incoming::Events(Frames::default()),
             pieces: VecDeque::new(),
             pending_error: None,
@@ -784,7 +778,7 @@ fn unanswered<'a>(
     Ok(Box::new(Answer {
         deadline: tokio::time::Instant::now() + MAX_ATTEMPT,
         pieces: VecDeque::from([Piece::Usage(usage.clone())]),
-        decoder: Decoder::Responses(Responses::new(attempt.model.clone())),
+        decoder: Decoder::Responses(Box::new(Responses::new(attempt.model.clone()))),
         incoming: Incoming::Events(Frames::default()),
         attempt: Some(attempt),
         response: None,
@@ -804,7 +798,7 @@ struct Opening<'l, 'g, 'a> {
 }
 
 impl Ask for Opening<'_, '_, '_> {
-    type Answer = (Response, String);
+    type Answer = Response;
 
     fn ask<'a>(&'a self, slot: &'a Arc<Slot>) -> BoxFuture<'a, Result<Self::Answer, Halt>> {
         Box::pin(async {
@@ -822,7 +816,7 @@ impl Ask for Opening<'_, '_, '_> {
                             slot.report(Report::AuthError);
                         }
                     })?;
-                let body = grok_body(self.wire, &secret)?;
+                let body = grok_body(self.wire)?;
                 let request = self
                     .http
                     .client
@@ -833,7 +827,7 @@ impl Ask for Opening<'_, '_, '_> {
                     .body(body);
                 attempt.retry_reason = None;
                 let error = match attempt.dispatch(self.cancel, request).await {
-                    Ok(response) => return Ok((response, secret)),
+                    Ok(response) => return Ok(response),
                     Err(error) => error,
                 };
                 match attempt.trouble.take() {
@@ -998,10 +992,9 @@ impl SendGuard<'_> {
 }
 
 enum Decoder {
-    /// With the credential, which no answer may repeat.
-    Chat(Chat, String),
+    Chat(Chat),
     Messages(Box<Anthropic>),
-    Responses(Responses),
+    Responses(Box<Responses>),
 }
 
 fn json_response(response: &Response) -> bool {
@@ -1048,14 +1041,14 @@ impl Answer<'_> {
             if attempt.served.is_some() {
                 return Err(attempt.premature_end());
             }
-            let Decoder::Chat(chat, secret) = &mut self.decoder else {
+            let Decoder::Chat(chat) = &mut self.decoder else {
                 return Err(malformed());
             };
-            self.pieces = chat.finish(secret, attempt)?.into();
+            self.pieces = chat.finish(attempt)?.into();
             return Ok(());
         }
         let direct = matches!(self.incoming, Incoming::Json(_));
-        if !matches!(self.decoder, Decoder::Chat(..)) {
+        if !matches!(self.decoder, Decoder::Chat(_)) {
             let failed = if direct {
                 #[derive(serde::Deserialize)]
                 struct Body<'a> {
@@ -1086,7 +1079,7 @@ impl Answer<'_> {
             }
         }
         match &mut self.decoder {
-            Decoder::Chat(chat, secret) => {
+            Decoder::Chat(chat) => {
                 let event: Value = serde_json::from_str(raw).map_err(|_| malformed())?;
                 let previous = attempt.usage.clone();
                 let result = if !event["error"].is_null() {
@@ -1098,7 +1091,7 @@ impl Answer<'_> {
                         }
                         // The answer is whole. An error after it, such as one
                         // from the gateway's own bookkeeping, takes nothing back.
-                        _ if chat.answered() => chat.finish(secret, attempt),
+                        _ if chat.answered() => chat.finish(attempt),
                         // The request was accepted and an answer was on its way,
                         // so whatever broke it off may not happen again.
                         _ if error == unexplained(200) && chat.began() => {
@@ -1110,7 +1103,7 @@ impl Answer<'_> {
                 } else {
                     attempt
                         .observe_chat(&event)
-                        .and_then(|()| chat.event(&event, secret))
+                        .and_then(|()| chat.event(&event))
                 };
                 if attempt.usage != previous {
                     self.pieces.push_back(Piece::Usage(attempt.usage.clone()));

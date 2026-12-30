@@ -359,7 +359,8 @@ Each lane follows the same rules.
   route. Without it only a probe can send. A registration that moved to another
   address needs `Registry::reprobe` before these lanes accept it.
 - The host's `Screen` can change or refuse each text. The runtime's screen passes
-  text unchanged. A request that contains this route's own key ends here.
+  text unchanged. No text is searched for the route's key, so a short local key
+  such as `none` stops no ordinary text.
 - `Route::metered` asks the budget before each send. Only a refusal or a failed
   connection counts as free. After a server fault or timeout the amount is
   unknown.

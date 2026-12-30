@@ -424,7 +424,10 @@ fn the_agent_and_its_children_know_where_the_edge_is() {
     for request in &gateway.requests()[..2] {
         let fixed = request["instructions"].as_str().unwrap();
         let fixed = fixed.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(fixed.contains("do not look above the folder"), "{fixed}");
+        assert!(
+            fixed.contains("guides before you change it, including those in its parent folders"),
+            "{fixed}"
+        );
         assert!(fixed.contains("fails in a child"), "{fixed}");
     }
 }

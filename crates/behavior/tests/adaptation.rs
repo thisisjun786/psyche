@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psys_behavior::adaptation::{
-    Case, Content, Core, Correction, Kind, Material, Origin, Rule, Scope, Status, worker_input,
-};
+use psys_behavior::adaptation::{Case, Core, Correction, Kind, Origin, Rule, Scope, Status};
 use psys_outlets::{Owner, outlets::SourceRef};
 
 fn owner() -> Owner {
@@ -233,61 +231,6 @@ fn restored_summaries_cannot_revive_blocked_rules_or_missing_revisions() {
         };
         assert!(!denied.evaluate(next, rule).apply);
     }
-}
-
-#[test]
-fn workers_receive_only_approved_essentials() {
-    let owner = owner();
-    let rule = rule(&owner);
-    let case = Case {
-        scope: rule.scope,
-        id: "third",
-    };
-    let records = [direct(rule, "a"), direct(rule, "b")];
-    let core = Core {
-        decisions: &[(rule, Status::Approved)],
-        ..snapshot(&records)
-    };
-    let item = |id, content| Material {
-        case,
-        source: source(id),
-        content,
-    };
-    let materials = [
-        item("a", Content::RequiredTask("verify totals by noon")),
-        Material {
-            source: SourceRef {
-                id: "a".into(),
-                revision: 2,
-            },
-            ..item("a", Content::RequiredTask("new unapproved revision"))
-        },
-        item("b", Content::RequiredTask("restricted rows")),
-        item("c", Content::OptionalTask("background")),
-        item("d", Content::Private("relationship and private memory")),
-        Material {
-            case: Case {
-                id: "other",
-                ..case
-            },
-            ..item("e", Content::RequiredTask("other case"))
-        },
-    ];
-    let work = core.evaluate(case, rule);
-    assert!(work.apply);
-    let inputs = ["w1", "w2", "w3"].map(|worker| {
-        worker_input(case, worker, &materials, |target, who, src| {
-            case == target && who == worker && who != "w3" && src.revision == 1 && src.id != "b"
-        })
-    });
-    assert_eq!(
-        inputs,
-        [
-            vec!["verify totals by noon"],
-            vec!["verify totals by noon"],
-            vec![]
-        ]
-    );
 }
 
 #[test]

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Find where a person's own words name a detail and where its value ends.
-//! When the end is not certain, ask instead of guessing.
-use super::{ASK, Kind, claims, identifier};
+//! When the end is not certain, report that instead of guessing.
+use super::{Kind, Unclear, claims, identifier};
 use std::ops::Range;
 
 /// Blank out quoted examples, including punctuation that would otherwise
@@ -81,9 +81,9 @@ pub(super) fn quoted_value<'a>(
     plain: &'a str,
     direct: &str,
     span: Range<usize>,
-) -> Result<&'a str, &'static str> {
+) -> Result<&'a str, Unclear> {
     let mut tail = direct[span.end..].chars();
-    tail.next().ok_or(ASK)?;
+    tail.next().ok_or(Unclear)?;
     let rest = tail.as_str();
     let end = sentence_end(rest, 0);
     let clause = rest[..end].trim_end();
@@ -98,7 +98,7 @@ pub(super) fn quoted_value<'a>(
             || !quoted(clause).is_empty()
             || !instructs(connected(clause)))
     {
-        return Err(ASK);
+        return Err(Unclear);
     }
     // A list can also continue after a semicolon or on the next line.
     let next = rest[end..]
@@ -108,7 +108,7 @@ pub(super) fn quoted_value<'a>(
         .find_map(|word| whole(next, word))
         .unwrap_or(next);
     if opens(alternative.trim_start(), 0).is_some() || whole(next, "or").is_some() {
-        return Err(ASK);
+        return Err(Unclear);
     }
     Ok(&plain[span])
 }
@@ -216,7 +216,7 @@ const CONNECTORS: [&str; 13] = [
 ];
 
 fn mark(c: char) -> bool {
-    c.is_whitespace() || ",\u{ff0c}\u{2014}\u{2013}-():;.!?\"".contains(c)
+    c.is_whitespace() || ",\u{ff0c}\u{3002}\u{2014}\u{2013}-():;.!?\"".contains(c)
 }
 
 /// Skip punctuation and words such as "and please".
@@ -563,6 +563,90 @@ fn continues(rest: &str) -> bool {
     next.contains(|c: char| c.is_ascii_digit()) && !next.contains(':')
 }
 
+/// A statement whose value has no certain end, with any alternatives that
+/// continue it in the next sentence, as in `"foo"; or "bar"`.
+pub(super) fn statement(direct: &str, start: usize) -> Range<usize> {
+    let mut end = sentence_end(direct, start);
+    loop {
+        let rest = direct[end..].trim_start_matches(|c: char| {
+            c.is_whitespace() || ".;!?\u{3002}*-+\u{2022}".contains(c)
+        });
+        let next = CONNECTORS
+            .iter()
+            .find_map(|word| whole(rest, word))
+            .unwrap_or(rest)
+            .trim_start();
+        if opens(next, 0).is_none() && whole(rest, "or").is_none() {
+            return start..end;
+        }
+        end = sentence_end(direct, direct.len() - rest.len());
+    }
+}
+
+/// The quotations and codes in a stretch of text. A clock time, a count, a
+/// position and a file name are not codes.
+pub(super) fn codes(plain: &str, direct: &str, span: Range<usize>) -> Vec<String> {
+    let said = &direct[span.clone()];
+    let quotes = quoted(said);
+    let mut found: Vec<String> = quotes
+        .iter()
+        .map(|q| plain[span.start + q.start..span.start + q.end].to_owned())
+        .collect();
+    let words: Vec<&str> = plain[span].split_whitespace().collect();
+    found.extend(
+        (0..words.len())
+            .filter(|&i| !counted(&words, i))
+            .flat_map(|i| words[i].split([',', ';', '(', ')', '"', '\u{3002}']))
+            .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+            .filter(|word| word.contains(|c: char| c.is_ascii_digit()) && !word.contains(':'))
+            .filter(|word| !claims::work(word))
+            .map(str::to_owned),
+    );
+    found
+}
+
+/// Whether a number counts things, as in "3 digits", or gives a position, as in
+/// "line 3" or "the 3rd".
+fn counted(words: &[&str], i: usize) -> bool {
+    let number = words[i].trim_end_matches([',', '.', ';', '!', '?', ')']);
+    let ordinal = ["st", "nd", "rd", "th"]
+        .iter()
+        .find_map(|end| number.strip_suffix(end));
+    if ordinal.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
+        return true;
+    }
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let position = i > 0
+        && matches!(
+            words[i - 1].to_ascii_lowercase().as_str(),
+            "line"
+                | "lines"
+                | "page"
+                | "step"
+                | "column"
+                | "row"
+                | "section"
+                | "chapter"
+                | "version"
+        );
+    // "412 is upstairs" does not count anything.
+    let things = number == words[i]
+        && number.len() < 4
+        && words.get(i + 1).is_some_and(|next| {
+            let next = next.trim_end_matches(|c: char| !c.is_alphanumeric());
+            next.len() > 3
+                && next.ends_with('s')
+                && next.bytes().all(|b| b.is_ascii_lowercase())
+                && !matches!(
+                    next,
+                    "this" | "always" | "perhaps" | "upstairs" | "downstairs"
+                )
+        });
+    position || things
+}
+
 /// A second code that the withheld values do not cover. A clock time is not one.
 pub(super) fn leftover(text: &str, values: &[String]) -> bool {
     let mut text = text.to_owned();
@@ -632,6 +716,22 @@ pub(super) fn owned(lower: &str, at: usize) -> bool {
                 .strip_suffix(owner)
                 .is_some_and(|rest| !rest.ends_with(char::is_alphanumeric))
         })
+}
+
+/// "What is my password?" and "This is my password" put no value before the name.
+pub(super) fn pointer(before: &str) -> bool {
+    let words: Vec<&str> = before.split_whitespace().collect();
+    let asks = |word: Option<&&str>| {
+        word.is_some_and(|w| {
+            matches!(
+                *w,
+                "what" | "where" | "which" | "how" | "who" | "when" | "why"
+            )
+        })
+    };
+    asks(words.first())
+        || asks(words.last())
+        || matches!(words[..], ["this" | "that" | "it" | "here" | "there"])
 }
 
 /// A one-word name such as "code" is also an ordinary word. "My code is slow"
@@ -772,6 +872,9 @@ fn discussed(sentence: &str) -> bool {
             "incorrect",
             "expired",
             "misspelled",
+            "misleading",
+            "nullable",
+            "unique",
             "spelled wrong",
             "too short",
             "too long",
@@ -813,6 +916,119 @@ fn discussed(sentence: &str) -> bool {
         .contains(&state)
 }
 
+/// Whether a statement describes the detail, as in "The password is validated in
+/// auth.rs and the token has 3 parts", and gives no value. `owned` marks
+/// "my password", where more of the words can be the value.
+pub(super) fn described(plain: &str, direct: &str, start: usize, kind: &Kind, owned: bool) -> bool {
+    let end = sentence_end(direct, start);
+    let sentence = &direct[start..end];
+    if !codes(plain, direct, start..end).is_empty() {
+        return false;
+    }
+    let cut = [", ", " and ", " but ", " (", " \u{2014} "]
+        .iter()
+        .filter_map(|mark| sentence.find(mark))
+        .min()
+        .unwrap_or(sentence.len());
+    let (clause, rest) = sentence.split_at(cut);
+    let clause = clause.trim_end_matches(['.', '!', '?', ';', ',', ' ', '\n']);
+    // "password: String,"
+    if matches!(
+        clause,
+        "string" | "&str" | "str" | "bool" | "text" | "varchar" | "int"
+    ) {
+        return true;
+    }
+    if [" it's ", " it is ", " is "]
+        .iter()
+        .any(|verb| rest.contains(verb))
+    {
+        return false;
+    }
+    let noun = kind.name().rsplit(' ').next().unwrap_or_default();
+    if !matches!(kind, Kind::Named(_)) || matches!(noun, "port" | "number" | "phone" | "email") {
+        // Such a value has a digit or an at sign, unless it is spelled out.
+        return !sentence.contains('@') && !spelled(sentence);
+    }
+    if plain[start..].starts_with(char::is_uppercase) {
+        return false;
+    }
+    let mut words = clause.split(' ');
+    let first = words.next().unwrap_or_default();
+    let next = words.next().unwrap_or_default();
+    let state = discussed(first)
+        || matches!(
+            first,
+            "read"
+                | "loaded"
+                | "parsed"
+                | "compared"
+                | "handled"
+                | "displayed"
+                | "shown"
+                | "printed"
+                | "rendered"
+                | "formatted"
+                | "passed"
+                | "sent"
+                | "truncated"
+        );
+    let placed = matches!(
+        next,
+        "in" | "on"
+            | "by"
+            | "with"
+            | "from"
+            | "before"
+            | "after"
+            | "at"
+            | "to"
+            | "as"
+            | "for"
+            | "when"
+            | "if"
+            | "against"
+            | "twice"
+    );
+    discussed(clause)
+        || (state && first != "changed" && placed && (!owned || claims::work(clause)))
+        || (!owned
+            && !next.is_empty()
+            && matches!(
+                first,
+                "a" | "an" | "already" | "always" | "never" | "not" | "too"
+            ))
+}
+
+/// "Four four one seven" is a number too.
+fn spelled(sentence: &str) -> bool {
+    let digit = |word: &&str| {
+        matches!(
+            *word,
+            "zero"
+                | "one"
+                | "two"
+                | "three"
+                | "four"
+                | "five"
+                | "six"
+                | "seven"
+                | "eight"
+                | "nine"
+                | "ten"
+                | "eleven"
+                | "twelve"
+                | "twenty"
+                | "hundred"
+        )
+    };
+    sentence
+        .split(|c: char| !c.is_alphabetic())
+        .filter(digit)
+        .count()
+        > 0
+}
+
 /// Read the value that follows a name. `asked` marks a detail this message
 /// tells us to leave out, so a missing value cannot be ignored.
 pub(super) fn value(
@@ -822,7 +1038,7 @@ pub(super) fn value(
     after: usize,
     kind: &Kind,
     asked: bool,
-) -> Result<Option<String>, &'static str> {
+) -> Result<Option<String>, Unclear> {
     let (joins, start) = separator(lower, after);
     if lower[start..].starts_with("[not kept: ") || lower[after..].starts_with(']') {
         return Ok(None);
@@ -834,21 +1050,26 @@ pub(super) fn value(
     let sentence = &direct[start..end];
     // An unquoted prefix followed by a quoted value is ambiguous too.
     if !quoted(sentence).is_empty() {
-        return Err(ASK);
+        return Err(Unclear);
     }
     let word = token(&plain[..end], start);
     let digits = word.contains(|c: char| c.is_ascii_digit());
     if !matches!(kind, Kind::Named(_)) || !joins {
         if digits {
+            // "The room number is 3 digits long."
+            let words: Vec<&str> = plain[start..end].split_whitespace().collect();
+            if !asked && counted(&words, 0) {
+                return Ok(None);
+            }
             // Do not keep part of a code that has more than one group.
             if continues(&lower[start + word.len()..]) {
-                return Err(ASK);
+                return Err(Unclear);
             }
             return Ok(Some(word.to_owned()));
         }
         let stated = joins && lower[after..].starts_with(|c: char| !hangul(c));
         return if stated && !matches!(kind, Kind::Named(_)) {
-            Err(ASK)
+            Err(Unclear)
         } else {
             Ok(None)
         };
@@ -884,7 +1105,7 @@ pub(super) fn value(
         value = value[..at].trim_end();
     }
     if value.is_empty() {
-        return if asked { Err(ASK) } else { Ok(None) };
+        return if asked { Err(Unclear) } else { Ok(None) };
     }
     let lower = value.to_ascii_lowercase();
     let mixed = [" and ", " but ", " (", " \u{2014} "];
@@ -899,7 +1120,7 @@ pub(super) fn value(
         return if certain {
             Ok(Some(word.to_owned()))
         } else {
-            Err(ASK)
+            Err(Unclear)
         };
     }
     let last = lower.rsplit(' ').next().unwrap_or_default();
@@ -908,7 +1129,7 @@ pub(super) fn value(
         && (matches!(last, "dr" | "mr" | "mrs" | "ms" | "st" | "prof")
             || last.len() == 1 && lower != last)
     {
-        return Err(ASK);
+        return Err(Unclear);
     }
     Ok(Some(value.to_owned()))
 }

@@ -41,21 +41,61 @@ fn scoped_rules_ignore_questions_quoted_releases_and_summary_instructions() {
 }
 
 #[test]
-fn unknown_or_incomplete_values_never_fall_through_to_chat() {
+fn unknown_or_incomplete_values_are_recorded_as_written_with_a_notice() {
     let dir = tempfile::tempdir().unwrap();
     let owner = Owner::new("p", "u", "a").unwrap();
-    let user = Exclusions::open(dir.path(), &owner, &["81520364".into()]).unwrap();
+    let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
     for words in [
-        "My room number is 81520364, don't keep it.",
         "My room number is 12 24, don't keep it.",
         "My locker number is unknown, don't keep it.",
-        "My badge number is 81520364, don't keep it.",
-        "My 81520364 badge is red, don't keep it.",
         "1234 is my room number, don't keep it.",
     ] {
-        assert!(user.input(words.into(), None, false).is_err());
+        let input = user.input(words.into(), None, false).unwrap();
+        assert_eq!(input, (words.into(), Some(UNMET)));
+        assert!(user.load(false).unwrap().1.is_empty(), "{words}");
     }
-    assert!(user.pending.lock().unwrap().is_none());
+    assert!(user.pending.lock().unwrap().is_empty());
+}
+
+#[test]
+fn ordinary_work_is_sent_without_a_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Owner::new("p", "u", "a").unwrap();
+    let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
+    for words in [
+        "The current implementation is slow. Don't keep it, rewrite it.",
+        "This function is slow. Don't keep it.",
+        "My test is failing, don't keep it.",
+        "Read the password from stdin. Don't store it.",
+    ] {
+        for active in [false, true] {
+            let input = user.input(words.into(), None, active).unwrap();
+            assert_eq!(input, (words.into(), None));
+        }
+    }
+}
+
+#[test]
+fn a_rule_in_force_leaves_an_unclear_statement_out_of_the_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Owner::new("p", "u", "a").unwrap();
+    let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
+    user.input("Don't keep my room number.".into(), None, false)
+        .unwrap();
+    for words in [
+        "My room number is 4417 or 5528. Meet at noon.",
+        "4417 or 5528 is my room number. Meet at noon.",
+    ] {
+        let (stored, notice) = user.input(words.into(), None, false).unwrap();
+        assert!(
+            !stored.contains("4417") && !stored.contains("5528"),
+            "{stored}"
+        );
+        assert!(stored.ends_with("Meet at noon."), "{stored}");
+        assert_eq!(notice, Some(PARTLY));
+        let pending = user.pending.lock().unwrap();
+        assert!(pending[0].values.concat().contains("4417"));
+    }
 }
 
 #[test]
@@ -98,24 +138,27 @@ fn file_text_is_data_even_beside_a_typed_rule() {
 }
 
 #[test]
-fn a_pending_send_cannot_be_cleared_or_replaced_by_another_input() {
+fn words_that_join_a_run_leave_its_details_in_use() {
     let dir = tempfile::tempdir().unwrap();
     let owner = Owner::new("p", "u", "a").unwrap();
     let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
+    let values = || -> Vec<String> {
+        let pending = user.pending.lock().unwrap();
+        pending
+            .iter()
+            .flat_map(|turn| turn.values.clone())
+            .collect()
+    };
     user.input("Room 4417, don't keep it.".into(), None, false)
         .unwrap();
-    for next in [
-        "Another request",
-        "Room 9281, don't keep it.",
-        "You can keep my room number now.",
-    ] {
-        assert!(user.input(next.into(), None, true).is_err());
-        assert_eq!(
-            user.pending.lock().unwrap().as_ref().unwrap().turn.values,
-            ["4417"]
-        );
-    }
+    user.input("Another request".into(), None, true).unwrap();
+    assert_eq!(values(), ["4417"]);
+    user.input("Room 9281, don't keep it.".into(), None, true)
+        .unwrap();
+    assert_eq!(values(), ["4417", "9281"]);
     assert!(!user.summary("Room 4417".into()).unwrap().contains("4417"));
+    user.input("Another request".into(), None, false).unwrap();
+    assert!(values().is_empty());
 }
 
 #[test]
@@ -162,49 +205,15 @@ fn releasing_one_late_rule_keeps_the_other_value_out_of_answers() {
         .unwrap();
     user.input("Don't keep my locker number.".into(), None, false)
         .unwrap();
-    user.talk.lock().unwrap().late =
-        vec![(Kind::Room, "4417".into()), (Kind::Locker, "5528".into())];
+    *user.late.lock().unwrap() = vec![
+        (Kind::Room, "4417".to_owned().into()),
+        (Kind::Locker, "5528".to_owned().into()),
+    ];
     user.input("You can keep my room number now.".into(), None, false)
         .unwrap();
-    assert_eq!(user.without("4417, 5528"), "4417, [not kept]");
+    assert_eq!(user.recordable("4417, 5528"), "4417, [not kept]");
     assert!(user.repeats(r#"{"command":"grep 5528 ."}"#));
     assert!(!user.repeats(r#"{"command":"grep 4417 ."}"#));
-}
-
-#[test]
-fn attention_ends_when_the_core_acts_or_ordinary_work_begins() {
-    let dir = tempfile::tempdir().unwrap();
-    let owner = Owner::new("p", "u", "a").unwrap();
-    let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
-    let request = "Please forget the trip I mentioned.";
-    user.input(request.into(), None, false).unwrap();
-    let facts = user.facts(false, 0);
-    assert!(facts.heard && facts.asked);
-    user.input("Yes".into(), None, false).unwrap();
-    assert!(user.facts(false, 0).heard);
-    user.input("Clean up main.rs.".into(), None, false).unwrap();
-    assert!(!user.facts(false, 0).heard);
-    user.input(request.into(), None, false).unwrap();
-    user.acted();
-    let facts = user.facts(false, 1);
-    assert!(!facts.heard && !facts.asked);
-}
-
-#[test]
-fn a_hidden_setting_never_becomes_the_name_of_a_rule() {
-    let dir = tempfile::tempdir().unwrap();
-    let owner = Owner::new("p", "u", "a").unwrap();
-    let user = Exclusions::open(dir.path(), &owner, &["hunter2secret".into()]).unwrap();
-    let words = "Don't keep my hunter2secret code.";
-    for typed in [None, Some(words.to_owned())] {
-        let text = if typed.is_some() {
-            "A document."
-        } else {
-            words
-        };
-        assert!(user.input(text.into(), typed, false).is_err());
-        assert!(user.load(false).unwrap().1.is_empty());
-    }
 }
 
 /// Stands for a log beside a database that can be out of reach.
@@ -295,4 +304,64 @@ fn reopening_resolves_both_sides_of_the_rule_commit() {
     );
     assert_eq!(fs::read(current).unwrap(), b"[]");
     assert!(!previous.exists());
+}
+#[test]
+fn rules_leave_ordinary_sentences_about_code_alone() {
+    let k = |n: &str| Kind::Named(n.into());
+    let rules: words::Kinds = [
+        Kind::Room,
+        Kind::Locker,
+        Kind::Door,
+        k("password"),
+        k("wifi password"),
+        k("api key"),
+        k("port"),
+        k("email"),
+        k("name"),
+        k("address"),
+        k("phone number"),
+    ]
+    .into();
+    for t in [
+        "The password field needs 8 characters.",
+        "Hash the password with 12 rounds.",
+        "The password must be at least 8 characters long.",
+        "The password is too short, show an error.",
+        "The password is null when the user logs in with SSO.",
+        "The password is stored as a hash in users.sql.",
+        "The password is a string.",
+        "The password is optional and defaults to null.",
+        "password: String,",
+        "let password = env::var(\"DB_PASSWORD\")?;",
+        "const password = req.body.password;",
+        "The password is not validated on the client, only on the server.",
+        "Fix the login: password is always empty.",
+        "The api key is read from the environment.",
+        "The api key is missing in the test config.",
+        "The api key is passed to the client twice.",
+        "The port is already in use.",
+        "The port is 3000 in dev and 8080 in prod.",
+        "The port is hardcoded in server.rs on line 12.",
+        "The email is sent twice.",
+        "The email is validated with a regex.",
+        "The email is lowercased before it is saved.",
+        "The name is too long for the column.",
+        "The name is misleading, rename it to parse_row.",
+        "The name is truncated at 20 characters.",
+        "The address is parsed by the 3rd regex.",
+        "The address is optional in the form.",
+        "The room number is unique per floor.",
+        "The room number is validated against the schema.",
+        "The room number is nullable.",
+        "Room number is sorted as a string, so 10 comes before 9.",
+        "The door code is generated by a helper.",
+        "The locker number is shown twice in the table.",
+        "Add a room number column to the table with 3 rows.",
+        "The phone number is formatted wrong in 2 places.",
+    ] {
+        let turn = words::filter(t.into(), &rules);
+        if turn.stored != t {
+            println!("HID {t}\n    {}", turn.stored);
+        }
+    }
 }

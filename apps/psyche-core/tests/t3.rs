@@ -608,23 +608,16 @@ fn an_unfinished_removal_is_reported_without_losing_a_recovered_question() {
 }
 
 #[test]
-fn a_refused_message_tells_the_client_how_to_rephrase_it() {
+fn an_unclear_request_is_sent_and_tells_the_client_how_to_rephrase_it() {
     for mode in ["acp", "mcp"] {
         let root = tempfile::tempdir().unwrap();
-        let server = Gateway::new(vec![]);
+        let server = Gateway::new(vec![text("Noted.")]);
         let mut c = Client::start(root.path(), &server, mode);
         let s = c.open(3, root.path());
-        c.prompt(
-            4,
-            &s,
-            "My locker is 4417 and the combo is 12-34-56, don't keep it.",
-        );
-        let answer = c.next();
-        assert_eq!(answer["id"], 4, "{answer}");
-        let cause = answer["error"]["message"].as_str().unwrap();
-        assert!(cause.contains("Please state one detail"), "{answer}");
-        assert!(!answer.to_string().contains("4417"));
-        assert!(server.requests().is_empty());
+        let words = "My locker is 4417 and the combo is 12-34-56, don't keep it.";
+        c.prompt(4, &s, words);
+        c.finished(4, "To leave a detail out, say");
+        assert!(server.requests()[0].to_string().contains(words));
     }
 }
 

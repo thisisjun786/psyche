@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One reading of "do not keep this" in any wording. The grammar in `words`
 //! follows the exact instructions. When only this reading matches, the core
-//! asks, and it checks the answer for a false promise.
+//! says in a notice that it removed nothing.
 use super::{
     claims::work,
     words::{refers, sentences},

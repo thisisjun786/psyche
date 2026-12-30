@@ -70,9 +70,9 @@ Use --sessions DIR to select the session directory for all session operations.
 The default is PSYCHE_HOME/sessions, with PSYCHE_HOME defaulting to $HOME/.psyche.
 PSYCHE_PRESET selects a bundled agent: coding (default) or companion.
 PSYCHE_PRODUCT selects a trusted product folder in place of both.
-PSYCHE_APPROVALS=workspace runs work in the folder at once and asks before a call
-reaches outside it, sends something out or deletes broadly. That is the default of
-the coding preset. PSYCHE_APPROVALS=every asks before every write and command, which
+PSYCHE_APPROVALS=workspace runs coding work at once, also outside the folder, and
+asks before a command wipes the computer, a home folder or a disk. That is the
+default of the coding preset. PSYCHE_APPROVALS=every asks before every write and command, which
 is the default elsewhere.
 PSYCHE_AGENT selects an agent by file stem (default: first ID in sorted order).
 PSYCHE_WORLD=off and PSYCHE_FEELINGS=off disable those features of a product.

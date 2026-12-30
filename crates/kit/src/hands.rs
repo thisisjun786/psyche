@@ -180,8 +180,8 @@ pub fn gate() -> Gate {
     }))
 }
 
-/// The gate of a running session. With a `workspace`, work and delegation in
-/// that folder run at once. A call that crosses its edge needs an answer to that
+/// The gate of a running session. With a `workspace`, coding work and delegation
+/// run at once. A call that [crosses](Workspace::crossing) needs an answer to that
 /// exact call, and a child, which cannot ask, has to leave it to its parent.
 /// Without one, every write, command and delegation needs an answer.
 pub fn live_gate(
@@ -374,7 +374,7 @@ mod tests {
         }
     }
 
-    const FREE: [(&str, &str); 5] = [
+    const FREE: [(&str, &str); 9] = [
         ("read", r#"{"path":"a"}"#),
         ("write", r#"{"path":"a","content":"b"}"#),
         (
@@ -382,13 +382,15 @@ mod tests {
             r#"{"path":"a","edits":[{"oldText":"a","newText":"b"}]}"#,
         ),
         ("shell", r#"{"command":"cargo test"}"#),
-        ("delegate", r#"{"name":"a","task":"b"}"#),
-    ];
-    const CROSSING: [(&str, &str); 5] = [
         ("read", r#"{"path":"/etc/hosts"}"#),
         ("write", r#"{"path":"../a","content":"b"}"#),
         ("shell", r#"{"command":"git push"}"#),
         ("shell", r#"{"command":"rm -rf ."}"#),
+        ("delegate", r#"{"name":"a","task":"b"}"#),
+    ];
+    const CROSSING: [(&str, &str); 3] = [
+        ("shell", r#"{"command":"rm -rf /"}"#),
+        ("shell", r#"{"command":"rm -rf ~"}"#),
         ("remember", r#"{"quote":"a"}"#),
     ];
 
@@ -468,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn a_child_works_in_the_folder_and_cannot_cross_its_edge() {
+    fn a_child_codes_as_freely_as_its_parent_and_cannot_wipe() {
         let temp = tempfile::tempdir().unwrap();
         let (parent, child) = (crate::fixture::key("parent"), crate::fixture::key("child"));
         let workspace = Workspace::at(temp.path()).unwrap();
@@ -480,12 +482,12 @@ mod tests {
             Some(workspace),
         );
         let decide = |call| gate.decide_child(&parent, &child, RunId(1), call);
-        for (tool, args) in &FREE[..4] {
+        for (tool, args) in &FREE[..8] {
             assert!(matches!(decide(call(tool, args)), Decision::Allowed(_)));
         }
         // Children never delegate.
         assert!(matches!(
-            decide(call(FREE[4].0, FREE[4].1)),
+            decide(call(FREE[8].0, FREE[8].1)),
             Decision::Denied
         ));
         for (tool, args) in CROSSING {

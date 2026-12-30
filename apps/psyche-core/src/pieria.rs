@@ -102,7 +102,7 @@ impl Switches {
 pub(crate) enum Approvals {
     /// Every write, command and delegation.
     Every,
-    /// Only calls that cross the edge of the working folder.
+    /// Only a wipe of the computer or a home folder, and engine actions.
     Workspace,
 }
 

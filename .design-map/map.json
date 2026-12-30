@@ -1111,6 +1111,14 @@
           "line": "Messages, Responses and Chat mark tool results as data only. Escape both literal markers on the wire and keep the journal unchanged."
         },
         {
+          "name": "Optional tool arguments",
+          "line": "Responses tools say strict false. The provider's own default can make a model fill every optional argument."
+        },
+        {
+          "name": "Repeated tool failures",
+          "line": "After three failing rounds of one tool, a note suggests another approach. On by default. It never ends a run, and a host can turn it off."
+        },
+        {
           "name": "단일 실행 경로",
           "line": "에이전트의 실행은 모두 이카루스를 거치고, 코어는 권한과 저널 기록을 확인한다."
         },

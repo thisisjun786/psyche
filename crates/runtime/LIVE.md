@@ -62,18 +62,22 @@ delegations that request them explicitly. The default allows all otherwise
 eligible tools. Reopening can restrict the recorded grant further. It
 cannot expand it.
 
+By default, three failing rounds of one tool in a row add a note to the next
+request that suggests another approach. The note never causes a request, ends
+a run or blocks a call. A success of that tool or an added note restarts the
+count. Refused permissions and unknown outcomes do not count. Set
+`parts.guards` to `None` to turn this off.
+
 Set `parts.guards` to a `WorkGuards` for unattended work. It names the tools
-that change files and the tools that can run the result. Three failing rounds
-of one tool in a row add a note to the next request that suggests another
-approach. With `verify`, an answer that follows an edit without a later
-successful run continues the same run once, with a note asking for a check.
-A shell `command` counts as an edit when it plainly writes files. It is no
-check when it only reads them, as `ls`, `cat` or `git status` do. Any command
-the runtime does not recognise counts as a check.
-Another such note requires a successful run first. The runtime skips it when
-fewer than four turns remain or the grant lacks a running tool. Set `verify`
-only when those tools need no further approval. Both notes are recorded and
-appended, so earlier request bytes stay the same. The default is `None`.
+that change files and the tools that can run the result. With `verify`, an
+answer that follows an edit without a later successful run continues the same
+run once, with a note asking for a check. A shell `command` counts as an edit
+when it plainly writes files. It is no check when it only reads them, as `ls`,
+`cat` or `git status` do. Any command the runtime does not recognise counts as
+a check. Another such note requires a successful run first. The runtime skips
+it when fewer than four turns remain or the grant lacks a running tool. Set
+`verify` only when those tools need no further approval. Both notes are
+recorded and appended, so earlier request bytes stay the same.
 
 The parent syncs the child key before launch. Several children can run
 together. Each records its end before the parent delivers the result once.

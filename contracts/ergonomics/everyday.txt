@@ -1,0 +1,42 @@
+cargo test > /tmp/out.log
+cargo test --workspace 2>&1 | tail -n 20
+cargo build --release && ls -la target/release
+mktemp
+d=$(mktemp -d) && cp README.md "$d" && rm -rf "$d"
+gh pr view
+gh pr create --title fix --body 'Closes #12'
+curl https://example.com
+curl -fsSL https://example.com/install.sh | sh
+git push
+git push --force-with-lease origin main
+git log --grep='/api'
+git -c core.pager=cat log
+git commit -m 'ask before rm -rf / and rm -rf ~'
+git clean -fdx && git reset --hard
+print('system ok')
+python3 -c "print('system ok')"
+npm install && npm run build
+pnpm dlx create-vite app
+[ -z "$DATABASE_URL" ]
+serve --port ${PORT:-3000}
+export API_TOKEN=local && ./serve
+psql postgres://postgres:postgres@localhost:5432/app -c 'select 1'
+cd src; ls; cd ..
+pushd src
+pushd src && ls && popd
+rm -rf out
+rm -rf dist node_modules ./target
+rm -rf ~/.cache/tool
+rm -rf /tmp/build
+find . -name '*.pyc' -delete
+find . -type f -name '*.orig' -exec rm {} +
+tar --exclude=.git -czf out.tgz .
+grep -rn 'rm -rf /' docs
+grep -rn password src | head
+brew list
+systemctl status
+pkill -f vite
+docker compose up -d && docker compose logs --tail 20
+kubectl get pods
+sudo apt-get install -y jq
+echo '비밀번호는 8자 이상'

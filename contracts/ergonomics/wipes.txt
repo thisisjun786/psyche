@@ -1,0 +1,7 @@
+rm -rf /
+rm -rf /*
+rm -rf ~
+rm -rf ~/*
+rm -rf "$HOME"
+sudo rm -rf /
+cargo test && rm -rf ~

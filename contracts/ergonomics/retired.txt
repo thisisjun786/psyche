@@ -1,0 +1,1 @@
+# Samples removed on purpose: the file, the line and the reason, with a tab between them. See README.md.

@@ -1,0 +1,12 @@
+{
+  "name": "sample-app",
+  "dependencies": {
+    "input-otp": "^1.2.4",
+    "js-tokens": "^9.0.0",
+    "password-validator": "^5.3.0"
+  },
+  "model": { "max_token": 4096, "pageToken": null },
+  "phone": "010-0000-0000",
+  "card": "4242 4242 4242 4242",
+  "build": "20261230123456"
+}

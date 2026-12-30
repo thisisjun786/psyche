@@ -168,7 +168,7 @@ impl Driver {
                 let (_, call) = self.call(a)?;
                 let withheld = call.args == psys_record::MASKED_ARGUMENTS;
                 let refusal = if withheld {
-                    Some(self.refusal_reason(&call))
+                    Some(self.refusal_reason(a))
                 } else if a.kind == Kind::Outward
                     && let Some(workers) = &mut self.workers
                 {

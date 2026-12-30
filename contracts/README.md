@@ -15,7 +15,7 @@ Cross-module schemas, data formats, and versions owned by the `contracts` produc
 - `module-graph.json`: machine-readable DAG of product modules and their allowed dependencies (`python3 scripts/ci/check_module_graph.py`).
 - [`outlets.json`](outlets.json): every Outlet a Plug can stand in, with its fields, limits and fallback. It is written by [`psys-outlets`](../crates/outlets/README.md#compare-contracts), so change the code and not the file.
 - `models/efforts.json` defines the shared reasoning-effort vocabulary.
-- [`crates/masking/`](../crates/masking/README.md) holds the `psys-masking` crate and its test inputs.
+- [`crates/masking/`](../crates/masking/README.md) holds the `psys-masking` crate, the default text policy.
 
 ## Verification
 

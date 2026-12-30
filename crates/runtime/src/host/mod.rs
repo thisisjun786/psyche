@@ -12,8 +12,6 @@ use psys_outlets::{
     outlets::SourceRef,
 };
 
-use psys_types::{ModelError, Request, Wire};
-
 /// The screen for embedding, reranking and image requests. Automatic masking is
 /// off, so every text passes unchanged and `_hidden` has no effect.
 #[must_use]
@@ -30,29 +28,6 @@ impl psys_outlets::Screen for PassThrough {
 
     fn holds(&self, _: &str) -> bool {
         false
-    }
-}
-
-impl outbound::Privacy<'_> {
-    /// A failure before encoding belongs to the local checker. Preserve the
-    /// adapter's own classification once it has received a safe request.
-    pub(crate) fn checked_wire(
-        &self,
-        request: &mut Request,
-        encode: impl FnOnce(&Request) -> Result<Wire, ModelError>,
-    ) -> Result<Wire, ModelError> {
-        let mut checked = false;
-        self.wire(request, |safe| {
-            checked = true;
-            encode(safe)
-        })
-        .map_err(|error| {
-            if checked {
-                error
-            } else {
-                ModelError::LocalPolicyBlock
-            }
-        })
     }
 }
 

@@ -134,12 +134,6 @@ impl Driver {
             .await?
             .with_hidden(parts.hidden.clone())
             .with_arrival(app.arrival());
-        crate::host::session::SessionOutlets {
-            session: &mut session,
-            plugs: &parts.plugs,
-            cancel: &cancel,
-        }
-        .validate_names()?;
         let opened = session.read().len() as u64;
         let items = session.items()?.to_vec();
         let limits = opening.grant.limits.clone();
@@ -230,24 +224,16 @@ impl Driver {
             if how == How::Resume {
                 return Err(Error::Missing);
             }
-            let fixed = session.stored_text(&opening.fixed);
-            let tail = session.stored_text(&opening.tail);
-            caller = [fixed.len(), tail.len()];
+            caller = [opening.fixed.len(), opening.tail.len()];
             let batch = match creation {
                 Some(entries) => entries,
                 None => opening_batch(&key, &parts.plugs, &cancel, opening).await?,
             };
-            if let Some(Entry::Opened(saved)) = batch.first() {
-                let full_fixed = session.stored_text(&saved.fixed);
-                let full_tail = session.stored_text(&saved.tail);
-                // A masked span can straddle the caller/plug boundary.
-                // Never treat bytes from the plug as shared instructions.
-                if !full_fixed.starts_with(&fixed) || !full_tail.starts_with(&tail) {
-                    return Err(Error::Invalid("ambiguous instruction boundary"));
-                }
-                if full_fixed != fixed || full_tail != tail {
-                    caller_bytes = Some(caller);
-                }
+            // Plugs append their instructions after the caller's own.
+            if let Some(Entry::Opened(saved)) = batch.first()
+                && [saved.fixed.len(), saved.tail.len()] != caller
+            {
+                caller_bytes = Some(caller);
             }
             session.record_batch(batch).await?;
         }
@@ -296,7 +282,7 @@ impl Driver {
                 }
                 _ => None,
             }),
-            masked: Default::default(),
+            refused: Default::default(),
             allowed: Default::default(),
             projector: Default::default(),
             // Opening publishes the entire history once, including any stop
@@ -350,9 +336,7 @@ impl Driver {
     }
     pub(super) fn publish_open(&mut self) -> Result<usize, Error> {
         let items = self.session.items()?;
-        let history = self
-            .projector
-            .advance(items, self.session.read(), self.caller);
+        let history = self.projector.advance(items, self.session.read());
         let start = history
             .iter()
             .take_while(|e| e.seq.is_some_and(|n| n <= self.opened))

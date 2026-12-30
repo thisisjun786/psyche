@@ -210,7 +210,7 @@ async fn tool_and_response_schemas_can_declare_credential_fields_byte_for_byte()
 }
 
 #[tokio::test]
-async fn schema_values_are_sent_as_written_unless_a_key_repeats() {
+async fn schemas_are_sent_as_written() {
     for schema in [
         r#"{"properties":{"password":{"type":"string","default":"spring882"}}}"#,
         r#"{"properties":{"password":{"anyOf":[{"const":"spring882"}]}}}"#,
@@ -230,22 +230,13 @@ async fn schema_values_are_sent_as_written_unless_a_key_repeats() {
             .with_hidden(vec!["violet meadow".into()])
             .private(run, None, &Cancel::default())
             .await;
-        if schema.contains(r"pass\u0077ord") {
-            // A repeated key hides one of its values from every reader.
-            model.check(0);
-            assert_eq!(result.end, PrivateEnd::LocalPolicyBlock);
-        } else {
-            assert!(!matches!(result.end, PrivateEnd::LocalPolicyBlock));
-            assert!(
-                model.requests.lock().unwrap()[0]
-                    .shape
-                    .as_ref()
-                    .unwrap()
-                    .schema
-                    .0
-                    == schema
-            );
-        }
+        assert!(!matches!(result.end, PrivateEnd::LocalPolicyBlock));
+        let sends = model.sends.lock().unwrap();
+        assert!(
+            std::str::from_utf8(&sends[0].bytes)
+                .unwrap()
+                .contains(schema)
+        );
     }
 }
 

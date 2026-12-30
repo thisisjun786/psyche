@@ -28,7 +28,6 @@ use psys_outlets::{
 use tokio::time::{Instant, sleep};
 
 pub struct PrivateHost {
-    hidden: Arc<[String]>,
     model: Arc<dyn Model>,
     max_output: u32,
     priority: Arc<Priority>,
@@ -49,7 +48,6 @@ impl PrivateHost {
     pub fn new(model: Arc<dyn Model>, max_output: u32) -> Self {
         Self {
             model,
-            hidden: Arc::default(),
             max_output,
             priority: Arc::default(),
             sources: None,
@@ -59,9 +57,9 @@ impl PrivateHost {
         }
     }
 
-    /// Apply the product's hidden literals to private requests as well.
-    pub fn with_hidden(mut self, hidden: Vec<String>) -> Self {
-        self.hidden = hidden.into();
+    /// Accepted for callers. These values change nothing while automatic
+    /// masking is off by default.
+    pub fn with_hidden(self, _hidden: Vec<String>) -> Self {
         self
     }
 
@@ -78,7 +76,7 @@ impl PrivateHost {
     }
 
     /// Send runs of this kind over their own connection. They keep this
-    /// host's priority, sources, hidden values and receipts.
+    /// host's priority, sources and receipts.
     pub fn with_route(mut self, call: CallKind, source: Arc<dyn MeasuredModel>) -> Self {
         let model: Arc<dyn Model> = source.clone();
         self.routes.insert(call, Route { model, source });
@@ -100,7 +98,6 @@ impl PrivateHost {
     pub fn guarded(&self, seat: Arc<dyn Commit>, sources: Vec<SourceRef>) -> Self {
         Self {
             model: self.model.clone(),
-            hidden: self.hidden.clone(),
             max_output: self.max_output,
             priority: self.priority.clone(),
             sources: Some((seat, sources)),
@@ -189,7 +186,7 @@ impl PrivateHost {
                     }
                     let result = stream::answer(
                         model.as_ref(),
-                        &mut request,
+                        &request,
                         &mut wire,
                         control,
                         usage,
@@ -301,7 +298,6 @@ fn user(text: String) -> Message {
 }
 
 struct Control<'a> {
-    hidden: &'a [String],
     direct: bool,
     caller: &'a Cancel,
     admission: Admission<'a>,
@@ -386,7 +382,6 @@ impl PrivateHost {
                 };
             };
             let control = Control {
-                hidden: &self.hidden,
                 direct: driver_start.is_none(),
                 caller: cancel,
                 admission,

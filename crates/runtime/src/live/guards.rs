@@ -53,7 +53,9 @@ struct Progress {
 }
 
 impl Progress {
-    fn read(items: &[Item], run: RunId, guards: &WorkGuards, check: &str, pivot: &str) -> Self {
+    /// `guards` also follows whether the work was checked. Without them no
+    /// command is read, since only the end of a run needs that.
+    fn read(items: &[Item], run: RunId, guards: Option<&WorkGuards>) -> Self {
         let mut state = Self::default();
         let mut calls = HashMap::new();
         for item in items.iter().filter(|item| item.run == run) {
@@ -70,17 +72,25 @@ impl Progress {
                         state.settled(tool, args, round, *how, guards);
                     }
                 }
-                Entry::Note(name, _) if name == check => state.reminded = true,
-                Entry::Note(name, _) if name == pivot => state.failing.clear(),
+                Entry::Note(name, _) if name == CHECK => state.reminded = true,
+                Entry::Note(name, _) if name == PIVOT => state.failing.clear(),
                 _ => {}
             }
         }
         state
     }
 
-    fn settled(&mut self, tool: &str, args: &str, round: u64, how: Outcome, guards: &WorkGuards) {
+    fn settled(
+        &mut self,
+        tool: &str,
+        args: &str,
+        round: u64,
+        how: Outcome,
+        guards: Option<&WorkGuards>,
+    ) {
         if how == Outcome::Done {
             self.failing.remove(tool);
+            let Some(guards) = guards else { return };
             if (guards.edits)(tool) {
                 self.unchecked = true;
             } else if (guards.runs)(tool) {
@@ -135,23 +145,13 @@ fn reminder(name: &str, text: String) -> Entry {
 }
 
 impl Driver {
-    fn progress(&self, guards: &WorkGuards) -> Result<Progress, Error> {
-        // The journal masks names too. Compare what it would have stored.
-        Ok(Progress::read(
-            self.session.items()?,
-            self.session.run(),
-            guards,
-            &self.session.stored_text(CHECK),
-            &self.session.stored_text(PIVOT),
-        ))
-    }
-
     /// Joins a request that is already due. It never causes one.
     pub(super) fn pivot(&self) -> Result<Option<Entry>, Error> {
-        let Some(guards) = &self.app.parts.guards else {
+        if self.app.parts.guards.is_none() {
             return Ok(None);
-        };
-        Ok(self.progress(guards)?.stuck().map(|tool| {
+        }
+        let progress = Progress::read(self.session.items()?, self.session.run(), None);
+        Ok(progress.stuck().map(|tool| {
             reminder(
                 PIVOT,
                 format!(
@@ -186,7 +186,7 @@ impl Driver {
         {
             return Ok(None);
         }
-        let progress = self.progress(guards)?;
+        let progress = Progress::read(items, self.session.run(), Some(guards));
         Ok((progress.unchecked && !progress.reminded)
             .then(|| reminder(CHECK, CHECK_TEXT.to_owned())))
     }

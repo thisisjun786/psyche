@@ -221,9 +221,6 @@ impl Workers {
         receipt: Launched,
     ) -> Result<(), super::Error> {
         let marker = format!("survivor {index}");
-        if session.stored_text(&marker) != marker {
-            return Err(super::Error::Failure(UNCONFIRMED.into()));
-        }
         session.note(&marker).await?;
         self.descendants.push(receipt);
         Ok(())
@@ -261,7 +258,7 @@ impl Workers {
             let identity = &self.uncertain[i];
             let (gone, output) = stop_with_output(&*self.tools, identity).await;
             // The second handle can return more bytes for this same launch.
-            // Join them before masking, including across the handle boundary.
+            // Join them across the handle boundary.
             if let Some((_, _, result)) = self
                 .stopped
                 .iter_mut()
@@ -417,8 +414,7 @@ pub(super) async fn save_output(
     text: &str,
 ) -> Result<(), StoreError> {
     if !text.is_empty() {
-        let fragment = session.stored_fragment(text);
-        session.note(&format!("cut-output {id} {fragment}")).await?;
+        session.note(&format!("cut-output {id} {text}")).await?;
     }
     Ok(())
 }

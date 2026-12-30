@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One model send. Only a matching terminal piece makes its blocks replayable.
-use super::refusal::{MaskedCall, mask_fields};
-use crate::host::outbound::Privacy;
 use psys_outlets::model::{Diagnostic, Model};
 use psys_outlets::usage;
 use psys_types::{
@@ -11,11 +9,13 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::time::sleep;
 
+/// A host replaced the arguments, or a withdrawal erased them.
+pub(super) const WITHHELD: &str = "withheld arguments";
+
 pub(super) struct Attempt {
     pub health: crate::RunHealth,
     pub model: Arc<dyn Model>,
     pub request: Request,
-    pub hidden: Vec<String>,
     pub format: Format,
     pub reset: Option<Reset>,
     pub number: u64,
@@ -27,11 +27,13 @@ pub(super) struct Attempt {
 }
 
 pub(super) struct Report {
-    pub masked: Vec<(usize, MaskedCall)>,
+    /// Calls the driver must refuse, by their position among the calls, and
+    /// why. The reason never quotes the arguments.
+    pub refused: Vec<(usize, &'static str)>,
     pub receipt: Option<Receipt>,
     pub answer: Answer,
     pub text: String,
-    /// Masked text already delivered, or None if no text delta arrived.
+    /// Text already delivered, or None if no text delta arrived.
     pub shown: Option<String>,
     pub error: Option<ModelError>,
     /// The fixed text the model gave for this error, if it knows one.
@@ -48,7 +50,7 @@ pub(super) fn now_ms() -> u64 {
 impl Attempt {
     pub async fn send(mut self, cancel: Cancel, mut preview: impl FnMut(String) + Send) -> Report {
         let mut report = Report {
-            masked: vec![],
+            refused: vec![],
             receipt: None,
             answer: Answer {
                 blocks: vec![],
@@ -64,10 +66,11 @@ impl Attempt {
             report.error = Some(ModelError::Cancelled);
             return report;
         }
-        let privacy = Privacy(&self.hidden);
-        let wire = match privacy.checked_wire(&mut self.request, |request| {
-            self.model.wire_after(request, self.breakpoint.as_ref())
-        }) {
+        crate::host::outbound::drop_private_items(&mut self.request);
+        let wire = match self
+            .model
+            .wire_after(&self.request, self.breakpoint.as_ref())
+        {
             Ok(wire) => wire,
             Err(error) => {
                 report.error = Some(error);
@@ -161,23 +164,15 @@ impl Attempt {
             counts,
             self.previous.as_ref(),
         ));
-        // Mask editable fields before checking immutable metadata. The journal
-        // then checks the exact representation used for dispatch and revival.
-        let blocks = &mut report.answer.blocks;
-        if mask_fields(blocks, &self.hidden, &mut report.masked).is_none()
-            || privacy.received(blocks).is_err()
-        {
-            blocks.clear();
-            report.error = Some(ModelError::LocalPolicyBlock);
-            return report;
-        }
-        report.text = visible(blocks, deltas);
-        let Some((answer, _)) = psys_record::mask_answer(&report.answer, &self.hidden) else {
+        report.text = visible(&mut report.answer.blocks, deltas);
+        // The journal decides which calls it can hold as proposed.
+        let Some((answer, blocked)) = psys_record::mask_answer(&report.answer, &[]) else {
             report.answer.blocks.clear();
             report.text.clear();
             report.error = Some(ModelError::LocalPolicyBlock);
             return report;
         };
+        report.refused = refusals(&report.answer.blocks, &blocked);
         report.answer = answer;
         let calls = report
             .answer
@@ -185,7 +180,7 @@ impl Attempt {
             .iter()
             .any(|b| matches!(b, Block::Call { .. }));
         report.error = match result {
-            Err(error) => Some(privacy.error(error)),
+            Err(error) => Some(error),
             Ok(_) if cancel.is_cancelled() => Some(ModelError::Cancelled),
             Ok(Stop::CutOff) => {
                 report.answer.end = Some(Stop::CutOff);
@@ -204,6 +199,31 @@ impl Attempt {
         };
         report
     }
+}
+
+/// Count calls, not blocks. `blocked` holds block positions.
+fn refusals(blocks: &[Block], blocked: &[usize]) -> Vec<(usize, &'static str)> {
+    let calls = blocks.iter().enumerate().filter_map(|(at, block)| {
+        let Block::Call { args, .. } = block else {
+            return None;
+        };
+        Some((at, args))
+    });
+    calls
+        .enumerate()
+        .filter(|(_, (at, _))| blocked.contains(at))
+        .map(|(offset, (_, args))| {
+            let withheld = args.0 == psys_record::MASKED_ARGUMENTS;
+            (
+                offset,
+                if withheld {
+                    WITHHELD
+                } else {
+                    "invalid argument JSON"
+                },
+            )
+        })
+        .collect()
 }
 
 // Responses may carry the finished text inside a signed item. Preserve that

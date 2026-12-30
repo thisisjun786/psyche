@@ -1084,7 +1084,6 @@ fn live_over(feed: &Feed, opened: u64, start: usize) -> Live {
     Live {
         health: crate::RunHealth::new([]),
         workers: Arc::default(),
-        hidden: Default::default(),
         tx: tokio::sync::mpsc::unbounded_channel().0,
         slots: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
         stop: Default::default(),

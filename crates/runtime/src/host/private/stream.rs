@@ -3,7 +3,6 @@ use psys_outlets::model::*;
 use std::sync::atomic::Ordering;
 
 use super::Control;
-use crate::host::outbound::Privacy;
 
 pub(super) enum Reply {
     Unreadable,
@@ -13,7 +12,7 @@ pub(super) enum Reply {
 
 pub(super) async fn answer(
     model: &dyn Model,
-    request: &mut Request,
+    request: &Request,
     wire: &mut Option<Wire>,
     control: &Control<'_>,
     usage: &mut Vec<Usage>,
@@ -26,9 +25,7 @@ pub(super) async fn answer(
     let new_request = wire.is_none();
     let wire = match wire {
         Some(wire) => wire,
-        None => {
-            wire.insert(Privacy(control.hidden).checked_wire(request, |safe| model.wire(safe))?)
-        }
+        None => wire.insert(model.wire(request)?),
     };
     if control.stopped().is_some() {
         return Err(ModelError::Cancelled);
@@ -68,7 +65,7 @@ pub(super) async fn answer(
         && result
             .as_ref()
             .is_err_and(|error| psys_outlets::usage::declined(error, &attempt.counts));
-    result.map_err(|error| Privacy(control.hidden).error(error))
+    result
 }
 
 // The stream drops first, so even a cancelled send has its final measurement.

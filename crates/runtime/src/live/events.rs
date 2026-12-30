@@ -121,7 +121,6 @@ struct RunState {
     kinds: Vec<Kind>,
     unread: Vec<(psys_types::MessageId, psys_types::Delivery)>,
     placed: std::collections::HashSet<psys_types::MessageId>,
-    hidden: std::collections::HashSet<QuestionId>,
     publication: Option<super::Publication>,
 }
 
@@ -134,7 +133,7 @@ impl RunState {
             .map_or(0, |item| item.seq)
     }
 
-    fn started(&self, items: &[Item], id: u64, rev: u64, caller: [usize; 2]) -> Option<EventKind> {
+    fn started(&self, items: &[Item], id: u64, rev: u64) -> Option<EventKind> {
         let index = usize::try_from(id).ok()?;
         let &(item_index, block_index) = self.calls.get(index)?;
         let item = items.get(item_index)?;
@@ -159,9 +158,6 @@ impl RunState {
             tool: tool.clone(),
             args: args.0.clone(),
         };
-        if psys_record::copies_private_context(&items[..item_index], caller, call_id, &call) {
-            return None;
-        }
         Some(EventKind::ToolStarted {
             call_id: call_id.clone(),
             call,
@@ -179,12 +175,7 @@ pub(super) struct Projector {
 }
 
 impl Projector {
-    pub(super) fn advance(
-        &mut self,
-        items: &[Item],
-        lines: &[psys_types::Json],
-        caller: [usize; 2],
-    ) -> Vec<Event> {
+    pub(super) fn advance(&mut self, items: &[Item], lines: &[psys_types::Json]) -> Vec<Event> {
         for (index, line) in lines.iter().enumerate().skip(self.seen_lines) {
             if let Some((run, decision)) = super::Publication::read(index, line) {
                 self.runs.entry(run).or_default().publication = Some(decision);
@@ -245,7 +236,7 @@ impl Projector {
                     kind,
                 })
             };
-            // Only record's complete, masked results are safe to show.
+            // Only record's complete results are safe to show.
             let mut result = |id: &str, text: &str, how| {
                 emit(EventKind::ToolOutput {
                     call_id: id.into(),
@@ -277,7 +268,7 @@ impl Projector {
                     }
                 }
                 Entry::Loop(Input::Allowed { id, rev }) => {
-                    if let Some(start) = run.started(items, *id, *rev, caller) {
+                    if let Some(start) = run.started(items, *id, *rev) {
                         emit(start);
                     }
                 }
@@ -287,17 +278,6 @@ impl Projector {
                     call_id,
                     call,
                 } => {
-                    // A journal can predate the check at judgment. Never
-                    // publish the old question, even to a replay subscriber.
-                    if psys_record::copies_private_context(
-                        &items[..item_index],
-                        caller,
-                        call_id,
-                        call,
-                    ) {
-                        run.hidden.insert(*id);
-                        continue;
-                    }
                     let proposed = run.proposed(items, call.act.id);
                     emit(EventKind::Question {
                         id: *id,
@@ -307,7 +287,7 @@ impl Projector {
                         reason: Reason::for_question(&items[..item_index], item.run, *why, call),
                     });
                 }
-                Entry::QuestionClosed { id, yes } if !run.hidden.remove(id) => {
+                Entry::QuestionClosed { id, yes } => {
                     emit(EventKind::QuestionClosed { id: *id, yes: *yes })
                 }
                 Entry::ToolResult { id, text, how, .. } | Entry::LateTool { id, text, how, .. } => {
@@ -352,7 +332,7 @@ impl Projector {
 
 #[cfg(test)]
 pub(super) fn project(items: &[Item], lines: &[psys_types::Json]) -> Vec<Event> {
-    Projector::default().advance(items, lines, [0, 0])
+    Projector::default().advance(items, lines)
 }
 
 #[cfg(test)]
@@ -463,7 +443,6 @@ mod tests {
         let live = Live {
             health: crate::RunHealth::new([]),
             workers: std::sync::Arc::default(),
-            hidden: Default::default(),
             tx: mpsc::unbounded_channel().0,
             slots: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
             stop: Default::default(),

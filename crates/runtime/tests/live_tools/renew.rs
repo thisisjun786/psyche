@@ -255,9 +255,18 @@ async fn a_deferred_send_does_not_hold_back_its_approved_sibling_after_recovery(
         assert_eq!(counts.launches.load(SeqCst), 2);
         assert_eq!(counts.releases.load(SeqCst), 2);
         let journal = fs::read_to_string(&path).unwrap();
+        let mut late = Vec::new();
+        for batch in journal.lines() {
+            let batch: serde_json::Value = serde_json::from_str(batch).unwrap();
+            for line in batch["lines"].as_array().unwrap() {
+                let line: serde_json::Value = serde_json::from_str(line.as_str().unwrap()).unwrap();
+                if line["item"]["kind"] == "late_tool" {
+                    late.push(line["item"]["data"]["id"].as_str().unwrap().to_owned());
+                }
+            }
+        }
         for id in ["a_0", "b_0", "c_0"] {
-            let result = format!(r#"\"kind\":\"late_tool\",\"data\":{{\"id\":\"{id}\""#);
-            assert_eq!(journal.matches(&result).count(), 1, "{id}");
+            assert_eq!(late.iter().filter(|late| *late == id).count(), 1, "{id}");
             assert_eq!(answer.matches(&format!("({id}) Done")).count(), 1, "{id}");
         }
     })

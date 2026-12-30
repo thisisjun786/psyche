@@ -64,51 +64,73 @@ fn completed_answers(items: &[Item], run: RunId) -> Vec<Vec<Settled>> {
         .collect()
 }
 
+/// A call as the journal holds it. Copy one only to act on it.
+struct Proposed<'a> {
+    id: &'a str,
+    act: Act,
+    tool: &'a str,
+    args: &'a str,
+}
+
+impl Proposed<'_> {
+    fn call(&self) -> Call {
+        Call {
+            act: self.act,
+            tool: self.tool.into(),
+            args: self.args.into(),
+        }
+    }
+}
+
 impl Driver {
-    fn calls(&self) -> Result<Vec<(String, Call)>, Error> {
-        let mut result = vec![];
-        for item in self
+    /// This run's calls in the order in which they were proposed.
+    fn calls(&self) -> Result<impl Iterator<Item = Result<Proposed<'_>, Error>>, Error> {
+        let run = self.session.run();
+        let proposed = self
             .session
             .items()?
             .iter()
-            .filter(|i| i.run == self.session.run())
-        {
-            if let Entry::Answer { answer, .. } = &item.event
-                && answer.end == Some(Stop::Calls)
-            {
-                for block in &answer.blocks {
-                    if let Block::Call { id, tool, args, .. } = block {
-                        let act = self
-                            .run
-                            .acts
-                            .get(result.len())
-                            .ok_or(Error::Invalid("incomplete call decision"))?
-                            .0;
-                        result.push((
-                            id.clone(),
-                            Call {
-                                act,
-                                tool: tool.clone(),
-                                args: args.0.clone(),
-                            },
-                        ));
-                    }
+            .filter(move |i| i.run == run)
+            .filter_map(|i| match &i.event {
+                Entry::Answer { answer, .. } if answer.end == Some(Stop::Calls) => {
+                    Some(&answer.blocks)
                 }
-            }
-        }
-        Ok(result)
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|block| match block {
+                Block::Call { id, tool, args, .. } => Some((id, tool, args)),
+                _ => None,
+            });
+        Ok(proposed.enumerate().map(|(index, (id, tool, args))| {
+            let (act, _) = self
+                .run
+                .acts
+                .get(index)
+                .ok_or(Error::Invalid("incomplete call decision"))?;
+            Ok(Proposed {
+                id,
+                act: *act,
+                tool,
+                args: &args.0,
+            })
+        }))
     }
     pub(super) fn call(&self, a: Act) -> Result<(String, Call), Error> {
-        self.calls()?
-            .into_iter()
-            .find(|(_, c)| c.act == a)
-            .ok_or(Error::Invalid("missing call"))
+        for proposed in self.calls()? {
+            let proposed = proposed?;
+            if proposed.act == a {
+                return Ok((proposed.id.into(), proposed.call()));
+            }
+        }
+        Err(Error::Invalid("missing call"))
     }
-    fn refusal_reason(&self, call: &Call) -> String {
+    fn refusal_reason(&self, act: Act) -> String {
         let cause = self
-            .masked
-            .get(&call.act.id)
-            .map_or("withheld arguments", |m| m.category);
+            .refused
+            .get(&act.id)
+            .copied()
+            .unwrap_or(stream::WITHHELD);
         format!(
             "This call was refused ({cause}). The tool was not run. Fix the arguments and retry."
         )
@@ -153,7 +175,7 @@ impl Driver {
             .take_while(|i| i.seq > self.told)
             .any(unknown)
         {
-            let mut calls = self.calls()?.into_iter();
+            let mut calls = self.calls()?;
             // A provider can reuse an ID once its call has a result.
             let mut open = HashMap::new();
             for item in items.iter().filter(|i| i.run == self.session.run()) {
@@ -164,15 +186,18 @@ impl Driver {
                             .iter()
                             .filter(|b| matches!(b, Block::Call { .. }))
                             .count();
-                        open.extend(calls.by_ref().take(count));
+                        for call in calls.by_ref().take(count) {
+                            let call = call?;
+                            open.insert(call.id, call);
+                        }
                     }
                     Entry::ToolResult { id, .. } | Entry::LateTool { id, .. } => {
-                        if let Some(call) = open.remove(id)
+                        if let Some(call) = open.remove(id.as_str())
                             && unknown(item)
                             && item.seq > self.told
                             && call.act.kind == Kind::Outward
                         {
-                            found.push((id.clone(), call));
+                            found.push((id.clone(), call.call()));
                         }
                     }
                     _ => {}
@@ -210,14 +235,15 @@ impl Driver {
         }
         let mut lines = Vec::new();
         // Calls come in the order in which they were proposed.
-        for (id, call) in self.calls()? {
+        for call in self.calls()? {
+            let call = call?;
             if self.run.acts[call.act.id as usize].1 == Mark::Handed
                 && call.tool == delegation::NAME
-                && let Some(task) = crate::children::WorkerSpec::parse(&call.args)
+                && let Some(task) = crate::children::WorkerSpec::parse(call.args)
             {
                 // Quoted, a name cannot add a line. The task itself stays out:
                 // it may repeat words that the person withdraws later.
-                lines.push(format!("\n- {:?} (call {id:?})", task.name));
+                lines.push(format!("\n- {:?} (call {:?})", task.name, call.id));
             }
         }
         Ok((!lines.is_empty()).then(|| {
@@ -285,15 +311,16 @@ impl Driver {
                 }
             }
         }
-        for (id, call) in self.calls()? {
-            let a = call.act;
+        for call in self.calls()? {
+            let call = call?;
+            let (id, a) = (call.id, call.act);
             if let Some(result) = replies.remove(&a) {
-                entries.push(result.into_entry(id));
+                entries.push(result.into_entry(id.into()));
                 continue;
             }
             if let Some((_, how, text)) = denial.filter(|(act, _, _)| *act == a) {
                 entries.push(Entry::ToolResult {
-                    id,
+                    id: id.into(),
                     how,
                     text: text.into(),
                     view: 0..usize::MAX,
@@ -309,7 +336,7 @@ impl Driver {
                 // Recovery can return a deferred call to Proposed after a later
                 // sibling was approved. Its placeholder already keeps the order.
                 Mark::Started(_) | Mark::Ready(_) | Mark::Proposed
-                    if self.deferred(items, &id, a)? =>
+                    if self.deferred(items, id, a)? =>
                 {
                     continue;
                 }
@@ -339,7 +366,7 @@ impl Driver {
                 });
             if !recorded {
                 entries.push(Entry::ToolResult {
-                    id,
+                    id: id.into(),
                     how,
                     text: if matches!(how, Outcome::Unknown | Outcome::Cut)
                         && let Some(text) = workers::cut_output(&self.session, a.id)
@@ -347,7 +374,7 @@ impl Driver {
                         text
                     } else if how == Outcome::Blocked && call.args == psys_record::MASKED_ARGUMENTS
                     {
-                        self.refusal_reason(&call)
+                        self.refusal_reason(a)
                     } else {
                         format!("{how:?}")
                     },
@@ -388,13 +415,14 @@ impl Driver {
         let pending = {
             let items = self.session.items()?;
             let mut ids = Vec::new();
-            for (id, c) in self.calls()? {
+            for c in self.calls()? {
+                let c = c?;
                 if matches!(
                     self.run.acts[c.act.id as usize].1,
                     Mark::Waiting | Mark::Answered | Mark::Handed
-                ) && !self.deferred(items, &id, c.act)?
+                ) && !self.deferred(items, c.id, c.act)?
                 {
-                    ids.push(id);
+                    ids.push(c.id.to_owned());
                 }
             }
             ids

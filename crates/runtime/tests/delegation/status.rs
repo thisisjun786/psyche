@@ -222,7 +222,7 @@ fn starts(log: &[Item]) -> Vec<&ChildStarted> {
 #[tokio::test]
 async fn a_product_gets_its_own_field_back_unread_even_after_a_restart() {
     // Not JSON at all: Psyche has no opinion about it.
-    const GIVEN: &str = " {\"b\": 1.0, \"a\"\n";
+    const GIVEN: &str = " {\"token\": \"password=spring882\", \"b\": 1.0, \"a\"\n";
     let dir = tempfile::tempdir().unwrap();
     let returned = Returned::default();
     let model = busy();

@@ -2175,14 +2175,6 @@ dependencies = [
 [[package]]
 name = "psys-masking"
 version = "0.0.1-alpha.1"
-dependencies = [
- "base64 0.23.1",
- "regex",
- "serde",
- "serde_json",
- "url",
- "uuid",
-]
 
 [[package]]
 name = "psys-method"
@@ -2293,7 +2285,6 @@ dependencies = [
 name = "psys-record"
 version = "0.0.1-alpha.1"
 dependencies = [
- "psys-masking",
  "psys-outlets",
  "psys-permission",
  "psys-types",
@@ -2308,7 +2299,6 @@ dependencies = [
 name = "psys-runtime"
 version = "0.0.1-alpha.1"
 dependencies = [
- "base64 0.23.1",
  "jsonschema",
  "libc",
  "psys-loop",

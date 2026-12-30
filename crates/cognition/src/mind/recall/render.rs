@@ -532,8 +532,6 @@ struct Pack<'a> {
     brief: Option<&'a str>,
     /// The best matching reply, if the question is about what the agent said.
     asked: Option<Ref>,
-    /// Whether it was shown ahead of its turn, which has yet to come.
-    early: bool,
     chars: usize,
     limits: Limits,
     /// Long originals shown beyond a preview so far.
@@ -579,12 +577,6 @@ impl Pack<'_> {
             return self.line(data, line, self.preview(line));
         }
         let long = line.text.chars().nth(self.limits.preview_chars).is_some();
-        if self.early && self.asked.as_ref() == Some(&line.source) {
-            // It counts once, in its first turn.
-            self.early = false;
-            self.long += usize::from(long);
-            return true;
-        }
         if !long || self.long >= self.limits.full_items || self.lines.contains(&line.source) {
             return self.line(data, line, self.limits.preview_chars);
         }
@@ -595,15 +587,16 @@ impl Pack<'_> {
 
     /// Show the reply that the question asks about up to the full allowance,
     /// whatever its rank, or leave it to its turn. `held` is what the better
-    /// matches need.
-    fn answer(&mut self, data: &Evidence, held: usize) {
-        if let Some(line) = self.asked.as_ref().and_then(|id| data.lines.get(id))
-            && !self.lines.contains(&line.source)
-        {
-            self.held = held;
-            self.early = self.fit(data, line, self.limits.full_chars);
-            self.held = 0;
+    /// matches need. Returns whether it now takes a place among the long ones.
+    fn answer(&mut self, data: &Evidence, held: usize) -> Option<bool> {
+        let line = data.lines.get(self.asked.as_ref()?)?;
+        if self.lines.contains(&line.source) {
+            return None;
         }
+        self.held = held;
+        let shown = self.fit(data, line, self.limits.full_chars);
+        self.held = 0;
+        shown.then(|| line.text.chars().nth(self.limits.preview_chars).is_some())
     }
 
     fn line(&mut self, data: &Evidence, line: &Said, cap: usize) -> bool {
@@ -878,7 +871,6 @@ pub(super) fn select(
         question: query.question,
         brief,
         asked: None,
-        early: false,
         chars,
         limits: query.limits,
         long: 0,
@@ -947,6 +939,9 @@ pub(super) fn select(
         .collect();
     // The matches that a reply shown ahead of them must still leave a preview.
     let mut passed = 0;
+    // Where that reply ranks. It counts as a long original from there on,
+    // whether its own words or a statement drawn from it have their turn.
+    let mut due = None;
     if query.limits.full_items > 0
         && wording::replied(query.question, agent)
         && let Some((at, line)) = asked(data, &order, &protected, agent)
@@ -955,12 +950,13 @@ pub(super) fn select(
         let better = at + usize::from(!order[at].claims.is_empty());
         pack.asked = Some(line);
         let better = better.max(linked);
-        pack.answer(data, needs.iter().take(better).sum());
-        if pack.early {
+        if let Some(long) = pack.answer(data, needs.iter().take(better).sum()) {
             passed = better;
+            due = long.then_some(at);
         }
     }
     for (index, &group) in order.iter().enumerate() {
+        pack.long += usize::from(due == Some(index));
         if index == linked {
             pack.connect(data, &shown, |left| left / 8);
         }

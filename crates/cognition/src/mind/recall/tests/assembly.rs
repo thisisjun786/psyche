@@ -784,3 +784,34 @@ fn a_favored_reply_leaves_every_better_match_a_preview() {
         }
     }
 }
+
+#[test]
+fn a_favored_reply_counts_when_only_a_statement_from_it_has_a_turn() {
+    let (mut lines, list) = garden();
+    // More notes than fit at any length, so nothing is left to extend one.
+    for n in 4..16 {
+        let mut more = turn(&format!("n{n}"), n + 40, &lines[0].text);
+        more.text = more.text.replace("notes 0", &format!("notes {n}"));
+        more.person = true;
+        lines.push(more);
+    }
+    let cites = citing(30, "Garden advice was given.", &[&lines[4]]);
+    let view = load(lines, vec![cites]);
+    let o = owner("a");
+    let mut q = Query::new(&o, ABOUT_THE_REPLY, Moment(900));
+    let judge = Words(&[
+        ("Garden advice", 0.95),
+        ("My garden notes", 0.9),
+        ("planting list", 0.5),
+    ]);
+    q.judge = Some(&judge);
+    q.limits.full_items = 1;
+    q.limits.zoom_around = 0;
+    for chars in (12_000..=16_000).step_by(500) {
+        q.chars = chars;
+        let shown = note(&view, &q);
+        assert!(shown.text.contains(&list), "{chars}");
+        let whole = |row: &&Value| row["original"].is_string() && row["shortened"].is_null();
+        assert_eq!(entries(&shown).iter().filter(whole).count(), 1, "{chars}");
+    }
+}

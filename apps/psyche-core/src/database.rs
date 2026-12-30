@@ -8,6 +8,7 @@ use psys_storage::server::{Lease, Server};
 use std::{
     env,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
 };
 use tokio_postgres::Config;
 
@@ -22,7 +23,46 @@ const NAME: &str = "psyche";
 /// An address and, for the managed server, the hold that keeps it running.
 pub struct Database {
     address: String,
-    _lease: Option<Lease>,
+    _lease: Option<Held>,
+}
+
+type Slot = Arc<Mutex<Option<Lease>>>;
+
+/// Every lease of this process that is still out.
+static HELD: Mutex<Vec<Slot>> = Mutex::new(Vec::new());
+
+/// A lease that [`release`] can take back from whoever still holds it.
+pub(crate) struct Held(Slot);
+
+impl Held {
+    fn new(lease: Lease) -> Self {
+        let slot = Arc::new(Mutex::new(Some(lease)));
+        let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+        held.retain(|slot| Arc::strong_count(slot) > 1);
+        held.push(slot.clone());
+        Self(slot)
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        end(&self.0);
+    }
+}
+
+// The slot stays locked while the server stops, so `release` waits for a stop
+// that another thread has begun.
+fn end(slot: &Slot) {
+    let mut lease = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    drop(lease.take());
+}
+
+/// Give up every lease. Call this last, right before the process exits. A
+/// thread that outlives the conversation can still hold the engine seat, and
+/// an exit would end that thread before it could stop the server.
+pub fn release() {
+    let held = std::mem::take(&mut *HELD.lock().unwrap_or_else(PoisonError::into_inner));
+    held.iter().for_each(end);
 }
 
 fn failed(error: impl std::fmt::Display) -> Failure {
@@ -57,7 +97,7 @@ pub fn server_of(installed: &Path) -> Result<Server, Failure> {
 }
 
 /// Start the managed server if needed. Returns its address and the lease.
-pub(crate) async fn lease(server: Server) -> Result<(String, Lease), Failure> {
+pub(crate) async fn lease(server: Server) -> Result<(String, Held), Failure> {
     if !server.exists() {
         eprintln!("psyche: preparing the database for first use");
     }
@@ -67,7 +107,7 @@ pub(crate) async fn lease(server: Server) -> Result<(String, Lease), Failure> {
         .map_err(failed)?
         .map_err(failed)?;
     server.create(NAME).await.map_err(failed)?;
-    Ok((server.connection(NAME), lease))
+    Ok((server.connection(NAME), Held::new(lease)))
 }
 
 impl Database {
@@ -154,6 +194,25 @@ mod tests {
                 assert_eq!(config.get_password(), Some(password.as_bytes()));
             }
         }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires PSYCHE_POSTGRES_PROGRAMS, the unpacked PostgreSQL archive"]
+    async fn the_server_stops_even_if_a_thread_still_holds_the_seat_at_exit() {
+        let root = tempfile::tempdir().unwrap();
+        let programs = PathBuf::from(env::var_os(PROGRAMS).unwrap());
+        let server = Server::new(&programs, &root.path().join("postgres")).unwrap();
+        let (_, held) = lease(server.clone()).await.unwrap();
+        let (end, wait) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || {
+            let _held = held;
+            let _ = wait.recv();
+        });
+        assert!(server.ready().unwrap());
+        release();
+        assert!(!server.ready().unwrap(), "left the database running");
+        drop(end);
+        thread.join().unwrap();
     }
 
     #[tokio::test]

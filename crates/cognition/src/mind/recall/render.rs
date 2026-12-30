@@ -945,6 +945,8 @@ pub(super) fn select(
         .take(linked + HEAD)
         .map(|group| group.preview(data, query, brief))
         .collect();
+    // The matches that a reply shown ahead of them must still leave a preview.
+    let mut passed = 0;
     if query.limits.full_items > 0
         && wording::replied(query.question, agent)
         && let Some((at, line)) = asked(data, &order, &protected, agent)
@@ -952,7 +954,11 @@ pub(super) fn select(
         // A statement drawn from the reply goes with it.
         let better = at + usize::from(!order[at].claims.is_empty());
         pack.asked = Some(line);
-        pack.answer(data, needs.iter().take(better.max(linked)).sum());
+        let better = better.max(linked);
+        pack.answer(data, needs.iter().take(better).sum());
+        if pack.early {
+            passed = better;
+        }
     }
     for (index, &group) in order.iter().enumerate() {
         if index == linked {
@@ -964,6 +970,9 @@ pub(super) fn select(
         }
         if index >= lead {
             pack.ahead = needs.iter().skip(index + 1).sum();
+        } else {
+            // Nor may the first of them use up what the others need.
+            pack.ahead = needs.iter().take(passed).skip(index + 1).sum();
         }
         if group.claims.is_empty() {
             if !protected.contains(&group.lines[0])

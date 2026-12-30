@@ -766,3 +766,21 @@ fn the_reply_in_question_counts_once_as_a_long_original() {
         assert!(shown.text.contains(text), "{}", &text[..30]);
     }
 }
+
+#[test]
+fn a_favored_reply_leaves_every_better_match_a_preview() {
+    let (lines, list) = garden();
+    let view = load(lines, vec![]);
+    let o = owner("a");
+    let mut q = Query::new(&o, ABOUT_THE_REPLY, Moment(900));
+    q.judge = Some(&REPLY_FIFTH);
+    for chars in (6_500..=14_000).step_by(250) {
+        q.chars = chars;
+        let shown = note(&view, &q);
+        assert!(shown.text.contains(&list), "{chars}");
+        for n in 0..4 {
+            let better = format!("My garden notes {n}.");
+            assert!(shown.text.contains(&better), "{chars}: {n}");
+        }
+    }
+}

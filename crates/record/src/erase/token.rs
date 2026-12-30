@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use super::{Deserialize, Digest, Serialize, Sha256, WITHDRAWN};
+use super::{BTreeSet, Deserialize, Digest, Serialize, Sha256, WITHDRAWN};
 
 const LONG: usize = 256;
 const BASE: u64 = 1_000_003;
@@ -19,24 +19,38 @@ fn checksum(bytes: &[u8]) -> u64 {
     })
 }
 
-fn eligible(text: &str, start: usize, end: usize) -> bool {
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    let Some(candidate) = text.get(start..end) else {
-        return false;
-    };
-    if (candidate.starts_with(word) && text[..start].ends_with(word))
-        || (candidate.ends_with(word) && text[end..].starts_with(word))
-    {
-        return false;
+const START: u8 = 1;
+const END: u8 = 2;
+
+/// Where a copy may start and end, for every byte offset of one text. Each
+/// token needs the same word boundaries, so find them once for all of them.
+struct Edges(Vec<u8>);
+
+impl Edges {
+    fn new(text: &str) -> Self {
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let mut edges = vec![0; text.len() + 1];
+        let mut before = false;
+        for (at, c) in text.char_indices() {
+            let after = word(c);
+            if !(before && after) {
+                edges[at] = START | END;
+            }
+            before = after;
+        }
+        edges[text.len()] = START | END;
+        // A previous replacement is never a new quote.
+        for (at, _) in text.match_indices(WITHDRAWN) {
+            for edge in &mut edges[at + 1..at + WITHDRAWN.len()] {
+                *edge &= !START;
+            }
+        }
+        Self(edges)
     }
-    // A previous replacement is never a new quote. Only a marker
-    // overlapping this start matters, so do not scan the entire prefix.
-    let before = &text.as_bytes()[..start];
-    let from = start.saturating_sub(WITHDRAWN.len() - 1);
-    !before[from..]
-        .iter()
-        .rposition(|&b| b == b'[')
-        .is_some_and(|i| text[from + i..].starts_with(WITHDRAWN))
+
+    fn allow(&self, start: usize, end: usize) -> bool {
+        self.0[start] & START != 0 && self.0[end] & END != 0
+    }
 }
 
 impl Token {
@@ -47,52 +61,95 @@ impl Token {
             (text.len() >= LONG).then(|| checksum(text.as_bytes())),
         )
     }
+}
 
-    pub(super) fn collect(
-        &self,
-        text: &str,
-        hash: &mut impl FnMut(&str) -> [u8; 32],
-        spans: &mut Vec<(usize, usize)>,
-    ) {
-        let Self(size, digest, hint) = *self;
-        if size == 0 || size > text.len() {
-            return;
-        }
-        let bytes = text.as_bytes();
-        let mut sum = hint.map(|_| checksum(&bytes[..size]));
-        let factor = BASE.wrapping_pow(size as u32);
-        for start in 0..=text.len() - size {
-            let end = start + size;
-            if let Some(value) = &mut sum {
-                if start != 0 {
-                    *value = value
-                        .wrapping_mul(BASE)
-                        .wrapping_sub(u64::from(bytes[start - 1]).wrapping_mul(factor))
-                        .wrapping_add(u64::from(bytes[end - 1]));
-                }
-                if sum != hint {
-                    continue;
-                }
+/// Report every copy of each token. Tokens of one length share a pass over
+/// the text, and each candidate in that pass is hashed at most once.
+pub(super) fn collect<'a>(
+    tokens: &'a BTreeSet<Token>,
+    text: &str,
+    hash: &mut impl FnMut(&str) -> [u8; 32],
+    found: &mut impl FnMut(&'a Token, usize, usize),
+) {
+    // The set is sorted by length, then by digest.
+    let tokens: Vec<&Token> = tokens
+        .iter()
+        .skip_while(|t| t.0 == 0)
+        .take_while(|t| t.0 <= text.len())
+        .collect();
+    if tokens.is_empty() {
+        return;
+    }
+    let edges = Edges::new(text);
+    for group in tokens.chunk_by(|a, b| a.0 == b.0) {
+        same_length(group.to_vec(), text, &edges, hash, found);
+    }
+}
+
+fn same_length<'a>(
+    mut group: Vec<&'a Token>,
+    text: &str,
+    edges: &Edges,
+    hash: &mut impl FnMut(&str) -> [u8; 32],
+    found: &mut impl FnMut(&'a Token, usize, usize),
+) {
+    let size = group[0].0;
+    let bytes = text.as_bytes();
+    // Only a group in which every token has a hint can skip on the hint.
+    let mut sum = group
+        .iter()
+        .all(|t| t.2.is_some())
+        .then(|| checksum(&bytes[..size]));
+    let factor = BASE.wrapping_pow(size as u32);
+    for start in 0..=text.len() - size {
+        let end = start + size;
+        if let Some(value) = &mut sum {
+            if start != 0 {
+                *value = value
+                    .wrapping_mul(BASE)
+                    .wrapping_sub(u64::from(bytes[start - 1]).wrapping_mul(factor))
+                    .wrapping_add(u64::from(bytes[end - 1]));
             }
-            if !eligible(text, start, end) || hash(&text[start..end]) != digest {
+            if !group.iter().any(|t| t.2 == sum) {
                 continue;
             }
-            spans.push((start, end));
-            if size >= LONG {
-                // After confirming one copy, the text itself supplies a
-                // pattern. Find even overlapping repeats without rehashing.
-                if end < text.len() {
-                    repeats(text, start, size, spans);
-                }
-                return;
+        }
+        if !edges.allow(start, end) {
+            continue;
+        }
+        let digest = hash(&text[start..end]);
+        let mut at = group.partition_point(|t| t.1 < digest);
+        while let Some(&token) = group.get(at).filter(|t| t.1 == digest) {
+            found(token, start, end);
+            if size < LONG {
+                at += 1;
+                continue;
             }
+            // After confirming one copy, the text itself supplies a
+            // pattern. Find even overlapping repeats without rehashing.
+            repeats(text, start, size, edges, |start, end| {
+                found(token, start, end);
+            });
+            group.remove(at);
+        }
+        if group.is_empty() {
+            return;
         }
     }
 }
 
 // KMP keeps the longest matching prefix after each byte. The table and
 // the borrowed pattern live only for this scan, never in the journal.
-fn repeats(text: &str, start: usize, size: usize, spans: &mut Vec<(usize, usize)>) {
+fn repeats(
+    text: &str,
+    start: usize,
+    size: usize,
+    edges: &Edges,
+    mut found: impl FnMut(usize, usize),
+) {
+    if start + size == text.len() {
+        return;
+    }
     let bytes = &text.as_bytes()[start..];
     let mut prefix = vec![0; size];
     let mut matched = 0;
@@ -105,8 +162,8 @@ fn repeats(text: &str, start: usize, size: usize, spans: &mut Vec<(usize, usize)
             prefix[i] = matched;
         } else if matched == size {
             let end = start + i + 1;
-            if eligible(text, end - size, end) {
-                spans.push((end - size, end));
+            if edges.allow(end - size, end) {
+                found(end - size, end);
             }
             matched = prefix[size - 1];
         }

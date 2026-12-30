@@ -118,8 +118,8 @@ leaves the mode to `--mode`. It does not open a single playbook such as
 A project can add its own skills to the working folder, each in a folder with
 the skill's name. They load only when you name them. One with the name of a
 bundled skill replaces it in that folder, and `/skills` and the reply mark it
-`(project)`. It can never end plan mode. Links are not followed, and a file
-over 64 KiB is skipped.
+`(project)`. It can never end plan mode. Links within the folder work. A link
+out of it and a file over 64 KiB are skipped.
 
 ```text
 .agents/skills/deploy/SKILL.md
@@ -602,9 +602,8 @@ instead of DuckDuckGo. See [web lookups](../../crates/tools/README.md#web-lookup
 With `PSYCHE_APPROVALS=every`, parent and child shell commands run in an
 operating system sandbox. It offers basic file and text utilities, no network and no paths
 outside the working directory. The worker refuses the command when the
-sandbox is unavailable. A command that hits a denial counts as failed, even
-if its last program succeeded. See
-[shell execution](../../crates/tools/README.md#shell-execution) for the
+sandbox is unavailable. The command's own exit code decides whether it failed.
+See [shell execution](../../crates/tools/README.md#shell-execution) for the
 supported systems and limits.
 
 `run --allow all` lifts the sandbox. Commands then run in an ordinary shell
@@ -947,13 +946,12 @@ Only the caller supplies permission policy. Folder guides cannot grant
 permissions. On creation, one line in the session instructions names the
 tools' working directory. It is sent to the model. The fixed instructions
 stay the same across folders. A resumed session keeps the original line.
-At opening, applicable AGENTS.md files become notes in order
-from the repository root to the current directory. Links within the checkout
-work. Links outside it are skipped with a warning. If a guide becomes
-unreadable during chat, the previous snapshot stays in effect and the
-message still goes through. Later changes append a replacement note
-with the current paths and contents. Until a note records the paths,
-moving a guide without changing its contents can go unnoticed.
+At opening, applicable AGENTS.md files become notes in order from the
+repository root to the current directory. Links within the checkout work. A
+guide that links outside it or cannot be read is skipped with a warning,
+also during a chat, and the others still apply. Later changes append a
+replacement note with the current paths and contents. Until a note records
+the paths, moving a guide without changing its contents can go unnoticed.
 Changing a file never edits earlier instructions. Use
 `--instructions` and repeated `--append-instructions` at creation.
 

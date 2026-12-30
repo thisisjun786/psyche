@@ -103,6 +103,8 @@ jobs:
         run: python3 scripts/ci/check_library_tests.py
       - name: Official scenario IDs and versions keep their meaning
         run: python3 scripts/ci/check_scenarios.py --base HEAD^1
+      - name: Samples of ordinary coding work leave only with a reason
+        run: python3 scripts/ci/check_ergonomics.py --base HEAD^1
       - name: Anti-slop lint checks
         run: python3 scripts/ci/check_anti_slop.py
       - name: Blob size check

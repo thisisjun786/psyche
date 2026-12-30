@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Keep the identity and ordering of a record while removing its contents.
 //! A late provider reply can arrive after the original has already been erased.
-use crate::{MASKED_ARGUMENTS, Session, Store, StoreError};
+use crate::{MASKED_ARGUMENTS, Session, Store, StoreError, codec};
 use psys_types::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     ops::Range,
     sync::{Arc, RwLock, RwLockReadGuard},
 };
@@ -16,6 +16,11 @@ mod rewrite;
 mod token;
 pub(crate) use rewrite::{Codes, Snapshot, scope};
 use token::Token;
+
+/// Every token a journal stores, with the number of withdrawals the journal
+/// held when the token was last removed. A fork renumbers its lines but keeps
+/// each withdrawal in order, so this count stays valid there.
+type Locks = BTreeMap<Token, usize>;
 
 pub const WITHDRAWN: &str = "[withdrawn by the user]";
 
@@ -28,6 +33,40 @@ pub(crate) struct Copies {
     /// in memory during a sweep. A stored digest of one could be guessed.
     #[serde(skip)]
     codes: BTreeSet<String>,
+    /// Tokens from text that this sweep removes. An earlier restatement does
+    /// not keep them.
+    #[serde(skip)]
+    fresh: BTreeSet<Token>,
+}
+
+/// Read the tokens from the first line. A journal from before the counts were
+/// stored treats each token as removed by its latest withdrawal.
+fn locks(lines: &[Json]) -> Result<Locks, StoreError> {
+    let Some(first) = lines.first() else {
+        return Ok(Locks::new());
+    };
+    let damaged = || StoreError::Damaged { seq: 1 };
+    let opening: Value = serde_json::from_str(&first.0).map_err(|_| damaged())?;
+    let Some(erased) = opening.get("erased") else {
+        return Ok(Locks::new());
+    };
+    let tokens: Vec<Token> = serde_json::from_value(erased.clone()).map_err(|_| damaged())?;
+    let since: Vec<usize> = match opening.get("erased_since") {
+        Some(value) => serde_json::from_value(value.clone()).map_err(|_| damaged())?,
+        None => vec![withdrawals(lines); tokens.len()],
+    };
+    if since.len() != tokens.len() {
+        return Err(damaged());
+    }
+    Ok(tokens.into_iter().zip(since).collect())
+}
+
+fn withdrawals(lines: &[Json]) -> usize {
+    lines
+        .iter()
+        .filter_map(|line| serde_json::from_str::<Value>(&line.0).ok())
+        .filter(|line| line["item"]["kind"] == "withdrawn")
+        .count()
 }
 
 fn merge(mut spans: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
@@ -90,21 +129,79 @@ fn codes(text: &str) -> impl Iterator<Item = &str> {
 }
 
 impl Copies {
+    /// The tokens in force after the person's later messages.
     pub(crate) fn read(lines: &[Json]) -> Result<Self, StoreError> {
-        let Some(first) = lines.first() else {
+        let locks = locks(lines)?;
+        if locks.is_empty() {
             return Ok(Self::default());
+        }
+        let mut copies = Self {
+            tokens: locks.keys().cloned().collect(),
+            ..Self::default()
         };
-        let damaged = || StoreError::Damaged { seq: 1 };
-        let opening: Value = serde_json::from_str(&first.0).map_err(|_| damaged())?;
-        opening.get("erased").map_or_else(
-            || Ok(Self::default()),
-            |value| serde_json::from_value(value.clone()).map_err(|_| damaged()),
-        )
+        let mut events = Vec::new();
+        for (index, line) in lines.iter().enumerate() {
+            let damaged = || StoreError::Damaged {
+                seq: index as u64 + 1,
+            };
+            let data: Value = serde_json::from_str(&line.0).map_err(|_| damaged())?;
+            if let Some(raw) = data.get("item")
+                && matches!(raw["kind"].as_str(), Some("words" | "withdrawn"))
+            {
+                events.push(codec::decode(raw)?.event);
+            }
+        }
+        let restated = copies.restated(&locks, events.iter());
+        copies.tokens.retain(|token| !restated.contains(token));
+        Ok(copies)
+    }
+
+    /// Tokens that the person used again after their withdrawal. `events` has
+    /// the withdrawals and the messages that stay, in journal order.
+    fn restated<'a>(
+        &self,
+        locks: &Locks,
+        events: impl Iterator<Item = &'a Entry>,
+    ) -> BTreeSet<Token> {
+        let mut restated = BTreeSet::new();
+        let mut withdrawals = 0;
+        for event in events {
+            match event {
+                Entry::Withdrawn { .. } => withdrawals += 1,
+                Entry::Words(m) => restated.extend(
+                    self.stated(&m.text)
+                        .into_iter()
+                        .filter(|t| locks.get(*t).is_none_or(|&since| since <= withdrawals))
+                        .cloned(),
+                ),
+                _ => {}
+            }
+        }
+        restated
+    }
+
+    fn stated(&self, text: &str) -> BTreeSet<&Token> {
+        let mut stated = BTreeSet::new();
+        token::collect(
+            &self.tokens,
+            text,
+            &mut |input| Sha256::digest(input).into(),
+            &mut |token, _, _| {
+                stated.insert(token);
+            },
+        );
+        stated
+    }
+
+    fn is_empty(&self) -> bool {
+        self.tokens.is_empty() && self.codes.is_empty()
     }
 
     fn remember(&mut self, text: &str) {
         if !text.is_empty() && text != WITHDRAWN {
-            self.tokens.insert(Token::new(text));
+            let token = Token::new(text);
+            self.fresh.insert(token.clone());
+            self.tokens.insert(token);
         }
     }
 
@@ -173,9 +270,9 @@ impl Copies {
         mut hash: impl FnMut(&str) -> [u8; 32],
     ) -> Vec<(usize, usize)> {
         let mut spans = Vec::new();
-        for token in &self.tokens {
-            token.collect(text, &mut hash, &mut spans);
-        }
+        token::collect(&self.tokens, text, &mut hash, &mut |_, start, end| {
+            spans.push((start, end));
+        });
         merge(spans)
     }
 
@@ -267,7 +364,7 @@ impl Copies {
     // Check every string token, including escaped strings and duplicate keys.
     // Refuse a protected block as a unit instead of editing signed bytes.
     pub(super) fn copied_json(&self, raw: &str) -> bool {
-        if self.tokens.is_empty() {
+        if self.is_empty() {
             return false;
         }
         if !self.reply_spans(raw).is_empty() {
@@ -362,7 +459,7 @@ impl Copies {
     }
 
     pub(super) fn scrub(&self, event: &mut Entry) {
-        if self.tokens.is_empty() {
+        if self.is_empty() {
             return;
         }
         match event {
@@ -456,15 +553,15 @@ impl WithdrawalFilter {
     }
 
     pub(super) fn restate(&self, text: &str) {
-        self.0
-            .write()
-            .expect("withdrawal filter")
-            .keep_codes_in(text);
+        let mut copies = self.0.write().expect("withdrawal filter");
+        copies.keep_codes_in(text);
+        let stated: BTreeSet<Token> = copies.stated(text).into_iter().cloned().collect();
+        copies.tokens.retain(|token| !stated.contains(token));
     }
 
     /// A late stream must compare its complete reply before publishing it.
     pub fn requires_buffering(&self) -> bool {
-        !self.0.read().expect("withdrawal filter").tokens.is_empty()
+        !self.0.read().expect("withdrawal filter").is_empty()
     }
 }
 
@@ -633,6 +730,49 @@ mod tests {
             ["1984"]
         );
         assert!(codes("I was born in 1984.").is_empty());
+    }
+
+    #[test]
+    fn many_short_copies_of_one_length_share_one_pass_over_the_text() {
+        let mut copies = Copies::default();
+        for n in 0..40 {
+            copies.remember(&format!("secret phrase {n:02}"));
+        }
+        let line = "test erase::case ... ok, secret phrase 07, secret phrase 40\n";
+        let text = line.repeat(64);
+        let mut hashed = 0;
+        let spans = copies.match_spans(&text, |candidate| {
+            hashed += 1;
+            Sha256::digest(candidate).into()
+        });
+        let quote = line.find("secret phrase 07").unwrap();
+        let expected: Vec<_> = (0..64)
+            .map(|n| n * line.len() + quote)
+            .map(|at| (at, at + "secret phrase 07".len()))
+            .collect();
+        assert_eq!(spans, expected);
+        // One token alone costs the same as all forty.
+        let mut one = Copies::default();
+        one.remember("secret phrase 07");
+        let mut alone = 0;
+        assert_eq!(
+            one.match_spans(&text, |candidate| {
+                alone += 1;
+                Sha256::digest(candidate).into()
+            }),
+            expected
+        );
+        assert_eq!(hashed, alone);
+        assert!(hashed <= text.len());
+        // A short digest never gets a search hint that helps to guess it.
+        let saved = serde_json::to_value(&copies).unwrap();
+        assert!(
+            saved
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|t| t.as_array().unwrap().len() == 2)
+        );
     }
 
     #[test]

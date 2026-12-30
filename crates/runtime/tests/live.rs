@@ -1763,6 +1763,53 @@ async fn only_the_models_own_fixed_text_explains_a_failure() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_provider_item_that_is_not_json_is_retried_as_a_broken_stream() {
+    let responses: Responses = |turn| match turn {
+        1 => vec![
+            Ok(Piece::Block(Block::Opaque {
+                model: "model".into(),
+                provider: Format::Messages.name().into(),
+                raw: Json(r#"{"type":"thinking","signature":"cut"#.into()),
+            })),
+            Ok(Piece::Block(Block::Text("half an answer".into()))),
+            Ok(Piece::End(Stop::Done)),
+        ],
+        _ => vec![
+            Ok(Piece::Block(Block::Text("recovered".into()))),
+            Ok(Piece::End(Stop::Done)),
+        ],
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let live = runtime(&dir, automatic(responses))
+        .open(
+            key(),
+            opening(),
+            How::Create,
+            Some(("go".into(), Delivery::Immediate)),
+        )
+        .await
+        .unwrap();
+    let mut events = live.events();
+    let end = loop {
+        let event = events.recv().await.unwrap();
+        if matches!(event.kind, EventKind::Ended { .. }) {
+            break event.kind;
+        }
+    };
+    assert!(
+        matches!(&end, EventKind::Ended { answer: Some(text), .. } if text == "recovered"),
+        "{end:?}"
+    );
+    live.close().await.unwrap();
+    let journal: String = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+        .collect();
+    assert!(journal.contains("malformed_stream") && !journal.contains("local_policy_block"));
+    assert!(!journal.contains("half an answer"));
+}
+
 #[tokio::test]
 async fn a_lost_gateway_or_crashed_model_worker_stops_until_the_original_request_can_resume() {
     for (responses, cause) in [

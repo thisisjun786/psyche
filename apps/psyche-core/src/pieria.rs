@@ -626,4 +626,27 @@ mod tests {
             assert!(!words.contains(story), "{story}");
         }
     }
+
+    #[test]
+    fn the_coding_agent_keeps_its_own_name_and_voice_from_workers() {
+        let product = Product::from(None, Preset::Coding).unwrap();
+        let tools = hands::tools(psys_tools::Access::Confined);
+        let agent = product
+            .definition(product.conduct(), &product.manner(false, false))
+            .compile_as(product.conduct(), &names(&tools), "")
+            .unwrap();
+        let worker = product.worker(&tools).unwrap().fixed;
+        assert!(
+            agent.contains("You are Psyche, a Psyche Core agent."),
+            "{agent}"
+        );
+        for words in [
+            "Your Korean name is '\u{d504}\u{c2dc}\u{cf00}' (Psyche).",
+            "Stay calm, cool and exact.",
+        ] {
+            assert!(agent.contains(words), "{agent}");
+            assert!(!worker.contains(words), "{worker}");
+        }
+        assert!(worker.contains("Report plainly."), "{worker}");
+    }
 }

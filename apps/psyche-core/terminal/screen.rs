@@ -38,7 +38,7 @@ const SMALL: &[&str] = &[
     "⠀⠀⠀⠀⠀⡔⣱⣾⡷⢸⢸⡇⡇⢾⣷⣎⢢⠀⠀⠀⠀⠀",
     "⠀⠀⠀⠀⠀⢧⣙⣋⠕⠁⠈⠁⠈⠪⣙⣋⡼⠀⠀⠀⠀⠀",
 ];
-const TITLE: &str = "P   S   Y   C   H   E";
+const TITLE: &str = "PSYCHE SYSTEM";
 /// The cells left free on each side of the conversation and the status.
 const MARGIN: usize = 2;
 
@@ -570,6 +570,34 @@ mod tests {
             assert_eq!(frame.rows[0].right.is_empty(), cols < 160);
             assert!(frame.rows[12].left.tint);
             assert_eq!(frame.cursor, Some((2, 12)));
+        }
+    }
+
+    #[test]
+    fn the_name_stands_alone_and_centered_below_the_mark() {
+        let title = Line::new(Ink::Mark, "PSYCHE SYSTEM");
+        for (cols, height, logo) in [
+            (180, 36, LARGE),
+            (100, 24, LARGE),
+            (99, 24, SMALL),
+            (24, 12, SMALL),
+        ] {
+            let frame = Screen::default().frame(cols, height);
+            let last = Line::new(Ink::Mark, logo[logo.len() - 1]);
+            let mark = frame.rows.iter().position(|row| row.left == last).unwrap();
+            assert!(frame.rows[mark + 1].left.is_empty());
+            let name = &frame.rows[mark + 2];
+            assert_eq!(name.left, title);
+            assert_eq!(name.x, (cols - 13) / 2);
+            // No slogan or greeting before the person speaks.
+            assert!(frame.rows[mark + 3].left.is_empty());
+            assert!(frame.rows[mark + 4].left.tint);
+        }
+        // Too narrow or too short for the mark, the composer still opens.
+        for (cols, height) in [(23, 24), (24, 11)] {
+            let frame = Screen::default().frame(cols, height);
+            assert!(frame.rows.iter().all(|row| row.left != title));
+            assert!(frame.rows.iter().any(|row| row.left.tint));
         }
     }
 

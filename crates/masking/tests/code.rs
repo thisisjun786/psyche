@@ -19,6 +19,7 @@ fn complete_references_survive_both_scans() {
         "Password: settings.Cache.Password,",
         "opts := Config{Password: cfg.Password, Mode: mode}",
         "const token = this.currentToken;",
+        "const token = get_token(ctx);\n    `separate statement`;",
         "token = f(x)",
         "token = get_token(ctx)",
         "password = credentials.read()",
@@ -222,6 +223,10 @@ fn configuration_values_do_not_inherit_source_syntax() {
 #[test]
 fn a_reference_can_still_gain_a_literal_on_the_next_line() {
     for source in [
+        "const token = get_token(ctx)\n    `hidden`;",
+        "const token = get_token(ctx) // load\n    `hidden`;",
+        "const token = cfg.token\n    `prefix ${name} hidden`;",
+        "const token = cfg.token`prefix hidden`;",
         "const password = check()\n ? 'hidden' : fallback;\n",
         "token = lookup(ctx)\n    or 'hidden'\n",
         "password = cfg.password\n   + 'hidden';",
@@ -283,6 +288,10 @@ fn source_references_in_arguments_and_dictionaries_remain_usable() {
 #[test]
 fn double_quoted_defaults_and_fallbacks_keep_siblings_parseable() {
     for source in [
+        "const token = get_token(ctx)\n    `privateValue`;",
+        "const token = get_token(ctx) // load\n    `privateValue`;",
+        "const token = cfg.token\n    `prefix ${name} privateValue`;",
+        "const token = cfg.token`prefix privateValue`;",
         r#"def f(password: str = "privateValue"):"#,
         r#"const token = f(ctx, "privateValue")"#,
         "token = get_token(ctx), 'privateValue'",

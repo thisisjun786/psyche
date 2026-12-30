@@ -1,0 +1,8 @@
+{
+  "ref": "psyche-core/coding-agent-v001 real-Mac run",
+  "kind": "Release binary run on macOS",
+  "date": "2026-12-30",
+  "finding": "At 3e61419f2 all six scenes passed on Apple silicon with gpt-6.2-sol at low effort: restart, memory split between folders, unprompted coding with plan mode, scoped children, one note per project change, and one question per outside write, push or broad delete. A managed PostgreSQL 18 store also kept the conversation and the memory split.",
+  "takeaway": "Name a child's folder in its task and give background work the provider's wait.",
+  "limit": "One Mac, a few runs per scene. Search used a local service because the public page refused automated searches. Managed PostgreSQL used Homebrew programs, not the packed archive. Embedding models were not downloaded."
+}

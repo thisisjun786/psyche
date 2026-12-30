@@ -26,6 +26,17 @@ mod tests;
 mod vectors;
 
 const PAGE: usize = 256;
+/// Each reread takes a fresh list of runs, so one is almost always enough.
+const STALE_READS: usize = 3;
+
+/// How one try at a current view went.
+enum Pass {
+    Current(Followed),
+    /// The view moved. Its cursors have to be read again.
+    Raced,
+    /// The journal no longer holds a listed run in that revision.
+    Stale,
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct NoteBudget {
@@ -234,40 +245,48 @@ impl Engine {
     /// Failed embeddings leave the words searchable and are retried by identity.
     pub async fn follow(&self, owner: &Owner, cancel: &Cancel) -> Result<Followed, WorkerError> {
         running(cancel)?;
-        let ended = self.past.ended(owner).await.map_err(unsure)?;
         // Only a note's budget can end this without a result.
-        Ok(self
-            .follow_ended(owner, cancel, &ended, None)
-            .await?
-            .unwrap_or_default())
+        let current = self.follow_ended(owner, cancel, None).await?;
+        Ok(current.map(|(followed, _)| followed).unwrap_or_default())
     }
 
-    /// `None` means that a note ran out of time before the view was current.
+    /// Returns the ended runs that the view now covers as well. `None` means
+    /// that a note ran out of time before the view was current.
     pub(super) async fn follow_ended(
         &self,
         owner: &Owner,
         cancel: &Cancel,
-        ended: &[(SourceRef, At)],
         note: Option<NoteBudget>,
-    ) -> Result<Option<Followed>, WorkerError> {
+    ) -> Result<Option<(Followed, Vec<(SourceRef, At)>)>, WorkerError> {
         // Notes checked the space before embedding the question.
         let incompatible = note.is_none()
             && self.embedding_space(owner).await.map_err(unsure)?
                 == EmbeddingSpace::RebuildRequired;
         let recover = note.is_none() && !incompatible && self.embed.is_some();
+        let mut stale = 0;
         loop {
             running(cancel)?;
-            if let Some(result) = self
-                .sync_once(owner, cancel, ended, note.and_then(|n| n.embed_by), recover)
-                .await?
-            {
+            let ended = self.past.ended(owner).await.map_err(unsure)?;
+            let embed_by = note.and_then(|n| n.embed_by);
+            let pass = self
+                .sync_once(owner, cancel, &ended, embed_by, recover)
+                .await?;
+            if let Pass::Current(result) = pass {
                 if incompatible {
                     return Err(WorkerError(
                         "text indexed; unknown or different embedding space; rebuild the view"
                             .into(),
                     ));
                 }
-                return Ok(Some(result));
+                return Ok(Some((result, ended)));
+            }
+            // A note after a finished run, such as a switch to plan mode, gives
+            // the run a new revision while this reads the old one.
+            if matches!(pass, Pass::Stale) {
+                stale += 1;
+                if stale > STALE_READS {
+                    return Err(WorkerError("journal changed during follow".into()));
+                }
             }
             // Another apply or a withdrawal raced the fill. Read both cursors anew.
             // Checked only now, so a slow start still gets one try at a current view.
@@ -284,7 +303,7 @@ impl Engine {
         ended: &[(SourceRef, At)],
         embed_by: Option<Instant>,
         recover: bool,
-    ) -> Result<Option<Followed>, WorkerError> {
+    ) -> Result<Pass, WorkerError> {
         let mark = self.view.mark(owner).await.map_err(unsure)?;
         let previous = self.progress(owner)?;
         let saved = if self.cleared(owner, &previous, mark).await? {
@@ -299,7 +318,7 @@ impl Engine {
             .journal(owner, ended, &saved.stretches, cancel, Some(&mut fresh))
             .await?;
         if stretches.len() != ended.len() {
-            return Err(WorkerError("journal changed during follow".into()));
+            return Ok(Pass::Stale);
         }
         let mut revisions = self.revisions(owner, &saved, &stretches).await?;
         let changed = !Arc::ptr_eq(&saved.revisions.originals, &revisions.originals);
@@ -335,7 +354,7 @@ impl Engine {
         if !retired.is_empty() {
             running(cancel)?;
             if self.past.ended(owner).await.map_err(unsure)? != ended {
-                return Err(WorkerError("journal changed during follow".into()));
+                return Ok(Pass::Stale);
             }
             if !self
                 .view
@@ -343,7 +362,7 @@ impl Engine {
                 .await
                 .map_err(unsure)?
             {
-                return Ok(None);
+                return Ok(Pass::Raced);
             }
         }
         // A shared view can have moved while this engine was offline. In
@@ -403,7 +422,7 @@ impl Engine {
                 .map_err(unsure)?
                 .is_empty()
             {
-                return Ok(None);
+                return Ok(Pass::Raced);
             }
             // A reopened worker replays withdrawals to clear its own caches.
             // They are already in the view when only new lines remain.
@@ -416,17 +435,17 @@ impl Engine {
                 .await
                 .map_err(unsure)?
             {
-                return Ok(None);
+                return Ok(Pass::Raced);
             }
         } else if batch.upto != mark {
             match self.view.apply(owner, &batch).await {
-                Err(e) if e.0 == crate::mind::ports::STALE_MARK => return Ok(None),
+                Err(e) if e.0 == crate::mind::ports::STALE_MARK => return Ok(Pass::Raced),
                 result => result.map_err(unsure)?,
             }
         }
         let result = if recover {
             let Some(missing_vectors) = self.recover(owner, batch.upto, cancel).await? else {
-                return Ok(None);
+                return Ok(Pass::Raced);
             };
             Followed { missing_vectors }
         } else {
@@ -443,7 +462,7 @@ impl Engine {
             && !changed
             && retired.is_empty()
         {
-            return Ok(Some(result));
+            return Ok(Pass::Current(result));
         }
         let pairs = if joint
             && (batch.upto.withdrawal != 0 || !revisions.retired.is_empty())
@@ -475,7 +494,7 @@ impl Engine {
         {
             owners.insert(owner.clone(), Arc::new(next));
         }
-        Ok(Some(result))
+        Ok(Pass::Current(result))
     }
 
     async fn fill(&self, owner: &Owner, batch: &Batch) -> Result<bool, WorkerError> {

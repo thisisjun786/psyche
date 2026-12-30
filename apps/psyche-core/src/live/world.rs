@@ -198,6 +198,7 @@ impl Village {
                 );
             }
             let counted = std::mem::take(&mut self.counted);
+            let mut asked = Duration::ZERO;
             let reason = match work.outcome {
                 Outcome::Committed(Committed::Written(seqs) | Committed::Already(seqs)) => {
                     return Ok(Moved::Step(seqs));
@@ -233,6 +234,10 @@ impl Village {
                     "model refused the request"
                 }
                 Outcome::ModelFailed(_) => "model unavailable",
+                Outcome::ModelLater { after_ms } => {
+                    asked = Duration::from_millis(after_ms);
+                    "model busy"
+                }
                 Outcome::BudgetDeferred(BudgetStop::Busy) | Outcome::Yielded => {
                     "background model busy"
                 }
@@ -263,7 +268,8 @@ impl Village {
                 ));
             }
             eprintln!("psyche: world could not finish its step ({reason}). Will ask again.");
-            self.rest(Duration::from_secs(1 << (failures - 1))).await?;
+            let wait = Duration::from_secs(1 << (failures - 1)).max(asked);
+            self.rest(wait).await?;
         }
     }
 

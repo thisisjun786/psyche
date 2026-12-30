@@ -120,12 +120,19 @@ impl WorkerSpec {
         serde_json::to_string(self).expect("a spec holds only strings")
     }
 
-    /// The worker's first message.
+    /// The worker's first message. A worker in a deeper folder learns where it
+    /// is, since the task often names files as the parent sees them.
     pub fn prompt(&self) -> String {
-        match &self.role {
-            Some(role) => format!("Your role: {}\n\n{}", role.trim(), self.task),
-            None => self.task.clone(),
+        let mut text = String::new();
+        if let Some(role) = &self.role {
+            text.push_str(&format!("Your role: {}\n\n", role.trim()));
         }
+        if let Some(folder) = self.folder.as_deref().filter(|f| *f != ".") {
+            text.push_str(&format!(
+                "You are already inside the project's {folder:?} folder. Paths start there.\n\n"
+            ));
+        }
+        text + &self.task
     }
 
     /// Narrow the parent's grant, or refuse. `classify` must be the host's own
@@ -235,6 +242,13 @@ mod tests {
         spec.mode = Some(WorkerMode::ReadOnly);
         assert_eq!(WorkerSpec::parse(&spec.args()), Some(spec.clone()));
         assert_eq!(spec.prompt(), "Your role: reviewer\n\ninspect");
+        spec.folder = Some(".".into());
+        assert_eq!(spec.prompt(), "Your role: reviewer\n\ninspect");
+        spec.folder = Some("a/b\n".into());
+        assert_eq!(
+            spec.prompt(),
+            "Your role: reviewer\n\nYou are already inside the project's \"a/b\\n\" folder. Paths start there.\n\ninspect"
+        );
     }
 
     #[test]

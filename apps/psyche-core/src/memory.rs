@@ -15,6 +15,8 @@ use std::sync::Arc;
 
 pub(crate) mod workspace;
 
+pub(crate) const TOOLS: [&str; 2] = ["correct", "remember"];
+
 pub(crate) fn tools() -> [Tool; 2] {
     let quote = json!({"type":"string","description":"Exact unique words from the person's message in this turn, without paraphrasing."});
     let old = json!({"type":"object","additionalProperties":false,
@@ -152,7 +154,7 @@ pub(crate) struct Memory {
 
 impl Actions for Memory {
     fn owns(&self, tool: &str) -> bool {
-        matches!(tool, "remember" | "correct")
+        TOOLS.contains(&tool)
     }
 
     fn refusal(&self) -> Option<&'static str> {

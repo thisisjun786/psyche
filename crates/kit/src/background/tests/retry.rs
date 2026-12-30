@@ -158,6 +158,41 @@ async fn wakes_cannot_shorten_backoff_and_a_commit_resets_it() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_rate_limit_is_waited_out_and_never_counts_as_a_broken_engine() {
+    // Each step asks three times, so this is four steps. A broken engine gets three.
+    let journal = Journal::new(|call| match call {
+        1..=12 => Err(ModelError::Later {
+            after_ms: Some(10_000),
+        }),
+        _ => Ok(entry()),
+    });
+    let bg = journal.start(1, true).await;
+    for calls in 1..=12 {
+        assert_eq!(journal.calls(), calls);
+        assert!(!bg.jobs[0].is_finished());
+        tokio::time::advance(Duration::from_millis(9_999)).await;
+        settle().await;
+        assert_eq!(journal.calls(), calls, "asked before the named wait passed");
+        tokio::time::advance(Duration::from_millis(1)).await;
+        settle().await;
+    }
+    assert_eq!((journal.calls(), journal.done().await), (13, 1));
+    bg.finish(false).await;
+
+    // Closing finishes the step in hand and leaves the work for next time.
+    let journal = Journal::new(|_| {
+        Err(ModelError::Later {
+            after_ms: Some(10_000),
+        })
+    });
+    let bg = journal.start(1, true).await;
+    let start = Instant::now();
+    bg.finish(false).await;
+    assert_eq!(start.elapsed(), Duration::from_secs(20));
+    assert_eq!((journal.calls(), journal.done().await), (3, 0));
+}
+
+#[tokio::test(start_paused = true)]
 async fn cancel_exit_and_interrupt_cut_short_a_retry_delay() {
     for (wait, interrupted) in [(true, false), (false, false), (true, true)] {
         let journal = Journal::new(away);

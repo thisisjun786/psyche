@@ -734,7 +734,7 @@
         "0006",
         "0009"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "맥에서 명령 하나로 터미널 코딩 에이전트를 열어 폴더 안 수정·테스트·웹검색·로컬 위임을 자동 수행하고, 취향은 공통·코드는 폴더별로 기억하며 크래들 자가 점검까지 완주한다.",
       "must_keep": [
@@ -749,9 +749,10 @@
         "크래들을 끄기만 하거나 카페 일상 대사를 코딩 세션에 그대로 노출해 도메인 적응을 못 보여주는 상태",
         "웹 검색이나 프로젝트별 기억 분리 없이 단순 채팅·로컬 파일 수정만 되며 OMP 실전 개발에 못 미치는 상태"
       ],
-      "current_gap": "Coding default, one-command start, folder approvals, web search and the project self-check work. Per-project memory is open.",
+      "current_gap": "The public search page can refuse automated searches. With Homebrew PostgreSQL, sessions rebuilt the recall index in memory.",
       "evidence": [
-        "coding-tools-and-workers"
+        "coding-tools-and-workers",
+        "coding-agent-real-mac"
       ],
       "decision_lines": [
         {
@@ -787,7 +788,12 @@
       ],
       "issues": [
         483
-      ]
+      ],
+      "proof": {
+        "commit": "3e61419f27723ead9ea1c21aa5f932d9b0d03f82",
+        "checked_at": "2026-12-30",
+        "evidence": "Six live scenes passed with the release binary on macOS. coding, workflow and workers tests cover the same rules offline. Workspace: 3734 passed, 6 after a retry, 104 skipped. Doctests passed."
+      }
     },
     {
       "id": "psyche-core/work-orchestration",

@@ -163,6 +163,8 @@ impl PrivateHost {
         request.tools.sort_by(|a, b| a.name.cmp(&b.name));
         let mut wire = None;
         let mut delay = Duration::ZERO;
+        // The wait the provider named with its last refusal.
+        let mut asked = None;
         let mut effects = state.on(Event::Go);
         // Write barriers need no store here. A crash discards the entire run.
         while let Some(effect) = effects.into_iter().find(|effect| *effect != Do::Write) {
@@ -176,9 +178,7 @@ impl PrivateHost {
                         if control.cut.load(Ordering::Relaxed) {
                             return PrivateEnd::Refused(CUT.into());
                         }
-                        return PrivateEnd::ModelFailed(
-                            "retry would exceed private time limit".into(),
-                        );
+                        return later(asked, "retry would exceed private time limit");
                     }
                     sleep(delay).await;
                     Event::Wake { attempt }
@@ -246,6 +246,7 @@ impl PrivateHost {
                         }
                         Err(ModelError::Later { after_ms }) => {
                             delay = Duration::from_millis(crate::retry_ms(state.fails, after_ms));
+                            asked = after_ms.map(|ms| crate::retry_ms(0, Some(ms)));
                             Event::Failed {
                                 attempt,
                                 error: Failure::Later,
@@ -253,6 +254,7 @@ impl PrivateHost {
                         }
                         Err(ModelError::MalformedStream(_)) => {
                             delay = Duration::from_millis(crate::retry_ms(state.fails, None));
+                            asked = None;
                             Event::Failed {
                                 attempt,
                                 error: Failure::MalformedStream,
@@ -277,9 +279,16 @@ impl PrivateHost {
             psys_loop::Why::Limit | psys_loop::Why::MalformedStream => PrivateEnd::Unreadable,
             _ if control.terminal.load(Ordering::Relaxed) => PrivateEnd::Unreadable,
             _ if control.cut.load(Ordering::Relaxed) => PrivateEnd::Refused(CUT.into()),
-            _ => PrivateEnd::ModelFailed("model retries exhausted".into()),
+            _ => later(asked, "model retries exhausted"),
         }
     }
+}
+
+fn later(asked: Option<u64>, reason: &str) -> PrivateEnd {
+    asked.map_or_else(
+        || PrivateEnd::ModelFailed(reason.into()),
+        |after_ms| PrivateEnd::ModelLater { after_ms },
+    )
 }
 
 const CUT: &str = "private time limit during answer";

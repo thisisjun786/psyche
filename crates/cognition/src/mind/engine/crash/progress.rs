@@ -87,6 +87,56 @@ fn a_note_stops_retrying_a_racing_mark_at_its_deadline() {
     assert_eq!(racing.reads.load(Ordering::SeqCst), 2);
 }
 
+/// A finished turn gets a new revision when the host adds a note after it,
+/// such as a switch to plan mode.
+struct Noted {
+    talk: Stretch,
+    /// Listings that name a turn whose revision is gone by the time it is read.
+    stale: usize,
+    listed: AtomicUsize,
+}
+
+impl Past for Noted {
+    fn ended<'a>(&'a self, _: &'a Owner) -> BoxFuture<'a, Result<Vec<(SourceRef, At)>, Unsure>> {
+        Box::pin(async {
+            let n = self.listed.fetch_add(1, Ordering::SeqCst);
+            let mut source = self.talk.source.clone();
+            source.revision += u64::from(n >= self.stale);
+            Ok(vec![(source, At(1))])
+        })
+    }
+    fn stretch<'a>(
+        &'a self,
+        _: &'a Owner,
+        source: &'a SourceRef,
+    ) -> BoxFuture<'a, Result<Option<Stretch>, Unsure>> {
+        Box::pin(async move {
+            let mut talk = self.talk.clone();
+            talk.source.revision += 1;
+            Ok((talk.source == *source).then_some(talk))
+        })
+    }
+}
+
+#[test]
+fn a_note_after_a_turn_only_makes_the_reader_look_again() {
+    for (stale, found) in [(1, true), (usize::MAX, false)] {
+        let (_dir, seat) = setup();
+        let past = Arc::new(Noted {
+            talk: talks(1).0[0].clone(),
+            stale,
+            listed: AtomicUsize::new(0),
+        });
+        let view = Arc::new(MemoryView::default());
+        let engine = Engine::new(seat, past.clone(), view, "test".into());
+        let ready = block(engine.ready(&owner(), 1));
+        // A list that never matches is an error, not an endless search.
+        assert_eq!(ready.is_ok(), found, "{stale}");
+        assert_eq!(ready.is_ok_and(|work| work.len() == 1), found);
+        assert!(past.listed.load(Ordering::SeqCst) <= 5);
+    }
+}
+
 fn source(id: &str) -> SourceRef {
     SourceRef {
         id: id.into(),

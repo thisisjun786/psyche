@@ -81,6 +81,10 @@ pub enum Outcome {
     Yielded,
     LocalPolicyBlock,
     ModelFailed(String),
+    /// The provider asked for this wait. Asking again sooner only prolongs it.
+    ModelLater {
+        after_ms: u64,
+    },
     Worker(WorkerError),
     Unsure(Unsure),
 }
@@ -296,6 +300,9 @@ impl Driver<'_> {
                     PrivateEnd::Yielded => return Err(Outcome::Yielded),
                     PrivateEnd::LocalPolicyBlock => return Err(Outcome::LocalPolicyBlock),
                     PrivateEnd::ModelFailed(reason) => return Err(Outcome::ModelFailed(reason)),
+                    PrivateEnd::ModelLater { after_ms } => {
+                        return Err(Outcome::ModelLater { after_ms });
+                    }
                     PrivateEnd::TooLong => {
                         if remaining == 0 {
                             return Ok((worker.give_up(step), Disposition::GiveUp));

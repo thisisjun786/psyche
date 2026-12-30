@@ -270,7 +270,11 @@ async fn private_retry_must_leave_time_for_the_next_send() {
         ]);
         let start = Instant::now();
         let result = runtime.private(run(), None, &Cancel::default()).await;
-        assert!(matches!(result.end, PrivateEnd::ModelFailed(_)));
+        // A wait the provider named reaches the caller, who can honour it.
+        match after_ms {
+            Some(after_ms) => assert_eq!(result.end, PrivateEnd::ModelLater { after_ms }),
+            None => assert!(matches!(result.end, PrivateEnd::ModelFailed(_))),
+        }
         assert_eq!(start.elapsed(), Duration::ZERO);
         assert_eq!(log.sends.lock().unwrap().len(), 1);
         assert_eq!(result.usage.len(), 1);

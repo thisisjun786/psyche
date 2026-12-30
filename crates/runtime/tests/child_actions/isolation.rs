@@ -278,7 +278,13 @@ async fn only_the_exact_task_reaches_the_question_and_child() {
         assert!(text.contains("inspect bridge"));
         assert!(!text.contains("private"), "{text}");
     }
-    assert!(!format!("{:?}", child(d.path(), &log).await).contains("private"));
+    // The child's grant names its folder, which macOS keeps under /private.
+    let folder = d.path().canonicalize().unwrap();
+    let journal = format!("{:?}", child(d.path(), &log).await);
+    let journal = journal
+        .replace(folder.to_str().unwrap(), "")
+        .replace(d.path().to_str().unwrap(), "");
+    assert!(!journal.contains("private"), "{journal}");
 }
 
 #[tokio::test]

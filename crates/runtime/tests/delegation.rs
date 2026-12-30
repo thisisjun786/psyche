@@ -92,7 +92,7 @@ impl Model for Script {
                     .as_array()
                     .unwrap()
                     .len();
-            let pieces = if input == "inspect" {
+            let pieces = if input.ends_with("inspect") {
                 vec![Piece::Text("bridge open".into()), Piece::End(Stop::Done)]
             } else {
                 self.0.lock().unwrap().push(wire.clone());

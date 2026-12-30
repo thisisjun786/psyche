@@ -30,6 +30,8 @@ pub enum Crossing {
 #[derive(Clone, Debug)]
 pub struct Workspace {
     root: PathBuf,
+    /// Engine actions that only save the person's own words on this computer.
+    local: Vec<String>,
 }
 
 impl Workspace {
@@ -39,7 +41,17 @@ impl Workspace {
     pub fn at(folder: &Path) -> io::Result<Self> {
         Ok(Self {
             root: folder.canonicalize()?,
+            local: Vec::new(),
         })
+    }
+
+    /// Let these engine actions run without a question. Name only ones the
+    /// person asked for in this turn that stay on this computer, such as
+    /// saving a memory. A child still cannot use them.
+    #[must_use]
+    pub fn with_local(mut self, tools: &[&str]) -> Self {
+        self.local = tools.iter().map(|&tool| tool.to_owned()).collect();
+        self
     }
 
     #[must_use]
@@ -48,12 +60,13 @@ impl Workspace {
     }
 
     /// `None` if the call stays in the folder. Tools the worker does not own
-    /// keep their own approval, except reads and delegation. A child's calls
-    /// are judged one by one.
+    /// keep their own approval, except reads, delegation and the actions named
+    /// in [`Self::with_local`]. A child's calls are judged one by one.
     #[must_use]
     pub fn crossing(&self, call: &Call) -> Option<Crossing> {
         if !worker_tool(&call.tool) {
-            return (call.act.kind == Kind::Outward).then_some(Crossing::Unclear);
+            let asks = call.act.kind == Kind::Outward && !self.local.contains(&call.tool);
+            return asks.then_some(Crossing::Unclear);
         }
         // The worker refuses the same arguments before it does anything.
         let action = catalog::parse(&call.tool, &call.args).ok()?;

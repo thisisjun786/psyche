@@ -340,6 +340,49 @@ fn an_approval_does_not_cover_the_same_call_again() {
 }
 
 #[test]
+fn a_memory_the_person_asks_for_needs_no_question_here() {
+    // The companion setting still asks, and planning still blocks.
+    for (approvals, plan, questions, how) in [
+        ("workspace", false, 0, "done"),
+        ("workspace", true, 0, "blocked"),
+        ("every", false, 1, "blocked"),
+    ] {
+        let scene = Scene::new();
+        let quote = json!({"quote":"Do it","scope":"personal"});
+        let gateway = Gateway::new(vec![call("save", "remember", quote), answer()]);
+        let mut command = scene.command(&gateway);
+        command
+            .env("PSYCHE_ENGINES", "pieria,moirai")
+            .env("PSYCHE_APPROVALS", approvals)
+            .args(["rpc", "--session", "job"]);
+        let mut rpc = Rpc::spawn(&mut command);
+        rpc.until("ready");
+        if plan {
+            rpc.send(json!({"type":"set_mode","id":50,"mode":"plan"}));
+            rpc.until("mode");
+        }
+        let (asked, ended) = turn(&mut rpc, false);
+        assert_eq!(asked.len(), questions, "{approvals} {plan} {asked:?}");
+        assert_eq!(ended, [("save".into(), how.into())], "{approvals} {plan}");
+    }
+}
+
+#[test]
+fn the_agent_and_its_children_know_where_the_edge_is() {
+    let scene = Scene::new();
+    let task = json!({"name":"helper","task":"Look around","folder":"src"});
+    let gateway = Gateway::new(vec![call("delegate", "delegate", task), answer(), answer()]);
+    let mut rpc = scene.rpc(&gateway);
+    assert!(turn(&mut rpc, false).0.is_empty());
+    for request in &gateway.requests()[..2] {
+        let fixed = request["instructions"].as_str().unwrap();
+        let fixed = fixed.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(fixed.contains("do not look above the folder"), "{fixed}");
+        assert!(fixed.contains("fails in a child"), "{fixed}");
+    }
+}
+
+#[test]
 fn a_run_works_in_the_folder_and_refuses_to_leave_it() {
     let scene = Scene::new();
     let gateway = Gateway::new(vec![

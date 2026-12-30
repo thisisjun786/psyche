@@ -254,7 +254,7 @@ async fn a_core_reads_the_grant_model_summary_and_acts_of_each_worker() {
     assert_eq!(reader.model.as_deref(), Some("deckhand"));
     assert_eq!(
         reader.summary,
-        "deckhand: Your role: surveyor\n\nstudy chart"
+        "deckhand: Your role: surveyor\n\nYou are already inside the project's \"pier\" folder. Paths start there.\n\nstudy chart"
     );
     assert_eq!(reader.usage.calls, 2);
     let acts = |r: &WorkerReceipt| {

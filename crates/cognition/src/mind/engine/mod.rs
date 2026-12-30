@@ -402,9 +402,8 @@ impl Engine {
         // between the two reads must not authorize an out-of-date decision.
         let (mut ledger, ended, followed) = loop {
             let ledger = self.ledger(owner).await?;
-            let ended = self.past.ended(owner).await.map_err(|e| error(&e.0))?;
-            let followed = self
-                .follow_ended(owner, &Cancel::default(), &ended, None)
+            let (followed, ended) = self
+                .follow_ended(owner, &Cancel::default(), None)
                 .await?
                 .unwrap_or_default();
             // Editing a journal can retire records without advancing the seat.

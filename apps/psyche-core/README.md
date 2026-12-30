@@ -555,8 +555,9 @@ psyche cache --session first --jsonl
 ### What runs without a question
 
 The coding agent works in the current folder without asking. It reads, edits,
-runs commands, builds and tests, and hands tasks to children there. Psyche asks
-once, about that exact call, before the call:
+runs commands, builds and tests, and hands tasks to children there. When
+you ask, it also saves or corrects a memory in your own words. Psyche asks once,
+about that exact call, before the call:
 
 - reads or changes something outside the folder, through a link as well
 - sends something out, such as `git push`, `curl` to another computer, a

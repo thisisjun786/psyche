@@ -4,7 +4,7 @@ use crate::{cli::Exit, program::Failure};
 use psys_kit::hands::Unbound;
 pub(crate) use psys_kit::{
     boundary::Workspace,
-    hands::{classify, gate, live_gate, reversible, worker_tool},
+    hands::{classify, classify_call, gate, live_gate, reversible, worker_tool},
 };
 use psys_record::tools::Tools;
 use psys_runtime::ChildHands;
@@ -29,21 +29,31 @@ pub(crate) enum Reach {
     Full,
 }
 
-/// The session's tools with the ones that this process answers from the journal.
+/// The session's tools with the ones that this process answers itself.
 pub(crate) fn tools(access: Access) -> Vec<Tool> {
-    with_journal(psys_kit::hands::tools(access))
+    let mut tools = psys_kit::hands::tools(access);
+    tools.extend(own());
+    tools
 }
 
-fn with_journal(mut tools: Vec<Tool>) -> Vec<Tool> {
-    tools.extend([psys_kit::work_list::tool(), psys_kit::look_back::tool()]);
-    tools
+/// The list of open work, the originals behind a summary and the person's sign-ins.
+fn own() -> [Tool; 3] {
+    [
+        psys_kit::work_list::tool(),
+        psys_kit::look_back::tool(),
+        psys_kit::provider_auth::tool(),
+    ]
 }
 
 impl Reach {
     pub fn tools(self) -> Vec<Tool> {
         match self {
             Self::Confined => tools(Access::Confined),
-            Self::Workspace => with_journal(psys_kit::hands::workspace_tools()),
+            Self::Workspace => {
+                let mut tools = psys_kit::hands::workspace_tools();
+                tools.extend(own());
+                tools
+            }
             Self::Full => tools(Access::Full),
         }
     }

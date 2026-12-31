@@ -236,7 +236,7 @@ impl Process {
 }
 
 /// End the whole group and reap the child.
-fn end(mut child: Child, grace: Duration) {
+pub(super) fn end(mut child: Child, grace: Duration) {
     // The child has not been waited for, so its ID still names this group.
     #[cfg(unix)]
     if let Some(group) = i32::try_from(child.id())

@@ -92,20 +92,29 @@ psyche run --model claude-opus-5-6 --effort high "Say hello."
 
 Skip `psyche login` if you already use the client. The command runs the client's
 own sign-in on your terminal. It prints a link and accepts a pasted code, so it
-also works over a remote shell. To use several subscriptions, list their folders:
+also works over a remote shell. To use several subscriptions, sign in under
+a label of your own for each:
 
 ```sh
-export PSYCHE_SUBSCRIPTIONS='{"claude": [
-  {"account": "work", "config_dir": "/home/me/.claude-work"},
-  {"account": "personal", "config_dir": "/home/me/.claude-personal"}
-]}'
 psyche login claude work
 psyche login claude personal
+psyche accounts                               # every account with its state
+psyche accounts order claude personal work    # which come first. Without names, none
+psyche accounts pin claude work               # start new conversations here
+psyche accounts unpin claude
 ```
 
+Psyche remembers the labels in `PSYCHE_HOME/subscriptions/accounts.json`, which
+holds no credential and is readable only by you. Each new account gets a folder of
+its own beside that file. The client's usual sign-in stays where it is and takes
+part under the provider's name, such as `claude`.
+
 A conversation stays with one account while it can. A new one goes to the account
-with the most room left. To choose yourself, use an object with a `pin`, an
-`order` or both:
+with the most room left, unless you chose a pin or an order. To keep the list in
+your environment instead, or to use folders that you made, set
+`PSYCHE_SUBSCRIPTIONS`. It replaces the remembered list while it is set, and the
+commands above then change nothing. A plain list of accounts works as well as an
+object with a `pin`, an `order` or both:
 
 ```sh
 export PSYCHE_SUBSCRIPTIONS='{"claude": {
@@ -118,7 +127,27 @@ export PSYCHE_SUBSCRIPTIONS='{"claude": {
 }}'
 ```
 
-`psyche accounts` shows which accounts are ready, at a limit or need a new sign-in.
+### Sign out
+
+```sh
+psyche logout claude work      # one account
+psyche logout --all            # every sign-in that Psyche keeps itself
+psyche logout key:openai       # a key in the system keychain
+```
+
+For an account that Psyche added, this signs the official client out in its own
+folder, removes the folder and takes the label off the list. `psyche logout claude`
+for the client's usual sign-in runs the client's own sign-out, so other programs
+that use the client are signed out too. `--all` leaves those alone and names them.
+Psyche deletes no file outside `PSYCHE_HOME`. A ChatGPT sign-in that belongs to
+Codex can only be taken off the list, or ended with `psyche logout codex`.
+Conversations that are already open keep their accounts until they close.
+
+The full screen has the same commands as `/login`, `/logout` and `/accounts`. The
+main agent can look at the accounts with
+[`provider_auth`](../apps/psyche-core/README.md#sign-ins-from-a-conversation).
+
+### Several accounts
 
 `account` is a public label for receipts. Leave out `config_dir` for the client's
 default folder. Without a list, Psyche uses the client's current sign-in,
@@ -146,7 +175,7 @@ psyche run --model gpt-6.2-sol --effort high "Say hello."
 
 If Codex is signed in to ChatGPT here, skip the login. Psyche then reads the Codex sign-in
 and never changes it. When it expires, open Codex once to renew it. For several
-accounts, name each one. An account with a `config_dir` follows the Codex folder
+accounts, name each one with `psyche login chatgpt ACCOUNT`, or list them. An account with a `config_dir` follows the Codex folder
 at that path. Psyche signs in to the others itself with
 `psyche login chatgpt ACCOUNT`.
 
@@ -205,8 +234,8 @@ psyche run --model grok-4.6 --effort high "Say hello."
 
 `psyche login grok` runs `grok login --device-auth` and prints a code to enter in
 any browser. Skip it if the client is already signed in. Turn off pay-as-you-go and
-prepaid credits in the account first. Psyche sends nothing while they are on. List
-several accounts under `"grok"` in `PSYCHE_SUBSCRIPTIONS` with one `config_dir` each,
+prepaid credits in the account first. Psyche sends nothing while they are on. Add
+several accounts with `psyche login grok ACCOUNT`, or list them under `"grok"` in `PSYCHE_SUBSCRIPTIONS` with one `config_dir` each,
 which the client knows as `GROK_HOME`. `PSYCHE_GROK_CLI` names the executable. Psyche never uses
 `XAI_API_KEY` here, even at a limit. Each request starts the client anew and
 sends the whole conversation, so long sessions use more of the allowance
@@ -250,11 +279,15 @@ to check first. Psyche never chooses this route by itself.
 
 Models are the ones `agy models` lists, without the level at the end of the name. Use
 `--effort` for the level. Psyche refuses a level that the model does not offer.
-Background work defaults to `gemini-4-hydrogen`. List several accounts under
-`"antigravity"` in `PSYCHE_SUBSCRIPTIONS` with one `config_dir` each, which stands in for
+Background work defaults to `gemini-4-hydrogen`. Add several accounts with
+`psyche login antigravity ACCOUNT`, or list them under `"antigravity"` in `PSYCHE_SUBSCRIPTIONS` with one `config_dir` each, which stands in for
 `~/.gemini`. Separate accounts were tested only where the client keeps its sign-in in that
 folder, not with a system keyring. `PSYCHE_ANTIGRAVITY_BIN` names the executable when it is
 not in a usual place. An API key is never used.
+
+The sign-in asks for a pasted code, so run it in a terminal. `psyche logout antigravity`
+runs `agy logout`, which knows only the usual folder. For an account that Psyche added,
+logout removes its folder, and a sign-in in a system keyring can remain.
 
 Keep `useG1Credits` off in the client's settings if you want no paid credits. While it is
 on, Psyche closes the sign-in at 95% of its limit. Conversations also appear in the

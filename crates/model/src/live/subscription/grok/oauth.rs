@@ -114,7 +114,9 @@ impl OAuthClient {
         self
     }
 
-    pub(super) fn stays_free(&self, account: &str) -> bool {
+    /// Whether the person said that this account cannot be charged.
+    #[must_use]
+    pub fn stays_free(&self, account: &str) -> bool {
         self.unpaid.iter().any(|name| name == account)
     }
 

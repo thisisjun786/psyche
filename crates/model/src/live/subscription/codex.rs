@@ -82,6 +82,17 @@ impl Harness for Codex {
         command
     }
 
+    fn logout(&self, program: &Path, directory: Option<&Path>) -> Option<Command> {
+        let mut command = process::command(program);
+        if let Some(directory) = directory {
+            command.env("CODEX_HOME", directory);
+        }
+        command.arg("logout");
+        // Look where the sign-in above was saved.
+        command.args(["-c", r#"cli_auth_credentials_store="file""#]);
+        Some(command)
+    }
+
     fn measure<'a>(&'a self, program: &'a Path, slot: &'a Arc<Slot>) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let read = async {

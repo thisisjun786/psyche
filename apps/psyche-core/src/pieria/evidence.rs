@@ -3,7 +3,7 @@
 //! corrections, then open commitments, then everything the engines selected.
 //! Plug names decide the class. No engine is imported and no note is parsed.
 use crate::windows::Windows;
-use psys_behavior::{Assembler, Evidence, Priority};
+use psys_behavior::{Assembler, Evidence, Priority, contacts, habits};
 use psys_outlets::outlets::{HeardIn, NeedsCompaction, SelectNotes};
 use psys_runtime::estimate_tokens;
 use psys_types::{Block, Note, Request, SessionKey, SourceRef};
@@ -16,8 +16,8 @@ pub(crate) struct Selection {
 
 fn class(plug: &str) -> u8 {
     match plug {
-        super::rules::NOTE => 0,
-        super::contacts::NOTE => 1,
+        habits::NOTE => 0,
+        contacts::NOTE => 1,
         _ => 2,
     }
 }
@@ -26,13 +26,13 @@ fn class(plug: &str) -> u8 {
 fn priority(plug: &str, note: &Note, rank: usize) -> Priority {
     match plug {
         // The plug offers current corrections only and says them again beside
-        // each message, so every text stands for itself.
-        super::rules::NOTE => Priority::Correction {
+        // each message. A new one there replaces the same words further up.
+        habits::NOTE => Priority::Correction {
             subject: note.text.clone(),
-            version: 0,
+            version: u64::from(rank < usize::MAX),
         },
         // A changed folder is announced once. Dropping it would lose it.
-        super::contacts::NOTE | "folder" => Priority::Obligation,
+        contacts::NOTE | "folder" => Priority::Obligation,
         _ => Priority::Optional {
             relevance: u32::MAX - u32::try_from(rank).unwrap_or(u32::MAX),
             source_priority: 0,

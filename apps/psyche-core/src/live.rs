@@ -1399,14 +1399,25 @@ impl Backend for App {
             }),
         )));
         let pieria_error = |cause: &str| Failure::new(Exit::Session, cause);
-        let judge = Arc::new(judgments::judge(
+        let judge = judgments::judge(
             judgments.clone(),
             (&tiers, &opening),
             seat.clone(),
             key.owner.clone(),
-        ));
+        );
+        let judges: Arc<dyn psys_behavior::host::Judges> =
+            Arc::new(crate::pieria::host::Bench(judge.clone()));
+        let desk: Arc<dyn psys_behavior::host::Host> =
+            Arc::new(crate::pieria::host::Desk(exclusions.clone()));
+        let talk: Arc<dyn psys_behavior::host::Conversation> =
+            Arc::new(crate::pieria::host::Talk {
+                db: db.clone(),
+                key: key.clone(),
+                exclusions: exclusions.clone(),
+            });
+        let rows = psys_behavior::host::Store::new(seat.clone());
         let questions = if switches.decisions && pieria {
-            let questions = Arc::new(crate::pieria::questions::Questions::new(
+            let questions = Arc::new(crate::pieria::questions::open(
                 seat.clone(),
                 key.owner.clone(),
                 &opening.grant.folder,
@@ -1420,19 +1431,19 @@ impl Backend for App {
         };
         let adaptation = match switches.adaptation {
             Some(repetitions) if pieria => {
-                let rules = Arc::new(crate::pieria::rules::Adaptation::new(
-                    seat.clone(),
-                    db.clone(),
+                let rules = Arc::new(psys_behavior::habits::Habits::new(
+                    rows.clone(),
+                    desk.clone(),
+                    talk.clone(),
+                    judges.clone(),
                     key.clone(),
-                    exclusions.clone(),
                     repetitions,
-                    judge.clone(),
                 ));
                 rt.block_on(crate::seat::announced(rules.open()))
                     .map_err(pieria_error)?;
                 plugs
                     .heard
-                    .push(Box::new(crate::pieria::rules::Corrections(rules.clone())));
+                    .push(Box::new(psys_behavior::habits::Corrections(rules.clone())));
                 Some(rules)
             }
             _ => None,
@@ -1441,20 +1452,26 @@ impl Backend for App {
             Some(policy) if pieria => {
                 let folder = Path::new(&opening.grant.folder).canonicalize()?;
                 let may_read = opening.grant.tools.iter().any(|tool| tool == "read");
-                let room = Arc::new(crate::pieria::contacts::Contacts::new(
-                    seat.clone(),
-                    (db.clone(), key.clone()),
+                let room = Arc::new(psys_behavior::contacts::Room::new(
+                    rows,
+                    desk,
+                    talk,
+                    judges,
+                    key.clone(),
                     policy,
-                    (folder, may_read),
-                    exclusions.clone(),
-                    judge.clone(),
                 ));
                 rt.block_on(crate::seat::announced(room.open()))
                     .map_err(pieria_error)?;
                 plugs
                     .heard
-                    .push(Box::new(crate::pieria::contacts::Commitments(room.clone())));
-                Some(room)
+                    .push(Box::new(psys_behavior::contacts::Commitments(room.clone())));
+                Some(Arc::new(crate::pieria::contacts::Contacts {
+                    room,
+                    agent: key.owner.clone(),
+                    folder,
+                    may_read,
+                    exclusions: exclusions.clone(),
+                }))
             }
             _ => None,
         };
@@ -1497,6 +1514,11 @@ impl Backend for App {
                 )
                 .with_extract_sources(extract_sources)
                 .with_workspace(workspace);
+                if let Some(rules) = adaptation.clone() {
+                    // Pieria gives the requests it keeps beside each message.
+                    // Twice in one request would only repeat them.
+                    engine = engine.with_host_rules_for(move |line| rules.keeps(line));
+                }
                 if let Some(index) = &durable {
                     let upkeep = Arc::new(crate::hygiene::Hygiene::new(
                         index.memories(),
@@ -1724,7 +1746,7 @@ impl Backend for App {
         let with_words = first.is_some();
         // A request to stop must cancel waiting contacts before anything runs.
         if let (Some(room), Some((text, _))) = (&contacts, &first)
-            && rt.block_on(room.heard(text)).map_err(pieria_error)?
+            && rt.block_on(room.room.heard(text)).map_err(pieria_error)?
         {
             eprintln!("psyche: waiting check-ins are cancelled. Use /contacts open to allow them");
         }

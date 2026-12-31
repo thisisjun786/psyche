@@ -26,7 +26,7 @@ fn instructions(agent: &str) -> String {
 }
 
 #[test]
-fn a_persona_is_neither_a_worker_nor_called_by_its_description() {
+fn a_persona_is_no_worker_and_goes_by_the_name_it_was_given() {
     const WORK: [&str; 4] = [
         "Report partial success",
         "worker's report",
@@ -35,9 +35,8 @@ fn a_persona_is_neither_a_worker_nor_called_by_its_description() {
     ];
     let voice = "voice: Tease gently.\n";
     let described = instructions(&format!("name: 29-year-old Muslim woman\n{voice}"));
-    assert!(!described.contains("You are 29"), "{described}");
     assert!(!described.contains("Stage agent"), "{described}");
-    assert!(described.contains("Your character: 29-year-old Muslim woman."));
+    assert!(described.contains("You are 29-year-old Muslim woman."));
     let nameless = instructions(voice);
     assert!(!nameless.contains("You are"), "{nameless}");
     let named = instructions(&format!(
@@ -87,9 +86,9 @@ fn a_single_command_leaves_a_persona_free_of_work_instructions() {
         assert!(!text.contains(work), "{work}: {text}");
     }
     for part in [
-        "Live the role.",
+        "Stay within the character",
         "stated limits",
-        "Your character: 53-year-old farmer.",
+        "You are 53-year-old farmer.",
     ] {
         assert!(text.contains(part), "{part}: {text}");
     }

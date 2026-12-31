@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the agent asks its judge: which memories fit and whether to speak first.
 use super::*;
-use psys_behavior::advice::{Decision, speak_first};
 use psys_cognition::mind::recall::TypedJudge;
 use psys_kit::judgments::Route;
-pub(crate) use psys_kit::judgments::{CONFIDENCE, Judge, Watched};
+pub(crate) use psys_kit::judgments::{CONFIDENCE, Judge};
 use psys_model::judgment::JudgmentGateway;
-use psys_outlets::Cancel;
 
 const OUTAGE: &str = "The judgment server (PSYCHE_JUDGMENT_URL) failed three times in a row. \
      The conversation goes on without it, and nothing is said unprompted \
@@ -70,24 +68,4 @@ pub(super) fn judge(
             owner,
         },
     }
-}
-
-/// Whether something the agent would say unprompted fits now. Only a reply
-/// speaks. `None` means that nobody answered.
-pub(crate) async fn contact(
-    judge: &Judge,
-    session: &str,
-    evidence: &str,
-    sources: Vec<SourceRef>,
-    cancel: &Cancel,
-) -> Option<Decision<'static>> {
-    let (scope, outlet) = judge.snapshot(format!("contact/{session}"), sources);
-    let watched = Watched::new(outlet.as_ref());
-    let decision = speak_first(&watched, scope, evidence, CONFIDENCE, cancel).await;
-    if let Some(missing) = watched.missing()
-        && !cancel.is_cancelled()
-    {
-        eprintln!("psyche: nobody could judge whether to speak first ({missing:?})");
-    }
-    decision.ok().filter(|_| watched.answered())
 }

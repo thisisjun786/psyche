@@ -30,6 +30,7 @@ fn direct<'a>(rule: Rule<'a>, id: &str) -> Correction<'a> {
         rule,
         source: source(id),
         origin: Origin::Direct,
+        lasting: false,
     }
 }
 

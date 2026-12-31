@@ -1,6 +1,6 @@
 # Pieria
 
-`psys-behavior` compiles a product's agent definition and selects evidence for a turn. It supplies two independent Plugs, each for a different Icarus Outlet. The host owns the session, tools, record and model.
+`psys-behavior` compiles a product's agent definition, selects evidence for a turn and keeps what the person wants from their agents: corrections, contact limits, promised reports and open decisions. The host owns the session, tools, record and model. Every part works without Psyche Core, so any core can use it.
 
 ```rust
 use psys_behavior::Definition;
@@ -28,7 +28,7 @@ List required tools in `needs` or use `&[]` when none are required. Pass the act
 
 The [common rules](shared.md) always come first for an agent that works. A character or companion that only talks can use `Conduct::Conversation` with `Definition::compile_as` or `Behavior::with_conduct`. Its instructions open with a [short floor](conversation.md) about speaking in character, stated limits, outside content, corrections, permissions and secrets, so its own voice leads. It may leave out its name, duties and method. Choose the conduct from what the product declares, never from a conversation.
 
-A `name` that describes somebody, such as `29-year-old baker`, is written as `Your character: …` or `Your role: …` instead of `You are …`. A named agent that works reads `You are Mara, a Harbor Desk agent.` One that only talks reads `You are Mara.`
+Pieria uses a `name` exactly as written and never guesses what kind of name it is. A named agent that works reads `You are Mara, a Harbor Desk agent.` One that only talks reads `You are Mara.` Put a description such as "a retired baker" in the voice, or leave the name of a conversational agent empty.
 
 Pass a trusted procedure or worker kit selected by the host to `Definition::compile_with_specialist(tools, specialist)` or `Behavior::with_conduct(owner, definition, conduct, tools, specialist)`. It follows the common rules, ahead of product rules and agent identity. The ordinary constructors omit this section. Each product chooses when to reply and how to corroborate outside claims.
 
@@ -56,37 +56,63 @@ Send only after `Placement::Recorded` and the usual source checks in `history::p
 
 ## Select an action and apply corrections
 
-Answer a direct question without a judgment. The main model gets the persona, corrections, commitments and selected notes, and decides how to reply. A judge ahead of it would add latency, a second call and needless silence. Three paths ask one: outreach timing (`advice::speak_first`), joining a group chat (`advice::Turn`) and generalizing a correction (`adaptation::Core::generalize`).
+Answer a direct question without a judgment. The main model gets the persona, corrections, commitments and selected notes, and decides how to reply. A judge ahead of it would add latency, a second call and needless silence. Judges are asked about outreach timing (`advice::speak_first`), joining a group chat (`advice::Turn`), and after a turn about repeated corrections (`adaptation::Core::generalize` and `adaptation::restated`).
 
 Where several people talk and nobody addressed the agent, give `advice::Turn::decide` the current visible evidence, the core's verified skills and registered delegates, and its quiet preference. A single judgment batch checks response type, willingness and evidence. Abstention produces silence. Cancellation, a stale scope or an outage stops the decision. A proposal carries no execution authority.
 
-For a message nobody is waiting for, such as a check-in, call `advice::speak_first`. The message is already written, so the judge only chooses between sending it and silence, and separately says whether the person wants the interruption. Both must clearly agree. The person asked for the message, asks for help, is stuck or about to make a mistake, or has an unfinished task and visibly lacks the very thing the message offers. Looking up how to do something, gathering or comparing material and an open part show such a lack, even without a difficulty. Being relevant and useful is not enough: somebody who has only opened something, is carrying out a step they know, or has finished is left alone. A request for quiet, help that was turned down or is no longer needed, a meeting, concentration, sleep, small talk, repetition, unrelated messages and mere comments on what they are doing call for silence, even if the help is good. Apply the person's request for quiet before asking.
+Nothing in Pieria builds a `Turn`. Group-chat advice stays off until a host with several people opts in.
 
-To choose from several notes, skills or delegates, pass `advice::Materials` to `advice::Turn::advise`. It sends at most three batches, each depending on answers from the one before:
+For a message nobody is waiting for, such as a check-in, call `advice::speak_first`. The message is already written, so the judge only chooses between sending it and silence, and separately says whether it is welcome. Both must clearly agree, and doubt is silence. A request for quiet, help that was turned down or is no longer needed, a meeting, concentration, sleep, small talk, repetition, unrelated messages and mere comments on what the person is doing call for silence at every level. The product chooses what else is a reason to speak:
 
-1. Check whether a response is welcome. Score each passage for relevance, ask separately whether it supports the turn, and score skill and delegate summaries.
-2. Read the top three skills and delegates in detail against the selected passages. Check that the evidence is sufficient, and ask separately whether none of the skills is needed.
-3. Choose one of the five actions, naming only targets that passed inspection.
-
-Without a clear need, no skill is proposed even if the final choice favors one. That choice becomes `Silence` with `Reason::Unavailable`. Late, missing or uncertain answers drop the candidate or end in silence. `Advice::evidence` ranks the selected passage IDs. Keep the host's ranking for IDs in `Advice::unjudged`. Each list is limited to the first `CANDIDATE_LIMIT` entries. The outlet may split a batch, so set one deadline in the scope for the whole call. Record the product's own baseline beside the advice, and use it for comparison before automating anything.
+| `Proactivity` | Reasons to speak first |
+| --- | --- |
+| `Conservative` (default) | The person asked for it, a promise or deadline is due or at risk, or it prevents a clear mistake |
+| `Balanced` | Also when they ask for help, are stuck, or visibly lack the very thing the message offers for an unfinished task |
+| `Proactive` | Also a specific and useful offer for the current work at a natural pause |
 
 For each case, including after resume, rebuild `adaptation::Core` from current decisions and direct source revisions. Resolve each original case only if the full target audience can still use that revision. Only methods can cross recipients, with separate approvals for both audiences. A conflict or withdrawal suspends the rule. Set the repetition threshold in the host.
 
 After a correction repeats, the host can call `Core::generalize`. It asks whether it holds for other cases and compares it with every other current correction visible to that audience. `Verdict::Supported` lets the host submit the rule for review. A recorded or judged conflict always gives `Verdict::Conflict`, and doubt gives `Verdict::Hold`. The verdict never changes `Core::evaluate`. On a judged conflict, ask the person and record `Status::Conflict` in the core to suspend the rule.
 
+`habits::Habits` below does all of this with the core's own record.
+
 Keep the owner's voice and private material outside a worker's request. Pieria holds no mood of its own. Emotion belongs to Moirai.
+
+## Keep corrections, contacts and open decisions
+
+Three engines keep durable state in the core's commit seat. They need no runtime of their own. The core lends them four small ports from `host`:
+
+| Port | What the core supplies |
+| --- | --- |
+| `Host` | Clock, time zone, sleep, privacy exclusions and a line for diagnostics |
+| `Conversation` | The latest message, the notes still shown and the recent lines a judge may read |
+| `Judges` | One judgment snapshot over named sources, and the least confidence that counts |
+| `Store` | The core's `SessionSeat`, narrowed to Pieria's own rows |
+
+* `habits::Habits` keeps corrections. `hear` finds a lasting request in a message, `correct` saves one the person classified, `decide` approves, suspends or withdraws a rule, and `list` shows them. A first correction holds in its own case. A lasting one, as in "From now on", holds in every case of its task and recipient. A request for one time only is never kept. Corrections that differ only in politeness, framing or Korean endings count as one rule. Register `habits::Corrections` on `words.heard` to place them beside each message.
+* `contacts::Room` is one room per person for all agents of a product. It enforces the person's preference, quiet hours, a cap per window and a growing gap, asks the judge at the policy's `proactivity`, and posts promised reports when due, whatever the limits. `run` returns `Notice`s for the host to show. Register `contacts::Commitments` on `words.heard` to remind the agent of open promises.
+* `questions::Questions` keeps decisions the person left open. The core binds whatever owns the review dates through `questions::Lifecycle`.
+
+Every write compares the last row it read, so two processes can never spend the same allowance or settle one decision twice. Forgetting a message erases what was made from it. If Moirai is linked too, pass `Habits::keeps` to its `Engine::with_host_rules_for`, so that a standing request reaches the model once and a withdrawn one does not come back.
+
+### Learn after a turn
+
+Call `Habits::after_turn` in the background once a turn has ended. It asks the judge which similar corrections mean the same and whether a repeated one holds elsewhere. It then runs each `habits::Learner` that the core added with `with_learner`. A learner reads the latest corrections and can prepare up to two short hints for the next message, for example about how the person sorts requests or when they move on. No learner is built in.
+
+Nothing here delays a turn. Reading the next message only picks up hints that are ready. They follow the message as a note like a correction does, and the fixed instructions stay byte for byte the same. A hint has to cite the corrections it came from, so it leaves with them. It approves nothing.
 
 ## Read a request for quiet or a lasting correction
 
-`speech::intent` recognizes a direct request in English or Korean to stop contact or not to disturb, without a model. It returns `Unclear` for quotations, questions, reported speech and requests about someone else. `Unclear` is neither a stop nor a welcome reply. `speech::correction` recognizes a lasting change the person asks for, as in "From now on, use commas" or "앞으로 이모지는 빼줬으면 해". The host decides what follows and keeps the record.
+`speech::intent` recognizes a direct request in English or Korean to stop contact or not to disturb, without a model. It returns `Unclear` for quotations, questions, reported speech and requests about someone else. `Unclear` is neither a stop nor a welcome reply. `speech::correction` recognizes a lasting change the person asks for, as in "From now on, use commas" or "앞으로 이모지는 빼줬으면 해". `speech::once` recognizes a request for one time only, as in "Just this once" or "이번만". A lasting phrase about a single item, such as "앞으로 이 PR 요약해줘", is no correction either.
 
 ```rust
-use psys_behavior::speech::{Intent, correction, intent};
+use psys_behavior::speech::{Intent, correction, intent, once};
 
 assert_eq!(intent("당분간 연락하지 말아줘"), Intent::Stop);
 assert_eq!(intent("Don't bother me"), Intent::Quiet);
 assert_eq!(intent("고객한테 연락하지 마"), Intent::Unclear);
 assert!(correction("앞으로 가격은 쉼표를 넣어서 써줘"));
+assert!(once("이번만 표로 정리해줘"));
 ```
 
 ## Ask about one open decision

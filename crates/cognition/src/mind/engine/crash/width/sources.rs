@@ -393,6 +393,15 @@ fn a_host_with_its_own_rules_never_gets_them_from_an_opening_too() {
     assert!(!after.contains(RULE), "{after}");
     assert!(after.contains(&reading.text), "{after}");
     assert_eq!(hosted.path_counts().opening_omitted, 0);
+    // A request stays unless the host keeps it, by the message that made it.
+    let said = claims(&seat).into_iter().find(|(c, _)| c.text == RULE);
+    let line = SourceRef::from(&said.unwrap().0.evidence[0].line);
+    for keeps in [true, false] {
+        let line = line.clone();
+        let some = worker(&seat, &talk, All, "alpha")
+            .with_host_rules_for(move |source| keeps && *source == line);
+        assert_eq!(opened(&some).contains(RULE), !keeps);
+    }
     // The words stay evidence, and tastes and facts are recalled as before.
     assert!(texts(&seat).contains(&RULE.to_owned()));
     for (question, answer) in [

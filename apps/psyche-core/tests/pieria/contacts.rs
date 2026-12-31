@@ -605,12 +605,13 @@ fn a_judgment_leaves_a_detailed_receipt_for_each_entry_in_the_ledger() {
     }
 }
 
-/// The person's situation reaches the judge below a rule that welcomes help
-/// with a difficulty, so a host can rely on the difference.
+/// The person's situation reaches the judge below the rule that the product
+/// chose. A balanced one welcomes help with a difficulty.
 #[test]
 fn help_with_a_difficulty_is_sent_and_an_interruption_is_not() {
     let mut desk = Desk::new(9, 1);
     desk.policy.as_object_mut().unwrap().remove("decision");
+    desk.policy["proactivity"] = "balanced".into();
     let writer = judging(|kind, input| {
         let helps = input.contains("The person is asking for help or is stuck")
             && input.contains("The total is wrong again")
@@ -646,6 +647,29 @@ fn help_with_a_difficulty_is_sent_and_an_interruption_is_not() {
     // Working is no reason for silence in the evidence either.
     let input = private(&writer)[0]["input"].to_string();
     assert!(!input.contains("if they are busy"), "{input}");
+}
+
+/// Without a choice only a request, a promise, a deadline or a clear mistake
+/// is a reason to speak first.
+#[test]
+fn a_product_that_chooses_nothing_gets_the_conservative_rule() {
+    let mut desk = Desk::new(9, 1);
+    desk.policy.as_object_mut().unwrap().remove("decision");
+    let writer = judging(|kind, _| match kind {
+        "yes" => json!({"yes":0.1}),
+        _ => json!({"choice":"remain silent","confidence":0.9}),
+    });
+    let mut command = desk.command("ada");
+    command.env("ICARUS_BASE_URL", writer.base_url());
+    let mut rpc = Rpc::open(command, "ada");
+    rpc.ask(json!({"type":"check_in","text":"Shall I add the totals?"}));
+    rpc.wait("check_in_dropped");
+    let input = private(&writer)[0]["input"].to_string();
+    assert!(
+        input.contains("only if one of these clearly holds"),
+        "{input}"
+    );
+    assert!(!input.contains("The person is asking for help or is stuck"));
 }
 
 #[test]

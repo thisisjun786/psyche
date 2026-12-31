@@ -91,13 +91,156 @@ pub fn correction(words: &str) -> bool {
     if text.chars().count() > SHORT
         || text.contains('?')
         || text.contains(QUOTES)
+        || once(words)
         || matches!(intent(words), Intent::Stop | Intent::Quiet)
     {
         return false;
     }
-    sentences(&text)
+    sentences(&text).iter().any(|(sentence, _)| {
+        !single(sentence) && (korean::lasting(sentence) || english::lasting(sentence))
+    })
+}
+
+/// Whether the words say themselves that they hold one time only: "just this
+/// once" or "이번만". Such a request never becomes a habit, however often it
+/// is made. "Not just this once" and "이번만 말고" say the opposite.
+pub fn once(words: &str) -> bool {
+    const ENGLISH: [&str; 10] = [
+        "just this once",
+        "only this once",
+        "this once",
+        "just this time",
+        "only this time",
+        "this time only",
+        "this one time",
+        "just for today",
+        "only for today",
+        "one time only",
+    ];
+    const KOREAN: [&str; 7] = [
+        "이번만",
+        "이번한번",
+        "이번에만",
+        "이번에한해",
+        "이번한번만",
+        "오늘만",
+        "지금만",
+    ];
+    let text = plain(words);
+    let english = ENGLISH.iter().any(|mark| {
+        text.match_indices(mark).any(|(at, _)| {
+            let before = text[..at].trim_end();
+            let before = before.strip_suffix("just").unwrap_or(before).trim_end();
+            let before = before.strip_suffix("only").unwrap_or(before).trim_end();
+            !before.ends_with("not") && !before.ends_with("n't")
+        })
+    });
+    let packed: String = text.split_whitespace().collect();
+    english
+        || KOREAN.iter().any(|mark| {
+            packed.match_indices(mark).any(|(at, _)| {
+                let rest = &packed[at + mark.len()..];
+                !["말고", "이아니", "아니", "은아니", "뿐"]
+                    .iter()
+                    .any(|no| rest.starts_with(no))
+            })
+        })
+}
+
+/// A task about one thing at hand, such as "summarize this PR" or "이 문서
+/// 요약해줘". It is done once, even if the sentence also says "always".
+fn single(sentence: &str) -> bool {
+    const THINGS: [&str; 17] = [
+        "pr",
+        "pull",
+        "issue",
+        "diff",
+        "commit",
+        "branch",
+        "file",
+        "document",
+        "doc",
+        "page",
+        "paragraph",
+        "article",
+        "email",
+        "log",
+        "report",
+        "thread",
+        "link",
+    ];
+    const TASKS: [&str; 12] = [
+        "summar",
+        "review",
+        "translat",
+        "explain",
+        "check",
+        "describ",
+        "merge",
+        "fix",
+        "read",
+        "analy",
+        "proofread",
+        "rewrite",
+    ];
+    const KOREAN_THINGS: [&str; 17] = [
+        "pr",
+        "풀리퀘",
+        "이슈",
+        "문서",
+        "파일",
+        "글",
+        "책",
+        "문단",
+        "커밋",
+        "로그",
+        "메일",
+        "링크",
+        "기사",
+        "논문",
+        "보고서",
+        "페이지",
+        "브랜치",
+    ];
+    const KOREAN_TASKS: [&str; 9] = [
+        "요약",
+        "정리해",
+        "번역",
+        "리뷰",
+        "검토",
+        "설명해",
+        "확인해",
+        "읽어",
+        "분석",
+    ];
+    let words: Vec<&str> = sentence
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|w| !w.is_empty())
+        .collect();
+    let task = |w: &&str| TASKS.iter().any(|t| w.starts_with(t));
+    let english = words.windows(2).enumerate().any(|(at, pair)| {
+        matches!(pair[0], "this" | "that")
+            && THINGS.contains(&pair[1])
+            && words[at.saturating_sub(2)..at].iter().any(task)
+    });
+    let korean = words.windows(2).any(|pair| {
+        matches!(pair[0], "이" | "이번" | "저" | "그" | "해당")
+            && KOREAN_THINGS.iter().any(|t| pair[1].starts_with(t))
+    }) && words
         .iter()
-        .any(|(sentence, _)| korean::lasting(sentence) || english::lasting(sentence))
+        .any(|w| KOREAN_TASKS.iter().any(|t| w.starts_with(t)));
+    // "When you review this file" and "이 문서를 읽을 때" set a manner, and a
+    // refusal lasts.
+    let packed = words.concat();
+    let lasts = words.iter().any(|w| {
+        matches!(
+            *w,
+            "never" | "don't" | "not" | "without" | "when" | "whenever" | "if" | "every" | "each"
+        )
+    }) || ["지마", "지말", "때", "마다"]
+        .iter()
+        .any(|k| packed.contains(k));
+    (english || korean) && !lasts
 }
 
 fn plain(words: &str) -> String {

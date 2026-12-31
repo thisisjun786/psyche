@@ -985,7 +985,12 @@ dependencies = [
 name = "psys-behavior"
 version = "0.0.1-alpha.1"
 dependencies = [
+ "base16ct",
  "psys-outlets",
+ "psys-types",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

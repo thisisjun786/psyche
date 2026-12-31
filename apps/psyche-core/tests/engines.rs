@@ -476,7 +476,7 @@ async fn a_memory_that_shared_a_withdrawn_note_can_be_recalled_again() {
 
 #[tokio::test]
 async fn discarded_preview_stays_out_of_the_journal_memory_and_resumed_request() {
-    use psys::initiative::{Contacts, Limits};
+    use psys::initiative::{Contacts, Limits, Propose};
     use psys_behavior::advice::Change;
     use psys_outlets::{At, outlets::SourceRef};
     use psys_runtime::host::preview::ReadGrant;

@@ -4,13 +4,13 @@
 //! decisions. Statements are extracted by a script, so no model is called.
 use super::*;
 use crate::{
-    pieria::questions::Questions,
-    protocol::{DecisionChoice, Event},
+    pieria::questions::{self, Questions},
+    protocol::DecisionChoice,
     seat::{Selected, select_for_chat},
 };
+use psys_behavior::questions::Change;
 use psys_cognition::mind::{
     claim::Kind,
-    decision::Event as Change,
     ports::View,
     recall::{Selection, trace},
 };
@@ -234,19 +234,16 @@ async fn live(url: String) {
     };
 
     let rules = Exclusions::open(dir.path(), &owner(), &[]).unwrap();
-    let questions = Questions::new(seat, owner(), "/work", rules);
+    let questions = questions::open(seat, owner(), "/work", rules);
     questions.open().await.unwrap();
     let mut decisions = vec![];
     for (line, text) in [("line/bank", "Which bank"), ("line/boat", "Which boat")] {
-        let listed = questions.note(1, source(line), text).await.unwrap();
-        let Event::Undecided { decisions: all, .. } = listed else {
-            panic!("{listed:?}")
-        };
-        let new = all.into_iter().find(|d| d.text == text).unwrap();
+        let listed = questions.note(source(line), text).await.unwrap();
+        let new = listed.into_iter().find(|d| d.text == text).unwrap();
         decisions.push(new.decision);
     }
     let [bank, boat] = decisions.try_into().unwrap();
-    let pin = questions.decide(2, &boat, DecisionChoice::Pin).await;
+    let pin = questions.decide(&boat, DecisionChoice::Pin).await;
     pin.unwrap();
 
     let (mut largest, mut archived) = (0, 0);
@@ -523,11 +520,11 @@ async fn nothing_leaks(year: &Year, url: &str) {
 /// Reviewed at 90 days, reported at 183, lapsed at 365 unless pinned.
 async fn review(questions: &Questions, year: &Year, bank: &str, boat: &str) {
     // Both were noted shortly after the year began.
-    let after = |days| Moment(year.at(days).0 as i64 + DAY_MS / 24);
-    let before = |days| moment(year.at(days));
-    let due = async |now| match questions.due_at(now).await.unwrap() {
-        Some(Event::DecisionQuestion { decision, .. }) => Some(decision),
-        _ => None,
+    let after = |days| year.at(days).0 as i64 + DAY_MS / 24;
+    let before = |days| year.at(days).0 as i64;
+    let due = async |now| {
+        let due = questions.due_at(now).await.unwrap();
+        due.map(|due| due.decision)
     };
     let overdue = async |now| {
         let found = questions.overdue_at(now).await.unwrap();
@@ -540,13 +537,13 @@ async fn review(questions: &Questions, year: &Year, bank: &str, boat: &str) {
     for _ in 0..2 {
         assert_eq!(due(after(90)).await.as_deref(), Some(bank));
     }
-    let asked = Change::Delivered { at: after(90) };
+    let asked = Change::Delivered { at_ms: after(90) };
     questions.change_at(bank, asked, after(90)).await.unwrap();
     // The next one follows, and the first rests for 14 days.
     assert_eq!(due(after(90)).await.as_deref(), Some(boat));
-    let asked = Change::Delivered { at: after(91) };
+    let asked = Change::Delivered { at_ms: after(91) };
     questions.change_at(boat, asked, after(91)).await.unwrap();
-    assert_eq!(due(Moment(after(104).0 - 1)).await, None);
+    assert_eq!(due(after(104) - 1).await, None);
     assert_eq!(due(after(104)).await.as_deref(), Some(bank));
 
     assert!(overdue(before(183)).await.is_empty());

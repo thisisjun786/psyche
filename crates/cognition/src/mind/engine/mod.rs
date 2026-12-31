@@ -154,8 +154,9 @@ pub struct Engine {
     thoughts: Vec<Arc<dyn Thought>>,
     profiles: Profiles,
     sources: ExtractSourceFilter,
-    /// The host delivers standing requests, so openings leave them out.
-    host_rules: bool,
+    /// Tells which messages hold standing requests that the host delivers.
+    /// Openings leave those out.
+    host_rules: Option<Arc<HostRules>>,
     person_label: Option<(Owner, String)>,
     pending: Arc<Mutex<HashMap<Owner, Requests>>>,
     ledgers: Arc<Mutex<HashMap<Owner, ledger::Ledger>>>,
@@ -163,6 +164,9 @@ pub struct Engine {
     /// only a hint. A restart loses it and the next such recall finds it again.
     contested: Arc<Mutex<HashMap<Owner, (u64, u64)>>>,
 }
+
+/// Whether the host keeps the standing request in this message.
+pub type HostRules = dyn Fn(&SourceRef) -> bool + Send + Sync;
 
 impl Engine {
     pub fn new(
@@ -178,7 +182,7 @@ impl Engine {
             view,
             profiles: Profiles::new(&model),
             sources: ExtractSourceFilter::default(),
-            host_rules: false,
+            host_rules: None,
             person_label: None,
             embed: None,
             judge: None,
@@ -229,7 +233,20 @@ impl Engine {
     /// Facts, tastes and relationships stay. The request is still recorded as
     /// evidence and can be found by a question about it.
     pub fn with_host_rules(mut self) -> Self {
-        self.host_rules = true;
+        self.host_rules = Some(Arc::new(|_| true));
+        self
+    }
+
+    /// Like [`Engine::with_host_rules`], but leave out only the requests that
+    /// cite a message for which `keeps` is true. A request that the host never
+    /// took over stays in every opening. `keeps` is asked at each opening and
+    /// must answer from memory. It should stay true after the person withdraws
+    /// the rule there, or the opening brings the request back.
+    pub fn with_host_rules_for(
+        mut self,
+        keeps: impl Fn(&SourceRef) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.host_rules = Some(Arc::new(keeps));
         self
     }
 

@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Corrections of one agent, evaluated afresh before every message. The person
 //! classifies and decides. No model text reaches these records.
-use super::log::{ATTEMPTS, BUSY, Log, Row, record};
+//!
+//! A first correction holds in its own case. Repeated in enough separate cases
+//! it is proposed as a rule, and only the person approves it. One the person
+//! says lasts, as in "From now on", holds in every case of its scope until they
+//! change or withdraw it. A request for one time only is never kept.
 use crate::{
-    live::judgments::{CONFIDENCE, Judge, Watched},
-    protocol::{
-        CorrectionKind, CorrectionOrigin, Event, RuleAdvice, RuleDecision, RuleState, RuleView,
-    },
+    adaptation::{Case, Core, Correction, Kind, Origin, Rule, Scope, Status, Verdict, restated},
+    host::{Conversation, Host, Judges, Store},
+    judge::CANDIDATE_LIMIT,
+    log::{ATTEMPTS, BUSY, Log, Row, record},
+    speech, wording,
 };
-use psys_behavior::adaptation::{
-    Case, Core, Correction, Kind, Origin, Rule, Scope, Status, Verdict,
-};
-use psys_kit::{exclusions::Exclusions, seat::CoreSeat};
 use psys_outlets::{
     BoxFuture,
     outlets::{Cx, Heard, HeardIn, Plug, PlugError},
 };
-use psys_record::Sessions;
 use psys_types::{Cancel, Note, Seen, SessionKey, SourceRef};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -32,9 +32,109 @@ const CORRECTION: &str = "pieria_correction";
 const RULE: &str = "pieria_rule";
 const CASE: &str = "pieria_case";
 const ADVICE: &str = "pieria_advice";
-pub(super) const NOTE: &str = "pieria.corrections";
+/// Marks a message whose correction the person withdrew.
+const DROPPED: &str = "pieria_dropped";
+/// Names the notes about corrections.
+pub const NOTE: &str = "pieria.corrections";
 const APPLIES: &str = "A correction from the person. Follow it in this and every later answer until they change it. A later correction wins";
+const HINT: &str = "Learned from the person's recent corrections. Use it only if it fits this message. Their own words win";
 const NOTE_CHARS: usize = 8_000;
+/// A learner reads this many of the latest corrections.
+const LESSONS: usize = 8;
+/// All hints for one message.
+const HINTS: usize = 2;
+const HINT_CHARS: usize = 400;
+const ONCE: &str = "This asks for one time only, so it was not kept as a correction.";
+
+/// What the person decided about a rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    Approve,
+    /// Hold a rule that conflicts with another until the person resolves it.
+    Suspend,
+    Resume,
+    Withdraw,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    CaseOnly,
+    /// The person said that it lasts. It holds in every case of its scope.
+    Lasting,
+    Proposed,
+    Approved,
+    Conflict,
+}
+
+/// One rule as the person sees it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuleView {
+    pub rule: String,
+    pub task: String,
+    pub recipient: String,
+    pub kind: Kind,
+    pub change: String,
+    /// Separate cases with an original correction that still stands.
+    pub cases: u64,
+    pub state: State,
+    /// Whether it applies to the current case.
+    pub applies: bool,
+    /// What a judge made of a proposed rule. It approves nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advice: Option<Verdict>,
+}
+
+/// The current case and every rule that stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listing {
+    pub task: String,
+    pub case: String,
+    pub recipient: String,
+    pub rules: Vec<RuleView>,
+}
+
+/// One recent correction, as a [`Learner`] reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lesson {
+    pub change: String,
+    pub kind: Kind,
+    pub task: String,
+    /// Whether it was made in the case that is open now.
+    pub here: bool,
+    pub lasting: bool,
+    pub source: SourceRef,
+}
+
+/// What a learner suggests for the next message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hint {
+    pub text: String,
+    /// The lessons it was made from. Forgetting one takes the hint along. A
+    /// hint without a source, or with a foreign one, is dropped.
+    pub from: Vec<SourceRef>,
+}
+
+/// Generalizes recent corrections after a turn, for example how the person
+/// sorts requests or when they move on to something else. It runs in the
+/// background and only prepares hints for the next message. No turn ever waits
+/// for one, and a hint is neither an approval nor part of the fixed
+/// instructions.
+pub trait Learner: Send + Sync {
+    /// A short stable name for diagnostics.
+    fn name(&self) -> &str;
+
+    /// `lessons` are the latest direct corrections for the open case's task
+    /// and recipient, newest first.
+    fn learn<'a>(
+        &'a self,
+        lessons: &'a [Lesson],
+        judges: &'a dyn Judges,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<Hint>, String>>;
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Place {
@@ -50,18 +150,28 @@ struct SavedCase {
     place: Place,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct SavedCorrection {
     /// Names the rule without copying its text into any decision.
     rule: String,
     #[serde(flatten)]
     place: Place,
-    kind: CorrectionKind,
-    origin: CorrectionOrigin,
+    kind: Kind,
+    origin: Origin,
     change: String,
     /// Taken from the conversation without a command.
     #[serde(default)]
     heard: bool,
+    /// A command that classified a correction the person said would last.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    lasting: bool,
+}
+
+impl SavedCorrection {
+    /// Only a lasting request is ever heard without a command.
+    fn lasts(&self) -> bool {
+        self.heard || self.lasting
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,7 +196,7 @@ struct SavedAdvice {
     rule: String,
     /// Names what it was asked about. See [`Book::basis`].
     basis: String,
-    advice: RuleAdvice,
+    advice: Verdict,
 }
 
 /// The current decision per rule and recipient, with its row.
@@ -102,37 +212,6 @@ struct Book {
     advice: BTreeMap<String, (u64, SavedAdvice)>,
     /// Rows that an interrupted change has yet to erase.
     stale: Vec<u64>,
-}
-
-fn kind(kind: CorrectionKind) -> Kind {
-    match kind {
-        CorrectionKind::Method => Kind::Method,
-        CorrectionKind::Greeting => Kind::Greeting,
-        CorrectionKind::Personal => Kind::Personal,
-        CorrectionKind::Promise => Kind::Promise,
-        CorrectionKind::Ambiguous => Kind::Ambiguous,
-    }
-}
-
-fn origin(origin: CorrectionOrigin) -> Origin {
-    match origin {
-        CorrectionOrigin::Direct => Origin::Direct,
-        CorrectionOrigin::Copy => Origin::Copy,
-        CorrectionOrigin::Quote => Origin::Quote,
-        CorrectionOrigin::Relay => Origin::Relay,
-    }
-}
-
-fn rule_for<'a>(key: &'a SessionKey, c: &'a SavedCorrection, recipient: &'a str) -> Rule<'a> {
-    Rule {
-        scope: Scope {
-            owner: &key.owner,
-            recipient,
-            task_class: &c.place.task,
-        },
-        kind: kind(c.kind),
-        change: &c.change,
-    }
 }
 
 fn case_of<'a>(key: &'a SessionKey, place: &'a Place) -> Case<'a> {
@@ -156,41 +235,88 @@ fn only_quoted(message: &str, change: &str) -> bool {
     found.peek().is_some() && found.all(|line| line.trim_start().starts_with('>'))
 }
 
-pub(crate) struct Adaptation {
+/// The corrections of one conversation, kept in the core's seat.
+pub struct Habits {
     log: Log,
-    db: Sessions,
+    talk: Arc<dyn Conversation>,
     key: SessionKey,
-    exclusions: Exclusions,
     repetitions: usize,
-    judge: Arc<Judge>,
-    /// One review at a time, so that none pays for the same question twice.
-    advising: tokio::sync::Mutex<()>,
+    judges: Arc<dyn Judges>,
+    learners: Vec<Box<dyn Learner>>,
+    /// What the learners prepared for the next message, and for which place.
+    hints: Mutex<Option<(Place, Vec<Hint>)>>,
+    review: Review,
+    /// Pairs a judge has compared in this process.
+    compared: Mutex<BTreeSet<(String, String)>>,
     /// Whether this conversation began as a copy of another.
     forked: AtomicBool,
+    /// Messages whose requests are kept for good here, as of the last read.
+    kept: Mutex<BTreeSet<String>>,
 }
 
-impl Adaptation {
+/// One review at a time, so that none pays for the same question twice. A
+/// request during a review repeats it afterwards.
+#[derive(Default)]
+struct Review {
+    busy: AtomicBool,
+    again: AtomicBool,
+}
+
+/// Frees the review even if its task is dropped halfway.
+struct Reviewing<'a>(&'a Review);
+
+impl Drop for Reviewing<'_> {
+    fn drop(&mut self) {
+        self.0.busy.store(false, Ordering::SeqCst);
+    }
+}
+
+fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Habits {
+    /// `repetitions` is how many separate cases make a correction a proposal.
+    /// The host chooses it, and fewer than two never do.
     pub fn new(
-        seat: Arc<dyn CoreSeat>,
-        db: Sessions,
+        store: Store,
+        host: Arc<dyn Host>,
+        talk: Arc<dyn Conversation>,
+        judges: Arc<dyn Judges>,
         key: SessionKey,
-        exclusions: Exclusions,
         repetitions: usize,
-        judge: Arc<Judge>,
     ) -> Self {
         Self {
             log: Log {
-                seat,
+                store,
+                host,
                 owner: key.owner.clone(),
             },
-            db,
+            talk,
             key,
-            exclusions,
             repetitions,
-            judge,
-            advising: Default::default(),
+            judges,
+            learners: vec![],
+            hints: Mutex::default(),
+            review: Review::default(),
+            compared: Mutex::default(),
             forked: AtomicBool::new(false),
+            kept: Mutex::default(),
         }
+    }
+
+    /// Whether a request in this message is kept here for later sessions, or
+    /// was withdrawn here. That is a lasting one, or one that the person has
+    /// decided about. Another engine that remembers the same message then
+    /// leaves the request out. Call it after [`Habits::open`].
+    pub fn keeps(&self, message: &SourceRef) -> bool {
+        lock(&self.kept).contains(&message.id)
+    }
+
+    /// Add a learner for [`Habits::after_turn`]. There is none by default.
+    pub fn with_learner(mut self, learner: Box<dyn Learner>) -> Self {
+        self.learners.push(learner);
+        self
     }
 
     async fn load(&self) -> Result<Book, &'static str> {
@@ -200,6 +326,7 @@ impl Adaptation {
             latest: read.latest,
             ..Book::default()
         };
+        let mut kept = BTreeSet::new();
         for row in read.rows {
             let text = &row.proposal.body.0;
             match row.proposal.kind.as_str() {
@@ -229,6 +356,7 @@ impl Adaptation {
                         book.stale.extend(old.map(|(seq, _)| seq));
                     }
                 }
+                DROPPED => kept.extend(row.proposal.made_from.into_iter().map(|s| s.id)),
                 _ => {}
             }
         }
@@ -250,6 +378,17 @@ impl Adaptation {
             }
             stands
         });
+        let decided = |c: &SavedCorrection| {
+            let home = (c.rule.clone(), c.place.recipient.clone());
+            standing
+                .get(&home)
+                .is_some_and(|(_, s)| *s != Standing::Noted)
+        };
+        let ours = corrections
+            .iter()
+            .filter(|(_, c, _)| c.lasts() || decided(c));
+        kept.extend(ours.map(|(_, _, from)| from.id.clone()));
+        *lock(&self.kept) = kept;
         // Advice holds only for the corrections it compared.
         let advice = std::mem::take(advice);
         for (rule, (seq, saved)) in advice {
@@ -277,17 +416,9 @@ impl Adaptation {
     /// Give the session a case, so that every note can cite one and leave the
     /// conversation with it.
     pub async fn open(&self) -> Result<(), &'static str> {
-        self.log
-            .seat
-            .start(super::log::ENGINE)
-            .await
-            .map_err(|_| super::log::UNAVAILABLE)?;
+        self.log.start().await?;
         // A fork carries on the conversation, so it carries on the case too.
-        let parent = self
-            .db
-            .entries(&self.key)
-            .ok()
-            .and_then(|e| e.origins.last().map(|(_, key)| key.name.clone()));
+        let parent = self.talk.parent();
         self.forked.store(parent.is_some(), Ordering::Relaxed);
         let inherited = match parent {
             Some(name) => self.place_of(&name).await?,
@@ -342,7 +473,7 @@ impl Adaptation {
         if text.chars().count() > limit || text.chars().any(char::is_control) {
             return Err("Use one short line.");
         }
-        if self.exclusions.receipt(text.into()).as_deref() != Some(text) {
+        if self.log.host.permitted(text).as_deref() != Some(text) {
             return Err("An exclusion covers this text. Nothing was saved.");
         }
         Ok(text.into())
@@ -350,11 +481,10 @@ impl Adaptation {
 
     pub async fn set_case(
         &self,
-        id: u64,
         task: &str,
         case: &str,
         recipient: Option<&str>,
-    ) -> Result<Event, &'static str> {
+    ) -> Result<Listing, &'static str> {
         let place = Place {
             task: self.checked(task, 100)?,
             case: self.checked(case, 100)?,
@@ -365,17 +495,18 @@ impl Adaptation {
             if book.case.as_ref().is_some_and(|(_, old)| *old == place)
                 || self.save_case(&book, place.clone()).await?
             {
-                return self.list(id).await;
+                return self.list().await;
             }
         }
         Err(BUSY)
     }
 
     /// Keep a lasting correction that the person simply said, as in "From now
-    /// on, use commas". Only their words count, and the case stays narrow: it
-    /// holds here until they change or withdraw it.
+    /// on, use commas". Only their words count. It holds for this task and
+    /// recipient, also in later conversations, until they change or withdraw
+    /// it. Returns whether the message held one.
     pub async fn hear(&self, source: SourceRef, message: &str) -> Result<bool, &'static str> {
-        if !psys_behavior::speech::correction(message) {
+        if !speech::correction(message) {
             return Ok(false);
         }
         let own: Vec<_> = message
@@ -384,44 +515,52 @@ impl Adaptation {
             .flat_map(str::split_whitespace)
             .collect();
         let change = self.checked(&own.join(" "), 500)?;
-        let heard = (CorrectionKind::Ambiguous, CorrectionOrigin::Direct);
-        self.save(source, change, heard, true).await?;
+        let class = (Kind::Ambiguous, Origin::Direct);
+        self.save(source, change, class, (true, false)).await?;
         Ok(true)
     }
 
     pub async fn correct(
         &self,
-        id: u64,
         (source, message): (SourceRef, &str),
         change: &str,
-        kind: CorrectionKind,
-        origin: CorrectionOrigin,
-    ) -> Result<Event, &'static str> {
+        kind: Kind,
+        origin: Origin,
+    ) -> Result<Listing, &'static str> {
         let change = self.checked(change, 500)?;
-        let origin = if origin == CorrectionOrigin::Direct && only_quoted(message, &change) {
-            CorrectionOrigin::Quote
+        if speech::once(&change) {
+            return Err(ONCE);
+        }
+        let origin = if origin == Origin::Direct && only_quoted(message, &change) {
+            Origin::Quote
         } else {
             origin
         };
-        self.save(source.clone(), change, (kind, origin), false)
+        // It replaces what was only heard in the same message, and lasts as
+        // long as the person said there.
+        let book = self.load().await?;
+        let same =
+            |(_, c, from): &(u64, SavedCorrection, SourceRef)| from.id == source.id && c.lasts();
+        let lasting = origin == Origin::Direct && book.corrections.iter().any(same);
+        self.save(source.clone(), change, (kind, origin), (false, lasting))
             .await?;
-        // A classified correction replaces what was only heard in the same words.
         let book = self.load().await?;
         for (seq, c, from) in &book.corrections {
             if c.heard && from.id == source.id {
                 self.log.retire(*seq).await?;
             }
         }
-        self.list(id).await
+        self.list().await
     }
 
     async fn save(
         &self,
         source: SourceRef,
         change: String,
-        (kind, origin): (CorrectionKind, CorrectionOrigin),
-        heard: bool,
+        (kind, origin): (Kind, Origin),
+        (heard, lasting): (bool, bool),
     ) -> Result<(), &'static str> {
+        let wording = wording::key(&change);
         for _ in 0..ATTEMPTS {
             let book = self.load().await?;
             let (_, place) = book.case.as_ref().ok_or("Set the case first.")?;
@@ -429,13 +568,11 @@ impl Adaptation {
                 c.place.task == place.task
                     && c.place.recipient == place.recipient
                     && c.kind == kind
-                    && c.change == change
-                    && c.heard == heard
+                    && wording::key(&c.change) == wording
             });
-            if same
-                .clone()
-                .any(|(_, c, from)| c.place.case == place.case && from.id == source.id)
-            {
+            if same.clone().any(|(_, c, from)| {
+                c.place.case == place.case && from.id == source.id && c.heard == heard
+            }) {
                 return Ok(());
             }
             let known = same.map(|(_, c, _)| c.rule.clone()).next();
@@ -451,6 +588,7 @@ impl Adaptation {
                 origin,
                 change: change.clone(),
                 heard,
+                lasting,
             };
             let mut rows = vec![Row::new(CORRECTION, &row).from(source.clone())];
             let home = (rule, place.recipient.clone());
@@ -472,11 +610,122 @@ impl Adaptation {
         Err(BUSY)
     }
 
+    /// Learn from the latest corrections. Call it in the background after a
+    /// turn, a correction or a decision. It counts paraphrases together, asks
+    /// whether repeated corrections hold beyond their cases, and lets every
+    /// [`Learner`] prepare hints for the next message. Only the person can
+    /// approve a rule, so a missing answer changes nothing.
+    pub async fn after_turn(&self, cancel: &Cancel) -> Result<(), &'static str> {
+        self.review.again.store(true, Ordering::SeqCst);
+        // Whoever holds the review sees `again` before giving it up, or has
+        // given it up already.
+        while self.review.again.load(Ordering::SeqCst)
+            && !cancel.is_cancelled()
+            && !self.review.busy.swap(true, Ordering::SeqCst)
+        {
+            let _busy = Reviewing(&self.review);
+            self.review.again.store(false, Ordering::SeqCst);
+            self.consolidate(cancel).await?;
+            self.advise(cancel).await?;
+            self.learn(cancel).await?;
+        }
+        Ok(())
+    }
+
+    /// Count a correction said in other words with the earlier one. Only two
+    /// rules that nobody has decided about are ever joined.
+    async fn consolidate(&self, cancel: &Cancel) -> Result<(), &'static str> {
+        let book = self.load().await?;
+        let mut rules: Vec<_> = book.rules().collect();
+        rules.reverse();
+        for (at, rule) in rules.iter().enumerate() {
+            let pair = |old: &SavedCorrection| (old.rule.clone(), rule.rule.clone());
+            let others: Vec<_> = rules[at + 1..]
+                .iter()
+                .filter(|old| {
+                    old.kind == rule.kind
+                        && old.place.task == rule.place.task
+                        && old.place.recipient == rule.place.recipient
+                        && book.undecided(old)
+                        && book.undecided(rule)
+                        && wording::related(book.wording(old), book.wording(rule))
+                        && !lock(&self.compared).contains(&pair(old))
+                })
+                .take(CANDIDATE_LIMIT)
+                .collect();
+            if others.is_empty() {
+                continue;
+            }
+            let asked = |name: &str| rule.rule == name || others.iter().any(|o| o.rule == name);
+            let sources = book.corrections.iter().filter(|(_, c, _)| asked(&c.rule));
+            let sources = sources.map(|(_, _, from)| from.clone()).collect();
+            let (scope, outlet) = self
+                .judges
+                .snapshot(format!("paraphrase/{}", self.key.name), sources);
+            let texts: Vec<_> = others.iter().map(|old| book.wording(old)).collect();
+            let found = restated(
+                outlet.as_ref(),
+                scope,
+                book.wording(rule),
+                &texts,
+                self.judges.min_confidence(),
+                cancel,
+            )
+            .await;
+            let Ok((found, answered)) = found else {
+                continue;
+            };
+            if answered {
+                lock(&self.compared).extend(others.iter().map(|old| pair(old)));
+            }
+            if let Some(old) = found.map(|i| others[i]) {
+                self.join(&rule.rule, &old.rule).await?;
+                // The snapshot is out of date. The next pass sees the rest.
+                self.review.again.store(true, Ordering::SeqCst);
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    /// Move the corrections of `from` to `to` in one write.
+    async fn join(&self, from: &str, to: &str) -> Result<(), &'static str> {
+        for _ in 0..ATTEMPTS {
+            let book = self.load().await?;
+            let (Some(old), Some(new)) = (book.rule(to), book.rule(from)) else {
+                return Ok(());
+            };
+            // Judging took time, and the person may have decided meanwhile.
+            if !book.undecided(old) || !book.undecided(new) {
+                return Ok(());
+            }
+            let moved = book.corrections.iter().filter(|(_, c, _)| c.rule == from);
+            let mut rows: Vec<_> = moved
+                .map(|(_, c, source)| {
+                    let row = SavedCorrection {
+                        rule: to.into(),
+                        ..c.clone()
+                    };
+                    Row::new(CORRECTION, &row).from(source.clone())
+                })
+                .collect();
+            // The rows left behind go with their rule.
+            let gone = SavedRule {
+                rule: from.into(),
+                recipient: new.place.recipient.clone(),
+                standing: Standing::Withdrawn,
+            };
+            rows.push(Row::new(RULE, &gone));
+            if self.log.append(book.latest, rows).await?.is_some() {
+                return self.settled().await.map(drop);
+            }
+        }
+        Err(BUSY)
+    }
+
     /// Ask whether newly repeated corrections hold beyond their cases and agree
-    /// with the others. The person sees the answer beside the proposal. Only
-    /// they can approve it, so a missing answer changes nothing.
-    pub async fn advise(&self) -> Result<(), &'static str> {
-        let _one = self.advising.lock().await;
+    /// with the others. The person sees the answer beside the proposal.
+    async fn advise(&self, cancel: &Cancel) -> Result<(), &'static str> {
         let book = self.load().await?;
         for rule in book.rules() {
             let found = book.evaluate(&self.key, self.repetitions, &rule.place, rule);
@@ -487,11 +736,9 @@ impl Adaptation {
             // The question quotes every correction it compares.
             let sources = book.corrections.iter().map(|(_, _, from)| from.clone());
             let (scope, outlet) = self
-                .judge
+                .judges
                 .snapshot(format!("correction/{}", self.key.name), sources.collect());
-            let cancel = Cancel::default();
-            let watched = Watched::new(outlet.as_ref());
-            let verdict = {
+            let found = {
                 let corrections = book.records(&self.key);
                 let decisions = book.decided(&book.standing, &self.key);
                 let original_case = |target: Rule<'_>, source: &SourceRef| {
@@ -505,25 +752,19 @@ impl Adaptation {
                 }
                 .generalize(
                     case_of(&self.key, &rule.place),
-                    rule_for(&self.key, rule, &rule.place.recipient),
-                    &watched,
+                    book.rule_for(&self.key, rule, &rule.place.recipient),
+                    outlet.as_ref(),
                     scope,
-                    CONFIDENCE,
-                    &cancel,
+                    self.judges.min_confidence(),
+                    cancel,
                 );
-                asked.await.map(|found| found.verdict)
+                asked.await.map(|found| (found.verdict, found.answered))
             };
-            let (Ok(verdict), true) = (verdict, watched.answered()) else {
-                continue;
-            };
+            let Ok((advice, true)) = found else { continue };
             let row = SavedAdvice {
                 rule: rule.rule.clone(),
                 basis,
-                advice: match verdict {
-                    Verdict::Supported => RuleAdvice::Supported,
-                    Verdict::Conflict => RuleAdvice::Conflict,
-                    Verdict::Hold => RuleAdvice::Hold,
-                },
+                advice,
             };
             for _ in 0..ATTEMPTS {
                 let latest = self.load().await?;
@@ -546,6 +787,38 @@ impl Adaptation {
         self.settled().await.map(drop)
     }
 
+    /// Replace the hints as a whole. A learner that fails leaves none behind.
+    async fn learn(&self, cancel: &Cancel) -> Result<(), &'static str> {
+        if self.learners.is_empty() {
+            return Ok(());
+        }
+        let book = self.load().await?;
+        let lessons = book.lessons();
+        let mut hints = Vec::new();
+        for learner in &self.learners {
+            if lessons.is_empty() || cancel.is_cancelled() {
+                break;
+            }
+            match learner.learn(&lessons, self.judges.as_ref(), cancel).await {
+                Ok(found) => hints.extend(found),
+                Err(cause) => {
+                    let line = format!("the learner {} failed ({cause})", learner.name());
+                    self.log.host.report(&line);
+                }
+            }
+        }
+        let known = |source: &SourceRef| lessons.iter().any(|l| l.source == *source);
+        hints.retain(|hint: &Hint| {
+            !hint.text.trim().is_empty()
+                && hint.text.chars().count() <= HINT_CHARS
+                && !hint.from.is_empty()
+                && hint.from.iter().all(known)
+        });
+        hints.truncate(HINTS);
+        *lock(&self.hints) = book.case.map(|(_, place)| (place, hints));
+        Ok(())
+    }
+
     /// Commit the new decision before erasing the one it replaces.
     async fn stand(&self, at: &(String, String), standing: Standing) -> Result<(), &'static str> {
         for _ in 0..ATTEMPTS {
@@ -562,12 +835,16 @@ impl Adaptation {
                 recipient: at.1.clone(),
                 standing,
             };
-            if self
-                .log
-                .append(book.latest, vec![Row::new(RULE, &row)])
-                .await?
-                .is_some()
-            {
+            let mut rows = vec![Row::new(RULE, &row)];
+            if standing == Standing::Withdrawn {
+                // The corrections are erased, but their messages stay.
+                let gone = book
+                    .corrections
+                    .iter()
+                    .filter(|(_, c, _)| c.rule == at.0 && c.place.recipient == at.1);
+                rows.extend(gone.map(|(_, _, from)| Row::new(DROPPED, &()).from(from.clone())));
+            }
+            if self.log.append(book.latest, rows).await?.is_some() {
                 if let Some((seq, _)) = old {
                     self.log.retire(*seq).await?;
                 }
@@ -579,11 +856,10 @@ impl Adaptation {
 
     pub async fn decide(
         &self,
-        id: u64,
         rule: &str,
-        decision: RuleDecision,
+        decision: Decision,
         recipient: Option<&str>,
-    ) -> Result<Event, &'static str> {
+    ) -> Result<Listing, &'static str> {
         let book = self.load().await?;
         let (_, first, _) = book
             .corrections
@@ -596,16 +872,16 @@ impl Adaptation {
             recipient.map_or(home.clone(), |r| r.trim().to_owned()),
         );
         let standing = match decision {
-            RuleDecision::Withdraw => {
+            Decision::Withdraw => {
                 // Nothing applies from this row on, even if this process
                 // stops before the corrections themselves are erased.
                 self.stand(&at, Standing::Withdrawn).await?;
                 self.settled().await?;
-                return self.list(id).await;
+                return self.list().await;
             }
-            RuleDecision::Suspend => Standing::Conflict,
-            RuleDecision::Resume => Standing::Noted,
-            RuleDecision::Approve if at.1 == home => {
+            Decision::Suspend => Standing::Conflict,
+            Decision::Resume => Standing::Noted,
+            Decision::Approve if at.1 == home => {
                 // Count the cases alone, whatever was decided before.
                 let undecided = BTreeMap::new();
                 let found =
@@ -615,8 +891,8 @@ impl Adaptation {
                 }
                 Standing::Approved
             }
-            RuleDecision::Approve => {
-                if first.kind != CorrectionKind::Method {
+            Decision::Approve => {
+                if first.kind != Kind::Method {
                     return Err("Only a method can be approved for someone else.");
                 }
                 if book.standing.get(&(at.0.clone(), home)).map(|(_, s)| *s)
@@ -629,10 +905,10 @@ impl Adaptation {
             }
         };
         self.stand(&at, standing).await?;
-        self.list(id).await
+        self.list().await
     }
 
-    pub async fn list(&self, id: u64) -> Result<Event, &'static str> {
+    pub async fn list(&self) -> Result<Listing, &'static str> {
         let book = self.load().await?;
         let (_, place) = book.case.clone().ok_or("Set the case first.")?;
         let rules = book
@@ -647,31 +923,31 @@ impl Adaptation {
                 };
                 let state = match (standing(&c.place.recipient), standing(&place.recipient)) {
                     (Some(Standing::Conflict), _) | (_, Some(Standing::Conflict)) => {
-                        RuleState::Conflict
+                        State::Conflict
                     }
-                    (Some(Standing::Approved), _) => RuleState::Approved,
-                    _ if home.propose => RuleState::Proposed,
-                    _ => RuleState::CaseOnly,
+                    (Some(Standing::Approved), _) => State::Approved,
+                    _ if home.propose => State::Proposed,
+                    _ if book.lasts(c) => State::Lasting,
+                    _ => State::CaseOnly,
                 };
                 RuleView {
                     rule: c.rule.clone(),
                     task: c.place.task.clone(),
                     recipient: c.place.recipient.clone(),
                     kind: c.kind,
-                    change: c.change.clone(),
+                    change: book.wording(c).to_owned(),
                     cases: home.basis.len() as u64,
                     state,
                     applies: here.apply,
                     advice: book
                         .advice
                         .get(&c.rule)
-                        .filter(|_| state == RuleState::Proposed)
+                        .filter(|_| state == State::Proposed)
                         .map(|(_, saved)| saved.advice),
                 }
             })
             .collect();
-        Ok(Event::Rules {
-            id,
+        Ok(Listing {
             task: place.task,
             case: place.case,
             recipient: place.recipient,
@@ -681,17 +957,12 @@ impl Adaptation {
 
     /// Notes of this kind that later requests still carry.
     async fn shown(&self) -> Result<BTreeSet<String>, String> {
-        let mut shown = self
-            .db
-            .shown(&self.key)
-            .map_err(|e| format!("cannot read this conversation: {e:?}"))?
-            .notes;
+        let mut shown = self.talk.notes()?;
         // Notes carried past a shortening lose their plug name.
         shown.retain(|(name, _)| name.is_empty() || name == NOTE);
         let sources: Vec<_> = shown.iter().flat_map(|(_, n)| n.from.clone()).collect();
-        let gone = psys_runtime::host::fallen(self.log.seat.as_ref(), &sources)
-            .await
-            .map_err(|e| e.0)?;
+        let seat = self.log.store.seat();
+        let gone = seat.fallen(&sources).await.map_err(|e| e.0)?;
         shown.retain(|(_, n)| n.from.iter().all(|source| !gone.contains(source)));
         Ok(shown.into_iter().map(|(_, note)| note.text).collect())
     }
@@ -710,38 +981,70 @@ impl Adaptation {
         let mut rules: Vec<_> = book.rules().collect();
         rules.sort_by_key(|rule| {
             let said = |(_, c, _): &(u64, SavedCorrection, SourceRef)| {
-                c.rule == rule.rule && c.origin == CorrectionOrigin::Direct
+                c.rule == rule.rule && c.origin == Origin::Direct
             };
             book.corrections.iter().rposition(said)
         });
-        let number = super::message_number(&self.db, &self.key)?;
+        // A note is recorded once. Citing the message it stands beside makes it
+        // a new one there, without a word of difference for the model.
+        let beside = self.talk.latest()?;
         // The newest corrections matter most if they do not all fit.
         for rule in rules.into_iter().rev() {
             let found = book.evaluate(&self.key, self.repetitions, place, rule);
-            if !found.apply || !said.insert(&rule.change) {
+            let change = book.wording(rule);
+            if !found.apply || !said.insert(wording::key(change)) {
                 continue;
             }
             let text = format!(
-                "{APPLIES} (message: {number}, task: {}, case: {}, recipient: {}): {}",
-                place.task, place.case, place.recipient, rule.change
+                "{APPLIES} (task: {}, case: {}, recipient: {}): {change}",
+                place.task, place.case, place.recipient
             );
             let Some(rest) = left.checked_sub(text.chars().count()) else {
-                eprintln!("psyche: too many corrections apply. The oldest were left out");
+                let line = "too many corrections apply. The oldest were left out";
+                self.log.host.report(line);
                 break;
             };
             left = rest;
             let mut from = found.basis;
+            // The note quotes the latest wording, so it falls with it too.
+            from.extend(book.newest(rule).map(|(_, source)| source.clone()));
+            from.sort();
+            from.dedup();
             from.push(record(*case));
             for to in BTreeSet::from([&rule.place.recipient, &place.recipient]) {
                 if let Some((seq, _)) = book.standing.get(&(rule.rule.clone(), to.clone())) {
                     from.push(record(*seq));
                 }
             }
+            from.extend(beside.clone());
             notes.push(Note {
                 text,
                 from,
                 seen: Seen::ModelOnly,
             });
+        }
+        // Prepared after an earlier turn, for the same task and recipient.
+        // Nothing is asked now.
+        let prepared = lock(&self.hints).clone();
+        let here = prepared
+            .into_iter()
+            .filter(|(at, _)| at.task == place.task && at.recipient == place.recipient);
+        for hint in here.flat_map(|(_, hints)| hints) {
+            // It leaves the conversation once the case changes or the person
+            // decides anew about a rule it was made from.
+            let decided: Option<Vec<_>> =
+                hint.from.iter().map(|s| book.teaches(s, place)).collect();
+            if let Some(decided) = decided {
+                let mut from = hint.from.clone();
+                from.push(record(*case));
+                from.extend(decided.concat().into_iter().map(record));
+                from.extend(beside.clone());
+                notes.push(Note {
+                    text: format!("{HINT}: {}", hint.text),
+                    from,
+                    seen: Seen::ModelOnly,
+                });
+            }
         }
         // In the order they were made, so a later one has the last word.
         notes.reverse();
@@ -766,7 +1069,7 @@ impl Adaptation {
 
 /// Only the person's own session hears corrections. A delegated worker gets
 /// its task and nothing about the person.
-pub(crate) struct Corrections(pub Arc<Adaptation>);
+pub struct Corrections(pub Arc<Habits>);
 
 impl Plug<Heard> for Corrections {
     fn name(&self) -> &str {
@@ -788,6 +1091,98 @@ impl Plug<Heard> for Corrections {
 }
 
 impl Book {
+    /// The latest words the person used for a rule. Older ones differ only in
+    /// ways that do not change what they ask for.
+    fn wording<'a>(&'a self, of: &'a SavedCorrection) -> &'a str {
+        self.newest(of).map_or(&of.change, |(c, _)| &c.change)
+    }
+
+    /// The correction that gives a rule its wording, and its message.
+    fn newest(&self, of: &SavedCorrection) -> Option<(&SavedCorrection, &SourceRef)> {
+        let mut said = self
+            .corrections
+            .iter()
+            .rev()
+            .filter(|(_, c, _)| c.rule == of.rule);
+        let direct = said.clone().find(|(_, c, _)| c.origin == Origin::Direct);
+        direct.or_else(|| said.next()).map(|(_, c, from)| (c, from))
+    }
+
+    fn lasts(&self, of: &SavedCorrection) -> bool {
+        let mut said = self
+            .corrections
+            .iter()
+            .filter(|(_, c, _)| c.rule == of.rule);
+        said.any(|(_, c, _)| c.lasts() && c.origin == Origin::Direct)
+    }
+
+    /// Whether nobody has decided about this rule yet.
+    fn undecided(&self, of: &SavedCorrection) -> bool {
+        let mut decided = self
+            .standing
+            .iter()
+            .filter(|((rule, _), _)| *rule == of.rule);
+        decided.all(|(_, (_, standing))| *standing == Standing::Noted)
+    }
+
+    /// The decisions behind what this message corrected for this task and
+    /// recipient. `None` if it corrected nothing there or the person has
+    /// suspended any of it, so that nobody learns from it.
+    fn teaches(&self, message: &SourceRef, place: &Place) -> Option<Vec<u64>> {
+        let said = self.corrections.iter().filter(|(_, c, source)| {
+            source == message
+                && c.origin == Origin::Direct
+                && c.place.task == place.task
+                && c.place.recipient == place.recipient
+        });
+        let decided: Option<Vec<_>> = said
+            .map(|(_, c, _)| {
+                let home = (c.rule.clone(), c.place.recipient.clone());
+                let (seq, standing) = self.standing.get(&home)?;
+                (*standing != Standing::Conflict).then_some(*seq)
+            })
+            .collect();
+        decided.filter(|rows| !rows.is_empty())
+    }
+
+    fn lessons(&self) -> Vec<Lesson> {
+        let Some((_, place)) = &self.case else {
+            return vec![];
+        };
+        let direct = self.corrections.iter().rev().filter(|(_, c, source)| {
+            c.origin == Origin::Direct
+                && c.place.task == place.task
+                && c.place.recipient == place.recipient
+                && self.teaches(source, place).is_some()
+        });
+        let lesson = |(_, c, source): &(u64, SavedCorrection, SourceRef)| Lesson {
+            change: c.change.clone(),
+            kind: c.kind,
+            task: c.place.task.clone(),
+            here: c.place.case == place.case,
+            lasting: c.lasts(),
+            source: source.clone(),
+        };
+        direct.take(LESSONS).map(lesson).collect()
+    }
+
+    fn rule_for<'a>(
+        &'a self,
+        key: &'a SessionKey,
+        c: &'a SavedCorrection,
+        recipient: &'a str,
+    ) -> Rule<'a> {
+        Rule {
+            scope: Scope {
+                owner: &key.owner,
+                recipient,
+                task_class: &c.place.task,
+            },
+            kind: c.kind,
+            change: self.wording(c),
+        }
+    }
+
     /// The first correction stands for its rule, in the order they were made.
     fn rules(&self) -> impl Iterator<Item = &SavedCorrection> {
         let mut seen = BTreeSet::new();
@@ -815,7 +1210,7 @@ impl Book {
             repetitions: 0,
             original_case: &original_case,
         };
-        let rule = rule_for(key, of, &of.place.recipient);
+        let rule = self.rule_for(key, of, &of.place.recipient);
         let cases = core.evaluate(case_of(key, &of.place), rule).basis.len();
         let text = serde_json::json!([cases, core.peers(rule)]).to_string();
         base16ct::lower::encode_string(&Sha256::digest(text))
@@ -835,9 +1230,10 @@ impl Book {
         self.corrections
             .iter()
             .map(|(_, c, source)| Correction {
-                rule: rule_for(key, c, &c.place.recipient),
+                rule: self.rule_for(key, c, &c.place.recipient),
                 source: source.clone(),
-                origin: origin(c.origin),
+                origin: c.origin,
+                lasting: c.lasts(),
             })
             .collect()
     }
@@ -856,7 +1252,7 @@ impl Book {
                     Standing::Conflict => Status::Conflict,
                     Standing::Withdrawn => Status::Withdrawn,
                 };
-                Some((rule_for(key, self.rule(name)?, to), status))
+                Some((self.rule_for(key, self.rule(name)?, to), status))
             })
             .collect()
     }
@@ -877,7 +1273,7 @@ impl Book {
                     .is_some_and(|(_, s)| *s == Standing::Approved);
             (from == source
                 && visible
-                && c.change == target.change
+                && self.wording(c) == target.change
                 && c.place.task == target.scope.task_class)
                 .then_some(c.place.case.as_str())
         })
@@ -902,7 +1298,10 @@ impl Book {
             repetitions,
             original_case: &original_case,
         };
-        let found = core.evaluate(case_of(key, place), rule_for(key, of, &of.place.recipient));
+        let found = core.evaluate(
+            case_of(key, place),
+            self.rule_for(key, of, &of.place.recipient),
+        );
         Found {
             basis: found.basis.into_iter().cloned().collect(),
             propose: found.propose,

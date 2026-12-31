@@ -91,7 +91,8 @@ struct Ask {
 
 struct Step {
     call: String,
-    tool: String,
+    /// The tool and what it works on.
+    label: String,
     outcome: Option<Outcome>,
 }
 
@@ -107,6 +108,7 @@ struct Live {
     stop: Option<u64>,
     asks: HashMap<String, Ask>,
     steps: VecDeque<Step>,
+    /// The latest words of the model beside its tools.
     partial: String,
     retrying: Option<String>,
 }
@@ -628,7 +630,7 @@ impl Worker {
     fn progress(&self) {
         let mut text = String::from("Working");
         for step in &self.live.steps {
-            text += &format!("\n{} {}", visible(&step.tool), outcome(step.outcome));
+            text += &format!("\n{} {}", visible(&step.label), outcome(step.outcome));
         }
         if let Some(retry) = &self.live.retrying {
             text += &format!("\n{retry}");
@@ -715,11 +717,21 @@ impl Worker {
                 self.live.partial = kept;
                 self.progress();
             }
-            Event::ToolStarted { call, tool, .. } => {
+            // The next note replaces it, as the answer does at the end.
+            Event::Progress { text, .. } => {
+                self.live.partial = text::start_of(&text, PARTIAL).to_owned();
+                self.progress();
+            }
+            Event::ToolStarted {
+                call, tool, about, ..
+            } => {
                 self.live.retrying = None;
                 self.live.steps.push_back(Step {
                     call,
-                    tool,
+                    label: match about {
+                        Some(about) => format!("{tool} {about}"),
+                        None => tool,
+                    },
                     outcome: None,
                 });
                 if self.live.steps.len() > STEPS {

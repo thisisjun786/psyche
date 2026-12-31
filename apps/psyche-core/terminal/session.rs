@@ -579,12 +579,22 @@ impl Session {
                     work.wrote();
                 }
             }
+            Event::Progress { run, text, .. } => {
+                self.log.progress(&run, &text);
+                if let Some(work) = self.doing(&run) {
+                    work.noted();
+                }
+            }
             Event::ToolStarted {
-                run, call, tool, ..
+                run,
+                call,
+                tool,
+                about,
+                ..
             } => {
                 self.log.tool(&run, &call, &tool, None);
                 if let Some(work) = self.doing(&run) {
-                    work.started(&call, &tool);
+                    work.started(&call, &tool, about);
                 }
             }
             Event::ToolEnded {
@@ -597,7 +607,7 @@ impl Session {
                 self.log.tool(&run, &call, &tool, Some(outcome));
                 let now = self.now;
                 if let Some(work) = self.doing(&run) {
-                    work.ended(&call, now);
+                    work.ended(&call, outcome, now);
                 }
             }
             Event::ChildStarted {

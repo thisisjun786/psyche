@@ -139,7 +139,17 @@ impl Driver {
             self.published = self.published.max(latest);
         } else if latest > self.published {
             for event in self.projector.advance(items, self.session.read()) {
-                if event.seq.is_some_and(|n| n > self.published) {
+                if event.seq.is_none_or(|n| n <= self.published) {
+                    continue;
+                }
+                if matches!(event.kind, EventKind::Progress { .. }) {
+                    // Words of the model never follow a halt of a required part.
+                    let feed = &self.feed;
+                    self.app.health.release(|| {
+                        feed.push(event);
+                        Some(())
+                    });
+                } else {
                     self.feed.push(event)
                 }
             }

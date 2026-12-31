@@ -119,6 +119,7 @@ impl Driver {
         for (_, event) in &mut log.kept {
             match &mut event.kind {
                 EventKind::ToolOutput { text, .. }
+                | EventKind::Progress { text }
                 | EventKind::Ended {
                     answer: Some(text), ..
                 }

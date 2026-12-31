@@ -3,7 +3,7 @@
 //! one place that hears each message, learns after a turn and speaks.
 use crate::{
     contacts::{Commitments, Policy, Room},
-    habits::{Corrections, Habits, Reach},
+    habits::{Corrections, Habits, Reach, Tone},
     host::{Conversation, Host, Judges, Store},
     parts::Parts,
     persona::{Persona, Temper},
@@ -16,7 +16,7 @@ use psys_outlets::{
 use psys_types::{Cancel, Note, SessionKey, SourceRef};
 use std::sync::Arc;
 
-/// Names the notes about how the agent speaks.
+/// Names the notes about mood, closeness and address.
 pub const VOICE: &str = "pieria.voice";
 /// Names the notes about the agent's own preferences and insights.
 pub const SELF: &str = "pieria.self";
@@ -185,12 +185,16 @@ impl Lachesis {
         if let Some(room) = &self.room {
             plugs.heard.push(Box::new(Commitments(room.clone())));
         }
-        let speaker = Self {
-            persona: self.persona.clone().filter(|_| talks),
-            ..self.clone()
-        };
-        if speaker.persona.is_some() || speaker.habits.is_some() {
-            plugs.heard.push(Box::new(Manner(speaker)));
+        if let Some(persona) = self.persona.clone().filter(|_| talks) {
+            plugs.heard.push(Box::new(Manner {
+                persona,
+                key: self.key.clone(),
+            }));
+        }
+        // The person's own rules have the last word, and a core keeps them
+        // where mood has to make room.
+        if let Some(habits) = &self.habits {
+            plugs.heard.push(Box::new(Tone(habits.clone())));
         }
     }
 }
@@ -222,7 +226,10 @@ impl Plug<Heard> for Own {
 
 /// How the agent speaks, beside each of the person's messages. A delegated
 /// worker hears nothing of it.
-struct Manner(Lachesis);
+struct Manner {
+    persona: Arc<Persona>,
+    key: SessionKey,
+}
 
 impl Plug<Heard> for Manner {
     fn name(&self) -> &str {
@@ -235,18 +242,17 @@ impl Plug<Heard> for Manner {
         _: &'a Cx,
     ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
         Box::pin(async move {
-            let Lachesis { persona, key, .. } = &self.0;
+            let Self { persona, key } = self;
             if input.owner != key.owner || input.session != key.name {
                 return Ok(vec![]);
             }
             // A correction in this very message already holds for its answer.
-            if let Some(persona) = persona
-                && let Some(source) = persona.beside().map_err(PlugError)?
+            if let Some(source) = persona.beside().map_err(PlugError)?
                 && let Err(cause) = persona.heard(&source, &input.words).await
             {
                 return Err(PlugError(cause.into()));
             }
-            let voice = self.0.voice().await.map_err(PlugError)?;
+            let voice = persona.voice().await.map_err(PlugError)?;
             Ok(voice.into_notes())
         })
     }

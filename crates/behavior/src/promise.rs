@@ -111,11 +111,14 @@ pub fn cancels(words: &str) -> Option<bool> {
         let packed: String = said
             .split(|c: char| c.is_whitespace() || c == ',')
             .collect();
-        let packed = ["아니", "그", "아까", "그냥"]
+        // "그냥" before "그", which it starts with.
+        let mut packed = packed.as_str();
+        while let Some(rest) = ["아니", "아까", "그냥", "그"]
             .iter()
-            .fold(packed.as_str(), |text, lead| {
-                text.strip_prefix(lead).unwrap_or(text)
-            });
+            .find_map(|lead| packed.strip_prefix(lead))
+        {
+            packed = rest;
+        }
         let korean = KOREAN.iter().any(|mark| {
             packed.strip_prefix(mark).is_some_and(|rest| {
                 ["", "해", "해줘", "해주세요", "할게", "부탁해"].contains(&rest)
@@ -320,10 +323,7 @@ fn relative(low: &str) -> Vec<u64> {
         let rest = &words[at + 1..];
         let ms = match rest {
             ["half", "an", "hour", ..] => Some(HOUR / 2),
-            [count, name, ..] => count_of(count)
-                .zip(unit(name))
-                .and_then(|(count, unit)| count.checked_mul(unit)),
-            _ => None,
+            _ => span(rest, unit),
         };
         found.extend(ms);
     }
@@ -334,41 +334,75 @@ fn relative(low: &str) -> Vec<u64> {
         let before = &text[..at];
         let half = before.ends_with("시간반");
         let before = before.strip_suffix('반').unwrap_or(before);
-        for (name, ms) in [
-            ("분", MINUTE),
-            ("시간", HOUR),
-            ("일", DAY),
-            ("주일", 7 * DAY),
-            ("주", 7 * DAY),
-        ] {
-            let Some(rest) = before.strip_suffix(name) else {
-                continue;
-            };
-            let digits: String = rest
-                .chars()
-                .rev()
-                .take_while(char::is_ascii_digit)
-                .collect();
-            let digits: String = digits.chars().rev().collect();
-            let count = digits.parse().ok().or_else(|| {
-                let words = [("한", 1), ("두", 2), ("세", 3), ("네", 4), ("일", 1)];
-                let last = rest.chars().last()?.to_string();
-                let found = words.iter().find(|(word, _)| last == *word);
-                found
-                    .map(|(_, n)| *n)
-                    .filter(|_| name != "일" && name != "분")
-            });
-            if let Some(count) = count {
-                let ms: u64 = ms;
-                found.extend(
-                    ms.checked_mul(count)
-                        .map(|all| all + if half { HOUR / 2 } else { 0 }),
-                );
-                break;
-            }
+        // "2시간 30분" is read from its end, one larger unit at a time.
+        let (mut left, mut all, mut last) = (before, Some(0_u64), 0);
+        while let Some((rest, count, unit)) = counted(left).filter(|(.., unit)| *unit > last) {
+            all = unit
+                .checked_mul(count)
+                .zip(all)
+                .and_then(|(a, b)| a.checked_add(b));
+            (left, last) = (rest, unit);
+        }
+        // "몇 시간 30분" has no clear length.
+        if last > 0 && !left.ends_with("시간") {
+            let half = if half { HOUR / 2 } else { 0 };
+            found.extend(all.and_then(|all| all.checked_add(half)));
         }
     }
     found
+}
+
+/// The last "20분" or "두시간" in `text`: what stands before it, its count and
+/// its unit.
+fn counted(text: &str) -> Option<(&str, u64, u64)> {
+    const UNITS: [(&str, u64); 5] = [
+        ("분", MINUTE),
+        ("시간", HOUR),
+        ("일", DAY),
+        ("주일", 7 * DAY),
+        ("주", 7 * DAY),
+    ];
+    const WORDS: [(&str, u64); 5] = [("한", 1), ("두", 2), ("세", 3), ("네", 4), ("일", 1)];
+    UNITS.iter().find_map(|(name, unit)| {
+        let rest = text.strip_suffix(name)?;
+        let before = rest.trim_end_matches(|c: char| c.is_ascii_digit());
+        if let Ok(count) = rest[before.len()..].parse() {
+            return Some((before, count, *unit));
+        }
+        let words = WORDS.iter().filter(|_| !["일", "분"].contains(name));
+        let mut words = words.filter_map(|(word, n)| Some((rest.strip_suffix(word)?, *n, *unit)));
+        words.next()
+    })
+}
+
+/// "1 hour", "1 hour and 30 minutes", "an hour and a half". Two alternatives
+/// are no clear time.
+fn span(words: &[&str], unit: impl Fn(&str) -> Option<u64>) -> Option<u64> {
+    let part = |words: &[&str]| {
+        let [count, name, ..] = words else {
+            return None;
+        };
+        let unit = unit(name)?;
+        Some((count_of(count)?.checked_mul(unit)?, unit))
+    };
+    let (mut all, mut last) = part(words)?;
+    let mut rest = &words[2..];
+    loop {
+        if let ["and", "a", "half", ..] = rest {
+            return all.checked_add(last / 2);
+        }
+        if let ["or", more @ ..] = rest
+            && part(more).is_some()
+        {
+            return None;
+        }
+        let more = rest.strip_prefix(&["and"]).unwrap_or(rest);
+        let Some((ms, unit)) = part(more).filter(|(_, unit)| *unit < last) else {
+            return Some(all);
+        };
+        (all, last) = (all.checked_add(ms)?, unit);
+        rest = &more[2..];
+    }
 }
 
 fn count_of(word: &str) -> Option<u64> {
@@ -601,6 +635,14 @@ mod tests {
             ("Sure. I'll remind you in 20 minutes.", 20),
             ("I will get back to you in half an hour.", 30),
             ("I'll check back in an hour!", 60),
+            ("I'll remind you in 1 hour and 30 minutes.", 90),
+            ("I'll remind you in 1 hour 30 minutes.", 90),
+            ("I'll remind you in an hour and a half.", 90),
+            (
+                "I'll remind you in 2 days, 3 hours and 5 minutes.",
+                51 * 60 + 5,
+            ),
+            ("I'll remind you in 20 minutes and send the 3 files.", 20),
             ("I'll check in with you in an hour.", 60),
             ("I'll check in in 10 minutes.", 10),
             ("10분 뒤에 안내 사항을 알려드릴게요.", 10),
@@ -613,6 +655,8 @@ mod tests {
             ("20분 뒤에 알려줄게.", 20),
             ("한 시간 뒤에 다시 물어볼게요", 60),
             ("1시간 반 뒤에 알려드릴게요.", 90),
+            ("1시간 30분 뒤에 알려드릴게요.", 90),
+            ("두 시간 10분 후에 알려줄게.", 130),
             ("내일 오전 9시에 챙겨줄게!", 21 * 60),
             ("오늘 저녁 7시 30분에 알려드리겠습니다.", 450),
             ("오후 3시에 보고할게요", 180),
@@ -643,6 +687,8 @@ mod tests {
             "10분 뒤에 안 알려줄게요.",
             "10분 뒤에는 못 알려드릴게요.",
             "나중에 알려줄게.",
+            "몇 시간 30분 뒤에 알려줄게.",
+            "I'll remind you in 20 minutes or 1 hour.",
             "20분 뒤에 알려줄까?",
             "3시간짜리 영상을 정리해 줄게",
             "비가 오면 20분 뒤에 알려줄게",
@@ -664,6 +710,9 @@ mod tests {
             ("Cancel that", false),
             ("No need to remind me.", true),
             ("그 약속 취소해줘", true),
+            ("아까 그 약속 취소해줘", true),
+            ("그냥 알려주지 마", true),
+            ("그냥 취소해줘", false),
             ("안 알려줘도 돼", true),
             ("알림 취소", true),
             ("취소해줘", false),

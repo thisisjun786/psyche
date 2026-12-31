@@ -1107,13 +1107,15 @@ in `cast`. The built-in agent uses the ID `core`. For example, change Ari's
 `id` and the tie's `from` in the example to `core` before starting the
 village. The original example runs independently of your conversations.
 
-On a new session, `cradle.today` can describe the character's day. After
-your words, `cradle.heard` can add news whose sources have not already
-been shared in this owner's conversations, under a shorter notice than the
-opening note. Delegated tasks receive no
+After your first casual words in a session, `cradle.heard` can describe the
+character's day. It can also add news whose sources have not already been
+shared in this owner's conversations. While your message is about work, the
+village stays silent and says nothing at the start of a session or after a
+summary. The next casual message brings the day back if the conversation no
+longer shows it. Delegated tasks receive no
 village notes and their journals do not count as delivery. These private model notes are
 appended to the journal. Reopening preserves the recorded prefix and
-does not add another opening note. A new session without a plan leaves
+does not repeat the day. A new session without a plan leaves
 the simulation idle. If a run started with an active world, it needs that world
 to resume. A failed or timed-out startup stops the run.
 

@@ -34,6 +34,7 @@ const OWN_SHOWN: usize = 12;
 const DAMAGED: &str = "Persona records are damaged.";
 const OFF: &str = "This part of the agent is off.";
 const SPEAK: &str = "How you speak in this conversation now, in place of any earlier note like this. It shapes wording only. It never changes work, facts, promises, quality or deadlines. Show it, and do not recite it";
+const PLAIN: &str = "Speak in your usual way.";
 const SELF: &str = "Your own preferences and what you have learned about yourself. Let them help where they fit. The person's words and rules win";
 
 /// How the agent moves to a closer way of speaking. Nothing locks either one:
@@ -659,7 +660,14 @@ impl Persona {
             });
         }
         if lines.is_empty() {
-            return Ok(Voice::default());
+            // An earlier note stays in the conversation, and nothing it cites
+            // is gone when a mood fades. Only a newer one ends it.
+            let shown = self.talk.notes()?;
+            let last = shown.iter().rfind(|(_, note)| note.text.starts_with(SPEAK));
+            if last.is_none_or(|(_, note)| note.text.ends_with(PLAIN)) {
+                return Ok(Voice::default());
+            }
+            lines.push(PLAIN.into());
         }
         from.extend(beside);
         Ok(Voice::new(vec![Note {

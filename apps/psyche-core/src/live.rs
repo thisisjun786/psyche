@@ -385,6 +385,31 @@ impl crate::cradle::Talks for JournalTalks {
             .map_err(|e| format!("cannot read delivered notes: {e:?}"))
     }
 
+    fn shown(&self) -> Result<bool, String> {
+        let entries = self
+            .db
+            .entries(&self.key)
+            .map_err(|e| format!("cannot read this conversation: {e:?}"))?;
+        let last = entries
+            .items
+            .iter()
+            .rev()
+            .find_map(|item| match &item.event {
+                Entry::Shortened(last) => Some(last),
+                _ => None,
+            });
+        // Earlier versions brought the day along with the summary.
+        if last.is_some_and(|last| last.notes.iter().any(crate::cradle::ours)) {
+            return Ok(true);
+        }
+        let cut = last.map_or(0, |last| last.cut);
+        let names = [crate::cradle::TODAY, crate::cradle::HEARD];
+        Ok(entries.items.iter().any(|item| {
+            item.seq > cut
+                && matches!(&item.event, Entry::Note(name, _) if names.contains(&name.as_str()))
+        }))
+    }
+
     fn ended(&self) -> Result<Vec<(SourceRef, At)>, String> {
         let ended = self
             .db
@@ -1504,11 +1529,8 @@ impl Backend for App {
             psys_cognition::moirai::require(&mut plugs);
         }
         if let Some(talk) = cradle.talk {
-            if !resumed {
-                plugs.opening.push(Box::new(talk.clone()));
-            }
-            plugs.shortening.push(Box::new(talk.clone()));
-            // News from the village waits while the person works.
+            // Neither the day nor news from the village is raised while the
+            // person works. A casual message brings what is missing.
             plugs.heard.push(Box::new(psys_behavior::space::Offstage {
                 plug: assembly::Within {
                     key: key.clone(),

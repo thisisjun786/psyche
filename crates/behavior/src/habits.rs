@@ -50,6 +50,8 @@ const ASKED: &str = "pieria_asked";
 const OFFER: &str = "pieria_offer";
 /// Names the notes about corrections.
 pub const NOTE: &str = "pieria.corrections";
+/// The person's rules about how the agent speaks. They bind like any other.
+pub const TONE: &str = "pieria.tone";
 const APPLIES: &str = "A correction from the person. Follow it in this and every later answer until they change it. A later correction wins";
 const HINT: &str = "Learned from the person's recent corrections. Use it only if it fits this message. Their own words win";
 const NOTE_CHARS: usize = 8_000;
@@ -1874,6 +1876,29 @@ impl Habits {
 /// Only the person's own session hears corrections. A delegated worker gets
 /// its task and nothing about the person.
 pub struct Corrections(pub Arc<Habits>);
+
+/// The person's rules about how the agent speaks, beside each of their messages.
+pub struct Tone(pub Arc<Habits>);
+
+impl Plug<Heard> for Tone {
+    fn name(&self) -> &str {
+        TONE
+    }
+
+    fn at<'a>(
+        &'a self,
+        input: &'a HeardIn,
+        _: &'a Cx,
+    ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+        Box::pin(async move {
+            if input.owner != self.0.key.owner || input.session != self.0.key.name {
+                return Ok(vec![]);
+            }
+            let voice = self.0.voice().await.map_err(PlugError)?;
+            Ok(voice.into_notes())
+        })
+    }
+}
 
 impl Plug<Heard> for Corrections {
     fn name(&self) -> &str {

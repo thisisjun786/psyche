@@ -52,6 +52,11 @@ pub(super) fn background(note: Note) -> Note {
     }
 }
 
+/// A note that [`background`] marked. Nothing else carries the marker.
+pub(crate) fn ours(note: &Note) -> bool {
+    note.text.starts_with(START)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

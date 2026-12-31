@@ -120,6 +120,32 @@ async fn notes_from_a_legacy_child_journal_were_not_told_to_the_person() {
 }
 
 #[tokio::test]
+async fn a_summary_takes_the_village_away_until_it_is_told_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Sessions::at(dir.path());
+    let (mut s, talks) = open(&db, index::key("garden"), 1).await;
+    assert!(!talks.shown().unwrap());
+    let told = Entry::Note("cradle.heard".into(), note("record:1"));
+    let batch = vec![words(1), told.clone(), end("Answer")];
+    let cut = s.record_batch(batch).await.unwrap().last().unwrap().seq;
+    assert!(talks.shown().unwrap());
+    let summary = Entry::Shortened(Shortened {
+        views: vec![],
+        cut,
+        summary: "They talked about roses.".into(),
+        from: vec![],
+        notes: vec![],
+        anchors: Anchors::default(),
+        reason: "test".into(),
+        marked: true,
+    });
+    s.record_batch(vec![summary]).await.unwrap();
+    assert!(!talks.shown().unwrap());
+    s.record_batch(vec![words(2), told]).await.unwrap();
+    assert!(talks.shown().unwrap());
+}
+
+#[tokio::test]
 async fn original_exchanges_and_notes_survive_forks_and_damaged_neighbors() {
     let dir = tempfile::tempdir().unwrap();
     let db = Sessions::at(dir.path());

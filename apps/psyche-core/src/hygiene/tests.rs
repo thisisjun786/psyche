@@ -392,6 +392,13 @@ fn late_handoffs_of_a_long_backlog_hide_no_use() {
     assert_eq!(counts, [RUNS; 3]);
 }
 
+#[test]
+fn only_a_claim_stored_as_a_standing_request_is_kept_for_good() {
+    assert!(standing(r#"{"text":"Use metric units.","always":true}"#));
+    assert!(!standing(r#"{"text":"Use metric units.","always":false}"#));
+    assert!(!standing(r#"{"text":"They always run."}"#));
+}
+
 async fn claims(seat: &dyn CoreSeat) -> Vec<Claim> {
     let rows = seat.read(engine::NAME, &owner(), 0, 100).await.unwrap();
     rows.into_iter()

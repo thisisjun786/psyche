@@ -503,6 +503,31 @@ fn a_correction_of_address_holds_from_the_very_next_words() {
 }
 
 #[test]
+fn a_mood_that_passed_ends_its_note_once() {
+    block(async {
+        let desk = Desk::new();
+        let here = Agent::open(&desk, "one", &Script::away(), settings("ada", None)).await;
+        assert!(here.say("Hello").await.is_empty(), "nothing to end");
+        let felt = Tidy::Feel {
+            shade: Shade::Tense,
+            strongly: false,
+        };
+        here.tidy(felt).await.unwrap();
+        let tense = here.say("Hello").await;
+        assert!(tense[0].1.text.contains("tense"));
+        // The conversation keeps every note it was given.
+        here.talk.notes.lock().unwrap().extend(tense);
+        here.tidy(Tidy::ClearMood).await.unwrap();
+        let usual = here.say("And now?").await;
+        assert_eq!(usual.len(), 1);
+        assert!(usual[0].1.text.contains("in place of any earlier note"));
+        assert!(usual[0].1.text.ends_with("Speak in your usual way."));
+        here.talk.notes.lock().unwrap().extend(usual);
+        assert!(here.say("Thanks").await.is_empty(), "said twice");
+    });
+}
+
+#[test]
 fn a_closer_way_of_speaking_is_checked_once_or_shifts_by_temper() {
     block(async {
         for (temper, mark) in [

@@ -51,6 +51,12 @@ fn moment(at: At) -> Moment {
     Moment(i64::try_from(at.0).unwrap_or(i64::MAX))
 }
 
+/// Whether an earlier version stored this claim as a standing request, which
+/// it promised to keep. New claims carry no such mark.
+fn standing(claim: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(claim).is_ok_and(|claim| claim["always"] == true)
+}
+
 fn record(seq: u64) -> Ref {
     Ref {
         id: format!("record:{seq}"),
@@ -235,13 +241,19 @@ impl Hygiene {
                 if claim.text.trim().is_empty() || claim.text.contains('\0') {
                     continue;
                 }
+                let (retention, prune_at) = if standing(&row.proposal.body.0) {
+                    (Retention::Permanent, Moment(i64::MAX))
+                } else {
+                    let end = claim.learned_at.0.saturating_add(WORKING_MS);
+                    (Retention::Standard, Moment(end))
+                };
                 found.push(Memory {
                     source: record(row.seq),
                     text: claim.text,
                     created_at: claim.learned_at,
-                    prune_at: Moment(claim.learned_at.0.saturating_add(WORKING_MS)),
+                    prune_at,
                     private: true,
-                    retention: Retention::Standard,
+                    retention,
                     opening: Opening::None,
                 });
             }

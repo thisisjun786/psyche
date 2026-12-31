@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use psys_outlets::run::Private;
+use std::collections::BTreeMap;
 
 fn plant(s: &mut Setting, l: &mut Life) -> Vec<(AgentId, String)> {
     let mut notes = vec![];
@@ -153,6 +154,35 @@ fn turns_and_three_closing_runs_keep_minds_separate() {
     ] {
         assert!(!witness.contains(field), "witness saw {field}");
     }
+}
+
+#[test]
+fn a_growing_talk_leaves_the_front_of_the_input_as_it_was() {
+    let mut s = setting();
+    s.rules.turns = 6;
+    s.cast[3].secrets = vec!["Reed sold the tide book.".into()];
+    s.cast[3].wants = vec!["A new tide book.".into()];
+    let mut l = start(&s);
+    let notes = plant(&mut s, &mut l);
+    let mut fronts = BTreeMap::<String, String>::new();
+    for n in 1..=6 {
+        let run = ask(&s, &l, &due(&s, &l).unwrap(), &notes).unwrap().first;
+        let input: Value = serde_json::from_str(&run.input).unwrap();
+        assert_eq!(input["turn"], n);
+        assert_eq!(input["scene"]["turns"].as_array().unwrap().len(), n - 1);
+        // Everything that stays, `brief` included, comes before the scene.
+        let (front, back) = run.input.split_once("\"scene\":").unwrap();
+        let brief = format!("\"brief\":{}", input["brief"]);
+        assert!(front.contains(&brief) && !front.contains("\"turns\":"));
+        for field in ["toward", "plans", "remembered", "places"] {
+            assert!(front.contains(&format!("\"{field}\":")), "{field}");
+        }
+        assert!(back.contains("\"turns_left\":"));
+        let first = fronts.entry(run.lane.0.clone()).or_insert(front.into());
+        assert_eq!(first, front);
+        speak(&s, &mut l, say(&format!("Line {n}.")));
+    }
+    assert_eq!(fronts.len(), 2);
 }
 
 fn side(manner: &str) -> Value {

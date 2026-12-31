@@ -105,7 +105,7 @@ fn only_shown_posts_are_read_and_commentable() {
     let d = Day::new(&s, &life, &due).unwrap();
     let mut agenda = d.agenda();
     agenda.unread = vec![1, 3];
-    let mut input = d.morning(agenda);
+    let mut input = d.morning(agenda, &[]);
     assert_eq!(
         input["posts"][0],
         json!({"seq":1,"author":"kite","text":"Post 1"})
@@ -623,14 +623,9 @@ fn the_answer_can_name_only_plans_that_may_change() {
         for m in moves.unwrap() {
             let fields = m["properties"].as_object().unwrap();
             assert_eq!(fields.keys().min().unwrap(), "move", "it is written first");
-            assert_ne!(fields.get("plan").map(|p| &p["enum"]), Some(&json!([])));
         }
-        let named = |kind: &str| {
-            let of = |m: &&Value| m["properties"]["move"]["enum"][0] == kind;
-            let found = moves.unwrap().iter().find(of);
-            found.map_or(json!([]), |m| m["properties"]["plan"]["enum"].clone())
-        };
-        ["next", "done", "drop"].map(named)
+        let input: Value = parse(&run.input).unwrap();
+        ["next", "done", "drop"].map(|kind| input["plan_moves"][kind].clone())
     };
     let (own, both) = (json!(["seed#0"]), json!(["promise#0", "seed#0"]));
     life.plans.get_mut("promise#0").unwrap().kept.push(1);
@@ -639,6 +634,74 @@ fn the_answer_can_name_only_plans_that_may_change() {
     assert_eq!(ids(&life), [both.clone(), json!(["promise#0"]), both]);
     life.plans.clear();
     assert_eq!(ids(&life), [json!([]), json!([]), json!([])]);
+}
+
+#[test]
+fn plans_and_the_time_change_neither_the_schema_nor_the_front_of_the_input() {
+    let s = promise();
+    let quiet = Life::start(&s);
+    let mut busy = quiet.clone();
+    // A step to put into today's words, a kept one and one more plan.
+    let plan = busy.plans.get_mut("promise#0").unwrap();
+    plan.next.as_mut().unwrap().what = "Bring what we drew yesterday.".into();
+    plan.worded = Some(MIDNIGHT - 10 * HOUR);
+    let mut more = busy.plans["seed#0"].clone();
+    more.kept.push(1);
+    busy.plans.insert("seed#1".into(), more);
+    let mut none = quiet.clone();
+    none.plans.remove("seed#0");
+    let later = Due::Wake {
+        agent: "reed".into(),
+        day: 0,
+        at: at(0, 7, 45),
+    };
+    let first = request(&s, &quiet, &wake());
+    let split = |run: &Private| {
+        let (front, back) = run.input.split_once("\"plans\":").unwrap();
+        (front.to_owned(), back.to_owned())
+    };
+    let (front, back) = split(&first);
+    for field in ["only_you_know", "places", "known", "people", "remembered"] {
+        assert!(front.contains(&format!("\"{field}\":")), "{field}");
+    }
+    assert!(!front.contains("\"now\":") && back.contains("\"now\":"));
+    for (life, due) in [(&busy, wake()), (&none, wake()), (&quiet, later)] {
+        let run = request(&s, life, &due);
+        assert_ne!(run.input, first.input);
+        assert_eq!(run.shape.schema.0, first.shape.schema.0);
+        assert_eq!(split(&run).0, front);
+    }
+}
+
+#[test]
+fn a_plan_that_does_not_exist_costs_only_its_own_move() {
+    let s = promise();
+    let mut life = Life::start(&s);
+    life.plans.get_mut("seed#0").unwrap().kept.push(1);
+    let step = json!({"days":1,"at":"12:00","what":"Sweeps the floor.","place":"pier"});
+    let v = json!({"tries":[attempt("20:00","21:00")],"comments":[],
+        "reworded":[{"plan":"seed#9","what":"Sweeps."}],"plans":[
+        {"move":"next","plan":"seed#9","next":step},
+        {"move":"drop","plan":"","why":"Ill."},
+        {"move":"done","plan":"seed#9"},
+        {"move":"done","plan":"seed#0"},
+        {"move":"drop","plan":"promise#0","why":"Ill."},
+        {"move":"new","purpose":"Fold paper.","next":null}]});
+    let shape: Value = parse(&request(&s, &life, &wake()).shape.schema.0).unwrap();
+    assert!(jsonschema::is_valid(&shape, &v), "only the code refuses it");
+    let Body::Wake(w) = answer(&s, &life, &wake(), v).unwrap() else {
+        panic!()
+    };
+    assert!(
+        matches!(&w.plans[..], [
+            PlanMove::Drop { plan: dropped, .. },
+            PlanMove::Done { plan: done },
+            PlanMove::New { aim, .. },
+        ] if dropped == "promise#0" && done == "seed#0" && aim == "Fold paper."),
+        "{:?}",
+        w.plans
+    );
+    assert!(matches!(&w.tries[..], [a] if a.at == at(0, 20, 0)));
 }
 
 #[test]

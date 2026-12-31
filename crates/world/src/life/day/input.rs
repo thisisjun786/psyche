@@ -143,7 +143,9 @@ impl Day<'_> {
         ids
     }
 
-    pub(super) fn morning(&self, agenda: Agenda) -> Value {
+    /// What changes least comes first, so that a character's runs share their front. What is
+    /// planned comes late and the time last.
+    pub(super) fn morning(&self, agenda: Agenda, remembered: &[&String]) -> Value {
         let id = &self.who.id;
         let (here, free) = self.here();
         let places: Vec<_> = self
@@ -185,14 +187,10 @@ impl Day<'_> {
             })
             .collect();
         let today: Vec<_> = agenda.today.iter().map(|a| json!(a)).collect();
-        let mut input = json!({"now":self.setting.stamp(self.at),"bedtime":self.setting.stamp(self.until()),
-            "here":here,"free_from":self.setting.stamp(free),"places":places,"people":people,"plans":plans,"today":today,"unanswered":agenda.unanswered});
         let alone = known::alone(self.setting, self.who);
         let alone: Vec<_> = alone.into_iter().chain(&self.who.secrets).collect();
-        input["only_you_know"] = json!(alone);
-        if let Some(way) = self.way() {
-            input["on_the_way"] = json!({"to":way.to,"there":self.setting.stamp(way.there)});
-        }
+        let mut input = json!({"agent":id,"only_you_know":alone,"places":places,
+            "known":known::brief(self.setting, self.life, id),"people":people,"remembered":remembered});
         if let Due::Rethink { about, .. } = self.due {
             let doing = self.life.stays.get(id).filter(|s| s.busy_until > free);
             input["doing"] = json!(doing.map(|s| json!({"what":s.what,"until":s.busy_until})));
@@ -204,6 +202,29 @@ impl Day<'_> {
                     .collect(),
             );
         }
+        input["plans"] = json!(plans);
+        let [next, done, drop] = self.choices();
+        input["plan_moves"] = json!({"next":next,"done":done,"drop":drop});
+        input["unanswered"] = json!(agenda.unanswered);
+        input["today"] = json!(today);
+        let leaning: Vec<_> = self
+            .leaning()
+            .map(|(id, p)| {
+                let what = p.next.as_ref().map(|n| &n.what);
+                let written = p.worded.map(|at| self.setting.stamp(at));
+                json!({"plan":id,"what":what,"written":written})
+            })
+            .collect();
+        if !leaning.is_empty() {
+            input["reword"] = json!(leaning);
+        }
+        input["here"] = json!(here);
+        if let Some(way) = self.way() {
+            input["on_the_way"] = json!({"to":way.to,"there":self.setting.stamp(way.there)});
+        }
+        input["free_from"] = json!(self.setting.stamp(free));
+        input["bedtime"] = json!(self.setting.stamp(self.until()));
+        input["now"] = json!(self.setting.stamp(self.at));
         input
     }
 }

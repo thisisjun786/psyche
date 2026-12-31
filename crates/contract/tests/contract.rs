@@ -363,6 +363,42 @@ fn rejects_invalid_schema_declarations() {
 }
 
 #[test]
+fn reads_external_tool_servers_without_their_secrets() {
+    let product = format!(
+        "{PRODUCT}mcp_servers:
+  charts: {{command: npx, args: [-y, charts], env: [CHARTS_KEY], about: Sea charts, eager: true}}
+  mail: {{url: 'https://mail.example/mcp', token_env: MAIL_TOKEN, timeout_seconds: 30}}
+"
+    );
+    let contract = Folder::new(&[("product.yaml", &product)]).read().unwrap();
+    let charts = &contract.mcp_servers["charts"];
+    assert_eq!(charts.command.as_deref(), Some("npx"));
+    assert_eq!(charts.args, ["-y", "charts"]);
+    assert_eq!(charts.env, ["CHARTS_KEY"]);
+    assert!(charts.eager && charts.url.is_none());
+    let mail = &contract.mcp_servers["mail"];
+    assert_eq!(mail.token_env.as_deref(), Some("MAIL_TOKEN"));
+    assert_eq!((mail.eager, mail.timeout_seconds), (false, Some(30)));
+
+    for declaration in [
+        "Mail: {command: a}",
+        "ma__il: {command: a}",
+        "mail: {}",
+        "mail: {command: a, url: 'http://b'}",
+        "mail: {command: a, token_env: B}",
+        "mail: {url: 'http://b', env: [C]}",
+        "mail: {command: a, timeout_seconds: 0}",
+        "mail: {command: a, env: {KEY: a-secret-value}}",
+        "mail: {command: a, grant: all}",
+        "mail: {command: a}\n  mail: {command: b}",
+    ] {
+        let product = format!("{PRODUCT}mcp_servers:\n  {declaration}\n");
+        let (files, _) = refused(&[("product.yaml", &product)]);
+        assert_eq!(files[0], "product.yaml", "{declaration}");
+    }
+}
+
+#[test]
 fn a_future_layout_is_refused_without_disclosing_its_contents() {
     let folder = Folder::new(&[("product.yaml", "format: unstable-9\nprivate: unreported\n")]);
     let error = Contract::for_startup(&folder.0, &running("1.0.0")).unwrap_err();

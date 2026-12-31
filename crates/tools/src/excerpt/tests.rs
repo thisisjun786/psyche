@@ -200,7 +200,9 @@ fn any_text_and_any_scores_leave_whole_lines_and_both_ends() {
             .filter(|((shown, must), _)| **shown && !**must)
             .map(|(_, line)| line.len())
             .sum();
-        assert!(extra <= room + more);
+        // One line, the best, can be longer than the room.
+        let longest = lines.iter().map(|line| line.len()).max().unwrap_or(0);
+        assert!(extra <= room + more + if longest > room { longest } else { 0 });
         let gaps = gaps(&text, &lines, shown);
         let short = without(&text, &gaps, |_| "…".into());
         let whole: std::collections::BTreeSet<_> = text.split_inclusive('\n').collect();
@@ -210,6 +212,22 @@ fn any_text_and_any_scores_leave_whole_lines_and_both_ends() {
                 .all(|l| l == "…\n" || whole.contains(l))
         );
     }
+}
+
+#[test]
+fn the_best_line_is_shown_even_if_it_is_longer_than_the_room() {
+    let long = format!("{}the answer\n", "words ".repeat(1200));
+    let text = "short line\n".repeat(400) + &long + &"short line\n".repeat(400);
+    let lines = lines(&text);
+    let asked: Vec<_> = (0..lines.len()).collect();
+    let mut scores = vec![0.1; lines.len()];
+    scores[400] = 1.0;
+    let shown = choose(&text, &lines, &asked, &scores, ROOM..=ROOM);
+    assert!(long.len() > ROOM && shown[400]);
+    assert!(shown.iter().filter(|shown| **shown).count() > 400);
+    // A long line that is not the best gets no such room.
+    scores[10] = 3.0;
+    assert!(!choose(&text, &lines, &asked, &scores, ROOM..=ROOM)[400]);
 }
 
 #[test]

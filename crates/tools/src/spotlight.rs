@@ -182,6 +182,8 @@ fn pieces(text: &str) -> Vec<Range<usize>> {
 /// The lines of a text that are worth a score.
 struct Asked {
     lines: Vec<Range<usize>>,
+    /// Both ends of the text, as lines and as pieces.
+    ends: Vec<bool>,
     /// Lines that an earlier look has already left out.
     out: Vec<bool>,
     items: Vec<usize>,
@@ -192,6 +194,14 @@ struct Asked {
 impl Asked {
     fn of(text: &str, left_out: &[Range<usize>]) -> Self {
         let lines = pieces(text);
+        let mut both = ends(lines.len());
+        // A long line at an end must not take the place of the short ones there.
+        let whole = output::lines(text);
+        for (line, end) in whole.iter().zip(ends(whole.len())) {
+            if end && let Ok(at) = lines.binary_search_by_key(&line.start, |line| line.start) {
+                both[at] |= lines[at] == *line;
+            }
+        }
         let gone = |line: &Range<usize>| {
             let next = left_out.partition_point(|gap| gap.end <= line.start);
             left_out
@@ -205,6 +215,7 @@ impl Asked {
         let size = items.iter().map(|at| lines[*at].len()).sum();
         Self {
             lines,
+            ends: both,
             out,
             items,
             size,
@@ -230,7 +241,7 @@ impl Asked {
         for (shown, out) in shown.iter_mut().zip(&self.out) {
             *shown &= !out;
         }
-        for (shown, end) in shown.iter_mut().zip(ends(self.lines.len())) {
+        for (shown, end) in shown.iter_mut().zip(&self.ends) {
             *shown |= end;
         }
         let mut errors = vec![false; self.lines.len()];

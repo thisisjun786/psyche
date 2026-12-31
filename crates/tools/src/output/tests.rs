@@ -178,12 +178,18 @@ fn a_failed_log_loses_only_what_went_well() {
     let build: String = (0..200)
         .map(|n| format!("   Compiling part-{n} v1.{n}.0 (/repo/part-{n})\n"))
         .collect();
-    let log = build + &log(200) + "ok but the port is wrong\nok 3 of 4 hosts failed\n";
+    let tap: String = (0..200).map(|n| format!("ok {n} - a port\n")).collect();
+    let hosts = "ok but the port is wrong\nok 3 of 4 hosts failed\n";
+    let log = build + hosts + &tap + &log(200);
     let gaps = fold_failed(&log);
     let short = without(&log, &gaps, |_| "…".into());
     assert!(short.len() * 10 < log.len(), "{short}");
-    let went_well =
-        |line: &&str| line.trim_start().starts_with("Compiling ") || line.ends_with(" ... ok");
+    assert!(!short.contains(" - a port"));
+    let went_well = |line: &&str| {
+        line.trim_start().starts_with("Compiling ")
+            || line.ends_with(" ... ok")
+            || line.ends_with(" - a port")
+    };
     for line in log.lines().filter(|line| !went_well(line)) {
         assert!(short.lines().any(|shown| shown == line), "{line}");
     }

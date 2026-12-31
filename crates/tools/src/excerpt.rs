@@ -203,6 +203,7 @@ impl Reader {
 ///
 /// `room` starts with what the best lines get. Beyond it only lines that score
 /// [`HOT`] are added, up to its end: a question for every such line has many.
+/// The best line is shown even if it is longer than that, next to the others.
 pub(crate) fn choose(
     text: &str,
     lines: &[Range<usize>],
@@ -228,12 +229,16 @@ pub(crate) fn choose(
         })
         .collect();
     let mut used = 0;
-    for (_, score, at) in worth {
+    for (place, (_, score, at)) in worth.into_iter().enumerate() {
         let room = if score >= HOT {
             room.end()
         } else {
             room.start()
         };
+        if place == 0 && lines[at].len() > *room {
+            shown[at] = true;
+            continue;
+        }
         // Its neighbours say what it belongs to, and its heading where it is.
         let near = at.saturating_sub(1)..=(at + 1).min(lines.len() - 1);
         let heading = headings[at].filter(|heading| !near.contains(heading));

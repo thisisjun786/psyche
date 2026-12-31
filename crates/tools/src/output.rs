@@ -53,7 +53,7 @@ static PASSED: LazyLock<Regex> = LazyLock::new(|| {
 /// than [`PASSED`], because it hides lines next to a failure.
 static ROUTINE: LazyLock<Regex> = LazyLock::new(|| {
     let rust = r"test \S.* \.\.\. ok";
-    let others = r"(?:PASS|✓|✔) .*|ok\s+(?:\d+\b.*|\S+\s+(?:[\d.]+s|\(cached\)))";
+    let others = r"(?:PASS|✓|✔) .*|ok\s+(?:\d+(?: - .*)?|\S+\s+(?:[\d.]+s|\(cached\)))";
     let steps = "Compiling|Checking|Downloading|Downloaded|Documenting|Installing|Fresh";
     let cargo = format!(r"(?:{steps}) \S+ v\d\S*(?: \([^()]*\))?");
     Regex::new(&format!(r"^\s*(?:{rust}|{others}|{cargo})\s*$")).expect("a fixed expression")

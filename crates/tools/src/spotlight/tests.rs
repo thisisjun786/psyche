@@ -414,3 +414,16 @@ async fn a_word_that_stands_on_every_line_is_no_error_to_keep() {
     let short = output::without(&text, &gaps, |_| "…".into());
     assert!(short.contains("src/500.rs") && short.len() < 2 * ROOM);
 }
+
+#[tokio::test]
+async fn a_long_line_at_an_end_does_not_push_out_the_short_ones() {
+    let long = "words, ".repeat(3000) + "\n";
+    let text = format!("first\n{long}third\nbody\nbody\nfourth last\n{long}second last\nlast\n");
+    let scorer = Scorer::new(|count| Some((0..count).map(|n| (n == 50) as u8 as f32).collect()));
+    let gaps = folded(Some(&scorer), GREP, &text).await;
+    let short = output::without(&text, &gaps, |_| "…".into());
+    for line in ["first", "third", "fourth last", "second last", "last"] {
+        assert!(short.lines().any(|shown| shown == line), "{line}");
+    }
+    assert!(short.len() < 2 * ROOM);
+}

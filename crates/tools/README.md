@@ -126,8 +126,8 @@ offset. A single longer line is cut.
 
 A call can say in `about` what it looks for. If the host gave
 `Hands::with_relevance` a scorer, a text of 8 KiB or more then comes back as the
-lines that matter for that, about 6 KiB of them with what stands next to each. The first three and last four lines always stay. Marks name the
-line numbers left out, and a call without `about` reads them from the page again,
+lines that matter for that, about 6 KiB of them with what stands next to each.
+The first three and last four lines always stay. Marks name the line numbers left out, and a call without `about` reads them from the page again,
 so the journal holds only the lines that were returned. At most 256 KiB are
 scored at once. The worker reads the page and the host scores it, so the worker
 never learns the scorer's key. The scorer gets the address without its query.
@@ -167,8 +167,7 @@ reader can do without. It needs no network and changes nothing itself. In a
 build or test log it keeps every line that can name an error with the lines
 around it, the first three lines and the last four. Reports, edits, diffs and
 pull requests stay whole up to 12,000 tokens, and a result of a failed call
-always does. A
-fold that saves fewer than 100 tokens is dropped.
+always does. A fold that saves fewer than 100 tokens is dropped.
 
 [`spotlight`](src/spotlight.rs) decides for a finished call. It reads from the
 command whether the output is a log, a file, a change or something else. A log

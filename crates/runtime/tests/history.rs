@@ -111,6 +111,7 @@ fn result(id: &str) -> Entry {
         text: id.into(),
         how: How::Done,
         view: 0..id.len(),
+        from: vec![],
     }
 }
 fn block(id: &str) -> Block {
@@ -472,6 +473,7 @@ fn summary(cut: u64) -> Entry {
         notes: vec![note("beside")],
         anchors: Anchors::default(),
         reason: "manual".into(),
+        marked: false,
     })
 }
 async fn seed(s: &mut Session<FileStore>) {
@@ -578,6 +580,45 @@ async fn withdrawal_rebuilds_once_from_survivors_even_after_resume() {
 }
 
 #[tokio::test]
+async fn a_cut_view_of_a_result_that_a_withdrawal_empties_does_not_stop_the_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("record");
+    let seat = FileSeat::open(dir.path().join("seat")).unwrap();
+    seat.put(&source()).unwrap();
+    let gate = Gate::new(Box::new(Confirm));
+    let mut s = session(&path, &gate).await;
+    seed(&mut s).await;
+    let cut = s.items().unwrap().last().unwrap().seq;
+    let text = "o".repeat(2_000);
+    let quoting = Entry::ToolResult {
+        id: "a".into(),
+        view: 0..text.len(),
+        text,
+        how: How::Done,
+        from: vec![source()],
+    };
+    let batch = vec![answer(vec![call("a")], Stop::Calls), quoting];
+    let result = s.record_batch(batch).await.unwrap()[1].seq;
+    let Entry::Shortened(mut short) = summary(cut) else {
+        unreachable!()
+    };
+    short.views = vec![(result, 500..900)];
+    s.record(Entry::Shortened(short)).await.unwrap();
+    // The process ends after the marker and before any text is replaced.
+    s.record(Entry::Withdrawn { source: source() })
+        .await
+        .unwrap();
+    drop(s);
+    let mut s = session(&path, &gate).await;
+    for _ in 0..2 {
+        let rebuild = |_| async { Ok("clean".to_owned()) };
+        let request = prepare(&mut s, Some(&seat), rebuild).await.unwrap().1;
+        let sent = format!("{:?}", request.messages);
+        assert!(!sent.contains("ooo") && sent.contains(psys_types::output::WITHDRAWN));
+    }
+}
+
+#[tokio::test]
 async fn withdrawal_preserves_each_result_view_when_runs_reuse_a_call_id() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("record");
@@ -595,6 +636,7 @@ async fn withdrawal_preserves_each_result_view_when_runs_reuse_a_call_id() {
                 text: output.into(),
                 how: How::Done,
                 view: 0..output.len(),
+                from: vec![],
             },
         ]
     };
@@ -645,7 +687,13 @@ async fn withdrawal_preserves_each_result_view_when_runs_reuse_a_call_id() {
             _ => None,
         })
         .collect();
-    assert_eq!(results, ["old", "output"]);
+    assert_eq!(
+        results,
+        [
+            "old\n[7 more bytes of output omitted.]",
+            "[5 earlier bytes of output omitted.]\noutput"
+        ]
+    );
     drop(s);
     let mut s = reopen().await.unwrap();
     let items = s.items().unwrap();

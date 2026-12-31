@@ -471,7 +471,10 @@ impl Driver {
             let text = match &mut stopped[index].1 {
                 // finish won the race. Let complete_slots record the original
                 // result alongside Gone.
-                ActResult::Blocked | ActResult::Completed(_) | ActResult::Failed(_) => {
+                ActResult::Blocked
+                | ActResult::Completed(_)
+                | ActResult::Quoted { .. }
+                | ActResult::Failed(_) => {
                     return Ok(());
                 }
                 ActResult::Stopped { text, .. } => std::mem::take(text),

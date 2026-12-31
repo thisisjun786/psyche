@@ -29,10 +29,13 @@ pub(crate) enum Reach {
     Full,
 }
 
-/// The session's tools with the list of open work, which this process keeps.
+/// The session's tools with the ones that this process answers from the journal.
 pub(crate) fn tools(access: Access) -> Vec<Tool> {
-    let mut tools = psys_kit::hands::tools(access);
-    tools.push(psys_kit::work_list::tool());
+    with_journal(psys_kit::hands::tools(access))
+}
+
+fn with_journal(mut tools: Vec<Tool>) -> Vec<Tool> {
+    tools.extend([psys_kit::work_list::tool(), psys_kit::look_back::tool()]);
     tools
 }
 
@@ -40,11 +43,7 @@ impl Reach {
     pub fn tools(self) -> Vec<Tool> {
         match self {
             Self::Confined => tools(Access::Confined),
-            Self::Workspace => {
-                let mut tools = psys_kit::hands::workspace_tools();
-                tools.push(psys_kit::work_list::tool());
-                tools
-            }
+            Self::Workspace => with_journal(psys_kit::hands::workspace_tools()),
             Self::Full => tools(Access::Full),
         }
     }

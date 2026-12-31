@@ -151,6 +151,12 @@ impl SummaryTrace {
         );
     }
 
+    /// Every surviving original in the order the conversation read it, with
+    /// that position. Private notes and hidden reasoning are not among them.
+    pub fn originals(&self) -> impl Iterator<Item = (u64, &Item)> {
+        self.messages.iter().map(|(at, item)| (*at, item))
+    }
+
     pub fn latest(&self) -> Option<&SummaryNode> {
         self.steps.last_key_value().map(|(_, step)| &step.node)
     }

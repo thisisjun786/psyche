@@ -112,9 +112,9 @@ fn supporting_line(
 }
 
 pub fn source(key: &SessionKey, item: &Item, origins: &[(u64, SessionKey)]) -> SourceRef {
+    // The ranges of a nested fork are in order.
     let origin = origins
-        .iter()
-        .find(|(end, _)| item.seq <= *end)
+        .get(origins.partition_point(|(end, _)| *end < item.seq))
         .map_or(key, |(_, session)| session);
     let identity = serde_json::json!({
         "product": origin.owner.product(),
@@ -131,6 +131,25 @@ pub fn source(key: &SessionKey, item: &Item, origins: &[(u64, SessionKey)]) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_of_a_nested_fork_names_the_session_it_came_from() {
+        let origins = [(4, key("root")), (4, key("empty")), (9, key("middle"))];
+        for (seq, name) in [
+            (1, "root"),
+            (4, "root"),
+            (5, "middle"),
+            (9, "middle"),
+            (10, "own"),
+        ] {
+            let line = source(&key("own"), &words(seq, 1, "a"), &origins);
+            assert!(
+                line.id.contains(&format!("\"name\":\"{name}\"")),
+                "{seq} {}",
+                line.id
+            );
+        }
+    }
     use psys_types::{Answer, At, Delivery, Json, Kind, Message, MessageId, Owner};
 
     const ACT: Act = Act {

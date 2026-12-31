@@ -52,7 +52,10 @@ pub fn classify(name: &str) -> Kind {
     } else if catalog::is_read(name)
         || matches!(
             name,
-            crate::contexts::OPEN | crate::status::STATUS | crate::work_list::LIST
+            crate::contexts::OPEN
+                | crate::look_back::LOOK_BACK
+                | crate::status::STATUS
+                | crate::work_list::LIST
         )
     {
         Kind::Read

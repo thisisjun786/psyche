@@ -22,7 +22,21 @@ use token::Token;
 /// each withdrawal in order, so this count stays valid there.
 type Locks = BTreeMap<Token, usize>;
 
-pub const WITHDRAWN: &str = "[withdrawn by the user]";
+pub const WITHDRAWN: &str = psys_types::output::WITHDRAWN;
+
+/// Remove a result that repeats withdrawn lines. A slice of a line matches no
+/// comparison token, so nothing of the text can stay. Only the sources that
+/// are gone are kept, for the readers that check them.
+pub(crate) fn drop_quote(
+    text: &mut String,
+    view: &mut Range<usize>,
+    from: &mut Vec<SourceRef>,
+    gone: impl Fn(&SourceRef) -> bool,
+) {
+    *text = WITHDRAWN.into();
+    *view = 0..text.len();
+    from.retain(gone);
+}
 
 /// Comparison tokens for later verbatim copies. Short inputs can be guessed.
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -641,6 +655,11 @@ impl<S: Store> Session<S> {
             };
         }
         self.lines = lines;
+        let last = self.items.last().map_or(0, |item| item.seq);
+        let kept = restored.items.get(..self.items.len());
+        if kept != Some(&self.items) {
+            self.swept = last;
+        }
         self.items = restored.items;
         self.checked = restored.checked;
         // Preserve denials for launches from this opening.

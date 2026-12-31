@@ -1405,7 +1405,7 @@ impl Backend for App {
                 (room, work)
             })
         });
-        let hands = list.wrap(psys_kit::actions::wrap(
+        let worker = psys_kit::actions::wrap(
             worker,
             db.clone(),
             key.clone(),
@@ -1413,7 +1413,8 @@ impl Backend for App {
                 seat: seat.clone(),
                 enabled: moirai,
             }),
-        ));
+        );
+        let hands = list.wrap(psys_kit::look_back::wrap(worker, db.clone(), key.clone()));
         // The engines start later. The tool finds them once they have.
         let status = Arc::new(crate::status::Status::default());
         parts.hands = Some(contexts.wrap(crate::status::wrap(hands, status.clone())));

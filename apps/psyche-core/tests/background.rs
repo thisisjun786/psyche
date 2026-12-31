@@ -626,6 +626,7 @@ mod compacted {
             anchors: Anchors::default(),
             reason: "budget".into(),
             views: vec![],
+            marked: false,
         })
     }
 

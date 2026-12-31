@@ -122,6 +122,7 @@ fn result(id: &str) -> Entry {
         text: "output".into(),
         how: How::Done,
         view: 0..6,
+        from: vec![],
     }
 }
 fn question(call_id: &str) -> Entry {
@@ -174,6 +175,7 @@ fn shorten(cut: u64) -> Shortened {
         notes: vec![note("aside")],
         anchors: Anchors::default(),
         reason: "limit".into(),
+        marked: false,
     }
 }
 fn projected(items: &[Item]) -> (Request, Option<Reset>) {
@@ -461,6 +463,7 @@ fn ready_preserves_prior_messages_across_random_arrivals_and_interruptions() {
                                     text: "late".into(),
                                     how: How::Done,
                                     view: 0..4,
+                                    from: vec![],
                                 },
                             );
                         }
@@ -716,6 +719,7 @@ fn deferred_child_and_permission_append_messages_on_both_wires() {
             how: How::Blocked,
             text: "hidden denied hidden".into(),
             view: 7..13,
+            from: vec![],
         },
     );
     let middle = projected(&items).0;
@@ -759,6 +763,7 @@ fn unknown_tool_outcomes_are_required_at_the_cut_in_journal_order() {
             how: How::Unknown,
             text: "uncertain".into(),
             view: 0..9,
+            from: vec![],
         },
     );
     push(
@@ -768,6 +773,7 @@ fn unknown_tool_outcomes_are_required_at_the_cut_in_journal_order() {
             how: How::Unknown,
             text: "lost".into(),
             view: 0..4,
+            from: vec![],
         },
     );
     let mut summary = shorten(6);
@@ -797,6 +803,40 @@ fn unknown_tool_outcomes_are_required_at_the_cut_in_journal_order() {
     summary.anchors.unknown_outcomes.push("later".into());
     push(&mut items, Entry::Shortened(summary));
     assert_eq!(projected(&items).0, expected);
+}
+
+#[test]
+fn a_cut_keeps_the_call_that_is_unsettled_and_not_an_earlier_one_with_its_id() {
+    let finished = |how, text: &str| Entry::ToolResult {
+        id: "same".into(),
+        how,
+        text: text.into(),
+        view: 0..text.len(),
+        from: vec![],
+    };
+    for (settled, how) in [(true, How::Unknown), (false, How::Done)] {
+        let mut items = journal();
+        words(&mut items, "go");
+        let ask = answer(vec![call("same")], Some(Stop::Calls));
+        push(&mut items, ask.clone());
+        push(&mut items, finished(How::Done, "first copy"));
+        push(&mut items, ask);
+        if settled {
+            push(&mut items, finished(how, "nobody knows"));
+        } else {
+            push(&mut items, Entry::Pending { id: "same".into() });
+        }
+        let mut summary = shorten(items.len() as u64);
+        match settled {
+            true => summary.anchors.unknown_outcomes.push("same".into()),
+            false => summary.anchors.open_calls.push("same".into()),
+        }
+        push(&mut items, Entry::Shortened(summary));
+        let sent = format!("{:?}", projected(&items).0.messages);
+        assert!(!sent.contains("first copy"), "{sent}");
+        assert_eq!(sent.contains("nobody knows"), settled, "{sent}");
+        assert_eq!(sent.matches("Call {").count(), 1, "{sent}");
+    }
 }
 
 #[test]
@@ -1147,6 +1187,7 @@ fn unseen_outcomes_follow_the_answer_and_its_result_group() {
             how: How::Blocked,
             text: "refused".into(),
             view: 0..7,
+            from: vec![],
         },
     );
     push(&mut items, used());
@@ -1353,6 +1394,68 @@ fn withdrawn_text_takes_only_the_signatures_that_covered_it() {
     assert_eq!(kept(&items).0, ["one", "four"]);
 }
 
+/// The source of a message in the session `name`.
+fn line(name: &str, seq: u64) -> SourceRef {
+    let session = json!({"product":"desk","person":"reader","agent":"agent","name":name});
+    SourceRef {
+        id: format!("line/{session}/{seq}/0"),
+        revision: 1,
+    }
+}
+
+#[test]
+fn a_withdrawn_message_ends_the_signatures_that_covered_it() {
+    let mut items = journal();
+    turn(&mut items, "one");
+    let asked = items.len() as u64 + 1;
+    turn(&mut items, "two");
+    turn(&mut items, "three");
+    // A line of that number in a session that a note cites is another line.
+    let mut cited = items.clone();
+    let mut other = note("elsewhere");
+    other.from = vec![line("elsewhere", asked)];
+    push(&mut cited, Entry::Note("fixture".into(), other));
+    let source = line("elsewhere", asked);
+    push(&mut cited, Entry::Withdrawn { source });
+    assert_eq!(kept(&cited).0, ["one", "two", "three"]);
+    // In a fork of a fork it can be this line, which the caller has replaced.
+    let Entry::Words(own) = &mut cited[asked as usize - 1].event else {
+        panic!()
+    };
+    own.text = psys_types::output::WITHDRAWN.into();
+    assert_eq!(kept(&cited).0, ["one"]);
+
+    let source = line("fork", asked);
+    push(&mut items, Entry::Withdrawn { source });
+    assert_eq!(kept(&items).0, ["one"]);
+    turn(&mut items, "four");
+    assert_eq!(kept(&items).0, ["one", "four"]);
+}
+
+#[test]
+fn a_result_that_repeats_a_withdrawn_line_is_never_sent_again() {
+    let mut items = journal();
+    turn(&mut items, "one");
+    words(&mut items, "look it up");
+    push(&mut items, answer(vec![call("a")], Some(Stop::Calls)));
+    let mut quoting = result("a");
+    let Entry::ToolResult { from, text, .. } = &mut quoting else {
+        unreachable!()
+    };
+    from.push(source("memory"));
+    *text = "secret".into();
+    push(&mut items, quoting);
+    push(
+        &mut items,
+        answer(vec![thought("two"), self::text("found")], Some(Stop::Done)),
+    );
+    assert!(format!("{:?}", projected(&items).0).contains("secret"));
+    push(&mut items, withdraw("memory"));
+    let sent = format!("{:?}", projected(&items).0);
+    assert!(!sent.contains("secret") && sent.contains(psys_types::output::WITHDRAWN));
+    assert_eq!(kept(&items).0, ["one"]);
+}
+
 #[test]
 fn a_new_summary_or_the_loss_of_one_ends_every_earlier_signature() {
     let mut items = journal();
@@ -1436,6 +1539,7 @@ fn a_large_result_recorded_in_part_names_what_was_left_out() {
             text: text.clone(),
             how: How::Done,
             view: 0..4,
+            from: vec![],
         },
     );
     let late = items.len() as u64 + 1;
@@ -1446,6 +1550,7 @@ fn a_large_result_recorded_in_part_names_what_was_left_out() {
             text: text.clone(),
             how: How::Done,
             view: 6..10,
+            from: vec![],
         },
     );
     let seen = |items: &[Item]| format!("{:?}", projected(items).0.messages);

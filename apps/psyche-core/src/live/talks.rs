@@ -332,6 +332,7 @@ async fn first_end_is_stable_after_late_result_withdrawal_and_reopen() {
         text: "late".into(),
         view: 0..4,
         how: How::Done,
+        from: vec![],
     })
     .await
     .unwrap();

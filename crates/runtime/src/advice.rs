@@ -314,6 +314,7 @@ mod tests {
                     how: How::Done,
                     text: "ok".into(),
                     view: 0..2,
+                    from: vec![],
                 },
             ),
             proposal(5, "shell"),
@@ -324,6 +325,7 @@ mod tests {
                     how: How::Failed,
                     text: "no".into(),
                     view: 0..2,
+                    from: vec![],
                 },
             ),
         ];

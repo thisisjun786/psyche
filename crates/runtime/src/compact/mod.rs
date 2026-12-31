@@ -6,10 +6,12 @@ pub mod fold;
 mod journal;
 pub use journal::{Reduction, plan};
 mod retention;
+pub(crate) use journal::outstanding;
 pub use retention::{RetentionCandidate, RetentionScore, Unfinished, retain_unfinished};
 pub(crate) use retention::{clip, keep_unfinished};
 mod overflow;
 pub use overflow::{Accepted, Recovery, recover};
+pub(crate) use overflow::{notice, views};
 mod replay;
 pub use replay::{fork, retained};
 mod sources;
@@ -196,7 +198,7 @@ pub fn plan_groups<Id: Copy + Ord>(
     }
     let summary = if let Trigger::TooLong { previous, .. } = trigger {
         Summary::Local(format!(
-            "{previous}\n{dropped} earlier exchanges remain in the session record. Read originals before relying on omitted details. Do not repeat actions with unknown outcomes."
+            "{previous}\n{dropped} earlier exchanges are left out here. Do not repeat actions with unknown outcomes."
         ))
     } else {
         Summary::Append(format!(

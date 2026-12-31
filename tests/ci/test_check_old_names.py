@@ -50,6 +50,7 @@ def test_the_new_names_pass(tmp_path: Path):
         "apps/a.ts": 'headers["X-Host-Token"] = token; settings.devices?.nodes;\n',
         "docs/m.md": "The cognition engine (`cognition-engine`, Moirai) and the world engine (`world-engine`, Cradle) are "
                      "modules; Icarus is the agent runtime and Mnemosyne the storage.\n",
+        "docs/brand.md": "Moirai groups Clotho, Lachesis and Atropos. The code maps `lachesis`, `clotho` and `atropos`.\n",
     })
     assert proc.returncode == 0, proc.stderr
 
@@ -65,7 +66,6 @@ def test_the_new_names_pass(tmp_path: Path):
     ("settings.devices?.workers ?? {}", "settings key"),
     ("use crate::work::RunId;", "module"),
     ("The memory engine keeps the pages.", "engine"),
-    ("Lachesis spins the thread.", "engine"),
     ("Copy ${HERMES_SKILL_DIR}/templates/notes.md.", "placeholder"),
     ("echo X=1 > $HERMES_HOME/.env", "home"),
     ("cat ~/.hermes/config.yaml", "home"),

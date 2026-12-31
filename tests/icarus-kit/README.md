@@ -34,7 +34,7 @@ cargo run --locked --manifest-path tests/icarus-kit/Cargo.toml --example opening
   python3 tests/icarus-kit/behavior/live.py > /tmp/behavior.json
 ```
 
-The Rust example builds Pieria openings using Larnax registration. A removes
+The Rust example builds Lachesis openings using Larnax registration. A removes
 only the common rules, B keeps them, C adds the code kit when declared and
 available, and D includes all four kits everywhere. The same host enforces
 permissions, a fresh directory, eight actions, 120 seconds and 1,024 output

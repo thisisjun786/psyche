@@ -1,5 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-# Moirai in the cognition engine
+# Atropos in the cognition engine
+
+> Atropos was called `Moirai`. Modules, commands and settings keep the old name until the [v1.1 rename](../../../../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names) lands.
 
 `Engine` reads closed conversations and proposes records. The host owns the
 original lines, permissions and model calls. The commit seat stores the
@@ -60,8 +62,8 @@ What each filter does to recall and answers has not been measured.
 
 ## Leave behavior rules to the host
 
-Moirai keeps evidence, facts, tastes and relationships. A person's standing
-request about conduct (`always`) is also a behavior rule, which Pieria scopes,
+Atropos keeps evidence, facts, tastes and relationships. A person's standing
+request about conduct (`always`) is also a behavior rule, which Lachesis scopes,
 approves and withdraws. By default an opening shows these requests, because
 nothing else may carry them into a new session. If the host gives such rules
 to the model itself, call `Engine::with_host_rules`. Openings then leave every
@@ -70,8 +72,8 @@ standing request out. If the host keeps only some of them, call
 when a question matches. Facts saved with `Remember` are not affected. They do
 not record whether they are rules.
 
-Psyche Core sets this while Pieria keeps corrections (`PSYCHE_ADAPTATION`).
-Pieria then carries a lasting request into every later session of the same task,
+Psyche Core sets this while Lachesis keeps corrections (`PSYCHE_ADAPTATION`).
+Lachesis then carries a lasting request into every later session of the same task,
 and `Habits::keeps` names its message. Requests it does not keep stay in openings.
 With corrections off, openings show standing requests as before.
 
@@ -102,7 +104,7 @@ with their dates.
 latest first, each with its record and the time from which it was known. It
 returns only the personal layer, so nothing said about a project leaves its
 workspace. It asks no model and marks nothing as delivered. The host bounds
-the amount and checks each `source` again before use. Cradle's characters
+the amount and checks each `source` again before use. Clotho's characters
 receive their memories this way.
 
 ## Read a revision deadline
@@ -194,7 +196,7 @@ withdrawal log before opening a restored view.
 
 ### Use a card in a conversation
 
-In Psyche Core, selecting Moirai runs this worker
+In Psyche Core, selecting Atropos runs this worker
 and its opening, heard and ended plugs. It rebuilds a memory view from
 the seat and journal. Set `PSYCHE_MIND=off` to keep the short-fact worker.
 Core uses `with_short_facts()` to keep the locations needed by remember and
@@ -232,9 +234,9 @@ Use the original journal sequence and revision, a stable event ID and
 the half-open UTF-8 range containing the reason. Use `observer` for self.
 A false session flag permits self-observation only. Reopen with an updated
 policy after adding or removing witnesses. An optional `world_record` must
-name a current Cradle meeting close witnessed by this agent. Only its
-shared account accompanies the person's words. Moirai never writes back
-to Cradle. Ordinary conversations work with World off.
+name a current Clotho meeting close witnessed by this agent. Only its
+shared account accompanies the person's words. Atropos never writes back
+to Clotho. Ordinary conversations work with World off.
 
 Traits can be inferred independently. Set `PSYCHE_PEER_FEELINGS=on` to
 also infer and use tastes, feelings and relationships for a product with

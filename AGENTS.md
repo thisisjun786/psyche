@@ -18,6 +18,16 @@ Korean is allowed only in human-facing maps and decision records under `.design-
 - On feature branches, update the map, decisions and evidence under `.design-map/` and run `bash scripts/ci/check_design_map.sh`. Leave `docs/DESIGN-MAP.md` out of the commit, including any rewrite from the issue helper. To preview, run `design-map build --out "$(mktemp -d)"` and open the viewer it reports.
 - After a merge, [Sync design map summary](.github/workflows/sync-design-map-doc.yml) renders and verifies the latest `main` with `bash scripts/ci/check_design_map.sh --write-doc` and maintains one summary-only pull request. The repository secret `DESIGN_MAP_SYNC_TOKEN` needs Contents and Pull requests write access to this repository so checks start automatically. Do not substitute the default workflow token. GitHub holds those runs for manual approval.
 
+## Names
+
+The names of [Brand v1.1](docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names) are canonical. Use them in new code, documents and cards.
+
+- **Pieria** is the host layer: Core Slot, Icarus, contracts, safety baseline, hub, clock and connections to messengers.
+- **Moirai** is the bundle of agent engines: **Clotho** (world and spaces, was Cradle), **Lachesis** (behavior and persona, was Pieria) and **Atropos** (memory, was Moirai).
+- **Gaia** is the bundle of foundation engines: **Mnemosyne**, **Larnax** and **RIYA**.
+
+Until the code migration lands, `cradle`, `pieria` and `moirai` in code, commands, settings and design map card ids mean Clotho, Lachesis and Atropos. The paths below are current.
+
 ## Find the owner (live Rust workspace)
 
 | Change | Start here |
@@ -30,9 +40,9 @@ Korean is allowed only in human-facing maps and decision records under `.design-
 | Runtime orchestration, compaction and child sessions (Icarus) | `crates/runtime/`, `crates/loop/`, `crates/outlets/`, `crates/types/` |
 | Session journal, permissions, model calls, tools | `crates/record/`, `crates/permission/`, `crates/model/`, `crates/tools/` |
 | Model calls of worker computers through the hub (RIYA) | `crates/model-relay/`, `crates/model/src/relay.rs` |
-| Agent instructions and behavior plugs (Pieria) | `crates/behavior/` |
-| Memory, recall, embeddings and PG recall store (Moirai) | `crates/cognition/` (`crates/cognition/src/mind/`, `crates/cognition/src/moirai/`), `crates/recall-pg/`, `crates/embed/` |
-| World simulation and daily life (Cradle) | `crates/world/` (`crates/world/src/life/`, `crates/world/src/draw/`) |
+| Agent instructions and behavior plugs (Lachesis) | `crates/behavior/` |
+| Memory, recall, embeddings and PG recall store (Atropos) | `crates/cognition/` (`crates/cognition/src/mind/`, `crates/cognition/src/moirai/`), `crates/recall-pg/`, `crates/embed/` |
+| World simulation and daily life (Clotho) | `crates/world/` (`crates/world/src/life/`, `crates/world/src/draw/`) |
 | Database migrations, PG seat store and large files (Mnemosyne) | `crates/storage/`, `crates/seat-pg/` |
 | Reviewed skills, workflows and scenarios (Larnax) | `crates/method/` |
 | Shared schemas, masking and mock gateway | `contracts/`, `crates/masking/`, `crates/mock-gateway/` |

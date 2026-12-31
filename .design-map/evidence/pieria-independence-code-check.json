@@ -1,0 +1,11 @@
+{
+  "ref": "psyche-main-pieria-code-check",
+  "kind": "Source reading",
+  "date": "2026-12-31",
+  "finding": "Read at 444f80cd9. Habit, contact and open-question state lives in `apps/psyche-core`. `Adaptation::save` merges only identical text. A heard correction stays in its own case, and each session opens a new one. `notes` puts the message number in every rule on every turn. Moirai also keeps continuing conduct instructions through `always:true`. No app calls `staged.rs`.",
+  "takeaway": "Move the state into `crates/behavior` and give each instruction one owner before measuring gain.",
+  "avoid": "Do not add a blocking classifier before the turn, or trim generic guidance without a same-model comparison.",
+  "question": "With Pieria on, does the same model beat Icarus alone on habits and timing with no coding regression?",
+  "limit": "Source reading only. No model ran. The 1.7-8.3 s classifier delay and one-off requests saved as habits come from the owner dialogue and were not reproduced here.",
+  "url": "https://github.com/thisisjun786/psyche/tree/444f80cd9"
+}

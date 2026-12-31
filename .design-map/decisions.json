@@ -41,79 +41,6 @@
       ]
     },
     {
-      "id": "fork-0-pieria-top-role",
-      "kind": "gate",
-      "date": "2026-12-30",
-      "title": "갈림길 0 · 피에리아가 가장 먼저 맡을 대체 불가능한 역할",
-      "now": "개입과 타이밍(H-PR1), 반복 정정의 습관화(H-PR2), 전경·배경 지휘(H-PR3) 중 무엇을 최우선으로 할까? H-PR4는 대조군이다.",
-      "item_ids": [
-        "pieria/irreplaceable-role"
-      ]
-    },
-    {
-      "id": "fork-1-cross-context-memory",
-      "kind": "gate",
-      "date": "2026-12-30",
-      "title": "갈림길 1 · 여러 일을 하는 제품에서 기억을 나누는 범위",
-      "now": "LINA 같은 제품에서 일상 대화의 기억을 코딩이나 업무에서도 쓸까? 모두 공유, 맥락별 분리, 필요할 때만 연결 가운데 범위를 정한다.",
-      "item_ids": [
-        "larnax/context-kit-composition",
-        "moirai/lightweight-extraction-catalog"
-      ]
-    },
-    {
-      "id": "fork-2-session-switching",
-      "kind": "gate",
-      "date": "2026-12-30",
-      "title": "갈림길 2 · 한 세션 안의 전환과 작업별 세션",
-      "now": "한 대화에서 일상과 코딩을 오갈까(H-C3), 작업마다 선언이나 키트로 정한 세션을 따로 열까(H-C1/H-C2)?",
-      "item_ids": [
-        "larnax/context-kit-composition"
-      ]
-    },
-    {
-      "id": "fork-3-conduct-floor",
-      "kind": "gate",
-      "date": "2026-12-30",
-      "title": "갈림길 3 · 작업에 맞춘 행동 지침과 하나의 초경량 지침",
-      "now": "작업에 따라 공통 행동 지침을 조절할까, 모든 작업에 아주 짧은 지침 하나만 둘까? H-PR4와 H-C4 비교에 영향을 준다.",
-      "item_ids": [
-        "pieria/irreplaceable-role",
-        "larnax/context-kit-composition"
-      ]
-    },
-    {
-      "id": "fork-4-interrupt-or-miss",
-      "kind": "gate",
-      "date": "2026-12-30",
-      "title": "갈림길 4 · 먼저 말 걸기와 놓친 도움 사이의 균형",
-      "now": "필요 없는 말을 거는 실수와 필요한 도움을 놓치는 실수 중 무엇을 더 피할까? 제품이나 맥락마다 다르게 둘지도 정한다.",
-      "item_ids": [
-        "pieria/irreplaceable-role"
-      ]
-    },
-    {
-      "id": "fork-5-return-and-world-proof",
-      "kind": "gate",
-      "date": "2026-12-30",
-      "title": "갈림길 5 · 오랜 공백 뒤의 복귀와 크래들의 첫 증명",
-      "now": "복귀 때 핵심 사실을 압축에 남길까(H-K2), 새 소식만 짧게 붙일까(H-K1)? 크래들은 H-W1·H-W2·H-W3 중 무엇부터 증명할까?",
-      "item_ids": [
-        "icarus/kv-context-injection",
-        "cradle/light-world-and-cache-order"
-      ]
-    },
-    {
-      "id": "fork-6-outward-approval-place",
-      "kind": "gate",
-      "date": "2026-12-30",
-      "title": "갈림길 6 · 엄격한 외부 발송 승인을 두는 곳",
-      "now": "제품 계약에 선택 선언을 둘까(S-1), 실행 환경이나 사용자 설정에만 둘까? 어느 쪽이든 공유 기본값과 코딩에는 확인을 추가하지 않는다.",
-      "item_ids": [
-        "core-slot/product-opt-in-approval"
-      ]
-    },
-    {
       "id": "open-first-anti-overblocking",
       "kind": "decided",
       "date": "2026-12-30",
@@ -1120,6 +1047,89 @@
       "now": "Psyche (프시케) is terse and formal. PSYCHE SYSTEM opens alone. It greets only when greeted, reports results only, and Pieria and workers stay neutral.",
       "item_ids": [
         "psyche-core/coding-agent-v001"
+      ]
+    },
+    {
+      "id": "fork-0-pieria-top-role",
+      "kind": "decided",
+      "date": "2026-12-31",
+      "title": "피에리아는 습관 진화와 개입·침묵 판단을 맡는 독립 비동기 엔진이다",
+      "now": "핵심 역할은 H-PR2와 H-PR1 둘이다. 배경 고르기는 보조로 둔다. 공유 엔진으로 옮기기, 모이라이와 겹침 없애기, 습관 결함과 군더더기 정리를 꼭 한다.",
+      "item_ids": [
+        "pieria/irreplaceable-role"
+      ]
+    },
+    {
+      "id": "fork-1-cross-context-memory",
+      "kind": "decided",
+      "date": "2026-12-31",
+      "title": "기억은 지금의 개인·작업 공간 두 층으로만 나눈다",
+      "now": "분명한 개인 취향·관계만 공유한다. 프로젝트 내용과 애매한 항목은 작업 공간별로 격리한다. 추출 최적 지점은 소량 LoCoMo, HaluMem 순으로 내부에서 정한다.",
+      "item_ids": [
+        "larnax/context-kit-composition",
+        "moirai/lightweight-extraction-catalog"
+      ]
+    },
+    {
+      "id": "fork-2-session-switching",
+      "kind": "decided",
+      "date": "2026-12-31",
+      "title": "가벼운 전환은 한 대화에서, 큰 작업은 전용 공간에서 한다",
+      "now": "주 모델이 필요한 키트를 대화 끝에 스스로 불러온다. 큰 코딩과 긴 작업만 따로 실행한다. 답하기 전 분류 단계는 두지 않는다.",
+      "item_ids": [
+        "larnax/context-kit-composition"
+      ]
+    },
+    {
+      "id": "fork-3-conduct-floor",
+      "kind": "decided",
+      "date": "2026-12-31",
+      "title": "공통 지침은 아주 짧게 두고 나머지는 키트로 불러온다",
+      "now": "일반 훈계를 덜어 내고 같은 모델의 이카루스 단독과 비교해 검증한다. 여러 일을 하는 제품만 짧은 키트 목차를 받는다.",
+      "item_ids": [
+        "pieria/irreplaceable-role",
+        "larnax/context-kit-composition"
+      ]
+    },
+    {
+      "id": "fork-4-interrupt-or-miss",
+      "kind": "decided",
+      "date": "2026-12-31",
+      "title": "먼저 말 걸기는 방해를 줄이는 쪽을 기본으로 한다",
+      "now": "약속·마감·분명한 실수 예방에만 먼저 말하고 확신이 없으면 침묵한다. 정도는 호스트와 사용자가 조절한다.",
+      "item_ids": [
+        "pieria/irreplaceable-role"
+      ]
+    },
+    {
+      "id": "fork-5-return-and-world-proof",
+      "kind": "decided",
+      "date": "2026-12-31",
+      "title": "복귀는 새 소식과 핵심 사실을 함께 쓰고 크래들은 장기 정체성부터 증명한다",
+      "now": "평소에는 차이만 끝에 붙이고(H-K1) 압축 때 핵심 사실과 미완료 일을 올린다(H-K2). 크래들은 H-W2를 먼저 증명하고 H-W3으로 모델을 나눈다.",
+      "item_ids": [
+        "icarus/kv-context-injection",
+        "cradle/light-world-and-cache-order"
+      ]
+    },
+    {
+      "id": "progress-hold-and-notice",
+      "kind": "decided",
+      "date": "2026-12-31",
+      "title": "완료는 최대 2번만 미루고 반복은 알리기만 한다",
+      "now": "끝나지 않은 일이 있을 때만 미루며 사용자의 말이 항상 먼저다. 3번 도는 반복은 알림만 준다. 선행 결함 4개를 먼저 고친다.",
+      "item_ids": [
+        "icarus/progress-completion-loop"
+      ]
+    },
+    {
+      "id": "fork-6-outward-approval-place",
+      "kind": "decided",
+      "date": "2026-12-31",
+      "title": "제품별 외부 발송 승인은 미루고, 할 때는 제품 계약에 둔다",
+      "now": "제품은 자기 승인을 더 엄격하게만 할 수 있다. 코딩에는 확인을 더하지 않고 자동 가리기는 계속 꺼 둔다.",
+      "item_ids": [
+        "core-slot/product-opt-in-approval"
       ]
     }
   ]

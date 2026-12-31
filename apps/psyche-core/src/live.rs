@@ -1323,6 +1323,7 @@ impl Backend for App {
             ))
         });
         let gateway = tiers.foreground(&opening.model);
+        let offers = gateway.clone();
         let parent = key.clone();
         let writer = Arc::downgrade(&store.file);
         let sessions = db.clone();
@@ -1960,6 +1961,7 @@ impl Backend for App {
                 off,
                 workflow,
                 windows,
+                gateway: offers,
                 watch,
             },
             interrupted,

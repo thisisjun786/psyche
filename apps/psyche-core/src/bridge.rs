@@ -56,6 +56,9 @@ pub struct Bridge {
     /// Absent where a client fixes the mode and tools itself.
     workflow: Option<crate::workflow::Workflow>,
     windows: crate::windows::Windows,
+    /// The connection of the conversation, to ask for its models.
+    gateway: Arc<psys_model::Gateway>,
+    events: SyncSender<Input>,
     tally: Arc<Mutex<Tally>>,
     watch: Arc<crate::debug::Watch>,
     /// Presents due reports and check-ins while the conversation is open.
@@ -81,6 +84,7 @@ pub(crate) struct Opened {
     pub off: crate::pieria::Off,
     pub workflow: Option<crate::workflow::Workflow>,
     pub windows: crate::windows::Windows,
+    pub gateway: Arc<psys_model::Gateway>,
     pub watch: Arc<crate::debug::Watch>,
 }
 
@@ -509,6 +513,7 @@ impl Bridge {
             off,
             workflow,
             windows,
+            gateway,
             watch,
         } = opened;
         let journal = Journal { db, key };
@@ -629,6 +634,7 @@ impl Bridge {
         let learner = adaptation.clone();
         let tally = Arc::new(Mutex::new(spent));
         let (spent, turns) = (tally.clone(), watch.turns.clone());
+        let feed = events.clone();
         let pump = rt.spawn(async move {
             loop {
                 let inputs = if let Some(event) = stream.recv().await {
@@ -712,6 +718,8 @@ impl Bridge {
             off,
             workflow,
             windows,
+            gateway,
+            events: feed,
             tally,
             watch,
             presenter,
@@ -787,6 +795,20 @@ impl Bridge {
                 }
             }
             Request::Debug { .. } => self.watch.look(id).await,
+            // A slow provider must not hold up a stop, so the answer follows.
+            Request::Models { .. } => {
+                let look = crate::catalog::Look {
+                    gateway: self.gateway.clone(),
+                    windows: self.windows,
+                    now: self.settings()?,
+                };
+                let events = self.events.clone();
+                self.rt.spawn(async move {
+                    let models = Input::live(look.look(id).await);
+                    crate::pieria::contacts::hand(&events, models).await;
+                });
+                return Ok(Vec::new());
+            }
             Request::History { .. } => {
                 // Entries includes private records. Use it only to exclude unavailable lines.
                 let history = self.journal.history()?;
@@ -1295,7 +1317,9 @@ impl Connection for Bridge {
                     .resolve(text, key, || Ok(self.journal.db.entries(key)?))
             }
             // A screen asks for these by itself. The question on it still stands.
-            Request::Status { .. } | Request::Debug { .. } => Ok(Resolution::Ordinary),
+            Request::Status { .. } | Request::Debug { .. } | Request::Models { .. } => {
+                Ok(Resolution::Ordinary)
+            }
             _ => {
                 self.forget.clear();
                 Ok(Resolution::Ordinary)

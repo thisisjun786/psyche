@@ -21,7 +21,7 @@ Psyche has one licence for the whole repository and a second way in for those it
 - **[AGPL-3.0-only](../LICENSE).** Anyone may use, change and sell Psyche. Whoever distributes it, or lets others
   use a modified version over a network, offers those people the source.
 - **Commercial licence.** Whoever cannot meet the AGPL needs a separate licence from the copyright holder.
-  The [README](../README.md#licence) says how to ask.
+  The [README](../README.md#license) says how to ask.
 
 Outside contributors sign the [CLA](../CLA.md), which lets the holder offer both. It covers the contributor's own
 work. Code, text or data from someone else needs a row under [Slices](#slices) and terms that allow

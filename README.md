@@ -95,14 +95,8 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 
 *Psyche* is the Greek word for soul. It is also the word for butterfly.
 
-## Licence
+## License
 
-Copyright (c) 2026 LINA
+Dual-licensed under [AGPL-3.0-only](LICENSE) and a commercial license — open a [GitHub issue](https://github.com/thisisjun786/psyche/issues/new) for commercial inquiries.
 
-Everything here that is Psyche's own, including Psyche Core, is available under the [GNU Affero General Public License v3.0 only](LICENSE) (AGPL-3.0-only). If you distribute it or let others use a modified version over a network, the AGPL requires you to offer them its source.
-
-If those terms do not fit your product, you need a separate **commercial licence** from the copyright holder. [Open an issue](https://github.com/thisisjun786/psyche/issues/new) to ask for one, without confidential details.
-
-Third-party material keeps its own terms. See [licences and notices](docs/licenses.md).
-
-To contribute, sign the [Contributor License Agreement](CLA.md) with one comment on your first pull request. It lets the project offer both licences.
+Third-party notices live in [docs/licenses.md](docs/licenses.md). Contributions require the [CLA](CLA.md).

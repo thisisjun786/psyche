@@ -333,6 +333,35 @@ async fn shallow_detached_and_plain_folders_travel_too() {
 }
 
 #[tokio::test]
+async fn staged_work_stays_staged_even_where_the_files_differ() {
+    let desk = Desk::new();
+    let work = desk.at("work");
+    // Staged and then taken back, staged and changed again, staged and removed.
+    git(&work, &["add", "log.txt"]);
+    fs::write(work.join("log.txt"), "two\n").unwrap();
+    fs::write(work.join("next.txt"), "first\n").unwrap();
+    fs::write(work.join("only-staged.txt"), "kept\n").unwrap();
+    git(&work, &["add", "next.txt", "only-staged.txt"]);
+    fs::write(work.join("next.txt"), "second\n").unwrap();
+    fs::remove_file(work.join("only-staged.txt")).unwrap();
+    let look = |folder: &Path| {
+        let shown = [":log.txt", ":next.txt", ":only-staged.txt"]
+            .map(|name| git(folder, &["cat-file", "-p", name]));
+        (status(folder), shown)
+    };
+    let before = look(&work);
+    let store = desk.store("store");
+    let parcel = desk.pack(&store, &[]).await.unwrap();
+    assert_eq!(look(&work), before);
+    let moved = unpack(&store, &parcel, &desk.at("job"), &LIMITS)
+        .await
+        .unwrap();
+    assert_eq!(look(&moved.work), before);
+    assert_eq!(fs::read(moved.work.join("log.txt")).unwrap(), b"two\n");
+    assert_eq!(fs::read(moved.work.join("next.txt")).unwrap(), b"second\n");
+}
+
+#[tokio::test]
 async fn work_that_would_be_lost_is_named_instead() {
     let desk = Desk::new();
     let work = desk.at("work");

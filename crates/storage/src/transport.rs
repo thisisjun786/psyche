@@ -166,8 +166,8 @@ pub async fn carry(
 }
 
 /// Restore a job into `dest`, which must not exist. It appears complete or not
-/// at all. The code is in `work`, on its branch and with its uncommitted files
-/// as such, and the session in `session`.
+/// at all. The code is in `work`, on its branch and with its uncommitted and
+/// staged changes as such, and the session in `session`.
 ///
 /// # Errors
 /// Fails if the parcel is invalid, content is missing or damaged, or a file

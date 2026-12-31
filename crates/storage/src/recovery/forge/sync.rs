@@ -37,8 +37,8 @@ pub enum PushError {
     /// Nothing changed on the server.
     #[error("the server refused the push: {0}")]
     Refused(String),
-    /// The answer was lost, and the server does not have the commit yet or
-    /// cannot be asked. Look with [`Checkout::remote_head`] before you go on.
+    /// The answer was lost, and the branch is not at the commit or cannot be
+    /// asked. Someone may have added to it since. Look with [`Checkout::remote_head`] before you go on.
     /// Pushing again with the same `expected` cannot overwrite anything.
     #[error("it is unknown whether the push arrived: {0}")]
     Unknown(String),
@@ -235,17 +235,14 @@ impl Checkout {
             Ok(_) => return Ok(done()),
             Err(error) => error.to_string(),
         };
-        // The branch can have moved before or after the connection broke.
+        // Only a rejection says that nothing arrived. Without one, a newer commit
+        // there may well stand on top of this one.
+        let rejected = why.contains("rejected]");
         match self.remote_head(branch) {
             Ok(found) if found.as_deref() == Some(commit) => Ok(done()),
-            // Only a rejection says that a push which broke off cannot still
-            // arrive.
-            Ok(found) if found.as_deref() == expected && why.contains("rejected]") => {
-                Err(PushError::Refused(why))
-            }
-            Ok(found) if found.as_deref() == expected => Err(PushError::Unknown(why)),
-            Ok(found) => Err(PushError::Moved { found }),
-            Err(_) => Err(PushError::Unknown(why)),
+            Ok(found) if rejected && found.as_deref() == expected => Err(PushError::Refused(why)),
+            Ok(found) if rejected => Err(PushError::Moved { found }),
+            _ => Err(PushError::Unknown(why)),
         }
     }
 

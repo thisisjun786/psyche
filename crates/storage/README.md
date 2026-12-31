@@ -90,8 +90,8 @@ builds the folder beside its destination and renames it into place, so a
 damaged or interrupted parcel leaves nothing at the destination.
 
 - The code travels as a Git bundle with the branch, its commits and the
-  uncommitted changes. The new folder has the same HEAD and the same
-  modified files.
+  uncommitted changes. The new folder has the same HEAD, the same staged
+  changes and the same modified files.
 - Ignored files travel only when `Contents::files` names them. Remotes, Git
   settings and the contents of submodules do not travel, so set the remote again.
 - Every object is checked against its SHA-256 and size. Absolute paths, `..`

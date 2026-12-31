@@ -53,8 +53,23 @@ impl Yard {
 
     /// The server refuses every push through its hook.
     fn hook(&self, script: &str) {
+        self.hook_at("pre-receive", script);
+    }
+
+    /// Each push arrives, someone adds a commit on top and the answer is lost.
+    fn lose_answers(&self) {
+        let script = r#"[ "$1" = committed ] && [ -z "$NESTED" ] || exit 0
+read -r _ new name
+export NESTED=1 GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=x@localhost
+export GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=x@localhost
+git update-ref "$name" "$(git commit-tree "$new^{tree}" -p "$new" -m Next)"
+kill -9 "$PPID""#;
+        self.hook_at("reference-transaction", script);
+    }
+
+    fn hook_at(&self, name: &str, script: &str) {
         use std::os::unix::fs::PermissionsExt;
-        let hook = self.origin().join("hooks/pre-receive");
+        let hook = self.origin().join("hooks").join(name);
         fs::create_dir_all(hook.parent().unwrap()).unwrap();
         fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
         fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
@@ -163,6 +178,34 @@ fn a_failed_push_says_whether_anything_changed() {
         checkout.push("main", Some(&old)),
         Err(PushError::Unknown(_))
     ));
+}
+
+#[tokio::test]
+async fn an_answer_lost_before_someone_else_pushed_is_not_a_refusal() {
+    let yard = Yard::new();
+    let ours = yard.clone_as("ours");
+    let checkout = open(&ours);
+    let old = checkout.fetch("main").unwrap();
+    git(&ours, &["switch", "--quiet", "-c", "feat"]);
+    let head = commit(&ours, "a.txt", "a");
+    checkout.push("feat", None).unwrap();
+    yard.lose_answers();
+    let host = Branches {
+        checkout,
+        base: "main".into(),
+        runs: |_: &str| Vec::new(),
+    };
+    // The merge is there, below the commit of someone else.
+    let landed = land(&host, "feat", &head, &Required::Nothing)
+        .await
+        .unwrap();
+    let main = |name: &str| git(&yard.origin(), &["rev-parse", name]);
+    assert_eq!(landed.merge_commit, main("main^"));
+    assert_eq!(main("main^^1"), old);
+
+    commit(&ours, "b.txt", "b");
+    let lost = host.checkout.push("feat", Some(&head));
+    assert!(matches!(lost, Err(PushError::Unknown(_))), "{lost:?}");
 }
 
 #[test]

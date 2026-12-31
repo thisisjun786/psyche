@@ -91,6 +91,10 @@ pub(crate) fn take(work: &Path, out: &Path) -> Result<Taken> {
     for entry in git(work, &status)?.split('\0') {
         // `1 <XY> S<commit><modified><untracked> <modes and ids> <path>`
         let fields: Vec<_> = entry.splitn(9, ' ').collect();
+        // A stash that did not apply cleanly leaves files unmerged as well.
+        if fields[0] == "u" {
+            return Err(SnapshotError::UnderWay);
+        }
         if let ["1", _, sub, .., path] = fields[..]
             && sub.starts_with('S')
             && sub.contains(['M', 'U'])
@@ -133,6 +137,7 @@ pub(crate) fn take(work: &Path, out: &Path) -> Result<Taken> {
             .args(args);
         text(command)
     };
+    let index_tree = staged(&["write-tree"])?;
     staged(&["-c", "advice.addEmbeddedRepo=false", "add", "--all"])?;
     let added = staged(&[
         "diff",
@@ -150,11 +155,21 @@ pub(crate) fn take(work: &Path, out: &Path) -> Result<Taken> {
         }
     }
     let tree = staged(&["write-tree"])?;
-    let uncommitted = if tree == git(work, &["rev-parse", "HEAD^{tree}"])? {
-        None
+    let clean = git(work, &["rev-parse", "HEAD^{tree}"])?;
+    let commit = |tree: &str, parents: &[&str]| {
+        let parents = parents.iter().flat_map(|parent| ["-p", parent]);
+        let args = ["commit-tree", tree, "-m", "Uncommitted work"];
+        git(&bare, &args.into_iter().chain(parents).collect::<Vec<_>>())
+    };
+    // Like a stash: the files, with the index as a second parent if it differs
+    // from the last commit.
+    let uncommitted = if index_tree != clean {
+        let index = commit(&index_tree, &[&head])?;
+        Some(commit(&tree, &[&head, &index])?)
+    } else if tree != clean {
+        Some(commit(&tree, &[&head])?)
     } else {
-        let args = ["commit-tree", &tree, "-p", &head, "-m", "Uncommitted work"];
-        Some(git(&bare, &args)?)
+        None
     };
     git(&bare, &["update-ref", "refs/heads/head", &head])?;
     if let Some(commit) = &uncommitted {
@@ -233,6 +248,9 @@ pub(crate) fn restore(bundle: &Path, code: &Code, work: &Path) -> Result<()> {
     if let Some(from) = &code.uncommitted {
         let from = format!("--source={from}");
         git(work, &["restore", &from, "--worktree", "--", ":/"])?;
+        if commit("refs/psyche/uncommitted^2").is_some() {
+            git(work, &["read-tree", "refs/psyche/uncommitted^2"])?;
+        }
         git(work, &["update-ref", "-d", "refs/psyche/uncommitted"])?;
     }
     git(work, &["update-ref", "-d", "refs/psyche/head"])?;

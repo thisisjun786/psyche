@@ -27,7 +27,8 @@ pub struct Code {
     /// `None` if the job worked on a detached commit.
     pub branch: Option<String>,
     pub head: String,
-    /// A commit on top of `head` that holds the uncommitted files.
+    /// A commit on top of `head` that holds the uncommitted files. A second
+    /// parent holds what was staged, if anything was.
     pub uncommitted: Option<String>,
     /// Where the history of a shallow clone stops.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -423,6 +423,55 @@ async fn concurrent_requests_cannot_reserve_more_than_the_budget() {
 }
 
 #[tokio::test]
+async fn receipts_of_two_workers_add_up_to_what_the_hub_counted() {
+    let home = tempfile::tempdir().unwrap();
+    let replies = vec![thinking(), answer(12, 5), answer(3, 4)];
+    let provider = Provider::start(replies).await;
+    let hub = Hub::start(
+        home.path(),
+        vec![provider.route("research")],
+        Limits::default(),
+    )
+    .await;
+    let tokens = ["build", "gpu"].map(|name| hub.issue(grant(name, &["research"])));
+    let build = Worker::connect(hub.connection(&tokens[0].token), "talk").await;
+    let gpu = Worker::connect(hub.connection(&tokens[1].token), "talk").await;
+    // One worker is interrupted while the other one goes on.
+    let lost = build
+        .post(&build.attempt("attempt-1"))
+        .send()
+        .await
+        .unwrap();
+    eventually("the first request", || provider.asked() == 1).await;
+    let whole = gpu.post(&gpu.attempt("attempt-1")).send().await.unwrap();
+    whole.text().await.unwrap();
+    drop(lost);
+    build.connection.stop("attempt-1").await.unwrap();
+    let next = build
+        .post(&build.attempt("attempt-2"))
+        .send()
+        .await
+        .unwrap();
+    next.text().await.unwrap();
+
+    let used = psys_model_relay::spent(home.path()).unwrap();
+    let first = build.record("attempt-1").await;
+    assert_eq!(first.state, State::Interrupted);
+    assert!(first.charged_tokens > 100);
+    let second = build.record("attempt-2").await;
+    assert_eq!(
+        used(&tokens[0].id),
+        first.charged_tokens + second.charged_tokens
+    );
+    assert_eq!(second.charged_tokens, 7);
+    assert_eq!(
+        used(&tokens[1].id),
+        gpu.record("attempt-1").await.charged_tokens
+    );
+    hub.stop().await;
+}
+
+#[tokio::test]
 async fn a_token_and_an_api_key_each_have_a_limit_of_requests_at_once() {
     let home = tempfile::tempdir().unwrap();
     let provider = Provider::start(vec![Reply::Silent, Reply::Silent, answer(1, 1)]).await;

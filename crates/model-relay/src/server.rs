@@ -309,3 +309,29 @@ impl Body for Stream {
         Poll::Ready(Some(Ok(Frame::data(line.into()))))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_quiet_stream_pings_and_leaving_it_stops_the_attempt() {
+        let (_quiet, events) = mpsc::channel(1);
+        let cancel = Cancel::default();
+        let mut stream = Stream {
+            events,
+            cancel: cancel.clone(),
+            ping: Box::pin(tokio::time::sleep(PING)),
+        };
+        for _ in 0..2 {
+            let before = tokio::time::Instant::now();
+            let frame = stream.frame().await.unwrap().unwrap();
+            let line = frame.into_data().unwrap();
+            let line = line.strip_prefix(b"data: ").unwrap();
+            assert_eq!(serde_json::from_slice::<Event>(line).unwrap(), Event::Ping);
+            assert_eq!(before.elapsed().as_secs(), 15);
+        }
+        drop(stream);
+        assert!(cancel.is_cancelled());
+    }
+}

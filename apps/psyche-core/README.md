@@ -917,12 +917,13 @@ never changes, so the provider's cache still fits.
 - With an OMP Pass, Spotlight picks the lines that matter from other output of
   `shell`, `grep` and MCP tools between 8 and 256 KiB. The same lines stay whatever
   their score is. A list of 50 or more paths from `find` starts with the likely ones.
-- Failed results, `read`, a command that prints a file, and the calls of a
+- Failed results, a log that reports a failure, `read`, a command that prints a file, and the calls of a
   `run_code` program stay as they are. A diff or a pull request stays whole up to
   about 12,000 tokens.
 - When a summary replaces earlier turns, Spotlight picks up to a quarter of the
   room beside it for exact quotations. Each names its sources. If you withdraw one
-  of them, the quotation goes too.
+  of them, the quotation goes too. After a withdrawal, a session asks the pass for
+  no more quotations and sends it no more output.
 
 A result waits at most five seconds for the pass. Without an answer it shows what it
 would have shown before. If it is too long for one request, both ends show.

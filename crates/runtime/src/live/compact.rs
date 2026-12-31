@@ -515,7 +515,15 @@ impl Driver {
             // Its time ran beside the summary, so this rarely waits.
             Some(quotes) => tokio::select! {
                 biased;
-                () = self.stop.token.cancelled() => return Ok(false),
+                () = self.stop.token.cancelled() => {
+                    // The summary is lost, but its call is paid for.
+                    for entry in batch {
+                        if let Entry::Used(receipt) = entry {
+                            self.cut_receipt = Some(*receipt);
+                        }
+                    }
+                    return Ok(false);
+                }
                 scored = quotes.scores() => scored,
             },
             None => None,

@@ -96,7 +96,13 @@ fn program(words: &[String]) -> Option<Source> {
             ]
             .iter()
             .any(|part| arg.contains(part))
-        }) || has(&["-h", "-s", "-n", "--dry-run", "tree"])
+        }) || args.iter().any(|arg| {
+            let asks = [
+                "collect", "fixtures", "markers", "explain", "print", "show", "version", "trace",
+                "query",
+            ];
+            arg.starts_with('-') && asks.iter().any(|part| arg.contains(part))
+        }) || has(&["-h", "-s", "-n", "-N", "--co", "--dry-run", "tree"])
     };
     let log = |known: bool| {
         Some(if known && !table() {
@@ -157,10 +163,10 @@ fn program(words: &[String]) -> Option<Source> {
             | "fetch" | "install" | "update" => log(true),
             _ => Some(Source::Other),
         },
-        "go" => log(matches!(
-            verb,
-            "build" | "test" | "vet" | "install" | "get" | "mod"
-        )),
+        "go" => log(match verb {
+            "mod" => has(&["tidy", "download", "vendor"]),
+            _ => matches!(verb, "build" | "test" | "vet" | "install" | "get"),
+        }),
         "npm" | "pnpm" | "yarn" | "bun" => {
             let mut plain = args.iter().filter(|arg| !arg.starts_with('-'));
             match (plain.next(), plain.next()) {
@@ -176,9 +182,27 @@ fn program(words: &[String]) -> Option<Source> {
             let known = |arg: &&str| task(arg) || matches!(*arg, "all" | "install" | "clean");
             log(args.iter().filter(goal).all(known))
         }
-        "cmake" | "ctest" | "meson" | "bazel" | "gradle" | "gradlew" | "mvn" | "mvnw" | "tox"
-        | "nox" | "pytest" | "py.test" | "jest" | "vitest" | "mocha" | "tsc" | "eslint"
-        | "webpack" | "rustc" | "gcc" | "g++" | "clang" | "clang++" => log(true),
+        "bazel" | "meson" => log(matches!(
+            verb,
+            "build" | "test" | "compile" | "setup" | "install"
+        )),
+        // These also print reports and run programs, so every goal has to be known.
+        "gradle" | "gradlew" | "mvn" | "mvnw" => {
+            let known = |goal: &&str| {
+                let goal = goal.rsplit(':').next().unwrap_or(goal);
+                let starts = ["assemble", "bundle", "install", "clean", "publish"];
+                task(goal)
+                    || starts.iter().any(|start| goal.starts_with(start))
+                    || matches!(goal, "validate" | "package" | "verify" | "deploy")
+            };
+            let mut goals = args.iter().filter(|arg| !arg.starts_with('-'));
+            log(!verb.is_empty() && goals.all(known))
+        }
+        "cmake" => log(!has(&["-L", "-LA", "-LH", "-LAH", "-E"])),
+        "gcc" | "g++" | "clang" | "clang++" => log(!has(&["-E", "-M", "-MM", "-dM", "-S"])),
+        "tox" | "nox" => log(!has(&["-l"])),
+        "ctest" | "pytest" | "py.test" | "jest" | "vitest" | "mocha" | "tsc" | "eslint"
+        | "webpack" | "rustc" => log(true),
         "pip" | "pip3" | "uv" | "poetry" | "apt" | "apt-get" | "brew" => log(matches!(
             verb,
             "install" | "sync" | "update" | "upgrade" | "add"
@@ -307,6 +331,12 @@ fn a_command_tells_what_it_prints() {
                 "./gradlew assemble",
                 "make -j8 test CC=clang",
                 "go test ./...",
+                "go mod tidy",
+                "./gradlew clean :app:assembleDebug",
+                "mvn -q clean test-compile package",
+                "bazel test //...",
+                "cmake --build out --config Release",
+                "gcc -c main.c",
             ][..],
         ),
         (
@@ -350,6 +380,23 @@ fn a_command_tells_what_it_prints() {
                 "cargo test 2>&1 | grep thing",
                 "pytest --cov=app",
                 "make help",
+                "pytest --collect-only -q",
+                "pytest --fixtures",
+                "ctest -N",
+                "bazel query //...",
+                "bazel run //app",
+                "mvn dependency:tree",
+                "gradle dependencies",
+                "./gradlew tasks",
+                "gradle run",
+                "go mod graph",
+                "go mod why x",
+                "rustc --explain E0382",
+                "rustc --print cfg",
+                "gcc -E main.c",
+                "tsc --showConfig",
+                "eslint --print-config a.js",
+                "cmake -LAH",
                 "npm run start",
                 "rg pattern src",
                 "find . -name '*.rs'",

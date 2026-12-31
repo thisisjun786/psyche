@@ -171,12 +171,13 @@ fold that saves fewer than 100 tokens is dropped.
 
 [`spotlight`](src/spotlight.rs) decides for a finished call. It reads from the
 command whether the output is a log, a file, a change or something else. A log
-folds as above. If at least 8 KiB of a log or of other output are left, a scorer
+folds as above. It stays whole if it says that something failed, even if the shell
+ended well, as in `cargo test; echo done`. If at least 8 KiB of a log or of other output are left, a scorer
 of the host judges up to 256 KiB of its lines within five seconds. Errors and both
 ends stay whatever their score is. A file stays whole. Without a scorer or an
 answer nothing more is left out, except that output too long for one view then
 shows both ends. `order` puts 50 or more paths of `find` in the order of their
-scores. The caller keeps the whole text and says how to read a gap.
+scores, unless the list says that it is not complete. The caller keeps the whole text and says how to read a gap.
 
 ## External tool servers
 

@@ -40,7 +40,7 @@ pub enum Kind {
 static ERROR: LazyLock<Regex> = LazyLock::new(|| {
     let words = r"(?i:\b(?:errors?|fail(?:s|ed|ure|ures|ing)?|panic(?:s|ked)?|fatal|\w*exception|traceback|abort(?:ed)?|assert\w*|undefined|unresolved|segmentation fault|core dumped|killed|denied|warn(?:ings?)?|cannot|could not|unable to|not found|no such|timed? ?out)\b)";
     let codes = r"\b(?:[A-Z][A-Za-z]*Error|E\d{3,}|TS\d{3,}|FAIL)";
-    let others = r"오류|에러|실패|错误|失败|エラー|失敗|✗|✘|✖|❌";
+    let others = r"오류|에러|실패|错误|失败|エラー|失敗|✗|✘|✖|✕|❌";
     Regex::new(&format!("{words}|{codes}|{others}")).expect("a fixed expression")
 });
 static PASSED: LazyLock<Regex> = LazyLock::new(|| {
@@ -54,6 +54,20 @@ static PASSED: LazyLock<Regex> = LazyLock::new(|| {
 #[must_use]
 pub fn is_error(line: &str) -> bool {
     ERROR.is_match(line) && !PASSED.is_match(line)
+}
+
+static FAILED: LazyLock<Regex> = LazyLock::new(|| {
+    let marks = r"^\s*(?:FAIL(?:ED)?\b|--- FAIL|[✗✘✖✕×❌]|error(?:\[\w+\])?:|Traceback )";
+    let counts = r"\b[1-9]\d* (?:tests? )?(?:failed|failures?|failing|errors?)\b";
+    let others = r"test result: FAILED|\.\.\. FAILED|panicked at|BUILD FAIL|\berror TS\d";
+    Regex::new(&format!("{marks}|{counts}|{others}")).expect("a fixed expression")
+});
+
+/// Whether a build or a test run says that it failed. The shell can still end
+/// well, as in `cargo test; echo done`.
+pub(crate) fn failed(log: &str) -> bool {
+    log.lines()
+        .any(|line| FAILED.is_match(line) && !PASSED.is_match(line))
 }
 
 /// A rough count that is too high for prose rather than too low.

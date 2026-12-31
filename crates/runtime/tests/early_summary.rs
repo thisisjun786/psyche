@@ -704,6 +704,8 @@ async fn the_record_shows_cache_output_and_quality_of_two_summary_models_togethe
 #[derive(Default)]
 struct Scorer {
     silent: bool,
+    /// Never comes to an end.
+    stuck: bool,
     asked: Mutex<Vec<psys_outlets::RelevanceRequest>>,
 }
 
@@ -720,7 +722,12 @@ impl psys_outlets::Relevance for Scorer {
         self.asked.lock().unwrap().push(request.clone());
         let score = |text: &String| if text.contains("gate") { 1.0 } else { 0.0 };
         let scores = request.items.iter().map(score).collect();
-        Box::pin(async move { (!self.silent).then_some(scores) })
+        Box::pin(async move {
+            if self.stuck {
+                std::future::pending::<()>().await;
+            }
+            (!self.silent).then_some(scores)
+        })
     }
 }
 
@@ -788,4 +795,63 @@ async fn a_scorer_without_an_answer_leaves_the_usual_summary() {
     assert_eq!(usual, cuts(Some(silent.clone())).await);
     assert!(!usual.is_empty() && usual.iter().all(|cut| cut.notes.is_empty()));
     assert!(!silent.asked.lock().unwrap().is_empty());
+}
+
+/// An answer can repeat withdrawn words in its own way, which nobody can find.
+#[tokio::test]
+async fn nothing_goes_to_the_scorer_after_a_withdrawal() {
+    for early in [true, false] {
+        let scorer = Arc::new(Scorer::default());
+        let mut talk = open(meter(0, 99), 64, |parts| {
+            parts.early_summary = early;
+            parts.relevance = Some(scorer.clone());
+        })
+        .await;
+        let (first, _) = talk.say("The gate code is a secret between us.").await;
+        talk.live.forget(source(first)).await.unwrap();
+        talk.begin().await;
+        if early {
+            talk.beside().await;
+        }
+        talk.say(&long("third", 400)).await;
+        talk.say("fourth").await;
+        let cuts = talk.cuts().await;
+        assert!(!cuts.is_empty() && cuts.iter().all(|cut| cut.notes.is_empty()));
+        assert!(scorer.asked.lock().unwrap().is_empty(), "{early}");
+        talk.live.close().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_stop_while_scores_are_awaited_keeps_the_receipt_of_the_summary() {
+    let scorer = Arc::new(Scorer {
+        stuck: true,
+        ..Scorer::default()
+    });
+    let mut talk = open(meter(0, 99), 64, |parts| {
+        parts.early_summary = false;
+        parts.relevance = Some(scorer.clone());
+    })
+    .await;
+    talk.begin().await;
+    let third = long("third", 400);
+    talk.live.say(&third, Delivery::Immediate).await.unwrap();
+    timeout(WAIT, async {
+        while talk.summary_calls() == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // The summary has ended, and only the scores are missing.
+    talk.waits().await;
+    timeout(Duration::from_secs(2), talk.live.stop())
+        .await
+        .unwrap()
+        .unwrap();
+    talk.live.close().await.unwrap();
+    assert!(talk.cuts().await.is_empty());
+    let items = talk.items().await;
+    let paid = items.iter().filter(|i| matches!(i.event, Entry::Used(_)));
+    assert_eq!(paid.count(), talk.model.sent.lock().unwrap().len());
 }

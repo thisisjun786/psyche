@@ -283,6 +283,34 @@ async fn warnings_of_a_build_that_went_well_stay() {
 }
 
 #[tokio::test]
+async fn a_failed_run_stays_whole_even_if_the_shell_ended_well() {
+    let filler = "   Compiling a crate\n".repeat(300);
+    let call = ("shell", r#"{"command":"npx jest 2>&1; echo $?"}"#);
+    let scorer = Scorer::new(|count| Some(vec![0.5; count]));
+    for failure in [
+        "FAIL src/sum.test.js\n  ✕ adds (2 ms)\n\n    Expected: 4\n    Received: 3\n",
+        "test sum ... FAILED\n\nDiff < left / right >:\n<4\n>3\n",
+        "thread 'sum' panicked at src/lib.rs:3:5:\n",
+        "Tests: 1 failed, 20 passed\n",
+        "error[E0382]: borrow of moved value\n",
+        "src/a.ts(1,2): error TS2322: Type\n",
+    ] {
+        let log = format!("{filler}{failure}{filler}");
+        assert!(folded(None, call, &log).await.is_empty(), "{failure}");
+        assert!(folded(Some(&scorer), call, &log).await.is_empty());
+    }
+    assert_eq!(scorer.count(), 0);
+    for fine in [
+        "test result: ok. 20 passed; 0 failed; 0 ignored\n",
+        "  ✓ reports 3 failed logins\n",
+        "test an_error ... ok\n",
+    ] {
+        let log = format!("{filler}{fine}{filler}");
+        assert!(!folded(None, call, &log).await.is_empty(), "{fine}");
+    }
+}
+
+#[tokio::test]
 async fn paths_only_change_their_order() {
     let mut dice = Dice(0xfeed_beef_0000_0001);
     for _ in 0..60 {
@@ -312,6 +340,13 @@ async fn paths_only_change_their_order() {
     assert!(ask(&fine, &text, &Focus::default()).await.is_none());
     assert!(ask(&fine, &text[9..], &focus()).await.is_none());
     assert!(ask(&fine, &text.repeat(700), &focus()).await.is_none());
+    // The list says that it is not complete.
+    for text in [
+        format!("{text}[Skipped 3 unreadable paths]\n"),
+        format!("[Partial output: 120 s time limit reached]\n{text}"),
+    ] {
+        assert!(ask(&fine, &text, &focus()).await.is_none());
+    }
     assert_eq!(fine.count(), 1);
     assert!(ask(&Scorer::new(|_| None), &text, &focus()).await.is_none());
 }

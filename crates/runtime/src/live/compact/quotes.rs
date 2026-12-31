@@ -241,6 +241,11 @@ impl Driver {
         let Some(scorer) = self.app.parts.relevance.clone() else {
             return Ok(());
         };
+        // An answer can put withdrawn words in its own. The host's scorer must
+        // not get those, also not as the focus.
+        if self.session.withdrawal_filter().requires_buffering() {
+            return Ok(());
+        }
         // A child gets no notes, see `shorten_with`. A retry has its scores.
         if self.app.child || self.quotes.as_ref().is_some_and(|q| q.through == through) {
             return Ok(());

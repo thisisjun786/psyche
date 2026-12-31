@@ -60,6 +60,8 @@ pub async fn fold(
     let kind = source(tool, args);
     let first = match kind {
         Source::File => return Vec::new(),
+        // The explanation of a failure can be long, so all of it stays.
+        Source::Known(Kind::Log) if output::failed(text) => return Vec::new(),
         Source::Known(kind) => worth(text, output::fold(kind, false, text)),
         Source::Other => Vec::new(),
     };
@@ -100,7 +102,11 @@ pub async fn order(
     let aimless = [&focus.task, &focus.said, &focus.intent]
         .iter()
         .all(|words| words.trim().is_empty());
-    if paths.len() < PATHS || text.len() > MOST || aimless {
+    // `find` says at one end that paths are missing. That is no path to move.
+    let notice =
+        |line: &&&str| line.starts_with("[Partial output") || line.starts_with("[Skipped ");
+    let incomplete = paths.first().iter().chain(&paths.last()).any(notice);
+    if paths.len() < PATHS || text.len() > MOST || aimless || incomplete {
         return None;
     }
     let request = RelevanceRequest {

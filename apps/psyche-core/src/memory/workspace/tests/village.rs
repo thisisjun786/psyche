@@ -176,7 +176,8 @@ async fn a_talk_moves_the_agents_day_and_meeting_and_its_words_stay_out_of_the_v
                         )
                     };
                     if own {
-                        assert!(read(DREAM).is_err(), "copied into {}", step.key.0);
+                        let refused = read(DREAM).unwrap_err();
+                        assert!(refused.0.contains("copied private memory"), "{refused:?}");
                     }
                     if runs.first.label == "world_turn" {
                         spoke += 1;

@@ -54,6 +54,26 @@ fn fill(schema: &Value) -> Value {
     }
 }
 
+/// Everything the person said, word for word, as what they told about themselves.
+fn drawn(request: &Value) -> Value {
+    fn asked(value: &Value) -> Option<Value> {
+        match value {
+            Value::String(text) => serde_json::from_str::<Value>(text)
+                .ok()
+                .filter(|input| input["new"].is_array()),
+            Value::Array(items) => items.iter().find_map(asked),
+            Value::Object(fields) => fields.values().find_map(asked),
+            _ => None,
+        }
+    }
+    let input = asked(&request["input"]).unwrap();
+    let claims = input["new"].as_array().unwrap().iter().map(|line| {
+        json!({"line":line["line"],"text":line["text"],"holder":line["speaker"],
+            "kind":"fact","personal":true})
+    });
+    json!({"claims":claims.collect::<Vec<_>>()})
+}
+
 /// Answers every request, or fails those of the engines as a signed-out gateway does.
 struct Model {
     url: String,
@@ -107,7 +127,10 @@ fn model(engines_work: bool) -> Model {
                     unanswered.push(stream);
                     continue;
                 }
-                fill(&format["schema"]).to_string()
+                match format["name"].as_str() {
+                    Some("form_draw") => drawn(&request).to_string(),
+                    _ => fill(&format["schema"]).to_string(),
+                }
             } else {
                 "DONE".into()
             };
@@ -325,6 +348,75 @@ fn another_program_meets_a_resident_turn_by_turn_and_can_come_back() {
 
     let output = tick(dir.path(), &model, Some(BEGIN + 23 * HOUR));
     assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn what_the_person_told_the_agent_goes_along_and_a_meeting_has_its_own_model() {
+    const TOLD: &str = "I am learning to swim before the summer.";
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let model = model(true);
+    let settings = r#"{"world":{"model":"light"},"world_meeting":{"model":"strong"}}"#;
+    let command = |args: &[&str]| {
+        let mut command = psyche(home, &model);
+        command.env("PSYCHE_CALL_KINDS", settings).args(args);
+        command
+    };
+    for (session, engines, words) in [("first", "none", TOLD), ("next", "moirai", "Hello.")] {
+        let output = command(&["run", "--model", "fixture", "--session", session])
+            .args(["--engines", engines, "--wait-engines", words])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+    harbour(home, BEGIN);
+    let file = fs::read_to_string(home.join("cradle.json")).unwrap();
+    let agent = file
+        .replace(r#""id":"reed""#, r#""id":"core""#)
+        .replace(r#""turns":4"#, r#""turns":6"#);
+    assert_ne!(agent, file);
+    fs::write(home.join("cradle.json"), agent).unwrap();
+    let asked = || std::mem::take(&mut *model.private.lock().unwrap());
+    asked();
+
+    let morning = (BEGIN + 8 * HOUR).to_string();
+    let output = command(&["world", "tick", "--at", &morning])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let [day] = <[_; 1]>::try_from(asked()).unwrap();
+    assert_eq!(day["text"]["format"]["name"], "life_day");
+    assert_eq!(day["model"], "light");
+    assert!(day.to_string().contains(TOLD), "{day}");
+
+    let noon = (BEGIN + 12 * HOUR).to_string();
+    let meet = |engines: Option<&str>| {
+        let mut command = command(&["world", "meet", "wren", "core", "--at", &noon]);
+        if let Some(engines) = engines {
+            command.env("PSYCHE_ENGINES", engines);
+        }
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(child.stdin.take().unwrap(), r#"{{"say":"Hello."}}"#).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(5), "{output:?}");
+        let [turn] = <[_; 1]>::try_from(asked()).unwrap();
+        assert_eq!(turn["text"]["format"]["name"], "world_turn");
+        assert_eq!(turn["model"], "strong");
+        turn.to_string()
+    };
+    assert!(meet(None).contains(TOLD));
+    // Without Moirai the talk goes on, and the agent has nothing to bring along.
+    assert!(!meet(Some("cradle")).contains(TOLD));
+    assert!(
+        !records(home)
+            .split("life_")
+            .skip(1)
+            .any(|r| r.contains(TOLD))
+    );
 }
 
 /// Ends the claim that a killed process left behind, as its twelve minutes would.

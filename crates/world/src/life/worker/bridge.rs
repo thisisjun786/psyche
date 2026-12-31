@@ -110,6 +110,11 @@ fn read(
     living.read(step, &asked)
 }
 
+/// Refused for what it copies and not for its form.
+fn copied<T: std::fmt::Debug>(answer: Result<T, WorkerError>, line: &str) {
+    assert_eq!(answer.unwrap_err().0, crate::draw::memory::REASON, "{line}");
+}
+
 fn say(text: &str) -> Value {
     json!({"say":text,"does":null,"offer":null,"answer":null,"mentions":[],"leaves":false})
 }
@@ -221,7 +226,7 @@ fn what_the_person_told_reaches_its_holder_alone_and_never_the_record() {
     };
     for line in TOLD {
         for answer in [day(line, "Draw it."), day("Swim a little.", line)] {
-            assert!(read(&living, &step, &runs, &[answer]).is_err(), "{line}");
+            copied(read(&living, &step, &runs, &[answer]), line);
         }
     }
     // It can still move them.
@@ -237,7 +242,7 @@ fn what_the_person_told_reaches_its_holder_alone_and_never_the_record() {
         if runs.first.label == "world_witness" {
             assert!(knows);
             let what = |text: &str| json!({"what":text});
-            let side = |told: &str, manner: &str| json!({"manner":manner,"told":[told],"heard":[],"matters":[]});
+            let side = |told: &str, manner: &str| json!({"manner":manner,"told":[told],"heard":[],"matters":{}});
             let fine = [
                 what("Reed and Kite greeted each other."),
                 side("I said hello.", "Plain."),
@@ -253,8 +258,7 @@ fn what_the_person_told_reaches_its_holder_alone_and_never_the_record() {
                 ] {
                     let mut answers = fine.clone();
                     answers[i] = leak;
-                    let answer = read(&living, &step, &runs, &answers);
-                    assert!(answer.is_err(), "{i} {line}");
+                    copied(read(&living, &step, &runs, &answers), line);
                 }
             }
             let proposals = read(&living, &step, &runs, &fine).unwrap();
@@ -264,7 +268,7 @@ fn what_the_person_told_reaches_its_holder_alone_and_never_the_record() {
         if knows {
             for line in TOLD {
                 for answer in turns(line) {
-                    assert!(read(&living, &step, &runs, &[answer]).is_err(), "{line}");
+                    copied(read(&living, &step, &runs, &[answer]), line);
                 }
             }
             // Memories stand in the part of the request that every turn repeats.

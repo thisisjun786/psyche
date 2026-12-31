@@ -386,7 +386,7 @@ impl Living {
             return Ok(Some(Todo::Ready(step, vec![proposal])));
         }
         let scene = scene(&life, &due);
-        let voices = self.voices.begin(&scene).await?;
+        let voices = self.voices.begin(&scene, self.seat.as_ref()).await?;
         let brought = self
             .memories
             .bring(&self.setting.owner, &scene, At(at))
@@ -395,6 +395,7 @@ impl Living {
         step.basis = said(&life, &due);
         step.basis
             .extend(outside_words(&life, &due, &minds).into_keys().map(source));
+        step.basis.extend(Minds::sources(&voices));
         let minds = Minds {
             voices,
             remembered: self.remember(&minds, brought, &mut step.basis).await?,
@@ -566,6 +567,10 @@ impl Ended {
     /// Whoever keeps the voices can read back what it was told before a restart.
     #[must_use]
     pub fn of(record: &Record) -> Option<Self> {
+        // A meeting that somebody planned.
+        if let Some(planned) = crate::schedule::ended(record).ok()? {
+            return Some(planned);
+        }
         let body = super::body(record).ok()??;
         let (meeting, what, sides) = match body {
             Body::Close(close) => (close.meeting, close.what, close.sides),

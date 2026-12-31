@@ -11,7 +11,7 @@ use psys_model::{Clock, budget::Totals};
 use psys_outlets::{
     BoxFuture,
     budget::Task,
-    commit::Record,
+    commit::{Record, RecordReader},
     outlets::SourceRef,
     run::{Host, PrivateEnd, WorkerError},
 };
@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeSet,
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, atomic::AtomicBool},
@@ -121,9 +122,11 @@ struct Expected {
     any: Vec<String>,
 }
 
-/// The question and each piece of evidence, by the name they can be withdrawn under.
-fn source(matter: &str, part: &str) -> String {
-    format!("advise/{matter}/{part}")
+/// The question and each piece of evidence, by the name they can be withdrawn under. Another
+/// product may ask the same in the same store, and keeps its answer.
+fn source(owner: &Owner, matter: &str, part: &str) -> String {
+    let (product, person) = (owner.product(), owner.person());
+    format!("advise/{product}/{person}/{matter}/{part}")
 }
 
 fn members() -> Vec<Member> {
@@ -137,7 +140,7 @@ fn members() -> Vec<Member> {
 impl Question {
     /// The same words make the same matter, so that asking again finds the earlier advice. Any
     /// change makes a new one.
-    fn matter(&self, now: psys_types::At) -> Matter {
+    fn matter(&self, owner: &Owner, now: psys_types::At) -> Matter {
         let digest = Sha256::digest(json!(self).to_string());
         let id = format!(
             "{}-{}",
@@ -145,7 +148,7 @@ impl Question {
             base16ct::lower::encode_string(&digest[..4])
         );
         let source = |part: &str| SourceRef {
-            id: source(&id, part),
+            id: source(owner, &id, part),
             revision: 1,
         };
         let shared = self.evidence.iter().all(|item| item.to.is_empty());
@@ -195,6 +198,26 @@ fn space() -> Space {
     Space::new("advisory", Reality::Real, Protocol::BlindRound).expect("a valid space")
 }
 
+/// Whether this matter was ever taken up here, also if it was withdrawn since.
+async fn asked(seat: &dyn RecordReader, owner: &Owner, matter: &str) -> Result<bool, Failure> {
+    let engine = space().engine();
+    let mut after = 0;
+    loop {
+        let page = seat.done(&engine, owner, after, 1024).await;
+        let page = page.map_err(|_| Failure::new(Exit::Session, "engine storage unavailable"))?;
+        let Some((last, _)) = page.last() else {
+            return Ok(false);
+        };
+        after = *last;
+        if page
+            .iter()
+            .any(|(_, key)| key.0.split('/').next() == Some(matter))
+        {
+            return Ok(true);
+        }
+    }
+}
+
 fn invalid(error: &WorkerError) -> Failure {
     Failure::new(Exit::Usage, format!("invalid question: {}", error.0))
 }
@@ -217,13 +240,26 @@ fn between(before: Totals, after: Totals) -> Spent {
     }
 }
 
+/// How far from the same cost two sides may be for their results to be compared.
+const SAME: std::ops::RangeInclusive<f64> = 0.8..=1.25;
+
 impl Spent {
-    /// Whether this is at least the cost of `other`, in money if both are known.
-    fn reached(self, other: Self) -> bool {
-        match (self.cost_micros, other.cost_micros) {
-            (Some(own), Some(other)) => own >= other,
-            _ => self.tokens >= other.tokens,
-        }
+    /// This cost as a share of `other`, in money if both are known.
+    #[allow(clippy::cast_precision_loss)]
+    fn share(self, other: Self) -> f64 {
+        let (own, other) = match (self.cost_micros, other.cost_micros) {
+            (Some(own), Some(other)) => (own, other),
+            _ => (self.tokens, other.tokens),
+        };
+        own as f64 / other.max(1) as f64
+    }
+
+    /// Whether one more call like the ones before brings this closer to `other`.
+    #[allow(clippy::cast_precision_loss)]
+    fn another(self, other: Self) -> bool {
+        let share = self.share(other);
+        let next = share + share / self.calls.max(1) as f64;
+        self.calls == 0 || share < 1.0 && next - 1.0 < 1.0 - share
     }
 }
 
@@ -244,14 +280,9 @@ impl Desk {
         self.tiers.budget.totals(Task::World)
     }
 
-    /// Takes one question through the room. `before` runs before every step.
-    async fn room(
-        &mut self,
-        question: &Question,
-        on: bool,
-        before: impl Fn(&Self) -> Result<(), Failure>,
-    ) -> Result<(String, Outcome), Failure> {
-        let matter = question.matter(super::Wall.now());
+    /// Takes one question through the room.
+    async fn room(&mut self, question: &Question, on: bool) -> Result<(String, Outcome), Failure> {
+        let matter = question.matter(&self.walk.owner, super::Wall.now());
         let id = matter.id.clone();
         let ids = question.members.iter().map(|m| m.id.clone()).collect();
         let room = Room::new(
@@ -280,12 +311,7 @@ impl Desk {
         let owner = self.walk.owner.clone();
         let first = psys_outlets::run::Worker::next(&room, &owner, super::Wall.now()).await;
         first.map_err(|e| invalid(&e))?;
-        loop {
-            before(self)?;
-            if matches!(self.walk.step(&room).await?, Moved::Quiet) {
-                break;
-            }
-        }
+        while !matches!(self.walk.step(&room).await?, Moved::Quiet) {}
         Ok((id.clone(), self.outcome(&id).await?))
     }
 
@@ -318,20 +344,18 @@ impl Desk {
         )))
     }
 
-    /// Asks one model with all of the evidence, and again about its own answer, until it has
-    /// cost what the room did.
+    /// Asks one model with all of the evidence, and again about its own answer, until another
+    /// call would no longer bring it closer to what the room cost.
     async fn alone(
         &self,
         question: &Question,
         cost: Spent,
-        before: impl Fn(&Self) -> Result<(), Failure>,
     ) -> Result<(Option<Advice>, Spent), Failure> {
-        let matter = question.matter(super::Wall.now());
+        let matter = question.matter(&self.walk.owner, super::Wall.now());
         let start = self.used();
         let mut answer = None;
         let (mut asked, mut failures) = (0, 0_u32);
-        while asked < MAX_ALONE && (asked == 0 || !between(start, self.used()).reached(cost)) {
-            before(self)?;
+        while asked < MAX_ALONE && (asked == 0 || between(start, self.used()).another(cost)) {
             let run = alone(
                 &self.walk.owner,
                 &matter,
@@ -419,39 +443,37 @@ fn emit(out: &mut impl Write, value: &Value) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Every case through the room and then past one model at the same cost.
-async fn pair(
-    desk: &mut Desk,
-    cases: &[Question],
-    max_calls: u64,
-    out: &mut impl Write,
-) -> Result<Exit, Failure> {
-    let capped = |desk: &Desk| match desk.used().calls < max_calls {
-        true => Ok(()),
-        false => Err(Failure::new(
-            Exit::Failed,
-            format!("stopped at the limit of {max_calls} calls. Raise it with --max-calls"),
-        )),
-    };
+/// Every case through the room and then past one model at the same cost. Only cases in which
+/// both really cost about the same count in the last line.
+async fn pair(desk: &mut Desk, cases: &[Question], out: &mut impl Write) -> Result<Exit, Failure> {
+    let mut comparable = 0;
+    let mut expected = 0;
     let mut sums = [(Spent::default(), 0, 0, 0); 2];
     for case in cases {
         let before = desk.used();
-        let (_, outcome) = desk.room(case, true, capped).await?;
+        let (_, outcome) = desk.room(case, true).await?;
         let cost = between(before, desk.used());
         let (room, why) = match outcome {
             Outcome::Advice(advice) => (Some(advice), None),
             Outcome::None(why) => (None, Some(why)),
         };
-        let (by_itself, spent) = desk.alone(case, cost, capped).await?;
-        let mut line = json!({"case":case.id,"expected":case.expect.len()});
+        let (by_itself, spent) = desk.alone(case, cost).await?;
+        let share = spent.share(cost);
+        let same = SAME.contains(&share);
+        comparable += usize::from(same);
+        expected += if same { case.expect.len() } else { 0 };
+        let mut line = json!({"case":case.id,"expected":case.expect.len(),
+            "comparable":same,"alone_cost_share":(share * 100.0).round() / 100.0});
         let sides = [("room", room, cost), ("alone", by_itself, spent)];
         for ((name, advice, spent), sum) in sides.into_iter().zip(&mut sums) {
             let score = score(&case.expect, advice.as_ref());
             sum.0.calls += spent.calls;
             sum.0.tokens += spent.tokens;
-            sum.1 += score.missed.len();
-            sum.2 += score.ungrounded;
-            sum.3 += usize::from(advice.is_none());
+            if same {
+                sum.1 += score.missed.len();
+                sum.2 += score.ungrounded;
+                sum.3 += usize::from(advice.is_none());
+            }
             line[name] = json!({"spent":spent,"score":score,"advice":advice});
         }
         if let Some(why) = why {
@@ -463,10 +485,9 @@ async fn pair(
         json!({"calls":spent.calls,"tokens":spent.tokens,"missed":missed,
             "ungrounded":ungrounded,"unanswered":unanswered})
     };
-    let expected: usize = cases.iter().map(|case| case.expect.len()).sum();
     emit(
         out,
-        &json!({"cases":cases.len(),"expected":expected,"model":desk.profile.model,
+        &json!({"cases":cases.len(),"comparable":comparable,"expected":expected,"model":desk.profile.model,
             "effort":desk.profile.effort,"room":sum(sums[0]),"alone":sum(sums[1])}),
     )?;
     Ok(Exit::Success)
@@ -481,7 +502,8 @@ pub fn execute(
 ) -> Result<Exit, Failure> {
     let request = parse(args).map_err(|e| Failure::new(Exit::Usage, e))?;
     let on = super::switch_or("PSYCHE_ADVISORY", true)?;
-    if !on {
+    // What the room wrote can be withdrawn whether or not it is open.
+    if !on && !matches!(request.action, Action::Forget(_)) {
         return Err(Failure::new(
             Exit::Config,
             "the advisory room is switched off",
@@ -508,7 +530,21 @@ pub fn execute(
         return Err(Failure::new(Exit::Usage, why));
     }
 
+    // `advise forget` takes the printed name, and there it would look like an option.
+    if questions.iter().any(|q| q.id.starts_with('-')) {
+        let why = "invalid question: an id cannot start with a dash";
+        return Err(Failure::new(Exit::Usage, why));
+    }
+    // The room would find its earlier answer and pay nothing for it.
+    let ids: BTreeSet<_> = questions.iter().map(|q| &q.id).collect();
+    if ids.len() < questions.len() {
+        let why = "invalid question: two cases have the same id";
+        return Err(Failure::new(Exit::Usage, why));
+    }
+
     let product = Product::load()?;
+    let owner = Owner::new(product.owner.product(), product.owner.person(), "advisory")
+        .ok_or_else(|| Failure::new(Exit::Config, "invalid product owner"))?;
     // A comparison starts from nothing and leaves nothing behind.
     let scratch = match request.action {
         Action::Pair(..) => Some(tempfile::tempdir()?),
@@ -531,7 +567,11 @@ pub fn execute(
         // Nothing here needs a model, so it works without one.
         let mut hidden = vec![];
         let seat = rt.block_on(crate::seat::select(&dir, database.as_deref(), &mut hidden))?;
-        let gone = rt.block_on(seat.withdraw_source(&source(matter, "question")));
+        if !rt.block_on(asked(seat.as_ref(), &owner, matter))? {
+            let why = "no such question here. Use the matter that its advice was printed with";
+            return Err(Failure::new(Exit::Usage, why));
+        }
+        let gone = rt.block_on(seat.withdraw_source(&source(&owner, matter, "question")));
         gone.map_err(|_| Failure::new(Exit::Session, "the withdrawal was not confirmed"))?;
         emit(out, &json!({"matter":matter,"withdrawn":true}))?;
         return Ok(Exit::Success);
@@ -542,14 +582,16 @@ pub fn execute(
         mut hidden,
     } = routed(&product)?;
     let seat = rt.block_on(crate::seat::select(&dir, database.as_deref(), &mut hidden))?;
-    let key = index::session(&product.owner, "advisory");
+    // No conversation can have a name with a slash, so none shares this allowance.
+    let key = index::session(&product.owner, &space().engine());
     let ledger = dir.join(tiers::budget_name(&key));
     settle_abandoned(&ledger)
         .map_err(|_| Failure::new(Exit::Session, "cannot confirm the session model budget"))?;
-    let tiers = Tiers::open(&dir, &key, plan, "advisory")?;
-    let owner = &product.owner;
-    let owner = Owner::new(owner.product(), owner.person(), "advisory")
-        .ok_or_else(|| Failure::new(Exit::Config, "invalid product owner"))?;
+    let max_calls = match request.action {
+        Action::Pair(_, max_calls) => Some(max_calls),
+        _ => None,
+    };
+    let tiers = Tiers::open_up_to(&dir, &key, plan, "advisory", max_calls)?;
     let mut desk = Desk {
         walk: Walk::new(
             "the advisory room",
@@ -564,11 +606,18 @@ pub fn execute(
         let cancel = desk.walk.cancel.clone();
         super::world::signals(cancel, Arc::new(AtomicBool::new(false)))?;
         desk.walk.open(&space().engine()).await?;
-        if let Action::Pair(_, max_calls) = request.action {
-            return pair(&mut desk, &questions, max_calls, out).await;
+        if let Some(max_calls) = max_calls {
+            let done = pair(&mut desk, &questions, out).await;
+            return done.map_err(|failure| match desk.used().calls < max_calls {
+                true => failure,
+                false => Failure::new(
+                    Exit::Failed,
+                    format!("stopped at the limit of {max_calls} calls. Raise it with --max-calls"),
+                ),
+            });
         }
         let before = desk.used();
-        let (matter, outcome) = desk.room(&questions[0], on, |_| Ok(())).await?;
+        let (matter, outcome) = desk.room(&questions[0], on).await?;
         match outcome {
             Outcome::Advice(advice) => {
                 let mut told = json!({"matter":matter,"standing":"proposal"});

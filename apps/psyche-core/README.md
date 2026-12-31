@@ -244,8 +244,8 @@ The default is a [coding agent](coding/). `PSYCHE_PRESET=companion` starts the
 other [bundled product](preset/) with Moirai, one partner who weighs the
 past, decides what matters now and looks ahead. With Clotho selected, ask Moirai
 for a tour of the Courtyard to explore the engines. Without it, or with
-`PSYCHE_WORLD=off`, no word of the setting reaches the instructions, the notes or
-the screen. The setting and the agent's expression of feelings are independent
+`PSYCHE_WORLD=off`, no word of the setting reaches the instructions or notes of a new
+conversation, nor the screen. The setting and the agent's expression of feelings are independent
 options in the opening instructions.
 
 ```sh
@@ -268,8 +268,8 @@ Choose different names or session directories for unrelated products.
 Both bundled products keep the original local storage IDs, including `core`,
 so they share conversations and memories. The village of `psyche world` belongs
 to the companion.
-A saved conversation keeps its opening instructions. Start a fresh one to
-apply a new voice or setting. `PSYCHE_WORLD=off` also stops the optional
+A saved conversation keeps its opening instructions and the notes it was given. Start
+a fresh one to apply a new voice or setting, or to leave the village behind. `PSYCHE_WORLD=off` also stops the optional
 Clotho simulation on resume.
 
 An agent that does several kinds of work lists them under
@@ -1146,16 +1146,19 @@ the room declines and suggests one model instead. Each point cites its evidence,
 
 Asking the same question again prints the earlier advice without another call. A run
 that was stopped goes on from its last record. `forget` takes the `matter` of the
-printed line and withdraws the question with everything made from it. Village
-events stay as they are. The room uses the `chat` model and the background budget.
+printed line and withdraws the question with everything made from it, also while the
+room is switched off. Village events stay as they are. The room uses the `chat` model and the background budget.
 `PSYCHE_ADVISORY=off` switches it off and nothing else.
 
 `pair` takes a list of questions, each with an `expect` list of conditions that an
 answer has to mention. Every question goes through the room and then to the same
 model at the same effort by itself, which sees all of the evidence and improves its
-answer until it has cost at least as much. Cost is money where the provider reports it and tokens
-otherwise. Each line shows for both sides the missed conditions, the
-points without a found quote and what was spent. The last line adds them up. The three
+answer for as long as another call brings it closer to the cost of the room. Cost is money
+where the provider reports it and tokens otherwise. Each line shows for both sides the
+missed conditions, the points without a found quote and what was spent.
+`alone_cost_share` is the cost of the single model as a share of the room's. From 0.8
+to 1.25 the case is `comparable`. The last line adds up the results of those cases
+only. `--max-calls` counts every call that is sent, retries included. The three
 bundled [cases](evaluation/advisory/cases.json) are a pilot for the runner and no
 basis for a verdict. Nothing of a comparison is kept.
 

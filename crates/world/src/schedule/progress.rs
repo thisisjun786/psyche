@@ -26,12 +26,11 @@ pub(crate) fn scene(slot: &Slot, activity: &Activity) -> Scene {
     }
 }
 
-/// The last meeting that closed, as its record has it.
-fn ended(records: &[Record]) -> Result<Option<Ended>, WorkerError> {
-    let close = |r: &&Record| r.proposal.kind == "world_views";
-    let Some(record) = records.iter().rev().find(close) else {
+/// The end of a planned meeting as its record has it, or `None` for any other record.
+pub(crate) fn ended(record: &Record) -> Result<Option<Ended>, WorkerError> {
+    if record.proposal.kind != "world_views" {
         return Ok(None);
-    };
+    }
     let body: Value = parse(&record.proposal.body.0)?;
     let text = |value: &Value| value.as_str().map(str::to_owned);
     let items = |value: &Value| value.as_array().cloned().unwrap_or_default();
@@ -175,7 +174,14 @@ impl Schedule {
                 }
             }
         }
-        let ended = ended(&records)?;
+        let mut last = None;
+        for record in records.iter().rev() {
+            last = ended(record)?;
+            if last.is_some() {
+                break;
+            }
+        }
+        let ended = last;
         let mut skipped = BTreeSet::new();
         let mut pending = Vec::new();
         for s in &self.slots {

@@ -6,7 +6,7 @@ use crate::{
         seat::{Place, Seat},
     },
     life::{Living, ledger, support as life},
-    voices::Voices,
+    voices::{Ended, Scene, Voice, Voices},
 };
 use psys_outlets::{
     Json,
@@ -292,6 +292,16 @@ fn a_deleted_source_takes_the_advice_along_and_leaves_the_fiction() {
     assert_eq!(kinds(seat, "space/advisory"), ["space_made"]);
     assert_eq!(kinds(seat, "space/songs"), ["space_made"]);
     assert_eq!(rows(seat, "space/stage"), before);
+    // Not even the question is left in what stays, once it is withdrawn too.
+    place.withdraw("ask");
+    let left = json!(
+        rows(seat, "space/stage")
+            .iter()
+            .map(|r| r.proposal.body.0.clone())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(rows(seat, "space/stage"), before);
+    assert!(!left.to_string().contains(&matter("play").question));
     assert_eq!(rows(seat, "world"), days);
     // Nobody writes what was withdrawn a second time.
     assert!(drive(seat, &advisory, NOON, &reply).is_empty());
@@ -339,7 +349,7 @@ impl Surroundings for Garden {
             Ok((n > 0).then(|| Sight {
                 id: format!("state-{}", n % 2),
                 text: "The gate is open.".into(),
-                sources: vec![src("gate")],
+                sources: vec![src(if n < 10 { "gate" } else { "fence" })],
             }))
         })
     }
@@ -368,15 +378,125 @@ fn an_observer_records_a_change_once_and_never_asks_a_model() {
         assert!(drive(seat, &observer, NOON, &|_| panic!("asked a model")).is_empty());
         seen.push(rows(seat, "space/watch").len());
     }
-    assert_eq!(seen, [0, 1, 1, 1, 2, 3]);
+    // The first change settles what the space is too.
+    assert_eq!(seen, [0, 2, 2, 2, 3, 4]);
     let owner = support::owner();
     assert_eq!(
         block(observer.wake_at(&owner, NOON)).unwrap(),
         Some(At(NOON.0 + 7))
     );
     place.withdraw("gate");
-    assert!(rows(seat, "space/watch").is_empty());
+    assert_eq!(kinds(seat, "space/watch"), ["space_made"]);
     assert!(drive(seat, &observer, NOON, &|_| panic!()).is_empty());
+    // Nothing is left of what was seen, and still the space cannot become fiction.
+    let changed = watching(seat, "watch", Reality::Fiction, 11);
+    let refused = block(changed.next(&owner, NOON));
+    assert!(refused.is_err_and(|e| e.0.contains("settled")));
+}
+
+fn watching(seat: &Seat, id: &str, reality: Reality, state: u64) -> Observer {
+    let garden = Arc::new(Garden(AtomicU64::new(state)));
+    let space = space(id, reality, Protocol::Observe);
+    Observer::new(space, support::owner(), Arc::new(seat.clone()), garden).unwrap()
+}
+
+#[test]
+fn a_fictional_observer_keeps_that_something_changed_and_not_what_was_seen() {
+    let place = start(&["space/wood"]);
+    let seat = &place.1;
+    let observer = watching(seat, "wood", Reality::Fiction, 1);
+    drive(seat, &observer, NOON, &|_| panic!("asked a model"));
+    let before = rows(seat, "space/wood");
+    let last: Value = serde_json::from_str(&before[1].proposal.body.0).unwrap();
+    assert_eq!(last["basis"], json!(["gate"]));
+    assert!(!last.to_string().contains("The gate is open."));
+    place.withdraw("gate");
+    assert_eq!(rows(seat, "space/wood"), before);
+}
+
+/// Voices that rest on `said` for as long as it stands.
+struct Rests(Mutex<Vec<String>>);
+impl Voices for Rests {
+    fn read<'a>(&'a self, scene: &'a Scene) -> BoxFuture<'a, Result<Vec<Voice>, WorkerError>> {
+        let mut read = self.0.lock().unwrap();
+        let (perspective, sources) = match read.is_empty() {
+            true => ("Calls them captain.", vec![src("said")]),
+            false => ("", vec![]),
+        };
+        read.push(scene.id.clone());
+        let voice = |agent: &String| Voice {
+            agent: agent.clone(),
+            perspective: perspective.into(),
+            sources: sources.clone(),
+            ..Voice::default()
+        };
+        let voices = scene.agents.iter().map(voice).collect();
+        Box::pin(async move { Ok(voices) })
+    }
+    fn ended<'a>(&'a self, _: &'a Ended) -> BoxFuture<'a, Result<(), WorkerError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[test]
+fn a_voice_loses_what_is_withdrawn_in_the_middle_of_a_scene() {
+    let place = start(&["space/talk", "world"]);
+    let seat = &place.1;
+    let turns = Protocol::Turns { limit: 4 };
+    let talk = space("talk", Reality::Fiction, turns);
+    let voices = Arc::new(Rests(Mutex::default()));
+    let talk = room(seat, talk, vec![matter("talk")]).with_voices(voices.clone());
+    let world_voices = Arc::new(Rests(Mutex::default()));
+    let world = support::world(seat).with_voices(world_voices.clone());
+    let mut sent = vec![];
+    let quiet = |run: &Private| json!({"say":"Go on.","evidence":[],"done":run.label.is_empty()});
+    for _ in 0..3 {
+        assert!(step(seat, &talk, NOON, &quiet, &mut sent));
+    }
+    assert_eq!(voices.0.lock().unwrap().len(), 1);
+    // An answer to a request that still had it is not written either.
+    let owner = support::owner();
+    let Some(Todo::Ask(asked, _)) = block(talk.next(&owner, NOON)).unwrap() else {
+        panic!("expected a turn");
+    };
+    assert!(asked.basis.contains(&src("said")));
+    let mut planned = vec![];
+    for _ in 0..2 {
+        assert!(step(seat, &world, support::END, &day, &mut planned));
+    }
+    let knows = |run: &Private| format!("{}{}", run.instructions, run.input).contains("captain");
+    assert!(sent.iter().all(knows) && planned.iter().all(knows));
+    assert!(!planned.is_empty());
+
+    place.withdraw("said");
+    let (before, planned_before) = (sent.len(), planned.len());
+    assert!(step(seat, &talk, NOON, &quiet, &mut sent));
+    assert!(step(seat, &world, support::END, &day, &mut planned));
+    assert!(!sent[before..].iter().any(knows));
+    assert!(!planned[planned_before..].iter().any(knows));
+    assert_eq!(voices.0.lock().unwrap().len(), 2, "read once more");
+}
+
+#[test]
+fn an_end_is_told_once_even_if_a_later_one_is_withdrawn() {
+    let place = start(&["space/advisory"]);
+    let seat = &place.1;
+    let voices = Told::new(&[]);
+    let mut later = matter("later");
+    later.at = At(NOON.0 + 1);
+    later.source = Some(src("later"));
+    let room = room(seat, advisory(), vec![matter("move"), later]).with_voices(voices.clone());
+    let end = At(NOON.0 + 1);
+    drive(seat, &room, end, &reply);
+    let told = || -> Vec<_> {
+        let ended = voices.ended.lock().unwrap();
+        ended.iter().map(|e| e.scene.id.clone()).collect()
+    };
+    let both = ["space/advisory/move", "space/advisory/later"];
+    assert_eq!(told(), both);
+    place.withdraw("later");
+    drive(seat, &room, end, &reply);
+    assert_eq!(told(), both);
 }
 
 #[test]
@@ -762,6 +882,12 @@ fn a_planned_meeting_hears_its_people_once_and_tells_its_end_once() {
     );
     let ended = voices.ended.lock().unwrap().clone();
     assert_eq!(ended.len(), 1);
+    // Whoever keeps the voices reads the same from the record.
+    let kept: Vec<_> = rows(&place.1, "world")
+        .iter()
+        .filter_map(Ended::of)
+        .collect();
+    assert_eq!(kept, ended);
     assert_eq!(ended[0].scene.reality, Reality::Fiction);
     assert_eq!(
         ended[0].what.as_deref(),

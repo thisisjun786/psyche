@@ -67,16 +67,41 @@ impl Observer {
             return Ok(None);
         }
         let stream = Stream::read(self.seat.as_ref(), &self.name, &self.owner).await?;
-        if let Some(last) = stream.records.last() {
-            let last: Value = serde_json::from_str(&last.proposal.body.0)
+        let mut last = None;
+        for record in &stream.records {
+            let body: Value = serde_json::from_str(&record.proposal.body.0)
                 .map_err(|e| WorkerError(e.to_string()))?;
-            super::room::same_reality(&self.space, &last)?;
-            if last["sight"] == sight.id.as_str() {
-                return Ok(None);
-            }
+            super::room::same_reality(&self.space, &body)?;
+            last = body["sight"].as_str().map(str::to_owned);
         }
-        let body = json!({"v":1,"space":self.space.id(),"reality":self.space.reality(),
-            "sight":sight.id,"text":sight.text});
+        if last.as_ref() == Some(&sight.id) {
+            return Ok(None);
+        }
+        let of = |more: Value| {
+            let mut body = json!({"v":1,"space":self.space.id(),"reality":self.space.reality()});
+            if let (Some(body), Value::Object(more)) = (body.as_object_mut(), more) {
+                body.extend(more);
+            }
+            Json(body.to_string())
+        };
+        let mut proposals = vec![];
+        // Settles the reality of the space, whatever is withdrawn later.
+        if stream.records.is_empty() {
+            proposals.push(Proposal {
+                kind: "space_made".into(),
+                at: now,
+                body: of(json!({"withdrawal":self.space.withdrawal()})),
+                made_from: vec![],
+            });
+        }
+        let stands = self.space.withdrawal() == Withdrawal::Stands;
+        let body = if stands && !sight.sources.is_empty() {
+            // The event outlives what was seen, so it only names it.
+            let ids: Vec<_> = sight.sources.iter().map(|source| &source.id).collect();
+            json!({"sight":sight.id,"basis":ids})
+        } else {
+            json!({"sight":sight.id,"text":sight.text})
+        };
         let step = Step {
             engine: self.name.clone(),
             owner: self.owner.clone(),
@@ -84,16 +109,13 @@ impl Observer {
             basis: sight.sources.clone(),
             seen: Some(stream.seen),
         };
-        let proposal = Proposal {
+        proposals.push(Proposal {
             kind: "space_change".into(),
             at: now,
-            body: Json(body.to_string()),
-            made_from: match self.space.withdrawal() {
-                Withdrawal::Follows => sight.sources,
-                Withdrawal::Stands => vec![],
-            },
-        };
-        Ok(Some(Todo::Ready(step, vec![proposal])))
+            body: of(body),
+            made_from: if stands { vec![] } else { sight.sources },
+        });
+        Ok(Some(Todo::Ready(step, proposals)))
     }
 }
 

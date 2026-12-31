@@ -4,9 +4,9 @@
 //! Atropos. The core connects both here. A scene reads once before its first line and tells
 //! once how it ended.
 use crate::{life::ledger::AgentId, space::Reality};
-use psys_outlets::{BoxFuture, outlets::SourceRef, run::WorkerError};
+use psys_outlets::{BoxFuture, commit::Commit, outlets::SourceRef, run::WorkerError};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
@@ -30,6 +30,8 @@ pub struct Voice {
     pub tone: String,
     /// Where they stand with the others in the scene. It shows in a fictional space only.
     pub toward: BTreeMap<AgentId, Toward>,
+    /// What can be withdrawn of all this. Once one of these is, the voice is read again.
+    pub sources: Vec<SourceRef>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -59,7 +61,8 @@ pub struct Spoke {
 }
 
 pub trait Voices: Send + Sync {
-    /// Called once for a scene, before anyone speaks. A restart in the middle reads again.
+    /// Called once for a scene, before anyone speaks. A restart in the middle reads again, and
+    /// so does a withdrawal of something a voice names in its `sources`.
     /// Someone who is left out has only their name.
     fn read<'a>(&'a self, scene: &'a Scene) -> BoxFuture<'a, Result<Vec<Voice>, WorkerError>>;
 
@@ -73,7 +76,7 @@ pub trait Voices: Send + Sync {
 pub(crate) struct Voicing {
     voices: Option<Arc<dyn Voices>>,
     scene: Mutex<Option<(Scene, Arc<Vec<Voice>>)>>,
-    told: Mutex<Option<String>>,
+    told: Mutex<BTreeSet<String>>,
 }
 
 fn held<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -88,13 +91,27 @@ impl Voicing {
         }
     }
 
-    /// The voices of `scene`, read when it begins and kept until another one does.
-    pub(crate) async fn begin(&self, scene: &Scene) -> Result<Arc<Vec<Voice>>, WorkerError> {
+    /// The voices of `scene`, read when it begins and kept until another one does. None of them
+    /// rests on anything that was withdrawn, also when that happens in the middle.
+    pub(crate) async fn begin(
+        &self,
+        scene: &Scene,
+        seat: &dyn Commit,
+    ) -> Result<Arc<Vec<Voice>>, WorkerError> {
+        let fallen = async |voices: &[Voice]| {
+            let sources: Vec<_> = voices.iter().flat_map(|v| v.sources.clone()).collect();
+            if sources.is_empty() {
+                return Ok(sources);
+            }
+            seat.fallen(&sources).await.map_err(|e| WorkerError(e.0))
+        };
         let kept = held(&self.scene)
             .as_ref()
             .filter(|(of, _)| of == scene)
             .map(|(_, voices)| voices.clone());
-        if let Some(voices) = kept {
+        if let Some(voices) = kept
+            && fallen(&voices).await?.is_empty()
+        {
             return Ok(voices);
         }
         let mut read = match &self.voices {
@@ -102,6 +119,8 @@ impl Voicing {
             None => Vec::new(),
         };
         read.retain(|voice| scene.agents.contains(&voice.agent));
+        let gone = fallen(&read).await?;
+        read.retain(|voice| !voice.sources.iter().any(|source| gone.contains(source)));
         let read = Arc::new(read);
         *held(&self.scene) = Some((scene.clone(), read.clone()));
         Ok(read)
@@ -112,10 +131,10 @@ impl Voicing {
         let Some(voices) = &self.voices else {
             return Ok(());
         };
-        let known = held(&self.told).as_deref() == Some(ended.scene.id.as_str());
+        let known = held(&self.told).contains(&ended.scene.id);
         if !known {
             voices.ended(ended).await?;
-            *held(&self.told) = Some(ended.scene.id.clone());
+            held(&self.told).insert(ended.scene.id.clone());
         }
         Ok(())
     }
@@ -130,6 +149,11 @@ pub(crate) struct Minds {
 }
 
 impl Minds {
+    /// What a step that asks with these voices rests on besides the records.
+    pub(crate) fn sources(voices: &[Voice]) -> impl Iterator<Item = SourceRef> {
+        voices.iter().flat_map(|voice| voice.sources.clone())
+    }
+
     pub(crate) fn voice(&self, agent: &str) -> Option<&Voice> {
         self.voices.iter().find(|voice| voice.agent == agent)
     }

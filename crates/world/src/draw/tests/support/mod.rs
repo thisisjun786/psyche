@@ -59,6 +59,7 @@ impl Told {
                 },
             )]
             .into(),
+            sources: vec![],
         };
         Arc::new(Self {
             voices: people.iter().map(voice).collect(),

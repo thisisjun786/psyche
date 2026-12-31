@@ -12,7 +12,7 @@ use crate::{
     draw::memory,
     life::ledger::AgentId,
     schedule::valid_id,
-    voices::{Ended, Scene, Voice, Voices, Voicing},
+    voices::{Ended, Minds, Scene, Voice, Voices, Voicing},
 };
 use psys_outlets::{
     At, BoxFuture, Json, Owner,
@@ -366,11 +366,15 @@ impl Room {
         key: String,
         now: At,
     ) -> Result<Todo, WorkerError> {
-        let voices = self.voices.begin(&self.scene(&matter.id)).await?;
+        let voices = self
+            .voices
+            .begin(&self.scene(&matter.id), self.seat.as_ref())
+            .await?;
         let voice = |id: &str| voices.iter().find(|voice| voice.agent == id);
         let runs = self.requests(&matter, progress, stage, &voice)?;
         let mut basis = matter.sources();
         basis.extend(progress.records.iter().map(|(record, _)| source(record)));
+        basis.extend(Minds::sources(&voices));
         basis.sort();
         basis.dedup();
         let step = self.step(stream, key, basis);
@@ -555,10 +559,20 @@ impl Room {
             Stage::Advice => answers::advice(matter, &asked[0].answer.0)?,
         };
         if self.space.withdrawal() == Withdrawal::Stands {
-            // The event outlives its influences, so it may not carry their words.
+            // The event outlives its influences, so it may not carry their words. A question
+            // from nowhere cannot be withdrawn.
             answers::unquoted(&mut body);
-            let notes: Vec<_> = matter.evidence.iter().map(|e| e.text.as_str()).collect();
-            if memory::copied(&body, &notes, &[&matter.question]) {
+            let mut notes: Vec<_> = matter.evidence.iter().map(|e| e.text.as_str()).collect();
+            let mut free = vec![];
+            if matter.source.is_some() {
+                notes.push(&matter.question);
+                if let Some(body) = body.as_object_mut() {
+                    body.remove("question");
+                }
+            } else {
+                free.push(matter.question.as_str());
+            }
+            if memory::copied(&body, &notes, &free) {
                 return Err(WorkerError(memory::REASON.into()));
             }
         }

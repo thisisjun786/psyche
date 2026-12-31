@@ -171,7 +171,7 @@ impl Schedule {
 }
 
 mod progress;
-pub(crate) use progress::{Due, scene};
+pub(crate) use progress::{Due, ended, scene};
 impl Meeting {
     pub(crate) fn ids(&self) -> [&str; 2] {
         self.participants.each_ref().map(|p| p.agent_id.as_str())

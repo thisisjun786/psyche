@@ -47,7 +47,9 @@ impl Matter {
         sets.len() < 2
     }
 
-    pub(super) fn sources(&self) -> Vec<SourceRef> {
+    /// Everything that can be withdrawn of it.
+    #[must_use]
+    pub fn sources(&self) -> Vec<SourceRef> {
         let evidence = self.evidence.iter().map(|e| e.source.clone());
         self.source.iter().cloned().chain(evidence).collect()
     }

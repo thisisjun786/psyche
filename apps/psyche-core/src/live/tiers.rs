@@ -144,9 +144,22 @@ fn question() -> String {
 
 impl Tiers {
     pub fn open(dir: &Path, key: &SessionKey, plan: Plan, affinity: &str) -> Result<Self, Failure> {
+        Self::open_up_to(dir, key, plan, affinity, None)
+    }
+
+    /// `calls` lowers the number of background sends, retries included.
+    pub fn open_up_to(
+        dir: &Path,
+        key: &SessionKey,
+        plan: Plan,
+        affinity: &str,
+        calls: Option<u64>,
+    ) -> Result<Self, Failure> {
         let connections = Connections::open(&plan, affinity)?;
         let file = dir.join(budget_name(key));
-        let budget = Budget::open(&file, limits(|name| std::env::var_os(name))?)
+        let mut limits = limits(|name| std::env::var_os(name))?;
+        limits.calls = calls.map_or(limits.calls, |calls| calls.min(limits.calls));
+        let budget = Budget::open(&file, limits)
             .map_err(|_| Failure::new(Exit::Session, "cannot confirm the session model budget"))?;
         Ok(Self {
             budget: Arc::new(budget),

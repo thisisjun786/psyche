@@ -152,7 +152,10 @@ impl World {
             return Ok(ready(step, slot.at, kind, input));
         }
         let scene = schedule::scene(slot, item);
-        introduce(&mut input, &self.voices.begin(&scene).await?);
+        // Looked at again for every step. They stay out of the basis, because an event here is
+        // made from all of its basis and has to outlast how somebody once spoke.
+        let voices = self.voices.begin(&scene, self.seat.as_ref()).await?;
+        introduce(&mut input, &voices);
         let brought = self.memories.bring(&step.owner, &scene, slot.at).await?;
         input["remembers"] = self.remember(&mut step, brought).await?;
         if self

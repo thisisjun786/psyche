@@ -5,6 +5,7 @@
 use psys_outlets::{
     BoxFuture, Owner,
     commit::{Commit, Record},
+    outlets::SourceRef,
     run::WorkerError,
 };
 use psys_world::{Ended, Scene, Toward, Voice, Voices};
@@ -113,14 +114,19 @@ impl Voices for Settled {
             Ok(present
                 .map(|person| {
                     let mut toward = BTreeMap::<String, Toward>::new();
+                    let mut sources = vec![];
                     for (other, closeness) in &person.closeness {
                         let other = toward.entry(other.clone()).or_default();
                         other.closeness = Some(closeness.clone());
                     }
-                    for ((from, other), (_, spoke)) in &ways {
+                    for ((from, other), (seq, spoke)) in &ways {
                         if *from == person.agent {
                             let other = toward.entry(other.clone()).or_default();
                             other.spoke = Some(spoke.clone());
+                            sources.push(SourceRef {
+                                id: format!("record:{seq}"),
+                                revision: 1,
+                            });
                         }
                     }
                     Voice {
@@ -128,6 +134,7 @@ impl Voices for Settled {
                         perspective: person.perspective.clone(),
                         tone: person.tone.clone(),
                         toward,
+                        sources,
                     }
                 })
                 .collect())
@@ -152,7 +159,6 @@ mod tests {
     use psys_outlets::{
         At, Json,
         commit::{Claimed, Proposal, Step, StepKey},
-        outlets::SourceRef,
     };
     use psys_runtime::drive::seat::FileSeat;
     use psys_world::{Spoke, space::Reality};

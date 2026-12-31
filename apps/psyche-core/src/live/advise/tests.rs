@@ -37,11 +37,15 @@ fn question(value: Value) -> Question {
     serde_json::from_value(value).unwrap()
 }
 
+fn owner(product: &str) -> Owner {
+    Owner::new(product, "local", "advisory").unwrap()
+}
+
 #[test]
 fn evidence_is_dealt_out_unless_the_file_says_who_has_it() {
     let now = psys_types::At(7);
     let to = |question: &Question| -> Vec<Vec<String>> {
-        let evidence = question.matter(now).evidence.into_iter();
+        let evidence = question.matter(&owner("psyche"), now).evidence.into_iter();
         evidence.map(|item| item.to).collect()
     };
     let item = |id: &str| json!({"id":id,"text":id});
@@ -54,9 +58,18 @@ fn evidence_is_dealt_out_unless_the_file_says_who_has_it() {
     assert_eq!(to(&named), [vec!["second".to_owned()], vec![]]);
 
     // The same words are the same matter whenever they are asked, and other words are not.
-    let id = three.matter(now).id;
-    assert_eq!(three.matter(psys_types::At(8)).id, id);
-    assert_ne!(ask(json!([item("a"), item("b")])).matter(now).id, id);
+    let id = three.matter(&owner("psyche"), now).id;
+    assert_eq!(three.matter(&owner("psyche"), psys_types::At(8)).id, id);
+    assert_ne!(
+        ask(json!([item("a"), item("b")]))
+            .matter(&owner("psyche"), now)
+            .id,
+        id
+    );
+    // Two products can ask the same. Neither can withdraw it from the other.
+    let own = three.matter(&owner("psyche"), now).sources();
+    let other = three.matter(&owner("other"), now).sources();
+    assert!(own.iter().all(|source| !other.contains(source)));
 }
 
 #[test]
@@ -91,10 +104,20 @@ fn cost_is_compared_in_money_when_both_are_known() {
         tokens,
         cost_micros,
     };
-    assert!(spent(10, Some(5)).reached(spent(99, Some(5))));
-    assert!(!spent(99, Some(4)).reached(spent(10, Some(5))));
-    assert!(spent(99, None).reached(spent(98, Some(5))));
-    assert!(!spent(97, Some(9)).reached(spent(98, None)));
+    let share = |own: Spent, other| (own.share(other) * 100.0).round();
+    assert_eq!(share(spent(10, Some(5)), spent(99, Some(5))), 100.0);
+    assert_eq!(share(spent(99, Some(4)), spent(10, Some(5))), 80.0);
+    assert_eq!(share(spent(99, None), spent(99, Some(5))), 100.0);
+    assert_eq!(share(spent(50, Some(9)), spent(100, None)), 50.0);
+    // It goes on only while that brings the two closer.
+    let room = spent(300, None);
+    assert!(Spent::default().another(room));
+    assert!(spent(150, None).another(room));
+    assert!(spent(190, None).another(room), "380 is closer than 190");
+    assert!(!spent(250, None).another(room), "500 is further off");
+    assert!(!spent(300, None).another(room) && !spent(500, None).another(room));
+    assert!(SAME.contains(&spent(250, None).share(room)));
+    assert!(!SAME.contains(&spent(500, None).share(room)));
 }
 
 #[test]
@@ -118,7 +141,7 @@ fn the_sample_cases_can_be_grounded_and_give_each_member_something_else() {
                     .any(|words| given.contains(&plain(words)))
             );
         }
-        let matter = case.matter(psys_types::At(0));
+        let matter = case.matter(&owner("psyche"), psys_types::At(0));
         for member in &case.members {
             assert!(
                 matter

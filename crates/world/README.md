@@ -21,7 +21,7 @@ or an `Observer`. Every space has
   its own stream in the seat with its own lease and failures.
 - its own withdrawal. In a real space whatever was made from a deleted source
   goes with it. A fictional space keeps its events, names their influences as
-  `basis` only and quotes none of them. A fictional space for drafts can ask for
+  `basis` only and quotes none of them, not even the question or what was observed. A fictional space for drafts can ask for
   `Withdrawal::Follows`. A real one cannot ask for the opposite.
 - its own answer to missed time: catch up, take only the latest, or skip.
 
@@ -54,11 +54,12 @@ Lachesis and Atropos. `read` is called once before the first line of a scene and
 gives each agent a `perspective`, a `tone` and where they stand with the others.
 `ended` is called once after the end was committed and reports what happened and
 how each spoke to the other. A restart in the middle reads again, and the last
-scene may be told again under the same `scene.id`. A real space is given the
+scene may be told again under the same `scene.id`. A `Voice` names in `sources` what it
+rests on. Once one of these is withdrawn, the voice is read again before the next request. A real space is given the
 `perspective` only. Without `with_voices` people have only their names.
 
 How two spoke is a report, not a change. Whoever keeps the voices decides what
-becomes of it. `Ended::of` reads it back from an old record.
+becomes of it. `Ended::of` reads it back from a stored record.
 
 ## Driving a world
 

@@ -187,6 +187,18 @@ fn the_room_advises_with_the_village_off_and_forgets_on_request() {
         .unwrap();
     assert_eq!(told(&forgotten)[0]["withdrawn"], true);
     assert!(!records().contains("Leave on the 15th.") && !records().contains(FEE));
+    let forget = |matter: &str| {
+        let mut command = psyche(home, &gateway);
+        command.env("PSYCHE_ADVISORY", "off");
+        command.args(["advise", "forget", matter]).output().unwrap()
+    };
+    assert!(
+        forget(matter).status.success(),
+        "again, with the room closed"
+    );
+    let short = forget("move");
+    assert!(!short.status.success() && short.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&short.stderr).contains("no such question"));
     // Nobody writes withdrawn advice a second time.
     let output = ask();
     assert!(!output.status.success());
@@ -240,6 +252,10 @@ fn a_comparison_gives_one_model_the_cost_of_the_room_and_leaves_nothing_behind()
     };
     let output = compare("10");
     let [a, b, sum] = told(&output).try_into().unwrap();
+    assert_eq!(
+        (&a["comparable"], &sum["comparable"]),
+        (&json!(true), &json!(2))
+    );
     assert_eq!((&a["case"], &b["case"]), (&json!("a"), &json!("b")));
     for side in ["room", "alone"] {
         assert_eq!(a[side]["spent"]["tokens"], 300, "{side}");
@@ -267,8 +283,42 @@ fn a_comparison_gives_one_model_the_cost_of_the_room_and_leaves_nothing_behind()
     assert_eq!(own["evidence"].as_array().unwrap().len(), 2);
     assert!(!home.join("sessions").exists());
 
-    let stopped = compare("4");
-    assert!(!stopped.status.success());
-    assert!(String::from_utf8_lossy(&stopped.stderr).contains("limit of 4 calls"));
-    assert_eq!(gateway.requests().len(), 14);
+    // Not one call more than allowed, also in the middle of a round.
+    for (limit, sent) in [("4", 14), ("1", 15)] {
+        let stopped = compare(limit);
+        assert!(!stopped.status.success());
+        let why = format!("limit of {limit} calls");
+        assert!(String::from_utf8_lossy(&stopped.stderr).contains(&why));
+        assert_eq!(gateway.requests().len(), sent);
+    }
+    // The room would pay for a repeated case only once.
+    fs::write(
+        home.join("cases.json"),
+        json!([case("a"), case("a")]).to_string(),
+    )
+    .unwrap();
+    assert!(String::from_utf8_lossy(&compare("10").stderr).contains("the same id"));
+    assert_eq!(gateway.requests().len(), 15);
+}
+
+#[test]
+fn a_case_in_which_one_side_costs_far_more_is_shown_but_not_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let case = json!([{"id":"a","question":"Do we leave the old server?",
+        "evidence":[{"id":"contract","text":FEE},{"id":"load","text":LOAD}],
+        "expect":[{"id":"load","any":["40 requests"]}]}]);
+    fs::write(home.join("cases.json"), case.to_string()).unwrap();
+    let gateway = gateway(|name| if name == "space_alone" { 900 } else { 100 });
+    let mut command = psyche(home, &gateway);
+    let output = command.args(["advise", "pair", "cases.json"]).output();
+    let [case, sum] = told(&output.unwrap()).try_into().unwrap();
+    assert_eq!(case["alone_cost_share"], 3.0);
+    assert_eq!(case["comparable"], false);
+    assert_eq!(case["alone"]["spent"]["calls"], 1);
+    assert_eq!(
+        (&sum["comparable"], &sum["expected"]),
+        (&json!(0), &json!(0))
+    );
+    assert_eq!(sum["alone"]["missed"], 0);
 }

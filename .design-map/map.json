@@ -804,9 +804,9 @@
         576
       ],
       "proof": {
-        "commit": "dd762fd59050dd0e3ee4118cb1dc2c062b41dcfb",
+        "commit": "b97b69099f41dbdddc911506b29879a4e532835c",
         "checked_at": "2027-01-01",
-        "evidence": "Workspace: 3950 of 3951 passed, the T3 bridge test that is flaky under load then passed 5 of 5 alone. 34 fleet, 3 command, 5 PostgreSQL and 1 second-core tests cover every done_when line."
+        "evidence": "Workspace: 3950 of 3951 passed, the T3 bridge test that is flaky under load then passed 5 of 5 alone. 35 fleet, 3 command, 5 PostgreSQL and 1 second-core tests cover every done_when line."
       }
     },
     {

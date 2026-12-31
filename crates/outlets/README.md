@@ -62,7 +62,7 @@ The `projections` feature holds what the engines rebuild from the ledger.
   work and `Voice` for speaking.
 - [`delivery`](src/delivery.rs) hands over what is due, once. `Receipts` is
   the log of what went out, such as `psys_seat_pg::LedgerReceipts`. The clock and
-  the channels of [`psys-backend`](../backend/README.md) find what is due and can
+  the messengers of [`psys-backend`](../backend/README.md) find what is due and can
   carry it. Muting is the business of a device or messenger.
 - [`projection_test`](src/projection_test.rs) checks a seat and a store against
   one expected result.

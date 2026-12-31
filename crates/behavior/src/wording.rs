@@ -46,8 +46,8 @@ pub(crate) fn related(a: &str, b: &str) -> bool {
 
 /// Whether two promises name the same matter. The first line of each is the
 /// promise itself and the rest is what the person asked. A promise that names
-/// nothing, as in "I'll remind you at 3", repeats the other one in the same
-/// conversation. In another one, what the person asked decides.
+/// nothing, as in "I'll remind you at 3", stands for what the person asked. In
+/// the same conversation it repeats the other one unless both were asked for.
 pub(crate) fn restates(a: &str, b: &str, together: bool) -> bool {
     let matter = |text: &str| -> BTreeSet<String> {
         let words = text.to_lowercase();
@@ -58,13 +58,44 @@ pub(crate) fn restates(a: &str, b: &str, together: bool) -> bool {
             .map(str::to_owned)
             .collect()
     };
-    let shares = |a: &BTreeSet<String>, b: &BTreeSet<String>| a.intersection(b).next().is_some();
+    // Korean joins particles to a word, as in "회의" and "회의를".
+    let alike = |a: &String, b: &String| {
+        a == b
+            || (!a.is_ascii() && !b.is_ascii() && a.chars().count().min(b.chars().count()) > 1)
+                && (a.starts_with(b.as_str()) || b.starts_with(a.as_str()))
+    };
+    let within = |a: &BTreeSet<String>, b: &BTreeSet<String>| {
+        a.iter()
+            .all(|word| b.iter().any(|other| alike(word, other)))
+    };
+    // "Call Alice" and "call Bob" share a word and are two matters.
+    let same = |a: &BTreeSet<String>, b: &BTreeSet<String>| within(a, b) || within(b, a);
+    let asked = |text: &str| {
+        let words = text
+            .lines()
+            .skip(1)
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        let mut words = words.split(|c: char| !c.is_alphanumeric());
+        words.any(|w| {
+            [
+                "remind", "tell", "ping", "notify", "nudge", "wake", "message",
+            ]
+            .contains(&w)
+                || ["알려", "챙겨", "깨워", "리마인드", "말해"]
+                    .iter()
+                    .any(|k| w.starts_with(k))
+        })
+    };
     let first = |text: &str| matter(text.lines().next().unwrap_or_default());
     let (own, other) = (first(a), first(b));
     if own.is_empty() || other.is_empty() {
-        together || shares(&matter(a), &matter(b))
+        let (own, other) = (matter(a), matter(b));
+        let known = !own.is_empty() && !other.is_empty();
+        (together && !(asked(a) && asked(b))) || (together || known) && same(&own, &other)
     } else {
-        shares(&own, &other)
+        same(&own, &other)
     }
 }
 

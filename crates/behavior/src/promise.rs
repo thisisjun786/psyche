@@ -476,6 +476,95 @@ fn absolute(low: &str, now: At, offset: Option<i32>) -> Option<At> {
     u64::try_from(due - offset).ok().map(At)
 }
 
+/// A calendar date, a feast or a repetition. None of them is read here, and
+/// without it the time would fall on the wrong day.
+fn dated(low: &str) -> bool {
+    const MONTHS: [&str; 21] = [
+        "january",
+        "february",
+        "april",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+        "jan",
+        "feb",
+        "apr",
+        "jun",
+        "jul",
+        "aug",
+        "sep",
+        "sept",
+        "oct",
+        "nov",
+        "dec",
+    ];
+    const PHRASES: [&str; 29] = [
+        "day after",
+        "days after",
+        "week after",
+        "next week",
+        "next month",
+        "next year",
+        "from now",
+        "from today",
+        "from tomorrow",
+        "from monday",
+        "from friday",
+        "this week",
+        "this month",
+        "weekend",
+        "every ",
+        "on christmas",
+        "on new year",
+        "다음 주",
+        "다음주",
+        "다음 달",
+        "다음달",
+        "다음 날",
+        "다음날",
+        "글피",
+        "주말",
+        "매일",
+        "매주",
+        "매달",
+        "크리스마스에",
+    ];
+    if PHRASES.iter().any(|phrase| low.contains(phrase)) {
+        return true;
+    }
+    let words = low.split(|c: char| c.is_whitespace() || ",()!?".contains(c));
+    let words: Vec<_> = words
+        .map(|word| word.trim_end_matches('.'))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let number =
+        |word: Option<&&str>| word.is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit()));
+    let named = words.iter().enumerate().any(|(at, word)| {
+        let digits = word.trim_start_matches(|c: char| c.is_ascii_digit());
+        let counted = digits.len() < word.len();
+        MONTHS.contains(word)
+            // "May" and "march" are also ordinary words.
+            || (["may", "march", "mar"].contains(word)
+                && (number(words.get(at + 1)) || at > 0 && number(words.get(at - 1))))
+            // "5th", "1/5", "2027-01-05".
+            || (counted
+                && (["st", "nd", "rd", "th"].contains(&digits)
+                    || digits.strip_prefix(['/', '-']).is_some_and(|rest| {
+                        rest.starts_with(|c: char| c.is_ascii_digit())
+                    })))
+    });
+    // "1월 5일", with or without spaces.
+    let packed: Vec<char> = low.chars().filter(|c| !c.is_whitespace()).collect();
+    named
+        || packed
+            .windows(2)
+            .any(|pair| pair[0].is_ascii_digit() && ['월', '일'].contains(&pair[1]))
+}
+
 /// How many days ahead, `Some(None)` if no day is named, `None` if unclear.
 fn days(low: &str, today: i64) -> Option<Option<i64>> {
     const NAMES: [(&str, i64); 8] = [
@@ -498,6 +587,9 @@ fn days(low: &str, today: i64) -> Option<Option<i64>> {
         ("tuesday", "화요일"),
         ("wednesday", "수요일"),
     ];
+    if dated(low) {
+        return None;
+    }
     let mut found: Vec<i64> = vec![];
     for (name, ahead) in NAMES {
         if low.contains(name) {
@@ -664,6 +756,9 @@ mod tests {
             ("I'll check in in 10 minutes.", 10),
             ("10분 뒤에 안내 사항을 알려드릴게요.", 10),
             ("I'll remind you at 3pm.", 180),
+            ("I'll tell you whether it may rain at 3pm.", 180),
+            ("I'll send you the weekly report at 3pm.", 180),
+            ("다음 회의를 오후 3시에 알려줄게.", 180),
             ("I'll let you know at 15:30.", 210),
             ("I'll remind you at 3.", 180),
             ("I'll remind you tomorrow at 9am.", 21 * 60),
@@ -683,6 +778,30 @@ mod tests {
     }
 
     #[test]
+    fn two_matters_at_one_time_are_two_promises() {
+        for (answer, count) in [
+            (
+                "I'll remind you to call Alice in 20 minutes. I'll remind you to call Bob in 20 minutes.",
+                2,
+            ),
+            (
+                "I'll remind you to call Alice in 20 minutes. Yes, I'll remind you to call Alice in 20 minutes!",
+                1,
+            ),
+            ("20분 뒤에 회의를 알려줄게. 20분 뒤에 회의 알려줄게.", 1),
+        ] {
+            assert_eq!(spoken(answer, At(NOON), Some(0)).len(), count, "{answer}");
+        }
+        let same = |a: &str, b: &str| restates(a, b, true);
+        let plain = |asked: &str| format!("I'll remind you at 3.\n> {asked}");
+        let alice = plain("Remind me to call Alice at 3");
+        assert!(!same(&alice, &plain("Remind me to call Bob at 3")));
+        assert!(!same(&alice, &plain("Remind me to buy milk at 3")));
+        assert!(same(&alice, &plain("Thanks, sounds good")));
+        assert!(same(&alice, &plain("Remind me at 3")));
+    }
+
+    #[test]
     fn anything_less_clear_books_nothing() {
         for answer in [
             "I'll remind you later.",
@@ -696,6 +815,16 @@ mod tests {
             "She said \"I'll remind you in 20 minutes\".",
             "I'll remind you next Monday at 9am.",
             "I'll remind you tomorrow at 9.",
+            "I'll remind you on January 5 at 9am.",
+            "I'll remind you at 9am on 5 May.",
+            "I'll remind you on the 5th at 9am.",
+            "I'll remind you on 1/5 at 9am.",
+            "I'll remind you on 2027-01-05 at 09:30.",
+            "I'll remind you the day after tomorrow at 9am.",
+            "I'll remind you every day at 9am.",
+            "1월 5일 오전 9시에 알려드릴게요.",
+            "5일 오전 9시에 알려줄게.",
+            "다음 주에 오전 9시에 알려줄게.",
             "I'll tell you about 3 files.",
             "I'll give you 5 options.",
             "I'll not remind you in 20 minutes.",

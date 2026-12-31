@@ -35,14 +35,14 @@ pub fn receipts(db: &Sessions, parent: &SessionKey) -> Result<Vec<WorkerReceipt>
     let known: std::collections::HashSet<_> =
         db.list(&parent.owner)?.into_iter().map(|i| i.key).collect();
     WorkerReceipt::started(&items)
-        .map(|start| {
+        .map(|(seq, start)| {
             // A parent can stop before the worker's own session opens.
             let worker = if known.contains(&start.child) {
                 db.entries(&start.child)?.items
             } else {
                 Vec::new()
             };
-            Ok(WorkerReceipt::read(&items, start, &worker))
+            Ok(WorkerReceipt::read(&items, (seq, start), &worker))
         })
         .collect()
 }

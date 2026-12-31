@@ -97,12 +97,19 @@ impl Model for Script {
                         _ = cancel.cancelled() => return Err(ModelError::Cancelled),
                     }
                 }
-                if length == 1 {
+                let mut pieces = if length == 1 {
                     say(FACT.into())
                 } else {
                     let known = String::from_utf8_lossy(&wire.bytes).contains(FACT);
                     say(format!("{known}: {FACT}"))
-                }
+                };
+                // The first call reports 1, the next 2, and so on.
+                let usage = Usage {
+                    input: Some(length.div_ceil(2) as u64),
+                    ..Usage::default()
+                };
+                pieces.insert(0, Piece::Usage(usage));
+                pieces
             };
             Ok(Box::new(Reply(pieces.into_iter())) as Box<dyn Answering>)
         })
@@ -207,7 +214,7 @@ impl Scene {
     fn children(&self, parent: &str) -> Vec<SessionKey> {
         let items = self.items(parent);
         let starts = psys_runtime::WorkerReceipt::started(&items);
-        starts.map(|start| start.child.clone()).collect()
+        starts.map(|(_, start)| start.child.clone()).collect()
     }
 
     /// The result the parent's model read last.
@@ -276,14 +283,35 @@ async fn a_finished_child_goes_on_with_its_history_and_its_exact_prefix() {
         .collect();
     assert_eq!(ends, [1, 2, 3]);
 
-    // Each receipt counts only its own call.
+    // Each receipt tells only its own call, although the calls share an ID and
+    // their recorded starts are equal.
     let parent = scene.items("parent");
     let receipts: Vec<_> = psys_runtime::WorkerReceipt::started(&parent)
         .map(|start| psys_runtime::WorkerReceipt::read(&parent, start, &items))
         .collect();
-    assert_eq!(receipts.iter().map(|r| r.usage.calls).sum::<u64>(), 3);
+    let starts: Vec<_> = psys_runtime::WorkerReceipt::started(&parent)
+        .map(|(_, start)| start)
+        .collect();
+    assert_eq!(starts[0], starts[1]);
+    let tasks: Vec<_> = receipts
+        .iter()
+        .map(|r| r.spec.as_ref().unwrap().task.as_str())
+        .collect();
+    assert_eq!(
+        tasks,
+        [
+            "Measure the bridge",
+            "What did you measure?",
+            "Say it again"
+        ]
+    );
+    let again = format!("true: {FACT}");
+    let summaries: Vec<_> = receipts.iter().map(|r| r.summary.as_str()).collect();
+    assert_eq!(summaries, [FACT, &again, &again]);
+    // The script reports a different count for each of the worker's calls.
+    let inputs: Vec<_> = receipts.iter().map(|r| r.usage.input).collect();
+    assert_eq!(inputs, [1, 2, 3]);
     assert!(receipts.iter().all(|r| r.usage.calls == 1));
-    assert_eq!(receipts[0].summary, FACT);
 }
 
 #[tokio::test]

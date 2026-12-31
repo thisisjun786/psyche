@@ -141,22 +141,24 @@ pub(crate) fn find<'a>(parent: &'a [Item], who: &str) -> Vec<Served<'a>> {
 }
 
 impl WorkerReceipt {
-    /// The workers this session started, in start order. A continued worker
-    /// appears once for each call.
-    pub fn started(parent: &[Item]) -> impl Iterator<Item = &ChildStarted> {
+    /// The workers this session started, in start order, each with the sequence
+    /// of its start. A continued worker appears once for each call.
+    pub fn started(parent: &[Item]) -> impl Iterator<Item = (u64, &ChildStarted)> {
         parent.iter().filter_map(|item| match &item.event {
-            Entry::ChildStarted(start) => Some(start),
+            Entry::ChildStarted(start) => Some((item.seq, start)),
             _ => None,
         })
     }
 
-    /// `worker` holds the entries of the session named by `start.child`. It is
-    /// empty if the parent stopped before that session opened.
-    pub fn read(parent: &[Item], start: &ChildStarted, worker: &[Item]) -> Self {
-        // A later answer may reuse a settled call ID with another child.
+    /// Pass one pair from [`Self::started`]. `worker` holds the entries of the
+    /// session named by `start.child`. It is empty if the parent stopped before
+    /// that session opened.
+    pub fn read(parent: &[Item], (seq, start): (u64, &ChildStarted), worker: &[Item]) -> Self {
+        // A later answer may reuse a settled call ID, with another child or to
+        // continue this one. Only the sequence tells two equal starts apart.
         let at = parent
             .iter()
-            .position(|item| matches!(&item.event, Entry::ChildStarted(s) if s == start))
+            .position(|item| item.seq == seq)
             .unwrap_or(parent.len());
         let (before, after) = parent.split_at(at);
         let end = after
@@ -174,7 +176,7 @@ impl WorkerReceipt {
         let mut model = None;
         // A continued child records each call in the next run.
         let round = Self::started(before)
-            .filter(|earlier| earlier.child == start.child)
+            .filter(|(_, earlier)| earlier.child == start.child)
             .count() as u64;
         let run = worker.first().map(|item| item.run.0 + round);
         for (index, item) in worker.iter().enumerate() {

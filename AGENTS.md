@@ -25,6 +25,7 @@ Korean is allowed only in human-facing maps and decision records under `.design-
 | Built-in Psyche Core CLI, terminal, T3 and presets (`psyche`) | `apps/psyche-core/` |
 | Product declaration contract (`made_for`, agents, features) | `crates/contract/` |
 | Assembly any core can use: privacy exclusions, background supervision, engine rights, withdrawal | `crates/kit/` |
+| Scheduler clock, messenger channels, delivery ledger and approval relay | `crates/backend/` |
 | Second core that CI runs without Psyche Core | `crates/second-core/` |
 | Umbrella package `psyche-system`: core slot and all engines in one dependency | `crates/psyche-system/` |
 | Runtime orchestration, compaction and child sessions (Icarus) | `crates/runtime/`, `crates/loop/`, `crates/outlets/`, `crates/types/` |
@@ -51,7 +52,7 @@ During local iteration, stay fast with crate-scoped builds instead of rebuilding
 - Type-check a single crate: `cargo check -p <crate>`
 - Run unit tests for one crate: `cargo nextest run -p <crate>` (or `cargo test -p <crate>`)
 - Cache compilations locally when installed: `RUSTC_WRAPPER=sccache`
-- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 24 workspace crates and doctests.
+- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 25 workspace crates and doctests.
 
 See [current gaps](docs/development/not-running-yet.md) for builds and checks that do not run yet.
 

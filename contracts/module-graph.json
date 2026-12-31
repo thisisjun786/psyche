@@ -54,6 +54,9 @@
     },
     "assembly-kit": {
       "path": "crates/kit",
+      "additional_paths": [
+        "crates/backend"
+      ],
       "allowed_dev_dependencies": ["world-engine"],
       "allowed_dependencies": [
         "contracts",

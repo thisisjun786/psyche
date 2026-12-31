@@ -5,7 +5,8 @@ say about themselves and follows a harbour that changes whether or not anyone
 is talking. It exists to prove that a product can replace
 [Psyche Core](../../apps/psyche-core/README.md) and keep its safeguards.
 
-It uses the [assembly kit](../kit/README.md), the runtime and the contracts. Its
+It uses the [assembly kit](../kit/README.md), the
+[shared backend parts](../backend/README.md), the runtime and the contracts. Its
 memory ([`notebook`](src/notebook.rs)) and its world ([`tide`](src/tide.rs)) are its
 own engines, both required. It links none of the engines or the model
 gateway in this repository. The caller supplies a `Model`.
@@ -17,6 +18,7 @@ gateway in this repository. The caller supplies a `Model`.
 | An engine with a worker and a Plug | [`notebook.rs`](src/notebook.rs) |
 | Programs over the keeper's files, run in [its own worker](src/bin/harbour-worker.rs) | `Desk` in [`lib.rs`](src/lib.rs) |
 | An engine that follows a schedule | [`tide.rs`](src/tide.rs) |
+| A morning report through the [shared clock and messenger channels](../backend/README.md) | [`signals.rs`](src/signals.rs) |
 
 ## What the tests hold
 
@@ -30,6 +32,9 @@ gateway in this repository. The caller supplies a `Model`.
 - An external tool server from the kit is searched and used, but only after the
   keeper said yes to the call. The fixed part of each request stays the same.
 - A model's program filters the files with the kit alone and cannot write unasked.
+- A report that a crash interrupted arrives once, and a second product runs its
+  own routine and messenger on the same parts.
+- A question about one act reaches two screens, and ordinary file work asks none.
 - The source stays within 1,000 lines and names no part of Psyche Core.
 
 The tests script the model provider and read the exact bytes it would receive.

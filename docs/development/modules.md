@@ -42,7 +42,7 @@ The names are those of [Brand v1.1](../decisions/0012-pieria-moirai-cradle-and-m
 | Engines | `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`, `psys-storage`, `psys-method` | Contracts, never another engine or the runtime |
 | Runtime and adapters | `psys-runtime` with its helper crates, `psys-seat-pg`, `psys-recall-pg`, `psys-embed` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage |
 | Hub | `psys-model-relay` | Contracts and RIYA in `psys-model` |
-| Assembly | `psys-kit` | Contracts, the runtime and its helper crates. It names no engine |
+| Assembly | `psys-kit`, `psys-backend` | Contracts, the runtime and its helper crates. They name no engine. `psys-backend` uses only the contracts and `psys-permission` |
 | Applications | `psys`, `psys-second-core`, `psys-mind-cli` | Everything they assemble |
 | Umbrella | `psyche-system` | Contracts, the assembly kit, the runtime and every engine. It only re-exports them, and no other package uses it |
 
@@ -56,6 +56,7 @@ The **Core Slot** is the contract a product core implements to connect the engin
 | --- | --- | --- | --- | --- |
 | `psys` | [`apps/psyche-core/`](../../apps/psyche-core/README.md) | Psyche Core | AGPL-3.0-only | Built-in Psyche Core, which assembles the engines and provides `psyche`, its short name `psys` and `psyche-terminal` |
 | `psys-kit` | [`crates/kit/`](../../crates/kit/README.md) | Core Slot | AGPL-3.0-only | Assembly any core can use: privacy exclusions, background supervision, engine rights, withdrawal, memory actions and tool binding |
+| `psys-backend` | [`crates/backend/`](../../crates/backend/README.md) | Core Slot | AGPL-3.0-only | Parts any core can use in the background: a scheduler clock, a contract for messengers and mail with a delivery ledger, and an approval relay |
 | `psys-second-core` | [`crates/second-core/`](../../crates/second-core/README.md) | Core Slot | AGPL-3.0-only | A small product with its own memory and world. CI runs it without Psyche Core on disk |
 | `psyche-system` | [`crates/psyche-system/`](../../crates/psyche-system/README.md) | Core Slot | AGPL-3.0-only | One dependency for the core slot and all seven engines |
 | `psys-contract` | [`crates/contract/`](../../crates/contract/README.md) | Core Slot | AGPL-3.0-only | Product declarations including `made_for`, features, agents, world, texts and methods |

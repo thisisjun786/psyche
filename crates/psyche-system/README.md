@@ -13,7 +13,7 @@ psyche-system = "=0.0.1-alpha.1"
 
 | Module | Package | What it does |
 | --- | --- | --- |
-| `types`, `outlets`, `permission`, `contract`, `kit` | `psys-types`, `psys-outlets`, `psys-permission`, `psys-contract`, `psys-kit` | The **Core Slot**: shared data, Outlets and Plugs, permission checks, product declarations and the assembly kit |
+| `types`, `outlets`, `permission`, `contract`, `kit`, `backend` | `psys-types`, `psys-outlets`, `psys-permission`, `psys-contract`, `psys-kit`, `psys-backend` | The **Core Slot**: shared data, Outlets and Plugs, permission checks, product declarations, the assembly kit, and the shared clock, messenger channels and approval relay |
 | `icarus` | `psys-runtime` | **Icarus** runs sessions, model calls, tools and child sessions |
 | `record` | `psys-record` | The session journal that Icarus writes |
 | `pieria` | `psys-behavior` | **Lachesis** turns an agent's definition into instructions |

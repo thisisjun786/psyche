@@ -1033,6 +1033,8 @@ impl Habits {
             let current = |source| book.corrections.iter().any(|(_, _, from)| from == source);
             if hint.from.iter().all(current) {
                 let mut from = hint.from.clone();
+                // It leaves the conversation once the case changes.
+                from.push(record(*case));
                 from.extend(beside.clone());
                 notes.push(Note {
                     text: format!("{HINT}: {}", hint.text),

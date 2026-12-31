@@ -7,8 +7,13 @@ use std::collections::BTreeSet;
 
 /// Two corrections with the same key ask for the same thing. Word order,
 /// numbers, negation and inner capitals stay, because each can reverse it.
+/// With a quotation in it, every word may be meant literally, so nothing is
+/// dropped.
 pub(crate) fn key(change: &str) -> String {
     let text = change.trim().replace(['\u{2019}', '\u{2018}'], "'");
+    if quotes(&text) {
+        return text.split_whitespace().collect::<Vec<_>>().join(" ");
+    }
     let mut words: Vec<String> = after_no(&text)
         .split_whitespace()
         .filter_map(word)
@@ -41,6 +46,14 @@ pub(crate) fn related(a: &str, b: &str) -> bool {
 
 fn hangul(c: char) -> bool {
     ('\u{ac00}'..='\u{d7a3}').contains(&c)
+}
+
+/// An apostrophe inside or after a word, as in "don't", quotes nothing.
+fn quotes(text: &str) -> bool {
+    text.contains(['"', '\u{201c}', '\u{201d}', '`', '「', '『'])
+        || text
+            .split_whitespace()
+            .any(|word| word.trim_start_matches('(').starts_with('\''))
 }
 
 /// The word without the punctuation around it. A leading dot or a trailing
@@ -275,6 +288,12 @@ mod tests {
             ("Put totals before notes", "Put notes before totals"),
             ("Write NASA, not Nasa", "Write Nasa, not NASA"),
             ("Round to 2 digits", "Round to 3 digits"),
+            ("Translate 'a' as 'one'", "Translate 'the' as 'one'"),
+            (
+                "Write \u{2018}the\u{2019} here",
+                "Write \u{2018}a\u{2019} here",
+            ),
+            ("Answer \"Yes, please\"", "Answer \"Yes\""),
             ("Edit .env", "Edit env"),
             ("이모지 써줘", "이모지 쓰지 마"),
             ("표로 정리해줘", "글로 정리해줘"),

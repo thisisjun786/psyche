@@ -517,6 +517,14 @@ fn a_learner_works_after_the_turn_and_only_prepares_the_next_one() {
             .find(|n| n.text.contains("summary before"))
             .unwrap();
         assert!(hint.from.contains(&line("one/0")) && hint.from.contains(&line("one/1")));
+        let cases = |notes: &[Note]| -> Vec<_> {
+            let from = notes.iter().map(|n| {
+                let mut rows = n.from.iter().filter(|s| s.id.starts_with("record:"));
+                rows.next().unwrap().clone()
+            });
+            from.collect()
+        };
+        let delivered = cases(&next);
         // The person's own words come last, where they weigh most.
         assert!(next[1].text.contains("use commas"));
 
@@ -530,6 +538,9 @@ fn a_learner_works_after_the_turn_and_only_prepares_the_next_one() {
             let notes = here.notes("Sum this").await;
             let found = notes.iter().any(|n| n.text.contains("summary before"));
             assert_eq!(found, hinted, "{task} {case}");
+            // The notes already delivered fell with their case.
+            let fallen = desk.seat.fallen(&delivered).await.unwrap();
+            assert_eq!(fallen, delivered);
         }
 
         // A hint leaves with the correction it was made from.

@@ -7,6 +7,7 @@ use crate::{
     files::Files,
     menu::Menu,
     panel,
+    picker::{Act, Kind, Picker, Source},
     session::{Next, Reply, Session},
     sessions::{self, Recent},
     style::{Ink, Line, Theme, keys},
@@ -78,6 +79,8 @@ pub struct Screen {
     pub board_scroll: usize,
     pub regions: Regions,
     pub menu: Menu,
+    /// The open sheet. It has the keys until Enter or Esc.
+    pub picker: Option<Picker>,
     /// Work for the core's offline commands, taken by the main loop.
     pub job: Option<Job>,
     /// A line that looked like a mistyped command. Enter again sends it.
@@ -243,7 +246,9 @@ impl Screen {
             badges.push(Line::new(Ink::Accent, format!("agents {agents}")));
         }
         // What the person can do now stands at the end.
-        let hint = if s.stopping.is_some() {
+        let hint = if self.picker.is_some() && s.run.is_none() {
+            keys(&[("esc", "close")], usize::MAX)
+        } else if s.stopping.is_some() {
             Line::new(Ink::Waiting, "Stopping...")
         } else if s.waiting() {
             Line::new(Ink::Waiting, "Waiting...")
@@ -349,7 +354,7 @@ impl Screen {
                 rows.push(workers);
                 free -= 1;
             }
-            let engines = if self.debug {
+            let engines = if self.debug && self.picker.is_none() {
                 panel::brief(&self.session, cols)
             } else {
                 vec![]
@@ -408,11 +413,90 @@ impl Screen {
         self.regions.board = bottom;
     }
 
+    /// Let the open sheet act on what it shows.
+    fn with_picker<T>(&mut self, act: impl FnOnce(&mut Picker, &Source) -> T) -> Option<T> {
+        let mut picker = self.picker.take()?;
+        let session = &self.session;
+        let source = Source {
+            model: session.model.as_deref(),
+            effort: session.effort.as_deref(),
+            routes: session.routes.as_deref(),
+            sessions: &self.recent,
+            session: &session.name,
+            skills: session.skills.as_deref().unwrap_or_default(),
+            learning: session.learning_skills(),
+        };
+        let done = act(&mut picker, &source);
+        self.picker = Some(picker);
+        Some(done)
+    }
+
+    fn open_picker(&mut self, kind: Kind) -> Outcome {
+        self.in_files = false;
+        self.picker = Some(Picker::new(kind));
+        let request = match kind {
+            Kind::Model => {
+                self.session.wants_models = true;
+                None
+            }
+            Kind::Skill => self.session.learn_skills(),
+            Kind::Effort | Kind::Session => None,
+        };
+        request.map_or(Outcome::Done, Outcome::Sent)
+    }
+
+    /// The sheet stays open while nothing could be applied.
+    fn decided(&mut self, act: Act) -> Option<Request> {
+        let request = match act {
+            Act::Stay => return None,
+            Act::Close => {
+                self.picker = None;
+                return None;
+            }
+            Act::Change { model, effort } => self.session.change_model(model, effort),
+            Act::Open(id) => self.resume(id),
+            Act::Skill(name) if self.session.run.is_none() => {
+                self.session.workflow(&format!("/skill {name}"))
+            }
+            Act::Skill(_) => None,
+        };
+        if request.is_some() {
+            self.picker = None;
+        } else if let Some(picker) = &mut self.picker {
+            picker.note = Some(if self.session.run.is_some() {
+                "Stop the work first, with Ctrl+C."
+            } else {
+                "Not ready yet. Try again in a moment."
+            });
+        }
+        request
+    }
+
+    /// Ctrl+C. Stopping work comes before anything on the screen.
+    pub fn interrupt(&mut self) -> Option<Request> {
+        if self.picker.is_some() && self.session.run.is_none() {
+            self.picker = None;
+            return None;
+        }
+        self.session.stop_or_close()
+    }
+
+    pub fn click(&mut self, column: usize, row: usize) {
+        if self.session.question().is_none() && column < self.regions.split {
+            self.with_picker(|picker, _| picker.click(column, row));
+        }
+    }
+
     /// Move only what is under the pointer.
     pub fn wheel(&mut self, column: usize, row: usize, up: bool) {
         let Regions {
             rows, split, board, ..
         } = self.regions;
+        let sheet = self.picker.as_ref().is_some_and(|p| p.covers(row));
+        if sheet && self.session.question().is_none() && column < split {
+            self.with_picker(|picker, source| picker.wheel(column, row, up, source));
+            return;
+        }
         let by = |at: usize, back: bool| {
             if back {
                 at.saturating_sub(NOTCH)
@@ -510,7 +594,8 @@ impl Screen {
         // The composer ends above this row. The status always has the last one.
         let mut bottom = height - 1;
         let choices = self.choices();
-        let open = !self.in_files && self.menu.open(self.editor.text(), &choices);
+        let open =
+            !self.in_files && self.picker.is_none() && self.menu.open(self.editor.text(), &choices);
         if opening {
             let jobs = self.recent.len().min(3);
             let list = if jobs > 0 { jobs + 1 } else { 0 };
@@ -548,8 +633,15 @@ impl Screen {
         // The menu goes below a centered composer, and above one at the bottom,
         // where the conversation moves up for it.
         let (above, below) = (bottom - count, height - 1 - bottom);
-        let under = opening && below >= MENU_BELOW;
-        let menu = if open {
+        let under = opening && below >= MENU_BELOW && self.picker.is_none();
+        // One row of the conversation stays in sight, and one apart from it.
+        let room = above.saturating_sub(if opening { 0 } else { 2 });
+        let sheet = self.with_picker(|picker, source| picker.rows(source, area, room));
+        let mut filter = None;
+        let menu = if let Some(sheet) = sheet {
+            filter = Some(sheet.cursor);
+            sheet.rows
+        } else if open {
             let room = if under { below } else { above };
             self.menu.rows(&choices, area, room)
         } else {
@@ -560,9 +652,11 @@ impl Screen {
             // The conversation keeps at least half of what is left.
             let room = frame.split.saturating_sub(MARGIN * 2);
             let extras = self.above_composer(room, start / 2, wide);
+            // The sheet has its own heading. One free row sets it apart.
+            let apart = usize::from(self.picker.is_some() && !extras.is_empty());
             // One free row keeps the text apart from whatever stands below it. A
             // window too short for both keeps a row of text above the composer.
-            let end = start - extras.len();
+            let end = start.saturating_sub(extras.len() + apart);
             let least = if menu.is_empty() && extras.is_empty() {
                 2
             } else {
@@ -578,6 +672,12 @@ impl Screen {
             // Never show half a logo or half a list of sessions beside it.
             let covered = if under { bottom..height - 1 } else { 0..above };
             frame.rows[covered].fill_with(Row::default);
+            if self.picker.is_some() {
+                frame.rows[bottom..height - 1].fill_with(Row::default);
+            }
+        }
+        if let Some(picker) = &mut self.picker {
+            picker.place(x, start, menu.len());
         }
         for (row, line) in frame.rows[start..].iter_mut().zip(menu) {
             row.left = line;
@@ -599,9 +699,12 @@ impl Screen {
         let status = &mut frame.rows[height - 1];
         status.x = MARGIN;
         status.left = self.status(frame.split - MARGIN * 2);
-        if !self.in_files {
-            frame.cursor = Some((x + 2 + column, bottom - count + cursor - first));
-        }
+        frame.cursor = match filter {
+            // The sheet has the keys. Without a filter there is nothing to type.
+            Some(place) => place.map(|(column, row)| (x + column, start + row)),
+            None if self.in_files => None,
+            None => Some((x + 2 + column, bottom - count + cursor - first)),
+        };
         if wide {
             self.side_panel(&mut frame, cols, height);
         }
@@ -631,30 +734,22 @@ impl Screen {
 
     /// `fresh` says that the list was read for this line.
     fn resume_listed(&mut self, text: &str, wanted: &str, fresh: bool) -> Outcome {
-        let others = self.recent.iter().any(|s| s.id != self.session.name);
+        if wanted.is_empty() {
+            self.job = Some(Job::Sessions { print: false });
+            return self.open_picker(Kind::Session);
+        }
         let found = self.find(wanted);
         if let [one] = found[..] {
             let id = one.id.clone();
             return self.resume(id).into();
         }
         let none = found.is_empty();
-        if wanted.is_empty() {
-            self.job = (!fresh).then_some(Job::Sessions { print: false });
-            if others {
-                // The menu lists them.
-                self.editor.set("/resume ");
-                self.menu.show();
-                return Outcome::Kept;
-            }
-        }
         if none && !fresh {
             self.job = Some(Job::Sessions { print: false });
             self.lookup = Some(text.into());
             return Outcome::Kept;
         }
-        self.notice(if wanted.is_empty() {
-            "No earlier conversations yet.".into()
-        } else if none {
+        self.notice(if none {
             format!("No conversation matches {wanted}. Use /sessions to list them.")
         } else {
             format!("More than one conversation matches {wanted}. Use /sessions to see their IDs.")
@@ -742,7 +837,8 @@ impl Screen {
             }
             Enter if !ctrl => {
                 let choice = self.menu.choice(&choices)?;
-                let typed = self.editor.text() == choice.fill;
+                let typed =
+                    self.editor.text() == choice.fill || commands::opens_sheet(&choice.fill);
                 if choice.more && (choice.needs || !typed) {
                     self.editor.set(&format!("{} ", choice.fill));
                     return Some(self.session_skills());
@@ -888,12 +984,14 @@ impl Screen {
                 self.board_scroll = 0;
                 Outcome::Done
             }
+            "/model" if args.is_empty() => self.open_picker(Kind::Model),
+            "/effort" if args.is_empty() => self.open_picker(Kind::Effort),
+            "/skill" if args.is_empty() => self.open_picker(Kind::Skill),
             "/interrupt" => self.session.submit(args, When::Interrupt).into(),
             "/follow" => self.session.submit(args, When::Follow).into(),
             name => {
                 let show = match name {
                     "/status" => Some(Reply::Status),
-                    "/model" | "/effort" if args.is_empty() => Some(Reply::Model),
                     "/history" => Some(Reply::History),
                     "/rules" | "/rule" | "/correct" | "/case" | "/contacts" | "/undecided"
                     | "/decide" => Some(Reply::Whole),
@@ -948,6 +1046,10 @@ impl Screen {
     }
 
     pub fn paste(&mut self, text: &str) {
+        if self.session.question().is_none() && self.picker.is_some() {
+            self.with_picker(|picker, _| picker.paste(text));
+            return;
+        }
         let editor = match self.session.question() {
             Some(question) => question.note(),
             None if !self.in_files => Some(&mut self.editor),
@@ -970,6 +1072,9 @@ impl Screen {
                 return None;
             }
             return self.session.answer(key.code);
+        }
+        if let Some(act) = self.with_picker(|picker, source| picker.key(key, source)) {
+            return self.decided(act);
         }
         if ctrl && key.code == Char('d') && self.session.run.is_none() {
             return self.session.stop_or_close();
@@ -2055,12 +2160,11 @@ mod tests {
         screen.key(ctrl('p'), 100, 24);
         press(&mut screen, KeyCode::Tab);
         assert_eq!(screen.editor.text(), "/effort ");
-        // Nothing is chosen yet, so Enter shows the current setting.
+        // Nothing is chosen yet, so Enter opens the sheet.
         assert!(!shown(&mut screen, 100, 24).contains('\u{276f}'));
-        assert!(matches!(
-            press(&mut screen, KeyCode::Enter),
-            Some(Request::Status { .. })
-        ));
+        assert!(press(&mut screen, KeyCode::Enter).is_none());
+        assert!(shown(&mut screen, 100, 24).contains("E F F O R T"));
+        press(&mut screen, KeyCode::Esc);
         typed(&mut screen, "/effort h");
         assert!(matches!(press(&mut screen, KeyCode::Enter),
             Some(Request::ChangeModel { model: None, effort: Some(e), .. }) if e == "high"));
@@ -2266,7 +2370,7 @@ mod tests {
         // Alone it lists them to choose from.
         assert!(enter(&mut screen, "/resume").is_none());
         assert_eq!(screen.job, Some(Job::Sessions { print: false }));
-        assert!(shown(&mut screen, 100, 24).contains("\u{276f} Plum jam"));
+        assert!(shown(&mut screen, 100, 24).contains("\u{25cf} Plum jam"));
         press(&mut screen, KeyCode::Down);
         assert!(press(&mut screen, KeyCode::Enter).is_some());
         assert_eq!(target(&screen).as_deref(), Some("s8"));
@@ -2292,8 +2396,7 @@ mod tests {
         let mut screen = ready();
         assert!(enter(&mut screen, "/resume").is_none());
         assert!(screen.finished(list(&[session(1, "later")])).is_none());
-        assert_eq!(screen.editor.text(), "/resume ");
-        assert!(shown(&mut screen, 100, 24).contains("\u{276f} later"));
+        assert!(shown(&mut screen, 100, 24).contains("\u{25cf} later"));
 
         let mut screen = ready();
         assert!(enter(&mut screen, "/resume other").is_none());
@@ -2370,6 +2473,424 @@ mod tests {
         let ask = enter(&mut screen, "/skills").unwrap();
         screen.session.receive(skills(ask.id())).unwrap();
         assert!(!screen.session.log.empty());
+    }
+
+    fn routes(id: u64) -> serde_json::Value {
+        use serde_json::json;
+        let model =
+            |id: &str, efforts: &[&str]| json!({"id":id,"window":272_000,"efforts":efforts});
+        let all = ["minimal", "low", "medium", "high", "xhigh", "max"];
+        json!({"type":"models","id":id,"routes":[
+            {"name":"ChatGPT subscription","accounts":["work"],"active":true,"source":"listed","models":[
+                model("plum-3", &all), model("plum-2", &all), model("plum-mini", &["low","medium"])]},
+            {"name":"Claude subscription","active":false,"source":"unlisted",
+             "setting":"PSYCHE_GATEWAY=claude-subscription","models":[]}]})
+    }
+
+    /// The model sheet over a short conversation, with its list.
+    fn choosing() -> Screen {
+        let mut screen = ready();
+        screen.session.log.notice("Hello");
+        screen.session.model = Some("plum-2".into());
+        screen.session.effort = Some("low".into());
+        assert!(enter(&mut screen, "/model").is_none());
+        assert!(screen.editor.text().is_empty());
+        assert!(shown(&mut screen, 100, 24).contains("Asking for the other models"));
+        let ask = screen.session.upkeep(false).unwrap();
+        assert!(matches!(ask, Request::Models { .. }));
+        assert!(screen.session.upkeep(false).is_none());
+        tell(&mut screen, routes(ask.id()));
+        screen
+    }
+
+    #[test]
+    fn the_model_sheet_filters_and_applies_a_model_with_its_effort_at_once() {
+        let mut screen = choosing();
+        let page = shown(&mut screen, 100, 24);
+        for text in [
+            "M O D E L",
+            " plum-2 \u{b7} low ",
+            "ChatGPT subscription \u{b7} work",
+            "\u{258e} \u{25cf} plum-2",
+            "\u{2713} current",
+            "needs PSYCHE_GATEWAY=claude-subscription",
+            "\u{25cc}\u{2501}\u{2501}\u{2501}",
+            "low  Quick answers",
+        ] {
+            assert!(page.contains(text), "{text}: {page}");
+        }
+        // The other subscription cannot be selected.
+        for expected in ["plum-mini", "plum-3", "plum-2"] {
+            press(&mut screen, KeyCode::Down);
+            let page = shown(&mut screen, 100, 24);
+            assert!(page.contains(&format!("\u{25cf} {expected}")), "{page}");
+        }
+        // Every word counts, also of the provider.
+        typed(&mut screen, "chatgpt 3");
+        let page = shown(&mut screen, 100, 24);
+        assert!(page.contains("\u{25cf} plum-3") && !page.contains("plum-mini"));
+        press(&mut screen, KeyCode::Right);
+        press(&mut screen, KeyCode::Right);
+        assert!(screen.editor.text().is_empty());
+        let change = press(&mut screen, KeyCode::Enter).unwrap();
+        assert!(
+            matches!(&change, Request::ChangeModel { model: Some(m), effort: Some(e), .. }
+            if m == "plum-3" && e == "high")
+        );
+        assert!(screen.picker.is_none());
+        // Only the core's answer changes the screen.
+        assert!(screen.status(100).text().contains("plum-2 low"));
+        let changed = Event::ModelChanged {
+            id: change.id(),
+            model: "plum-3".into(),
+            effort: Some("high".into()),
+            window: None,
+        };
+        screen.session.receive(changed).unwrap();
+        assert!(screen.status(100).text().contains("plum-3 high"));
+        assert!(shown(&mut screen, 160, 24).contains("plum-3  high effort"));
+    }
+
+    #[test]
+    fn a_direct_argument_skips_the_sheets_and_escape_changes_nothing() {
+        let mut screen = ready();
+        assert!(matches!(enter(&mut screen, "/model foo"),
+            Some(Request::ChangeModel { model: Some(m), effort: None, .. }) if m == "foo"));
+        assert!(matches!(enter(&mut screen, "/effort high"),
+            Some(Request::ChangeModel { model: None, effort: Some(e), .. }) if e == "high"));
+        assert!(screen.picker.is_none());
+        for command in ["/model", "/effort", "/resume", "/skill"] {
+            let mut screen = choosing();
+            press(&mut screen, KeyCode::Esc);
+            let before = shown(&mut screen, 100, 24);
+            enter(&mut screen, command);
+            for key in [KeyCode::Right, KeyCode::Up, KeyCode::Char('z')] {
+                assert!(press(&mut screen, key).is_none());
+            }
+            assert!(screen.picker.is_some(), "{command}");
+            press(&mut screen, KeyCode::Esc);
+            assert!(screen.picker.is_none());
+            assert_eq!(shown(&mut screen, 100, 24), before);
+            assert_eq!(screen.session.model.as_deref(), Some("plum-2"));
+            assert_eq!(screen.session.effort.as_deref(), Some("low"));
+        }
+        // Applying what is already in use asks for nothing.
+        let mut screen = choosing();
+        assert!(press(&mut screen, KeyCode::Enter).is_none());
+        assert!(screen.picker.is_none());
+    }
+
+    #[test]
+    fn a_name_outside_the_list_can_be_typed_and_a_refused_list_does_not_block_it() {
+        let mut screen = choosing();
+        typed(&mut screen, "team/plum");
+        assert!(shown(&mut screen, 100, 24).contains("use this ID as typed"));
+        assert!(matches!(press(&mut screen, KeyCode::Enter),
+            Some(Request::ChangeModel { model: Some(m), .. }) if m == "team/plum"));
+        let mut screen = ready();
+        screen.session.model = Some("plum-2".into());
+        enter(&mut screen, "/model");
+        let ask = screen.session.upkeep(false).unwrap();
+        tell(
+            &mut screen,
+            serde_json::json!({"type":"error","id":ask.id(),"run":null,"code":"invalid","cause":"No list"}),
+        );
+        assert!(screen.session.log.empty());
+        screen.paste("plum-9\nsecond line");
+        assert!(matches!(press(&mut screen, KeyCode::Enter),
+            Some(Request::ChangeModel { model: Some(m), .. }) if m == "plum-9"));
+    }
+
+    #[test]
+    fn a_new_effort_keeps_a_model_that_the_last_list_lacks() {
+        let mut screen = choosing();
+        press(&mut screen, KeyCode::Esc);
+        // As after `/model team/plum`. The list on hand is older.
+        screen.session.model = Some("team/plum".into());
+        enter(&mut screen, "/model");
+        let page = shown(&mut screen, 100, 24);
+        assert!(page.contains("\u{25cf} team/plum") && page.contains("\u{2713} current"));
+        press(&mut screen, KeyCode::Right);
+        assert!(matches!(press(&mut screen, KeyCode::Enter),
+            Some(Request::ChangeModel { model, .. }) if model.as_deref().is_none_or(|m| m == "team/plum")));
+    }
+
+    #[test]
+    fn the_menu_leaves_room_for_the_name_of_a_new_session() {
+        let mut screen = ready();
+        typed(&mut screen, "/ope");
+        assert!(press(&mut screen, KeyCode::Enter).is_none());
+        assert_eq!(screen.editor.text(), "/open ");
+        assert!(screen.picker.is_none());
+    }
+
+    #[test]
+    fn the_wheel_moves_the_sheet_only_while_the_pointer_is_on_it() {
+        let mut screen = choosing();
+        let page = shown(&mut screen, 100, 24);
+        let row = |text: &str| page.lines().position(|line| line.contains(text)).unwrap();
+        for away in [row("Send a message"), 23, row("Hello")] {
+            screen.wheel(5, away, false);
+            assert!(shown(&mut screen, 100, 24).contains("\u{25cf} plum-2"));
+        }
+        screen.wheel(5, row("plum-3"), false);
+        assert!(shown(&mut screen, 100, 24).contains("\u{25cf} plum-mini"));
+    }
+
+    #[test]
+    fn the_dial_offers_only_what_the_selected_model_takes() {
+        let mut screen = choosing();
+        typed(&mut screen, "mini");
+        for _ in 0..6 {
+            press(&mut screen, KeyCode::Right);
+        }
+        assert!(shown(&mut screen, 100, 24).contains("medium  Balances"));
+        assert!(matches!(press(&mut screen, KeyCode::Enter),
+            Some(Request::ChangeModel { effort: Some(e), .. }) if e == "medium"));
+        // Tab gives the arrows and numbers to the dial, and back.
+        let mut screen = choosing();
+        press(&mut screen, KeyCode::Tab);
+        press(&mut screen, KeyCode::Char('5'));
+        let page = shown(&mut screen, 100, 24);
+        assert!(page.contains("\u{258e} E F F O R T") && page.contains("xhigh  Thinks"));
+        assert!(page.contains("\u{25cf} plum-2"));
+        press(&mut screen, KeyCode::Down);
+        press(&mut screen, KeyCode::Tab);
+        press(&mut screen, KeyCode::Down);
+        assert!(shown(&mut screen, 100, 24).contains("\u{25cf} plum-mini"));
+    }
+
+    #[test]
+    fn the_effort_sheet_moves_with_keys_wheel_and_click() {
+        let mut screen = ready();
+        screen.session.log.notice("Hello");
+        screen.session.model = Some("plum-2".into());
+        enter(&mut screen, "/effort");
+        let page = shown(&mut screen, 100, 24);
+        for text in [
+            "plum-2 \u{b7} default",
+            "default \u{2713}",
+            "xhigh",
+            "1-5 jump",
+        ] {
+            assert!(page.contains(text), "{text}: {page}");
+        }
+        // There is no text to type here, so no cursor.
+        assert_eq!(screen.frame(100, 24).cursor, None);
+        let level = |screen: &mut Screen| {
+            let frame = screen.frame(100, 24);
+            let row = frame
+                .rows
+                .iter()
+                .find(|r| r.left.text().starts_with('\u{258e}'));
+            let row = row.unwrap().left.text().to_owned();
+            row.split_whitespace().nth(1).unwrap().to_owned()
+        };
+        for (key, expected) in [
+            (KeyCode::Left, "default"),
+            (KeyCode::Right, "low"),
+            (KeyCode::Up, "medium"),
+            (KeyCode::Char('4'), "high"),
+            (KeyCode::Char('9'), "high"),
+            (KeyCode::End, "xhigh"),
+            (KeyCode::Right, "xhigh"),
+            (KeyCode::Down, "high"),
+        ] {
+            assert!(press(&mut screen, key).is_none());
+            assert_eq!(level(&mut screen), expected, "{key:?}");
+        }
+        let frame = screen.frame(100, 24);
+        let names = frame
+            .rows
+            .iter()
+            .position(|r| r.left.text().contains("medium  "));
+        let names = names.unwrap();
+        let text = frame.rows[names].left.text();
+        let column = width(&text[..text.find("low").unwrap()]);
+        screen.wheel(column, names, true);
+        assert_eq!(level(&mut screen), "xhigh");
+        screen.click(column, names);
+        assert_eq!(level(&mut screen), "low");
+        assert!(matches!(press(&mut screen, KeyCode::Enter),
+            Some(Request::ChangeModel { model: None, effort: Some(e), .. }) if e == "low"));
+        // An unusual setting in use keeps its place on the gauge.
+        screen.session.effort = Some("max".into());
+        enter(&mut screen, "/effort");
+        assert_eq!(level(&mut screen), "max");
+    }
+
+    #[test]
+    fn the_session_sheet_finds_opens_and_marks_the_open_one() {
+        let mut screen = ready();
+        let session = |id: &str, about: &str, here: bool| Recent {
+            about: Some(about.into()),
+            folder: Some("/work/orchard".into()),
+            here,
+            ..recent(id)
+        };
+        screen.recent = vec![
+            session("current", "Now", true),
+            session("s8", "Bread", true),
+            session("s9", "Plum jam", false),
+        ];
+        enter(&mut screen, "/resume");
+        let page = shown(&mut screen, 100, 24);
+        for text in [
+            "S E S S I O N",
+            "This folder",
+            "Other folders",
+            "in orchard",
+        ] {
+            assert!(page.contains(text), "{text}: {page}");
+        }
+        let open = page.lines().find(|row| row.contains("Now")).unwrap();
+        assert!(open.contains("\u{2713} current"));
+        // The wheel stops at the end instead of starting over.
+        let row = page.lines().position(|row| row.contains("Bread")).unwrap();
+        for _ in 0..9 {
+            screen.wheel(5, row, false);
+        }
+        assert!(shown(&mut screen, 100, 24).contains("\u{25cf} Plum jam"));
+        screen.click(5, row);
+        assert!(shown(&mut screen, 100, 24).contains("\u{25cf} Bread"));
+        typed(&mut screen, "xq");
+        assert!(shown(&mut screen, 100, 24).contains("Nothing matches."));
+        assert!(press(&mut screen, KeyCode::Enter).is_none());
+        press(&mut screen, KeyCode::Backspace);
+        press(&mut screen, KeyCode::Backspace);
+        typed(&mut screen, "JAM");
+        assert!(press(&mut screen, KeyCode::Enter).is_some());
+        assert!(matches!(&screen.session.close,
+            Close::Pending { next: Next::Open(id), .. } if id == "s9"));
+    }
+
+    #[test]
+    fn the_skill_sheet_waits_for_the_names_and_gives_the_chosen_one() {
+        let mut screen = ready();
+        let ask = enter(&mut screen, "/skill").unwrap();
+        assert!(matches!(ask, Request::Skills { .. }));
+        assert!(shown(&mut screen, 100, 24).contains("Asking for the skills"));
+        tell(
+            &mut screen,
+            serde_json::json!({"type":"skills","id":ask.id(),"skipped":0,"skills":[
+                {"name":"aim","about":"Find the goal","project":false},
+                {"name":"tdd","about":"Test first","project":true}]}),
+        );
+        let page = shown(&mut screen, 100, 24);
+        assert!(page.contains("\u{25cf} tdd") && page.contains("This project"));
+        typed(&mut screen, "goal");
+        assert!(matches!(press(&mut screen, KeyCode::Enter),
+            Some(Request::UseSkill { skill, text: None, .. }) if skill == "aim"));
+    }
+
+    #[test]
+    fn a_sheet_waits_behind_a_question_and_work_must_stop_before_a_change() {
+        use serde_json::json;
+        let mut screen = busy();
+        screen.session.model = Some("plum-2".into());
+        enter(&mut screen, "/model");
+        press(&mut screen, KeyCode::Right);
+        assert!(press(&mut screen, KeyCode::Enter).is_none());
+        assert!(shown(&mut screen, 100, 24).contains("Stop the work first"));
+        tell(
+            &mut screen,
+            json!({"type":"permission","run":"r","seq":9,"proposed":8,"act":1,"revision":1,
+                "permission":"p","call":"c","tool":"shell","arguments":"echo","reason":"permission"}),
+        );
+        assert!(!shown(&mut screen, 100, 24).contains("M O D E L"));
+        assert!(matches!(
+            press(&mut screen, KeyCode::Enter),
+            Some(Request::Decision { allow: false, .. })
+        ));
+        assert!(shown(&mut screen, 100, 24).contains("M O D E L"));
+        // Stopping comes before closing the sheet.
+        assert!(matches!(screen.interrupt(), Some(Request::Stop { .. })));
+        tell(&mut screen, json!({"type":"stopped","seq":40,"run":"r"}));
+        assert!(screen.interrupt().is_none() && screen.picker.is_none());
+        assert!(matches!(screen.interrupt(), Some(Request::Close { .. })));
+    }
+
+    #[test]
+    fn every_sheet_fits_every_window_and_keeps_one_selection_in_sight() {
+        use serde_json::json;
+        let long = "\u{d55c}\u{ae00} plum ".repeat(30);
+        for talking in [false, true] {
+            for (cols, height) in [
+                (140, 40),
+                (160, 24),
+                (80, 24),
+                (100, 24),
+                (60, 12),
+                (38, 9),
+                (24, 6),
+                (12, 4),
+                (10, 3),
+            ] {
+                let mut screen = choosing();
+                if !talking {
+                    screen.session.log = crate::transcript::Transcript::default();
+                }
+                screen.recent = (0..40)
+                    .map(|n| Recent {
+                        about: Some(format!("{n} {long}")),
+                        here: n < 20,
+                        ..recent(&format!("job{n}"))
+                    })
+                    .collect();
+                tell(
+                    &mut screen,
+                    json!({"type":"skills","id":90,"skipped":0,"skills":(0..40).map(|n|
+                        json!({"name":format!("skill-{n}"),"about":long,"project":n < 3})).collect::<Vec<_>>()}),
+                );
+                for command in ["/model", "/effort", "/resume", "/skill"] {
+                    screen.picker = None;
+                    enter(&mut screen, command);
+                    for key in [
+                        KeyCode::Down,
+                        KeyCode::PageDown,
+                        KeyCode::PageDown,
+                        KeyCode::End,
+                        KeyCode::PageUp,
+                        KeyCode::Up,
+                        KeyCode::Home,
+                        KeyCode::Tab,
+                    ] {
+                        press(&mut screen, key);
+                        let frame = screen.frame(cols, height);
+                        let rows = painted(&frame, cols);
+                        let rail = |row: &&Row| row.left.text().starts_with('\u{258e}');
+                        let marked = frame.rows.iter().filter(rail).count();
+                        assert!(
+                            marked >= 1 || height <= 4,
+                            "{command} {cols}x{height} {key:?}: {rows:#?}"
+                        );
+                        if let Some((x, y)) = frame.cursor {
+                            assert!(x < frame.split && y < height, "{command} {cols}x{height}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn without_colors_the_sheet_still_tells_its_parts_apart() {
+        let mut screen = choosing();
+        press(&mut screen, KeyCode::Down);
+        let frame = screen.frame(80, 24);
+        let mut out = Vec::new();
+        frame.draw(&Frame::default(), None, &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            !text.contains("\x1b[38") && !text.contains("\x1b[48") && !text.contains("\x1b[1m")
+        );
+        for mark in [
+            "\u{258e} \u{25cf} plum-mini",
+            "\u{2713} current",
+            "\u{25d4}\u{2500}",
+        ] {
+            assert!(text.contains(mark), "{mark}");
+        }
     }
 
     #[test]

@@ -4,6 +4,7 @@
 
 mod bridge;
 mod calls;
+mod catalog;
 pub mod cli;
 pub mod completion;
 pub mod config;

@@ -55,7 +55,7 @@ fn pair(name: &str, value: &Line, cols: usize) -> Line {
 }
 
 /// `left` with `right` at the end of the row. The end keeps its place.
-fn ends(left: &Line, right: &Line, cols: usize) -> Line {
+pub(crate) fn ends(left: &Line, right: &Line, cols: usize) -> Line {
     let mut line = left.shorten(cols.saturating_sub(right.width() + 1));
     let gap = cols.saturating_sub(line.width() + right.width());
     line.push(Ink::Text, &" ".repeat(gap));

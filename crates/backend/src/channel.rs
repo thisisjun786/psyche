@@ -167,18 +167,19 @@ impl Channels {
     ///
     /// # Errors
     /// Fails if the channel or the store does. Nothing is lost: the cursor stays.
+    /// It also stays if another pull moved it meanwhile, so no late reply sets it back.
     pub async fn pull(&self, store: &dyn Store, channel: &str, now: At) -> Result<usize, Error> {
         let receiver = self
             .receivers
             .get(channel)
             .ok_or_else(|| Error::NoChannel(channel.into()))?;
         let cursor = read::<String>(store, &format!("{CURSORS}{channel}")).await?;
-        let cursor = cursor.map(|(_, cursor)| cursor);
+        let (from, cursor) = cursor.map_or((0, None), |(version, cursor)| (version, Some(cursor)));
         let batch = receiver
             .receive(cursor.as_deref())
             .await
             .map_err(Error::Channel)?;
-        self.accept(store, channel, &batch, now).await
+        again!(self.accept_once(store, channel, &batch, Some(from), now))
     }
 
     /// Take in messages that a provider pushed or [`Self::pull`] fetched. They
@@ -194,14 +195,16 @@ impl Channels {
         now: At,
     ) -> Result<usize, Error> {
         channel_name(channel)?;
-        again!(self.accept_once(store, channel, batch, now))
+        again!(self.accept_once(store, channel, batch, None, now))
     }
 
+    /// `from` is the version of the cursor that the batch was fetched with.
     async fn accept_once(
         &self,
         store: &dyn Store,
         channel: &str,
         batch: &Batch,
+        from: Option<u64>,
         now: At,
     ) -> Result<usize, Error> {
         let (mut changes, mut ids, mut taken) = (Vec::new(), BTreeSet::new(), 0);
@@ -224,8 +227,9 @@ impl Channels {
         if let Some(cursor) = &batch.cursor {
             let key = format!("{CURSORS}{channel}");
             let old = read::<String>(store, &key).await?;
-            if old.as_ref().map(|(_, cursor)| cursor) != Some(cursor) {
-                let version = old.map_or(0, |(version, _)| version);
+            let version = old.as_ref().map_or(0, |(version, _)| *version);
+            let moved = from.is_some_and(|from| from != version);
+            if !moved && old.is_none_or(|(_, old)| old != *cursor) {
                 changes.push(Change::put(key, version, cursor)?);
             }
         }

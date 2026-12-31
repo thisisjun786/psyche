@@ -12,6 +12,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     path::Path,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 const NOW: At = At(1_000);
@@ -593,4 +594,47 @@ async fn an_inbox_of_receipts_survives_a_crash_after_every_step() {
         let store = FileStore::open(&dir.path().join("ledger")).unwrap();
         assert_eq!(Deliveries::new(&store).notices().await.unwrap(), []);
     }
+}
+
+/// Its first reply comes last, and with less in it.
+#[derive(Default)]
+struct Overtaken(Mutex<Vec<Option<String>>>);
+impl Receives for Overtaken {
+    fn name(&self) -> &str {
+        "post"
+    }
+    fn receive<'a>(&'a self, cursor: Option<&'a str>) -> BoxFuture<'a, Result<Batch, String>> {
+        Box::pin(async move {
+            let asked = {
+                let mut asked = self.0.lock().unwrap();
+                asked.push(cursor.map(Into::into));
+                asked.len()
+            };
+            if asked == 1 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let all = [
+                said("1", None, "mara", "one"),
+                said("2", None, "mara", "two"),
+            ];
+            let until = asked.min(2);
+            Ok(Batch {
+                messages: all[..until].to_vec(),
+                cursor: Some(until.to_string()),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_late_reply_does_not_set_the_cursor_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = FileStore::open(dir.path()).unwrap();
+    let post = Arc::new(Overtaken::default());
+    let mut channels = Channels::default();
+    channels.add_receiver(post.clone()).unwrap();
+    let pull = || channels.pull(&store, "post", NOW);
+    assert_eq!(tokio::join!(pull(), pull()), (Ok(0), Ok(2)));
+    pull().await.unwrap();
+    assert_eq!(*post.0.lock().unwrap(), [None, None, Some("2".into())]);
 }

@@ -24,6 +24,7 @@ use serde_json::Value;
 use super::{
     anthropic::Anthropic,
     failure::{classify, http_failure, invalid_wire, later, malformed, unexplained},
+    hub::{Hub, hub_diagnostic},
     responses::{Responses, responses_diagnostic},
     riya::request::grok_body,
     riya::{self, Chat, Riya, RiyaReceipt, request::chat_body},
@@ -83,6 +84,12 @@ pub(crate) fn loopback(url: &reqwest::Url) -> bool {
             .is_ok_and(|ip| ip.is_loopback())
 }
 
+/// A proxy named in the environment would receive a hub's token and every
+/// conversation, so requests to a hub never take one.
+pub(super) fn hub_client() -> Option<ClientBuilder> {
+    prepared(ClientBuilder::default().no_proxy())
+}
+
 fn gateway_client(url: &reqwest::Url) -> ClientBuilder {
     let client = ClientBuilder::default();
     if loopback(url) {
@@ -93,6 +100,10 @@ fn gateway_client(url: &reqwest::Url) -> ClientBuilder {
 }
 
 pub(crate) fn http_client(url: &reqwest::Url) -> Option<ClientBuilder> {
+    prepared(gateway_client(url))
+}
+
+fn prepared(client: ClientBuilder) -> Option<ClientBuilder> {
     if rustls::crypto::CryptoProvider::get_default().is_none()
         && rustls::crypto::aws_lc_rs::default_provider()
             .install_default()
@@ -102,7 +113,7 @@ pub(crate) fn http_client(url: &reqwest::Url) -> Option<ClientBuilder> {
         return None;
     }
     Some(
-        gateway_client(url)
+        client
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never()),
     )
@@ -134,6 +145,8 @@ pub(super) enum Carrier {
     Direct(Arc<Direct>),
     /// Grok over HTTP, with the product's own OAuth client.
     Grok(Http, Arc<GrokHttp>),
+    /// Through a hub on the private network, which holds every sign-in.
+    Hub(Arc<Hub>),
 }
 
 #[derive(Clone)]
@@ -166,6 +179,12 @@ impl Model for Gateway {
         // A reopened session stays on the sign-in that already knows it.
         let slots = match &self.carrier {
             Carrier::Http(_) => None,
+            Carrier::Hub(hub) => {
+                if let Some(account) = prior.and_then(|prior| prior.account.as_deref()) {
+                    hub.remember(&request.model, account);
+                }
+                None
+            }
             Carrier::Subscription(lane) => Some(&lane.slots),
             Carrier::Direct(lane) => Some(&lane.slots),
             Carrier::Grok(_, direct) => Some(&direct.slots),
@@ -174,6 +193,11 @@ impl Model for Gateway {
             && let Some(account) = prior.and_then(|prior| prior.account.as_deref())
         {
             slots.remember(&request.model, account);
+        }
+        if let Carrier::Hub(hub) = &self.carrier {
+            let wire = hub.encode(request, self.format, &self.affinity, prior)?;
+            self.admits(&wire)?;
+            return Ok(wire);
         }
         let tag;
         let dialect = match &self.carrier {
@@ -187,7 +211,7 @@ impl Model for Gateway {
                 _,
             ) => Dialect::Chat(&route.provider),
             Carrier::Http(_) => Dialect::Direct,
-            Carrier::Grok(..) | Carrier::Subscription(_) => Dialect::Client,
+            Carrier::Grok(..) | Carrier::Subscription(_) | Carrier::Hub(_) => Dialect::Client,
             Carrier::Direct(lane) => {
                 crate::chatgpt::check_effort(&request.model, &request.effort)
                     .map_err(|reason| ModelError::Fatal(reason.into()))?;
@@ -202,9 +226,9 @@ impl Model for Gateway {
     }
     fn diagnostic(&self, error: &ModelError) -> Option<Diagnostic> {
         match error {
-            ModelError::Fatal(reason) => {
-                super::probe::diagnostic(reason).or_else(|| subscription_diagnostic(reason))
-            }
+            ModelError::Fatal(reason) => super::probe::diagnostic(reason)
+                .or_else(|| hub_diagnostic(reason))
+                .or_else(|| subscription_diagnostic(reason)),
             error => responses_diagnostic(error).map(|text| Diagnostic {
                 text,
                 resumes: None,
@@ -379,6 +403,25 @@ impl Gateway {
         )
     }
 
+    /// A hub's route carries its own place to send to and its own reader.
+    pub(super) fn carried(
+        carrier: Carrier,
+        format: Format,
+        affinity: String,
+        recorder: Recorder,
+    ) -> Self {
+        Self {
+            budget: None,
+            verified: None,
+            trial: false,
+            previous: None,
+            carrier,
+            format,
+            affinity,
+            recorder,
+        }
+    }
+
     fn from_settings(
         format: Format,
         affinity: String,
@@ -393,6 +436,9 @@ impl Gateway {
         };
         let base = read("ICARUS_BASE_URL")?;
         let selection = lookup("PSYCHE_GATEWAY").unwrap_or_else(|| "external".into());
+        if selection == "hub" {
+            return Self::from_hub_settings(format, affinity, recorder, &base, read);
+        }
         let built_in = matches!(selection.to_str(), Some("RIYA" | "riya"));
         // Only an unset key falls back to the account's own keychain entry.
         let credential = if built_in && lookup("ICARUS_API_KEY").is_none() {
@@ -426,7 +472,7 @@ impl Gateway {
                         "ICARUS_API_KEY is a RIYA key reference. Set PSYCHE_GATEWAY=RIYA to use \
                          it, or give the external gateway its own key"
                     }
-                    _ => "PSYCHE_GATEWAY must be external, RIYA or a supported subscription",
+                    _ => "PSYCHE_GATEWAY must be external, RIYA, hub or a supported subscription",
                 };
                 return Err(ModelError::Fatal(why.into()));
             }
@@ -519,7 +565,7 @@ impl Gateway {
         Ok(())
     }
 
-    fn admit(&self, cancel: &Cancel) -> Result<Option<Permit>, ModelError> {
+    pub(super) fn admit(&self, cancel: &Cancel) -> Result<Option<Permit>, ModelError> {
         let Some((budget, task, _)) = &self.budget else {
             return Ok(None);
         };
@@ -576,6 +622,12 @@ impl Gateway {
                 return subscription::start(lane, &wire.plain, attempt, cancel).await;
             }
             Carrier::Direct(lane) => return self.start_direct(lane, wire, model, cancel).await,
+            Carrier::Hub(hub) => {
+                let permit = self.admit(cancel)?;
+                let mut attempt = self.recorder.start(model, self.format, cancel);
+                attempt.permit = permit;
+                return hub.start(wire, &self.affinity, attempt, cancel).await;
+            }
             Carrier::Grok(http, direct) => {
                 return self.start_grok(http, direct, wire, model, cancel).await;
             }
@@ -666,7 +718,10 @@ impl Gateway {
             )
             .await;
         let served = match served {
-            Ok(served) => served,
+            Ok((served, seat)) => {
+                attempt.seat = Some(seat);
+                served
+            }
             Err(error) => {
                 attempt.rejected = matches!(error, ModelError::TooLong | ModelError::Refused(_));
                 match error {
@@ -734,7 +789,16 @@ impl Gateway {
         };
         attempt.usage.account = account;
         let response = match reached {
-            Ok(reached) => reached,
+            Ok((reached, seat)) => {
+                attempt.seat = Some(seat);
+                reached
+            }
+            // No account had a free place, so nothing was sent.
+            Err(error @ ModelError::BudgetDeferred(_)) => {
+                attempt.usage.input = Some(0);
+                attempt.usage.output = Some(0);
+                return unanswered(attempt, cancel, error);
+            }
             Err(error) => return unanswered(attempt, cancel, error),
         };
         Ok(Box::new(Answer {

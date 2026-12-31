@@ -287,6 +287,22 @@ RIYA alone sends the provider key. A host reads a keychain key through
 Loopback addresses and `localhost` bypass proxies. Other hosts follow system proxy settings, including
 `NO_PROXY`. The client never follows redirects.
 
+## Calls through a hub
+
+`PSYCHE_GATEWAY=hub` sends requests to [`psys-model-relay`](../model-relay/README.md)
+on another computer. A host can use [`HubConnection`](src/live/hub.rs) and
+`Gateway::open_hub` instead of the environment. [`relay`](src/relay.rs) holds the
+types that both sides share.
+
+The worker encodes the request and the hub sends it, so the hub chooses neither
+model nor wording. Every attempt has an ID. `End` is released only after the hub's
+receipt arrived. If the stream breaks first, the worker asks for the receipt and then
+stops the attempt. It reports `Later` only when the hub confirms that no answer had
+begun. Everything else is `Fatal` with an unknown outcome, so nothing repeats it.
+
+Hub requests take no proxy. Plain HTTP goes only to a private address or a
+Tailscale name, and `RIYA_HUB_CA` adds a certificate authority for HTTPS.
+
 ## Prepare a request
 
 `replay`, `wire`, `usage` and `thinking` below are modules of `psys-outlets`

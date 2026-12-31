@@ -408,7 +408,7 @@
       "id": "core-slot/engine-agnostic-slot-wiring",
       "kind": "mechanism",
       "tier": "P0",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "core-slot",
       "title": "엔진 이름 하드코딩 제거 · 정식 저널 계약과 저장소 계층 복원",
       "refs": [],
@@ -466,7 +466,7 @@
       "id": "core-slot/compile-time-layers",
       "kind": "mechanism",
       "tier": "P0",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "core-slot",
       "title": "4계층 컴파일 시점 강제 · 실행기와 모델 구현 분리",
       "refs": [],
@@ -525,7 +525,7 @@
       "id": "core-slot/mit-shared-assembly-kit",
       "kind": "mechanism",
       "tier": "P0",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "core-slot",
       "title": "공용 조립·프라이버시 차단 층 복원과 2호 코어 CI 실증",
       "refs": [],
@@ -950,7 +950,7 @@
       "id": "psyche-core/judgment-dispatch-expansion",
       "kind": "mechanism",
       "tier": "P1",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "psyche-core",
       "title": "Work dispatch, answer checks, Cradle and Box",
       "en_title": "Judgment-assisted work dispatch, output verification, Cradle and Box",
@@ -1016,7 +1016,7 @@
       "id": "psyche-core/t3-code-bridge",
       "kind": "mechanism",
       "tier": "P1",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "psyche-core",
       "title": "Two-way T3 Code integration in Psyche Core",
       "en_title": "Bidirectional T3 Code first-class integration on Psyche Core",
@@ -1255,7 +1255,7 @@
       "id": "icarus/external-worker-adapter",
       "kind": "mechanism",
       "tier": "P1",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "icarus",
       "title": "External workers with child session safeguards",
       "en_title": "Generic external worker adapter pipe with safety floor",
@@ -1456,7 +1456,7 @@
       "id": "icarus/kv-context-injection",
       "kind": "mechanism",
       "tier": "P1",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "icarus",
       "title": "KV 캐시를 지키는 배경 주입과 압축 모델 선택",
       "en_title": "KV-cache-friendly context injection and compaction model choice",
@@ -1464,7 +1464,7 @@
       "adrs": [
         "0005"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "며칠 만에 긴 대화로 돌아왔다. 중요한 사실은 압축 뒤에도 남고, 새로 생긴 일만 대화 끝에 짧게 덧붙는다.",
       "must_keep": [
@@ -1479,7 +1479,7 @@
         "모델 단가만 비교하고 캐시 재사용과 요약 품질을 빼놓는 비교",
         "미리 만든 요약이 그 뒤의 새 대화나 철회를 빠뜨린 채 적용되는 구성"
       ],
-      "current_gap": "방식은 H-K1과 H-K2로 정했지만 구현하지 않았다. 요약 모델을 바꿀 때의 캐시 손익과 미리 압축하기의 이득도 측정하지 않았다.",
+      "current_gap": "H-K1·H-K2는 #534로 들어갔다. 프시케 코어가 `Parts::unfinished`를 채우지 않아 미완료 일은 아직 올라가지 않는다. B2와 O-3은 측정하지 않았다.",
       "evidence": [
         "dialogue-hypothesis-code-check",
         "omo-missing-mechanisms"
@@ -1536,7 +1536,7 @@
       "id": "icarus/progress-completion-loop",
       "kind": "mechanism",
       "tier": "P1",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "icarus",
       "title": "이카루스 진행 판단과 완료 근거 유지",
       "en_title": "Progress-based loop guard and evidence-backed completion for Icarus",
@@ -1545,7 +1545,7 @@
         "0004",
         "0010"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "테스트를 고치며 여러 번 실패하는 것은 정상이다. 같은 자리에서 맴돌 때만 방향을 바꾸라고 알리고, 요구사항마다 확인한 근거를 끝까지 남긴다.",
       "must_keep": [
@@ -1561,7 +1561,7 @@
         "근거 장부만 추가하고 압축 뒤에 사라지는지 확인하지 않는 구현",
         "비슷한 인수로 여러 파일을 고치는 정상 작업을 반복으로 단정하거나 호출을 막는 구현"
       ],
-      "current_gap": "방식은 정했지만 구현하지 않았다. `Parts::unfinished`는 프시케 코어가 쓰지 않는다. 선행 결함 4개는 코드로 확인했고 빈도와 영향은 측정하지 않았다.",
+      "current_gap": "선행 결함 4개(#531)와 완료 미루기(#534)는 들어갔다. 프시케 코어가 `Parts::unfinished`를 채우지 않아 미루기는 아직 작동하지 않는다. 근거 장부와 비교 실험이 남았다.",
       "evidence": [
         "dialogue-hypothesis-code-check",
         "omo-missing-mechanisms"
@@ -1838,7 +1838,7 @@
       "id": "pieria/online-action-selection",
       "kind": "mechanism",
       "tier": "P1",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "pieria",
       "title": "Direct replies, scoped judgment and three-stage outreach",
       "refs": [
@@ -1944,7 +1944,7 @@
       "id": "pieria/behavior-adaptation",
       "kind": "mechanism",
       "tier": "P1",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "pieria",
       "title": "정정 학습 · 적용 범위와 담당 인격·실행 워커 분리",
       "refs": [
@@ -2091,7 +2091,7 @@
       "id": "pieria/irreplaceable-role",
       "kind": "mechanism",
       "tier": "P0",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "pieria",
       "title": "피에리아만의 대체 불가능한 역할 재정의",
       "en_title": "Pieria's irreplaceable role as a behavior engine",
@@ -2100,7 +2100,7 @@
         "0005",
         "0010"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "같은 정정을 몇 번 받으면 승인된 습관으로 익히고, 약속이나 마감이 있을 때만 먼저 말을 건다. 확신이 없으면 조용히 있는다.",
       "must_keep": [
@@ -2636,7 +2636,7 @@
       "id": "moirai/lightweight-extraction-catalog",
       "kind": "mechanism",
       "tier": "P1",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "moirai",
       "title": "모이라이 경량 모델 추출의 최적 지점",
       "en_title": "Lightweight extraction sweet spot for Moirai",
@@ -2645,7 +2645,7 @@
         "0001",
         "0005"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "긴 대화가 끝났다. 싼 모델이 사용자의 말과 에이전트가 실제로 한 일만 짧게 읽고 기억하며, 나머지는 필요할 때 원문에서 찾는다.",
       "must_keep": [
@@ -2661,7 +2661,7 @@
         "현재 기본값을 측정 없이 최적값으로 간주하는 구현",
         "개인·작업 공간 사이에 새 계층을 더 만들어 분류만 복잡하게 하는 구현"
       ],
-      "current_gap": "현재 경량 기본값(`tiers.memory()`, 추출 생각 `off`)은 실모델 품질을 측정하지 않았다. H-M3의 50% 넘는 절감도 목표이지 결과가 아니다.",
+      "current_gap": "추출 범위 선택과 지침 중복 제거 스위치는 #533으로 들어갔다. 기본값은 여전히 전체 추출이다. LoCoMo·HaluMem으로 토큰·회상·정답률을 측정하지 않았다.",
       "evidence": [
         "dialogue-hypothesis-code-check",
         "omo-missing-mechanisms"
@@ -2964,7 +2964,7 @@
       "id": "cradle/light-world-and-cache-order",
       "kind": "mechanism",
       "tier": "P1",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "cradle",
       "title": "크래들 경량 월드와 캐시에 유리한 입력 순서",
       "en_title": "Light world tiers and cache-friendly input order for Cradle",
@@ -2972,7 +2972,7 @@
       "adrs": [
         "0005"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "사용자가 자리를 비운 사이 인물들은 싼 모델로 하루를 보낸다. 돌아오면 자연스럽게 이야기를 잇고 매 턴 같은 설명을 새로 계산하지 않는다.",
       "must_keep": [
@@ -2986,7 +2986,7 @@
         "계획 ID 목록을 스키마에서 빼면서 없는 계획을 거르는 코드 검사까지 없애는 구현",
         "세 월드 가설과 세 캐시 수정을 한꺼번에 바꿔 효과를 구분할 수 없는 비교"
       ],
-      "current_gap": "만남 입력은 늘어나는 `turns`가 `brief`보다 앞이고, 하루 입력은 `now`로 시작하며, 스키마에 계획 ID가 들어간다. 캐시 손실의 크기는 측정하지 않았다.",
+      "current_gap": "B9~B11은 #532로 고쳤다. H-W2·H-W3은 #535에서 다룬다. 실제 캐시 재사용과 장면 품질, 세 월드 가설의 차이는 측정하지 않았다.",
       "evidence": [
         "dialogue-hypothesis-code-check"
       ],
@@ -3353,7 +3353,7 @@
       "id": "larnax/design-map-integration",
       "kind": "mechanism",
       "tier": "P1",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "larnax",
       "title": "design-map 완전 흡수 · 대담·설계 지도·공통 검증 키트",
       "refs": [],
@@ -3417,7 +3417,7 @@
       "id": "larnax/context-kit-composition",
       "kind": "mechanism",
       "tier": "P0",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "larnax",
       "title": "한 제품 안의 일상·비개발·코딩 맥락 조합과 전환",
       "en_title": "Compose and switch task contexts inside one multi-purpose product",
@@ -3426,7 +3426,7 @@
         "0005",
         "0010"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "LINA에게 저녁 약속을 상의하다가 보고서를 맡기고 바로 코드 수정을 부탁한다. 작업에 맞게 도구와 행동이 바뀌고 앞선 맥락은 서로 방해하지 않는다.",
       "must_keep": [
@@ -3442,7 +3442,7 @@
         "이름을 잘못 적은 선언을 조용히 무시해 기능이 빠진 채 실행하는 구성",
         "답하기 전에 분류 모델을 먼저 불러 매 턴 1.7~8.3초를 기다리게 하는 구성"
       ],
-      "current_gap": "기본 동반자가 `[coding]`을 선언해 업무 지침을 받는다. 선언한 기능·도구 이름이 틀리면 키트가 말없이 빠진다. 세션 안의 맥락 전환은 측정하지 않았다.",
+      "current_gap": "`conduct` 선언과 이름 검사(H-C1)는 #531로 들어갔다. 키트 조합과 대화 중 전환은 완료 기준으로 검증하지 않았고 맥락 전환의 효과도 측정하지 않았다.",
       "evidence": [
         "dialogue-hypothesis-code-check",
         "pieria-independence-code-check"
@@ -3661,7 +3661,7 @@
       "id": "riya/empirical-capability-probe",
       "kind": "mechanism",
       "tier": "P1",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "riya",
       "title": "Empirical capability probe and local registry",
       "refs": [],
@@ -3727,7 +3727,7 @@
       "id": "riya/multimodal-auxiliary-lanes",
       "kind": "mechanism",
       "tier": "P1",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "riya",
       "title": "Unified embed, rerank, decision and image lanes",
       "refs": [],
@@ -3812,7 +3812,7 @@
       "id": "riya/product-neutral-ui-adapter",
       "kind": "mechanism",
       "tier": "P1",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "riya",
       "title": "Role-agnostic provider and model adapter",
       "refs": [],
@@ -4391,7 +4391,7 @@
       "id": "pillar/cost-model-tier",
       "kind": "pillar",
       "tier": "P1",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "pillars",
       "title": "횡단 원칙 · 배경 LLM 비용 상한과 모델 티어",
       "refs": [],

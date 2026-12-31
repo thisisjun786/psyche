@@ -131,10 +131,10 @@ impl Look {
             fits.then_some(model)
         });
         let first = settings.map(|s| subscription::chat_model(s.provider).0);
-        let example = now
-            .clone()
-            .or(own.clone())
-            .unwrap_or_else(|| first.unwrap_or_default().into());
+        // Any name opens a connection to ask for its list.
+        let first = first.unwrap_or(&self.now.model);
+        let example = now.clone().or(own.clone());
+        let example = example.unwrap_or_else(|| first.into());
         let (offered, source) = match settings {
             Some(settings) => match saved(settings) {
                 Some(models) => (models, ModelSource::Listed),

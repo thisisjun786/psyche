@@ -11,7 +11,7 @@ use psys::lines::{
 };
 use psys::protocol::{
     CradleView, Event, ModelRoute, MoiraiView, Outcome, PieriaView, Request, Role, SkillView,
-    Tally, VisibleMessage, When, WorkMode, provider_title,
+    Tally, VisibleMessage, When, WorkMode, WorkPart, provider_title,
 };
 use std::{collections::VecDeque, io, time::Duration};
 
@@ -105,6 +105,10 @@ pub struct Session {
     pub now: Duration,
     /// What the active run is doing.
     pub work: Option<Work>,
+    /// The model's list of the work, as core last accepted it.
+    pub list: Vec<WorkPart>,
+    /// Lists whose call has not ended, by call.
+    listing: Vec<(String, Vec<WorkPart>)>,
     /// The workers that run, and the last few that ended.
     pub workers: Vec<Worker>,
     pub queued: Vec<Queued>,
@@ -458,8 +462,9 @@ impl Session {
                     return Ok(Some(Request::History { id }));
                 }
             }
-            Event::History { id, messages } if self.history == Some(id) => {
+            Event::History { id, messages, list } if self.history == Some(id) => {
                 self.history = None;
+                self.list = list;
                 self.spoken |= !messages.is_empty();
                 let mut history = Transcript::default();
                 // What still waits is shown as waiting.
@@ -477,7 +482,7 @@ impl Session {
                 }
                 self.log.prepend(history);
             }
-            Event::History { id, messages } => {
+            Event::History { id, messages, .. } => {
                 if self.shown(id).is_some() {
                     self.log.sheet(numbered(&messages));
                 }
@@ -589,6 +594,8 @@ impl Session {
                 self.queued.retain(|q| q.message != gone);
                 // Even a previous answer on screen can contain a quote.
                 self.log = Transcript::default();
+                self.list.clear();
+                self.listing.clear();
                 if let Some(work) = &mut self.work {
                     work.forgot();
                 }
@@ -646,9 +653,11 @@ impl Session {
                 call,
                 tool,
                 about,
+                list,
                 ..
             } => {
                 self.log.tool(&run, &call, &tool, None);
+                self.listing.extend(list.map(|list| (call.clone(), list)));
                 if let Some(work) = self.doing(&run) {
                     work.started(&call, &tool, about);
                 }
@@ -672,6 +681,13 @@ impl Session {
                 ..
             } => {
                 self.log.tool(&run, &call, &tool, Some(outcome));
+                if let Some(at) = self.listing.iter().position(|(own, _)| *own == call) {
+                    let (_, list) = self.listing.swap_remove(at);
+                    // Core keeps the earlier list if it refuses this one.
+                    if outcome == Outcome::Done {
+                        self.list = list;
+                    }
+                }
                 let now = self.now;
                 if let Some(work) = self.doing(&run) {
                     work.ended(&call, outcome, now);

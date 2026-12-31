@@ -449,3 +449,49 @@ fn a_working_agent_holds_the_provider_and_continues_on_it_after_a_restart() {
     assert!(sent.contains("Seven jars."), "{sent}");
     rpc.finish(0);
 }
+
+/// A gateway that only answers `GET /v1/models`.
+fn listing() -> String {
+    let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let url = format!("http://{}/v1", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in server.incoming().map_while(Result::ok) {
+            let input = BufReader::new(&stream);
+            let _ = input
+                .lines()
+                .find(|line| !matches!(line, Ok(l) if !l.is_empty()));
+            let body = json!({"data":[{"id":"plum-1"}]}).to_string();
+            let _ = write!(
+                &stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    url
+}
+
+#[test]
+fn a_reopened_conversation_still_lists_the_gateway_it_left() {
+    let home = Home::new(json!([said("Hello.")]), json!([]));
+    let url = listing();
+    let settings = [
+        ("PSYCHE_FORMAT", "openai-responses"),
+        ("ICARUS_BASE_URL", url.as_str()),
+        ("ICARUS_API_KEY", "fixture-only"),
+    ];
+    let (mut rpc, _) = home.open_with("plum-1", None, &settings);
+    change(&mut rpc, "claude-opus-5-6", Some("claude"));
+    turn(&mut rpc, "Hello?");
+    rpc.finish(0);
+    // No setting names a model for the gateway now.
+    let mut command = home.command();
+    command.envs(settings).args(["rpc", "--session", "talk"]);
+    let mut rpc = Rpc::spawn(&mut command);
+    rpc.until("ready");
+    let routes = models(&mut rpc);
+    assert_eq!(routes[0]["provider"], "claude");
+    let gateway = routes.iter().find(|r| r["provider"] == "gateway").unwrap();
+    assert_eq!(gateway["models"][0]["id"], "plum-1", "{gateway}");
+    rpc.finish(0);
+}

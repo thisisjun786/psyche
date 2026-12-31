@@ -63,12 +63,15 @@ impl Subscription {
     /// The official client's own sign-out for one account.
     ///
     /// # Errors
-    /// Fails if the account is not configured or the client is not installed.
+    /// Fails if the account is not configured, the client is not installed or
+    /// it can only sign out of its usual folder.
     pub fn logout(&self, account: &str) -> Result<Command, ModelError> {
         let sign_in = self.find(Some(account)).ok_or_else(|| fatal(SIGN_IN))?;
         let harness = self.provider.harness()?;
         let program = harness.program(self.program.as_deref())?;
-        Ok(harness.logout(&program, sign_in.directory.as_deref()))
+        harness
+            .logout(&program, sign_in.directory.as_deref())
+            .ok_or_else(|| fatal("The official client cannot sign out of one folder"))
     }
 
     /// Forget what is known about an account after its sign-out. `stays` says

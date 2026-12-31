@@ -311,7 +311,16 @@ fn drive(
                 }
                 dirty = true;
             }
-            Some(job) => start(job, core, &app.session.name, done.clone()),
+            Some(job) => {
+                if let Job::Account(args) = &job
+                    && login.take_if(|login| login.undone_by(args)).is_some()
+                {
+                    app.session
+                        .log
+                        .notice("The sign-in that was waiting has ended.");
+                }
+                start(job, core, &app.session.name, done.clone());
+            }
             None => (),
         }
         if app.session.refresh && !scanning {

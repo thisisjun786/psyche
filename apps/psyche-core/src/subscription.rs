@@ -129,7 +129,8 @@ pub(crate) fn signed_in(settings: &Subscription, sign_in: &SignIn, lookup: Looku
         Provider::Claude => claude_signed_in(&folder),
         Provider::ChatGpt | Provider::Codex => codex_usable(&folder),
         Provider::Grok => folder.join("auth.json").exists(),
-        Provider::GrokDirect => return None,
+        // The client can keep its sign-in in a system keyring.
+        Provider::GrokDirect | Provider::Antigravity => return None,
     })
 }
 

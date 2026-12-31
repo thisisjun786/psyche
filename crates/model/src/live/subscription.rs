@@ -278,7 +278,12 @@ trait Harness: Send + Sync {
     fn program(&self, chosen: Option<&std::path::Path>) -> Result<PathBuf, ModelError>;
     fn login(&self, program: &std::path::Path, directory: Option<&std::path::Path>) -> Command;
     /// The client's own sign-out. It forgets the sign-in of this folder only.
-    fn logout(&self, program: &std::path::Path, directory: Option<&std::path::Path>) -> Command;
+    /// `None` if the client cannot sign out of this folder alone.
+    fn logout(
+        &self,
+        program: &std::path::Path,
+        directory: Option<&std::path::Path>,
+    ) -> Option<Command>;
     /// Report the room a sign-in has left without a model request.
     fn measure<'a>(
         &'a self,

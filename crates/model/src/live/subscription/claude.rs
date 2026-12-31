@@ -144,10 +144,10 @@ impl Harness for Claude {
         command
     }
 
-    fn logout(&self, program: &Path, directory: Option<&Path>) -> Command {
+    fn logout(&self, program: &Path, directory: Option<&Path>) -> Option<Command> {
         let mut command = command(program, directory);
         command.args(["auth", "logout"]);
-        command
+        Some(command)
     }
 
     fn measure<'a>(&'a self, program: &'a Path, slot: &'a Arc<Slot>) -> BoxFuture<'a, ()> {

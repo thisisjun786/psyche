@@ -86,6 +86,12 @@ impl Accounts {
         let Some(provider) = Provider::parse(name) else {
             return key(name);
         };
+        if provider == Provider::Antigravity {
+            let account = account.map(|a| format!(" '{a}'")).unwrap_or_default();
+            return Ok(format!(
+                "Nothing was started. The official {name} client asks for a code to be pasted, which must not enter this conversation. Ask the person to run `psyche login {name}{account}` in a terminal."
+            ));
+        }
         let (settings, account) = subscription::prepare(provider, account, self.lookup())
             .map_err(|Failure(_, why)| why)?;
         // A new attempt replaces the one before it.

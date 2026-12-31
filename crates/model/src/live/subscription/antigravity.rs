@@ -115,6 +115,16 @@ impl Harness for Antigravity {
         command
     }
 
+    fn logout(&self, program: &Path, directory: Option<&Path>) -> Option<Command> {
+        // `agy logout` takes no folder. For another account it would end the
+        // sign-in in the usual one.
+        directory.is_none().then(|| {
+            let mut command = process::command(program);
+            command.arg("logout");
+            command
+        })
+    }
+
     fn measure<'a>(&'a self, program: &'a Path, slot: &'a Arc<Slot>) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let read = async {

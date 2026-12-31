@@ -300,6 +300,7 @@ fn about(provider: Provider) -> &'static str {
         Provider::ChatGpt => "ChatGPT directly",
         Provider::Codex => "ChatGPT through the Codex client",
         Provider::Grok => "Grok through its own client",
+        Provider::Antigravity => "Antigravity, from a terminal",
         Provider::GrokDirect => "Grok directly, with your own client ID",
     }
 }

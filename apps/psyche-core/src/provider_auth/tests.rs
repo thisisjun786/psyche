@@ -46,6 +46,7 @@ impl Home {
                 "PSYCHE_HOME" => under("psyche"),
                 "PSYCHE_CLAUDE_CLI" => under("claude"),
                 "PSYCHE_CODEX_CLI" => under("codex"),
+                "PSYCHE_ANTIGRAVITY_BIN" => under("agy"),
                 subscription::SETTING => listed.as_ref().map(ToString::to_string),
                 _ => None,
             })
@@ -306,6 +307,30 @@ async fn a_failed_client_and_a_key_provider_say_what_to_do_without_a_secret() {
     // No client is installed here.
     let missing = accounts.act(&login("codex", None)).await.unwrap_err();
     assert!(missing.contains("PSYCHE_CODEX_CLI"));
+}
+
+#[tokio::test]
+async fn signing_out_of_one_antigravity_folder_leaves_the_usual_sign_in() {
+    let home = Home::new();
+    home.client("agy", "");
+    let slot = home.path().join("psyche/subscriptions/antigravity/work");
+    fs::create_dir_all(&slot).unwrap();
+    let own = home.path().join("own");
+    let list = json!({"antigravity":[{"account":"antigravity"},
+        {"account":"work","config_dir":slot},{"account":"own","config_dir":own}]});
+    let accounts = home.with(Some(list));
+    // The client asks for a pasted code, which has no place here.
+    let said = accounts.act(&login("antigravity", Some("work"))).await;
+    assert!(said.unwrap().contains("`psyche login antigravity 'work'`"));
+    let said = accounts.act(&logout("antigravity", Some("work"))).await;
+    assert!(said.unwrap().contains("Only the folder here was removed."));
+    assert!(!slot.exists());
+    let why = accounts.act(&logout("antigravity", Some("own"))).await;
+    assert!(why.unwrap_err().contains("still signed in"));
+    assert_eq!(home.calls(), "");
+    let usual = logout("antigravity", Some("antigravity"));
+    accounts.act(&usual).await.unwrap();
+    assert!(home.calls().starts_with("logout in"));
 }
 
 #[tokio::test]

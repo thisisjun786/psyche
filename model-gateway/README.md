@@ -279,11 +279,15 @@ to check first. Psyche never chooses this route by itself.
 
 Models are the ones `agy models` lists, without the level at the end of the name. Use
 `--effort` for the level. Psyche refuses a level that the model does not offer.
-Background work defaults to `gemini-4-hydrogen`. List several accounts under
-`"antigravity"` in `PSYCHE_SUBSCRIPTIONS` with one `config_dir` each, which stands in for
+Background work defaults to `gemini-4-hydrogen`. Add several accounts with
+`psyche login antigravity ACCOUNT`, or list them under `"antigravity"` in `PSYCHE_SUBSCRIPTIONS` with one `config_dir` each, which stands in for
 `~/.gemini`. Separate accounts were tested only where the client keeps its sign-in in that
 folder, not with a system keyring. `PSYCHE_ANTIGRAVITY_BIN` names the executable when it is
 not in a usual place. An API key is never used.
+
+The sign-in asks for a pasted code, so run it in a terminal. `psyche logout antigravity`
+runs `agy logout`, which knows only the usual folder. For an account that Psyche added,
+logout removes its folder, and a sign-in in a system keyring can remain.
 
 Keep `useG1Credits` off in the client's settings if you want no paid credits. While it is
 on, Psyche closes the sign-in at 95% of its limit. Conversations also appear in the

@@ -919,6 +919,11 @@ impl Screen {
             ));
         };
         let account = words.next();
+        if provider == Provider::Antigravity {
+            return self.notice(
+                "This client asks for a pasted code. Run psyche login antigravity in another terminal.",
+            );
+        }
         self.session.log.notice(match provider {
             Provider::Claude => format!(
                 "Its page opens in a browser on this computer. Without one, run psyche login claude{} in another terminal.",

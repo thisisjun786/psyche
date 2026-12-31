@@ -195,6 +195,15 @@ async fn leave(
                     ));
                 }
             }
+            Err(_) if provider == Provider::Antigravity && slotted => notes.push(
+                "Only the folder here was removed. A sign-in that the client keeps in a system keyring can still be there."
+                    .into(),
+            ),
+            Err(_) if provider == Provider::Antigravity && sign_in.directory.is_some() => {
+                return Err(config(format!(
+                    "the official {name} client can only sign out of its usual folder, so {who} is still signed in"
+                )));
+            }
             Err(_) if slotted => notes.push(format!(
                 "The official {name} client was not found, so only the files here were removed."
             )),

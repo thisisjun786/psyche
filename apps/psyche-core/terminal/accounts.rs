@@ -112,6 +112,8 @@ pub enum Step {
 /// A sign-in that runs beside the conversation. Drop ends it and what it
 /// started.
 pub struct Login {
+    provider: Provider,
+    account: Option<String>,
     child: Child,
     /// Held open because a client can take the end of its input for a refusal.
     _input: Option<ChildStdin>,
@@ -142,12 +144,30 @@ impl Login {
         let (tx, words) = mpsc::channel();
         thread::spawn(move || read(output, &tx));
         Ok(Self {
+            provider,
+            account: account.map(Into::into),
             child,
             _input: input,
             words,
             started: Instant::now(),
             ended: None,
         })
+    }
+
+    /// Whether this core command signs out of the account that signs in here.
+    /// Approving its code later would undo that.
+    pub fn undone_by(&self, args: &[String]) -> bool {
+        let [command, provider, rest @ ..] = args else {
+            return false;
+        };
+        let named = |account: &String| {
+            // Without a label it is the usual account, whatever its name is.
+            account == "--all" || self.account.as_ref().is_none_or(|own| own == account)
+        };
+        command == "logout"
+            && (provider == "--all"
+                || (Provider::parse(provider) == Some(self.provider)
+                    && rest.first().is_none_or(named)))
     }
 
     /// What happened since the last look. Nothing follows [`Step::Ended`].
@@ -309,7 +329,7 @@ mod tests {
     fn leaving_ends_the_sign_in_and_everything_it_started() {
         let root = tempfile::tempdir().unwrap();
         let core = core(root.path(), "sleep 600 &\necho $!\nwait");
-        let mut login = Login::start(&core, Provider::Claude, None).unwrap();
+        let mut login = Login::start(&core, Provider::Claude, Some("work")).unwrap();
         let start = Instant::now();
         let helper = loop {
             if let Some(Step::Says(line)) = login.poll() {
@@ -318,6 +338,25 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(20));
             thread::sleep(Duration::from_millis(5));
         };
+        let undone = |args: &str| {
+            let args: Vec<_> = args.split(' ').map(String::from).collect();
+            login.undone_by(&args)
+        };
+        for args in [
+            "logout claude work",
+            "logout claude",
+            "logout claude --all",
+            "logout --all",
+        ] {
+            assert!(undone(args), "{args}");
+        }
+        for args in [
+            "logout claude home",
+            "logout codex work",
+            "accounts pin claude work",
+        ] {
+            assert!(!undone(args), "{args}");
+        }
         drop(login);
         let runs = || {
             let found = Command::new("ps")

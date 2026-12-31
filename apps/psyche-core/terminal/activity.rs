@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a run is doing now: one calm phrase for it and one row for each worker.
-use crate::style::{Ink, Line};
+use crate::{
+    editor::printable,
+    style::{Ink, Line},
+};
 use psys::protocol::Outcome;
 use std::time::Duration;
 
@@ -11,11 +14,25 @@ pub const BEAT: Duration = Duration::from_millis(500);
 
 pub struct Work {
     since: Duration,
-    /// Tools that are running, by call.
-    tools: Vec<(String, String)>,
+    /// Tools that are running.
+    tools: Vec<Use>,
     /// The tool that returned last, and when.
-    last: Option<(String, Duration)>,
+    last: Option<(Use, Duration)>,
+    /// The last thing that was done, in the past tense.
+    milestone: Option<String>,
+    /// The open item of the model's own list, such as `2/4 Check the page`.
+    plan: Option<String>,
+    /// Tool calls so far.
+    steps: usize,
     writing: bool,
+}
+
+/// One use of a tool.
+struct Use {
+    call: String,
+    tool: String,
+    /// Its file, command or task, if core named it.
+    about: Option<String>,
 }
 
 pub struct Worker {
@@ -32,20 +49,48 @@ pub struct Worker {
 }
 
 /// What a person would call the use of this tool.
-fn phrase(tool: &str) -> String {
-    match tool {
-        "read" | "ls" | "find" | "grep" => "Inspecting files",
-        "write" | "edit" => "Editing files",
-        "shell" => "Running command",
-        "web_search" | "web_fetch" => "Searching the web",
-        "delegate" => "Starting an agent",
-        "engine_status" => "Checking the engines",
-        "work_list" => "Tracking the work",
-        "find_tools" => "Looking for a tool",
-        "call_tool" => "Using a connected tool",
-        _ => return format!("Using {tool}"),
-    }
-    .into()
+fn phrase(tool: &str, about: Option<&str>) -> String {
+    let known = match (tool, about) {
+        ("read", Some(it)) => format!("Reading {it}"),
+        ("ls", Some(it)) => format!("Listing {it}"),
+        ("find" | "grep", Some(it)) => format!("Searching for {it}"),
+        ("write", Some(it)) => format!("Writing {it}"),
+        ("edit", Some(it)) => format!("Editing {it}"),
+        ("shell", Some(it)) => format!("Running: {it}"),
+        ("web_search", Some(it)) => format!("Searching the web for {it}"),
+        ("web_fetch", Some(it)) => format!("Opening {it}"),
+        ("read" | "ls" | "find" | "grep", None) => "Inspecting files".into(),
+        ("write" | "edit", None) => "Editing files".into(),
+        ("shell", None) => "Running command".into(),
+        ("web_search" | "web_fetch", None) => "Searching the web".into(),
+        ("delegate", _) => "Starting an agent".into(),
+        ("engine_status", _) => "Checking the engines".into(),
+        ("work_list", _) => "Tracking the work".into(),
+        ("find_tools", _) => "Looking for a tool".into(),
+        ("call_tool", _) => "Using a connected tool".into(),
+        _ => format!("Using {tool}"),
+    };
+    printable(&known).replace('\n', " ")
+}
+
+/// What a finished use of a tool did. A failed one changed nothing, except that
+/// a command did run.
+fn milestone(tool: &str, about: &str, outcome: Outcome) -> Option<String> {
+    let did = match (tool, outcome) {
+        ("shell", Outcome::Done | Outcome::Failed) => "ran",
+        (_, Outcome::Done) => match tool {
+            "read" => "read",
+            "ls" => "listed",
+            "find" | "grep" => "searched for",
+            "write" => "wrote",
+            "edit" => "edited",
+            "web_search" => "searched the web for",
+            "web_fetch" => "opened",
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(printable(&format!("{did} {about}")).replace('\n', " "))
 }
 
 pub fn elapsed(time: Duration) -> String {
@@ -71,29 +116,66 @@ impl Work {
             since: now,
             tools: Vec::new(),
             last: None,
+            milestone: None,
+            plan: None,
+            steps: 0,
             writing: false,
         }
     }
 
-    pub fn started(&mut self, call: &str, tool: &str) {
+    pub fn started(&mut self, call: &str, tool: &str, about: Option<String>) {
         self.writing = false;
-        self.tools.push((call.into(), tool.into()));
+        self.steps += 1;
+        self.tools.push(Use {
+            call: call.into(),
+            tool: tool.into(),
+            about,
+        });
     }
 
-    pub fn ended(&mut self, call: &str, now: Duration) {
-        if let Some(at) = self.tools.iter().position(|(c, _)| c == call) {
-            self.last = Some((self.tools.remove(at).1, now));
+    pub fn ended(&mut self, call: &str, outcome: Outcome, now: Duration) {
+        let Some(at) = self.tools.iter().position(|u| u.call == call) else {
+            return;
+        };
+        let used = self.tools.remove(at);
+        if used.tool == "work_list" {
+            // Core keeps the earlier list if it refuses this one.
+            if outcome == Outcome::Done {
+                self.plan.clone_from(&used.about);
+            }
+        } else if let Some(about) = &used.about {
+            self.milestone = milestone(&used.tool, about, outcome).or(self.milestone.take());
         }
+        self.last = Some((used, now));
     }
 
     pub fn wrote(&mut self) {
         self.writing = true;
     }
 
-    /// The model reads something new and thinks again.
+    /// What the model wrote was a note beside its next tools.
+    pub fn noted(&mut self) {
+        self.writing = false;
+    }
+
+    /// The model reads something new and thinks again. What it did or planned
+    /// before may no longer be what the person wants.
     pub fn redirected(&mut self) {
         self.writing = false;
         self.last = None;
+        self.milestone = None;
+        self.plan = None;
+    }
+
+    /// A message was withdrawn. A label can quote it, so only the names of the
+    /// tools and the count stay.
+    pub fn forgot(&mut self) {
+        self.milestone = None;
+        self.plan = None;
+        let last = self.last.iter_mut().map(|(used, _)| used);
+        for used in self.tools.iter_mut().chain(last) {
+            used.about = None;
+        }
     }
 
     pub fn elapsed(&self, now: Duration) -> String {
@@ -102,20 +184,35 @@ impl Work {
 
     /// The main agent's own work, without the workers it waits for.
     pub fn phrase(&self, now: Duration) -> String {
-        let own = |(_, tool): &&(String, String)| tool != "delegate";
-        if let Some((_, tool)) = self.tools.iter().rev().find(own) {
-            return phrase(tool);
+        let show = |used: &Use| phrase(&used.tool, used.about.as_deref());
+        if let Some(used) = self.tools.iter().rev().find(|u| u.tool != "delegate") {
+            return show(used);
         }
         if self.writing {
             return "Writing".into();
         }
         match &self.last {
-            Some((tool, at)) if tool != "delegate" && now.saturating_sub(*at) < LINGER => {
-                phrase(tool)
+            Some((used, at)) if used.tool != "delegate" && now.saturating_sub(*at) < LINGER => {
+                show(used)
             }
             _ if !self.tools.is_empty() => "Waiting for agents".into(),
-            _ => "Thinking".into(),
+            _ => self.thinking(),
         }
+    }
+
+    /// Between tools the last known place stays, so a long thought still says
+    /// how far the work has come.
+    fn thinking(&self) -> String {
+        let mut text = String::from("Thinking");
+        if let Some(plan) = &self.plan {
+            text += &format!(" \u{b7} {}", printable(plan).replace('\n', " "));
+        } else if self.steps > 0 {
+            text += &format!(" \u{b7} step {}", self.steps);
+            if let Some(done) = &self.milestone {
+                text += &format!(" \u{b7} last: {done}");
+            }
+        }
+        text
     }
 }
 
@@ -166,7 +263,7 @@ impl Worker {
         let mark = |ink, mark: &str| Line::new(ink, format!("{mark} "));
         match self.ended {
             None => {
-                let doing = self.tool.as_deref().map(phrase);
+                let doing = self.tool.as_deref().map(|tool| phrase(tool, None));
                 let doing = doing.unwrap_or_else(|| "Thinking".into());
                 (pulse(now), Ink::Accent, doing)
             }
@@ -192,21 +289,98 @@ mod tests {
     fn the_phrase_follows_the_newest_tool_and_outlives_a_quick_one() {
         let mut work = Work::new(at(1000));
         assert_eq!(work.phrase(at(1000)), "Thinking");
-        work.started("1", "read");
-        work.started("2", "shell");
+        work.started("1", "read", None);
+        work.started("2", "shell", None);
         assert_eq!(work.phrase(at(1100)), "Running command");
-        work.ended("2", at(1200));
+        work.ended("2", Outcome::Done, at(1200));
         assert_eq!(work.phrase(at(1200)), "Inspecting files");
-        work.ended("1", at(1300));
+        work.ended("1", Outcome::Done, at(1300));
         assert_eq!(work.phrase(at(3200)), "Inspecting files");
-        assert_eq!(work.phrase(at(3300)), "Thinking");
-        work.started("3", "delegate");
+        assert_eq!(work.phrase(at(3300)), "Thinking \u{b7} step 2");
+        work.started("3", "delegate", None);
         assert_eq!(work.phrase(at(3300)), "Waiting for agents");
         work.wrote();
         assert_eq!(work.phrase(at(3300)), "Writing");
-        work.started("4", "send_mail");
+        work.started("4", "send_mail", None);
         assert_eq!(work.phrase(at(3300)), "Using send_mail");
         assert_eq!(work.elapsed(at(66_000)), "1m 05s");
+    }
+
+    #[test]
+    fn a_long_thought_keeps_the_last_milestone_and_the_open_item() {
+        let mut work = Work::new(at(0));
+        let mut step = 0;
+        let mut run = |work: &mut Work, tool: &str, about: &str, outcome| {
+            step += 1;
+            let call = step.to_string();
+            work.started(&call, tool, Some(about.into()));
+            let doing = work.phrase(at(0));
+            work.ended(&call, outcome, at(0));
+            doing
+        };
+        let later = at(270_000);
+        assert_eq!(
+            run(&mut work, "edit", "renderer.js", Outcome::Done),
+            "Editing renderer.js"
+        );
+        assert_eq!(
+            work.phrase(later),
+            "Thinking \u{b7} step 1 \u{b7} last: edited renderer.js"
+        );
+        // A refused edit did not happen, but a failing test did run.
+        run(&mut work, "edit", "other.js", Outcome::Failed);
+        assert!(
+            work.phrase(later)
+                .ends_with("step 2 \u{b7} last: edited renderer.js")
+        );
+        assert_eq!(
+            run(&mut work, "shell", "node --test", Outcome::Failed),
+            "Running: node --test"
+        );
+        assert!(
+            work.phrase(later)
+                .ends_with("step 3 \u{b7} last: ran node --test")
+        );
+
+        let list = "2/4 Verifying in browser";
+        assert_eq!(
+            run(&mut work, "work_list", list, Outcome::Done),
+            "Tracking the work"
+        );
+        assert_eq!(work.phrase(later), format!("Thinking \u{b7} {list}"));
+        run(&mut work, "work_list", "1/1 Refused", Outcome::Failed);
+        run(&mut work, "read", "a\nb\u{1b}", Outcome::Done);
+        assert_eq!(work.phrase(later), format!("Thinking \u{b7} {list}"));
+        // A finished list names no item, so the last milestone returns.
+        work.started("end", "work_list", None);
+        work.ended("end", Outcome::Done, at(0));
+        let shown = work.phrase(later);
+        assert!(
+            shown.contains("last: read a b") && !shown.contains('\u{1b}'),
+            "{shown}"
+        );
+        // New words make the earlier place stale.
+        work.redirected();
+        assert_eq!(work.phrase(later), "Thinking \u{b7} step 7");
+    }
+
+    #[test]
+    fn a_withdrawal_takes_every_label_and_keeps_the_count() {
+        let mut work = Work::new(at(0));
+        for (call, tool) in [("1", "work_list"), ("2", "read"), ("3", "edit")] {
+            work.started(call, tool, Some("alice.txt".into()));
+            if call != "3" {
+                work.ended(call, Outcome::Done, at(0));
+            }
+        }
+        work.forgot();
+        assert_eq!(work.phrase(at(0)), "Editing files");
+        // The tool that was running does not bring its label back.
+        work.ended("3", Outcome::Done, at(0));
+        assert_eq!(work.phrase(at(0)), "Editing files");
+        assert_eq!(work.phrase(at(9000)), "Thinking \u{b7} step 3");
+        work.started("4", "read", Some("b.txt".into()));
+        assert_eq!(work.phrase(at(9000)), "Reading b.txt");
     }
 
     #[test]

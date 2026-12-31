@@ -250,6 +250,7 @@ impl<C: Connection> Session<C> {
         };
         let run = match &event {
             Event::Text { run, .. }
+            | Event::Progress { run, .. }
             | Event::Permission { run, .. }
             | Event::PermissionClosed { run, .. }
             | Event::Done { run, .. }
@@ -269,6 +270,13 @@ impl<C: Connection> Session<C> {
                     turn.index += 1;
                     wire.progress(&turn.progress, turn.index, text)?;
                 }
+            }
+            // ACP joins every message chunk into the answer. MCP has a place for this.
+            Event::Progress { text, .. }
+                if !turn.stopping && wire.mode == Mcp && !turn.progress.is_null() =>
+            {
+                turn.index += 1;
+                wire.progress(&turn.progress, turn.index, text)?;
             }
             Event::Permission {
                 act,

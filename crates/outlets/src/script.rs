@@ -9,8 +9,9 @@ use std::time::Duration;
 
 /// Bytes of source one program may have.
 pub const MAX_CODE: usize = 64 * 1024;
-/// Bytes of printed and returned text that reach the conversation.
-pub const MAX_OUTPUT: usize = 64 * 1024;
+/// Bytes of printed and returned text that reach the conversation. Small enough
+/// that a program returning raw files is cut before it fills the context.
+pub const MAX_OUTPUT: usize = 16 * 1024;
 /// Calls of one program, over all tools.
 pub const MAX_CALLS: usize = 128;
 /// Calls of one program to any single tool that can change something.

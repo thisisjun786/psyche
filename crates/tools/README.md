@@ -254,7 +254,8 @@ and cannot open a file or start a program.
 | Source | 64 KiB |
 | Computing, without the time tools take | 30 seconds |
 | Memory of the program | 128 MiB |
-| Text it prints and returns | 64 KiB, then cut with a notice |
+| Text it prints and returns | 16 KiB, then cut with a notice |
+| Message of an error it throws | 1 KiB, then cut with a notice |
 
 An endless loop ends at the time limit. The host kills and reaps the process when
 the program ends, stops or fails. A program of your own can serve as the worker if

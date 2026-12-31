@@ -196,13 +196,15 @@ impl Known {
     }
 
     /// Replace times that nobody should have believed, from an earlier version
-    /// or a clock that ran ahead. The shortest window since the reading stands
-    /// in for them, so that an account near its limit does not open at once.
-    fn heal(&mut self, now: u64) {
+    /// or a clock that ran ahead. The shortest window since the file was written
+    /// stands in for them, so that a closed account does not open at once.
+    /// Counting from now instead would move that time with every look.
+    fn heal(&mut self, now: u64, written: Option<u64>) {
         if self.read_at > now.saturating_add(FRESH) {
             self.read_at = 0;
         }
-        let instead = self.read_at + WINDOW;
+        let written = written.filter(|at| *at <= now.saturating_add(FRESH));
+        let instead = written.unwrap_or(self.read_at) + WINDOW;
         let resets = self
             .windows
             .values_mut()
@@ -268,6 +270,13 @@ fn load(file: &Path) -> Option<Known> {
     let mut known: Known = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
     known.upgrade();
     Some(known)
+}
+
+/// When the file last changed, in milliseconds since 1970.
+fn written(file: &Path) -> Option<u64> {
+    let changed = std::fs::metadata(file).ok()?.modified().ok()?;
+    let since = changed.duration_since(std::time::UNIX_EPOCH).ok()?;
+    u64::try_from(since.as_millis()).ok()
 }
 
 fn save(file: &Path, known: &Known) -> std::io::Result<()> {
@@ -356,7 +365,7 @@ impl Slot {
             }
             *known = read;
         }
-        known.heal(clock::now());
+        known.heal(clock::now(), self.file.as_deref().and_then(written));
         known
     }
 

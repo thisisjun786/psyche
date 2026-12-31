@@ -199,7 +199,14 @@ proptest! {
         let slot = slot(&settings);
         std::fs::write(slot.file.as_ref().unwrap(), text).unwrap();
         prop_assert!(slot.limited(OPUS) >= Some(until));
-        prop_assert!(slot.limited(HAIKU).is_none_or(|at| at <= clock::now() + LONGEST));
+        // The time that made no sense still closes the account, but only for a
+        // while after it was saved, however often the file is read.
+        prop_assert!(slot.limited(HAIKU).is_some_and(|at| at <= clock::now() + WINDOW));
         prop_assert!(slot.known().windows.contains_key("weekly"));
+        let earlier = std::time::SystemTime::now() - std::time::Duration::from_millis(WINDOW + HOUR);
+        let file = File::options().write(true).open(slot.file.as_ref().unwrap()).unwrap();
+        file.set_modified(earlier).unwrap();
+        prop_assert_eq!(slot.limited(HAIKU), None);
+        prop_assert!(slot.limited(OPUS) >= Some(until));
     }
 }

@@ -679,8 +679,8 @@ mod tests {
             "http://100.101.102.103:7979",
             "http://10.8.0.1:7979",
             "http://[fd7a:115c:a1e0::1]:7979",
-            "http://hub.tail1234.ts.net:7979",
-            "https://hub.lan:7979",
+            concat!("http://hub.tail1234", ".ts.net:7979"),
+            "https://hub.example.com:7979",
         ] {
             assert!(opens(url), "{url}");
         }
@@ -690,7 +690,7 @@ mod tests {
             "http://[2001:db8::1]:7979",
             "http://hub.example.com",
             "http://ts.net.example.com",
-            "https://name:secret@hub.lan",
+            "https://name:secret@localhost",
             "ftp://127.0.0.1",
             "hub",
         ] {

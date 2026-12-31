@@ -311,8 +311,9 @@ psyche hub token --worker build --run nightly \
   --model deepseek-flash-latest --account research --hours 12
 ```
 
-`token` prints the token once. Store it on the worker, for example with
-`psyche key set hub`, and choose the hub there:
+`token` prints the token once. Store it on the worker with
+`psyche key set hub`, or in a private file as `RIYA_FILE:/absolute/path`, and
+choose the hub there:
 
 ```sh
 export PSYCHE_GATEWAY=hub

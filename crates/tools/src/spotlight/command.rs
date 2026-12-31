@@ -36,7 +36,7 @@ fn pipeline(stages: &[Vec<String>]) -> Option<Source> {
             // The same text or one end of it.
             (_, Some("head" | "tail" | "tee" | "cat")) => found,
             (Source::File | DIFF | TALK, _) => return Some(found),
-            (_, Some("xargs")) => program(&stage[1..]).unwrap_or(Source::Other),
+            (_, Some("xargs")) => program(stage).unwrap_or(Source::Other),
             // Somebody asked for these very lines.
             _ => Source::Other,
         };
@@ -60,6 +60,14 @@ fn program(words: &[String]) -> Option<Source> {
                     at += 1 + usize::from(matches!(*option, "-k" | "-s"));
                 }
                 at + 1
+            }
+            "xargs" => {
+                let mut at = 1;
+                while let Some(option) = words.get(at).filter(|word| word.starts_with('-')) {
+                    let valued = ["-n", "-I", "-P", "-L", "-d", "-s", "-a", "-E"];
+                    at += 1 + usize::from(valued.contains(option));
+                }
+                at
             }
             _ if first.starts_with('-') || assigns(first) => 1,
             _ => break,
@@ -124,6 +132,19 @@ fn program(words: &[String]) -> Option<Source> {
                 None => Source::Other,
             })
         }
+        // What it runs on each match says more than the list does.
+        "find" => Some(
+            args.iter()
+                .enumerate()
+                .filter(|(_, arg)| matches!(**arg, "-exec" | "-execdir" | "-ok" | "-okdir"))
+                .filter_map(|(at, _)| {
+                    let run: Vec<String> =
+                        args[at + 1..].iter().map(|arg| arg.to_string()).collect();
+                    program(&run)
+                })
+                .find(|ran| matches!(ran, Source::File | Source::Known(Kind::Diff)))
+                .unwrap_or(Source::Other),
+        ),
         "diff" | "colordiff" | "delta" | "patch" | "interdiff" => Some(DIFF),
         "git" => Some(git(args)),
         "gh" => Some(match (verb, args.get(1)) {
@@ -175,7 +196,10 @@ fn git(args: &[&str]) -> Source {
     let mut words = args.iter();
     let verb = loop {
         match words.next() {
-            Some(&("-C" | "-c")) => drop(words.next()),
+            Some(
+                &("-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env"
+                | "--super-prefix" | "--attr-source"),
+            ) => drop(words.next()),
             Some(flag) if flag.starts_with('-') => {}
             verb => break verb.copied().unwrap_or_default(),
         }
@@ -293,6 +317,10 @@ fn a_command_tells_what_it_prints() {
                 "sed -n 1,200p file | head -50",
                 "git show HEAD:src/lib.rs",
                 "find . -name '*.rs' | xargs cat",
+                "find . -name '*.rs' | xargs -n 1 cat",
+                "git ls-files | xargs -I {} head -50 {}",
+                "find src -name '*.rs' -exec cat {} +",
+                "find src -type f -exec sh -c 'cat \"$1\"' _ {} \\;",
                 "python3 - <<'E'\nprint(open('x').read())\nE",
                 "echo \"$(cat file)\"",
                 "bash -lc 'cat x'",
@@ -305,6 +333,8 @@ fn a_command_tells_what_it_prints() {
             &[
                 "git diff",
                 "git -C app log -p -3",
+                "git --git-dir app/.git --work-tree app diff",
+                "git --git-dir=app/.git diff",
                 "diff -u a b",
                 "gh pr diff 12",
                 "cargo build && git diff | cat",
@@ -322,6 +352,8 @@ fn a_command_tells_what_it_prints() {
                 "make help",
                 "npm run start",
                 "rg pattern src",
+                "find . -name '*.rs'",
+                "find . -name '*.rs' -exec grep -n pattern {} +",
                 "git log --oneline",
                 "ls -R",
                 "journalctl -u x",

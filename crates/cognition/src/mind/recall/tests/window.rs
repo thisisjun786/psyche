@@ -104,7 +104,7 @@ fn a_told_record_stays_told_and_a_new_revision_does_not() {
     q.once = true;
     assert!(!shows(&q));
     // The words are told at another revision, and the record is another one.
-    let mut other = told;
+    let mut other = told.clone();
     other[0].line = record(2);
     other[1].line.revision = 2;
     q.given = &other;

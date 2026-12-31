@@ -389,6 +389,13 @@ fn a_cut_counts_only_what_the_gaps_of_a_result_leave() {
     };
     *gaps = vec![500..39_500];
     assert_eq!(views(&items, 1, &Anchors::default(), true).unwrap(), []);
+    // A gap as long as what may stay does not push out what can be seen.
+    let Entry::ToolResult { gaps, .. } = &mut items[seq as usize - 1].event else {
+        panic!()
+    };
+    *gaps = vec![0..20_000];
+    let narrowed = views(&items, 1, &Anchors::default(), true).unwrap();
+    assert_eq!(narrowed, [(seq, 0..24_096)]);
     // Without the gap it is far too long.
     let Entry::ToolResult { gaps, .. } = &mut items[seq as usize - 1].event else {
         panic!()

@@ -277,6 +277,7 @@ impl Driver {
         let Some(prompt) = recovery.request().cloned() else {
             return self.no_room(attempt).await;
         };
+        self.discard_early();
         self.summary = Some(Summary::Overflow(Box::new(recovery), receipt));
         self.launch_model(format, prompt, reset, Some(&items))?;
         Ok(())
@@ -399,7 +400,12 @@ impl Driver {
             .iter()
             .rev()
             .take_while(|i| i.seq > through)
-            .any(|i| !matches!(i.event, Entry::Words(_)))
+            .any(|i| match &i.event {
+                Entry::Words(_) => false,
+                // One given up for this summary can end while it is made.
+                Entry::Used(receipt) => !receipt.beside(),
+                _ => true,
+            })
         {
             self.receipt(&mut report).await?;
             self.queue.push_back(if overflow {

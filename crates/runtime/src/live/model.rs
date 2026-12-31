@@ -219,6 +219,9 @@ impl Driver {
         } else {
             None
         };
+        if planned.is_some() {
+            self.discard_early();
+        }
         self.summary = planned;
         let Some((reduction, prompt)) = early else {
             return self.launch_model(format, request, reset, None);

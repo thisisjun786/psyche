@@ -37,27 +37,52 @@ pub fn view(tool: Option<&str>, how: How, text: &str) -> Range<usize> {
     }
 }
 
-/// Narrow `view` to at most `cap` bytes. `recorded` is the view saved with the
+/// Narrow `view` until `gaps` leave at most `cap` bytes of it. `recorded` is the view saved with the
 /// result. With `end` the last part of it stays, even if an earlier version had
 /// kept the start. A view that already fits does not move.
 pub fn narrow(
     text: &str,
     recorded: &Range<usize>,
     view: &Range<usize>,
+    gaps: &[Range<usize>],
     end: bool,
     cap: usize,
 ) -> Option<Range<usize>> {
-    let part = text.get(view.clone())?;
-    if part.len() <= cap {
+    text.get(view.clone())?;
+    if kept(view, gaps) <= cap {
         return Some(view.clone());
     }
-    Some(if end {
+    let mut left = cap;
+    if end {
         text.get(recorded.clone())?;
-        let end = recorded.end;
-        text.ceil_char_boundary(end.saturating_sub(cap)).min(end)..end
+        let mut start = recorded.end;
+        for part in parts(recorded, gaps).iter().rev() {
+            if part.len() > left {
+                let at = text.ceil_char_boundary(part.end - left).min(part.end);
+                if at < part.end {
+                    start = at;
+                }
+                break;
+            }
+            left -= part.len();
+            start = part.start;
+        }
+        Some(start..recorded.end)
     } else {
-        view.start..view.start + part.floor_char_boundary(cap)
-    })
+        let mut end = view.start;
+        for part in parts(view, gaps) {
+            if part.len() > left {
+                let at = text.floor_char_boundary(part.start + left);
+                if at > part.start {
+                    end = at;
+                }
+                break;
+            }
+            left -= part.len();
+            end = part.end;
+        }
+        Some(view.start..end)
+    }
 }
 
 /// Bring `gaps` into the form a journal holds: whole characters inside `view`,
@@ -286,7 +311,7 @@ mod tests {
         let text = "앞부분 result 끝 error";
         let whole = 0..text.len();
         let cut = |view: &Range<usize>, end, cap| {
-            let range = narrow(text, &whole, view, end, cap).unwrap();
+            let range = narrow(text, &whole, view, &[], end, cap).unwrap();
             assert!(range.len() <= cap || range == *view);
             String::from(&text[range])
         };
@@ -300,8 +325,26 @@ mod tests {
         assert_eq!(cut(&(0..9), true, 9), "앞부분");
         // One that an earlier version cut at the start turns to the end again.
         assert_eq!(cut(&(0..9), true, 5), "error");
-        assert!(narrow(text, &whole, &(1..9), true, 5).is_none());
-        assert!(narrow(text, &whole, &(0..999), false, 5).is_none());
+        assert!(narrow(text, &whole, &(1..9), &[], true, 5).is_none());
+        assert!(narrow(text, &whole, &(0..999), &[], false, 5).is_none());
+    }
+
+    #[test]
+    fn a_narrowed_view_counts_only_what_the_gaps_leave() {
+        let text = "0123456789";
+        let cut = |gaps: &[Range<usize>], end, cap| {
+            let range = narrow(text, &(0..10), &(0..10), gaps, end, cap).unwrap();
+            let left = parts(&range, gaps).into_iter();
+            String::from_iter(left.map(|part| &text[part]))
+        };
+        // A gap at the side that stays does not take its room.
+        assert_eq!(cut(&[0..5], false, 3), "567");
+        assert_eq!(cut(&[5..10], true, 3), "234");
+        assert_eq!(cut(&[1..4, 6..8], false, 4), "0458");
+        assert_eq!(cut(&[1..4, 6..8], true, 4), "4589");
+        assert_eq!(cut(&[1..4, 6..8], false, 3), "045");
+        assert_eq!(cut(&[1..4], true, 0), "");
+        assert_eq!(cut(&[0..5], false, 5), "56789");
     }
 
     fn result(text: &str, view: Range<usize>, from: &[&str]) -> Item {

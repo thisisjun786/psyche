@@ -284,7 +284,13 @@ pub(crate) fn views(
                 return Err(Error::InvalidHistory);
             }
             // What a gap already leaves out takes no room.
-            outputs.push((item.seq, text, view, shown, output::kept(shown, gaps)));
+            outputs.push((
+                item.seq,
+                text,
+                (view, gaps),
+                shown,
+                output::kept(shown, gaps),
+            ));
         }
     }
     let cap = share(outputs.iter().map(|(.., size)| *size).collect());
@@ -297,10 +303,10 @@ pub(crate) fn views(
         .sum();
     let most = if all > ROOM { cap } else { whole };
     let mut ranges = vec![];
-    for (seq, text, original, shown, size) in outputs {
+    for (seq, text, (original, gaps), shown, size) in outputs {
         let mut range = shown.clone();
         if shrink && size > most {
-            range = output::narrow(text, original, shown, ends.contains(&seq), cap)
+            range = output::narrow(text, original, shown, gaps, ends.contains(&seq), cap)
                 .ok_or(Error::InvalidHistory)?;
         }
         if range != *original {

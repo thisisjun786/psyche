@@ -475,6 +475,25 @@ async fn a_stop_a_close_and_a_newer_cut_each_discard_it_with_its_receipt() {
 }
 
 #[tokio::test]
+async fn a_summary_the_person_asks_for_replaces_it_and_is_paid_for_once() {
+    let mut talk = open(meter(0, 0), 64, |_| {}).await;
+    talk.begin().await;
+    talk.live.compact_next("the gate".into()).await.unwrap();
+    let said = talk.live.say("Which code?", Delivery::Immediate).await;
+    said.unwrap();
+    // The one beside the conversation ends while the new one is made.
+    talk.beside().await;
+    talk.model.gate.add_permits(9);
+    assert_eq!(talk.answer().await, "heron-41");
+    talk.live.close().await.unwrap();
+    let cuts = talk.cuts().await;
+    assert_eq!((cuts.len(), talk.summary_calls()), (1, 2));
+    assert_ne!(cuts[0].reason, PREPARED);
+    let found = record(&talk.items().await, &[]);
+    assert_eq!((found.summaries.calls, found.discarded.calls), (1, 1));
+}
+
+#[tokio::test]
 async fn a_request_without_room_waits_for_the_summary_and_no_longer() {
     // 40,000 with 4,096 kept free and as much for an answer.
     let mut talk = open(meter(0, 0), 8_192, |parts| {

@@ -151,10 +151,15 @@ pub fn record(items: &[Item], probes: &[Probe<'_>]) -> Record {
         .rposition(|item| matches!(item.event, Entry::Shortened(_)));
     let after = after.map_or(&[][..], |at| &items[at..]);
     for probe in probes {
-        let Some(asked) = after
-            .iter()
-            .position(|item| matches!(&item.event, Entry::Words(words) if words.text == probe.ask))
-        else {
+        let arrival = after.iter().find_map(|item| match &item.event {
+            Entry::Words(words) if words.text == probe.ask => Some(words.id),
+            _ => None,
+        });
+        // An answer under way when it arrived is not an answer to it.
+        let Some(asked) = arrival.and_then(|id| {
+            let placed = |item: &Item| item.event == Entry::Placed(id);
+            after.iter().position(placed)
+        }) else {
             continue;
         };
         record.asked += 1;
@@ -251,4 +256,60 @@ fn a_call_that_led_nowhere_is_not_counted_as_a_summary_or_an_answer() {
     // No request was answered after either cut.
     assert_eq!(record.read_after, []);
     assert_eq!(record.json()["discarded"]["output"], 60);
+}
+
+#[test]
+fn a_probe_is_answered_only_after_it_was_placed() {
+    use psys_types::{Answer, Block, Delivery, Message, MessageId, RunId, Shortened};
+    let said = |id, text: &str| {
+        Entry::Words(Message {
+            id: MessageId(id),
+            text: text.into(),
+            delivery: Delivery::Immediate,
+        })
+    };
+    let answer = |text: &str| Entry::Answer {
+        request: 1,
+        attempt: 1,
+        answer: Answer {
+            blocks: vec![Block::Text(text.into())],
+            end: Some(Stop::Done),
+            native_stop: None,
+        },
+    };
+    let cut = Entry::Shortened(Shortened {
+        views: vec![],
+        cut: 1,
+        summary: "s".into(),
+        from: vec![],
+        notes: vec![],
+        anchors: Default::default(),
+        reason: "context limit".into(),
+        marked: true,
+    });
+    let events = [
+        cut,
+        said(2, "Go on."),
+        Entry::Placed(MessageId(2)),
+        said(4, "Which code?"),
+        answer("The code heron-41 is in the file."),
+        Entry::Placed(MessageId(4)),
+        answer("I do not know."),
+    ];
+    let items: Vec<_> = (1..)
+        .zip(events)
+        .map(|(seq, event)| Item {
+            seq,
+            revision: 1,
+            at: psys_types::At(0),
+            run: RunId(1),
+            event,
+        })
+        .collect();
+    let probe = Probe {
+        ask: "Which code?",
+        expect: "heron-41",
+    };
+    let found = record(&items, &[probe]);
+    assert_eq!((found.asked, found.right), (1, 0));
 }

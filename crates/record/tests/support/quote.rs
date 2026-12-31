@@ -215,8 +215,11 @@ async fn a_marker_in_a_nested_fork_hides_the_line_and_its_quotes_in_every_histor
     let said = say(&mut s, 2, SAID).await - 1;
     let words = s.line_source(&s.items().unwrap()[said as usize - 1], 0);
     s.record_batch(vec![
-        asks("a", LOOK_BACK, "{}"),
+        asks("a", LOOK_BACK, r#"{"query":"heliotr"}"#),
         found("a", "with heliotr", vec![words.clone()]),
+        // The provider uses the ID again.
+        asks("a", LOOK_BACK, r#"{"query":"kept search"}"#),
+        found("a", "nothing", vec![]),
     ])
     .await
     .unwrap();
@@ -234,6 +237,7 @@ async fn a_marker_in_a_nested_fork_hides_the_line_and_its_quotes_in_every_histor
         let shown = format!("{:?}", db.history(&name).unwrap());
         assert!(!shown.contains("heliotr"), "{} {shown}", name.name);
         assert!(shown.contains(WITHDRAWN) && shown.contains("original"));
+        assert!(shown.contains(&format!("{MASKED_ARGUMENTS:?}")) && shown.contains("kept search"));
     }
 }
 

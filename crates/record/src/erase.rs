@@ -38,6 +38,31 @@ pub(crate) fn drop_quote(
     from.retain(gone);
 }
 
+/// Mask each search whose result is wiped, and each without a result yet. The
+/// model often searches for the very words that it remembers of a line.
+pub(crate) fn mask_searches(items: &mut [Item], wiped: &std::collections::HashSet<u64>) {
+    // Backwards, so that a call ID used again belongs to its own result.
+    let mut results = BTreeMap::new();
+    for item in items.iter_mut().rev() {
+        match &mut item.event {
+            Entry::ToolResult { id, .. } | Entry::LateTool { id, .. } => {
+                results.insert(id.clone(), wiped.contains(&item.seq));
+            }
+            Entry::Answer { answer, .. } => {
+                for block in &mut answer.blocks {
+                    if let Block::Call { id, tool, args, .. } = block
+                        && results.remove(id).unwrap_or(true)
+                        && tool == psys_types::output::LOOK_BACK
+                    {
+                        args.0 = MASKED_ARGUMENTS.into();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Comparison tokens for later verbatim copies. Short inputs can be guessed.
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(transparent)]

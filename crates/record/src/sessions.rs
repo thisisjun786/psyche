@@ -365,7 +365,8 @@ impl Sessions {
         let journal = self.journal(key)?;
         let (fallen, _) = self.related(key, &journal.items)?;
         let mut origins = journal.origins.iter().peekable();
-        Ok(journal
+        let mut wiped = std::collections::HashSet::new();
+        let mut items: Vec<_> = journal
             .items
             .into_iter()
             .filter_map(|mut item| {
@@ -398,6 +399,7 @@ impl Sessions {
                         text, view, from, ..
                     } => {
                         if lost(0) || from.iter().any(|s| fallen.contains(s)) {
+                            wiped.insert(item.seq);
                             crate::erase::drop_quote(text, view, from, |s| fallen.contains(s));
                         }
                     }
@@ -421,7 +423,11 @@ impl Sessions {
                 }
                 Some(item)
             })
-            .collect())
+            .collect();
+        if !fallen.is_empty() {
+            crate::erase::mask_searches(&mut items, &wiped);
+        }
+        Ok(items)
     }
     /// Publish only after the complete prefix is synced. Never transfer
     /// dispatch authorizations, launch receipts or private checkpoints.

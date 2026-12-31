@@ -190,7 +190,7 @@ fn unsent_git_work_is_kept_until_someone_discards_it() {
         git(repo, &["commit", "--quiet", "--all", "-m", "Two"]);
     };
     type Change<'a> = &'a dyn Fn(&Path);
-    let cases: [(Change, Option<&str>); 6] = [
+    let cases: [(Change, Option<&str>); 9] = [
         (&|_| (), None),
         (
             &|repo| fs::write(repo.join("new.txt"), "x").unwrap(),
@@ -220,7 +220,45 @@ fn unsent_git_work_is_kept_until_someone_discards_it() {
             },
             None,
         ),
+        (
+            &|repo| {
+                git(repo, &["switch", "--quiet", "--detach"]);
+                fs::write(repo.join("try.txt"), "x").unwrap();
+                git(repo, &["add", "--all"]);
+                git(repo, &["commit", "--quiet", "-m", "Try"]);
+                git(repo, &["tag", "try"]);
+                git(repo, &["switch", "--quiet", "main"]);
+            },
+            Some("commits that were not pushed"),
+        ),
+        // A release that the server has on no branch. It was only looked at.
+        (
+            &|repo| {
+                git(repo, &["switch", "--quiet", "--detach", "release"]);
+                git(repo, &["switch", "--quiet", "main"]);
+            },
+            None,
+        ),
+        // A repository deep inside a folder that the outer one ignores.
+        (
+            &|repo| {
+                fs::write(repo.join(".git/info/exclude"), "/deps/\n").unwrap();
+                fs::create_dir_all(repo.join("deps/src")).unwrap();
+                git(repo, &["clone", "--quiet", ".", "deps/src/app"]);
+                commit(&repo.join("deps/src/app"));
+            },
+            Some("commits that were not pushed"),
+        ),
     ];
+    let release = dir.path().join("release");
+    git(dir.path(), &["clone", "--quiet", "origin.git", "release"]);
+    git(&release, &["switch", "--quiet", "--detach"]);
+    git(
+        &release,
+        &["commit", "--quiet", "--allow-empty", "-m", "Release"],
+    );
+    git(&release, &["tag", "release"]);
+    git(&release, &["push", "--quiet", "origin", "release"]);
     for (n, (change, expected)) in cases.into_iter().enumerate() {
         let slot = slots.acquire(&format!("job{n}")).unwrap();
         let repo = checkout(&slot, &origin);

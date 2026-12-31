@@ -100,8 +100,9 @@ damaged or interrupted parcel leaves nothing at the destination.
 
 ## Push and merge
 
-`sync::Checkout` runs Git in a job's folder with the credentials Git already
-has. `push` replaces only the commit the caller last saw. When a push ends
+`sync::Checkout` runs Git in a job's folder with the settings, hooks and credentials
+Git has there, as Git LFS needs. For work you do not trust, unpack its parcel first,
+which carries no hooks and no settings. `push` replaces only the commit the caller last saw. When a push ends
 without an answer, it reads the branch on the server and reports `Unknown` if
 that settles nothing. Look before pushing again.
 

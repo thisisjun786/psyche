@@ -83,7 +83,7 @@ for the person go through [`Report`](src/lib.rs) and hold no conversation text.
 | [`contexts`](src/contexts.rs) | Let the model open guidance for a kind of work at the end of the conversation, with a fixed opening and tool list. `switches` lists each change with the person's words before and after it, and Lachesis learns from a correction there in the background |
 | [`forget`](src/forget.rs) | Find the message a person wants withdrawn and follow an interrupted withdrawal |
 | [`hands`](src/hands.rs), [`children`](src/children.rs) | Bind the session's and each child's tools to a trusted worker program, switch plan mode, read workers' receipts |
-| [`node`](src/node.rs) | Measure a worker computer: its system, memory, disk and graphics cards, and how busy it is now |
+| [`node`](src/node.rs) | Measure a worker computer: its system, memory, disk and graphics cards (NVIDIA, AMD on Linux, Apple silicon), and how busy it is now |
 | [`slots`](src/slots.rs) | Give each job on a worker computer [a place of its own](#a-place-for-each-job) |
 | [`judgments`](src/judgments.rs) | Ask a judge for advice without letting it stop a conversation |
 | [`glance`](src/glance.rs) | Name what a tool call works on in a few words for a status line, such as `node --test` or the file it edits. It leaves out environment values and anything that could be a credential |

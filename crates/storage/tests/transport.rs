@@ -333,6 +333,24 @@ async fn shallow_detached_and_plain_folders_travel_too() {
 }
 
 #[tokio::test]
+async fn what_the_person_ignores_in_every_repository_does_not_travel() {
+    let desk = Desk::new();
+    let work = desk.at("work");
+    fs::write(desk.at("ignore"), ".env\n").unwrap();
+    let rules = desk.at("ignore");
+    let rules = rules.to_str().unwrap();
+    git(&work, &["config", "core.excludesFile", rules]);
+    fs::write(work.join(".env"), "TOKEN=x\n").unwrap();
+    let store = desk.store("store");
+    let parcel = desk.pack(&store, &[]).await.unwrap();
+    let moved = unpack(&store, &parcel, &desk.at("job"), &LIMITS)
+        .await
+        .unwrap();
+    assert!(moved.work.join("bin/run").exists());
+    assert!(!moved.work.join(".env").exists());
+}
+
+#[tokio::test]
 async fn staged_work_stays_staged_even_where_the_files_differ() {
     let desk = Desk::new();
     let work = desk.at("work");
@@ -383,6 +401,12 @@ async fn work_that_would_be_lost_is_named_instead() {
     git(&work, &["commit", "--quiet", "--all", "-m", "Other"]);
     let merge = Command::new("git")
         .current_dir(&work)
+        .args([
+            "-c",
+            "user.name=Keeper",
+            "-c",
+            "user.email=keeper@localhost",
+        ])
         .args(["merge", "--quiet", "feat/tide"])
         .output()
         .unwrap();

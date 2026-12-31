@@ -1,20 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Git work that would be lost with its folder.
+use std::collections::HashSet;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// Look at the job's folder and the folders directly in it. Returns what
+/// Look at every repository in the job's folder, however deep. Returns what
 /// exists nowhere else. A repository that Git cannot read counts too.
 pub(super) fn find(work: &Path) -> Option<String> {
-    let below = std::fs::read_dir(work).into_iter().flatten().flatten();
-    let below = below
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .map(|entry| entry.path());
-    std::iter::once(work.to_owned())
-        .chain(below)
-        .filter(|folder| folder.join(".git").symlink_metadata().is_ok())
-        .find_map(|folder| look(&folder).unwrap_or(Some("Git cannot read the repository")))
-        .map(Into::into)
+    let mut folders = vec![work.to_owned()];
+    while let Some(folder) = folders.pop() {
+        if folder.join(".git").symlink_metadata().is_ok()
+            && let Some(why) = look(&folder).unwrap_or(Some("Git cannot read the repository"))
+        {
+            return Some(why.into());
+        }
+        // Links are not folders here, so this stays inside.
+        let below = std::fs::read_dir(&folder).into_iter().flatten().flatten();
+        let below = below
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .filter(|entry| entry.file_name() != ".git")
+            .map(|entry| entry.path());
+        folders.extend(below);
+    }
+    None
 }
 
 fn look(folder: &Path) -> Option<Option<&'static str>> {
@@ -40,11 +48,38 @@ fn look(folder: &Path) -> Option<Option<&'static str>> {
         if !git(folder, &args)?.is_empty() {
             return Some(Some("commits that were not pushed"));
         }
+        if !linked && tagged(folder)? {
+            return Some(Some("commits that were not pushed"));
+        }
     }
     if !linked && !git(folder, &["stash", "list"])?.is_empty() {
         return Some(Some("a stash"));
     }
     Some(None)
+}
+
+/// Whether only a tag still holds a commit that was made here. A clone has
+/// tags of its own whose commits are on no branch, and those do not count.
+fn tagged(folder: &Path) -> Option<bool> {
+    let args = ["rev-list", "--tags", "--not", "--branches", "--remotes"];
+    let held = String::from_utf8(git(folder, &args)?).ok()?;
+    if held.is_empty() {
+        return Some(false);
+    }
+    // How `HEAD` came to each commit it was at.
+    let log = git(folder, &["log", "-g", "--format=%H %gs", "HEAD"])?;
+    let log = String::from_utf8_lossy(&log).into_owned();
+    let made: HashSet<_> = log
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .filter(|(_, how)| {
+            !["checkout:", "clone:", "reset:"]
+                .iter()
+                .any(|act| how.starts_with(act))
+        })
+        .map(|(id, _)| id)
+        .collect();
+    Some(held.lines().any(|id| made.contains(id)))
 }
 
 fn git(folder: &Path, args: &[&str]) -> Option<Vec<u8>> {

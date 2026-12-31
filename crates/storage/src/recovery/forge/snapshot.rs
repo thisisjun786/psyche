@@ -64,6 +64,25 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
     text(command)
 }
 
+/// The file with the person's own ignore rules. Everything else here runs
+/// without their settings, but what they ignore must not travel.
+fn ignore_rules(work: &Path) -> Option<PathBuf> {
+    let asked = Command::new("git")
+        .current_dir(work)
+        .args(["config", "--path", "--get", "core.excludesFile"])
+        .env_remove("GIT_DIR")
+        .output()
+        .ok()?;
+    if asked.status.success() {
+        let path = String::from_utf8(asked.stdout).ok()?;
+        return Some(work.join(path.trim_end_matches('\n')));
+    }
+    let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    let config = set("XDG_CONFIG_HOME").map(PathBuf::from);
+    let config = config.or_else(|| Some(PathBuf::from(set("HOME")?).join(".config")));
+    Some(config?.join("git/ignore"))
+}
+
 /// Write the bundle to `out`, a new file in a private scratch folder.
 pub(crate) fn take(work: &Path, out: &Path) -> Result<Taken> {
     let head = git(work, &["rev-parse", "--verify", "HEAD"]).map_err(|_| SnapshotError::Empty)?;
@@ -138,7 +157,15 @@ pub(crate) fn take(work: &Path, out: &Path) -> Result<Taken> {
         text(command)
     };
     let index_tree = staged(&["write-tree"])?;
-    staged(&["-c", "advice.addEmbeddedRepo=false", "add", "--all"])?;
+    let mut add = vec!["-c".to_owned(), "advice.addEmbeddedRepo=false".into()];
+    if let Some(rules) = ignore_rules(work) {
+        add.extend([
+            "-c".into(),
+            format!("core.excludesFile={}", super::path(&rules)?),
+        ]);
+    }
+    add.extend(["add".into(), "--all".into()]);
+    staged(&add.iter().map(String::as_str).collect::<Vec<_>>())?;
     let added = staged(&[
         "diff",
         "--cached",

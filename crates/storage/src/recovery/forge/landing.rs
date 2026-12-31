@@ -296,6 +296,10 @@ impl<F: Fn(&str) -> Vec<CheckRun> + Send + Sync> Host for Branches<F> {
                 return Err(HostError::Refused("the branch moved".into()));
             }
             let base = checkout.fetch(base_branch).map_err(refused)?;
+            // Another attempt can have merged it since the proposal was read.
+            if let Some(merged) = checkout.merge_of(&head, &base).map_err(refused)? {
+                return Ok(merged);
+            }
             let message = format!("Merge branch '{id}' into {base_branch}");
             let commit = checkout
                 .merge_commit(&base, &head, &message)

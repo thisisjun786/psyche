@@ -360,6 +360,9 @@ async fn finished_work_is_merged_once_with_a_merge_commit() {
     let again = land(&host, "feat", &second, &required).await.unwrap();
     assert!(again.already);
     assert_eq!(again.merge_commit, landed.merge_commit);
+    // Nor by an attempt that saw it open before the other one was done.
+    let late = host.merge("feat", &second).await.unwrap();
+    assert_eq!(late, landed.merge_commit);
     assert_eq!(main(), landed.merge_commit);
 }
 

@@ -32,8 +32,7 @@ use std::sync::Arc;
 /// Fails if the parent's journal or a worker's existing journal is unreadable.
 pub fn receipts(db: &Sessions, parent: &SessionKey) -> Result<Vec<WorkerReceipt>, StoreError> {
     let items = db.entries(parent)?.items;
-    let known: std::collections::HashSet<_> =
-        db.list(&parent.owner)?.into_iter().map(|i| i.key).collect();
+    let known: std::collections::HashSet<_> = db.keys(&parent.owner)?.into_iter().collect();
     WorkerReceipt::started(&items)
         .map(|(seq, start)| {
             // A parent can stop before the worker's own session opens.

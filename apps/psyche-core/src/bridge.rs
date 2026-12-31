@@ -136,7 +136,7 @@ impl Journal {
     // Public history omits failed attempts. Only a fixed diagnostic from
     // the final attempt of this run may leave the trusted journal view.
     fn malformed_reason(&self, run: RunId, seq: u64) -> Option<&'static str> {
-        let entries = self.db.entries(&self.key).ok()?;
+        let entries = self.db.current(&self.key).ok()?;
         let last = entries
             .items
             .iter()
@@ -179,7 +179,7 @@ impl Journal {
     /// The session that served the `delegate` call this event ended. A later
     /// call of the run may reuse the ID for another child.
     fn child(&self, event: &psys_runtime::Event, call: &str) -> Option<String> {
-        let entries = self.db.entries(&self.key).ok()?;
+        let entries = self.db.current(&self.key).ok()?;
         entries
             .items
             .into_iter()
@@ -1024,7 +1024,7 @@ impl Bridge {
 
     /// The settings of the next request, after every recorded change.
     fn settings(&self) -> Result<psys_types::Opening, Error> {
-        let entries = self.journal.db.entries(&self.journal.key)?;
+        let entries = self.journal.db.current(&self.journal.key)?;
         crate::live::recorded(&entries.items).ok_or(Error::Missing)
     }
 

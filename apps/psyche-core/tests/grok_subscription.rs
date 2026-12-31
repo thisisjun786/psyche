@@ -12,6 +12,7 @@ use std::{
     process::{Command, Output, Stdio},
     time::{Duration, Instant},
 };
+use support::ahead::{RESET, date};
 
 struct Setup {
     root: tempfile::TempDir,
@@ -19,7 +20,7 @@ struct Setup {
 
 fn account(replies: Value) -> Value {
     json!({"replies":replies, "billing":{"config":{"creditUsagePercent":10,
-        "currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":"2100-01-01T00:00:00Z"}}}})
+        "currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":format!("{}T00:00:00Z", date(*RESET))}}}})
 }
 
 impl Setup {
@@ -121,7 +122,7 @@ fn a_run_stops_after_the_last_account_and_names_the_reset() {
     assert!(!output.status.success());
     let stderr = text(&output.stderr);
     assert!(stderr.contains("Extra usage stays off"), "{stderr}");
-    assert!(stderr.contains("2100-01-01") && !stderr.contains("marker"));
+    assert!(stderr.contains(&date(*RESET)) && !stderr.contains("marker"));
     assert_eq!(setup.launches().len(), 2);
     let accounts = setup.command().arg("accounts").output().unwrap();
     let shown = text(&accounts.stdout);

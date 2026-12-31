@@ -6,7 +6,7 @@ use crate::{
     Error, again,
     delivery::{Deliveries, Delivery, Found, Sent, State},
     named,
-    store::{Change, Store, list, read},
+    store::{Change, Store, clear, list, read},
 };
 use psys_outlets::BoxFuture;
 use psys_types::At;
@@ -133,29 +133,26 @@ fn channel_name(name: &str) -> Result<(), Error> {
     Ok(())
 }
 
+fn register<T>(taken: &mut BTreeMap<String, T>, name: String, channel: T) -> Result<(), Error> {
+    channel_name(&name)?;
+    if taken.contains_key(&name) {
+        return Err(Error::Invalid("this channel name is taken"));
+    }
+    taken.insert(name, channel);
+    Ok(())
+}
+
 impl Channels {
     /// # Errors
     /// Refuses a name that is taken or unusable.
     pub fn add_sender(&mut self, sender: Arc<dyn Sends>) -> Result<(), Error> {
-        let name = sender.name().to_owned();
-        channel_name(&name)?;
-        if self.senders.contains_key(&name) {
-            return Err(Error::Invalid("this channel name is taken"));
-        }
-        self.senders.insert(name, sender);
-        Ok(())
+        register(&mut self.senders, sender.name().to_owned(), sender)
     }
 
     /// # Errors
     /// Refuses a name that is taken or unusable.
     pub fn add_receiver(&mut self, receiver: Arc<dyn Receives>) -> Result<(), Error> {
-        let name = receiver.name().to_owned();
-        channel_name(&name)?;
-        if self.receivers.contains_key(&name) {
-            return Err(Error::Invalid("this channel name is taken"));
-        }
-        self.receivers.insert(name, receiver);
-        Ok(())
+        register(&mut self.receivers, receiver.name().to_owned(), receiver)
     }
 
     /// Every filter has to agree before a message is taken in.
@@ -287,16 +284,7 @@ pub async fn waiting(store: &dyn Store) -> Result<Vec<Inbound>, Error> {
 /// # Errors
 /// Fails if the store does.
 pub async fn handled(store: &dyn Store, channel: &str, id: &str) -> Result<(), Error> {
-    let key = format!("{WAITING}{channel}/{id}");
-    let once = async || match store.get(&key).await? {
-        Some(row) => {
-            store
-                .commit(vec![Change::remove(key.clone(), row.version)])
-                .await
-        }
-        None => Ok(()),
-    };
-    again!(once())
+    clear(store, &format!("{WAITING}{channel}/{id}")).await
 }
 
 /// Drop the IDs of handled messages that came before `before`. A provider that

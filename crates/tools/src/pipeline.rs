@@ -49,8 +49,7 @@ pub(crate) fn checked(command: &str) -> Option<String> {
         // A reader that stops early can make a writer fail in its own way.
         let cut = stages[index + 1..].iter().any(|later| stops_early(later));
         let kind = match kind(stage) {
-            // It could be a function that this command defines.
-            Stage::Work if command.contains("()") => Stage::Group,
+            Stage::Work if defines(command, program(stage).0) => Stage::Group,
             kind => kind,
         };
         let at = index + 1;
@@ -73,6 +72,25 @@ pub(crate) fn checked(command: &str) -> Option<String> {
         "IFS=' '; [ -z \"$psyche_n\" ] || printf '\\n[pipeline exit statuses: %s]' \"${psyche_s[*]:1}\"; exit $psyche_f; } 2>/dev/null",
     );
     Some(check)
+}
+
+/// Whether the command defines a function of this name before it runs one.
+fn defines(command: &str, name: &str) -> bool {
+    command.match_indices(name).any(|(at, _)| {
+        let (before, after) = (command[..at].trim_end(), &command[at + name.len()..]);
+        let after = after.trim_start();
+        let starts = before.is_empty()
+            || before.ends_with([';', '&', '|', '{', '('])
+            || command[..at].trim_end_matches([' ', '\t']).ends_with('\n');
+        let body = after.strip_prefix('(').map(str::trim_start);
+        let body = body
+            .and_then(|rest| rest.strip_prefix(')'))
+            .map(str::trim_start);
+        let opens = |text: &str| text.starts_with(['{', '(']);
+        !name.is_empty()
+            && (starts && body.is_some_and(opens)
+                || before.ends_with("function") && opens(body.unwrap_or(after)))
+    })
 }
 
 /// The stages of the pipeline that ends the command, each as its words.
@@ -347,6 +365,9 @@ mod tests {
             ("cd / && sh -c 'exit 7' |& tail -n 3 # the end", 7),
             ("sh -c 'exit 3' | cat | cat;\n", 3),
             ("2>/dev/null sh -c 'exit 3' | cat", 3),
+            // These parentheses define no function of the shell.
+            ("sh -c 'main() { exit 1; }; main' | cat", 1),
+            ("ok() { true; }; ok; false 'ok()' | cat", 1),
             ("S=sh; $S -c 'exit 101' | cat", 101),
             ("true || echo no; sh -c 'exit 4' |\n  sort", 4),
             ("set -eu; IFS=x; sh -c 'exit 5' | cat", 5),
@@ -459,6 +480,7 @@ mod tests {
             "echo a | \"${G:-grep}\" b | cat",
             "echo a | `echo grep` b | cat",
             "find_b() { grep b; }; echo a | find_b | cat",
+            "true\nfunction find_b { grep b; }\necho a | find_b | cat",
         ] {
             let Some((status, text)) = run(command) else {
                 return;

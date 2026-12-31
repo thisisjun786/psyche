@@ -3,21 +3,21 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 71 items — 대담 필요 0 · 겉핥기 0 · 구현 중 22 · 구현 전 7 · 검증됨 42
+- **Totals:** 71 items — 대담 필요 0 · 겉핥기 0 · 구현 중 16 · 구현 전 7 · 검증됨 48
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 0 | 9 | 5 | 16 | 30 |
-| P1 | 0 | 11 | 1 | 26 | 38 |
+| P0 | 0 | 5 | 5 | 20 | 30 |
+| P1 | 0 | 9 | 1 | 28 | 38 |
 | P2 | 0 | 2 | 1 | 0 | 3 |
 
 ## Status by Milestone
 
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
-| 0.0.1 · First release | 42 / 68 | 26 | 프시케가 단독으로 실행되는 첫 버전 |
+| 0.0.1 · First release | 48 / 68 | 20 | 프시케가 단독으로 실행되는 첫 버전 |
 | 0.1.0 · Next | 0 / 0 | 0 | 0.0.1 다음에 나오는 버전 |
 | Later | 0 / 3 | 3 | 하고 싶지만 아직 버전을 정하지 않은 일 |
 | Rolling | 0 / 0 | 0 | 끝나는 시점 없이 계속하는 유지 관리 |
@@ -52,7 +52,7 @@
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
 | `psyche-core/reference-assembly` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 프시케 코어 · 공개 슬롯으로 조립하는 내장 예시 | 프시케 코어가 제품 선언을 읽고 공개 슬롯으로 엔진을 조립한다. 파일 생성과 발송을 따로 확인하고, 완료 후 오류가 발견되면 정정판을 남긴다. |
-| `psyche-core/coding-agent-v001` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 프시케 코어 0.0.1 · OMP 기준 로컬 코딩 에이전트 기본형 | 맥에서 명령 하나로 코딩 에이전트를 열면 수정·테스트·웹 조회·위임·git push까지 묻지 않고 해낸다. 취향은 공통·코드는 폴더별로 기억하며 클로토 자가 점검까지 완주한다. |
+| `psyche-core/coding-agent-v001` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 프시케 코어 0.0.1 · OMP 기준 로컬 코딩 에이전트 기본형 | 맥에서 명령 하나로 코딩 에이전트를 열면 수정·테스트·웹 조회·위임·git push까지 묻지 않고 해낸다. 취향은 공통·코드는 폴더별로 기억하며 클로토 자가 점검까지 완주한다. |
 | `psyche-core/work-orchestration` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 한 컴퓨터에서 작업 분할·산출물 검증·중단 지점 재개 | 두 자료를 나눠 검토하다 한쪽이 멈추면 보고서 작성을 보류한다. 멈춘 검토를 재개해 코어가 두 결과물을 모두 확인한 뒤에만 보고서를 쓴다. |
 | `psyche-core/judgment-dispatch-expansion` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 작업 배분 · 답변 점검 · 클로토와 Box | 두 검토는 동시에 진행할 수 있지만 보고서는 둘 다 끝나야 쓴다. 답변이 끝나지 않은 검토를 끝났다고 하면 이카루스가 표시한다. |
 | `psyche-core/t3-code-bridge` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 프시케 코어와 T3 Code의 양방향 연동 | 프시케 코어가 T3 Code 워커에게 변경 검토를 맡기고 결과를 확인한다. T3 Code 사용자도 프시케 에이전트를 직접 실행할 수 있다. |
@@ -71,7 +71,7 @@
 | `icarus/typed-judgment-core` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 아트로포스와 라케시스를 위한 정형 판정 | 예전 메모가 정정 내용과 어긋난다. 아트로포스가 충돌을 표시하고, 라케시스는 그 메모를 쓰기 전에 사용자에게 물어보자고 제안한다. |
 | `icarus/judgment-budget-slot` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 배경 작업에 밀리지 않는 판정 전용 자리 | 아트로포스가 긴 기억 정리를 하는 동안에도 회상 근거 검사는 기다리지 않고 바로 실행된다. |
 | `icarus/kv-context-injection` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | KV 캐시를 지키는 배경 주입과 압축 모델 선택 | 며칠 만에 긴 대화로 돌아왔다. 중요한 사실은 압축 뒤에도 남고, 새로 생긴 일만 대화 끝에 짧게 덧붙는다. |
-| `icarus/progress-completion-loop` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 이카루스 진행 판단과 완료 근거 유지 | 테스트를 고치며 여러 번 실패하는 것은 정상이다. 같은 자리에서 맴돌 때만 방향을 바꾸라고 알리고, 요구사항마다 확인한 근거를 끝까지 남긴다. |
+| `icarus/progress-completion-loop` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 이카루스 진행 판단과 완료 근거 유지 | 테스트를 고치며 여러 번 실패하는 것은 정상이다. 같은 자리에서 맴돌 때만 방향을 바꾸라고 알리고, 요구사항마다 확인한 근거를 끝까지 남긴다. |
 | `icarus/native-code-mode-and-mcp` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 이카루스 네이티브 코드모드와 공용 외부 MCP 도구 연결 | LINA나 프시케 코어에 외부 MCP와 수십 개 도구가 붙어도 모든 AI가 짧은 코드 한 번으로 여러 도구를 묶어 안전하게 실행한다. |
 | `icarus/worker-placement-and-transport` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 워커 배치·격리·부하 조절과 작업 자료 옮기기 | 그래픽카드가 필요한 일은 그 카드가 있는 서버로 간다. 서버가 바쁘면 다른 곳으로 넘기고, 코드와 큰 파일이 함께 옮겨져 멈춘 곳부터 이어진다. |
 
@@ -145,7 +145,7 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | --- | --- | --- | --- | --- | --- | --- |
 | `larnax/agent-skills-layers` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | Agent Skills 계층 · 지연 로딩 · 검증 후 활성화 | 공식·에이전트·사용자·팀 스킬을 같은 형식으로 다루되 목록에는 이름과 설명만 올리고, 에이전트가 새로 쓴 스킬은 검증 통과 후에만 활성화한다. |
 | `larnax/design-map-integration` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | design-map 완전 흡수 · 대담·설계 지도·공통 검증 키트 | 사용자와 설계를 대담하면 라르낙스 공식 스킬이 결정을 설계 지도와 결정 피드에 남긴다. 지도 검사와 공통 CI도 외부 레포 없이 프시케 안에서 돈다. |
-| `larnax/context-kit-composition` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 한 제품 안의 일상·비개발·코딩 맥락 조합과 전환 | LINA에게 저녁 약속을 상의하다가 보고서를 맡기고 바로 코드 수정을 부탁한다. 작업에 맞게 도구와 행동이 바뀌고 앞선 맥락은 서로 방해하지 않는다. |
+| `larnax/context-kit-composition` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 한 제품 안의 일상·비개발·코딩 맥락 조합과 전환 | LINA에게 저녁 약속을 상의하다가 보고서를 맡기고 바로 코드 수정을 부탁한다. 작업에 맞게 도구와 행동이 바뀌고 앞선 맥락은 서로 방해하지 않는다. |
 
 ### 리야 (RIYA (Gaia · Model Gateway)) — `module`
 
@@ -156,7 +156,7 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
 | `riya/core-routed-gateway` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 코어 지정 모델 게이트웨이 · 사용량 영수증 | 게이트웨이는 모델이나 계정을 스스로 고르지 않고 코어가 지정한 경로로만 호출을 전달하며, 응답과 정확한 사용량 영수증을 돌려준다. |
-| `riya/official-subscription-lanes` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공식 구독 모델 연동 · Claude Agent SDK · 크로스 기기 인증 | 0.0.1부터 Claude·ChatGPT·Grok 공식 구독을 비위장 Rust 경로로 붙이고 Google은 API로 유지하며, 로그인은 허브에만 두고 원격 워커는 중계로 쓴다. |
+| `riya/official-subscription-lanes` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 공식 구독 모델 연동 · Claude Agent SDK · 크로스 기기 인증 | 0.0.1부터 Claude·ChatGPT·Grok·Antigravity 공식 구독을 비위장 Rust 경로로 붙이고 Google API 키도 받으며, 로그인은 허브에만 두고 원격 워커는 중계로 쓴다. |
 | `riya/empirical-capability-probe` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 모델 기능 실측 점검과 로컬 등록부 | 사용자가 모델을 한 번 등록한다. RIYA가 옵션을 하나씩 실제로 시험해 정말 동작한 것만 남기고 나머지는 보내기 전에 거절한다. |
 | `riya/multimodal-auxiliary-lanes` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | embed·rerank·decision·image 통합 레인 | 제품이 하나의 RIYA 로그인과 예산으로 회상을 임베딩·재정렬하고, 판정 모델에 묻고, 마스크를 씌운 이미지를 편집한다. |
 | `riya/product-neutral-ui-adapter` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 역할을 정하지 않는 공급자·모델 어댑터 | 한 제품은 모델 설정을 숨기고 모델을 고정한다. 다른 제품은 모두 보여 준다. 둘 다 같은 RIYA 어댑터를 수정 없이 쓴다. |
@@ -172,8 +172,8 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
 | `pillar/safety-isolation` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 횡단 원칙 · 안전 바닥선과 데이터 격리 | 어느 엔진과 앱이 붙어도 권한 우회, 자식 세션·권한 질문으로의 사적 상태 누수가 구조적으로 불가능하고, 잊은 내용은 평소 대화에 나오지 않아야 한다. |
-| `pillar/masking-precision` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 자동 비밀값 가리기 중지 · 소유자가 범위를 정할 때까지 그대로 통과 | 코드에 pin이나 token이 있어도, 붙여 넣은 글에 긴 숫자가 있어도 모델과 도구는 원문 그대로 받는다. 가릴 범위는 소유자가 나중에 직접 정한다. |
-| `pillar/violation-routing-diagnostics` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 가리기 때문에 도구를 막지 않고 장애 원인을 구분하기 | 모델이 코드나 토큰 모양 글자를 도구에 넘겨도 그대로 실행된다. 권한 때문에 거절된 호출은 모델이 이유를 보고 고쳐서 일을 이어 간다. |
+| `pillar/masking-precision` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 자동 비밀값 가리기 중지 · 소유자가 범위를 정할 때까지 그대로 통과 | 코드에 pin이나 token이 있어도, 붙여 넣은 글에 긴 숫자가 있어도 모델과 도구는 원문 그대로 받는다. 가릴 범위는 소유자가 나중에 직접 정한다. |
+| `pillar/violation-routing-diagnostics` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 가리기 때문에 도구를 막지 않고 장애 원인을 구분하기 | 모델이 코드나 토큰 모양 글자를 도구에 넘겨도 그대로 실행된다. 권한 때문에 거절된 호출은 모델이 이유를 보고 고쳐서 일을 이어 간다. |
 | `pillar/failure-mode-policy` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 활성 모듈 장애 시 전체 중단 | 기억을 복구할 수 없으면 기억을 뺀 답을 보내지 않고 전체 실행을 멈춘다. 연결 검색용 Neo4j만 끊기면 PostgreSQL로 계속 답한다. |
 | `pillar/eval-and-trace` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 횡단 원칙 · 회귀 평가와 싼 모델 품질 게이트 | 프시케의 모든 실모델 테스트·벤치·평가는 experiential의 deepseek-flash-latest(추론 강도 high)를 기준으로 한다. 엔진을 고칠 때마다 싼 모델 페어 비교와 장기 기억 회귀 벤치로 겉핥기와 품질 후퇴를 자동 감지한다. |
 | `pillar/harness-behavioral-eval` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 하네스 행동 평가 · 모델을 고정한 짝비교와 채택 기준 | 파일 두 개 중 하나만 저장됐는데 둘 다 끝났다고 하면 최종 답이 그럴듯해도 탈락한다. 같은 과제를 지시 구성별로 다시 풀어 행동과 캐시 비용까지 비교한다. |

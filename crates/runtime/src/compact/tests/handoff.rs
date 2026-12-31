@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a cut keeps of tool output, and what its handoff promises.
-use crate::compact::{Error, Recovery, recover, views};
+use crate::compact::{Budget, Error, PREPARED, Recovery, Trigger, plan, recover, views};
 use psys_types::{output::LOOK_BACK, *};
 
 fn opened(look_back: bool) -> Entry {
@@ -375,6 +375,7 @@ fn a_handoff_keeps_its_own_words_when_a_later_cut_carries_it() {
 /// The parts around a gap are what an earlier step chose to keep. A cut must
 /// not drop them for bytes that no request carries.
 #[test]
+#[expect(clippy::single_range_in_vec_init, reason = "a list of one gap")]
 fn a_cut_counts_only_what_the_gaps_of_a_result_leave() {
     let long = "0123456789".repeat(4_000);
     let mut items = vec![];
@@ -397,4 +398,62 @@ fn a_cut_counts_only_what_the_gaps_of_a_result_leave() {
         views(&items, 1, &Anchors::default(), true).unwrap().len(),
         1
     );
+}
+
+#[test]
+fn a_prepared_summary_says_only_what_is_still_open_when_it_is_used() {
+    let mut items = vec![];
+    push(&mut items, opened(false));
+    say(&mut items, 1);
+    let blocks = ["back", "away"].map(|id| Block::Call {
+        id: id.into(),
+        item_id: None,
+        tool: "delegate".into(),
+        args: Json("{}".into()),
+    });
+    let answer = Answer {
+        blocks: blocks.into(),
+        end: Some(Stop::Calls),
+        native_stop: None,
+    };
+    let answer = Entry::Answer {
+        request: 1,
+        attempt: 1,
+        answer,
+    };
+    push(&mut items, answer);
+    push(&mut items, Entry::Pending { id: "back".into() });
+    push(&mut items, Entry::Pending { id: "away".into() });
+    say(&mut items, 2);
+    say(&mut items, 3);
+    let budget = Budget {
+        window: 100,
+        reserve: 10,
+        recent: 1,
+    };
+    let policy = || (budget, Trigger::Automatic { used: u64::MAX });
+    let used_then = plan(&items, policy(), |_| 10).unwrap().unwrap();
+    let mut used_later = plan(&items, policy(), |_| 10).unwrap().unwrap();
+    // While the summary is made, one of the two comes back.
+    let late = Entry::LateTool {
+        id: "back".into(),
+        text: "done".into(),
+        view: 0..4,
+        how: How::Done,
+        from: vec![],
+        gaps: Vec::new(),
+    };
+    let settled = push(&mut items, late);
+    say(&mut items, 4);
+    used_later.renew(&items, false).unwrap();
+    assert_eq!(used_later.through, items.last().unwrap().seq);
+    let [then, later] =
+        [used_then, used_later].map(|cut| cut.finish(Some("The goal.".into()), vec![]).unwrap());
+    assert!(then.summary.contains(r#"result for call "back""#));
+    assert!(!later.summary.contains("back"), "{}", later.summary);
+    assert!(later.summary.contains(r#"result for call "away""#));
+    // The cut has not moved, so the result follows it as it was recorded.
+    assert_eq!((then.cut, &then.anchors), (later.cut, &later.anchors));
+    assert!(later.cut < settled);
+    assert_eq!(later.reason, PREPARED);
 }

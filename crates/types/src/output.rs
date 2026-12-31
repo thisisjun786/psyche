@@ -242,6 +242,7 @@ fn shown<'a>(text: &'a str, recorded: &Range<usize>, range: &Range<usize>) -> Op
 }
 
 #[cfg(test)]
+#[expect(clippy::single_range_in_vec_init, reason = "a list of one gap")]
 mod tests {
     use super::*;
 

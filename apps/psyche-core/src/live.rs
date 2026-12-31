@@ -1045,6 +1045,8 @@ impl Backend for App {
         events: SyncSender<session::Input>,
     ) -> Result<Bridge, Failure> {
         let product = self.product()?;
+        // This process ends with its answer. It could not use a later summary.
+        let once = matches!(start, Start::Run(_));
         let engines = config::engines(options.engines.as_deref())
             .map_err(|e| Failure::new(Exit::Config, e))?;
         let selected = options.engines.is_some() || std::env::var_os("PSYCHE_ENGINES").is_some();
@@ -1390,6 +1392,7 @@ impl Backend for App {
                 .map_err(|e| StoreError::Unsure(e.to_string()))
         });
         parts.summary_model = Some(tiers.summary(windows));
+        parts.early_summary = !once;
         parts.private_model = Some(tiers.periodic());
         if pieria {
             parts.selector = Some(Arc::new(crate::pieria::evidence::Selection {

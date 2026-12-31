@@ -657,6 +657,38 @@ fn results_must_finish_in_call_order_before_notes_and_words() {
 }
 
 #[test]
+fn a_receipt_beside_the_conversation_never_changes_a_request() {
+    let mut plain = journal();
+    words(&mut plain, "go");
+    push(
+        &mut plain,
+        answer(vec![call("z"), call("a")], Some(Stop::Calls)),
+    );
+    push(&mut plain, result("z"));
+    let before = plain.len();
+    push(&mut plain, result("a"));
+    push(&mut plain, Entry::Note("fixture".into(), note("after")));
+    push(&mut plain, Entry::Shortened(shorten(2)));
+    // One between two results, and one while a cache reset is still unsent.
+    let mut beside = plain.clone();
+    let Entry::Used(mut receipt) = used() else {
+        unreachable!()
+    };
+    receipt.request = Receipt::BESIDE;
+    let mut item = plain[before].clone();
+    item.event = Entry::Used(receipt);
+    beside.insert(before, item.clone());
+    beside.push(item);
+    for (index, item) in beside.iter_mut().enumerate() {
+        item.seq = index as u64 + 1;
+    }
+    let (expected, reset) = projected(&plain);
+    assert!(reset.is_some());
+    assert_eq!(projected(&beside), (expected, reset));
+    assert!(psys_outlets::replay::previous(&beside, RunId(9), 1).is_none());
+}
+
+#[test]
 fn arrival_is_invisible_and_placement_can_cross_a_cut() {
     let mut items = journal();
     words(&mut items, "first");
@@ -1580,6 +1612,7 @@ fn a_large_result_recorded_in_part_names_what_was_left_out() {
 }
 
 #[test]
+#[expect(clippy::single_range_in_vec_init, reason = "a list of one gap")]
 fn gaps_replay_in_direct_and_late_results_and_leave_the_others_unchanged() {
     let mut items = journal();
     words(&mut items, "go");

@@ -354,6 +354,7 @@ fn with_gaps(mut result: Entry, at: Vec<std::ops::Range<usize>>) -> Entry {
 }
 
 #[tokio::test]
+#[expect(clippy::single_range_in_vec_init, reason = "a list of one gap")]
 async fn gaps_survive_a_reopen_and_a_result_without_any_keeps_its_old_line() {
     let dir = Folder::new("gaps");
     let db = Sessions::at(&dir.0);
@@ -424,6 +425,7 @@ async fn gaps_survive_a_reopen_and_a_result_without_any_keeps_its_old_line() {
 }
 
 #[tokio::test]
+#[expect(clippy::single_range_in_vec_init, reason = "a list of one gap")]
 async fn a_withdrawal_moves_gaps_with_the_text_and_clears_them_with_a_quote() {
     const SAID: &str = "the vault opens with heliotrope-seven every night";
     let dir = Folder::new("gap-sweep");

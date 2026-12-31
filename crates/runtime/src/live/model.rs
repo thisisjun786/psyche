@@ -22,6 +22,18 @@ fn unbind(messages: &mut [psys_types::ConversationItem]) {
     }
 }
 
+/// What [`Driver::attempt`] needs besides the journal.
+pub(super) struct Call {
+    pub summary: bool,
+    pub format: Format,
+    pub request: psys_types::Request,
+    pub reset: Option<psys_types::Reset>,
+    /// Estimated tokens of the prompt.
+    pub used: u64,
+    pub number: u64,
+    pub attempt: u64,
+}
+
 impl Driver {
     /// The runtime names the calls that open a session. The host judges the rest.
     pub(super) fn kind(&self, tool: &str, args: &str) -> Kind {
@@ -178,6 +190,20 @@ impl Driver {
             return Err(Error::Invalid("no input after previous answer"));
         }
         debug_assert_eq!(self.run.attempt, attempt);
+        if self.compact.is_none() {
+            match self.early_step(&request)? {
+                compact::Step::Apply => return self.apply_early(attempt).await,
+                compact::Step::Wait => {
+                    self.waiting = Some(attempt);
+                    return Ok(());
+                }
+                compact::Step::GoOn => {
+                    self.summary = None;
+                    return self.launch_model(format, request, reset, None);
+                }
+                compact::Step::None => {}
+            }
+        }
         let items = self.session.items()?;
         let asked = self.compact.as_deref();
         let (request, planned) =
@@ -185,23 +211,79 @@ impl Driver {
         if planned.is_none() {
             self.compact = None;
         }
-        if let (Some(compact::Summary::Automatic(reduction)), Some(advisor)) =
-            (&planned, &self.app.parts.advisor)
-        {
-            let context = self.advice_context()?;
-            let scores =
-                reduction.score_retention(|candidate| advisor.retention(context, candidate));
-            advisor.ranked(context, &scores);
+        if let Some(compact::Summary::Automatic(reduction)) = &planned {
+            self.rank(reduction)?;
         }
+        let early = if planned.is_none() && reset.is_none() {
+            self.plan_early(&request)?
+        } else {
+            None
+        };
         self.summary = planned;
+        let Some((reduction, prompt)) = early else {
+            return self.launch_model(format, request, reset, None);
+        };
+        // The conversation goes first. Nothing about it waits for the summary.
         self.launch_model(format, request, reset, None)?;
-        Ok(())
+        self.launch_early(format, reduction, prompt)
+    }
+
+    /// One send of the conversation, or of a summary made from it.
+    pub(super) fn attempt(&self, items: &[psys_types::Item], call: Call) -> Attempt {
+        let Call {
+            summary,
+            mut format,
+            mut request,
+            reset,
+            used,
+            number,
+            attempt,
+        } = call;
+        let (model, window) = if summary && let Some(route) = &self.app.parts.summary_model {
+            let profile = &route.profile;
+            request.model.clone_from(&profile.model);
+            request.effort.clone_from(&profile.effort);
+            request.thinking.clone_from(&profile.thinking);
+            request.max_output = profile.max_output.unwrap_or(request.max_output);
+            if let Some(separate) = route.separate {
+                format = separate;
+                unbind(&mut request.messages);
+            }
+            let window = self.app.parts.context_window.or(route.window);
+            (route.model.clone(), window)
+        } else {
+            let window = self.app.parts.window(&request.model);
+            (self.app.parts.model.clone(), window)
+        };
+        compact::fit_output(window, used, &mut request);
+        Attempt {
+            health: self.app.health.clone(),
+            model,
+            request,
+            format,
+            reset,
+            number,
+            attempt,
+            // A retry still has a preceding attempt for accounting, but
+            // cannot use itself as the previous distinct cache breakpoint.
+            previous: items.iter().rev().find_map(|i| match &i.event {
+                Entry::Used(r) if !r.rejected && !r.beside() => Some((**r).clone()),
+                _ => None,
+            }),
+            breakpoint: if reset.is_none() {
+                psys_outlets::replay::previous(items, self.session.run(), number).cloned()
+            } else {
+                None
+            },
+            timeout: self.timeout,
+            stop: self.stop.token.clone(),
+        }
     }
 
     pub(super) fn launch_model(
         &mut self,
-        mut format: Format,
-        mut request: psys_types::Request,
+        format: Format,
+        request: psys_types::Request,
         reset: Option<psys_types::Reset>,
         override_items: Option<&[psys_types::Item]>,
     ) -> Result<(), Error> {
@@ -222,47 +304,18 @@ impl Driver {
             })
             .unwrap_or(1);
         let used = compact::prompt_tokens(items, &request, self.summary.as_ref());
-        let (model, window) = if self.summary.is_some()
-            && let Some(route) = &self.app.parts.summary_model
-        {
-            let profile = &route.profile;
-            request.model.clone_from(&profile.model);
-            request.effort.clone_from(&profile.effort);
-            request.thinking.clone_from(&profile.thinking);
-            request.max_output = profile.max_output.unwrap_or(request.max_output);
-            if let Some(separate) = route.separate {
-                format = separate;
-                unbind(&mut request.messages);
-            }
-            let window = self.app.parts.context_window.or(route.window);
-            (route.model.clone(), window)
-        } else {
-            let window = self.app.parts.window(&request.model);
-            (self.app.parts.model.clone(), window)
-        };
-        compact::fit_output(window, used, &mut request);
-        let mut send = Attempt {
-            health: self.app.health.clone(),
-            model,
-            request,
-            format,
-            reset,
-            number,
-            attempt: try_no,
-            // A retry still has a preceding attempt for accounting, but
-            // cannot use itself as the previous distinct cache breakpoint.
-            previous: items.iter().rev().find_map(|i| match &i.event {
-                Entry::Used(r) if !r.rejected => Some((**r).clone()),
-                _ => None,
-            }),
-            breakpoint: if reset.is_none() {
-                psys_outlets::replay::previous(items, self.session.run(), number).cloned()
-            } else {
-                None
+        let mut send = self.attempt(
+            items,
+            Call {
+                summary: self.summary.is_some(),
+                format,
+                request,
+                reset,
+                used,
+                number,
+                attempt: try_no,
             },
-            timeout: self.timeout,
-            stop: self.stop.token.clone(),
-        };
+        );
         self.session.mark_request();
         if let Some(compact::Summary::Overflow(_, accepted)) = &self.summary {
             // The refused suffix was never accepted as a cache breakpoint.

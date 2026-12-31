@@ -477,18 +477,21 @@ impl Relay {
 
 impl Desk {
     /// Make room for one more official client. Returns the conversations whose
-    /// waiting clients have to end first, the longest unused before others.
+    /// waiting clients have to end first, the longest unused before others. The
+    /// conversation's own waiting client answers the request or makes way for
+    /// the one that does, so it takes no further place.
     fn room(&self, most: usize, talk: &Talk) -> Option<Vec<Arc<Lent>>> {
         let mut waiting: Vec<_> = self
             .talks
             .iter()
-            .map(|(known, one)| (known == talk, one.used, one.lent.waiting(), &one.lent))
-            .filter(|(_, _, waiting, _)| *waiting > 0)
+            .filter(|(known, _)| *known != talk)
+            .map(|(_, one)| (one.used, one.lent.waiting(), &one.lent))
+            .filter(|(_, waiting, _)| *waiting > 0)
             .collect();
-        waiting.sort_by_key(|(own, used, ..)| (*own, *used));
-        let mut total = self.clients + 1 + waiting.iter().map(|one| one.2).sum::<usize>();
+        waiting.sort_by_key(|(used, ..)| *used);
+        let mut total = self.clients + 1 + waiting.iter().map(|one| one.1).sum::<usize>();
         let mut ending = Vec::new();
-        for (_, _, count, lent) in waiting {
+        for (_, count, lent) in waiting {
             if total <= most {
                 break;
             }

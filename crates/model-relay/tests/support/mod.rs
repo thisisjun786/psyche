@@ -306,8 +306,15 @@ impl Worker {
     }
 
     pub async fn ask_until(&self, cancel: &Cancel) -> (Vec<Piece>, Result<Stop, ModelError>) {
-        let model = &self.route.models[0];
-        let wire = self.gateway.wire(&request(model)).unwrap();
+        self.ask_for(&request(&self.route.models[0]), cancel).await
+    }
+
+    pub async fn ask_for(
+        &self,
+        request: &Request,
+        cancel: &Cancel,
+    ) -> (Vec<Piece>, Result<Stop, ModelError>) {
+        let wire = self.gateway.wire(request).unwrap();
         let mut pieces = Vec::new();
         let mut stream = match self.gateway.send(&wire, cancel).await {
             Ok(stream) => stream,

@@ -6,7 +6,11 @@ mod support;
 
 use psys_model::{Gateway, Provider, SignIn, Subscription};
 use psys_model_relay::{Grant, Limits, Upstream};
-use psys_outlets::model::{ModelError, Stop};
+use psys_outlets::{
+    Cancel,
+    model::{ModelError, Piece, Stop},
+};
+use psys_types::{Block, ConversationItem, Role};
 use serde_json::{Value, json};
 use std::{os::unix::fs::PermissionsExt, path::Path, sync::Arc};
 use support::{Hub, Now, Worker, eventually};
@@ -282,4 +286,37 @@ async fn a_lost_worker_ends_the_client_and_waiting_clients_stay_within_the_limit
     // A stopped hub leaves nothing behind.
     hub.stop().await;
     eventually("the last client ends", || !alive(&kept)).await;
+}
+
+#[tokio::test]
+async fn the_last_place_goes_to_the_client_that_already_waits_for_this_conversation() {
+    let fixture = Fixture::new(&json!({"one":{"replies":[text(), text(), text()]}}));
+    let limits = Limits {
+        per_account: 1,
+        clients: 1,
+    };
+    let hub = fixture.hub(&["one"], limits).await;
+    let worker = hub.worker(grant("build", &["claude/one"])).await;
+    let mut request = support::request(MODEL);
+    for _ in 0..2 {
+        let (pieces, end) = worker.ask_for(&request, &Cancel::default()).await;
+        assert_eq!(end, Ok(Stop::Done));
+        let blocks = pieces.into_iter().filter_map(|piece| match piece {
+            Piece::Block(block) => Some(block),
+            _ => None,
+        });
+        let said = |role, blocks| ConversationItem { role, blocks };
+        request.messages.extend([
+            said(Role::Assistant, blocks.collect()),
+            said(Role::User, vec![Block::Text("Next".into())]),
+        ]);
+    }
+    let first = fixture.log("request")[0]["pid"].clone();
+    assert_eq!(fixture.log("request")[1]["pid"], first);
+
+    // A client that cannot go on ends before another one takes its place.
+    assert_eq!(worker.ask().await.1, Ok(Stop::Done));
+    assert_ne!(fixture.log("request")[2]["pid"], first);
+    assert!(!alive(&first));
+    hub.stop().await;
 }

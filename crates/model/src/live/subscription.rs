@@ -456,6 +456,10 @@ impl Lane {
                 Err(Halt::Stale) => {}
                 Err(Halt::Exhausted | Halt::SignedOut) => failed = Some(slot),
             }
+        } else if self.keeps == 1 {
+            // The new client would replace the waiting one at its end anyway.
+            // A hub counts both as one, so the old one ends first.
+            self.dismiss();
         }
         let opening = Opening { lane: self, turn };
         self.slots

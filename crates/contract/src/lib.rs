@@ -27,6 +27,9 @@ pub struct Contract {
     pub features: BTreeSet<Feature>,
     /// PostgreSQL schema names and their SQL migrations in version order, starting at 1.
     pub schemas: BTreeMap<String, Vec<String>>,
+    /// External tool servers by name. The core starts or contacts them, and its
+    /// own approval still decides about each call.
+    pub mcp_servers: BTreeMap<String, ToolServer>,
     /// Sorted by id.
     pub agents: Vec<AgentEntry>,
     pub world: Option<Setting>,
@@ -41,6 +44,58 @@ pub enum Feature {
     Feelings,
     /// Agents live in a simulated world.
     World,
+}
+
+/// A server that offers tools over the Model Context Protocol. It has either a
+/// `command` that runs on this computer or the `url` of a Streamable HTTP
+/// endpoint. A setting that names a variable never holds its value.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolServer {
+    /// What it is for, in a line the model reads.
+    #[serde(default)]
+    pub about: String,
+    /// A program in `PATH` or an absolute path.
+    pub command: Option<String>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Environment variables that the program gets besides the basic ones.
+    #[serde(default)]
+    pub env: Vec<String>,
+    pub url: Option<String>,
+    /// The environment variable that holds the bearer token for `url`.
+    pub token_env: Option<String>,
+    /// Put its tools into the opening. Otherwise the model looks them up when a
+    /// task needs one, and the opening stays small.
+    #[serde(default)]
+    pub eager: bool,
+    /// The longest one call may take, from 1 to 3600.
+    pub timeout_seconds: Option<u16>,
+}
+
+impl ToolServer {
+    /// What is wrong with this server under `name`, if anything.
+    #[must_use]
+    pub fn problem(&self, name: &str) -> Option<&'static str> {
+        let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+        if name.is_empty() || name.len() > 32 || !name.bytes().all(plain) {
+            return Some("its name takes up to 32 small letters, digits and -");
+        }
+        if self.about.chars().any(char::is_control) {
+            return Some("about must be one line");
+        }
+        if !matches!(self.timeout_seconds, None | Some(1..=3600)) {
+            return Some("timeout_seconds goes from 1 to 3600");
+        }
+        match (&self.command, &self.url) {
+            (Some(_), None) if self.token_env.is_some() => Some("token_env belongs to a url"),
+            (None, Some(_)) if !self.args.is_empty() || !self.env.is_empty() => {
+                Some("args and env belong to a command")
+            }
+            (Some(_), None) | (None, Some(_)) => None,
+            _ => Some("it needs either a command or a url"),
+        }
+    }
 }
 
 /// How an agent behaves toward the person.

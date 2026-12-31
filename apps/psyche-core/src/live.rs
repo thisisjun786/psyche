@@ -494,6 +494,7 @@ impl App {
         hands::check(folder, &dir)?;
         let model = config::model_with_default(None, product.agent.model.as_deref());
         model.map_err(wrong)?;
+        crate::external::servers(&product.mcp_servers)?;
         Ok(())
     }
 
@@ -1132,6 +1133,17 @@ impl Backend for App {
             Approvals::Every => Reach::Confined,
         };
         let contexts = crate::contexts::Contexts::new(&product.agent)?;
+        // A client that fixes its own tools gets none of the others.
+        let servers = if bridged {
+            Vec::new()
+        } else {
+            crate::external::servers(&product.mcp_servers)?
+        };
+        let connect = |folder: &str| {
+            psys_kit::external::External::new(servers.clone(), folder)
+                .map_err(|cause| Failure::new(Exit::Config, cause))
+        };
+        let external = connect(&folder.path)?;
         let prepare = |items: &[Item], addition_bytes| {
             let reach = reach(product.approvals_for(items));
             let mut tools = reach.tools();
@@ -1147,6 +1159,15 @@ impl Backend for App {
                 addition_bytes,
                 tools,
             )?;
+            if items.is_empty() {
+                for absent in rt.block_on(external.offer(&mut opening, items)) {
+                    eprintln!("psyche: tool server {absent}");
+                }
+                if let Some(names) = &product.agent.tools {
+                    opening.tools.retain(|tool| names.contains(&tool.name));
+                    opening.grant.tools.retain(|tool| names.contains(tool));
+                }
+            }
             if self.bridge_scope.is_some() {
                 if opening.grant.folder != folder.path || !engines.is_empty() {
                     return Err(Failure::new(Exit::Session, "incompatible bridge session"));
@@ -1398,7 +1419,7 @@ impl Backend for App {
                 (room, work)
             })
         });
-        parts.hands = Some(contexts.wrap(list.wrap(psys_kit::actions::wrap(
+        let tools = contexts.wrap(list.wrap(psys_kit::actions::wrap(
             worker,
             db.clone(),
             key.clone(),
@@ -1406,7 +1427,14 @@ impl Backend for App {
                 seat: seat.clone(),
                 enabled: moirai,
             }),
-        ))));
+        )));
+        // A saved session's programs start in the folder it recorded.
+        let external = if opening.grant.folder == folder.path {
+            external
+        } else {
+            connect(&opening.grant.folder)?
+        };
+        parts.hands = Some(external.wrap(tools, key.clone()));
         let pieria_error = |cause: &str| Failure::new(Exit::Session, cause);
         let judge = judgments::judge(
             judgments.clone(),

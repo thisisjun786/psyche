@@ -1,0 +1,405 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! External tool servers inside a running session. Only the model is scripted.
+//! The server is a real program on this computer.
+use psys_kit::{
+    boundary::Workspace,
+    external::{CALL, External, FIND, Link, Server},
+    hands::{self, PlanMode},
+};
+use psys_outlets::{
+    BoxFuture,
+    model::{Answering, Model},
+    store::StoreError,
+    wire,
+};
+use psys_record::Sessions;
+use psys_runtime::{Decision, EventKind, Events, How as Open, Icarus, Live, Parts};
+use psys_types::*;
+use serde_json::{Value, json};
+use std::{
+    path::Path,
+    process::Command,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+const FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../tools/tests/fixtures/mcp_server.py"
+);
+
+/// Plays one reply for each request and keeps the bytes it was sent.
+#[derive(Default)]
+struct Script {
+    replies: Mutex<std::collections::VecDeque<Vec<Piece>>>,
+    sent: Mutex<Vec<Value>>,
+}
+struct Reply(std::vec::IntoIter<Piece>);
+impl Answering for Reply {
+    fn next(&mut self) -> BoxFuture<'_, Option<Result<Piece, ModelError>>> {
+        Box::pin(async { self.0.next().map(Ok) })
+    }
+}
+impl Model for Script {
+    fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
+        wire::wire(request, Format::Messages, "harbor")
+    }
+    fn send<'a>(
+        &'a self,
+        wire: &'a Wire,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
+        Box::pin(async {
+            let body = serde_json::from_slice(&wire.bytes).unwrap();
+            self.sent.lock().unwrap().push(body);
+            let reply = self.replies.lock().unwrap().pop_front().unwrap();
+            Ok(Box::new(Reply(reply.into_iter())) as Box<dyn Answering>)
+        })
+    }
+}
+
+fn call(tool: &str, args: Value) -> Vec<Piece> {
+    let block = Block::Call {
+        id: "act".into(),
+        item_id: None,
+        tool: tool.into(),
+        args: Json(args.to_string()),
+    };
+    vec![Piece::Block(block), Piece::End(Stop::Calls)]
+}
+
+fn through(tool: &str, args: Value) -> Vec<Piece> {
+    call(CALL, json!({"name":tool,"arguments":args}))
+}
+
+fn done() -> Vec<Piece> {
+    vec![Piece::Text("done".into()), Piece::End(Stop::Done)]
+}
+
+fn key() -> SessionKey {
+    SessionKey {
+        owner: Owner::new("harbor", "keeper", "captain").unwrap(),
+        name: "watch".into(),
+    }
+}
+
+fn server(dir: &Path, more: usize) -> Server {
+    let log = dir.join("log").display().to_string();
+    let script = format!("FIXTURE_TOOLS={more} exec python3 \"$0\" \"$1\"");
+    let link = Link::Stdio {
+        command: "sh".into(),
+        args: vec!["-c".into(), script, FIXTURE.into(), log],
+        env: vec![],
+    };
+    Server {
+        about: "Work at the pier".into(),
+        ..Server::new("pier", link)
+    }
+}
+
+struct Scene {
+    dir: tempfile::TempDir,
+    model: Arc<Script>,
+    live: Live,
+    events: Events,
+}
+
+impl Scene {
+    async fn open(replies: Vec<Vec<Piece>>, change: impl Fn(&mut Server)) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        Self::open_in(dir, replies, change).await
+    }
+
+    async fn open_in(
+        dir: tempfile::TempDir,
+        replies: Vec<Vec<Piece>>,
+        change: impl Fn(&mut Server),
+    ) -> Self {
+        let model = Arc::new(Script {
+            replies: Mutex::new(replies.into()),
+            ..Script::default()
+        });
+        let mut server = server(dir.path(), 200);
+        change(&mut server);
+        let external = External::new(vec![server], dir.path()).unwrap();
+        let mut opening = opening(dir.path());
+        let db = Sessions::at(dir.path().join("sessions"));
+        let items = db.entries(&key()).map(|entries| entries.items);
+        let items = items.unwrap_or_default();
+        let absent = external.offer(&mut opening, &items).await;
+        assert!(absent.is_empty(), "{absent:?}");
+        let how = if items.is_empty() {
+            Open::Create
+        } else {
+            Open::Resume
+        };
+        let gate = hands::live_gate(
+            key(),
+            vec![],
+            PlanMode::default(),
+            None,
+            Some(Workspace::at(dir.path()).unwrap()),
+        );
+        let mut parts = Parts::new(model.clone(), gate, move |key| {
+            match db.resume(key) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => db.create(key),
+                other => other,
+            }
+            .map_err(|e| StoreError::Unsure(e.to_string()))
+        });
+        parts.classify = hands::classify;
+        parts.hands = Some(external.alone(key()));
+        let live = Icarus::new(parts)
+            .open(key(), opening, how, None)
+            .await
+            .unwrap();
+        Self {
+            events: live.events(),
+            dir,
+            model,
+            live,
+        }
+    }
+
+    /// Say something and return the tools that needed an answer.
+    async fn say(&mut self, decision: Decision) -> Vec<Call> {
+        let said = self.live.say("go", Delivery::Immediate);
+        said.await.unwrap();
+        let mut asked = Vec::new();
+        let turn = async {
+            loop {
+                match self.events.recv().await.unwrap().kind {
+                    EventKind::Question { id, call, .. } => {
+                        asked.push(call);
+                        self.live.answer(id, decision).await.unwrap();
+                    }
+                    EventKind::Ended { .. } => break,
+                    EventKind::Failure(cause) => panic!("{cause}"),
+                    _ => {}
+                }
+            }
+        };
+        let limit = Duration::from_secs(30);
+        tokio::time::timeout(limit, turn).await.unwrap();
+        asked
+    }
+
+    fn messages(&self) -> Vec<Value> {
+        let text = std::fs::read_to_string(self.dir.path().join("log")).unwrap_or_default();
+        let lines = text.lines().map(|line| serde_json::from_str(line).unwrap());
+        lines.collect()
+    }
+
+    fn reached(&self) -> Vec<String> {
+        let calls = self.messages().into_iter();
+        let calls = calls.filter(|m| m["method"] == "tools/call");
+        calls
+            .map(|m| m["params"]["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn sent(&self) -> Vec<Value> {
+        self.model.sent.lock().unwrap().clone()
+    }
+
+    /// The recorded end of every tool call.
+    fn ends(&self) -> Vec<(How, String)> {
+        let db = Sessions::at(self.dir.path().join("sessions"));
+        let items = db.entries(&key()).unwrap().items.into_iter();
+        let ends = items.filter_map(|item| match item.event {
+            Entry::ToolResult { how, text, .. } => Some((how, text)),
+            _ => None,
+        });
+        ends.collect()
+    }
+}
+
+fn opening(dir: &Path) -> Opening {
+    Opening {
+        affinity: key(),
+        format: Format::Messages,
+        model: "captain".into(),
+        effort: "low".into(),
+        thinking: None,
+        max_output: 128,
+        lane: Lane("harbor".into()),
+        fixed: "Keep the harbor.".into(),
+        tail: String::new(),
+        shape: None,
+        parent: None,
+        grant: ChildGrant {
+            folder: dir.display().to_string(),
+            tools: vec![],
+            limits: Limits {
+                turns: 10,
+                retries: 1,
+                deaths: 2,
+                all_deaths: 3,
+                ms: 60_000,
+            },
+        },
+        tools: vec![],
+    }
+}
+
+fn running(pid: u64) -> bool {
+    let state = Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    let state = String::from_utf8(state.stdout).unwrap();
+    !state.trim().is_empty() && !state.trim().starts_with('Z')
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn finding_tools_leaves_the_opening_and_the_tool_list_as_they_were() {
+    let replies = vec![
+        call(FIND, json!({"query":"paint a boat"})),
+        through("pier__paint_boat", json!({"color":"red"})),
+        done(),
+        call(FIND, json!({"query":"extra_199"})),
+        done(),
+    ];
+    let mut scene = Scene::open(replies, |_| {}).await;
+    let asked = scene.say(Decision::Yes).await;
+    // The lookup changes nothing and needs no answer. The call does.
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].tool, CALL);
+    assert!(scene.say(Decision::Yes).await.is_empty());
+    scene.live.close().await.unwrap();
+
+    let sent = scene.sent();
+    assert_eq!(sent.len(), 5);
+    for body in &sent {
+        assert_eq!(body["tools"].to_string(), sent[0]["tools"].to_string());
+        assert_eq!(body["system"].to_string(), sent[0]["system"].to_string());
+    }
+    // Two hundred tools cost two short definitions.
+    assert_eq!(sent[0]["tools"].as_array().unwrap().len(), 2);
+    assert!(sent[0]["tools"].to_string().len() < 2_000);
+    assert!(!sent[0]["tools"].to_string().contains("paint_boat"));
+    // Each request only adds to the one before it.
+    let turns = |body: &Value| body["messages"].as_array().unwrap().clone();
+    let texts = |body: &Value| -> Vec<String> {
+        let turns = turns(body).into_iter();
+        turns
+            .flat_map(|turn| turn["content"].as_array().unwrap().clone())
+            .map(|mut block| {
+                // The mark that moves with the cached end is no content.
+                block.as_object_mut().unwrap().remove("cache_control");
+                block.to_string()
+            })
+            .collect()
+    };
+    for pair in sent.windows(2) {
+        assert!(texts(&pair[1]).starts_with(&texts(&pair[0])));
+    }
+    assert!(
+        turns(&sent[1])
+            .last()
+            .unwrap()
+            .to_string()
+            .contains("color")
+    );
+    let ends = scene.ends();
+    assert!(ends[0].1.contains("pier__paint_boat"));
+    assert_eq!(ends[1], (How::Done, "Painted it red.".into()));
+    assert!(ends[2].1.contains("pier__extra_199"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_call_never_reaches_the_server() {
+    // Under its own name, or behind the one that stands for all of them.
+    for eager in [false, true] {
+        let paint = json!({"color":"red"});
+        let attempt = if eager {
+            call("pier__paint_boat", paint)
+        } else {
+            through("pier__paint_boat", paint)
+        };
+        let replies = vec![attempt.clone(), done(), attempt, done()];
+        let mut scene = Scene::open(replies, |server| server.eager = eager).await;
+        assert_eq!(scene.say(Decision::No).await.len(), 1);
+        assert_eq!(scene.reached(), [""; 0]);
+        assert_eq!(scene.ends()[0].0, How::Blocked);
+        assert_eq!(scene.say(Decision::Yes).await.len(), 1);
+        assert_eq!(scene.reached(), ["paint_boat"]);
+        scene.live.close().await.unwrap();
+        assert_eq!(scene.sent()[0]["tools"].to_string().contains(FIND), !eager);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_a_long_call_leaves_no_process_and_an_open_outcome() {
+    let replies = vec![
+        through("pier__wait", json!({})),
+        through("pier__paint_boat", json!({"color":"green"})),
+        done(),
+    ];
+    let mut scene = Scene::open(replies, |_| {}).await;
+    let said = scene.live.say("go", Delivery::Immediate);
+    said.await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let pids = loop {
+        let messages = scene.messages();
+        let find = |field: &str| messages.iter().find_map(|m| m[field].as_u64());
+        if let (Some(server), Some(child)) = (find("started"), find("waiting")) {
+            break [server, child];
+        }
+        assert!(Instant::now() < deadline, "the call never started");
+        let next = tokio::time::timeout(Duration::from_millis(10), scene.events.recv());
+        if let Ok(Some(event)) = next.await
+            && let EventKind::Question { id, .. } = event.kind
+        {
+            scene.live.answer(id, Decision::Yes).await.unwrap();
+        }
+    };
+    assert!(pids.into_iter().all(running));
+    let stopped = scene.live.stop().await.unwrap();
+    assert_eq!(stopped, psys_runtime::Stopped::Stopped);
+    assert!(!pids.into_iter().any(running));
+    // Cut off means the effect is open, as for a command that was stopped.
+    let (how, text) = scene.ends().remove(0);
+    assert_eq!(how, How::Cut);
+    assert!(text.contains("may have taken effect"), "{text}");
+
+    // The conversation goes on, with a new server.
+    while !matches!(
+        scene.events.recv().await.unwrap().kind,
+        EventKind::Ended { .. }
+    ) {}
+    scene.say(Decision::Yes).await;
+    assert_eq!(scene.reached(), ["wait", "paint_boat"]);
+    scene.live.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_answer_is_recorded_as_unknown_and_not_repeated() {
+    let replies = vec![through("pier__vanish", json!({})), done()];
+    let mut scene = Scene::open(replies, |_| {}).await;
+    scene.say(Decision::Yes).await;
+    let (how, text) = scene.ends().remove(0);
+    assert_eq!(how, How::Unknown);
+    assert!(text.contains("may have taken effect"), "{text}");
+    assert_eq!(scene.reached(), ["vanish"]);
+    scene.live.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_session_calls_an_eager_tool_under_its_recorded_name() {
+    let replies = vec![done()];
+    let mut scene = Scene::open(replies, |server| server.eager = true).await;
+    scene.say(Decision::Yes).await;
+    let before = scene.sent()[0]["tools"].to_string();
+    assert!(before.contains("pier__tide_lookup_"));
+    scene.live.close().await.unwrap();
+    let Scene { dir, .. } = scene;
+
+    // The server is no longer eager, and the session keeps what it recorded.
+    let replies = vec![call("pier__paint_boat", json!({"color":"red"})), done()];
+    let mut scene = Scene::open_in(dir, replies, |_| {}).await;
+    scene.say(Decision::Yes).await;
+    assert_eq!(scene.sent()[0]["tools"].to_string(), before);
+    assert_eq!(scene.reached(), ["paint_boat"]);
+    scene.live.close().await.unwrap();
+}

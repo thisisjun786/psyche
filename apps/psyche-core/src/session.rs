@@ -206,6 +206,7 @@ pub(crate) fn drive_with_diagnostics<W: Write>(
                         proposed,
                         reason,
                         tool,
+                        arguments,
                         ..
                     } => {
                         if !answered.insert((run.clone(), *act, *revision, permission.clone())) {
@@ -216,7 +217,11 @@ pub(crate) fn drive_with_diagnostics<W: Write>(
                         let granted = !uncertain
                             && *proposed > opened_at
                             && started.as_ref() == Some(run)
-                            && allow.iter().any(|name| name == "all" || name == tool);
+                            && allow.iter().any(|name| {
+                                name == "all"
+                                    || name == tool
+                                    || *name == psys_kit::external::named(tool, arguments)
+                            });
                         line_id += 1;
                         while !ids.insert(line_id) {
                             line_id += 1;

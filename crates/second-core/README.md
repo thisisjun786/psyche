@@ -24,6 +24,8 @@ gateway in this repository. The caller supplies a `Model`.
   later requests never hold it, also after a restart.
 - Withdrawing a message removes the memory made from it.
 - A required engine that fails stops the turn under its own name.
+- An external tool server from the kit is searched and used, but only after the
+  keeper said yes to the call. The fixed part of each request stays the same.
 - The source stays within 1,000 lines and names no part of Psyche Core.
 
 The tests script the model provider and read the exact bytes it would receive.

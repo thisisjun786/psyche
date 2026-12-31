@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The kits an agent moves between. Larnax supplies their text, the kit crate
 //! the tool that opens one, and this file joins them to a session.
-use crate::{cli::Exit, hands, memory, pieria::Product, program::Failure};
-use psys_contract::{AgentEntry, Conduct, Contract, WorkKit as Dedicated};
+use crate::{cli::Exit, external, hands, memory, pieria::Product, program::Failure};
+use psys_contract::{AgentEntry, Conduct, Contract, ToolServer, WorkKit as Dedicated};
 use psys_kit::contexts;
 use psys_method::{
     compose::{Declared, Kits},
@@ -34,9 +34,13 @@ fn kits(agent: &AgentEntry) -> Result<Kits, Failure> {
 
 /// Refuse a kit that does not exist, or that needs a tool this core never has.
 /// One whose tools are only missing in a session is not offered there.
-fn check(agent: &AgentEntry) -> Result<(), Failure> {
+fn check(agent: &AgentEntry, servers: &BTreeMap<String, ToolServer>) -> Result<(), Failure> {
     let tools = hands::tools(psys_tools::Access::Full);
-    let known = |name: &str| memory::TOOLS.contains(&name) || tools.iter().any(|t| t.name == name);
+    let known = |name: &str| {
+        memory::TOOLS.contains(&name)
+            || tools.iter().any(|t| t.name == name)
+            || external::known(name, servers)
+    };
     for kit in kits(agent)?.iter() {
         if let Some(tool) = kit.needs.iter().find(|tool| !known(tool)) {
             return Err(config(format!(
@@ -53,13 +57,15 @@ fn check(agent: &AgentEntry) -> Result<(), Failure> {
 pub(crate) fn product() -> Result<Product, Failure> {
     let product = Product::load()?;
     let Some(folder) = std::env::var_os("PSYCHE_PRODUCT") else {
-        check(&product.agent)?;
+        check(&product.agent, &product.mcp_servers)?;
         return Ok(product);
     };
     let version = env!("CARGO_PKG_VERSION").parse().expect("Cargo version");
     let contract = Contract::for_startup(Path::new(&folder), &version)
         .map_err(|error| config(error.to_string()))?;
-    contract.agents.iter().try_for_each(check)?;
+    let servers = &contract.mcp_servers;
+    let mut agents = contract.agents.iter();
+    agents.try_for_each(|agent| check(agent, servers))?;
     Ok(product)
 }
 

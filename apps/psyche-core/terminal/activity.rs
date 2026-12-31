@@ -36,6 +36,8 @@ fn phrase(tool: &str) -> String {
         "web_search" | "web_fetch" => "Searching the web",
         "delegate" => "Starting an agent",
         "work_list" => "Tracking the work",
+        "find_tools" => "Looking for a tool",
+        "call_tool" => "Using a connected tool",
         _ => return format!("Using {tool}"),
     }
     .into()

@@ -230,6 +230,30 @@ work the model can pass `kit` to `delegate`, which gives the child the whole
 kit. The coding agent has one kind of work and gets none of this. Only
 conversations started after the change have it.
 
+## External tool servers
+
+List servers that speak the Model Context Protocol in `mcp.json` in `PSYCHE_HOME`,
+or name another file with `PSYCHE_MCP_SERVERS`:
+
+```json
+{"servers": {
+  "github": {"url": "https://api.githubcopilot.com/mcp/", "token_env": "GITHUB_TOKEN", "about": "Issues and pull requests"},
+  "browser": {"command": "npx", "args": ["-y", "@playwright/mcp"], "about": "A web browser"}
+}}
+```
+
+The fields are those of a [contract](../../crates/contract/README.md#external-tool-servers).
+A server here replaces one of the same name in the product. A program runs with
+your account's rights and outside the shell sandbox, so list only ones you trust.
+
+The model finds these tools with `find_tools`, which starts or contacts the
+servers without a question. It uses them through `call_tool`, and Psyche asks
+before each call, also when coding work runs freely. For one command, allow a
+tool ahead with `--allow github__get_issue`. If a server is missing, the
+conversation goes on without it. Child sessions, plan mode and the T3 bridge do not
+call these tools. A saved conversation keeps the tools it opened with, so start a
+fresh one after adding the first server.
+
 ## First conversation with the live runtime
 
 Use the Rust toolchain pinned by the repository. Supply `ICARUS_BASE_URL`

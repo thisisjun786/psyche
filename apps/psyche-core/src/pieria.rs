@@ -133,6 +133,8 @@ pub(crate) struct Product {
     name: String,
     rules: String,
     setting: Option<Setting>,
+    /// External tool servers the product declares.
+    pub mcp_servers: std::collections::BTreeMap<String, psys_contract::ToolServer>,
 }
 
 const DELIVERY: &str = "Distinguish preparing a result from confirming its delivery.";
@@ -243,7 +245,7 @@ impl Product {
         let contract =
             Contract::for_startup(folder, &version).map_err(|error| config(&error.to_string()))?;
         for agent in &contract.agents {
-            check_names(agent)?;
+            check_names(agent, &contract.mcp_servers)?;
         }
         let selected = env::var_os("PSYCHE_AGENT");
         let agent = contract
@@ -274,6 +276,7 @@ impl Product {
             name: contract.name,
             rules: contract.texts.every_agent.unwrap_or_default(),
             setting: contract.world,
+            mcp_servers: contract.mcp_servers,
         };
         // Offline commands and work records share the same owner. Validate
         // the selection even when no session plug will be installed.
@@ -517,16 +520,18 @@ fn refused(agent: &str, error: &MethodError) -> Failure {
 
 /// Refuse a tool, method or kit that does not exist. One that exists and is
 /// missing in this session only turns its procedure off.
-fn check_names(agent: &AgentEntry) -> Result<(), Failure> {
+fn check_names(
+    agent: &AgentEntry,
+    servers: &std::collections::BTreeMap<String, psys_contract::ToolServer>,
+) -> Result<(), Failure> {
     let tools = crate::hands::tools(psys_tools::Access::Full);
     let known: Vec<_> = names(&tools)
         .into_iter()
         .chain(crate::memory::TOOLS)
         .collect();
-    if let Some((field, name)) = agent
-        .declared_tools()
-        .find(|(_, name)| !name.trim().is_empty() && !known.contains(name))
-    {
+    if let Some((field, name)) = agent.declared_tools().find(|(_, name)| {
+        !name.trim().is_empty() && !known.contains(name) && !crate::external::known(name, servers)
+    }) {
         return Err(config(&format!(
             "agent {}: unknown tool {name:?} in {field}, use {}",
             agent.id,
@@ -734,11 +739,11 @@ mod tests {
     #[test]
     fn unknown_tools_and_methods_are_named_and_known_ones_pass() {
         let agent = companion().agent;
-        check_names(&agent).unwrap();
+        check_names(&agent, &Default::default()).unwrap();
         let refused = |change: fn(&mut AgentEntry)| {
             let mut agent = agent.clone();
             change(&mut agent);
-            check_names(&agent).unwrap_err().1
+            check_names(&agent, &Default::default()).unwrap_err().1
         };
         let tool = refused(|a| a.tools = Some(["read", "shel"].map(Into::into).into()));
         assert!(
@@ -755,7 +760,7 @@ mod tests {
                 .map(Into::into)
                 .into(),
         );
-        check_names(&agent).unwrap();
+        check_names(&agent, &Default::default()).unwrap();
     }
 
     #[test]

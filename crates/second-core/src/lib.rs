@@ -13,6 +13,7 @@ use psys_kit::{
     background::Background,
     engines::{Engine, Engines, Kinds},
     exclusions::Exclusions,
+    external::External,
     forget, hands,
     seat::CoreSeat,
 };
@@ -23,12 +24,13 @@ use psys_outlets::{
 };
 use psys_record::{Entries, Sessions};
 use psys_runtime::{
-    EventKind, How, Icarus, Live, Module, Parts,
+    Decision, EventKind, How, Icarus, Live, Module, Parts,
     drive::seat::FileSeat,
     host::{dispatch::Dispatcher, private::PrivateHost},
 };
 use psys_types::{
-    ChildGrant, Delivery, Entry, Format, Lane, Limits, MessageId, Opening, Owner, RunId, SessionKey,
+    Call, ChildGrant, Delivery, Entry, Format, Lane, Limits, MessageId, Opening, Owner, RunId,
+    SessionKey,
 };
 use std::{path::Path, sync::Arc};
 use tide::Tide;
@@ -63,6 +65,10 @@ pub struct Settings {
     /// When the harbour turns, in Unix milliseconds.
     pub turns: Vec<u64>,
     pub report: Report,
+    /// Tool servers of the harbour office. Without one the log has no tools.
+    pub servers: Vec<psys_kit::external::Server>,
+    /// Ask the keeper about one call. Nothing outward runs without a yes.
+    pub approve: Arc<dyn Fn(&Call) -> bool + Send + Sync>,
 }
 
 /// Which engine may write what, and which part of a run stops with it.
@@ -97,6 +103,7 @@ pub struct Core {
     sessions: Sessions,
     notebook: Notebook,
     key: SessionKey,
+    approve: Arc<dyn Fn(&Call) -> bool + Send + Sync>,
 }
 
 impl Core {
@@ -160,13 +167,21 @@ impl Core {
         parts.plugs = Dispatcher::new(plugs(&notebook, &tide))
             .map_err(|_| Failure("invalid plug registration".into()))?;
 
+        let external = External::new(settings.servers, dir).map_err(Failure)?;
+        parts.hands = Some(external.alone(key.clone()));
+        parts.classify = hands::classify;
+
         let app = Icarus::new(parts);
         let how = if recorded.is_some() {
             How::Resume
         } else {
             How::Create
         };
-        let opening = opening(&key, dir, settings.model);
+        let mut opening = opening(&key, dir, settings.model);
+        let items = recorded.as_ref().map_or(&[][..], |saved| &saved.items);
+        for absent in rt.block_on(external.offer(&mut opening, items)) {
+            (settings.report)(&absent);
+        }
         let live = rt
             .block_on(app.open(key.clone(), opening, how, None))
             .map_err(failure)?;
@@ -189,6 +204,7 @@ impl Core {
             sessions,
             notebook,
             key,
+            approve: settings.approve,
         })
     }
 
@@ -232,6 +248,12 @@ impl Core {
                     // An ended run is what the notebook reads next.
                     let _ = self.background.wake.send(());
                     return answer.ok_or(Failure(why));
+                }
+                EventKind::Question { id, call, .. } => {
+                    let yes = (self.approve)(&call);
+                    let decision = if yes { Decision::Yes } else { Decision::No };
+                    let answered = self.rt.block_on(self.live.answer(id, decision));
+                    answered.map_err(|error| self.stopped(error))?;
                 }
                 EventKind::Failure(cause) => return Err(self.stopped(cause)),
                 _ => {}
@@ -352,7 +374,7 @@ fn opening(key: &SessionKey, dir: &Path, model: String) -> Opening {
             folder: dir.display().to_string(),
             tools: vec![],
             limits: Limits {
-                turns: 1,
+                turns: 16,
                 retries: 1,
                 deaths: 1,
                 all_deaths: 1,

@@ -345,6 +345,19 @@ fn a_judgment_by_the_model_has_the_output_limit_of_the_session() {
     assert_eq!(limit(&[session, ("PSYCHE_CALL_KINDS", table)]), 9000);
 }
 
+#[test]
+fn a_judgment_by_the_model_thinks_as_the_background_says() {
+    for (table, effort) in [
+        ("{}", "low"),
+        (r#"{"background":{"thinking":"high"}}"#, "high"),
+    ] {
+        let (_, asked) = judged_with(0.95, "send it now", "Good morning.", |command| {
+            command.env("PSYCHE_CALL_KINDS", table);
+        });
+        assert_eq!(asked[0]["reasoning"]["effort"], effort, "{}", asked[0]);
+    }
+}
+
 /// Offered a skill or a question, a judge that welcomed the message still
 /// silenced it. It may only send the message or stay silent, and has to read
 /// both options, because a schema alone is invisible while it reasons.

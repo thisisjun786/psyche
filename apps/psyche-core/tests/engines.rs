@@ -75,7 +75,7 @@ fn check(request: &Value, pieria: bool, moirai: bool) {
         request["instructions"]
             .as_str()
             .unwrap()
-            .contains("You are Moirai, a Psyche agent."),
+            .contains("You are Moirai"),
         pieria
     );
     let tools = request["tools"].as_array().unwrap();

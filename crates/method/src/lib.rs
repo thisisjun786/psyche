@@ -40,6 +40,9 @@ pub type Hash = [u8; 32];
 pub enum Error {
     #[error("invalid skill {0}")]
     Invalid(&'static str),
+    /// A name in a registration that no reviewed part carries.
+    #[error("unknown {0} {1:?}")]
+    Unknown(&'static str, String),
     #[error("no such skill or resource")]
     Missing,
     #[error("a skill with this name already exists in this layer")]

@@ -584,6 +584,41 @@ fn coding_requires_both_a_declaration_and_real_tools() {
 }
 
 #[test]
+fn an_unknown_procedure_is_named() {
+    use psys_method::start::{Procedure, Registration};
+    let tools = ["read".to_owned()];
+    let check = |procedure, instructions| {
+        Registration {
+            procedure,
+            capability: "writing",
+            tools: &tools,
+            instructions,
+        }
+        .check()
+        .map_err(|error| error.to_string())
+    };
+    for (procedure, text) in [
+        (
+            Procedure::Goal("wrok-on", "code"),
+            "unknown workflow method \"wrok-on\"",
+        ),
+        (
+            Procedure::Conversation("review", "poem"),
+            "unknown workflow target \"poem\"",
+        ),
+        (
+            Procedure::Worker("reserch"),
+            "unknown worker kind without instructions \"reserch\"",
+        ),
+    ] {
+        assert_eq!(check(procedure, ""), Err(text.into()));
+    }
+    // A kit of the product's own, and one whose tools are missing here.
+    assert_eq!(check(Procedure::Worker("proofreader"), "Check it."), Ok(()));
+    assert_eq!(check(Procedure::Goal("review", "draft"), ""), Ok(()));
+}
+
+#[test]
 fn only_a_human_request_opens_a_restricted_playbook() {
     let library = Library::default();
     for name in ["arena", "swarm", "interrogate"] {

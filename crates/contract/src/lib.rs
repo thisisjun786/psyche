@@ -43,6 +43,16 @@ pub enum Feature {
     World,
 }
 
+/// How an agent behaves toward the person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Conduct {
+    /// It carries out tasks, checks them and reports.
+    Work,
+    /// It talks as itself. A goal it is given is still work.
+    Conversation,
+}
+
 /// One agent. A field left out keeps the core's default.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,6 +70,9 @@ pub struct AgentEntry {
     /// Its character and way of speaking. It adds no rules.
     #[serde(default)]
     pub voice: String,
+    /// Left out, an agent that declares capabilities or a procedure works, and
+    /// any other one talks.
+    pub conduct: Option<Conduct>,
     pub model: Option<String>,
     /// How hard the model thinks, in a word the model takes.
     pub effort: Option<String>,
@@ -77,6 +90,29 @@ pub struct AgentEntry {
     pub goal: Option<Workflow>,
     /// A single worker kit, independent of the parent's workflow.
     pub worker: Option<WorkKit>,
+}
+
+impl AgentEntry {
+    /// Every tool name the agent declares, with the field that holds it. The
+    /// core knows which tools exist.
+    pub fn declared_tools(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        fn of<'a>(
+            field: &'static str,
+            tools: impl IntoIterator<Item = &'a String>,
+        ) -> impl Iterator<Item = (&'static str, &'a str)> {
+            tools.into_iter().map(move |name| (field, name.as_str()))
+        }
+        of("tools", self.tools.iter().flatten())
+            .chain(of(
+                "conversation.tools",
+                self.conversation.iter().flat_map(|w| &w.tools),
+            ))
+            .chain(of("goal.tools", self.goal.iter().flat_map(|w| &w.tools)))
+            .chain(of(
+                "worker.tools",
+                self.worker.iter().flat_map(|w| &w.tools),
+            ))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

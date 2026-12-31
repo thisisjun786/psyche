@@ -62,11 +62,15 @@ delegations that request them explicitly. The default allows all otherwise
 eligible tools. Reopening can restrict the recorded grant further. It
 cannot expand it.
 
-By default, three failing rounds of one tool in a row add a note to the next
-request that suggests another approach. The note never causes a request, ends
-a run or blocks a call. A success of that tool or an added note restarts the
-count. Refused permissions and unknown outcomes do not count. Set
-`parts.guards` to `None` to turn this off.
+By default, work that goes in circles adds a note to the next request that
+suggests another approach. That is a tool failing three times with much the
+same arguments and the same problem while nothing changed in between, or two
+or three steps that ran three times over with the same results. An edit, any
+other outward success, new words from the person or an added note restarts the
+count, so editing and testing in turns is no repetition. Commands that
+`sleep`, refused permissions and unknown outcomes do not count. The note never
+causes a request, ends a run or blocks a call. Set `parts.guards` to `None` to
+turn this off.
 
 Set `parts.guards` to a `WorkGuards` for unattended work. It names the tools
 that change files and the tools that can run the result. With `verify`, an

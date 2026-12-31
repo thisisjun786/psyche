@@ -350,8 +350,9 @@ sending. Choose `default` to leave the effort to the provider.
 An extra `background` entry applies to every kind except `chat`. Each empty
 field takes the value from `background`, then the default above. Without the
 setting, requests stay as they were. Typed judgments keep their own route.
-Without a dedicated judge the background model answers them, within
-`background.max_output_tokens` or else the session's limit. They use the slot
+Without a dedicated judge the background model answers them, with
+`background.thinking` or else `low`, within `background.max_output_tokens` or
+else the session's limit. They use the slot
 for judgments and up to half of each background allowance. They wait for
 another judgment to finish, and retry a passing failure twice, for at most a
 minute in total. `cache --jsonl` lists each of their sends.
@@ -656,8 +657,9 @@ the model about refusals so it can finish its answer.
 
 When `run` may use the shell and the model answers after changing files
 without a successful command since, Psyche asks it once to check the work
-before finishing. After three failures of one tool in a row, Psyche suggests
-another approach. Both reminders follow the recorded conversation, so cached
+before finishing. When the same failure comes back three times with no change in
+between, or the same two or three steps keep repeating, Psyche suggests
+another approach. Editing and testing in turns does not count. Both reminders follow the recorded conversation, so cached
 instructions stay valid, and neither extends the turn limit.
 
 ## Known limit with Opus through an external gateway

@@ -6,7 +6,7 @@ use psys_runtime::WorkGuards;
 use std::sync::Mutex;
 
 const CHECK: &str = "Files changed after the last successful check.";
-const PIVOT: &str = " tool failed 3 times in a row.";
+const PIVOT: &str = " tool failed 3 times with the same problem";
 
 struct Steps {
     steps: &'static [&'static str],
@@ -149,7 +149,7 @@ async fn checked_or_bounded_work_ends_without_a_reminder() {
 }
 
 #[tokio::test]
-async fn three_failing_rounds_of_one_tool_suggest_another_approach() {
+async fn three_rounds_with_one_failure_suggest_another_approach() {
     const FAIL: &str = "read_limited";
     let steps = &[FAIL, FAIL, FAIL, FAIL, FAIL, FAIL, "answer"];
     let seen: Vec<_> = play(steps, 20, true).await.iter().map(|c| c.1).collect();

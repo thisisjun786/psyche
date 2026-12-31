@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_norway::Value;
 
-use super::{AgentEntry, Contract, FORMAT, Feature, Methods, Setting, Texts};
+use super::{AgentEntry, Conduct, Contract, FORMAT, Feature, Methods, Setting, Texts};
 
 const DUTIES: [&str; 5] = ["define", "provide", "permit", "commit", "stop"];
 const PRODUCT: &str = "product.yaml";
@@ -76,6 +76,13 @@ pub enum StartupError {
     Format,
     #[error("incompatible made_for, this core runs {0}")]
     Incompatible(Version),
+    /// A word this core does not know where it takes one of a few.
+    #[error("invalid product contract, {file} has the unknown {kind} {name:?}")]
+    Unknown {
+        file: String,
+        kind: &'static str,
+        name: String,
+    },
 }
 
 impl Contract {
@@ -365,6 +372,7 @@ impl Reader<'_> {
                     self.check_version(&made_for)?;
                 }
             }
+            self.name_unknown(file, value);
             // A duty gets an answer of its own, not only "unknown field".
             if let Some(named) = duty_named(value) {
                 self.fault(
@@ -386,6 +394,39 @@ impl Reader<'_> {
                 self.fault(file, error.to_string());
                 None
             }
+        }
+    }
+
+    /// Keep the first unknown word for the startup refusal. Anything that does
+    /// not look like such a word could be the product's own text.
+    fn name_unknown(&mut self, file: &str, value: &Value) {
+        fn unknown<T: DeserializeOwned>(value: &Value) -> Option<&str> {
+            let name = value.as_str()?;
+            let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
+            (serde_norway::from_value::<T>(value.clone()).is_err()
+                && !name.is_empty()
+                && name.len() <= 64
+                && name.bytes().all(plain))
+            .then_some(name)
+        }
+        let found = if file == PRODUCT {
+            let listed = value.get("features").and_then(Value::as_sequence);
+            let name = listed.into_iter().flatten().find_map(unknown::<Feature>);
+            name.map(|name| ("feature", name))
+        } else if file.starts_with("agents/") {
+            let conduct = value.get("conduct").and_then(unknown::<Conduct>);
+            conduct.map(|name| ("conduct", name))
+        } else {
+            None
+        };
+        if let Some((kind, name)) = found
+            && matches!(self.startup, StartupError::Invalid)
+        {
+            self.startup = StartupError::Unknown {
+                file: file.to_owned(),
+                kind,
+                name: name.to_owned(),
+            };
         }
     }
 

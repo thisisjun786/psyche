@@ -276,6 +276,10 @@ fn what_programs_keep_ends_with_its_source_and_with_the_session() {
     core.forget(said(&core, "Remember the boats.")).unwrap();
     assert_eq!(scene.run(&mut core, "Still there?", read), "[null,[]]");
 
+    scene.run(&mut core, "Keep a depth.", "store.set('depth', 7)");
+    core.hand_over("They looked at boats.").unwrap();
+    assert_eq!(scene.run(&mut core, "After a handoff?", read), "[null,[]]");
+
     scene.run(&mut core, "Keep one more.", "store.set('late', 1)");
     core.close().unwrap();
     let mut core = scene.open();

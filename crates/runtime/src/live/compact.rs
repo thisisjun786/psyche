@@ -120,9 +120,24 @@ impl Driver {
         };
         let chars = self.beside_summary(false)?;
         self.preserve_work(&mut summary, chars / 2)?;
-        self.outlets().shorten_with(summary, vec![], chars).await?;
+        self.replace(summary, vec![], chars).await?;
         // These words are the summary the person wants.
         self.compact = None;
+        Ok(())
+    }
+
+    /// Put the summary in place, and drop what programs kept before its cut.
+    async fn replace(
+        &mut self,
+        summary: Shortened,
+        batch: Vec<Entry>,
+        chars: usize,
+    ) -> Result<(), crate::host::session::Error> {
+        let cut = summary.cut;
+        self.outlets().shorten_with(summary, batch, chars).await?;
+        if !self.app.child {
+            self.app.shelf.lock().expect("shelf").shorten(cut);
+        }
         Ok(())
     }
 
@@ -410,21 +425,17 @@ impl Driver {
             shortened.summary.push_str(&extract(&request.messages));
         }
         let chars = self.beside_summary(overflow)?;
-        let cut = shortened.cut;
         self.preserve_work(&mut shortened, chars / 2)?;
         let batch = report
             .receipt
             .into_iter()
             .map(|r| Entry::Used(Box::new(r)))
             .collect();
-        match self.outlets().shorten_with(shortened, batch, chars).await {
+        match self.replace(shortened, batch, chars).await {
             Err(crate::host::session::Error::Cancelled) if self.stop.token.is_cancelled() => {
                 return Ok(());
             }
             result => result?,
-        }
-        if !self.app.child {
-            self.app.shelf.lock().expect("shelf").shorten(cut);
         }
         self.compact = None;
         if overflow {

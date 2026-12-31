@@ -71,8 +71,8 @@ async fn peers_are_private_ordered_and_outside_search() {
         let mut db = pool.get().await.unwrap();
         let tx = db.transaction().await.unwrap();
         tx.query_one(
-            "SELECT set_config('psyche_recall.owner',$1,true),
-                    set_config('psyche_recall.observer',$2,true)",
+            "SELECT set_config('psyche_atropos.owner',$1,true),
+                    set_config('psyche_atropos.observer',$2,true)",
             &[&key(o), &agent],
         )
         .await
@@ -84,10 +84,10 @@ async fn peers_are_private_ordered_and_outside_search() {
         ] {
             let copied = tx
                 .execute(
-                    "INSERT INTO psyche_recall.peer_entries
+                    "INSERT INTO psyche_atropos.peer_entries
                          (owner,seq,observer,target,kind,topic,text,confidence,learned_at,evidence,sources)
                      SELECT owner,$1,observer,$2,$3,topic,text,confidence,learned_at,evidence,sources
-                     FROM psyche_recall.peer_entries WHERE owner=$4 AND seq=5",
+                     FROM psyche_atropos.peer_entries WHERE owner=$4 AND seq=5",
                     &[&seq, &target, &kind, &key(o)],
                 )
                 .await

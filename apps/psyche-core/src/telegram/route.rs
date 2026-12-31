@@ -39,7 +39,7 @@ impl Scope {
             }
             ("private", _) => Some(Self::Private(*id)),
             ("group" | "supergroup", _) => Some(Self::Group(*id)),
-            // Nobody signs the posts of a channel.
+            // Posts to a broadcast list name no author.
             _ => None,
         }
     }

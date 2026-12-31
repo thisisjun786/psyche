@@ -36,7 +36,11 @@ fn kits(agent: &AgentEntry) -> Result<Kits, Failure> {
 /// One whose tools are only missing in a session is not offered there.
 fn check(agent: &AgentEntry) -> Result<(), Failure> {
     let tools = hands::tools(psys_tools::Access::Full);
-    let known = |name: &str| memory::TOOLS.contains(&name) || tools.iter().any(|t| t.name == name);
+    let known = |name: &str| {
+        memory::TOOLS.contains(&name)
+            || name == psys_kit::lookup::STATUS
+            || tools.iter().any(|t| t.name == name)
+    };
     for kit in kits(agent)?.iter() {
         if let Some(tool) = kit.needs.iter().find(|tool| !known(tool)) {
             return Err(config(format!(

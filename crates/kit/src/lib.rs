@@ -14,6 +14,7 @@ pub mod exclusions;
 pub mod forget;
 pub mod hands;
 pub mod judgments;
+pub mod lookup;
 pub mod seat;
 pub mod seat_test;
 

@@ -24,6 +24,8 @@ pub struct Activity {
     pub doing: Doing,
     /// Steps committed since this process opened.
     pub steps: u64,
+    /// Attempts in a row that did not finish a step. A finished one resets it.
+    pub failures: u32,
     /// The start of the last scan that found nothing due.
     pub caught_up: Option<At>,
 }

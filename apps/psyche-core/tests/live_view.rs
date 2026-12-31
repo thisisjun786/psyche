@@ -42,6 +42,7 @@ impl Core {
             .env("PSYCHE_PRESET", "coding")
             .env("PSYCHE_ENGINES", engines)
             .env("PSYCHE_FORMAT", "openai-responses")
+            .env("PSYCHE_ADAPTATION", "2")
             .env("PSYCHE_CONTEXT_WINDOW", "20000")
             .env("ICARUS_BASE_URL", gateway.base_url())
             .env("ICARUS_API_KEY", "fixture-only")
@@ -234,6 +235,150 @@ fn a_screen_follows_workers_words_and_tokens_without_reading_the_journal() {
     core.close();
 }
 
+/// The answer of `engine_status` in the request that carried it to the model.
+fn status_in(request: &Value) -> Value {
+    let output = request["input"].as_array().unwrap().iter().rev();
+    let output = output
+        .filter(|item| item["type"] == "function_call_output")
+        .find_map(|item| item["output"].as_str())
+        .unwrap();
+    let (from, to) = (output.find('{').unwrap(), output.rfind('}').unwrap());
+    serde_json::from_str(&output[from..=to]).unwrap()
+}
+
+#[test]
+fn engine_status_tells_the_model_what_the_screen_shows_and_changes_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let asks = |id: &str| reply(&[call(id, "engine_status", &json!({}))]);
+    let gateway = Gateway::new(vec![
+        reply(&[text("My jars are noted")]),
+        reply(&[call(
+            "d",
+            "delegate",
+            &json!({"name":"counter","task":"Count jars","tools":["read"]}),
+        )]),
+        reply(&[text("Counted")]),
+        asks("s1"),
+        reply(&[text("All seen")]),
+        asks("s2"),
+        reply(&[text("Seen again")]),
+    ]);
+    let mut core = Core::open(root.path(), &gateway, "moirai,pieria");
+    core.send(&json!({"type":"prompt","id":1,"text":"My jars are blue"}));
+    core.until(|event| event["type"] == "done");
+    // An ordinary turn offers the tool and says nothing about the engines.
+    let first = gateway.requests()[0].clone();
+    let offered = first["tools"].as_array().unwrap().iter();
+    let offered: Vec<_> = offered.filter(|t| t["name"] == "engine_status").collect();
+    assert_eq!(offered.len(), 1);
+    assert_eq!(offered[0]["parameters"]["properties"], json!({}));
+    assert!(!first["input"].to_string().contains("engine"), "{first}");
+
+    core.send(&json!({"type":"prompt","id":2,"text":"Count them and tell how your engines are"}));
+    core.until(|event| event["type"] == "tool_started" && event["tool"] == "engine_status");
+    // A read needs no answer from anybody.
+    let events = core.until(|event| event["type"] == "done");
+    assert!(of(&events, "permission").is_empty());
+    let requests = gateway.requests();
+    let told = status_in(&requests[4]);
+    let shown = core.ask(&json!({"type":"debug","id":3}));
+    let spent = core.ask(&json!({"type":"status","id":4}))["tally"].clone();
+    assert_eq!(told["cradle"], "off", "{told}");
+    assert_eq!(told["pieria"]["state"], "active");
+    assert_eq!(told["pieria"]["rules_applied"], shown["pieria"]["rules"]);
+    assert_eq!(told["pieria"]["corrections"], "on");
+    assert_eq!(told["moirai"]["model"], shown["moirai"]["model"]);
+    assert_eq!(told["moirai"]["steps_done"], shown["moirai"]["done"]);
+    // One turn had ended when the model asked. Two have now.
+    assert_eq!(told["moirai"]["turns_pending"], 1);
+    assert_eq!(shown["moirai"]["pending"], 2);
+    let icarus = &told["icarus"];
+    assert_eq!(icarus["model"], "fixture");
+    // It counts the call that asked, and not the one after it.
+    assert_eq!(icarus["context_tokens"], 1050);
+    assert_eq!(
+        (&icarus["context_percent"], &icarus["cache_percent"]),
+        (&json!(5), &json!(80))
+    );
+    assert_eq!(
+        (&icarus["output_tokens"], &spent["output"]),
+        (&json!(150), &json!(200))
+    );
+    assert_eq!(icarus["workers_running"], json!([]));
+    let worker = &icarus["workers_finished"][0];
+    assert_eq!(
+        (&worker["name"], &worker["result"]),
+        (&json!("counter"), &json!("done"))
+    );
+    assert!(
+        worker["session"]
+            .as_str()
+            .unwrap()
+            .starts_with("child-counter-")
+    );
+
+    // Looking leaves the engines, the settings and the rules as they were.
+    let seat = || std::fs::read_to_string(root.path().join("home/sessions/engines.json"));
+    let settled = |core: &mut Core, id: u64| {
+        let seen = core.ask(&json!({"type":"debug","id":id}));
+        (
+            seen["pieria"].clone(),
+            core.ask(&json!({"type":"rules","id":id + 1}))["rules"].clone(),
+        )
+    };
+    let before = settled(&mut core, 5);
+    core.send(&json!({"type":"prompt","id":7,"text":"Look once more"}));
+    core.until(|event| event["type"] == "done");
+    assert_eq!(settled(&mut core, 8), before);
+    assert_eq!(
+        status_in(gateway.requests().last().unwrap())["moirai"]["turns_pending"],
+        2
+    );
+    // Neither the answer nor the storage behind it holds the key.
+    let all = Value::Array(gateway.requests()).to_string();
+    assert!(!all.contains("fixture-only") && !all.contains(&gateway.base_url()));
+    assert!(!seat().unwrap_or_default().contains("engine_status"));
+    core.close();
+}
+
+#[test]
+fn an_engine_that_keeps_giving_up_brings_one_line_and_nothing_else_does() {
+    let root = tempfile::tempdir().unwrap();
+    let gateway = Gateway::new(vec![
+        reply(&[text("Hello")]),
+        reply(&[call("s", "engine_status", &json!({}))]),
+        reply(&[text("Memory is behind")]),
+    ]);
+    let mut core = Core::open(root.path(), &gateway, "moirai,pieria");
+    core.send(&json!({"type":"prompt","id":1,"text":"Hello"}));
+    core.until(|event| event["type"] == "done");
+    core.close();
+    let seat = root.path().join("home/sessions/engines.json");
+    let mut state: Value = serde_json::from_slice(&std::fs::read(&seat).unwrap()).unwrap();
+    state["engines"]["moirai"]["consecutive"] =
+        json!([{"owner":["psyche","local","core"],"keys":["form/1","form/2"]}]);
+    std::fs::write(&seat, state.to_string()).unwrap();
+
+    let mut core = Core::open(root.path(), &gateway, "moirai,pieria");
+    let line = "Moirai gave up on its last 2 steps";
+    let seen = core.ask(&json!({"type":"debug","id":1}));
+    assert!(
+        seen["advisory"].as_str().unwrap().starts_with(line),
+        "{seen}"
+    );
+    core.send(&json!({"type":"prompt","id":2,"text":"Is your memory well?"}));
+    core.until(|event| event["type"] == "done");
+    let requests = gateway.requests();
+    // The turn itself carries no word about it. Only the answer to the call does.
+    assert!(!requests[1].to_string().contains("gave up"));
+    let told = status_in(&requests[2]);
+    assert!(
+        told["advisory"].as_str().unwrap().starts_with(line),
+        "{told}"
+    );
+    core.close();
+}
+
 #[test]
 fn debug_reports_the_engines_that_run_here_and_keeps_an_open_question() {
     let root = tempfile::tempdir().unwrap();
@@ -261,6 +406,8 @@ fn debug_reports_the_engines_that_run_here_and_keeps_an_open_question() {
         assert!(id < 400, "{seen}");
         std::thread::sleep(Duration::from_millis(25));
     };
+    // One refusal is retried without a word about it.
+    assert!(waiting.get("advisory").is_none(), "{waiting}");
     assert!(waiting["moirai"]["pending"].as_u64() > Some(0), "{waiting}");
     assert!(waiting["moirai"]["reason"].is_string(), "{waiting}");
     assert!(waiting["moirai"]["latest"]["step"].is_string(), "{waiting}");

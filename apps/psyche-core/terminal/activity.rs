@@ -19,9 +19,13 @@ pub struct Work {
 }
 
 pub struct Worker {
-    pub call: String,
+    call: String,
     pub name: String,
     pub task: String,
+    /// The end of its session's name, enough to tell two workers apart.
+    pub id: Option<String>,
+    /// It belongs to work that is over.
+    pub earlier: bool,
     tool: Option<String>,
     since: Duration,
     ended: Option<(Outcome, Duration)>,
@@ -117,10 +121,23 @@ impl Worker {
             call,
             name,
             task,
+            id: None,
+            earlier: false,
             tool: None,
             since: now,
             ended: None,
         }
+    }
+
+    /// Whether it serves this call. A later run can use the same name again.
+    pub fn serves(&self, call: &str) -> bool {
+        self.running() && self.call == call
+    }
+
+    /// Its session ends in 32 digits. The first six are enough here.
+    pub fn known_as(&mut self, session: &str) {
+        let end = session.rsplit('-').next().unwrap_or(session);
+        self.id = Some(end.chars().take(6).collect());
     }
 
     pub fn running(&self) -> bool {

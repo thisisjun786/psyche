@@ -48,6 +48,7 @@ tempfile = "3"
 psys-method.workspace = true
 psys-kit.workspace = true
 psys-model.workspace = true
+psys-model-relay.workspace = true
 psys-behavior.workspace = true
 psys-contract.workspace = true
 psys-cognition.workspace = true

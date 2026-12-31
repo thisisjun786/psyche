@@ -69,6 +69,7 @@ impl Driver {
             self.wake = None;
         }
         if !self.active {
+            self.recheck_tasks();
             // Attach dependencies before accepting words. A resume may change
             // future runs, but cannot drop an unfinished run's requirements.
             for part in self.app.health.engines() {
@@ -142,6 +143,7 @@ impl Driver {
                     self.effects().await?;
                     self.deferred = None;
                 }
+                self.stop_tasks().await?;
                 if let Some(workers) = &mut self.workers
                     && let Some(reason) = workers.objection().await
                 {
@@ -171,7 +173,8 @@ impl Driver {
                 respond(r, Ok(if taken { Status::Taken } else { Status::Late }))?;
             }
             Command::Close => {
-                if !self.cut().await? {
+                let gone = self.stop_tasks().await? && self.tasks_gone().await;
+                if !self.cut().await? || !gone {
                     return Err(Error::Failure("worker termination unconfirmed".into()));
                 }
                 // Inspection alone must not turn a crash into a clean park.
@@ -285,6 +288,7 @@ impl Driver {
             return Err(Error::Busy);
         }
         self.session.record(event).await?;
+        self.recheck_tasks();
         Ok(())
     }
 }

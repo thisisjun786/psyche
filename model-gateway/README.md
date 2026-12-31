@@ -312,6 +312,54 @@ Keep `useG1Credits` off in the client's settings if you want no paid credits. Wh
 on, Psyche closes the sign-in at 95% of its limit. Conversations also appear in the
 client's own history.
 
+## Lend accounts to worker computers
+
+A build server can answer with the accounts of your main computer, the hub. Its
+disk holds no provider key and no sign-in, only a token that expires. On the hub,
+list the accounts that workers may use and start serving:
+
+```sh
+export PSYCHE_KEY_RESEARCH=RIYA_KEYCHAIN:research
+export PSYCHE_HUB='{
+  "api": {"research": {"url": "https://api.experientiallabs.ai/v1",
+    "wire_format": "openai-chat", "api_key_env": "PSYCHE_KEY_RESEARCH"}},
+  "subscriptions": {"claude": ["work"]}
+}'
+psyche hub serve --bind 100.101.102.103      # this computer's Tailscale address
+psyche hub token --worker build --run nightly \
+  --model deepseek-flash-latest --account research --hours 12
+```
+
+`token` prints the token once. Store it on the worker with
+`psyche key set hub`, or in a private file as `RIYA_FILE:/absolute/path`, and
+choose the hub there:
+
+```sh
+export PSYCHE_GATEWAY=hub
+export PSYCHE_FORMAT=openai-responses        # the format of the route
+export ICARUS_BASE_URL=http://100.101.102.103:7979
+export ICARUS_API_KEY=RIYA_KEYCHAIN:hub
+export PSYCHE_BACKGROUND_MODEL=deepseek-flash-latest
+psyche run --model deepseek-flash-latest "Say hello."
+```
+
+`RIYA_ACCOUNT` names the route, here `research` or `claude`, if the token allows
+more than one. The token must name every model that the worker uses, background
+work included.
+
+- **Subscriptions are off** until their account is listed in `PSYCHE_HUB`. Use them
+  only for your own worker computers, and check that the provider's terms allow it.
+- **The network stays private.** A Tailscale or WireGuard address works as it is.
+  A LAN address needs `--tls-cert` and `--tls-key`, and the worker names the
+  authority in `RIYA_HUB_CA`. A public address is always refused.
+- **`psyche hub revoke ID`** ends a token and its running calls within a second. Other
+  workers go on. `psyche hub status` lists the tokens and what each one used.
+- **A broken connection** never repeats a call by itself. The worker asks the hub what
+  happened. If the answer had begun, the outcome stays unknown and is reported.
+
+The worker never sends hub traffic through a proxy from its environment. The
+[relay guide](../crates/model-relay/README.md) describes the protocol and limits.
+
 ## Register a model
 
 A host can register each model once. RIYA then tries its options with short

@@ -6,7 +6,9 @@ use crate::{
     transcript::{Entry, Transcript},
 };
 use crossterm::event::KeyCode;
-use psys::lines::{COMPACT_LINE, display, mode_line, model_line, skill_added, skill_lines};
+use psys::lines::{
+    COMPACT_LINE, display, mode_line, model_line, skill_added, skill_lines, task_line,
+};
 use psys::protocol::{
     CradleView, Event, ModelRoute, MoiraiView, Outcome, PieriaView, Request, Role, SkillView,
     Tally, VisibleMessage, When, WorkMode, provider_title,
@@ -553,6 +555,7 @@ impl Session {
                 self.routes = Some(routes);
             }
             Event::CompactPlanned { .. } => self.log.notice(COMPACT_LINE),
+            Event::TaskEnded { task, outcome } => self.log.notice(task_line(&task, outcome)),
             Event::Shortened { .. } => self.log.notice("Earlier messages summarized."),
             Event::PrivacyNotice { id, scope } => {
                 // The composer contains the raw input. Never echo it into the transcript.
@@ -646,6 +649,17 @@ impl Session {
                 self.log.tool(&run, &call, &tool, None);
                 if let Some(work) = self.doing(&run) {
                     work.started(&call, &tool, about);
+                }
+            }
+            Event::ToolProgress {
+                run,
+                call,
+                lines,
+                quiet,
+            } => {
+                let now = self.now;
+                if let Some(work) = self.doing(&run) {
+                    work.printed(&call, lines, quiet, now);
                 }
             }
             Event::ToolEnded {

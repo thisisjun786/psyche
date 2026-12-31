@@ -283,7 +283,8 @@ GUIDES = {
     "crates/contract/README.md": ("Core Slot",),
     "crates/outlets/README.md": ("Core Slot", "Outlet", "Plug"),
 }
-RETIRED = re.compile(r"\b(?:agent-engine|behavior-engine|cognition-engine|world-engine|storage-engine|method-engine|toolbox|riya)\b", re.I)
+# `/riya/v1/` is the address of the hub's model relay.
+RETIRED = re.compile(r"\b(?:agent-engine|behavior-engine|cognition-engine|world-engine|storage-engine|method-engine|toolbox|riya(?!/v1/))\b", re.I)
 
 
 def table_cells(line: str) -> list[str]:

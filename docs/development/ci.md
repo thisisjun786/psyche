@@ -126,6 +126,7 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 | `psys-tools` | The contracts and `psys-record` |
 | `psys-seat-pg` | The contracts and `psys-storage` |
 | `psys-recall-pg`, `psys-embed` | `psys-outlets`, `psys-cognition`. `psys-recall-pg` also uses `psys-storage` |
+| `psys-model-relay` | The contracts and `psys-model` |
 | `psys-kit` | The contracts, `psys-permission`, `psys-record`, `psys-runtime` and `psys-tools`. Its tests also use `psys-world` |
 | `psys-second-core` | The contracts, `psys-record`, `psys-runtime` and `psys-kit` |
 | `psys`, `psys-mind-cli` | The packages they assemble |

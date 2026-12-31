@@ -523,7 +523,10 @@ impl Entry {
                     Value::String(model) if valid(&model) => entry.model = Some(model),
                     _ => return refuse(".model must be a model name".into()),
                 },
-                "endpoint" => entry.endpoint = Some(endpoint(name, value, lookup)?),
+                "endpoint" => {
+                    let at = format!("{SETTING}: {name}.endpoint");
+                    entry.endpoint = Some(endpoint(&at, value, lookup)?);
+                }
                 "thinking" => match thinking(&value) {
                     Some(thinking) => entry.thinking = Some(thinking),
                     None => {
@@ -595,13 +598,14 @@ fn thinking(value: &Value) -> Option<Thinking> {
 }
 
 // The URL, format and key belong to one provider. They are inherited only
-// together, so one provider's key can never reach another.
-fn endpoint(
-    name: &str,
+// together, so one provider's key can never reach another. `at` names the
+// setting in errors.
+pub(crate) fn endpoint(
+    at: &str,
     value: Value,
     lookup: &impl Fn(&str) -> Result<Option<String>, String>,
 ) -> Result<Endpoint, String> {
-    let refuse = |why: &str| format!("{SETTING}: {name}.endpoint{why}");
+    let refuse = |why: &str| format!("{at}{why}");
     let Value::Object(mut fields) = value else {
         return Err(refuse(" must be an object"));
     };

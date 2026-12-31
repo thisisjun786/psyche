@@ -25,7 +25,16 @@ impl Home {
             "#!/bin/sh\nfolder=${{CLAUDE_CONFIG_DIR:-$CODEX_HOME}}\necho \"$* in $folder\" >> '{}'\n{script}\n",
             log.display()
         );
-        fs::write(&program, text).unwrap();
+        // Another test's new process can inherit a file that this one still
+        // writes, and nobody can run it until then. So another program writes it.
+        let mut copy = std::process::Command::new("tee")
+            .arg(&program)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut copy.stdin.take().unwrap(), text.as_bytes()).unwrap();
+        assert!(copy.wait().unwrap().success());
         fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
     }
 

@@ -315,7 +315,10 @@ impl Driver {
         let (failed, output) = match step {
             ScriptStep::Calls(calls) => {
                 let first = self.run.acts.len();
-                let kinds = calls.iter().map(|call| self.kind(&call.tool, &call.args.0)).collect();
+                let kinds = calls
+                    .iter()
+                    .map(|call| self.kind(&call.tool, &call.args.0))
+                    .collect();
                 let blocks = calls.into_iter().enumerate().map(|(at, call)| Block::Call {
                     id: format!("code-{}", first + at),
                     item_id: None,

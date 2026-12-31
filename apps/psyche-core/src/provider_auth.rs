@@ -65,6 +65,16 @@ impl Accounts {
     }
 
     async fn status(&self) -> Result<String, String> {
+        // Read these first. A sign-in that ends meanwhile then shows in the rows.
+        let mut waiting = String::new();
+        for ((provider, account), pending) in held(&self.waiting).iter() {
+            let state = held(&pending.state);
+            let _ = writeln!(
+                waiting,
+                "Sign-in to {} ({account}): {state}",
+                provider.name()
+            );
+        }
         let lookup = self.lookup.clone();
         // The keychain can wait for a person.
         let rows = tokio::task::spawn_blocking(move || subscription::rows(true, &*lookup)).await;
@@ -75,10 +85,7 @@ impl Accounts {
         for row in rows {
             let _ = writeln!(text, "{} | {} | {}", row.provider, row.account, row.state);
         }
-        for ((provider, account), pending) in held(&self.waiting).iter() {
-            let state = held(&pending.state);
-            let _ = writeln!(text, "Sign-in to {} ({account}): {state}", provider.name());
-        }
+        text.push_str(&waiting);
         Ok(text)
     }
 

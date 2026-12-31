@@ -207,7 +207,9 @@ impl Dispatcher {
     }
 
     /// Replace a live collector's scratch index from retained journal notes.
-    /// The host must select only the names belonging to that collector.
+    /// The host must select only the names belonging to that collector. Notes
+    /// kept beside a summary come first and have an empty name. Pass them on to
+    /// a collector that recognizes its own, or it offers them again.
     pub fn with_delivery_restore(
         mut self,
         restore: impl Fn(&psys_types::SessionKey, &[(String, Note)]) + Send + Sync + 'static,

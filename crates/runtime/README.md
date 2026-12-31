@@ -120,7 +120,7 @@ Its answers are discarded and that slot stays unavailable.
 | `heard` | owner, session, words | notes | stop for required plugs, otherwise omit | 1.5 s |
 | `act_before` | owner, session, tool, arguments, outward flag | strictest objection | deny | 2 s |
 | `acts_after` | owner, session, settled acts | notes | omit | 1.5 s |
-| `shortening` | owner, session | notes beside summary | omit | 3 s |
+| `shortening` | owner, session | notes beside summary, within a shared limit | omit | 3 s |
 | `child_ended` | owner, parent, child, outcome, product's own field | none | continue | 0.5 s |
 | `stopped` | owner, session, whether the end is certain | none | continue | 0.5 s |
 | `uncertain` | owner, session, call ID, tool, arguments | none | continue | 0.5 s |

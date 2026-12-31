@@ -7,6 +7,7 @@ mod journal;
 pub use journal::{Reduction, plan};
 mod retention;
 pub use retention::{RetentionCandidate, RetentionScore, Unfinished, retain_unfinished};
+pub(crate) use retention::{clip, keep_unfinished};
 mod overflow;
 pub use overflow::{Accepted, Recovery, recover};
 mod replay;

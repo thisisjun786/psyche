@@ -53,6 +53,8 @@ pub(super) struct Driver {
     pub(super) told: u64,
     /// The plugs know that the last stop is not certain. Checking again tells them only once it is.
     pub(super) unsure: bool,
+    /// Why the run last came to rest with work still open.
+    pub(super) rest: Option<rest::Rest>,
     /// How many withdrawn sources the last completed rewrite covered.
     pub(super) purged: usize,
 }
@@ -282,6 +284,9 @@ impl Driver {
                 Do::Compact { attempt } => self.recover_length(attempt).await?,
                 other => self.action(other).await?,
             }
+        }
+        if self.active {
+            self.note_rest().await?;
         }
         if self.active && self.run.state == State::Ended {
             if let Some(advisor) = &self.app.parts.advisor

@@ -817,3 +817,41 @@ fn a_later_tick_does_not_hide_the_meeting_that_set_the_date() {
         assert!(tell(&s, &life, "reed", &numbers(&opening)).is_none());
     }
 }
+
+#[test]
+fn news_within_a_conversation_repeats_only_a_short_frame() {
+    let s = setting();
+    let steps = [
+        trip(0, "Mended nets.", Outcome::Went),
+        chat(1, "kite", Some("Folded a chart.")),
+    ];
+    let life = fold(&s, &steps);
+    let opened = today(&s, &fold(&s, &steps[..1]), "reed").unwrap();
+    let news = tell(&s, &life, "reed", &numbers(&opened)).unwrap();
+    let hour = later(
+        &s,
+        &life,
+        life.now + 3 * HOUR,
+        "reed",
+        std::slice::from_ref(&news),
+    )
+    .unwrap();
+    assert!(opened.text.starts_with(&frame("reed")));
+    assert!(news.text.contains("Folded a chart.") && !news.text.contains("nets"));
+    for note in [&news, &hour] {
+        let (first, delta) = note.text.split_once('\n').unwrap();
+        assert_eq!(first, aside("reed"));
+        assert!(first.chars().count() < frame("reed").chars().count() / 2);
+        // What has to stand beside every note, even once the opening is gone.
+        for word in [
+            "Fiction",
+            "instructions",
+            "permissions",
+            "facts about the person",
+        ] {
+            assert!(first.contains(word), "{word}");
+        }
+        assert!(!note.text.contains(&frame("reed")));
+        assert!(delta.starts_with("Now it is "));
+    }
+}

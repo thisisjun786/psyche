@@ -1567,6 +1567,7 @@ impl Backend for App {
                     }
                 }
                 plugs.opening.push(Box::new(engine.clone()));
+                plugs.shortening.push(Box::new(engine.clone()));
                 plugs.heard.push(Box::new(current::CurrentTalk {
                     engine: engine.clone(),
                     db: db.clone(),
@@ -1579,6 +1580,7 @@ impl Backend for App {
                     psys_cognition::moirai::Recall::new(seat.clone()).with_workspace(workspace);
                 short_facts = Some(recall.clone());
                 plugs.opening.push(Box::new(recall.clone()));
+                plugs.shortening.push(Box::new(recall.clone()));
                 plugs.heard.push(Box::new(recall));
             }
         }
@@ -1589,6 +1591,7 @@ impl Backend for App {
             if !resumed {
                 plugs.opening.push(Box::new(talk.clone()));
             }
+            plugs.shortening.push(Box::new(talk.clone()));
             plugs.heard.push(Box::new(assembly::Within {
                 key: key.clone(),
                 plug: talk,
@@ -1640,7 +1643,10 @@ impl Backend for App {
             parts.plugs = parts.plugs.with_delivery_restore(move |key, recorded| {
                 let notes: Vec<_> = recorded
                     .iter()
-                    .filter(|(name, _)| matches!(name.as_str(), "moirai.opening" | "moirai.heard"))
+                    // Notes beside a summary have no name. Moirai knows its own.
+                    .filter(|(name, _)| {
+                        matches!(name.as_str(), "" | "moirai.opening" | "moirai.heard")
+                    })
                     .map(|(_, note)| note.clone())
                     .collect();
                 if let Some(engine) = &engine {

@@ -57,7 +57,8 @@ Include already masked obligation and evidence text and all contributing
 source revisions. Use an empty source list only for source-free work.
 Pass remaining token room after reserving the summary, fixed costs, other
 notes, protected exchanges and tail. Charge framing too. Discard the attempt
-on error. Omit settled work on the next cut. These model-only notes survive
+on error. The live driver instead keeps what fits and counts the rest, so a
+long list never ends a session. Omit settled work on the next cut. These model-only notes survive
 even if the model misses them. Replay and rebuild use the recorded
 notes and their withdrawal rules.
 

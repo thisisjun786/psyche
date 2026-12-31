@@ -104,7 +104,7 @@ These parts predate the current engines. Each still reads stored data or serves 
 
 The code today follows [0005](../decisions/0005-psyche-proposes-core-commits.md). A shared event belongs to the world engine (Cradle). The cognition engine (Moirai) interprets an agent's permitted observations and holds what they mean to it, including affection, friendship and tastes. The core checks access and provenance, commits each record and passes events on. Storage (Mnemosyne) preserves the resulting data. Stopping simulation leaves identity and work available.
 
-[0012](../decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md) sets where these records go next. None of it is built yet, and part of the design is still being discussed.
+[0012](../decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md) sets where these records go next. None of it is built yet. Implementation waits until the engine names are settled.
 
 | Engine | Records it will own |
 | --- | --- |

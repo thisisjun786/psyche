@@ -1165,6 +1165,7 @@ dependencies = [
  "psys-outlets",
  "psys-storage",
  "psys-types",
+ "serde_json",
  "tokio",
  "tokio-postgres",
 ]

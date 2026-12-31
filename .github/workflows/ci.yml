@@ -119,6 +119,8 @@ jobs:
         run: python3 scripts/ci/check_packages.py
       - name: Data domains stay apart
         run: python3 scripts/ci/check_domain_boundaries.py
+      - name: No engine reads the projection of another
+        run: python3 scripts/ci/check_projections.py
       - run: rustup toolchain install
       - name: Validate the design map and a temporary render
         run: bash scripts/ci/check_design_map.sh
@@ -353,7 +355,7 @@ jobs:
             .
             tests/seat-kit
       - name: Check PostgreSQL migrations and seat contracts
-        run: cargo test --locked -p psys-seat-pg --test migrations --test erase --test conformance --test inputs --test settings --test transactions -- --ignored --test-threads=1
+        run: cargo test --locked -p psys-seat-pg --test migrations --test erase --test conformance --test inputs --test projections --test settings --test transactions -- --ignored --test-threads=1
       - name: Rehearse the store upgrade
         run: bash crates/storage/tests/upgrade.sh
       - name: Rehearse storage recovery and local Git restoration

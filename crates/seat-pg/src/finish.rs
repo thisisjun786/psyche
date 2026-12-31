@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
+use psys_outlets::{canon, stream::EngineId};
+use std::collections::HashMap;
 
 impl PostgresSeat {
     async fn publish(
@@ -65,6 +67,9 @@ impl PostgresSeat {
         if !allowed {
             return Ok(Committed::Refused(Refusal::NotAllowed));
         }
+        if let Err(reason) = self.admit(&tx, step, &proposals).await? {
+            return Ok(Committed::Refused(reason));
+        }
         if halted {
             return Ok(Committed::Refused(Refusal::Stopped));
         }
@@ -104,6 +109,31 @@ impl PostgresSeat {
         Ok(Committed::Written(
             receipt.into_iter().map(number).collect(),
         ))
+    }
+
+    async fn admit(
+        &self,
+        tx: &Transaction<'_>,
+        step: &Step,
+        proposals: &[Proposal],
+    ) -> Result<std::result::Result<(), Refusal>> {
+        let mut engines = HashMap::new();
+        if EngineId::of(&step.engine).is_some() {
+            let numbers: Vec<i64> = proposals
+                .iter()
+                .flat_map(|p| canon::record_numbers(&p.made_from))
+                .map(bits)
+                .collect();
+            if !numbers.is_empty() {
+                let sql =
+                    "SELECT seq,engine FROM psyche_seat.records WHERE seat=$1 AND seq=ANY($2)";
+                let rows = tx.query(sql, &[&self.id, &numbers]).await.map_err(db)?;
+                engines.extend(rows.iter().map(|r| (number(r.get(0)), r.get(1))));
+            }
+        }
+        Ok(canon::admit(step, proposals, |seq| {
+            engines.get(&seq).cloned()
+        }))
     }
 
     async fn insert(

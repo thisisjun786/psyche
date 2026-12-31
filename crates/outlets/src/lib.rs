@@ -10,10 +10,15 @@ pub use store::Store;
 pub mod adapter;
 #[cfg(feature = "requests")]
 pub mod budget;
+#[cfg(feature = "projections")]
+pub mod canon;
 #[cfg(feature = "requests")]
 pub mod capability;
 pub mod commit;
+#[cfg(feature = "projections")]
+pub mod conduct;
 pub mod contract;
+pub mod delivery;
 pub mod driver_seat_test;
 pub mod embed;
 #[cfg(any(feature = "host", test))]
@@ -26,6 +31,10 @@ pub mod model;
 pub mod outlets;
 pub mod past;
 pub mod plug_test;
+#[cfg(feature = "projections")]
+pub mod projection;
+#[cfg(feature = "projections")]
+pub mod projection_test;
 #[cfg(feature = "requests")]
 pub mod receipt;
 #[cfg(feature = "requests")]
@@ -38,6 +47,7 @@ pub mod seat_test;
 #[cfg(feature = "signatures")]
 pub mod signature;
 pub mod store;
+pub mod stream;
 #[cfg(feature = "requests")]
 pub mod thinking;
 #[cfg(feature = "requests")]

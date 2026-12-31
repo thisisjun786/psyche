@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
-INSERT INTO psyche_recall.docs
+INSERT INTO psyche_atropos.docs
     (owner,ref,seq,body,known,starts,ends,uttered,names,evidence,parents,replaces,
      subject,object,words,embedding)
 SELECT $1, r, n, b, coalesce((b->>'learned_at')::bigint,(b->>'at')::bigint),

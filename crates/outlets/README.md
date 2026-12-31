@@ -42,6 +42,30 @@ share, so that neither depends on the other. Engines do not need it.
 - [`budget`](src/budget.rs) has the `Allowance` a sender asks before background
   work. The host supplies the ledger, such as `psys_model::budget::Budget`.
 
+## Keep a view of the ledger
+
+The `projections` feature holds what the engines rebuild from the ledger.
+
+- [`canon`](src/canon.rs) lists the records of Lachesis and Clotho. An approved
+  rule stands on its own with its text, scope and version, so it survives the
+  conversation that led to it. Mood and closeness are changes with the version
+  of their decay. `basis` names an influence from any engine and is never
+  followed by a withdrawal. `canon::admit` runs in every seat before a commit
+  and refuses a record that would break this.
+- [`stream`](src/stream.rs) says who a record belongs to: an agent, a project, a
+  person's contacts, one relation or one space. Agent IDs that start with `@`
+  are reserved for them.
+- [`projection`](src/projection.rs) turns records into rows. The file seat keeps
+  them with `MemoryProjection`, PostgreSQL with `psys_seat_pg::PgProjection`,
+  and one reducer serves both.
+- [`conduct`](src/conduct.rs) reads the rows of Lachesis as `Rules` for judging
+  work and `Voice` for speaking.
+- [`delivery`](src/delivery.rs) hands over what is due, once. `Receipts` is
+  the log of what went out, such as `psys_seat_pg::LedgerReceipts`. Muting is
+  the business of a device or messenger.
+- [`projection_test`](src/projection_test.rs) checks a seat and a store against
+  one expected result.
+
 ## Extend a run
 
 An [Outlet](src/engine.rs) names a point in a run. Implement `Plug<O>` for

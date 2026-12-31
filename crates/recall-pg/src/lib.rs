@@ -58,22 +58,7 @@ impl PgView {
     /// The width of an installed index, or `None` before the first install.
     pub async fn installed(pool: &Pool) -> Result<Option<i32>, Unsure> {
         let client = pool.get().await.map_err(unsure)?;
-        let exists: bool = client
-            .query_one(
-                "SELECT to_regclass('psyche_recall.config') IS NOT NULL",
-                &[],
-            )
-            .await
-            .map_err(unsure)?
-            .get(0);
-        if !exists {
-            return Ok(None);
-        }
-        let row = client
-            .query_one("SELECT dims FROM psyche_recall.config", &[])
-            .await
-            .map_err(unsure)?;
-        Ok(Some(row.get(0)))
+        schema::recall_dims(&client).await.map_err(unsure)
     }
 
     // Row security and the peer checks read the person and the agent by
@@ -107,7 +92,7 @@ impl PgView {
             // Existing projections need the same effective order as a fresh replay.
             for row in tx
                 .query(
-                    "SELECT owner,array_agg(ref) FROM psyche_recall.verdicts
+                    "SELECT owner,array_agg(ref) FROM psyche_atropos.verdicts
                  WHERE standing->>'replaces'='changed' GROUP BY owner",
                     &[],
                 )
@@ -149,7 +134,7 @@ impl View for PgView {
                 Some(Item::Claim(seq)) => write::record(*seq),
                 Some(Item::Said(r)) => json!(r),
             };
-            self.rows("SELECT seq,ref FROM psyche_recall.docs
+            self.rows("SELECT seq,ref FROM psyche_atropos.docs
                 WHERE owner=$1 AND ref>$2 AND NOT fallen AND embedding IS NULL ORDER BY ref LIMIT $3",
                 &[&self.key(owner), &cursor, &i64::try_from(limit).unwrap_or(i64::MAX)]).await?
                 .into_iter().map(|row| match row.get::<_,Option<i64>>(0) {
@@ -229,7 +214,7 @@ impl View for PgView {
         Box::pin(async move {
             let rows = self
                 .rows(
-                    "SELECT record,withdrawal FROM psyche_recall.marks WHERE owner=$1",
+                    "SELECT record,withdrawal FROM psyche_atropos.marks WHERE owner=$1",
                     &[&self.key(owner)],
                 )
                 .await?;
@@ -263,7 +248,7 @@ impl View for PgView {
     fn indexed_lines<'a>(&'a self, owner: &'a Owner) -> Reply<'a, Vec<IndexedLine>> {
         Box::pin(async move {
             self.rows(
-                "SELECT ref,body->'stretch',body->>'session' FROM psyche_recall.docs WHERE owner=$1 AND seq IS NULL AND NOT fallen
+                "SELECT ref,body->'stretch',body->>'session' FROM psyche_atropos.docs WHERE owner=$1 AND seq IS NULL AND NOT fallen
                  ORDER BY ref->>'id' COLLATE \"C\",ref->'revision'",
                 &[&self.key(owner)],
             )
@@ -285,7 +270,7 @@ impl View for PgView {
                 .collect();
             let hits = self
                 .rows(
-                    "SELECT 1 FROM psyche_recall.falls WHERE owner=$1 AND ref=ANY($2) LIMIT 1",
+                    "SELECT 1 FROM psyche_atropos.falls WHERE owner=$1 AND ref=ANY($2) LIMIT 1",
                     &[&self.key(owner), &keys],
                 )
                 .await?;
@@ -295,7 +280,7 @@ impl View for PgView {
     fn retired_records<'a>(&'a self, owner: &'a Owner) -> Reply<'a, Vec<u64>> {
         Box::pin(async move {
             self.rows(
-                "SELECT split_part(ref->>'id', ':', 2) FROM psyche_recall.falls
+                "SELECT split_part(ref->>'id', ':', 2) FROM psyche_atropos.falls
                  WHERE owner=$1 AND ref->>'id' ~ '^record:[0-9]+$' AND ref->'revision'='1'::jsonb",
                 &[&self.key(owner)],
             )

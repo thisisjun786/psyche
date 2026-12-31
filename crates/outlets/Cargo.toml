@@ -15,6 +15,8 @@ publish = true
 [features]
 host = ["dep:serde", "dep:serde_json"]
 # Write a JSON schema as a short signature.
+# The canonical records of Lachesis and Clotho and their rebuildable views.
+projections = ["dep:serde", "dep:serde_json", "serde/derive"]
 signatures = ["dep:serde_json"]
 # Replay a journal, encode its requests and account for their usage.
 requests = [

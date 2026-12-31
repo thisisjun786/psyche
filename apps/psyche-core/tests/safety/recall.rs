@@ -213,11 +213,17 @@ impl<'a> Home<'a> {
 }
 
 impl Database {
+    async fn rows(&self) -> Vec<String> {
+        let sql = "SELECT (to_jsonb(d) - 'seq')::text FROM psyche_atropos.docs d ORDER BY 1";
+        let rows = self.db.query(sql, &[]).await.unwrap();
+        rows.iter().map(|row| row.get(0)).collect()
+    }
+
     /// The row versions that hold a text. Rebuilding would replace them.
     async fn versions(&self, text: &str) -> Vec<String> {
         self.db
             .query(
-                "SELECT owner||' '||xmin::text FROM psyche_recall.docs
+                "SELECT owner||' '||xmin::text FROM psyche_atropos.docs
                  WHERE position($1 in body::text)>0 ORDER BY 1",
                 &[&text],
             )
@@ -252,6 +258,19 @@ async fn a_reopened_folder_searches_the_kept_index_and_forgets_with_it() {
         let (_, log) = home.find("two", "first", MEMORY);
         assert!(!log.contains("STORED"), "{log}");
         assert_eq!(source.versions(MEMORY).await, kept);
+
+        // A dropped view comes back from the seat and the journals, row by row.
+        let rows = source.rows().await;
+        assert!(!rows.is_empty());
+        let drop = "DROP SCHEMA psyche_atropos CASCADE";
+        source.db.batch_execute(drop).await.unwrap();
+        let (_, log) = home.find("rebuilt", "first", MEMORY);
+        assert!(log.contains(&format!("STORED {MEMORY}")), "{log}");
+        let rebuilt = source.rows().await;
+        // The questions since then add rows. None of the earlier ones differs.
+        for row in &rows {
+            assert!(rebuilt.contains(row), "{row}");
+        }
 
         // Both ways to forget erase the words before they report success.
         // Neither session selects memory.

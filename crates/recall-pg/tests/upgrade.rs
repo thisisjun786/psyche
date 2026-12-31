@@ -34,13 +34,23 @@ async fn earlier_documents_are_traversable_without_replay() {
         include_str!("../../storage/migrations/recall/009.sql"),
         include_str!("../../storage/migrations/recall/010_lineage_visibility.sql"),
         include_str!("../../storage/migrations/recall/011_authority_hypothesis.sql"),
+        include_str!("../../storage/migrations/recall/012_peer_entries.sql"),
     ];
     for version in 1..=migrations.len() {
         upgrade(&pool, &migrations[..version]).await;
-        pool.get()
+        // A program from before the rename can open the database once more.
+        let db = pool.get().await.unwrap();
+        db.batch_execute(&migrations[0].replace("@vector@", "public"))
             .await
-            .unwrap()
-            .batch_execute("DROP SCHEMA psyche_recall CASCADE")
+            .unwrap();
+        drop(db);
+        PgView::new(pool.clone(), 2).await.unwrap();
+        let db = pool.get().await.unwrap();
+        let left = "SELECT to_regnamespace('psyche_recall') IS NULL
+                    AND (SELECT count(*) = 4 FROM psyche_atropos.docs WHERE owner LIKE '%older%')";
+        let only_the_new_view: bool = db.query_one(left, &[]).await.unwrap().get(0);
+        assert!(only_the_new_view, "version {version}");
+        db.batch_execute("DROP SCHEMA psyche_atropos CASCADE")
             .await
             .unwrap();
     }

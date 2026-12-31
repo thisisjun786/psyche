@@ -29,6 +29,10 @@ pub enum Error {
     Newer(i32),
     #[error("incomplete PostgreSQL seat migration history")]
     Incomplete,
+    #[error("newer or incomplete {0} schema, stop every engine and drop it to rebuild")]
+    Projection(&'static str),
+    #[error("no projection is registered for this engine")]
+    Unknown,
     #[error("embedding dimension differs from existing view")]
     Dimensions,
     #[error(transparent)]
@@ -75,10 +79,103 @@ pub async fn install(tx: &Transaction<'_>) -> Result<(), Error> {
 }
 
 // Installations of the recall view kept no version numbers. Look for what each
-// migration leaves behind.
+// migration leaves behind. Migration 013 renames the schema, so these look at the
+// former name. A later one has to look at `psyche_atropos`.
 struct Step {
     done: &'static str,
     sql: &'static str,
+}
+
+/// A schema that one engine rebuilds from the ledger. A backup leaves it out and
+/// a restore drops it. No SQL names two of them (`scripts/ci/check_projections.py`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Projection {
+    /// The engine, by the name it commits under.
+    pub engine: &'static str,
+    pub schema: &'static str,
+}
+
+/// Every projection. Register a new one here before anything creates it.
+pub const PROJECTIONS: [Projection; 3] = [
+    Projection {
+        engine: "atropos",
+        schema: "psyche_atropos",
+    },
+    Projection {
+        engine: "lachesis",
+        schema: "psyche_lachesis",
+    },
+    Projection {
+        engine: "clotho",
+        schema: "psyche_clotho",
+    },
+];
+
+/// The name of Atropos's schema before migration 013. An installation keeps it
+/// until its recall view is next opened, and a backup can come first.
+const FORMER: &str = "psyche_recall";
+
+/// The schemas that hold only derived rows, under current and former names.
+pub(crate) fn derived() -> Vec<&'static str> {
+    let current = PROJECTIONS.iter().map(|projection| projection.schema);
+    current.chain([FORMER]).collect()
+}
+
+/// Remove every projection. The next opening of each engine rebuilds its own.
+pub(crate) async fn drop_projections(tx: &Transaction<'_>) -> Result<(), tokio_postgres::Error> {
+    for schema in derived() {
+        tx.batch_execute(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE"))
+            .await?;
+    }
+    Ok(())
+}
+
+const LACHESIS: [&str; 1] = [include_str!("../migrations/lachesis/001.sql")];
+const CLOTHO: [&str; 1] = [include_str!("../migrations/clotho/001.sql")];
+
+/// Install or upgrade the view of Lachesis or Clotho. Each engine waits only for
+/// itself. Atropos has [`install_recall`], which also needs a vector width.
+///
+/// # Errors
+/// The database holds a newer or incomplete view, or the engine has none here.
+pub async fn install_projection(tx: &Transaction<'_>, engine: &str) -> Result<Projection, Error> {
+    let (steps, lock): (&[&str], i32) = match engine {
+        "lachesis" => (&LACHESIS, 1),
+        "clotho" => (&CLOTHO, 2),
+        _ => return Err(Error::Unknown),
+    };
+    let projection = PROJECTIONS
+        .into_iter()
+        .find(|projection| projection.engine == engine)
+        .ok_or(Error::Unknown)?;
+    let schema = projection.schema;
+    tx.execute("SELECT pg_advisory_xact_lock(1886615920, $1)", &[&lock])
+        .await?;
+    let mut done = Vec::new();
+    if holds(
+        tx,
+        format!("to_regclass('{schema}.migrations') IS NOT NULL"),
+    )
+    .await?
+    {
+        let sql = format!("SELECT version FROM {schema}.migrations ORDER BY version");
+        done.extend(
+            tx.query(&*sql, &[])
+                .await?
+                .iter()
+                .map(|row| row.get::<_, i32>(0)),
+        );
+    }
+    let known: Vec<i32> = (1..).take(steps.len()).collect();
+    if done.len() > known.len() || !known.starts_with(&done) {
+        return Err(Error::Projection(schema));
+    }
+    for (version, sql) in known.iter().zip(steps).skip(done.len()) {
+        tx.batch_execute(sql).await?;
+        let sql = format!("INSERT INTO {schema}.migrations VALUES ($1)");
+        tx.execute(&*sql, &[version]).await?;
+    }
+    Ok(projection)
 }
 
 const LINEAGE: &str = "to_regprocedure('psyche_recall.restricted(text,boolean)') IS NOT NULL";
@@ -146,6 +243,26 @@ async fn holds(tx: &Transaction<'_>, test: impl fmt::Display) -> Result<bool, Er
     Ok(tx.query_one(&*format!("SELECT {test}"), &[]).await?.get(0))
 }
 
+/// The embedding width of an installed recall view, also before its rename.
+///
+/// # Errors
+/// The database did not answer.
+pub async fn recall_dims(
+    db: &tokio_postgres::Client,
+) -> Result<Option<i32>, tokio_postgres::Error> {
+    for schema in ["psyche_atropos", FORMER] {
+        let config = format!("{schema}.config");
+        let row = db
+            .query_one("SELECT to_regclass($1) IS NOT NULL", &[&config])
+            .await?;
+        if row.get(0) {
+            let sql = format!("SELECT dims FROM {config}");
+            return Ok(Some(db.query_one(&*sql, &[]).await?.get(0)));
+        }
+    }
+    Ok(None)
+}
+
 /// Install or upgrade the recall view. One database keeps one embedding width
 /// from its first vector on.
 pub async fn install_recall(tx: &Transaction<'_>, dims: i32) -> Result<Recall, Error> {
@@ -166,32 +283,42 @@ pub async fn install_recall(tx: &Transaction<'_>, dims: i32) -> Result<Recall, E
         .await?
         .get(0);
     let sql = |text: &str| text.replace("@vector@", &vector_schema);
-    if !holds(tx, "to_regclass('psyche_recall.config') IS NOT NULL").await? {
-        tx.batch_execute(&sql(include_str!("../migrations/recall/001.sql")))
+    let current = holds(tx, "to_regclass('psyche_atropos.config') IS NOT NULL").await?;
+    let reorder = !current && !holds(tx, LINEAGE).await?;
+    if current {
+        // A program from before the rename can have built its own view since.
+        // It would keep words that a later withdrawal no longer reaches.
+        tx.batch_execute(&format!("DROP SCHEMA IF EXISTS {FORMER} CASCADE"))
             .await?;
-        tx.execute(
-            "INSERT INTO psyche_recall.config(dims) VALUES ($1)",
-            &[&dims],
-        )
-        .await?;
+    } else {
+        if !holds(tx, "to_regclass('psyche_recall.config') IS NOT NULL").await? {
+            tx.batch_execute(&sql(include_str!("../migrations/recall/001.sql")))
+                .await?;
+            tx.execute(
+                "INSERT INTO psyche_recall.config(dims) VALUES ($1)",
+                &[&dims],
+            )
+            .await?;
+        }
+        for step in RECALL {
+            if !holds(tx, step.done).await? {
+                tx.batch_execute(&sql(step.sql)).await?;
+            }
+        }
+        tx.batch_execute(include_str!("../migrations/recall/013_atropos.sql"))
+            .await?;
     }
     let stored: i32 = tx
-        .query_one("SELECT dims FROM psyche_recall.config", &[])
+        .query_one("SELECT dims FROM psyche_atropos.config", &[])
         .await?
         .get(0);
-    let reorder = !holds(tx, LINEAGE).await?;
-    for step in RECALL {
-        if !holds(tx, step.done).await? {
-            tx.batch_execute(&sql(step.sql)).await?;
-        }
-    }
     // An index without a single vector has not committed to a width yet.
     if dims != stored
         && tx
             .execute(
-                "UPDATE psyche_recall.config SET dims=$1
-                 WHERE NOT EXISTS (SELECT FROM psyche_recall.docs WHERE embedding IS NOT NULL)
-                 AND NOT EXISTS (SELECT FROM psyche_recall.marks WHERE embedding_model IS NOT NULL)",
+                "UPDATE psyche_atropos.config SET dims=$1
+                 WHERE NOT EXISTS (SELECT FROM psyche_atropos.docs WHERE embedding IS NOT NULL)
+                 AND NOT EXISTS (SELECT FROM psyche_atropos.marks WHERE embedding_model IS NOT NULL)",
                 &[&dims],
             )
             .await?

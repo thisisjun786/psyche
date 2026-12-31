@@ -21,7 +21,11 @@ mod claim;
 mod finish;
 mod local;
 pub use local::local_config;
+mod projection;
+pub use projection::PgProjection;
 mod read;
+mod receipts;
+pub use receipts::LedgerReceipts;
 mod sources;
 
 type Result<T> = std::result::Result<T, Unsure>;

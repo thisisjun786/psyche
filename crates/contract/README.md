@@ -11,8 +11,8 @@ when the product reads the folder again. The host applies those changes.
 
 | File | Contents |
 | --- | --- |
-| `product.yaml` | `format` (`unstable-1`), `name`, `made_for` and optional `features` (`feelings`, `world`, `code_mode`), `schemas` and [`mcp_servers`](#external-tool-servers) |
-| `agents/<id>.yaml` | One `AgentEntry` with optional `name`, `specialty`, `voice`, `conduct`, `model`, `effort`, `timezone`, `color`, `domains`, `kits` and the procedure fields below |
+| `product.yaml` | `format` (`unstable-1`), `name`, `made_for` and optional `features` (`feelings`, `world`, `code_mode`), `schemas`, [`mcp_servers`](#external-tool-servers) and [`core`](#declare-a-core) |
+| `agents/<id>.yaml` | One `AgentEntry` with optional `name`, `specialty`, `voice`, `personality`, `preferences`, `conduct`, `model`, `effort`, `timezone`, `color`, `domains`, `kits` and the procedure fields below |
 | `world.yaml` | A `Setting` with `setting` and optional `places` |
 | [texts/every-agent.md](example/texts/every-agent.md) | Instructions for every agent of the product |
 | [texts/app-words.md](example/texts/app-words.md) | One line of names the product uses on screen |
@@ -38,6 +38,42 @@ It skips the example's leading licence notice in each Markdown text file.
 - Each domain has an `area` and a `label`, with optional `keywords` and
   `default`. Several agents can share an area, but only one can be its
   default. The reader checks these entries without assigning work.
+
+## Declare a Core
+
+The optional `core` block says what the Core is assembled from. The
+[assembly kit](../kit/README.md#assemble-a-declared-core) turns it into a run.
+
+```yaml
+core:
+  engines: {required: [atropos, lachesis], optional: [clotho]}
+  behavior: [rules_and_intervention, mood_and_closeness]
+  rhythm:
+    check_ins: [{name: morning, every_hours: 24}]
+  spaces:
+    - {id: village, reality: fiction, protocol: turns, missed_time: skip}
+    - {id: advice, reality: real, protocol: blind_round, missed_time: once}
+```
+
+- **`engines`**: without a required engine nothing starts, and a run stops when
+  one is lost. An optional engine may be absent at assembly. Once attached it
+  is needed like the others.
+- **`behavior`**: any combination of `rules_and_intervention`,
+  `self_preference_and_growth` and `mood_and_closeness`. They need `lachesis`.
+  No kind of product decides them.
+- **`rhythm`**: promises, deadlines and clear mistakes may always speak first.
+  Anything else has to be a named check-in here.
+- **`spaces`**: they need `clotho`. `reality` is `real` or `fiction` and never
+  changes after the space is created. `protocol` is `observe`, `blind_round`,
+  `turns` or `draft_critique_revise`. `on` is the starting switch. `withdrawal`
+  is `keep` or `remove_derived`, and a real space cannot keep what a withdrawn
+  source left. `missed_time` is `skip`, `once` or `each`.
+
+`name`, `personality`, `voice` and `preferences` of an agent are where it
+starts. What it grows into replaces them, and no field locks them.
+
+Psyche Core does not run a `core` block, `personality` or `preferences` yet. It
+refuses to start on them and says so.
 
 ## Optional procedures for an agent
 

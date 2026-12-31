@@ -513,3 +513,62 @@ fn an_agent_lists_kits_by_name_or_describes_its_own() {
         assert!(text.contains(why), "{text}");
     }
 }
+
+#[test]
+fn a_core_declares_its_engines_behavior_rhythm_and_spaces() {
+    use psys_contract::core::{Behavior, MissedTime, Protocol, Reality, Withdrawal};
+    let text = format!(
+        "{PRODUCT}core:
+  engines: {{required: [atropos, lachesis], optional: [clotho]}}
+  behavior: [mood_and_closeness, rules_and_intervention]
+  rhythm: {{check_ins: [{{name: morning, every_hours: 24}}]}}
+  spaces:
+    - {{id: village, reality: fiction, protocol: turns, on: false, missed_time: skip}}
+    - {{id: watch, reality: real, protocol: observe, missed_time: once}}
+    - {{id: round, reality: real, protocol: blind_round, missed_time: each}}
+    - {{id: lyrics, reality: fiction, protocol: draft_critique_revise, withdrawal: remove_derived, missed_time: once}}
+"
+    );
+    let contract = Folder::new(&[("product.yaml", &text)]).read().unwrap();
+    let core = contract.core.unwrap();
+    assert_eq!(core.behavior.len(), 2);
+    assert!(!core.behavior.contains(&Behavior::SelfPreferenceAndGrowth));
+    let [village, watch, round, lyrics] = &core.spaces[..] else {
+        panic!("four spaces: {core:?}")
+    };
+    assert!(!village.on && watch.on);
+    assert_eq!(village.reality, Reality::Fiction);
+    assert_eq!(village.withdrawal(), Withdrawal::Keep);
+    assert_eq!(watch.withdrawal(), Withdrawal::RemoveDerived);
+    assert_eq!(lyrics.withdrawal(), Withdrawal::RemoveDerived);
+    assert!(!watch.protocol.calls_a_model() && round.protocol.calls_a_model());
+    assert_eq!(lyrics.protocol, Protocol::DraftCritiqueRevise);
+    let owed = |policy: MissedTime| policy.owed(3);
+    let policies = [village, watch, round].map(|space| owed(space.missed_time));
+    assert_eq!(policies, [0, 1, 3]);
+    let plain = Folder::new(&[("product.yaml", PRODUCT)]).read().unwrap();
+    assert_eq!(plain.core, None);
+}
+
+#[test]
+fn a_core_that_contradicts_itself_is_refused() {
+    let space = "id: a, protocol: turns, missed_time: skip";
+    for (core, named) in [
+        ("engines: {required: [atropos], optional: [atropos]}".to_owned(), "both required and optional"),
+        ("engines: {required: [Atropos]}".into(), "invalid engine name"),
+        ("engines: {}\n  behavior: [rules_and_intervention]".into(), "behavior needs"),
+        (format!("engines: {{}}\n  spaces: [{{{space}, reality: real}}]"), "spaces need"),
+        (format!("engines: {{required: [clotho]}}\n  spaces: [{{{space}, reality: real}}, {{{space}, reality: fiction}}]"), "stands twice"),
+        (format!("engines: {{required: [clotho]}}\n  spaces: [{{{space}, reality: real, withdrawal: keep}}]"), "cannot stay"),
+        (format!("engines: {{required: [clotho]}}\n  spaces: [{{{space}, reality: dream}}]"), "dream"),
+        ("engines: {}\n  behavior: [coding]".into(), "coding"),
+        ("engines: {}\n  rhythm: {check_ins: [{name: morning, every_hours: 0}]}".into(), "every_hours"),
+        ("engines: {}\n  rhythm: {check_ins: [{name: m, every_hours: 1}, {name: m, every_hours: 2}]}".into(), "stands twice"),
+        ("engines: {}\n  mute: true".into(), "mute"),
+    ] {
+        let text = format!("{PRODUCT}core:\n  {core}\n");
+        let (files, reason) = refused(&[("product.yaml", &text)]);
+        assert_eq!(files, ["product.yaml"], "{core}");
+        assert!(reason.contains(named), "{core}: {reason}");
+    }
+}

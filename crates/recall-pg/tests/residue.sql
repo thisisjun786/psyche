@@ -5,7 +5,7 @@ VACUUM;
 CHECKPOINT;
 WITH heaps AS (
     SELECT oid,reltoastrelid FROM pg_catalog.pg_class
-    WHERE relnamespace='psyche_recall'::regnamespace AND relkind='r'
+    WHERE relnamespace='psyche_atropos'::regnamespace AND relkind='r'
 ), storage AS (
     SELECT oid FROM heaps UNION SELECT reltoastrelid FROM heaps WHERE reltoastrelid<>0
 ), files AS (

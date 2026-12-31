@@ -544,3 +544,19 @@ fn newer_snapshots_are_never_rewritten_even_by_an_open_seat() {
     }
     assert_eq!(fs::read(path).unwrap(), bytes);
 }
+
+#[test]
+fn a_file_seat_holds_the_same_projections_as_postgresql() {
+    use psys_outlets::projection_test::{EXPECTED, admitted, ledger, snapshot};
+    use psys_outlets::{projection::MemoryProjection, stream::EngineId};
+
+    let views = || [EngineId::Lachesis, EngineId::Clotho].map(MemoryProjection::new);
+    let mut proof = fresh();
+    let [lachesis, clotho] = views();
+    assert_eq!(ledger(&proof, &lachesis, &clotho), EXPECTED);
+    // A new process starts with empty views and the same file.
+    proof.reopen();
+    let [lachesis, clotho] = views();
+    assert_eq!(snapshot(&proof, &lachesis, &clotho), EXPECTED);
+    assert_eq!(admitted(&fresh()), Vec::<&str>::new());
+}

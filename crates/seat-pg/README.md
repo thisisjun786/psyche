@@ -62,6 +62,20 @@ same. Use `PostgresSeat::prepare` to install the schema on a fresh recovery
 target. It leaves the schema empty and refuses a target that already
 has a seat or a ledger binding.
 
+## Views of Lachesis and Clotho
+
+`PgProjection` holds one engine's rows of one seat in `psyche_lachesis` or
+`psyche_clotho`. Bring an owner up to date with `psys_outlets::projection::sync`,
+then read. Drop the schema and open the view again to rebuild it from the seat.
+
+Each engine has its own schema and locks, so a rebuild of one never waits for
+another. Row security limits a login without `BYPASSRLS` to the seat and stream
+that the transaction names. A database with a newer view refuses to open.
+
+`LedgerReceipts` sends through the withdrawal ledger, which is outside every
+backup. A restored backup therefore never repeats a promise. After a restore
+nothing goes out until the person has confirmed it.
+
 ## Product source references
 
 Migration 006 installs the registry and withdrawal hooks for

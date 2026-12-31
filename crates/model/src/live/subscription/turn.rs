@@ -3,7 +3,7 @@
 mod responses;
 
 use crate::live::failure::invalid_wire;
-use psys_types::{Format, ModelError};
+use psys_types::{Format, ModelError, Piece};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, value::RawValue};
 use sha2::{Digest, Sha256};
@@ -77,6 +77,20 @@ pub(super) struct Turn<'a> {
 
 pub(super) fn mark(bytes: &[u8]) -> Mark {
     Sha256::digest(bytes).into()
+}
+
+/// The recorded bytes of an answer in the Messages format, as the next request
+/// will repeat them.
+pub(super) fn said(pieces: &[Piece]) -> Result<Mark, ModelError> {
+    let mut blocks = Vec::new();
+    for piece in pieces {
+        if let Piece::Block(block) = piece {
+            blocks.push(psys_outlets::wire::messages_block(block)?);
+        }
+    }
+    Ok(mark(
+        format!(r#"{{"role":"assistant","content":[{}]}}"#, blocks.join(",")).as_bytes(),
+    ))
 }
 
 impl<'a> Message<'a> {

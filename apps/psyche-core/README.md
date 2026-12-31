@@ -296,14 +296,16 @@ To use a Claude subscription in place of a gateway address and key, set
 Background work then defaults to the model `haiku`. For a ChatGPT subscription
 set `chatgpt-subscription`, or `codex-subscription` to go through the official
 `codex` client. Background work then defaults to `gpt-6-luna`. For Grok use
-`grok-subscription`, whose background default is `grok-4.5`.
+`grok-subscription`, whose background default is `grok-4.5`. For Google's official
+Antigravity client use `antigravity-subscription`, whose background default is
+`gemini-4-hydrogen`.
 
 `PSYCHE_HOME` defaults to `$HOME/.psyche`. Set `PSYCHE_MODEL` to
 the model name supplied by your gateway. `PSYCHE_FORMAT` selects
 `anthropic-messages` for Opus or `openai-responses` for Astra.
 Psyche shortens a long conversation before it reaches the model's context
 size. It knows the size for the exact names of current Claude, GPT-6, DeepSeek
-Flash and Grok models, with or without a gateway's provider prefix. GPT-6
+Flash, Grok and Gemini 4 models, with or without a gateway's provider prefix. GPT-6
 models count as 272,000 tokens, since longer requests cost more, and every model
 of a Claude subscription as 200,000. Set `PSYCHE_CONTEXT_WINDOW` to the total
 size in tokens for any other model or to replace a known size. Without either,
@@ -464,7 +466,7 @@ export PSYCHE_CALL_KINDS='{
   absolute `RIYA_FILE:` or a `RIYA_KEYCHAIN:` reference, and an optional
   `account` labels the key in receipts. Shell tools never receive this table or the named keys.
   `{"subscription": "claude"}` alone sends this kind to that subscription. Use
-  `chatgpt` or `codex` for a ChatGPT one, and `grok` or `grok-direct` for Grok.
+  `chatgpt` or `codex` for a ChatGPT one, `grok` or `grok-direct` for Grok, and `antigravity` for Antigravity.
 
 | Thinking | `anthropic-messages` | `openai-responses` | `openai-chat` |
 | --- | --- | --- | --- |

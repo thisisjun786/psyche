@@ -6,10 +6,12 @@
 //! over HTTP, with a sign-in that Psyche holds or one that it only reads from
 //! the official client. A sign-in at its limit is left alone until it resets,
 //! so a request moves to the next one or stops. Nothing here can buy extra usage.
+mod antigravity;
 mod chatgpt;
 mod claude;
 mod clock;
 mod codex;
+mod document;
 pub(in crate::live) mod grok;
 mod process;
 pub(in crate::live) mod slots;
@@ -106,15 +108,18 @@ pub enum Provider {
     Grok,
     /// `api.x.ai` with a sign-in made through the product's own OAuth client.
     GrokDirect,
+    /// The official Antigravity client, `agy acp`.
+    Antigravity,
 }
 
 impl Provider {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Claude,
         Self::ChatGpt,
         Self::Codex,
         Self::Grok,
         Self::GrokDirect,
+        Self::Antigravity,
     ];
 
     #[must_use]
@@ -125,6 +130,7 @@ impl Provider {
             Self::Codex => "codex",
             Self::Grok => "grok",
             Self::GrokDirect => "grok-direct",
+            Self::Antigravity => "antigravity",
         }
     }
 
@@ -139,7 +145,7 @@ impl Provider {
     #[must_use]
     pub const fn protocol(self) -> Protocol {
         match self {
-            Self::Claude | Self::Grok => Protocol::Messages,
+            Self::Claude | Self::Grok | Self::Antigravity => Protocol::Messages,
             Self::ChatGpt | Self::Codex => Protocol::Responses,
             Self::GrokDirect => Protocol::Chat,
         }
@@ -150,6 +156,7 @@ impl Provider {
             Self::Claude => Ok(&claude::Claude),
             Self::Codex => Ok(&codex::Codex),
             Self::Grok => Ok(&grok::Grok),
+            Self::Antigravity => Ok(&antigravity::Antigravity),
             // These providers need no client.
             Self::ChatGpt | Self::GrokDirect => Err(fatal(CLIENT)),
         }

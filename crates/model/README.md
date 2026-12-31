@@ -20,7 +20,8 @@ startup. The encoder still refuses a token budget for direct Responses.
 [`Provider`](src/live/subscription.rs) names the subscriptions it can use. Claude
 answers through the official `claude` command. ChatGPT answers
 [over HTTP](#chatgpt-over-http), or through `codex app-server`. Grok answers
-[through its client or over HTTP](#grok). Another client
+[through its client or over HTTP](#grok). [Antigravity](#antigravity) answers
+through the official `agy acp`. Another client
 implements the private `Harness` and `Resident` traits there. A connection of any
 kind, including HTTP, can use the same [`Slots`](src/live/subscription/slots.rs):
 it implements `Ask` and tells each `Slot` what it learned as a `Report`.
@@ -122,9 +123,40 @@ counts as signed out. xAI documents no usage check for this route, so the host m
 name with `paid_usage_is_off` every account that cannot be charged. xAI replaces
 the refresh token on use. If its reply is lost, that account needs a new sign-in.
 
+### Antigravity
+
+[`Provider::Antigravity`](src/live/subscription/antigravity.rs) drives Google's official
+client with `agy acp`, its documented Agent Client Protocol server. It works with an
+existing `agy acp --login`. Psyche starts the unmodified program, never opens its
+credential and contacts no Google address itself. You are responsible for checking
+that your agreement with Google allows this use of the account.
+
+- **No tools of its own.** Each client gets a private workspace with one custom agent:
+  `tools: []` and `excludeDefaultComponents: true`, so the model reads only Psyche's
+  instructions. The client silently uses its default agent if it cannot load
+  that one. Psyche's agent therefore names a server on the bridge below, and a model
+  that starts to answer before the client connected there is stopped. Psyche
+  refuses every permission request for a tool that is not its own.
+- **Psyche's tools** are an MCP server on loopback with a random bearer, loaded with
+  `eagerMcpServers`. It only collects calls. The client runs the calls of an answer one
+  by one, so each becomes an answer of its own and the later ones count no tokens. If the
+  client stops waiting for a result, a new one starts from the journal.
+- **Conversation.** Messages travel as a JSON document, so text such as `/compact` is
+  never a command of the client. One client serves later requests as above.
+- **Structured answers.** The protocol has no field for a schema. It goes into the
+  instructions, and Psyche passes on only the JSON value of the answer.
+- **Limits.** `/usage` calls no model and is asked before the first request, every five
+  minutes and before every request from 90%. Gemini has its own limit beside the
+  one for Claude and GPT models. Psyche sends nothing if the report names no limit, because
+  the client could then be using an API key or a cloud project. If `useG1Credits` is on
+  in the client's settings, Psyche closes the sign-in at 95%.
+
+The client offers no setting for the output limit, so `max_output` has no effect. It keeps
+the conversations in its own history, and may ask for a title, which appears in no receipt.
+
 Tests use scripted clients for [`claude`](tests/fixtures/claude_cli.py),
-[`codex`](tests/fixtures/codex_cli.py) and [`grok`](tests/fixtures/grok_cli.py), or a
-local server. They contact no provider.
+[`codex`](tests/fixtures/codex_cli.py), [`grok`](tests/fixtures/grok_cli.py) and
+[`agy`](tests/fixtures/agy_cli.py), or a local server. They contact no provider.
 
 ### ChatGPT over HTTP
 

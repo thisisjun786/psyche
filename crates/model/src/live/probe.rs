@@ -99,6 +99,7 @@ impl Gateway {
                 let protocol = match lane.provider {
                     Provider::Claude => "claude-stream-json",
                     Provider::Codex => "codex-app-server",
+                    Provider::Antigravity => "antigravity-acp",
                     provider => provider.name(),
                 };
                 (RouteKind::Cli, protocol, lane.provider.name().to_owned())

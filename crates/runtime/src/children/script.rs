@@ -36,7 +36,7 @@ pub fn code_tool(external: bool) -> Tool {
     let mut about = format!(
         r#"Run a JavaScript program that batches, filters or joins many tool calls. Skip it when one call, such as `grep` or `shell`, can answer.
 `await tools.call(name, args)` makes one call. Reads run together under `Promise.all`, or `tools.parallel([{{tool, args}}, ...])`, which returns all results in order. Each gives {{ok: true, text, data?}} or {{ok: false, error, code, retryable, effect_started, next_step, expected_signature?}}. With `uncertain: true` it may have taken effect, so check before repeating. `text` is a raw string: the file for `read`, one name per line for `ls`. `data` is there only if the tool returns structured output, already parsed.
-Unsure of a file or record's shape? Inspect one sample first. Never return whole files or full lists: filter and aggregate here, return only needed fields.
+Unsure of a file or record's shape? Read one sample first, or if you already read them all, `store.set` what you need instead of reading again. Never return whole files or full lists: filter and aggregate here, return only needed fields.
 Example:
 const paths = ["a.json", "b.json"];
 const files = await Promise.all(paths.map(path => tools.call("read", {{path}})));
@@ -76,7 +76,8 @@ fn the_description_stays_short_and_warns_against_raw_dumps() {
     assert!(external.starts_with(&about) && external.len() < about.len() + 200);
     for rule in [
         "Skip it when one call, such as `grep` or `shell`, can answer",
-        "Inspect one sample first",
+        "Read one sample first",
+        "`store.set` what you need instead of reading again",
         "Never return whole files or full lists",
         "keep small values if this one succeeds",
         "`text` is a raw string",

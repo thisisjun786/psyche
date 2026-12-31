@@ -54,18 +54,26 @@
     },
     "assembly-kit": {
       "path": "crates/kit",
+      "additional_paths": [
+        "crates/backend"
+      ],
       "allowed_dev_dependencies": ["world-engine"],
       "allowed_dependencies": [
         "contracts",
         "icarus"
       ]
     },
+    "fleet": {
+      "path": "crates/fleet",
+      "allowed_dependencies": []
+    },
     "second-core": {
       "path": "crates/second-core",
       "allowed_dependencies": [
         "contracts",
         "icarus",
-        "assembly-kit"
+        "assembly-kit",
+        "fleet"
       ]
     },
     "core": {
@@ -80,7 +88,8 @@
         "world-engine",
         "icarus",
         "assembly-kit",
-        "postgres-seat"
+        "postgres-seat",
+        "fleet"
       ]
     },
     "apps": {
@@ -118,7 +127,8 @@
         "contracts",
         "cognition-engine",
         "icarus",
-        "storage-engine"
+        "storage-engine",
+        "fleet"
       ]
     },
     "umbrella": {
@@ -132,7 +142,8 @@
         "method-engine",
         "world-engine",
         "icarus",
-        "assembly-kit"
+        "assembly-kit",
+        "fleet"
       ]
     },
     "mock-gateway": {

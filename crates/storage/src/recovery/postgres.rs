@@ -170,6 +170,8 @@ impl Plan {
             "psyche_product.access",
         ]);
         // Every engine can rebuild its projection from the seat and the journal.
+        // A restored lease would hand out fencing numbers for a second time, so
+        // the hub starts empty and its machines join again.
         for row in db
             .query(
                 "SELECT n.nspname||'.'||c.relname,
@@ -182,7 +184,7 @@ impl Plan {
                  AND d.objid=c.oid AND d.refclassid='pg_class'::regclass
                  AND d.refobjsubid>0 AND d.deptype IN ('a','i'))))
              AND n.nspname !~ '^pg_'
-             AND n.nspname <> 'information_schema' AND n.nspname <> ALL($1::text[])",
+             AND n.nspname NOT IN ('information_schema', 'psyche_fleet') AND n.nspname <> ALL($1::text[])",
                 &[&crate::schema::derived()],
             )
             .await?

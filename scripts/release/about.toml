@@ -29,10 +29,12 @@ accepted = [
 # scripts/ci/check_packages.py keeps the list complete.
 psyche-system.accepted = ["AGPL-3.0-only"]
 psys.accepted = ["AGPL-3.0-only"]
+psys-backend.accepted = ["AGPL-3.0-only"]
 psys-behavior.accepted = ["AGPL-3.0-only"]
 psys-cognition.accepted = ["AGPL-3.0-only"]
 psys-contract.accepted = ["AGPL-3.0-only"]
 psys-embed.accepted = ["AGPL-3.0-only"]
+psys-fleet.accepted = ["AGPL-3.0-only"]
 psys-kit.accepted = ["AGPL-3.0-only"]
 psys-loop.accepted = ["AGPL-3.0-only"]
 psys-masking.accepted = ["AGPL-3.0-only"]

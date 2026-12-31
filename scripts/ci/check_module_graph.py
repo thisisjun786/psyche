@@ -17,6 +17,7 @@ GRAPH_PATH = "contracts/module-graph.json"
 EXPECTED_MODULES = frozenset({
     "core",
     "assembly-kit",
+    "fleet",
     "second-core",
     "behavior-engine",
     "cognition-engine",

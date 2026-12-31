@@ -8,6 +8,8 @@ use std::{fmt, time::Duration};
 pub const HOST: &str = "https://api.telegram.org";
 /// How long Telegram may hold a request for updates open.
 const POLL: u64 = 50;
+/// The request never left, so it cannot have taken effect.
+pub const UNREACHABLE: &str = "cannot connect to Telegram";
 const SLOWEST: Duration = Duration::from_secs(30);
 
 pub struct Bot {
@@ -193,7 +195,7 @@ impl Bot {
             Error::Network(if error.is_timeout() {
                 "Telegram did not answer in time"
             } else if error.is_connect() {
-                "cannot connect to Telegram"
+                UNREACHABLE
             } else {
                 "the connection to Telegram failed"
             })
@@ -324,6 +326,10 @@ impl Backoff {
         if let Error::Wait(time) = error {
             return *time;
         }
+        self.longer()
+    }
+
+    pub fn longer(&mut self) -> Duration {
         self.0 = (self.0 + 1).min(6);
         Duration::from_millis(500 << self.0).min(Duration::from_secs(30))
     }
@@ -353,7 +359,7 @@ mod tests {
             .port();
         let bot = Bot::new(&format!("http://127.0.0.1:{port}"), TOKEN).unwrap();
         let error = bot.call("getMe", &json!({})).await.unwrap_err();
-        assert_eq!(error, Error::Network("cannot connect to Telegram"));
+        assert_eq!(error, Error::Network(UNREACHABLE));
         assert!(!format!("{error} {error:?}").contains("test-only"));
         let shown = bot.redact(&format!("bad address /bot{TOKEN}/getMe"));
         assert_eq!(shown, "bad address /bot[token]/getMe");

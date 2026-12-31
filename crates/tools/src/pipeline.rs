@@ -13,7 +13,8 @@
 enum Stage {
     /// Any of them is a failure.
     Work,
-    /// 1 is an ordinary answer, as from `grep` or `diff`.
+    /// It looks something up as well, and 1 is an ordinary answer, as from
+    /// `grep` or `diff`. An unreadable folder on the way gives 2.
     Answers,
     /// It only looks something up. Show the status without failing the command.
     Looks,
@@ -53,7 +54,7 @@ pub(crate) fn checked(command: &str) -> Option<String> {
             kind => kind,
         };
         let at = index + 1;
-        let fail = if cut || kind == Stage::Looks {
+        let fail = if cut || matches!(kind, Stage::Looks | Stage::Answers) {
             String::new()
         } else {
             format!("; psyche_f=${{psyche_s[{at}]}}")
@@ -254,10 +255,12 @@ fn kind(stage: &[String]) -> Stage {
         "dpkg" if has(&["-s", "-l", "-L", "-S"]) => Stage::Looks,
         "rpm" if args.first().is_some_and(|arg| arg.starts_with("-q")) => Stage::Looks,
         "git" => match git_verb(args) {
+            Some("grep" | "diff" | "diff-index" | "diff-files" | "diff-tree") => Stage::Answers,
             Some(
-                "grep" | "diff" | "diff-index" | "diff-files" | "diff-tree" | "config" | "show-ref"
-                | "check-ignore" | "merge-base" | "ls-files" | "ls-remote",
-            ) => Stage::Answers,
+                "config" | "show-ref" | "check-ignore" | "merge-base" | "ls-files" | "ls-remote"
+                | "ls-tree" | "rev-parse" | "rev-list" | "cat-file" | "log" | "show" | "status"
+                | "blame" | "describe",
+            ) => Stage::Looks,
             _ => Stage::Work,
         },
         "cat" | "ls" | "find" | "fd" | "du" | "df" | "ps" | "stat" | "file" | "head" | "tail"
@@ -375,7 +378,7 @@ mod tests {
             // This `q` is text, not the command that ends `sed`.
             ("sh -c 'exit 8' | sed 's/quiet/q/'", 8),
             ("sh -c 'exit 8' | sed -n -e p /dev/null -e 's/a/b/'", 8),
-            ("git -C / -c a.b=diff no-such-verb 2>/dev/null | cat", 1),
+            ("git -C / -c a.b=log no-such-verb 2>/dev/null | cat", 1),
             ("false | grep -c x || false; (exit 9) | cat", 9),
         ] {
             let Some((status, text)) = run(command) else {
@@ -429,7 +432,6 @@ mod tests {
             "env -u LC_ALL -i A=b grep x",
             "command -v cargo",
             "sudo command -V cargo",
-            "git config --get user.name",
             "sudo -u me nice -n 5 /bin/grep x",
             "timeout -k 5 30 git diff",
             "xargs -0 -I {} grep x {}",
@@ -475,6 +477,8 @@ mod tests {
             // The writer may only have lost its reader.
             "sh -c 'exit 101' | head -5",
             "ls /absent 2>/dev/null | cat",
+            "grep x /absent 2>/dev/null | cat",
+            "git ls-remote --exit-code /absent 2>/dev/null | cat",
             "for f in a; do echo a | grep b; done | cat",
             "G=grep; echo a | $G b | cat",
             "echo a | \"${G:-grep}\" b | cat",

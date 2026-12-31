@@ -13,7 +13,10 @@ use psys_record::{
 use psys_second_core::{Core, Desk, Settings, notebook, tide};
 use psys_types::{ActResult, Block, Cancel, Json, ModelError, Piece, Request, Stop, Wire};
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
 /// Twelve logs in memory. `write` counts, so a refused one shows.
 #[derive(Clone, Default)]
@@ -123,11 +126,7 @@ impl Model for Provider {
     }
 }
 
-#[test]
-fn a_program_filters_the_products_files_without_new_permission() {
-    let dir = tempfile::tempdir().unwrap();
-    let provider = Arc::new(Provider::default());
-    let shelf = Shelf::default();
+fn open(dir: &Path, provider: &Arc<Provider>, shelf: &Shelf) -> Core {
     let settings = Settings {
         model: "scripted".into(),
         hidden: Vec::new(),
@@ -138,19 +137,50 @@ fn a_program_filters_the_products_files_without_new_permission() {
             worker: env!("CARGO_BIN_EXE_harbour-worker").into(),
         }),
     };
-    let mut core = Core::open(dir.path(), "logs", provider.clone(), settings).unwrap();
+    Core::open(dir, "logs", provider.clone(), settings).unwrap()
+}
+
+/// Whether the person's switch allows programs in this test process.
+fn on() -> bool {
+    std::env::var("PSYCHE_CODE_MODE").as_deref() != Ok("off")
+}
+
+#[test]
+fn a_program_filters_the_products_files_without_new_permission() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Arc::new(Provider::default());
+    let shelf = Shelf::default();
+    let mut core = open(dir.path(), &provider, &shelf);
     let reply = core.say("Which log mentions deep water?").unwrap();
     assert_eq!(reply.answer, "Log seven.");
     core.close().unwrap();
+    // The saved conversation opens with the same tools.
+    let mut core = open(dir.path(), &provider, &shelf);
+    core.say("Thank you.").unwrap();
+    core.close().unwrap();
 
-    // Writing needs the person here, and a program cannot ask.
-    assert_eq!(*shelf.0.lock().unwrap(), ["read"; 12]);
     let chats = provider.0.lock().unwrap();
-    assert_eq!(chats.len(), 2);
-    assert!(
-        chats[1].contains("Found: log7 deep water. Not kept."),
-        "{}",
-        chats[1]
-    );
+    assert_eq!(chats.len(), 3);
+    let offered = |chat: &str| chat.contains(r#""name":"run_code","description""#);
+    for chat in chats.iter() {
+        assert_eq!(offered(chat), on(), "{chat}");
+    }
+    // Writing needs the person here, and a program cannot ask.
+    let reads = if on() { 12 } else { 0 };
+    assert_eq!(*shelf.0.lock().unwrap(), vec!["read"; reads]);
+    let found = chats[1].contains("Found: log7 deep water. Not kept.");
+    assert_eq!(found, on(), "{}", chats[1]);
     assert!(!chats[1].contains("shallow"), "{}", chats[1]);
+}
+
+#[test]
+fn the_persons_switch_turns_programs_off() {
+    let test = "a_program_filters_the_products_files_without_new_permission";
+    let run = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test])
+        .env("PSYCHE_CODE_MODE", "off")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success() && said.contains("1 passed"), "{run:?}");
 }

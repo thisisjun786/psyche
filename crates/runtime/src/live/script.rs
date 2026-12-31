@@ -75,8 +75,7 @@ impl Settled<'_> {
     fn reply(&self, tools: &[String], classify: fn(&str) -> Kind) -> ScriptReply {
         let mut text = self.text.to_owned();
         if self.how == Outcome::Blocked {
-            text.push(' ');
-            text.push_str(&match self.text {
+            let advice = match self.text {
                 _ if self.tool == CODE_TOOL => "A program cannot run another one.".into(),
                 "Not available now." => {
                     format!("A program can use these tools: {}.", tools.join(", "))
@@ -85,11 +84,14 @@ impl Settled<'_> {
                     "This call needs the person's approval, which a program cannot ask for. Make it directly.".into()
                 }
                 _ => String::new(),
-            });
+            };
+            if !advice.is_empty() {
+                text = format!("{text} {advice}");
+            }
         }
         ScriptReply {
             ok: self.how == Outcome::Done,
-            text: text.trim_end().into(),
+            text,
             uncertain: self.uncertain(classify),
         }
     }

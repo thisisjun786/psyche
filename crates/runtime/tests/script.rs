@@ -362,6 +362,7 @@ async fn reads_run_together_and_only_the_summary_reaches_the_parent() {
     let program = Program::new(&[&["look"; 6]], |replies| {
         assert!(replies.iter().all(|r| r.ok && r.text.contains(PAYLOAD)));
         assert!(replies[4].text.contains(r#"{"at":4}"#), "kept in order");
+        assert!(replies[4].text.ends_with(' '), "kept as the tool gave it");
         summary(replies)
     });
     let (scene, end) = Scene::run(program).await;

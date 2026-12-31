@@ -76,7 +76,8 @@ pub struct Settings {
 pub struct Desk {
     /// Runs `read` and `write` once they are allowed.
     pub hands: Arc<dyn Tools>,
-    /// This product's own program that runs what the model writes.
+    /// This product's own program that runs what the model writes, unless the
+    /// person turned that off.
     pub worker: PathBuf,
 }
 
@@ -177,7 +178,22 @@ impl Core {
 
         let mut opening = opening(&key, dir, settings.model);
         if let Some(desk) = settings.desk {
-            offer(&mut parts, &mut opening, desk)?;
+            let programs = code_mode::wanted(true).map_err(Failure)?;
+            // A saved conversation keeps the tools it opened with.
+            let offered = match recorded.as_ref().and_then(|log| log.items.first()) {
+                Some(first) => {
+                    matches!(&first.event, Entry::Opened(saved) if code_mode::offered(saved))
+                }
+                None => programs,
+            };
+            offer(&mut parts, &mut opening, &desk);
+            if offered {
+                code_mode::offer(&mut opening, usable);
+            }
+            if offered && programs {
+                code_mode::enable(&mut parts, &desk.worker)
+                    .map_err(|cause| Failure(format!("{cause:?}")))?;
+            }
         }
 
         let app = Icarus::new(parts);
@@ -354,20 +370,21 @@ fn plugs(notebook: &Notebook, tide: &Tide) -> Plugs {
     assembly::assemble(plugs, instructions, Vec::new())
 }
 
-/// Give the session its files, and programs that can use them.
-fn offer(parts: &mut Parts, opening: &mut Opening, desk: Desk) -> Result<(), Failure> {
-    let ours = |name: &str| matches!(name, "read" | "write");
+fn usable(tool: &str) -> bool {
+    matches!(tool, "read" | "write")
+}
+
+/// Give the session its files.
+fn offer(parts: &mut Parts, opening: &mut Opening, desk: &Desk) {
     opening.tools = hands::tools(hands::access(false));
-    opening.tools.retain(|tool| ours(&tool.name));
+    opening.tools.retain(|tool| usable(&tool.name));
     opening.grant.tools = opening.tools.iter().map(|t| t.name.clone()).collect();
     opening.grant.limits.turns = 8;
     let children = desk.hands.clone();
-    parts.hands = Some(desk.hands);
+    parts.hands = Some(desk.hands.clone());
     parts.child_hands = Some(Arc::new(move |_, _| Ok(children.clone())));
-    parts.child_tools = ours;
+    parts.child_tools = usable;
     parts.classify = hands::classify;
-    code_mode::offer(opening, ours);
-    code_mode::enable(parts, &desk.worker).map_err(|cause| Failure(format!("{cause:?}")))
 }
 
 fn opening(key: &SessionKey, dir: &Path, model: String) -> Opening {

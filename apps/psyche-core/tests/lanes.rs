@@ -1389,7 +1389,6 @@ async fn a_probe_finds_a_provider_that_reads_the_mask_the_wrong_way() {
         ] {
             assert_eq!(record.verdict(&option), Verdict::Verified, "{option}");
         }
-        assert!(gateway.reveals(KEY));
         // Each trial leaves a receipt too.
         assert_eq!(book.all().len(), 4);
 

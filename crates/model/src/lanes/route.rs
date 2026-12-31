@@ -191,12 +191,6 @@ impl Route {
         }
     }
 
-    /// For [`Subject`](psys_outlets::capability::Subject): a stored registration
-    /// holds no key. Requests and answers are not checked.
-    pub(super) fn reveals(&self, text: &str) -> bool {
-        self.key.as_ref().is_some_and(|key| text.contains(key))
-    }
-
     /// `path` starts with its version, which the root may already end with.
     pub(super) fn path(&self, path: &str) -> Url {
         let mut url = self.root.clone();

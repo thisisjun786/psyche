@@ -55,8 +55,6 @@ pub enum RegistryError {
     Route(InvalidRoute),
     /// An option belongs to another lane than the route.
     Lane(Capability),
-    /// The record would contain the connection's key.
-    Secret,
     /// The stored record cannot be read. It is never replaced by a new probe
     /// without a request.
     Damaged,
@@ -71,7 +69,6 @@ impl fmt::Display for RegistryError {
         match self {
             Self::Route(error) => error.fmt(f),
             Self::Lane(option) => write!(f, "The option \"{option}\" belongs to another lane"),
-            Self::Secret => f.write_str("A registration must not contain the key"),
             Self::Damaged => f.write_str("The capability record is damaged. Probe the model again"),
             Self::Unregistered => f.write_str("The model is not registered"),
             Self::Cancelled => f.write_str("The probe was cancelled"),
@@ -105,7 +102,7 @@ impl Registration {
         }
     }
 
-    pub(crate) fn check(&self, subject: &dyn Subject) -> Result<(), RegistryError> {
+    pub(crate) fn check(&self) -> Result<(), RegistryError> {
         self.route.check().map_err(RegistryError::Route)?;
         if !public_name(&self.name) {
             return Err(RegistryError::Route(InvalidRoute));
@@ -115,13 +112,6 @@ impl Registration {
         };
         if let Some(option) = self.options.iter().find(foreign) {
             return Err(RegistryError::Lane(option.clone()));
-        }
-        let texts = [&self.name, &self.route.model_id, &self.route.api_protocol];
-        let settings = self.options.iter().map(ToString::to_string);
-        if texts.into_iter().any(|text| subject.reveals(text))
-            || settings.into_iter().any(|text| subject.reveals(&text))
-        {
-            return Err(RegistryError::Secret);
         }
         Ok(())
     }
@@ -288,7 +278,7 @@ impl Registry {
         subject: &dyn Subject,
         cancel: &Cancel,
     ) -> Result<Record, RegistryError> {
-        registration.check(subject)?;
+        registration.check()?;
         let file = self.file(registration)?;
         let _busy = loop {
             match self.first(&file, registration)? {
@@ -356,7 +346,7 @@ impl Registry {
         subject: &dyn Subject,
         cancel: &Cancel,
     ) -> Result<Record, RegistryError> {
-        registration.check(subject)?;
+        registration.check()?;
         let file = self.file(registration)?;
         let (run, _busy) = {
             let _lock = hold(&file)?;

@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Hold a [`Gateway`] to what its models have shown, and let a registry try
 //! them over the same route that later requests use.
-use super::{
-    Gateway, Thought,
-    subscription::Provider,
-    transport::{Carrier, Http},
-};
+use super::{Gateway, Thought, subscription::Provider, transport::Carrier};
 use crate::capability::demands;
 use psys_outlets::{
     BoxFuture, Cancel,
@@ -32,13 +28,6 @@ pub(super) fn diagnostic(reason: &str) -> Option<Diagnostic> {
         text,
         resumes: None,
     })
-}
-
-impl Http {
-    fn key(&self) -> &str {
-        let key = self.key.to_str().unwrap_or_default();
-        key.strip_prefix("Bearer ").unwrap_or(key)
-    }
 }
 
 impl Gateway {
@@ -145,9 +134,6 @@ impl Gateway {
             model_id: model.to_owned(),
         };
         route.check()?;
-        if self.reveals(model) {
-            return Err(InvalidRoute);
-        }
         Ok(route)
     }
 
@@ -221,14 +207,5 @@ impl Subject for Gateway {
             };
             self.answer(request, cancel).await.map(Output::Text)
         })
-    }
-
-    fn reveals(&self, text: &str) -> bool {
-        // A sign-in's token changes and is never in reach of a registration.
-        let Carrier::Http(http) = &self.carrier else {
-            return false;
-        };
-        let key = http.key();
-        !key.is_empty() && text.contains(key)
     }
 }

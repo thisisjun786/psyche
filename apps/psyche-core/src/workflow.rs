@@ -26,7 +26,7 @@ pub(crate) fn mode_note(mode: WorkMode) -> (&'static str, &'static str) {
     match mode {
         WorkMode::Plan => (
             "mode-plan",
-            "Mode: plan. Inspect and propose a plan. Only reads are available.",
+            "Mode: plan. Inspect and propose a plan. Only reads are available, also to children you delegate to.",
         ),
         WorkMode::Default => (
             "mode-default",

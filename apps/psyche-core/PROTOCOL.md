@@ -381,8 +381,9 @@ calls of a turn. `Replay` returns only this session's own events.
 
 `set_mode` and `use_skill` need an idle session. A session that plans sends
 `mode` with `id` 0 right after `ready`. In plan mode Core blocks every tool
-that is not a read or a web lookup, without a `permission` question. `skills`
-lists what the person can ask for. `project` marks a skill from the working
+that is not a read or a web lookup, without a `permission` question. `delegate`
+can still start a child unless it asks for `edit` or a tool that changes
+something, and the child gets the same limits. `skills` lists what the person can ask for. `project` marks a skill from the working
 folder, which replaces a bundled one of the same name. `skipped` counts folders
 there without a valid one. Send `use_skill` only for a name the person chose.
 With `text` it sends that message once the skill is in, and `accepted` follows

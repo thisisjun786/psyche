@@ -163,8 +163,9 @@ out of it and a file over 64 KiB are skipped.
 The host records the name, layer, revision hash and body of each requested
 skill after the fixed instructions and tools. Only an explicit request loads
 a skill. Finish an interrupted turn before adding a
-skill or changing mode. Planning persists across restarts and blocks writes
-and delegation even with `--allow all`. Returning to default restores ordinary
+skill or changing mode. Planning persists across restarts and blocks writes,
+commands and `edit` children even with `--allow all`. A child that only reads
+can still help. Returning to default restores ordinary
 permission checks. Skills grant no permissions.
 
 A new `run` selects the product's goal workflow. A new `chat` or `rpc`

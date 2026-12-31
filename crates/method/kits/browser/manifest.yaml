@@ -23,3 +23,10 @@ checks:
   judged: []
 result: {artifacts: [record.json]}
 origin: {approval: merge, sandbox: true}
+# How a conversation or a dedicated run opens with this kit.
+context:
+  about: Work in a web page or desktop app
+  tools: {needs: [browser], also: [read, write]}
+  opening: {budget: 400, include: [working.md]}
+  run: [working.md]
+  tiers: {run: medium, background: low}

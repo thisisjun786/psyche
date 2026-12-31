@@ -14,6 +14,10 @@ pub(super) struct Job {
     pub act: Act,
     pub start: ChildStarted,
     pub opening: Opening,
+    /// Its instructions replace the parent's prefix.
+    pub dedicated: bool,
+    /// The call chose a kit, so the product's worker kit does not apply.
+    pub kit: bool,
     pub task: String,
     pub sources: Vec<psys_types::SourceRef>,
     pub parent_filter: psys_record::WithdrawalFilter,
@@ -143,6 +147,7 @@ impl Job {
         let key = &self.start.child;
         let grant = &self.start.grant;
         app.child = true;
+        app.dedicated = self.dedicated;
         app.task_sources = std::mem::take(&mut self.sources);
         app.hands = if grant.tools.is_empty() {
             None
@@ -212,11 +217,12 @@ impl Job {
             Entry::Shortened(s) => !s.notes.is_empty(),
             _ => false,
         });
-        let incompatible = app
-            .parts
-            .worker
-            .as_ref()
-            .is_some_and(|worker| !worker.compatible(grant));
+        let incompatible = !self.kit
+            && app
+                .parts
+                .worker
+                .as_ref()
+                .is_some_and(|worker| !worker.compatible(grant));
         if incompatible
             || inherited
             || matches!(action, Action::Stop(_))

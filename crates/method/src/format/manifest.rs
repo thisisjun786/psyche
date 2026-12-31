@@ -16,6 +16,92 @@ pub struct Manifest {
     pub checks: Checks,
     pub artifacts: Vec<String>,
     pub origin: Origin,
+    /// Set when an agent can work with this kit inside a conversation.
+    pub context: Option<Context>,
+}
+
+/// What a conversation or a dedicated run opens with. It grants no tool.
+#[derive(Debug)]
+pub struct Context {
+    /// The kit's line in an agent's table of contents.
+    pub about: String,
+    /// Tools of the core that the kit cannot do without.
+    pub needs: Vec<String>,
+    /// Further tools that a dedicated run also gets where they exist.
+    pub also: Vec<String>,
+    pub opening: Opening,
+    /// Pages for a dedicated run, which has room for all of them.
+    pub run: Vec<String>,
+    pub tiers: Tiers,
+}
+
+/// The pages added to an open conversation, within `budget` characters.
+#[derive(Debug)]
+pub struct Opening {
+    pub budget: u64,
+    pub include: Vec<String>,
+}
+
+/// Hints. The host decides which model and effort they stand for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tiers {
+    pub run: Option<Tier>,
+    pub background: Option<Tier>,
+}
+choices!(Tier { Low => "low", Medium => "medium", High => "high" });
+
+/// The longest line of a table of contents, in characters.
+const MAX_ABOUT: usize = 80;
+
+/// One short line, since every kit's stands in the opening.
+pub(crate) fn about(text: &str) -> Parsed<String> {
+    let text = text.trim();
+    if text.is_empty() || text.chars().count() > MAX_ABOUT || text.contains(char::is_control) {
+        return Err(Invalid(
+            "kit description, one line of at most 80 characters",
+        ));
+    }
+    Ok(text.into())
+}
+
+fn context(v: &Value) -> Parsed<Context> {
+    fields(v, &["about", "tools", "opening", "run"], &["tiers"])?;
+    let (tools, opening) = (&v["tools"], &v["opening"]);
+    fields(tools, &["needs"], &["also"])?;
+    fields(opening, &["budget", "include"], &[])?;
+    let needs = list(&tools["needs"], name)?;
+    let also = tools.get("also").map(|t| list(t, name)).transpose()?;
+    let also = also.unwrap_or_default();
+    unique(needs.iter().chain(&also))?;
+    let pages = |v| {
+        let pages = list(v, name)?;
+        unique(&pages)?;
+        if pages.is_empty() {
+            return Err(Invalid("empty kit pages"));
+        }
+        Ok(pages)
+    };
+    let tier = |key| -> Parsed<Option<Tier>> {
+        let tiers = v.get("tiers");
+        tiers.and_then(|t| t.get(key)).map(Tier::read).transpose()
+    };
+    if let Some(tiers) = v.get("tiers") {
+        fields(tiers, &[], &["run", "background"])?;
+    }
+    Ok(Context {
+        about: about(string(&v["about"])?)?,
+        needs,
+        also,
+        opening: Opening {
+            budget: positive(&opening["budget"])?,
+            include: pages(&opening["include"])?,
+        },
+        run: pages(&v["run"])?,
+        tiers: Tiers {
+            run: tier("run")?,
+            background: tier("background")?,
+        },
+    })
 }
 #[derive(Debug)]
 pub struct Unavailable {
@@ -235,7 +321,7 @@ impl Manifest {
                 "result",
                 "origin",
             ],
-            &["writes", "unavailable"],
+            &["writes", "unavailable", "context"],
         )?;
         let kind = name(&v["kind"])?;
         if kind != folder {
@@ -293,6 +379,7 @@ impl Manifest {
             ask_first: list(&v["ask_first"], name)?,
             artifacts: list(&v["result"]["artifacts"], name)?,
             origin: origin(&v["origin"])?,
+            context: v.get("context").map(context).transpose()?,
         })
     }
 }

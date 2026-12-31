@@ -24,3 +24,10 @@ result:
 origin:
   approval: merge
   sandbox: true
+# How a conversation or a dedicated run opens with this kit.
+context:
+  about: Change, run and check code in a project
+  tools: {needs: [read, edit, shell], also: [write, find, grep, ls, web_fetch, web_search]}
+  opening: {budget: 1400, include: [working.md]}
+  run: [working.md, handoff.md]
+  tiers: {run: high, background: low}

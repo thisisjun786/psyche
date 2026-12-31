@@ -67,26 +67,31 @@ impl Driver {
         {
             return None;
         }
-        let worker = self.app.parts.worker.as_ref();
-        WorkerSpec::parse(&call.args)?
-            .grant(
-                &opening.grant,
-                &opening.tools,
-                self.run.turns,
-                |name| {
-                    self.app.parts.child_hands.is_some()
-                        && (self.app.parts.child_tools)(name)
-                        && worker.is_none_or(|w| w.permits(name))
-                        && self
-                            .app
-                            .parts
-                            .external_tool
-                            .as_ref()
-                            .is_none_or(|tool| tool == name)
-                },
-                self.app.parts.classify,
-            )
-            .filter(|grant| worker.is_none_or(|w| w.compatible(grant)))
+        let spec = WorkerSpec::parse(&call.args)?;
+        let worker = match &spec.kit {
+            Some(kit) => Some(self.app.parts.kit_workers.get(kit)?),
+            None => self.app.parts.worker.as_ref(),
+        };
+        spec.grant(
+            &opening.grant,
+            &opening.tools,
+            self.run.turns,
+            |name| {
+                self.app.parts.child_hands.is_some()
+                    && (self.app.parts.child_tools)(name)
+                    && worker.is_none_or(|w| w.permits(name))
+                    && self
+                        .app
+                        .parts
+                        .external_tool
+                        .as_ref()
+                        .is_none_or(|tool| tool == name)
+            },
+            self.app.parts.classify,
+        )
+        // The call can narrow a kit it chose. The product's own worker
+        // kit stays whole.
+        .filter(|grant| spec.kit.is_some() || worker.is_none_or(|w| w.compatible(grant)))
     }
 
     pub(super) fn children_book(&self, items: &[Item]) -> Result<Children, Error> {

@@ -12,6 +12,10 @@ rechecks the grant before resuming a child. A dedicated worker keeps its
 recorded instructions across product edits. Older sessions that might
 contain private parent instructions still stop before replay.
 
+A host with several kits puts a `Worker` for each in `Parts::kit_workers`. A
+call picks one with `kit` in place of the default worker and can narrow it with
+`mode` or `tools`. The runtime refuses a kit that the host does not offer.
+
 ## Dispatch and recovery
 
 1. Hold the authenticated parent writer. Pass its key, run and complete

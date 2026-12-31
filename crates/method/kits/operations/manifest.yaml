@@ -19,3 +19,10 @@ checks:
   judged: []
 result: {artifacts: [change.md, health-before.json, health-after.json]}
 origin: {approval: merge, sandbox: true}
+# How a conversation or a dedicated run opens with this kit.
+context:
+  about: Inspect or change a running system or service
+  tools: {needs: [read, shell], also: [write, edit, find, grep, ls]}
+  opening: {budget: 400, include: [working.md]}
+  run: [working.md]
+  tiers: {run: high, background: low}

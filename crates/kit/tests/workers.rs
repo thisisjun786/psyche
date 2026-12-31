@@ -169,6 +169,14 @@ fn opening(dir: &Path) -> Opening {
 }
 
 async fn open(dir: &Path, specs: Vec<WorkerSpec>) -> (Live, Sessions) {
+    open_with(dir, specs, |_| {}).await
+}
+
+async fn open_with(
+    dir: &Path,
+    specs: Vec<WorkerSpec>,
+    change: impl FnOnce(&mut Parts),
+) -> (Live, Sessions) {
     let db = Sessions::at(dir.join("sessions"));
     let sessions = db.clone();
     let mut parts = Parts::new(
@@ -198,6 +206,7 @@ async fn open(dir: &Path, specs: Vec<WorkerSpec>) -> (Live, Sessions) {
             thinking: None,
         })
     }));
+    change(&mut parts);
     let first = Some(("start".to_owned(), Delivery::Immediate));
     let live = Icarus::new(parts)
         .open(parent(), opening(dir), Open::Create, first)
@@ -307,4 +316,56 @@ async fn stopping_one_worker_leaves_its_sibling_and_the_parent_running() {
     assert_eq!(all[0].summary, "");
     assert!(all[0].evidence.iter().all(|act| act.how != How::Done));
     assert_eq!(all[1].how, Some(ChildHow::Done));
+}
+
+/// As long as a kit's name may be.
+const PAINTING: &str = "painting-the-hull-below-the-waterline-and-every-rail-above-it-64";
+
+#[tokio::test]
+async fn a_worker_opens_with_the_kit_its_call_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let with = |name: &str, task: &str, kit: Option<&str>| WorkerSpec {
+        kit: kit.map(Into::into),
+        ..WorkerSpec::new(name, task)
+    };
+    let mut narrow = with("narrow", "study chart", Some(PAINTING));
+    narrow.mode = Some(WorkerMode::ReadOnly);
+    let specs = vec![
+        with("painter", "use paint", Some(PAINTING)),
+        narrow,
+        with("plain", "study chart", None),
+        with("lost", "study chart", Some("sailing")),
+    ];
+    let worker = |fixed: &str, tools: &[&str]| psys_runtime::Worker {
+        fixed: fixed.into(),
+        kit_tools: Some(tools.iter().map(|&t| t.into()).collect()),
+    };
+    let (live, db) = open_with(dir.path(), specs, |parts| {
+        parts.worker = Some(worker("Read charts.", &["chart"]));
+        parts.kit_workers = [(PAINTING.into(), worker("Paint.", &["chart", "paint"]))].into();
+    })
+    .await;
+    answered(&live).await;
+    live.close().await.unwrap();
+
+    // An unknown kit starts nothing.
+    let all = receipts(&db, &parent()).unwrap();
+    let [painter, narrow, plain]: [WorkerReceipt; 3] = all.try_into().unwrap();
+    let fixed = |receipt: &WorkerReceipt| {
+        let items = db.entries(&receipt.worker).unwrap().items;
+        match &items[0].event {
+            psys_types::Entry::Opened(opening) => opening.fixed.clone(),
+            _ => panic!("no opening"),
+        }
+    };
+    assert_eq!(fixed(&painter), "Paint.");
+    assert_eq!(painter.grant.tools, ["chart", "paint"]);
+    assert_eq!(painter.evidence[0].how, How::Done);
+    assert_eq!(fixed(&narrow), "Paint.");
+    assert_eq!(narrow.grant.tools, ["chart"]);
+    assert_eq!(fixed(&plain), "Read charts.");
+    assert_eq!(plain.grant.tools, ["chart"]);
+    for receipt in [&painter, &narrow, &plain] {
+        assert_eq!(receipt.how, Some(ChildHow::Done));
+    }
 }

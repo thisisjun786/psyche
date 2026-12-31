@@ -90,6 +90,10 @@ pub struct AgentEntry {
     pub goal: Option<Workflow>,
     /// A single worker kit, independent of the parent's workflow.
     pub worker: Option<WorkKit>,
+    /// Kinds of work the agent moves between in one conversation. Each kit is
+    /// opened when a task calls for it, so none adds its text to the opening.
+    #[serde(default)]
+    pub kits: Vec<KitEntry>,
 }
 
 impl AgentEntry {
@@ -112,6 +116,7 @@ impl AgentEntry {
                 "worker.tools",
                 self.worker.iter().flat_map(|w| &w.tools),
             ))
+            .chain(of("kits.tools", self.kits.iter().flat_map(|k| &k.tools)))
     }
 }
 
@@ -134,6 +139,63 @@ pub struct WorkKit {
     pub tools: Vec<String>,
     #[serde(default)]
     pub instructions: String,
+}
+
+/// One kind of work of an agent. A bare name stands for a kit of the method
+/// engine. A mapping describes a kit of the product's own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KitEntry {
+    pub kind: String,
+    /// When to use it, in one line.
+    pub about: String,
+    /// Tools the work cannot do without. Naming one grants nothing.
+    pub tools: Vec<String>,
+    /// The guidance added when the work begins.
+    pub instructions: String,
+    /// How hard a dedicated run of this kind should think.
+    pub effort: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for KitEntry {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{Error, MapAccess, Visitor, value::MapAccessDeserializer};
+
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Own {
+            kind: String,
+            about: String,
+            #[serde(default)]
+            tools: Vec<String>,
+            instructions: String,
+            effort: Option<String>,
+        }
+
+        struct Entry;
+        impl<'de> Visitor<'de> for Entry {
+            type Value = KitEntry;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("the name of a kit, or a kit with kind, about and instructions")
+            }
+            fn visit_str<E: Error>(self, kind: &str) -> Result<KitEntry, E> {
+                Ok(KitEntry {
+                    kind: kind.into(),
+                    ..KitEntry::default()
+                })
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<KitEntry, A::Error> {
+                let own = Own::deserialize(MapAccessDeserializer::new(map))?;
+                Ok(KitEntry {
+                    kind: own.kind,
+                    about: own.about,
+                    tools: own.tools,
+                    instructions: own.instructions,
+                    effort: own.effort,
+                })
+            }
+        }
+        deserializer.deserialize_any(Entry)
+    }
 }
 
 /// An area an agent handles.

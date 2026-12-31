@@ -18,3 +18,10 @@ checks:
   judged: []
 result: {artifacts: [report.md, sources.json]}
 origin: {approval: merge, sandbox: true}
+# How a conversation or a dedicated run opens with this kit.
+context:
+  about: Look into a question and write up the findings
+  tools: {needs: [read, web_search], also: [web_fetch, find, grep, ls, write, edit]}
+  opening: {budget: 400, include: [working.md]}
+  run: [working.md]
+  tiers: {run: medium, background: low}

@@ -11,6 +11,8 @@ voice: >-
 # It talks as itself. A goal given to `psyche run` is still work.
 conduct: conversation
 capabilities: [coding]
+# Opened by the model when a task calls for one. Chat carries only their names.
+kits: [code, research]
 # `psyche run` opens with the code kit. Keep its text to whole sentences: a
 # short line here would also count as copied when a command repeats it.
 goal:

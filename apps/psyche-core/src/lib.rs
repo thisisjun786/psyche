@@ -7,6 +7,7 @@ mod calls;
 pub mod cli;
 pub mod completion;
 pub mod config;
+mod contexts;
 pub mod controller;
 mod cradle;
 pub mod database;

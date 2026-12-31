@@ -148,6 +148,7 @@ impl Xai {
             program: None,
             state: Some(self.root.path().join("state")),
             oauth: Some(Box::new(self.client().paid_usage_is_off(accounts))),
+            cutoff: Default::default(),
         }
     }
 

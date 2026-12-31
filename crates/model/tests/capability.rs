@@ -719,6 +719,7 @@ mod client {
                 program: Some(self.0.path().join("claude")),
                 state: None,
                 oauth: None,
+                cutoff: Default::default(),
             };
             Gateway::open_subscription(&settings, "same".into(), Arc::new(Still), |_| {}).unwrap()
         }

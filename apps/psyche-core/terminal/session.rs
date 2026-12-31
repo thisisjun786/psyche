@@ -128,6 +128,8 @@ pub struct Session {
     pub wants_models: bool,
     /// Whether anyone spoke, so there is something to return to.
     pub spoken: bool,
+    /// Why the core said it cannot go on. It ends right after that.
+    pub fatal: Option<String>,
     asked: Vec<(u64, Reply)>,
     history: Option<u64>,
     sending: Option<Sending>,
@@ -780,9 +782,17 @@ impl Session {
                 self.finish(&run, None);
                 self.log.notice("Stopped");
             }
-            Event::Error { run, id, cause, .. } => {
+            Event::Error {
+                run,
+                id,
+                cause,
+                code,
+            } => {
                 if let Some(run) = run {
                     self.finish(&run, None);
+                }
+                if code == "module_unavailable" {
+                    self.fatal = Some(cause.clone());
                 }
                 if let Some(id) = id {
                     if self.history == Some(id) {

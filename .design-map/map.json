@@ -4864,7 +4864,7 @@
       "decision_lines": [
         {
           "name": "공급자 장애",
-          "line": "module_unavailable(Gateway)로 알리고 재시도나 대체 경로를 쓸 수 있다."
+          "line": "대화 화면에서는 model_unavailable로 이유와 초기화 시각을 알리고 세션을 열어 둔다. 한 번 실행하는 명령은 module_unavailable(Gateway)로 끝낸다. 재시도나 대체 경로를 쓸 수 있다."
         },
         {
           "name": "깨진 스트림",

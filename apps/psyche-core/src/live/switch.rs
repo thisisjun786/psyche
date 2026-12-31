@@ -444,6 +444,7 @@ mod tests {
             program: Some(std::env::current_exe().unwrap()),
             state: None,
             oauth: None,
+            cutoff: Default::default(),
         }
     }
 

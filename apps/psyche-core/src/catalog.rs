@@ -261,6 +261,7 @@ mod tests {
             program: None,
             state: None,
             oauth: None,
+            cutoff: Default::default(),
         };
         assert_eq!(saved(&settings(Provider::ChatGpt)), None);
         std::fs::write(

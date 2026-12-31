@@ -82,6 +82,7 @@ impl Fixture {
             program: Some(self.path("agy")),
             state: Some(self.path("state")),
             oauth: None,
+            cutoff: Default::default(),
         }
     }
 
@@ -596,7 +597,7 @@ async fn a_spent_plan_hands_over_and_the_last_one_stops_with_its_reset() {
 
 #[tokio::test]
 async fn paid_credits_and_unknown_plans_are_never_used() {
-    let fixture = Fixture::new(json!({"first": {"left": 4, "replies": [{"text": ["Hello"]}]}}));
+    let fixture = Fixture::new(json!({"first": {"left": 2, "replies": [{"text": ["Hello"]}]}}));
     let settings = fixture.path("first/antigravity-cli/settings.json");
     std::fs::write(settings, r#"{"useG1Credits": true}"#).unwrap();
     let error = ask(&fixture.open(&["first"]), &request())

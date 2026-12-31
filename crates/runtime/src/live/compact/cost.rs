@@ -96,8 +96,10 @@ impl<'a> Costs<'a> {
             match &i.event {
                 Entry::Shortened(_) | Entry::ModelChanged { .. } => break,
                 Entry::Withdrawn { .. } => withdrawn = true,
+                // One beside the conversation did not measure it.
                 Entry::Used(r)
-                    if let Some(input) = psys_outlets::usage::total(r)
+                    if !r.beside()
+                        && let Some(input) = psys_outlets::usage::total(r)
                         && let Some((answer, tail)) = items[index + 1..].split_first()
                         && matches!(&answer.event, Entry::Answer { answer, .. } if matches!(answer.end, Some(Stop::Done | Stop::Calls))) =>
                 {

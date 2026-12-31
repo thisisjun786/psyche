@@ -61,13 +61,14 @@ step, one line in the conversation says so.
 Type `/` to see the commands that work right now, and more letters to narrow
 them. Up and Down, or Ctrl+P and Ctrl+N, move the selection. Tab completes it.
 Enter runs it, or leaves room for the text it needs. Esc hides the menu and
-keeps what you typed. `/resume`, `/skill`, `/effort`, `/plan`, `/map`,
+keeps what you typed. `/model`, `/effort`, `/resume` and `/skill` alone open a
+[sheet](#choose-from-a-sheet). `/resume`, `/skill`, `/effort`, `/plan`, `/map`,
 `/contacts`, `/login`, `/logout` and `/accounts` also offer their arguments. `/help` lists everything.
 
 | Command | Action |
 | --- | --- |
 | `/new`, `/clear` | Start a new conversation on the same screen. |
-| `/resume [ID]` | Choose an earlier conversation, or name one by ID, name or number. |
+| `/resume [ID]` | Choose an earlier conversation from a sheet, or name one by ID, name or number. |
 | `/open ID` | The same, and an unknown ID creates a session. |
 | `/sessions` | List recent conversations. |
 | `/fork [NEW_ID]` | Continue in a copy. The original stays as it was. |
@@ -78,10 +79,31 @@ keeps what you typed. `/resume`, `/skill`, `/effort`, `/plan`, `/map`,
 | `/forget SEQ` | Withdraw a message by its number in `/history`. |
 | `/compact [NOTE]` | Have the model summarize the earlier messages before it answers the next one. |
 | `/shorten TEXT` | Replace the earlier messages with your own summary. |
-| `/model [NAME]`, `/effort [LEVEL]` | Show or change them for the next answers. A new model starts with its default effort. |
+| `/model [NAME]`, `/effort [LEVEL]` | Choose them for the next answers from a sheet, or name one. A model that you name starts with its default effort. |
 | `/accounts [pin\|unpin\|order ...]` | Show sign-ins and stored keys, or choose which account comes first. After `order`, put a label with spaces in quotes. |
 | `/login PROVIDER [ACCOUNT]` | Sign in beside the conversation. The link or code appears only on this screen. |
 | `/logout PROVIDER [ACCOUNT]` | Sign out. `key:NAME` deletes a stored key. |
+
+### Choose from a sheet
+
+The sheet stands above the input bar and takes the keys until it closes.
+
+| Key | Action |
+| --- | --- |
+| Letters, Backspace | Filter the list. Every word has to match. Ctrl+U starts over. |
+| Up / Down, Page Up / Page Down, Home / End, wheel, click | Move the selection. |
+| Left / Right | Turn the effort dial in the sheets for the model and the effort. |
+| Tab | In the model sheet, give Up, Down and the number keys to the dial, or take them back. |
+| 1 to 5 | Jump to a level on the dial. |
+| Enter | Apply the selection, the model and effort together. |
+| Esc, Ctrl+C | Close the sheet and change nothing. While work goes on, Ctrl+C stops the work. |
+
+`/model` lists what the connection of this conversation offers: the list of a
+gateway, the one that the Codex client saved for a ChatGPT account, or published
+names. The heading says which. The dial shows only the levels that Core and the
+list allow for the model. Type any other ID in full to use it. Another
+subscription signed in on this computer is named with the setting that a new
+session needs, because a conversation keeps its connection.
 
 [Skills, plan mode and the design map](../apps/psyche-core/README.md#use-a-reviewed-skill)
 work as in `psyche chat`, and so do the commands for corrections and open

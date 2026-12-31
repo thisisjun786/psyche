@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_norway::Value;
 
-use super::{AgentEntry, Conduct, Contract, FORMAT, Feature, Methods, Setting, Texts};
+use super::{AgentEntry, Conduct, Contract, FORMAT, Feature, Methods, Setting, Texts, ToolServer};
 
 const DUTIES: [&str; 5] = ["define", "provide", "permit", "commit", "stop"];
 const PRODUCT: &str = "product.yaml";
@@ -56,14 +56,16 @@ struct Product {
     made_for: Version,
     #[serde(default)]
     features: BTreeSet<Feature>,
-    #[serde(default, deserialize_with = "read_schemas")]
+    #[serde(default, deserialize_with = "read_names")]
     schemas: BTreeMap<String, Vec<String>>,
+    #[serde(default, deserialize_with = "read_names")]
+    mcp_servers: BTreeMap<String, ToolServer>,
 }
 
 // YAML mappings reject duplicate keys and preserve scalar types before conversion.
-fn read_schemas<'de, D: serde::Deserializer<'de>>(
+fn read_names<'de, D: serde::Deserializer<'de>, T: DeserializeOwned>(
     deserializer: D,
-) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
+) -> Result<BTreeMap<String, T>, D::Error> {
     serde_norway::from_value(Value::deserialize(deserializer)?).map_err(serde::de::Error::custom)
 }
 
@@ -150,6 +152,7 @@ impl Reader<'_> {
             made_for: product.made_for,
             features: product.features,
             schemas: product.schemas,
+            mcp_servers: product.mcp_servers,
             agents,
             world,
             texts,
@@ -174,6 +177,11 @@ impl Reader<'_> {
             }
             for (index, sql) in migrations.iter().enumerate() {
                 self.filled(PRODUCT, &format!("{name} migration {}", index + 1), sql);
+            }
+        }
+        for (name, server) in &product.mcp_servers {
+            if let Some(problem) = server.problem(name) {
+                self.fault(PRODUCT, format!("mcp server {name:?}: {problem}"));
             }
         }
         Some(product)

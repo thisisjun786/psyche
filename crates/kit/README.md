@@ -57,16 +57,37 @@ for the person go through [`Report`](src/lib.rs) and hold no conversation text.
 | [`actions`](src/actions.rs) | Add an engine's tools, such as saving a memory, to the session's tools. The adapter checks each call against the journal first |
 | [`boundary`](src/boundary.rs) | Tell which calls of a coding session need the person. `hands::live_gate` with a `Workspace` runs coding work at once and asks before a wipe of the computer or a home folder and before engine actions. Without one it asks before every write, command and delegation |
 | [`code_mode`](src/code_mode.rs) | Let the model call its tools from a short program, off by default. See [Programs](#programs) |
+| [`external`](src/external.rs) | Connect external tool servers and let the model look up their tools. See [below](#connect-external-tool-servers) |
 | [`contexts`](src/contexts.rs) | Let the model open guidance for a kind of work at the end of the conversation, with a fixed opening and tool list. `switches` lists each change with the person's words before and after it, and Pieria learns from a correction there in the background |
 | [`forget`](src/forget.rs) | Find the message a person wants withdrawn and follow an interrupted withdrawal |
 | [`hands`](src/hands.rs), [`children`](src/children.rs) | Bind the session's and each child's tools to a trusted worker program, switch plan mode, read workers' receipts |
 | [`judgments`](src/judgments.rs) | Ask a judge for advice without letting it stop a conversation |
 | [`glance`](src/glance.rs) | Name what a tool call works on in a few words for a status line, such as `node --test` or the file it edits. It leaves out environment values and anything that could be a credential |
+| [`look_back`](src/look_back.rs) | Let the model search and page through the originals behind its summaries and shortened results, in its own session only. Add `tool()` to a new session's opening and grant, and pass `wrap` or `alone` as its tools. The runtime then names it wherever text is left out. Each result carries the lines it repeats, and a withdrawal of any of them empties it |
 | [`status`](src/status.rs) | Let the model read how the engines are when it is asked. The product describes the tool and answers it |
 | [`work_list`](src/work_list.rs) | Let the model keep a list of what a longer request still needs. Add `tool()` to the opening and pass `outstanding` to `Parts::unfinished`. Open items hold an answer at most twice and stay beside a summary. Without a list nothing is ever held |
 | [`provider_auth`](src/provider_auth.rs) | Let the model look at the person's provider sign-ins, and propose to sign in, sign out, pin or order them. The product implements `SignIns`. Every change needs the person's answer to that exact call, and no credential passes through |
 | [`seat`](src/seat.rs) | `CoreSeat`, the storage that all of the above share |
 | [`seat_test`](src/seat_test.rs) | Hide a seat's concrete type to test a core against the interface alone |
+
+## Connect external tool servers
+
+Any core gets tools from servers that speak the Model Context Protocol with a few
+lines. [`psys-second-core`](../second-core/README.md) does it without Psyche Core.
+
+1. Build `External::new` from a list of `Server` values and the session folder.
+   Nothing starts yet.
+2. Call `offer` with the opening and the recorded items before you open the
+   session. A server is looked up through `find_tools` and `call_tool` unless it is
+   `eager`, which puts all its tools into the opening. Without a server the
+   opening stays as it was. A saved session keeps its recorded tools.
+3. Pass `wrap`, or `alone` if there are no other tools, as `Parts::hands`, and
+   `hands::classify` as `Parts::classify`.
+
+A lookup counts as a read. Every external call is outward, whatever the server
+says about it, so the gate asks as it does for an engine's action. `named` gives
+the tool behind a `call_tool`, for a host that lets the person allow a single one
+ahead of time. Children and `run_code` programs do not get external tools.
 
 ## Test
 

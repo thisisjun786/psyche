@@ -320,6 +320,10 @@ fn stretches(
             let CallSite { tool, args, .. } = calls
                 .remove(&id)
                 .ok_or_else(|| Unsure("missing original call".into()))?;
+            // The lines it repeats are here already, under their own source.
+            if tool == psys_types::output::LOOK_BACK {
+                return Ok(());
+            }
             add(
                 0,
                 What::Did {

@@ -272,6 +272,30 @@ work the model can pass `kit` to `delegate`, which gives the child the whole
 kit. The coding agent has one kind of work and gets none of this. Only
 conversations started after the change have it.
 
+## External tool servers
+
+List servers that speak the Model Context Protocol in `mcp.json` in `PSYCHE_HOME`,
+or name another file with `PSYCHE_MCP_SERVERS`:
+
+```json
+{"servers": {
+  "github": {"url": "https://api.githubcopilot.com/mcp/", "token_env": "GITHUB_TOKEN", "about": "Issues and pull requests"},
+  "browser": {"command": "npx", "args": ["-y", "@playwright/mcp"], "about": "A web browser"}
+}}
+```
+
+The fields are those of a [contract](../../crates/contract/README.md#external-tool-servers).
+A server here replaces one of the same name in the product. A program runs with
+your account's rights and outside the shell sandbox, so list only ones you trust.
+
+The model finds these tools with `find_tools`, which starts or contacts the
+servers without a question. It uses them through `call_tool`, and Psyche asks
+before each call, also when coding work runs freely. For one command, allow a
+tool ahead with `--allow github__get_issue`. If a server is missing, the
+conversation goes on without it. Child sessions, plan mode and the T3 bridge do not
+call these tools. A saved conversation keeps the tools it opened with, so start a
+fresh one after adding the first server.
+
 ## First conversation with the live runtime
 
 Use the Rust toolchain pinned by the repository. Supply `ICARUS_BASE_URL`
@@ -729,6 +753,19 @@ list was written. Parts that are still open also stay beside the summary of a
 shortened conversation. Without a list, as in ordinary talk or a single step,
 nothing is held. A product that names its own `tools` has the list only if it
 includes `work_list`.
+
+### Looking back
+
+A long conversation is shortened to a summary, and large tool results are shown
+in part. The journal keeps every original. With `look_back` the model can search
+the parts that are no longer shown and read any of them exactly, page by page.
+It needs no approval, reads only the conversation it runs in, and never returns
+private notes or hidden reasoning. What it returns enters neither memory nor
+another search. If you withdraw a message, every result that repeated it is
+emptied as a whole, and so are the words the model searched for.
+
+A conversation opened before this tool existed keeps the tools it has. A product
+that names its own `tools` has it only if it includes `look_back`.
 
 ### Programs that call tools
 

@@ -2,6 +2,220 @@
   "version": 1,
   "entries": [
     {
+      "id": "engine-brand-names-open",
+      "kind": "gate",
+      "date": "2027-01-01",
+      "title": "구조는 확정됐고 엔진 이름만 열려 있다",
+      "now": "이름을 정한 뒤 코드와 이름을 한 번에 바꾼다. 모이라이를 세 엔진의 묶음, 피에리아를 코어 슬롯 이름으로 쓰는 안을 논의 중이며 그때까지 지금 이름을 쓰고 새 카드 네 장은 구현하지 않는다.",
+      "item_ids": [
+        "core-slot/core-contract-five-parts",
+        "pieria/persona-affect-and-voice",
+        "cradle/multi-space-kernel",
+        "mnemosyne/three-engine-projections"
+      ]
+    },
+    {
+      "id": "lina-legacy-adr-sync",
+      "kind": "gate",
+      "date": "2027-01-01",
+      "title": "LINA에 남은 프시케 소관 옛 결정 기록을 나중에 정리한다",
+      "now": "LINA의 0033·0034처럼 이제 프시케가 맡는 결정 기록은 대담이 끝난 뒤 LINA 총괄과 맞춰 정리한다."
+    },
+    {
+      "id": "core-contract-five-parts",
+      "kind": "decided",
+      "date": "2027-01-01",
+      "title": "코어 계약은 다섯 항목으로 확정한다",
+      "now": "필수·선택 엔진, 에이전트 초기 설정, 켤 행동 축, 먼저 말 걸기 리듬, 공간 목록과 정책이다. 외부 행동 승인·즉시 중단·완료 판정과 엔진 간 읽기 중계는 코어가 맡는다.",
+      "item_ids": [
+        "core-slot/core-contract-five-parts"
+      ]
+    },
+    {
+      "id": "behavior-axes-free-choice",
+      "kind": "decided",
+      "date": "2027-01-01",
+      "title": "감정과 선호는 제품 종류가 아니라 코어가 골라 켠다",
+      "now": "규칙·개입, 자기 선호·관점·성장, 기분·친밀도·관계를 자유롭게 조합한다. 코딩 에이전트도 선호와 친숙함을 가질 수 있고, 기분이 업무를 해치지 않는 벽은 늘 유지한다.",
+      "item_ids": [
+        "core-slot/core-contract-five-parts",
+        "pieria/persona-affect-and-voice"
+      ]
+    },
+    {
+      "id": "shared-scheduler-routing",
+      "kind": "decided",
+      "date": "2027-01-01",
+      "title": "공용 스케줄러는 시간만 재고 갈 곳으로 넘긴다",
+      "now": "직접 예약과 말 약속은 바로 전달하고, 공간의 때는 크래들로, 안부의 때는 피에리아의 심사로 보낸다. 전달 부품은 전송과 중복 방지만 맡고 내부 알림 끄기는 없다.",
+      "item_ids": [
+        "core-slot/core-contract-five-parts",
+        "core-slot/shared-backend-primitives"
+      ]
+    },
+    {
+      "id": "world-treated-as-real",
+      "kind": "decided",
+      "date": "2027-01-01",
+      "title": "에이전트의 세계를 진짜로 대하고 양쪽을 잇는다",
+      "now": "업무 상세와 민감한 정보를 빼고, 현실의 기분·일상은 마을로, 마을 일은 잡담으로 이어진다. 업무 대화 중에는 꺼내지 않고 알림의 이유로 쓰지 않으며 업무 판단에 닿지 않는다.",
+      "item_ids": [
+        "cradle/multi-space-kernel",
+        "pieria/persona-affect-and-voice"
+      ]
+    },
+    {
+      "id": "address-shift-with-closeness",
+      "kind": "decided",
+      "date": "2027-01-01",
+      "title": "친해지면 말투부터 풀리고 호칭은 대화로 확인한다",
+      "now": "반말·호칭 전환은 대화로 슬쩍 확인하는 것이 기본이다. 시스템으로 잠그지 않아 스스럼없는 성격은 먼저 바꿔도 되고, 사용자가 싫으면 말로 바로 고친다.",
+      "item_ids": [
+        "pieria/persona-affect-and-voice"
+      ]
+    },
+    {
+      "id": "engine-adoption-contract",
+      "kind": "decided",
+      "date": "2027-01-01",
+      "title": "엔진은 코어를 조립할 때 필수·선택으로 정한다",
+      "now": "엔진을 붙이는 바깥 주체를 코어라고 부른다. 필수 엔진이 빠지거나 복구되지 않으면 땜빵 없이 바로 멈춘다. 켜고 끄는 스위치는 가상 월드만 예외다.",
+      "item_ids": [
+        "core-slot/core-contract-five-parts",
+        "core-slot/product-contract-host-api",
+        "pillar/failure-mode-policy"
+      ]
+    },
+    {
+      "id": "feelings-never-reach-work",
+      "kind": "decided",
+      "date": "2027-01-01",
+      "title": "기분과 친밀도는 말투에만 드러나고 업무에는 닿지 않는다",
+      "now": "화면에 숫자로 보이지 않는다. 업무 판단·약속·작업 규칙·품질·기한에는 영향이 없어야 하며 `Rules`와 `Voice` 타입을 나눠 구조로 막는다.",
+      "item_ids": [
+        "pieria/persona-affect-and-voice",
+        "pieria/behavior-adaptation"
+      ]
+    },
+    {
+      "id": "cradle-multi-space",
+      "kind": "changed",
+      "date": "2027-01-01",
+      "title": "크래들은 코어가 공간과 규칙을 꽂아 쓰는 멀티 공간 커널이다",
+      "was": "마을 하나, 스위치 하나, 철회 규칙 하나로 고정된 가상 일상 엔진이었다.",
+      "now": "공간마다 현실·가상 표시, 스위치, 철회와 놓친 시간 정책을 따로 둔다. 마을을 꺼도 업무 자문방은 그대로다. 같은 커널로 자문·관찰·창작을 돌린다.",
+      "item_ids": [
+        "cradle/multi-space-kernel",
+        "cradle/people-autonomous-life"
+      ]
+    },
+    {
+      "id": "cradle-one-room-first",
+      "kind": "decided",
+      "date": "2027-01-01",
+      "title": "자문방 하나로 이긴 뒤에만 커널을 넓힌다",
+      "now": "자문방 하나를 먼저 내고 같은 비용의 강한 모델 하나와 비교한다. 이길 때만 커널 일반화를 넓힌다.",
+      "item_ids": [
+        "cradle/multi-space-kernel"
+      ]
+    },
+    {
+      "id": "scene-one-read-one-update",
+      "kind": "decided",
+      "date": "2027-01-01",
+      "title": "장면은 시작할 때 한 번 읽고 끝날 때 한 번 갱신한다",
+      "now": "크래들 자체의 성격·말투와 기분 변화를 없앤다. 시작할 때 피에리아와 모이라이를 한 번 읽고, 대화를 진행한 뒤, 끝날 때 각자 한 번 갱신한다.",
+      "item_ids": [
+        "cradle/multi-space-kernel"
+      ]
+    },
+    {
+      "id": "one-ledger-three-projections",
+      "kind": "decided",
+      "date": "2027-01-01",
+      "title": "정본 원장 하나에 세 엔진의 재구축 스키마를 둔다",
+      "now": "`psyche_seat`만 정본이고 엔진별 스키마는 지워도 다시 만든다. 직접 조인하지 않고 공용 목록으로 백업에서 빼고 복원 때 다시 만든다.",
+      "item_ids": [
+        "mnemosyne/three-engine-projections",
+        "mnemosyne/pg-single-backup"
+      ]
+    },
+    {
+      "id": "read-freely-write-own-domain",
+      "kind": "decided",
+      "date": "2027-01-01",
+      "title": "서로 자유롭게 참고하되 판단과 저장은 자기 영역을 우선한다",
+      "now": "판단할 때는 코어를 거쳐 다른 엔진의 해석을 힌트로 읽는다. 저장할 때는 자기 영역만 쓰고 참고한 것은 `basis`로만 표시해 순환을 막는다.",
+      "item_ids": [
+        "mnemosyne/three-engine-projections"
+      ]
+    },
+    {
+      "id": "taste-to-rule-promotion",
+      "kind": "decided",
+      "date": "2027-01-01",
+      "title": "반복된 취향은 한 번 묻고 규칙으로 올린다",
+      "now": "취향은 모이라이가 기억만 한다. 여러 번 반복되면 피에리아가 앞으로 규칙으로 삼을지 한 번 묻고, 승인된 것만 행동 규칙이 된다.",
+      "item_ids": [
+        "pieria/behavior-adaptation"
+      ]
+    },
+    {
+      "id": "rule-scope-across-projects",
+      "kind": "decided",
+      "date": "2027-01-01",
+      "title": "대화 방식은 어디서나, 작업 규칙은 그 프로젝트에서만",
+      "now": "\"짧게 답해줘\" 같은 대화·말투 규칙은 모든 프로젝트에 잇는다. \"커밋은 영어로\" 같은 작업 규칙은 그 프로젝트에만 두고, 애매하면 그 프로젝트로 한정한다.",
+      "item_ids": [
+        "pieria/behavior-adaptation",
+        "mnemosyne/three-engine-projections"
+      ]
+    },
+    {
+      "id": "rule-scope-across-agents",
+      "kind": "decided",
+      "date": "2027-01-01",
+      "title": "말투·호칭·관계는 그 에이전트만, 업무 규칙은 함께 쓴다",
+      "now": "한 에이전트와 정한 반말이나 호칭은 다른 에이전트가 따라 하지 않는다. 업무 규칙은 같은 프로젝트의 에이전트가 공유하고, 애매하면 그 에이전트로 한정한다.",
+      "item_ids": [
+        "pieria/behavior-adaptation",
+        "mnemosyne/three-engine-projections"
+      ]
+    },
+    {
+      "id": "initial-persona-is-a-start",
+      "kind": "decided",
+      "date": "2027-01-01",
+      "title": "초기 성격은 출발점일 뿐 잠그지 않는다",
+      "now": "태어난 뒤의 자연스러운 성장을 막지 않는다. 분명한 사용자 부탁은 바로 우선하고, 규칙끼리 애매하게 부딪칠 때만 한 번 묻는다.",
+      "item_ids": [
+        "pieria/persona-affect-and-voice",
+        "pieria/behavior-adaptation"
+      ]
+    },
+    {
+      "id": "spoken-promise-auto-schedule",
+      "kind": "decided",
+      "date": "2027-01-01",
+      "title": "시간이 분명한 말 약속은 자동으로 예약한다",
+      "now": "\"내일 9시에 알려드릴게요\"는 공용 스케줄러에 바로 예약하고 쉽게 취소하게 한다. 직접 예약과 약속 보고는 피에리아가 막지 않고 항상 전달한다.",
+      "item_ids": [
+        "pieria/persona-affect-and-voice",
+        "core-slot/shared-backend-primitives"
+      ]
+    },
+    {
+      "id": "forget-without-cascade-engine",
+      "kind": "decided",
+      "date": "2027-01-01",
+      "title": "\"잊어줘\"를 기분·친밀도까지 되돌리는 기능으로 만들지 않는다",
+      "now": "기억·기분·친밀도를 다루는 표준 도구만 열어 두고 모델이 자연스럽게 판단해 정리한다. 평소 대화와 회상에 나오지 않으면 충분하다는 기존 기준을 따른다.",
+      "item_ids": [
+        "pieria/persona-affect-and-voice",
+        "pillar/safety-isolation"
+      ]
+    },
+    {
       "id": "multi-server-agent-system",
       "kind": "changed",
       "date": "2027-01-01",
@@ -768,13 +982,16 @@
     {
       "id": "moirai-owns-taste-and-emotion",
       "kind": "changed",
-      "date": "2026-12-26",
-      "title": "취향·감정·친밀감 소유권을 크래들에서 모이라이로 이전",
-      "was": "취향 형성, 다툼 뒤 감정 변화, 사용자와의 친밀감 변화를 크래들(월드)의 책임 범위에 두었다.",
-      "now": "크래들은 일어난 사건 원본만 남기고, 그로 인한 취향·감정·우정·친밀감 변화는 모이라이가 맡는다. 월드를 꺼도 관계는 유지된다.",
+      "date": "2027-01-01",
+      "title": "기분·친밀도·자기 취향의 소유권을 모이라이에서 피에리아로 이전",
+      "was": "2026-12-26에 크래들의 취향·감정·우정·친밀감 변화를 모이라이로 옮기고, 크래들은 사건 원본만 남기기로 했다.",
+      "now": "모이라이는 사실·경험·상대 취향·관계 이력만 기억한다. 기분·친밀도·호칭·자기 취향·성격 성장은 피에리아가 맡는다. 크래들은 사건만 남기고, 월드를 꺼도 관계는 유지된다.",
       "item_ids": [
         "moirai/honcho-peer-reasoning",
-        "cradle/people-autonomous-life"
+        "cradle/people-autonomous-life",
+        "pieria/persona-affect-and-voice",
+        "pieria/irreplaceable-role",
+        "pieria/behavior-adaptation"
       ]
     },
     {
@@ -1030,15 +1247,17 @@
     },
     {
       "id": "pieria-engine-identity",
-      "kind": "decided",
-      "date": "2026-12-29",
-      "title": "피에리아는 이카루스 위에서 행동과 대화를 조율한다",
-      "now": "일곱 엔진 중 하나다. 모이라이(기억·감정·관계), 크래들(일상·만남)과는 코어 슬롯을 통해 함께 일하며 엔진끼리 직접 가져다 쓰지 않는다.",
+      "kind": "changed",
+      "date": "2027-01-01",
+      "title": "피에리아는 행동·판단·인격 전체와 유일한 표현 창구를 맡는다",
+      "now": "규칙·개입·말투와 인격·선호·기분·친밀도를 맡고, 어느 것을 켤지는 코어가 고른다. 대화·공간·알림의 말투는 모두 여기서 나온다. 엔진끼리는 코어 슬롯을 통해서만 함께 일한다.",
       "item_ids": [
         "pieria/role-prompt-assembly",
         "pieria/online-action-selection",
-        "pieria/behavior-adaptation"
-      ]
+        "pieria/behavior-adaptation",
+        "pieria/persona-affect-and-voice"
+      ],
+      "was": "이카루스 위에서 행동과 대화를 조율하고, 감정·관계는 모이라이가 맡았다."
     },
     {
       "id": "pieria-four-responsibilities",
@@ -1092,7 +1311,7 @@
       "kind": "decided",
       "date": "2026-12-29",
       "title": "B단계에서 모이라이·크래들·피에리아를 잇는다",
-      "now": "각 엔진이 자기 1단계를 통과한 뒤에만 시작한다. 코어 슬롯이 기억, 감정, 일상을 피에리아의 턴 조립에 전달한다.",
+      "now": "각 엔진이 자기 1단계를 통과한 뒤에만 시작한다. 코어 슬롯이 기억과 일상을 피에리아의 턴 조립에 전달한다. 기분은 0012에 따라 피에리아가 직접 맡는다.",
       "item_ids": [
         "pieria/role-prompt-assembly",
         "pieria/behavior-adaptation",

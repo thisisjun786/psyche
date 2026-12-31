@@ -26,6 +26,9 @@ pub struct Shortened {
     pub notes: Vec<Note>,
     pub anchors: Anchors,
     pub reason: String,
+    /// Whether a request says where `views` leaves something out. It does not
+    /// for a record made before it could, so that its requests stay the same.
+    pub marked: bool,
 }
 
 impl Shortened {
@@ -371,6 +374,7 @@ mod tests {
             notes: notes.clone(),
             anchors: anchors.clone(),
             reason: "context full".into(),
+            marked: true,
         };
         assert!(item.matches_cut(42, &anchors));
         assert_eq!(item.summary.as_bytes(), " résumé\r\n".as_bytes());

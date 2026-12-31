@@ -66,6 +66,9 @@ fn phrase(tool: &str, about: Option<&str>) -> String {
         ("delegate", _) => "Starting an agent".into(),
         ("engine_status", _) => "Checking the engines".into(),
         ("work_list", _) => "Tracking the work".into(),
+        ("find_tools", _) => "Looking for a tool".into(),
+        ("call_tool", _) => "Using a connected tool".into(),
+        ("look_back", _) => "Looking back".into(),
         ("provider_auth", _) => "Looking after sign-ins".into(),
         _ => format!("Using {tool}"),
     };

@@ -157,12 +157,14 @@ impl State {
                 text,
                 view,
                 how,
+                ..
             }
             | Entry::LateTool {
                 id,
                 text,
                 view,
                 how,
+                ..
             } => {
                 if text.get(view.clone()).is_none() || self.running.contains(id) {
                     return false;
@@ -246,6 +248,15 @@ impl State {
 }
 
 /// The tool that `item` calls under this identifier.
+impl<S: Store> Session<S> {
+    /// Whether the last request can hold text that a withdrawal has changed.
+    fn asked_before_sweep(&self) -> bool {
+        let ready = |item: &Item| matches!(item.event, Entry::Loop(Event::Ready { .. }));
+        let last = self.items.iter().rev().find(|item| ready(item));
+        last.is_some_and(|item| item.seq <= self.swept)
+    }
+}
+
 fn called<'a>(item: &'a Item, call: &str) -> Option<&'a str> {
     let Entry::Answer { answer, .. } = &item.event else {
         return None;
@@ -463,11 +474,13 @@ impl<S: Store> Session<S> {
                 text,
                 how,
                 view,
+                from,
             } if self.checked.deferred.contains(&id) => Entry::LateTool {
                 id,
                 text,
                 how,
                 view,
+                from,
             },
             other => other,
         };
@@ -485,32 +498,52 @@ impl<S: Store> Session<S> {
         for filter in self.filters() {
             filter.scrub(&mut event);
         }
-        // Bound the view last, when no filter moves any byte.
-        if unbounded
-            && let Entry::ToolResult {
-                id,
-                text,
-                how,
-                view,
-            }
-            | Entry::LateTool {
-                id,
-                text,
-                how,
-                view,
-            } = &mut event
-        {
-            let tool = [batch.as_slice(), self.items.as_slice()]
-                .into_iter()
-                .flat_map(|items| items.iter().rev())
-                .find_map(|item| called(item, id));
-            *view = psys_types::output::view(tool, *how, text);
-        }
         let lost = |from: &[SourceRef]| {
             from.iter()
                 .any(|source| self.checked.fallen.contains(source))
         };
+        // Bound the view last, when no filter moves any byte.
+        if let Entry::ToolResult {
+            id,
+            text,
+            how,
+            view,
+            from,
+        }
+        | Entry::LateTool {
+            id,
+            text,
+            how,
+            view,
+            from,
+        } = &mut event
+        {
+            let call = [batch.as_slice(), self.items.as_slice()]
+                .into_iter()
+                .flat_map(|items| items.iter().rev())
+                .find_map(|item| Some((item.seq, called(item, id)?)));
+            // A sweep after the call can have changed what this result quotes.
+            // No later sweep would find a slice of the text that is gone.
+            if !from.is_empty() && (lost(from) || call.is_none_or(|(asked, _)| asked <= self.swept))
+            {
+                crate::erase::drop_quote(text, view, from, |s| self.checked.fallen.contains(s));
+            }
+            if unbounded {
+                *view = psys_types::output::view(call.map(|(_, tool)| tool), *how, text);
+            }
+        }
         match &mut event {
+            // The model read the text that a sweep has changed since, and can
+            // search for a part of it.
+            Entry::Answer { answer, .. } if self.asked_before_sweep() => {
+                for block in &mut answer.blocks {
+                    if let Block::Call { tool, args, .. } = block
+                        && tool == psys_types::output::LOOK_BACK
+                    {
+                        args.0 = crate::MASKED_ARGUMENTS.into();
+                    }
+                }
+            }
             Entry::Note(_, note) if lost(&note.from) => note.text.clear(),
             Entry::Shortened(s) => {
                 s.notes.retain(|n| !lost(&n.from));

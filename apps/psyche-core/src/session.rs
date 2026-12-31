@@ -206,6 +206,7 @@ pub(crate) fn drive_with_diagnostics<W: Write>(
                         proposed,
                         reason,
                         tool,
+                        arguments,
                         ..
                     } => {
                         if !answered.insert((run.clone(), *act, *revision, permission.clone())) {
@@ -218,7 +219,11 @@ pub(crate) fn drive_with_diagnostics<W: Write>(
                             && started.as_ref() == Some(run)
                             // A one-time command has nobody to ask about a sign-in.
                             && tool != psys_kit::provider_auth::TOOL
-                            && allow.iter().any(|name| name == "all" || name == tool);
+                            && allow.iter().any(|name| {
+                                name == "all"
+                                    || name == tool
+                                    || *name == psys_kit::external::named(tool, arguments)
+                            });
                         line_id += 1;
                         while !ids.insert(line_id) {
                             line_id += 1;

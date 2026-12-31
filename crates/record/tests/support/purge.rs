@@ -97,6 +97,7 @@ async fn erasure_preserves_identity_approval_and_the_live_writer_across_replacem
             text: format!("{KEEP} {OLD}"),
             how: How::Done,
             view: 0..KEEP.len(),
+            from: vec![],
         })
         .await
         .unwrap();
@@ -116,6 +117,7 @@ async fn erasure_preserves_identity_approval_and_the_live_writer_across_replacem
         views: vec![(result.seq, 0..KEEP.len())],
         anchors: Anchors::default(),
         reason: "budget".into(),
+        marked: false,
     }))
     .await
     .unwrap();

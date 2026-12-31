@@ -9,7 +9,9 @@ pub mod lanes;
 mod live;
 /// Sign in to a ChatGPT subscription.
 pub mod chatgpt {
-    pub use crate::live::{AuthError, BrowserLogin, DeviceLogin, Login, codex_signed_in};
+    pub use crate::live::{
+        AuthError, BrowserLogin, DeviceLogin, Login, codex_models, codex_signed_in,
+    };
 
     /// Known restrictions of the direct subscription endpoint. An empty
     /// effort leaves the choice to the provider and differs from "none".
@@ -28,8 +30,8 @@ pub mod keychain {
 }
 pub use live::{
     ClientLogin, ClientStep, Clock, Connection, DevicePrompt, Gateway, GrokSession, OAuthClient,
-    Provider, RiyaReceipt, SETTLES_WITHIN, SignIn, Standing, Subscription, recorded_diagnostic,
-    responses_diagnostic, settle, subscription_diagnostic,
+    Offered, Provider, RiyaReceipt, SETTLES_WITHIN, SignIn, Standing, Subscription,
+    recorded_diagnostic, responses_diagnostic, settle, subscription_diagnostic,
 };
 use psys_outlets::model::{Answering, ModelError, Piece, Stop};
 use psys_types::Cancel;

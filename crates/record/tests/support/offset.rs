@@ -97,6 +97,7 @@ async fn shortened_fork_preserves_originals_and_forwarded_withdrawal() {
             notes: vec![],
             from: vec![],
             reason: "manual".into(),
+            marked: false,
         }))
         .await
         .unwrap()

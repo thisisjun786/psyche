@@ -76,7 +76,7 @@ After a correction repeats, the host can call `Core::generalize`. It asks whethe
 
 `habits::Habits` below does all of this with the core's own record.
 
-Keep the owner's voice and private material outside a worker's request. Pieria holds no mood of its own. Emotion belongs to Moirai.
+Keep the owner's voice and private material outside a worker's request. Today Pieria holds no mood and Moirai keeps feelings. [Record 0012](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md) moves them to Pieria, where they shape the voice and never the work. That is not built yet.
 
 ## Keep corrections, contacts and open decisions
 

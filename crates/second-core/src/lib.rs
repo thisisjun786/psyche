@@ -15,7 +15,8 @@ use psys_kit::{
     code_mode,
     engines::{Engine, Engines, Kinds},
     exclusions::Exclusions,
-    forget, hands,
+    external::External,
+    forget, hands, look_back,
     seat::CoreSeat,
 };
 use psys_outlets::{
@@ -25,12 +26,13 @@ use psys_outlets::{
 };
 use psys_record::{Entries, Sessions, tools::Tools};
 use psys_runtime::{
-    EventKind, How, Icarus, Live, Module, Parts,
+    Decision, EventKind, How, Icarus, Live, Module, Parts,
     drive::seat::FileSeat,
     host::{dispatch::Dispatcher, private::PrivateHost},
 };
 use psys_types::{
-    ChildGrant, Delivery, Entry, Format, Lane, Limits, MessageId, Opening, Owner, RunId, SessionKey,
+    Call, ChildGrant, Delivery, Entry, Format, Lane, Limits, MessageId, Opening, Owner, RunId,
+    SessionKey,
 };
 use std::{
     path::{Path, PathBuf},
@@ -68,7 +70,11 @@ pub struct Settings {
     /// When the harbour turns, in Unix milliseconds.
     pub turns: Vec<u64>,
     pub report: Report,
-    /// Files the keeper can work with. Without them the model has no tools.
+    /// Tool servers of the harbour office. Without one the model gets no such tool.
+    pub servers: Vec<psys_kit::external::Server>,
+    /// Ask the keeper about one call. Nothing outward runs without a yes.
+    pub approve: Arc<dyn Fn(&Call) -> bool + Send + Sync>,
+    /// Files the keeper can work with.
     pub desk: Option<Desk>,
 }
 
@@ -114,6 +120,7 @@ pub struct Core {
     sessions: Sessions,
     notebook: Notebook,
     key: SessionKey,
+    approve: Arc<dyn Fn(&Call) -> bool + Send + Sync>,
 }
 
 impl Core {
@@ -178,24 +185,38 @@ impl Core {
             .map_err(|_| Failure("invalid plug registration".into()))?;
 
         let mut opening = opening(&key, dir, settings.model);
+        let saved = match first(recorded.as_ref()) {
+            Some(Entry::Opened(saved)) => Some(saved),
+            _ => None,
+        };
+        let external = External::new(settings.servers, dir).map_err(Failure)?;
+        if let Some(desk) = &settings.desk {
+            offer(&mut parts, &mut opening, desk);
+        }
+        let items = recorded.as_ref().map_or(&[][..], |saved| &saved.items);
+        for absent in rt.block_on(external.offer(&mut opening, items)) {
+            (settings.report)(&absent);
+        }
         if let Some(desk) = settings.desk {
             let programs = code_mode::wanted(true).map_err(Failure)?;
-            // A saved conversation keeps the tools it opened with.
-            let offered = match recorded.as_ref().and_then(|log| log.items.first()) {
-                Some(first) => {
-                    matches!(&first.event, Entry::Opened(saved) if code_mode::offered(saved))
-                }
-                None => programs,
-            };
-            offer(&mut parts, &mut opening, &desk);
-            if offered {
+            if programs && saved.is_none_or(|saved| code_mode::offered(saved)) {
                 code_mode::offer(&mut opening, usable);
-            }
-            if offered && programs {
                 code_mode::enable(&mut parts, &desk.worker)
                     .map_err(|cause| Failure(format!("{cause:?}")))?;
             }
         }
+        // A saved conversation keeps the tools it opened with.
+        if let Some(saved) = saved {
+            opening.tools.clone_from(&saved.tools);
+            opening.grant.tools.clone_from(&saved.grant.tools);
+            opening.grant.limits.clone_from(&saved.grant.limits);
+        }
+        let hands = match parts.hands.take() {
+            Some(hands) => look_back::wrap(hands, sessions.clone(), key.clone()),
+            None => look_back::alone(sessions.clone(), key.clone()),
+        };
+        parts.hands = Some(external.wrap(hands, key.clone()));
+        parts.classify = hands::classify;
 
         let app = Icarus::new(parts);
         let how = if recorded.is_some() {
@@ -225,6 +246,7 @@ impl Core {
             sessions,
             notebook,
             key,
+            approve: settings.approve,
         })
     }
 
@@ -269,6 +291,12 @@ impl Core {
                     let _ = self.background.wake.send(());
                     return answer.ok_or(Failure(why));
                 }
+                EventKind::Question { id, call, .. } => {
+                    let yes = (self.approve)(&call);
+                    let decision = if yes { Decision::Yes } else { Decision::No };
+                    let answered = self.rt.block_on(self.live.answer(id, decision));
+                    answered.map_err(|error| self.stopped(error))?;
+                }
                 EventKind::Failure(cause) => return Err(self.stopped(cause)),
                 _ => {}
             }
@@ -310,6 +338,20 @@ impl Core {
             (!entries.withdrawn.contains(&item.seq)).then_some((item.seq, words.text))
         });
         Ok(said.collect())
+    }
+
+    /// Go on from `words` in place of everything said so far. The model can
+    /// still look up what was said. The words last, so what the person excluded
+    /// is left out of them.
+    ///
+    /// # Errors
+    /// Fails if the exclusions cannot be read or the journal cannot take the
+    /// handoff.
+    pub fn hand_over(&self, words: &str) -> Result<(), Failure> {
+        let words = self.exclusions.summary(words.into()).map_err(failure)?;
+        self.rt
+            .block_on(self.live.shorten(words))
+            .map_err(|error| self.stopped(error))
     }
 
     /// Every fact the notebook holds now, whichever session it came from.
@@ -355,6 +397,10 @@ fn stopped(live: &Live, cause: impl std::fmt::Display) -> Failure {
     }
 }
 
+fn first(recorded: Option<&Entries>) -> Option<&Entry> {
+    recorded?.items.first().map(|item| &item.event)
+}
+
 fn plugs(notebook: &Notebook, tide: &Tide) -> Plugs {
     let mut plugs = Plugs::default();
     plugs.heard.push(Box::new(tide.clone()));
@@ -377,15 +423,14 @@ fn usable(tool: &str) -> bool {
 
 /// Give the session its files.
 fn offer(parts: &mut Parts, opening: &mut Opening, desk: &Desk) {
-    opening.tools = hands::tools(hands::access(false));
-    opening.tools.retain(|tool| usable(&tool.name));
+    let files = hands::tools(hands::access(false));
+    let files = files.into_iter().filter(|tool| usable(&tool.name));
+    opening.tools.extend(files);
     opening.grant.tools = opening.tools.iter().map(|t| t.name.clone()).collect();
-    opening.grant.limits.turns = 8;
     let children = desk.hands.clone();
     parts.hands = Some(desk.hands.clone());
     parts.child_hands = Some(Arc::new(move |_, _| Ok(children.clone())));
     parts.child_tools = usable;
-    parts.classify = hands::classify;
 }
 
 fn opening(key: &SessionKey, dir: &Path, model: String) -> Opening {
@@ -399,13 +444,13 @@ fn opening(key: &SessionKey, dir: &Path, model: String) -> Opening {
         lane: Lane("chat".into()),
         fixed: String::new(),
         tail: String::new(),
-        tools: vec![],
+        tools: vec![look_back::tool()],
         shape: None,
         grant: ChildGrant {
             folder: dir.display().to_string(),
-            tools: vec![],
+            tools: vec![look_back::LOOK_BACK.into()],
             limits: Limits {
-                turns: 1,
+                turns: 8,
                 retries: 1,
                 deaths: 1,
                 all_deaths: 1,

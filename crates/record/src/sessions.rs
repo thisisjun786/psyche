@@ -362,21 +362,59 @@ impl Sessions {
             .collect())
     }
     pub fn history(&self, key: &SessionKey) -> Result<Vec<Item>, StoreError> {
-        let items = self.items(key)?;
-        let (fallen, _) = self.related(key, &items)?;
-        Ok(items
+        let journal = self.journal(key)?;
+        let (fallen, _) = self.related(key, &journal.items)?;
+        let mut origins = journal.origins.iter().peekable();
+        let mut wiped = std::collections::HashSet::new();
+        let mut items: Vec<_> = journal
+            .items
             .into_iter()
             .filter_map(|mut item| {
+                while origins.next_if(|(end, _)| *end < item.seq).is_some() {}
+                let origin = origins.peek();
+                // The sweep that removes a withdrawn line can still be ahead.
+                let lost = |part| {
+                    if fallen.is_empty() {
+                        return false;
+                    }
+                    let mut own = key.clone();
+                    if let Some((_, name)) = origin {
+                        own.name.clone_from(name);
+                    }
+                    let id = crate::identity(&own).to_string();
+                    let source = crate::past::line_source(&id, item.seq, part, item.revision);
+                    fallen.contains(&source)
+                };
                 match &mut item.event {
-                    Entry::Words(_)
-                    | Entry::ToolResult { .. }
-                    | Entry::LateTool { .. }
-                    | Entry::ChildSettled(_) => {}
+                    Entry::Words(Message { text, .. })
+                    | Entry::ChildSettled(ChildSettled { result: text, .. }) => {
+                        if lost(0) {
+                            *text = crate::WITHDRAWN.into();
+                        }
+                    }
+                    Entry::ToolResult {
+                        text, view, from, ..
+                    }
+                    | Entry::LateTool {
+                        text, view, from, ..
+                    } => {
+                        if lost(0) || from.iter().any(|s| fallen.contains(s)) {
+                            wiped.insert(item.seq);
+                            crate::erase::drop_quote(text, view, from, |s| fallen.contains(s));
+                        }
+                    }
                     Entry::Note(_, n)
                         if n.seen == Seen::Everyone
                             && !n.from.iter().any(|s| fallen.contains(s)) => {}
                     Entry::Answer { answer, .. } => {
                         crate::past::visible(answer);
+                        for (part, block) in answer.blocks.iter_mut().enumerate() {
+                            if let Block::Text(text) = block
+                                && lost(part)
+                            {
+                                *text = crate::WITHDRAWN.into();
+                            }
+                        }
                         if answer.blocks.is_empty() {
                             return None;
                         }
@@ -385,7 +423,11 @@ impl Sessions {
                 }
                 Some(item)
             })
-            .collect())
+            .collect();
+        if !fallen.is_empty() {
+            crate::erase::mask_searches(&mut items, &wiped);
+        }
+        Ok(items)
     }
     /// Publish only after the complete prefix is synced. Never transfer
     /// dispatch authorizations, launch receipts or private checkpoints.

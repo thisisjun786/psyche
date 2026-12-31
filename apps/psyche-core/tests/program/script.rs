@@ -753,6 +753,7 @@ impl Connection for Live {
                 text: "unknown".into(),
                 how: How::Unknown,
                 view: 0..7,
+                from: vec![],
             });
             self.emit(Event::ToolEnded {
                 seq: result.seq,

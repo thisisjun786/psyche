@@ -2403,9 +2403,12 @@ dependencies = [
  "psys-record",
  "psys-types",
  "regex",
+ "reqwest",
  "rquickjs",
+ "rustls",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "ureq",
 ]

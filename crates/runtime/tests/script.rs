@@ -48,7 +48,7 @@ fn classify(name: &str) -> Kind {
     }
 }
 
-/// `look` answers at length, `lose` leaves its outcome open, `wait` ends the second time.
+/// `look` answers at length, `lose` leaves its outcome open, `spill` fails, `wait` ends the second time.
 #[derive(Default)]
 struct Dock {
     launched: Mutex<Vec<String>>,
@@ -103,6 +103,7 @@ impl Running for Job {
             self.0.running.fetch_sub(1, Ordering::SeqCst);
             match self.1.as_str() {
                 "lose" => ActResult::Unknown,
+                "spill" => ActResult::Failed("exit 1".into()),
                 "look" => ActResult::Completed(format!("{PAYLOAD} {} ", self.2).repeat(100)),
                 _ => ActResult::Completed("stowed".into()),
             }
@@ -222,7 +223,7 @@ fn parent() -> SessionKey {
 }
 
 fn opening(dir: &Path) -> Opening {
-    let mut tools: Vec<_> = ["look", "wait", "stow", "lose", "sail", "sink"]
+    let mut tools: Vec<_> = ["look", "wait", "stow", "lose", "spill", "sail", "sink"]
         .map(|name| Tool {
             name: name.into(),
             about: format!("Use {name}."),
@@ -399,7 +400,7 @@ async fn a_program_has_no_more_authority_than_its_author() {
     says(2, "A program cannot run another one.");
     says(
         4,
-        "can use these tools: look, wait, stow, lose, sail, sink.",
+        "can use these tools: look, wait, stow, lose, spill, sail, sink.",
     );
 }
 
@@ -418,13 +419,18 @@ async fn an_uncertain_change_is_named_even_if_the_program_hides_it() {
 
 #[tokio::test]
 async fn a_failed_program_names_the_changes_it_made() {
-    let program = Program::new(&[&["stow", "look"]], |_| ScriptStep::Failed {
+    let program = Program::new(&[&["stow", "look", "spill"]], |_| ScriptStep::Failed {
         reason: "x is not defined".into(),
         output: "half".into(),
     });
     let (_, end) = Scene::run(program).await;
     assert_eq!(end.how, ChildHow::Failed);
-    for part in ["x is not defined", "already made:\n- stow", "half"] {
+    for part in [
+        "x is not defined",
+        "already made:\n- stow",
+        "changed something first:\n- spill",
+        "half",
+    ] {
         assert!(end.result.contains(part), "{}", end.result);
     }
     assert!(!end.result.contains("- look"));

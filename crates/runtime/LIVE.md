@@ -378,4 +378,5 @@ stay in that journal. The parent gets what the program printed and returned.
 - If the outcome of a change is unknown, the result names that call even when the
   program hides it, and the call to `run_code` counts as unknown.
 - A program that fails, also because the process restarted, does not run again.
-  Its result lists the changes already made.
+  Its result lists the changes already made and the failed calls that may have
+  changed something first.

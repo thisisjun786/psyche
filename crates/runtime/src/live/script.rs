@@ -181,15 +181,21 @@ fn ending(
     let mut parts = Vec::new();
     if let Some(reason) = failed {
         parts.push(format!("The program failed: {reason}."));
-        let done: Vec<_> = calls()
-            .filter(|call| call.how == Outcome::Done && classify(call.tool) != Kind::Read)
-            .map(|call| format!("- {}", shown(call)))
-            .collect();
-        if !done.is_empty() {
-            parts.push(format!(
-                "These changes were already made:\n{}",
-                done.join("\n")
-            ));
+        for (how, title) in [
+            (Outcome::Done, "These changes were already made:"),
+            // Such as a command that wrote a file before it failed.
+            (
+                Outcome::Failed,
+                "These calls failed, but may have changed something first:",
+            ),
+        ] {
+            let made: Vec<_> = calls()
+                .filter(|call| call.how == how && classify(call.tool) != Kind::Read)
+                .map(|call| format!("- {}", shown(call)))
+                .collect();
+            if !made.is_empty() {
+                parts.push(format!("{title}\n{}", made.join("\n")));
+            }
         }
     }
     if !output.is_empty() {

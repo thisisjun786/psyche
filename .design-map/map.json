@@ -4651,7 +4651,7 @@
         "기본 판정기 대신 일반 글쓰기 모델로 폴백하거나 로컬 재정렬기를 없애는 구현",
         "원문 없이 발췌만 남기거나 사용자의 취소까지 장애로 보고 다시 호출하는 구현"
       ],
-      "current_gap": "범위와 폴백 원칙만 확정했고 연동 코드는 없다. 외부 키로 LLM 3종의 HTTP 200 응답은 확인했다. 웹 검색은 지금 DuckDuckGo나 호스트가 정한 SearXNG 호환 주소를 쓴다.",
+      "current_gap": "판정·줄 점수·대화 모델 어댑터와 웹 검색 폴백은 모의 서버로 확인했다. 판정·대화의 기본 작업 배선, 출력 접기·압축·기억 재정렬, 실제 API 시험은 남았다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -4688,6 +4688,7 @@
         "crates/outlets/",
         "crates/model/",
         "crates/tools/",
+        "crates/kit/",
         "crates/mock-gateway/",
         "apps/psyche-core/"
       ],
@@ -4701,7 +4702,9 @@
         "실제 API 스모크에서 보조 4종과 LLM 3종의 응답과 사용량을 확인한다 (test)",
         "같은 모델·추론량으로 Spotlight를 켜고 끈 짝비교에서 토큰이 줄고 정확도는 떨어지지 않는다 (test)"
       ],
-      "issues": []
+      "issues": [
+        599
+      ]
     },
     {
       "id": "pillar/safety-isolation",

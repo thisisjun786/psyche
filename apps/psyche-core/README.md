@@ -842,7 +842,8 @@ The model can search the web with `web_search` and read a public page with
 even though the shell sandbox has no network. To keep a product offline, list
 the tools it may use under `tools` in its agent file and leave these two out.
 Set `PSYCHE_WEB_SEARCH_URL` to search with your own SearXNG-compatible service
-instead of DuckDuckGo. See [web lookups](../../crates/tools/README.md#web-lookups).
+instead of DuckDuckGo. With an OMP Pass, set `STENCIL_API_KEY` to search through
+Stencil Cloud first. See [web lookups](../../crates/tools/README.md#web-lookups).
 
 With `PSYCHE_APPROVALS=every`, parent and child shell commands run in an
 operating system sandbox. It offers basic file and text utilities, no network and no paths

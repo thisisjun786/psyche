@@ -15,6 +15,7 @@ use files::Reach;
 use psys_tools::Kept;
 use psys_tools::catalog;
 use psys_tools::output::MAX_BYTES;
+use psys_tools::stencil;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::AsFd;
@@ -57,8 +58,16 @@ fn execute(action: Action, reach: Reach) -> Result<(String, bool), String> {
         } => return supervise(&command, background),
         Action::WebFetch { url, offset } => return Ok(looked_up(web::fetch(&url, offset))),
         Action::WebSearch { query } => {
-            let endpoint = std::env::var(psys_tools::SEARCH_URL).ok();
-            return Ok(looked_up(web::search(&query, endpoint.as_deref())));
+            let setting = |name| std::env::var(name).ok();
+            let (own, url) = (setting(psys_tools::SEARCH_URL), setting(stencil::URL));
+            let key = setting(stencil::KEY);
+            let cloud = url.as_deref().zip(key.as_deref());
+            let (found, pause) = web::search(&query, own.as_deref(), cloud);
+            if let Some(pause) = pause {
+                // Without the note the next search only asks the service again.
+                let _ = io::stderr().write_all(stencil::note(pause).as_bytes());
+            }
+            return Ok(looked_up(found));
         }
     };
     Ok((text, true))

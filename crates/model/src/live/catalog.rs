@@ -55,7 +55,10 @@ impl Gateway {
 async fn fetch(http: &Http, format: Format) -> Option<Vec<u8>> {
     let paths = ["/messages", "/responses", "/chat/completions"];
     let root = paths.iter().find_map(|path| http.url.strip_suffix(path))?;
-    let request = http.client.get(format!("{root}/models"));
+    let request = http
+        .client
+        .get(format!("{root}/models"))
+        .headers(http.headers.clone());
     let request = match format {
         Format::Messages => request
             .query(&[("limit", "1000")])

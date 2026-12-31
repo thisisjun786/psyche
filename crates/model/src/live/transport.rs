@@ -17,7 +17,7 @@ use psys_outlets::{
 use reqwest::{
     Client, ClientBuilder, Response,
     dns::{Addrs, Name, Resolve, Resolving},
-    header::{CONTENT_TYPE, HeaderValue, RETRY_AFTER},
+    header::{CONTENT_TYPE, HeaderMap, HeaderValue, RETRY_AFTER},
 };
 use serde_json::Value;
 
@@ -157,6 +157,8 @@ pub(super) struct Http {
     pub url: String,
     pub key: HeaderValue,
     pub riya: Option<Riya>,
+    /// What this host needs to know about its client.
+    pub headers: HeaderMap,
 }
 
 #[derive(Clone)]
@@ -379,6 +381,24 @@ impl Gateway {
         Self::open(format, affinity, (url, &key), recorder, Some(route))
     }
 
+    /// Chat Completions on Stencil Cloud, which wants to know its client and
+    /// may leave the maker out of a model's name.
+    pub(crate) fn open_stencil(
+        connection: &Connection,
+        affinity: String,
+        clock: Arc<dyn Clock>,
+        emit: impl Fn(Measurement) + Send + Sync + 'static,
+    ) -> Result<Self, ModelError> {
+        let mut gateway = Self::open_connection(connection, affinity, clock, emit)?;
+        if let Carrier::Http(http) = &mut gateway.carrier {
+            http.headers = crate::stencil::headers("text/event-stream, application/json");
+            if let Some(riya) = &mut http.riya {
+                riya.stencil = true;
+            }
+        }
+        Ok(gateway)
+    }
+
     fn chat_route(base: &str, account: String, key: &str) -> Result<Riya, ModelError> {
         if key.is_empty() {
             return Err(ModelError::Fatal("Invalid RIYA route".into()));
@@ -546,6 +566,7 @@ impl Gateway {
                 url,
                 key,
                 riya,
+                headers: HeaderMap::new(),
             }),
             format,
             affinity,
@@ -643,7 +664,8 @@ impl Gateway {
             .client
             .post(&http.url)
             .header("content-type", "application/json")
-            .header("accept", "text/event-stream");
+            .header("accept", "text/event-stream")
+            .headers(http.headers.clone());
         let (request, decoder) = match (&http.riya, self.format) {
             (Some(route), _) => {
                 if model.contains(char::is_control) {

@@ -17,7 +17,9 @@ mod detached;
 mod kept;
 
 use process::Process;
-use psys_tools::{Access, CLEANUP_UNCONFIRMED, Kept, SEARCH_URL, TOOL_FAILED, catalog, output};
+use psys_tools::{
+    Access, CLEANUP_UNCONFIRMED, Kept, SEARCH_URL, TOOL_FAILED, catalog, output, stencil,
+};
 use serde_json::json;
 use std::fs;
 use std::io::Write;
@@ -48,7 +50,7 @@ impl Session {
             name,
             &args.to_string(),
             access,
-            None,
+            &[],
             &Kept::default(),
         )
         .unwrap()
@@ -419,7 +421,7 @@ fn explicit_confinement_restricts_writes_or_refuses_to_launch() {
         "shell",
         &args.to_string(),
         Access::Confined,
-        None,
+        &[],
         &Kept::default(),
     )
     .unwrap();
@@ -480,7 +482,7 @@ fn confined_shell_and_children_stay_in_the_session() {
         "shell",
         &json!({"command": command}).to_string(),
         Access::Confined,
-        None,
+        &[],
         &Kept::default(),
     )
     .unwrap();
@@ -622,7 +624,7 @@ fn an_incompatible_worker_never_gets_the_request() {
         "shell",
         r#"{"command":"echo work"}"#,
         Access::Session,
-        None,
+        &[],
         &Kept::default(),
     );
     let error = result.err().expect("launched an incompatible worker");
@@ -1069,13 +1071,22 @@ fn service(body: &'static str) -> (String, std::thread::JoinHandle<String>) {
 }
 
 fn look_up(session: &Session, name: &str, args: serde_json::Value, search: &str) -> (String, bool) {
+    look_up_with(session, name, args, &[(SEARCH_URL, search)])
+}
+
+fn look_up_with(
+    session: &Session,
+    name: &str,
+    args: serde_json::Value,
+    search: &[(&str, &str)],
+) -> (String, bool) {
     let mut worker = Process::gated(
         Path::new(env!("CARGO_BIN_EXE_psyche-worker")),
         &session.0,
         name,
         &args.to_string(),
         Access::Confined,
-        Some(search),
+        search,
         &Kept::default(),
     )
     .unwrap();
@@ -1135,6 +1146,64 @@ fn an_offline_lookup_fails_clearly_and_reaches_no_private_address() {
     assert!(failed, "{text}");
     assert!(text.contains("cannot be reached") && text.contains("continue without the web"));
     assert!(!text.contains("host-key"));
+}
+
+#[test]
+fn only_a_search_gets_the_key_of_stencil_and_no_result_repeats_it() {
+    let session = Session::new();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1/search", listener.local_addr().unwrap());
+    let cloud = [(stencil::URL, url.as_str()), (stencil::KEY, "pass-1234")];
+    let served = std::thread::spawn(move || {
+        use std::io::Read;
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = Vec::new();
+        while !request.ends_with(b"}") {
+            let mut byte = [0];
+            stream.read_exact(&mut byte).unwrap();
+            request.push(byte[0]);
+        }
+        let body = r#"{"results":[{"url":"https://a.example/","title":"A","excerpts":["b"]}]}"#;
+        let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", body.len());
+        stream.write_all((head + body).as_bytes()).unwrap();
+        String::from_utf8(request).unwrap()
+    });
+    let query = json!({"query":"rust"});
+    let (text, failed) = look_up_with(&session, "web_search", query, &cloud);
+    assert_eq!(
+        (text.as_str(), failed),
+        ("1. A\nhttps://a.example/\nb\n\n", false)
+    );
+    assert!(served.join().unwrap().contains("Bearer pass-1234"));
+
+    let shell = json!({"command":"env"});
+    let (text, _) = look_up_with(&session, "shell", shell, &cloud);
+    assert!(
+        !text.contains("pass-1234") && !text.contains("STENCIL_"),
+        "{text}"
+    );
+    // A page's server never gets the key, because its worker has none.
+    #[cfg(target_os = "linux")]
+    for (name, args, given) in [
+        ("web_fetch", json!({"url":"https://127.0.0.1/"}), false),
+        ("read", json!({"path":"a"}), false),
+        ("web_search", json!({"query":"rust"}), true),
+    ] {
+        let mut worker = Process::gated(
+            Path::new(env!("CARGO_BIN_EXE_psyche-worker")),
+            &session.0,
+            name,
+            &args.to_string(),
+            Access::Full,
+            &cloud,
+            &Kept::default(),
+        )
+        .unwrap();
+        let known = fs::read(format!("/proc/{}/environ", worker.pid())).unwrap();
+        let known = String::from_utf8_lossy(&known).into_owned();
+        worker.interrupt("done").unwrap();
+        assert_eq!(known.contains("pass-1234"), given, "{name}");
+    }
 }
 
 /// Run a shell command that may be silent for at most this long.

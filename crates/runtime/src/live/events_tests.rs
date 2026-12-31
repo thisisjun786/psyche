@@ -25,7 +25,7 @@ use tokio::sync::Notify;
 use tokio::time::timeout;
 
 #[derive(Debug, Clone, Default)]
-struct MemStore {
+pub(in crate::live) struct MemStore {
     lines: Arc<Mutex<Vec<Json>>>,
 }
 
@@ -99,7 +99,7 @@ impl MemStores {
 }
 
 #[derive(Default)]
-struct MemSeat {
+pub(in crate::live) struct MemSeat {
     fallen: Mutex<HashSet<String>>,
 }
 
@@ -200,7 +200,7 @@ fn classify(name: &str) -> Kind {
     }
 }
 
-fn key(name: &str) -> SessionKey {
+pub(in crate::live) fn key(name: &str) -> SessionKey {
     SessionKey {
         owner: Owner::new("equiv", "person", "agent").unwrap(),
         name: name.into(),
@@ -215,7 +215,7 @@ fn tool_def(name: &str) -> Tool {
     }
 }
 
-fn opening(k: &SessionKey, folder: &str, tools: Vec<Tool>) -> Opening {
+pub(in crate::live) fn opening(k: &SessionKey, folder: &str, tools: Vec<Tool>) -> Opening {
     let names = tools.iter().map(|t| t.name.clone()).collect();
     Opening {
         affinity: k.clone(),

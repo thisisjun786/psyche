@@ -3,6 +3,9 @@
 #![forbid(unsafe_code)]
 
 pub mod arrival;
+#[cfg(test)]
+#[path = "../tests/support/cases.rs"]
+mod cases;
 mod codec;
 mod entries;
 mod erase;
@@ -19,7 +22,7 @@ pub use sessions::{Entries, Launch, RebuildView, SessionInfo, Sessions, Shown};
 pub use text::{MASKED_ARGUMENTS, mask_answer};
 pub use trace::{SummaryId, SummaryNode, SummaryPage, SummaryTrace};
 pub mod tools;
-pub use erase::{WITHDRAWN, WithdrawalFilter};
+pub use erase::{WITHDRAWN, WithdrawalFilter, cover, quotes};
 pub use file::FileStore;
 #[cfg(unix)]
 pub use file::JournalBackup;

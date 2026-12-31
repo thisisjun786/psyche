@@ -340,3 +340,51 @@ async fn a_lost_connection_is_replaced_and_a_newer_schema_refused() {
     drop(db);
     lab.close().await;
 }
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn overlapping_changes_in_one_transaction_take_back_only_themselves() {
+    let lab = Lab::new().await;
+    let store = lab.store("one").await;
+    let mut db = lab.client().await;
+    let tx = db.transaction().await.unwrap();
+    let within = store.within(&tx);
+    for round in 0..50 {
+        let (good, other) = (format!("good/{round}"), format!("other/{round}"));
+        let (saved, refused, also) = tokio::join!(
+            within.commit(vec![change(&good, 0, Some("1"))]),
+            within.commit(vec![change("nothing", 7, Some("1"))]),
+            within.commit(vec![change(&other, 0, Some("1"))]),
+        );
+        assert_eq!(saved, Ok(()));
+        assert_eq!(refused, Err(Error::Conflict));
+        assert_eq!(also, Ok(()));
+    }
+    drop(within);
+    tx.commit().await.unwrap();
+    assert_eq!(store.scan("").await.unwrap().len(), 100);
+    drop((store, db));
+    lab.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn a_row_that_has_to_be_absent_stays_absent_until_the_commit() {
+    let lab = Lab::new().await;
+    let store = lab.store("one").await;
+    let mut db = lab.client().await;
+    let tx = db.transaction().await.unwrap();
+    // Each writer saves one row on the condition that the other's is not there.
+    let first = vec![change("a", 0, None), change("b", 0, Some("1"))];
+    let second = vec![change("b", 0, None), change("a", 0, Some("1"))];
+    assert_eq!(store.within(&tx).commit(first).await, Ok(()));
+    let (late, ()) = tokio::join!(store.commit(second), async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        tx.commit().await.unwrap();
+    });
+    assert_eq!(late, Err(Error::Conflict));
+    assert_eq!(store.get("a").await.unwrap(), None);
+    assert!(store.get("b").await.unwrap().is_some());
+    drop((store, db));
+    lab.close().await;
+}

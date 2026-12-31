@@ -112,25 +112,25 @@ async fn save(tx: &Transaction<'_>, name: &str, changes: &[Change]) -> Result<()
     }) {
         return Err(Error::Invalid("a row holds no zero character"));
     }
-    let absent = "SELECT FROM unnest($2::text[],$3::bigint[],$4::text[]) new(key,expect,body)
-        WHERE NOT EXISTS (SELECT FROM psyche_backend.rows r WHERE r.store=$1 AND r.key=new.key)";
+    // A row that has to be absent is made and taken away again. Until the commit
+    // its key then belongs to this writer, which a look alone would not ensure.
     let insert = "INSERT INTO psyche_backend.rows
-        SELECT $1,key,expect+1,body FROM unnest($2::text[],$3::bigint[],$4::text[]) new(key,expect,body)
+        SELECT $1,key,1,coalesce(body,'') FROM unnest($2::text[],$3::bigint[],$4::text[]) new(key,expect,body)
         ON CONFLICT DO NOTHING";
     let update = "UPDATE psyche_backend.rows r SET version=r.version+1, body=new.body
         FROM unnest($2::text[],$3::bigint[],$4::text[]) new(key,expect,body)
         WHERE r.store=$1 AND r.key=new.key AND r.version=new.expect";
     let delete = "DELETE FROM psyche_backend.rows r
         USING unnest($2::text[],$3::bigint[],$4::text[]) old(key,expect,body)
-        WHERE r.store=$1 AND r.key=old.key AND r.version=old.expect";
-    for (fresh, kept, sql) in [
-        (true, false, absent),
-        (true, true, insert),
-        (false, true, update),
-        (false, false, delete),
-    ] {
-        let own = |change: &&Change| (change.expect == 0, change.body.is_some()) == (fresh, kept);
-        let own: Vec<_> = changes.iter().filter(own).collect();
+        WHERE r.store=$1 AND r.key=old.key AND r.version=greatest(old.expect,1)";
+    type Picks = fn(&Change) -> bool;
+    let steps: [(Picks, &str); 3] = [
+        (|change| change.expect == 0, insert),
+        (|change| change.expect > 0 && change.body.is_some(), update),
+        (|change| change.body.is_none(), delete),
+    ];
+    for (picks, sql) in steps {
+        let own: Vec<_> = changes.iter().filter(|change| picks(change)).collect();
         if own.is_empty() {
             continue;
         }
@@ -227,8 +227,12 @@ impl Store for PgStore {
 ///
 /// A refused change takes back only itself, and the transaction goes on. If the
 /// future of a change is dropped midway, roll the whole transaction back.
+///
+/// Calls on one store take turns. Use one store for each transaction, and run no
+/// statement of the product while a change is being saved: a refused change would
+/// take that statement back too.
 pub struct TxStore<'a> {
-    tx: &'a Transaction<'a>,
+    tx: Mutex<&'a Transaction<'a>>,
     name: &'a str,
 }
 
@@ -236,24 +240,28 @@ impl<'a> TxStore<'a> {
     /// The tables have to exist. [`PgStore::open`] or [`install`] makes them.
     #[must_use]
     pub fn new(tx: &'a Transaction<'a>, name: &'a str) -> Self {
-        Self { tx, name }
+        Self {
+            tx: Mutex::new(tx),
+            name,
+        }
     }
 }
 
 impl Store for TxStore<'_> {
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Row>, Error>> {
-        Box::pin(get(self.tx, self.name, key))
+        Box::pin(async move { get(*self.tx.lock().await, self.name, key).await })
     }
 
     fn scan<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<(String, Row)>, Error>> {
-        Box::pin(scan(self.tx, self.name, prefix))
+        Box::pin(async move { scan(*self.tx.lock().await, self.name, prefix).await })
     }
 
     fn commit(&self, changes: Vec<Change>) -> BoxFuture<'_, Result<(), Error>> {
         Box::pin(async move {
-            let run = |sql| self.tx.batch_execute(sql);
+            let tx = self.tx.lock().await;
+            let run = |sql| tx.batch_execute(sql);
             run("SAVEPOINT psyche_backend").await.map_err(failed)?;
-            let saved = save(self.tx, self.name, &changes).await;
+            let saved = save(&tx, self.name, &changes).await;
             let end = if saved.is_ok() {
                 "RELEASE psyche_backend"
             } else {

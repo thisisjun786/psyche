@@ -4,7 +4,7 @@
 
 mod calls;
 mod grant;
-mod receipt;
+pub(crate) mod receipt;
 pub(crate) mod spec;
 pub mod worker;
 use calls::Calls;
@@ -162,6 +162,12 @@ impl Children {
             .map_err(history_error)
     }
 
+    fn round(&self, id: &str) -> io::Result<u64> {
+        self.history
+            .round(id)
+            .ok_or_else(|| invalid("unknown call"))
+    }
+
     // A failed callback, including unwind, fences this projection. The host
     // must return the actual record item, since result masking occurs there.
     fn write(
@@ -225,7 +231,8 @@ impl Children {
         signal: impl FnOnce(&ChildStarted),
     ) -> io::Result<()> {
         let start = self.active(id)?.clone();
-        let (journal, stopped) = child_journal(items)?;
+        let round = self.round(id)?;
+        let (journal, stopped) = child_journal(items, round)?;
         if !matches!(
             self.history
                 .revive(id, key, journal)
@@ -239,7 +246,7 @@ impl Children {
         } else {
             self.unsure = true;
             append_child(Entry::Loop(Event::Stop)).and_then(|item| {
-                if item.run != items[0].run || item.event != Entry::Loop(Event::Stop) {
+                if item.run.0 != items[0].run.0 + round || item.event != Entry::Loop(Event::Stop) {
                     return Err(invalid("wrong cancellation receipt"));
                 }
                 self.unsure = false;
@@ -280,7 +287,7 @@ impl Children {
         append: impl FnOnce(Entry) -> io::Result<Item>,
     ) -> io::Result<Action> {
         let start = self.active(id)?.clone();
-        let (journal, stopped) = child_journal(items)?;
+        let (journal, stopped) = child_journal(items, self.round(id)?)?;
         let cancelled = self.stopped() || stopped || self.cancelled.contains(id);
         match self
             .history
@@ -293,7 +300,7 @@ impl Children {
                 }
                 self.unsure = true;
                 let saved = init(first)?;
-                let (opened, _) = child_journal(std::slice::from_ref(&saved))?;
+                let (opened, _) = child_journal(std::slice::from_ref(&saved), 0)?;
                 if !matches!(
                     self.history
                         .revive(id, key, opened)
@@ -337,7 +344,9 @@ impl Children {
     }
 }
 
-fn child_journal(items: &[Item]) -> io::Result<(ChildJournal<'_>, bool)> {
+/// The part of a child's journal that belongs to one call. `round` counts the
+/// calls it served before, each of which has a run of its own.
+fn child_journal(items: &[Item], round: u64) -> io::Result<(ChildJournal<'_>, bool)> {
     let Some((opening, rest)) = items.split_first() else {
         return Ok((ChildJournal::Empty, false));
     };
@@ -358,12 +367,24 @@ fn child_journal(items: &[Item]) -> io::Result<(ChildJournal<'_>, bool)> {
     {
         return Err(invalid("child opening exceeds delegation"));
     }
+    let last = RunId(opening.run.0.saturating_add(round));
+    let mut run = opening.run;
     let mut stopped = false;
     let mut previous = opening.seq;
     let mut journal = ChildJournal::Running(first);
     for item in rest {
+        // The next call waits for the end of the one before it.
+        if item.run != run
+            && run < last
+            && item.run.0 == run.0 + 1
+            && matches!(journal, ChildJournal::Ended(..))
+        {
+            run = item.run;
+            stopped = false;
+            journal = ChildJournal::Running(first);
+        }
         if item.seq <= previous
-            || item.run != opening.run
+            || item.run != run
             // A plug is told only of what is already on record, so its failure can follow the end.
             || matches!(journal, ChildJournal::Ended(..))
                 && !matches!(item.event, Entry::PlugFailed { .. })
@@ -387,6 +408,14 @@ fn child_journal(items: &[Item]) -> io::Result<(ChildJournal<'_>, bool)> {
             }
             _ => {}
         }
+    }
+    if run != last {
+        // The parent recorded the call and the child has not read it yet. Never
+        // take the end of its earlier work for the answer.
+        if run.0 + 1 != last.0 || !matches!(journal, ChildJournal::Ended(..)) {
+            return Err(invalid("delegated run without its predecessor"));
+        }
+        return Ok((ChildJournal::Running(first), false));
     }
     Ok((journal, stopped))
 }

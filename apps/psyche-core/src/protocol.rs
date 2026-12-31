@@ -647,6 +647,9 @@ pub enum Event {
         run: String,
         call: String,
         name: String,
+        /// The worker's own session. Several calls can continue the same one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
         #[serde(with = "OutcomeJson")]
         outcome: Outcome,
     },
@@ -703,6 +706,9 @@ pub enum Event {
     /// An engine that does not run here is absent.
     Debug {
         id: u64,
+        /// One line about engines that keep failing. Absent while none does.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        advisory: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         moirai: Option<Box<MoiraiView>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

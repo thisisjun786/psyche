@@ -6,7 +6,9 @@ use super::{
     hints::{HAPPENED, occurrence, timestamp},
     limits::{excerpt, original, shortened},
     pages::Excerpt,
-    record, sequence, wording,
+    record, sequence,
+    window::told,
+    wording,
     zoom::Turn,
 };
 use crate::mind::{
@@ -1137,7 +1139,7 @@ pub(super) fn select(
     };
     // Rank chose the entries. Time orders them, so later states read as later.
     pack.entries.sort_by(|a, b| a.place.cmp(&b.place));
-    let delivered = pack
+    let mut delivered: Vec<_> = pack
         .lines
         .iter()
         .filter_map(|id| match pack.cut.get(id) {
@@ -1147,6 +1149,12 @@ pub(super) fn select(
         .flatten()
         .cloned()
         .collect();
+    if query.once {
+        // A statement stays in the conversation with its note, also when its
+        // original does not.
+        let fresh = shown.iter().filter(|id| !data.covered.contains(id));
+        delivered.extend(fresh.map(|id| told(*id, &data.claims[id].claim.text)));
+    }
     let entries: Vec<_> = pack.entries.into_iter().map(|e| e.text).collect();
     Some((
         Note {

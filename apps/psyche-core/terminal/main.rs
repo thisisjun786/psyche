@@ -22,7 +22,7 @@ use crossterm::{
     cursor::Show,
     event::{
         self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-        Event as Input, KeyEventKind, MouseEventKind,
+        Event as Input, KeyEventKind, MouseButton, MouseEventKind,
     },
     execute,
     style::ResetColor,
@@ -59,6 +59,7 @@ Enter sends a message, or redirects the work that is going on. /follow TEXT
 queues one for afterwards. Ctrl+J inserts a line.
 Ctrl+C stops work, or closes an idle session. Ctrl+O shows its steps.
 The mouse wheel scrolls what is under the pointer. Shift+drag selects text.
+Drag the line beside the board to change its width.
 Type / to choose a command, or /help to list every command and key.
 /new starts over, /resume opens an earlier conversation and /exit leaves.
 During review, Enter refuses. Press r to add a refusal reason.
@@ -151,6 +152,15 @@ fn notch(kind: MouseEventKind) -> Option<bool> {
     }
 }
 
+/// Whether the pointer pressed, moved with or released the left button.
+fn held(kind: MouseEventKind) -> bool {
+    use MouseEventKind::{Down, Drag, Up};
+    matches!(
+        kind,
+        Down(MouseButton::Left) | Drag(MouseButton::Left) | Up(MouseButton::Left)
+    )
+}
+
 fn read_keyboard() -> io::Result<Keyboard> {
     // A slow screen must drain earlier keys before it can observe a quiet interval.
     const QUIET: Duration = Duration::from_millis(12);
@@ -158,7 +168,8 @@ fn read_keyboard() -> io::Result<Keyboard> {
     while event::poll(QUIET.saturating_sub(start.elapsed()))? {
         let input = event::read()?;
         // A moving pointer is no input. It must not make a held key look active.
-        if !matches!(&input, Input::Mouse(mouse) if notch(mouse.kind).is_none()) {
+        let moved = |kind: MouseEventKind| notch(kind).is_none() && !held(kind);
+        if !matches!(&input, Input::Mouse(mouse) if moved(mouse.kind)) {
             return Ok(Keyboard::Input(input, Instant::now()));
         }
         if start.elapsed() >= QUIET {
@@ -346,6 +357,14 @@ fn drive(
                     }
                     break;
                 }
+                // The divider moves whether or not a question holds the keys.
+                Input::Mouse(mouse) if held(mouse.kind) => {
+                    app.drag(
+                        mouse.kind,
+                        usize::from(mouse.column),
+                        usize::from(mouse.row),
+                    );
+                }
                 _ if asking && !review_keys.accepts(read_at) => (),
                 Input::Mouse(mouse) => {
                     if let Some(up) = notch(mouse.kind) {
@@ -425,10 +444,12 @@ fn main() -> io::Result<()> {
     let mut news: Option<Result<String, String>> = None;
     let mut switched = false;
     let mut debug = DEFAULT_DEBUG;
+    let mut sidebar = None;
     let last = loop {
         let mut app = Screen {
             folder: short_path(&env::current_dir()?, env::home_dir().as_deref()),
             debug,
+            sidebar,
             recent: sessions::load(&core, Path::new(".")).unwrap_or_default(),
             ..Screen::default()
         };
@@ -456,6 +477,7 @@ fn main() -> io::Result<()> {
         let result = drive(&mut app, &mut input, rx, &keys, &quit, &core);
         drop(input);
         debug = app.debug;
+        sidebar = app.sidebar;
         let name = app.session.name;
         let next = match result {
             Ok(next) => next,

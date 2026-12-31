@@ -16,6 +16,7 @@ Use the same gateway settings and working folder rules as for `psyche chat`.
 | `/` | Open the menu of commands. |
 | Page Up / Page Down | Scroll the conversation or the focused view. |
 | Mouse wheel | Scroll what the pointer is over, the conversation or the sidebar. Hold Shift to select text as usual. |
+| Drag the sidebar's left edge | Change its width. |
 | F1 / F2 / F3 | Open a recent session from the start screen, those of this folder first. |
 | Tab or an arrow at 140 columns or wider | Focus changed files. Use Up and Down to select, Enter to read, and Esc or Tab to return. |
 
@@ -35,18 +36,22 @@ go first.
 
 ## Sidebar
 
-From 140 columns a sidebar stands to the right of the conversation.
+From 140 columns a sidebar stands to the right of the conversation. It takes 38
+columns and leaves the rest to the conversation. Drag its left edge with the mouse
+to change that, between 26 columns and half of the window. The width lasts until
+you close the program.
 
 | Section | Content |
 | --- | --- |
 | Session | Folder, branch, model, effort, session ID and tokens |
-| Agents | What the main agent does now, and one card for each parallel worker with its task, time and outcome |
-| Engines | What Moirai, Pieria and Cradle are doing, while `/debug` is on |
+| Agents | What the main agent does now, each running worker with its task and time, and the last five that ended with their outcome, short session ID and time |
+| Engines | What Moirai, Pieria and Cradle are doing, while `/debug` is on. Pieria lists corrections and check-ins below its rules |
 | Changes | Changed files. Only in a Git repository |
 
 `/debug`, `/debug on` and `/debug off` show or hide the engines. They start
 shown. In a narrower window, running workers and the engines each take one line
-above the input bar.
+above the input bar. If an engine fails several times in a row or gives up on a
+step, one line in the conversation says so.
 
 ## Commands
 

@@ -1194,6 +1194,75 @@ fn unseen_outcomes_follow_the_answer_and_its_result_group() {
 }
 
 #[test]
+fn a_child_result_names_its_session_only_where_a_later_call_can_continue_it() {
+    let started = |id: &str| {
+        Entry::ChildStarted(ChildStarted {
+            call_id: id.into(),
+            child: key(&format!("child-{id}")),
+            grant: ChildGrant {
+                tools: vec![],
+                folder: ".".into(),
+                limits: limits(),
+            },
+            carry: None,
+        })
+    };
+    let settled = |id: &str, how, result: &str| {
+        Entry::ChildSettled(ChildSettled {
+            call_id: id.into(),
+            how,
+            result: result.into(),
+        })
+    };
+    let resumable = r#"{"type":"object","properties":{"resume":{"type":"string"}}}"#;
+    for (schema, named) in [(resumable, true), ("{}", false)] {
+        let mut items = journal();
+        let Entry::Opened(open) = &mut items[0].event else {
+            unreachable!()
+        };
+        open.tools[0].schema = Json(schema.into());
+        words(&mut items, "go");
+        let ids = ["now", "empty", "lost", "late"];
+        push(&mut items, answer(ids.map(call).into(), Some(Stop::Calls)));
+        for id in ids {
+            push(&mut items, started(id));
+        }
+        push(&mut items, settled("now", ChildHow::Done, "found"));
+        push(&mut items, settled("empty", ChildHow::Failed, ""));
+        // Nobody knows whether this one has stopped, so nothing may continue it.
+        push(&mut items, settled("lost", ChildHow::Unknown, "no word"));
+        push(&mut items, Entry::Pending { id: "late".into() });
+        words(&mut items, "meanwhile");
+        push(&mut items, answer(vec![text("ok")], Some(Stop::Done)));
+        push(&mut items, settled("late", ChildHow::Done, "slow"));
+        words(&mut items, "and");
+        let request = projected(&items).0;
+        let blocks = || request.messages.iter().flat_map(|m| &m.blocks);
+        let results: Vec<_> = blocks()
+            .filter_map(|block| match block {
+                Block::Result { text, .. } => Some(
+                    text.replace("<<<TOOL_OUTPUT_DATA_ONLY>>>\n", "")
+                        .replace("\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>", ""),
+                ),
+                _ => None,
+            })
+            .collect();
+        let hint = |id: &str, gap: &str| {
+            if named {
+                format!("{gap}[child session: child-{id}]")
+            } else {
+                String::new()
+            }
+        };
+        assert_eq!(results[0], format!("found{}", hint("now", "\n\n")));
+        assert_eq!(results[1], hint("empty", ""));
+        assert_eq!(results[2], "no word");
+        let late = text(&format!("read (late) Done\nslow{}", hint("late", "\n\n")));
+        assert!(blocks().any(|block| *block == late), "{request:?}");
+    }
+}
+
+#[test]
 fn deferred_child_can_finish_during_a_new_tool_batch() {
     let mut items = journal();
     words(&mut items, "go");

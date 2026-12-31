@@ -3,6 +3,7 @@ use super::{
     Engine, HashMap, HashSet, Moment, Owner, PAGE, Ref, Said, SourceRef, Talk, WorkerError,
     running, unsure,
 };
+use crate::mind::ports::ACTION;
 use psys_outlets::{
     Cancel,
     past::{By, GroupedStretch, Stretch, What},
@@ -74,7 +75,7 @@ pub(super) fn convert(
             }
             What::Did {
                 tool, how, text, ..
-            } => (format!("tool:{tool}:{how:?}"), text),
+            } => (format!("{ACTION}{tool}:{how:?}"), text),
             What::Noted { .. } => continue,
         };
         lines.push(Said {

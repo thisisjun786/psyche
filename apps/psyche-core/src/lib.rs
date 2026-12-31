@@ -37,6 +37,7 @@ pub mod recovery_sessions;
 mod seat;
 pub mod session;
 mod signals;
+mod status;
 pub mod subscription;
 mod t3;
 #[cfg(target_os = "linux")]

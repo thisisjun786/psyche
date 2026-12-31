@@ -199,7 +199,7 @@ pub(super) fn original(spans: &[Quote], ranges: &[Range<usize>]) -> Vec<Quote> {
 }
 
 /// Whole words, except that a Korean particle must not hide a match.
-fn shares(forms: &BTreeSet<String>, words: &BTreeSet<String>) -> bool {
+pub(super) fn shares(forms: &BTreeSet<String>, words: &BTreeSet<String>) -> bool {
     fn stem(word: &str) -> Option<&str> {
         let (end, _) = word.char_indices().nth(2).unwrap_or((word.len(), ' '));
         let hangul = |c| matches!(c, '가'..='힣');

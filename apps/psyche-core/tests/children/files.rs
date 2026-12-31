@@ -5,10 +5,10 @@ use psys_types::{Entry, Format, How, Owner, SessionKey};
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
 
-const FORMATS: [Format; 2] = [Format::Messages, Format::Responses];
-const KEY: &str = "q7Bm4N2z";
+pub const FORMATS: [Format; 2] = [Format::Messages, Format::Responses];
+pub const KEY: &str = "q7Bm4N2z";
 
-fn binary() -> Command {
+pub fn binary() -> Command {
     if let Some(path) = std::env::var_os("PSYCHE_TEST_INSTALLED") {
         let mut cmd = Command::new(path);
         cmd.env_clear();
@@ -36,7 +36,7 @@ fn responses(item: Value) -> String {
     format!("data: {event}\n\n")
 }
 
-fn call(format: Format, name: &str, args: Value) -> String {
+pub fn call(format: Format, name: &str, args: Value) -> String {
     match format {
         Format::Messages => messages(
             json!({"type":"tool_use","id":name,"name":name,"input":args}),
@@ -48,7 +48,7 @@ fn call(format: Format, name: &str, args: Value) -> String {
     }
 }
 
-fn answer(format: Format, text: &str) -> String {
+pub fn answer(format: Format, text: &str) -> String {
     match format {
         Format::Messages => messages(json!({"type":"text","text":text}), "end_turn"),
         Format::Responses => responses(json!({
@@ -57,7 +57,7 @@ fn answer(format: Format, text: &str) -> String {
     }
 }
 
-fn catalog(request: &Value) -> Vec<&str> {
+pub fn catalog(request: &Value) -> Vec<&str> {
     request["tools"]
         .as_array()
         .unwrap()

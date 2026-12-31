@@ -9,7 +9,7 @@ use crate::mind::{
 };
 use psys_outlets::{
     Cancel,
-    outlets::{Cx, Heard, HeardIn, How, Opening, OpeningIn, Plug},
+    outlets::{Cx, Heard, HeardIn, How, Note, Opening, OpeningIn, Plug},
 };
 
 const TASTE: &str = "I love quiet cafes.";
@@ -213,10 +213,128 @@ fn a_filtered_worker_settles_once_and_keeps_layers_actions_and_provenance() {
             let engine = worker(&seat, &talk, other, "alpha");
             assert!(settle(&seat, &engine).is_empty(), "{filter:?} {other:?}");
         }
-        // Every original stays searchable, whatever extraction read.
+        // Everything said stays searchable, whatever extraction read. What a
+        // tool printed returns only as the fact that was drawn from it.
         let engine = worker(&seat, &talk, filter, "alpha");
-        assert!(asked(&engine, "Aurora restarted").contains(ACT));
+        assert!(asked(&engine, "What are the quiet places like?").contains("Quiet places are"));
+        let engine = worker(&seat, &talk, filter, "alpha");
+        let note = asked(&engine, "Aurora restarted");
+        assert_eq!(note.contains(ACT), action, "{note}");
+        assert!(!note.contains(r#""original":"Aurora restarted"#), "{note}");
     }
+}
+
+/// A coding conversation whose tool results outnumber and outweigh its words.
+fn coding() -> Stretch {
+    let mut lines = vec![What::Said {
+        by: By::Person,
+        text: PROJECT.into(),
+    }];
+    for n in 0..150 {
+        lines.push(What::Did {
+            tool: "shell".into(),
+            args: Json("{}".into()),
+            how: if n % 2 == 0 { How::Done } else { How::Failed },
+            text: format!("drwxr-xr-x@ {n} aurora build port 8123 port build\n").repeat(20),
+        });
+    }
+    lines.push(What::Said {
+        by: By::Agent,
+        text: "The Aurora port is set in the build file.".into(),
+    });
+    talk(lines)
+}
+
+#[test]
+fn tool_output_is_never_recalled_and_does_not_crowd_out_what_was_said() {
+    let (_dir, seat) = started();
+    let talk = coding();
+    let engine = worker(&seat, &talk, ExtractSourceFilter::None, "alpha");
+    let note = asked(&engine, "Which port does the Aurora build use?");
+    assert!(note.contains(PROJECT), "{note}");
+    assert!(note.contains("set in the build file"), "{note}");
+    assert!(!note.contains("drwxr"), "{note}");
+    assert!(!note.contains("tool:"), "{note}");
+}
+
+fn heard(engine: &Engine, words: &str) -> Vec<Note> {
+    let input = HeardIn {
+        owner: owner(),
+        session: "asked".into(),
+        words: words.into(),
+    };
+    block(Plug::<Heard>::at(engine, &input, &cx())).unwrap()
+}
+
+#[test]
+fn a_fact_is_told_once_until_its_note_is_gone() {
+    const QUESTION: &str = "Which port does the Aurora build use?";
+    let filler = "The weather was fine all week. ".repeat(100);
+    let (_dir, seat) = started();
+    let talk = talk(vec![What::Said {
+        by: By::Person,
+        text: format!("{PROJECT} {filler}Its certificate expires in May. {filler}"),
+    }]);
+    let engine = worker(&seat, &talk, All, "alpha");
+    while let Some(todo) = block(engine.next(&owner(), NOW)).unwrap() {
+        match todo {
+            Todo::Ready(step, rows) => write(&seat, lease(&seat, step, NOW), rows),
+            Todo::Ask(step, runs) => {
+                let run = *runs.first;
+                // A paraphrase, so no quoted range can stand for it.
+                let answer = Json(
+                    json!({"claims":[{"line":1,
+                        "text":"Aurora builds listen on port 8123.",
+                        "holder":owner().person(),"kind":"fact"}]})
+                    .to_string(),
+                );
+                let asked = [Asked {
+                    run: &run,
+                    answer: &answer,
+                }];
+                let rows = engine.read(&step, &asked).unwrap();
+                write(&seat, lease(&seat, step, NOW), rows);
+            }
+        }
+    }
+    let stored = texts(&seat);
+    assert_eq!(stored, ["Aurora builds listen on port 8123."]);
+
+    let engine = worker(&seat, &talk, All, "alpha");
+    let first = heard(&engine, QUESTION);
+    assert_eq!(first.len(), 1);
+    assert!(first[0].text.contains("listen on port"), "{first:?}");
+    assert!(first[0].text.contains(PROJECT), "{first:?}");
+    // Neither the statement nor the rest of its long original comes again.
+    for question in [QUESTION, "Is the Aurora port of the build still 8123?"] {
+        assert_eq!(heard(&engine, question), [], "{question}");
+    }
+    // A reopened conversation reads the same from the notes in its journal.
+    let resumed = worker(&seat, &talk, All, "alpha");
+    resumed.restore(&owner(), "asked", &first);
+    assert_eq!(heard(&resumed, QUESTION), []);
+    // A new word can still reach the part that was cut.
+    let rest = heard(&resumed, "When does the Aurora certificate expire?");
+    assert!(rest[0].text.contains("expires in May"), "{rest:?}");
+    assert!(!rest[0].text.contains("8123"), "{rest:?}");
+    // Shortening takes the notes away, so everything may return.
+    resumed.restore(&owner(), "asked", &[]);
+    assert_eq!(heard(&resumed, QUESTION), first);
+}
+
+#[test]
+fn a_running_conversation_can_have_a_smaller_note_than_an_opening() {
+    let (_dir, seat) = started();
+    let said = |n| What::Said {
+        by: By::Person,
+        text: format!("Aurora note {n}. {}", "The build uses a port. ".repeat(20)),
+    };
+    let talk = talk((0..60).map(said).collect());
+    let size = |engine: &Engine| asked(engine, "Aurora build port").chars().count();
+    let engine = || worker(&seat, &talk, ExtractSourceFilter::None, "alpha");
+    assert!(size(&engine()) > 24_000);
+    let small = size(&engine().with_heard_chars(12_000));
+    assert!((9_000..=12_000).contains(&small), "{small}");
 }
 
 #[test]

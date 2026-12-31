@@ -41,6 +41,11 @@ impl Default for WorkGuards {
 const CHECK: &str = "work-check";
 const PIVOT: &str = "work-pivot";
 const CHECK_TEXT: &str = "Files changed after the last successful check. Before finishing, run the real entry point or the relevant checks and confirm every requirement, including paths, formats, permissions and edge cases. Fix what fails, then give your complete final answer. If nothing can be run here, say so and finish.";
+/// Whether the runtime itself wrote this note about the session's own work.
+pub(super) fn own(name: &str) -> bool {
+    matches!(name, CHECK | PIVOT)
+}
+
 const FAILURES: u32 = 3;
 /// Leave enough turns to check, repair and answer. A reminder must never
 /// turn a finished answer into a run that hit its limit.

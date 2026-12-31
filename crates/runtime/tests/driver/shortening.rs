@@ -101,6 +101,9 @@ impl DriverSeat for Delayed {
     ) -> BoxFuture<'a, Result<Option<[StepKey; 3]>, Unsure>> {
         self.0.halted(e, o)
     }
+    fn give_ups<'a>(&'a self, e: &'a str, o: &'a Owner) -> BoxFuture<'a, Result<u32, Unsure>> {
+        self.0.give_ups(e, o)
+    }
     fn resume<'a>(&'a self, e: &'a str, o: &'a Owner) -> BoxFuture<'a, Result<(), Unsure>> {
         self.0.resume(e, o)
     }

@@ -148,6 +148,11 @@ impl<S: Store> Session<S> {
             .unwrap_or(receipt.seq - 1)
     }
 
+    /// Whether the entry at `seq` was copied from another conversation.
+    pub fn inherited(&self, seq: u64) -> bool {
+        self.origins.iter().any(|(end, _)| seq <= *end)
+    }
+
     /// The same source as Past, including lines inherited through nested forks.
     pub fn line_source(&self, item: &psys_types::Item, part: usize) -> psys_types::SourceRef {
         let mut key = self.writer.key().clone();

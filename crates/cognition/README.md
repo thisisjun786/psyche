@@ -125,7 +125,14 @@ it requests, recall and ranking are unchanged.
 and the note then lists its entries from oldest to newest with their dates.
 
 - `Query::chars` bounds the whole note. It defaults to `Heard::MAX_CHARS`,
-  about 8,000 tokens. `Engine::with_recall_limits` lowers it for a live host.
+  about 8,000 tokens. `Engine::with_recall_limits` lowers it for a live host, and
+  `Engine::with_heard_chars` only for messages of a running conversation.
+- Tool results are neither search results nor context. A fact drawn from one
+  stays and still names it in `Note.from`.
+- `Query::once`, which the live plug sets, tells each thing once while its note
+  is in the conversation. `moirai_ranges` then also names the records whose
+  statements the note shows, so a host that restores the retained notes needs
+  no other state. A changed memory is a new record and is told again.
 - `Limits` divides that space. The first three long originals may use 3,000
   characters, lines confirmed as the person's own 1,500 and others 600. Space
   that nothing else needs goes back to the shortened ones.
@@ -137,7 +144,9 @@ and the note then lists its entries from oldest to newest with their dates.
   reply right after a matching request by the person ranks with that request.
 - A shortened original keeps its opening and the sentences closest to the
   question. `[…]` marks each cut and the entry has `"shortened": true`. Only
-  the shown byte ranges count as delivered, so a later note can bring the rest.
+  the shown byte ranges count as delivered, so a later note can bring the rest. With
+  `Query::once` a long rest returns only for a word of the question that the
+  shown part lacks.
 - The best matches of up to five conversations also show two turns before and
   after each match, within 12,000 characters and three eighths of the note.
   Zero in any `zoom_*` field switches this off.

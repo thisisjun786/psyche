@@ -35,10 +35,10 @@ impl Change {
         let counts = diff.map_or_else(Line::default, |d| Diff::counts(d.added, d.removed));
         // The counts go first when there is no room for a useful name.
         if columns >= counts.width() + 20 {
-            line = line.clip(columns - counts.width());
+            line = line.shorten(columns - counts.width());
             line.append(&counts);
         }
-        line.clip(columns)
+        line.shorten(columns)
     }
 }
 

@@ -133,7 +133,10 @@ impl Script {
                     continue;
                 }
             };
-            slots.push((id.as_str().unwrap(), value.as_str().unwrap()));
+            slots.push((
+                id.as_str().unwrap(),
+                crate::session::without_session(value.as_str().unwrap()),
+            ));
         }
         let a = IDS[first];
         let b = IDS[second];
@@ -150,7 +153,7 @@ impl Script {
         let pending = format!(
             "<<<TOOL_OUTPUT_DATA_ONLY>>>\n{PENDING_RESULT}\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"
         );
-        let mut expected = vec![(a, "delegate"), (a, pending.as_str())];
+        let mut expected = vec![(a, "delegate".to_owned()), (a, pending)];
         if !complete {
             assert_eq!(slots, expected);
             return vec![self.call(second), Piece::End(Stop::Calls)];
@@ -158,7 +161,7 @@ impl Script {
         let framed = format!(
             "<<<TOOL_OUTPUT_DATA_ONLY>>>\n{second_result}\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"
         );
-        expected.extend([(b, "delegate"), (b, framed.as_str())]);
+        expected.extend([(b, "delegate".to_owned()), (b, framed)]);
         assert_eq!(slots, expected);
         // Even if the older child finished first, its late note cannot
         // separate the second call from its provider result.

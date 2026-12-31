@@ -158,9 +158,8 @@ fn a_reused_id_revives_only_the_new_session() {
     assert!(matches!(delivered, Action::Delivered(end) if end.result == "old"));
     capture(&mut parent)(calls(&["a"])).unwrap();
     let mut next = start("a", g.clone());
-    let mut children = book(&parent);
-    assert!(children.start(next.clone(), reject).is_err());
     next.child = key("fresh");
+    let mut children = book(&parent);
     children.start(next.clone(), capture(&mut parent)).unwrap();
     let mut children = book(&parent);
     assert_eq!(children.pending().collect::<Vec<_>>(), [&next]);
@@ -193,6 +192,100 @@ fn a_reused_id_revives_only_the_new_session() {
             .revive("a", &key("fresh"), &second, reject, reject)
             .is_err()
     );
+}
+
+/// Entries that a continued child writes in the run of its next call.
+fn append(log: &mut Vec<Item>, run: u64, event: Entry) {
+    let mut entry = item(log.len() as u64 + 1, event);
+    entry.run = RunId(run);
+    log.push(entry);
+}
+
+fn ended(why: &str, answer: &str) -> Entry {
+    Entry::Ended {
+        why: why.into(),
+        answer: Some(answer.into()),
+    }
+}
+
+#[test]
+fn a_continued_child_never_passes_its_earlier_end_off_as_the_new_one() {
+    let g = grant(Path::new("."));
+    let mut parent = fixture(&g);
+    let mut child = launch(&mut parent, "a");
+    end(&mut child, "done", "first");
+    let _ = book(&parent)
+        .revive("a", &key("a"), &child, reject, capture(&mut parent))
+        .unwrap();
+    let mut again = start("b", g);
+    again.child = key("a");
+    book(&parent)
+        .start(again.clone(), capture(&mut parent))
+        .unwrap();
+    // Nobody else can have it meanwhile.
+    let mut third = again.clone();
+    third.call_id = "c".into();
+    assert!(book(&parent).start(third.clone(), reject).is_err());
+
+    // The parent stopped here, before the child read its next task.
+    let action = book(&parent)
+        .revive("b", &key("a"), &child, reject, reject)
+        .unwrap();
+    assert_eq!(action, Action::Run(again.clone()));
+    // An empty journal cannot belong to a child that already worked.
+    assert!(
+        book(&parent)
+            .revive("b", &key("a"), &[], reject, reject)
+            .is_err()
+    );
+    let finished = child.clone();
+    append(&mut child, 2, Entry::Loop(Event::Go));
+    let action = book(&parent)
+        .revive("b", &key("a"), &child, reject, reject)
+        .unwrap();
+    assert_eq!(action, Action::Run(again));
+    append(&mut child, 2, ended("done", "second"));
+    let before = parent.clone();
+    let action = book(&parent)
+        .revive("b", &key("a"), &child, reject, capture(&mut parent))
+        .unwrap();
+    assert!(matches!(action, Action::Delivered(end) if end.result == "second"));
+
+    // A run that was skipped, left open or never asked for is damage.
+    let reads = |log: &[Item]| {
+        book(&before)
+            .revive("b", &key("a"), log, reject, reject)
+            .is_ok()
+    };
+    let mut skipped = finished.clone();
+    append(&mut skipped, 3, Entry::Loop(Event::Go));
+    let mut open = finished[..finished.len() - 1].to_vec();
+    append(&mut open, 2, Entry::Loop(Event::Go));
+    let mut extra = child.clone();
+    append(&mut extra, 3, Entry::Loop(Event::Go));
+    for log in [&skipped, &open, &extra] {
+        assert!(!reads(log));
+    }
+
+    // It can go on again, and a stop reaches the run at work.
+    book(&parent)
+        .start(third.clone(), capture(&mut parent))
+        .unwrap();
+    let mut saved = None;
+    book(&parent)
+        .cancel(
+            "c",
+            &key("a"),
+            &extra,
+            |event| {
+                append(&mut child, 3, event);
+                saved.clone_from(&child.last().cloned());
+                Ok(saved.clone().unwrap())
+            },
+            |_| {},
+        )
+        .unwrap();
+    assert!(saved.is_some());
 }
 
 #[test]

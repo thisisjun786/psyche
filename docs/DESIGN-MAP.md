@@ -3,22 +3,22 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 61 items — 대담 필요 0 · 겉핥기 0 · 구현 중 17 · 구현 전 4 · 검증됨 40
+- **Totals:** 61 items — 대담 필요 0 · 겉핥기 0 · 구현 중 20 · 구현 전 1 · 검증됨 40
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 0 | 6 | 1 | 14 | 21 |
-| P1 | 0 | 9 | 2 | 26 | 37 |
+| P0 | 0 | 7 | 0 | 14 | 21 |
+| P1 | 0 | 11 | 0 | 26 | 37 |
 | P2 | 0 | 2 | 1 | 0 | 3 |
 
 ## Status by Milestone
 
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
-| 0.0.1 · First release | 40 / 55 | 15 | Psyche runs by itself |
-| 0.1.0 · Next | 0 / 3 | 3 | The release after 0.0.1 |
+| 0.0.1 · First release | 40 / 58 | 18 | Psyche runs by itself |
+| 0.1.0 · Next | 0 / 0 | 0 | The release after 0.0.1 |
 | Later | 0 / 3 | 3 | Wanted, without a version yet |
 | Rolling | 0 / 0 | 0 | Upkeep that never ends |
 
@@ -53,7 +53,7 @@
 | `psyche-core/work-orchestration` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 한 컴퓨터에서 작업 분할·산출물 검증·중단 지점 재개 | 두 자료를 나눠 검토하다 한쪽이 멈추면 보고서 작성을 보류한다. 멈춘 검토를 재개해 코어가 두 결과물을 모두 확인한 뒤에만 보고서를 쓴다. |
 | `psyche-core/judgment-dispatch-expansion` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | Work dispatch, answer checks, Cradle and Box | Two reviews can run together. A report must wait for both. If the answer claims an unfinished review is done, Icarus flags it. |
 | `psyche-core/t3-code-bridge` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | Two-way T3 Code integration in Psyche Core | Psyche Core asks a T3 Code worker to review a change and checks the result. A T3 Code user can also run a Psyche agent directly. |
-| `psyche-core/public-benchmark-vs-omo` | P0 | 대담 완료 | `planned` | 0.1.0 · Next | Psyche Core vs OmO and Letta on five public suites | Psyche Core and OmO run the same hard public tasks. Core must finish as many, resist injected instructions and never report unfinished work. |
+| `psyche-core/public-benchmark-vs-omo` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | Psyche Core vs OmO and Letta on five public suites | Psyche Core and OmO run the same hard public tasks. Core must finish as many, resist injected instructions and never report unfinished work. |
 
 ### 이카루스 (Runtime) — `module`
 
@@ -82,7 +82,7 @@ Behavior engine over Icarus: persona, turn evidence, outreach and pacing, learne
 | `pieria/harness-instruction-layers` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 하네스 지시 5계층 · 라르낙스 절차와 작업 키트로 KV 캐시 접두부 고정 | 상담 봇에는 개발 지시가 없다. 개발 도우미가 계획 모드로 바꾸고 새 작업 절차를 읽어도 모델에 보내는 고정 지시와 도구 목록은 한 바이트도 바뀌지 않는다. |
 | `pieria/online-action-selection` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | Direct replies, scoped judgment and three-stage outreach | 여러 에이전트가 동시에 안부를 건네려 해도 약속한 보고는 제때 도착한다. 새 기회를 찾으면 원본을 건드리지 않고 확인한 근거와 임시 초안을 보여 준다. |
 | `pieria/behavior-adaptation` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 정정 학습 · 적용 범위와 담당 인격·실행 워커 분리 | 정산표 양식을 한 번 고치면 그 표만 바뀐다. 다른 정산에서도 같은 수정이 반복되면 승인을 받아 다음 정산에 적용한다. 워커에게는 사적인 대화를 넘기지 않는다. |
-| `pieria/public-persona-benchmark` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | Pieria on public dialogue, persona and proactive suites | A user corrected an agent several turns ago. With Pieria on, it keeps its persona, follows the correction and speaks first only when useful. |
+| `pieria/public-persona-benchmark` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | Pieria on public dialogue, persona and proactive suites | A user corrected an agent several turns ago. With Pieria on, it keeps its persona, follows the correction and speaks first only when useful. |
 | `pieria/irreplaceable-role` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 피에리아만의 대체 불가능한 역할 재정의 | 같은 정정을 몇 번 받으면 승인된 습관으로 익히고, 약속이나 마감이 있을 때만 먼저 말을 건다. 확신이 없으면 조용히 있는다. |
 
 ### 모이라이 (Cognition) — `module`
@@ -112,7 +112,7 @@ Behavior engine over Icarus: persona, turn evidence, outreach and pacing, learne
 | --- | --- | --- | --- | --- | --- | --- |
 | `cradle/people-autonomous-life` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | People식 자율 일상 · 복귀 후 대화 연결 | 자리를 비운 사이 에이전트가 스스로 일하고 누군가를 만나며, 돌아왔을 때 자연스럽게 이야기하되 월드를 꺼도 업무와 기억은 그대로 돌아간다. |
 | `cradle/risuai-turn-order` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | RisuAI식 그룹 발언 순서 · 화자 선택 안전성 | 여러 에이전트가 함께 있는 장면에서 호명과 발언 확률에 따라 자연스럽게 다음 화자를 고르고, 직전 화자만 남거나 전원이 빠져도 깨지지 않는다. |
-| `cradle/public-social-benchmark` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | Cradle on public social and identity benchmarks | Agents meet repeatedly while the user is away. Many episodes later they still pursue goals, remember each other and keep their identity. |
+| `cradle/public-social-benchmark` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | Cradle on public social and identity benchmarks | Agents meet repeatedly while the user is away. Many episodes later they still pursue goals, remember each other and keep their identity. |
 | `cradle/light-world-and-cache-order` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 크래들 경량 월드와 캐시에 유리한 입력 순서 | 사용자가 자리를 비운 사이 인물들은 싼 모델로 하루를 보낸다. 돌아오면 자연스럽게 이야기를 잇고 매 턴 같은 설명을 새로 계산하지 않는다. |
 
 ### 므네모시네 (Storage) — `module`

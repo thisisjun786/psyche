@@ -18,12 +18,14 @@ pub enum CallKind {
     Dreamer,
     /// Choosing a public phrase after an answer.
     Reaction,
-    /// World simulation.
+    /// World simulation: days, passing exchanges and everything else in it.
     World,
+    /// A held meeting in World, turn by turn. A host without it uses `World`.
+    WorldMeeting,
 }
 
 impl CallKind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Chat,
         Self::Summary,
         Self::Extract,
@@ -31,6 +33,7 @@ impl CallKind {
         Self::Dreamer,
         Self::Reaction,
         Self::World,
+        Self::WorldMeeting,
     ];
 
     #[must_use]
@@ -43,6 +46,7 @@ impl CallKind {
             Self::Dreamer => "dreamer",
             Self::Reaction => "reaction",
             Self::World => "world",
+            Self::WorldMeeting => "world_meeting",
         }
     }
 

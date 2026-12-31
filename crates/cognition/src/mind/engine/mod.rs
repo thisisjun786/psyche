@@ -18,7 +18,7 @@ pub mod usage;
 
 pub use super::form::ExtractSourceFilter;
 pub use follow::Followed;
-pub use notes::PathCounts;
+pub use notes::{PathCounts, Personal};
 
 use super::{
     authority::Role,
@@ -206,7 +206,9 @@ impl Engine {
             CallKind::Organize => &mut self.profiles.organize,
             CallKind::Dreamer => &mut self.profiles.dreamer,
             CallKind::Reaction => &mut self.profiles.reaction,
-            CallKind::Chat | CallKind::Summary | CallKind::World => return self,
+            CallKind::Chat | CallKind::Summary | CallKind::World | CallKind::WorldMeeting => {
+                return self;
+            }
         };
         *slot = profile;
         self

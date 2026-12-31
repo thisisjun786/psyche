@@ -1778,6 +1778,14 @@ impl Backend for App {
         } else {
             None
         };
+        let memories = mind.as_ref().map(|(engine, _)| {
+            let owner = key.owner.clone();
+            Arc::new(crate::cradle::Recollection::new(
+                engine.clone(),
+                owner,
+                shift,
+            ))
+        });
         if let Some((engine, models)) = mind {
             let engine = models.stopping(engine, background.cancel.clone());
             let engine = crate::hygiene::Tended::new(engine, past, hygiene, Wall.now());
@@ -1790,8 +1798,11 @@ impl Backend for App {
             background.start(&rt, tiers.memory(), seat.clone(), key.owner.clone(), memory);
         }
         if let Some((owner, engine)) = cradle.worker {
-            use crate::cradle::Engine;
+            use crate::cradle::{Engine, Mindful};
             let host = tiers.world();
+            let engine = engine
+                .with_meetings(tiers.profile(CallKind::WorldMeeting))
+                .with_memories(memories.clone());
             match engine {
                 Engine::Planned(world) => {
                     let world = crate::cradle::Shifted(*world, shift);
@@ -1799,6 +1810,7 @@ impl Backend for App {
                 }
                 Engine::Living(world) => {
                     let world = crate::cradle::Shifted(*world, shift);
+                    let world = Mindful::new(world, memories);
                     background.start(&rt, host, seat, owner, world);
                 }
             }

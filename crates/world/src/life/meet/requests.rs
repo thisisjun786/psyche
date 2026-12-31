@@ -191,6 +191,7 @@ pub(super) fn runs(
             "brief":known::brief(setting,life,id),"toward":bond::toward(setting,life,id,other),
             "plans":plans,"remembered":notes})
     };
+    let recalls = |id: &AgentId| remembered.iter().any(|(a, _)| a == id);
     match step {
         Due::Turn { agent, n, .. } => {
             let mut input = private(agent);
@@ -223,11 +224,14 @@ pub(super) fn runs(
                 input["told"] = json!(told);
             }
             let own = if guarded { GUARDED } else { OPEN };
-            let task = if before {
+            let mut task = if before {
                 format!("{TURN} {own} {BEFORE}")
             } else {
                 format!("{TURN} {own}")
             };
+            if recalls(agent) {
+                task = format!("{task} {}", ask::REMEMBERED);
+            }
             input["places"] = json!(setting.places.iter().map(|p| &p.id).collect::<Vec<_>>());
             input["scene"] = seen_by(agent);
             input["turn"] = json!(n);
@@ -276,6 +280,10 @@ pub(super) fn runs(
             {
                 let mut input = private(id);
                 input["scene"] = seen_by(id);
+                let mut own = own.clone();
+                if recalls(id) {
+                    own = format!("{own} {}", ask::REMEMBERED);
+                }
                 runs.others.push(ask::run(
                     setting,
                     "world_side",

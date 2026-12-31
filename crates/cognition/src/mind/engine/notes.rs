@@ -2,6 +2,8 @@
 //! Only ranges still present in the request suppress recall. The host replaces
 //! the snapshot on replay, withdrawal or compaction.
 mod opening;
+mod personal;
+pub use personal::Personal;
 mod request;
 #[cfg(test)]
 mod tests;

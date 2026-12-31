@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! How long World waits for a model. One send and the whole request have separate
 //! limits, so a slow send does not use up the time its retries need.
-use psys_outlets::run::{CallProfile, Limits, Private};
+use psys_outlets::run::{CallKind, CallProfile, Limits, Private};
 
 const MINUTE: u64 = 60_000;
 
@@ -35,6 +35,19 @@ pub(crate) fn wait(run: Private, profile: &CallProfile) -> Private {
         },
         ..run
     }
+}
+
+/// Sends a request of a held meeting where the product wants those answered.
+pub(crate) fn meeting(run: &mut Private, profile: &CallProfile) {
+    let asked = Private {
+        call: Some(CallKind::WorldMeeting),
+        model: profile.model.clone(),
+        effort: profile.effort.clone(),
+        thinking: profile.thinking.clone(),
+        max_output: profile.max_output,
+        ..run.clone()
+    };
+    *run = wait(asked, profile);
 }
 
 #[cfg(test)]

@@ -16,6 +16,7 @@ pub struct World {
     schedule: Schedule,
     seat: Arc<dyn Commit>,
     profile: CallProfile,
+    meetings: Option<CallProfile>,
     memories: Option<Arc<dyn Memories>>,
     // Advisory only. The seat owns the retry budget across restarts.
     copied: Mutex<Option<StepKey>>,
@@ -41,6 +42,7 @@ impl World {
             profile: CallProfile::new(model, "low"),
             extract: draw,
             shortened: Mutex::new(None),
+            meetings: None,
             memories: None,
             copied: Mutex::new(None),
         }
@@ -49,6 +51,12 @@ impl World {
     #[must_use]
     pub fn with_profile(mut self, profile: CallProfile) -> Self {
         self.profile = profile;
+        self
+    }
+    /// Asks for meetings with these settings as [`CallKind::WorldMeeting`]. Days keep the others.
+    #[must_use]
+    pub fn with_meetings(mut self, profile: CallProfile) -> Self {
+        self.meetings = Some(profile);
         self
     }
     #[must_use]
@@ -74,21 +82,23 @@ impl World {
                 let std::task::Poll::Ready(Ok(Some(note))) = answer else {
                     continue;
                 };
-                if note.detail.trim().is_empty()
-                    || note.detail.len() > 512
-                    || step.basis.contains(&note.source)
-                {
+                if !note.fits() || note.sources.iter().any(|s| step.basis.contains(s)) {
                     continue;
                 }
                 if self
                     .seat
-                    .fallen(std::slice::from_ref(&note.source))
+                    .fallen(&note.sources)
                     .await
                     .map_err(|e| WorkerError(e.0))?
                     .is_empty()
                 {
-                    notes.push(json!({"agent_id":agent,"detail":note.detail}));
-                    step.basis.push(note.source);
+                    let mut item = json!({"agent_id":agent,"detail":note.detail});
+                    // Reading the answer takes these off the end of the basis again.
+                    if note.sources.len() > 1 {
+                        item["sources"] = json!(note.sources.len());
+                    }
+                    notes.push(item);
+                    step.basis.extend(note.sources);
                 }
             }
         }
@@ -151,7 +161,11 @@ impl World {
         {
             input["retry"] = json!(memory::REASON);
         }
-        request::ask(step, slot, &self.profile, input)
+        let mut run = request::ask(&step, slot, &self.profile, input)?;
+        if let (Some(profile), Activity::Meet(_)) = (&self.meetings, item) {
+            crate::patience::meeting(&mut run, profile);
+        }
+        Ok(Todo::Ask(step, Runs::one(run)))
     }
 }
 
@@ -328,14 +342,15 @@ fn draw(step: &Step, material: Material<'_>) -> Result<Proposal, WorkerError> {
     let memories = input["remembers"]
         .as_array()
         .ok_or_else(|| WorkerError("missing memory slot".into()))?;
-    let durable = step
-        .basis
-        .len()
-        .checked_sub(memories.len())
+    let rests = memories.iter().map(|m| m["sources"].as_u64().unwrap_or(1));
+    let durable = usize::try_from(rests.sum::<u64>())
+        .ok()
+        .and_then(|sources| step.basis.len().checked_sub(sources))
         .ok_or_else(|| WorkerError("invalid memory sources".into()))?;
     let notes: Vec<_> = memories
         .iter()
         .filter_map(|m| m["detail"].as_str())
+        .flat_map(str::lines)
         .collect();
     if memory::copied(&body, &notes, &[]) {
         return Err(WorkerError(memory::REASON.into()));

@@ -98,7 +98,7 @@ pub(super) fn ask(
         .filter(|(a, _)| a == id)
         .map(|(_, text)| text)
         .collect();
-    let (task, mut input, schema) = match due {
+    let (mut task, mut input, schema) = match due {
         Due::Sleep { .. } => (
             format!("{NIGHT}\n{}", bond::MATTERS),
             day.bedtime(&remembered),
@@ -117,6 +117,9 @@ pub(super) fn ask(
             (task, input, schema)
         }
     };
+    if !remembered.is_empty() {
+        task = format!("{task}\n{}", ask::REMEMBERED);
+    }
     input["step"] = json!(due.key());
     Ok(Runs::one(ask::run(
         setting,

@@ -122,10 +122,10 @@ impl Memories for Notes {
     ) -> psys_outlets::BoxFuture<'a, Result<Option<Memory>, WorkerError>> {
         Box::pin(async move {
             Ok(Some(Memory {
-                source: SourceRef {
+                sources: vec![SourceRef {
                     id: format!("note/{}", who.agent()),
                     revision: 1,
-                },
+                }],
                 detail: if who.agent() == "reed" {
                     self.0
                 } else {
@@ -478,4 +478,58 @@ fn ignorable_characters_survive_in_accepted_prose() {
     let proposal = check(4, "/detail", text, Notes(REED, KITE)).unwrap();
     let body: Value = serde_json::from_str(&proposal[0].body.0).unwrap();
     assert_eq!(body["detail"], text);
+}
+
+/// Three statements of one character, so the basis ends with three sources.
+struct Several;
+impl Memories for Several {
+    fn recall<'a>(
+        &'a self,
+        who: &'a Owner,
+        _: At,
+    ) -> psys_outlets::BoxFuture<'a, Result<Option<Memory>, WorkerError>> {
+        Box::pin(async move {
+            let lines = ["Likes rain.", "Fears geese.", "Is learning to swim."];
+            let source = |n: usize| SourceRef {
+                id: format!("note/{}/{n}", who.agent()),
+                revision: 1,
+            };
+            let lines = lines.iter().enumerate();
+            Ok(Memory::gather(
+                lines.map(|(n, text)| (source(n), (*text).into())),
+            ))
+        })
+    }
+}
+
+#[test]
+fn a_planned_meeting_takes_its_own_model_and_records_no_memory_as_its_source() {
+    let p = start();
+    advance(&p.1, 0);
+    let strong = CallProfile::new("strong", "high");
+    let ask = |split: bool| {
+        let mut w = world(&p.1).with_memories(Arc::new(Several));
+        if split {
+            w = w.with_meetings(strong.clone());
+        }
+        let Some(Todo::Ask(step, runs)) = block(w.next(&owner(), END)).unwrap() else {
+            panic!("expected a request");
+        };
+        (w, step, runs)
+    };
+    let (_, _, plain) = ask(false);
+    assert_eq!(plain.first.call, Some(CallKind::World));
+    let (w, step, runs) = ask(true);
+    assert_eq!(runs.first.call, Some(CallKind::WorldMeeting));
+    assert_eq!(CallProfile::of(&runs.first), strong);
+    assert_eq!(runs.first.input, plain.first.input);
+    let notes = |s: &&SourceRef| s.id.starts_with("note/");
+    assert_eq!(step.basis.iter().filter(notes).count(), 6);
+    let answer = answer(&step);
+    let asked = [Asked {
+        run: &runs.first,
+        answer: &answer,
+    }];
+    let read = w.read(&step, &asked).unwrap();
+    assert!(read[0].made_from.iter().all(|s| !notes(&s)));
 }

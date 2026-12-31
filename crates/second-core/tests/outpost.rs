@@ -1,19 +1,43 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! This product attaches a worker with the shared parts alone. Nothing here
-//! comes from the first core.
+//! This product attaches boats that measure the water on their own computers.
+//! The hub and the workers are the shared parts. Only the measuring is its own,
+//! and nothing here comes from the first core.
 use psys_fleet::{
+    BoxFuture,
     http::{HttpLink, serve},
     hub::Hub,
     records::*,
-    spool::Spool,
+    spool::{Left, Spool},
     sqlite::SqliteLedger,
     tls::Certificate,
-    worker::{Pace, Quit, Worker, join},
+    worker::{Ended, Pace, Quit, Runner, Task, Worker, join},
 };
-use psys_second_core::outpost::Boat;
 use serde_json::json;
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, sync::watch};
+
+/// The depths, in centimetres, that one boat can reach.
+struct Boat(Arc<BTreeMap<String, u32>>);
+
+impl Runner for Boat {
+    /// The payload names a berth. At any other the boat waits to be called back.
+    fn run(&self, task: Task) -> BoxFuture<'static, Ended> {
+        let depth = task.payload.as_str().and_then(|berth| self.0.get(berth));
+        let result = depth.map(|depth| json!({ "centimetres": depth }));
+        Box::pin(async move {
+            if let Some(result) = result {
+                return Ended::Finished { ok: true, result };
+            }
+            task.stopping().await;
+            Ended::Terminated(Exit::note("called back"))
+        })
+    }
+
+    /// A measurement lives inside this process, so nothing outlasts it.
+    fn recover(&self, _: Left) -> BoxFuture<'static, Ended> {
+        Box::pin(async { Ended::Terminated(Exit::note("the boat was away")) })
+    }
+}
 
 fn berth(name: &str) -> NewJob {
     NewJob {

@@ -17,7 +17,7 @@ gateway in this repository. The caller supplies a `Model`.
 | An engine with a worker and a Plug | [`notebook.rs`](src/notebook.rs) |
 | Programs over the keeper's files, run in [its own worker](src/bin/harbour-worker.rs) | `Desk` in [`lib.rs`](src/lib.rs) |
 | An engine that follows a schedule | [`tide.rs`](src/tide.rs) |
-| Boats that work as [workers](../fleet/README.md) on other computers | [`outpost.rs`](src/outpost.rs) |
+| Boats that work as [workers](../fleet/README.md) on other computers | [`tests/outpost.rs`](tests/outpost.rs) |
 
 ## What the tests hold
 

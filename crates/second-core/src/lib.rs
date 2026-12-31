@@ -3,7 +3,6 @@
 #![doc = include_str!("../README.md")]
 
 pub mod notebook;
-pub mod outpost;
 pub mod tide;
 
 mod step;

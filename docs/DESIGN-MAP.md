@@ -17,10 +17,10 @@
 
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
-| 0.0.1 · First release | 40 / 58 | 18 | Psyche runs by itself |
-| 0.1.0 · Next | 0 / 0 | 0 | The release after 0.0.1 |
-| Later | 0 / 3 | 3 | Wanted, without a version yet |
-| Rolling | 0 / 0 | 0 | Upkeep that never ends |
+| 0.0.1 · First release | 40 / 58 | 18 | 프시케가 단독으로 실행되는 첫 버전 |
+| 0.1.0 · Next | 0 / 0 | 0 | 0.0.1 다음에 나오는 버전 |
+| Later | 0 / 3 | 3 | 하고 싶지만 아직 버전을 정하지 않은 일 |
+| Rolling | 0 / 0 | 0 | 끝나는 시점 없이 계속하는 유지 관리 |
 
 ## Modules & Pillars
 
@@ -51,9 +51,9 @@
 | `psyche-core/reference-assembly` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 프시케 코어 · 공개 슬롯으로 조립하는 내장 예시 | 프시케 코어가 제품 선언을 읽고 공개 슬롯으로 엔진을 조립한다. 파일 생성과 발송을 따로 확인하고, 완료 후 오류가 발견되면 정정판을 남긴다. |
 | `psyche-core/coding-agent-v001` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 프시케 코어 0.0.1 · OMP 기준 로컬 코딩 에이전트 기본형 | 맥에서 명령 하나로 코딩 에이전트를 열면 수정·테스트·웹 조회·위임·git push까지 묻지 않고 해낸다. 취향은 공통·코드는 폴더별로 기억하며 크래들 자가 점검까지 완주한다. |
 | `psyche-core/work-orchestration` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 한 컴퓨터에서 작업 분할·산출물 검증·중단 지점 재개 | 두 자료를 나눠 검토하다 한쪽이 멈추면 보고서 작성을 보류한다. 멈춘 검토를 재개해 코어가 두 결과물을 모두 확인한 뒤에만 보고서를 쓴다. |
-| `psyche-core/judgment-dispatch-expansion` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | Work dispatch, answer checks, Cradle and Box | Two reviews can run together. A report must wait for both. If the answer claims an unfinished review is done, Icarus flags it. |
-| `psyche-core/t3-code-bridge` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | Two-way T3 Code integration in Psyche Core | Psyche Core asks a T3 Code worker to review a change and checks the result. A T3 Code user can also run a Psyche agent directly. |
-| `psyche-core/public-benchmark-vs-omo` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | Psyche Core vs OmO and Letta on five public suites | Psyche Core and OmO run the same hard public tasks. Core must finish as many, resist injected instructions and never report unfinished work. |
+| `psyche-core/judgment-dispatch-expansion` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 작업 배분 · 답변 점검 · 크래들과 Box | 두 검토는 동시에 진행할 수 있지만 보고서는 둘 다 끝나야 쓴다. 답변이 끝나지 않은 검토를 끝났다고 하면 이카루스가 표시한다. |
+| `psyche-core/t3-code-bridge` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 프시케 코어와 T3 Code의 양방향 연동 | 프시케 코어가 T3 Code 워커에게 변경 검토를 맡기고 결과를 확인한다. T3 Code 사용자도 프시케 에이전트를 직접 실행할 수 있다. |
+| `psyche-core/public-benchmark-vs-omo` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공개 벤치 5종으로 프시케 코어와 OmO·Letta 비교 | 프시케 코어와 OmO가 같은 고난도 공개 과제를 푼다. 코어는 OmO만큼 완료하고, 주입된 지시에 버티며, 끝나지 않은 일을 끝났다고 보고하지 않아야 한다. |
 
 ### 이카루스 (Runtime) — `module`
 
@@ -64,15 +64,15 @@
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
 | `icarus/rust-session-loop` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | Rust 실행 루프 · 파일 저널 복구 · 아웃렛 계약 | 세션 실행, 도구 호출, 크래시 복구와 자식 세션을 Rust 런루프로 돌리고, 모든 엔진은 아웃렛 계약으로만 갈아끼운다. |
-| `icarus/external-worker-adapter` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | External workers with child session safeguards | A user stops an external worker. Icarus signals it immediately and waits for its child processes to exit before confirming the stop. |
-| `icarus/typed-judgment-core` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | Typed judgments for Moirai and Pieria | An old note contradicts a correction. Moirai flags the conflict and Pieria suggests asking the user before relying on it. |
+| `icarus/external-worker-adapter` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 자식 세션 안전장치를 갖춘 외부 워커 | 사용자가 외부 워커를 멈춘다. 이카루스는 즉시 신호를 보내고, 자식 프로세스가 모두 끝난 뒤에야 중지를 확정한다. |
+| `icarus/typed-judgment-core` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 모이라이와 피에리아를 위한 정형 판정 | 예전 메모가 정정 내용과 어긋난다. 모이라이가 충돌을 표시하고, 피에리아는 그 메모를 쓰기 전에 사용자에게 물어보자고 제안한다. |
 | `icarus/judgment-budget-slot` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 배경 작업에 밀리지 않는 판정 전용 자리 | 모이라이가 긴 기억 정리를 하는 동안에도 회상 근거 검사는 기다리지 않고 바로 실행된다. |
 | `icarus/kv-context-injection` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | KV 캐시를 지키는 배경 주입과 압축 모델 선택 | 며칠 만에 긴 대화로 돌아왔다. 중요한 사실은 압축 뒤에도 남고, 새로 생긴 일만 대화 끝에 짧게 덧붙는다. |
 | `icarus/progress-completion-loop` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 이카루스 진행 판단과 완료 근거 유지 | 테스트를 고치며 여러 번 실패하는 것은 정상이다. 같은 자리에서 맴돌 때만 방향을 바꾸라고 알리고, 요구사항마다 확인한 근거를 끝까지 남긴다. |
 
 ### 피에리아 (Behavior) — `module`
 
-Behavior engine over Icarus: persona, turn evidence, outreach and pacing, learned habits. Core links Moirai and Cradle
+이카루스 위의 행동 엔진. 페르소나, 턴별 근거, 먼저 말 걸기와 빈도, 학습된 습관을 맡는다. 모이라이·크래들과는 코어가 이어 준다
 
 - **Live paths:** `crates/behavior/`
 
@@ -80,9 +80,9 @@ Behavior engine over Icarus: persona, turn evidence, outreach and pacing, learne
 | --- | --- | --- | --- | --- | --- | --- |
 | `pieria/role-prompt-assembly` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 턴별 컨텍스트 조립 · 근거 선별과 전달 확인 | 긴 대화에서도 방금 고친 수치와 오늘 약속한 보고를 먼저 챙긴다. 이번 답에 담지 못한 기억은 다음 질문에 필요하면 다시 고를 수 있다. |
 | `pieria/harness-instruction-layers` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 하네스 지시 5계층 · 라르낙스 절차와 작업 키트로 KV 캐시 접두부 고정 | 상담 봇에는 개발 지시가 없다. 개발 도우미가 계획 모드로 바꾸고 새 작업 절차를 읽어도 모델에 보내는 고정 지시와 도구 목록은 한 바이트도 바뀌지 않는다. |
-| `pieria/online-action-selection` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | Direct replies, scoped judgment and three-stage outreach | 여러 에이전트가 동시에 안부를 건네려 해도 약속한 보고는 제때 도착한다. 새 기회를 찾으면 원본을 건드리지 않고 확인한 근거와 임시 초안을 보여 준다. |
+| `pieria/online-action-selection` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 직접 답변 · 범위를 좁힌 판정 · 3단계 먼저 말 걸기 | 여러 에이전트가 동시에 안부를 건네려 해도 약속한 보고는 제때 도착한다. 새 기회를 찾으면 원본을 건드리지 않고 확인한 근거와 임시 초안을 보여 준다. |
 | `pieria/behavior-adaptation` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 정정 학습 · 적용 범위와 담당 인격·실행 워커 분리 | 정산표 양식을 한 번 고치면 그 표만 바뀐다. 다른 정산에서도 같은 수정이 반복되면 승인을 받아 다음 정산에 적용한다. 워커에게는 사적인 대화를 넘기지 않는다. |
-| `pieria/public-persona-benchmark` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | Pieria on public dialogue, persona and proactive suites | A user corrected an agent several turns ago. With Pieria on, it keeps its persona, follows the correction and speaks first only when useful. |
+| `pieria/public-persona-benchmark` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공개 대화·페르소나·먼저 말 걸기 벤치로 피에리아 평가 | 사용자가 몇 턴 전에 에이전트를 바로잡았다. 피에리아를 켜면 페르소나를 유지하고 정정을 따르며, 도움이 될 때만 먼저 말한다. |
 | `pieria/irreplaceable-role` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 피에리아만의 대체 불가능한 역할 재정의 | 같은 정정을 몇 번 받으면 승인된 습관으로 익히고, 약속이나 마감이 있을 때만 먼저 말을 건다. 확신이 없으면 조용히 있는다. |
 
 ### 모이라이 (Cognition) — `module`
@@ -112,7 +112,7 @@ Behavior engine over Icarus: persona, turn evidence, outreach and pacing, learne
 | --- | --- | --- | --- | --- | --- | --- |
 | `cradle/people-autonomous-life` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | People식 자율 일상 · 복귀 후 대화 연결 | 자리를 비운 사이 에이전트가 스스로 일하고 누군가를 만나며, 돌아왔을 때 자연스럽게 이야기하되 월드를 꺼도 업무와 기억은 그대로 돌아간다. |
 | `cradle/risuai-turn-order` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | RisuAI식 그룹 발언 순서 · 화자 선택 안전성 | 여러 에이전트가 함께 있는 장면에서 호명과 발언 확률에 따라 자연스럽게 다음 화자를 고르고, 직전 화자만 남거나 전원이 빠져도 깨지지 않는다. |
-| `cradle/public-social-benchmark` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | Cradle on public social and identity benchmarks | Agents meet repeatedly while the user is away. Many episodes later they still pursue goals, remember each other and keep their identity. |
+| `cradle/public-social-benchmark` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공개 사회성·정체성 벤치로 크래들 평가 | 사용자가 없는 사이 에이전트들이 거듭 만난다. 많은 에피소드가 지난 뒤에도 목표를 좇고 서로를 기억하며 정체성을 유지한다. |
 | `cradle/light-world-and-cache-order` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 크래들 경량 월드와 캐시에 유리한 입력 순서 | 사용자가 자리를 비운 사이 인물들은 싼 모델로 하루를 보낸다. 돌아오면 자연스럽게 이야기를 잇고 매 턴 같은 설명을 새로 계산하지 않는다. |
 
 ### 므네모시네 (Storage) — `module`
@@ -124,8 +124,8 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
 | `mnemosyne/pg-single-backup` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 단일 Postgres 보관 · 동시점 복원 · 철회 부활 금지 | DB·벡터·대용량 파일을 한 시점으로 백업·복원하되, 이미 철회된 내용이 옛 백업을 덮어씌우며 다시 살아나지 않게 막는다. |
-| `mnemosyne/product-db-schema-extension` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | Product-owned PostgreSQL schemas | LINA adds a channel table in its own repository. Restoring an older backup keeps withdrawn messages hidden. |
-| `mnemosyne/local-git-forge` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | Local Git Forge and point-in-time restore | Two agents review changes offline in separate worktrees. After a crash, Mnemosyne restores the database, Git and large files to one point. |
+| `mnemosyne/product-db-schema-extension` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 제품이 소유하는 PostgreSQL 스키마 | LINA가 자기 저장소에서 채널 테이블을 추가한다. 이전 백업을 복원해도 철회한 메시지는 계속 숨겨진다. |
+| `mnemosyne/local-git-forge` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 로컬 Git Forge와 특정 시점 복원 | 두 에이전트가 오프라인에서 각자의 워크트리로 변경을 검토한다. 장애가 나면 므네모시네가 데이터베이스, Git, 대용량 파일을 같은 시점으로 복원한다. |
 
 ### 라르낙스 (Method) — `module`
 
@@ -149,9 +149,9 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | --- | --- | --- | --- | --- | --- | --- |
 | `riya/core-routed-gateway` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 코어 지정 모델 게이트웨이 · 사용량 영수증 | 게이트웨이는 모델이나 계정을 스스로 고르지 않고 코어가 지정한 경로로만 호출을 전달하며, 응답과 정확한 사용량 영수증을 돌려준다. |
 | `riya/official-subscription-lanes` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공식 구독 모델 연동 · Claude Agent SDK · 크로스 기기 인증 | 0.0.1부터 Claude·ChatGPT·Grok 공식 구독을 비위장 Rust 경로로 붙이고 Google은 API로 유지하며, 한 컴퓨터 현지 인증과 LINA 원격 위임을 분리한다. |
-| `riya/empirical-capability-probe` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | Empirical capability probe and local registry | A user registers a model once. RIYA tries each option live, keeps what really worked and refuses the rest before sending. |
-| `riya/multimodal-auxiliary-lanes` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | Unified embed, rerank, decision and image lanes | A product embeds and reranks recall, asks a decision model and edits a masked image through one RIYA sign-in and one budget. |
-| `riya/product-neutral-ui-adapter` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | Role-agnostic provider and model adapter | One product hides model settings and pins its models. Another shows them all. Both use the same RIYA adapter unchanged. |
+| `riya/empirical-capability-probe` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 모델 기능 실측 점검과 로컬 등록부 | 사용자가 모델을 한 번 등록한다. RIYA가 옵션을 하나씩 실제로 시험해 정말 동작한 것만 남기고 나머지는 보내기 전에 거절한다. |
+| `riya/multimodal-auxiliary-lanes` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | embed·rerank·decision·image 통합 레인 | 제품이 하나의 RIYA 로그인과 예산으로 회상을 임베딩·재정렬하고, 판정 모델에 묻고, 마스크를 씌운 이미지를 편집한다. |
+| `riya/product-neutral-ui-adapter` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 역할을 정하지 않는 공급자·모델 어댑터 | 한 제품은 모델 설정을 숨기고 모델을 고정한다. 다른 제품은 모두 보여 준다. 둘 다 같은 RIYA 어댑터를 수정 없이 쓴다. |
 
 ### 횡단 개념 · 원칙 (Platform Pillars) — `pillar`
 

@@ -87,6 +87,11 @@ impl Memory {
 /// The host supplies a prepared snapshot for this character. A pending snapshot
 /// misses this scene. No background job or lock lives in the simulation.
 pub trait Memories: Send + Sync {
+    /// Called once when a scene with these characters begins, before anyone is recalled, and
+    /// waited for. This is the place to read a snapshot anew. The host bounds the time.
+    fn prepare<'a>(&'a self, _characters: &'a [Owner]) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
     fn recall<'a>(
         &'a self,
         character: &'a Owner,
@@ -130,11 +135,19 @@ impl Keepsakes {
         if let Some(brought) = kept {
             return Ok(brought);
         }
+        let character = |agent: &AgentId| {
+            Owner::new(world.product(), world.person(), agent)
+                .ok_or_else(|| WorkerError("invalid character".into()))
+        };
+        let characters: Vec<_> = scene
+            .agents
+            .iter()
+            .map(character)
+            .collect::<Result<_, _>>()?;
+        memories.prepare(&characters).await;
         let mut brought = Vec::new();
-        for agent in &scene.agents {
-            let character = Owner::new(world.product(), world.person(), agent)
-                .ok_or_else(|| WorkerError("invalid character".into()))?;
-            let mut recall = memories.recall(&character, at);
+        for (agent, character) in scene.agents.iter().zip(&characters) {
+            let mut recall = memories.recall(character, at);
             let answer =
                 std::future::poll_fn(|cx| std::task::Poll::Ready(recall.as_mut().poll(cx))).await;
             if let std::task::Poll::Ready(Ok(Some(memory))) = answer

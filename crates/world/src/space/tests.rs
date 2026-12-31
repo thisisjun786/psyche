@@ -900,14 +900,32 @@ fn a_planned_meeting_hears_its_people_once_and_tells_its_end_once() {
     assert_eq!(voices.ended.lock().unwrap()[1..], ended[..]);
 }
 
-/// Memories that count how often they were asked for.
-struct Counted(Mutex<Vec<String>>);
+/// Memories that count how often they were asked for. Like a remote store, they need a moment
+/// to be read.
+struct Counted(Mutex<Vec<String>>, AtomicU64);
 impl crate::Memories for Counted {
+    fn prepare<'a>(&'a self, characters: &'a [Owner]) -> BoxFuture<'a, ()> {
+        assert_eq!(characters.len(), 2);
+        let mut waited = false;
+        Box::pin(std::future::poll_fn(move |cx| {
+            if std::mem::replace(&mut waited, true) {
+                self.1.fetch_add(1, Ordering::SeqCst);
+                return std::task::Poll::Ready(());
+            }
+            cx.waker().wake_by_ref();
+            std::task::Poll::Pending
+        }))
+    }
     fn recall<'a>(
         &'a self,
         character: &'a Owner,
         _: At,
     ) -> BoxFuture<'a, Result<Option<crate::Memory>, WorkerError>> {
+        assert_eq!(
+            self.1.load(Ordering::SeqCst),
+            1,
+            "read before anyone is recalled"
+        );
         self.0.lock().unwrap().push(character.agent().into());
         Box::pin(async {
             Ok(Some(crate::Memory {
@@ -949,7 +967,7 @@ fn a_talk_reads_voices_and_memories_once_and_drops_what_is_forgotten_meanwhile()
     block(seat.commit(claim, vec![tick.proposal])).unwrap();
 
     let voices = Told::new(&[("reed", "Records tides."), ("kite", "Draws maps.")]);
-    let memories = Arc::new(Counted(Mutex::default()));
+    let memories = Arc::new(Counted(Mutex::default(), AtomicU64::new(0)));
     let living = Living::new(setting, Arc::new(seat.clone()))
         .unwrap()
         .with_voices(voices.clone() as Arc<dyn Voices>)

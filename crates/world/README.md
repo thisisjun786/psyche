@@ -164,7 +164,7 @@ the language of the character material.
 
 `Memories` supplies an optional prepared snapshot per participant. Empty, failed
 or pending snapshots leave the step usable. A snapshot holds at most 512 bytes
-and names every source it rests on. It is read once for a scene. If one of them is withdrawn, the whole
+and names every source it rests on. It is recalled once for a scene, after `Memories::prepare`, which may wait for a store. If one of them is withdrawn, the whole
 snapshot stays out of the step. Build it with `Memory::gather`, which takes
 whole statements in your order while they fit. It leaves out those that say
 they are secret and those with a credential, an address, a long number or a

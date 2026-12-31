@@ -85,20 +85,23 @@ impl Memories for Recollection {
     }
 }
 
-/// The same, read anew whenever a scene asks. A scene asks once, when it begins.
+/// The same, read anew when a scene with the agent begins.
 pub(crate) struct Fresh(pub Arc<Recollection>);
 
 impl Memories for Fresh {
+    fn prepare<'a>(&'a self, characters: &'a [Owner]) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if characters.contains(&self.0.owner) {
+                self.0.refresh(&Cancel::default()).await;
+            }
+        })
+    }
+
     fn recall<'a>(
         &'a self,
         character: &'a Owner,
         at: At,
     ) -> BoxFuture<'a, Result<Option<Memory>, WorkerError>> {
-        Box::pin(async move {
-            if *character == self.0.owner {
-                self.0.refresh(&Cancel::default()).await;
-            }
-            self.0.recall(character, at).await
-        })
+        self.0.recall(character, at)
     }
 }

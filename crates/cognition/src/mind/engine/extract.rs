@@ -138,6 +138,15 @@ impl Coverage {
     }
 }
 
+/// The filter that divided a conversation, from the rest of a step key. Keys
+/// of single lines and redraws hold for every filter.
+fn divided_by(key: &str) -> Option<ExtractSourceFilter> {
+    match key.split('/').next()? {
+        "batch" | "leaf" | "after" => Some(ExtractSourceFilter::All),
+        name => name.parse().ok(),
+    }
+}
+
 impl Engine {
     fn model<'a>(&'a self, owner: &'a Owner) -> Model<'a> {
         Model {
@@ -194,12 +203,22 @@ impl Engine {
                     .filter_map(|l| talk.groups.get(&l.place).map(|(group, _)| *group))
                     .collect::<Vec<_>>()
             };
-            // Another filter divides the same lines differently, so its ordinals
-            // must not settle these. Its coverage below still does.
-            let sources = match self.sources {
+            // Another filter divides the same lines differently. Neither its
+            // ordinals nor ours from before its last step fit the lines left
+            // now. Keyed apart, both count only through their coverage below.
+            let mut sources = match self.sources {
                 ExtractSourceFilter::All => String::new(),
                 other => format!("{}/", other.name()),
             };
+            let other = ledger.forms.get(&id).into_iter().flatten().rev();
+            let other = other.map(|&i| &ledger.rows[i]).find(|row| {
+                parts(&row.key)
+                    .and_then(|(_, key)| divided_by(key.strip_prefix(&prefix)?))
+                    .is_some_and(|filter| filter != self.sources)
+            });
+            if let Some(row) = other {
+                sources.push_str(&format!("after/{}/", row.seq));
+            }
             let batch = if talk.groups.is_empty() {
                 format!("{prefix}{sources}batch/{}/", ledger.withdrawal)
             } else {

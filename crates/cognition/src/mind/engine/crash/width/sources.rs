@@ -281,6 +281,58 @@ fn changing_the_filter_midway_neither_skips_nor_repeats_a_line() {
 }
 
 #[test]
+fn returning_to_a_filter_does_not_reuse_the_receipt_of_another_division() {
+    let (_dir, seat) = started();
+    // A reply too long for one request ends the first division after one line.
+    let lines = (0..600)
+        .map(|n| match n {
+            1 => What::Said {
+                by: By::Agent,
+                text: "x".repeat(90_000),
+            },
+            _ => What::Said {
+                by: By::Person,
+                text: format!("Box {n} holds {n} marbles."),
+            },
+        })
+        .collect();
+    let talk = talk(lines);
+    let step = |filter| {
+        let engine = worker(&seat, &talk, filter, "alpha");
+        let (step, run) = forms(&engine, 1).pop()?;
+        let input: Value = serde_json::from_str(&run.input).unwrap();
+        let texts: Vec<_> = input["new"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["text"].as_str().unwrap().to_owned())
+            .collect();
+        let lease = lease(&seat, step, NOW);
+        let answer = Json(json!({"claims":[]}).to_string());
+        let asked = Asked {
+            run: &run,
+            answer: &answer,
+        };
+        let rows = engine.read(lease.step(), &[asked]).unwrap();
+        write(&seat, lease, rows);
+        Some(texts)
+    };
+    let mut seen = Vec::new();
+    for filter in [All, PersonAndActions, All, PersonAndActions, All] {
+        seen.extend(step(filter).unwrap_or_default());
+    }
+    while let Some(texts) = step(All) {
+        seen.extend(texts);
+    }
+    let boxes: Vec<_> = seen.iter().filter(|t| t.starts_with("Box ")).collect();
+    let expected: Vec<_> = (0..600)
+        .filter(|n| *n != 1)
+        .map(|n| format!("Box {n} holds {n} marbles."))
+        .collect();
+    assert_eq!(boxes, expected.iter().collect::<Vec<_>>());
+}
+
+#[test]
 fn a_long_reply_read_in_part_can_finish_under_another_filter() {
     let (_dir, seat) = started();
     let long = |by| What::Said {

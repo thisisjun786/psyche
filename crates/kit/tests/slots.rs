@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Jobs on one worker never meet, and a finished one leaves only what would
 //! otherwise be lost.
+use psys_contract::outbound::OutboundPolicy;
+use psys_kit::hands::slot_hands;
 use psys_kit::outbound::Outbound;
 use psys_kit::slots::{Finished, Keep, Slot, SlotError, Slots};
+use psys_permission::{Decision, Gate, Rules};
+use psys_record::{Session, Sessions};
+use psys_tools::catalog::WORKER_HELLO;
+use psys_types::{Act, Call, Kind, Owner, RunId, SessionKey};
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Duration;
 
 fn open(root: &Path, max: u32) -> Slots {
@@ -337,4 +344,88 @@ fn one_folder_serves_one_worker() {
     assert!(matches!(Slots::open(dir.path(), 1), Err(SlotError::InUse)));
     drop(slots);
     open(dir.path(), 1);
+}
+
+/// Any tool of any session may run.
+struct Allow;
+impl Rules for Allow {
+    fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
+        Some(true)
+    }
+}
+
+/// A worker that only writes down how it was started.
+fn worker(dir: &Path) -> PathBuf {
+    let path = dir.join("worker");
+    let text = format!(
+        r#"#!/bin/sh
+if [ "$1" = --outbound ]; then
+    gate="$2"
+    shift 2
+    [ $# = 0 ] && exit 0
+    GATE="$gate" exec "$@"
+fi
+/usr/bin/env > '{}'
+printf '%s\n' '{}' >&2
+"#,
+        dir.join("started").display(),
+        std::str::from_utf8(WORKER_HELLO).unwrap().trim()
+    );
+    // Another program writes it, so that no test running beside this one can
+    // hold it open while it starts.
+    let status = Command::new("/bin/sh")
+        .args(["-c", r#"printf %s "$1" > "$0" && chmod 700 "$0""#])
+        .arg(&path)
+        .arg(text)
+        .status();
+    assert!(status.unwrap().success());
+    path
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_in_a_slot_starts_its_tools_there_and_behind_its_gate() {
+    let dir = tempfile::tempdir().unwrap();
+    let slots = open(&dir.path().join("slots"), 1);
+    let slot = slots.acquire("survey").unwrap();
+    let worker = worker(dir.path());
+    let journals = dir.path().join("journals");
+    let key = SessionKey {
+        owner: Owner::new("harbor", "keeper", "captain").unwrap(),
+        name: "watch".into(),
+    };
+    let gate = Gate::new(Box::new(Allow));
+    let store = Sessions::at(&journals).create(&key).unwrap();
+    let mut session = Session::open(key.clone(), RunId(1), &gate, store)
+        .await
+        .unwrap();
+    let policies = [OutboundPolicy::Unrestricted, OutboundPolicy::DenyAll];
+    for (index, policy) in policies.into_iter().enumerate() {
+        let outbound = Arc::new(Outbound::open(&policy, worker.clone()).unwrap());
+        let hands = slot_hands(key.clone(), &slot, &journals, &worker, outbound).unwrap();
+        let call = Call {
+            act: Act {
+                id: index as u64,
+                rev: 1,
+                kind: Kind::Outward,
+            },
+            tool: "shell".into(),
+            args: r#"{"command":"true"}"#.into(),
+        };
+        let Decision::Allowed(token) = gate.decide(&key, session.run(), call, None) else {
+            panic!("refused");
+        };
+        let begun = session.begin(vec![token]).await.unwrap().pop().unwrap();
+        // The worker does nothing with the request, so only its start counts.
+        if let Ok((_, mut running)) = session.launch(&*hands, begun).await {
+            running.finish().await;
+        }
+        let started = fs::read_to_string(dir.path().join("started")).unwrap();
+        for (name, value) in slot.environment() {
+            let line = format!("{name}={}", value.to_str().unwrap());
+            assert!(started.lines().any(|had| had == line), "{line}\n{started}");
+        }
+        let gated = started.lines().any(|line| line == "GATE=none");
+        assert_eq!(gated, policy.restricts());
+        fs::remove_file(dir.path().join("started")).unwrap();
+    }
 }

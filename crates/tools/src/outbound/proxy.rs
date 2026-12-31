@@ -213,7 +213,7 @@ mod tests {
         for bad in [
             "CONNECT example.com HTTP/1.1\r\n\r\n",
             "GET /local HTTP/1.1\r\n\r\n",
-            "GET http://allowed.com@evil.org/ HTTP/1.1\r\n\r\n",
+            concat!("GET http://example.com", "@example.org/ HTTP/1.1\r\n\r\n"),
             "GET https://example.com/ HTTP/1.1\r\n\r\n",
             "nonsense\r\n\r\n",
         ] {

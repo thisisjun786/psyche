@@ -192,7 +192,9 @@ impl Calls {
         Self::read(subscription::variable)
     }
 
-    fn read(lookup: impl Fn(&str) -> Result<Option<String>, String>) -> Result<Self, String> {
+    pub(crate) fn read(
+        lookup: impl Fn(&str) -> Result<Option<String>, String>,
+    ) -> Result<Self, String> {
         let mut calls = Self::default();
         if let Some(raw) = lookup(SETTING)? {
             let table: Map<String, Value> = serde_json::from_str(&raw)

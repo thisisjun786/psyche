@@ -931,15 +931,14 @@ impl Bridge {
                 }
                 // The journal names the route, so that the session opens on it.
                 // Requests follow only once the change is recorded.
-                let from = self.switch.now().name();
-                let before = self.switch.enter(&route, &model);
                 self.via.set(route.name());
+                let before = self.switch.enter(route);
                 let change =
                     self.live
                         .change_model(format, model.clone(), effort.clone(), thinking);
                 if let Err(error) = change.await {
-                    self.via.set(from);
-                    self.switch.back(before);
+                    self.via.set(before.name());
+                    self.switch.enter(before);
                     return Err(error);
                 }
                 Event::ModelChanged {

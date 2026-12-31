@@ -531,6 +531,8 @@ struct Locked {
     addition_bytes: Option<usize>,
     /// The route of the model, stored on the envelope of each choice.
     via: switch::Via,
+    /// Set for a child session, which stays on the route it began on.
+    child: Option<Arc<switch::Switch>>,
 }
 
 impl Locked {
@@ -539,6 +541,7 @@ impl Locked {
             file: Arc::new(file),
             files,
             via: Default::default(),
+            child: None,
             addition_bytes: None,
         }
     }
@@ -658,7 +661,14 @@ fn load_cradle(
 
 impl Store for Locked {
     fn open(&self, key: SessionKey) -> BoxFuture<'_, Result<Opened, StoreError>> {
-        self.file.open(key)
+        Box::pin(async move {
+            let opened = self.file.open(key.clone()).await?;
+            if let Some(switch) = &self.child {
+                let recorded = switch::Via::recorded(&opened.lines);
+                self.via.set(switch.bind(&key, recorded));
+            }
+            Ok(opened)
+        })
     }
     fn append<'a>(
         &'a self,
@@ -1259,7 +1269,7 @@ impl Backend for App {
         let reach = reach(approvals);
         let addition_bytes = recorded_addition_bytes(journal.read())?;
         folder.files.restore(journal.read()).map_err(storage)?;
-        let vias = switch::Via::recorded(journal.read());
+        let via = switch::Via::recorded(journal.read());
         if index::parent(&items).is_some() {
             return Err(Failure::new(Exit::Session, "resume the parent session"));
         }
@@ -1284,7 +1294,7 @@ impl Backend for App {
         let (opening, routes, behavior, worker_opening, (kit_workers, kit)) = match fresh {
             Some(fresh) => fresh,
             None => {
-                let via = vias.last().and_then(|(_, via)| via.as_deref());
+                let via = via.as_ref().and_then(|(_, via)| via.as_deref());
                 prepare(&items, addition_bytes, via)?
             }
         };
@@ -1387,23 +1397,18 @@ impl Backend for App {
         let connections = Arc::new(switch::Switch::new(
             (calls.clone(), chosen),
             tiers.clone(),
-            &opening.model,
+            &opening,
             &affinity,
             windows.clone(),
             Box::new(wrap),
         ));
-        let earlier: Vec<_> = vias
-            .into_iter()
-            .map(|(model, via)| (model, via.as_deref().and_then(psys_model::Provider::parse)))
-            .collect();
-        connections.recall(&earlier, &opening);
         store.via.set(connections.now().name());
         let via = store.via.clone();
         let windows = {
             let connections = connections.clone();
-            windows.following(move |model| connections.serving(model).provider())
+            windows.following(move || connections.now().provider())
         };
-        let model = psys_runtime::Routes::model(connections.as_ref(), &opening.model);
+        let model = psys_runtime::Routes::model(connections.as_ref(), &key);
         let shift = options
             .world_at
             .map(|at| crate::cradle::Shift::to(At(at), Wall.now()))
@@ -1422,6 +1427,7 @@ impl Backend for App {
         } else {
             Cradle::default()
         };
+        let routes = connections.clone();
         let mut parts = Parts::new(model, gate, move |requested| {
             if requested == &parent {
                 return Ok(store.clone());
@@ -1436,7 +1442,10 @@ impl Backend for App {
                 other => other,
             };
             child
-                .map(|file| Locked::new(file, Default::default()))
+                .map(|file| Locked {
+                    child: Some(routes.clone()),
+                    ..Locked::new(file, Default::default())
+                })
                 .map_err(|e| StoreError::Unsure(e.to_string()))
         });
         parts.routes = Some(connections.clone());
@@ -1448,10 +1457,6 @@ impl Backend for App {
             }));
         }
         parts.context_window = windows.setting;
-        parts.known_window = Some({
-            let windows = windows.clone();
-            Arc::new(move |model: &str| windows.of(model))
-        });
         let worker = hands::hands(key.clone(), &opening.grant.folder, dir, reach)?;
         parts.child_hands = Some(hands::children(&opening.grant, dir, reach)?);
         parts.child_tools = hands::worker_tool;

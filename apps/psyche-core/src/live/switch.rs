@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The connections that one session can use, and which one answers now. A
-//! person can move the conversation to another provider between runs. Workers
-//! keep the model they opened with, so an earlier connection stays reachable.
+//! person can move the conversation to another provider between runs. A child
+//! session stays on the connection it began on, also after a restart.
 //!
 //! Engines keep the connection the session opened with. When the session opens
 //! again, they start on the one it moved to.
@@ -12,12 +12,13 @@ use crate::{
     windows::{self, Windows},
 };
 use psys_model::{Provider, Subscription};
+use psys_outlets::model::{Answering, Diagnostic, Model};
 use psys_runtime::{Routes, SummaryModel};
-use psys_types::{Format, Opening};
-use std::sync::RwLock;
+use psys_types::{Cancel, Format, ModelError, Opening, Request, SessionKey, Wire};
+use std::{collections::HashMap, sync::RwLock};
 
 /// Wraps a connection the way the runtime has to see it.
-type Wrap = dyn Fn(Arc<Gateway>) -> Arc<dyn psys_outlets::model::Model> + Send + Sync;
+type Wrap = dyn Fn(Arc<Gateway>) -> Arc<dyn Model> + Send + Sync;
 /// The name of a route in the journal, beside each change of the model.
 pub(super) const VIA: &str = "via";
 
@@ -26,7 +27,7 @@ pub(crate) struct Route {
     pub calls: Calls,
     pub gateway: Arc<Gateway>,
     tiers: Arc<tiers::Tiers>,
-    model: Arc<dyn psys_outlets::model::Model>,
+    model: Arc<dyn Model>,
     summary: SummaryModel,
 }
 
@@ -54,31 +55,13 @@ impl Route {
 }
 
 struct State {
+    /// Every connection that was opened.
     routes: Vec<Arc<Route>>,
-    /// Which route each model of this session was chosen on, the latest last.
-    names: Vec<(String, usize)>,
-    now: usize,
-}
-
-impl State {
-    /// Requests carry only the model's name. A name that nobody chose here,
-    /// as a host can set for a worker, goes to a provider that makes it.
-    fn serving(&self, model: &str) -> &Arc<Route> {
-        let chosen = self.names.iter().rev().find(|(name, _)| name == model);
-        let now = &self.routes[self.now];
-        if let Some((_, at)) = chosen {
-            return &self.routes[*at];
-        }
-        let makes = |route: &Arc<Route>| made_by(route.provider(), model);
-        if makes(now) {
-            return now;
-        }
-        self.routes
-            .iter()
-            .rev()
-            .find(|r| r.provider().is_some() && makes(r))
-            .unwrap_or(now)
-    }
+    /// The one that answers the conversation.
+    now: Arc<Route>,
+    /// Child sessions with the connection each one began on. `None` if it
+    /// cannot be opened again.
+    children: HashMap<SessionKey, Option<Arc<Route>>>,
 }
 
 /// Whether nothing speaks against this provider for a model of that name.
@@ -89,8 +72,32 @@ fn made_by(provider: Option<Provider>, model: &str) -> bool {
     windows::makers(model).is_none_or(|makers| makers.contains(&provider))
 }
 
-/// The state before a change, to go back to if it is not recorded.
-pub(crate) struct Before(Vec<(String, usize)>, usize);
+/// Answers a child whose own connection is gone. Another account must not get
+/// its work instead.
+struct Gone;
+
+impl Model for Gone {
+    fn wire(&self, _: &Request) -> Result<Wire, ModelError> {
+        Err(ModelError::Fatal(GONE.into()))
+    }
+
+    fn diagnostic(&self, error: &ModelError) -> Option<Diagnostic> {
+        matches!(error, ModelError::Fatal(why) if why == GONE).then_some(Diagnostic {
+            text: GONE,
+            resumes: None,
+        })
+    }
+
+    fn send<'a>(
+        &'a self,
+        _: &'a Wire,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
+        Box::pin(async { Err(ModelError::Fatal(GONE.into())) })
+    }
+}
+
+const GONE: &str = "The provider this agent began on is not available on this computer any more.";
 
 pub(crate) struct Switch {
     /// The settings of the environment, whatever answers now.
@@ -100,6 +107,8 @@ pub(crate) struct Switch {
     affinity: String,
     windows: Windows,
     wrap: Box<Wrap>,
+    /// Supplies the output limit for later connections.
+    opening: Opening,
     state: RwLock<State>,
 }
 
@@ -107,22 +116,24 @@ impl Switch {
     pub(super) fn new(
         (env, calls): (Calls, Calls),
         tiers: Arc<tiers::Tiers>,
-        model: &str,
+        opening: &Opening,
         affinity: &str,
         windows: Windows,
         wrap: Box<Wrap>,
     ) -> Self {
-        let first = Self::route(calls, tiers, model, &windows, &wrap);
+        let first = Self::route(calls, tiers, &opening.model, &windows, &wrap);
+        let first = Arc::new(first);
         Self {
             env,
             pinned: pinned(),
             affinity: affinity.into(),
             windows,
             wrap,
+            opening: opening.clone(),
             state: RwLock::new(State {
-                routes: vec![Arc::new(first)],
-                names: vec![(model.into(), 0)],
-                now: 0,
+                routes: vec![first.clone()],
+                now: first,
+                children: HashMap::new(),
             }),
         }
     }
@@ -158,13 +169,36 @@ impl Switch {
 
     /// The connection that answers the conversation.
     pub fn now(&self) -> Arc<Route> {
-        let state = self.state();
-        state.routes[state.now].clone()
+        self.state().now.clone()
     }
 
-    /// The connection that serves a model of this session.
-    pub fn serving(&self, model: &str) -> Arc<Route> {
-        self.state().serving(model).clone()
+    /// The connection of a session. Only a child can have lost its own.
+    fn of(&self, session: &SessionKey) -> Option<Arc<Route>> {
+        let state = self.state();
+        let child = state.children.get(session).cloned();
+        child.unwrap_or_else(|| Some(state.now.clone()))
+    }
+
+    /// Keep a child on the route its journal names, or for a new one on the
+    /// route in use. Returns the name to record.
+    pub fn bind(
+        &self,
+        child: &SessionKey,
+        recorded: Option<(String, Option<String>)>,
+    ) -> &'static str {
+        let now = self.now();
+        let route = match recorded {
+            Some((model, Some(via))) if !self.pinned && via != now.name() => {
+                let calls = self.named(&via);
+                calls
+                    .and_then(|calls| self.open(calls, &model, &self.opening))
+                    .ok()
+            }
+            _ => Some(now.clone()),
+        };
+        let name = route.as_ref().map_or(now.name(), |route| route.name());
+        self.change().children.insert(child.clone(), route);
+        name
     }
 
     pub fn pinned(&self) -> bool {
@@ -259,73 +293,50 @@ impl Switch {
                 crate::protocol::provider_title(here.name())
             ));
         }
-        let calls = if provider == GATEWAY {
+        Ok((self.open(self.named(&provider)?, &model, now)?, model))
+    }
+
+    /// The settings of a route by its name.
+    fn named(&self, route: &str) -> Result<Calls, String> {
+        if route == GATEWAY {
             let address = self.address().filter(|_| config::gateway().is_ok());
-            address
+            return Ok(address
                 .ok_or("no model gateway is configured. Set ICARUS_BASE_URL and ICARUS_API_KEY")?
-                .clone()
-        } else {
-            let provider = Provider::parse(&provider).ok_or("unknown provider")?;
-            let settings = subscription::settings(provider, subscription::variable)?;
-            self.through(settings)
-        };
-        Ok((self.open(calls, &model, now)?, model))
-    }
-
-    /// Answer the next requests for this model on this route.
-    pub fn enter(&self, route: &Arc<Route>, model: &str) -> Before {
-        let mut state = self.change();
-        let before = Before(state.names.clone(), state.now);
-        let at = state.routes.iter().position(|one| Arc::ptr_eq(one, route));
-        state.now = at.unwrap_or(state.now);
-        let now = state.now;
-        state.names.retain(|(name, _)| name != model);
-        state.names.push((model.into(), now));
-        before
-    }
-
-    pub fn back(&self, before: Before) {
-        let mut state = self.change();
-        (state.names, state.now) = (before.0, before.1);
-    }
-
-    /// Find the connections of earlier models again, for workers that began
-    /// on one. One that is gone fails only if it is asked for.
-    pub fn recall(&self, recorded: &[(String, Option<Provider>)], opening: &Opening) {
-        for (model, provider) in recorded {
-            if self.pinned || *model == opening.model {
-                continue;
-            }
-            let Some(provider) = *provider else { continue };
-            let settings = subscription::settings(provider, subscription::variable);
-            let route = settings.and_then(|s| self.open(self.through(s), model, opening));
-            let Ok(route) = route else { continue };
-            let mut state = self.change();
-            let at = state.routes.iter().position(|one| Arc::ptr_eq(one, &route));
-            state.names.retain(|(name, _)| name != model);
-            // The model in use stays the latest.
-            state
-                .names
-                .insert(0, (model.clone(), at.unwrap_or_default()));
+                .clone());
         }
+        let provider = Provider::parse(route).ok_or("unknown provider")?;
+        let settings = subscription::settings(provider, subscription::variable)?;
+        Ok(self.through(settings))
+    }
+
+    /// Answer the conversation on this route. Returns the one before, to go
+    /// back to if the change is not recorded.
+    pub fn enter(&self, route: Arc<Route>) -> Arc<Route> {
+        std::mem::replace(&mut self.change().now, route)
     }
 
     pub fn worker_model(self: &Arc<Self>) -> Arc<psys_runtime::ChildModel> {
         let switch = self.clone();
-        Arc::new(move |parent, worker| {
-            let tiers = switch.serving(&parent.model).tiers.clone();
-            tiers.worker_model()(parent, worker)
-        })
+        Arc::new(move |parent, worker| switch.now().tiers.worker_model()(parent, worker))
     }
 }
 
 impl Routes for Switch {
-    fn model(&self, name: &str) -> Arc<dyn psys_outlets::model::Model> {
-        self.state().serving(name).model.clone()
+    fn model(&self, session: &SessionKey) -> Arc<dyn Model> {
+        let route = self.of(session);
+        route.map_or_else(|| Arc::new(Gone) as _, |route| route.model.clone())
     }
 
-    fn summary(&self, name: &str) -> SummaryModel {
-        self.state().serving(name).summary.clone()
+    fn summary(&self, session: &SessionKey) -> SummaryModel {
+        self.of(session).map_or_else(
+            || SummaryModel::new(String::new(), Arc::new(Gone)),
+            |route| route.summary.clone(),
+        )
+    }
+
+    fn window(&self, session: &SessionKey, model: &str) -> Option<u64> {
+        let route = self.of(session)?;
+        self.windows.through(route.endpoint()).of(model)
     }
 }
 
@@ -397,8 +408,8 @@ impl Via {
         }
     }
 
-    /// Every model of a journal in order, with the route it was chosen on.
-    pub fn recorded(lines: &[Json]) -> Vec<(String, Option<String>)> {
+    /// The model a journal ends with, and the route it was chosen on.
+    pub fn recorded(lines: &[Json]) -> Option<(String, Option<String>)> {
         let marked = |line: &&Json| {
             let text = &line.0;
             text.contains(r#""model_changed""#) || text.contains(r#""opened""#)
@@ -412,6 +423,99 @@ impl Via {
                 line[VIA].as_str().map(str::to_owned),
             ))
         };
-        lines.iter().filter(marked).filter_map(read).collect()
+        lines.iter().rev().filter(marked).find_map(read)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn subscription(provider: Provider, folder: &Path) -> Subscription {
+        Subscription {
+            provider,
+            sign_ins: vec![psys_model::SignIn {
+                account: "work".into(),
+                directory: Some(folder.into()),
+                managed: false,
+            }],
+            pin: None,
+            order: vec![],
+            program: Some(std::env::current_exe().unwrap()),
+            state: None,
+            oauth: None,
+        }
+    }
+
+    #[test]
+    fn a_child_keeps_the_connection_it_began_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = |name: &str| SessionKey {
+            owner: psys_types::Owner::new("product", "person", "agent").unwrap(),
+            name: name.into(),
+        };
+        let opening = Opening {
+            // Both connections can serve a model of this name.
+            model: "shared".into(),
+            max_output: 1000,
+            affinity: key("talk"),
+            format: Format::Messages,
+            effort: String::new(),
+            thinking: None,
+            lane: Lane("chat".into()),
+            fixed: String::new(),
+            tail: String::new(),
+            tools: vec![],
+            shape: None,
+            parent: None,
+            grant: ChildGrant {
+                tools: vec![],
+                folder: ".".into(),
+                limits: Limits {
+                    turns: 2,
+                    retries: 1,
+                    deaths: 1,
+                    all_deaths: 1,
+                    ms: 1000,
+                },
+            },
+        };
+        let env = Calls::read(|_| Ok(None)).unwrap();
+        let env = env.through(subscription(Provider::ChatGpt, dir.path()));
+        let plan = env
+            .plan(Format::Responses, "shared", "", None, opening.max_output)
+            .unwrap();
+        let tiers = tiers::Tiers::open(dir.path(), &key("talk"), plan, "a")
+            .ok()
+            .unwrap();
+        let mut switch = Switch::new(
+            (env.clone(), env),
+            Arc::new(tiers),
+            &opening,
+            "a",
+            Windows::default(),
+            Box::new(|gateway| gateway),
+        );
+        switch.pinned = false;
+        let name =
+            |switch: &Switch, session: &str| switch.of(&key(session)).map(|route| route.name());
+        assert_eq!(switch.bind(&key("first"), None), "chatgpt");
+        let claude = switch.through(subscription(Provider::Claude, dir.path()));
+        let claude = switch.open(claude, "shared", &opening).unwrap();
+        let before = switch.enter(claude);
+        assert_eq!(name(&switch, "talk"), Some("claude"));
+        assert_eq!(name(&switch, "first"), Some("chatgpt"));
+        assert_eq!(switch.bind(&key("second"), None), "claude");
+        // A record from before routes were written names none.
+        let old = Some(("shared".to_owned(), None));
+        assert_eq!(switch.bind(&key("old"), old), "claude");
+        // Nobody else gets the work of a child whose connection is gone.
+        let gone = Some(("shared".to_owned(), Some("nobody".to_owned())));
+        switch.bind(&key("gone"), gone);
+        assert_eq!(name(&switch, "gone"), None);
+        assert_eq!(Routes::window(&switch, &key("gone"), "shared"), None);
+        switch.enter(before);
+        assert_eq!(name(&switch, "talk"), Some("chatgpt"));
+        assert_eq!(name(&switch, "second"), Some("claude"));
     }
 }

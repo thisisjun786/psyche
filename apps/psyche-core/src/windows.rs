@@ -115,11 +115,11 @@ fn known(model: &str, subscription: Option<Provider>) -> Option<u64> {
 pub(crate) struct Windows {
     pub setting: Option<u64>,
     subscription: Option<Provider>,
-    /// Which subscription serves a model now, where a session can change it.
+    /// Which subscription answers now, where a session can change it.
     serving: Option<Arc<Serving>>,
 }
 
-type Serving = dyn Fn(&str) -> Option<Provider> + Send + Sync;
+type Serving = dyn Fn() -> Option<Provider> + Send + Sync;
 
 impl Windows {
     pub fn from_env() -> Result<Self, String> {
@@ -158,7 +158,7 @@ impl Windows {
     /// Ask for the connection each time, since it can change.
     pub fn following(
         &self,
-        serving: impl Fn(&str) -> Option<Provider> + Send + Sync + 'static,
+        serving: impl Fn() -> Option<Provider> + Send + Sync + 'static,
     ) -> Self {
         Self {
             serving: Some(Arc::new(serving)),
@@ -169,7 +169,7 @@ impl Windows {
     pub fn of(&self, model: &str) -> Option<u64> {
         self.setting.or_else(|| {
             let serving = self.serving.as_ref();
-            known(model, serving.map_or(self.subscription, |ask| ask(model)))
+            known(model, serving.map_or(self.subscription, |ask| ask()))
         })
     }
 }

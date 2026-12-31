@@ -14,10 +14,16 @@ use rpc::Rpc;
 use serde_json::{Value, json};
 use std::{
     fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpListener,
     os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::Command,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
 };
 use support::Gateway;
 
@@ -315,4 +321,131 @@ fn an_antigravity_account_that_a_setting_names_is_found_without_its_token_file()
     assert!(!found(&[]));
     let named = r#"{"antigravity":[{"account":"work"}]}"#;
     assert!(found(&[("PSYCHE_SUBSCRIPTIONS", named)]));
+}
+
+/// A gateway whose conversation starts one agent in the background. It holds
+/// each request of the agent until the flag is set.
+struct Agency {
+    url: String,
+    /// Requests of the agent.
+    asked: Arc<AtomicU64>,
+    go: Arc<AtomicBool>,
+}
+
+impl Agency {
+    fn new() -> Self {
+        let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let one = Self {
+            url: format!("http://{}/v1", server.local_addr().unwrap()),
+            asked: Arc::default(),
+            go: Arc::default(),
+        };
+        let (asked, go) = (one.asked.clone(), one.go.clone());
+        let turns = Arc::new(AtomicU64::new(0));
+        std::thread::spawn(move || {
+            for stream in server.incoming().map_while(Result::ok) {
+                let (asked, go, turns) = (asked.clone(), go.clone(), turns.clone());
+                std::thread::spawn(move || {
+                    let mut input = BufReader::new(&stream);
+                    let mut length = 0;
+                    for line in input.by_ref().lines().map_while(Result::ok) {
+                        if line.is_empty() {
+                            break;
+                        }
+                        let (name, value) = line.split_once(':').unwrap_or_default();
+                        if name.eq_ignore_ascii_case("content-length") {
+                            length = value.trim().parse().unwrap();
+                        }
+                    }
+                    let mut body = vec![0; length];
+                    input.read_exact(&mut body).unwrap();
+                    let request: Value = serde_json::from_slice(&body).unwrap();
+                    // An agent has no agents of its own.
+                    let reply = if !request["tools"].to_string().contains(DELEGATE) {
+                        asked.fetch_add(1, Ordering::SeqCst);
+                        while !go.load(Ordering::SeqCst) {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        response("Seven jars.")
+                    } else if turns.fetch_add(1, Ordering::SeqCst) == 0 {
+                        let args = json!({"name":"counter","task":"Count the jars.",
+                            "background":true});
+                        let call = json!({"type":"function_call","call_id":"c1",
+                            "name":"delegate","arguments":args.to_string()});
+                        let event = json!({"type":"response.completed",
+                            "response":{"output":[call]}});
+                        format!("data: {event}\n\n")
+                    } else {
+                        response("The agent is counting.")
+                    };
+                    // A client that is gone does not matter here.
+                    let _ = write!(
+                        &stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{reply}",
+                        reply.len()
+                    );
+                });
+            }
+        });
+        one
+    }
+
+    fn settings(&self) -> [(&str, &str); 4] {
+        [
+            ("PSYCHE_PRESET", "coding"),
+            ("PSYCHE_FORMAT", "openai-responses"),
+            ("ICARUS_BASE_URL", &self.url),
+            ("ICARUS_API_KEY", "fixture-only"),
+        ]
+    }
+
+    /// Wait for a new request of the agent.
+    fn held(&self, before: u64) {
+        let started = Instant::now();
+        while self.asked.load(Ordering::SeqCst) <= before {
+            assert!(started.elapsed() < Duration::from_secs(15), "no request");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+const DELEGATE: &str = r#""delegate""#;
+
+#[test]
+fn a_working_agent_holds_the_provider_and_continues_on_it_after_a_restart() {
+    let home = Home::new(json!([said("Noted.")]), json!([]));
+    let agency = Agency::new();
+    let (mut rpc, _) = home.open_with("claude-opus-5-6", None, &agency.settings());
+    rpc.send(json!({"type":"prompt","id":fresh(),"text":"Have the jars counted."}));
+    rpc.until("accepted");
+    agency.held(0);
+    // The conversation cannot leave while an agent works in the background.
+    rpc.send(
+        json!({"type":"change_model","id":fresh(),"model":"claude-opus-5-6",
+        "provider":"claude"}),
+    );
+    let refused = rpc.until("error");
+    assert_eq!(refused["cause"], "A run is in progress.", "{refused}");
+    // A stopped program leaves the agent's request open.
+    drop(rpc);
+    let mut command = home.command();
+    command
+        .envs(agency.settings())
+        .args(["rpc", "--session", "talk"]);
+    let mut rpc = Rpc::spawn(&mut command);
+    rpc.until("ready");
+    rpc.until("status");
+    agency.held(1);
+    agency.go.store(true, Ordering::SeqCst);
+    let ended = rpc.until("child_ended");
+    assert_eq!(ended["outcome"], "done", "{ended}");
+    rpc.until("done");
+    assert!(home.requests("claude").is_empty());
+    // Now it can.
+    let moved = change(&mut rpc, "claude-opus-5-6", Some("claude"));
+    assert_eq!(moved["provider"], "claude");
+    turn(&mut rpc, "How many?");
+    let sent = home.requests("claude")[0]["messages"].to_string();
+    assert!(sent.contains("Seven jars."), "{sent}");
+    rpc.finish(0);
 }

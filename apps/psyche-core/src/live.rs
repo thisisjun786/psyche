@@ -1404,6 +1404,7 @@ impl Backend for App {
             hands::code_mode(&mut parts)?;
         }
         parts.classify = hands::classify;
+        parts.classify_call = Some(hands::classify_call);
         parts.child_model = Some(contexts.efforts(tiers.worker_model()));
         if self.bridge_scope.is_none() {
             parts.guards = Some(psys_runtime::WorkGuards {
@@ -1438,6 +1439,12 @@ impl Backend for App {
         // The engines start later. The tool finds them once they have.
         let status = Arc::new(crate::status::Status::default());
         let hands = contexts.wrap(crate::status::wrap(hands, status.clone()));
+        let hands = psys_kit::provider_auth::wrap(
+            hands,
+            db.clone(),
+            key.clone(),
+            Arc::new(crate::provider_auth::Accounts::new()),
+        );
         // A saved session's programs start in the folder it recorded.
         let external = if opening.grant.folder == folder.path {
             external

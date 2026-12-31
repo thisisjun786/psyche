@@ -65,6 +65,7 @@ for the person go through [`Report`](src/lib.rs) and hold no conversation text.
 | [`glance`](src/glance.rs) | Name what a tool call works on in a few words for a status line, such as `node --test` or the file it edits. It leaves out environment values and anything that could be a credential |
 | [`status`](src/status.rs) | Let the model read how the engines are when it is asked. The product describes the tool and answers it |
 | [`work_list`](src/work_list.rs) | Let the model keep a list of what a longer request still needs. Add `tool()` to the opening and pass `outstanding` to `Parts::unfinished`. Open items hold an answer at most twice and stay beside a summary. Without a list nothing is ever held |
+| [`provider_auth`](src/provider_auth.rs) | Let the model look at the person's provider sign-ins, and propose to sign in, sign out, pin or order them. The product implements `SignIns`. Every change needs the person's answer to that exact call, and no credential passes through |
 | [`seat`](src/seat.rs) | `CoreSeat`, the storage that all of the above share |
 | [`seat_test`](src/seat_test.rs) | Hide a seat's concrete type to test a core against the interface alone |
 
@@ -99,7 +100,7 @@ Any product can start local workers without Psyche Core. [One test](tests/worker
 assembles them from the crates under `crates/` alone.
 
 1. Add `children::delegate_tool()` to the parent's tools and `delegate` to its
-   grant. Set `Parts::child_hands`, `child_tools` and `classify` from `hands`
+   grant. Set `Parts::child_hands`, `child_tools`, `classify` and `classify_call` from `hands`
    and `children`.
 2. The model calls `delegate` with a `WorkerSpec`: a name and task, then an
    optional role, folder, mode, tools, model and effort. The grant is the

@@ -319,6 +319,57 @@ fn only_a_deliberate_choice_reaches_the_real_core_and_the_terminal_is_restored()
     assert_eq!(tcgetattr(&slave).unwrap().local_modes, before);
 }
 
+#[test]
+fn signing_in_and_out_keeps_the_screen_and_sends_nothing_to_the_model() {
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    fs::create_dir(&work).unwrap();
+    // It paints and asks for a terminal, as an official client can.
+    let client = root.path().join("claude");
+    fs::write(
+        &client,
+        "#!/bin/sh\ncase $2 in\nlogin)\n  printf '\\033[2J\\033[1mOpen the page\\033[0m\\n'\n  stty sane </dev/tty 2>/dev/null &\n  \
+         echo '{\"claudeAiOauth\":{}}' >\"$CLAUDE_CONFIG_DIR/.credentials.json\" ;;\n\
+         logout) rm \"$CLAUDE_CONFIG_DIR/.credentials.json\" ;;\nesac\n",
+    )
+    .unwrap();
+    fs::set_permissions(&client, fs::Permissions::from_mode(0o755)).unwrap();
+    let gateway = support::Gateway::new(vec![]);
+    let mut command = support::binary();
+    command
+        .env_remove("PSYCHE_PRESET")
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("PSYCHE_CLAUDE_CLI", &client);
+    let (mut master, slave, before, mut child) =
+        attach(command, &work, root.path(), &gateway.base_url());
+    let mut until = reader(master.try_clone().unwrap());
+    until(IDLE);
+    let raw = tcgetattr(&slave).unwrap().local_modes;
+    master.write_all(b"/login claude my work\r").unwrap();
+    until("Open the page");
+    until("Remembered the account my work.");
+    until("The sign-in is complete.");
+    master.write_all(b"/accounts\r").unwrap();
+    until("Sign-ins and stored keys");
+    until("claude  my work");
+    master.write_all(b"/accounts pin claude my work\r").unwrap();
+    until("Pinned claude to my work.");
+    master
+        .write_all(b"/accounts order claude \"my work\"\r")
+        .unwrap();
+    until("The order for claude is my work.");
+    master.write_all(b"/logout claude my work\r").unwrap();
+    until("Signed out of claude (account: my work).");
+    assert_eq!(tcgetattr(&slave).unwrap().local_modes, raw);
+    master.write_all(b"/login sk-private-marker\r").unwrap();
+    until("For an API key, run psyche key set NAME");
+    assert!(gateway.requests().is_empty());
+    master.write_all(b"\x03").unwrap();
+    until("\x1b[?1049l");
+    assert!(child.wait().unwrap().success());
+    assert_eq!(tcgetattr(&slave).unwrap().local_modes, before);
+}
+
 /// `psyche` in `folder` with only the settings of the scripted gateway.
 fn start(
     root: &Path,

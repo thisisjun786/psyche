@@ -121,6 +121,16 @@ impl Entry {
         format!("RIYA_KEYCHAIN:{}/{}", self.service, self.account)
     }
 
+    /// The name that [`Self::parse`] reads. It is not secret.
+    #[must_use]
+    pub fn name(&self) -> String {
+        if self.service == SERVICE {
+            self.account.clone()
+        } else {
+            format!("{}/{}", self.service, self.account)
+        }
+    }
+
     /// The key itself, for the host to mask and RIYA to send. Never log it,
     /// record it or pass it to another process.
     ///

@@ -14,6 +14,7 @@ mod codex;
 mod document;
 pub(in crate::live) mod grok;
 mod process;
+mod signing;
 pub(in crate::live) mod slots;
 mod turn;
 mod unfinished;
@@ -33,6 +34,7 @@ use psys_outlets::{
     thinking::Protocol,
 };
 use psys_types::{At, ModelError, Piece, Stop, Usage};
+pub use signing::{ClientLogin, ClientStep};
 pub use slots::Standing;
 use slots::{Ask, Slots};
 pub(in crate::live) use slots::{Halt, Slot};
@@ -275,6 +277,13 @@ impl SignIn {
 trait Harness: Send + Sync {
     fn program(&self, chosen: Option<&std::path::Path>) -> Result<PathBuf, ModelError>;
     fn login(&self, program: &std::path::Path, directory: Option<&std::path::Path>) -> Command;
+    /// The client's own sign-out. It forgets the sign-in of this folder only.
+    /// `None` if the client cannot sign out of this folder alone.
+    fn logout(
+        &self,
+        program: &std::path::Path,
+        directory: Option<&std::path::Path>,
+    ) -> Option<Command>;
     /// Report the room a sign-in has left without a model request.
     fn measure<'a>(
         &'a self,

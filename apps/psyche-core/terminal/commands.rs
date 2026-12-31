@@ -4,6 +4,7 @@
 //! does nothing.
 use crate::{sessions::Recent, transcript::Entry};
 use psys::protocol::SkillView;
+use psys_model::Provider;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum When {
@@ -126,6 +127,14 @@ pub const GROUPS: &[(&str, &[Command])] = &[
             command("/skills", "", "List the skills", Always),
             command("/skill", "NAME", "Give the model a skill", Idle),
             command("/map", "[ACTION]", "Show the design map", Always),
+        ],
+    ),
+    (
+        "Accounts",
+        &[
+            command("/accounts", "[ACTION]", "Show sign-ins and keys", Always),
+            command("/login", "PROVIDER [ACCOUNT]", "Sign in to one", Always),
+            command("/logout", "PROVIDER [ACCOUNT]", "Sign out of one", Idle),
         ],
     ),
     (
@@ -285,6 +294,17 @@ fn names(typed: &str, running: bool) -> Choices {
     }
 }
 
+fn about(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Claude => "Claude through its own client",
+        Provider::ChatGpt => "ChatGPT directly",
+        Provider::Codex => "ChatGPT through the Codex client",
+        Provider::Grok => "Grok through its own client",
+        Provider::Antigravity => "Antigravity, from a terminal",
+        Provider::GrokDirect => "Grok directly, with your own client ID",
+    }
+}
+
 fn arguments(name: &str, typed: &str, known: &Known) -> Choices {
     let Some(command) = find(name).filter(|command| command.available(known.running)) else {
         return Choices::default();
@@ -357,6 +377,23 @@ fn arguments(name: &str, typed: &str, known: &Known) -> Choices {
         ]
         .map(|(value, about)| word(value, about))
         .into(),
+        "/accounts" => vec![
+            more("pin", "PROVIDER ACCOUNT", "Start new conversations on it"),
+            more("unpin", "PROVIDER", "Pin none"),
+            more("order", "PROVIDER [ACCOUNT...]", "Which come first"),
+        ],
+        "/login" | "/logout" => {
+            let provider = |provider: Provider| Choice {
+                hint: "[ACCOUNT]".into(),
+                more: true,
+                ..word(provider.name(), about(provider))
+            };
+            let mut rows: Vec<_> = Provider::ALL.map(provider).into();
+            if command.name == "/logout" {
+                rows.push(word("--all", "Every sign-in that Psyche keeps itself"));
+            }
+            rows
+        }
         _ => vec![],
     };
     if command.name != "/resume" {
@@ -474,6 +511,17 @@ mod tests {
         assert_eq!(fills("/open plum"), ["/open s1"]);
         assert_eq!(fills("/skill t"), ["/skill tdd"]);
         assert_eq!(fills("/effort h"), ["/effort high"]);
+        assert_eq!(
+            fills("/login "),
+            Provider::ALL.map(|p| format!("/login {}", p.name()))
+        );
+        assert_eq!(
+            fills("/login c"),
+            ["claude", "chatgpt", "codex"].map(|p| format!("/login {p}"))
+        );
+        assert_eq!(fills("/logout grok-d"), ["/logout grok-direct"]);
+        assert_eq!(fills("/logout -"), ["/logout --all"]);
+        assert_eq!(fills("/accounts p"), ["/accounts pin"]);
         assert!(choices("/resume ", &known).picks);
         // A bare Enter must not pick what nobody chose.
         for text in ["/plan ", "/effort ", "/open s1"] {

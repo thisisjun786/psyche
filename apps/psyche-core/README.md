@@ -731,6 +731,22 @@ A program gets no further permission. Each of its calls follows the rules above,
 one that would ask you is refused, so the model has to make it directly. Plan mode
 still allows only reads.
 
+### Sign-ins from a conversation
+
+The main agent can look at your subscriptions and stored keys with
+`provider_auth`, sign in to one, sign out of it, or choose which account new
+conversations use. Looking asks nothing and contacts no provider. Every change
+asks you first, each time, whatever `PSYCHE_APPROVALS` says. `--allow` never
+grants one, plan mode refuses it, and a child does not have the tool.
+
+A sign-in gives the agent only a link and a one-time code to show you, then waits
+in the background for up to 15 minutes while the session is open. No token or key
+reaches the model or the journal. For a provider with an API key, the agent
+points you to `psyche key set NAME` in a terminal. Never type a key into a
+conversation, because the conversation is recorded. In the full screen, `/login`,
+`/logout` and `/accounts` do the same without the agent. See
+[use a subscription](../../model-gateway/README.md#use-a-subscription).
+
 ### Delegation and the sandbox
 
 In a new session the model can `delegate` a named task. Each child

@@ -64,6 +64,17 @@ pub fn classify(name: &str) -> Kind {
     }
 }
 
+/// The kind of one call. Only [`provider_auth`](crate::provider_auth) both
+/// reads and acts, so its arguments decide. By name alone it acts.
+#[must_use]
+pub fn classify_call(name: &str, args: &str) -> Kind {
+    if name == crate::provider_auth::TOOL {
+        crate::provider_auth::kind(args)
+    } else {
+        classify(name)
+    }
+}
+
 /// Whether swapping each pair of this `edit` gives an inverse the worker could
 /// accept, judged without reading the file. Any other tool counts as
 /// irreversible, and so does a retry that may have already run.
@@ -147,6 +158,8 @@ impl Rules for Policy {
                 .is_none_or(|tools| tools.contains(&call.tool))
             && self.parent.as_ref().is_some_and(|parent| {
                 key.owner == parent.owner
+                    // Every change to a sign-in needs an answer of its own.
+                    && call.tool != crate::provider_auth::TOOL
                     && (key == parent || worker_tool(&call.tool))
                     && classify(&call.tool) == Kind::Outward
                     && call.act.kind == Kind::Outward
@@ -161,7 +174,7 @@ impl Rules for Policy {
             .tools
             .as_ref()
             .is_some_and(|tools| !tools.contains(&call.tool))
-            || call.act.kind != classify(&call.tool)
+            || call.act.kind != classify_call(&call.tool, &call.args)
             || (self.plan.on() && call.act.kind != Kind::Read && !program)
         {
             return Some(false);

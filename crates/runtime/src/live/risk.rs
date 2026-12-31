@@ -90,7 +90,12 @@ fn target(tool: &str, args: &str) -> (String, Option<serde_json::Value>) {
         && let Some(call) = &mut args
         && let Some(name) = call["name"].as_str().map(str::to_owned)
     {
-        return (name, call.get_mut("arguments").map(serde_json::Value::take));
+        let args = call.get_mut("arguments").map(serde_json::Value::take);
+        // Some models send the object as text, which the tool takes as well.
+        return match args.as_ref().and_then(|args| args.as_str()) {
+            Some(text) => (name, serde_json::from_str(text).ok()),
+            None => (name, args),
+        };
     }
     (tool.into(), args)
 }
@@ -220,24 +225,7 @@ fn same_arguments(
         // Erasure can replace just part of a delegated message.
         return task.contains(psys_record::WITHDRAWN) || new.get("task") == old.get("task");
     }
-    same_value(old, new)
-}
-
-// Some models send an object inside the arguments as text, and a tool may take
-// both forms for one operation.
-fn same_value(old: &serde_json::Value, new: &serde_json::Value) -> bool {
-    use serde_json::Value::{Object, String};
-    match (old, new) {
-        (Object(old), Object(new)) => {
-            old.len() == new.len()
-                && (old.iter())
-                    .all(|(key, old)| new.get(key).is_some_and(|new| same_value(old, new)))
-        }
-        (String(text), object @ Object(_)) | (object @ Object(_), String(text)) => {
-            serde_json::from_str::<serde_json::Value>(text).is_ok_and(|value| value == *object)
-        }
-        _ => old == new,
-    }
+    old == new
 }
 
 #[test]
@@ -255,7 +243,13 @@ fn another_way_to_call_an_external_tool_does_not_hide_a_repeat() {
         let (named, args_now) = target(now, with);
         repeats((tool, args), &call, (&named, args_now.as_ref()))
     };
-    let ways = [("mail__send", own), (wrapper, wrapped), (wrapper, text)];
+    let spaced = r#"{"name":"mail__send","arguments":"{ \"to\": \"ada\", \"text\": \"hi\" }"}"#;
+    let ways = [
+        ("mail__send", own),
+        (wrapper, wrapped),
+        (wrapper, text),
+        (wrapper, spaced),
+    ];
     for prior in ways {
         for now in ways {
             assert!(same(prior, now), "{prior:?} {now:?}");

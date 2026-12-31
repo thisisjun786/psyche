@@ -217,6 +217,8 @@ pub(crate) fn drive_with_diagnostics<W: Write>(
                         let granted = !uncertain
                             && *proposed > opened_at
                             && started.as_ref() == Some(run)
+                            // A one-time command has nobody to ask about a sign-in.
+                            && tool != psys_kit::provider_auth::TOOL
                             && allow.iter().any(|name| {
                                 name == "all"
                                     || name == tool

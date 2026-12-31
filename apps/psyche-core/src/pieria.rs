@@ -694,6 +694,32 @@ mod tests {
     }
 
     #[test]
+    fn the_coding_opening_is_short_and_asks_for_no_permission_it_does_not_need() {
+        let product = Product::from(None, Preset::Coding).unwrap();
+        let tools = hands::tools(psys_tools::Access::Full);
+        let names = names(&tools);
+        // They took 4,813 and 5,110 characters before the repeats went.
+        for (goal, most) in [(false, 3_610), (true, 4_000)] {
+            let conduct = product.conduct(goal);
+            let fixed = product
+                .definition(conduct, &product.manner(conduct, false, false))
+                .compile_as(conduct, &names, &product.specialist(&names, goal).unwrap())
+                .unwrap();
+            let size = fixed.chars().count();
+            assert!(size <= most, "{size} of {most}: {fixed}");
+            // Work outside the folder and pushes run without a question (0010).
+            assert!(fixed.contains("also outside the folder"), "{fixed}");
+            for stale in [
+                "asking first",
+                "none unless stated",
+                "current project folder",
+            ] {
+                assert!(!fixed.contains(stale), "{stale}: {fixed}");
+            }
+        }
+    }
+
+    #[test]
     fn a_declared_conduct_wins_and_a_goal_is_still_work() {
         let coding = Product::from(None, Preset::Coding).unwrap();
         let mut product = companion();

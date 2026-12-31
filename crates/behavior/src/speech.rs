@@ -463,11 +463,11 @@ mod english {
             "in the future",
             "from this point on",
         ];
-        const ASKS: [&str; 34] = [
+        const ASKS: [&str; 35] = [
             "use ", "write ", "put ", "keep ", "answer ", "reply ", "call ", "say ", "speak ",
             "talk ", "give ", "show ", "add ", "include ", "format ", "start ", "end ", "avoid ",
             "leave ", "skip ", "stop ", "drop ", "be ", "don't ", "do not ", "always ", "never ",
-            "please ", "address ", "list ", "round ", "make ", "only ", "i want ",
+            "please ", "address ", "list ", "round ", "make ", "only ", "i want ", "treat ",
         ];
         let command = |text: &str| after(text.trim_matches([' ', ',']), &ASKS).is_some();
         let objection = sentence.strip_prefix("no, ");

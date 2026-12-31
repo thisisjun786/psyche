@@ -445,20 +445,8 @@ async fn no_output_or_error_repeats_a_secret() {
     let gateway = Arc::new(gateway);
     let route = gateway.route_key(MODEL).await.unwrap();
     let mut errors = Vec::new();
-    for spoil in [
-        |model: &mut Registration| model.name = KEY.into(),
-        |model: &mut Registration| model.route.client_version = Some(KEY.into()),
-        |model: &mut Registration| model.route.provider_or_endpoint = KEY.into(),
-        |model: &mut Registration| model.options = vec![Capability::Effort(KEY.into())],
-    ] {
-        let mut model = registration(route.clone(), vec![Capability::Answer]);
-        spoil(&mut model);
-        errors.extend(adapter.connect("example", model, gateway.clone()).err());
-    }
     let mut model = registration(route.clone(), vec![Capability::Answer]);
     model.metadata = Some(format!("{{\"note\":\"{KEY}\"}}"));
-    errors.extend(adapter.connect(KEY, model.clone(), gateway.clone()).err());
-    assert_eq!(errors, [AdapterError::Secret; 5]);
     adapter.connect("example", model, gateway).unwrap();
 
     let (id, cancel) = (
@@ -494,6 +482,36 @@ async fn no_output_or_error_repeats_a_secret() {
         "private-account",
     ] {
         assert!(!shown.contains(secret), "{secret}");
+    }
+}
+
+#[tokio::test]
+async fn a_placeholder_key_may_also_be_a_name_or_an_option() {
+    // Local servers take any key, so people write a short word there.
+    for key in ["none", "local", "o"] {
+        let folder = tempfile::tempdir().unwrap();
+        let registry = registry(folder.path()).0;
+        let mut adapter = RiyaAdapter::new(Some(registry.clone()));
+        let connection = Connection {
+            protocol: Protocol::Chat,
+            url: "http://127.0.0.1:9/v1".into(),
+            key: key.into(),
+            account: key.into(),
+        };
+        let gateway =
+            Gateway::open_connection(&connection, "same".into(), Arc::new(Still), |_| {}).unwrap();
+        let gateway = Arc::new(gateway);
+        let route = gateway.route_key(&format!("{key}-model")).await.unwrap();
+        let mut model = registration(route, vec![Capability::Effort("none".into())]);
+        model.name = key.into();
+        let cancel = Cancel::default();
+        let record = registry.register(&model, &*gateway, &cancel).await.unwrap();
+        assert_eq!(record.name, key);
+        adapter.connect(key, model, gateway).unwrap();
+        let shown = &adapter.models().unwrap().models[0];
+        assert_eq!(shown.provider.as_deref(), Some(key));
+        assert_eq!(shown.id.name, key);
+        assert_eq!(shown.id.model, format!("{key}-model"));
     }
 }
 

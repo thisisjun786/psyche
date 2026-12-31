@@ -12,7 +12,7 @@ mod route;
 mod state;
 mod text;
 
-use crate::{cli::Exit, config, program::Failure};
+use crate::{cli::Exit, config, program::Failure, signals};
 use api::{Backoff, Bot, Error, Update, User};
 use chat::Inbound;
 use psys_model::keychain::{Entry, KeychainError};
@@ -40,6 +40,20 @@ pub(crate) const ACCOUNT: &str = "telegram";
 const FLUSH: Duration = Duration::from_secs(5);
 const USAGE: &str =
     "use psyche telegram [--allow-user ID[,ID]] [--idle-minutes N] [--base-url URL]";
+
+pub(crate) const HELP: &str = "\
+Work on the current folder from Telegram
+Usage:
+  psyche telegram [--allow-user ID[,ID]] [--idle-minutes N] [--base-url URL]
+
+  --allow-user ID[,ID]   Numeric Telegram user IDs that may use the bot
+                         (repeatable, default: PSYCHE_TELEGRAM_ALLOW)
+  --idle-minutes N       Let go of a session after N quiet minutes (default: 10)
+  --base-url URL         Use another Bot API server
+  -h, --help             Show this help
+
+Store the bot token with psyche key set telegram, or set PSYCHE_TELEGRAM_TOKEN.
+";
 
 struct Options {
     allowed: BTreeSet<i64>,
@@ -166,23 +180,23 @@ pub fn execute(args: &[String]) -> Result<Exit, Failure> {
     ended
 }
 
-struct Signals([Signal; 3]);
+struct Signals([Signal; 2], Option<Signal>);
 
 impl Signals {
     fn new() -> io::Result<Self> {
-        Ok(Self([
+        let stops = [
             signal(SignalKind::interrupt())?,
             signal(SignalKind::terminate())?,
-            signal(SignalKind::hangup())?,
-        ]))
+        ];
+        Ok(Self(stops, signals::hangup()?))
     }
 
     async fn next(&mut self) -> Exit {
-        let [interrupt, terminate, hangup] = &mut self.0;
+        let Self([interrupt, terminate], hangup) = self;
         tokio::select! {
             _ = interrupt.recv() => Exit::Stopped,
             _ = terminate.recv() => Exit::Terminated,
-            _ = hangup.recv() => Exit::Terminated,
+            _ = signals::heard(hangup) => Exit::Terminated,
         }
     }
 }

@@ -6,10 +6,12 @@ use super::driver::Driver;
 use super::*;
 use command::Effect;
 use psys_loop::{Event as Input, State, Why};
-use psys_types::{Block, Entry, How as Outcome, Item, Seen, Stop};
+use psys_types::{Block, Entry, How as Outcome, Item, Kind, Seen, Stop};
+use repeats::{Call, Round};
 use std::collections::HashMap;
 
 mod command;
+mod repeats;
 
 /// The host names its tools. Neither function grants a permission.
 #[derive(Clone, Copy)]
@@ -25,7 +27,7 @@ pub struct WorkGuards {
     pub verify: bool,
 }
 
-/// Names no tools and asks for no check. Repeated failures are still noticed.
+/// Names no tools and asks for no check. Repetitions are still noticed.
 impl Default for WorkGuards {
     fn default() -> Self {
         Self {
@@ -45,17 +47,17 @@ const FAILURES: u32 = 3;
 const SPARE_TURNS: u64 = 4;
 
 #[derive(Default)]
-struct Progress {
+struct Progress<'a> {
     unchecked: bool,
     reminded: bool,
-    /// Rounds in a row in which a tool failed, and the last such round.
-    failing: HashMap<String, (u32, u64)>,
+    /// The settled calls since the last note about a repetition.
+    rounds: Vec<Round<'a>>,
 }
 
-impl Progress {
+impl<'a> Progress<'a> {
     /// `guards` also follows whether the work was checked. Without them no
     /// command is read, since only the end of a run needs that.
-    fn read(items: &[Item], run: RunId, guards: Option<&WorkGuards>) -> Self {
+    fn read(items: &'a [Item], run: RunId, guards: Option<&WorkGuards>) -> Self {
         let mut state = Self::default();
         let mut calls = HashMap::new();
         for item in items.iter().filter(|item| item.run == run) {
@@ -67,61 +69,52 @@ impl Progress {
                         }
                     }
                 }
-                Entry::ToolResult { id, how, .. } | Entry::LateTool { id, how, .. } => {
-                    if let Some((tool, args, round)) = calls.remove(id.as_str()) {
-                        state.settled(tool, args, round, *how, guards);
+                Entry::ToolResult { id, how, text, .. } | Entry::LateTool { id, how, text, .. } => {
+                    if let Some((tool, args, seq)) = calls.remove(id.as_str()) {
+                        state.settled(tool, args, *how, guards);
+                        let call = Call {
+                            tool,
+                            args,
+                            text,
+                            how: *how,
+                        };
+                        match state.rounds.last_mut().filter(|round| round.seq == seq) {
+                            Some(round) => round.calls.push(call),
+                            None => state.rounds.push(Round {
+                                seq,
+                                calls: vec![call],
+                            }),
+                        }
                     }
                 }
                 Entry::Note(name, _) if name == CHECK => state.reminded = true,
-                Entry::Note(name, _) if name == PIVOT => state.failing.clear(),
+                Entry::Note(name, _) if name == PIVOT => state.rounds.clear(),
+                // New words from the person can change what a retry means.
+                Entry::Words(_) => state.rounds.clear(),
                 _ => {}
             }
         }
         state
     }
 
-    fn settled(
-        &mut self,
-        tool: &str,
-        args: &str,
-        round: u64,
-        how: Outcome,
-        guards: Option<&WorkGuards>,
-    ) {
-        if how == Outcome::Done {
-            self.failing.remove(tool);
-            let Some(guards) = guards else { return };
-            if (guards.edits)(tool) {
-                self.unchecked = true;
-            } else if (guards.runs)(tool) {
-                match effect(args) {
-                    Effect::Look => {}
-                    Effect::Change => self.unchecked = true,
-                    // Only real evidence opens another cycle, so a model that
-                    // keeps editing without a check hears this once.
-                    Effect::Run => {
-                        self.unchecked = false;
-                        self.reminded = false;
-                    }
+    fn settled(&mut self, tool: &str, args: &str, how: Outcome, guards: Option<&WorkGuards>) {
+        let Some(guards) = guards.filter(|_| how == Outcome::Done) else {
+            return;
+        };
+        if (guards.edits)(tool) {
+            self.unchecked = true;
+        } else if (guards.runs)(tool) {
+            match effect(args) {
+                Effect::Look => {}
+                Effect::Change => self.unchecked = true,
+                // Only real evidence opens another cycle, so a model that
+                // keeps editing without a check hears this once.
+                Effect::Run => {
+                    self.unchecked = false;
+                    self.reminded = false;
                 }
             }
-        } else if matches!(how, Outcome::Failed | Outcome::Cut) {
-            // A refused permission is an answer, not a fault to work around.
-            // Parallel failures are one attempt, not a repetition.
-            let (count, last) = self.failing.entry(tool.to_owned()).or_default();
-            if *last != round {
-                *count += 1;
-                *last = round;
-            }
         }
-    }
-
-    fn stuck(&self) -> Option<&str> {
-        self.failing
-            .iter()
-            .filter(|(_, (count, _))| *count >= FAILURES)
-            .max_by_key(|(_, (_, round))| round)
-            .map(|(tool, _)| tool.as_str())
     }
 }
 
@@ -147,18 +140,14 @@ fn reminder(name: &str, text: String) -> Entry {
 impl Driver {
     /// Joins a request that is already due. It never causes one.
     pub(super) fn pivot(&self) -> Result<Option<Entry>, Error> {
-        if self.app.parts.guards.is_none() {
+        let Some(guards) = self.app.parts.guards.as_ref() else {
             return Ok(None);
-        }
+        };
         let progress = Progress::read(self.session.items()?, self.session.run(), None);
-        Ok(progress.stuck().map(|tool| {
-            reminder(
-                PIVOT,
-                format!(
-                    "The {tool} tool failed {FAILURES} times in a row. Stop repeating this approach. Find the cause and try a different one."
-                ),
-            )
-        }))
+        Ok(
+            repeats::find(&progress.rounds, guards, self.app.parts.classify)
+                .map(|repeat| reminder(PIVOT, repeat.text())),
+        )
     }
 
     /// Continue once instead of ending on work that nothing has checked.

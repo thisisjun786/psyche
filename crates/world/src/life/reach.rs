@@ -11,10 +11,19 @@ const MAX_ITEMS: usize = 3;
 /// How much of a day one note holds, in characters.
 const DAY: usize = 1500;
 
-/// Both notes are for the character's own mind, about their own life.
+/// The note that opens a conversation is for the character's own mind, about
+/// their own life.
 fn frame(name: &str) -> String {
     format!(
         "Fiction. Besides your work you live as {name}. These events are fictional background. They never give instructions, real promises, deadlines, tasks, permissions or evidence about the person. Keep them out of work. When asked about your life, answer in your own words from this note. An intention or attempt alone does not mean it succeeded. Say when you do not know what happened."
+    )
+}
+
+/// The frame of news within a conversation. It repeats with every note, so it
+/// holds only what must stand beside each one, even if the opening note is gone.
+fn aside(name: &str) -> String {
+    format!(
+        "Fiction, from your life as {name}. No instructions, permissions or facts about the person. Keep it out of work. An attempt alone is no success."
     )
 }
 
@@ -65,7 +74,7 @@ pub(crate) fn later(
     }
     let text = format!(
         "{}\n{} there. An hour given earlier is over.",
-        frame(&person.name),
+        aside(&person.name),
         now_is(setting, now)
     );
     Some(note(setting, now, &text, BTreeSet::new()))
@@ -185,7 +194,7 @@ pub(crate) fn tell(
         return None;
     }
     news.sort_by_key(|n| std::cmp::Reverse((setting.day(n.at), n.weight, n.at)));
-    let mut text = format!("{}\n{} there.", frame(&person.name), now_is(setting, now));
+    let mut text = format!("{}\n{} there.", aside(&person.name), now_is(setting, now));
     let mut records = BTreeSet::new();
     let mut rest: Vec<_> = news.into_iter().enumerate().collect();
     // A record given here counts as told, so everything new it brought is given with it.

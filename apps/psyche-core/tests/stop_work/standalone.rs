@@ -164,7 +164,7 @@ fn standalone_approval_memory_and_usage_survive_a_restart() {
     }
     let opening = requests[0].body["instructions"].as_str().unwrap();
     for part in [
-        "You are Moirai, a Psyche agent.",
+        "You are Moirai.",
         "Courtyard (Cradle)",
         "Archive (Moirai)",
         "Workshop (Larnax)",

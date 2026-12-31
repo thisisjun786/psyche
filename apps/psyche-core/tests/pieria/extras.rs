@@ -53,6 +53,15 @@ fn a_persona_is_neither_a_worker_nor_called_by_its_description() {
     let working = instructions(&format!("name: Mara\n{voice}capabilities: [coding]\n"));
     assert!(working.contains("You are Mara, a Stage agent."));
     assert!(WORK.iter().all(|w| working.contains(w)), "{working}");
+    // A companion that can also code says so and still talks as itself.
+    let companion = instructions(&format!(
+        "name: Mara\n{voice}conduct: conversation\ncapabilities: [coding]\n"
+    ));
+    assert!(companion.contains("You are Mara.\n"), "{companion}");
+    assert!(WORK.iter().all(|w| !companion.contains(w)), "{companion}");
+    // The declaration works the other way too.
+    let worker = instructions(&format!("name: Mara\n{voice}conduct: work\n"));
+    assert!(WORK.iter().all(|w| worker.contains(w)), "{worker}");
 }
 
 /// A persona gets no work instructions from the command that starts it either.

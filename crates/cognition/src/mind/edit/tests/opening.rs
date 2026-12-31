@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psys_outlets::outlets::{Cx, Heard, Note, OpeningIn, Outlet};
+use psys_outlets::outlets::{Cx, Heard, Note, OpeningIn, Outlet, Plug, Shortening, ShorteningIn};
 use serde_json::{Value, json};
 
 fn requests(n: usize, mut adjust: impl FnMut(usize, &mut Claim)) -> Fixture {
@@ -271,6 +271,32 @@ fn an_opening_does_not_repeat_an_interpretation_of_the_corrected_value() {
     let fresh = open_at(&f.follow().0, 16000, 40);
     assert!(fresh[0].text.contains("Seoul"));
     assert!(!fresh[0].text.contains("Oslo"));
+}
+
+#[test]
+fn every_cut_offers_the_standing_requests_again_in_a_smaller_space() {
+    let _clock = crate::mind::clock::freeze();
+    let f = requests(200, |_, _| {});
+    let engine = f.follow().0;
+    let input = ShorteningIn {
+        owner: owner(),
+        session: "next".into(),
+    };
+    let cx = Cx {
+        now: At(1000),
+        utc_offset_min: None,
+        deadline: At(4000),
+        cancel: Cancel::default(),
+    };
+    let opened = open_at(&engine, 16000, 1000);
+    let cut = || block(Plug::<Shortening>::at(&engine, &input, &cx)).unwrap();
+    let kept = cut();
+    assert!(kept[0].text.chars().count() <= crate::moirai::KEPT_CHARS);
+    // The newest request comes first in both.
+    let first = |notes: &[Note]| body(notes)["memory_data"][0].clone();
+    assert_eq!(first(&kept), first(&opened));
+    assert!(!kept[0].from.is_empty());
+    assert_eq!(cut(), kept);
 }
 
 /// Several ended runs, each with its end, counting how often their words are read.

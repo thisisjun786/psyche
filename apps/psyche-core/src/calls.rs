@@ -402,7 +402,7 @@ impl Calls {
                 if chosen.is_some() {
                     return Err(refuse(name, why.into()));
                 }
-                // Only the built-in extraction default may change.
+                // Only a built-in default may change.
                 effort = "low".into();
             }
             Ok::<_, String>(Route {
@@ -433,15 +433,10 @@ impl Calls {
             let route = resolve(call.name(), &entry, built_in(call, max_output))?;
             kinds.insert(call, route);
         }
-        // It keeps the connection and output limit. The host sends such checks
-        // with settings of their own.
-        let mut profile = CallProfile::new(self.background.model.clone().unwrap_or_default(), "");
-        profile.max_output = self.background.max_output;
-        let background = Route {
-            profile,
-            endpoint: self.background.endpoint.clone(),
-            chosen: false,
-        };
+        // Whether to speak first and whether a correction holds in general.
+        // The host sends its other checks with settings of their own.
+        let light = (Thinking::Effort("low".into()), max_output);
+        let background = resolve(BACKGROUND, &Entry::default(), light)?;
         Ok(Plan {
             background,
             chat,

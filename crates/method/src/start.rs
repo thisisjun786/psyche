@@ -20,15 +20,23 @@ pub struct Registration<'a> {
 const CODE: &str = include_str!("../kits/code/working.md");
 
 macro_rules! parts {
-    ($folder:literal, $key:expr, $($name:literal),+) => {
+    ($folder:literal, $kind:literal, $key:expr, $($name:literal),+) => {
         match $key {
             $($name => include_str!(concat!("../workflows/", $folder, "/", $name, ".md")),)+
-            _ => return Err(Error::Invalid("unknown workflow part")),
+            name => return Err(Error::Unknown($kind, name.into())),
         }
     };
 }
 
 impl Registration<'_> {
+    /// Whether every name in it exists, before any session selects it.
+    ///
+    /// # Errors
+    /// The same as [`pin`](Self::pin), which names an unknown method, target or kit.
+    pub fn check(&self) -> Result<(), Error> {
+        self.pin(&[], &[]).map(drop)
+    }
+
     /// Missing capabilities or tools disable a procedure. A malformed
     /// registration is a configuration error, never a fallback to another kit.
     pub fn pin(&self, declared: &[String], available: &[&str]) -> Result<Option<String>, Error> {
@@ -48,6 +56,7 @@ impl Registration<'_> {
             Conversation(how, what) | Goal(how, what) => {
                 let method = parts!(
                     "how",
+                    "workflow method",
                     how,
                     "write",
                     "work-on",
@@ -62,6 +71,7 @@ impl Registration<'_> {
                 );
                 let target = parts!(
                     "what",
+                    "workflow target",
                     what,
                     "code",
                     "document",
@@ -90,7 +100,14 @@ impl Registration<'_> {
             Worker(id) if !id.trim().is_empty() && !self.instructions.trim().is_empty() => {
                 String::new()
             }
-            Worker(_) => return Err(Error::Invalid("missing kit instructions")),
+            // A kit of the product's own needs a name and instructions.
+            Worker(id) if !id.trim().is_empty() => {
+                return Err(Error::Unknown(
+                    "worker kind without instructions",
+                    id.into(),
+                ));
+            }
+            Worker(_) => return Err(Error::Invalid("worker kind")),
         };
         let kind = match self.procedure {
             Conversation(_, target) | Goal(_, target) | Worker(target) => target,

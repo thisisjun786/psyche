@@ -59,6 +59,8 @@ fn without_a_table_every_kind_keeps_its_previous_settings() {
                 assert_eq!(route.profile, CallProfile::new(model, effort));
                 assert!(route.endpoint.is_none());
             }
+            // Pieria's own questions think a little too.
+            assert_eq!(plan.background.profile, CallProfile::new(model, "low"));
             let legacy = plan.route(CallKind::Extract).profile_or("low");
             assert_eq!(legacy.effort, "low");
         }
@@ -165,6 +167,22 @@ fn a_meeting_follows_the_world_wherever_it_sets_nothing_of_its_own() {
     assert_eq!(day.0, CallProfile::new("deepseek-flash-latest", "low"));
     assert_eq!(meeting.0.model, "strong");
     assert_eq!(meeting.0.total_ms, Some(900_000));
+}
+
+#[test]
+fn questions_outside_the_kinds_think_as_the_background_says() {
+    let of = |table| plan(table).unwrap().background.profile;
+    for (thinking, effort) in [("high", "high"), ("default", ""), ("off", "none")] {
+        assert_eq!(
+            of(json!({"background":{"thinking":thinking}})).effort,
+            effort
+        );
+    }
+    let budget = of(json!({"background":{"thinking":{"budget_tokens":1500}}}));
+    assert_eq!(thinking::budget(budget.thinking.as_ref()), Some(1500));
+    // Settings of one kind stay with it.
+    let other = of(json!({"summary":{"thinking":"high"}}));
+    assert_eq!((other.effort.as_str(), other.thinking), ("low", None));
 }
 
 #[test]

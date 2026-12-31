@@ -257,6 +257,8 @@ models count as 272,000 tokens, since longer requests cost more, and every model
 of a Claude subscription as 200,000. Set `PSYCHE_CONTEXT_WINDOW` to the total
 size in tokens for any other model or to replace a known size. Without either,
 Psyche shortens only after the provider rejects a request for length.
+Lasting memories and the character's day are chosen again at each cut and kept
+word for word beside the summary, within a fixed size.
 With a known size, a long conversation also lowers the output limit when the
 remaining window cannot hold it. See [Output limit](#output-limit).
 
@@ -360,8 +362,9 @@ sending. Choose `default` to leave the effort to the provider.
 An extra `background` entry applies to every kind except `chat`. Each empty
 field takes the value from `background`, then the default above. Without the
 setting, requests stay as they were. Typed judgments keep their own route.
-Without a dedicated judge the background model answers them, within
-`background.max_output_tokens` or else the session's limit. They use the slot
+Without a dedicated judge the background model answers them, with
+`background.thinking` or else `low`, within `background.max_output_tokens` or
+else the session's limit. They use the slot
 for judgments and up to half of each background allowance. They wait for
 another judgment to finish, and retry a passing failure twice, for at most a
 minute in total. `cache --jsonl` lists each of their sends.
@@ -671,8 +674,9 @@ the model about refusals so it can finish its answer.
 
 When `run` may use the shell and the model answers after changing files
 without a successful command since, Psyche asks it once to check the work
-before finishing. After three failures of one tool in a row, Psyche suggests
-another approach. Both reminders follow the recorded conversation, so cached
+before finishing. When the same failure comes back three times with no change in
+between, or the same two or three steps keep repeating, Psyche suggests
+another approach. Editing and testing in turns does not count. Both reminders follow the recorded conversation, so cached
 instructions stay valid, and neither extends the turn limit.
 
 ## Known limit with Opus through an external gateway
@@ -832,7 +836,8 @@ village. The original example runs independently of your conversations.
 
 On a new session, `cradle.today` can describe the character's day. After
 your words, `cradle.heard` can add news whose sources have not already
-been shared in this owner's conversations. Delegated tasks receive no
+been shared in this owner's conversations, under a shorter notice than the
+opening note. Delegated tasks receive no
 village notes and their journals do not count as delivery. These private model notes are
 appended to the journal. Reopening preserves the recorded prefix and
 does not add another opening note. A new session without a plan leaves

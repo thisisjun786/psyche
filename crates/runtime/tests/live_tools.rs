@@ -32,6 +32,8 @@ mod masking;
 mod no_instructions;
 #[path = "live_tools/notices.rs"]
 mod notices;
+#[path = "live_tools/open_work.rs"]
+mod open_work;
 #[path = "live_tools/renew.rs"]
 mod renew;
 #[path = "live_tools/required.rs"]

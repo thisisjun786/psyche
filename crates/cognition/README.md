@@ -84,7 +84,8 @@ actually sent. Verification can only select from the draft. A test substitutes
 two scripted calls and runs the same crash and competing-worker cases. Neither
 strategy opens a session. The step keys, receipts and recall format stay fixed.
 
-Clone one `Recall` into the opening, heard and ended Outlets. Opening returns
+Clone one `Recall` into the opening, heard, shortening and ended Outlets.
+Shortening chooses the standing facts again for a history that is cut. Opening returns
 standing facts, the newest six within the size limit. Everything saved with
 `remember` is standing, so many later facts can push out an older request.
 Heard ignores common words and matches whole words or the

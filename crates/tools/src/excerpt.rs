@@ -196,7 +196,7 @@ impl Reader {
 /// Mark the lines to show in about `room` bytes. A line counts by its place
 /// among all scores, and a long one has to earn its room. This is the measure
 /// that oh-my-pi uses for tool output.
-fn choose(
+pub(crate) fn choose(
     text: &str,
     lines: &[Range<usize>],
     asked: &[usize],

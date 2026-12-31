@@ -408,6 +408,7 @@ impl Driver {
                     return self.serve_task(a, begun.call());
                 }
                 let preview = self.preview(a)?;
+                let question = self.question(a)?;
                 let w = self
                     .workers
                     .as_mut()
@@ -419,6 +420,7 @@ impl Driver {
                         &self.app.health,
                         &self.stop.token,
                         preview,
+                        question,
                     )
                     .await
                 {

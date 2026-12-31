@@ -889,16 +889,43 @@ A key that cannot be used costs one line of warning. The session goes on.
 | Setting | Default | What the pass does, and what happens without it |
 | --- | --- | --- |
 | `PSYCHE_STENCIL_JUDGMENT` | on | Answers typed judgments and orders the 32 best memories. The usual model judges, and the local reranker orders. |
-| `PSYCHE_STENCIL_SPOTLIGHT` | on | Picks the lines of a long page that `web_fetch` asked `about`. The ordinary page comes back. |
+| `PSYCHE_STENCIL_SPOTLIGHT` | on | Picks the lines of a long page that `web_fetch` asked `about`, and the parts of long tool output, earlier turns and paths described [below](#shorter-tool-output). The ordinary text comes back. |
 | `PSYCHE_STENCIL_SEARCH` | on | Searches first for `web_search`. DuckDuckGo searches. |
 | `PSYCHE_STENCIL_WAIT_MS` | 1200 | How long recall may wait for the pass, 1 to 60000 milliseconds |
 
 Set one of the first three to `0` to turn off that part alone. Judgments
 send the questions and the passages they are about, such as memories, to Stencil
-Cloud. Spotlight sends the text of the page and `about`, and search sends the query. The
+Cloud. Spotlight sends the text of the page and `about`. For the session it sends
+long output of `shell`, `grep` and MCP tools, long lists of `find`, and earlier turns
+when a summary replaces them, each with your last message, the last answer and the
+last calls. Once something was withdrawn in a session, tool output stays on this
+computer. Search sends the query. The
 local reranker runs beside the pass. Once its order is ready, it gives the pass at
 most 300 ms from the start of the comparison. A `PSYCHE_JUDGMENT_*` route always comes before the pass. The key goes to
 Stencil Cloud only, never to a page that `web_fetch` reads.
+
+### Shorter tool output
+
+A session with `look_back` shows the model less of some results. The journal keeps
+every byte, and each gap names the place where `look_back` reads the rest. This
+happens once, before the result is recorded. What a request has already carried
+never changes, so the provider's cache still fits.
+
+- The log of a build, test or install command that succeeded folds on this
+  computer, with or without an OMP Pass. Its first three and last four lines stay,
+  and so does every error or warning with its explanation.
+- With an OMP Pass, Spotlight picks the lines that matter from other output of
+  `shell`, `grep` and MCP tools between 8 and 256 KiB. The same lines stay whatever
+  their score is. A list of 50 or more paths from `find` starts with the likely ones.
+- Failed results, `read`, a command that prints a file, and the calls of a
+  `run_code` program stay as they are. A diff or a pull request stays whole up to
+  about 12,000 tokens.
+- When a summary replaces earlier turns, Spotlight picks up to a quarter of the
+  room beside it for exact quotations. Each names its sources. If you withdraw one
+  of them, the quotation goes too.
+
+A result waits at most five seconds for the pass. Without an answer it shows what it
+would have shown before. If it is too long for one request, both ends show.
 
 ### Engine status
 

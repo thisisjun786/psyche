@@ -227,12 +227,17 @@ impl Driver {
         if planned.is_some() {
             self.discard_early();
         }
+        if let Some(compact::Summary::Automatic(reduction)) = &planned {
+            let cut = reduction.cut();
+            self.quote(cut)?;
+        }
         self.summary = planned;
         let Some((reduction, prompt)) = early else {
             return self.launch_model(format, request, reset, None);
         };
         // The conversation goes first. Nothing about it waits for the summary.
         self.launch_model(format, request, reset, None)?;
+        self.quote(reduction.cut())?;
         self.launch_early(format, reduction, prompt)
     }
 

@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Which parts of a finished tool's output a model reads first. A build log
+//! that went well shrinks on this computer to its errors, its warnings and both
+//! ends. A scorer chooses the lines of other long output, if the host has one.
+//!
+//! This only names byte ranges or puts paths in another order. The caller keeps
+//! the whole text, and without a scorer or its answer the text stays as it was.
+mod command;
+
+use crate::{
+    excerpt::choose,
+    output::{self, Kind, ends, gaps, lines, show_errors, tokens},
+};
+use psys_outlets::{Cancel, Focus, Relevance, RelevanceRequest};
+use std::{ops::Range, time::Duration};
+
+/// Shorter output is quickly read.
+pub const SHORT: usize = 8 * 1024;
+/// The most text that is scored at once.
+pub const MOST: usize = 256 * 1024;
+/// Reading everything is better than waiting longer for advice.
+pub const WAIT: Duration = Duration::from_secs(5);
+/// A shorter list of paths is read as it is.
+pub const PATHS: usize = 50;
+/// What the line in place of a gap costs. It says how to read the gap.
+const MARK: usize = 28;
+
+/// Where the text of a tool comes from, as far as its call tells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    Known(Kind),
+    /// The words of a file. An edit needs them exactly.
+    File,
+    /// Output that only a scorer can judge.
+    Other,
+}
+
+fn source(tool: &str, args: &str) -> Source {
+    match tool {
+        "shell" => serde_json::from_str::<serde_json::Value>(args)
+            .ok()
+            .and_then(|args| Some(command::source(args["command"].as_str()?)))
+            .unwrap_or(Source::File),
+        "grep" => Source::Other,
+        // A tool of an MCP server has the name of its server in front.
+        _ if tool.contains("__") => Source::Other,
+        _ => Source::File,
+    }
+}
+
+/// The parts of a successful result that a model can do without at first.
+/// Nothing leaves this computer without a `scorer`.
+pub async fn fold(
+    scorer: Option<&dyn Relevance>,
+    (tool, args): (&str, &str),
+    text: &str,
+    focus: &Focus,
+    cancel: &Cancel,
+) -> Vec<Range<usize>> {
+    let kind = source(tool, args);
+    let first = match kind {
+        Source::File => return Vec::new(),
+        Source::Known(kind) => worth(text, output::fold(kind, false, text)),
+        Source::Other => Vec::new(),
+    };
+    let Some(scorer) = scorer else { return first };
+    let left = psys_types::output::kept(&(0..text.len()), &first);
+    if left < SHORT || !matches!(kind, Source::Other | Source::Known(Kind::Log)) {
+        return first;
+    }
+    let asked = Asked::of(text, &first);
+    if left <= MOST {
+        let request = RelevanceRequest {
+            focus: focus.clone(),
+            source: format!("{tool} {}", clip(args, 400)),
+            items: asked.texts(text),
+            probe: "Does the reader need this line of the output for the task?".into(),
+        };
+        if let Some(scores) = scores(scorer, &request, cancel).await {
+            return asked.fold(text, &scores);
+        }
+    }
+    // A request cannot carry all of it anyway. Both ends say more than one.
+    if left > psys_types::output::VIEW {
+        return asked.fold(text, &by_place(asked.items.len()));
+    }
+    first
+}
+
+/// The paths that `find` listed with the ones that seem to matter first, or
+/// nothing if their order should stay.
+pub async fn order(
+    scorer: &dyn Relevance,
+    args: &str,
+    text: &str,
+    focus: &Focus,
+    cancel: &Cancel,
+) -> Option<String> {
+    let paths: Vec<&str> = text.lines().collect();
+    let aimless = [&focus.task, &focus.said, &focus.intent]
+        .iter()
+        .all(|words| words.trim().is_empty());
+    if paths.len() < PATHS || text.len() > MOST || aimless {
+        return None;
+    }
+    let request = RelevanceRequest {
+        focus: focus.clone(),
+        source: format!("find {}", clip(args, 400)),
+        items: paths.iter().map(|path| (*path).to_owned()).collect(),
+        probe: "Is this file likely to matter for the task?".into(),
+    };
+    let scores = scores(scorer, &request, cancel).await?;
+    let mut order: Vec<usize> = (0..paths.len()).collect();
+    order.sort_by(|a, b| scores[*b].total_cmp(&scores[*a]));
+    let mut out = String::from(ORDERED);
+    for at in order {
+        out.push_str(paths[at]);
+        out.push('\n');
+    }
+    Some(out)
+}
+
+/// Stands before paths that are not in the order the tool promises.
+pub const ORDERED: &str = "[All paths found, those likely to matter first]\n";
+
+async fn scores(
+    scorer: &dyn Relevance,
+    request: &RelevanceRequest,
+    cancel: &Cancel,
+) -> Option<Vec<f32>> {
+    let answer = tokio::time::timeout(WAIT, scorer.score(request, cancel)).await;
+    psys_outlets::relevance::scored(answer.ok()??, request.items.len())
+}
+
+/// Scores without a scorer: the nearer to an end, the higher.
+fn by_place(count: usize) -> Vec<f32> {
+    let score = |at: usize| 1.0 - at.min(count - 1 - at) as f32 / count as f32;
+    (0..count).map(score).collect()
+}
+
+/// The lines of a text that are worth a score.
+struct Asked {
+    lines: Vec<Range<usize>>,
+    /// Lines that an earlier look has already left out.
+    out: Vec<bool>,
+    items: Vec<usize>,
+    /// Bytes in the items.
+    size: usize,
+}
+
+impl Asked {
+    fn of(text: &str, left_out: &[Range<usize>]) -> Self {
+        let lines = lines(text);
+        let gone = |line: &Range<usize>| {
+            let next = left_out.partition_point(|gap| gap.end <= line.start);
+            left_out
+                .get(next)
+                .is_some_and(|gap| gap.start <= line.start)
+        };
+        let out: Vec<bool> = lines.iter().map(gone).collect();
+        let items: Vec<usize> = (0..lines.len())
+            .filter(|at| !out[*at] && !text[lines[*at].clone()].trim().is_empty())
+            .collect();
+        let size = items.iter().map(|at| lines[*at].len()).sum();
+        Self {
+            lines,
+            out,
+            items,
+            size,
+        }
+    }
+
+    fn texts(&self, text: &str) -> Vec<String> {
+        let line = |at: &usize| text[self.lines[*at].clone()].trim_end().to_owned();
+        self.items.iter().map(line).collect()
+    }
+
+    /// Leave out the lines with the lowest scores. Both ends and every error
+    /// stay, whatever their score is.
+    fn fold(&self, text: &str, scores: &[f32]) -> Vec<Range<usize>> {
+        let room = (self.size / 5).clamp(SHORT / 2, psys_types::output::VIEW * 2 / 3);
+        let mut shown = choose(text, &self.lines, &self.items, scores, room);
+        for (shown, out) in shown.iter_mut().zip(&self.out) {
+            *shown &= !out;
+        }
+        for (shown, end) in shown.iter_mut().zip(ends(self.lines.len())) {
+            *shown |= end;
+        }
+        show_errors(text, &self.lines, &mut shown);
+        worth(text, gaps(text, &self.lines, shown))
+    }
+}
+
+/// Only the gaps that save more than the lines in their place cost.
+fn worth(text: &str, mut gaps: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    let saved = |gap: &Range<usize>| tokens(&text[gap.clone()]).saturating_sub(MARK);
+    gaps.retain(|gap| saved(gap) > 0);
+    if gaps.iter().map(saved).sum::<usize>() < output::LEAST_SAVED {
+        gaps.clear();
+    }
+    gaps
+}
+
+fn clip(text: &str, most: usize) -> &str {
+    &text[..text.floor_char_boundary(most)]
+}
+
+#[cfg(test)]
+mod tests;

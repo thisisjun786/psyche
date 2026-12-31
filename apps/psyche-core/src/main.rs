@@ -18,6 +18,7 @@ use std::time::Duration;
 /// Check the settings that every command with a model needs.
 fn connected() -> Result<(), Failure> {
     let wrong = |cause: String| Failure::new(Exit::Config, cause);
+    psys::subscription::check().map_err(wrong)?;
     config::gateway().map_err(|cause| {
         let unset = ["PSYCHE_GATEWAY", "ICARUS_BASE_URL"]
             .iter()
@@ -33,6 +34,28 @@ fn connected() -> Result<(), Failure> {
     config::check_calls().map_err(wrong)
 }
 
+/// The request format of the earlier conversation that these arguments open.
+/// Anything wrong with it is for the command itself to report.
+fn recorded_format(args: &[String]) -> Option<&'static str> {
+    let app = psys::live::App::command();
+    let usual = || Some(config::home().ok()?.join("sessions"));
+    match cli::parse(args.iter().cloned()).ok()? {
+        Command::Resume { sessions, selector } => {
+            let dir = sessions.or_else(usual)?;
+            let rows = app.list(&dir).ok()?;
+            let id = psys::listing::resolve(&rows, selector.as_deref()).ok()?;
+            app.format_of(&dir, id)
+        }
+        Command::Chat { options, .. }
+        | Command::Run { options, .. }
+        | Command::Rpc { options, .. } => {
+            let session = options.session?;
+            app.format_of(&options.sessions.or_else(usual)?, &session)
+        }
+        _ => None,
+    }
+}
+
 /// Start this program again with the settings of a sign-in found on this
 /// computer. Every part reads its settings from the environment.
 fn with_sign_in(args: &[String]) -> Result<(), Failure> {
@@ -46,8 +69,11 @@ fn with_sign_in(args: &[String]) -> Result<(), Failure> {
         "-V",
         "--version",
     ];
-    let settings = psys::subscription::defaults();
-    if settings.is_empty() || first.is_some_and(|first| offline.contains(&first)) {
+    if first.is_some_and(|first| offline.contains(&first)) {
+        return Ok(());
+    }
+    let settings = psys::subscription::defaults(|| recorded_format(args));
+    if settings.is_empty() {
         return Ok(());
     }
     let failed = std::process::Command::new(std::env::current_exe()?)

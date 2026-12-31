@@ -440,6 +440,15 @@ impl App {
         }
     }
 
+    /// The request format an earlier conversation last used, if it can be read.
+    #[must_use]
+    pub fn format_of(&self, dir: &Path, session: &str) -> Option<&'static str> {
+        crate::recovery_sessions::ready(dir).ok()?;
+        let key = index::session(&self.product().ok()?.owner, session);
+        let entries = Sessions::at(dir).entries(&key).ok()?;
+        Some(recorded(&entries.items)?.format.name())
+    }
+
     fn dispatcher(
         &self,
         plugs: psys_outlets::outlets::Plugs,
@@ -1368,6 +1377,9 @@ impl Backend for App {
                 .map_err(|e| StoreError::Unsure(e.to_string()))
         });
         parts.summary_model = Some(tiers.summary(windows));
+        // One command ends with its answer. Anyone else stays to choose again.
+        let outlive_outage = !matches!(start, Start::Run(_));
+        parts.outlive_outage = outlive_outage;
         parts.private_model = Some(tiers.periodic());
         if pieria {
             parts.selector = Some(Arc::new(crate::pieria::evidence::Selection {
@@ -1801,6 +1813,7 @@ impl Backend for App {
             crate::report(),
         );
         background.window_seconds = tiers.budget.window_seconds();
+        background.outlive_outage = outlive_outage;
         let watch = Arc::new(crate::debug::Watch {
             activities: background.activities(),
             receipts: psys_runtime::drive::receipts::FileReceipts::at(dir),

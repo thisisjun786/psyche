@@ -6,14 +6,14 @@
 //! the pinned sign-in, then the chosen order, then the most room left. A
 //! reached limit closes a sign-in until it resets. A failed sign-in has no
 //! reset: it is tried last until it answers again.
-use super::{SignIn, Subscription, clock, exhausted, fatal};
+use super::{Cutoff, SignIn, Subscription, clock, exhausted, fatal};
 use crate::live::failure::malformed;
 use psys_outlets::BoxFuture;
 use psys_types::ModelError;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
@@ -23,10 +23,9 @@ use std::{
     },
 };
 
-/// Where the account can spend extra usage, stop early instead of crossing
-/// the limit inside a request.
-pub(in crate::live) const RESERVE: f64 = 0.95;
 const HOUR: u64 = 60 * 60 * 1000;
+/// The form of the file that [`Known`] describes.
+const REVISION: u8 = 1;
 /// The shortest subscription window, for a limit without a reset time.
 const WINDOW: u64 = 5 * HOUR;
 /// Sign-ins this close in room count as equal.
@@ -91,6 +90,11 @@ struct Known {
     /// Reset times by model family. An empty family covers every model.
     limits: BTreeMap<String, u64>,
     windows: BTreeMap<String, Window>,
+    /// The windows past whose end the account pays. The [`Cutoff`] closes
+    /// these when somebody asks, so a new setting counts at once.
+    payable: BTreeSet<String>,
+    /// 0 in a file that recorded a cutoff as if it were a reached limit.
+    revision: u8,
     read_at: u64,
     signed_out: bool,
     /// A digest of the account this describes, if the connection can tell.
@@ -102,12 +106,50 @@ fn covers(family: &str, model: &str) -> bool {
 }
 
 impl Known {
-    fn limited(&self, model: &str, now: u64) -> Option<u64> {
-        let limits = self.limits.iter();
-        limits
-            .filter(|(family, until)| **until > now && covers(family, model))
-            .map(|(_, until)| *until)
+    /// Every closed model family and when it opens again.
+    fn closed(&self, now: u64, cutoff: Cutoff) -> BTreeMap<String, u64> {
+        let mut closed = self.limits.clone();
+        for name in &self.payable {
+            if let Some(window) = self.windows.get(name)
+                && window.used >= cutoff.fraction()
+                && let Some(at) = window.reset_at
+            {
+                let family = window.family.clone().unwrap_or_default();
+                let until = closed.entry(family).or_default();
+                *until = at.max(*until);
+            }
+        }
+        closed.retain(|_, until| *until > now);
+        closed
+    }
+
+    fn limited(&self, model: &str, now: u64, cutoff: Cutoff) -> Option<u64> {
+        let closed = self.closed(now, cutoff).into_iter();
+        closed
+            .filter(|(family, _)| covers(family, model))
+            .map(|(_, until)| until)
             .max()
+    }
+
+    /// Tell an earlier cutoff from a limit that the provider reported: it ends
+    /// with a window that still had room. Read the account's use again before
+    /// anything is sent to it.
+    fn upgrade(&mut self) {
+        if self.revision >= REVISION {
+            return;
+        }
+        for (name, window) in &self.windows {
+            let family = window.family.clone().unwrap_or_default();
+            if (0.95..1.0).contains(&window.used)
+                && window.reset_at.is_some()
+                && self.limits.get(&family).copied() == window.reset_at
+            {
+                self.limits.remove(&family);
+                self.payable.insert(name.clone());
+                self.read_at = 0;
+            }
+        }
+        self.revision = REVISION;
     }
 
     /// The windows that a request to this model draws from and still count.
@@ -142,10 +184,13 @@ pub(in crate::live) struct Slot {
     pub checked: AtomicBool,
     file: Option<PathBuf>,
     known: Mutex<Known>,
+    cutoff: Cutoff,
 }
 
 fn load(file: &Path) -> Option<Known> {
-    serde_json::from_slice(&std::fs::read(file).ok()?).ok()
+    let mut known: Known = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    known.upgrade();
+    Some(known)
 }
 
 fn save(file: &Path, known: &Known) -> std::io::Result<()> {
@@ -185,6 +230,7 @@ impl Slot {
             checked: AtomicBool::new(false),
             file: state.map(|folder| folder.join(format!("{name}.json"))),
             known: Mutex::default(),
+            cutoff: settings.cutoff,
         }
     }
 
@@ -208,15 +254,20 @@ impl Slot {
         let lock = self.file.as_deref().map(hold);
         let mut known = self.known();
         change(&mut known);
+        known.revision = REVISION;
         // Without the file, what memory holds still counts in this process.
         if let (Some(file), Some(Ok(_lock))) = (&self.file, lock) {
             let _ = save(file, &known);
         }
     }
 
+    pub const fn cutoff(&self) -> Cutoff {
+        self.cutoff
+    }
+
     /// When a limit that covers this model resets, if one is reached.
     pub fn limited(&self, model: &str) -> Option<u64> {
-        self.known().limited(model, clock::now())
+        self.known().limited(model, clock::now(), self.cutoff)
     }
 
     /// When the fullest known window resets, for a limit reported without a time.
@@ -289,11 +340,19 @@ impl Slot {
                 window,
                 payable,
             } => {
-                if window.used >= if payable { RESERVE } else { 1.0 } {
+                let timed = window.reset_at.is_some_and(|at| at > now);
+                // Without a time to open again, a cutoff counts as a limit.
+                let early = payable && !timed && window.used >= self.cutoff.fraction();
+                if window.used >= 1.0 || early {
                     limit(window.family.clone(), window.reset_at);
                 }
                 self.change(|known| {
                     if current(known) {
+                        if payable {
+                            known.payable.insert(name.clone());
+                        } else {
+                            known.payable.remove(&name);
+                        }
                         known.windows.insert(name, window);
                         known.read_at = now;
                     }
@@ -341,7 +400,7 @@ impl Slot {
                 .filter(current)
                 .map(|window| window.used)
                 .reduce(f64::max),
-            limits: known.limits.into_iter().filter(|l| l.1 > now).collect(),
+            limits: known.closed(now, self.cutoff).into_iter().collect(),
         }
     }
 }
@@ -461,8 +520,8 @@ impl Slots {
             let slots = self.slots.iter().enumerate();
             slots
                 .filter(|(i, _)| !tried.contains(i))
+                .filter(|(_, slot)| slot.limited(model).is_none())
                 .map(|(i, slot)| (i, slot.known().clone()))
-                .filter(|(_, known)| known.limited(model, now).is_none())
                 .collect::<Vec<_>>()
         };
         let mut ready = open();

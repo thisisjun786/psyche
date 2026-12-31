@@ -132,6 +132,14 @@ pub enum EventKind {
     },
     SummaryUnavailable,
     SummaryDeferred(psys_types::BudgetStop),
+    /// The model could not answer and [`Parts::outlive_outage`](crate::Parts)
+    /// keeps the session. The end of the run follows, once nothing else of it
+    /// is open. `reason` is a fixed text without a provider reply or account.
+    ModelUnavailable {
+        reason: Option<&'static str>,
+        /// When the gateway expects to answer again, if it said so.
+        resumes: Option<psys_types::At>,
+    },
     /// The turn cannot go on before another process releases engine storage.
     WaitingForStorage,
     Failure(String),

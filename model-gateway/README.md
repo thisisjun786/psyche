@@ -189,9 +189,18 @@ export PSYCHE_SUBSCRIPTIONS='{"chatgpt": {
 }}'
 ```
 
-`pin`, `order` and limits work as above. Psyche stops at 95% of a plan whose
-account has credits, and at 100% otherwise. Background work defaults to
+`pin`, `order` and limits work as above. Psyche stops at the
+[cutoff](#where-psyche-stops-before-paid-usage) of a plan whose account has
+credits, and at 100% otherwise. Background work defaults to
 `gpt-6-luna`.
+
+### Where Psyche stops before paid usage
+
+Psyche leaves an account that could go on with paid extra usage once 98% of an
+allowance is used. `PSYCHE_SUBSCRIPTION_LIMIT_PCT` moves this cutoff for every
+provider. It takes a number from 1 to 100 and refuses anything else. At 100 a
+request that crosses the limit can cost money. An account without paid usage is
+always used up to its limit.
 
 ### ChatGPT through the `codex` client
 
@@ -219,7 +228,7 @@ not found, so run `psyche login codex` once. `PSYCHE_CODEX_CLI` names the
 executable when it is not in a usual place.
 
 Psyche refuses an API key sign-in and plans that bill every request. When an
-account holds credits, Psyche closes it at 95% of its allowance, because the
+account holds credits, Psyche closes it at the [cutoff](#where-psyche-stops-before-paid-usage), because the
 provider would go on with the credits after that.
 
 ### Use a Grok subscription
@@ -290,7 +299,7 @@ runs `agy logout`, which knows only the usual folder. For an account that Psyche
 logout removes its folder, and a sign-in in a system keyring can remain.
 
 Keep `useG1Credits` off in the client's settings if you want no paid credits. While it is
-on, Psyche closes the sign-in at 95% of its limit. Conversations also appear in the
+on, Psyche closes the sign-in at the [cutoff](#where-psyche-stops-before-paid-usage). Conversations also appear in the
 client's own history.
 
 ## Register a model

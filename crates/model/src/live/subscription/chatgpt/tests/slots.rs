@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
+use crate::live::subscription::Cutoff;
 
 fn renewed(seen: &Seen) -> Reply {
     assert_eq!(seen.path, "/oauth/token");
@@ -272,7 +273,7 @@ fn a_reading_keeps_windows_and_notices_credits() {
                 "secondary_window": {"used_percent": 70.5, "limit_window_seconds": 604800, "reset_at": NOW},
             },
             "credits": credits,
-        }))
+        }), Cutoff::default())
         .unwrap()
     };
     let reading = usage(json!({"has_credits": false, "unlimited": false}));
@@ -292,7 +293,11 @@ fn a_reading_keeps_windows_and_notices_credits() {
     ] {
         assert!(usage(credits).payable);
     }
-    let closed = Reading::usage(&json!({"rate_limit":{"allowed":false}})).unwrap();
+    let closed =
+        Reading::usage(&json!({"rate_limit":{"allowed":false}}), Cutoff::default()).unwrap();
     assert_eq!(closed.reached, [(None, None)]);
-    assert_eq!(Reading::usage(&json!({"unexpected":true})), None);
+    assert_eq!(
+        Reading::usage(&json!({"unexpected":true}), Cutoff::default()),
+        None
+    );
 }

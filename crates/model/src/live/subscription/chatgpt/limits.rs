@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Read what the provider says is left of the plan.
-use crate::live::subscription::slots::{RESERVE, Report, Slot, Window};
+use crate::live::subscription::{
+    Cutoff,
+    slots::{Report, Slot, Window},
+};
 use reqwest::header::HeaderMap;
 use serde_json::Value;
 
@@ -97,7 +100,7 @@ impl Reading {
     }
 
     /// The body of a usage request. An unknown shape is not a reading.
-    pub fn usage(body: &Value) -> Option<Self> {
+    pub fn usage(body: &Value, cutoff: Cutoff) -> Option<Self> {
         let rate = &body["rate_limit"];
         let mut windows = allowance(rate);
         let closed = closed(rate);
@@ -129,11 +132,12 @@ impl Reading {
                     window.family = Some(name.clone());
                 }
                 windows.append(&mut own);
-            } else if payable && (self::closed(rate) || own.iter().any(|(_, w)| w.used >= RESERVE))
+            } else if payable
+                && (self::closed(rate) || own.iter().any(|(_, w)| w.used >= cutoff.fraction()))
             {
                 // Nothing says which model this covers, and credits would pay
                 // for it. Without credits the provider refuses by itself.
-                reached.push((None, reopens(&own, RESERVE)));
+                reached.push((None, reopens(&own, cutoff.fraction())));
             }
         }
         Some(Self {

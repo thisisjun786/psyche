@@ -21,6 +21,7 @@ fn settings(names: &[&str], pin: Option<&str>, order: &[&str]) -> Subscription {
         program: None,
         state: None,
         oauth: None,
+        cutoff: Default::default(),
     }
 }
 
@@ -184,7 +185,7 @@ async fn a_failed_sign_in_differs_from_a_limit_and_recovers_when_it_answers() {
 async fn the_first_reset_is_reported_once_every_sign_in_is_closed() {
     let slots = slots(&["a", "b"], None, &[]);
     slots.slots[0].report(weekly(1.0, 50, false));
-    slots.slots[1].report(weekly(0.95, 30, true));
+    slots.slots[1].report(weekly(0.98, 30, true));
     let provider = Provided::default();
     let error = serve(&slots, OPUS, &provider).await.unwrap_err();
     assert!(provider.asked.lock().unwrap().is_empty());
@@ -264,4 +265,59 @@ fn a_late_report_about_a_replaced_account_is_ignored() {
     }
     early.report_for("new", weekly(0.1, 100, true));
     assert!(late.fresh("new") && !late.fresh("old"));
+}
+
+#[test]
+fn a_person_can_move_the_cutoff_and_it_counts_at_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut settings = settings(&["a"], None, &[]);
+    settings.state = Some(folder.path().into());
+    let mut at = |percent: Option<f64>| {
+        settings.cutoff = percent.map_or_else(Cutoff::default, |p| Cutoff::percent(p).unwrap());
+        Slot::new(&settings, &settings.sign_ins[0])
+    };
+    let used = |used| weekly(used, 100, true);
+    let slot = at(None);
+    slot.report(used(0.979));
+    assert_eq!(slot.limited(OPUS), None);
+    slot.report(used(0.98));
+    assert!(slot.limited(OPUS).is_some() && slot.standing().limits.len() == 1);
+    // What one setting closed, another opens. Only a full window stays shut.
+    assert_eq!(at(Some(100.0)).limited(OPUS), None);
+    slot.report(used(0.9));
+    assert_eq!(slot.limited(OPUS), None);
+    assert!(at(Some(90.0)).limited(OPUS).is_some());
+    slot.report(used(1.0));
+    assert!(at(Some(100.0)).limited(OPUS).is_some());
+    // Nobody pays past this limit, so the cutoff leaves it alone.
+    let free = Slot::new(&self::settings(&["b"], None, &[]), &settings.sign_ins[0]);
+    free.report(weekly(0.99, 100, false));
+    assert_eq!(free.limited(OPUS), None);
+}
+
+#[test]
+fn a_file_from_before_the_setting_keeps_real_limits_and_reopens_its_cutoffs() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut settings = settings(&["a"], None, &[]);
+    settings.state = Some(folder.path().into());
+    let slot = || Slot::new(&settings, &settings.sign_ins[0]);
+    let file = slot().file.unwrap();
+    let until = clock::now() + 100 * HOUR;
+    let write = |used: f64| {
+        let known = serde_json::json!({"limits":{"":until},"read_at":clock::now(),"windows":
+            {"weekly":{"family":null,"used":used,"reset_at":until,"weekly":true}}});
+        std::fs::write(&file, known.to_string()).unwrap();
+    };
+    write(0.95);
+    assert_eq!(slot().limited(OPUS), None);
+    // A refusal after that is the provider's own and stays.
+    slot().report(Report::RateLimit {
+        family: None,
+        reset_at: Some(until),
+    });
+    assert_eq!(slot().limited(OPUS), Some(until));
+    for used in [0.4, 0.98, 1.0] {
+        write(used);
+        assert_eq!(slot().limited(OPUS), Some(until), "{used}");
+    }
 }

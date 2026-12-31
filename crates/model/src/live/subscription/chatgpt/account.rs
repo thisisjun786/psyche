@@ -6,7 +6,7 @@ use super::{
     oauth::{self, Tokens, claims},
     store,
 };
-use crate::live::subscription::clock;
+use crate::live::subscription::{Cutoff, clock};
 use reqwest::{Client, header::HeaderValue};
 use sha2::{Digest, Sha256};
 use std::{path::PathBuf, sync::Arc};
@@ -207,7 +207,11 @@ impl Account {
     }
 
     /// Ask what is left of the plan. This uses none of it.
-    pub async fn usage(&self, credential: &Credential) -> Result<Reading, UsageError> {
+    pub async fn usage(
+        &self,
+        credential: &Credential,
+        cutoff: Cutoff,
+    ) -> Result<Reading, UsageError> {
         let mut request = self
             .client
             .get(self.endpoints.usage())
@@ -226,7 +230,7 @@ impl Account {
             .await
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .and_then(|value| Reading::usage(&value))
+            .and_then(|value| Reading::usage(&value, cutoff))
             .ok_or(UsageError::Unknown)
     }
 }

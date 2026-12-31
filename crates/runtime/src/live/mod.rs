@@ -209,6 +209,11 @@ pub struct Parts {
     /// Resume unfinished conversations on open (default true). Set to false
     /// and open without words to inspect history before Live::resume or Live::stop.
     pub auto_resume: bool,
+    /// A model that cannot answer ends the run and leaves the session open for
+    /// the next message, for a person who can change the model or the account.
+    /// Otherwise (the default) the session parks and `Live::health` names the
+    /// gateway, so that opening it again repeats the request.
+    pub outlive_outage: bool,
     /// Called when an opening waits for `seat`, before `Live::events` exists.
     pub opening_waits: Option<Arc<dyn Fn() + Send + Sync>>,
     pub classify: fn(&str) -> Kind,
@@ -252,6 +257,7 @@ impl Parts {
             seat: None,
             opening_stop: Default::default(),
             auto_resume: true,
+            outlive_outage: false,
             opening_waits: None,
             world: false,
             classify: |_| Kind::Outward,

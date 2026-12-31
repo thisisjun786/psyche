@@ -6,7 +6,7 @@ use crate::program::Failure;
 use crate::{cli::Exit, config};
 use psys_kit::provider_auth::Request;
 use psys_model::{
-    OAuthClient, Provider, SignIn, Subscription,
+    Cutoff, OAuthClient, Provider, SignIn, Subscription,
     adapter::{Account, Adapter, RiyaAdapter, State},
     chatgpt::{AuthError, codex_signed_in},
 };
@@ -30,6 +30,12 @@ pub(crate) use registry::Lookup;
 
 pub(crate) const SETTING: &str = "PSYCHE_SUBSCRIPTIONS";
 const GATEWAY: &str = "PSYCHE_GATEWAY";
+/// Names the settings that [`defaults`] filled in, separated by commas. A
+/// process that inherits them can then choose again for its own conversation.
+const FOUND: &str = "PSYCHE_FOUND_SETTINGS";
+/// The percentage of an allowance at which to leave an account that could go on
+/// with paid extra usage.
+const CUTOFF: &str = "PSYCHE_SUBSCRIPTION_LIMIT_PCT";
 /// The product's own registration with xAI, for `grok-direct`.
 const GROK_OAUTH: &str = "PSYCHE_GROK_OAUTH";
 
@@ -85,8 +91,48 @@ const fn chat_model(provider: Provider) -> (&'static str, &'static str) {
 }
 
 /// A sign-in that already exists on this computer. This opens no connection.
-fn found(lookup: impl Fn(&str) -> Result<Option<String>, String>) -> Option<Provider> {
-    ready_providers(lookup).into_iter().next()
+/// An earlier conversation keeps to a provider that speaks its request format.
+/// Otherwise one with room left comes before one known to be at its limit, and
+/// if every one is, the first to open again is chosen.
+fn found(
+    lookup: impl Fn(&str) -> Result<Option<String>, String>,
+    recorded: impl Fn() -> Option<&'static str>,
+) -> Option<Provider> {
+    let mut ready = ready_providers(&lookup);
+    if ready.len() > 1
+        && let Some(format) = recorded()
+    {
+        let speaks = |provider: &Provider| chat_model(*provider).1 == format;
+        if ready.iter().any(speaks) {
+            ready.retain(speaks);
+        }
+    }
+    if ready.len() < 2 {
+        return ready.pop();
+    }
+    ready
+        .into_iter()
+        .min_by_key(|provider| opens(*provider, &lookup))
+}
+
+/// When the first account can answer again in Unix milliseconds, as far as
+/// earlier requests recorded. Zero is now. This asks no provider.
+fn opens(provider: Provider, lookup: impl Fn(&str) -> Result<Option<String>, String>) -> u64 {
+    let Ok(settings) = settings(provider, &lookup) else {
+        return u64::MAX;
+    };
+    let chosen = lookup("PSYCHE_MODEL").ok().flatten();
+    let model = chosen.as_deref().unwrap_or(chat_model(provider).0);
+    let accounts = settings.standings().into_iter().map(|standing| {
+        if standing.needs_sign_in {
+            return u64::MAX;
+        }
+        // An empty family covers every model.
+        let limits = standing.limits.into_iter();
+        let covering = limits.filter(|(family, _)| model.contains(family.as_str()));
+        covering.map(|(_, until)| until).max().unwrap_or(0)
+    });
+    accounts.min().unwrap_or(u64::MAX)
 }
 
 /// The client's folder when nothing else is chosen.
@@ -160,14 +206,39 @@ fn holds(file: &Path, name: &str) -> bool {
 }
 
 /// Settings that a person who signed in need not type. Any gateway setting of
-/// their own turns the search off, and nothing here replaces one.
+/// their own turns the search off, and nothing here replaces one. `recorded`
+/// names the request format of the conversation to open, if there is one.
+/// Empty if this process already has them.
 #[must_use]
-pub fn defaults() -> Vec<(&'static str, &'static str)> {
-    defaults_from(variable)
+pub fn defaults(recorded: impl Fn() -> Option<&'static str>) -> Vec<(&'static str, String)> {
+    defaults_over(variable, recorded)
+}
+
+fn defaults_over(
+    lookup: impl Fn(&str) -> Result<Option<String>, String>,
+    recorded: impl Fn() -> Option<&'static str>,
+) -> Vec<(&'static str, String)> {
+    let found = lookup(FOUND).ok().flatten().unwrap_or_default();
+    let own = |name: &str| match found.split(',').any(|known| known == name) {
+        true => Ok(None),
+        false => lookup(name),
+    };
+    let values = defaults_from(own, recorded);
+    if values
+        .iter()
+        .all(|(name, value)| lookup(name).ok().flatten().as_deref() == Some(*value))
+    {
+        return Vec::new();
+    }
+    let names: Vec<_> = values.iter().map(|(name, _)| *name).collect();
+    let mark = (FOUND, names.join(","));
+    let values = values.into_iter().map(|(name, value)| (name, value.into()));
+    values.chain([mark]).collect()
 }
 
 fn defaults_from(
     lookup: impl Fn(&str) -> Result<Option<String>, String>,
+    recorded: impl Fn() -> Option<&'static str>,
 ) -> Vec<(&'static str, &'static str)> {
     // A value that cannot be read is still a choice.
     let set = |name: &str| !matches!(lookup(name), Ok(None));
@@ -180,7 +251,7 @@ fn defaults_from(
     let provider = if set(GATEWAY) {
         selected(|name| lookup(name).ok().flatten()).ok().flatten()
     } else {
-        found(&lookup)
+        found(&lookup, recorded)
     };
     let Some(provider) = provider else {
         return Vec::new();
@@ -422,7 +493,9 @@ pub(crate) fn settings(
         let state = state.as_deref().ok_or("PSYCHE_HOME cannot be used")?;
         sign_in.directory = Some(own_directory(state, &sign_in.account));
     }
+    let cutoff = cutoff(&lookup)?;
     Ok(Subscription {
+        cutoff,
         provider,
         sign_ins,
         pin,
@@ -431,6 +504,22 @@ pub(crate) fn settings(
         state,
         oauth,
     })
+}
+
+fn cutoff(lookup: impl Fn(&str) -> Result<Option<String>, String>) -> Result<Cutoff, String> {
+    let Some(raw) = lookup(CUTOFF)?.filter(|raw| !raw.trim().is_empty()) else {
+        return Ok(Cutoff::default());
+    };
+    let percent = raw.trim().parse().ok().and_then(Cutoff::percent);
+    percent.ok_or_else(|| format!("{CUTOFF} must be a number from 1 to 100"))
+}
+
+/// Refuse a wrong setting before the search for a sign-in passes over it.
+///
+/// # Errors
+/// Names the setting.
+pub fn check() -> Result<(), String> {
+    cutoff(variable).map(drop)
 }
 
 pub(crate) fn variable(name: &str) -> Result<Option<String>, String> {
@@ -868,14 +957,15 @@ mod tests {
     fn a_plain_start_uses_a_sign_in_and_never_replaces_a_choice() {
         let temp = tempfile::tempdir().unwrap();
         let read = |extra: &[(&str, &str)]| {
-            defaults_from(|name| {
+            let lookup = |name: &str| {
                 let extra = extra.iter().find(|(known, _)| *known == name);
                 Ok(match (name, extra) {
                     (_, Some((_, value))) => Some((*value).into()),
                     ("HOME", _) => temp.path().to_str().map(Into::into),
                     _ => None,
                 })
-            })
+            };
+            defaults_from(lookup, || None)
         };
         assert!(read(&[]).is_empty());
         let claude = temp.path().join(".claude");
@@ -917,6 +1007,142 @@ mod tests {
         assert_eq!(read(&chosen).len(), 1);
         let names = read(&[("PSYCHE_PRODUCT", "/p")]);
         assert!(names.iter().all(|(name, _)| *name != "PSYCHE_MODEL"));
+    }
+
+    /// A computer with a ChatGPT and a Claude sign-in.
+    struct Both(tempfile::TempDir);
+
+    impl Both {
+        fn new() -> Self {
+            let home = tempfile::tempdir().unwrap();
+            for folder in [".claude", ".codex"] {
+                std::fs::create_dir(home.path().join(folder)).unwrap();
+            }
+            let write = |file: &str, value: Value| {
+                std::fs::write(home.path().join(file), value.to_string()).unwrap();
+            };
+            write(".claude.json", json!({"oauthAccount":{}}));
+            let tokens = json!({"access_token":"a","account_id":"b"});
+            write(
+                ".codex/auth.json",
+                json!({"auth_mode":"chatgpt","tokens":tokens}),
+            );
+            Self(home)
+        }
+
+        fn lookup(&self, name: &str) -> Result<Option<String>, String> {
+            Ok((name == "HOME").then(|| self.0.path().to_str().unwrap().into()))
+        }
+
+        /// Record a limit the way an earlier request does.
+        fn limit(&self, provider: Provider, family: &str, seconds: u64) {
+            let settings = settings(provider, |name| self.lookup(name)).unwrap();
+            // The state files exist once somebody asked how the accounts stand.
+            let _ = settings.standings();
+            let mut name = Sha256::new();
+            name.update(provider.name());
+            name.update([0]);
+            if let Some(folder) = &settings.sign_ins[0].directory {
+                name.update(folder.as_os_str().as_encoded_bytes());
+            }
+            let name = base16ct::lower::encode_string(&name.finalize());
+            let folder = settings.state.unwrap();
+            std::fs::create_dir_all(&folder).unwrap();
+            let file = folder.join(format!("{name}.json"));
+            let known = std::fs::read(&file).ok();
+            let mut known =
+                known.map_or(json!({}), |bytes| serde_json::from_slice(&bytes).unwrap());
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap();
+            known["limits"] = json!({family: now.as_millis() as u64 + seconds * 1000});
+            std::fs::write(file, known.to_string()).unwrap();
+        }
+
+        fn gateway(&self, recorded: Option<&'static str>) -> &'static str {
+            defaults_from(|name| self.lookup(name), || recorded)[0].1
+        }
+    }
+
+    #[test]
+    fn a_plain_start_passes_over_a_sign_in_that_is_known_to_be_at_its_limit() {
+        let home = Both::new();
+        assert_eq!(home.gateway(None), "chatgpt-subscription");
+        // A limit on another model leaves the default one open.
+        home.limit(Provider::ChatGpt, "another-model", 3600);
+        assert_eq!(home.gateway(None), "chatgpt-subscription");
+        home.limit(Provider::ChatGpt, "", 3600);
+        let standings = settings(Provider::ChatGpt, |name| home.lookup(name))
+            .unwrap()
+            .standings();
+        assert_eq!(standings[0].limits.len(), 1);
+        let chosen = defaults_from(|name| home.lookup(name), || None);
+        assert_eq!(chosen[0], (GATEWAY, "claude-subscription"));
+        assert_eq!(chosen[2], ("PSYCHE_MODEL", "opus"));
+
+        // With every one at its limit, take the first to open again.
+        home.limit(Provider::Claude, "", 7200);
+        assert_eq!(home.gateway(None), "chatgpt-subscription");
+        home.limit(Provider::Claude, "", 60);
+        assert_eq!(home.gateway(None), "claude-subscription");
+
+        // A limit that has passed no longer counts.
+        home.limit(Provider::ChatGpt, "", 0);
+        assert_eq!(home.gateway(None), "chatgpt-subscription");
+    }
+
+    #[test]
+    fn an_earlier_conversation_keeps_its_provider_whatever_a_new_one_would_take() {
+        let home = Both::new();
+        assert_eq!(
+            home.gateway(Some("anthropic-messages")),
+            "claude-subscription"
+        );
+        home.limit(Provider::ChatGpt, "", 3600);
+        assert_eq!(home.gateway(None), "claude-subscription");
+        assert_eq!(
+            home.gateway(Some("openai-responses")),
+            "chatgpt-subscription"
+        );
+
+        // A process that inherited found settings can choose again, once.
+        let first = defaults_over(|name| home.lookup(name), || None);
+        let inherit = |given: &[(&'static str, String)], recorded| {
+            let lookup = |name: &str| match given.iter().find(|(known, _)| *known == name) {
+                Some((_, value)) => Ok(Some(value.clone())),
+                None => home.lookup(name),
+            };
+            defaults_over(lookup, || recorded)
+        };
+        assert_eq!(first[0].1, "claude-subscription");
+        assert!(inherit(&first, None).is_empty());
+        let second = inherit(&first, Some("openai-responses"));
+        assert_eq!(second[0].1, "chatgpt-subscription");
+        assert_eq!(second[2].1, "gpt-6.2-sol");
+        assert!(inherit(&second, Some("openai-responses")).is_empty());
+        // Nothing replaces the person's own choice.
+        let own = [
+            (GATEWAY, "claude-subscription".to_owned()),
+            ("PSYCHE_MODEL", "mine".to_owned()),
+        ];
+        let filled = inherit(&own, Some("openai-responses"));
+        assert_eq!(filled[0].0, "PSYCHE_FORMAT");
+        assert_eq!(filled[1], (FOUND, "PSYCHE_FORMAT".to_owned()));
+    }
+
+    #[test]
+    fn the_cutoff_is_98_percent_unless_a_person_sets_another() {
+        let set = |value: &str| read(None, &[(CUTOFF, value)]).map(|own| own.cutoff);
+        let percent = |value| Ok(Cutoff::percent(value).unwrap());
+        assert_eq!(read(None, &[]).unwrap().cutoff, Cutoff::default());
+        assert_eq!(Ok(Cutoff::default()), percent(98.0));
+        for (value, expected) in [("90", 90.0), ("100", 100.0), ("1", 1.0), (" 97.5 ", 97.5)] {
+            assert_eq!(set(value), percent(expected));
+        }
+        for wrong in ["0", "101", "abc", "-5", "NaN", "inf", "0.98", "98%"] {
+            let error = set(wrong).unwrap_err();
+            assert_eq!(error, format!("{CUTOFF} must be a number from 1 to 100"));
+        }
     }
 
     #[test]
@@ -1131,9 +1357,10 @@ mod tests {
         let two = read_for(Provider::Antigravity, Some(list), &[]).unwrap();
         assert_eq!(two.pin.as_deref(), Some("work"));
         assert_eq!(two.sign_ins[1].directory, Some("/work".into()));
-        let chosen = defaults_from(|name| {
-            Ok((name == GATEWAY).then(|| "antigravity-subscription".to_owned()))
-        });
+        let chosen = defaults_from(
+            |name| Ok((name == GATEWAY).then(|| "antigravity-subscription".to_owned())),
+            || None,
+        );
         let expected = [
             ("PSYCHE_FORMAT", "anthropic-messages"),
             ("PSYCHE_MODEL", "gemini-4-neon"),

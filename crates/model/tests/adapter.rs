@@ -348,6 +348,7 @@ fn subscription(folder: &Path) -> Subscription {
         program: None,
         state: Some(folder.join("state")),
         oauth: None,
+        cutoff: Default::default(),
     }
 }
 

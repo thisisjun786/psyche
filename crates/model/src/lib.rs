@@ -29,8 +29,8 @@ pub mod keychain {
     pub use crate::live::keychain::{Entry, KeychainError};
 }
 pub use live::{
-    ClientLogin, ClientStep, Clock, Connection, DevicePrompt, Gateway, GrokSession, OAuthClient,
-    Offered, Provider, RiyaReceipt, SETTLES_WITHIN, SignIn, Standing, Subscription,
+    ClientLogin, ClientStep, Clock, Connection, Cutoff, DevicePrompt, Gateway, GrokSession,
+    OAuthClient, Offered, Provider, RiyaReceipt, SETTLES_WITHIN, SignIn, Standing, Subscription,
     recorded_diagnostic, responses_diagnostic, settle, subscription_diagnostic,
 };
 use psys_outlets::model::{Answering, ModelError, Piece, Stop};

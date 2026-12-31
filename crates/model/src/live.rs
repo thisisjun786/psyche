@@ -18,9 +18,9 @@ pub use riya::{RiyaReceipt, keychain};
 pub(crate) use riya::{is_reference, load_key};
 use std::sync::{Arc, Mutex, PoisonError};
 pub use subscription::{
-    AuthError, BrowserLogin, ClientLogin, ClientStep, DeviceLogin, DevicePrompt, GrokSession,
-    Login, OAuthClient, Provider, SETTLES_WITHIN, SignIn, Standing, Subscription, codex_signed_in,
-    settle, subscription_diagnostic,
+    AuthError, BrowserLogin, ClientLogin, ClientStep, Cutoff, DeviceLogin, DevicePrompt,
+    GrokSession, Login, OAuthClient, Provider, SETTLES_WITHIN, SignIn, Standing, Subscription,
+    codex_signed_in, settle, subscription_diagnostic,
 };
 pub use transport::{Connection, Gateway};
 pub(crate) use transport::{http_client, loopback};

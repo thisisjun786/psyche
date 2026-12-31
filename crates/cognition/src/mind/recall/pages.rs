@@ -2,6 +2,7 @@
 //! A timeline competes for space only when several direct hits support it.
 use super::{
     Evidence, Item, Query, Quote, Ranking, Status, View, evidence::page_support, record, sequence,
+    window::told,
 };
 use crate::mind::{claim::Kind, page, ports::Kept, thought::Material};
 use psys_outlets::outlets::SourceRef;
@@ -144,6 +145,9 @@ pub(super) async fn select(
 }
 
 fn excerpt(row: &Kept, material: &Material, query: &Query<'_>) -> Option<Excerpt> {
+    if query.once && query.given.iter().any(|q| q.line == record(row.seq)) {
+        return None;
+    }
     let page = &row.claim;
     // Keep a short overview even in a large note. Extra space belongs to
     // direct evidence, not an ever longer sample of the same timeline.
@@ -175,14 +179,18 @@ fn excerpt(row: &Kept, material: &Material, query: &Query<'_>) -> Option<Excerpt
         value,
         from: BTreeSet::from([SourceRef::from(&record(row.seq))]),
         shown: BTreeSet::new(),
-        verbatim: Vec::new(),
+        verbatim: query
+            .once
+            .then(|| told(row.seq, &page.text))
+            .into_iter()
+            .collect(),
     };
     for (index, text) in lines {
         let support = page::trace(page, index, material)?;
         for k in support.claims {
             result.from.insert((&record(k.seq)).into());
-            if text.contains(&k.claim.text) {
-                result.shown.insert(k.seq);
+            if text.contains(&k.claim.text) && result.shown.insert(k.seq) && query.once {
+                result.verbatim.push(told(k.seq, &k.claim.text));
             }
         }
         for line in support.lines {

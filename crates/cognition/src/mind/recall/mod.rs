@@ -21,6 +21,7 @@ mod period;
 mod rank;
 mod render;
 mod sequel;
+mod spoken;
 mod superseded;
 #[cfg(test)]
 mod tests;
@@ -96,6 +97,10 @@ pub struct Query<'a> {
     pub seeds: &'a [Item],
     /// UTF-8 ranges still visible in this request, after compaction.
     pub given: &'a [Quote],
+    /// The conversation keeps every note it got, so tell each thing once.
+    /// `given` then also names the records whose statements it shows, and the
+    /// rest of a long original returns only for a word the shown part lacks.
+    pub once: bool,
     pub judge: Option<&'a dyn Judge>,
     /// Opt into tie breaking and per-hit audit with counts for this owner
     /// and snapshot only. Missing items have zero usage.
@@ -129,6 +134,7 @@ impl<'a> Query<'a> {
             vector: &[],
             seeds: &[],
             given: &[],
+            once: false,
             judge: None,
             usage: None,
             seat: None,
@@ -140,9 +146,11 @@ impl<'a> Query<'a> {
         }
     }
 
-    /// Whether the line was said within the period and cutoff in question.
+    /// Whether the line was said, not printed by a tool, within the period and
+    /// cutoff in question.
     fn covers(&self, line: &Said) -> bool {
-        self.scope.known_by.is_none_or(|cut| line.at <= cut)
+        !line.action()
+            && self.scope.known_by.is_none_or(|cut| line.at <= cut)
             && self.scope.within.is_none_or(|s| {
                 s.from.is_none_or(|t| t <= line.at) && s.to.is_none_or(|t| line.at < t)
             })
@@ -177,6 +185,7 @@ pub struct Recall {
 /// the best matches found so far still make a smaller note. Failure to verify
 /// evidence aborts delivery. Hosts must also check Note.from on later reuse.
 pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure> {
+    let view = &spoken::Spoken::new(view);
     let start = super::now();
     let budget = query.timeout;
     let deadline = start
@@ -273,7 +282,7 @@ async fn reduced(
     }
     evidence.links = links;
     evidence.retire(view, query).await?;
-    evidence.exclude(query.given)?;
+    evidence.exclude(query)?;
     ranking.hits.retain(|r| evidence.text(&r.item).is_some());
     evidence.break_ties(&mut ranking.hits, query, |hit| hit.score);
     finish(query, ranking, evidence, None, &[]).await
@@ -331,7 +340,7 @@ async fn assemble(
     let mut evidence = Evidence::load(view, query, &ranking).await?;
     evidence.links = links;
     evidence.retire(view, query).await?;
-    evidence.exclude(query.given)?;
+    evidence.exclude(query)?;
     let direct = ranking.hits[..direct]
         .iter()
         .filter(|r| evidence.text(&r.item).is_some())

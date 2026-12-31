@@ -260,6 +260,8 @@ impl Anthropic {
                         initial,
                         fragments,
                     } => {
+                        // A call without arguments can stream only empty fragments.
+                        let fragments = fragments.filter(|text| !text.trim().is_empty());
                         if fragments.is_some()
                             && !serde_json::from_str::<Value>(&initial)
                                 .ok()?

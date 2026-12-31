@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Look up current documentation. Both tools send one bounded GET without
-//! cookies or credentials and return plain text. A failure is an ordinary
+//! Look up current documentation. A page and the default search are one bounded
+//! GET without cookies or credentials. A search service of the host can need a
+//! key: its own address may hold one, and Stencil Cloud takes one in a header.
+//! No key reaches a page, a result or an error. A failure is an ordinary
 //! failed result that tells the model to go on without the web.
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -15,7 +17,10 @@ use ureq::{
     },
 };
 
+mod cloud;
 mod page;
+
+use page::Hit;
 
 /// The most of one reply that is read, before extraction.
 const MAX_BODY: u64 = 4 * 1024 * 1024;
@@ -198,24 +203,56 @@ fn document(agent: &Agent, url: &str, offset: usize) -> Result<String, String> {
     Ok(out)
 }
 
-/// Search with the host's SearXNG-compatible endpoint, or DuckDuckGo.
-pub fn search(query: &str, endpoint: Option<&str>) -> Result<String, String> {
-    let words = encode(query);
-    let found = if let Some(endpoint) = endpoint {
-        // The host chose this address, so it may be on this computer.
-        let agent = config().max_redirects(0).build().new_agent();
-        let join = if endpoint.contains('?') { '&' } else { '?' };
-        let reply = get(&agent, &format!("{endpoint}{join}q={words}&format=json"))?;
-        page::json_results(&reply.text).ok_or("the search service sent an unknown reply")?
-    } else {
-        let agent = Agent::with_parts(
-            config().https_only(true).max_redirects(2).build(),
-            DefaultConnector::new(),
-            PublicOnly,
-        );
-        let reply = get(&agent, &format!("{DEFAULT_SEARCH}?q={words}"))?;
-        page::html_results(&reply.text).ok_or("the search service refused an automated search")?
+/// Search with the host's SearXNG-compatible endpoint, else on Stencil Cloud
+/// with its address and key, else on DuckDuckGo. DuckDuckGo also answers when
+/// Stencil Cloud does not. The second value is how long to leave that alone.
+pub fn search(
+    query: &str,
+    endpoint: Option<&str>,
+    cloud: Option<(&str, &str)>,
+) -> (Result<String, String>, Option<Duration>) {
+    search_or(query, endpoint, cloud, public_search)
+}
+
+fn search_or(
+    query: &str,
+    endpoint: Option<&str>,
+    cloud: Option<(&str, &str)>,
+    public: impl FnOnce(&str) -> Result<Vec<Hit>, String>,
+) -> (Result<String, String>, Option<Duration>) {
+    if let Some(endpoint) = endpoint {
+        return (own_search(query, endpoint).map(|hits| listed(&hits)), None);
+    }
+    let pause = match cloud.map(|(url, key)| cloud::search(query, url, key)) {
+        Some(Ok(found)) => return (Ok(listed(&found)), None),
+        Some(Err(pause)) => pause,
+        None => None,
     };
+    (public(query).map(|hits| listed(&hits)), pause)
+}
+
+fn own_search(query: &str, endpoint: &str) -> Result<Vec<Hit>, String> {
+    // The host chose this address, so it may be on this computer.
+    let agent = config().max_redirects(0).build().new_agent();
+    let join = if endpoint.contains('?') { '&' } else { '?' };
+    let words = encode(query);
+    let reply = get(&agent, &format!("{endpoint}{join}q={words}&format=json"))?;
+    page::json_results(&reply.text)
+        .ok_or_else(|| "the search service sent an unknown reply".to_owned())
+}
+
+fn public_search(query: &str) -> Result<Vec<Hit>, String> {
+    let agent = Agent::with_parts(
+        config().https_only(true).max_redirects(2).build(),
+        DefaultConnector::new(),
+        PublicOnly,
+    );
+    let reply = get(&agent, &format!("{DEFAULT_SEARCH}?q={}", encode(query)))?;
+    page::html_results(&reply.text)
+        .ok_or_else(|| "the search service refused an automated search".to_owned())
+}
+
+fn listed(found: &[Hit]) -> String {
     let mut out = String::new();
     for (index, hit) in found.iter().take(MAX_RESULTS).enumerate() {
         out.push_str(&format!(
@@ -226,11 +263,11 @@ pub fn search(query: &str, endpoint: Option<&str>) -> Result<String, String> {
             page::short(&hit.about, 500)
         ));
     }
-    Ok(if out.is_empty() {
+    if out.is_empty() {
         "No results.".into()
     } else {
         out
-    })
+    }
 }
 
 fn encode(text: &str) -> String {
@@ -350,7 +387,109 @@ mod tests {
             .unwrap()
             .port();
         let endpoint = format!("http://127.0.0.1:{port}/search?key=private");
-        let error = search("rust", Some(&endpoint)).unwrap_err();
+        let error = search("rust", Some(&endpoint), None).0.unwrap_err();
         assert_eq!(error, "the server cannot be reached");
+    }
+
+    /// A service that gives one answer and returns the request it got.
+    fn cloud(status: u16, extra: &str, body: &str) -> (String, std::thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/search", listener.local_addr().unwrap());
+        let reply = format!(
+            "HTTP/1.1 {status} Reply\r\ncontent-type: application/json\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let served = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            // The JSON body ends with its only closing brace.
+            while !request.ends_with(b"}") {
+                let mut part = [0; 4096];
+                let read = stream.read(&mut part).unwrap();
+                assert_ne!(read, 0);
+                request.extend_from_slice(&part[..read]);
+            }
+            stream.write_all(reply.as_bytes()).unwrap();
+            String::from_utf8(request).unwrap()
+        });
+        (url, served)
+    }
+
+    fn stand_in(query: &str) -> Result<Vec<Hit>, String> {
+        Ok(vec![Hit {
+            title: "public".into(),
+            url: "https://docs.rs/".into(),
+            about: query.into(),
+        }])
+    }
+
+    #[test]
+    fn stencil_answers_first_and_its_key_stays_in_one_header() {
+        let body = r#"{"search_id":"s","results":[
+            {"url":"https://docs.rs/ureq","title":"ureq","publish_date":"2026-11-02",
+             "excerpts":["An HTTP\nclient","echo pass-1234"]},
+            {"url":"","title":"no address"}]}"#;
+        let (url, served) = cloud(200, "", body);
+        let (found, pause) = search_or("rust http", None, Some((&url, "pass-1234")), |_| {
+            panic!("the public search was not needed")
+        });
+        assert_eq!(
+            found.unwrap(),
+            "1. ureq\nhttps://docs.rs/ureq\n2026-11-02: An HTTP client echo [hidden]\n\n"
+        );
+        assert_eq!(pause, None);
+        let request = served.join().unwrap();
+        let (head, sent) = request.split_once("\r\n\r\n").unwrap();
+        let head = head.to_ascii_lowercase();
+        assert!(head.starts_with("post /v1/search http/1.1"), "{head}");
+        for line in [
+            "authorization: bearer pass-1234",
+            "accept: application/json",
+        ] {
+            assert!(head.lines().any(|found| found == line), "{head}");
+        }
+        for name in ["user-agent: psyche/0", "x-stencil-client: psyche/0"] {
+            assert!(head.lines().any(|line| line.starts_with(name)), "{head}");
+        }
+        let sent: serde_json::Value = serde_json::from_str(sent).unwrap();
+        assert_eq!(sent["objective"], "rust http");
+        assert_eq!(sent["search_queries"], serde_json::json!(["rust http"]));
+    }
+
+    #[test]
+    fn every_failure_of_stencil_ends_with_the_public_search() {
+        let hours = 6 * 3600;
+        for (status, extra, body, pause) in [
+            (401, "", "{}", Some(hours)),
+            (402, "", r#"{"error":"insufficient_credits"}"#, Some(600)),
+            (403, "", "error code: 1010", Some(hours)),
+            (404, "", "{}", Some(hours)),
+            (429, "retry-after: 30\r\n", "{}", Some(30)),
+            (500, "", "{}", Some(60)),
+            // The key must not follow a redirect.
+            (302, "location: http://127.0.0.1:1/\r\n", "", Some(60)),
+            (200, "", "<html>", Some(60)),
+            (422, "", "{}", None),
+        ] {
+            let (url, served) = cloud(status, extra, body);
+            let (found, rest) = search_or("rust", None, Some((&url, "pass-1234")), stand_in);
+            served.join().unwrap();
+            assert!(found.unwrap().starts_with("1. public"), "{status}");
+            assert_eq!(rest.map(|rest| rest.as_secs()), pause, "{status}");
+        }
+        let gone = TcpListener::bind("127.0.0.1:0").unwrap().local_addr();
+        let url = format!("http://{}/", gone.unwrap());
+        let failed = |_: &str| Err("the server cannot be reached".to_owned());
+        let (found, rest) = search_or("rust", None, Some((&url, "pass-1234")), failed);
+        assert_eq!(found.unwrap_err(), "the server cannot be reached");
+        assert_eq!(rest, Some(Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn the_hosts_own_service_comes_before_stencil() {
+        let own = serve("application/json", r#"{"results":[]}"#.into());
+        let cloud = Some(("http://127.0.0.1:1/", "pass-1234"));
+        let (found, pause) = search_or("rust", Some(&own), cloud, stand_in);
+        assert_eq!((found.unwrap().as_str(), pause), ("No results.", None));
     }
 }

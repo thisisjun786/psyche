@@ -1,52 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The models a person can choose for this conversation, and where they come
-//! from. A change of model keeps the connection, so only the connection in use
-//! lists its models. Other sign-ins are named, never offered as if they worked.
+//! from: the connection in use first, then every other one that this computer
+//! is signed in to. A session whose gateway the person chose keeps to it and
+//! only names the others.
 use crate::{
     calls::{Calls, Endpoint},
-    protocol::{Event, ModelRoute, ModelSource, ModelView},
+    live::switch::Switch,
+    protocol::{Event, GATEWAY, ModelRoute, ModelSource, ModelView, RouteState},
     subscription,
     windows::{self, Windows},
 };
-use psys_model::{Gateway, Offered, Provider, Subscription, chatgpt::codex_models};
+use psys_model::{Offered, Provider, Subscription, chatgpt::codex_models};
 use psys_outlets::thinking::EFFORTS;
 use psys_types::Opening;
-use std::{env, path::PathBuf, sync::Arc};
+use std::{env, sync::Arc};
 
-/// What answers the conversation.
-enum Route {
-    Subscription(Subscription),
-    /// A key at an address. The label is public, the address is not shown.
-    Http(Option<String>),
-}
-
-impl Route {
-    fn find(chat: Option<Endpoint>) -> Self {
-        let label = |name: String| Some(name).filter(|name| !name.trim().is_empty());
-        match chat {
-            Some(Endpoint::Subscription(subscription)) => Self::Subscription(subscription),
-            Some(Endpoint::Http(connection)) => Self::Http(label(connection.account)),
-            None => {
-                let provider = subscription::selected(|name| env::var(name).ok());
-                let settings = provider.ok().flatten().and_then(|provider| {
-                    subscription::settings(provider, subscription::variable).ok()
-                });
-                match settings {
-                    Some(settings) => Self::Subscription(settings),
-                    None => Self::Http(env::var("RIYA_ACCOUNT").ok().and_then(label)),
-                }
-            }
-        }
-    }
-}
-
-fn title(provider: Provider) -> &'static str {
+fn title(provider: Provider) -> String {
     match provider {
-        Provider::Claude => "Claude subscription",
-        Provider::ChatGpt => "ChatGPT subscription",
-        Provider::Codex => "ChatGPT through Codex",
-        Provider::Grok | Provider::GrokDirect => "Grok subscription",
-        Provider::Antigravity => "Antigravity subscription",
+        Provider::Codex => subscription::title(provider).into(),
+        _ => format!("{} subscription", subscription::title(provider)),
     }
 }
 
@@ -59,10 +31,11 @@ fn accounts(settings: &Subscription) -> Vec<String> {
 }
 
 /// What the official client saved for these sign-ins, each name once.
-fn saved(settings: &Subscription, usual: Option<PathBuf>) -> Option<Vec<Offered>> {
+pub(crate) fn saved(settings: &Subscription) -> Option<Vec<Offered>> {
     if !matches!(settings.provider, Provider::ChatGpt | Provider::Codex) {
         return None;
     }
+    let usual = subscription::usual(settings.provider);
     let mut found: Vec<Offered> = Vec::new();
     for sign_in in settings.sign_ins.iter().filter(|one| !one.managed) {
         let folder = sign_in.directory.as_ref().or(usual.as_ref());
@@ -90,41 +63,107 @@ fn known(provider: Provider) -> Vec<Offered> {
 
 /// Everything `look` needs once the request has been taken.
 pub(crate) struct Look {
-    pub gateway: Arc<Gateway>,
+    pub switch: Arc<Switch>,
     pub windows: Windows,
     pub now: Opening,
 }
 
 impl Look {
-    /// Ask the connection in use for its models. An HTTP connection gets one
-    /// request without any conversation. A subscription gets none.
+    /// An HTTP connection gets one request without any conversation. A
+    /// subscription gets none.
     pub async fn look(self, id: u64) -> Event {
-        let Self {
-            gateway,
-            windows,
-            now,
-        } = self;
-        let calls = Calls::from_env().unwrap_or_default();
-        let plan = calls.plan(now.format, &now.model, "", None, now.max_output);
-        let plan = plan.ok();
-        let route = Route::find(plan.as_ref().and_then(|plan| plan.chat.clone()));
-        let (offered, source) = match &route {
-            Route::Http(_) => match gateway.offered().await {
-                Some(models) => (models, ModelSource::Listed),
-                None => (Vec::new(), ModelSource::Unlisted),
-            },
-            Route::Subscription(settings) => {
-                match saved(settings, subscription::usual(settings.provider)) {
-                    Some(models) => (models, ModelSource::Listed),
-                    None => (known(settings.provider), ModelSource::Known),
+        let here = self.switch.now();
+        let active = here.provider();
+        let mut routes = vec![self.route(&here.calls, true).await];
+        // Reading the sign-ins of every client touches many files.
+        let found = tokio::task::spawn_blocking(|| {
+            let found = subscription::discovered(&subscription::variable).into_iter();
+            found
+                .map(|settings| (subscription::standing(&settings), settings))
+                .collect::<Vec<_>>()
+        });
+        // Codex and ChatGPT are two ways to use one sign-in.
+        let codex = |provider| matches!(provider, Provider::ChatGpt | Provider::Codex);
+        let mut shared = active.is_some_and(codex);
+        for (standing, settings) in found.await.unwrap_or_default() {
+            let provider = settings.provider;
+            if active == Some(provider) || (codex(provider) && shared) {
+                continue;
+            }
+            shared |= codex(provider);
+            routes.push(if self.switch.pinned() {
+                ModelRoute {
+                    name: title(provider),
+                    provider: None,
+                    accounts: Vec::new(),
+                    active: false,
+                    state: standing.0,
+                    resets_ms: standing.1,
+                    source: ModelSource::Unlisted,
+                    setting: Some(format!("PSYCHE_GATEWAY={}-subscription", provider.name())),
+                    models: Vec::new(),
                 }
+            } else {
+                self.route(&self.switch.through(settings), false).await
+            });
+        }
+        if active.is_some()
+            && !self.switch.pinned()
+            && let Some(address) = self.switch.address()
+        {
+            routes.push(self.route(address, false).await);
+        }
+        Event::Models { id, routes }
+    }
+
+    async fn route(&self, calls: &Calls, active: bool) -> ModelRoute {
+        // Names the person set for this connection work here too.
+        let now = active.then(|| self.now.model.clone());
+        let settings = match calls.chat_endpoint() {
+            Some(Endpoint::Subscription(settings)) => Some(settings),
+            _ => None,
+        };
+        let own = calls.chat_model().map(str::to_owned).or_else(|| {
+            let model = env::var("PSYCHE_MODEL").ok()?;
+            // The setting can name a model of another provider.
+            let makers = windows::makers(&model);
+            let fits = settings.is_none_or(|s| makers.is_some_and(|m| m.contains(&s.provider)));
+            fits.then_some(model)
+        });
+        let first = settings.map(|s| subscription::chat_model(s.provider).0);
+        // Any name opens a connection to ask for its list.
+        let first = first.unwrap_or(&self.now.model);
+        let example = now.clone().or(own.clone());
+        let example = example.unwrap_or_else(|| first.into());
+        let (offered, source) = match settings {
+            Some(settings) => match saved(settings) {
+                Some(models) => (models, ModelSource::Listed),
+                None => (known(settings.provider), ModelSource::Known),
+            },
+            None => {
+                let route = if active {
+                    Some(self.switch.now())
+                } else {
+                    self.switch.open(calls.clone(), &example, &self.now).ok()
+                };
+                let listed = match &route {
+                    Some(route) => route.gateway.offered().await,
+                    None => None,
+                };
+                listed.map_or((Vec::new(), ModelSource::Unlisted), |models| {
+                    (models, ModelSource::Listed)
+                })
             }
         };
-        // Names the person set for this connection work here too.
-        let chosen = calls.chat_model().map(str::to_owned);
-        let chosen = chosen.or_else(|| env::var("PSYCHE_MODEL").ok());
-        let configured = [Some(now.model.clone()), chosen];
-        let models = complete(configured.into_iter().flatten(), offered);
+        let format = match calls.chat_format() {
+            Some(format) => format,
+            None if active => self.now.format,
+            None => crate::config::model(None).map_or(self.now.format, |c| c.format),
+        };
+        let plan = calls.plan(format, &example, "", None, self.now.max_output);
+        let plan = plan.ok();
+        let windows = self.windows.through(calls.chat_endpoint());
+        let models = complete([now, own].into_iter().flatten(), offered);
         let models = models.into_iter().map(|model| ModelView {
             window: windows.of(&model.id),
             efforts: EFFORTS
@@ -140,27 +179,34 @@ impl Look {
                 .collect(),
             id: model.id,
         });
-        let (name, accounts, active) = match &route {
-            Route::Http(label) => {
+        let (name, accounts, provider) = match settings {
+            Some(s) => (title(s.provider), accounts(s), s.provider.name()),
+            None => {
+                let label = match calls.chat_endpoint() {
+                    Some(Endpoint::Http(connection)) => Some(connection.account.clone()),
+                    _ => env::var("RIYA_ACCOUNT").ok(),
+                };
+                let label = label.filter(|label| !label.trim().is_empty());
                 let name = if label.is_some() {
                     "RIYA"
                 } else {
                     "Model gateway"
                 };
-                (name, label.iter().cloned().collect(), None)
+                (name.into(), label.into_iter().collect(), GATEWAY)
             }
-            Route::Subscription(s) => (title(s.provider), accounts(s), Some(s.provider)),
         };
-        let mut routes = vec![ModelRoute {
-            name: name.into(),
+        let (state, resets_ms) = settings.map_or((RouteState::Ready, None), subscription::standing);
+        ModelRoute {
+            name,
+            provider: Some(provider.into()),
             accounts,
-            active: true,
+            active,
+            state,
+            resets_ms,
             source,
             setting: None,
             models: models.collect(),
-        }];
-        routes.extend(others(active));
-        Event::Models { id, routes }
+        }
     }
 }
 
@@ -177,27 +223,6 @@ fn complete(configured: impl Iterator<Item = String>, offered: Vec<Offered>) -> 
     }
     models.extend(offered);
     models
-}
-
-/// Subscriptions signed in here that do not answer this conversation.
-fn others(active: Option<Provider>) -> impl Iterator<Item = ModelRoute> {
-    // Codex and ChatGPT are two ways to use one sign-in.
-    let same = move |provider| {
-        active == Some(provider)
-            || (active == Some(Provider::Codex) && provider == Provider::ChatGpt)
-    };
-    let found = subscription::ready_providers(subscription::variable);
-    found
-        .into_iter()
-        .filter(move |provider| !same(*provider))
-        .map(|provider| ModelRoute {
-            name: title(provider).into(),
-            accounts: Vec::new(),
-            active: false,
-            source: ModelSource::Unlisted,
-            setting: Some(format!("PSYCHE_GATEWAY={}-subscription", provider.name())),
-            models: Vec::new(),
-        })
 }
 
 #[cfg(test)]
@@ -240,15 +265,15 @@ mod tests {
             oauth: None,
             cutoff: Default::default(),
         };
-        assert_eq!(saved(&settings(Provider::ChatGpt), None), None);
+        assert_eq!(saved(&settings(Provider::ChatGpt)), None);
         std::fs::write(
             folder.path().join("models_cache.json"),
             r#"{"models":[{"slug":"plum"}]}"#,
         )
         .unwrap();
-        let models = saved(&settings(Provider::ChatGpt), None).unwrap();
+        let models = saved(&settings(Provider::ChatGpt)).unwrap();
         assert_eq!(models, [offered("plum")]);
-        assert_eq!(saved(&settings(Provider::Claude), None), None);
+        assert_eq!(saved(&settings(Provider::Claude)), None);
         assert_eq!(accounts(&settings(Provider::Claude)), ["work"]);
         for (provider, part) in [
             (Provider::ChatGpt, "gpt-"),

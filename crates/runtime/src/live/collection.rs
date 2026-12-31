@@ -92,7 +92,10 @@ impl Driver {
             .tools
             .retain(|t| opening.grant.tools.contains(&t.name) && !opens_session(&t.name));
         opening.shape = None;
-        let home = opening.format;
+        // The parent can move to another connection later. Summaries of the child
+        // stay on the one it began beside.
+        let then = items.partition_point(|item| item.seq <= origin.seq);
+        let home = opening::current(settings(items)?, &items[..then]).format;
         let mut link = None;
         // The start recorded the choice, so a restart never makes another.
         if let Some(route) = &start.route {

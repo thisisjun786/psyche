@@ -180,8 +180,13 @@ impl Driver {
         debug_assert_eq!(self.run.attempt, attempt);
         let items = self.session.items()?;
         let asked = self.compact.as_deref();
-        let (request, planned) =
-            compact::plan_summary(&self.app, self.run.compacted, items, request, asked)?;
+        let (request, planned) = compact::plan_summary(
+            (&self.app, self.session.key()),
+            self.run.compacted,
+            items,
+            request,
+            asked,
+        )?;
         if planned.is_none() {
             self.compact = None;
         }
@@ -223,7 +228,7 @@ impl Driver {
             .unwrap_or(1);
         let used = compact::prompt_tokens(items, &request, self.summary.as_ref());
         let (model, window) = if self.summary.is_some()
-            && let Some(route) = &self.app.parts.summary_model
+            && let Some(route) = self.app.parts.summary_for(self.session.key())
         {
             let profile = &route.profile;
             request.model.clone_from(&profile.model);
@@ -237,10 +242,10 @@ impl Driver {
                 unbind(&mut request.messages);
             }
             let window = self.app.parts.context_window.or(route.window);
-            (route.model.clone(), window)
+            (route.model, window)
         } else {
-            let window = self.app.window(&request.model);
-            (self.app.model().clone(), window)
+            let window = self.app.window(self.session.key(), &request.model);
+            (self.app.model(self.session.key()), window)
         };
         compact::fit_output(window, used, &mut request);
         let mut send = Attempt {
@@ -350,7 +355,7 @@ impl Driver {
         }
         // Only a provider outage on a separate summary route can be deferred.
         // Failed local protection must never trigger a foreground retry.
-        let summary_outage = self.summary.is_some() && self.app.parts.summary_model.is_some();
+        let summary_outage = self.summary.is_some() && self.app.parts.summarizes();
         // Another connection's outage ends only the child that uses it.
         if self.app.link.is_some() && self.summary.is_none() && report.error.is_some() {
             self.trouble = report.diagnostic.as_ref().map(|d| d.text);

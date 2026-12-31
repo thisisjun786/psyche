@@ -3,6 +3,7 @@ use crate::{
     catalog::{self, Access},
     kept::Kept,
     process::Process,
+    stencil::StencilSearch,
     tree,
 };
 use psys_outlets::BoxFuture;
@@ -47,6 +48,7 @@ pub struct Hands {
     worker: PathBuf,
     access: Access,
     search: Option<String>,
+    stencil: Option<StencilSearch>,
     kept: Kept,
     quiet: Duration,
 }
@@ -59,15 +61,24 @@ impl Hands {
             worker,
             access: Access::Session,
             search: None,
+            stencil: None,
             kept: Kept::default(),
             quiet: crate::idle::LIMIT,
         }
     }
 
     /// Search with this SearXNG-compatible address instead of the public
-    /// default. Only a web lookup's worker receives it.
+    /// default. Only the worker of a `web_search` receives it.
     pub fn with_search(mut self, url: Option<String>) -> Self {
         self.search = url.filter(|url| !url.is_empty());
+        self
+    }
+
+    /// Ask Stencil Cloud before the public default. Whenever it does not
+    /// answer, the default does. An address of [`Hands::with_search`] comes
+    /// before both.
+    pub fn with_stencil(mut self, search: Option<StencilSearch>) -> Self {
+        self.stencil = search;
         self
     }
 
@@ -243,13 +254,21 @@ impl Tools for Hands {
             if !self.worker.is_absolute() || !self.root.is_absolute() {
                 return Err("worker and session paths must be absolute".into());
             }
+            let own = self.search.as_deref().map(|url| [(crate::SEARCH_URL, url)]);
+            let cloud = self.stencil.as_ref().filter(|_| own.is_none());
+            let settings = cloud.and_then(StencilSearch::settings);
+            let search = match (&own, &settings) {
+                (Some(own), _) => own.as_slice(),
+                (None, Some(settings)) => settings,
+                (None, None) => &[],
+            };
             let mut process = Process::gated(
                 &self.worker,
                 &self.root,
                 &call.tool,
                 &call.args,
                 self.access,
-                self.search.as_deref(),
+                search,
                 &self.kept,
             )
             .map_err(|e| format!("cannot launch worker: {e}"))?;
@@ -279,6 +298,7 @@ impl Tools for Hands {
                 output: (call.tool == "shell").then(|| process.live.clone()),
                 background: process.background,
             };
+            let cloud = cloud.filter(|_| call.tool == "web_search").cloned();
             std::thread::Builder::new()
                 .spawn(move || {
                     if wait.recv().is_err() {
@@ -286,7 +306,11 @@ impl Tools for Hands {
                         let _ = process.child.wait();
                         return;
                     }
-                    let result = match drive(&mut process, &cancel) {
+                    let mut ended = drive(&mut process, &cancel);
+                    if let (Some(cloud), Ok(text)) = (cloud, &mut ended) {
+                        cloud.hear(text, process.raw_len);
+                    }
+                    let result = match ended {
                         Ok(_) if process.interrupted => ActResult::Stopped {
                             gone: true,
                             text: process.partial(),

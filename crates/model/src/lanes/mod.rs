@@ -7,6 +7,7 @@ mod image;
 mod jobs;
 mod rerank;
 mod route;
+mod spotlight;
 
 pub(crate) use attempt::{Attempt, Lost, Reply, fetch};
 pub use embed::{EmbedProtocol, RemoteEmbed};
@@ -15,6 +16,7 @@ pub use jobs::FileJobs;
 pub use rerank::{RemoteRerank, RerankProtocol};
 pub use route::{Route, Settings};
 pub(crate) use route::{address, key_header, same_record, secret};
+pub use spotlight::Spotlight;
 
 use psys_outlets::{
     PortError,
@@ -73,7 +75,10 @@ pub(crate) fn refused_unbilled(status: u16) -> bool {
 /// What a failed HTTP status means.
 pub(crate) fn fault(reply: &Reply) -> Fault {
     let body = reply.json();
-    let message = body["error"]["message"].as_str().unwrap_or_default();
+    let message = [&body["error"]["message"], &body["message"]]
+        .into_iter()
+        .find_map(|text| text.as_str())
+        .unwrap_or_default();
     // Gemini reports a bad key as an invalid request.
     if message.to_ascii_lowercase().contains("api key") {
         return Fault::Access;

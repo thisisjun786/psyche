@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 pub use embed::{Embed, Embedding, PortError, Space, Use};
 pub use psys_types::{At, Cancel, Json, Owner};
+pub use relevance::{Focus, Relevance, RelevanceRequest};
 pub use rerank::{Ranked, Rerank};
 use std::{future::Future, pin::Pin};
 pub use store::Store;
@@ -28,9 +29,11 @@ pub mod past;
 pub mod plug_test;
 #[cfg(feature = "requests")]
 pub mod receipt;
+pub mod relevance;
 #[cfg(feature = "requests")]
 pub mod replay;
 pub mod rerank;
+pub mod retry;
 pub mod run;
 pub mod script;
 pub mod seat;

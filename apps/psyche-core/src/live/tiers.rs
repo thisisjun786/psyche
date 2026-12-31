@@ -32,7 +32,7 @@ pub(super) struct Tiers {
     pub budget: Arc<Budget>,
     plan: Plan,
     connections: Connections,
-    routes: Routes,
+    routes: Arc<Routes>,
     receipts: Arc<FileReceipts>,
 }
 
@@ -165,8 +165,19 @@ impl Tiers {
             budget: Arc::new(budget),
             plan,
             connections,
-            routes: Routes::new(affinity),
+            routes: Arc::new(Routes::new(affinity)),
             receipts: Arc::new(FileReceipts::at(dir)),
+        })
+    }
+
+    /// The same session on another connection. It keeps the budget and receipts.
+    pub fn beside(&self, plan: Plan, affinity: &str) -> Result<Self, Failure> {
+        Ok(Self {
+            budget: self.budget.clone(),
+            connections: Connections::open(&plan, affinity)?,
+            plan,
+            routes: self.routes.clone(),
+            receipts: self.receipts.clone(),
         })
     }
 
@@ -183,7 +194,7 @@ impl Tiers {
     pub fn worker_connection(
         &self,
         route: &psys_types::ChildRoute,
-        windows: Windows,
+        windows: &Windows,
     ) -> Result<(Arc<Gateway>, Option<u64>), &'static str> {
         let (endpoint, gateway) = self.routes.connect(&self.plan, &self.connections, route)?;
         let window = windows.through(endpoint.as_ref()).of(&route.model);
@@ -210,7 +221,7 @@ impl Tiers {
         self.plan.route(CallKind::Extract).profile_or("low")
     }
 
-    pub fn summary(&self, windows: Windows) -> SummaryModel {
+    pub fn summary(&self, windows: &Windows) -> SummaryModel {
         let route = self.plan.route(CallKind::Summary);
         SummaryModel {
             profile: route.profile.clone(),

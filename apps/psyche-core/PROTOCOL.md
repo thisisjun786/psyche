@@ -67,6 +67,7 @@ each request. The runtime supplies `run`, `message` and `permission` identifiers
 {"type":"replay","id":11,"after":32}
 {"type":"change_model","id":12,"model":"example"}
 {"type":"change_model","id":32,"effort":"high"}
+{"type":"change_model","id":36,"model":"example","provider":"claude"}
 {"type":"compact","id":33,"focus":"Keep the file names."}
 {"type":"forget","id":13,"seq":2}
 {"type":"decision","id":14,"run":"r3","act":1,"revision":1,"permission":"p3","allow":false,"refusal_reason":"Keep my draft."}
@@ -179,10 +180,16 @@ the latest call. The share of input that came from the cache is
 `read / (read + plain + written)`.
 
 `Models` lists what `ChangeModel` can choose from, without starting a run. The
-answer can take a few seconds and arrive after later events. Core changes the model
-within one connection, so only the `active` route has `models`. Another
-subscription signed in on this computer is named with the `setting` that starts a
-new session on it. `source` is `listed` when the provider or its official client
+answer can take a few seconds and arrive after later events. The `active` route
+comes first, then every other provider signed in on this computer. Send the
+`provider` of a route with `ChangeModel` to use one of its models. Without
+`provider`, a name that only one maker uses, such as `claude-opus-5-6`, finds its own
+provider, and any other name stays on the active route. `claude:NAME` works too.
+`gateway` names the HTTP gateway. `state` is absent for a route that is ready,
+`limit_reached` with `resets_ms` if known, `sign_in_needed`, or `no_client` when the
+official client is missing. A session whose `PSYCHE_GATEWAY` the person set keeps to
+that gateway. It names each other route with the `setting` that starts a new session
+on it, without `models`. `source` is `listed` when the provider or its official client
 gave the names, `known` for published names that the account may lack, and
 `unlisted` when only configured names are there. An HTTP gateway gets one
 `GET /v1/models` with its own key and nothing of the conversation. `efforts` leaves
@@ -373,9 +380,11 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"shortened","seq":25,"reason":"requested"}
 {"type":"still_running","id":5,"run":"r1","calls":["c3"]}
 {"type":"replayed","id":11}
-{"type":"models","id":35,"routes":[{"name":"ChatGPT subscription","active":true,"source":"listed","models":[{"id":"example","window":200000,"efforts":["low","medium","high"]}]},{"name":"Claude subscription","active":false,"source":"unlisted","setting":"PSYCHE_GATEWAY=claude-subscription","models":[]}]}
+{"type":"models","id":35,"routes":[{"name":"ChatGPT subscription","provider":"chatgpt","active":true,"source":"listed","models":[{"id":"example","window":200000,"efforts":["low","medium","high"]}]},{"name":"Claude subscription","provider":"claude","active":false,"state":"limit_reached","resets_ms":1700000000000,"source":"known","models":[{"id":"claude-opus-5-6","window":200000,"efforts":["low","medium","high"]}]}]}
+{"type":"models","id":37,"routes":[{"name":"ChatGPT subscription","provider":"chatgpt","active":true,"source":"listed","models":[]},{"name":"Claude subscription","active":false,"source":"unlisted","setting":"PSYCHE_GATEWAY=claude-subscription","models":[]}]}
 {"type":"model_changed","id":12,"model":"example"}
 {"type":"model_changed","id":32,"model":"example","effort":"high","window":200000}
+{"type":"model_changed","id":36,"model":"example","provider":"claude","window":200000}
 {"type":"compact_planned","id":33}
 {"type":"closed","id":10}
 {"type":"mode","id":24,"mode":"plan"}

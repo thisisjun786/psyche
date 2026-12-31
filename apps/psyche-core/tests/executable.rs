@@ -37,6 +37,32 @@ fn local_commands_work_without_a_home_or_gateway() {
 }
 
 #[test]
+fn a_command_explains_itself_before_it_needs_any_setting() {
+    for (args, expected) in [
+        (&["telegram", "--help"][..], "--allow-user"),
+        (&["telegram", "-h"], "--idle-minutes"),
+        (&["telegram", "--allow-user", "5", "--help"], "--base-url"),
+        (&["run", "--help"], "psyche run"),
+        (&["t3", "--help"], "psyche t3 acp"),
+        (&["t3", "acp", "-h"], "psyche t3 acp"),
+        (&["status", "--help"], "psyche start"),
+        (&["backup", "--help"], "psyche backup"),
+        (&["login", "--help"], "psyche login"),
+        (&["key", "set", "--help"], "psyche key set"),
+    ] {
+        let result = binary(args).output().unwrap();
+        assert_eq!(result.status.code(), Some(0), "{args:?} {result:?}");
+        assert!(result.stderr.is_empty(), "{args:?}");
+        assert!(String::from_utf8(result.stdout).unwrap().contains(expected));
+    }
+    failure(
+        binary(&["private-marker", "--help"]).output().unwrap(),
+        2,
+        "unknown command",
+    );
+}
+
+#[test]
 fn the_package_name_starts_the_program_beside_it() {
     let short = env!("CARGO_BIN_EXE_psys");
     let run = |program: &std::path::Path, args: &[&str]| {

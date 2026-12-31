@@ -85,7 +85,7 @@ Three engines keep durable state in the core's commit seat. They need no runtime
 | Port | What the core supplies |
 | --- | --- |
 | `Host` | Clock, time zone, sleep, privacy exclusions and a line for diagnostics |
-| `Conversation` | The latest message, the notes still shown and the recent lines a judge may read |
+| `Conversation` | The latest message, the notes still shown and the recent lines a judge may read. Optionally, where the agent switched to a kind of work |
 | `Judges` | One judgment snapshot over named sources, and the least confidence that counts |
 | `Store` | The core's `SessionSeat`, narrowed to Pieria's own rows |
 
@@ -97,7 +97,7 @@ Every write compares the last row it read, so two processes can never spend the 
 
 ### Learn after a turn
 
-Call `Habits::after_turn` in the background once a turn has ended. It asks the judge which similar corrections mean the same and whether a repeated one holds elsewhere. It then runs each `habits::Learner` that the core added with `with_learner`. A learner reads the latest corrections and can prepare up to two short hints for the next message, for example about how the person sorts requests or when they move on. No learner is built in.
+Call `Habits::after_turn` in the background once a turn has ended. It asks the judge which similar corrections mean the same and whether a repeated one holds elsewhere. If the core supplies `Conversation::switches`, it also asks whether the person's next message called a switch the wrong kind of work. Such a switch is kept with both messages for its own case, and the two latest ones follow each later message as hints. It then runs each `habits::Learner` that the core added with `with_learner`. A learner reads the latest corrections and can prepare up to two short hints for the next message, for example about how the person sorts requests or when they move on. No learner is built in.
 
 Nothing here delays a turn. Reading the next message only picks up hints that are ready. They follow the message as a note like a correction does, and the fixed instructions stay byte for byte the same. A hint has to cite the corrections it came from, so it leaves with them. It approves nothing.
 

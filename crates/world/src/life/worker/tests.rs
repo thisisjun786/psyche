@@ -593,8 +593,8 @@ fn resume_meeting(letter: &str) {
     let scene = "They agreed to map the inlet.";
     let answers = [
         Json(json!({"what":scene}).to_string()),
-        Json(json!({"manner":null,"told":["Private words."],"heard":[],"matters":{"held":[],"new":[]}}).to_string()),
-        Json(json!({"manner":null,"told":[],"heard":[],"matters":{"held":[],"new":[]}}).to_string()),
+        Json(json!({"spoke":null,"told":["Private words."],"heard":[],"matters":{"held":[],"new":[]}}).to_string()),
+        Json(json!({"spoke":null,"told":[],"heard":[],"matters":{"held":[],"new":[]}}).to_string()),
     ];
     let asked: Vec<_> = runs
         .iter()
@@ -823,7 +823,8 @@ fn large_mailboxes_keep_the_originals_but_bound_each_request() {
     };
     let news = super::outside_words(&life, &due, &minds);
     assert_eq!(news.len(), 128);
-    let requests = crate::life::day::ask(&s, &life, &due, &[]).unwrap();
+    let requests =
+        crate::life::day::ask(&s, &life, &due, &crate::voices::Minds::default()).unwrap();
     let input: serde_json::Value = serde_json::from_str(&requests.first.input).unwrap();
     assert_eq!(input["news"].as_array().unwrap().len(), news.len());
     assert_eq!(input["news"][0]["seq"], 1873);

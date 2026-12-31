@@ -1,0 +1,1014 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+use super::*;
+use crate::{
+    draw::tests::support::{
+        self, Told,
+        seat::{Place, Seat},
+    },
+    life::{Living, ledger, support as life},
+    voices::{Ended, Scene, Voice, Voices},
+};
+use psys_outlets::{
+    Json,
+    commit::{Claimed, Committed, RecordReader, StepKey},
+    outlets::SourceRef,
+    run::CallProfile,
+    seat_test::{Bench, block},
+};
+use serde_json::{Value, json};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
+};
+
+const NOON: At = At(12 * support::HOUR);
+const FEE: &str = "Cancelling before the 14th costs a fee of 300 euros.";
+const TRAFFIC: &str = "The old server handled 40 requests a second last week.";
+
+fn src(id: &str) -> SourceRef {
+    SourceRef {
+        id: id.into(),
+        revision: 1,
+    }
+}
+
+fn evidence(id: &str, text: &str, to: &[&str]) -> Evidence {
+    Evidence {
+        id: id.into(),
+        source: src(&format!("file/{id}")),
+        text: text.into(),
+        to: to.iter().map(|to| (*to).into()).collect(),
+    }
+}
+
+fn matter(id: &str) -> Matter {
+    Matter {
+        id: id.into(),
+        at: NOON,
+        by: Some(At(NOON.0 + support::HOUR)),
+        question: "Do we leave the old server this month?".into(),
+        source: Some(src("ask")),
+        evidence: vec![
+            evidence("contract", FEE, &["ada"]),
+            evidence("load", TRAFFIC, &["ben"]),
+        ],
+    }
+}
+
+fn space(id: &str, reality: Reality, protocol: Protocol) -> Space {
+    Space::new(id, reality, protocol).unwrap()
+}
+
+fn advisory() -> Space {
+    space("advisory", Reality::Real, Protocol::BlindRound)
+}
+
+fn room(seat: &Seat, space: Space, matters: Vec<Matter>) -> Room {
+    Room::new(
+        space,
+        support::owner(),
+        vec!["ada".into(), "ben".into()],
+        Arc::new(seat.clone()),
+        CallProfile::new("scripted", "low"),
+        Arc::new(matters),
+    )
+    .unwrap()
+}
+
+fn points() -> Value {
+    json!([{"claim":"Wait until the 14th.","evidence":["contract"],"quote":"costs a fee of 300 euros"}])
+}
+
+/// What a model says to each kind of request.
+fn reply(run: &Private) -> Value {
+    let me = run.lane.0.rsplit('/').next().unwrap();
+    match run.label.as_str() {
+        "space_opinion" => {
+            json!({"answer":format!("{me}-answer"),"points":points(),"conditions":[],"unknowns":[]})
+        }
+        "space_advice" => json!({"answer":"Leave on the 15th.","points":points(),
+            "conditions":points(),"disputes":[],"unknowns":["The new price."]}),
+        "space_turn" => json!({"say":format!("{me}-line"),"evidence":["contract"],"done":false}),
+        "space_draft" => json!({"draft":format!("{me}-draft")}),
+        "space_critique" => json!({"notes":[{"of":"ada","points":[format!("{me}-note")]},
+            {"of":"ben","points":[format!("{me}-note")]}]}),
+        "space_revision" => json!({"draft":format!("{me}-again"),"changed":["The end."]}),
+        "world_event" | "world_views" => {
+            let input: Value = serde_json::from_str(&run.input).unwrap();
+            let step = life_step(input["step"].as_str().unwrap());
+            serde_json::from_str(&support::answer(&step).0).unwrap()
+        }
+        other => panic!("unexpected request {other}"),
+    }
+}
+
+fn life_step(key: &str) -> Step {
+    Step {
+        engine: "world".into(),
+        owner: support::owner(),
+        key: StepKey(key.into()),
+        basis: vec![],
+        seen: None,
+    }
+}
+
+/// Drives a worker until it is quiet and returns every request it sent.
+fn drive(
+    seat: &Seat,
+    worker: &dyn Worker,
+    now: At,
+    reply: &dyn Fn(&Private) -> Value,
+) -> Vec<Private> {
+    let mut sent = vec![];
+    while step(seat, worker, now, reply, &mut sent) {}
+    sent
+}
+
+fn step(
+    seat: &Seat,
+    worker: &dyn Worker,
+    now: At,
+    reply: &dyn Fn(&Private) -> Value,
+    sent: &mut Vec<Private>,
+) -> bool {
+    let owner = support::owner();
+    let Some(todo) = block(worker.next(&owner, now)).unwrap() else {
+        return false;
+    };
+    let step = support::step(&todo).clone();
+    assert_eq!((step.engine.as_str(), &step.owner), (worker.name(), &owner));
+    let claim = match block(seat.claim(step.clone(), now, 10, 3)).unwrap() {
+        Claimed::Yours(claim) => claim,
+        other => panic!("{}: {other:?}", step.key.0),
+    };
+    let proposals = match todo {
+        Todo::Ready(_, proposals) => proposals,
+        Todo::Ask(_, runs) => {
+            let answers: Vec<_> = runs
+                .iter()
+                .map(|run| Json(reply(run).to_string()))
+                .collect();
+            let asked: Vec<_> = runs
+                .iter()
+                .zip(&answers)
+                .map(|(run, answer)| Asked { run, answer })
+                .collect();
+            sent.extend(runs.iter().cloned());
+            worker.read(&step, &asked).unwrap()
+        }
+    };
+    let committed = block(seat.commit(claim, proposals)).unwrap();
+    assert!(matches!(committed, Committed::Written(_)), "{committed:?}");
+    true
+}
+
+fn rows(seat: &Seat, engine: &str) -> Vec<Record> {
+    block(seat.read(engine, &support::owner(), 0, 1000)).unwrap()
+}
+
+fn kinds(seat: &Seat, engine: &str) -> Vec<String> {
+    let rows = rows(seat, engine).into_iter();
+    rows.map(|row| row.proposal.kind).collect()
+}
+
+fn start(engines: &[&str]) -> Place {
+    let place = Place::new();
+    for engine in engines {
+        block(place.1.start(engine)).unwrap();
+    }
+    place
+}
+
+fn village() -> Space {
+    let turns = Protocol::Turns { limit: 20 };
+    space(crate::life::VILLAGE, Reality::Fiction, turns)
+}
+
+#[test]
+fn a_village_that_is_off_changes_nothing_in_the_advisory_room() {
+    let run = |village_on: bool| {
+        let place = start(&["world", "space/advisory"]);
+        let seat = &place.1;
+        let matters = vec![matter("move"), {
+            let mut later = matter("next");
+            later.at = At(NOON.0 + 5);
+            later
+        }];
+        let mut kernel = Kernel::default();
+        kernel
+            .attach(village(), true, support::owner(), support::world(seat))
+            .unwrap();
+        let advisory = room(seat, advisory(), matters);
+        kernel
+            .attach(advisory.space().clone(), true, support::owner(), advisory)
+            .unwrap();
+        if !village_on {
+            kernel.switch(crate::life::VILLAGE, false).unwrap();
+            block(seat.stop("world")).unwrap();
+        }
+        for space in kernel.running() {
+            assert!(village_on || space.space().id() == "advisory");
+            let at = block(space.wake_at(space.owner(), NOON)).unwrap();
+            if space.space().id() == "advisory" {
+                assert_eq!(at, Some(At(NOON.0 + 5)));
+            }
+            drive(seat, &space, At(NOON.0 + 5), &reply);
+        }
+        assert_eq!(rows(seat, "world").is_empty(), !village_on);
+        rows(seat, "space/advisory")
+            .into_iter()
+            .map(|row| {
+                // Its own numbers move with the whole seat. Nothing else may differ.
+                let made: Vec<_> = row
+                    .proposal
+                    .made_from
+                    .iter()
+                    .map(|s| s.id.clone())
+                    .collect();
+                let made: Vec<_> = made
+                    .into_iter()
+                    .filter(|id| !id.starts_with("record:"))
+                    .collect();
+                (
+                    row.key,
+                    row.proposal.kind,
+                    row.proposal.at,
+                    row.proposal.body,
+                    made,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let alone = run(false);
+    assert_eq!(run(true), alone);
+    let kinds: Vec<_> = alone.iter().map(|row| row.1.as_str()).collect();
+    let round = ["space_opinions", "space_advice"];
+    assert_eq!(kinds, [&["space_made"][..], &round, &round].concat());
+    let advice: Value = serde_json::from_str(&alone[2].3.0).unwrap();
+    assert_eq!(advice["by_when"], NOON.0 + support::HOUR);
+}
+
+#[test]
+fn a_deleted_source_takes_the_advice_along_and_leaves_the_fiction() {
+    let place = start(&["world", "space/advisory", "space/stage", "space/songs"]);
+    let seat = &place.1;
+    let turns = Protocol::Turns { limit: 2 };
+    let stage = room(
+        seat,
+        space("stage", Reality::Fiction, turns),
+        vec![matter("play")],
+    );
+    let songs = space("songs", Reality::Fiction, Protocol::DraftCritiqueRevise);
+    let songs = songs.with_withdrawal(Withdrawal::RemoveDerived).unwrap();
+    let songs = room(seat, songs, vec![matter("chorus")]);
+    let advisory = room(seat, advisory(), vec![matter("move")]);
+    // A play may not repeat what it was moved by.
+    let play = |run: &Private| match run.label.as_str() {
+        "space_advice" => json!({"answer":"The curtain fell.","points":[],"conditions":[],
+            "disputes":[],"unknowns":[]}),
+        _ => reply(run),
+    };
+    drive(seat, &stage, NOON, &play);
+    drive(seat, &songs, NOON, &reply);
+    drive(seat, &advisory, NOON, &reply);
+    drive(seat, &support::world(seat), support::END, &day);
+    let before = rows(seat, "space/stage");
+    let days = rows(seat, "world");
+    assert_eq!(before.len(), 4);
+    assert!(!days.is_empty());
+    for row in &before[1..] {
+        assert!(row.proposal.made_from.is_empty());
+        let body: Value = serde_json::from_str(&row.proposal.body.0).unwrap();
+        assert!(
+            body["basis"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("file/contract"))
+        );
+    }
+
+    place.withdraw("file/contract");
+    // The work room keeps only that it exists, and so does the creative room that chose this.
+    assert_eq!(kinds(seat, "space/advisory"), ["space_made"]);
+    assert_eq!(kinds(seat, "space/songs"), ["space_made"]);
+    assert_eq!(rows(seat, "space/stage"), before);
+    // Not even the question is left in what stays, once it is withdrawn too.
+    place.withdraw("ask");
+    let left = json!(
+        rows(seat, "space/stage")
+            .iter()
+            .map(|r| r.proposal.body.0.clone())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(rows(seat, "space/stage"), before);
+    assert!(!left.to_string().contains(&matter("play").question));
+    assert_eq!(rows(seat, "world"), days);
+    // Nobody writes what was withdrawn a second time.
+    assert!(drive(seat, &advisory, NOON, &reply).is_empty());
+    assert!(drive(seat, &songs, NOON, &reply).is_empty());
+    assert_eq!(kinds(seat, "space/advisory"), ["space_made"]);
+}
+
+fn day(run: &Private) -> Value {
+    let input: Value = serde_json::from_str(&run.input).unwrap();
+    let step = life_step(input["step"].as_str().unwrap());
+    let mut answer: Value = serde_json::from_str(&support::answer(&step).0).unwrap();
+    if answer.get("made_from").is_some() {
+        answer["made_from"] = json!([]);
+        answer["post"] = Value::Null;
+    }
+    answer
+}
+
+#[test]
+fn a_source_deleted_in_the_middle_ends_the_round_without_another_question() {
+    let place = start(&["space/advisory"]);
+    let seat = &place.1;
+    let advisory = room(seat, advisory(), vec![matter("move")]);
+    let mut sent = vec![];
+    for _ in 0..2 {
+        assert!(step(seat, &advisory, NOON, &reply, &mut sent));
+    }
+    assert_eq!(sent.len(), 2);
+    place.withdraw("file/load");
+    assert!(drive(seat, &advisory, NOON, &reply).is_empty());
+
+    // A question that was taken back is never asked.
+    let place = start(&["space/advisory"]);
+    place.withdraw("ask");
+    let advisory = room(&place.1, self::advisory(), vec![matter("move")]);
+    assert!(drive(&place.1, &advisory, NOON, &reply).is_empty());
+    assert!(rows(&place.1, "space/advisory").is_empty());
+}
+
+struct Garden(AtomicU64);
+impl Surroundings for Garden {
+    fn look(&self, _: At) -> BoxFuture<'_, Result<Option<Sight>, WorkerError>> {
+        Box::pin(async {
+            let n = self.0.load(Ordering::SeqCst);
+            Ok((n > 0).then(|| Sight {
+                id: format!("state-{}", n % 2),
+                text: "The gate is open.".into(),
+                sources: vec![src(if n < 10 { "gate" } else { "fence" })],
+            }))
+        })
+    }
+    fn expected(&self, now: At) -> Option<At> {
+        Some(At(now.0 + 7))
+    }
+}
+
+#[test]
+fn an_observer_records_a_change_once_and_never_asks_a_model() {
+    let place = start(&["space/watch"]);
+    let seat = &place.1;
+    let watch = space("watch", Reality::Real, Protocol::Observe);
+    let garden = Arc::new(Garden(AtomicU64::new(0)));
+    let observer = Observer::new(
+        watch,
+        support::owner(),
+        Arc::new(seat.clone()),
+        garden.clone(),
+    )
+    .unwrap();
+    let mut seen = vec![];
+    // Nothing to see, a change, the same again twice, another change and the first state again.
+    for state in [0, 1, 1, 3, 2, 1] {
+        garden.0.store(state, Ordering::SeqCst);
+        assert!(drive(seat, &observer, NOON, &|_| panic!("asked a model")).is_empty());
+        seen.push(rows(seat, "space/watch").len());
+    }
+    // The first change settles what the space is too.
+    assert_eq!(seen, [0, 2, 2, 2, 3, 4]);
+    let owner = support::owner();
+    assert_eq!(
+        block(observer.wake_at(&owner, NOON)).unwrap(),
+        Some(At(NOON.0 + 7))
+    );
+    place.withdraw("gate");
+    assert_eq!(kinds(seat, "space/watch"), ["space_made"]);
+    assert!(drive(seat, &observer, NOON, &|_| panic!()).is_empty());
+    // Nothing is left of what was seen, and still the space cannot become fiction.
+    let changed = watching(seat, "watch", Reality::Fiction, 11);
+    let refused = block(changed.next(&owner, NOON));
+    assert!(refused.is_err_and(|e| e.0.contains("settled")));
+}
+
+fn watching(seat: &Seat, id: &str, reality: Reality, state: u64) -> Observer {
+    let garden = Arc::new(Garden(AtomicU64::new(state)));
+    let space = space(id, reality, Protocol::Observe);
+    Observer::new(space, support::owner(), Arc::new(seat.clone()), garden).unwrap()
+}
+
+#[test]
+fn a_fictional_observer_keeps_that_something_changed_and_not_what_was_seen() {
+    let place = start(&["space/wood"]);
+    let seat = &place.1;
+    let observer = watching(seat, "wood", Reality::Fiction, 1);
+    drive(seat, &observer, NOON, &|_| panic!("asked a model"));
+    let before = rows(seat, "space/wood");
+    let last: Value = serde_json::from_str(&before[1].proposal.body.0).unwrap();
+    assert_eq!(last["basis"], json!(["gate"]));
+    assert!(!last.to_string().contains("The gate is open."));
+    place.withdraw("gate");
+    assert_eq!(rows(seat, "space/wood"), before);
+}
+
+/// Voices that rest on `said` for as long as it stands.
+struct Rests(Mutex<Vec<String>>);
+impl Voices for Rests {
+    fn read<'a>(&'a self, scene: &'a Scene) -> BoxFuture<'a, Result<Vec<Voice>, WorkerError>> {
+        let mut read = self.0.lock().unwrap();
+        let (perspective, sources) = match read.is_empty() {
+            true => ("Calls them captain.", vec![src("said")]),
+            false => ("", vec![]),
+        };
+        read.push(scene.id.clone());
+        let voice = |agent: &String| Voice {
+            agent: agent.clone(),
+            perspective: perspective.into(),
+            sources: sources.clone(),
+            ..Voice::default()
+        };
+        let voices = scene.agents.iter().map(voice).collect();
+        Box::pin(async move { Ok(voices) })
+    }
+    fn ended<'a>(&'a self, _: &'a Ended) -> BoxFuture<'a, Result<(), WorkerError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[test]
+fn a_voice_loses_what_is_withdrawn_in_the_middle_of_a_scene() {
+    let place = start(&["space/talk", "world"]);
+    let seat = &place.1;
+    let turns = Protocol::Turns { limit: 4 };
+    let talk = space("talk", Reality::Fiction, turns);
+    let voices = Arc::new(Rests(Mutex::default()));
+    let talk = room(seat, talk, vec![matter("talk")]).with_voices(voices.clone());
+    let world_voices = Arc::new(Rests(Mutex::default()));
+    let world = support::world(seat).with_voices(world_voices.clone());
+    let mut sent = vec![];
+    let quiet = |run: &Private| json!({"say":"Go on.","evidence":[],"done":run.label.is_empty()});
+    for _ in 0..3 {
+        assert!(step(seat, &talk, NOON, &quiet, &mut sent));
+    }
+    assert_eq!(voices.0.lock().unwrap().len(), 1);
+    // An answer to a request that still had it is not written either.
+    let owner = support::owner();
+    let Some(Todo::Ask(asked, _)) = block(talk.next(&owner, NOON)).unwrap() else {
+        panic!("expected a turn");
+    };
+    assert!(asked.basis.contains(&src("said")));
+    let mut planned = vec![];
+    for _ in 0..2 {
+        assert!(step(seat, &world, support::END, &day, &mut planned));
+    }
+    let knows = |run: &Private| format!("{}{}", run.instructions, run.input).contains("captain");
+    assert!(sent.iter().all(knows) && planned.iter().all(knows));
+    assert!(!planned.is_empty());
+
+    place.withdraw("said");
+    let (before, planned_before) = (sent.len(), planned.len());
+    assert!(step(seat, &talk, NOON, &quiet, &mut sent));
+    assert!(step(seat, &world, support::END, &day, &mut planned));
+    assert!(!sent[before..].iter().any(knows));
+    assert!(!planned[planned_before..].iter().any(knows));
+    assert_eq!(voices.0.lock().unwrap().len(), 2, "read once more");
+}
+
+#[test]
+fn an_end_is_told_once_even_if_a_later_one_is_withdrawn() {
+    let place = start(&["space/advisory"]);
+    let seat = &place.1;
+    let voices = Told::new(&[]);
+    let mut later = matter("later");
+    later.at = At(NOON.0 + 1);
+    later.source = Some(src("later"));
+    let room = room(seat, advisory(), vec![matter("move"), later]).with_voices(voices.clone());
+    let end = At(NOON.0 + 1);
+    drive(seat, &room, end, &reply);
+    let told = || -> Vec<_> {
+        let ended = voices.ended.lock().unwrap();
+        ended.iter().map(|e| e.scene.id.clone()).collect()
+    };
+    let both = ["space/advisory/move", "space/advisory/later"];
+    assert_eq!(told(), both);
+    place.withdraw("later");
+    drive(seat, &room, end, &reply);
+    assert_eq!(told(), both);
+}
+
+#[test]
+fn a_room_with_nothing_due_asks_and_writes_nothing() {
+    let place = start(&["space/advisory"]);
+    let seat = &place.1;
+    let quiet = room(seat, advisory(), vec![]);
+    assert!(drive(seat, &quiet, NOON, &reply).is_empty());
+    let early = room(seat, advisory(), vec![matter("move")]);
+    assert!(drive(seat, &early, At(NOON.0 - 1), &reply).is_empty());
+    assert!(rows(seat, "space/advisory").is_empty());
+    assert_eq!(drive(seat, &early, NOON, &reply).len(), 3);
+    // A finished matter stays in the agenda and costs nothing more, also after a restart.
+    assert!(drive(seat, &early, NOON, &reply).is_empty());
+    let again = room(seat, advisory(), vec![matter("move")]);
+    assert!(drive(seat, &again, support::END, &reply).is_empty());
+}
+
+#[test]
+fn nobody_in_a_blind_round_is_shown_what_another_has_or_says() {
+    let place = start(&["space/advisory"]);
+    let advisory = room(&place.1, advisory(), vec![matter("move")]);
+    let sent = drive(&place.1, &advisory, NOON, &reply);
+    let [ada, ben, advice] = sent.as_slice() else {
+        panic!("{}", sent.len())
+    };
+    for (run, own, other) in [(ada, FEE, TRAFFIC), (ben, TRAFFIC, FEE)] {
+        let all = format!("{}{}", run.instructions, run.input);
+        assert!(all.contains(own) && !all.contains(other));
+        assert!(!all.contains("-answer"));
+    }
+    assert!(!ada.input.contains("ben") && !ben.input.contains("ada"));
+    for all in [FEE, TRAFFIC, "ada-answer", "ben-answer"] {
+        assert!(advice.input.contains(all));
+    }
+    assert!(ada.input.contains("1970-01-01 13:00 UTC"));
+}
+
+#[test]
+fn a_point_counts_as_grounded_only_with_words_from_evidence_its_author_had() {
+    let place = start(&["space/advisory"]);
+    let point = |evidence: &str, quote: &str| json!({"claim":"So.","evidence":[evidence],"quote":quote,"grounded":true});
+    let answer = |run: &Private| {
+        let mut answer = reply(run);
+        answer["points"] = json!([
+            point("contract", "a  FEE of 300\neuros"),
+            point("contract", "a fee of 500 euros"),
+            point("load", "handled 40 requests"),
+            point("contract", "handled 40 requests"),
+            point("invented", "a fee of 300 euros"),
+            point("contract", "a"),
+            point("contract", ""),
+        ]);
+        answer
+    };
+    let advisory = room(&place.1, advisory(), vec![matter("move")]);
+    drive(&place.1, &advisory, NOON, &answer);
+    let rows = rows(&place.1, "space/advisory");
+    let opinions: Value = serde_json::from_str(&rows[1].proposal.body.0).unwrap();
+    let grounded = |points: &Value| -> Vec<_> {
+        let points = points.as_array().unwrap().iter();
+        points.map(|p| p["grounded"].as_bool().unwrap()).collect()
+    };
+    let (no, yes) = (false, true);
+    let of = |i: usize| grounded(&opinions["opinions"][i]["points"]);
+    assert_eq!(of(0), [yes, no, no, no, no, no, no]);
+    assert_eq!(of(1), [no, no, yes, no, no, no, no]);
+    let advice = Advice::of(&rows[2]).unwrap();
+    let all: Vec<_> = advice.points.iter().map(|p| p.grounded).collect();
+    assert_eq!(all, [yes, no, yes, no, no, no, no]);
+}
+
+#[test]
+fn the_same_evidence_twice_is_no_second_opinion() {
+    let place = start(&["space/advisory"]);
+    let mut same = matter("move");
+    same.evidence.iter_mut().for_each(|e| e.to.clear());
+    let advisory = room(&place.1, advisory(), vec![same]);
+    assert!(drive(&place.1, &advisory, NOON, &reply).is_empty());
+    assert_eq!(kinds(&place.1, "space/advisory"), ["space_declined"]);
+}
+
+#[test]
+fn what_a_room_agrees_on_is_a_proposal_and_a_play_is_no_advice() {
+    for reality in [Reality::Real, Reality::Fiction] {
+        for protocol in [
+            Protocol::BlindRound,
+            Protocol::Turns { limit: 2 },
+            Protocol::DraftCritiqueRevise,
+        ] {
+            let place = start(&["space/any"]);
+            let any = space("any", reality, protocol);
+            let any = any.with_withdrawal(Withdrawal::RemoveDerived).unwrap();
+            let any = room(&place.1, any, vec![matter("move")]);
+            let sent = drive(&place.1, &any, NOON, &reply);
+            // Nothing it asks can act, and nobody is asked to vote.
+            assert!(sent.iter().all(|run| run.looks.is_empty()));
+            let rows = rows(&place.1, "space/any");
+            for row in &rows {
+                assert!(row.proposal.kind.starts_with("space_"));
+                let body: Value = serde_json::from_str(&row.proposal.body.0).unwrap();
+                assert_eq!(body["standing"], "proposal");
+                assert_eq!(body["reality"], json!(reality));
+                for field in ["votes", "approved", "permission", "task"] {
+                    assert!(body.get(field).is_none(), "{field}");
+                }
+            }
+            let advice = rows.iter().filter_map(Advice::of).count();
+            let advises = protocol != Protocol::DraftCritiqueRevise;
+            assert_eq!(advice, usize::from(reality == Reality::Real && advises));
+        }
+    }
+    // Nor is anything that happened in a village.
+    let place = start(&["world"]);
+    drive(&place.1, &support::world(&place.1), support::END, &day);
+    assert!(
+        rows(&place.1, "world")
+            .iter()
+            .all(|row| Advice::of(row).is_none())
+    );
+}
+
+#[test]
+fn the_reality_of_a_space_never_changes() {
+    let place = start(&["space/any"]);
+    let any = |reality| {
+        let any = space("any", reality, Protocol::BlindRound);
+        let any = any.with_withdrawal(Withdrawal::RemoveDerived).unwrap();
+        room(&place.1, any, vec![matter("move"), matter("next")])
+    };
+    let mut sent = vec![];
+    assert!(step(
+        &place.1,
+        &any(Reality::Fiction),
+        NOON,
+        &reply,
+        &mut sent
+    ));
+    let refused = block(any(Reality::Real).next(&support::owner(), NOON));
+    assert!(refused.is_err_and(|e| e.0.contains("settled")));
+    assert!(advisory().with_withdrawal(Withdrawal::Keep).is_err());
+
+    let mut kernel = Kernel::default();
+    let real = space("village", Reality::Real, Protocol::Turns { limit: 2 });
+    let world = || support::world(&place.1);
+    assert!(
+        kernel
+            .attach(real, true, support::owner(), world())
+            .is_err()
+    );
+    kernel
+        .attach(village(), true, support::owner(), world())
+        .unwrap();
+    assert!(
+        kernel
+            .attach(village(), true, support::owner(), world())
+            .is_err()
+    );
+    assert!(kernel.switch("nowhere", true).is_err());
+}
+
+#[test]
+fn how_someone_feels_and_sounds_never_reaches_work() {
+    for (reality, felt) in [(Reality::Real, false), (Reality::Fiction, true)] {
+        let place = start(&["space/any"]);
+        let voices = Told::new(&[("ada", "Reads the small print."), ("ben", "Counts first.")]);
+        let any = space("any", reality, Protocol::Turns { limit: 4 });
+        let any = any.with_withdrawal(Withdrawal::RemoveDerived).unwrap();
+        let any = room(&place.1, any, vec![matter("move")]).with_voices(voices.clone());
+        let sent = drive(&place.1, &any, NOON, &reply);
+        assert_eq!(sent.len(), 5);
+        assert!(sent[0].instructions.contains("Reads the small print."));
+        for run in &sent[..4] {
+            let all = format!("{}{}", run.instructions, run.input);
+            for feeling in ["-tone", "-closeness", "-spoke"] {
+                assert_eq!(all.contains(feeling), felt, "{feeling}");
+            }
+        }
+        // Once at the start and once at the end, however many turns there were.
+        assert_eq!(voices.read.lock().unwrap().len(), 1);
+        let ended = voices.ended.lock().unwrap();
+        assert_eq!(ended.len(), 1);
+        assert_eq!(ended[0].scene, voices.read.lock().unwrap()[0]);
+        assert_eq!(ended[0].scene.reality, reality);
+        assert_eq!(ended[0].what.as_deref(), Some("Leave on the 15th."));
+    }
+}
+
+#[test]
+fn a_dialogue_ends_when_everyone_is_done_or_at_its_limit() {
+    for (done, turns) in [(false, 5), (true, 2)] {
+        let place = start(&["space/talk"]);
+        let talk = space("talk", Reality::Real, Protocol::Turns { limit: 5 });
+        let talk = room(&place.1, talk, vec![matter("move")]);
+        let answer = |run: &Private| {
+            let mut answer = reply(run);
+            if run.label == "space_turn" {
+                answer["done"] = json!(done);
+            }
+            answer
+        };
+        let sent = drive(&place.1, &talk, NOON, &answer);
+        assert_eq!(sent.len(), turns + 1);
+        assert!(sent[1].input.contains("ada-line") && sent[1].lane.0.ends_with("/ben"));
+        assert!(!sent[1].input.contains(FEE), "what only ada has");
+        // An id its speaker never saw is no evidence.
+        let turn: Value =
+            serde_json::from_str(&rows(&place.1, "space/talk")[2].proposal.body.0).unwrap();
+        assert_eq!(
+            (turn["by"].as_str(), &turn["evidence"]),
+            (Some("ben"), &json!([]))
+        );
+    }
+}
+
+#[test]
+fn drafts_stay_private_until_written_and_each_revises_their_own() {
+    let place = start(&["space/songs"]);
+    let songs = space("songs", Reality::Fiction, Protocol::DraftCritiqueRevise);
+    let songs = room(&place.1, songs, vec![matter("chorus")]);
+    let sent = drive(&place.1, &songs, NOON, &reply);
+    assert_eq!(sent.len(), 6);
+    let has = |i: usize, text: &str| sent[i].input.contains(text);
+    assert!(!has(0, "-draft") && !has(1, "-draft"));
+    assert!(has(2, "ben-draft") && !has(2, "ada-draft"));
+    assert!(has(3, "ada-draft") && !has(3, "ben-draft"));
+    // Nobody hears notes that they wrote about themselves, or another's revision.
+    assert!(
+        has(4, "ada-draft") && has(4, "ben-note") && !has(4, "ada-note") && !has(4, "ben-draft")
+    );
+    assert!(
+        has(5, "ben-draft") && has(5, "ada-note") && !has(5, "ben-note") && !has(5, "ada-draft")
+    );
+    let last = rows(&place.1, "space/songs").pop().unwrap();
+    let body: Value = serde_json::from_str(&last.proposal.body.0).unwrap();
+    assert_eq!(body["drafts"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn an_event_that_outlives_its_source_cannot_quote_it() {
+    let place = start(&["space/stage"]);
+    let stage = space("stage", Reality::Fiction, Protocol::BlindRound);
+    let stage = room(&place.1, stage, vec![matter("play")]);
+    let mut sent = vec![];
+    // The quotes are looked up, then left out.
+    for _ in 0..2 {
+        assert!(step(&place.1, &stage, NOON, &reply, &mut sent));
+    }
+    let last = rows(&place.1, "space/stage").pop().unwrap();
+    assert!(!last.proposal.body.0.contains("300 euros"));
+    assert!(last.proposal.body.0.contains(r#""grounded":true"#));
+    let owner = support::owner();
+    let Some(Todo::Ask(step, runs)) = block(stage.next(&owner, NOON)).unwrap() else {
+        panic!("expected the comparison");
+    };
+    let mut answer = reply(&runs.first);
+    answer["answer"] = json!(format!("They read: {FEE}"));
+    let answer = Json(answer.to_string());
+    let asked = [Asked {
+        run: &runs.first,
+        answer: &answer,
+    }];
+    assert!(stage.read(&step, &asked).is_err());
+}
+
+#[test]
+fn each_space_has_its_own_way_with_missed_time() {
+    let missed = |policy: Missed, now: u64| {
+        let place = start(&["space/advisory"]);
+        let matters = [("a", 0), ("b", 10), ("c", 20)].map(|(id, at)| Matter {
+            at: At(NOON.0 + at),
+            ..matter(id)
+        });
+        let advisory = room(&place.1, advisory().with_missed(policy), matters.into());
+        let sent = drive(&place.1, &advisory, At(NOON.0 + now), &reply);
+        let over = rows(&place.1, "space/advisory").into_iter();
+        let over: String = over
+            .filter_map(|row| match row.proposal.kind.as_str() {
+                "space_advice" => Some(row.key.0[..1].to_owned()),
+                "space_missed" => Some(format!("-{}", &row.key.0[..1])),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            sent.len(),
+            3 * over
+                .replace("-a", "")
+                .replace("-b", "")
+                .replace("-c", "")
+                .len()
+        );
+        over
+    };
+    assert_eq!(missed(Missed::CatchUp, 1000), "abc");
+    assert_eq!(missed(Missed::Latest { after_ms: 100 }, 1000), "-a-bc");
+    assert_eq!(missed(Missed::Latest { after_ms: 100 }, 50), "abc");
+    assert_eq!(missed(Missed::Skip { after_ms: 100 }, 1000), "-a-b-c");
+    assert_eq!(missed(Missed::Skip { after_ms: 100 }, 115), "-a-bc");
+}
+
+#[test]
+fn a_question_nobody_can_answer_ends_and_holds_nothing_up() {
+    let place = start(&["space/advisory"]);
+    let advisory = room(&place.1, advisory(), vec![matter("a"), matter("b")]);
+    let mut sent = vec![];
+    assert!(step(&place.1, &advisory, NOON, &reply, &mut sent));
+    let owner = support::owner();
+    let todo = block(advisory.next(&owner, NOON)).unwrap().unwrap();
+    let hopeless = support::step(&todo).clone();
+    let Claimed::Yours(claim) = block(place.1.claim(hopeless.clone(), NOON, 10, 3)).unwrap() else {
+        panic!("claim denied")
+    };
+    block(place.1.commit(claim, advisory.give_up(&hopeless))).unwrap();
+    assert_eq!(drive(&place.1, &advisory, NOON, &reply).len(), 3);
+    let last: Vec<_> = kinds(&place.1, "space/advisory");
+    assert_eq!(
+        last,
+        [
+            "space_made",
+            "space_gave_up",
+            "space_opinions",
+            "space_advice"
+        ]
+    );
+}
+
+#[test]
+fn a_room_refuses_what_it_could_not_keep_apart() {
+    let place = start(&["space/advisory"]);
+    let refused = |change: &dyn Fn(&mut Vec<Matter>)| {
+        let mut matters = vec![matter("a")];
+        change(&mut matters);
+        let room = room(&place.1, advisory(), matters);
+        block(room.next(&support::owner(), NOON)).is_err()
+    };
+    assert!(!refused(&|_| {}));
+    assert!(refused(&|m| m.push(matter("a"))));
+    assert!(refused(&|m| m[0].id = "a/b".into()));
+    assert!(refused(&|m| m[0].id = "made".into()));
+    assert!(refused(&|m| m[0].question = " ".into()));
+    assert!(refused(&|m| m[0].evidence[0].to = vec!["eve".into()]));
+    assert!(refused(&|m| m[0].evidence[1].id = "contract".into()));
+    let new = |space, members: &[&str]| {
+        Room::new(
+            space,
+            support::owner(),
+            members.iter().map(|id| (*id).into()).collect(),
+            Arc::new(place.1.clone()),
+            CallProfile::new("scripted", "low"),
+            Arc::new(Vec::new()),
+        )
+    };
+    assert!(new(advisory(), &["ada"]).is_err());
+    assert!(new(advisory(), &["ada", "ada"]).is_err());
+    let watch = space("watch", Reality::Real, Protocol::Observe);
+    assert!(new(watch, &["ada", "ben"]).is_err());
+    assert!(Space::new("a/b", Reality::Real, Protocol::BlindRound).is_err());
+    assert!(Space::new("a", Reality::Real, Protocol::Turns { limit: 0 }).is_err());
+}
+
+#[test]
+fn a_planned_meeting_hears_its_people_once_and_tells_its_end_once() {
+    let place = start(&["world"]);
+    let voices = Told::new(&[("reed", "Records tides."), ("kite", "Draws maps.")]);
+    let world = support::world(&place.1).with_voices(voices.clone());
+    let sent = drive(&place.1, &world, support::END, &day);
+    assert_eq!(sent.len(), 5);
+    assert!(sent.iter().all(|run| run.input.contains("Records tides.")));
+    let scenes: Vec<_> = voices
+        .read
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|s| s.id.clone())
+        .collect();
+    assert_eq!(
+        scenes,
+        [
+            "meet/kite+reed@32400000",
+            "day/reed/named/watch/54000000",
+            "day/reed/named/watch/close",
+        ]
+    );
+    let ended = voices.ended.lock().unwrap().clone();
+    assert_eq!(ended.len(), 1);
+    // Whoever keeps the voices reads the same from the record.
+    let kept: Vec<_> = rows(&place.1, "world")
+        .iter()
+        .filter_map(Ended::of)
+        .collect();
+    assert_eq!(kept, ended);
+    assert_eq!(ended[0].scene.reality, Reality::Fiction);
+    assert_eq!(
+        ended[0].what.as_deref(),
+        Some("The agents compared charts.")
+    );
+    assert_eq!(ended[0].spoke[0].how, "Careful eye.");
+    // A new process tells the last one again under the same id.
+    let world = support::world(&place.1).with_voices(voices.clone());
+    drive(&place.1, &world, support::END, &day);
+    assert_eq!(voices.ended.lock().unwrap()[1..], ended[..]);
+}
+
+/// Memories that count how often they were asked for. Like a remote store, they need a moment
+/// to be read.
+struct Counted(Mutex<Vec<String>>, AtomicU64);
+impl crate::Memories for Counted {
+    fn prepare<'a>(&'a self, characters: &'a [Owner]) -> BoxFuture<'a, ()> {
+        assert_eq!(characters.len(), 2);
+        let mut waited = false;
+        Box::pin(std::future::poll_fn(move |cx| {
+            if std::mem::replace(&mut waited, true) {
+                self.1.fetch_add(1, Ordering::SeqCst);
+                return std::task::Poll::Ready(());
+            }
+            cx.waker().wake_by_ref();
+            std::task::Poll::Pending
+        }))
+    }
+    fn recall<'a>(
+        &'a self,
+        character: &'a Owner,
+        _: At,
+    ) -> BoxFuture<'a, Result<Option<crate::Memory>, WorkerError>> {
+        assert_eq!(
+            self.1.load(Ordering::SeqCst),
+            1,
+            "read before anyone is recalled"
+        );
+        self.0.lock().unwrap().push(character.agent().into());
+        Box::pin(async {
+            Ok(Some(crate::Memory {
+                sources: vec![src("told")],
+                detail: "Learned to swim.".into(),
+            }))
+        })
+    }
+}
+
+#[test]
+fn a_talk_reads_voices_and_memories_once_and_drops_what_is_forgotten_meanwhile() {
+    let place = start(&["world"]);
+    let seat = &place.1;
+    let mut setting = life::setting();
+    setting.owner = support::owner();
+    setting.rules.turns = 4;
+    let noon = At(life::at(0, 12, 0));
+    let tick = life::record(
+        1,
+        "tick",
+        noon.0,
+        &ledger::Body::Tick(ledger::Tick {
+            at: noon.0,
+            verdicts: vec![],
+            sights: vec![],
+            encounters: vec![ledger::Encounter {
+                place: "cafe".into(),
+                agents: ["kite".into(), "reed".into()],
+                why: ledger::Meaning::Unsettled,
+                sought_by: None,
+            }],
+        }),
+    );
+    let claimed = block(seat.claim(life_step("tick"), noon, 10, 3)).unwrap();
+    let Claimed::Yours(claim) = claimed else {
+        panic!("claim denied")
+    };
+    block(seat.commit(claim, vec![tick.proposal])).unwrap();
+
+    let voices = Told::new(&[("reed", "Records tides."), ("kite", "Draws maps.")]);
+    let memories = Arc::new(Counted(Mutex::default(), AtomicU64::new(0)));
+    let living = Living::new(setting, Arc::new(seat.clone()))
+        .unwrap()
+        .with_voices(voices.clone() as Arc<dyn Voices>)
+        .with_memories(memories.clone());
+    let answer = |run: &Private| match run.label.as_str() {
+        "world_turn" => json!({"say":"The water looks calm.","does":null,"offer":null,
+            "answer":null,"mentions":[],"leaves":false}),
+        "world_witness" => json!({"what":"Reed and Kite greeted each other."}),
+        _ => json!({"spoke":"First names.","told":[],"heard":[],"matters":{"held":[],"new":[]}}),
+    };
+    let mut sent = vec![];
+    // The opening and two of the four lines.
+    for _ in 0..3 {
+        assert!(step(seat, &living, noon, &answer, &mut sent));
+    }
+    assert!(
+        sent.iter()
+            .all(|run| run.input.contains("Learned to swim."))
+    );
+    place.withdraw("told");
+    for _ in 0..3 {
+        assert!(step(seat, &living, noon, &answer, &mut sent));
+    }
+    assert_eq!(sent.len(), 7);
+    assert!(
+        sent[2..]
+            .iter()
+            .all(|run| !run.input.contains("Learned to swim."))
+    );
+    assert!(sent[0].instructions.contains("-tone"));
+    assert_eq!(voices.read.lock().unwrap().len(), 1);
+    assert_eq!(*memories.0.lock().unwrap(), ["kite", "reed"]);
+    assert!(voices.ended.lock().unwrap().is_empty());
+    let _ = block(living.next(&support::owner(), noon)).unwrap();
+    let _ = block(living.next(&support::owner(), noon)).unwrap();
+    let ended = voices.ended.lock().unwrap();
+    assert_eq!(ended.len(), 1);
+    assert_eq!(ended[0].scene, voices.read.lock().unwrap()[0]);
+    assert_eq!(ended[0].spoke.len(), 2);
+    assert_eq!(
+        (&*ended[0].spoke[0].from, &*ended[0].spoke[0].toward),
+        ("kite", "reed")
+    );
+}

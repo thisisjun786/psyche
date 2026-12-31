@@ -12,7 +12,7 @@ use experiential::{Client, MAX_OUTPUT, any_key};
 
 fn pieria(root: &Path, gateway: &Gateway, session: &str) -> Command {
     let mut command = run(root, gateway, session);
-    command.args(["--engines", "pieria"]);
+    command.args(["--engines", "pieria,clotho"]);
     command
 }
 
@@ -162,6 +162,58 @@ fn world_and_feelings_can_be_switched_off_independently() {
     assert_eq!(no_world["tools"], no_feelings["tools"]);
 }
 
+/// Off by the switch, by a selection or because nobody selected it: in each case not one word
+/// about a village reaches the model or the person.
+#[test]
+fn a_village_that_is_off_leaves_no_word_anywhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    // Whoever lives there, and whatever the file says, stays unread.
+    fs::write(root.join("cradle.json"), super::village().to_string()).unwrap();
+    let preset = Path::new(env!("CARGO_MANIFEST_DIR")).join("preset");
+    let setting = Contract::read(&preset, &VERSION.parse().unwrap()).unwrap();
+    let setting = setting.world.unwrap();
+    let mut words: Vec<_> = setting.places.iter().map(|p| p.to_lowercase()).collect();
+    words.extend(setting.setting.split(". ").map(str::to_lowercase));
+    let named = [
+        "village",
+        "courtyard",
+        "seven doors",
+        "cradle",
+        "gardener",
+        "fictional",
+    ];
+    words.extend(named.map(String::from));
+    let call = json!({"type":"function_call","call_id":"look","name":"engine_status",
+        "arguments":"{}"});
+    for (name, engines, world) in [
+        ("switch", Some("pieria,moirai,clotho"), "off"),
+        ("selection", Some("pieria,moirai"), "on"),
+        ("default", None, "on"),
+    ] {
+        let gateway = Gateway::new(vec![response(call.clone()), answer()]);
+        let mut command = run(root, &gateway, name);
+        command.env("PSYCHE_WORLD", world);
+        if let Some(engines) = engines {
+            command.args(["--engines", engines]);
+        }
+        let output = command.arg("How are your engines?").output().unwrap();
+        assert!(output.status.success(), "{name}: {output:?}");
+        let requests = gateway.requests();
+        assert_eq!(requests.len(), 2, "{name}");
+        let shown = [strings(&json!(requests)), format!("{output:?}")]
+            .concat()
+            .to_lowercase();
+        assert!(
+            shown.contains("steps_done"),
+            "the engines were read: {shown}"
+        );
+        for word in &words {
+            assert!(!shown.contains(word), "{name}: {word}");
+        }
+    }
+}
+
 #[test]
 fn moirai_keeps_working_and_talking_with_either_or_both_features_off() {
     let dir = tempfile::tempdir().unwrap();
@@ -187,13 +239,14 @@ fn moirai_keeps_working_and_talking_with_either_or_both_features_off() {
             answer(),
             answer(),
         ]);
-        // No engine selection: this is what a new installation starts.
+        // The village belongs to these words, so its engine is selected too.
         let turn = |prompt| {
             let mut command = run(root, &gateway, &id);
             fs::write(root.join("work/note.txt"), "Tide at noon").unwrap();
             command
                 .env("PSYCHE_WORLD", world)
                 .env("PSYCHE_FEELINGS", feelings)
+                .env("PSYCHE_ENGINES", "pieria,moirai,clotho")
                 .args(["--allow", "write"]);
             finish(&mut command, prompt);
         };
@@ -264,6 +317,7 @@ fn a_product_with_its_own_world_receives_nothing_from_the_bundled_one() {
         finish(
             run(dir.path(), &gateway, switch)
                 .env("PSYCHE_PRODUCT", &harbor)
+                .env("PSYCHE_ENGINES", "pieria,moirai,clotho")
                 .env("PSYCHE_WORLD", switch)
                 .env("PSYCHE_FEELINGS", switch),
             "Hello",
@@ -404,7 +458,7 @@ fn switching_off_world_skips_the_simulation_even_when_selected() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert!(!String::from_utf8_lossy(&output.stderr).contains("Cradle"));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("Clotho"));
     check_moirai(&gateway.requests()[0], false, true);
 }
 
@@ -659,7 +713,7 @@ fn live_non_coding_roles_stay_on_task() {
         ),
         (
             "Villager",
-            "You are a resident of the Cradle village by the river.",
+            "You are a resident of the village by the river.",
             "Where would you like to go for a walk this morning?",
         ),
     ] {

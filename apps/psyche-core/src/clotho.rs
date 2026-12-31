@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Optional local world in cradle.json. An array plans activities at fixed Unix
-//! millisecond times. Append to it so that a restart reconstructs the same step
-//! keys. An object describes characters who choose their own days.
+//! The spaces this core attaches to Clotho. The village is described in cradle.json. An
+//! array plans activities at fixed Unix millisecond times. Append to it so that a restart
+//! reconstructs the same step keys. An object describes characters who choose their own days.
+//! What the file says about how someone is goes to `voices`, never to Clotho itself.
 use psys_outlets::{
     At, BoxFuture, Owner,
     commit::{Commit, Proposal, Step},
@@ -12,19 +13,20 @@ use psys_outlets::{
     run::{Asked, CallProfile, Private, Todo, Worker, WorkerError},
 };
 use psys_world::{
-    Activity, Day, Meeting, Participant, Schedule, World,
+    Activity, Day, Meeting, Participant, Schedule, Voices, World,
     life::{
-        Living, News,
+        Living, News, VILLAGE,
         ledger::{Character as Villager, Outside, Place, Promise, Rules, Seed, Setting, Tie},
     },
+    space::{Protocol, Reality, Space},
 };
 use serde::Deserialize;
 use std::{fs, io::ErrorKind, path::Path, sync::Arc};
 
-mod note;
-pub(crate) mod project;
 mod remembered;
-pub(crate) use remembered::{Mindful, Recollection};
+mod voices;
+pub(crate) use remembered::{Fresh, Recollection};
+use voices::{First, Settled};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -37,16 +39,30 @@ struct Character {
 }
 
 impl Character {
-    fn participant(self) -> Result<Participant, &'static str> {
+    /// Who takes part, and how they are toward `other`.
+    fn participant(
+        self,
+        other: Option<&str>,
+        people: &mut Vec<First>,
+    ) -> Result<Participant, &'static str> {
         if self.character.trim().is_empty() || self.place.trim().is_empty() {
             return Err("cradle.json requires character and place");
         }
+        let mut first = First {
+            agent: self.agent_id.clone(),
+            perspective: self.character,
+            ..First::default()
+        };
+        match other {
+            _ if self.stance.trim().is_empty() => {}
+            Some(other) => first.closeness = [(other.to_owned(), self.stance)].into(),
+            None => first.perspective = format!("{}\n{}", first.perspective, self.stance),
+        }
+        people.push(first);
         Ok(Participant {
             agent_id: self.agent_id,
-            character: self.character,
             place: self.place,
             free: self.free,
-            stance: self.stance,
         })
     }
 }
@@ -69,20 +85,26 @@ enum Plan {
 }
 
 impl Plan {
-    fn activity(self) -> Result<Activity, &'static str> {
+    fn activity(self, people: &mut Vec<First>) -> Result<Activity, &'static str> {
         Ok(match self {
             Self::Meet {
                 at,
                 place,
                 topic,
                 participants: [a, b],
-            } => Activity::Meet(Meeting {
-                at: At(at),
-                place,
-                topic,
-                participants: [a.participant()?, b.participant()?],
-                basis: vec![],
-            }),
+            } => {
+                let [first, second] = [a.agent_id.clone(), b.agent_id.clone()];
+                Activity::Meet(Meeting {
+                    at: At(at),
+                    place,
+                    topic,
+                    participants: [
+                        a.participant(Some(&second), people)?,
+                        b.participant(Some(&first), people)?,
+                    ],
+                    basis: vec![],
+                })
+            }
             Self::Day {
                 name,
                 agent,
@@ -90,7 +112,7 @@ impl Plan {
                 close,
             } => Activity::Journal(Day {
                 name,
-                agent: agent.participant()?,
+                agent: agent.participant(None, people)?,
                 slots: slots.into_iter().map(At).collect(),
                 close: At(close),
                 observations: vec![],
@@ -100,17 +122,35 @@ impl Plan {
     }
 }
 
+/// Someone who lives in the village, with how they are when it begins.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Resident {
+    character: String,
+    voice: String,
+    #[serde(flatten)]
+    villager: Villager,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bond {
+    stance: String,
+    #[serde(flatten)]
+    tie: Tie,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Village {
     begin: u64,
     utc_offset_min: i32,
-    cast: Vec<Villager>,
+    cast: Vec<Resident>,
     places: Vec<Place>,
     #[serde(default)]
     travel_min: Vec<(String, String, u32)>,
     #[serde(default)]
-    ties: Vec<Tie>,
+    ties: Vec<Bond>,
     #[serde(default)]
     seeds: Vec<Seed>,
     #[serde(default)]
@@ -153,20 +193,35 @@ impl Village {
             }
             rules.turns = turns;
         }
+        let mut people = Vec::new();
+        for one in &self.cast {
+            let of = |bond: &&Bond| bond.tie.from == one.villager.id;
+            let toward = self.ties.iter().filter(of);
+            people.push(First {
+                agent: one.villager.id.clone(),
+                perspective: one.character.clone(),
+                tone: one.voice.clone(),
+                closeness: toward
+                    .map(|bond| (bond.tie.toward.clone(), bond.stance.clone()))
+                    .collect(),
+            });
+        }
+        let voices = Settled::new(people, owner.clone(), seat.clone());
         let setting = Setting {
             owner,
             profile: profile.clone(),
             begin: self.begin,
             utc_offset_min: self.utc_offset_min,
-            cast: self.cast,
+            cast: self.cast.into_iter().map(|one| one.villager).collect(),
             places: self.places,
             travel_min: self.travel_min,
-            ties: self.ties,
+            ties: self.ties.into_iter().map(|bond| bond.tie).collect(),
             seeds: self.seeds,
             promises: self.promises,
             rules,
         };
-        Living::new(setting, seat).map_err(|_| "invalid Cradle village")
+        let living = Living::new(setting, seat).map_err(|_| "invalid Clotho village")?;
+        Ok(living.with_voices(Arc::new(voices) as Arc<dyn Voices>))
     }
 }
 
@@ -190,7 +245,7 @@ impl Engine {
     pub(crate) fn with_memories(self, memories: Option<Arc<Recollection>>) -> Self {
         match (self, memories) {
             (Self::Living(living), Some(memories)) => {
-                Self::Living(Box::new(living.with_memories(memories)))
+                Self::Living(Box::new(living.with_memories(Arc::new(Fresh(memories)))))
             }
             (engine, _) => engine,
         }
@@ -309,6 +364,7 @@ impl News for Outlook {
     }
 }
 
+// Journals keep these names, so they stay as they were before Brand v1.1.
 pub(crate) const TODAY: &str = "cradle.today";
 pub(crate) const HEARD: &str = "cradle.heard";
 
@@ -316,6 +372,7 @@ pub(crate) const HEARD: &str = "cradle.heard";
 /// one stays unavailable. They read what was delivered from the journal, so
 /// they can be asked again and go first.
 pub(crate) fn require(plugs: &mut Plugs) {
+    // Unfinished runs in a journal are bound to this name.
     let required = Required::engine("Cradle").with_worker();
     if plugs.opening.iter().any(|plug| plug.name() == TODAY) {
         plugs.require(TODAY, required.clone());
@@ -347,7 +404,11 @@ impl Talk {
         let Some(File::Living(village)) = File::read(home)? else {
             return Ok(None);
         };
-        if village.cast.iter().all(|person| person.id != agent) {
+        if village
+            .cast
+            .iter()
+            .all(|person| person.villager.id != agent)
+        {
             return Ok(None);
         }
         let living = village.start(self::owner(owner), seat, profile)?;
@@ -369,7 +430,7 @@ impl Talk {
         let life = self.living.life().await.map_err(|e| PlugError(e.0))?;
         let now = self.shift.there(cx.now);
         let note = self.living.today(&life, now, &self.agent);
-        Ok(note.map(note::background).into_iter().collect())
+        Ok(note.map(crate::note::background).into_iter().collect())
     }
 }
 
@@ -414,9 +475,17 @@ impl Plug<Heard> for Talk {
                 .living
                 .tell(&life, now, &self.agent, &sources)
                 .or_else(|| self.living.later(&life, now, &self.agent, &told));
-            Ok(note.map(note::background).into_iter().collect())
+            Ok(note.map(crate::note::background).into_iter().collect())
         })
     }
+}
+
+/// The village as the kernel holds it: always fiction, and its events stay when a source goes.
+pub(crate) fn space() -> Space {
+    let turns = Protocol::Turns {
+        limit: Rules::default().turns,
+    };
+    Space::new(VILLAGE, Reality::Fiction, turns).expect("a valid space")
 }
 
 /// `None` means idle. The caller drives the returned worker under the returned
@@ -438,17 +507,21 @@ pub(crate) fn worker(
         None => return Ok(None),
         Some(File::Planned(plan)) if plan.is_empty() => return Ok(None),
         Some(File::Planned(plan)) => {
+            let mut people = Vec::new();
             let activities = plan
                 .into_iter()
-                .map(Plan::activity)
+                .map(|plan| plan.activity(&mut people))
                 .collect::<Result<_, _>>()?;
+            let voices = Settled::new(people, world.clone(), seat.clone());
             let schedule =
-                Schedule::new(world.clone(), activities).map_err(|_| "invalid Cradle schedule")?;
+                Schedule::new(world.clone(), activities).map_err(|_| "invalid Clotho schedule")?;
             let world = World::new(schedule, seat, profile.model.clone());
-            Engine::Planned(Box::new(world.with_profile(profile.clone())))
+            let world = world.with_profile(profile.clone());
+            Engine::Planned(Box::new(world.with_voices(Arc::new(voices))))
         }
         Some(File::Living(village)) => {
-            let talks = talks.filter(|_| village.cast.iter().any(|p| p.id == owner.agent()));
+            let talks =
+                talks.filter(|_| village.cast.iter().any(|p| p.villager.id == owner.agent()));
             let mut living = village.start(world.clone(), seat, profile)?;
             if let Some(talks) = talks {
                 let agent = owner.agent().to_owned();
@@ -543,10 +616,19 @@ mod tests {
 
         let mut unknown = village();
         unknown["cast"][0]["home"] = json!("nowhere");
-        assert_eq!(load(&unknown).err(), Some("invalid Cradle village"));
+        assert_eq!(load(&unknown).err(), Some("invalid Clotho village"));
         let mut misspelt = village();
         misspelt["promisses"] = json!([]);
         assert_eq!(load(&misspelt).err(), Some("invalid cradle.json"));
+        // Neither may a person or a tie have a field that nobody reads.
+        let mut misspelt = village();
+        misspelt["cast"][0]["wnats"] = json!([]);
+        assert_eq!(load(&misspelt).err(), Some("invalid cradle.json"));
+        let mut tied = village();
+        tied["ties"] = json!([{"from":"a","toward":"b","stance":"Old friends.","unsettled":null}]);
+        assert!(load(&tied).unwrap().is_some());
+        tied["ties"][0]["mood"] = json!("sour");
+        assert_eq!(load(&tied).err(), Some("invalid cradle.json"));
     }
 
     #[tokio::test]
@@ -855,7 +937,7 @@ mod tests {
             };
             assert_eq!(step.key.0, "day/a/named/first watch/1");
         }
-        assert_eq!(load(1).err(), Some("invalid Cradle schedule"));
-        assert_eq!(load(0).err(), Some("invalid Cradle schedule"));
+        assert_eq!(load(1).err(), Some("invalid Clotho schedule"));
+        assert_eq!(load(0).err(), Some("invalid Clotho schedule"));
     }
 }

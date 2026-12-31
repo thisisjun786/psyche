@@ -2073,11 +2073,10 @@ mod tests {
             "corrections  1 to approve",
             "check-ins    open",
             "last  Use commas",
-            "Cradle   off",
         ] {
             assert!(wide.contains(text), "{text}: {wide}");
         }
-        for name in ["Icarus", "Larnax", "RIYA"] {
+        for name in ["Icarus", "Larnax", "RIYA", "Clotho", "Cradle"] {
             assert!(!wide.contains(name));
         }
         assert!(shown(&mut screen, 90, 28).contains("Moirai   \u{25cf} running \u{b7} 3 done"));

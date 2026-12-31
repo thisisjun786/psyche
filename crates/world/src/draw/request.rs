@@ -27,7 +27,7 @@ fn route(phase: Phase) -> Result<(&'static str, String, Shape), WorkerError> {
             "world_views",
             "Close the encounter using only the supplied events. Give one participant_views item per agent with the exact agent_id and an independent view. Give both directional peer_updates, one each way. The optional agreement is fictional. Use null if absent.",
             json!({
-                "summary":{"type":"string","pattern":crate::prose::FINISHED},"agreement":nullable,"mood_shift":nullable,"tags":{"type":"array","items":string},
+                "summary":{"type":"string","pattern":crate::prose::FINISHED},"agreement":nullable,"tags":{"type":"array","items":string},
                 "participant_views":{"type":"array","items":{"type":"object","additionalProperties":false,
                     "required":["agent_id","view"],"properties":{"agent_id":string,"view":string}}},
                 "peer_updates":{"type":"array","items":{"type":"object","additionalProperties":false,
@@ -57,7 +57,7 @@ fn route(phase: Phase) -> Result<(&'static str, String, Shape), WorkerError> {
     let schema = json!({"type":"object","properties":fields,"additionalProperties":false,"required":required});
     let mut instructions = format!("{RULES}{rule}");
     if matches!(phase, Phase::Entry | Phase::Summary) {
-        instructions.push_str(" Use a short snake_case cause, one sentence for summary and a personal detail in the agent's voice. Preserve the difference between witnessed, heard and published accounts. Copy only exact event_ref values from observations into made_from, or use [].");
+        instructions.push_str(" Use a short snake_case cause, one sentence for summary and a personal detail in the agent's tone. Preserve the difference between witnessed, heard and published accounts. Copy only exact event_ref values from observations into made_from, or use [].");
     }
     instructions.push_str(" Never quote remembered material. Usually set post to null. Only when an agent would share the event, include a fictional timeline post by that agent.");
     instructions.push_str(&format!(" Schema: {schema}"));

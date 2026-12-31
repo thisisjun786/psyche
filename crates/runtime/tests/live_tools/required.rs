@@ -242,7 +242,9 @@ async fn missing_memory_and_broken_active_world_block_text_and_outward_actions_u
                 .iter()
                 .any(|e| matches!(e, EventKind::Text(_) | EventKind::Ended { .. }))
         );
-        assert!(matches!(seen.last(), Some(EventKind::Failure(cause)) if cause.contains(module)));
+        // The journal keeps the name it always had. People read the current one.
+        let shown = if module == "Cradle" { "Clotho" } else { module };
+        assert!(matches!(seen.last(), Some(EventKind::Failure(cause)) if cause.contains(shown)));
         let journal = fs::read_to_string(&path).unwrap();
         assert!(!journal.contains("private error details"));
         // open(first) must save requirements in the opening batch, before
@@ -257,7 +259,7 @@ async fn missing_memory_and_broken_active_world_block_text_and_outward_actions_u
             .await
             .err()
             .expect("cannot drop a required engine on resume");
-        assert!(error.to_string().contains(module));
+        assert!(error.to_string().contains(shown));
         assert_eq!(model.sends.load(SeqCst), 0);
         assert_eq!(counts.releases.load(SeqCst), 0);
         let (seen, attempts, sends, acts) = conversation(&path, plug, 99, How::Resume).await;

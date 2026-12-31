@@ -3,30 +3,25 @@
 //! for a character marked `outside`. Every step is committed on its own, so a stop at any
 //! moment loses at most the step that was out.
 use super::{
-    Calls, JournalTalks, Wall,
+    JournalTalks, Wall,
+    steps::{Moved, Routed, Walk, routed, settle_abandoned, stopped},
     tiers::{self, Tiers},
 };
 use crate::{
     cli::{self, Exit},
-    config,
-    cradle::{Engine, Recollection, Shift, worker},
-    index,
+    clotho::{Engine, Recollection, Shift, worker},
+    config, index,
     pieria::Product,
     program::Failure,
 };
-use psys_model::{Clock, budget::Snapshot};
+use psys_model::Clock;
 use psys_outlets::{
     BoxFuture,
-    budget::{Charge, Completion, Task},
     commit::{Proposal, Step},
     run::{Asked, Private, Todo, Worker, WorkerError},
 };
 use psys_record::Sessions;
-use psys_runtime::{
-    drive::{Driver, DriverSeat, Outcome, Runner},
-    host::private::PrivateHost,
-};
-use psys_types::{At, BudgetStop, CallKind, Cancel, Committed, Owner, Refusal};
+use psys_types::{At, CallKind, Cancel, Owner};
 use psys_world::life::{
     Guest, Living, Said,
     ledger::{Life, Running, Words},
@@ -34,21 +29,18 @@ use psys_world::life::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    fs::File,
-    io::{self, BufRead, BufReader, Write},
-    path::{Path, PathBuf},
+    io::{BufRead, Write},
+    path::PathBuf,
     sync::{
         Arc, Mutex, PoisonError, Weak,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 use tokio::signal::unix::{SignalKind, signal};
 
 /// The longest absence that is lived through day by day. An older one ends in a gap, as it does
 /// when a conversation opens after it.
 const LIVED: u64 = 7 * 24 * 3_600_000;
-const MAX_FAILURES: u32 = 5;
 const USAGE: &str =
     "expected world tick or world meet VISITOR RESIDENT, with --sessions DIR or --at UNIX_MS";
 
@@ -131,31 +123,13 @@ impl Worker for Moment<'_> {
     }
 }
 
-enum Moved {
-    /// The records of one step.
-    Step(Vec<u64>),
-    /// Nothing is due at this moment.
-    Quiet,
-}
-
 struct Village {
     living: Living,
     visitor: Arc<Visitor>,
-    owner: Owner,
-    seat: Arc<dyn DriverSeat>,
-    host: Arc<PrivateHost>,
-    memories: Option<Arc<Recollection>>,
-    cancel: Cancel,
+    walk: Walk,
     /// The world's time.
     clock: u64,
-    /// The end of the last claim that a try of this process left behind.
-    leased: u64,
-    counted: bool,
     steps: u64,
-}
-
-fn stopped() -> Failure {
-    Failure::new(Exit::Stopped, "stopped. What was recorded stays")
 }
 
 fn unreadable(_: WorkerError) -> Failure {
@@ -167,119 +141,19 @@ impl Village {
         self.living.life().await.map_err(unreadable)
     }
 
-    async fn rest(&self, time: Duration) -> Result<(), Failure> {
-        tokio::select! {
-            () = self.cancel.cancelled() => Err(stopped()),
-            () = tokio::time::sleep(time) => Ok(()),
-        }
-    }
-
     /// Takes the next step that is due at `clock`.
     async fn step(&mut self) -> Result<Moved, Failure> {
         self.advance(false).await
     }
 
     async fn advance(&mut self, reach: bool) -> Result<Moved, Failure> {
-        let mut failures = 0_u32;
-        loop {
-            if let Some(memories) = &self.memories {
-                memories.refresh(&self.cancel).await;
-            }
-            let now = At(Wall.now().0.max(self.leased));
-            let driver = Driver {
-                seat: self.seat.clone(),
-                host: Runner::Private(&self.host),
-                owner: &self.owner,
-                hold_ms: 30_000,
-                max_tries: 3,
-            };
-            let moment = Moment(&self.living, At(self.clock), reach);
-            let work = driver.work(&moment, now, &self.cancel).await;
-            if work.lost_receipts != 0 {
-                eprintln!(
-                    "psyche: missing {} usage receipts for world",
-                    work.lost_receipts
-                );
-            }
-            let counted = std::mem::take(&mut self.counted);
-            let mut asked = Duration::ZERO;
-            let reason = match work.outcome {
-                Outcome::Committed(Committed::Written(seqs) | Committed::Already(seqs)) => {
-                    return Ok(Moved::Step(seqs));
-                }
-                Outcome::Already => return Ok(Moved::Step(vec![])),
-                Outcome::Quiet => return Ok(Moved::Quiet),
-                Outcome::Cancelled => return Err(stopped()),
-                // The try that holds it was this one's own and is over, so there is nothing to
-                // wait for. The seat has counted it.
-                Outcome::Held(until) if counted => {
-                    self.leased = until.0;
-                    continue;
-                }
-                Outcome::Held(until) => {
-                    eprintln!(
-                        "psyche: waiting for world until {} (Unix milliseconds)",
-                        until.0
-                    );
-                    let left = until.0.saturating_sub(now.0).max(1);
-                    self.rest(Duration::from_millis(left)).await?;
-                    continue;
-                }
-                Outcome::Unreadable => {
-                    self.counted = true;
-                    "unreadable answer"
-                }
-                Outcome::TimedOut => {
-                    self.counted = true;
-                    "ran out of time before a model call"
-                }
-                Outcome::ModelRefused(..) => {
-                    self.counted = true;
-                    "model refused the request"
-                }
-                Outcome::ModelFailed(_) => "model unavailable",
-                Outcome::ModelLater { after_ms } => {
-                    asked = Duration::from_millis(after_ms);
-                    "model busy"
-                }
-                Outcome::BudgetDeferred(BudgetStop::Busy) | Outcome::Yielded => {
-                    "background model busy"
-                }
-                Outcome::BudgetDeferred(reason) => {
-                    return Err(Failure::new(
-                        Exit::Failed,
-                        format!("world deferred by background budget ({reason:?})"),
-                    ));
-                }
-                Outcome::LocalPolicyBlock => {
-                    return Err(Failure::new(Exit::Failed, "world stopped by local policy"));
-                }
-                Outcome::Halted(_) | Outcome::Refused(Refusal::Stopped) => {
-                    return Err(Failure::new(
-                        Exit::Failed,
-                        "world stopped after three consecutive give-ups. Run this again to retry",
-                    ));
-                }
-                Outcome::Worker(_) => "world could not select its step",
-                Outcome::Unsure(_) => "engine storage could not confirm the step",
-                Outcome::Refused(_) | Outcome::Committed(Committed::Refused(_)) => "step refused",
-            };
-            failures += 1;
-            if failures >= MAX_FAILURES {
-                return Err(Failure::new(
-                    Exit::Failed,
-                    format!("world could not finish its step ({reason}). It stays pending"),
-                ));
-            }
-            eprintln!("psyche: world could not finish its step ({reason}). Will ask again.");
-            let wait = Duration::from_secs(1 << (failures - 1)).max(asked);
-            self.rest(wait).await?;
-        }
+        let moment = Moment(&self.living, At(self.clock), reach);
+        self.walk.step(&moment).await
     }
 
     /// When something is due next, seen from `clock`.
     async fn wake(&self) -> Result<Option<u64>, Failure> {
-        let at = self.living.wake_at(&self.owner, At(self.clock)).await;
+        let at = self.living.wake_at(&self.walk.owner, At(self.clock)).await;
         Ok(at.map_err(unreadable)?.map(|at| at.0))
     }
 
@@ -402,7 +276,7 @@ impl Village {
                 )?;
                 // A signal ends the process here. No step is out while it waits for words.
                 reading.store(true, Ordering::SeqCst);
-                if self.cancel.is_cancelled() {
+                if self.walk.cancel.is_cancelled() {
                     return Err(stopped());
                 }
                 let said = listen(input, out);
@@ -433,7 +307,11 @@ impl Village {
     ) -> Result<Exit, Failure> {
         let mut end = Value::Null;
         if let Some(seq) = last.last() {
-            let found = self.seat.read("world", &self.owner, seq - 1, 1).await;
+            let found = self
+                .walk
+                .seat
+                .read("world", &self.walk.owner, seq - 1, 1)
+                .await;
             let found = found.map_err(|e| unreadable(WorkerError(e.0)))?;
             let body = found.first().map(|r| r.proposal.body.0.as_str());
             end = serde_json::from_str(body.unwrap_or("null")).unwrap_or_default();
@@ -492,7 +370,7 @@ fn listen(input: &mut impl BufRead, out: &mut impl Write) -> Result<Option<Said>
 
 /// The first signal lets the step that is out go back to the seat. While the command waits for
 /// input, or at the second signal, the process ends at once.
-fn signals(cancel: Cancel, reading: Arc<AtomicBool>) -> std::io::Result<()> {
+pub(super) fn signals(cancel: Cancel, reading: Arc<AtomicBool>) -> std::io::Result<()> {
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
     tokio::spawn(async move {
@@ -511,45 +389,6 @@ fn signals(cancel: Cancel, reading: Arc<AtomicBool>) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Closes the world call that a killed process left open in its budget. Otherwise every later
-/// command would be deferred for ever, because all of them share this one ledger. Whoever
-/// holds the lock knows that the sender is gone. Its answer was never recorded and the call did
-/// nothing else, so the step can be asked again once its claim runs out. What the call used is
-/// unknown and is recorded so. Any other damage stays for the budget itself to refuse.
-fn settle_abandoned(ledger: &Path) -> io::Result<bool> {
-    let file = match File::options().read(true).append(true).open(ledger) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
-        file => file?,
-    };
-    // Going on without the lock could open what its holder leaves unsettled in the meantime.
-    file.try_lock()?;
-    let Ok(records) = Snapshot::read(BufReader::new(&file)) else {
-        return Ok(false);
-    };
-    let task = json!(Task::World);
-    let records = serde_json::to_value(&records)?;
-    let last = records
-        .as_array()
-        .into_iter()
-        .flatten()
-        .rfind(|r| r["Started"]["task"] == task || r["Receipt"]["task"] == task);
-    if last.is_none_or(|r| r["Started"].is_null()) {
-        return Ok(false);
-    }
-    let charge = Charge {
-        incomplete: true,
-        ..Charge::default()
-    };
-    let receipt = json!([{"Receipt":{"task":task,"charge":charge,
-        "completion":Completion::Interrupted}}]);
-    // One write, so that another kill leaves a whole line or none.
-    let mut line = vec![];
-    serde_json::from_value::<Snapshot>(receipt)?.write_to(&mut line)?;
-    (&file).write_all(&line)?;
-    file.sync_data()?;
-    Ok(true)
-}
-
 /// Whether the characters bring along what Moirai remembers, as in a conversation.
 fn remembers() -> Result<bool, Failure> {
     let engines = config::engines(None).map_err(|e| Failure::new(Exit::Config, e))?;
@@ -564,35 +403,15 @@ pub fn execute(
     out: &mut impl Write,
 ) -> Result<Exit, Failure> {
     let request = parse(args).map_err(|e| Failure::new(Exit::Usage, e))?;
-    let invalid = |e: String| Failure::new(Exit::Config, e);
     let product = Product::load()?;
     if !product.world {
         return Err(Failure::new(Exit::Config, "the world is switched off"));
     }
     let home = config::home().map_err(|e| Failure::new(Exit::Config, e))?;
     let dir = request.sessions.unwrap_or_else(|| home.join("sessions"));
-    let credentials = config::gateway().map_err(|e| Failure::new(Exit::Config, e))?;
-    let calls = Calls::from_env().map_err(invalid)?;
-    calls.probe().map_err(invalid)?;
-    let model = config::model_with_default(None, product.agent.model.as_deref())
-        .map_err(|e| Failure::new(Exit::Config, e))?;
-    let (effort, thinking) = calls
-        .chat_thinking()
-        .unwrap_or_else(|| (product.agent.effort.clone().unwrap_or_default(), None));
-    let plan = calls
-        .plan(
-            model.format,
-            &model.model,
-            &effort,
-            thinking.as_ref(),
-            calls.chat_max_output(),
-        )
-        .map_err(invalid)?;
-    let mut hidden = credentials
-        .map(config::Gateway::into_hidden)
-        .unwrap_or_default();
-    hidden.extend(calls.hidden());
-    config::mask_keychain(&mut hidden).map_err(|e| Failure::new(Exit::Config, e))?;
+    let Routed {
+        plan, mut hidden, ..
+    } = routed(&product)?;
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -650,31 +469,17 @@ pub fn execute(
     let mut village = Village {
         living: living.with_guest(visitor.clone()),
         visitor,
-        owner,
-        seat,
-        host: tiers.world(),
-        memories,
-        cancel: Cancel::default(),
+        walk: Walk::new("world", owner, seat, tiers.world()),
         clock: 0,
-        leased: 0,
-        counted: false,
         steps: 0,
     };
     rt.block_on(async {
         let reading = Arc::new(AtomicBool::new(false));
-        signals(village.cancel.clone(), reading.clone())?;
-        let storage = |_| Failure::new(Exit::Session, "engine storage unavailable");
-        let seat = village.seat.clone();
-        seat.start("world").await.map_err(storage)?;
-        let halted = seat.halted("world", &village.owner).await;
-        if halted.map_err(storage)?.is_some() {
-            seat.resume("world", &village.owner)
-                .await
-                .map_err(storage)?;
-        }
-        if let Some(memories) = &village.memories {
+        signals(village.walk.cancel.clone(), reading.clone())?;
+        village.walk.open("world").await?;
+        if let Some(memories) = &memories {
             // Nothing is indexed yet, so the first look takes longest.
-            memories.open(&village.cancel).await;
+            memories.open(&village.walk.cancel).await;
         }
         let life = village.life().await?;
         if at.0 < life.now {
@@ -700,58 +505,6 @@ pub fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psys_model::budget::{Budget, Limits};
-    use psys_outlets::budget::Deferred;
-
-    #[test]
-    fn only_a_world_call_whose_process_is_gone_is_settled() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("ledger");
-        let limits = Limits {
-            window_seconds: None,
-            tokens: 10,
-            cost_micros: None,
-            calls: 3,
-            retries: 0,
-        };
-        let open = || Arc::new(Budget::open(&path, limits).unwrap());
-        assert!(!settle_abandoned(&path).unwrap());
-        assert!(!path.exists());
-
-        let budget = open();
-        let sent = budget.begin(Task::World).unwrap();
-        assert!(settle_abandoned(&path).is_err(), "its process still runs");
-        drop((sent, budget));
-        let stuck = open();
-        assert_eq!(stuck.begin(Task::World).err(), Some(Deferred::Unconfirmed));
-        drop(stuck);
-
-        assert!(settle_abandoned(&path).unwrap());
-        assert!(!settle_abandoned(&path).unwrap(), "settled twice");
-        let budget = open();
-        let used = budget.totals(Task::World);
-        // The lost call still counts, and nobody claims to know what it cost.
-        assert_eq!(used.calls, 1);
-        assert!(used.incomplete && used.unknown_cost);
-        for _ in 0..2 {
-            let next = budget.begin(Task::World).unwrap();
-            next.finish(Charge::default(), Completion::Completed);
-        }
-        assert_eq!(budget.begin(Task::World).err(), Some(Deferred::Calls));
-        drop(budget);
-
-        // A torn or foreign line is not ours to explain.
-        for tail in [
-            "{\"Started\":{\"task\":\"Wor",
-            "{\"Started\":{\"task\":\"Memory\",\"at\":1}}\n",
-        ] {
-            let before = std::fs::read_to_string(&path).unwrap() + tail;
-            std::fs::write(&path, &before).unwrap();
-            assert!(!settle_abandoned(&path).unwrap());
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
-            std::fs::write(&path, before.strip_suffix(tail).unwrap()).unwrap();
-        }
-    }
 
     fn words(words: &str) -> Result<Request, &'static str> {
         parse(&words.split(' ').map(String::from).collect::<Vec<_>>())

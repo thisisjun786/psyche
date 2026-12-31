@@ -145,7 +145,7 @@ impl Day<'_> {
 
     /// What changes least comes first, so that a character's runs share their front. What is
     /// planned comes late and the time last.
-    pub(super) fn morning(&self, agenda: Agenda, remembered: &[&String]) -> Value {
+    pub(super) fn morning(&self, agenda: Agenda, minds: &Minds, remembered: &[&String]) -> Value {
         let id = &self.who.id;
         let (here, free) = self.here();
         let places: Vec<_> = self
@@ -163,7 +163,7 @@ impl Day<'_> {
             .into_iter()
             .filter_map(|a| self.setting.person(a))
             .map(|p| {
-                let toward = bond::toward(self.setting, self.life, id, &p.id);
+                let toward = bond::toward(self.setting, self.life, minds, id, &p.id);
                 let seen = known::seen(self.life, id, &p.id)
                     .map(|(at, place)| json!({"at":at,"place":place}));
                 let name = known::knows_name(self.setting, self.life, id, &p.id).then_some(&p.name);

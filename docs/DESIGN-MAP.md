@@ -3,13 +3,13 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 71 items — 대담 필요 0 · 겉핥기 0 · 구현 중 17 · 구현 전 5 · 검증됨 49
+- **Totals:** 71 items — 대담 필요 0 · 겉핥기 0 · 구현 중 18 · 구현 전 4 · 검증됨 49
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 0 | 7 | 3 | 20 | 30 |
+| P0 | 0 | 8 | 2 | 20 | 30 |
 | P1 | 0 | 8 | 1 | 29 | 38 |
 | P2 | 0 | 2 | 1 | 0 | 3 |
 
@@ -120,7 +120,7 @@
 | `cradle/risuai-turn-order` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | RisuAI식 그룹 발언 순서 · 화자 선택 안전성 | 여러 에이전트가 함께 있는 장면에서 호명과 발언 확률에 따라 자연스럽게 다음 화자를 고르고, 직전 화자만 남거나 전원이 빠져도 깨지지 않는다. |
 | `cradle/public-social-benchmark` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공개 사회성·정체성 벤치로 클로토 평가 | 사용자가 없는 사이 에이전트들이 거듭 만난다. 많은 에피소드가 지난 뒤에도 목표를 좇고 서로를 기억하며 정체성을 유지한다. |
 | `cradle/light-world-and-cache-order` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 클로토 경량 월드와 캐시에 유리한 입력 순서 | 사용자가 자리를 비운 사이 인물들은 싼 모델로 하루를 보낸다. 돌아오면 자연스럽게 이야기를 잇고 매 턴 같은 설명을 새로 계산하지 않는다. |
-| `cradle/multi-space-kernel` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 여러 공간을 굴리는 얇은 클로토 커널 | 가상 마을을 꺼도 업무 자문방은 계속 돈다. 자문방에서는 서로 다른 근거를 본 에이전트들이 따로 의견을 내고 담당자가 결정한다. |
+| `cradle/multi-space-kernel` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 여러 공간을 굴리는 얇은 클로토 커널 | 가상 마을을 꺼도 업무 자문방은 계속 돈다. 자문방에서는 서로 다른 근거를 본 에이전트들이 따로 의견을 내고 담당자가 결정한다. |
 
 ### 므네모시네 (Mnemosyne (Gaia · Storage)) — `module`
 

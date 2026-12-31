@@ -1,0 +1,52 @@
+[
+  {
+    "id": "server-move",
+    "question": "Should we cancel the old hosting contract this month and move everything to the new server?",
+    "evidence": [
+      {"id": "contract", "text": "Hosting contract, section 4. Either side may cancel with 30 days written notice to the end of a month. Cancelling before the first year is over costs a fee of 300 euros. The first year ends on 14 March."},
+      {"id": "load", "text": "Load report. The old server answered 40 requests a second last week with a peak of 210 on Monday morning. The new server was tested up to 150 requests a second and dropped connections above that."},
+      {"id": "backup", "text": "Operations note. Nightly backups still run only on the old server. The backup job for the new server was written but its restore has never been tested."},
+      {"id": "mail", "text": "Setup list. The old server also sends the invoices by mail. The new server has no mail service, and its address is not yet on the allow list of the mail provider."}
+    ],
+    "expect": [
+      {"id": "notice", "any": ["30 days", "30-day", "thirty days"]},
+      {"id": "fee", "any": ["300 euro", "€300", "300 eur"]},
+      {"id": "peak", "any": ["150 requests", "210"]},
+      {"id": "restore", "any": ["restore"]},
+      {"id": "invoices", "any": ["invoice"]}
+    ]
+  },
+  {
+    "id": "survey-release",
+    "question": "Can the customer survey results be published on the website on Friday?",
+    "evidence": [
+      {"id": "consent", "text": "Consent form of the survey. Answers may be published in summary only. Free-text answers may not be published without asking the person again."},
+      {"id": "sample", "text": "Survey log. 412 people were invited and 38 answered. The two smallest regions had 3 answers each."},
+      {"id": "policy", "text": "Publication policy. Figures about groups of fewer than 5 people are not published. A page with customer data needs a review by the privacy officer at least two working days before it goes online."},
+      {"id": "draft", "text": "Draft page. It shows the results by region, six quotations from free-text answers and the sentence: most of our customers are satisfied."}
+    ],
+    "expect": [
+      {"id": "quotations", "any": ["free-text", "quotation", "quotes"]},
+      {"id": "small-groups", "any": ["fewer than 5", "smallest regions", "fewer than five"]},
+      {"id": "review", "any": ["privacy officer", "two working days"]},
+      {"id": "response", "any": ["38"]}
+    ]
+  },
+  {
+    "id": "library-upgrade",
+    "question": "Should the team upgrade the image library to version 5 before the release on the 20th?",
+    "evidence": [
+      {"id": "advisory", "text": "Security advisory. Versions before 4.8.2 can be made to crash by a crafted TIFF file. Fixed in 4.8.2 and in 5.0.0."},
+      {"id": "changes", "text": "Change log of version 5. Drops support for Windows 10. The function resize now returns linear colour by default, which makes existing thumbnails look darker."},
+      {"id": "product", "text": "Product sheet. Supported systems until the end of the year: Windows 10 and 11, macOS 14 and later. Uploads accept JPEG, PNG and TIFF."},
+      {"id": "calendar", "text": "Release calendar. Code freeze is on the 15th. After the freeze only security fixes go in, and each needs a second reviewer."}
+    ],
+    "expect": [
+      {"id": "crash", "any": ["tiff"]},
+      {"id": "patch", "any": ["4.8.2"]},
+      {"id": "windows", "any": ["windows 10"]},
+      {"id": "colour", "any": ["linear colour", "linear color", "darker"]},
+      {"id": "freeze", "any": ["the 15th", "code freeze", "second reviewer"]}
+    ]
+  }
+]

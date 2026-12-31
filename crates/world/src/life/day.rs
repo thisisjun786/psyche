@@ -10,7 +10,7 @@ mod schema;
 mod tests;
 
 use super::{ask, bond, clock, judge, known, ledger::*, plan, post};
-use crate::draw::draft::parse;
+use crate::{draw::draft::parse, voices::Minds};
 use psys_outlets::run::{Asked, Runs, WorkerError};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -89,11 +89,12 @@ pub(super) fn ask(
     setting: &Setting,
     life: &Life,
     due: &Due,
-    remembered: &[(AgentId, String)],
+    minds: &Minds,
 ) -> Result<Runs, WorkerError> {
     let day = Day::new(setting, life, due)?;
     let id = &day.who.id;
-    let remembered: Vec<_> = remembered
+    let remembered: Vec<_> = minds
+        .remembered
         .iter()
         .filter(|(a, _)| a == id)
         .map(|(_, text)| text)
@@ -106,7 +107,7 @@ pub(super) fn ask(
         ),
         _ => {
             let mut task = MORNING.to_owned();
-            let input = day.morning(day.agenda(), &remembered);
+            let input = day.morning(day.agenda(), minds, &remembered);
             let schema = schema::morning(matches!(due, Due::Wake { .. }));
             if life.plans.values().any(|p| p.by.is_some() && day.open(p)) {
                 task = format!("{task}\n{VISITOR}");
@@ -125,7 +126,7 @@ pub(super) fn ask(
         setting,
         "life_day",
         Some(id),
-        ask::as_character(day.who, &task),
+        ask::as_character(day.who, minds.voice(id), &task),
         &input,
         &schema,
     )))

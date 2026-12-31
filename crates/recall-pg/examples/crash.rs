@@ -134,7 +134,7 @@ impl Driver {
         let db = self.pool.get().await?;
         if end > 0 {
             let row = db
-                .query_one("SELECT record, withdrawal FROM psyche_recall.marks", &[])
+                .query_one("SELECT record, withdrawal FROM psyche_atropos.marks", &[])
                 .await?;
             let record: i64 = row.try_get(0)?;
             let withdrawal: i64 = row.try_get(1)?;
@@ -144,7 +144,7 @@ impl Driver {
         let rows = db
             .query(
                 "SELECT jsonb_build_array(ref, seq, body, fallen)
-                 FROM psyche_recall.docs",
+                 FROM psyche_atropos.docs",
                 &[],
             )
             .await?;
@@ -154,14 +154,14 @@ impl Driver {
         assert_eq!(stored, docs, "physical documents at batch {end}");
         let residue: i64 = db
             .query_one(
-                "SELECT count(*) FROM psyche_recall.docs d WHERE fallen AND (
+                "SELECT count(*) FROM psyche_atropos.docs d WHERE fallen AND (
                 body <> '{}' OR words <> ''::tsvector OR known <> 0 OR starts IS NOT NULL
                 OR ends IS NOT NULL OR uttered IS NOT NULL OR cardinality(names) <> 0
                 OR subject IS NOT NULL OR object IS NOT NULL OR cardinality(evidence) <> 0
                 OR replaces IS NOT NULL OR embedding IS NOT NULL OR dims IS NOT NULL
                 OR replaced_at IS NOT NULL OR replaced_by IS NOT NULL OR closed_at IS NOT NULL
                 OR cardinality(undecided) <> 0 OR cardinality(repeats) <> 0
-                OR EXISTS (SELECT FROM psyche_recall.dependencies x
+                OR EXISTS (SELECT FROM psyche_atropos.dependencies x
                            WHERE x.owner=d.owner AND x.child=d.ref))",
                 &[],
             )
@@ -169,10 +169,10 @@ impl Driver {
             .try_get(0)?;
         assert_eq!(residue, 0, "withdrawn payload at batch {end}");
         let mismatches: i64 = db.query_one(
-            "WITH live AS (SELECT owner,ref,seq,embedding FROM psyche_recall.docs WHERE NOT fallen)
+            "WITH live AS (SELECT owner,ref,seq,embedding FROM psyche_atropos.docs WHERE NOT fallen)
              SELECT count(*) FROM live l
-             FULL JOIN psyche_recall.live_vectors v USING(owner,ref)
-             FULL JOIN psyche_recall.live_times t USING(owner,ref)
+             FULL JOIN psyche_atropos.live_vectors v USING(owner,ref)
+             FULL JOIN psyche_atropos.live_times t USING(owner,ref)
              WHERE l.ref IS NULL OR v.ref IS NULL OR t.ref IS NULL
                 OR l.seq IS DISTINCT FROM v.seq OR l.seq IS DISTINCT FROM t.seq
                 OR l.embedding IS DISTINCT FROM v.embedding",
@@ -180,7 +180,10 @@ impl Driver {
         ).await?.try_get(0)?;
         assert_eq!(mismatches, 0, "live projections at batch {end}");
         let mut withdrawn = Vec::new();
-        for row in db.query("SELECT ref FROM psyche_recall.falls", &[]).await? {
+        for row in db
+            .query("SELECT ref FROM psyche_atropos.falls", &[])
+            .await?
+        {
             withdrawn.push(serde_json::from_value::<Ref>(row.try_get(0)?)?);
         }
         withdrawn.sort();

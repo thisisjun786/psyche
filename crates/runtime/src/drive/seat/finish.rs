@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
+use psys_outlets::canon;
 
 impl DriverSeat for FileSeat {
     fn retry_allowed<'a>(&'a self, claim: &'a Claim) -> BoxFuture<'a, Result<bool, Unsure>> {
@@ -85,6 +86,18 @@ impl DriverSeat for FileSeat {
                     }
                     if !allowed {
                         return Ok(Committed::Refused(Refusal::NotAllowed));
+                    }
+                    let engine_of = |seq| {
+                        let row = state.records.iter().find(|row| row.seq == seq);
+                        row.map(|row| row.work.engine.clone())
+                    };
+                    let opened = state.records.iter().filter(|row| {
+                        row.kind == canon::OPENED && row.work.belongs_to(&step.engine, &step.owner)
+                    });
+                    let opened = opened.max_by_key(|row| (!row.body.is_empty(), row.seq));
+                    let opened = opened.map(|row| row.body.as_str());
+                    if let Err(reason) = canon::admit(step, &proposals, engine_of, opened) {
+                        return Ok(Committed::Refused(reason));
                     }
                     let engine = state
                         .engines

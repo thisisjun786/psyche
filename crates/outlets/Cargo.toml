@@ -14,6 +14,9 @@ publish = true
 
 [features]
 host = ["dep:serde", "dep:serde_json"]
+# The canonical records of Lachesis and Clotho and their rebuildable views. A
+# number has to survive being stored as text and read again.
+projections = ["dep:serde", "dep:serde_json", "serde/derive", "serde_json/float_roundtrip"]
 # Write a JSON schema as a short signature.
 signatures = ["dep:serde_json"]
 # Replay a journal, encode its requests and account for their usage.

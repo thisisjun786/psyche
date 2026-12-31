@@ -86,13 +86,13 @@ impl PgView {
                 "WITH RECURSIVE effective AS NOT MATERIALIZED (
                     SELECT d.*,CASE WHEN starts IS NULL AND ends IS NULL AND closed_at IS NOT NULL
                         THEN 9223372036854775807 ELSE ends END AS stop
-                    FROM psyche_recall.docs d
+                    FROM psyche_atropos.docs d
                     WHERE owner=$1 AND NOT fallen AND ($2::bigint IS NULL OR known<=$2)
                       AND ($3::boolean OR replaced_at IS NULL OR replaced_at>$2)
                  )"
             } else {
                 "WITH RECURSIVE effective AS NOT MATERIALIZED (
-                    SELECT d.*,ends AS stop FROM psyche_recall.docs d
+                    SELECT d.*,ends AS stop FROM psyche_atropos.docs d
                     WHERE owner=$1 AND NOT fallen AND ($2::bigint IS NULL OR known<=$2)
                       AND ($3::boolean OR replaced_at IS NULL OR replaced_at>$2)
                  )"
@@ -103,10 +103,10 @@ impl PgView {
                     ", visible AS NOT MATERIALIZED (
                     SELECT * FROM scoped d WHERE body->>'revision_state' IS NOT NULL
                       AND (cardinality(undecided)=0 OR NOT EXISTS (
-                          SELECT FROM psyche_recall.edges e WHERE e.owner=$1 AND e.kind='undecided'
+                          SELECT FROM psyche_atropos.edges e WHERE e.owner=$1 AND e.kind='undecided'
                             AND d.ref IN (e.old_ref,e.new_ref) AND ($2 IS NULL OR e.known<=$2)
                             AND CASE WHEN e.old_ref=d.ref THEN e.new_ref ELSE e.old_ref END
-                                NOT IN (SELECT psyche_recall.restricted($1,false))
+                                NOT IN (SELECT psyche_atropos.restricted($1,false))
                       ))) "
                 }
                 Some(Edition::Approved) => include_str!("approved.sql"),

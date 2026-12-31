@@ -38,7 +38,7 @@ ALLOWED = {
     "psys-fleet": set(),
     "psys-mock-gateway": set(),
     "psys-mind-cli": {"psys-outlets", "psys-model", "psys-runtime", "psys-cognition", "psys-embed", "psys-recall-pg"},
-    "psys-kit": {"psys-types", "psys-outlets", "psys-permission", "psys-record", "psys-runtime", "psys-tools"},
+    "psys-kit": {"psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-record", "psys-runtime", "psys-tools"},
     "psys-backend": {"psys-types", "psys-outlets", "psys-permission"},
     "psys-second-core": {"psys-fleet", "psys-types", "psys-outlets", "psys-record", "psys-runtime", "psys-kit", "psys-backend"},
     "psyche-system": {"psys-fleet", "psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-backend", "psys-kit", "psys-record", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-model"},

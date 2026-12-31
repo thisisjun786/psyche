@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The live driver owns the writer. Only its public feed and visible history reach the pipe.
 use crate::guides::Snapshot;
+use crate::live::switch::{Switch, Via};
 use crate::pieria::questions;
 use crate::program::{Connection, Failure};
 use crate::protocol::{self, Event, Outcome, Request, Role, Tally, VisibleMessage, WorkMode};
@@ -64,8 +65,9 @@ pub struct Bridge {
     /// Absent where a client fixes the mode and tools itself.
     workflow: Option<crate::workflow::Workflow>,
     windows: crate::windows::Windows,
-    /// The connection of the conversation, to ask for its models.
-    gateway: Arc<psys_model::Gateway>,
+    /// The connections of the conversation, and the note of the one in use.
+    switch: Arc<Switch>,
+    via: Via,
     events: SyncSender<Input>,
     tally: Arc<Mutex<Tally>>,
     watch: Arc<crate::debug::Watch>,
@@ -92,7 +94,8 @@ pub(crate) struct Opened {
     pub off: crate::pieria::Off,
     pub workflow: Option<crate::workflow::Workflow>,
     pub windows: crate::windows::Windows,
-    pub gateway: Arc<psys_model::Gateway>,
+    pub switch: Arc<Switch>,
+    pub via: Via,
     pub watch: Arc<crate::debug::Watch>,
 }
 
@@ -553,7 +556,8 @@ impl Bridge {
             off,
             workflow,
             windows,
-            gateway,
+            switch,
+            via,
             watch,
         } = opened;
         let journal = Journal { db, key };
@@ -607,6 +611,7 @@ impl Bridge {
                     run: Some(run),
                     model: None,
                     effort: None,
+                    provider: None,
                     window: None,
                     tally: None,
                 })?;
@@ -758,7 +763,8 @@ impl Bridge {
             off,
             workflow,
             windows,
-            gateway,
+            switch,
+            via,
             events: feed,
             tally,
             watch,
@@ -831,6 +837,7 @@ impl Bridge {
                     window: self.windows.of(&now.model),
                     model: Some(now.model),
                     effort: chosen(now.effort),
+                    provider: self.answering(),
                     tally: self.tally.lock().ok().map(|tally| tally.clone()),
                 }
             }
@@ -838,8 +845,8 @@ impl Bridge {
             // A slow provider must not hold up a stop, so the answer follows.
             Request::Models { .. } => {
                 let look = crate::catalog::Look {
-                    gateway: self.gateway.clone(),
-                    windows: self.windows,
+                    switch: self.switch.clone(),
+                    windows: self.windows.clone(),
                     now: self.settings()?,
                 };
                 let events = self.events.clone();
@@ -912,19 +919,23 @@ impl Bridge {
                 self.live.compact_next(focus).await?;
                 Event::CompactPlanned { id }
             }
-            Request::ChangeModel { model, effort, .. } => {
+            Request::ChangeModel {
+                model,
+                effort,
+                provider,
+                ..
+            } => {
                 let now = self.settings()?;
-                let calls = crate::calls::Calls::from_env()
-                    .map_err(|_| Error::Invalid("invalid PSYCHE_CALL_KINDS"))?;
-                let (format, model) = match model {
-                    // The address stays the same, so a name that says nothing
-                    // about its format keeps the one in use.
-                    Some(model) => (
-                        crate::config::model(Some(&model)).map_or(now.format, |c| c.format),
-                        model,
-                    ),
-                    None => (now.format, now.model),
+                let found = match model {
+                    Some(model) => self.switch.find(model, provider.as_deref(), &now),
+                    None => Ok((self.switch.now(), now.model.clone())),
                 };
+                let (route, model) = match found {
+                    Ok(found) => found,
+                    Err(why) => return Ok(vec![refused(id, why)]),
+                };
+                let calls = &route.calls;
+                let format = route.format(&model, now.format);
                 let (effort, thinking) = match effort {
                     Some(level) if level != "default" => {
                         if level != "none" && !EFFORTS.contains(&level.as_str()) {
@@ -945,14 +956,24 @@ impl Bridge {
                 {
                     return Ok(vec![refused(id, why)]);
                 }
-                self.live
-                    .change_model(format, model.clone(), effort.clone(), thinking)
-                    .await?;
+                // The journal names the route, so that the session opens on it.
+                // Requests follow only once the change is recorded.
+                self.via.set(route.name());
+                let before = self.switch.enter(route);
+                let change =
+                    self.live
+                        .change_model(format, model.clone(), effort.clone(), thinking);
+                if let Err(error) = change.await {
+                    self.via.set(before.name());
+                    self.switch.enter(before);
+                    return Err(error);
+                }
                 Event::ModelChanged {
                     id,
                     window: self.windows.of(&model),
                     model,
                     effort: chosen(effort),
+                    provider: self.answering(),
                 }
             }
             Request::SetMode { mode, .. } => {
@@ -993,6 +1014,12 @@ impl Bridge {
             | Request::Offer { .. } => self.contact(request).await?,
             Request::Undecided { .. } | Request::Decide { .. } => self.undecided(request).await?,
         }])
+    }
+
+    /// The subscription that answers now, if one does.
+    fn answering(&self) -> Option<String> {
+        let provider = self.switch.now().provider();
+        provider.map(|provider| provider.name().into())
     }
 
     /// The settings of the next request, after every recorded change.

@@ -12,7 +12,7 @@
       AND body->>'fiction' IS DISTINCT FROM 'true'
       AND (replaced_at IS NULL OR replaced_at>$2)
       AND (cardinality(undecided)=0 OR NOT EXISTS (
-          SELECT FROM psyche_recall.edges e WHERE e.owner=$1 AND e.kind='undecided'
+          SELECT FROM psyche_atropos.edges e WHERE e.owner=$1 AND e.kind='undecided'
             AND d.ref IN (e.old_ref,e.new_ref) AND ($2 IS NULL OR e.known<=$2)
       ))
 ), namesakes(a,b) AS (
@@ -44,7 +44,7 @@
 ), sources AS (
     SELECT ref FROM seeds WHERE seq IS NULL
     UNION SELECT unnest(evidence) FROM seeds
-    EXCEPT SELECT ref FROM psyche_recall.falls WHERE owner=$1
+    EXCEPT SELECT ref FROM psyche_atropos.falls WHERE owner=$1
 ), related AS (
     SELECT seq,ref,strength/sqrt(count(*) OVER(PARTITION BY name)) AS weight
     FROM visible CROSS JOIN LATERAL unnest(names) AS n(name)

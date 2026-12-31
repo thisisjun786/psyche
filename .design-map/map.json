@@ -900,7 +900,7 @@
         "0010",
         "0012"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "코딩 도구를 만드는 사람이 규칙과 선호만 켜고 자문방 하나를 등록한다. 동반자 앱은 기분과 마을까지 켠다. 엔진 코드는 둘 다 같다.",
       "must_keep": [
@@ -916,7 +916,7 @@
         "스케줄러가 안부를 직접 보내거나 약속 보고까지 심사해 막는 구현",
         "공용 전달 부품에 프시케만의 알림 끄기 개념을 다시 만드는 구현"
       ],
-      "current_gap": "구조(0층~E층)와 v1.1 이름이 확정됐다. 경계 정리와 이름 변경은 한 번에 한다(A안). 지금 제품 계약에는 필수·선택 엔진, 행동 축, 공간 목록이 없다.",
+      "current_gap": "계약과 조립·행동·전달 부품, 완료 기준 시험은 있다. 프시케 코어는 아직 `core` 선언을 받으면 시작을 거절한다. 라케시스·클로토가 새 부품에 붙어야 실제로 돈다.",
       "evidence": [
         "cradle-multi-space-products",
         "cradle-multi-space-boundary-audit"
@@ -958,7 +958,9 @@
         "직접 예약과 말 약속은 심사 없이 전달되고 안부만 라케시스의 심사를 거친다 (test)",
         "같은 메시지의 전달을 다시 시도해도 상대에게는 한 번만 간다 (test)"
       ],
-      "issues": []
+      "issues": [
+        596
+      ]
     },
     {
       "id": "psyche-core/reference-assembly",
@@ -3853,7 +3855,7 @@
         "0005",
         "0012"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "백업을 복원하면 기억, 승인한 규칙, 기분, 마을이 같은 시점으로 돌아온다. 이미 보낸 약속 보고는 다시 보내지 않는다.",
       "must_keep": [
@@ -3869,7 +3871,7 @@
         "파일 저장소에서는 같은 투영을 만들지 않아 PostgreSQL을 쓸 때만 동작하는 구현",
         "세 모듈의 전체 재계산을 저장소 공통 잠금 안에 넣어 서로 기다리게 하는 구현"
       ],
-      "current_gap": "구조(0층~E층)와 v1.1 이름이 확정됐다. 경계 정리와 이름 변경은 한 번에 한다(A안). 지금은 투영 스키마가 `psyche_recall` 하나뿐이다.",
+      "current_gap": "세 스키마와 파일 저장소의 같은 투영, 완료 기준 시험은 있다. 라케시스·클로토는 아직 옛 기록을 써서 새 스키마가 실제 대화로는 채워지지 않는다.",
       "evidence": [
         "mnemosyne-three-module-design",
         "mnemosyne-three-module-audit",
@@ -3920,7 +3922,9 @@
         "같은 프로젝트의 두 에이전트는 업무 규칙 하나를 함께 읽고 다른 프로젝트에는 나오지 않는다 (test)",
         "파일 저장소와 PostgreSQL에서 같은 원장의 투영 결과가 같다 (test)"
       ],
-      "issues": []
+      "issues": [
+        598
+      ]
     },
     {
       "id": "larnax/agent-skills-layers",

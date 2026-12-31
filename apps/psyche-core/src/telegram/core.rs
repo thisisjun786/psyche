@@ -46,6 +46,8 @@ pub struct Core {
 pub struct Launch<'a> {
     pub program: &'a Path,
     pub folder: PathBuf,
+    /// Settings that must mean the same in every folder.
+    pub paths: &'a [(&'static str, PathBuf)],
     pub session: &'a str,
     /// Earlier processes of the same session. Only one can hold its journal.
     pub after: Vec<JoinHandle<()>>,
@@ -60,6 +62,7 @@ impl Core {
         command
             .args(["rpc", "--session", launch.session])
             .current_dir(launch.folder)
+            .envs(launch.paths.iter().map(|(name, path)| (name, path)))
             // The agent's tools have no use for the bot.
             .env_remove(super::TOKEN)
             .stdin(Stdio::piped())

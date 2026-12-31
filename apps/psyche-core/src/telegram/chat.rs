@@ -310,6 +310,7 @@ impl Worker {
         let launch = Launch {
             program: &self.gateway.program,
             folder,
+            paths: &self.gateway.paths,
             session: &session,
             after: same.into_iter().map(|(_, core)| core).collect(),
         };

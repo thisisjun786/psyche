@@ -751,3 +751,38 @@ fn one_progress_message_gives_way_to_the_answer_even_when_telegram_is_busy() {
     );
     psyche.stop();
 }
+
+#[test]
+fn a_session_of_another_folder_resumes_from_a_relative_home() {
+    let root = tempfile::tempdir().unwrap();
+    let telegram = Telegram::new();
+    let model = model(|request| {
+        let count = request["input"].to_string().matches("jar-").count();
+        says(&format!("heard {count}"))
+    });
+    // The same relative path leads somewhere else from here.
+    let other = root.path().join("deep/other");
+    fs::create_dir_all(&other).unwrap();
+    let settings = command(root.path(), &telegram, &model);
+    let run = support::binary()
+        .envs(settings.get_envs().filter_map(|(k, v)| Some((k, v?))))
+        .current_dir(&other)
+        .args(["run", "--session", "elsewhere", "jar-a"])
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    let child = command(root.path(), &telegram, &model)
+        .env("PSYCHE_HOME", "../home")
+        .args(["--allow-user", "5"])
+        .spawn()
+        .unwrap();
+    let psyche = Psyche { child };
+    telegram.write(OWNER, &private(), "/resume elsewhere");
+    let (after, _) = telegram.text(0, "Continuing elsewhere");
+    telegram.write(OWNER, &private(), "jar-b");
+    let (after, _) = telegram.text(after, "heard 2");
+    telegram.write(OWNER, &private(), "/status");
+    telegram.text(after, "deep/other");
+    psyche.stop();
+    assert!(!root.path().join("deep/home").exists());
+}

@@ -55,6 +55,8 @@ struct Gateway {
     /// Where new sessions work.
     folder: PathBuf,
     sessions: PathBuf,
+    /// The path settings, resolved here because a session may work elsewhere.
+    paths: Vec<(&'static str, PathBuf)>,
     /// A quiet session closes, so that another program can open it.
     idle: Duration,
 }
@@ -125,13 +127,28 @@ fn token() -> Result<String, Failure> {
     }
 }
 
+fn paths(home: PathBuf) -> io::Result<Vec<(&'static str, PathBuf)>> {
+    let mut paths = vec![("PSYCHE_HOME", home)];
+    for name in [
+        "PSYCHE_PRODUCT",
+        "PSYCHE_RECOVERY",
+        "PSYCHE_MIND_CACHE",
+        "PSYCHE_POSTGRES_PROGRAMS",
+    ] {
+        if let Some(path) = std::env::var_os(name).filter(|path| !path.is_empty()) {
+            paths.push((name, std::path::absolute(path)?));
+        }
+    }
+    Ok(paths)
+}
+
 /// # Errors
 /// Names a wrong setting, or why Telegram refused the bot. Never the token.
 pub fn execute(args: &[String]) -> Result<Exit, Failure> {
     let options = options(args.get(1..).unwrap_or_default(), std::env::var(ALLOW).ok())?;
     let wrong = |cause: &str| Failure::new(Exit::Config, cause);
     let bot = Bot::new(&options.base, &token()?).map_err(wrong)?;
-    let home = config::home().map_err(wrong)?;
+    let home = std::path::absolute(config::home().map_err(wrong)?)?;
     let state = State::open(&home.join("telegram"))
         .map_err(|error| Failure::new(Exit::Config, error.to_string()))?;
     let gateway = Gateway {
@@ -140,6 +157,7 @@ pub fn execute(args: &[String]) -> Result<Exit, Failure> {
         program: std::env::current_exe()?,
         folder: std::env::current_dir()?,
         sessions: home.join("sessions"),
+        paths: paths(home)?,
         idle: options.idle,
     };
     let runtime = tokio::runtime::Runtime::new()?;

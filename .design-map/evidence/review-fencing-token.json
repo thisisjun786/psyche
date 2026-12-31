@@ -1,0 +1,10 @@
+{
+  "ref": "review-fencing-token",
+  "kind": "Article review",
+  "date": "2027-01-01",
+  "finding": "A lease alone does not stop a paused client from writing after its lease expired. Each grant carries a number that only increases, and the storage side refuses a write whose number is lower than one it has already seen.",
+  "takeaway": "Number every assignment and have the hub check that number when it commits a result.",
+  "avoid": "Do not rely on the worker's own clock or on a lease timeout alone.",
+  "limit": "The article covers writes to one store. Effects on outside services still need the check in decision 0004.",
+  "url": "https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html"
+}

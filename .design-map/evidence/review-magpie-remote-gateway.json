@@ -1,0 +1,10 @@
+{
+  "ref": "review-magpie-remote-gateway",
+  "kind": "Documentation review",
+  "date": "2027-01-01",
+  "finding": "Magpie (MIT, commit 78d7b36b) lets other computers use one shared gateway. Remote requests need a named gateway key that can be rotated, revoked and limited by tokens, cost, model or account. Accounts and usage stay on the shared machine. Its guide also allows a public URL, and quota failover may move to another model.",
+  "takeaway": "Keep sign-ins and usage on one machine and give each remote computer its own limited, revocable key.",
+  "avoid": "Do not copy the public URL option or a silent move to another model.",
+  "limit": "Read from the README and docs/reference.md. Magpie was not run. Provider terms for sharing a subscription across one person's machines were not checked.",
+  "url": "https://github.com/yetone/magpie/blob/78d7b36bded197c69c5a53778723a5dd7da61cec/docs/reference.md"
+}

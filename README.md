@@ -9,7 +9,7 @@
   <a href="docs/decisions/README.md">Decisions</a>
 </p>
 
-Psyche is a collection of agent systems. The aim is for each part to work on its own so you can take only the ones you need. Today Icarus runs agents on its own, written in Rust, and Pieria, Moirai and Cradle each plug into it. Each of the three works without the other two.
+Psyche is a multi-server agent system. It starts on one computer and is designed to grow as you attach worker servers. It is also a collection of parts. The aim is for each part to work on its own so you can take only the ones you need. Today Icarus runs agents on its own, written in Rust, and Pieria, Moirai and Cradle each plug into it. Each of the three works without the other two.
 
 The built-in example, **Psyche Core**, connects the parts into one working agent: the `psyche` command. Run it in a project folder for a full-screen coding session. You can also talk to it line by line, run a single request or drive it from another program.
 
@@ -68,7 +68,7 @@ The core enforces these rules even when no Plug is installed.
 
 One question decides: would another product need it just as it is? If so, it belongs to Psyche. If not, it belongs to the product.
 
-Psyche keeps a session going. Conversations, goals, workers, accounts, apps and the use of several computers belong to the product. When a product needs something Psyche lacks, Psyche gains it in a form that every product can use.
+Psyche keeps a session going, and joining several computers is its job too. One hub is to keep the records, approvals and stops, and the worker servers you designate connect out to it ([not built yet](docs/decisions/0011-one-hub-many-workers.md)). Conversations, goals, agent roles, accounts and apps belong to the product. When a product needs something Psyche lacks, Psyche gains it in a form that every product can use.
 
 ## What exists today
 
@@ -84,12 +84,14 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 | **Larnax** | [`crates/method/`](crates/method/README.md) selects reviewed methods and pins the chosen version for a run. |
 | **RIYA** | The [built-in gateway](model-gateway/README.md) calls providers and signed-in subscriptions directly. Turn it on with `PSYCHE_GATEWAY`. The default, `external`, sends OpenAI Responses or Anthropic Messages requests to the endpoint you set. |
 | **Psyche Core** | [`apps/psyche-core/`](apps/psyche-core/README.md) provides the `psyche` command. |
+| **Several servers** | Not built yet. Psyche runs on one computer today. The hub and workers are planned for `0.0.1`. |
 | **Terminal** | The [Psyche Terminal guide](terminal/README.md) covers `psyche-terminal`, the full-screen interface for Psyche Core. |
 
 ## Why it is built this way
 
 - [What the core commits and how the engines divide work](docs/decisions/0005-psyche-proposes-core-commits.md)
 - [Where a product begins](docs/decisions/0006-lina-is-built-on-psyche.md)
+- [One hub and its worker servers](docs/decisions/0011-one-hub-many-workers.md)
 - [How contract versions are numbered](docs/decisions/0007-release-number-names-the-contract.md)
 - [One licence for the whole repository](docs/decisions/0009-agpl-dual-license-and-cla.md)
 

@@ -4,7 +4,7 @@
 //! or the service is gone. The host decides whether to use it at all.
 use crate::{
     Clock, Connection, Gateway,
-    judgment::{FailoverJudge, same_model},
+    judgment::{Answers, FailoverJudge, same_model},
     lanes::{Route, Settings, Spotlight, address, secret},
 };
 use psys_outlets::{
@@ -15,7 +15,10 @@ use reqwest::header::{ACCEPT, HeaderMap, HeaderValue, USER_AGENT};
 use serde_json::Value;
 use std::{
     env,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+    },
     time::{Duration, SystemTime},
 };
 use tokio::time::Instant;
@@ -46,6 +49,24 @@ pub struct Cloud {
     origin: String,
     spotlight: Option<String>,
     key: String,
+    shared: Shared,
+}
+
+/// What every session learns about the service. Clones of a pass share it.
+#[derive(Clone, Default)]
+pub(crate) struct Shared {
+    pub jev: Standing,
+    pub gemini: Standing,
+    pub answers: Arc<Answers>,
+    lines: Rest,
+}
+
+/// How the service treats one of its models.
+#[derive(Clone, Default)]
+pub(crate) struct Standing {
+    pub rest: Rest,
+    /// Whether the last reply said that nobody is billed.
+    pub exempt: Arc<AtomicBool>,
 }
 
 impl Cloud {
@@ -59,6 +80,7 @@ impl Cloud {
             origin: ORIGIN.into(),
             spotlight: None,
             key: secret(key)?,
+            shared: Shared::default(),
         })
     }
 
@@ -123,7 +145,8 @@ impl Cloud {
     /// Fails if the addresses do not work with this key.
     pub fn judge(&self, usual: Arc<dyn JudgmentProvider>) -> Result<FailoverJudge, PortError> {
         let url = format!("{}/v1/systemone", self.origin);
-        FailoverJudge::new(&url, &self.key, usual).map_err(|why| PortError(why.into()))
+        FailoverJudge::new(&url, &self.key, usual, &self.shared)
+            .map_err(|why| PortError(why.into()))
     }
 
     /// Every send leaves one receipt in the rerank lane.
@@ -142,7 +165,8 @@ impl Cloud {
             account: ACCOUNT.into(),
             model: WHISKERS.into(),
         };
-        Ok(Spotlight::new(Route::open(&settings, clock, receipts)?))
+        let route = Route::open(&settings, clock, receipts)?;
+        Ok(Spotlight::new(route, self.shared.lines.clone()))
     }
 
     /// Open Chat Completions for the [`CHAT_MODELS`]. It is an ordinary
@@ -224,14 +248,37 @@ pub(crate) fn meaning(status: u16, body: &[u8]) -> u16 {
     }
 }
 
-/// When a route may be asked again. Clones share it.
-#[derive(Clone, Default)]
-pub(crate) struct Rest(Arc<Mutex<Option<Instant>>>);
+/// Whether the service says that this reply is billed. `None` if it says nothing.
+pub(crate) fn billed(headers: &HeaderMap) -> Option<bool> {
+    let to = headers.get("stencil-billed-to")?.to_str().ok()?;
+    Some(!to.trim().eq_ignore_ascii_case("exempt"))
+}
+
+/// When a route may be asked again. Clones share it, and nobody waits for a
+/// lock to ask.
+#[derive(Clone)]
+pub(crate) struct Rest {
+    from: Instant,
+    /// Milliseconds after `from`.
+    until: Arc<AtomicU64>,
+}
+
+impl Default for Rest {
+    fn default() -> Self {
+        Self {
+            from: Instant::now(),
+            until: Arc::default(),
+        }
+    }
+}
 
 impl Rest {
+    fn now(&self) -> Duration {
+        self.from.elapsed()
+    }
+
     pub fn resting(&self) -> bool {
-        let until = *self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        until.is_some_and(|until| Instant::now() < until)
+        self.now() < Duration::from_millis(self.until.load(Relaxed))
     }
 
     /// Stay away after a failure. No status means that no answer arrived.
@@ -243,9 +290,10 @@ impl Rest {
             Some(401 | 403 | 404) => wait.unwrap_or_default().max(CLOSED),
             _ => wait.unwrap_or(MINUTE),
         };
-        let until = Instant::now() + pause;
-        let mut rest = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        *rest = (*rest).max(Some(until));
+        let until = (self.now() + pause).as_nanos().div_ceil(1_000_000);
+        // A shorter pause never ends a longer one.
+        self.until
+            .fetch_max(u64::try_from(until).unwrap_or(u64::MAX), Relaxed);
     }
 }
 

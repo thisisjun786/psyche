@@ -346,3 +346,67 @@ fn exhausted_judgments_preserve_recall_order_and_the_writer_still_answers() {
     };
     assert_eq!(recall(true), recall(false));
 }
+
+#[test]
+fn a_pass_orders_memories_and_nothing_it_does_ends_the_run() {
+    const KEY: &str = "stencil-pass-0001";
+    type Set = (&'static str, &'static str);
+    let working = |request: &Request| {
+        psys_mock_gateway::lanes::stencil(request, |_, _| Some(vec![0.75, 0.25]), |_| 0.5)
+    };
+    let refusing = |_: &Request| Reply::Status(401, format!("{KEY} is wrong"));
+    let limited = |_: &Request| Reply::Limited(30);
+    type Answer = fn(&Request) -> Reply;
+    let usual = "PSYCHE_JUDGMENT_URL";
+    let cases: [(Answer, &[Set], bool); 7] = [
+        (working, &[], true),
+        (refusing, &[], true),
+        (limited, &[], true),
+        (working, &[("PSYCHE_STENCIL_JUDGMENT", "0")], false),
+        // The product's own judge comes first.
+        (working, &[(usual, "")], false),
+        (working, &[("PSYCHE_KEY_STENCIL", "two words")], false),
+        (
+            working,
+            &[("PSYCHE_KEY_STENCIL", "RIYA_FILE:/missing")],
+            false,
+        ),
+    ];
+    let dir = folder();
+    told(dir.path());
+    std::thread::scope(|scope| {
+        for (n, (answers, set, asked)) in cases.into_iter().enumerate() {
+            let dir = dir.path();
+            scope.spawn(move || {
+                let (writer, judge) = (Gateway::new(vec![answer()]), healthy(0));
+                let cloud = MockGateway::answering(answers);
+                let session = format!("pass-{n}");
+                let mut command = support::binary();
+                settings(&mut command, dir, &writer.base_url(), &judge);
+                if !set.iter().any(|(name, _)| *name == usual) {
+                    command
+                        .env_remove(usual)
+                        .env_remove("PSYCHE_JUDGMENT_MODEL");
+                }
+                command
+                    .env("PSYCHE_MIND", "on")
+                    .env("STENCIL_API_KEY", KEY)
+                    .env("STENCIL_CLOUD_URL", cloud.base_url())
+                    .envs(set.iter().copied().filter(|(name, _)| *name != usual))
+                    .args(run("moirai", &session, "Which centimetres lengths?"));
+                let output = command.output().unwrap();
+                let log = errors(&output);
+                assert!(output.status.success(), "{n}: {log}");
+                let requests = cloud.requests();
+                let recall = requests.iter().any(|r| r.body.to_string().contains(FACT));
+                assert_eq!(recall, asked, "{n}: {log}");
+                let written = writer.requests()[0].to_string();
+                assert!(written.contains(FACT) && !written.contains(KEY));
+                assert!(!log.contains(KEY) && !log.contains("two words"), "{log}");
+                let warned = log.matches("the OMP Pass is not used").count();
+                let broken = set.iter().any(|(name, _)| *name == "PSYCHE_KEY_STENCIL");
+                assert_eq!(warned, usize::from(broken), "{log}");
+            });
+        }
+    });
+}

@@ -931,6 +931,11 @@ impl Backend for App {
         {
             hidden.push(key.to_owned());
         }
+        if let Some(key) = crate::stencil::pass().map(crate::stencil::Pass::hidden)
+            && config::mask_credential(key)
+        {
+            hidden.push(key.to_owned());
+        }
         let setting = std::env::var_os(crate::database::SETTING);
         let named = options
             .session
@@ -1371,7 +1376,7 @@ impl Backend for App {
         }
         parts.hands = Some(external.wrap(hands, key.clone()));
         let pieria_error = |cause: &str| Failure::new(Exit::Session, cause);
-        let judge = judgments::judge(
+        let (judge, pass_judge) = judgments::judge(
             judgments.clone(),
             (&tiers, &opening),
             seat.clone(),
@@ -1459,7 +1464,13 @@ impl Backend for App {
                 let models = match &self.models {
                     Some(models) => models.clone(),
                     // A typed judge takes the place of the local one.
-                    None => RecallModels::local(judgments.is_none())?,
+                    None => {
+                        let local = RecallModels::local(judgments.is_none())?;
+                        match crate::stencil::pass().zip(pass_judge) {
+                            Some((pass, judge)) => pass.rerank(local, judge),
+                            None => local,
+                        }
+                    }
                 };
                 // Without PostgreSQL the index lives in this process.
                 let kept = durable.as_ref().and_then(|index| {

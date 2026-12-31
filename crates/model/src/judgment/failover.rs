@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Typed decisions from Stencil Cloud with the product's own judge behind them.
 //! The service is an accessory, so its failure is never one of the session.
-use super::{DecisionProtocol, JudgmentGateway, Seen, now, wire::picture};
+use super::{Answers, DecisionProtocol, JudgmentGateway, Seen, answers, now, wire::picture};
 use crate::{
     Clock,
-    stencil::{GEMINI_DECISION, JEV, Rest},
+    stencil::{GEMINI_DECISION, JEV, Shared, Standing},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use psys_outlets::{
-    At, BoxFuture, Cancel, budget::Allowance, image::size, judgment::*, receipt::Receipts,
+    At, BoxFuture, Cancel, Owner, budget::Allowance, image::size, judgment::*, receipt::Receipts,
 };
 use psys_types::Usage;
-use std::{num::NonZeroUsize, sync::Arc, time::Duration};
+use std::{
+    num::NonZeroUsize,
+    sync::{Arc, atomic::Ordering::Relaxed},
+    time::Duration,
+};
 use tokio::time::Instant;
 
 const ATTEMPT: Duration = Duration::from_secs(10);
@@ -43,11 +47,12 @@ pub struct FailoverJudge {
     jev: Leg,
     gemini: Leg,
     usual: Arc<dyn JudgmentProvider>,
+    known: Arc<Answers>,
 }
 
 struct Leg {
     gateway: JudgmentGateway,
-    rest: Rest,
+    standing: Standing,
 }
 
 /// The questions were cancelled or withdrawn, so the usual judge does not get
@@ -59,8 +64,9 @@ impl FailoverJudge {
         url: &str,
         key: &str,
         usual: Arc<dyn JudgmentProvider>,
+        shared: &Shared,
     ) -> Result<Self, &'static str> {
-        let leg = |model, pictures| {
+        let leg = |model, pictures, standing: &Standing| {
             let cap = NonZeroUsize::new(super::MAX_BATCH).expect("a batch");
             let gateway = JudgmentGateway::new(
                 url,
@@ -72,14 +78,15 @@ impl FailoverJudge {
             )?;
             Ok::<_, &'static str>(Leg {
                 gateway: gateway.on_stencil(pictures).waiting(ATTEMPT),
-                rest: Rest::default(),
+                standing: standing.clone(),
             })
         };
         Ok(Self {
             path: format!("stencil-failover+{}", usual.model_path()),
-            jev: leg(JEV, &JEV_PICTURES)?,
-            gemini: leg(GEMINI_DECISION, &GEMINI_PICTURES)?,
+            jev: leg(JEV, &JEV_PICTURES, &shared.jev)?,
+            gemini: leg(GEMINI_DECISION, &GEMINI_PICTURES, &shared.gemini)?,
             usual,
+            known: shared.answers.clone(),
         })
     }
 
@@ -100,9 +107,60 @@ impl FailoverJudge {
     /// [`ModelJudge`](super::ModelJudge) over a metered gateway. Leave the
     /// runner's budget unset. It admits a batch once, and a batch can take
     /// several sends here.
+    ///
+    /// This keeps no part of the budget for judgments, because the pass has an
+    /// allowance of its own. Once a reply says that nobody is billed, further
+    /// sends leave the budget alone until a reply says otherwise.
     #[must_use]
     pub fn metered(self, budget: Arc<dyn Allowance>) -> Self {
-        self.each(|leg| leg.metered(budget.clone()))
+        self.each(|leg| JudgmentGateway {
+            budget: Some(budget.clone()),
+            ..leg
+        })
+    }
+
+    /// Ask independent questions together, which takes about as long as one
+    /// question alone. The answers are in the order of `asked`. `None` if the
+    /// service does not answer all of them within `within`. The usual judge is
+    /// not asked, so the caller goes on in its own way.
+    pub async fn batch_judge(
+        &self,
+        (owner, visibility): (&Owner, &str),
+        asked: &[(String, Primitive)],
+        within: Duration,
+        standing: &SourceCheck<'_>,
+        cancel: &Cancel,
+    ) -> Option<Vec<Judgment>> {
+        let from = u64::try_from(now().as_millis()).unwrap_or(u64::MAX);
+        let within = u64::try_from(within.as_millis()).unwrap_or(u64::MAX);
+        let scope = JudgmentScope {
+            owner: owner.clone(),
+            visibility_scope: visibility.into(),
+            reference_timestamp: At(from),
+            source_revision: 0,
+            model_path: self.path.clone(),
+            deadline: At(from.saturating_add(within)),
+        };
+        let mut all = Vec::with_capacity(asked.len());
+        for batch in asked.chunks(JEV_QUESTIONS) {
+            let questions: Vec<_> = (0..)
+                .zip(batch)
+                .map(|(id, (prompt, primitive))| JudgmentQuestion {
+                    id,
+                    scope: scope.clone(),
+                    prompt: prompt.clone(),
+                    primitive: primitive.clone(),
+                    min_confidence: 0.0,
+                    depends_on: None,
+                })
+                .collect();
+            if cancel.is_cancelled() || !standing().await {
+                return None;
+            }
+            let answers = self.ask(&questions, 0, standing, cancel, &mut None).await;
+            all.extend(answers.ok()??.into_iter().map(|(_, answer)| answer));
+        }
+        Some(all)
     }
 
     /// The model that can take these questions, if either can.
@@ -130,39 +188,55 @@ impl FailoverJudge {
         suits.then_some(&self.gemini)
     }
 
-    /// `Ok(None)` leaves the questions to the usual judge.
+    /// `Ok(None)` leaves the questions to the usual judge, which needs `usual`
+    /// milliseconds.
     async fn ask(
         &self,
         questions: &[JudgmentQuestion],
+        usual: u64,
         standing: &SourceCheck<'_>,
         cancel: &Cancel,
         spent: &mut Option<JudgmentUsage>,
     ) -> Result<Option<Vec<(u64, Judgment)>>, Ended> {
-        let Some(leg) = self.leg(questions).filter(|leg| !leg.rest.resting()) else {
+        let Some(leg) = self.leg(questions) else {
             return Ok(None);
         };
+        let model = leg.gateway.model_path();
+        let key = answers::key(model, questions);
+        if let Some(answers) = self.known.get(&key, questions) {
+            *spent = Some(nothing(model));
+            return Ok(Some(answers));
+        }
+        let Standing { rest, exempt } = &leg.standing;
+        if rest.resting() {
+            return Ok(None);
+        }
         // Leave the usual judge its time, or half of what there is.
         let from = u64::try_from(now().as_millis()).unwrap_or(u64::MAX);
         let left = questions[0].scope.deadline.0.saturating_sub(from);
-        let usual = self.usual.time_limit_ms();
         let ours = left.saturating_sub(usual).max(left / 2).min(CLOUD_MS);
         let deadline = At(from.saturating_add(ours));
         let until = Instant::now() + Duration::from_millis(ours);
-        let questions = scoped(questions.iter(), leg.gateway.model_path(), deadline);
+        let questions = scoped(questions.iter(), model, deadline);
         let mut pauses = PAUSES.into_iter();
         loop {
             // Another caller's failures say nothing about this attempt.
             let gateway = JudgmentGateway {
                 failures: Arc::default(),
+                budget: (leg.gateway.budget.clone()).filter(|_| !exempt.load(Relaxed)),
                 ..leg.gateway.clone()
             };
             let (started, mut seen) = (Instant::now(), Seen::default());
             let response = gateway.observed(&questions, cancel, &mut seen).await;
             add(spent, response.usage, seen.free || !seen.sent);
+            if let Some(billed) = seen.billed {
+                exempt.store(!billed, Relaxed);
+            }
             if cancel.is_cancelled() {
                 return Err(Ended);
             }
             if let Ok(answers) = response.answers {
+                self.known.put(key, &answers);
                 return Ok(Some(answers));
             }
             if !seen.sent || seen.late && started.elapsed() < TELLING {
@@ -175,7 +249,7 @@ impl FailoverJudge {
                 .filter(|pause| passing && seen.wait.is_none() && Instant::now() + *pause < until);
             let Some(pause) = pause else {
                 let status = seen.status.filter(|_| !seen.late);
-                leg.rest.after(status, seen.wait);
+                rest.after(status, seen.wait);
                 return Ok(None);
             };
             tokio::select! {
@@ -185,7 +259,7 @@ impl FailoverJudge {
             if !standing().await {
                 return Err(Ended);
             }
-            if leg.rest.resting() {
+            if rest.resting() {
                 return Ok(None);
             }
         }
@@ -275,6 +349,19 @@ fn suits_jev((kind, data): (&str, &str)) -> bool {
             .is_some_and(|(wide, high)| JEV_PIXELS.contains(&wide) && JEV_PIXELS.contains(&high))
 }
 
+/// The cost of an answer that was already here.
+fn nothing(model: &str) -> JudgmentUsage {
+    JudgmentUsage {
+        tokens: Usage {
+            input: Some(0),
+            output: Some(0),
+            model: Some(model.into()),
+            ..Usage::default()
+        },
+        cost_micros: Some(0),
+    }
+}
+
 /// Add what one send cost. An unknown count makes the sum unknown, and the
 /// model is the one that was asked last.
 fn add(total: &mut Option<JudgmentUsage>, part: Option<JudgmentUsage>, free: bool) {
@@ -351,7 +438,8 @@ impl JudgmentProvider for FailoverJudge {
             let answers = if !known {
                 Err(ProviderError::Transient)
             } else {
-                match self.ask(questions, standing, cancel, &mut usage).await {
+                let usual = self.usual.time_limit_ms();
+                match (self.ask(questions, usual, standing, cancel, &mut usage)).await {
                     Ok(Some(answers)) => Ok(answers),
                     Err(Ended) => Err(ProviderError::Transient),
                     // The caller reports a withdrawal.

@@ -185,6 +185,12 @@ impl Line {
         rows.collect()
     }
 
+    /// Wrap at spaces, and inside a word only when it is wider than a row.
+    pub fn wrap_words(&self, columns: usize) -> Vec<Self> {
+        let rows = editor::wrap_words(&self.text, columns).into_iter();
+        rows.map(|row| self.slice(row)).collect()
+    }
+
     /// Lay the highlight band across `columns`, past the end of the text.
     pub fn band(&self, columns: usize) -> Self {
         let mut line = self.clip(columns);

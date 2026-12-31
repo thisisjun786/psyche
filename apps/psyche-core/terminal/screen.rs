@@ -162,6 +162,12 @@ impl Screen {
         self.session.log.empty() && self.session.run.is_none()
     }
 
+    /// Whether the changed files stand beside the conversation. Without Git there
+    /// is nothing to list, so the conversation keeps the whole window.
+    fn panel(&self, cols: usize) -> bool {
+        cols >= WIDE && !self.opening() && self.files.available()
+    }
+
     fn status(&self, cols: usize) -> Line {
         let s = &self.session;
         let mut state = Line::default();
@@ -259,7 +265,7 @@ impl Screen {
         };
         frame.rows.resize_with(height, Row::default);
         let opening = self.opening();
-        let panel = !opening && cols >= WIDE;
+        let panel = self.panel(cols);
         if let Some(question) = self.session.question() {
             let asked = question.rows(cols, height);
             let bottom = height.saturating_sub(asked.len());
@@ -673,8 +679,7 @@ impl Screen {
             return request;
         }
         let page = height.saturating_sub(3).max(1);
-        if cols >= WIDE && !self.opening() && (self.in_files || matches!(key.code, Up | Down | Tab))
-        {
+        if self.panel(cols) && (self.in_files || matches!(key.code, Up | Down | Tab)) {
             match key.code {
                 Tab | Esc if self.in_files => self.in_files = false,
                 Up | Down | Tab => {
@@ -850,7 +855,10 @@ mod tests {
 
     #[test]
     fn the_opening_is_centered_with_three_shortcuts_and_no_permanent_header() {
+        let dir = tempfile::tempdir().unwrap();
+        changed_files(dir.path());
         let mut screen = Screen {
+            files: Files::scan(dir.path()),
             recent: (1..=5).map(|n| recent(&format!("job{n}"))).collect(),
             ..Screen::default()
         };
@@ -1136,12 +1144,43 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_window_without_git_belongs_to_the_conversation() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut screen = Screen {
+            files: Files::scan(dir.path()),
+            ..Screen::default()
+        };
+        screen.session.log.notice("word ".repeat(60));
+        for key in [KeyCode::Tab, KeyCode::Down] {
+            assert!(screen.key(key.into(), 200, 8).is_none());
+            assert!(!screen.in_files);
+        }
+        let frame = screen.frame(200, 8);
+        assert_eq!(frame.split, 200);
+        assert!(frame.rows.iter().all(|row| row.right.is_empty()));
+        assert!(frame.rows.iter().any(|row| row.left.width() > 180));
+        assert!(frame.cursor.is_some());
+        // The panel comes with a repository, and focus leaves with it.
+        changed_files(dir.path());
+        screen.files.refresh(Files::scan(dir.path()));
+        screen.key(KeyCode::Tab.into(), 200, 8);
+        assert!(screen.in_files);
+        assert_eq!(screen.frame(200, 8).split, 108);
+        screen.files.refresh(Files::default());
+        assert_eq!(screen.frame(200, 8).split, 200);
+        assert!(!screen.in_files);
+    }
+
+    #[test]
     fn long_mixed_text_stays_inside_the_conversation_at_every_width() {
+        let dir = tempfile::tempdir().unwrap();
+        changed_files(dir.path());
         let words = "\u{d55c}\u{ae00}e\u{301}👩🏽‍💻 plain ".repeat(40);
         let answer = format!("{words}\n\n|\u{d55c}|B|\n|-|-|\n|{words}|x|\n\n```\n{words}\n```");
         for cols in WIDTHS.into_iter().chain([10, 20, 38, 60]) {
             for height in [3, 5, 14, 24, 60] {
                 let mut screen = Screen {
+                    files: Files::scan(dir.path()),
                     folder: "/\u{d55c}\u{ae00}".repeat(60),
                     ..Screen::default()
                 };

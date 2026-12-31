@@ -50,6 +50,44 @@ pub(crate) fn wrap(s: &str, columns: usize) -> Vec<String> {
     wrap_at(s, columns, 0, width).0
 }
 
+/// The rows of one line broken at spaces, which are left out where a row ends.
+/// Only a word wider than a whole row is broken inside.
+pub(crate) fn wrap_words(s: &str, columns: usize) -> Vec<Range<usize>> {
+    // A row that fits keeps the spaces around it, as code may have.
+    if width(s) <= columns {
+        return std::iter::once(0..s.len()).collect();
+    }
+    let mut rows = Vec::new();
+    let mut row = 0..0;
+    let mut next = 0;
+    for word in s.split(' ') {
+        let at = next;
+        next += word.len() + 1;
+        if word.is_empty() {
+            continue;
+        }
+        let end = at + word.len();
+        if !row.is_empty() && width(&s[row.start..end]) > columns {
+            rows.push(row.clone());
+            row = at..at;
+        }
+        if row.is_empty() {
+            row.start = at;
+        }
+        row.end = end;
+        if width(word) > columns {
+            let pieces = wrap(word, columns);
+            // More words may still fit after the last piece.
+            for piece in &pieces[..pieces.len() - 1] {
+                rows.push(row.start..row.start + piece.len());
+                row.start += piece.len();
+            }
+        }
+    }
+    rows.push(row);
+    rows
+}
+
 /// Some terminals give even Greek and accented letters two cells. Reserve
 /// two per non-ASCII scalar when clipping could hide part of an action.
 pub(crate) fn review_lines(s: &str, columns: usize) -> Vec<String> {

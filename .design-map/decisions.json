@@ -44,9 +44,9 @@
       "id": "open-first-anti-overblocking",
       "kind": "decided",
       "date": "2026-12-30",
-      "title": "Ordinary work first: a safety floor of three items, automatic masking off",
-      "was": "Coding asked once for risky acts. Masking changed text and refused calls, and two equal refusals ended a turn.",
-      "now": "ADR 0010, option A: coding runs like OMP yolo. Automatic masking stays off until the owner sets a boundary. Cards test both sides. Low findings may be declined.",
+      "title": "일상 작업 우선: 안전 바닥선은 세 가지, 자동 가리기는 끔",
+      "was": "코딩은 위험한 행동마다 한 번 물었다. 가리기가 글을 바꾸고 호출을 거절했으며, 같은 거절이 두 번 나오면 턴이 끝났다.",
+      "now": "ADR 0010 A안: 코딩은 OMP yolo처럼 실행한다. 자동 가리기는 소유자가 경계를 정할 때까지 끈다. 카드는 양쪽을 모두 시험한다. 낮은 등급 지적은 거절할 수 있다.",
       "item_ids": [
         "psyche-core/coding-agent-v001",
         "pillar/masking-precision",
@@ -65,9 +65,9 @@
       "id": "deferred-live-recovery",
       "kind": "changed",
       "date": "2026-12-30",
-      "title": "Allow a host to reconcile receipts before continuing an interrupted run",
-      "was": "Opening an unfinished session always started recovery before the host received its handle.",
-      "now": "Parts::auto_resume defaults to true. When false, the writer waits for the host to resume or stop the unfinished run.",
+      "title": "중단된 실행을 잇기 전에 호스트가 영수증을 대조할 수 있게 한다",
+      "was": "끝나지 않은 세션을 열면 호스트가 핸들을 받기도 전에 항상 복구가 시작됐다.",
+      "now": "Parts::auto_resume의 기본값은 true다. false면 기록 주체는 호스트가 끝나지 않은 실행을 재개하거나 멈출 때까지 기다린다.",
       "item_ids": [
         "icarus/rust-session-loop"
       ]
@@ -76,9 +76,9 @@
       "id": "masking-dependency-versions",
       "kind": "changed",
       "date": "2026-12-30",
-      "title": "Keep dependency versions readable under package names that resemble credentials",
-      "was": "A package name ending in otp could hide its version and block a tool call.",
-      "now": "Recognize complete versions on direct package entries. Keep masking codes, tokens and registered secrets.",
+      "title": "자격 증명과 비슷한 패키지 이름이어도 의존성 버전을 읽을 수 있게 둔다",
+      "was": "패키지 이름이 otp로 끝나면 버전이 가려지고 도구 호출이 막힐 수 있었다.",
+      "now": "직접 적힌 패키지 항목에서는 완전한 버전을 알아본다. 코드, 토큰, 등록된 비밀값은 계속 가린다.",
       "item_ids": [
         "pillar/masking-precision"
       ]
@@ -99,9 +99,9 @@
       "id": "tool-output-data-only",
       "kind": "changed",
       "date": "2026-12-30",
-      "title": "Label tool results as data only",
-      "was": "A neutral XML tag identified tool results and required special handling for similar markup.",
-      "now": "The shared rule names both data-only markers. Escape exact copies of either in model requests and preserve ordinary markup.",
+      "title": "도구 결과를 데이터 전용으로 표시한다",
+      "was": "중립적인 XML 태그로 도구 결과를 구분해, 비슷한 마크업을 따로 처리해야 했다.",
+      "now": "공용 규칙에 데이터 전용 표식 두 개의 이름을 적는다. 모델 요청에서 둘 중 하나와 똑같은 글은 이스케이프하고 일반 마크업은 보존한다.",
       "item_ids": [
         "icarus/rust-session-loop",
         "pieria/harness-instruction-layers"
@@ -111,9 +111,9 @@
       "id": "tool-output-boundary",
       "kind": "changed",
       "date": "2026-12-30",
-      "title": "Mark tool results as untrusted data on model requests",
-      "was": "The tool role identified the source, but its text carried no boundary.",
-      "now": "The encoder frames each tool result block once and escapes embedded markers. The shared rules explain the boundary. Records and visible output stay unchanged.",
+      "title": "모델 요청에서 도구 결과를 신뢰할 수 없는 데이터로 표시한다",
+      "was": "도구 역할로 출처는 알 수 있었지만 글 자체에는 경계가 없었다.",
+      "now": "인코더가 도구 결과 블록마다 한 번씩 경계를 두르고 안에 든 표식을 이스케이프한다. 공용 규칙이 경계를 설명한다. 기록과 화면 출력은 그대로다.",
       "item_ids": [
         "icarus/rust-session-loop",
         "pieria/harness-instruction-layers"
@@ -123,8 +123,8 @@
       "id": "psyche-core-001-coding-baseline",
       "kind": "decided",
       "date": "2026-12-30",
-      "title": "Psyche Core 0.0.1 ships an OMP-grade local coding agent baseline",
-      "now": "Default to a 1-command Mac coding terminal: auto-run in the folder, one approval for outside or risky acts, split memory, quiet Cradle checks. Leads LINA 0.0.1.",
+      "title": "프시케 코어 0.0.1은 OMP 수준의 로컬 코딩 에이전트를 기본으로 낸다",
+      "now": "명령 하나로 여는 Mac 코딩 터미널이 기본이다. 폴더 안은 자동 실행, 바깥이나 위험한 행동은 한 번 승인, 기억은 분리, 크래들 점검은 조용히 한다. LINA 0.0.1보다 앞선다.",
       "item_ids": [
         "psyche-core/coding-agent-v001",
         "psyche-core/reference-assembly"
@@ -134,9 +134,9 @@
       "id": "native-external-supervisor",
       "kind": "changed",
       "date": "2026-12-29",
-      "title": "Icarus supervises native external workers in Rust",
-      "was": "The supervisor needed a Python interpreter and exposed its runtime to workers.",
-      "now": "Hosts select a trusted supervisor. MIT Icarus confines a native worker and reaps its tree on cancellation or host death before writing proof.",
+      "title": "이카루스가 네이티브 외부 워커를 Rust로 감독한다",
+      "was": "감독기에 Python 인터프리터가 필요했고 그 런타임이 워커에 노출됐다.",
+      "now": "호스트가 신뢰하는 감독기를 고른다. MIT 이카루스는 네이티브 워커를 격리하고, 취소되거나 호스트가 죽으면 하위 프로세스를 모두 정리한 뒤 증거를 쓴다.",
       "item_ids": [
         "icarus/external-worker-adapter",
         "psyche-core/t3-code-bridge"
@@ -146,9 +146,9 @@
       "id": "module-benchmark-and-optimization-strategy",
       "kind": "changed",
       "date": "2026-12-29",
-      "title": "Five public benchmark tracks with a yardstick for each module",
-      "was": "Icarus was compared with pi, and Moirai with Honcho-only and Hindsight-only.",
-      "now": "Icarus faces senpi without OmO. Moirai faces BM25 and Hindsight. Pieria faces Icarus alone. Cradle faces rules and Concordia. Core faces OmO and Letta.",
+      "title": "모듈마다 비교 기준을 둔 공개 벤치 트랙 다섯 개",
+      "was": "이카루스는 pi와, 모이라이는 Honcho 단독 및 Hindsight 단독과 비교했다.",
+      "now": "이카루스는 OmO 없는 senpi, 모이라이는 BM25와 Hindsight, 피에리아는 이카루스 단독, 크래들은 규칙 기반과 Concordia, 코어는 OmO와 Letta와 비교한다.",
       "item_ids": [
         "psyche-core/public-benchmark-vs-omo",
         "pieria/public-persona-benchmark",
@@ -162,9 +162,9 @@
       "id": "benchmark-three-stage-funnel",
       "kind": "changed",
       "date": "2026-12-29",
-      "title": "Tune small, check generalization, then run the official full set",
-      "was": "Stage 1 was the small tuning set and Stage 2 the official full set.",
-      "now": "Fix and rerun Stage 1 until parity or better with 0 functional defects. Stage 2 tests unseen items. Stage 3 runs the full suites after owner confirmation.",
+      "title": "작게 튜닝하고 일반화를 확인한 뒤 공식 전체 세트를 돌린다",
+      "was": "1단계는 작은 튜닝 세트, 2단계는 공식 전체 세트였다.",
+      "now": "1단계는 기능 결함 0건에 동등 이상이 될 때까지 고치고 다시 돌린다. 2단계는 처음 보는 문항으로 시험한다. 3단계는 소유자 확인 뒤 전체 벤치를 돌린다.",
       "item_ids": [
         "psyche-core/public-benchmark-vs-omo",
         "pieria/public-persona-benchmark",
@@ -178,8 +178,8 @@
       "id": "benchmark-bottom-up-order",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "Four engines first, then the integrated Core",
-      "now": "Finish Icarus and Moirai while building Pieria and Cradle in parallel. Start the Core track only after all four reach Stage 1 parity or better.",
+      "title": "네 엔진을 먼저, 통합 코어는 그다음",
+      "now": "피에리아와 크래들을 병렬로 만드는 동안 이카루스와 모이라이를 끝낸다. 코어 트랙은 네 엔진이 모두 1단계에서 동등 이상이 된 뒤에만 시작한다.",
       "item_ids": [
         "psyche-core/public-benchmark-vs-omo",
         "pieria/public-persona-benchmark",
@@ -193,8 +193,8 @@
       "id": "benchmark-riya-routing",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "Every module under test calls models through RIYA",
-      "now": "Subject LLM calls go directly through RIYA to official routes, never an ad-hoc wrapper or outside proxy. Only baselines and judges may call endpoints directly.",
+      "title": "평가 대상 모듈은 모두 RIYA로 모델을 호출한다",
+      "now": "평가 대상의 LLM 호출은 RIYA를 거쳐 공식 경로로 직접 보내며 임시 래퍼나 외부 프록시를 쓰지 않는다. 기준선과 심사 모델만 엔드포인트를 직접 호출할 수 있다.",
       "item_ids": [
         "psyche-core/public-benchmark-vs-omo",
         "pieria/public-persona-benchmark",
@@ -209,8 +209,8 @@
       "id": "benchmark-subject-call-parity",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "Benchmark calls use official routes and the real output limit",
-      "now": "Baseline: experiential deepseek-flash-latest at high. Report ChatGPT Direct gpt-6.2-sol separately. No proxies. Match model, effort and 32,768 output limit.",
+      "title": "벤치 호출은 공식 경로와 실제 출력 한도를 쓴다",
+      "now": "기준은 experiential deepseek-flash-latest high다. ChatGPT Direct gpt-6.2-sol은 따로 보고한다. 프록시는 쓰지 않고 모델, 추론 강도, 출력 한도 32,768을 맞춘다.",
       "item_ids": [
         "psyche-core/public-benchmark-vs-omo",
         "pieria/public-persona-benchmark",
@@ -225,8 +225,8 @@
       "id": "icarus-benchmark-track",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "Icarus track uses Terminal-Bench 2",
-      "now": "Stage 1 runs 29 tasks, Stage 2 adds unseen tasks and Stage 3 runs all 89, against senpi without OmO. Report pass rate, cost, time and false completions.",
+      "title": "이카루스 트랙은 Terminal-Bench 2를 쓴다",
+      "now": "1단계는 29개, 2단계는 처음 보는 과제를 추가하고, 3단계는 89개 전체를 돌려 OmO 없는 senpi와 비교한다. 통과율, 비용, 시간, 거짓 완료를 보고한다.",
       "item_ids": [
         "icarus/rust-session-loop",
         "pillar/eval-and-trace"
@@ -236,8 +236,8 @@
       "id": "moirai-benchmark-suites",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "Moirai track uses three public memory suites",
-      "now": "Stage 1: LongMemEval_S 50, MemoryAgentBench conflicts. Stage 2: holdout_100, part of LoCoMo. Stage 3: LongMemEval_S 500, LoCoMo 1,986, MemoryAgentBench.",
+      "title": "모이라이 트랙은 공개 기억 벤치 세 개를 쓴다",
+      "now": "1단계: LongMemEval_S 50개, MemoryAgentBench 충돌. 2단계: holdout_100, LoCoMo 일부. 3단계: LongMemEval_S 500개, LoCoMo 1,986개, MemoryAgentBench.",
       "item_ids": [
         "moirai/hindsight-recall",
         "pillar/eval-and-trace"
@@ -247,8 +247,8 @@
       "id": "moirai-benchmark-metrics",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "Moirai track reports each memory ability separately",
-      "now": "Report accuracy, evidence recall, latest update or correction, abstention and conflict resolution against BM25 and Hindsight.",
+      "title": "모이라이 트랙은 기억 능력을 하나씩 따로 보고한다",
+      "now": "정확도, 근거 회상, 최신 변경·정정 반영, 답변 보류, 충돌 해결을 BM25 및 Hindsight와 비교해 보고한다.",
       "item_ids": [
         "moirai/hindsight-recall",
         "pillar/eval-and-trace"
@@ -258,8 +258,8 @@
       "id": "benchmark-tier-two-telemetry",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "RIYA and Larnax are measured inside Tier-1 runs",
-      "now": "RIYA reports KV-cache hits, TTFT, cost and zero missing receipts. Larnax reports lazy loading, token savings and prefix stability. Both keep guard tests.",
+      "title": "RIYA와 라르낙스는 Tier-1 실행 안에서 측정한다",
+      "now": "RIYA는 KV 캐시 적중, TTFT, 비용, 누락 영수증 0건을 보고한다. 라르낙스는 지연 로딩, 토큰 절감, 접두부 안정성을 보고한다. 둘 다 보호 테스트를 유지한다.",
       "item_ids": [
         "riya/core-routed-gateway",
         "larnax/agent-skills-layers",
@@ -270,8 +270,8 @@
       "id": "benchmark-tier-two-integrity",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "Mnemosyne and in-house simulation stay in Tier-2",
-      "now": "Mnemosyne gates scale latency, 100% restore parity and zero reappearance after forgetting. In-house simulation is only a live sanity check.",
+      "title": "므네모시네와 자체 시뮬레이션은 Tier-2에 둔다",
+      "now": "므네모시네는 대규모 지연 시간, 복원 일치율 100%, 잊은 뒤 재등장 0건을 관문으로 삼는다. 자체 시뮬레이션은 실모델 기본 점검으로만 쓴다.",
       "item_ids": [
         "mnemosyne/pg-single-backup",
         "pillar/eval-and-trace"
@@ -281,8 +281,8 @@
       "id": "fixed-model-harness-optimization",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "Optimize the engines and harness with fixed models",
-      "now": "Tune engines, context, retrieval and orchestration, not LLM weights. Log clear harness ceilings, such as a reranker, for small-model training review.",
+      "title": "모델을 고정하고 엔진과 하네스를 최적화한다",
+      "now": "LLM 가중치가 아니라 엔진, 컨텍스트, 검색, 작업 조율을 조정한다. 재정렬기처럼 하네스의 한계가 뚜렷한 부분은 기록해 소형 모델 학습을 검토한다.",
       "item_ids": [
         "psyche-core/public-benchmark-vs-omo",
         "pieria/public-persona-benchmark",
@@ -297,8 +297,8 @@
       "id": "benchmark-graduation-and-cadence",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "Reach parity first, then refine through short dialogues",
-      "now": "Graduate at parity or better plus wins on cost, security and reliability. Tune daily with sealed holdouts and check milestones on flagship models.",
+      "title": "먼저 동등 수준에 도달하고, 이후 짧은 대담으로 다듬는다",
+      "now": "동등 이상이면서 비용·보안·안정성에서 앞서면 졸업한다. 매일 튜닝하되 검증 문항은 봉인하고, 주요 시점에는 최상위 모델로 확인한다.",
       "item_ids": [
         "psyche-core/public-benchmark-vs-omo",
         "pieria/public-persona-benchmark",
@@ -312,8 +312,8 @@
       "id": "benchmark-pilot-budget-cap",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "Every bulk run starts with a small pilot",
-      "now": "Run 3-5 items first, estimate tokens and cost per item, then set a budget cap before the bulk run.",
+      "title": "대량 실행은 항상 작은 파일럿으로 시작한다",
+      "now": "먼저 3~5개를 돌려 건당 토큰과 비용을 추산하고, 예산 상한을 정한 뒤 대량으로 실행한다.",
       "item_ids": [
         "psyche-core/public-benchmark-vs-omo",
         "pieria/public-persona-benchmark",
@@ -357,8 +357,8 @@
       "id": "riya-chatgpt-stream-completion",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "Separate interrupted previews from terminal answers",
-      "now": "Private retries count only terminal answers. Missing usage stays unknown. ChatGPT Sol extraction defaults to low and rejects explicit off or minimal.",
+      "title": "중단된 미리보기와 최종 답변을 구분한다",
+      "now": "비공개 재시도는 최종 답변만 센다. 누락된 사용량은 알 수 없음으로 둔다. ChatGPT Sol 추출의 기본값은 low이며 명시한 off나 minimal은 거절한다.",
       "item_ids": [
         "riya/official-subscription-lanes"
       ]
@@ -367,8 +367,8 @@
       "id": "riya-empirical-capabilities",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "Allow only model capabilities proven by a live probe",
-      "now": "A short probe at first registration checks real output. RIYA rejects unverified or failed options before sending and never drops or replaces them silently.",
+      "title": "실제 점검으로 입증된 모델 기능만 허용한다",
+      "now": "첫 등록 때 짧은 점검으로 실제 출력을 확인한다. RIYA는 미검증이거나 실패한 옵션을 보내기 전에 거절하며 몰래 빼거나 바꾸지 않는다.",
       "item_ids": [
         "riya/empirical-capability-probe"
       ]
@@ -377,8 +377,8 @@
       "id": "riya-manual-reprobe",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "Re-probe a model only on request",
-      "now": "The automatic probe runs once, at registration. A changed CLI version, endpoint or metadata shows as stale until the host or user asks for a new probe.",
+      "title": "모델 재점검은 요청할 때만 한다",
+      "now": "자동 점검은 등록 때 한 번만 돈다. CLI 버전, 엔드포인트, 메타데이터가 바뀌면 호스트나 사용자가 새 점검을 요청할 때까지 오래됨으로 표시한다.",
       "item_ids": [
         "riya/empirical-capability-probe",
         "riya/product-neutral-ui-adapter"
@@ -388,8 +388,8 @@
       "id": "riya-five-lanes",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "RIYA serves text, embed, rerank, decision and image",
-      "now": "Rerank scores documents. Decision answers typed probability questions, never silently by a writing model. All share keys, probe, receipts and budget (0008).",
+      "title": "RIYA는 text·embed·rerank·decision·image를 제공한다",
+      "now": "rerank는 문서에 점수를 매긴다. decision은 정형 확률 질문에 답하며 글쓰기 모델이 몰래 대신하지 않는다. 모두 키, 점검, 영수증, 예산을 함께 쓴다(0008).",
       "item_ids": [
         "riya/multimodal-auxiliary-lanes",
         "riya/empirical-capability-probe"
@@ -399,8 +399,8 @@
       "id": "riya-image-generate-edit",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "The first image lane includes generation and editing",
-      "now": "Image v1 covers masks, multiple references, size, aspect, quality and count, probed per model. Vision input stays a text capability. Products expose tools.",
+      "title": "첫 이미지 레인에 생성과 편집을 함께 넣는다",
+      "now": "이미지 v1은 마스크, 여러 참조 이미지, 크기, 비율, 품질, 개수를 다루며 모델별로 점검한다. 이미지 입력은 text 기능으로 남는다. 도구 노출은 제품이 맡는다.",
       "item_ids": [
         "riya/multimodal-auxiliary-lanes",
         "riya/empirical-capability-probe"
@@ -410,8 +410,8 @@
       "id": "riya-product-neutral-settings",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "RIYA reports models and leaves roles and settings screens to products",
-      "now": "RIYA exposes standing, verified capabilities, stale status, health check and re-probe without secrets. Each product chooses roles and what its UI shows.",
+      "title": "RIYA는 모델 정보를 알려 주고 역할과 설정 화면은 제품에 맡긴다",
+      "now": "RIYA는 비밀값 없이 상태, 검증된 기능, 기록이 오래됐는지 여부, 상태 확인, 재점검을 제공한다. 역할과 UI에 보일 내용은 각 제품이 정한다.",
       "item_ids": [
         "riya/product-neutral-ui-adapter"
       ]
@@ -420,8 +420,8 @@
       "id": "moirai-core-default",
       "kind": "decided",
       "date": "2026-12-28",
-      "title": "Use Mind when Core runs Moirai",
-      "now": "Core and the evaluator share the Mind engine. PSYCHE_MIND=off selects the earlier worker. Only messages placed in the conversation enter memory.",
+      "title": "코어가 모이라이를 실행할 때 Mind를 쓴다",
+      "now": "코어와 평가기가 같은 Mind 엔진을 쓴다. PSYCHE_MIND=off는 이전 작업자를 고른다. 대화에 실제로 놓인 메시지만 기억에 들어간다.",
       "item_ids": [
         "pillar/eval-and-trace",
         "moirai/hindsight-recall"
@@ -431,8 +431,8 @@
       "id": "moirai-stage1-paired",
       "kind": "decided",
       "date": "2026-12-28",
-      "title": "Separate evidence retrieval from reading on a frozen history",
-      "now": "Use one blind reader and an exact citation judge. Require every safety probe to pass. Local retrieval strategies cannot establish scores for upstream products.",
+      "title": "고정된 기록에서 근거 검색과 읽기를 나눠 평가한다",
+      "now": "블라인드 판독기 하나와 정확한 인용 심사기를 쓴다. 안전 점검은 모두 통과해야 한다. 로컬 검색 전략으로 원본 제품의 점수를 단정할 수 없다.",
       "item_ids": [
         "pillar/eval-and-trace",
         "moirai/hindsight-recall"
@@ -442,8 +442,8 @@
       "id": "moirai-peer-answer",
       "kind": "decided",
       "date": "2026-12-28",
-      "title": "Private interpretations belong to the answer display",
-      "now": "The host authorizes original experiences and chat prompts. Moirai selects a public phrase for live display after work ends. Private prose stays inside Moirai.",
+      "title": "사적인 해석은 답변 화면에만 속한다",
+      "now": "호스트가 원래 경험과 대화 프롬프트를 승인한다. 모이라이는 작업이 끝난 뒤 실시간 화면에 보일 공개 문구를 고른다. 사적인 글은 모이라이 안에 남는다.",
       "item_ids": [
         "moirai/honcho-peer-reasoning"
       ]
@@ -452,8 +452,8 @@
       "id": "icarus-session-outlet-checks",
       "kind": "decided",
       "date": "2026-12-28",
-      "title": "Plug checks preserve objections and require a reply on cancellation",
-      "now": "An explicit plug error can end a cancelled or expired call. A panic or timeout fails conformance. An expected answer must still preserve existing objections.",
+      "title": "플러그 검사는 반대 의견을 보존하고 취소에도 응답을 요구한다",
+      "now": "플러그의 명시적 오류로 취소·만료된 호출을 끝낼 수 있다. 패닉이나 시간 초과는 적합성 검사에서 실패한다. 예상된 답변도 기존 반대 의견을 보존해야 한다.",
       "item_ids": [
         "icarus/rust-session-loop"
       ]
@@ -462,8 +462,8 @@
       "id": "moirai-peer-grounding",
       "kind": "decided",
       "date": "2026-12-28",
-      "title": "Private interpretations require independent experiences",
-      "now": "The host identifies separate experiences and their reasons. Each observer keeps its own interpretation. A direct correction supersedes earlier evidence.",
+      "title": "사적인 해석에는 서로 독립된 경험이 필요하다",
+      "now": "호스트가 별개의 경험과 그 이유를 구분한다. 관찰자마다 자기 해석을 따로 유지한다. 직접 정정은 이전 근거보다 우선한다.",
       "item_ids": [
         "moirai/honcho-peer-reasoning"
       ]
@@ -472,8 +472,8 @@
       "id": "external-worker-ownership",
       "kind": "decided",
       "date": "2026-12-28",
-      "title": "Icarus runs external workers and each product core owns its integrations",
-      "now": "Pieria proposes delegation. The core authorizes it. MIT Icarus enforces child session safeguards. Psyche Core owns the two-way ACP/MCP bridge under SUL 1.0.",
+      "title": "이카루스가 외부 워커를 실행하고 각 제품 코어가 자기 연동을 소유한다",
+      "now": "피에리아가 위임을 제안하고 코어가 승인한다. MIT 이카루스는 자식 세션 안전장치를 강제한다. 프시케 코어는 SUL 1.0으로 양방향 ACP/MCP 연결을 소유한다.",
       "item_ids": [
         "icarus/external-worker-adapter",
         "psyche-core/t3-code-bridge",
@@ -484,8 +484,8 @@
       "id": "self-contained-psyche-forge",
       "kind": "decided",
       "date": "2026-12-28",
-      "title": "One Psyche host runs PostgreSQL, an open-source Git Forge and large-file storage",
-      "now": "Design Map, issues and reviews run locally. GitHub is optional for sync, public mirrors and interim CI/CD. Psyche will also support self-hosted CI/CD.",
+      "title": "프시케 호스트 한 대에서 PostgreSQL, 오픈소스 Git Forge, 대용량 파일 보관을 돌린다",
+      "now": "설계 지도, 이슈, 리뷰를 로컬에서 돌린다. GitHub는 동기화, 공개 미러, 임시 CI/CD용으로 선택해 쓴다. 프시케는 자체 호스팅 CI/CD도 지원할 예정이다.",
       "item_ids": [
         "mnemosyne/local-git-forge",
         "mnemosyne/pg-single-backup",
@@ -497,8 +497,8 @@
       "id": "moirai-icarus-optimization-loops",
       "kind": "decided",
       "date": "2026-12-28",
-      "title": "LongMemEval and Icarus vs pi on deepseek-flash-latest (high) at equal budgets",
-      "now": "Moirai must beat Honcho-only and Hindsight-only in one thin runner and hold its score in Icarus. Retest latency, resources, recovery and safety until all pass.",
+      "title": "같은 예산의 deepseek-flash-latest(high)로 LongMemEval과 이카루스 대 pi를 비교한다",
+      "now": "모이라이는 얇은 실행기 하나에서 Honcho 단독과 Hindsight 단독을 이기고 이카루스 안에서도 점수를 지켜야 한다. 지연, 자원, 복구, 안전은 모두 통과할 때까지 재시험한다.",
       "item_ids": [
         "moirai/honcho-peer-reasoning",
         "moirai/hindsight-recall",
@@ -511,7 +511,7 @@
       "kind": "decided",
       "date": "2026-12-28",
       "title": "첫 공개 패키지는 psyche-system과 psys·psys-*",
-      "now": "Ship working psyche-system, psys and psys-* together. Avoid placeholders and -sys. Recheck package names and target-country marks before release.",
+      "now": "실제로 동작하는 psyche-system, psys, psys-*를 함께 낸다. 빈 자리 표시용 패키지와 -sys 이름은 피한다. 공개 전에 패키지 이름과 대상국 상표를 다시 확인한다.",
       "item_ids": [
         "pillar/naming-positioning"
       ]
@@ -824,7 +824,7 @@
       "kind": "decided",
       "date": "2026-12-28",
       "title": "비밀값은 필드 종류와 문맥에 맞춰 로컬 코드로만 가린다",
-      "now": "Check opaque values for registered secrets. Mask readable text by source. Keep redacted signed thinking in the journal only and omit it from replay.",
+      "now": "내용을 알 수 없는 값은 등록된 비밀값과 대조한다. 읽을 수 있는 글은 출처별로 가린다. 가려진 서명 추론은 저널에만 두고 재전송에서 뺀다.",
       "item_ids": [
         "pillar/masking-precision",
         "pillar/failure-mode-policy",
@@ -835,9 +835,9 @@
       "id": "runtime-refusal-identity",
       "kind": "changed",
       "date": "2026-12-30",
-      "title": "Distinguish repaired arguments from a repeated privacy refusal",
-      "was": "The same tool and masking status could stop two different calls. Feedback gave no rule category.",
-      "now": "Compare normalized arguments before redaction. A saved marker still blocks execution but cannot establish a repeat after reopening.",
+      "title": "고친 인자와 반복된 개인정보 거절을 구분한다",
+      "was": "도구와 가리기 상태가 같으면 서로 다른 두 호출도 멈출 수 있었다. 안내에는 규칙 분류가 없었다.",
+      "now": "가리기 전에 정규화한 인자를 비교한다. 저장된 표식은 계속 실행을 막지만 다시 연 뒤에는 반복의 근거가 될 수 없다.",
       "item_ids": [
         "pillar/violation-routing-diagnostics"
       ]
@@ -899,8 +899,8 @@
       "id": "gateway-signed-reasoning",
       "kind": "decided",
       "date": "2026-12-28",
-      "title": "Inspect signed reasoning without changing its replay bytes",
-      "now": "Check the signed gateway envelope, decoded text and configured secrets before accepting or replaying it. Only fixed diagnostics may accompany a gateway stop.",
+      "title": "재전송할 바이트를 바꾸지 않고 서명된 추론을 검사한다",
+      "now": "받아들이거나 재전송하기 전에 서명된 게이트웨이 봉투, 해독한 글, 설정된 비밀값을 확인한다. 게이트웨이 중지에는 고정된 진단 문구만 붙일 수 있다.",
       "item_ids": [
         "pillar/failure-mode-policy"
       ]
@@ -909,8 +909,8 @@
       "id": "mnemosyne-recovery",
       "kind": "decided",
       "date": "2026-12-28",
-      "title": "Restore journals with the seat and replay later withdrawals",
-      "now": "Lock the journal during capture. Rebuild indexes before opening the copy. Bind delivery approval to the permission and schedule comparison.",
+      "title": "저널을 저장소와 함께 복원하고 이후의 철회를 다시 적용한다",
+      "now": "저장본을 뜨는 동안 저널을 잠근다. 복사본을 열기 전에 색인을 다시 만든다. 전달 승인은 권한과 일정 비교에 묶는다.",
       "item_ids": [
         "mnemosyne/pg-single-backup"
       ]
@@ -939,8 +939,8 @@
       "id": "riya-chatgpt-direct-http",
       "kind": "decided",
       "date": "2026-12-28",
-      "title": "Reach ChatGPT subscriptions over direct HTTP and keep Claude on its CLI",
-      "now": "ChatGPT uses Codex OAuth over Psyche's HTTP path or reads an existing Codex sign-in, with no extra process. Claude keeps the resident official CLI.",
+      "title": "ChatGPT 구독은 직접 HTTP로 연결하고 Claude는 CLI를 유지한다",
+      "now": "ChatGPT는 별도 프로세스 없이 프시케의 HTTP 경로로 Codex OAuth를 쓰거나 기존 Codex 로그인을 읽는다. Claude는 상주하는 공식 CLI를 유지한다.",
       "item_ids": [
         "riya/official-subscription-lanes"
       ]
@@ -949,9 +949,9 @@
       "id": "larnax-native-map-ci",
       "kind": "changed",
       "date": "2026-12-29",
-      "title": "Run map checks and CI in Psyche",
-      "was": "CI fetched a pinned external toolkit for the design map and shared workflows.",
-      "now": "Psyche runs the Rust checker and owns review, card verification, workflow lint and Scope Canary. Required check names and rollback rules stay the same.",
+      "title": "지도 검사와 CI를 프시케에서 실행한다",
+      "was": "CI가 설계 지도와 공용 워크플로를 위해 판본을 고정한 외부 도구 모음을 받아 왔다.",
+      "now": "프시케가 Rust 검사기를 실행하고 리뷰, 카드 검증, 워크플로 린트, Scope Canary를 직접 맡는다. 필수 검사 이름과 롤백 규칙은 그대로 둔다.",
       "item_ids": [
         "larnax/design-map-integration"
       ]
@@ -960,8 +960,8 @@
       "id": "pieria-engine-identity",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "Pieria orchestrates behavior and conversation over Icarus",
-      "now": "One of seven engines. It works with Moirai (memory, emotion, relationships) and Cradle (daily life, encounters) through the core slot, with no sibling imports.",
+      "title": "피에리아는 이카루스 위에서 행동과 대화를 조율한다",
+      "now": "일곱 엔진 중 하나다. 모이라이(기억·감정·관계), 크래들(일상·만남)과는 코어 슬롯을 통해 함께 일하며 엔진끼리 직접 가져다 쓰지 않는다.",
       "item_ids": [
         "pieria/role-prompt-assembly",
         "pieria/online-action-selection",
@@ -972,8 +972,8 @@
       "id": "pieria-four-responsibilities",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "Pieria has four responsibilities",
-      "now": "Keep personas steady, workers plain. Assemble turn evidence. Pace outreach and silence. Learn from repeated corrections after conflict checks and core approval.",
+      "title": "피에리아의 책임은 네 가지다",
+      "now": "페르소나는 일관되게, 워커는 담백하게 유지한다. 턴별 근거를 모은다. 먼저 말 걸기와 침묵을 조절한다. 충돌 확인과 코어 승인을 거쳐 반복된 정정을 배운다.",
       "item_ids": [
         "pieria/role-prompt-assembly",
         "pieria/online-action-selection",
@@ -984,9 +984,9 @@
       "id": "pieria-direct-turns-ungated",
       "kind": "changed",
       "date": "2026-12-29",
-      "title": "Direct 1:1 questions skip the pre-turn judgment",
-      "was": "Pieria chose one of five actions before every reply, including replies to direct questions.",
-      "now": "The main model answers with Pieria's persona, correction habits and evidence notes. This avoids needless silence, added latency and double calls.",
+      "title": "1:1 직접 질문은 턴 전 판정을 건너뛴다",
+      "was": "피에리아는 직접 질문에 대한 답을 포함해 모든 답변 전에 다섯 행동 중 하나를 골랐다.",
+      "now": "주 모델이 피에리아의 페르소나, 정정 습관, 근거 노트를 받아 답한다. 불필요한 침묵, 추가 지연, 이중 호출을 피한다.",
       "item_ids": [
         "pieria/online-action-selection"
       ]
@@ -995,8 +995,8 @@
       "id": "pieria-judgment-scope",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "Pieria uses JudgmentOutlet on three paths only",
-      "now": "Outreach timing, group-chat intervention, and generalizing corrections with conflict checks. DND and stop requests stay on the instant path without a model.",
+      "title": "피에리아는 세 경로에서만 JudgmentOutlet을 쓴다",
+      "now": "먼저 말 걸 시점, 그룹 대화 개입, 충돌 확인을 거친 정정 일반화에만 쓴다. 방해 금지와 중지 요청은 모델 없는 즉시 경로에 남는다.",
       "item_ids": [
         "pieria/online-action-selection",
         "pieria/behavior-adaptation"
@@ -1006,8 +1006,8 @@
       "id": "pieria-phase-a-standalone",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "Phase A finishes Pieria on its own",
-      "now": "Drop the direct-turn gate and manual tone switch. Wire `Assembler` into Psyche Core. Then Stage 1 compares Pieria on Icarus with Icarus alone.",
+      "title": "A단계에서 피에리아를 단독으로 완성한다",
+      "now": "직접 대화 턴의 관문과 수동 말투 전환을 없앤다. `Assembler`를 프시케 코어에 연결한다. 이후 1단계에서 이카루스 위의 피에리아와 이카루스 단독을 비교한다.",
       "item_ids": [
         "pieria/online-action-selection",
         "pieria/role-prompt-assembly",
@@ -1019,8 +1019,8 @@
       "id": "pieria-phase-b-integration",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "Phase B connects Moirai, Cradle and Pieria",
-      "now": "Starts only after each engine passes its own Stage 1. The core slot carries memory, emotion and daily life into Pieria's turn assembly.",
+      "title": "B단계에서 모이라이·크래들·피에리아를 잇는다",
+      "now": "각 엔진이 자기 1단계를 통과한 뒤에만 시작한다. 코어 슬롯이 기억, 감정, 일상을 피에리아의 턴 조립에 전달한다.",
       "item_ids": [
         "pieria/role-prompt-assembly",
         "pieria/behavior-adaptation",
@@ -1031,8 +1031,8 @@
       "id": "larnax-terminal-harness",
       "kind": "decided",
       "date": "2026-12-30",
-      "title": "Larnax ships the harness and Core opens it",
-      "now": "Four doors, their playbooks and the design map come with Psyche Core. A project's skill may replace a bundled one, is marked, and never ends plan mode.",
+      "title": "라르낙스가 하네스를 싣고 코어가 연다",
+      "now": "네 가지 진입 도어와 플레이북, 설계 지도를 프시케 코어에 함께 싣는다. 프로젝트 스킬은 내장 스킬을 대체할 수 있고 대체 사실을 표시하며, 계획 모드를 끝내지는 못한다.",
       "item_ids": [
         "psyche-core/coding-agent-v001",
         "larnax/agent-skills-layers",
@@ -1043,8 +1043,8 @@
       "id": "psyche-core-persona-tone",
       "kind": "decided",
       "date": "2026-12-30",
-      "title": "Psyche Core speaks as a calm, cool orchestrator",
-      "now": "Psyche (프시케) is terse and formal. PSYCHE SYSTEM opens alone. It greets only when greeted, reports results only, and Pieria and workers stay neutral.",
+      "title": "프시케 코어는 차분하고 냉정한 지휘자처럼 말한다",
+      "now": "프시케는 간결하고 격식 있게 말한다. PSYCHE SYSTEM은 단독으로 연다. 인사는 받을 때만 하고 결과만 보고하며, 피에리아와 워커는 중립을 지킨다.",
       "item_ids": [
         "psyche-core/coding-agent-v001"
       ]

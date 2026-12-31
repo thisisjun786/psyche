@@ -197,6 +197,40 @@ fn a_product_declares_servers_and_an_agent_can_leave_their_tools_out() {
 }
 
 #[test]
+fn an_agent_can_name_a_tool_of_the_persons_own_server_as_the_server_does() {
+    let root = scene();
+    connect(root.path());
+    let file = root.path().join("home/mcp.json");
+    let mut own: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    own["servers"]["pier"]["eager"] = true.into();
+    fs::write(&file, own.to_string()).unwrap();
+    let product = root.path().join("product");
+    fs::create_dir_all(product.join("agents")).unwrap();
+    let header = "format: unstable-1\nname: Harbor\nmade_for: 0.0.1-alpha.1\n";
+    fs::write(product.join("product.yaml"), header).unwrap();
+    for (tool, starts) in [("pier__tide.lookup", true), ("quay__tide.lookup", false)] {
+        let agent = format!("name: Mara\ntools: [read, {tool}]\n");
+        fs::write(product.join("agents/mara.yaml"), agent).unwrap();
+        let gateway = Gateway::new(vec![answer()]);
+        let output = command(root.path(), &gateway)
+            .env("PSYCHE_PRODUCT", &product)
+            .args(["run", "--model", "fixture", "Hello."])
+            .output()
+            .unwrap();
+        let shown = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.success(), starts, "{shown}");
+        if starts {
+            let requests = gateway.requests();
+            let names = names(&requests[0]);
+            assert_eq!(names.len(), 2);
+            assert!(names[0].starts_with("pier__tide_lookup_"), "{names:?}");
+        } else {
+            assert!(shown.contains("unknown tool"), "{shown}");
+        }
+    }
+}
+
+#[test]
 fn a_list_that_cannot_be_read_is_named_before_a_session_exists() {
     let root = scene();
     let gateway = Gateway::new(vec![]);

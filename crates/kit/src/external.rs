@@ -13,7 +13,7 @@ use psys_record::{
         Tools,
     },
 };
-pub use psys_tools::mcp::{CALL, FIND, Link, Server};
+pub use psys_tools::mcp::{CALL, FIND, Link, Server, shown};
 use psys_tools::mcp::{Flight, Servers, called};
 use psys_types::{ActResult, Entry, Item, Kind, Opening, SessionKey};
 use std::borrow::Cow;

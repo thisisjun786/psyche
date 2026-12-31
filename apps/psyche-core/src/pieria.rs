@@ -248,11 +248,12 @@ impl Product {
             check_names(agent, &contract.mcp_servers)?;
         }
         let selected = env::var_os("PSYCHE_AGENT");
-        let agent = contract
+        let mut agent = contract
             .agents
             .into_iter()
             .find(|a| selected.as_ref().is_none_or(|id| id == a.id.as_str()))
             .ok_or_else(|| config("no agent in product or unknown PSYCHE_AGENT"))?;
+        crate::external::spell(&mut agent);
         // Preserve the original local journal namespace. External product
         // names cannot contain ':' in a Pieria definition.
         let product = match external {

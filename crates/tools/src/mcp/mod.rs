@@ -264,6 +264,16 @@ fn exposed(server: &str, tool: &str) -> String {
     name
 }
 
+/// The name the model sees for a tool written as `server__tool` with the
+/// server's own spelling. A name it already sees stays as it is.
+#[must_use]
+pub fn shown(name: &str) -> String {
+    match name.split_once(BETWEEN) {
+        Some((server, tool)) => exposed(server, tool),
+        None => name.into(),
+    }
+}
+
 type Looks = Vec<(Server, Result<Arc<Vec<Listed>>, String>)>;
 
 /// A stopped lookup leaves no task behind that still starts a server.
@@ -623,6 +633,14 @@ mod tests {
         }
         assert_eq!(odd.iter().collect::<BTreeSet<_>>().len(), odd.len());
         assert_eq!(odd[0], exposed("a", "repo.list"));
+        assert_eq!(odd[0], shown("a__repo.list"));
+        for name in odd
+            .iter()
+            .map(String::as_str)
+            .chain(["read", "files__read_file"])
+        {
+            assert_eq!(shown(name), name);
+        }
     }
 
     #[test]

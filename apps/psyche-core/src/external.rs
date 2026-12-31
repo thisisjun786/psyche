@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The external tool servers of a session: the product's and the person's own.
 use crate::{cli::Exit, program::Failure};
-use psys_contract::ToolServer;
-use psys_kit::external::{CALL, FIND, Link, Server};
+use psys_contract::{AgentEntry, ToolServer};
+use psys_kit::external::{CALL, FIND, Link, Server, shown};
 use std::{
     collections::BTreeMap,
     env, fs, io,
@@ -79,10 +79,26 @@ fn server((name, declared): (String, ToolServer)) -> Option<Server> {
 }
 
 /// Whether an agent may name this tool in its contract. The tools of a declared
-/// server are only known once it runs.
+/// server are only known once it runs. A person's list that cannot be read is
+/// reported when a session starts, so it decides nothing here.
 pub(crate) fn known(tool: &str, declared: &BTreeMap<String, ToolServer>) -> bool {
     matches!(tool, FIND | CALL)
-        || tool
-            .split_once("__")
-            .is_some_and(|(server, _)| declared.contains_key(server))
+        || tool.split_once("__").is_some_and(|(server, _)| {
+            declared.contains_key(server) || own().map_or(true, |own| own.contains_key(server))
+        })
+}
+
+/// Give the tools an agent names the spelling the model sees, which differs for
+/// a name that some provider would refuse.
+pub(crate) fn spell(agent: &mut AgentEntry) {
+    let works = agent.conversation.iter_mut().chain(&mut agent.goal);
+    let works = works.flat_map(|work| &mut work.tools);
+    let worker = agent.worker.iter_mut().flat_map(|kit| &mut kit.tools);
+    let kits = agent.kits.iter_mut().flat_map(|kit| &mut kit.tools);
+    for tool in works.chain(worker).chain(kits) {
+        *tool = shown(tool);
+    }
+    if let Some(tools) = &mut agent.tools {
+        *tools = tools.iter().map(|tool| shown(tool)).collect();
+    }
 }

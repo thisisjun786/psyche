@@ -586,6 +586,20 @@ async fn malformed_chat_arguments_never_release_a_call() {
 }
 
 #[tokio::test]
+async fn a_chat_call_with_blank_arguments_gets_an_empty_object() {
+    let mut f = Fixture::new().await;
+    for arguments in ["", " "] {
+        let call = json!({"index":0,"id":"t","function":{"name":"ls","arguments":arguments}});
+        let row = json!({"choices":[{"index":0,"delta":{"tool_calls":[call]},"finish_reason":"tool_calls"}]});
+        let attempt = f.exchange(&format!("{HEAD}data: {row}\n\n{DONE}")).await;
+        let pieces = attempt.result.unwrap();
+        assert!(
+            matches!(&pieces[..], [.., Piece::Block(Block::Call { args, .. }), Piece::End(Stop::Calls)] if args.0 == "{}")
+        );
+    }
+}
+
+#[tokio::test]
 async fn tool_arguments_that_repeat_the_key_are_released_unchanged() {
     let mut f = Fixture::new().await;
     for arguments in [

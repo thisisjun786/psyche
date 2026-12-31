@@ -45,8 +45,11 @@ pub trait Conversation: Send + Sync {
     fn notes(&self) -> Result<Vec<(String, Note)>, String>;
 
     /// Where the agent turned to a kind of work and the person wrote again
-    /// afterwards, oldest first. A core without such a record keeps the default.
-    fn switches(&self) -> Result<Vec<Switched>, String> {
+    /// afterwards, oldest first. With `since`, a message id, only those whose first message
+    /// came after that one, or none if it is unknown. A core without such a
+    /// record keeps the default.
+    fn switches(&self, since: Option<&str>) -> Result<Vec<Switched>, String> {
+        let _ = since;
         Ok(vec![])
     }
 

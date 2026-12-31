@@ -691,3 +691,62 @@ fn a_switch_is_asked_about_again_only_while_nobody_answered() {
         assert!(here.notes("Go on").await.is_empty());
     });
 }
+
+#[test]
+fn a_switch_judged_late_never_reaches_a_case_chosen_since() {
+    block(async {
+        let desk = Desk::new();
+        let away = Person::at(&desk, "one", &Script::away()).await;
+        away.say("Draft a note").await;
+        away.say("Treat this as writing, not coding").await;
+        let wrong = || {
+            let after = ("one/1", "Treat this as writing, not coding");
+            switched("code", ("one/0", "Draft a note"), after)
+        };
+        *away.talk.switches.lock().unwrap() = vec![wrong()];
+        away.habits.after_turn(&Cancel::default()).await.unwrap();
+        away.habits
+            .set_case("letters", "bo", Some("Bo"))
+            .await
+            .unwrap();
+        away.say("Draft a letter").await;
+        away.say("This is no code either").await;
+
+        // The judge is back in a new process that reads the same conversation.
+        let sure = Script::always(1.0);
+        let here = Person::at(&desk, "one", &sure).await;
+        *here.talk.moment.lock().unwrap() = away.talk.moment.lock().unwrap().clone();
+        let after = ("one/3", "This is no code either");
+        let later = switched("code", ("one/2", "Draft a letter"), after);
+        *here.talk.switches.lock().unwrap() = vec![wrong(), later];
+        here.habits.after_turn(&Cancel::default()).await.unwrap();
+        assert_eq!(sure.calls(), 1);
+        let notes = here.notes("Go on").await;
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].text.contains("Draft a letter"), "{notes:?}");
+    });
+}
+
+#[test]
+fn the_judge_reads_a_whole_message_and_the_hint_quotes_its_start() {
+    block(async {
+        let desk = Desk::new();
+        let judge = Script::new(|q| {
+            let yes = f32::from(u8::from(q.prompt.contains("not coding")));
+            Ok(Judgment::Noul { yes })
+        });
+        let here = Person::at(&desk, "one", &judge).await;
+        let long = format!(
+            "{}Treat this as writing, not coding.",
+            "Thank you. ".repeat(400)
+        );
+        let after = ("one/1", long.as_str());
+        *here.talk.switches.lock().unwrap() =
+            vec![switched("code", ("one/0", "Draft a note"), after)];
+        here.habits.after_turn(&Cancel::default()).await.unwrap();
+        assert!(judge.asked.lock().unwrap()[0].chars().count() < 2_500);
+        let notes = here.notes("Go on").await;
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].text.chars().count() < 400, "{notes:?}");
+    });
+}

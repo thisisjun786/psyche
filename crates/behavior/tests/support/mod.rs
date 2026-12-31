@@ -290,8 +290,15 @@ impl Conversation for Talk {
         Ok(self.notes.lock().unwrap().clone())
     }
 
-    fn switches(&self) -> Result<Vec<Switched>, String> {
-        Ok(self.switches.lock().unwrap().clone())
+    fn switches(&self, since: Option<&str>) -> Result<Vec<Switched>, String> {
+        let sources = self.moment.lock().unwrap().sources.clone();
+        let at = |id: &str| sources.iter().position(|s| s.id == id);
+        let mut switches = self.switches.lock().unwrap().clone();
+        if let Some(since) = since {
+            switches
+                .retain(|s| at(since).is_some_and(|since| at(&s.before.source.id) > Some(since)));
+        }
+        Ok(switches)
     }
 
     fn moment(&self) -> Result<Moment, &'static str> {

@@ -82,8 +82,17 @@ impl Conversation for Talk {
 
     /// The kits the model opened. One the person has not answered yet, or whose
     /// lines they withdrew, teaches nothing.
-    fn switches(&self) -> Result<Vec<Switched>, String> {
+    fn switches(&self, since: Option<&str>) -> Result<Vec<Switched>, String> {
         let entries = self.db.entries(&self.key).map_err(unreadable)?;
+        let lines = entries.items.iter().filter(words);
+        let lines: Vec<_> = lines
+            .map(|item| psys_kit::evidence::source(&self.key, item, &entries.origins).id)
+            .collect();
+        let at = |wanted: &str| lines.iter().position(|id| id == wanted);
+        let current = |first: &SourceRef| match since {
+            Some(since) => at(since).is_some_and(|since| at(&first.id) > Some(since)),
+            None => true,
+        };
         let said = |said: psys_kit::contexts::Said| Said {
             source: said.source,
             text: said.text,
@@ -97,6 +106,7 @@ impl Conversation for Talk {
                     after: said(switch.after?),
                 })
             })
+            .filter(|switch: &Switched| current(&switch.before.source))
             .collect())
     }
 

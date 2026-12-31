@@ -730,3 +730,63 @@ fn a_wrong_kind_of_work_is_noticed_after_the_turn_and_noted_beside_later_message
         assert!(items(&pair[1]).starts_with(&items(&pair[0])));
     }
 }
+
+#[test]
+fn a_mix_up_judged_after_the_case_changed_stays_out_of_the_new_case() {
+    let root = tempfile::tempdir().unwrap();
+    let alive = Arc::new(AtomicBool::new(false));
+    let judge = alive.clone();
+    let writer = MockGateway::concurrent(move |request| {
+        let input = request.body["input"].to_string();
+        let format = &request.body["text"]["format"];
+        if format["type"] == "json_schema" {
+            if !judge.load(Ordering::Relaxed) {
+                return Reply::Busy(0);
+            }
+            let questions = format["schema"]["properties"].as_object().unwrap();
+            let answers = questions
+                .keys()
+                .map(|name| (name.clone(), json!({"yes":0.95})));
+            let answers = Value::Object(answers.collect()).to_string();
+            return Reply::Raw(message(&json!({
+                "type":"message","role":"assistant",
+                "content":[{"type":"output_text","text":answers}]
+            })));
+        }
+        let opened = input.matches("function_call_output").count();
+        if (opened == 0 && input.contains("Draft a note"))
+            || (opened == 1 && input.contains("Draft a letter"))
+        {
+            return Reply::Raw(message(&json!({
+                "type":"function_call","call_id":format!("k{opened}"),"name":"use_kit",
+                "arguments":json!({"kit":"code"}).to_string()
+            })));
+        }
+        Reply::Raw(answer())
+    });
+    let mut command = command_to(root.path(), &writer.base_url());
+    command
+        .env("PSYCHE_ADAPTATION", "2")
+        .env("PSYCHE_PRESET", "companion");
+    let mut rpc = Rpc::open(command, "desk");
+    rpc.say("Draft a note.");
+    rpc.say("Treat the first as writing.");
+    case(&mut rpc, "letters", "bo", "Bo");
+    rpc.say("Draft a letter.");
+    alive.store(true, Ordering::Relaxed);
+    rpc.say("Treat the second as writing.");
+    let end = Instant::now() + Duration::from_secs(20);
+    let noted = (0..).find_map(|n| {
+        rpc.say(&format!("Turn number {n}."));
+        let requests = writer.requests();
+        let talk = requests
+            .iter()
+            .rfind(|r| r.body["text"]["format"]["type"] != "json_schema");
+        let input = talk.unwrap().body["input"].to_string();
+        (input.contains("work of the kind code") || Instant::now() > end).then_some(input)
+    });
+    let noted = noted.unwrap();
+    assert_eq!(noted.matches("work of the kind code").count(), 1, "{noted}");
+    let hint = &noted[noted.find("work of the kind code").unwrap()..];
+    assert!(hint.contains("Treat the second as writing"), "{hint}");
+}

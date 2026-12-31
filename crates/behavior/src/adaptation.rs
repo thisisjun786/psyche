@@ -389,7 +389,7 @@ pub async fn restated(
 pub(crate) async fn mistaken(
     outlet: &dyn JudgmentOutlet,
     scope: JudgmentScope,
-    switches: &[(&str, &str, &str)],
+    switches: &[(String, String, String)],
     min_confidence: f32,
     cancel: &Cancel,
 ) -> Result<(Vec<bool>, bool), JudgmentError> {

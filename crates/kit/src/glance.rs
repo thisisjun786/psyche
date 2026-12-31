@@ -134,8 +134,8 @@ fn open_words<'a>(words: impl Iterator<Item = &'a str>) -> Option<String> {
     (!shown.is_empty()).then_some(shown)
 }
 
-/// The words of each command in a line. Quotes and `$(...)` hold together, so
-/// a part of a quoted value is never taken for the next command.
+/// The words of each command in a line. Quotes, backticks and `$(...)` hold together,
+/// so a part of a quoted value is never taken for the next command.
 fn commands(line: &str) -> Vec<Vec<String>> {
     let mut all = vec![vec![]];
     let mut word = String::new();
@@ -164,7 +164,7 @@ fn commands(line: &str) -> Vec<Vec<String>> {
                 continue;
             }
             (c, Some(q)) if c == q => quote = None,
-            ('\'' | '"', None) => quote = Some(c),
+            ('\'' | '"' | '`', None) => quote = Some(c),
             ('(', None) => depth += 1,
             (')', None) => depth = depth.saturating_sub(1),
             _ => {}
@@ -337,6 +337,7 @@ mod tests {
             "API_KEY=hunter2 node a.js",
             "NOTE=\"one; hunter2\" node a.js",
             "NOTE=$(printf hunter2 x) node a.js",
+            "NOTE=`printf hunter2 x` node a.js",
             "export TOKEN=hunter2",
             "curl -H 'Authorization: Bearer hunter2' https://a.example",
             "curl -u me:hunter2 https://a.example",

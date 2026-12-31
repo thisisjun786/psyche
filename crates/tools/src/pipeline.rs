@@ -187,8 +187,8 @@ fn kind(stage: &[String]) -> Stage {
     match name {
         "grep" | "egrep" | "fgrep" | "zgrep" | "rg" | "ag" | "ack" | "diff" | "cmp" | "comm"
         | "test" | "[" | "[[" | "expr" | "pgrep" | "which" | "type" => Stage::Answers,
-        "git" => match args.iter().find(|arg| !arg.starts_with('-')) {
-            Some(verb) if verb == "grep" || verb == "diff" => Stage::Answers,
+        "git" => match git_verb(args) {
+            Some("grep" | "diff") => Stage::Answers,
             _ => Stage::Work,
         },
         "cat" | "ls" | "find" | "fd" | "du" | "df" | "ps" | "stat" | "file" | "head" | "tail"
@@ -199,6 +199,49 @@ fn kind(stage: &[String]) -> Stage {
         _ if name.starts_with('(') => Stage::Group,
         _ => Stage::Work,
     }
+}
+
+/// The subcommand after options such as `-C folder`.
+fn git_verb(args: &[String]) -> Option<&str> {
+    let mut args = args.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        match arg {
+            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" => drop(args.next()),
+            _ if arg.starts_with('-') => {}
+            verb => return Some(verb),
+        }
+    }
+    None
+}
+
+/// The scripts of `sed`, without its options and file names.
+fn sed_scripts(args: &[String]) -> impl Iterator<Item = &str> {
+    // `-e` and `-ne` name a script. Without one it is the first plain argument.
+    let named = |arg: &String| arg.starts_with('-') && !arg.starts_with("--") && arg.ends_with('e');
+    let first = (!args.iter().any(named))
+        .then(|| args.iter().find(|arg| !arg.starts_with('-')))
+        .flatten();
+    args.windows(2)
+        .filter(move |pair| named(&pair[0]))
+        .map(|pair| &pair[1])
+        .chain(first)
+        .map(String::as_str)
+}
+
+/// Whether a `sed` script has the command `q`, as in `5q`, `$q` or `/end/q`.
+fn quits(script: &str) -> bool {
+    script.split([';', '{', '}', '\n']).any(|command| {
+        let command = command
+            .trim()
+            .trim_end_matches(|c: char| c.is_ascii_digit());
+        command.strip_suffix(['q', 'Q']).is_some_and(|address| {
+            let address = address.trim_end();
+            address
+                .chars()
+                .all(|c| c.is_ascii_digit() || "$,~+! ".contains(c))
+                || address.starts_with('/') && address.trim_end_matches(['I', '!']).ends_with('/')
+        })
+    })
 }
 
 /// Whether this reader may stop before the end of its input.
@@ -218,7 +261,7 @@ fn stops_early(stage: &[String]) -> bool {
                         .any(|flag| a.starts_with(flag))
                 })
         }
-        "sed" => args.iter().any(|a| !a.starts_with('-') && a.contains('q')),
+        "sed" => sed_scripts(args).any(quits),
         "awk" | "gawk" => args.iter().any(|a| a.contains("exit")),
         // Unknown scripts may return or break before the end.
         "while" | "{" | "read" => true,
@@ -254,6 +297,10 @@ mod tests {
             ("true || echo no; sh -c 'exit 4' |\n  sort", 4),
             ("set -eu; IFS=x; sh -c 'exit 5' | cat", 5),
             ("(exit 6) | cat", 6),
+            // This `q` is text, not the command that ends `sed`.
+            ("sh -c 'exit 8' | sed 's/quiet/q/'", 8),
+            ("sh -c 'exit 8' | sed -n -e p /dev/null -e 's/a/b/'", 8),
+            ("git -C / -c a.b=diff no-such-verb 2>/dev/null | cat", 1),
             ("false | grep -c x || false; (exit 9) | cat", 9),
         ] {
             let Some((status, text)) = run(command) else {
@@ -288,6 +335,38 @@ mod tests {
                 return;
             };
             assert_eq!((status, text.as_str()), (code, ""), "{command}");
+        }
+    }
+
+    #[test]
+    fn options_and_file_names_are_not_commands() {
+        let words = |text: &str| text.split(' ').map(String::from).collect::<Vec<_>>();
+        for text in [
+            "git diff",
+            "git -C sub diff",
+            "git -c a.b=c --no-pager grep x",
+        ] {
+            assert_eq!(kind(&words(text)), Stage::Answers, "{text}");
+        }
+        for text in ["git push", "git -C diff push", "git -C sub commit"] {
+            assert_eq!(kind(&words(text)), Stage::Work, "{text}");
+        }
+        for text in [
+            "sed 5q",
+            "sed -n p;5q",
+            "sed -n -e p -e $q",
+            "sed /end/q",
+            "sed /x/{p;q}",
+        ] {
+            assert!(stops_early(&words(text)), "{text}");
+        }
+        for text in [
+            "sed s/a/q/",
+            "sed s/quiet/x/",
+            "sed -n p query",
+            "sed -e p q",
+        ] {
+            assert!(!stops_early(&words(text)), "{text}");
         }
     }
 

@@ -351,8 +351,4 @@ impl Subject for RemoteEmbed {
             Ok(Output::Vectors(vectors))
         })
     }
-
-    fn reveals(&self, text: &str) -> bool {
-        self.route.reveals(text)
-    }
 }

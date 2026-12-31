@@ -551,10 +551,6 @@ impl Subject for ImageGateway {
             }
         })
     }
-
-    fn reveals(&self, text: &str) -> bool {
-        self.route.reveals(text)
-    }
 }
 
 /// The largest size of about one megapixel that has this exact ratio, with both

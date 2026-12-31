@@ -1650,6 +1650,53 @@
       "issues": []
     },
     {
+      "id": "icarus/native-code-mode-and-mcp",
+      "kind": "mechanism",
+      "tier": "P0",
+      "milestone": "first-release",
+      "engine": "icarus",
+      "title": "이카루스 네이티브 코드모드와 공용 외부 MCP 도구 연결",
+      "en_title": "Native Icarus Code Mode and shared external MCP tool connectivity",
+      "refs": [],
+      "adrs": [
+        "0005",
+        "0010"
+      ],
+      "status": "in_progress",
+      "dialogue": "aligned",
+      "scene": "LINA나 프시케 코어에 외부 MCP와 수십 개 도구가 붙어도 모든 AI가 짧은 코드 한 번으로 여러 도구를 묶어 안전하게 실행한다.",
+      "must_keep": [
+        "실행 본체(run_code·find_tools·외부 MCP)는 Icarus에 두고 Core Slot 스위치로 모든 코어가 공용 사용한다",
+        "코드 안의 모든 도구 호출은 기존 Icarus 권한·승인·기록·중단·결과불명 규칙을 그대로 통과한다",
+        "자체 코드모드가 없는 모든 모델에서 동작하며 도구 탐색과 실행이 고정 접두부 KV 캐시를 깨지 않는다",
+        "도구가 적은 기본 코딩은 기존 도구를 유지하고 코드모드는 코어·제품 선택 기능으로 0마찰을 지킨다"
+      ],
+      "not_enough": [
+        "호스트 권한·승인·중단 검사를 우회해 스크립트가 네트워크나 파일에 직접 접근하는 구현",
+        "외부 MCP 도구 수십 개 스키마를 매 턴 고정 접두부에 통째로 쏟아부어 토큰을 낭비하는 구현",
+        "특정 모델 전용 기능에 의존하거나 Psyche Core에만 묶어 다른 코어가 못 쓰는 구현"
+      ],
+      "current_gap": "외부 MCP 공용 연결과 find_tools, QuickJS 격리 워커 기반 네이티브 run_code를 0.0.1 트랙으로 병렬 구현 중이다.",
+      "evidence": [],
+      "decision_lines": [],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/runtime/",
+        "crates/tools/",
+        "crates/contract/",
+        "crates/kit/",
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "공용 MCP 클라이언트가 로컬 모의 MCP 서버의 도구를 발견·호출하고 중단 시 자식 프로세스가 남지 않는다 (test)",
+        "find_tools가 필요한 도구 정의만 반환하며 대화 앞부분 고정 접두부 바이트가 변하지 않는다 (test)",
+        "격리 워커 run_code가 여러 도구 호출을 묶어 실행하며 권한·중단·시간제한·네트워크 차단을 지킨다 (test)",
+        "두 번째 코어(second-core)가 Psyche Core 없이 공용 규약만으로 코드모드와 MCP를 켤 수 있다 (test)"
+      ],
+      "issues": []
+    },
+    {
       "id": "pieria/role-prompt-assembly",
       "kind": "mechanism",
       "tier": "P1",

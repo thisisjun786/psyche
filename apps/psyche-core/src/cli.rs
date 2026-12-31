@@ -50,7 +50,7 @@ Usage:
   psyche update CANDIDATE SHA256        Back up, rehearse recovery, replace this executable or
                                        unpacked archive and migrate the database
   psyche rollback                       Go back to the version and data before the update
-  psyche -h, --help                     Show this help
+  psyche -h, --help                     Show this help, also after a command
   psyche -V, --version                  Show the version
 
 PSYCHE_SEAT_POSTGRES selects the database: \"managed\" for the one Psyche runs, or
@@ -153,7 +153,8 @@ Exit codes:
   0 success     1 failure         2 bad input     3 configuration error
   4 session error                 5 chat input ended with an open question
   6 refused act                   7 unknown act outcome     130 stopped
-  143 confirmed SIGTERM stop      Second signal forces exit 1
+  143 confirmed stop after SIGTERM or a closed terminal
+  A second signal forces exit 1
 If several apply, the first of 1, 7, 6 wins. Run reports all problems on
 stderr, naming refused tools and tools with unknown outcomes. A complete
 answer still goes to stdout with exit code 6 or 7.
@@ -295,6 +296,31 @@ fn session_name(s: String) -> Result<String, &'static str> {
         return Err("expected a nonblank session name without controls or path separators");
     }
     Ok(s)
+}
+
+const COMMANDS: [&str; 24] = [
+    "chat", "run", "rpc", "t3", "telegram", "sessions", "resume", "fork", "cache", "login",
+    "accounts", "key", "models", "start", "stop", "status", "migrate", "backup", "verify",
+    "restore", "update", "rollback", "world", "doctor",
+];
+
+/// The help for a command line that asks for it. A person asks before anything
+/// is set up, so answer this before reading settings.
+pub fn help(args: &[String]) -> Option<&'static str> {
+    let asks = |arg: &String| matches!(arg.as_str(), "-h" | "--help");
+    let (command, rest) = args.split_first()?;
+    if command == "telegram" {
+        return rest.iter().any(asks).then_some(crate::telegram::HELP);
+    }
+    let grouped = ["t3", "login", "key", "models", "backup", "restore", "world"];
+    let asked = match rest {
+        [flag] => asks(flag),
+        [action, flag] => {
+            grouped.contains(&command.as_str()) && !action.starts_with('-') && asks(flag)
+        }
+        _ => false,
+    };
+    (asked && COMMANDS.contains(&command.as_str())).then_some(HELP)
 }
 
 /// Parse arguments after the executable name. Diagnostics never include input.
@@ -929,6 +955,33 @@ mod tests {
         }
         for flag in ["-V", "--version"] {
             assert_eq!(parse_words(&[flag]), Ok(Command::Version));
+        }
+    }
+
+    #[test]
+    fn every_command_explains_itself() {
+        let ask = |words: &[&str]| help(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        for flag in ["-h", "--help"] {
+            for command in COMMANDS {
+                assert!(HELP.contains(command), "{command}");
+                assert!(ask(&[command, flag]).unwrap().contains(command));
+            }
+            assert_eq!(ask(&["t3", "acp", flag]), Some(HELP));
+            assert_eq!(ask(&["key", "set", flag]), Some(HELP));
+            let telegram = ask(&["telegram", "--allow-user", "5", flag]);
+            assert_eq!(telegram, Some(crate::telegram::HELP));
+        }
+        for words in [
+            &["run", "go"][..],
+            &["run", "--", "--help"],
+            &["run", "--name", "-h"],
+            &["fork", "source", "-h"],
+            &["private-input", "--help"],
+            &["--help", "private-input"],
+            &["telegram"],
+            &[],
+        ] {
+            assert_eq!(ask(words), None, "{words:?}");
         }
     }
 

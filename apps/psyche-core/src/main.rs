@@ -96,6 +96,10 @@ fn start() -> Result<Exit, Failure> {
                 .map_err(|_| Failure::new(Exit::Usage, "arguments must be UTF-8"))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if let Some(help) = cli::help(&args) {
+        write!(io::stdout(), "{help}")?;
+        return Ok(Exit::Success);
+    }
     if matches!(
         args.first().map(String::as_str),
         Some("backup" | "verify" | "restore" | "update" | "rollback")

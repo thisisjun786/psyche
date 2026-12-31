@@ -193,8 +193,6 @@ pub enum Health {
 pub enum AdapterError {
     /// A name, an option or a reference cannot be used, or is used twice.
     Invalid,
-    /// A name contains the key of its connection.
-    Secret,
     /// There is no such account or connected model.
     Unknown,
     /// None of the model's options has a trial.
@@ -208,7 +206,6 @@ impl fmt::Display for AdapterError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Invalid => "The connection has an invalid or repeated setting",
-            Self::Secret => "A public name must not contain the key",
             Self::Unknown => "There is no such account or connected model",
             Self::NoTrial => "None of the model's options can be tried",
             Self::Cancelled => "The request was cancelled",

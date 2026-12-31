@@ -126,8 +126,7 @@ impl RiyaAdapter {
     /// with [`Registry::register`], which runs the first probe.
     ///
     /// # Errors
-    /// Fails without a registry, if the registration is invalid or if a name
-    /// contains the connection's key.
+    /// Fails without a registry or if the registration is invalid.
     pub fn connect(
         &mut self,
         provider: &str,
@@ -137,20 +136,7 @@ impl RiyaAdapter {
         if self.registry.is_none() || !public_name(provider) {
             return Err(AdapterError::Invalid);
         }
-        registration.check(&*subject).map_err(failed)?;
-        let route = &registration.route;
-        let shown = [
-            Some(provider),
-            Some(&route.provider_or_endpoint),
-            route.client_version.as_deref(),
-        ];
-        if shown
-            .into_iter()
-            .flatten()
-            .any(|text| subject.reveals(text))
-        {
-            return Err(AdapterError::Secret);
-        }
+        registration.check().map_err(failed)?;
         let connected = Connected {
             provider: provider.into(),
             registration,
@@ -352,7 +338,6 @@ fn recorded(record: &Record) -> ModelEntry {
 fn failed(error: RegistryError) -> AdapterError {
     match error {
         RegistryError::Route(_) | RegistryError::Lane(_) => AdapterError::Invalid,
-        RegistryError::Secret => AdapterError::Secret,
         RegistryError::Unregistered => AdapterError::Unknown,
         RegistryError::Cancelled => AdapterError::Cancelled,
         RegistryError::Damaged | RegistryError::Io(_) => AdapterError::Storage,

@@ -1056,10 +1056,10 @@ the outcome is unknown so the model can continue.
 | 6 | A tool act was refused |
 | 7 | A tool act has an unknown outcome |
 | 130 | Confirmed stop |
-| 143 | Confirmed stop after SIGTERM |
+| 143 | Confirmed stop after SIGTERM or a closed terminal |
 
-In chat, run and RPC, SIGINT or SIGTERM requests a stop and waits for
-the runtime to confirm the tools are gone. SIGINT returns 130. If shutdown
+In chat, run, RPC and T3, SIGINT, SIGTERM or SIGHUP requests a stop and waits
+for the runtime to confirm the tools are gone. Under `nohup`, SIGHUP does nothing. SIGINT returns 130. If shutdown
 cannot be confirmed, the command warns and returns 1. A second signal
 while waiting forces an immediate exit with the same warning and code 1.
 

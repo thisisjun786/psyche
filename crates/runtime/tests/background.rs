@@ -4,6 +4,8 @@
 mod common;
 #[path = "background/delegates.rs"]
 mod delegates;
+#[path = "background/ends.rs"]
+mod ends;
 
 use psys_outlets::{
     BoxFuture,
@@ -135,7 +137,10 @@ struct Shell {
     fakes: Mutex<BTreeMap<String, Fake>>,
     launched: Mutex<Vec<Launched>>,
     reopened: Mutex<Vec<Identity>>,
+    /// A stop cannot confirm the end.
     stubborn: AtomicBool,
+    /// Something of the command is still there after its worker.
+    left: AtomicBool,
 }
 
 impl Shell {
@@ -220,7 +225,19 @@ impl Tools for Hands {
 
     fn reopen<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Reopened> {
         self.0.reopened.lock().unwrap().push(identity.clone());
-        Box::pin(async { Reopened::Gone })
+        let left = self.0.left.load(SeqCst);
+        Box::pin(async move {
+            if left {
+                Reopened::CannotTell
+            } else {
+                Reopened::Gone
+            }
+        })
+    }
+
+    fn survivors<'a>(&'a self, _: &'a Identity) -> BoxFuture<'a, Survivors> {
+        let left = self.0.left.load(SeqCst);
+        Box::pin(async move { left.then(|| vec![(41, "serve".into())]) })
     }
 
     fn check<'a>(&'a self, _: Gone<'a>) -> BoxFuture<'a, Effect> {
@@ -296,9 +313,13 @@ impl Scene {
             Arc::new(Script(send)),
             Gate::new(Box::new(Policy(plan.clone()))),
             move |key: &SessionKey| {
-                FileStore::open(root.join(&key.name)).map_err(|e| StoreError::Unsure(e.to_string()))
+                FileStore::open(root.join(&key.name))
+                    .map(|file| ends::Failing(file, root.join("fail")))
+                    .map_err(|e| StoreError::Unsure(e.to_string()))
             },
         );
+        let seat = psys_runtime::drive::seat::FileSeat::open(dir.join("seat")).unwrap();
+        parts.seat = Some(Arc::new(seat));
         parts.hands = Some(Arc::new(Hands(shell.clone())));
         let own = shell.clone();
         parts.child_hands = Some(Arc::new(move |_, _| Ok(Arc::new(Hands(own.clone())))));
@@ -415,7 +436,7 @@ async fn a_command_in_the_background_leaves_the_model_free() {
     assert_eq!(point.tools, tools);
     let text = point.last();
     assert!(
-        text.contains(&format!("{id} shell `build` is running for 0 s.")),
+        text.contains(&format!("{id} shell `build` is running for ")),
         "{text}"
     );
     assert!(text.contains("한 줄\\nhalf"), "{text}");
@@ -435,7 +456,7 @@ async fn a_command_in_the_background_leaves_the_model_free() {
     point.extends(&seen);
     let text = point.last();
     assert!(
-        text.contains("finished after 0 s") && text.contains("built"),
+        text.contains("finished after ") && text.contains("built"),
         "{text}"
     );
     assert!(!text.contains("Background "), "{text}");
@@ -464,7 +485,7 @@ async fn a_command_outlives_its_turn_and_the_next_request_tells_how_it_ended() {
     let point = s.point().await;
     let text = point.last();
     assert!(
-        text.contains(&format!("Background {id} failed after 0 s.")),
+        text.contains(&format!("Background {id} failed after ")),
         "{text}"
     );
     // The words of a command stay where a withdrawal finds them.

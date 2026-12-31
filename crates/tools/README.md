@@ -231,9 +231,10 @@ unreadable executable leaves the result uncertain. Keep an uncertain act
 unresolved.
 
 A foreground command that shows no sign of life for five minutes ends early
-with a reason. On Linux this means no output, no processor time and nothing the
-system can name that it waits for, such as a timer, a socket or a lock. Quiet
-compilers, downloads and `sleep` go on. Other systems never end one early.
+with a reason. On Linux this means no output, no processor time and every
+process in it waiting for input from a pipe or a terminal. Whatever waits for a
+timer, a reply or a lock goes on, and so does a quiet compiler. Other systems
+never end one early.
 
 With `background: true` a command has no time limit unless one is given and
 does not hold the session folder. `Running::background` tells the host, and

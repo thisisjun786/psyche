@@ -197,17 +197,18 @@ impl Workers {
     }
 
     /// A background command ended without proof. Look for what is left of it,
-    /// and hold back outward acts until it has gone.
+    /// and hold back outward acts until it has gone. Returns whether it has.
     pub(super) async fn account(
         &mut self,
         session: &mut Session<super::Journal>,
         index: usize,
         receipt: &Launched,
-    ) -> Result<(), super::Error> {
-        if !stop_survivor(&*self.tools, &receipt.identity).await {
+    ) -> Result<bool, super::Error> {
+        let gone = stop_survivor(&*self.tools, &receipt.identity).await;
+        if !gone {
             self.watch(session, index, receipt.clone()).await?;
         }
-        Ok(())
+        Ok(gone)
     }
 
     // Even a spawn failure waits behind previously dispatched siblings.

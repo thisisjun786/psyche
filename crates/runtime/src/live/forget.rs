@@ -115,7 +115,12 @@ impl Driver {
         // Keep subscriber positions and approval decisions intact. Discard
         // transient previews, which can split a quote between deltas.
         let mut log = self.feed.log.lock().expect("event log");
-        log.previews.clear();
+        log.previews.retain(|(_, event)| {
+            !matches!(
+                event.kind,
+                EventKind::Text(_) | EventKind::ToolProgress { .. }
+            )
+        });
         for (_, event) in &mut log.kept {
             match &mut event.kind {
                 EventKind::ToolOutput { text, .. }

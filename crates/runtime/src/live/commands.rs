@@ -173,8 +173,8 @@ impl Driver {
                 respond(r, Ok(if taken { Status::Taken } else { Status::Late }))?;
             }
             Command::Close => {
-                self.stop_tasks().await?;
-                if !self.cut().await? {
+                let gone = self.stop_tasks().await?;
+                if !self.cut().await? || !gone {
                     return Err(Error::Failure("worker termination unconfirmed".into()));
                 }
                 // Inspection alone must not turn a crash into a clean park.

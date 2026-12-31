@@ -104,6 +104,8 @@ struct Task {
     started: Instant,
     stop: Cancel,
     end: watch::Sender<Option<End>>,
+    /// Its worker has reported, even if the journal could not take it.
+    collected: bool,
     /// The model knows how it ended.
     told: Arc<AtomicBool>,
 }
@@ -160,10 +162,18 @@ fn name(how: Outcome) -> &'static str {
     known.expect("every outcome has a name").1
 }
 
-/// Whether this report says that a command ended well.
+/// The command that this answer to its call or this report names.
+pub(super) fn named(text: &str) -> Option<&str> {
+    let title = text.lines().next()?;
+    let title = title.strip_prefix("Started ").unwrap_or(title);
+    let id = title.split(' ').next()?;
+    id.starts_with("task-").then_some(id)
+}
+
+/// Whether this report says that its command ended well.
 pub(super) fn finished(report: &str) -> bool {
     let title = report.lines().next().unwrap_or_default();
-    title.starts_with("task-") && title.contains("` finished after ")
+    title.contains("` finished after ")
 }
 
 /// The last `limit` bytes that are whole characters.
@@ -205,7 +215,7 @@ impl Task {
             let how = match end.how {
                 Outcome::Done => "finished",
                 Outcome::Failed => "failed",
-                Outcome::Cut => "was stopped",
+                Outcome::Cut => "was stopped, so its effects may be partial",
                 Outcome::Blocked => "was blocked",
                 Outcome::Unknown => "was interrupted and its outcome is unknown",
             };
@@ -264,7 +274,7 @@ impl Tasks {
     }
 
     pub(super) fn any_running(&self) -> bool {
-        self.list.iter().any(Task::running)
+        self.list.iter().any(|task| !task.collected)
     }
 
     /// Whether this same command went on in the background and nobody saw how
@@ -284,7 +294,11 @@ impl Tasks {
 
     /// Cancelling this loses nothing.
     pub(super) async fn next(&mut self) -> (usize, ActResult) {
-        self.ended.recv().await.expect("this holds a sender")
+        let (index, result) = self.ended.recv().await.expect("this holds a sender");
+        for task in self.list.iter_mut().filter(|task| task.index == index) {
+            task.collected = true;
+        }
+        (index, result)
     }
 
     /// Wait for every worker without touching the journal, after it failed.
@@ -329,11 +343,15 @@ impl Driver {
         }
         let items = self.session.items()?;
         let lines = self.session.read();
+        // Either a note or an answer of the tools below has said it.
         let told = |id: &str| {
-            let start = format!("Background {id} ");
-            items.iter().any(|item| {
-                matches!(&item.event, Entry::Note(name, note)
-                    if name == NOTE && note.text.starts_with(&start))
+            let (note, line) = (format!("Background {id} "), format!("{id} "));
+            items.iter().any(|item| match &item.event {
+                Entry::Note(name, text) => name == NOTE && text.text.starts_with(&note),
+                Entry::ToolResult { text, .. } | Entry::LateTool { text, .. } => text
+                    .lines()
+                    .any(|text| text.starts_with(&line) && !text.contains("` is running for ")),
+                _ => false,
             })
         };
         let mut list = Vec::new();
@@ -345,7 +363,8 @@ impl Driver {
                 let mut parts = note.strip_prefix("background-end ")?.splitn(3, ' ');
                 let index: usize = parts.next()?.parse().ok()?;
                 let how = parts.next()?;
-                let how = OUTCOMES.iter().find(|(_, name)| *name == how)?.0;
+                let known = OUTCOMES.iter().find(|(_, name)| *name == how);
+                let how = known.map_or(Outcome::Unknown, |(how, _)| *how);
                 Some((index, how, parts.next().unwrap_or_default().to_owned()))
             }) else {
                 continue;
@@ -377,6 +396,7 @@ impl Driver {
                     after: None,
                 }))
                 .0,
+                collected: true,
                 told: Arc::default(),
             };
             task.told.store(told(&task.id()), Ordering::Release);
@@ -405,6 +425,7 @@ impl Driver {
             started: Instant::now(),
             stop: Cancel::default(),
             end: watch::channel(None).0,
+            collected: false,
             told: Arc::default(),
         };
         let (own, all) = (task.stop.clone(), self.stop.token.clone());
@@ -446,7 +467,7 @@ impl Driver {
         &mut self,
         index: usize,
         result: ActResult,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         let Some(task) = self
             .tasks
             .list
@@ -454,14 +475,15 @@ impl Driver {
             .find(|task| task.index == index && task.running())
             .cloned()
         else {
-            return Ok(());
+            return Ok(true);
         };
+        let mut gone = true;
         let (how, text) = outcome(result);
         if how == Outcome::Unknown
             && let Some(workers) = &mut self.workers
         {
             // Nothing may act beside a command that might still run.
-            workers
+            gone = workers
                 .account(&mut self.session, index, &task.receipt)
                 .await?;
         }
@@ -474,18 +496,20 @@ impl Driver {
         }));
         let id = task.id();
         self.feed
-            .transient(self.session.run(), EventKind::TaskEnded { id, how });
-        Ok(())
+            .transient(task.receipt.run, EventKind::TaskEnded { id, how });
+        Ok(gone)
     }
 
-    /// End all of it and wait until the journal knows.
-    pub(super) async fn stop_tasks(&mut self) -> Result<(), Error> {
+    /// End all of it and wait until the journal knows. Returns whether every
+    /// process is known to be gone.
+    pub(super) async fn stop_tasks(&mut self) -> Result<bool, Error> {
         self.tasks.signal();
+        let mut gone = true;
         while self.tasks.any_running() {
             let (index, result) = self.tasks.next().await;
-            self.task_ended(index, result).await?;
+            gone &= self.task_ended(index, result).await?;
         }
-        Ok(())
+        Ok(gone)
     }
 
     /// The host's rules can change between runs, for example to plan mode.
@@ -581,20 +605,36 @@ impl Driver {
         let Some(id) = ask.id else {
             let mut lines: Vec<_> = children
                 .iter()
-                .map(|(_, name, _)| format!("child {name:?} is working"))
+                .map(|(_, name, session)| {
+                    let session = session.as_deref().unwrap_or("starting");
+                    format!("child {name:?} ({session}) is working")
+                })
                 .collect();
-            lines.extend(
-                self.tasks
-                    .list
-                    .iter()
-                    .map(|task| format!("{} {} {}", task.id(), task.title(), task.state())),
-            );
+            lines.extend(self.tasks.list.iter().map(|task| {
+                if !task.running() {
+                    task.told.store(true, Ordering::Release);
+                }
+                format!("{} {} {}", task.id(), task.title(), task.state())
+            }));
             if lines.is_empty() {
                 lines.push("Nothing runs in the background.".into());
             }
             return self.reply(act, ActResult::Completed(lines.join("\n")));
         };
         let stop = call.tool == STOP;
+        let named = |(_, name, session): &&(Act, String, Option<String>)| {
+            *name == id || session.as_ref() == Some(&id)
+        };
+        // A child can have any name, also that of a command.
+        let tasks = self.tasks.list.iter().filter(|task| task.id() == id);
+        if tasks.count() + children.iter().filter(named).count() > 1 {
+            return self.reply(
+                act,
+                ActResult::Failed(format!(
+                    "More than one is called {id:?}. Use {OUTPUT} without an id and take the session of the child."
+                )),
+            );
+        }
         let wait = Duration::from_secs(ask.wait.unwrap_or_default());
         if let Some(task) = self.tasks.list.iter().find(|task| task.id() == id).cloned() {
             if stop {
@@ -614,9 +654,6 @@ impl Driver {
             });
             return Ok(());
         }
-        let named = |(_, name, session): &&(Act, String, Option<String>)| {
-            *name == id || session.as_ref() == Some(&id)
-        };
         if let Some((child, name, _)) = children.iter().find(named) {
             let done = self.children.done(*child);
             if stop && let Some((_, _, Some(session))) = children.iter().find(named) {

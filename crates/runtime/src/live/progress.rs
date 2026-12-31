@@ -36,27 +36,36 @@ impl Preview {
             let mut news = false;
             if total != seen {
                 seen = total;
-                let lines = if (self.hidden)() {
-                    vec![]
-                } else {
-                    last_lines(&output.text(LOOK))
-                };
+                let lines = last_lines(&output.text(LOOK));
                 news = lines != shown;
                 shown = lines;
             }
             let quiet = output.quiet().as_secs() / QUIET * QUIET;
             if news || quiet != told {
                 told = quiet;
-                self.feed.transient(
-                    self.run,
-                    EventKind::ToolProgress {
-                        call_id: self.call_id.clone(),
-                        lines: shown.clone(),
-                        quiet: (quiet > 0).then_some(quiet),
-                    },
-                );
+                self.tell(&shown, (quiet > 0).then_some(quiet));
             }
         }
+    }
+}
+
+impl Preview {
+    /// A withdrawal clears the previews under the same lock, so none that it
+    /// did not see can follow it.
+    fn tell(&self, lines: &[String], quiet: Option<u64>) {
+        let mut log = self.feed.log.lock().expect("event log");
+        let lines = if (self.hidden)() { &[] } else { lines };
+        log.push(Event {
+            run: self.run,
+            seq: None,
+            kind: EventKind::ToolProgress {
+                call_id: self.call_id.clone(),
+                lines: lines.to_vec(),
+                quiet,
+            },
+        });
+        drop(log);
+        self.feed.changed.send_replace(());
     }
 }
 
@@ -183,6 +192,31 @@ mod tests {
         assert_eq!(lines, &["line 998", "line 999"]);
         assert_eq!(*quiet, None);
         assert!(log.kept.is_empty());
+    }
+
+    #[test]
+    fn a_withdrawal_silences_lines_that_were_shown_before() {
+        let feed = Feed::new();
+        let hidden = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let gone = hidden.clone();
+        let preview = Preview {
+            feed: feed.clone(),
+            run: RunId(1),
+            call_id: "a".into(),
+            hidden: Box::new(move || gone.load(std::sync::atomic::Ordering::Acquire)),
+        };
+        let shown = ["words".to_owned()];
+        preview.tell(&shown, None);
+        hidden.store(true, std::sync::atomic::Ordering::Release);
+        preview.tell(&shown, Some(30));
+        let log = feed.log.lock().unwrap();
+        let lines: Vec<_> = (log.previews.iter())
+            .map(|(_, event)| match &event.kind {
+                EventKind::ToolProgress { lines, .. } => lines.len(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(lines, [1, 0]);
     }
 
     #[test]

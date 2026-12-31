@@ -324,7 +324,7 @@ impl Process {
             && Instant::now() >= end
         {
             let quiet = self.live.quiet();
-            let why = if quiet >= idle::NOTABLE || quiet * 2 >= limit {
+            let why = if idle::notable(quiet, limit) {
                 format!("; {}", idle::reason(quiet))
             } else {
                 String::new()

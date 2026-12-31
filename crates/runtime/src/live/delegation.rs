@@ -50,6 +50,13 @@ pub(super) fn settings(items: &[Item]) -> Result<&Opening, Error> {
     }
 }
 
+/// Whether this starts a session that can do more than look.
+pub(super) fn may_act(call: &Call) -> bool {
+    call.act.kind == Kind::Child
+        && WorkerSpec::parse(&call.args)
+            .is_none_or(|spec| spec.mode != Some(crate::WorkerMode::ReadOnly))
+}
+
 impl Driver {
     pub(super) async fn refuse_question(&mut self, act: Act) -> Result<(), Error> {
         let id = self

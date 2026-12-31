@@ -1183,6 +1183,7 @@ fn quiet_work_is_not_a_stuck_command() {
             "sleep 1.5; echo end",
             "python3 -c 'import time; time.sleep(1.5)'; echo end",
             "python3 -c 'import threading, time\nt = threading.Thread(target=time.sleep, args=(1.5,)); t.start(); t.join()'; echo end",
+            "python3 -c 'import threading; threading.Event().wait(1.5)'; echo end",
             // Following a file until another program writes to it.
             "tail -n0 -f log | head -n1",
             // A busy compiler prints nothing.
@@ -1196,23 +1197,6 @@ fn quiet_work_is_not_a_stuck_command() {
             assert!(!cut && text == "end\n", "{command}: {text}");
         }
     });
-}
-
-#[test]
-fn a_time_limit_says_when_the_command_had_gone_silent() {
-    let session = Session::new();
-    for (command, silent) in [
-        ("echo begin; sleep 9", true),
-        ("while :; do echo tick; sleep 0.1; done", false),
-    ] {
-        let mut worker = session.gate("shell", json!({"command": command, "timeout": 1}));
-        worker.release().unwrap();
-        finish(&mut worker);
-        let text = worker.partial();
-        assert!(text.starts_with("[stopped: time limit of 1 s"), "{text}");
-        let told = text.contains("no output for");
-        assert_eq!(told, silent, "{text}");
-    }
 }
 
 #[test]

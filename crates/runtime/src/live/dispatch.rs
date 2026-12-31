@@ -179,7 +179,7 @@ impl Driver {
                     && let Err(reason) = script::parse(&call.args)
                 {
                     Some(reason)
-                } else if a.kind == Kind::Outward
+                } else if (a.kind == Kind::Outward || delegation::may_act(&call))
                     && let Some(workers) = &mut self.workers
                 {
                     workers.objection().await

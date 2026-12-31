@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Tell a stuck command from quiet work. Silence alone proves nothing, since a
 //! compiler or a download can print nothing for a long time. Only a tree that
-//! also computes nothing and waits for nothing the system can name is stuck.
+//! also computes nothing and only waits for input is stuck.
 use std::io;
 use std::time::{Duration, Instant};
 
 /// How long a command may show no sign of life at all.
 pub(crate) const LIMIT: Duration = Duration::from_secs(300);
-/// Silence worth telling the model about once the time limit has cut a command.
-pub(crate) const NOTABLE: Duration = Duration::from_secs(30);
 
 /// What a process tree has done so far.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,8 +15,7 @@ pub(crate) struct Activity {
     pub ticks: u64,
     /// Every process with its start time, in order.
     pub tasks: Vec<(u32, u64)>,
-    /// Something in it runs, sleeps on purpose, talks to a peer or waits for a
-    /// lock or a disk.
+    /// Something in it runs or waits for anything but input.
     pub waits: bool,
 }
 
@@ -69,6 +66,13 @@ impl Idle {
     }
 }
 
+/// Whether the model should hear of the silence when the time limit cuts a
+/// command: half a minute, or most of a shorter limit.
+pub(crate) fn notable(quiet: Duration, limit: Duration) -> bool {
+    let [short, long] = [5, 30].map(Duration::from_secs);
+    quiet >= long || quiet >= short && quiet * 2 >= limit
+}
+
 pub(crate) fn reason(quiet: Duration) -> String {
     format!(
         "command produced no output for {} s and may be waiting for input",
@@ -105,6 +109,24 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         false
+    }
+
+    #[test]
+    fn silence_counts_beside_the_limit_it_filled() {
+        for (quiet, limit, told) in [
+            (1, 1, false),
+            (5, 9, true),
+            (9, 20, false),
+            (29, 120, false),
+            (30, 1800, true),
+        ] {
+            let seconds = Duration::from_secs;
+            assert_eq!(
+                notable(seconds(quiet), seconds(limit)),
+                told,
+                "{quiet} {limit}"
+            );
+        }
     }
 
     #[test]

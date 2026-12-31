@@ -315,12 +315,17 @@ impl Copies {
             return;
         }
         for kind in ["cut-output ", "background-end "] {
-            if let Some((id, output)) = note.strip_prefix(kind).and_then(|s| s.split_once(' '))
+            if let Some((id, rest)) = note.strip_prefix(kind).and_then(|s| s.split_once(' '))
                 && id.parse::<u64>().is_ok()
             {
+                // The outcome word is no quotation either.
+                let (how, output) = match rest.split_once(' ') {
+                    Some((how, output)) if kind == "background-end " => (format!("{how} "), output),
+                    _ => (String::new(), rest),
+                };
                 let mut text = output.to_owned();
                 if self.redact(&mut text) {
-                    *note = format!("{kind}{id} {text}");
+                    *note = format!("{kind}{id} {how}{text}");
                 }
                 return;
             }

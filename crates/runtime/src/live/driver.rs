@@ -638,7 +638,7 @@ impl Driver {
                         return Err(error);
                     }
                 },
-                (index,result)=self.tasks.next()=>self.task_ended(index,result).await?,
+                (index,result)=self.tasks.next()=>{self.task_ended(index,result).await?;}
                 (act,result)=async{match &mut self.workers{Some(w)=>w.finished().await,None=>pending::<(Act,ActResult)>().await}}=>self.finished(act,result).await?,
                 attempt=async{match self.wake{Some((at,n))=>{sleep_until(at).await;n},None=>pending().await}}=>{
                     self.wake=None;

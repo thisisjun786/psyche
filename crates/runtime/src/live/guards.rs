@@ -57,6 +57,8 @@ struct Progress<'a> {
     reminded: bool,
     /// The settled calls since the last note about a repetition.
     rounds: Vec<Round<'a>>,
+    /// Commands in the background that check the work as it is now.
+    checks: std::collections::HashSet<String>,
 }
 
 impl<'a> Progress<'a> {
@@ -102,6 +104,12 @@ impl<'a> Progress<'a> {
         state
     }
 
+    /// A check that started before this says nothing about it.
+    fn changed(&mut self) {
+        self.unchecked = true;
+        self.checks.clear();
+    }
+
     fn settled(
         &mut self,
         (tool, args, text): (&str, &str, &str),
@@ -111,20 +119,24 @@ impl<'a> Progress<'a> {
         let Some(guards) = guards.filter(|_| how == Outcome::Done) else {
             return;
         };
-        if tool == super::tasks::OUTPUT && super::tasks::finished(text) {
-            // The check itself ran in the background.
-            self.unchecked = false;
-            self.reminded = false;
+        let task = super::tasks::named(text);
+        if tool == super::tasks::OUTPUT {
+            if super::tasks::finished(text) && task.is_some_and(|id| self.checks.contains(id)) {
+                self.unchecked = false;
+                self.reminded = false;
+            }
         } else if (guards.edits)(tool) {
-            self.unchecked = true;
+            self.changed();
         } else if (guards.runs)(tool) {
             match effect(args) {
                 Effect::Look => {}
-                Effect::Change => self.unchecked = true,
+                Effect::Change => self.changed(),
                 // Only real evidence opens another cycle, so a model that
                 // keeps editing without a check hears this once.
                 // A command in the background has only started.
-                Effect::Run if super::tasks::detached(args) => {}
+                Effect::Run if super::tasks::detached(args) => {
+                    self.checks.extend(task.map(str::to_owned));
+                }
                 Effect::Run => {
                     self.unchecked = false;
                     self.reminded = false;
@@ -209,18 +221,21 @@ mod tests {
             verify: true,
         };
         let mut progress = Progress::default();
+        const TEST: &str = r#"{"command":"cargo test","background":true}"#;
+        const TOUCH: &str = r#"{"command":"touch a.rs","background":true}"#;
         for (tool, args, text, unchecked) in [
             ("edit", "{}", "", true),
+            ("shell", TEST, "Started task-3 in the background.", true),
             (
-                "shell",
-                r#"{"command":"cargo test","background":true}"#,
-                "Started task-3 in the background.",
+                "task_output",
+                "{}",
+                "task-3 shell `cargo test` is running for 4 s.",
                 true,
             ),
             (
                 "task_output",
                 "{}",
-                "task-3 shell `cargo test` is running for 4 s.\ntask-1 has finished after lunch",
+                "task-3 shell `cargo test` failed after 9 s.",
                 true,
             ),
             (
@@ -229,7 +244,20 @@ mod tests {
                 "task-3 shell `cargo test` finished after 9 s.\nok",
                 false,
             ),
-            ("edit", "{}", "", true),
+            // A change is no check, and an old check says nothing about it.
+            ("shell", TOUCH, "Started task-5 in the background.", true),
+            (
+                "task_output",
+                "{}",
+                "task-5 shell `touch a.rs` finished after 0 s.",
+                true,
+            ),
+            (
+                "task_output",
+                "{}",
+                "task-3 shell `cargo test` finished after 9 s.\nok",
+                true,
+            ),
             ("shell", r#"{"command":"cargo test"}"#, "ok", false),
         ] {
             progress.settled((tool, args, text), Outcome::Done, Some(&guards));

@@ -598,7 +598,6 @@ mod platform {
             index += 1;
         }
         tree.sort_unstable();
-        let locks = fs::read_to_string("/proc/locks")?;
         let mut activity = crate::idle::Activity {
             ticks: 0,
             tasks: Vec::new(),
@@ -610,7 +609,7 @@ mod platform {
             activity.tasks.push((id, task.start));
             // The worker itself only waits for its shell.
             if id != pid && !task.dead {
-                activity.waits |= !matches!(state, b'S' | b'T' | b't') || expects(id, &locks)?;
+                activity.waits |= *state != b'S' || !starves(id)?;
             }
         }
         Ok(activity)
@@ -628,41 +627,24 @@ mod platform {
         ))
     }
 
-    /// Whether a sleeping process waits for a timer, a peer, a file to change
-    /// or a lock.
-    fn expects(pid: u32, locks: &str) -> io::Result<bool> {
-        let blocked = locks.lines().any(|line| {
-            let mut words = line.split_ascii_whitespace().skip(1);
-            words.next() == Some("->") && words.nth(3) == Some(&pid.to_string())
-        });
-        if blocked {
-            return Ok(true);
-        }
+    /// Whether every thread sleeps until a pipe or a terminal gives it input,
+    /// or until its own child ends. Anything else may go on by itself, such as
+    /// a timer, a lock or a reply. So may a wait that the system hides.
+    fn starves(pid: u32) -> io::Result<bool> {
+        const INPUT: &[&str] = &[
+            "pipe_read",
+            "pipe_wait_readable",
+            "wait_for_partner",
+            "n_tty_read",
+        ];
         for thread in fs::read_dir(format!("/proc/{pid}/task"))? {
-            // Some systems hide where a thread waits and show a zero.
-            let thread = thread?.path();
-            let place = fs::read_to_string(thread.join("wchan")).unwrap_or_default();
-            let name = fs::read_to_string(thread.join("comm")).unwrap_or_default();
-            if place.contains("nanosleep") || name.trim() == "sleep" {
-                return Ok(true);
+            let place = fs::read_to_string(thread?.path().join("wchan"))?;
+            // `futex_do_wait` is another matter.
+            if place != "do_wait" && !INPUT.iter().any(|input| place.contains(input)) {
+                return Ok(false);
             }
         }
-        for fd in fs::read_dir(format!("/proc/{pid}/fd"))? {
-            match fs::read_link(fd?.path()) {
-                Ok(target) => {
-                    let target = target.to_string_lossy();
-                    if ["socket:", "anon_inode:inotify", "anon_inode:[timerfd]"]
-                        .iter()
-                        .any(|peer| target.starts_with(peer))
-                    {
-                        return Ok(true);
-                    }
-                }
-                Err(e) if !vanished(&e) => return Err(e),
-                _ => {}
-            }
-        }
-        Ok(false)
+        Ok(true)
     }
 
     // Only the single-threaded subreaper may consume these statuses. ECHILD

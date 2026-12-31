@@ -107,6 +107,14 @@ fn limits(get: impl Fn(&str) -> Option<OsString>) -> Result<Limits, Failure> {
     })
 }
 
+fn capped(limits: Limits, calls: u64) -> Limits {
+    Limits {
+        window_seconds: None,
+        calls: calls.min(limits.calls),
+        ..limits
+    }
+}
+
 fn amount(name: &str, value: Option<OsString>) -> Result<Option<u64>, Failure> {
     value
         .map(|value| {
@@ -144,9 +152,25 @@ fn question() -> String {
 
 impl Tiers {
     pub fn open(dir: &Path, key: &SessionKey, plan: Plan, affinity: &str) -> Result<Self, Failure> {
+        Self::open_up_to(dir, key, plan, affinity, None)
+    }
+
+    /// `calls` lowers the number of background sends, retries included, and holds for as long as
+    /// the ledger does. No new day renews it.
+    pub fn open_up_to(
+        dir: &Path,
+        key: &SessionKey,
+        plan: Plan,
+        affinity: &str,
+        calls: Option<u64>,
+    ) -> Result<Self, Failure> {
         let connections = Connections::open(&plan, affinity)?;
         let file = dir.join(budget_name(key));
-        let budget = Budget::open(&file, limits(|name| std::env::var_os(name))?)
+        let mut limits = limits(|name| std::env::var_os(name))?;
+        if let Some(calls) = calls {
+            limits = capped(limits, calls);
+        }
+        let budget = Budget::open(&file, limits)
             .map_err(|_| Failure::new(Exit::Session, "cannot confirm the session model budget"))?;
         Ok(Self {
             budget: Arc::new(budget),
@@ -273,6 +297,15 @@ impl Tiers {
         self.host(Task::World, calls::WORLD, &kinds)
     }
 
+    /// Work deserves the model of the conversation, on its connection. The calls still count as
+    /// background work, so they have its allowance and end where it ends.
+    pub fn advisory(&self, model: &str) -> Arc<PrivateHost> {
+        let gateway = self.connections.get(&self.plan.chat);
+        let model = gateway.metered(self.budget.clone(), Task::World, model);
+        let host = PrivateHost::recording(Arc::new(model), calls::WORLD, self.receipts.clone());
+        Arc::new(host)
+    }
+
     fn host(&self, task: Task, max_output: u32, kinds: &[CallKind]) -> Arc<PrivateHost> {
         let host = PrivateHost::recording(
             self.metered(task, &self.plan.background),
@@ -305,6 +338,21 @@ mod tests {
         };
         budget.begin(task)?.finish(charge, Completion::Completed);
         Ok(())
+    }
+
+    #[test]
+    fn a_call_limit_is_not_renewed_by_the_next_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let short = limits(|name| (name == "PSYCHE_BACKGROUND_WINDOW_SECONDS").then(|| "1".into()));
+        let limits = capped(short.ok().unwrap(), 2);
+        let budget = Arc::new(Budget::open(&dir.path().join("ledger"), limits).unwrap());
+        for _ in 0..2 {
+            spend(&budget, Task::World, 5).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(1_100));
+        }
+        let used = budget.totals(Task::World);
+        assert_eq!((used.calls, used.tokens), (2, 10));
+        assert_eq!(spend(&budget, Task::World, 5), Err(Deferred::Calls));
     }
 
     #[test]

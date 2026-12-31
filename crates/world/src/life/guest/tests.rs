@@ -208,7 +208,7 @@ fn reply(lane: &str) -> String {
             "answer":null,"mentions":[],"leaves":false}),
         l if l.contains("witness") => json!({"what":"They greeted each other."}),
         l if l.contains("side") => {
-            json!({"manner":null,"told":[],"heard":[],"matters":{"held":[],"new":[]}})
+            json!({"spoke":null,"told":[],"heard":[],"matters":{"held":[],"new":[]}})
         }
         _ => json!({"tries":[],"plans":[],"comments":[]}),
     }
@@ -315,9 +315,7 @@ fn haggle(lane: &str, input: &Value) -> Option<Value> {
         );
     }
     if lane.contains("side") && input["scene"]["turns"][2]["words"]["say"] == "250, by Friday." {
-        return Some(
-            json!({"manner":null,"told":[NOTE],"heard":[],"matters":{"held":[],"new":[]}}),
-        );
+        return Some(json!({"spoke":null,"told":[NOTE],"heard":[],"matters":{"held":[],"new":[]}}));
     }
     days(lane, input)
 }
@@ -499,7 +497,7 @@ fn no_secret_is_kept_with_what_a_guest_was_offered() {
             {"line":1,"yes":2,"promise":false,
                 "what":"Wren keeps quiet that Reed forged the tide records."},
             {"line":1,"yes":2,"promise":false,"what":"Wren brings two lamps."}]}})),
-        l if l.contains("side") => Some(json!({"manner":null,"told":[
+        l if l.contains("side") => Some(json!({"spoke":null,"told":[
             "I never said that I forged the tide records for a whole winter.","I took two lamps."],
             "heard":[],"matters":{"held":[],"new":[]}})),
         _ => days(lane, input),

@@ -2,8 +2,8 @@
 //! A small core built from this one package. It reads a product, talks through
 //! a loopback provider and lets every engine do its own work on one seat.
 use psyche_system::{
+    clotho::{Activity, Meeting, Participant, Schedule, World},
     contract::Contract,
-    cradle::{Activity, Meeting, Participant, Schedule, World},
     icarus::{
         EventKind, How, Icarus, Parts,
         drive::{Driver, Outcome, Runner, seat::FileSeat},
@@ -234,13 +234,11 @@ async fn one_package_runs_a_product_with_every_engine() {
     assert!(sent[0].contains("Call the reader Skipper."), "the voice");
     assert!(sent[2].contains("amber telescopes"), "the recalled note");
 
-    // Cradle opens a meeting. One of the two is away, so no model is asked.
+    // Clotho opens a meeting. One of the two is away, so no model is asked.
     let person = |id: &str, free| Participant {
         agent_id: id.into(),
-        character: "A pilot".into(),
         place: "Quay".into(),
         free,
-        stance: "Friendly".into(),
     };
     let meeting = Activity::Meet(Meeting {
         at: At(1_749_999_000_000),

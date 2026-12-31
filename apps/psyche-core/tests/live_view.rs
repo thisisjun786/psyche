@@ -283,7 +283,9 @@ fn engine_status_tells_the_model_what_the_screen_shows_and_changes_nothing() {
     let told = status_in(&requests[4]);
     let shown = core.ask(&json!({"type":"debug","id":3}));
     let spent = core.ask(&json!({"type":"status","id":4}))["tally"].clone();
-    assert_eq!(told["cradle"], "off", "{told}");
+    // A village that is off is not even named.
+    let named = ["cradle", "clotho", "world"].map(|name| told.get(name));
+    assert_eq!(named, [None; 3], "{told}");
     assert_eq!(told["pieria"]["state"], "active");
     assert_eq!(told["pieria"]["rules_applied"], shown["pieria"]["rules"]);
     assert_eq!(told["pieria"]["corrections"], "on");

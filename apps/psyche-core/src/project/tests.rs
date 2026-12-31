@@ -353,16 +353,11 @@ fn long_lists_and_names_stay_short() {
 }
 
 #[test]
-fn a_world_product_has_no_check_unless_it_asks() {
-    let engines = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
-    let default = engines(&["pieria", "moirai"]);
-    let cradle = engines(&["cradle"]);
-    assert!(wanted(None, "psyche", &default, false));
-    assert!(!wanted(None, "psyche", &default, true), "left out by name");
-    assert!(wanted(None, "psyche", &cradle, true));
-    assert!(!wanted(Some(false), "psyche", &cradle, true));
-    for selected in [false, true] {
-        assert!(!wanted(None, "elsewhere", &cradle, selected));
-        assert!(wanted(Some(true), "elsewhere", &cradle, selected));
-    }
+fn only_the_bundled_product_has_the_check_without_asking() {
+    assert!(wanted(None, "psyche"));
+    assert!(!wanted(Some(false), "psyche"));
+    assert!(!wanted(None, "elsewhere"));
+    assert!(wanted(Some(true), "elsewhere"));
+    // A conversation of an earlier release goes on without hearing the same twice.
+    assert!(told("cradle.project") && told(HEARD) && !told("cradle.today"));
 }

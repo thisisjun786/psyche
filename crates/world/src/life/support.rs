@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Invented people and places shared by the tests of every part.
 use super::ledger::*;
+use crate::voices::{Minds, Toward, Voice};
 use psys_outlets::{
     At, Json, Owner,
     commit::{Proposal, Record, StepKey},
@@ -21,11 +22,9 @@ pub fn at(day: u64, hour: u64, minute: u64) -> Ms {
 /// Four people. `reed` and `kite` know each other and something stands between
 /// them. Nobody else has met. Everybody lives alone.
 pub fn setting() -> Setting {
-    let person = |id: &str, character: &str, voice: &str, wakes, sleeps| Character {
+    let person = |id: &str, wakes, sleeps| Character {
         id: id.into(),
         name: id.into(),
-        character: character.into(),
-        voice: voice.into(),
         home: format!("{id}-home"),
         knows: vec![format!("The spare key of {id}-home hangs behind the door.")],
         wants: vec![],
@@ -45,16 +44,10 @@ pub fn setting() -> Setting {
         begin: MIDNIGHT,
         utc_offset_min: 540,
         cast: vec![
-            person(
-                "fern",
-                "Repairs clocks and hates waiting.",
-                "Dry.",
-                420,
-                1380,
-            ),
-            person("kite", "Draws coastal maps.", "Quick, teasing.", 480, 30),
-            person("moss", "Bakes before dawn.", "Warm and blunt.", 300, 1260),
-            person("reed", "Keeps precise tide records.", "Careful.", 450, 1410),
+            person("fern", 420, 1380),
+            person("kite", 480, 30),
+            person("moss", 300, 1260),
+            person("reed", 450, 1410),
         ],
         places: vec![
             place("cafe", &[(540, 1320)]),
@@ -69,13 +62,11 @@ pub fn setting() -> Setting {
             Tie {
                 from: "reed".into(),
                 toward: "kite".into(),
-                stance: "Trusts the eye, not the promises.".into(),
                 unsettled: Some("Kite lost a borrowed tide book.".into()),
             },
             Tie {
                 from: "kite".into(),
                 toward: "reed".into(),
-                stance: "Likes the calm.".into(),
                 unsettled: None,
             },
         ],
@@ -86,6 +77,54 @@ pub fn setting() -> Setting {
         }],
         promises: vec![],
         rules: Rules::default(),
+    }
+}
+
+/// How those four are, as whoever keeps the voices has it.
+pub fn minds() -> Minds {
+    let voice = |id: &str, perspective: &str, tone: &str, toward: Option<(&str, &str)>| Voice {
+        agent: id.into(),
+        perspective: perspective.into(),
+        tone: tone.into(),
+        sources: vec![],
+        toward: toward
+            .into_iter()
+            .map(|(to, closeness)| {
+                let toward = Toward {
+                    closeness: Some(closeness.into()),
+                    spoke: None,
+                };
+                (to.into(), toward)
+            })
+            .collect(),
+    };
+    Minds {
+        voices: std::sync::Arc::new(vec![
+            voice("fern", "Repairs clocks and hates waiting.", "Dry.", None),
+            voice(
+                "kite",
+                "Draws coastal maps.",
+                "Quick, teasing.",
+                Some(("reed", "Likes the calm.")),
+            ),
+            voice("moss", "Bakes before dawn.", "Warm and blunt.", None),
+            voice(
+                "reed",
+                "Keeps precise tide records.",
+                "Careful.",
+                Some(("kite", "Trusts the eye, not the promises.")),
+            ),
+        ]),
+        remembered: vec![],
+    }
+}
+
+impl Minds {
+    /// Changes how one of them is.
+    pub fn with(mut self, id: &str, change: impl FnOnce(&mut Voice)) -> Self {
+        let voices = std::sync::Arc::make_mut(&mut self.voices);
+        change(voices.iter_mut().find(|v| v.agent == id).unwrap());
+        self
     }
 }
 

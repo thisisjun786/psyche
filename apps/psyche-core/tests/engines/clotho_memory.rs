@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A trusted launcher pairs original reactions with meetings while Cradle is off.
+//! A trusted launcher pairs original reactions with meetings while Clotho is off.
 use super::*;
 use psys_cognition::mind::engine::{kind, peer::PeerEntry};
 use psys_mock_gateway::{MockGateway, Reply, Request};

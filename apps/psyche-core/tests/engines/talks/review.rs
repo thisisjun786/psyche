@@ -124,8 +124,8 @@ async fn an_interrupted_run_still_requires_cradle_in_a_fork() {
         for name in ["source", "branch"] {
             assert_eq!(db.unfinished_world_exchange(&key(name)).unwrap(), resident);
             let stopped = command("off", &["resume", name]);
-            assert!(!stopped.status.success(), "{name} resumed without Cradle");
-            assert!(String::from_utf8_lossy(&stopped.stderr).contains("Cradle"));
+            assert!(!stopped.status.success(), "{name} resumed without Clotho");
+            assert!(String::from_utf8_lossy(&stopped.stderr).contains("Clotho"));
         }
         assert!(gateway.requests().is_empty());
         let resumed = command("on", &["resume", "branch"]);
@@ -191,7 +191,7 @@ async fn a_legacy_fork_keeps_the_dependency_without_creating_a_visit() {
         let output = command(&["resume", name]);
         assert!(!output.status.success());
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains("Cradle"),
+            String::from_utf8_lossy(&output.stderr).contains("Clotho"),
             "{output:?}"
         );
     }

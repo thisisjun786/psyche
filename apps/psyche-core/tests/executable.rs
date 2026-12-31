@@ -106,8 +106,8 @@ fn help_names_the_engines_and_explains_which_ones_are_selectable() {
     ] {
         assert!(help.contains(term), "missing {term}");
     }
-    // The accepted values keep the old names, each beside the engine it selects.
-    for value in ["pieria (Lachesis)", "moirai (Atropos)", "cradle (Clotho)"] {
+    // Two values keep the old name, each beside the engine it selects.
+    for value in ["pieria (Lachesis)", "moirai (Atropos)", "clotho. Type"] {
         assert!(help.contains(value), "missing {value}");
     }
     for old in ["Pieria", "Moirai", "Cradle"] {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! How two people last spoke and which questions they left open.
+//! Which questions two people left open. How close they are is not kept here.
 use super::{Entry, known, ledger::*};
+use crate::voices::Minds;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -110,23 +111,6 @@ pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>) {
             for side in &close.sides {
                 record(&side.agent, &side.matters);
             }
-            let Some(running) = life
-                .meeting
-                .as_ref()
-                .filter(|r| r.open.meeting == close.meeting)
-            else {
-                return;
-            };
-            let [a, b] = &running.open.encounter.agents;
-            for side in &close.sides {
-                if let Some(manner) = &side.manner {
-                    let other = if side.agent == *a { b } else { a };
-                    life.manners
-                        .entry(side.agent.clone())
-                        .or_default()
-                        .insert(other.clone(), manner.clone());
-                }
-            }
         }
         Body::Wake(_)
         | Body::Rethink(_)
@@ -192,13 +176,12 @@ pub(super) fn admit(
     matters
 }
 
-pub(super) fn toward(setting: &Setting, life: &Life, from: &str, to: &str) -> Value {
+/// What one brings to another: the unsettled matters from the records, and how close they are and
+/// how they speak from whoever keeps the voices.
+pub(super) fn toward(setting: &Setting, life: &Life, minds: &Minds, from: &str, to: &str) -> Value {
     const LIMIT: usize = 8;
-    let stance = setting
-        .ties
-        .iter()
-        .find(|t| t.from == from && t.toward == to)
-        .map(|t| &t.stance);
+    let voice = minds.toward(from, to);
+    let closeness = voice.and_then(|v| v.closeness.as_ref());
     let mut matters: Vec<_> = life
         .matters
         .iter()
@@ -212,9 +195,9 @@ pub(super) fn toward(setting: &Setting, life: &Life, from: &str, to: &str) -> Va
         .map(|(id, m)| json!({"id": id, "text": m.text, "opened": m.opened}))
         .collect();
     // It may say what they call the other, so it is only for who still knows the name.
-    let manner = life.manners.get(from).and_then(|m| m.get(to));
-    let manner = manner.filter(|_| known::knows_name(setting, life, from, to));
-    json!({"stance": stance, "manner": manner, "matters": open})
+    let spoke = voice.and_then(|v| v.spoke.as_ref());
+    let spoke = spoke.filter(|_| known::knows_name(setting, life, from, to));
+    json!({"closeness": closeness, "spoke": spoke, "matters": open})
 }
 
 pub(super) fn trace(life: &Life, from: &str, to: &str) -> Vec<Seq> {

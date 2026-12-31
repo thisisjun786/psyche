@@ -23,7 +23,7 @@ pub(crate) fn receipt(
                 } else {
                     ""
                 },
-                "Independent records and world events remain, and a reply can still describe it in other words. External files, prior deliveries and backup copies are outside this deletion."
+                "Independent records remain, also those of other engines, and a reply can still describe it in other words. External files, prior deliveries and backup copies are outside this deletion."
             ),
         },
         Err(_) => Event::Error {

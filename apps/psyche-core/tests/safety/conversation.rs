@@ -99,7 +99,7 @@ impl<'a> Core<'a> {
     }
 
     pub async fn record(&self) -> u64 {
-        // A day that ended an hour ago gives Cradle one independent event.
+        // A day that ended an hour ago gives Clotho one independent event.
         let minute = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()

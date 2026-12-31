@@ -456,12 +456,21 @@ impl Product {
             .map_err(|error| refused(&self.agent.id, &error))
     }
 
-    pub fn behavior(&self, inventory: &[Tool], goal: bool) -> Result<Behavior, Failure> {
+    /// `village` is whether one is switched on. Its setting belongs to it alone.
+    pub fn behavior(
+        &self,
+        inventory: &[Tool],
+        goal: bool,
+        village: bool,
+    ) -> Result<Behavior, Failure> {
         let tools = names(inventory);
         let conduct = self.conduct(goal);
         Behavior::with_conduct(
             self.owner.clone(),
-            self.definition(conduct, &self.manner(conduct, self.world, self.feelings)),
+            self.definition(
+                conduct,
+                &self.manner(conduct, self.world && village, self.feelings),
+            ),
             conduct,
             &tools,
             &self.specialist(&tools, goal)?,
@@ -634,7 +643,7 @@ mod tests {
         if options.instructions.is_none() {
             let product = companion();
             let behavior = product
-                .behavior(&hands::tools(psys_tools::Access::Confined), false)
+                .behavior(&hands::tools(psys_tools::Access::Confined), false, true)
                 .unwrap();
             register(&mut plugs, behavior, &mut caller);
         }

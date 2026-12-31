@@ -82,6 +82,9 @@ the first use of the new one, or after `Policy::key_grace` (ten minutes).
 `NodeChange::Revoke` takes effect with the next request. The hub then takes the
 node's jobs back, and the worker ends what it still runs.
 
+A machine belongs to one hub per folder. When it joins another one, it ends what the first hub gave
+it and never sends that hub's results to the new one. Let it finish before you move it. A refused token leaves the present membership as it is.
+
 The key travels with each request. Keep the hub on a private network such as a
 LAN or Tailscale, or put it behind a proxy with TLS. `http::exposed` tells when an
 address would send the key in clear text across an open network. A worker runs what its
@@ -111,7 +114,8 @@ instead of moving, and waits for `Hub::decide`. So does a job that was handed ou
 `Hub::stop` sets `stopping`. The job becomes `stopped` when every worker that ever held it
 has confirmed that nothing of it is left, including an earlier holder that lost its lease. If a
 machine never comes back, look at it yourself and use `Decision::Ended`, or give up with
-`Decision::Abandon`, which claims nothing.
+`Decision::Abandon`, which claims nothing. A result that arrives while such an earlier holder is
+unconfirmed goes to `Job::late` and does not end the stop.
 
 On Linux, `Processes` finds descendants through a mark in their environment. That
 covers a double fork, a new session and a worker that was killed. On other systems it knows

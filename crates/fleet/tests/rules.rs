@@ -438,6 +438,37 @@ async fn a_stop_is_complete_only_when_every_run_has_ended() {
 }
 
 #[tokio::test]
+async fn a_result_does_not_close_a_stop_while_an_earlier_holder_may_be_at_work() {
+    let bench = Bench::new();
+    let (a, b) = (bench.machine(&[]).await, bench.machine(&[]).await);
+    bench.hub.assign(job("build")).await.unwrap();
+    let old = bench.take(&a).await;
+    bench.lapse();
+    let new = bench.take(&b).await;
+    bench.hub.stop("build").await.unwrap();
+    // It was done before it heard of the stop.
+    bench
+        .report(&b, "build", new, 1, done("new"))
+        .await
+        .unwrap();
+    assert_eq!(bench.shown("build").await, Shown::Stopping);
+    let kept = bench.hub.job("build").await.unwrap();
+    assert_eq!((kept.result, kept.late.len()), (None, 1));
+    bench.report(&a, "build", old, 1, ended()).await.unwrap();
+    assert_eq!(bench.shown("build").await, Shown::Stopped);
+
+    // With nobody else at work the result counts.
+    bench.hub.assign(job("test")).await.unwrap();
+    let only = bench.take(&a).await;
+    bench.hub.stop("test").await.unwrap();
+    bench
+        .report(&a, "test", only, 1, done("fine"))
+        .await
+        .unwrap();
+    assert_eq!(bench.shown("test").await, Shown::Succeeded);
+}
+
+#[tokio::test]
 async fn a_removed_machine_keeps_a_stop_open_until_a_person_has_looked() {
     let bench = Bench::new();
     let a = bench.machine(&[]).await;

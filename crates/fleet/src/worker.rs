@@ -251,7 +251,8 @@ pub struct Worker {
 ///
 /// # Errors
 /// Fails if the hub cannot be reached or refuses the token. The same token may
-/// be tried again after an outage.
+/// be tried again after an outage. Until it succeeds, the machine stays a
+/// member of the hub it had joined before.
 pub async fn join(
     spool: &Spool,
     link: &dyn Link,
@@ -261,28 +262,23 @@ pub async fn join(
 ) -> Result<Identity, LinkError> {
     // The key is on disk before the hub learns of it. If the answer gets lost,
     // the next try shows the same key and gets the same node.
-    let pending = format!("joining {}", token.invite);
-    let key = match spool.identity().map_err(local)? {
-        Some(who) if who.node == pending && who.hub == hub => who.key,
-        _ => Secret::fresh().map_err(local)?,
-    };
-    let mut who = Identity {
-        hub: hub.into(),
-        node: pending,
-        key,
-        next: None,
-    };
-    spool.identify(&who).map_err(local)?;
-    who.node = link
+    let key = spool.joining(hub, &token.invite).map_err(local)?;
+    let node = link
         .enroll(Enroll {
             invite: token.invite.clone(),
             secret: token.secret.clone(),
-            key: who.key.digest(),
+            key: key.digest(),
             name: name.into(),
             facts: crate::hub::facts(),
         })
         .await?;
-    spool.identify(&who).map_err(local)?;
+    let who = Identity {
+        hub: hub.into(),
+        node,
+        key,
+        next: None,
+    };
+    spool.enter(&who).map_err(local)?;
     Ok(who)
 }
 
@@ -317,6 +313,18 @@ impl Worker {
     pub async fn work(self, mut quit: watch::Receiver<bool>) -> Result<Quit, Error> {
         let mut running: HashMap<Run, watch::Sender<bool>> = HashMap::new();
         let mut runs = JoinSet::new();
+        let mut strays = JoinSet::new();
+        if !clear(&self.shared, &*self.runner).await {
+            // It can take a person to end it. New work does not wait for that.
+            let (shared, runner) = (self.shared.clone(), self.runner.clone());
+            strays.spawn(async move {
+                let mut pause = shared.pace.pause;
+                while !clear(&shared, &*runner).await {
+                    sleep(pause).await;
+                    pause = (pause * 2).min(shared.pace.patience);
+                }
+            });
+        }
         for left in self.shared.spool.held()? {
             if !left.ended {
                 let run = (left.job.clone(), left.epoch);
@@ -482,6 +490,19 @@ async fn drive(runner: Arc<dyn Runner>, task: Task) {
     if !confirmed {
         recover(&shared, &*runner, &run).await;
     }
+}
+
+/// End what is left from the time with another hub. False if something may
+/// still be running.
+async fn clear(shared: &Shared, runner: &dyn Runner) -> bool {
+    let Ok(strays) = shared.spool.strays() else {
+        return false;
+    };
+    let mut ended = true;
+    for stray in strays {
+        ended &= !matches!(runner.recover(stray).await, Ended::Unconfirmed(_));
+    }
+    ended && shared.spool.cleared().is_ok()
 }
 
 async fn recover(shared: &Shared, runner: &dyn Runner, run: &Run) {

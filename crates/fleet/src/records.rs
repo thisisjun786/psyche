@@ -216,7 +216,8 @@ pub enum ActState {
     NotDone,
 }
 
-/// The result of an earlier holder. Kept to compare, never as the job's result.
+/// The result of an earlier holder, or one that arrived after a stop while an
+/// earlier holder was still at work. Kept to compare, never as the job's result.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Late {
     pub node: String,
@@ -331,7 +332,7 @@ pub enum Event {
         ok: bool,
         result: Value,
     },
-    /// An earlier holder's result arrived. It is not the job's result.
+    /// A result to compare arrived. It is not the job's result. See [`Late`].
     Late {
         node: String,
         ok: bool,

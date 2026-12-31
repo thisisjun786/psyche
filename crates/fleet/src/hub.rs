@@ -143,17 +143,29 @@ impl Hub {
     /// # Errors
     /// Fails if the owner removed it, or the spool or the ledger is unavailable.
     pub async fn join_here(&self, spool: &Spool) -> Result<Node, Error> {
-        let key = match spool.identity()? {
-            Some(who) if who.node == LOCAL => who.key,
-            _ => Secret::fresh()?,
+        let known = self.nodes().await?.into_iter().find(|n| n.id == LOCAL);
+        let who = match (spool.identity()?, known) {
+            (Some(mut who), Some(known)) if who.node == LOCAL => {
+                // A change of the key can have been cut off.
+                if let Some(next) = who.next.take_if(|next| next.digest() == known.key) {
+                    who.key = next;
+                    spool.identify(&who)?;
+                }
+                who
+            }
+            // Also if the ledger was lost. A new one counts from 1 again, and
+            // old reports must not pass for new ones.
+            _ => {
+                let who = Identity {
+                    hub: LOCAL.into(),
+                    node: LOCAL.into(),
+                    key: Secret::fresh()?,
+                    next: None,
+                };
+                spool.enter(&who)?;
+                who
+            }
         };
-        let who = Identity {
-            hub: LOCAL.into(),
-            node: LOCAL.into(),
-            key,
-            next: None,
-        };
-        spool.identify(&who)?;
         self.node_of(Command::Local {
             id: LOCAL.into(),
             name: LOCAL.into(),

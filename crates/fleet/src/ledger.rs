@@ -802,7 +802,10 @@ impl Desk<'_> {
             }
             Body::Finished { ok, result } => {
                 let (ok, result) = (*ok, result.clone());
-                if current {
+                // An earlier holder may still be at work, so this result must
+                // not close a stop that somebody asked for.
+                let open = job.stop_at.is_some() && job.loose().next().is_some();
+                if current && !open {
                     job.phase = if ok { Phase::Succeeded } else { Phase::Failed };
                     job.result = Some(result.clone());
                     let event = Event::Finished {
@@ -819,6 +822,9 @@ impl Desk<'_> {
                         ok,
                         result: result.clone(),
                     };
+                    if current {
+                        job.phase = Phase::Unknown;
+                    }
                     if job.late.len() < LATE {
                         job.late.push(late);
                     }

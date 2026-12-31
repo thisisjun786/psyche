@@ -20,20 +20,28 @@ const TABLES: &str = "
     CREATE TABLE IF NOT EXISTS identity (
         only_one INTEGER PRIMARY KEY CHECK (only_one = 1),
         hub TEXT NOT NULL, node TEXT NOT NULL,
-        key TEXT NOT NULL, next TEXT
+        key TEXT NOT NULL, next TEXT,
+        era INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE IF NOT EXISTS joining (
+        only_one INTEGER PRIMARY KEY CHECK (only_one = 1),
+        hub TEXT NOT NULL, invite TEXT NOT NULL, key TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS runs (
-        job TEXT NOT NULL, epoch INTEGER NOT NULL,
+        era INTEGER NOT NULL, job TEXT NOT NULL, epoch INTEGER NOT NULL,
         payload TEXT NOT NULL, trace TEXT NOT NULL DEFAULT 'null',
         reports INTEGER NOT NULL DEFAULT 0, ended INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (job, epoch)
+        PRIMARY KEY (era, job, epoch)
     );
     CREATE TABLE IF NOT EXISTS outbox (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        job TEXT NOT NULL, epoch INTEGER NOT NULL, n INTEGER NOT NULL,
+        era INTEGER NOT NULL, job TEXT NOT NULL, epoch INTEGER NOT NULL, n INTEGER NOT NULL,
         last INTEGER NOT NULL, body TEXT NOT NULL,
-        UNIQUE (job, epoch, n)
+        UNIQUE (era, job, epoch, n)
     );";
+/// Two hubs can give out the same job and epoch. Each time the machine joins, a
+/// new era begins, and only what belongs to it is shown to the hub.
+const NOW: &str = "era=(SELECT era FROM identity)";
 /// One request carries at most this much, or one report.
 const BATCH: usize = 2 << 20;
 
@@ -125,23 +133,63 @@ impl Spool {
             .map_err(failed)
     }
 
-    /// Replace the identity. Runs and reports stay: the machine still has to
-    /// end what it started, and a hub that did not hand it out ignores it.
+    /// Update what this machine is to the hub it already belongs to.
     ///
     /// # Errors
     /// Fails if the spool cannot be written.
     pub fn identify(&self, who: &Identity) -> Result<(), Error> {
-        self.db()
-            .execute(
-                "INSERT OR REPLACE INTO identity VALUES (1,?1,?2,?3,?4)",
-                params![
-                    who.hub,
-                    who.node,
-                    who.key.reveal(),
-                    who.next.as_ref().map(Secret::reveal)
-                ],
-            )
-            .map(drop)
+        self.write(who, 0)
+    }
+
+    /// Become a new member of a hub. Runs and reports of an earlier membership
+    /// stay on disk, but no hub hears of them any more. The worker ends such
+    /// runs when it starts.
+    ///
+    /// # Errors
+    /// Fails if the spool cannot be written.
+    pub fn enter(&self, who: &Identity) -> Result<(), Error> {
+        self.write(who, 1)
+    }
+
+    fn write(&self, who: &Identity, step: i64) -> Result<(), Error> {
+        let mut db = self.db();
+        let tx = db.transaction().map_err(failed)?;
+        tx.execute(
+            "INSERT INTO identity (only_one,hub,node,key,next) VALUES (1,?1,?2,?3,?4)
+             ON CONFLICT (only_one) DO UPDATE SET hub=excluded.hub, node=excluded.node,
+             key=excluded.key, next=excluded.next, era=era+?5",
+            params![
+                who.hub,
+                who.node,
+                who.key.reveal(),
+                who.next.as_ref().map(Secret::reveal),
+                step
+            ],
+        )
+        .map_err(failed)?;
+        if step > 0 {
+            tx.execute("DELETE FROM joining", []).map_err(failed)?;
+        }
+        tx.commit().map_err(failed)
+    }
+
+    /// The key to join with. The same invitation gets the same key until it was
+    /// answered. The present membership stays valid meanwhile.
+    ///
+    /// # Errors
+    /// Fails if the spool cannot be written.
+    pub fn joining(&self, hub: &str, invite: &str) -> Result<Secret, Error> {
+        let fresh = Secret::fresh()?;
+        let db = self.db();
+        db.execute(
+            "INSERT INTO joining VALUES (1,?1,?2,?3)
+             ON CONFLICT (only_one) DO UPDATE SET hub=excluded.hub, invite=excluded.invite,
+             key=excluded.key WHERE hub<>excluded.hub OR invite<>excluded.invite",
+            params![hub, invite, fresh.reveal()],
+        )
+        .map_err(failed)?;
+        db.query_row("SELECT key FROM joining", [], |row| row.get::<_, String>(0))
+            .map(|key| Secret::from_text(&key))
             .map_err(failed)
     }
 
@@ -153,7 +201,8 @@ impl Spool {
         let new = self
             .db()
             .execute(
-                "INSERT OR IGNORE INTO runs (job,epoch,payload) VALUES (?1,?2,?3)",
+                "INSERT OR IGNORE INTO runs (era,job,epoch,payload)
+                 SELECT era,?1,?2,?3 FROM identity",
                 params![offer.job, number(offer.epoch)?, text(&offer.payload)?],
             )
             .map_err(failed)?;
@@ -165,7 +214,7 @@ impl Spool {
     pub fn trace(&self, job: &str, epoch: u64, trace: &Value) -> Result<(), Error> {
         self.db()
             .execute(
-                "UPDATE runs SET trace=?3 WHERE job=?1 AND epoch=?2",
+                &format!("UPDATE runs SET trace=?3 WHERE job=?1 AND epoch=?2 AND {NOW}"),
                 params![job, number(epoch)?, text(trace)?],
             )
             .map(drop)
@@ -192,8 +241,10 @@ impl Spool {
         let tx = db.transaction().map_err(failed)?;
         let n: Option<i64> = tx
             .query_row(
-                "UPDATE runs SET reports=reports+1, ended=?3
-                 WHERE job=?1 AND epoch=?2 AND NOT ended RETURNING reports",
+                &format!(
+                    "UPDATE runs SET reports=reports+1, ended=?3
+                     WHERE job=?1 AND epoch=?2 AND NOT ended AND {NOW} RETURNING reports"
+                ),
                 params![job, epoch, body.last()],
                 |row| row.get(0),
             )
@@ -203,7 +254,8 @@ impl Spool {
             return Ok(false);
         };
         tx.execute(
-            "INSERT INTO outbox (job,epoch,n,last,body) VALUES (?1,?2,?3,?4,?5)",
+            "INSERT INTO outbox (era,job,epoch,n,last,body)
+             SELECT era,?1,?2,?3,?4,?5 FROM identity",
             params![job, epoch, n, body.last(), line],
         )
         .map_err(failed)?;
@@ -211,13 +263,38 @@ impl Spool {
         Ok(true)
     }
 
+    /// The runs that the present hub gave out.
+    ///
     /// # Errors
     /// Fails if the spool cannot be read.
     pub fn held(&self) -> Result<Vec<Left>, Error> {
+        self.runs(NOW)
+    }
+
+    /// Runs of earlier memberships that have not ended for certain.
+    ///
+    /// # Errors
+    /// Fails if the spool cannot be read.
+    pub fn strays(&self) -> Result<Vec<Left>, Error> {
+        self.runs(&format!("NOT ended AND NOT {NOW}"))
+    }
+
+    /// The strays have ended.
+    ///
+    /// # Errors
+    /// Fails if the spool cannot be written.
+    pub fn cleared(&self) -> Result<(), Error> {
+        self.db()
+            .execute(&format!("UPDATE runs SET ended=1 WHERE NOT {NOW}"), [])
+            .map(drop)
+            .map_err(failed)
+    }
+
+    fn runs(&self, which: &str) -> Result<Vec<Left>, Error> {
         let db = self.db();
-        let mut query = db
-            .prepare_cached("SELECT job,epoch,payload,trace,ended FROM runs ORDER BY rowid")
-            .map_err(failed)?;
+        let sql =
+            format!("SELECT job,epoch,payload,trace,ended FROM runs WHERE {which} ORDER BY rowid");
+        let mut query = db.prepare_cached(&sql).map_err(failed)?;
         let rows = query
             .query_map([], |row| {
                 Ok((
@@ -249,7 +326,9 @@ impl Spool {
     pub fn outbox(&self) -> Result<Vec<Report>, Error> {
         let db = self.db();
         let mut query = db
-            .prepare_cached("SELECT job,epoch,n,body FROM outbox ORDER BY seq LIMIT 64")
+            .prepare_cached(&format!(
+                "SELECT job,epoch,n,body FROM outbox WHERE {NOW} ORDER BY seq LIMIT 64"
+            ))
             .map_err(failed)?;
         let mut rows = query.query([]).map_err(failed)?;
         let mut size = 0;
@@ -279,13 +358,13 @@ impl Spool {
         let mut db = self.db();
         let tx = db.transaction().map_err(failed)?;
         tx.execute(
-            "DELETE FROM outbox WHERE job=?1 AND epoch=?2 AND n=?3",
+            &format!("DELETE FROM outbox WHERE job=?1 AND epoch=?2 AND n=?3 AND {NOW}"),
             params![report.job, epoch, n],
         )
         .map_err(failed)?;
         if report.body.last() {
             tx.execute(
-                "DELETE FROM runs WHERE job=?1 AND epoch=?2",
+                &format!("DELETE FROM runs WHERE job=?1 AND epoch=?2 AND {NOW}"),
                 params![report.job, epoch],
             )
             .map_err(failed)?;

@@ -10,7 +10,7 @@ use psys_fleet::{
     records::*,
     spool::{Left, Spool},
     sqlite::SqliteLedger,
-    worker::{Ended, Pace, Quit, Runner, Task, Worker, join},
+    worker::{Ended, LinkError, Pace, Quit, Runner, Task, Worker, join},
 };
 use serde_json::{Value, json};
 use std::{
@@ -618,4 +618,61 @@ async fn joining_again_after_a_lost_answer_gives_the_same_node() {
         json!(site.hub.nodes().await.unwrap()[0].id),
         json!(who.node)
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_that_changes_its_hub_ends_old_work_and_says_nothing_of_it() {
+    let (first, second) = (Site::new().await, Site::new().await);
+    let spool = Spool::open(&first.dir.path().join("box")).unwrap();
+    let enter = async |site: &Site| {
+        let hub = format!("http://{}", site.address);
+        let link = HttpLink::new(&hub).unwrap();
+        let token = site.hub.invite(None, Labels::new(), 10).await.unwrap();
+        join(&spool, &link, &hub, &token, "box").await.unwrap();
+        (hub, link, token)
+    };
+    enter(&first).await;
+    // One result that did not get through, and one run that was cut off.
+    let offer = |job: &str| Offer {
+        job: job.into(),
+        epoch: 1,
+        payload: json!({"argv": ["true"]}),
+    };
+    let result = Body::Finished {
+        ok: true,
+        result: json!("from the first hub"),
+    };
+    for job in ["build", "cut"] {
+        assert!(spool.take(&offer(job)).unwrap());
+    }
+    spool.push("build", 1, &result).unwrap();
+
+    // A refused invitation changes nothing.
+    let before = spool.identity().unwrap();
+    let hub = format!("http://{}", second.address);
+    let link = HttpLink::new(&hub).unwrap();
+    let mut token = second.hub.invite(None, Labels::new(), 10).await.unwrap();
+    token.secret = Secret::fresh().unwrap();
+    let refused = join(&spool, &link, &hub, &token, "box").await;
+    assert_eq!(refused, Err(LinkError::Refused(Refusal::Invite)));
+    assert_eq!(spool.identity().unwrap(), before);
+    assert_eq!(spool.outbox().unwrap().len(), 1);
+
+    let (_, link, _) = enter(&second).await;
+    assert!(spool.outbox().unwrap().is_empty() && spool.held().unwrap().is_empty());
+    assert_eq!(spool.strays().unwrap().len(), 1);
+    let count = second.dir.path().join("count");
+    let script = format!("echo run >> {}; echo second", count.display());
+    second.run("build", &script, None).await;
+    let (quit, asked) = watch::channel(false);
+    let runner = Arc::new(Processes::default());
+    let worker = Worker::new(spool, Arc::new(link), runner, 1, pace());
+    let work = tokio::spawn(worker.work(asked));
+    let job = second.wait_for("build", Shown::Succeeded).await;
+    assert_eq!(job.result.unwrap()["stdout"], "second\n");
+    assert_eq!((job.epoch, lines(&count)), (1, 1));
+    quit.send_replace(true);
+    assert_eq!(work.await.unwrap(), Ok(Quit::Asked));
+    let spool = Spool::open(&first.dir.path().join("box")).unwrap();
+    assert!(spool.strays().unwrap().is_empty());
 }

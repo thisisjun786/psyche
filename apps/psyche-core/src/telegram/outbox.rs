@@ -2,9 +2,14 @@
 //! Everything sent to one chat, in order. Telegram's limits and a lost
 //! connection only delay this task, never the conversation behind it.
 use super::{
-    api::{Bot, Error},
+    api::{Backoff, Bot, Error},
+    channel::Channel,
     route::Scope,
     text,
+};
+use psys_backend::{
+    channel::{Outbound, Sends},
+    delivery::Sent,
 };
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -103,13 +108,12 @@ impl Outbox {
         match out {
             Out::Say(markdown) => {
                 for part in text::chunks(&markdown, text::LIMIT) {
-                    self.post(&part, true, json!({})).await;
+                    self.post(&part, json!({})).await;
                 }
             }
             Out::Note(note) => {
                 for part in text::chunks(&note, text::LIMIT) {
-                    self.post(&part, false, json!({"disable_notification": true}))
-                        .await;
+                    self.note(part).await;
                 }
             }
             Out::Progress(Some(progress)) => {
@@ -148,15 +152,39 @@ impl Outbox {
         }
     }
 
-    /// Send one message and return its number. Text that Telegram cannot
+    /// Plain text through the shared messenger contract. The conversation is still
+    /// open here, so an unclear result is sent again: a note that appears twice is
+    /// better than a lost one. A message that must not repeat belongs in the ledger.
+    async fn note(&self, text: String) {
+        let channel = Channel(self.bot.clone());
+        let mut message = Outbound::text(self.scope.address(), text);
+        message.silent = true;
+        let mut pause = Backoff::default();
+        loop {
+            let wait = match channel.send("", &message).await {
+                Sent::Delivered(_) => return,
+                Sent::Refused {
+                    reason,
+                    retry_after_ms: None,
+                } => {
+                    self.bot.log(&format!("sendMessage: {reason}"));
+                    return;
+                }
+                Sent::Refused {
+                    retry_after_ms: Some(after),
+                    ..
+                } => Duration::from_millis(after).max(pause.longer()),
+                Sent::Unknown { .. } => pause.longer(),
+            };
+            tokio::time::sleep(wait).await;
+        }
+    }
+
+    /// Send one message in Markdown and return its number. Text that Telegram cannot
     /// format goes out as it is.
-    async fn post(&self, part: &str, markdown: bool, more: Value) -> Option<i64> {
+    async fn post(&self, part: &str, more: Value) -> Option<i64> {
         let more = with(more, json!({"link_preview_options": {"is_disabled": true}}));
-        let html = if markdown {
-            text::html(part)
-        } else {
-            String::new()
-        };
+        let html = text::html(part);
         if !html.is_empty() {
             let styled = with(more.clone(), json!({"text": html, "parse_mode": "HTML"}));
             let arguments = with(self.scope.place(), styled);
@@ -246,10 +274,10 @@ impl Outbox {
         let mut parts = text::chunks(&text, QUESTION);
         let Some(last) = parts.pop() else { return };
         for part in parts {
-            self.post(&part, true, json!({})).await;
+            self.post(&part, json!({})).await;
         }
         let keyboard = json!({"reply_markup": {"inline_keyboard": [buttons]}});
-        if let Some(id) = self.post(&last, true, keyboard).await {
+        if let Some(id) = self.post(&last, keyboard).await {
             self.questions.insert(token, (id, last));
         }
     }

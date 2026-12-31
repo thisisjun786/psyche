@@ -3,21 +3,21 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 70 items — 대담 필요 0 · 겉핥기 0 · 구현 중 21 · 구현 전 8 · 검증됨 41
+- **Totals:** 71 items — 대담 필요 0 · 겉핥기 0 · 구현 중 22 · 구현 전 7 · 검증됨 42
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 0 | 8 | 7 | 15 | 30 |
-| P1 | 0 | 11 | 0 | 26 | 37 |
+| P0 | 0 | 9 | 5 | 16 | 30 |
+| P1 | 0 | 11 | 1 | 26 | 38 |
 | P2 | 0 | 2 | 1 | 0 | 3 |
 
 ## Status by Milestone
 
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
-| 0.0.1 · First release | 41 / 67 | 26 | 프시케가 단독으로 실행되는 첫 버전 |
+| 0.0.1 · First release | 42 / 68 | 26 | 프시케가 단독으로 실행되는 첫 버전 |
 | 0.1.0 · Next | 0 / 0 | 0 | 0.0.1 다음에 나오는 버전 |
 | Later | 0 / 3 | 3 | 하고 싶지만 아직 버전을 정하지 않은 일 |
 | Rolling | 0 / 0 | 0 | 끝나는 시점 없이 계속하는 유지 관리 |
@@ -28,7 +28,7 @@
 
 호스트 층 피에리아에 있는 빈자리. 서비스가 자기 코어를 꽂아 쓰는 커넥터 규약과 안전 바닥선
 
-- **Live paths:** `crates/contract/`, `crates/outlets/`, `crates/permission/`, `crates/kit/`, `crates/second-core/`, `crates/psyche-system/`
+- **Live paths:** `crates/contract/`, `crates/outlets/`, `crates/permission/`, `crates/kit/`, `crates/backend/`, `crates/second-core/`, `crates/psyche-system/`, `crates/fleet/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -39,8 +39,8 @@
 | `core-slot/mit-shared-assembly-kit` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 공용 조립·프라이버시 차단 층 복원과 2호 코어 CI 실증 | 리나 코어나 외부 앱이 기본 앱을 복제하지 않고 공용 조립·차단 층만으로 7개 엔진을 수백 줄 안에 엮어 실행한다. |
 | `core-slot/inter-app-handoff` | P2 | 대담 완료 | `in_progress` | Later | 프시케 앱 간 에이전트 작업 핸드오프 | 한 컴퓨터에서 문서 앱이 표 계산을 다른 앱에 맡긴다. 필요한 표와 작업 목표만 건네고 받는 앱의 사용자가 승인해 코어가 수락하면 결과와 근거를 돌려받는다. |
 | `core-slot/product-opt-in-approval` | P2 | 대담 완료 | `planned` | Later | 제품이 직접 켜는 외부 발송 승인 | 어떤 제품은 메시지를 보내기 전에 받는 사람을 꼭 확인하고 싶다. 그 제품에서만 확인을 켜며, 같은 엔진을 쓰는 코딩 작업은 멈추지 않는다. |
-| `core-slot/multi-server-control-plane` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 중앙 허브와 바깥으로 접속하는 워커 서버 | 노트북 한 대로 쓰다가 빌드 서버를 초대해 붙인다. 일하던 서버가 끊기면 다른 서버가 이어받고, 뒤늦게 돌아온 옛 결과는 정식 기록이 되지 않는다. |
-| `core-slot/shared-backend-primitives` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 공용 시계·메신저 계약·원격 승인 전달 | 아침 보고를 정해진 시각에 깨우고 메신저로 한 번만 보낸다. 다른 서버의 에이전트가 승인을 물으면 사람의 화면까지 전하고 답을 돌려준다. |
+| `core-slot/multi-server-control-plane` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 중앙 허브와 바깥으로 접속하는 워커 서버 | 노트북 한 대로 쓰다가 빌드 서버를 초대해 붙인다. 일하던 서버가 끊기면 다른 서버가 이어받고, 뒤늦게 돌아온 옛 결과는 정식 기록이 되지 않는다. |
+| `core-slot/shared-backend-primitives` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공용 시계·메신저 계약·원격 승인 전달 | 아침 보고를 정해진 시각에 깨우고 메신저로 한 번만 보낸다. 다른 서버의 에이전트가 승인을 물으면 사람의 화면까지 전하고 답을 돌려준다. |
 | `core-slot/core-contract-five-parts` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 코어 계약 다섯 항목과 공용 부품 경계 | 코딩 도구를 만드는 사람이 규칙과 선호만 켜고 자문방 하나를 등록한다. 동반자 앱은 기분과 마을까지 켠다. 엔진 코드는 둘 다 같다. |
 
 ### 프시케 코어 (Psyche Core) — `module`
@@ -161,6 +161,7 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | `riya/multimodal-auxiliary-lanes` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | embed·rerank·decision·image 통합 레인 | 제품이 하나의 RIYA 로그인과 예산으로 회상을 임베딩·재정렬하고, 판정 모델에 묻고, 마스크를 씌운 이미지를 편집한다. |
 | `riya/product-neutral-ui-adapter` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 역할을 정하지 않는 공급자·모델 어댑터 | 한 제품은 모델 설정을 숨기고 모델을 고정한다. 다른 제품은 모두 보여 준다. 둘 다 같은 RIYA 어댑터를 수정 없이 쓴다. |
 | `riya/remote-worker-model-proxy` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 원격 워커를 위한 사설망 모델 중계 | 빌드 서버에는 로그인도 키도 없다. 그래도 그 서버의 에이전트는 사설망으로 허브에 물어 내 구독과 API 키로 답을 받고, 사용량은 허브 한 곳에 모인다. |
+| `riya/omp-pass-stencil-accessory` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | OMP Pass(Stencil Cloud) 선택 연동 · 장애 시 기본 경로로 계속 | 긴 빌드 기록에서 핵심 줄만 골라 읽던 중 Stencil 한도가 끝난다. 작업은 멈추지 않고 원래 방식으로 이어지고, 접힌 원문도 다시 볼 수 있다. |
 
 ### 횡단 개념 · 원칙 (Platform Pillars) — `pillar`
 
@@ -187,6 +188,7 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 ## Decisions & Open Gates
 
 - **[확인 필요] 2027-01-01 — LINA에 남은 프시케 소관 옛 결정 기록을 나중에 정리한다:** LINA의 0033·0034처럼 이제 프시케가 맡는 결정 기록은 대담이 끝난 뒤 LINA 총괄과 맞춰 정리한다.
+- **[정한 것] 2027-01-01 — OMP Pass는 0.0.1의 선택 기능이며 고장 나도 멈추지 않는다:** Stencil Cloud의 보조 4종(Jev·Gemini Decision 2·Spotlight·웹 검색)과 대화 LLM 3종(DeepSeek·GLM·Muse)을 키가 있을 때만 쓴다. 실패하면 기존 기본 경로로 잇는다. 핵심 엔진의 중단 원칙과 LINA의 Clef는 그대로다.
 - **[바뀐 결정] 2027-01-01 — 브랜드 v1.1 이름을 확정하고 구현을 연다 (A안):** 세계는 클로토, 행동은 라케시스, 기억은 아트로포스다. 피에리아는 호스트 층, 모이라이는 이 세 엔진의 묶음, 가이아는 므네모시네·라르낙스·리야의 묶음이다. 경계 정리와 이름 변경은 함께 한다. _(was: 크래들·피에리아·모이라이가 각각 세계·행동·기억 엔진이었고, 이름이 정해질 때까지 새 카드 네 장의 구현을 막았다.)_
 - **[정한 것] 2027-01-01 — 옛 결정 기록과 카드 주소는 옛 이름을 그대로 둔다:** 2026년 항목의 크래들·피에리아·모이라이는 지금의 클로토·라케시스·아트로포스다. `pieria/`·`moirai/`·`cradle/` 카드 주소도 연결이 끊기지 않게 그대로 둔다.
 - **[정한 것] 2027-01-01 — 코어 계약은 다섯 항목으로 확정한다:** 필수·선택 엔진, 에이전트 초기 설정, 켤 행동 축, 먼저 말 걸기 리듬, 공간 목록과 정책이다. 외부 행동 승인·즉시 중단·완료 판정과 엔진 간 읽기 중계는 코어가 맡는다.
@@ -196,7 +198,6 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 - **[정한 것] 2027-01-01 — 친해지면 말투부터 풀리고 호칭은 대화로 확인한다:** 반말·호칭 전환은 대화로 슬쩍 확인하는 것이 기본이다. 시스템으로 잠그지 않아 스스럼없는 성격은 먼저 바꿔도 되고, 사용자가 싫으면 말로 바로 고친다.
 - **[정한 것] 2027-01-01 — 엔진은 코어를 조립할 때 필수·선택으로 정한다:** 엔진을 붙이는 바깥 주체를 코어라고 부른다. 필수 엔진이 빠지거나 복구되지 않으면 땜빵 없이 바로 멈춘다. 켜고 끄는 스위치는 가상 월드만 예외다.
 - **[정한 것] 2027-01-01 — 기분과 친밀도는 말투에만 드러나고 업무에는 닿지 않는다:** 화면에 숫자로 보이지 않는다. 업무 판단·약속·작업 규칙·품질·기한에는 영향이 없어야 하며 `Rules`와 `Voice` 타입을 나눠 구조로 막는다.
-- **[바뀐 결정] 2027-01-01 — 클로토는 코어가 공간과 규칙을 꽂아 쓰는 멀티 공간 커널이다:** 공간마다 현실·가상 표시, 스위치, 철회와 놓친 시간 정책을 따로 둔다. 마을을 꺼도 업무 자문방은 그대로다. 같은 커널로 자문·관찰·창작을 돌린다. _(was: 마을 하나, 스위치 하나, 철회 규칙 하나로 고정된 가상 일상 엔진이었다.)_
 
 ---
 Run `design-map brief <id> --agent` for the full anti-shallow agent brief and `design-map check --check-doc` to verify sync.

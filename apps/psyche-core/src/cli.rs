@@ -62,6 +62,12 @@ Usage:
   psyche -h, --help                     Show this help, also after a command
   psyche -V, --version                  Show the version
 
+Give work to other computers (psyche fleet --help tells more):
+  psyche fleet serve|invite|nodes|assign|jobs|stop
+                                       Attach computers and queue programs for them
+  psyche worker join URL | psyche worker run
+                                       Join a hub and work for it
+
 PSYCHE_SEAT_POSTGRES selects the database: \"managed\" for the one Psyche runs, or
 the address of a local PostgreSQL server. Neither replaces the other on failure.
 Maintenance requires PSYCHE_RECOVERY. See the recovery guide in the Core README.
@@ -314,10 +320,10 @@ fn session_name(s: String) -> Result<String, &'static str> {
     Ok(s)
 }
 
-const COMMANDS: [&str; 26] = [
+const COMMANDS: [&str; 28] = [
     "chat", "run", "rpc", "t3", "telegram", "sessions", "resume", "fork", "cache", "login",
     "logout", "accounts", "key", "hub", "models", "start", "stop", "status", "migrate", "backup",
-    "verify", "restore", "update", "rollback", "world", "doctor",
+    "verify", "restore", "update", "rollback", "world", "doctor", "fleet", "worker",
 ];
 
 /// The help for a command line that asks for it. A person asks before anything
@@ -327,6 +333,11 @@ pub fn help(args: &[String]) -> Option<&'static str> {
     let (command, rest) = args.split_first()?;
     if command == "telegram" {
         return rest.iter().any(asks).then_some(crate::telegram::HELP);
+    }
+    if command == "fleet" || command == "worker" {
+        // What follows -- belongs to the program of a job.
+        let mut own = rest.iter().take_while(|arg| *arg != "--");
+        return (rest.is_empty() || own.any(asks)).then_some(crate::fleet::HELP);
     }
     if command == "hub" {
         return rest.iter().any(asks).then_some(crate::hub::HELP);

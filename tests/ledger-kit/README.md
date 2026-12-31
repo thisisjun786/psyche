@@ -49,7 +49,7 @@ bash tests/ledger-kit/check-h.sh "$H_DATA" "$H_OUTPUT"
 The launcher checks the inputs, then builds and runs each configuration
 in turn. Each database accepts connections over a
 private socket. The PostgreSQL seat and view share a database, with the
-journal in `psyche_seat` and the projection in `psyche_recall`.
+journal in `psyche_seat` and the projection in `psyche_atropos`.
 
 ### Fixture files
 

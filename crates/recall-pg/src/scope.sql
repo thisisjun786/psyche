@@ -7,6 +7,6 @@
              ELSE nullif(stop,'-9223372036854775808'::bigint)-1 END AS hi
     FROM effective e
 ), scoped AS NOT MATERIALIZED (
-    SELECT * FROM intervals WHERE ref NOT IN (SELECT psyche_recall.restricted($1,false))
+    SELECT * FROM intervals WHERE ref NOT IN (SELECT psyche_atropos.restricted($1,false))
       AND lo<=hi AND (NOT $4::boolean OR (lo<=$6::bigint AND hi>=$5::bigint))
 )

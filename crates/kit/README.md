@@ -27,6 +27,27 @@ The kit names no engine and depends on none, nor on a model gateway. The
 5. To close, call `Background::finish` first and `Live::close` second. A worker
    may still have to record its last failure.
 
+## Assemble a declared Core
+
+[`core::Assembled`](src/core.rs) takes the [`core` block](../contract/README.md#declare-a-core),
+the attached engines, the person's switches and the spaces that already exist.
+It returns a whole Core or a `Refused`. There is no reduced arrangement.
+
+1. Start a worker for each engine in `needed()` and for no other declared one.
+   `Background` then stops the whole run when one of them does not recover.
+2. Only Clotho can be left out, while all of its spaces are fiction and switched
+   off. Switching a village off changes nothing for memory, behavior or a real
+   space.
+3. Pass `parts()` and `initial(agent.initial())` to `psys_outlets::conduct`. It
+   returns `Rules` for judging work and `Voice` for speaking. Only `Rules` fit a
+   `WorkInput`, so a mood never reaches a judgment or a deadline.
+4. Send what is due through `psys_outlets::delivery`. Schedules and promises go
+   out as they are. Only a check-in is judged. Check `rhythm().allows(reason)`
+   before an engine speaks first for another reason.
+5. Commit `opened(space)` for each new space, and again when the declaration has
+   changed its `withdrawal`. Events have to follow the last one. A space never
+   changes its `reality`, and the ID of a forgotten one stays taken.
+
 ## Leave a detail out
 
 A person can say "my locker number is 5528, don't keep it". Call `late` and then
@@ -54,6 +75,7 @@ for the person go through [`Report`](src/lib.rs) and hold no conversation text.
 
 | Module | Use |
 | --- | --- |
+| [`core`](src/core.rs) | Settle which engines, behavior and spaces a declared Core runs. See [above](#assemble-a-declared-core) |
 | [`actions`](src/actions.rs) | Add an engine's tools, such as saving a memory, to the session's tools. The adapter checks each call against the journal first |
 | [`boundary`](src/boundary.rs) | Tell which calls of a coding session need the person. `hands::live_gate` with a `Workspace` runs coding work at once and asks before a wipe of the computer or a home folder and before engine actions. Without one it asks before every write, command and delegation |
 | [`code_mode`](src/code_mode.rs) | Let the model call its tools from a short program, off by default. See [Programs](#programs) |

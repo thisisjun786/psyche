@@ -48,8 +48,8 @@ cleanup() {
         wait "$writer" 2>/dev/null || true
     fi
     sql <<'SQL'
-DROP TRIGGER IF EXISTS w2_pause ON psyche_recall.marks;
-DROP FUNCTION IF EXISTS psyche_recall.w2_pause();
+DROP TRIGGER IF EXISTS w2_pause ON psyche_atropos.marks;
+DROP FUNCTION IF EXISTS psyche_atropos.w2_pause();
 SQL
 }
 trap cleanup EXIT
@@ -58,7 +58,7 @@ trap 'exit 130' INT TERM
 # The first apply commits normally. Only the second mark update in this
 # particular writer stops, after the line, claims and falls have been written.
 sql <<'SQL'
-CREATE OR REPLACE FUNCTION psyche_recall.w2_pause() RETURNS trigger
+CREATE OR REPLACE FUNCTION psyche_atropos.w2_pause() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.record % 6 = 0 AND NEW.record > 0
@@ -68,8 +68,8 @@ BEGIN
     RETURN NEW;
 END;
 $$;
-CREATE OR REPLACE TRIGGER w2_pause BEFORE UPDATE OF record, withdrawal ON psyche_recall.marks
-FOR EACH ROW EXECUTE FUNCTION psyche_recall.w2_pause();
+CREATE OR REPLACE TRIGGER w2_pause BEFORE UPDATE OF record, withdrawal ON psyche_atropos.marks
+FOR EACH ROW EXECUTE FUNCTION psyche_atropos.w2_pause();
 SQL
 
 for ((cycle=first; cycle<=last; cycle++)); do

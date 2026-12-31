@@ -228,7 +228,7 @@ async fn copies(pool: &Pool) -> [i64; 5] {
     let tables = db
         .query(
             "SELECT format('%I.%I',schemaname,tablename) FROM pg_catalog.pg_tables
-         WHERE schemaname='psyche_recall'",
+         WHERE schemaname='psyche_atropos'",
             &[],
         )
         .await

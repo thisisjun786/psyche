@@ -1356,7 +1356,7 @@ async fn unsupported_seat_history_stops_restore_before_import() {
 
 #[tokio::test]
 async fn rotation_only_prunes_verified_sets_and_keeps_foreign_directories() {
-    use psys_storage::recovery::Backups;
+    use psys_storage::{recovery::Backups, schema::PROJECTIONS};
     databases(|mut source, _, dir| async move {
         let (log, files, _) = seed(&mut source, &dir).await;
         let folder = dir.0.join("sets");
@@ -1381,14 +1381,21 @@ async fn rotation_only_prunes_verified_sets_and_keeps_foreign_directories() {
             .batch_execute("DROP TABLE app.unregistered")
             .await
             .unwrap();
-        // A recall view is derived data and never part of a backup.
-        source
-            .batch_execute(
-                "CREATE SCHEMA psyche_recall;
-                 CREATE TABLE psyche_recall.live_vectors (owner text) PARTITION BY HASH (owner);",
-            )
-            .await
-            .unwrap();
+        // The view of an engine is derived data and never part of a backup. The
+        // recall view also has a name from before its rename.
+        for schema in PROJECTIONS
+            .map(|p| p.schema)
+            .into_iter()
+            .chain(["psyche_recall"])
+        {
+            source
+                .batch_execute(&format!(
+                    "CREATE SCHEMA {schema};
+                     CREATE TABLE {schema}.live (owner text) PARTITION BY HASH (owner);",
+                ))
+                .await
+                .unwrap();
+        }
         let first = backups
             .run(&mut source, &files, false)
             .await

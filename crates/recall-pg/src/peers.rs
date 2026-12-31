@@ -7,8 +7,8 @@ use serde_json::json;
 // either session setting from an incoming peer entry.
 async fn scope(tx: &Transaction<'_>, owner: &str, observer: &str) -> Result<(), Unsure> {
     tx.query_one(
-        "SELECT set_config('psyche_recall.owner',$1,true),
-                set_config('psyche_recall.observer',$2,true)",
+        "SELECT set_config('psyche_atropos.owner',$1,true),
+                set_config('psyche_atropos.observer',$2,true)",
         &[&owner, &observer],
     )
     .await
@@ -30,7 +30,7 @@ impl PgView {
         let rows = tx
             .query(
                 "SELECT seq,to_jsonb(p) - ARRAY['owner','seq','sources']
-                 FROM psyche_recall.peer_entries p
+                 FROM psyche_atropos.peer_entries p
                  WHERE owner=$1 AND observer=$2 AND target=$3 ORDER BY seq",
                 &[&owner, &observer, &target],
             )
@@ -54,13 +54,13 @@ impl PgView {
         if row.get(2) {
             scope(&tx, &owner, identity.agent()).await?;
             tx.execute(
-                "DELETE FROM psyche_recall.peer_entries WHERE owner=$1",
+                "DELETE FROM psyche_atropos.peer_entries WHERE owner=$1",
                 &[&owner],
             )
             .await
             .map_err(unsure)?;
         }
-        tx.execute("DELETE FROM psyche_recall.marks WHERE owner=$1", &[&owner])
+        tx.execute("DELETE FROM psyche_atropos.marks WHERE owner=$1", &[&owner])
             .await
             .map_err(unsure)?;
         tx.commit().await.map_err(unsure)
@@ -100,13 +100,13 @@ pub(super) async fn reconcile(
         rows.push(json!({"seq":seq,"entry":entry,"sources":refs}));
     }
     tx.execute(
-        "INSERT INTO psyche_recall.peer_entries
+        "INSERT INTO psyche_atropos.peer_entries
                 (owner,seq,observer,target,kind,topic,text,confidence,learned_at,evidence,sources)
              SELECT $1,seq,entry->>'observer',entry->>'target',entry->>'kind',entry->>'topic',
                     entry->>'text',entry->>'confidence',(entry->>'learned_at')::bigint,
                     entry->'evidence',sources
              FROM jsonb_to_recordset($2) AS r(seq bigint,entry jsonb,sources jsonb[])
-             WHERE NOT psyche_recall.peer_lost($1,sources)
+             WHERE NOT psyche_atropos.peer_lost($1,sources)
              ON CONFLICT (owner,seq) DO NOTHING",
         &[&owner, &serde_json::Value::Array(rows)],
     )
@@ -118,8 +118,8 @@ pub(super) async fn reconcile(
 pub(super) async fn purge(tx: &Transaction<'_>, owner: &str, observer: &str) -> Result<(), Unsure> {
     scope(tx, owner, observer).await?;
     tx.execute(
-        "DELETE FROM psyche_recall.peer_entries
-         WHERE owner=$1 AND psyche_recall.peer_lost(owner,sources)",
+        "DELETE FROM psyche_atropos.peer_entries
+         WHERE owner=$1 AND psyche_atropos.peer_lost(owner,sources)",
         &[&owner],
     )
     .await

@@ -170,7 +170,19 @@ fn is_check(words: &[&str]) -> bool {
         "pytest" | "jest" | "vitest" | "tsc" | "eslint" | "ruff" | "mypy" | "ctest" | "rustc" => {
             true
         }
-        "python" | "python3" => matches!(args, ["-m", "pytest" | "unittest" | "mypy", ..]),
+        "python" | "python3" => {
+            matches!(
+                args,
+                [
+                    "-m",
+                    "pytest" | "unittest" | "mypy" | "http.server" | "uvicorn",
+                    ..
+                ]
+            ) || matches!(args, [script, "runserver", ..] if script.ends_with("manage.py"))
+        }
+        "flask" => names.next() == Some(&"run"),
+        "uvicorn" | "vite" => true,
+        "next" => names.next().is_some_and(|name| check(name)),
         "npx" => !args.is_empty() && is_check(args),
         "cargo" | "go" | "swift" => names.next().is_some_and(|name| check(name)),
         "npm" | "pnpm" | "yarn" | "bun" => {
@@ -246,6 +258,11 @@ fn a_local_test_or_build_may_run_again() {
         "make -j8 test",
         "make",
         "go test ./...",
+        "python3 -m http.server 8000",
+        "python manage.py runserver",
+        "flask run --port 5000",
+        "uvicorn app:api --reload",
+        "npx vite",
     ] {
         assert!(local_check(&shell(command)), "{command}");
     }

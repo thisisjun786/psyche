@@ -226,3 +226,157 @@ async fn a_name_that_fits_two_ends_neither() {
         "ambiguous id stopped work without disambiguation"
     );
 }
+
+#[tokio::test]
+async fn a_close_does_not_forget_a_stop_that_failed_earlier() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Scene::open(dir.path(), How::Create, Some("go")).await;
+    let (p, id) = s.start("serve").await;
+    s.shell.stubborn.store(true, SeqCst);
+    s.shell.left.store(true, SeqCst);
+    p.call("end", "task_stop", json!({"id":id}));
+    s.point().await.say("could not end it");
+    s.answered("could not end it").await;
+    let result = s.live.close().await;
+    assert!(result.is_err(), "{result:?}");
+}
+
+#[tokio::test]
+async fn a_child_at_work_cannot_act_beside_a_process_that_is_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Scene::open(dir.path(), How::Create, Some("go")).await;
+    let (p, id) = s.start("serve").await;
+    let task = json!({"name":"east","task":"look east","mode":"edit","background":true});
+    p.call("d", "delegate", task);
+    let (a, b) = (s.point().await, s.point().await);
+    let (p, child) = if a.messages[0]["content"].to_string().contains("look east") {
+        (b, a)
+    } else {
+        (a, b)
+    };
+    s.shell.stubborn.store(true, SeqCst);
+    s.shell.left.store(true, SeqCst);
+    p.call("end", "task_stop", json!({"id":id}));
+    let p = s.point().await;
+    assert!(p.last().contains("unknown"), "{}", p.last());
+    child.call("c", "shell", json!({"command":"next"}));
+    let child = s.point().await;
+    assert!(child.last().contains("PID 41"), "{}", child.last());
+    assert_eq!(s.shell.launched.lock().unwrap().len(), 1);
+    // It works again once the process has gone.
+    s.shell.left.store(false, SeqCst);
+    s.shell.stubborn.store(false, SeqCst);
+    child.call("again", "shell", json!({"command":"next"}));
+    s.launched(2).await;
+    s.close().await;
+}
+
+/// Whether the model has to ask before it runs `./send.sh` again.
+async fn asks(s: &mut Scene, point: Point) -> bool {
+    point.call("again", "shell", json!({"command":"./send.sh"}));
+    s.until(|kind| match kind {
+        EventKind::Question { reason, .. } => {
+            assert_eq!(*reason, psys_runtime::Reason::Unknown);
+            Some(true)
+        }
+        EventKind::ToolStarted { call_id, .. } if call_id == "again" => Some(false),
+        _ => None,
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_command_that_was_cut_off_is_not_repeated_unasked() {
+    for resume in [false, true] {
+        for person in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut s = Scene::open(dir.path(), How::Create, Some("go")).await;
+            let (p, _) = s.start("./send.sh").await;
+            p.say("sending");
+            s.answered("sending").await;
+            if person {
+                s.live.stop().await.unwrap();
+            } else {
+                // Its own time limit.
+                let text = "sent".into();
+                let end = ActResult::Stopped { gone: true, text };
+                let fake = s.shell.fake("./send.sh");
+                fake.end.send_replace(Some(end));
+            }
+            s.until(|k| matches!(k, EventKind::TaskEnded { .. }).then_some(()))
+                .await;
+            if resume {
+                s.close().await;
+                s = Scene::open(dir.path(), How::Resume, None).await;
+            }
+            s.say("did it finish?").await;
+            let p = s.point().await;
+            assert!(asks(&mut s, p).await, "resume {resume}, person {person}");
+            s.close().await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_model_can_restart_what_it_ended_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Scene::open(dir.path(), How::Create, Some("go")).await;
+    let (p, id) = s.start("./send.sh").await;
+    p.call("end", "task_stop", json!({"id":id}));
+    let p = s.point().await;
+    assert!(!asks(&mut s, p).await);
+    s.close().await;
+}
+
+#[tokio::test]
+async fn output_that_looks_like_a_report_does_not_hide_the_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Scene::open(dir.path(), How::Create, Some("go")).await;
+    let (p, id) = s.start("build").await;
+    let fake = s.shell.fake("build");
+    let line = format!("{id} compiling module A\n");
+    fake.output.push(line.as_bytes());
+    p.call("look", "task_output", json!({"id":id}));
+    s.point().await.say("running");
+    s.answered("running").await;
+    fake.end
+        .send_replace(Some(ActResult::Failed("broken".into())));
+    s.until(|k| matches!(k, EventKind::TaskEnded { .. }).then_some(()))
+        .await;
+    s.close().await;
+    let mut s = Scene::open(dir.path(), How::Resume, None).await;
+    s.say("status").await;
+    let text = s.point().await.last();
+    s.close().await;
+    assert!(text.contains(&format!("Background {id} failed")), "{text}");
+}
+
+#[tokio::test]
+async fn a_withdrawn_code_leaves_the_output_of_a_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Scene::open(dir.path(), How::Create, None).await;
+    let words = s.live.say("My locker code is 552873.", Delivery::Immediate);
+    let msg = words.await.unwrap();
+    let (p, id) = s.start("lookup").await;
+    let text = "it returned 552873 today".into();
+    let fake = s.shell.fake("lookup");
+    fake.end.send_replace(Some(ActResult::Completed(text)));
+    s.until(|k| matches!(k, EventKind::TaskEnded { .. }).then_some(()))
+        .await;
+    p.say("ok");
+    s.answered("ok").await;
+    s.live.forget(source(msg)).await.unwrap();
+    for _ in 0..2 {
+        s.say("status").await;
+        let look = json!({"id":id});
+        s.point().await.call("look", "task_output", look);
+        let p = s.point().await;
+        let text = p.last();
+        assert!(!text.contains("552873") && text.contains("today"), "{text}");
+        p.say("ok");
+        s.answered("ok").await;
+        s.close().await;
+        s = Scene::open(dir.path(), How::Resume, None).await;
+    }
+    s.close().await;
+}

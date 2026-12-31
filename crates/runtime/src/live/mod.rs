@@ -293,6 +293,8 @@ pub struct Icarus {
     /// The last one is the task it now works on.
     task_sources: Vec<Vec<psys_types::SourceRef>>,
     hands: Option<Arc<dyn Tools>>,
+    /// What may be left of the commands of a child's parent.
+    above: Option<workers::Left>,
 }
 impl Icarus {
     pub fn new(parts: Parts) -> Self {
@@ -310,6 +312,7 @@ impl Icarus {
             health,
             child: false,
             dedicated: false,
+            above: None,
             script: None,
             task_sources: Vec::new(),
             hands: parts.hands.clone(),

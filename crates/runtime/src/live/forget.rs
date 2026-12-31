@@ -112,6 +112,8 @@ impl Driver {
             return Ok(());
         }
         self.purged = self.withdrawn()?;
+        // The journal has the clean copy of every end.
+        self.tasks.reload();
         // Keep subscriber positions and approval decisions intact. Discard
         // transient previews, which can split a quote between deltas.
         let mut log = self.feed.log.lock().expect("event log");

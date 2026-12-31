@@ -89,6 +89,8 @@ struct Ask {
 #[derive(Clone, Debug)]
 struct End {
     how: Outcome,
+    /// The model ended it itself, so starting it again is no blind repeat.
+    asked: bool,
     text: String,
     after: Option<Duration>,
 }
@@ -103,6 +105,8 @@ struct Task {
     output: Output,
     started: Instant,
     stop: Cancel,
+    /// The model used the tool that ends it.
+    asked: Arc<AtomicBool>,
     end: watch::Sender<Option<End>>,
     /// Its worker has reported, even if the journal could not take it.
     collected: bool,
@@ -112,6 +116,8 @@ struct Task {
 
 pub(super) struct Tasks {
     list: Vec<Task>,
+    /// Launches whose end nobody could confirm when they were stopped.
+    unproven: Vec<Launched>,
     /// Whether `list` also holds what the journal says about earlier ones.
     loaded: bool,
     sender: mpsc::UnboundedSender<(usize, ActResult)>,
@@ -123,6 +129,7 @@ impl Default for Tasks {
         let (sender, ended) = mpsc::unbounded_channel();
         Self {
             list: vec![],
+            unproven: vec![],
             loaded: false,
             sender,
             ended,
@@ -162,6 +169,10 @@ fn name(how: Outcome) -> &'static str {
     known.expect("every outcome has a name").1
 }
 
+/// What the journal calls a command that a time limit, the person or the host
+/// ended.
+const CUT: &str = "cut";
+
 /// The command that this answer to its call or this report names.
 pub(super) fn named(text: &str) -> Option<&str> {
     let title = text.lines().next()?;
@@ -186,8 +197,13 @@ fn tail(text: &str, limit: usize) -> &str {
 }
 
 /// The journal's own line for the end of a background command.
-pub(super) fn end_mark(index: usize, how: Outcome, text: &str) -> String {
-    format!("background-end {index} {} {text}", name(how))
+pub(super) fn end_mark(index: usize, how: Outcome, asked: bool, text: &str) -> String {
+    let how = if how == Outcome::Cut && !asked {
+        CUT
+    } else {
+        name(how)
+    };
+    format!("background-end {index} {how} {text}")
 }
 
 impl Task {
@@ -277,19 +293,30 @@ impl Tasks {
         self.list.iter().any(|task| !task.collected)
     }
 
-    /// Whether this same command went on in the background and nobody saw how
-    /// it ended.
+    /// Whether this same command last went on in the background and was
+    /// interrupted there, so that nobody knows how far it came.
     pub(super) fn lost(&self, call: &Call) -> bool {
         let args = serde_json::from_str::<serde_json::Value>(&call.args).ok();
-        self.list.iter().any(|task| {
-            let unknown = matches!(&*task.end.borrow(), Some(end) if end.how == Outcome::Unknown);
-            unknown
-                && task.call.as_ref().is_some_and(|old| {
-                    old.tool == call.tool
-                        && (old.args == psys_record::MASKED_ARGUMENTS
-                            || risk::same_arguments(&call.tool, &old.args, args.as_ref()))
-                })
+        let same = self.list.iter().filter(|task| {
+            task.call.as_ref().is_some_and(|old| {
+                old.tool == call.tool
+                    && (old.args == psys_record::MASKED_ARGUMENTS
+                        || risk::same_arguments(&call.tool, &old.args, args.as_ref()))
+            })
+        });
+        same.max_by_key(|task| task.index).is_some_and(|task| {
+            task.end.borrow().as_ref().is_some_and(|end| match end.how {
+                Outcome::Unknown => true,
+                Outcome::Cut => !end.asked,
+                _ => false,
+            })
         })
+    }
+
+    /// Read again how each command ended, after the journal was rewritten.
+    pub(super) fn reload(&mut self) {
+        self.list.retain(|task| !task.collected);
+        self.loaded = false;
     }
 
     /// Cancelling this loses nothing.
@@ -309,6 +336,7 @@ impl Tasks {
             for task in self.list.iter().filter(|task| task.index == index) {
                 task.end.send_replace(Some(End {
                     how: Outcome::Unknown,
+                    asked: false,
                     text: String::new(),
                     after: None,
                 }));
@@ -343,14 +371,32 @@ impl Driver {
         }
         let items = self.session.items()?;
         let lines = self.session.read();
-        // Either a note or an answer of the tools below has said it.
+        // Either a note or an answer of the tools below has said it. Only the
+        // first line of an answer about one command is not its output.
+        let mut looks = std::collections::HashMap::new();
+        for item in items {
+            if let Entry::Answer { answer, .. } = &item.event {
+                for block in &answer.blocks {
+                    if let Block::Call { id, tool, args, .. } = block
+                        && serves(tool)
+                    {
+                        let all =
+                            serde_json::from_str::<Ask>(&args.0).is_ok_and(|ask| ask.id.is_none());
+                        looks.insert((item.run, id), if all { usize::MAX } else { 1 });
+                    }
+                }
+            }
+        }
         let told = |id: &str| {
             let (note, line) = (format!("Background {id} "), format!("{id} "));
             items.iter().any(|item| match &item.event {
                 Entry::Note(name, text) => name == NOTE && text.text.starts_with(&note),
-                Entry::ToolResult { text, .. } | Entry::LateTool { text, .. } => text
-                    .lines()
-                    .any(|text| text.starts_with(&line) && !text.contains("` is running for ")),
+                Entry::ToolResult { id, text, .. } | Entry::LateTool { id, text, .. } => {
+                    let titles = looks.get(&(item.run, id)).copied().unwrap_or_default();
+                    text.lines()
+                        .take(titles)
+                        .any(|text| text.starts_with(&line) && !text.contains("` is running for "))
+                }
                 _ => false,
             })
         };
@@ -359,13 +405,22 @@ impl Driver {
             let Ok(raw) = serde_json::from_str::<serde_json::Value>(&line.0) else {
                 continue;
             };
-            let Some((index, how, text)) = raw["note"].as_str().and_then(|note| {
+            let Some((index, how, asked, text)) = raw["note"].as_str().and_then(|note| {
                 let mut parts = note.strip_prefix("background-end ")?.splitn(3, ' ');
                 let index: usize = parts.next()?.parse().ok()?;
                 let how = parts.next()?;
                 let known = OUTCOMES.iter().find(|(_, name)| *name == how);
-                let how = known.map_or(Outcome::Unknown, |(how, _)| *how);
-                Some((index, how, parts.next().unwrap_or_default().to_owned()))
+                let (how, asked) = match known {
+                    None if how == CUT => (Outcome::Cut, false),
+                    None => (Outcome::Unknown, false),
+                    Some((how, _)) => (*how, *how == Outcome::Cut),
+                };
+                Some((
+                    index,
+                    how,
+                    asked,
+                    parts.next().unwrap_or_default().to_owned(),
+                ))
             }) else {
                 continue;
             };
@@ -390,8 +445,10 @@ impl Driver {
                 output: Output::default(),
                 started: Instant::now(),
                 stop: Cancel::default(),
+                asked: Arc::default(),
                 end: watch::channel(Some(End {
                     how,
+                    asked,
                     text,
                     after: None,
                 }))
@@ -424,6 +481,7 @@ impl Driver {
             output: worker.output().unwrap_or_default(),
             started: Instant::now(),
             stop: Cancel::default(),
+            asked: Arc::default(),
             end: watch::channel(None).0,
             collected: false,
             told: Arc::default(),
@@ -486,11 +544,17 @@ impl Driver {
             gone = workers
                 .account(&mut self.session, index, &task.receipt)
                 .await?;
+            if !gone {
+                self.tasks.unproven.push(task.receipt.clone());
+            }
         }
         let text = tail(&text, SAVED).to_owned();
-        self.session.note(&end_mark(index, how, &text)).await?;
+        let asked = task.asked.load(Ordering::Acquire);
+        let mark = end_mark(index, how, asked, &text);
+        self.session.note(&mark).await?;
         task.end.send_replace(Some(End {
             how,
+            asked,
             text,
             after: Some(task.started.elapsed()),
         }));
@@ -510,6 +574,19 @@ impl Driver {
             gone &= self.task_ended(index, result).await?;
         }
         Ok(gone)
+    }
+
+    /// Whether a stop that failed earlier has succeeded by now.
+    pub(super) async fn tasks_gone(&self) -> bool {
+        let Some(workers) = &self.workers else {
+            return true;
+        };
+        for receipt in &self.tasks.unproven {
+            if !workers.gone(&receipt.identity).await {
+                return false;
+            }
+        }
+        true
     }
 
     /// The host's rules can change between runs, for example to plan mode.
@@ -638,6 +715,10 @@ impl Driver {
         let wait = Duration::from_secs(ask.wait.unwrap_or_default());
         if let Some(task) = self.tasks.list.iter().find(|task| task.id() == id).cloned() {
             if stop {
+                // Whatever has already ended it was not the model.
+                if !task.stop.is_cancelled() {
+                    task.asked.store(true, Ordering::Release);
+                }
                 task.stop.cancel();
             }
             let workers = self

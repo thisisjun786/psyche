@@ -406,7 +406,7 @@ async fn workers_reuse_one_index_from_launch_to_recovery() {
     ])
     .await;
     let fake = Arc::new(Fake::default());
-    let mut workers = Workers::new(fake.clone());
+    let mut workers = Workers::new(fake.clone(), None);
 
     // The park settled the second launch, but not the watched survivor.
     let left = settle(&mut session, &[], Some(&mut workers), false).await;
@@ -422,7 +422,7 @@ async fn workers_reuse_one_index_from_launch_to_recovery() {
         .unwrap();
     assert_eq!(last(&session)["note"], format!("survivor {index}"));
     assert!(workers.uncertain.is_empty());
-    assert_eq!(workers.descendants.len(), 2);
+    assert_eq!(workers.left.receipts().len(), 2);
     // The mark written by the guard itself is read by the next query.
     assert_eq!(workers.launches.scanned, index + 1);
 
@@ -459,7 +459,7 @@ async fn damage_repeats_at_its_line_before_any_adapter_call() {
     ])
     .await;
     let fake = Arc::new(Fake::default());
-    let mut workers = Workers::new(fake.clone());
+    let mut workers = Workers::new(fake.clone(), None);
     for _ in 0..2 {
         let reconciled = workers.reconcile(&session, &[act(1)]).await;
         assert_eq!(reconciled, Err(damaged(2)));
@@ -474,7 +474,7 @@ async fn damage_repeats_at_its_line_before_any_adapter_call() {
 
     // Only recovery reads survivor marks.
     let (_, mut session) = open(vec![note("session", 2, "survivor x")]).await;
-    let mut workers = Workers::new(fake.clone());
+    let mut workers = Workers::new(fake.clone(), None);
     for _ in 0..2 {
         assert_eq!(workers.reconcile(&session, &[act(1)]).await, Ok(true));
         let settled = settle(&mut session, &[], Some(&mut workers), false).await;

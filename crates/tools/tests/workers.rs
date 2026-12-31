@@ -1150,8 +1150,9 @@ fn quiet(session: &Session, command: &str, limit: u64) -> (String, bool) {
 #[test]
 fn a_command_without_any_sign_of_life_ends_with_a_reason() {
     let session = Session::new();
-    // Nobody ever writes to this pipe.
-    let (text, cut) = quiet(&session, "echo begin; mkfifo gate; cat gate", 400);
+    // Only the reader itself could write to this pipe.
+    let command = "echo begin; python3 -c 'import os; r, w = os.pipe(); os.read(r, 1)'";
+    let (text, cut) = quiet(&session, command, 400);
     assert!(cut, "{text}");
     assert!(
         text.contains("command produced no output for 0 s and may be waiting for input"),
@@ -1162,40 +1163,60 @@ fn a_command_without_any_sign_of_life_ends_with_a_reason() {
 
 #[test]
 fn quiet_work_is_not_a_stuck_command() {
-    let session = Session::new();
-    fs::write(session.0.join("held"), "").unwrap();
-    fs::write(session.0.join("log"), "").unwrap();
-    let held = fs::File::open(session.0.join("held")).unwrap();
-    held.lock().unwrap();
+    let commands = [
+        // Another build tells through a named pipe that it is ready.
+        "cat ready",
+        "python3 -c 'import os, signal\nsignal.signal(signal.SIGALRM, lambda *_: exit(print(\"end\")))\nr, w = os.pipe(); signal.setitimer(signal.ITIMER_REAL, 1.5); os.read(r, 1)'",
+        "sleep 1.5; echo end",
+        "python3 -c 'import time; time.sleep(1.5)'; echo end",
+        "python3 -c 'import threading, time\nt = threading.Thread(target=time.sleep, args=(1.5,)); t.start(); t.join()'; echo end",
+        "python3 -c 'import threading; threading.Event().wait(1.5)'; echo end",
+        // Following a file until another program writes to it.
+        "tail -n0 -f log | head -n1",
+        // A busy compiler prints nothing.
+        "python3 -c 'import time\nend = time.time() + 1.5\nwhile time.time() < end: pass'; echo end",
+        // Another program holds the lock for now.
+        "python3 -c 'import fcntl\nfcntl.flock(open(\"held\"), fcntl.LOCK_EX)'; echo end",
+        // A slow server answers in the end.
+        "python3 -c 'import socket, threading, time\na, b = socket.socketpair()\nthreading.Timer(1.5, lambda: a.send(b\"x\")).start()\nb.recv(1)'; echo end",
+    ];
     std::thread::scope(|scope| {
-        scope.spawn(|| {
+        for command in commands {
+            scope.spawn(move || quiet_work(command));
+        }
+    });
+}
+
+/// Run it while the rest of the world moves on after a second and a half.
+fn quiet_work(command: &str) {
+    let session = Session::new();
+    let place = |name: &str| session.0.join(name);
+    fs::write(place("held"), "").unwrap();
+    fs::write(place("log"), "").unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(place("ready"))
+        .status();
+    assert!(made.unwrap().success());
+    let held = fs::File::open(place("held")).unwrap();
+    held.lock().unwrap();
+    let options = |write: &mut fs::OpenOptions, name| write.open(place(name)).unwrap();
+    // Opened for both, the pipe never waits for its reader.
+    let mut ready = options(fs::File::options().read(true).write(true), "ready");
+    let mut log = options(fs::File::options().append(true), "log");
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
             std::thread::sleep(Duration::from_millis(1500));
             held.unlock().unwrap();
-        });
-        scope.spawn(|| {
-            let mut log = fs::File::options().append(true).open(session.0.join("log"));
-            for _ in 0..80 {
+            writeln!(ready, "end").unwrap();
+            // A follower only notices that nobody reads it when it writes again.
+            // This also keeps the pipe until its reader has had the line.
+            for _ in 0..10 {
+                writeln!(log, "end").unwrap();
                 std::thread::sleep(Duration::from_millis(100));
-                writeln!(log.as_mut().unwrap(), "end").unwrap();
             }
         });
-        for command in [
-            "sleep 1.5; echo end",
-            "python3 -c 'import time; time.sleep(1.5)'; echo end",
-            "python3 -c 'import threading, time\nt = threading.Thread(target=time.sleep, args=(1.5,)); t.start(); t.join()'; echo end",
-            "python3 -c 'import threading; threading.Event().wait(1.5)'; echo end",
-            // Following a file until another program writes to it.
-            "tail -n0 -f log | head -n1",
-            // A busy compiler prints nothing.
-            "python3 -c 'import time\nend = time.time() + 1.5\nwhile time.time() < end: pass'; echo end",
-            // Another program holds the lock for now.
-            "python3 -c 'import fcntl\nfcntl.flock(open(\"held\"), fcntl.LOCK_EX)'; echo end",
-            // A slow server answers in the end.
-            "python3 -c 'import socket, threading, time\na, b = socket.socketpair()\nthreading.Timer(1.5, lambda: a.send(b\"x\")).start()\nb.recv(1)'; echo end",
-        ] {
-            let (text, cut) = quiet(&session, command, 400);
-            assert!(!cut && text == "end\n", "{command}: {text}");
-        }
+        let (text, cut) = quiet(&session, command, 400);
+        assert!(!cut && text == "end\n", "{command}: {text}");
     });
 }
 

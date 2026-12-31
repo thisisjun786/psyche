@@ -144,6 +144,7 @@ mod platform {
     use std::fs;
     use std::io;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::fs::FileTypeExt;
     use std::time::{Duration, Instant};
 
     #[derive(Debug, PartialEq)]
@@ -627,24 +628,45 @@ mod platform {
         ))
     }
 
-    /// Whether every thread sleeps until a pipe or a terminal gives it input,
-    /// or until its own child ends. Anything else may go on by itself, such as
-    /// a timer, a lock or a reply. So may a wait that the system hides.
+    /// Whether every thread sleeps until a pipe of this command or a terminal
+    /// gives it input, or until its own child ends. Anything else may go on by
+    /// itself, such as a timer, a lock or a reply. So may a wait that the
+    /// system hides.
     fn starves(pid: u32) -> io::Result<bool> {
-        const INPUT: &[&str] = &[
-            "pipe_read",
-            "pipe_wait_readable",
-            "wait_for_partner",
-            "n_tty_read",
-        ];
+        const PIPE: &[&str] = &["pipe_read", "pipe_wait_readable"];
+        let mut piped = false;
         for thread in fs::read_dir(format!("/proc/{pid}/task"))? {
             let place = fs::read_to_string(thread?.path().join("wchan"))?;
+            let pipe = PIPE.iter().any(|wait| place.contains(wait));
+            piped |= pipe;
             // `futex_do_wait` is another matter.
-            if place != "do_wait" && !INPUT.iter().any(|input| place.contains(input)) {
+            if place != "do_wait" && !pipe && !place.contains("n_tty_read") {
                 return Ok(false);
             }
         }
-        Ok(true)
+        Ok(!piped || !hears_others(pid)?)
+    }
+
+    /// Whether a wait for a pipe can end without the command itself: any
+    /// program can write to a pipe that has a name, and an alarm can interrupt.
+    fn hears_others(pid: u32) -> io::Result<bool> {
+        for file in fs::read_dir(format!("/proc/{pid}/fd"))? {
+            let file = file?.path();
+            if fs::metadata(&file)?.file_type().is_fifo()
+                && !fs::read_link(&file)?.to_string_lossy().starts_with("pipe:")
+            {
+                return Ok(true);
+            }
+        }
+        handles(pid, "SigCgt:", libc::SIGALRM)
+    }
+
+    /// Whether a mask in the status of this process has the signal.
+    fn handles(pid: u32, mask: &str, signal: i32) -> io::Result<bool> {
+        let status = fs::read_to_string(format!("/proc/{pid}/status"))?;
+        let mask = status.lines().find_map(|line| line.strip_prefix(mask));
+        let mask = mask.and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok());
+        Ok(mask.ok_or_else(malformed)? & (1 << (signal - 1)) != 0)
     }
 
     // Only the single-threaded subreaper may consume these statuses. ECHILD
@@ -671,13 +693,7 @@ mod platform {
 
     // A failed read only means the process still counts as attached.
     fn ignores_hangup(pid: u32) -> bool {
-        fs::read_to_string(format!("/proc/{pid}/status")).is_ok_and(|status| {
-            status
-                .lines()
-                .find_map(|line| line.strip_prefix("SigIgn:"))
-                .and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok())
-                .is_some_and(|mask| mask & (1 << (libc::SIGHUP - 1)) != 0)
-        })
+        handles(pid, "SigIgn:", libc::SIGHUP).unwrap_or(false)
     }
 
     pub(super) fn cleanup(

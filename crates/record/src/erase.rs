@@ -323,8 +323,11 @@ impl Copies {
                     Some((how, output)) if kind == "background-end " => (format!("{how} "), output),
                     _ => (String::new(), rest),
                 };
-                let mut text = output.to_owned();
-                if self.redact(&mut text) {
+                // It is the output of a tool, so a code counts here as well.
+                let spans = self.result_spans(output);
+                if !spans.is_empty() {
+                    let mut text = output.to_owned();
+                    self.replace(&mut text, &spans);
                     *note = format!("{kind}{id} {how}{text}");
                 }
                 return;

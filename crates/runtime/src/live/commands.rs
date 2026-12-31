@@ -173,7 +173,7 @@ impl Driver {
                 respond(r, Ok(if taken { Status::Taken } else { Status::Late }))?;
             }
             Command::Close => {
-                let gone = self.stop_tasks().await?;
+                let gone = self.stop_tasks().await? && self.tasks_gone().await;
                 if !self.cut().await? || !gone {
                     return Err(Error::Failure("worker termination unconfirmed".into()));
                 }

@@ -351,7 +351,7 @@ impl Driver {
                     let (ready, opened) = oneshot::channel();
                     let reopening = job.reopening;
                     job.ready = reopening.then_some(ready);
-                    self.children.launch(self.app.clone(), job);
+                    self.launch_child(job);
                     if reopening && opened.await == Ok(true) {
                         while self.children.running.contains(&a.id) {
                             let done = self.children.next().await?;

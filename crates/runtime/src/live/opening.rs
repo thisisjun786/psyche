@@ -268,7 +268,10 @@ impl Driver {
         } else {
             0
         };
-        let workers = app.hands.clone().map(Workers::new);
+        let workers = app
+            .hands
+            .clone()
+            .map(|tools| Workers::new(tools, app.above.clone()));
         let mut d = Self {
             app,
             session,

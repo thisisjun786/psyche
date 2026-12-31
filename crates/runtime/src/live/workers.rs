@@ -8,7 +8,7 @@ use psys_types::{Act, ActResult, Entry, Item, Json, RunId, SessionKey, events::E
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     future::pending,
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 use tokio::{sync::oneshot, task::JoinHandle};
 
@@ -78,36 +78,36 @@ struct Worker {
     task: JoinHandle<ActResult>,
 }
 
-pub(super) struct Workers {
+/// Commands that lost their worker and may still run. A child shares the list
+/// of its parent.
+#[derive(Clone)]
+pub(super) struct Left {
     tools: Arc<dyn Tools>,
-    queue: VecDeque<Worker>,
-    stopped: Vec<(Option<Identity>, Act, ActResult)>,
-    uncertain: Vec<Identity>,
-    descendants: Vec<Launched>,
-    launches: LaunchIndex,
+    receipts: Arc<Mutex<Vec<Launched>>>,
 }
 
-impl Workers {
-    pub(super) fn unconfirmed(&self) -> bool {
-        !self.uncertain.is_empty() || !self.descendants.is_empty()
-    }
-
-    pub(super) fn new(tools: Arc<dyn Tools>) -> Self {
+impl Left {
+    fn new(tools: Arc<dyn Tools>) -> Self {
         Self {
             tools,
-            queue: VecDeque::new(),
-            stopped: Vec::new(),
-            uncertain: Vec::new(),
-            descendants: Vec::new(),
-            launches: LaunchIndex::default(),
+            receipts: Arc::default(),
         }
+    }
+
+    fn receipts(&self) -> Vec<Launched> {
+        self.receipts.lock().expect("commands left").clone()
+    }
+
+    fn push(&self, receipt: Launched) {
+        self.receipts.lock().expect("commands left").push(receipt);
     }
 
     // These trees have lost their worker. Never signal a PID from a listing.
     // Ask the adapter about the original launch again on every attempt.
-    pub(super) async fn objection(&mut self) -> Option<String> {
+    async fn objection(&self) -> Option<String> {
+        let receipts = self.receipts();
         let mut left = Vec::new();
-        for receipt in &self.descendants {
+        for receipt in &receipts {
             let Some(processes) = self.tools.survivors(&receipt.identity).await else {
                 if stop_survivor(&*self.tools, &receipt.identity).await {
                     continue;
@@ -119,13 +119,55 @@ impl Workers {
             }
         }
         if left.is_empty() {
-            self.descendants.clear();
+            // Another session can have added one meanwhile.
+            let mut now = self.receipts.lock().expect("commands left");
+            now.retain(|receipt| !receipts.iter().any(|old| old.identity == receipt.identity));
             return None;
         }
         Some(format!(
             "Outward actions are blocked until the following processes exit: {}.",
             left.join(", ")
         ))
+    }
+}
+
+pub(super) struct Workers {
+    tools: Arc<dyn Tools>,
+    queue: VecDeque<Worker>,
+    stopped: Vec<(Option<Identity>, Act, ActResult)>,
+    uncertain: Vec<Identity>,
+    left: Left,
+    /// What is left of the parent's commands holds back a child as well.
+    above: Option<Left>,
+    launches: LaunchIndex,
+}
+
+impl Workers {
+    pub(super) fn unconfirmed(&self) -> bool {
+        !self.uncertain.is_empty() || !self.left.receipts().is_empty()
+    }
+
+    pub(super) fn new(tools: Arc<dyn Tools>, above: Option<Left>) -> Self {
+        Self {
+            left: Left::new(tools.clone()),
+            above,
+            tools,
+            queue: VecDeque::new(),
+            stopped: Vec::new(),
+            uncertain: Vec::new(),
+            launches: LaunchIndex::default(),
+        }
+    }
+
+    pub(super) fn left(&self) -> Left {
+        self.left.clone()
+    }
+
+    pub(super) async fn objection(&self) -> Option<String> {
+        match (self.left.objection().await, &self.above) {
+            (None, Some(above)) => above.objection().await,
+            (own, _) => own,
+        }
     }
 
     pub(super) async fn launch<S: Store>(
@@ -194,6 +236,10 @@ impl Workers {
             stop: Some(stop),
             task,
         });
+    }
+
+    pub(super) async fn gone(&self, identity: &Identity) -> bool {
+        stop_survivor(&*self.tools, identity).await
     }
 
     /// A background command ended without proof. Look for what is left of it,
@@ -271,7 +317,7 @@ impl Workers {
     ) -> Result<(), super::Error> {
         let marker = format!("survivor {index}");
         session.note(&marker).await?;
-        self.descendants.push(receipt);
+        self.left.push(receipt);
         Ok(())
     }
 
@@ -407,9 +453,9 @@ pub(super) async fn settle(
             if !gone && !tracked {
                 worker.watch(session, index, receipt.clone()).await?;
             } else if !gone {
-                worker.descendants.push(receipt.clone());
+                worker.left.push(receipt.clone());
             }
-            let mark = super::tasks::end_mark(index, psys_types::How::Unknown, &text);
+            let mark = super::tasks::end_mark(index, psys_types::How::Unknown, false, &text);
             session.note(&mark).await?;
             if !gone {
                 left.push(receipt);
@@ -435,7 +481,7 @@ pub(super) async fn settle(
             // Keep the original receipt index until the whole tree is gone.
             worker.watch(session, index, receipt.clone()).await?;
         } else {
-            worker.descendants.push(receipt.clone());
+            worker.left.push(receipt.clone());
         }
         left.push(receipt);
     }

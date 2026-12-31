@@ -604,8 +604,13 @@ impl Answer<'_> {
             if let Some(raw) = self.frames.ready.pop_front() {
                 match serde_json::from_str(&raw) {
                     Ok(event) => self.hear(event),
-                    // A newer hub may say more. What matters is the receipt.
-                    Err(_) => continue,
+                    // It may have been part of the answer. Without it even a
+                    // completed receipt confirms nothing.
+                    Err(_) => {
+                        self.end = None;
+                        self.began = true;
+                        self.settle().await;
+                    }
                 }
                 continue;
             }

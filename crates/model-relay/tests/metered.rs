@@ -13,7 +13,7 @@ use psys_outlets::{
 use std::{path::Path, sync::Arc, time::Duration};
 use support::*;
 use tokio::{
-    io::copy_bidirectional,
+    io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional},
     net::{TcpListener, TcpStream},
     sync::Notify,
 };
@@ -636,5 +636,50 @@ async fn a_lan_needs_tls_and_a_worker_trusts_the_named_authority_only() {
     connection.authority = Some(files.chain.clone());
     let worker = Worker::connect(connection, "talk").await;
     assert_eq!(worker.ask().await.1, Ok(Stop::Done));
+    hub.stop().await;
+}
+
+/// A hub whose answer has a piece that this worker cannot read.
+#[tokio::test]
+async fn an_unreadable_piece_never_ends_as_a_whole_answer() {
+    let home = tempfile::tempdir().unwrap();
+    let provider = Provider::start(vec![answer(12, 5)]).await;
+    let hub = Hub::start(
+        home.path(),
+        vec![provider.route("research")],
+        Limits::default(),
+    )
+    .await;
+    let issued = hub.issue(grant("build", &["research"]));
+    let target = hub.url.strip_prefix("http://").unwrap().to_owned();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((near, _)) = listener.accept().await {
+            let far = TcpStream::connect(&target).await.unwrap();
+            tokio::spawn(async move {
+                let ((mut ask, mut tell), (mut hear, mut send)) =
+                    (near.into_split(), far.into_split());
+                tokio::spawn(async move { tokio::io::copy(&mut ask, &mut send).await });
+                let mut part = vec![0; 65_536];
+                while let Ok(n @ 1..) = hear.read(&mut part).await {
+                    // The same length keeps the HTTP framing valid.
+                    let text =
+                        String::from_utf8_lossy(&part[..n]).replace("\"piece\"", "\"novel\"");
+                    tell.write_all(text.as_bytes()).await.unwrap();
+                }
+            });
+        }
+    });
+    let connection = HubConnection {
+        url,
+        ..hub.connection(&issued.token)
+    };
+    let worker = Worker::connect(connection, "talk").await;
+    let (_, end) = worker.ask().await;
+    let error = end.unwrap_err();
+    let shown = worker.gateway.diagnostic(&error).unwrap();
+    assert!(shown.text.contains("outcome is unknown"), "{error:?}");
+    assert_eq!(provider.asked(), 1);
     hub.stop().await;
 }

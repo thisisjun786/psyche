@@ -29,8 +29,9 @@ of its life, at most 168 hours. A request that carries a browser's `Origin` is r
 Expiry stops new requests and lets a running answer finish. Revoking also ends the
 running ones, at once in this process and within a second from another.
 
-Before sending, a request reserves half its bytes plus its largest answer from the
-budget. The receipt settles that to the reported use. If the use is unknown, as
+Before sending, a request reserves half its bytes, 5000 tokens for each picture and
+its largest answer from the budget. A denser prompt can pass the budget once, and the
+next request is then refused. The receipt settles that to the reported use. If the use is unknown, as
 after a lost connection, the whole reservation stays spent.
 
 ## Where it listens

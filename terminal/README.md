@@ -79,7 +79,7 @@ keeps what you typed. `/resume`, `/skill`, `/effort`, `/plan`, `/map`,
 | `/compact [NOTE]` | Have the model summarize the earlier messages before it answers the next one. |
 | `/shorten TEXT` | Replace the earlier messages with your own summary. |
 | `/model [NAME]`, `/effort [LEVEL]` | Show or change them for the next answers. A new model starts with its default effort. |
-| `/accounts [pin\|unpin\|order ...]` | Show sign-ins and stored keys, or choose which account comes first. |
+| `/accounts [pin\|unpin\|order ...]` | Show sign-ins and stored keys, or choose which account comes first. After `order`, put a label with spaces in quotes. |
 | `/login PROVIDER [ACCOUNT]` | Sign in beside the conversation. The link or code appears only on this screen. |
 | `/logout PROVIDER [ACCOUNT]` | Sign out. `key:NAME` deletes a stored key. |
 

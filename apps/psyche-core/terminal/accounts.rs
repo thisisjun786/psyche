@@ -55,15 +55,53 @@ pub fn sheet(lines: &str) -> Vec<Entry> {
 }
 
 /// The words after `/login` or `/logout`: a provider, then a label that can
-/// hold spaces.
+/// hold spaces, in quotes or not.
 pub fn named(args: &str) -> Vec<String> {
-    let mut words = args.splitn(2, char::is_whitespace);
+    let args = args.trim();
+    let (provider, label) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
+    let label = label.trim();
+    let label = match quoted(label) {
+        Some((inner, "")) => inner,
+        _ => label,
+    };
+    let words = [provider, label].into_iter();
     words
-        .by_ref()
-        .map(str::trim)
         .filter(|word| !word.is_empty())
         .map(Into::into)
         .collect()
+}
+
+/// The words after `/accounts`. `pin` takes one label, so its spaces are clear.
+/// `order` takes several, so a label with spaces needs quotes there.
+pub fn chosen(args: &str) -> Vec<String> {
+    let (action, rest) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
+    let mut words = vec![action.to_owned()];
+    if action == "pin" {
+        words.extend(named(rest));
+        return words;
+    }
+    let mut rest = rest.trim_start();
+    while !rest.is_empty() {
+        let (word, left) = quoted(rest)
+            .or_else(|| rest.split_once(char::is_whitespace))
+            .unwrap_or((rest, ""));
+        words.push(word.into());
+        rest = left.trim_start();
+    }
+    words
+}
+
+/// A word in quotes at the start of `text`, and what follows it. A quote that
+/// nothing closes before a space or the end belongs to the word.
+fn quoted(text: &str) -> Option<(&str, &str)> {
+    let quote = text.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let inner = &text[1..];
+    let mut ends = inner.match_indices(quote).map(|(at, _)| at);
+    let end = ends.find(|at| {
+        let after = inner[at + 1..].chars().next();
+        after.is_none_or(char::is_whitespace)
+    })?;
+    Some((&inner[..end], &inner[end + 1..]))
 }
 
 pub enum Step {
@@ -223,7 +261,15 @@ mod tests {
         assert_eq!(plain("psyche: it failed\n"), "it failed");
         assert_eq!(named("claude  my work "), ["claude", "my work"]);
         assert_eq!(named("claude"), ["claude"]);
+        assert_eq!(named("claude \"my work\""), ["claude", "my work"]);
         assert!(named("").is_empty());
+        assert_eq!(chosen("pin claude  my work"), ["pin", "claude", "my work"]);
+        assert_eq!(chosen("pin claude 'my work'"), ["pin", "claude", "my work"]);
+        assert_eq!(chosen("unpin claude"), ["unpin", "claude"]);
+        assert_eq!(
+            chosen("order claude \"my work\" home 'jun's own' 'open"),
+            ["order", "claude", "my work", "home", "jun's own", "'open"]
+        );
     }
 
     #[cfg(unix)]

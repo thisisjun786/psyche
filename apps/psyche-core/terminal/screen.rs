@@ -860,7 +860,7 @@ impl Screen {
                 Outcome::Done
             }
             "/accounts" => {
-                let words = args.split_whitespace().map(Into::into);
+                let words = accounts::chosen(args);
                 self.job = Some(Job::Account(
                     std::iter::once("accounts".into()).chain(words).collect(),
                 ));

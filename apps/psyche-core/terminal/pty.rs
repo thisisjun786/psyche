@@ -345,17 +345,21 @@ fn signing_in_and_out_keeps_the_screen_and_sends_nothing_to_the_model() {
     let mut until = reader(master.try_clone().unwrap());
     until(IDLE);
     let raw = tcgetattr(&slave).unwrap().local_modes;
-    master.write_all(b"/login claude work\r").unwrap();
+    master.write_all(b"/login claude my work\r").unwrap();
     until("Open the page");
-    until("Remembered the account work.");
+    until("Remembered the account my work.");
     until("The sign-in is complete.");
     master.write_all(b"/accounts\r").unwrap();
     until("Sign-ins and stored keys");
-    until("claude  work");
-    master.write_all(b"/accounts pin claude work\r").unwrap();
-    until("Pinned claude to work.");
-    master.write_all(b"/logout claude work\r").unwrap();
-    until("Signed out of claude (account: work).");
+    until("claude  my work");
+    master.write_all(b"/accounts pin claude my work\r").unwrap();
+    until("Pinned claude to my work.");
+    master
+        .write_all(b"/accounts order claude \"my work\"\r")
+        .unwrap();
+    until("The order for claude is my work.");
+    master.write_all(b"/logout claude my work\r").unwrap();
+    until("Signed out of claude (account: my work).");
     assert_eq!(tcgetattr(&slave).unwrap().local_modes, raw);
     master.write_all(b"/login sk-private-marker\r").unwrap();
     until("For an API key, run psyche key set NAME");

@@ -384,7 +384,7 @@ fn said(id: u8) -> Inbound {
     }
 }
 
-/// A channel whose reply to one pull waits while a second one overtakes it.
+/// A messenger whose reply to one pull waits while a second one overtakes it.
 struct Slow {
     first: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     cursors: Mutex<Vec<u64>>,

@@ -48,6 +48,15 @@ const KNOWN: &[(u64, &[&str])] = &[
         ],
     ),
     (500_000, &["grok-4.5", "grok-4.6"]),
+    (
+        1_048_576,
+        &[
+            "gemini-4-carbon",
+            "gemini-4-hydrogen",
+            "gemini-4-neon",
+            "gemini-helium",
+        ],
+    ),
     (CLAUDE_PLAN, &["claude-haiku-4-5"]),
 ];
 
@@ -58,6 +67,7 @@ pub(crate) fn names(provider: Provider) -> impl Iterator<Item = &'static str> {
         Provider::Claude => (&["opus", "sonnet", "haiku"], "claude-"),
         Provider::ChatGpt | Provider::Codex => (&[], "gpt-"),
         Provider::Grok | Provider::GrokDirect => (&[], "grok-"),
+        Provider::Antigravity => (&[], "gemini-"),
     };
     let known = KNOWN.iter().flat_map(|(_, names)| names.iter().rev());
     let own = known.filter(move |name| name.starts_with(part));
@@ -144,6 +154,7 @@ mod tests {
             ("gpt-6.2-sol", Some(272_000)),
             ("experiential/deepseek-flash-latest", Some(1_000_000)),
             ("grok-4.6", Some(500_000)),
+            ("gemini-4-neon", Some(1_048_576)),
             // Similar names can be other models.
             ("claude-opus-5-6-mini", None),
             ("gpt-6.2-sol-32k", None),

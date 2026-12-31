@@ -46,6 +46,7 @@ fn title(provider: Provider) -> &'static str {
         Provider::ChatGpt => "ChatGPT subscription",
         Provider::Codex => "ChatGPT through Codex",
         Provider::Grok | Provider::GrokDirect => "Grok subscription",
+        Provider::Antigravity => "Antigravity subscription",
     }
 }
 
@@ -251,6 +252,7 @@ mod tests {
             (Provider::ChatGpt, "gpt-"),
             (Provider::Grok, "grok-"),
             (Provider::Claude, "claude-"),
+            (Provider::Antigravity, "gemini-"),
         ] {
             let names = known(provider);
             // Claude's client also takes its own short names.

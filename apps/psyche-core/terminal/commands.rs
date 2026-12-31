@@ -58,10 +58,28 @@ const fn also(command: Command, also: &'static [&'static str]) -> Command {
 
 use When::{Always, Idle, Running};
 
+/// The menu lists them in this order, so the first group is what `/` shows
+/// before anyone scrolls.
 pub const GROUPS: &[(&str, &[Command])] = &[
     (
-        "Sessions",
+        "Start here",
         &[
+            also(
+                command("/fw", "[TEXT]", "Find out and explain", Idle),
+                &["/fwsw", "/fwvs"],
+            ),
+            also(
+                command("/fu", "[TEXT]", "Firm up a rough request", Idle),
+                &["/fusw", "/fuvs"],
+            ),
+            also(
+                command("/fg", "[TEXT]", "Finish the agreed work", Idle),
+                &["/fgsw", "/fgvs"],
+            ),
+            also(
+                command("/fc", "[TEXT]", "Fact-check a result", Idle),
+                &["/fcsw", "/fcvs"],
+            ),
             also(
                 command("/new", "", "Start a new conversation", Idle),
                 &["/clear"],
@@ -70,6 +88,14 @@ pub const GROUPS: &[(&str, &[Command])] = &[
                 command("/resume", "[ID]", "Open an earlier conversation", Idle),
                 &["/open"],
             ),
+            command("/model", "[NAME]", "Choose the model and effort", Always),
+            command("/effort", "[LEVEL]", "Choose how long it thinks", Always),
+            command("/help", "", "Show every command and key", Always),
+        ],
+    ),
+    (
+        "Sessions",
+        &[
             command("/sessions", "", "List recent conversations", Always),
             command("/fork", "[NEW_ID]", "Continue in a copy of this one", Idle),
             also(
@@ -81,7 +107,6 @@ pub const GROUPS: &[(&str, &[Command])] = &[
     (
         "Conversation",
         &[
-            command("/help", "", "Show every command and key", Always),
             command("/status", "", "Show the session, model and state", Always),
             command("/stop", "", "Stop the work", Running),
             command("/interrupt", "TEXT", "Redirect it now, like Enter", Running),
@@ -95,17 +120,11 @@ pub const GROUPS: &[(&str, &[Command])] = &[
         ],
     ),
     (
-        "Mode, model and skills",
+        "Mode and skills",
         &[
             command("/plan", "[off]", "Only read and plan", Idle),
-            command("/model", "[NAME]", "Choose the model and effort", Always),
-            command("/effort", "[LEVEL]", "Choose how long it thinks", Always),
             command("/skills", "", "List the skills", Always),
             command("/skill", "[NAME]", "Give the model a skill", Idle),
-            command("/fw", "[TEXT]", "Find out and explain", Idle),
-            command("/fu", "[TEXT]", "Firm up a rough request", Idle),
-            command("/fg", "[TEXT]", "Finish the agreed work", Idle),
-            command("/fc", "[TEXT]", "Fact-check a result", Idle),
             command("/map", "[ACTION]", "Show the design map", Always),
         ],
     ),
@@ -394,7 +413,7 @@ mod tests {
 
     #[test]
     fn typing_narrows_the_commands_and_the_state_decides_which_are_offered() {
-        assert_eq!(labels("/e", false), ["/exit", "/effort"]);
+        assert_eq!(labels("/e", false), ["/effort", "/exit"]);
         assert_eq!(labels("/re", false), ["/resume"]);
         assert_eq!(labels("/st", false), ["/status"]);
         assert_eq!(labels("/st", true), ["/status", "/stop"]);
@@ -414,6 +433,20 @@ mod tests {
         for text in ["", "hello", "/usr/bin", "/zzz", "/e\nx", " /e"] {
             assert!(labels(text, false).is_empty(), "{text}");
         }
+    }
+
+    #[test]
+    fn a_slash_alone_shows_the_doors_and_common_commands_first() {
+        let first = [
+            "/fw", "/fu", "/fg", "/fc", "/new", "/resume", "/model", "/effort", "/help",
+        ];
+        assert_eq!(labels("/", false)[..first.len()], first);
+        // Work that is going on leaves out the ones that must wait.
+        assert_eq!(labels("/", true)[..3], ["/model", "/effort", "/help"]);
+        assert_eq!(labels("/fw", false), ["/fw"]);
+        assert_eq!(labels("/fgs", false), ["/fgsw"]);
+        assert_eq!(labels("/fcvs", false), ["/fcvs"]);
+        assert_eq!(labels("/fcvs", true), [""; 0]);
     }
 
     #[test]
@@ -476,7 +509,11 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), count);
         for door in psys_method::DOORS {
-            assert!(find(&format!("/{door}")).is_some());
+            for ending in ["", "sw", "vs"] {
+                let name = format!("/{door}{ending}");
+                assert!(find(&name).is_some(), "{name}");
+                assert!(psys::lines::door(&name, 1).is_some(), "{name}");
+            }
         }
     }
 }

@@ -884,7 +884,14 @@ impl Screen {
 
     fn line(&mut self, text: &str) -> Outcome {
         if !text.starts_with('/') {
-            return self.session.submit(text, When::Interrupt).into();
+            // `fw TEXT` opens the door too, but never redirects active work.
+            let door = self.session.run.is_none() && psys::lines::slashless(text, 1).is_some();
+            return if door {
+                self.session.workflow(text)
+            } else {
+                self.session.submit(text, When::Interrupt)
+            }
+            .into();
         }
         let (word, args) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
         let args = args.trim();
@@ -2010,21 +2017,26 @@ mod tests {
     fn the_menu_filters_moves_completes_and_hides_without_losing_text() {
         let mut screen = ready();
         typed(&mut screen, "/");
-        assert!(shown(&mut screen, 100, 24).contains("\u{276f} /new"));
+        let menu = shown(&mut screen, 100, 24);
+        assert!(menu.contains("\u{276f} /fw"));
+        for name in ["/fu", "/fg", "/fc", "/new", "/resume", "/model", "/help"] {
+            assert!(menu.contains(name), "{name}");
+        }
         typed(&mut screen, "e");
         let frame = screen.frame(100, 24);
         let row = |name: &str| {
             let row = frame.rows.iter().find(|r| r.left.text().contains(name));
             row.unwrap().left.clone()
         };
-        assert!(row("/exit").tint && row("/exit").text().starts_with("\u{276f}"));
-        assert!(!row("/effort").tint);
+        assert!(row("/effort").tint && row("/effort").text().starts_with("\u{276f}"));
+        assert!(!row("/exit").tint);
         press(&mut screen, KeyCode::Down);
-        assert!(shown(&mut screen, 100, 24).contains("\u{276f} /effort"));
+        assert!(shown(&mut screen, 100, 24).contains("\u{276f} /exit"));
         // The selection wraps, and both pairs of keys move it.
         let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
         screen.key(ctrl('n'), 100, 24);
-        assert!(shown(&mut screen, 100, 24).contains("\u{276f} /exit"));
+        assert!(shown(&mut screen, 100, 24).contains("\u{276f} /effort"));
+        screen.key(ctrl('n'), 100, 24);
         screen.key(ctrl('p'), 100, 24);
         press(&mut screen, KeyCode::Tab);
         assert_eq!(screen.editor.text(), "/effort ");
@@ -2139,6 +2151,40 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn a_door_opens_without_a_slash_only_while_nothing_runs() {
+        for (text, door, rest) in [
+            ("fw why\nnow?", "fw", Some("why\nnow?")),
+            ("fgsw build it", "fgsw", Some("build it")),
+            ("FC check this", "fc", Some("check this")),
+            ("/fcvs check this", "fcvs", Some("check this")),
+            ("fwvs", "fwvs", None),
+            ("/fusw", "fusw", None),
+        ] {
+            let mut screen = ready();
+            let sent = enter(&mut screen, text);
+            assert!(
+                matches!(&sent, Some(Request::UseSkill { skill, text, .. })
+                    if skill == door && text.as_deref() == rest),
+                "{text}: {sent:?}"
+            );
+            assert!(screen.editor.text().is_empty());
+        }
+        for text in ["further check", "full send", "/tmp/fw", "fwiw it works"] {
+            let sent = enter(&mut ready(), text);
+            assert!(
+                matches!(&sent, Some(Request::Prompt { text: sent, .. }) if sent == text),
+                "{text}: {sent:?}"
+            );
+        }
+        let mut screen = ready();
+        screen.session.run = Some("r".into());
+        assert!(matches!(
+            enter(&mut screen, "fw why?"),
+            Some(Request::Words { text, when: When::Interrupt, .. }) if text == "fw why?"
+        ));
     }
 
     #[test]

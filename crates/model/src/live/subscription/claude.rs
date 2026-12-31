@@ -13,7 +13,7 @@ use super::{
     CLIENT, EXTRA_USAGE, Harness, Provider, Resident, SETTLE, UNMANAGED, clock, fatal,
     process::{self, Process},
     slots::{Halt, Report, Slot, Window},
-    turn::{Mark, Role, Thinking, Turn, mark},
+    turn::{Mark, Role, Thinking, Turn, said},
 };
 use crate::live::{
     Thought,
@@ -718,19 +718,6 @@ fn shape(pieces: &mut Vec<Piece>) {
             Piece::End(Stop::Done),
         ]);
     }
-}
-
-/// The recorded bytes of the answer, as the next request will repeat them.
-fn said(pieces: &[Piece]) -> Result<Mark, ModelError> {
-    let mut blocks = Vec::new();
-    for piece in pieces {
-        if let Piece::Block(block) = piece {
-            blocks.push(psys_outlets::wire::messages_block(block)?);
-        }
-    }
-    Ok(mark(
-        format!(r#"{{"role":"assistant","content":[{}]}}"#, blocks.join(",")).as_bytes(),
-    ))
 }
 
 impl Resident for Session {

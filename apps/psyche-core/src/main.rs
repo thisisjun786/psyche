@@ -115,8 +115,11 @@ fn start() -> Result<Exit, Failure> {
     if args.first().is_some_and(|first| first == "login") {
         return psys::subscription::login(&args);
     }
-    if args == ["accounts"] {
-        return psys::subscription::accounts(&mut io::stdout().lock());
+    if args.first().is_some_and(|first| first == "logout") {
+        return psys::subscription::logout(&args, &mut io::stdout().lock());
+    }
+    if args.first().is_some_and(|first| first == "accounts") {
+        return psys::subscription::accounts(&args, &mut io::stdout().lock());
     }
     if args.first().is_some_and(|first| first == "key") {
         return psys::key::execute(&args, &mut io::stdout().lock());

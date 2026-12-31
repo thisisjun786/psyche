@@ -19,7 +19,9 @@ const STACK: usize = 512 * 1024;
 /// three bytes, so both stay below `wire::FROM_WORKER`.
 const SHARE: usize = MAX_BYTES / 2;
 const MOST: usize = 2 * MAX_BYTES;
-const CUT: &str = "\n[The rest was cut. Return a shorter summary.]";
+const CUT: &str = "\n[The rest was cut. Filter or aggregate inside the program and return only the fields you need, not raw tool output.]";
+/// Bytes of an error message. A thrown one can hold a whole tool result.
+const MAX_REASON: usize = 1024;
 
 pub fn serve() -> ExitCode {
     if drop_reach().is_err() || !say(HELLO.as_bytes()) || !say(b"\n") {
@@ -100,7 +102,13 @@ fn run(start: &Start) -> Step {
     let output = std::mem::take(&mut output.borrow_mut().text);
     match ended {
         Ok(()) => Step::Done { output },
-        Err(reason) => Step::Failed { reason, output },
+        Err(mut reason) => {
+            if reason.len() > MAX_REASON {
+                reason.truncate(reason.floor_char_boundary(MAX_REASON));
+                reason.push_str("... [The rest of the error was cut.]");
+            }
+            Step::Failed { reason, output }
+        }
     }
 }
 

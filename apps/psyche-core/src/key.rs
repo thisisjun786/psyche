@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `psyche key`: provider keys in the system keychain. No command shows a key,
 //! so a shell tool that runs Psyche cannot print one.
-use crate::{cli::Exit, program::Failure};
+use crate::{calls::Calls, cli::Exit, config, program::Failure, subscription::Row};
 use psys_model::keychain::{Entry, KeychainError};
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 
@@ -42,6 +42,36 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
         }
     }
     Ok(Exit::Success)
+}
+
+/// The stored keys that the settings name, with their state. A session has
+/// read these keys already. No other entry of the keychain is looked at.
+pub(crate) fn rows() -> Vec<Row> {
+    let shared = config::gateway().ok().flatten();
+    let mut named = shared.map(config::Gateway::into_hidden).unwrap_or_default();
+    named.extend(
+        Calls::from_env()
+            .map(|calls| calls.hidden())
+            .unwrap_or_default(),
+    );
+    let entries = named
+        .iter()
+        .filter_map(|value| Entry::from_reference(value)?.ok());
+    let mut seen = Vec::new();
+    for entry in entries {
+        if !seen.contains(&entry) {
+            seen.push(entry);
+        }
+    }
+    let row = |entry: Entry| Row {
+        provider: "key".into(),
+        account: entry.name(),
+        state: match entry.key() {
+            Ok(_) => "ready, in the system keychain".into(),
+            Err(why) => why.to_string(),
+        },
+    };
+    seen.into_iter().map(row).collect()
 }
 
 fn failed(error: KeychainError) -> Failure {

@@ -62,8 +62,8 @@ Type `/` to see the commands that work right now, and more letters to narrow
 them. Up and Down, or Ctrl+P and Ctrl+N, move the selection. Tab completes it.
 Enter runs it, or leaves room for the text it needs. Esc hides the menu and
 keeps what you typed. `/model`, `/effort`, `/resume` and `/skill` alone open a
-[sheet](#choose-from-a-sheet). `/resume`, `/skill`, `/effort`, `/plan`, `/map` and
-`/contacts` also offer their arguments. `/help` lists everything.
+[sheet](#choose-from-a-sheet). `/resume`, `/skill`, `/effort`, `/plan`, `/map`,
+`/contacts`, `/login`, `/logout` and `/accounts` also offer their arguments. `/help` lists everything.
 
 | Command | Action |
 | --- | --- |
@@ -80,6 +80,9 @@ keeps what you typed. `/model`, `/effort`, `/resume` and `/skill` alone open a
 | `/compact [NOTE]` | Have the model summarize the earlier messages before it answers the next one. |
 | `/shorten TEXT` | Replace the earlier messages with your own summary. |
 | `/model [NAME]`, `/effort [LEVEL]` | Choose them for the next answers from a sheet, or name one. A model that you name starts with its default effort. |
+| `/accounts [pin\|unpin\|order ...]` | Show sign-ins and stored keys, or choose which account comes first. After `order`, put a label with spaces in quotes. |
+| `/login PROVIDER [ACCOUNT]` | Sign in beside the conversation. The link or code appears only on this screen. |
+| `/logout PROVIDER [ACCOUNT]` | Sign out. `key:NAME` deletes a stored key. |
 
 ### Choose from a sheet
 
@@ -131,7 +134,8 @@ two cells wide. The terminal's input method owns unfinished composition.
 
 The [app](../apps/psyche-core/terminal/) uses the public
 [JSONL protocol](../apps/psyche-core/PROTOCOL.md), `psyche sessions --jsonl`,
-`psyche cache` and `psyche fork`.
+`psyche cache`, `psyche fork`, `psyche accounts`, `psyche login` and `psyche logout`.
+Leaving a conversation ends a sign-in that still waits.
 Core v1 supplies tool outcomes, exact arguments and whether an action is
 reversible. The question shows that status above the proposal. Only an exact
 edit that an inverse edit may undo counts as reversible. That is no guarantee,

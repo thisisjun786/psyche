@@ -1384,6 +1384,7 @@ impl Backend for App {
             hands::code_mode(&mut parts)?;
         }
         parts.classify = hands::classify;
+        parts.classify_call = Some(hands::classify_call);
         parts.child_model = Some(contexts.efforts(tiers.worker_model()));
         if self.bridge_scope.is_none() {
             parts.guards = Some(psys_runtime::WorkGuards {
@@ -1417,7 +1418,13 @@ impl Backend for App {
         ));
         // The engines start later. The tool finds them once they have.
         let status = Arc::new(crate::status::Status::default());
-        parts.hands = Some(contexts.wrap(crate::status::wrap(hands, status.clone())));
+        let hands = contexts.wrap(crate::status::wrap(hands, status.clone()));
+        parts.hands = Some(psys_kit::provider_auth::wrap(
+            hands,
+            db.clone(),
+            key.clone(),
+            Arc::new(crate::provider_auth::Accounts::new()),
+        ));
         let pieria_error = |cause: &str| Failure::new(Exit::Session, cause);
         let judge = judgments::judge(
             judgments.clone(),

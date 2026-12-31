@@ -185,7 +185,7 @@ fn others(active: Option<Provider>) -> impl Iterator<Item = ModelRoute> {
         active == Some(provider)
             || (active == Some(Provider::Codex) && provider == Provider::ChatGpt)
     };
-    let found = subscription::signed_in(subscription::variable);
+    let found = subscription::ready_providers(subscription::variable);
     found
         .into_iter()
         .filter(move |provider| !same(*provider))

@@ -33,13 +33,14 @@ pub(crate) fn parse(args: &str) -> Result<String, String> {
 /// set `Parts::scripts`.
 pub fn code_tool() -> Tool {
     let about = format!(
-        r#"Run a short JavaScript program that calls your other tools. You get back only what it prints or returns, so use it to make many calls in one step, to loop, or to filter large results before you read them. Call a tool directly when one call is enough.
-`tools.call(name, args)` makes one call with that tool's usual arguments. `tools.parallel([{{tool, args}}, ...])` makes several: reads run together, changes run one by one in order. Every result is {{ok: true, text}} or {{ok: false, error}}. With `uncertain: true` the call may have taken effect, so check before you repeat it.
+        r#"Run a JavaScript program that batches, filters or joins many tool calls. Skip it when one call, such as `grep` or `shell`, can answer.
+`tools.call(name, args)` makes one call, `tools.parallel([{{tool, args}}, ...])` several. Each gives {{ok: true, text}} or {{ok: false, error}}. With `uncertain: true` it may have taken effect, so check before repeating. `text` is a raw string: the file for `read`, one name per line for `ls`.
+Unsure of a file or record's shape? Inspect one sample first. Never return whole files or full lists: filter and aggregate here, return only needed fields.
 Example:
-const files = ["a.md", "b.md"];
-const pages = tools.parallel(files.map(path => ({{tool: "read", args: {{path}}}})));
-return pages.map((page, i) => files[i] + ": " + (page.ok ? page.text.split("\n").length + " lines" : page.error)).join("\n");
-`console.log` and `return` make the result, up to {} KiB. The program has no files, network, modules or timers of its own. It can make {MAX_CALLS} calls, and {MAX_CHANGES} to each tool that changes something. It cannot ask for approval, delegate or run another program."#,
+const paths = ["a.json", "b.json"];
+return tools.parallel(paths.map(path => ({{tool: "read", args: {{path}}}})))
+  .map((r, i) => [paths[i], r.ok ? JSON.parse(r.text).port : r.error]).filter(row => row[1] !== 80);
+You see only what it returns or logs, up to {} KiB. No state is kept between `run_code` calls. Limits: {MAX_CALLS} calls, {MAX_CHANGES} per changing tool. No files, network, modules, timers or approval."#,
         MAX_OUTPUT / 1024,
     );
     Tool {
@@ -55,5 +56,23 @@ return pages.map((page, i) => files[i] + ": " + (page.ok ? page.text.split("\n")
             })
             .to_string(),
         ),
+    }
+}
+
+#[test]
+fn the_description_stays_short_and_warns_against_raw_dumps() {
+    let about = code_tool().about;
+    // Every request carries it. The version before these rules took 1,071 bytes.
+    assert!(about.len() < 1_071, "{}", about.len());
+    for rule in [
+        "Skip it when one call, such as `grep` or `shell`, can answer",
+        "Inspect one sample first",
+        "Never return whole files or full lists",
+        "No state is kept between `run_code` calls",
+        "`text` is a raw string",
+        "JSON.parse(r.text)",
+        "up to 16 KiB",
+    ] {
+        assert!(about.contains(rule), "{rule}");
     }
 }

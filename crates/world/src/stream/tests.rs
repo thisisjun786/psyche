@@ -87,9 +87,15 @@ struct Busy<'a> {
     dice: Mutex<Dice>,
     steps: Mutex<Cell<u64>>,
     fails: bool,
+    /// How much had fallen when the stream was last read.
+    fell: Mutex<usize>,
 }
 
 impl Busy<'_> {
+    fn look(&self) {
+        let falls = block(self.seat.fallen_since(0, usize::MAX)).unwrap();
+        *self.fell.lock().unwrap() = falls.len();
+    }
     fn between<'a, T: Send + 'a>(
         &'a self,
         read: impl FnOnce() -> BoxFuture<'a, Result<T, Unsure>> + Send + 'a,
@@ -129,7 +135,10 @@ impl RecordReader for Busy<'_> {
         after: u64,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Record>, Unsure>> {
-        self.between(move || self.seat.read(engine, owner, after, limit.min(3)))
+        self.between(move || {
+            self.look();
+            self.seat.read(engine, owner, after, limit.min(3))
+        })
     }
     fn done<'a>(
         &'a self,
@@ -138,7 +147,10 @@ impl RecordReader for Busy<'_> {
         after: u64,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
-        self.between(move || self.seat.done(engine, owner, after, limit.min(3)))
+        self.between(move || {
+            self.look();
+            self.seat.done(engine, owner, after, limit.min(3))
+        })
     }
     fn fallen<'a>(
         &'a self,
@@ -257,12 +269,12 @@ fn a_read_that_is_disturbed_fails_or_is_dropped_leaves_nothing_wrong_behind() {
         let owner = owner(0);
         let stream = Stream::new("one".into(), owner.clone(), All::default());
         for round in 0..6 {
-            let before = block(seat.fallen_since(0, usize::MAX)).unwrap();
             let busy = Busy {
                 seat: &seat,
                 dice: Mutex::new(Dice::new(case * 100 + round)),
                 steps: Mutex::new(steps.clone()),
                 fails: dice.flip(),
+                fell: Mutex::default(),
             };
             let at_start = steps.get();
             // Drop every third read at some point.
@@ -284,7 +296,9 @@ fn a_read_that_is_disturbed_fails_or_is_dropped_leaves_nothing_wrong_behind() {
                     failed += 1;
                 }
                 Some(Ok(seen)) => {
-                    // Whatever fell before the read began is in none of it.
+                    // Whatever fell before the last page of the stream was read is in none of it.
+                    let falls = block(seat.fallen_since(0, usize::MAX)).unwrap();
+                    let before = &falls[..*busy.fell.lock().unwrap()];
                     let gone = |r: &Record| {
                         let id = format!("record:{}", r.seq);
                         before.iter().any(|(_, source)| source.id == id)

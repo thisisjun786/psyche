@@ -99,11 +99,13 @@ impl<T: Fold> Stream<T> {
     async fn follow(&self, seat: &dyn Commit, reading: &mut Reading<T>) -> Result<(), WorkerError> {
         let mut again = false;
         loop {
-            self.forget(seat, reading).await?;
-            // Look for withdrawals again after paging. One during the read counts too.
-            if self.advance(seat, reading).await? {
+            let read = self.advance(seat, reading).await;
+            // Look for withdrawals after paging, so that one during the read counts too. A record
+            // may also be refused only because of something before it that is gone by now.
+            if self.forget(seat, reading).await? {
                 continue;
             }
+            read?;
             let sources = reading.seen.state.sources();
             if reading.checked
                 || sources.is_empty()
@@ -125,13 +127,18 @@ impl<T: Fold> Stream<T> {
     }
 
     /// Starts over once something that was read here is withdrawn. What fell in another stream
-    /// costs this one nothing.
-    async fn forget(&self, seat: &dyn Commit, reading: &mut Reading<T>) -> Result<(), WorkerError> {
+    /// costs this one nothing. Tells whether it started over.
+    async fn forget(
+        &self,
+        seat: &dyn Commit,
+        reading: &mut Reading<T>,
+    ) -> Result<bool, WorkerError> {
+        let mut again = false;
         loop {
             let page = seat.fallen_since(reading.fallen, PAGE).await;
             let page = page.map_err(unsure)?;
             let Some(&(last, _)) = page.last() else {
-                return Ok(());
+                return Ok(again);
             };
             let ours = |source: &SourceRef| {
                 let seq = source.id.strip_prefix("record:");
@@ -146,17 +153,18 @@ impl<T: Fold> Stream<T> {
             };
             if page.iter().any(|(_, source)| ours(source)) {
                 *reading = self.fresh(last);
+                again = true;
             }
             reading.fallen = last;
         }
     }
 
-    /// Reads what was finished since the last look and tells whether there was any.
+    /// Reads what was finished since the last look.
     async fn advance(
         &self,
         seat: &dyn Commit,
         reading: &mut Reading<T>,
-    ) -> Result<bool, WorkerError> {
+    ) -> Result<(), WorkerError> {
         let disorder = || WorkerError(format!("unordered records of {}", self.engine));
         let (engine, owner) = (self.engine.as_str(), &self.owner);
         let Reading { seen, records, .. } = reading;
@@ -176,7 +184,7 @@ impl<T: Fold> Stream<T> {
             }
         }
         if through == seen.last {
-            return Ok(false);
+            return Ok(());
         }
         reading.checked = false;
         'pages: while seen.last < through {
@@ -203,7 +211,7 @@ impl<T: Fold> Stream<T> {
             }
         }
         seen.last = through;
-        Ok(true)
+        Ok(())
     }
 }
 

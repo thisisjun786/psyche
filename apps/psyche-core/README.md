@@ -139,10 +139,17 @@ Four doors cover most work. Type one alone or with your message:
 | `/fw why is startup slow?` | find out and explain | no, turns on plan mode |
 | `/fu add offline mode` | firm up a rough request | no, turns on plan mode |
 | `/fg` | finish the agreed work and check it | yes, ends plan mode |
-| `/fc the last change` | fact-check a result | told not to, keeps the current mode |
+| `/fc the last change` | fact-check a result | no, turns on plan mode |
 
-`/fc` keeps the mode so it can run tests. Combine it with `/plan` to block
-every change. Behind the doors, `/skill devkit` holds an index of playbooks and
+Plan mode also blocks commands, so `/fc` names a check it could not run. Use
+`/plan off` to let it run tests.
+
+End a door with `sw` to add the `swarm` skill or with `vs` to add `arena`:
+`/fwsw`, `/fgvs` and so on. The mode stays that of the door. While nothing runs,
+a door also works without its slash as the first word of a message, in any case:
+`fw why is startup slow?`. During work such a message goes to that work as it is.
+
+Behind the doors, `/skill devkit` holds an index of playbooks and
 `/skill devkit/bug-fix` opens one in full. All of them come with the program and
 need no other files.
 

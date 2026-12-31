@@ -502,6 +502,39 @@ fn a_new_session_leaves_the_old_run_and_its_late_answer_behind() {
 }
 
 #[test]
+fn a_door_needs_no_slash_only_while_nothing_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let telegram = Telegram::new();
+    let (gate, asked) = (Gate::default(), Gate::default());
+    let model = {
+        let (gate, asked) = (gate.clone(), asked.clone());
+        model(move |request| {
+            let input = request["input"].to_string();
+            if !input.contains("fg then this") {
+                asked.open();
+                gate.pass();
+                return says("first");
+            }
+            let door = input.contains("Larnax skill fw (") && input.contains("skill swarm (");
+            let kept = !input.contains("Larnax skill fg (");
+            says(if door && kept { "RIGHT" } else { "WRONG" })
+        })
+    };
+    let psyche = Psyche::start(root.path(), &telegram, &model);
+    telegram.write(OWNER, &private(), "FWSW slow look");
+    let (after, _) = telegram.text(0, "Skill added: fwsw");
+    asked.pass();
+    // The same kind of message redirects work that is going on.
+    telegram.write(OWNER, &private(), "fg then this");
+    telegram.text(after, "Redirected.");
+    gate.open();
+    telegram.text(after, "RIGHT");
+    let sent = telegram.all_text();
+    assert!(!sent.contains("Skill added: fg"), "{sent}");
+    psyche.stop();
+}
+
+#[test]
 fn stop_ends_only_the_run_and_keeps_the_session() {
     let root = tempfile::tempdir().unwrap();
     let telegram = Telegram::new();

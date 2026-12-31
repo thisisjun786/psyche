@@ -23,6 +23,15 @@ fn unbind(messages: &mut [psys_types::ConversationItem]) {
 }
 
 impl Driver {
+    /// The runtime names the calls that open a session. The host judges the rest.
+    pub(super) fn kind(&self, tool: &str) -> Kind {
+        if delegation::opens_session(tool) {
+            Kind::Child
+        } else {
+            (self.app.parts.classify)(tool)
+        }
+    }
+
     pub(super) fn defer_preview(&self) -> bool {
         self.app.parts.seat.is_some() || self.app.health.engines().next().is_some()
     }
@@ -144,13 +153,19 @@ impl Driver {
         // Every route to the next request has now filled its result slots.
         // Commit the notes with Ready so replay can never see just one.
         entries.extend(self.after_entries().await?);
-        entries.extend(self.pivot()?);
+        // A program reads no reminders.
+        if self.app.script.is_none() {
+            entries.extend(self.pivot()?);
+        }
         if self.stop.token.is_cancelled() {
             return Ok(());
         }
         self.transition(Input::Ready { attempt }, entries).await
     }
     pub(super) async fn send(&mut self, attempt: u64) -> Result<(), Error> {
+        if let Some(code) = self.app.script.clone() {
+            return self.step_script(&code).await;
+        }
         let (format, request, reset) = self.request().await?;
         if request
             .messages
@@ -300,6 +315,9 @@ impl Driver {
             return Ok(());
         }
         self.cancel = Cancel::default();
+        if let Some(step) = report.script.take() {
+            return self.script_returned(step).await;
+        }
         if let Err(error) = self.check_storage().await {
             if self.stopping(&error) {
                 self.cut_receipt = report.receipt;
@@ -371,8 +389,7 @@ impl Driver {
             .blocks
             .iter()
             .filter_map(|b| match b {
-                Block::Call { tool, .. } if tool == delegation::NAME => Some(Kind::Child),
-                Block::Call { tool, .. } => Some((self.app.parts.classify)(tool)),
+                Block::Call { tool, .. } => Some(self.kind(tool)),
                 _ => None,
             })
             .collect();

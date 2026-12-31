@@ -79,6 +79,8 @@ default of the coding preset. PSYCHE_APPROVALS=every asks before every write and
 is the default elsewhere.
 PSYCHE_AGENT selects an agent by file stem (default: first ID in sorted order).
 PSYCHE_WORLD=off and PSYCHE_FEELINGS=off disable those features of a product.
+PSYCHE_CODE_MODE=on lets the agent of a new session call its tools from a short program,
+which gets no further permission. off disables that, also where a product turns it on.
 PSYCHE_MODEL and PSYCHE_FORMAT select the model and request format at creation.
 
 OPTIONS for chat, run and rpc:

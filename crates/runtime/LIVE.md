@@ -358,3 +358,25 @@ Keep the per-launch proof alongside its journal for recovery. The host owns
 retention of the private `<state>/<launch-id>/work` directory. It can inspect
 partial files after a crash. Remove staged files only after durable settlement
 and reconciliation of any uncertain effects.
+
+## Programs
+
+Include `psys_runtime::code_tool()` in the opening's catalog and `run_code` in
+its grant, and set `Parts::scripts`. The [kit](../kit/README.md#programs) does
+both. A model can then call its other tools from a JavaScript program.
+
+The program runs in a child session where it takes the place of the model. Each
+batch it proposes is recorded as an answer with calls, so the gate, the journal,
+a stop and the parallel rules treat those calls like any others. The results
+stay in that journal. The parent gets what the program printed and returned.
+
+- A program has the tools of the session that wrote it, except `delegate` and
+  `run_code`. A worker cannot run programs. A call that needs the person's
+  answer is refused.
+- It can make 128 calls, 16 of them to any one tool that changes something. A
+  call over the limit is refused and the program goes on.
+- If the outcome of a change is unknown, the result names that call even when the
+  program hides it, and the call to `run_code` counts as unknown.
+- A program that fails, also because the process restarted, does not run again.
+  Its result lists the changes already made and the failed calls that may have
+  changed something first.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What one worker did, read from the two journals that already record it.
 //! Nothing here is stored again, so a receipt cannot disagree with them.
-use super::WorkerSpec;
+use super::{WorkerSpec, script::CODE_TOOL};
 use psys_types::{
     Block, ChildGrant, ChildHow, ChildStarted, Entry, How, Item, Receipt, SessionKey,
 };
@@ -82,6 +82,15 @@ fn proposal<'a>(items: &'a [Item], id: &str) -> Option<(usize, &'a str, &'a str)
     })
 }
 
+/// Whether this child session runs a program instead of a delegated task.
+pub(crate) fn runs_code(parent: &[Item], start: &ChildStarted) -> bool {
+    let at = parent
+        .iter()
+        .rposition(|item| matches!(&item.event, Entry::ChildStarted(s) if s == start))
+        .unwrap_or(parent.len());
+    called(&parent[..at], &start.call_id).is_some_and(|(tool, _)| tool == CODE_TOOL)
+}
+
 /// One call that a child served, as the parent recorded it.
 pub(crate) struct Served<'a> {
     pub start: &'a ChildStarted,
@@ -126,6 +135,8 @@ pub(crate) fn served(parent: &[Item]) -> Vec<Served<'_>> {
 /// name a call gave it.
 pub(crate) fn find<'a>(parent: &'a [Item], who: &str) -> Vec<Served<'a>> {
     let mut all = served(parent);
+    // A program has ended for good.
+    all.retain(|call| !runs_code(parent, call.start));
     let named = |call: &Served<'_>| call.spec.as_ref().is_some_and(|spec| spec.name == who);
     let child = all
         .iter()
@@ -143,9 +154,10 @@ pub(crate) fn find<'a>(parent: &'a [Item], who: &str) -> Vec<Served<'a>> {
 impl WorkerReceipt {
     /// The workers this session started, in start order, each with the sequence
     /// of its start. A continued worker appears once for each call.
+    /// A program that called tools is not a worker.
     pub fn started(parent: &[Item]) -> impl Iterator<Item = (u64, &ChildStarted)> {
         parent.iter().filter_map(|item| match &item.event {
-            Entry::ChildStarted(start) => Some((item.seq, start)),
+            Entry::ChildStarted(start) if !runs_code(parent, start) => Some((item.seq, start)),
             _ => None,
         })
     }

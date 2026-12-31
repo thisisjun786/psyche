@@ -695,6 +695,18 @@ shortened conversation. Without a list, as in ordinary talk or a single step,
 nothing is held. A product that names its own `tools` has the list only if it
 includes `work_list`.
 
+### Programs that call tools
+
+With `PSYCHE_CODE_MODE=on` a new session also has `run_code`. The model writes a
+short program that makes many tool calls, loops or filters large results, and only
+what the program returns enters the conversation. It helps when a task touches many
+files and is off by default. A product turns it on with `features: [code_mode]`,
+and `PSYCHE_CODE_MODE=off` always turns it off.
+
+A program gets no further permission. Each of its calls follows the rules above, and
+one that would ask you is refused, so the model has to make it directly. Plan mode
+still allows only reads.
+
 ### Delegation and the sandbox
 
 In a new session the model can `delegate` a named task. Each child

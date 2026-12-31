@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One model send. Only a matching terminal piece makes its blocks replayable.
 use psys_outlets::model::{Diagnostic, Model};
+use psys_outlets::script::ScriptStep;
 use psys_outlets::usage;
 use psys_types::{
     Answer, Block, Cancel, Format, ModelError, Piece, Receipt, Request, Reset, Stop, Usage,
@@ -38,18 +39,13 @@ pub(super) struct Report {
     pub error: Option<ModelError>,
     /// The fixed text the model gave for this error, if it knows one.
     pub diagnostic: Option<Diagnostic>,
+    /// The next step of a program that takes the place of the model.
+    pub script: Option<ScriptStep>,
 }
 
-pub(super) fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
-
-impl Attempt {
-    pub async fn send(mut self, cancel: Cancel, mut preview: impl FnMut(String) + Send) -> Report {
-        let mut report = Report {
+impl Report {
+    fn new() -> Self {
+        Self {
             refused: vec![],
             receipt: None,
             answer: Answer {
@@ -61,7 +57,28 @@ impl Attempt {
             shown: None,
             error: None,
             diagnostic: None,
-        };
+            script: None,
+        }
+    }
+
+    pub(super) fn of_script(step: ScriptStep) -> Self {
+        Self {
+            script: Some(step),
+            ..Self::new()
+        }
+    }
+}
+
+pub(super) fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+impl Attempt {
+    pub async fn send(mut self, cancel: Cancel, mut preview: impl FnMut(String) + Send) -> Report {
+        let mut report = Report::new();
         if cancel.is_cancelled() || self.stop.is_cancelled() {
             report.error = Some(ModelError::Cancelled);
             return report;
@@ -208,7 +225,7 @@ impl Attempt {
 }
 
 /// Count calls, not blocks. `blocked` holds block positions.
-fn refusals(blocks: &[Block], blocked: &[usize]) -> Vec<(usize, &'static str)> {
+pub(super) fn refusals(blocks: &[Block], blocked: &[usize]) -> Vec<(usize, &'static str)> {
     let calls = blocks.iter().enumerate().filter_map(|(at, block)| {
         let Block::Call { args, .. } = block else {
             return None;

@@ -56,6 +56,7 @@ for the person go through [`Report`](src/lib.rs) and hold no conversation text.
 | --- | --- |
 | [`actions`](src/actions.rs) | Add an engine's tools, such as saving a memory, to the session's tools. The adapter checks each call against the journal first |
 | [`boundary`](src/boundary.rs) | Tell which calls of a coding session need the person. `hands::live_gate` with a `Workspace` runs coding work at once and asks before a wipe of the computer or a home folder and before engine actions. Without one it asks before every write, command and delegation |
+| [`code_mode`](src/code_mode.rs) | Let the model call its tools from a short program, off by default. See [Programs](#programs) |
 | [`contexts`](src/contexts.rs) | Let the model open guidance for a kind of work at the end of the conversation, with a fixed opening and tool list. `switches` lists each change with the person's words before and after it, and Pieria learns from a correction there in the background |
 | [`forget`](src/forget.rs) | Find the message a person wants withdrawn and follow an interrupted withdrawal |
 | [`hands`](src/hands.rs), [`children`](src/children.rs) | Bind the session's and each child's tools to a trusted worker program, switch plan mode, read workers' receipts |
@@ -90,3 +91,29 @@ assembles them from the crates under `crates/` alone.
 5. Read `children::receipts` for each worker's summary, outcome, model, token
    usage and executed tools. It is derived from the journals, so it is the same
    after a restart. The evidence says what ran, not that the result is right.
+
+## Programs
+
+With `run_code` a model reads forty files, keeps the three lines that matter
+and sees only those. It works with any model that can call a tool.
+
+```rust,ignore
+// A new session, after every other tool is in place.
+if code_mode::wanted(product_wants_it)? {
+    code_mode::offer(&mut opening, hands::worker_tool);
+}
+// Every session, new or resumed.
+if code_mode::offered(&opening) {
+    code_mode::enable(&mut parts, &worker)?;
+}
+```
+
+`worker` is `psyche-worker`, or a program of your own that calls
+`code_mode::worker_entry()` first, as
+[the second core](../second-core/src/bin/harbour-worker.rs) does. The programs
+use the tools that `Parts::child_hands` binds and `Parts::child_tools` allows.
+`PSYCHE_CODE_MODE=on` or `off` is the person's switch and wins over the product.
+
+The gate judges each call of a program by itself. A call that needs an answer
+is refused there, and the model has to make it directly. See
+[how a program runs](../runtime/LIVE.md#programs).

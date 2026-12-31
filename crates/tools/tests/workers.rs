@@ -36,7 +36,11 @@ fn gated(
     kept: &Kept,
 ) -> std::io::Result<Process> {
     let command = std::process::Command::new(worker);
-    Process::gated(command, root, name, args, access, search, kept, &|_| ())
+    let start = process::Start {
+        command,
+        prepare: &|_| (),
+    };
+    Process::gated(start, root, name, args, access, search, kept)
 }
 
 struct Session(PathBuf);

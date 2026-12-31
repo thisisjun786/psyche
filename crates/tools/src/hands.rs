@@ -3,7 +3,7 @@ use crate::{
     catalog::{self, Access},
     kept::Kept,
     outbound::Outbound,
-    process::Process,
+    process::{Process, Start},
     stencil::StencilSearch,
     tree,
 };
@@ -281,18 +281,21 @@ impl Tools for Hands {
                 (None, Some(settings)) => settings,
                 (None, None) => &[],
             };
+            let start = Start {
+                command: self.outbound.command(&self.worker),
+                prepare: &|command| {
+                    command.envs(self.environment.iter().map(|(name, value)| (name, value)));
+                    self.outbound.environment(command);
+                },
+            };
             let mut process = Process::gated(
-                self.outbound.command(&self.worker),
+                start,
                 &self.root,
                 &call.tool,
                 &call.args,
                 self.access,
                 search,
                 &self.kept,
-                &|command| {
-                    command.envs(self.environment.iter().map(|(name, value)| (name, value)));
-                    self.outbound.environment(command);
-                },
             )
             .map_err(|e| format!("cannot launch worker: {e}"))?;
             process.quiet_limit(self.quiet);

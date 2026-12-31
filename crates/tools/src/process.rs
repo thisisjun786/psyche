@@ -73,6 +73,13 @@ fn check_worker(stderr: &mut std::process::ChildStderr) -> io::Result<()> {
     Ok(())
 }
 
+/// How to start the worker.
+pub struct Start<'a> {
+    pub command: Command,
+    /// Sets the job's own variables, once those of the host are gone.
+    pub prepare: &'a dyn Fn(&mut Command),
+}
+
 impl Process {
     /// Change how long a command may show no sign of life.
     pub fn quiet_limit(&mut self, limit: Duration) {
@@ -100,15 +107,18 @@ impl Process {
     /// `command` starts the worker. `prepare` gets the last word on its
     /// environment, after the host's own settings are gone.
     pub fn gated(
-        mut command: Command,
+        start: Start<'_>,
         root: &Path,
         name: &str,
         args: &str,
         access: Access,
         search: &[(&str, &str)],
         kept: &Kept,
-        prepare: &dyn Fn(&mut Command),
     ) -> io::Result<Self> {
+        let Start {
+            mut command,
+            prepare,
+        } = start;
         let mut random = [0; 16];
         File::open("/dev/urandom")?.read_exact(&mut random)?;
         let nonce = format!("{:032x}", u128::from_be_bytes(random));

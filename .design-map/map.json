@@ -29,7 +29,8 @@
         "crates/kit/",
         "crates/backend/",
         "crates/second-core/",
-        "crates/psyche-system/"
+        "crates/psyche-system/",
+        "crates/fleet/"
       ],
       "ignore_paths": []
     },
@@ -744,7 +745,7 @@
         "0010",
         "0011"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "노트북 한 대로 쓰다가 빌드 서버를 초대해 붙인다. 일하던 서버가 끊기면 다른 서버가 이어받고, 뒤늦게 돌아온 옛 결과는 정식 기록이 되지 않는다.",
       "must_keep": [
@@ -759,7 +760,7 @@
         "임대 번호 확인 없이 먼저 도착한 결과를 확정하거나, 결과를 모르는 외부 행동을 다른 워커에서 바로 반복하는 구현",
         "워커가 스스로 기록을 확정하거나 승인하는 구현, Psyche Core만 쓸 수 있는 비공개 연결 경로"
       ],
-      "current_gap": "아직 구현이 없고 프시케는 한 컴퓨터에서만 돈다. 새 크레이트의 이름과 위치는 착수할 때 정해 live_paths에 더한다.",
+      "current_gap": "crates/fleet의 허브·워커와 psyche fleet·worker 명령으로 1~5·16번이 돈다. 에이전트가 직접 일을 넘기는 연결은 아직 없다.",
       "evidence": [
         "review-actions-runner-outbound",
         "review-fencing-token"
@@ -787,7 +788,8 @@
         "crates/storage/",
         "crates/seat-pg/",
         "crates/second-core/",
-        "apps/psyche-core/"
+        "apps/psyche-core/",
+        "crates/fleet/"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -800,7 +802,14 @@
         "결과를 모르는 외부 행동이 있는 작업은 확인 전에 다른 워커에서 반복되지 않고, 로컬 테스트는 바로 다시 돈다 (test)",
         "second-core가 Psyche Core 없이 같은 공용 부품으로 워커를 붙여 작업 하나를 끝낸다 (test)"
       ],
-      "issues": []
+      "issues": [
+        576
+      ],
+      "proof": {
+        "commit": "70e974b24b523731e97e603976ec7a00a0d1a897",
+        "checked_at": "2027-01-01",
+        "evidence": "Workspace: 4137 of 4137 passed. 39 fleet, 3 command, 5 PostgreSQL and 1 second-core tests cover every done_when line."
+      }
     },
     {
       "id": "core-slot/shared-backend-primitives",
@@ -1044,7 +1053,7 @@
         "0010",
         "0011"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "맥에서 명령 하나로 코딩 에이전트를 열면 수정·테스트·웹 조회·위임·git push까지 묻지 않고 해낸다. 취향은 공통·코드는 폴더별로 기억하며 클로토 자가 점검까지 완주한다.",
       "must_keep": [
@@ -1059,7 +1068,7 @@
         "클로토를 끄기만 하거나 카페 일상 대사를 코딩 세션에 그대로 노출해 도메인 적응을 못 보여주는 상태",
         "웹 검색이나 프로젝트별 기억 분리 없이 단순 채팅·로컬 파일 수정만 되며 OMP 실전 개발에 못 미치는 상태"
       ],
-      "current_gap": "내장 에이전트 안내문이 아직도 모델에게 폴더 안에만 머물라고 한다. 0.0.1의 여섯 장면은 입증된 상태를 유지한다.",
+      "current_gap": "실제 모델로 여섯 장면을 끝까지 돌린 확인은 2026-12-30 맥 빌드 기준이다. 그 뒤의 변경은 자동 시험으로만 확인했다.",
       "evidence": [
         "coding-tools-and-workers",
         "coding-agent-real-mac"
@@ -1106,9 +1115,9 @@
         483
       ],
       "proof": {
-        "commit": "3e61419f27723ead9ea1c21aa5f932d9b0d03f82",
-        "checked_at": "2026-12-30",
-        "evidence": "Six live scenes passed with the release binary on macOS. coding, workflow and workers tests cover the same rules offline. Workspace: 3734 passed, 6 after a retry, 104 skipped. Doctests passed."
+        "commit": "14c4b9568287008a2d63cfc521bd49255608a6c1",
+        "checked_at": "2027-01-01",
+        "evidence": "coding, workflow, ergonomics and workspace memory tests passed in the full Linux run. The six live scenes passed with the macOS release binary at 3e61419f2."
       }
     },
     {
@@ -1298,9 +1307,9 @@
         335
       ],
       "proof": {
-        "commit": "052a0e574a7e85c8b5b2e8ae3eea907508439659",
-        "checked_at": "2026-12-28",
-        "evidence": "2507 workspace tests passed, 60 skipped. All 20 doctests and 24 bridge tests passed, including 21 subprocess tests. ACP and MCP SDK clients confirmed approval, writes, streaming and withdrawal."
+        "commit": "14c4b9568287008a2d63cfc521bd49255608a6c1",
+        "checked_at": "2027-01-01",
+        "evidence": "t3 tests passed on Linux: a linked folder, as macOS /var is, opens and reloads. T3 Code's own MCP server is accepted but never started or stored. T3 Desktop itself is not checked."
       }
     },
     {
@@ -1724,7 +1733,7 @@
         "모델 단가만 비교하고 캐시 재사용과 요약 품질을 빼놓는 비교",
         "미리 만든 요약이 그 뒤의 새 대화나 철회를 빠뜨린 채 적용되는 구성"
       ],
-      "current_gap": "H-K1·H-K2는 #534로 들어갔다. 프시케 코어가 `Parts::unfinished`를 채우지 않아 미완료 일은 아직 올라가지 않는다. B2와 O-3은 측정하지 않았다.",
+      "current_gap": "H-K1·H-K2는 #534로, 끝나지 않은 일의 연결은 #554로 들어갔다. 요약 모델 비교(B2)와 배경에서 미리 요약하기(H-K4, O-3)는 아직 측정·구현하지 않았다.",
       "evidence": [
         "dialogue-hypothesis-code-check",
         "omo-missing-mechanisms"
@@ -1790,7 +1799,7 @@
         "0004",
         "0010"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "테스트를 고치며 여러 번 실패하는 것은 정상이다. 같은 자리에서 맴돌 때만 방향을 바꾸라고 알리고, 요구사항마다 확인한 근거를 끝까지 남긴다.",
       "must_keep": [
@@ -1806,7 +1815,7 @@
         "근거 장부만 추가하고 압축 뒤에 사라지는지 확인하지 않는 구현",
         "비슷한 인수로 여러 파일을 고치는 정상 작업을 반복으로 단정하거나 호출을 막는 구현"
       ],
-      "current_gap": "선행 결함 4개(#531)와 완료 미루기(#534)는 들어갔다. 프시케 코어가 `Parts::unfinished`를 채우지 않아 미루기는 아직 작동하지 않는다. 근거 장부와 비교 실험이 남았다.",
+      "current_gap": "읽기 전용 귀띔(O-4)과 예산 조정(H-I4)의 비교 실험은 하지 않았다. 완료 기준에 없는 후속 실험이며 지금은 기본값을 쓴다.",
       "evidence": [
         "dialogue-hypothesis-code-check",
         "omo-missing-mechanisms"
@@ -1896,7 +1905,12 @@
         "같은 호출·비슷한 호출·3회 순환은 알림만 만들고 차단·중단은 0건이다. 서로 다른 파일 작업에는 알리지 않는다 (test)",
         "압축과 재시작 뒤에 사람이 보는 계획·근거와 모델이 받는 내용이 같다 (test)"
       ],
-      "issues": []
+      "issues": [],
+      "proof": {
+        "commit": "14c4b9568287008a2d63cfc521bd49255608a6c1",
+        "checked_at": "2027-01-01",
+        "evidence": "pipeline, repeats, guards, open_work, compaction, ergonomics and work_list tests passed. After a summary and restart the screen and the model hold the same open items and evidence."
+      }
     },
     {
       "id": "icarus/native-code-mode-and-mcp",
@@ -4069,7 +4083,7 @@
         "0005",
         "0010"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "LINA에게 저녁 약속을 상의하다가 보고서를 맡기고 바로 코드 수정을 부탁한다. 작업에 맞게 도구와 행동이 바뀌고 앞선 맥락은 서로 방해하지 않는다.",
       "must_keep": [
@@ -4085,7 +4099,7 @@
         "이름을 잘못 적은 선언을 조용히 무시해 기능이 빠진 채 실행하는 구성",
         "답하기 전에 분류 모델을 먼저 불러 매 턴 1.7~8.3초를 기다리게 하는 구성"
       ],
-      "current_gap": "`conduct` 선언과 이름 검사(H-C1)는 #531로 들어갔다. 키트 조합과 대화 중 전환은 완료 기준으로 검증하지 않았고 맥락 전환의 효과도 측정하지 않았다.",
+      "current_gap": "조합과 전환은 대본 모델로 검증했다. 전환이 실제 모델의 답 품질을 얼마나 높이는지는 측정하지 않았다.",
       "evidence": [
         "dialogue-hypothesis-code-check",
         "pieria-independence-code-check"
@@ -4147,7 +4161,12 @@
         "큰 코딩이나 긴 작업은 전용 실행에서 전체 키트·도구를 받고 원래 대화의 접두부는 그대로다 (test)",
         "배경에서 익힌 전환 정정은 다음 턴 쪽지로만 전해지고 현재 턴을 멈추지 않는다 (test)"
       ],
-      "issues": []
+      "issues": [],
+      "proof": {
+        "commit": "14c4b9568287008a2d63cfc521bd49255608a6c1",
+        "checked_at": "2027-01-01",
+        "evidence": "contexts, ergonomics and habits tests passed: four task switches in one session, an unchanged prefix, no extra call before the first answer, named bad kits and a dedicated run."
+      }
     },
     {
       "id": "riya/core-routed-gateway",
@@ -4235,21 +4254,21 @@
         "0005",
         "0011"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
-      "scene": "0.0.1부터 Claude·ChatGPT·Grok 공식 구독을 비위장 Rust 경로로 붙이고 Google은 API로 유지하며, 로그인은 허브에만 두고 원격 워커는 중계로 쓴다.",
+      "scene": "0.0.1부터 Claude·ChatGPT·Grok·Antigravity 공식 구독을 비위장 Rust 경로로 붙이고 Google API 키도 받으며, 로그인은 허브에만 두고 원격 워커는 중계로 쓴다.",
       "must_keep": [
         "Claude 구독은 공식 Agent SDK·claude CLI stream-json으로 연결하되 도구·압축 주도권은 Psyche가 소유한다",
         "ChatGPT는 공식 Codex OAuth로 직접 HTTP를 쓰므로 배경 작업에 별도 CLI 프로세스가 필요 없다",
         "상주 세션 재사용과 캐시 파괴 차단을 유지하고, 한도 안내 팝업 없이 extra usage 과금은 절대 사용하지 않는다",
         "허브의 기존 공식 로그인 읽기 전용 재사용·다계정 전환·원격 device-code 로그인과 원격 워커 중계를 모두 Psyche가 맡는다",
-        "0.0.1에 Claude·ChatGPT·Grok 공식 구독(약관 확인된 공식 경로)을 포함하고 Google은 우선 API 키 경로만 유지한다"
+        "0.0.1에 Claude·ChatGPT·Grok·Antigravity 공식 구독(약관 확인된 공식 경로)과 Google API 키 경로를 포함한다"
       ],
       "not_enough": [
         "claude-cli 헤더·시스템 문구를 위장해 소비자 OAuth 토큰으로 직접 HTTP API를 호출하거나 TUI 가상 터미널 흉내를 내는 구현",
         "매 턴 새 프로세스로 전체 대화를 재전송하거나 타 기기 OAuth 토큰을 복제·풀링하고, extra usage 과금을 허용하거나 한도 팝업을 띄우는 구현"
       ],
-      "current_gap": "Claude·ChatGPT·Grok의 공식 클라이언트 경로와 ChatGPT·Grok 직접 HTTP 경로는 구현됐다. Grok CLI는 매 요청 전체 대화를 재전송하고, 실제 구독 계정 왕복은 실행하지 않았다.",
+      "current_gap": "모든 경로는 가짜 서버와 가짜 클라이언트로만 시험했다. 실제 구독 계정과 Google 왕복은 실행하지 않았다. Grok CLI는 매 요청 전체 대화를 다시 보낸다.",
       "evidence": [
         "review-ailoy-cli-models",
         "review-claude-agent-sdk-rs",
@@ -4278,7 +4297,11 @@
         },
         {
           "name": "0.0.1 공급자 포트폴리오",
-          "line": "0.0.1에 Claude·ChatGPT·Grok 공식 구독을 포함하고 Google은 우선 API 키만 지원한다(AI Ultra 파트너·Antigravity ACP 위임은 후속)."
+          "line": "Claude·ChatGPT·Grok·Antigravity 공식 구독과 Google API 키를 넣는다. Antigravity는 공식 agy의 ACP로(#560), API 키는 Google의 OpenAI 호환 주소로 부른다."
+        },
+        {
+          "name": "Grok 직접 HTTP",
+          "line": "Grok은 공식 CLI가 기본이다. 제품이 xAI에서 받은 OAuth 클라이언트 ID가 있으면 프시케 이름으로 직접 HTTP를 보낸다."
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -4295,11 +4318,16 @@
         "순수 Rust 전송층이 공식 claude CLI stream-json·인프로세스 MCP 선언으로 도구를 직접 실행하지 않고 호출만 수집한다 (test)",
         "상주 세션 재사용·캐시 파괴 차단·extra usage 진입 차단(한도 도달 시 정지 또는 로컬 계정 전환)이 회귀 테스트로 검증된다 (test)",
         "같은 컴퓨터 공식 로그인 읽기 전용 재사용·다계정 전환·device-code 지원 및 타 기기 토큰 복제 금지 경계가 검증된다 (test)",
-        "0.0.1 범위로 Claude·ChatGPT·Grok 공식 구독 경로와 Google API 키 전용 경로가 계약·통합 테스트로 검증된다 (test)"
+        "0.0.1 범위로 Claude·ChatGPT·Grok·Antigravity 공식 구독 경로와 Google API 키 경로가 계약·통합 테스트로 검증된다 (test)"
       ],
       "issues": [
         385
-      ]
+      ],
+      "proof": {
+        "commit": "14c4b9568287008a2d63cfc521bd49255608a6c1",
+        "checked_at": "2027-01-01",
+        "evidence": "subscription, codex, grok, antigravity and google_key tests passed with local servers and stand-in clients, including tool signatures returned to Google after a restart."
+      }
     },
     {
       "id": "riya/empirical-capability-probe",
@@ -4765,7 +4793,7 @@
         "0005",
         "0010"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "코드에 pin이나 token이 있어도, 붙여 넣은 글에 긴 숫자가 있어도 모델과 도구는 원문 그대로 받는다. 가릴 범위는 소유자가 나중에 직접 정한다.",
       "must_keep": [
@@ -4778,7 +4806,7 @@
         "가리기를 끈다면서 일부 경로에 글을 바꾸거나 호출을 막는 검사를 남기는 구현",
         "소유자의 결정 없이 새 규칙이나 예외를 붙여 자동 가리기를 다시 켜는 구현"
       ],
-      "current_gap": "대화, 도구, 저널, 모든 모델 레인이 글을 바꾸지 않고 전달한다. 모델 등록 때 이름이나 옵션에 자기 키가 들어 있으면 여전히 거절한다.",
+      "current_gap": "이름에 자기 키가 든 계정도 이제 등록된다. 계정 목록에 보이는 이름만 가린다. 가릴 범위는 소유자가 정할 때까지 비워 둔다.",
       "evidence": [
         "masking-failure-incidents",
         "masking-detection-practice",
@@ -4814,9 +4842,9 @@
         474
       ],
       "proof": {
-        "commit": "83e4519121c8ef59f41c821919bb27fb0386707e",
-        "checked_at": "2026-12-30",
-        "evidence": "3,790 workspace and 72 replay and kit tests passed. Code, registered values, signed items and tool results stay unchanged on the wire and in the journal."
+        "commit": "14c4b9568287008a2d63cfc521bd49255608a6c1",
+        "checked_at": "2027-01-01",
+        "evidence": "live_tools masking, outbound, encoding, gateway_keys and workers tests passed: text, arguments, signed items and images go out unchanged, and a child shell sees no host credentials."
       }
     },
     {
@@ -4834,7 +4862,7 @@
         "0005",
         "0010"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "모델이 코드나 토큰 모양 글자를 도구에 넘겨도 그대로 실행된다. 권한 때문에 거절된 호출은 모델이 이유를 보고 고쳐서 일을 이어 간다.",
       "must_keep": [
@@ -4849,7 +4877,6 @@
         "오류 문구를 보고 원인을 추측하는 구현",
         "기억 발췌가 섞였거나 남기지 말라는 요청이 있다는 이유로 로컬 도구 전체를 막는 구현"
       ],
-      "current_gap": "회상한 글이 더는 도구를 막지 않고, 거절이 턴을 멈추지도 않는다. 제외 요청이 있는 턴에서는 아직 로컬 도구가 제한될 수 있다.",
       "evidence": [
         "masking-failure-incidents",
         "agent-violation-feedback",
@@ -4859,7 +4886,7 @@
       "decision_lines": [
         {
           "name": "공급자 장애",
-          "line": "module_unavailable(Gateway)로 알리고 재시도나 대체 경로를 쓸 수 있다."
+          "line": "대화 화면에서는 model_unavailable로 이유와 초기화 시각을 알리고 세션을 열어 둔다. 한 번 실행하는 명령은 module_unavailable(Gateway)로 끝낸다. 재시도나 대체 경로를 쓸 수 있다."
         },
         {
           "name": "깨진 스트림",
@@ -4901,9 +4928,9 @@
         376
       ],
       "proof": {
-        "commit": "83e4519121c8ef59f41c821919bb27fb0386707e",
-        "checked_at": "2026-12-30",
-        "evidence": "live_tools and gateway_keys tests passed for repeated refusals, a corrected call, remembered commands, delegated memory, restart and turn limits."
+        "commit": "14c4b9568287008a2d63cfc521bd49255608a6c1",
+        "checked_at": "2027-01-01",
+        "evidence": "live, live_tools masking, gateway_keys and exclusions tests passed. A local policy block is sent once, recorded as local_policy_block, and the reopened session answers."
       }
     },
     {

@@ -15,6 +15,7 @@ pub mod database;
 mod debug;
 pub mod doctor;
 mod external;
+pub mod fleet;
 mod forget;
 pub mod guides;
 mod hands;

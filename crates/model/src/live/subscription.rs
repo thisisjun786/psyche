@@ -196,6 +196,38 @@ pub struct Subscription {
     pub state: Option<PathBuf>,
     /// The product's own registration, for a provider reached over HTTP.
     pub oauth: Option<Box<OAuthClient>>,
+    /// Where to stop using an account that can spend extra usage.
+    pub cutoff: Cutoff,
+}
+
+/// The used part of an allowance at which Psyche leaves an account that could
+/// go on with paid extra usage. The rest is room for a request on its way.
+/// An account that cannot pay is used up to its limit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cutoff(f64);
+
+// The fraction is always a number.
+impl Eq for Cutoff {}
+
+impl Cutoff {
+    /// `None` outside 1 to 100. At 100 a request can cross into extra usage.
+    #[must_use]
+    pub fn percent(value: f64) -> Option<Self> {
+        (1.0..=100.0)
+            .contains(&value)
+            .then_some(Self(value / 100.0))
+    }
+
+    /// The used fraction, from 0.01 to 1.
+    pub(in crate::live) const fn fraction(self) -> f64 {
+        self.0
+    }
+}
+
+impl Default for Cutoff {
+    fn default() -> Self {
+        Self(0.98)
+    }
 }
 
 impl Subscription {

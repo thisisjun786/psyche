@@ -296,3 +296,45 @@ fn a_reading_keeps_windows_and_notices_credits() {
     assert_eq!(closed.reached, [(None, None)]);
     assert_eq!(Reading::usage(&json!({"unexpected":true})), None);
 }
+
+#[test]
+fn a_cutoff_on_an_unnamed_allowance_follows_the_setting() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |percent| {
+        let settings = crate::live::Subscription {
+            provider: crate::live::Provider::ChatGpt,
+            sign_ins: vec![],
+            pin: None,
+            order: vec![],
+            program: None,
+            state: Some(folder.path().into()),
+            oauth: None,
+            cutoff: crate::live::subscription::Cutoff::percent(percent).unwrap(),
+        };
+        let sign_in = crate::live::SignIn {
+            account: "a".into(),
+            directory: None,
+            managed: true,
+        };
+        crate::live::subscription::slots::Slot::new(&settings, &sign_in)
+    };
+    let reset = crate::live::subscription::clock::now() / 1000 + 9000;
+    let read = |used: u64| {
+        let reading = Reading::usage(&json!({
+            "rate_limit": {"allowed": true, "limit_reached": false,
+                "primary_window": {"used_percent": 10, "reset_at": reset}},
+            "additional_rate_limits": [{"limit_name": "codex_other", "rate_limit": {
+                "allowed": used < 100, "limit_reached": used == 100,
+                "primary_window": {"used_percent": used, "reset_at": reset}}}],
+            "credits": {"has_credits": true},
+        }));
+        let slot = at(98.0);
+        slot.belongs_to("me");
+        reading.unwrap().tell(&slot, "me");
+    };
+    read(98);
+    assert!(at(98.0).limited("gpt-6-luna").is_some());
+    assert_eq!(at(100.0).limited("gpt-6-luna"), None);
+    read(100);
+    assert!(at(100.0).limited("gpt-6-luna").is_some());
+}

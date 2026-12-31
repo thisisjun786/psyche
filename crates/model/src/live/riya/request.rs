@@ -131,6 +131,8 @@ fn messages(instructions: &str, input: &[Value]) -> Result<Vec<Value>, ModelErro
         messages.push(json!({"role":"system","content":instructions}));
     }
     let mut pending = BTreeSet::new();
+    // What the provider sent with the calls that follow, by call ID.
+    let mut extras = &Value::Null;
     let mut items = input.iter().peekable();
     while let Some(item) = items.next() {
         match item.get("type").map(string).transpose()? {
@@ -144,11 +146,19 @@ fn messages(instructions: &str, input: &[Value]) -> Result<Vec<Value>, ModelErro
                     );
                 }
             }
+            Some("riya_call_extras") if pending.is_empty() => extras = &item["calls"],
             Some("function_call") if pending.is_empty() => {
                 // Responses splits a single assistant turn into text and individual calls.
                 let mut calls = vec![call(item, &mut pending)?];
                 while let Some(next) = items.next_if(|next| next["type"] == "function_call") {
                     calls.push(call(next, &mut pending)?);
+                }
+                let extras = std::mem::replace(&mut extras, &Value::Null);
+                for call in &mut calls {
+                    let extra = &extras[call["id"].as_str().unwrap_or_default()];
+                    if extra.is_object() {
+                        call["extra_content"] = extra.clone();
+                    }
                 }
                 if let Some(last) = messages.last_mut().filter(|m| m["role"] == "assistant") {
                     last["tool_calls"] = Value::Array(calls);
@@ -175,8 +185,9 @@ fn messages(instructions: &str, input: &[Value]) -> Result<Vec<Value>, ModelErro
     Ok(messages)
 }
 
-/// Grok turns thinking off with an effort level and takes no token budget.
-pub(in crate::live) fn grok_body(wire: &Wire) -> Result<Vec<u8>, ModelError> {
+/// Grok and Google turn thinking off with an effort level and take no token
+/// budget.
+pub(in crate::live) fn effort_body(wire: &Wire) -> Result<Vec<u8>, ModelError> {
     encode(wire, true)
 }
 
@@ -184,7 +195,7 @@ pub(in crate::live) fn chat_body(wire: &Wire) -> Result<Vec<u8>, ModelError> {
     encode(wire, false)
 }
 
-fn encode(wire: &Wire, grok: bool) -> Result<Vec<u8>, ModelError> {
+fn encode(wire: &Wire, effort_only: bool) -> Result<Vec<u8>, ModelError> {
     let r: Responses = serde_json::from_slice(&wire.bytes).map_err(|_| invalid())?;
     if !r.stream
         || r.model.trim().is_empty()
@@ -204,7 +215,7 @@ fn encode(wire: &Wire, grok: bool) -> Result<Vec<u8>, ModelError> {
         Some(Reasoning {
             max_tokens: Some(_),
             ..
-        }) if grok => return Err(invalid()),
+        }) if effort_only => return Err(invalid()),
         Some(Reasoning {
             max_tokens: Some(tokens),
             ..
@@ -212,7 +223,7 @@ fn encode(wire: &Wire, grok: bool) -> Result<Vec<u8>, ModelError> {
         Some(Reasoning {
             effort: Some(effort),
             ..
-        }) if effort == "none" && !grok => (Some(json!({"type":"disabled"})), None, None),
+        }) if effort == "none" && !effort_only => (Some(json!({"type":"disabled"})), None, None),
         other => (None, other.and_then(|reasoning| reasoning.effort), None),
     };
     serde_json::to_vec(&Chat {
@@ -238,7 +249,7 @@ fn encode(wire: &Wire, grok: bool) -> Result<Vec<u8>, ModelError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{chat_body, grok_body};
+    use super::{chat_body, effort_body};
     use psys_outlets::wire::wire;
     use psys_types::*;
     use serde_json::{Value, json};
@@ -377,7 +388,7 @@ mod tests {
                 psys_outlets::wire::Dialect::Chat("route"),
             )
             .unwrap();
-            let body = grok_body(&wire)
+            let body = effort_body(&wire)
                 .ok()
                 .map(|body| serde_json::from_slice::<Value>(&body).unwrap());
             let effort = body.as_ref().and_then(|b| b["reasoning_effort"].as_str());

@@ -353,7 +353,7 @@ jobs:
             .
             tests/seat-kit
       - name: Check PostgreSQL migrations and seat contracts
-        run: cargo test --locked -p psys-seat-pg --test migrations --test erase --test conformance --test inputs --test settings --test transactions -- --ignored --test-threads=1
+        run: cargo test --locked -p psys-seat-pg --test migrations --test erase --test conformance --test inputs --test settings --test transactions --test fleet -- --ignored --test-threads=1
       - name: Rehearse the store upgrade
         run: bash crates/storage/tests/upgrade.sh
       - name: Rehearse storage recovery and local Git restoration

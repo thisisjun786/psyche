@@ -270,7 +270,8 @@ BRAND = ("Gaia", "Clotho", "Lachesis", "Atropos")
 GUIDES = {
     "README.md": TERMS + BRAND,
     MODULES: TERMS + BRAND,
-    "apps/psyche-core/src/cli.rs": tuple({"Cradle": "Clotho"}.get(term, term) for term in TERMS),
+    # The help names the engines as v1.1 does and keeps the old names only as typed values.
+    "apps/psyche-core/src/cli.rs": tuple(t for t in TERMS if t not in ("Pieria", "Moirai", "Cradle")) + BRAND[1:],
     "apps/psyche-core/README.md": TERMS + BRAND[1:],
     "model-gateway/README.md": ("RIYA",),
     "crates/model/README.md": ("RIYA", "Outlet"),

@@ -13,6 +13,9 @@ struct Call {
     id: String,
     tool: String,
     arguments: String,
+    /// What the provider wants back with this call, such as Google's thought
+    /// signature. Its content is not read.
+    extra: Option<Value>,
 }
 
 /// A finish reason can precede a separate usage chunk. Only [DONE] releases
@@ -100,6 +103,9 @@ impl Chat {
         if !part["type"].is_null() && part["type"] != "function" {
             return Err(malformed());
         }
+        if part["extra_content"].is_object() {
+            call.extra = Some(part["extra_content"].clone());
+        }
         let function = &part["function"];
         for (value, target) in [
             (&part["id"], &mut call.id),
@@ -141,6 +147,18 @@ impl Chat {
             }));
         }
         if stop == Stop::Calls {
+            let extras: serde_json::Map<_, _> = (self.calls.iter_mut())
+                .filter_map(|call| Some((call.id.clone(), call.extra.take()?)))
+                .collect();
+            if !extras.is_empty() {
+                let billing = attempt.billing.as_ref().ok_or_else(malformed)?;
+                let raw = serde_json::json!({"type":"riya_call_extras", "calls":extras});
+                pieces.push(Piece::Block(Block::Opaque {
+                    provider: billing.route.provider.clone(),
+                    model: attempt.model.clone(),
+                    raw: Json(raw.to_string()),
+                }));
+            }
             let mut ids = BTreeSet::new();
             for mut call in self.calls.drain(..) {
                 if call.id.trim().is_empty()

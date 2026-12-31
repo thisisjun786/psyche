@@ -54,7 +54,10 @@ starts a new line-by-line conversation. Records stay in `PSYCHE_HOME`, by
 default `$HOME/.psyche`.
 
 Without gateway settings, Psyche uses the ChatGPT or Claude sign-in it finds on
-this computer, ChatGPT first. `PSYCHE_GATEWAY` picks one, and `PSYCHE_MODEL`
+this computer, ChatGPT first. A new conversation passes over one whose accounts
+are all known to be at their limit, and `/new` looks again. An earlier
+conversation keeps its provider, and a model you chose stays with the provider
+that has it. `PSYCHE_GATEWAY` picks one, and `PSYCHE_MODEL`
 replaces the model. For a compatible external gateway, set `ICARUS_BASE_URL`,
 `ICARUS_API_KEY`, `PSYCHE_MODEL` and a [request format](#model-settings).
 Missing required settings cause exit 3. For the built-in gateway, see
@@ -181,6 +184,42 @@ permission checks. Skills grant no permissions.
 A new `run` selects the product's goal workflow. A new `chat` or `rpc`
 selects its conversation workflow. Reopening a session keeps its original
 choice and fixed additions, even when the product folder changes.
+
+## Work on several computers
+
+Psyche works on one computer without any setup. To use another one, say a build
+server, start the hub on the first and invite the second. The hub's address has
+to be on a private network, such as a LAN or Tailscale.
+
+```sh
+# On the first computer
+psyche fleet serve --listen 192.168.1.10:7433
+psyche fleet invite --name builder --label role=build   # prints a token
+
+# On the build server. It asks for the token.
+psyche worker join https://192.168.1.10:7433
+psyche worker run
+
+# On the first computer again
+psyche fleet assign --id build-1 --label role=build -- make all
+psyche fleet jobs
+```
+
+The worker connects to the hub and opens no port. The connection is encrypted, and
+the token tells the worker which hub to trust, so there is no certificate to install. The hub's own computer takes
+jobs too, unless you start it with `--no-local`. A program gets the environment of the
+worker without the variables that start with `PSYCHE_`, `ICARUS_` or `RIYA_`.
+
+If a computer falls silent for 90 seconds, its job starts again on another
+one. Mark a program that acts outside, such as a deploy, with `--outward`. It then
+waits until you decide with `retry`, `abandon` or `ended`. `psyche fleet stop` shows
+`stopping` until every process of the job is confirmed to be gone. `psyche fleet --help` lists
+the other commands, including `rotate` and `revoke`.
+
+Conversations and memory stay on the computer where you started them. To let another
+computer use your model accounts, see [`psyche hub`](../../model-gateway/README.md#lend-accounts-to-worker-computers),
+which has tokens of its own. Agents cannot hand work to other computers yet. The [guide of the shared
+package](../../crates/fleet/README.md) explains the rules and their limits.
 
 ## Work from a design map
 

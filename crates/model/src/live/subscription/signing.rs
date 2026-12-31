@@ -367,6 +367,7 @@ mod tests {
             program: None,
             state: Some(state.path().join("state")),
             oauth: None,
+            cutoff: Default::default(),
         };
         for name in ["a", "b"] {
             std::fs::create_dir(state.path().join(name)).unwrap();

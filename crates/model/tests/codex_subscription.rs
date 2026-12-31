@@ -82,6 +82,7 @@ impl Fixture {
             program: Some(self.root.path().join("codex")),
             state: Some(self.root.path().join("state")),
             oauth: None,
+            cutoff: Default::default(),
         }
     }
 
@@ -470,7 +471,7 @@ async fn only_use_that_the_subscription_includes_is_ever_asked_for() {
     let cases = [
         (json!({"limits": window(100)}), true),
         // With credits the provider would go on for money past the limit.
-        (json!({"limits": credits(95)}), true),
+        (json!({"limits": credits(98)}), true),
         // No window at all: only credits could pay.
         (json!({"limits": {"limitId": "codex"}}), true),
         (

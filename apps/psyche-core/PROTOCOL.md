@@ -287,7 +287,11 @@ the `tool` even when policy blocks it before `tool_started`.
 `about` in `tool_started` names the file, command or task in at most 48 characters
 for a status line. It leaves out environment values and anything that could be a
 credential, and is absent when there is nothing to name. For `work_list` it is the
-first open item, such as `2/4 Check the page`.
+first open item, such as `2/4 Check the page`. `list` is then the whole list the
+model proposed, each item with its `text`, whether it is `done` and the `evidence`
+the model gave. The list stands once its `tool_ended` says `done`. `list` in `history`
+is the list that still stands when a session opens again, and is absent when
+nothing is open.
 `progress` carries what the model said beside the tools it called, once that turn
 is recorded. It never holds reasoning and is no part of the answer in `done`, so
 show it apart and drop any `text` streamed before it. Answer text itself arrives
@@ -400,6 +404,9 @@ message `before`. `done` carries only the last answer.
 
 `done`, `stopped` or an error with a `run` ends that run exactly once.
 An error without a run rejects a request. `id` is null when unreadable.
+The code `model_unavailable` ends the run because the model cannot answer, for
+example at the limit of a subscription. The session stays open for another
+message, `change_model` or `close`. After `module_unavailable` the process ends.
 On EOF let accepted work finish. A pending question stays unanswered.
 
 A `usage` event with `session` and `parent` belongs to a call of the delegated
@@ -513,7 +520,8 @@ recall and world simulation stay out of the bridge.
 
 Launch `psyche t3 acp`. This is a text subset of [ACP v1](https://agentclientprotocol.com/protocol/v1/prompt-turn).
 Send each request after the preceding response. Replace the example
-directory with the canonical launch path and S with the returned session ID.
+directory with the absolute launch path and S with the returned session ID. A path
+through a symbolic link to the launch directory works too.
 
 ```jsonl
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}
@@ -527,7 +535,12 @@ Wait for cancelled on the prompt. An error or a broken pipe leaves
 termination unconfirmed. On restart, use the load request in place of
 new. It replays visible user and assistant text and settles any unfinished
 turn before returning. If history is unavailable, the load fails and
-releases the session for retry. External MCP server injection is unavailable.
+releases the session for retry.
+
+Psyche accepts the MCP servers a client lists in `mcpServers`, as T3 Code always
+does, but never starts or calls them. It names them under
+`psyche/unconnectedMcpServers` in the `_meta` of the result and reads nothing else
+of them, so their tools are missing and their credentials go nowhere.
 
 ```jsonl
 {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"S"}}

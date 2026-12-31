@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Bind a session's tools to the installed worker and permission policy.
 use crate::boundary::Workspace;
+use crate::external::{self, ReadOnly};
 use psys_outlets::BoxFuture;
 use psys_permission::{Gate, Rules};
 use psys_record::Begun;
@@ -144,6 +145,8 @@ struct Policy {
     tools: Option<BTreeSet<String>>,
     /// Work that stays in this folder needs no answer.
     workspace: Option<Workspace>,
+    /// External tools that count as reads.
+    read_only: ReadOnly,
 }
 
 impl Policy {
@@ -152,6 +155,16 @@ impl Policy {
     fn listed(&self, call: &Call) -> bool {
         let named = crate::external::named(&call.tool, &call.args);
         (self.allow.iter()).any(|name| name == "all" || *name == call.tool || *name == named)
+    }
+
+    /// Whether nothing the person says could allow this call now.
+    fn barred(&self, call: &Call) -> bool {
+        let program = call.tool == psys_runtime::CODE_TOOL;
+        self.tools
+            .as_ref()
+            .is_some_and(|tools| !tools.contains(&call.tool))
+            || call.act.kind != self.read_only.kind(&call.tool, &call.args)
+            || (self.plan.on() && call.act.kind != Kind::Read && !program && !only_looks(call))
     }
 
     fn stays(&self, call: &Call) -> bool {
@@ -163,7 +176,8 @@ impl Policy {
 
 impl Rules for Policy {
     fn standing_grant(&self, key: &SessionKey, call: &Call) -> bool {
-        self.parent.as_ref() == Some(key) && worker_tool(&call.tool) && self.may_resume(key, call)
+        let known = worker_tool(&call.tool) || external::is(&call.tool);
+        self.parent.as_ref() == Some(key) && known && self.may_resume(key, call)
     }
 
     fn may_resume(&self, key: &SessionKey, call: &Call) -> bool {
@@ -183,16 +197,26 @@ impl Rules for Policy {
             })
     }
 
+    /// Beside a worker's tools, a program gets external ones that only read or
+    /// that the launcher allowed ahead of time. Nobody can be asked about the rest.
+    fn may_program(&self, key: &SessionKey, call: &Call) -> Option<bool> {
+        if !external::is(&call.tool) {
+            return self.may(key, call, false);
+        }
+        let known = self
+            .parent
+            .as_ref()
+            .is_none_or(|parent| key.owner == parent.owner);
+        if !known || self.barred(call) {
+            return Some(false);
+        }
+        (call.act.kind == Kind::Read || self.listed(call)).then_some(true)
+    }
+
     fn may(&self, key: &SessionKey, call: &Call, said_yes: bool) -> Option<bool> {
         // A program can only propose calls, and each one comes here by itself.
         let program = call.tool == psys_runtime::CODE_TOOL;
-        if self
-            .tools
-            .as_ref()
-            .is_some_and(|tools| !tools.contains(&call.tool))
-            || call.act.kind != classify_call(&call.tool, &call.args)
-            || (self.plan.on() && call.act.kind != Kind::Read && !program && !only_looks(call))
-        {
+        if self.barred(call) {
             return Some(false);
         }
         if let Some(parent) = &self.parent
@@ -222,6 +246,7 @@ pub fn gate() -> Gate {
         plan: PlanMode::default(),
         tools: None,
         workspace: None,
+        read_only: ReadOnly::default(),
     }))
 }
 
@@ -236,12 +261,25 @@ pub fn live_gate(
     tools: Option<BTreeSet<String>>,
     workspace: Option<Workspace>,
 ) -> Gate {
+    external_gate(parent, allow, plan, tools, workspace, ReadOnly::default())
+}
+
+/// The same for a session with external tools, of which some only read.
+pub fn external_gate(
+    parent: SessionKey,
+    allow: Vec<String>,
+    plan: PlanMode,
+    tools: Option<BTreeSet<String>>,
+    workspace: Option<Workspace>,
+    read_only: ReadOnly,
+) -> Gate {
     Gate::new(Box::new(Policy {
         parent: Some(parent),
         allow,
         plan,
         tools,
         workspace,
+        read_only,
     }))
 }
 

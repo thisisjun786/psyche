@@ -2,7 +2,12 @@
 
 **Accepted, partly built** · [Decision index](README.md) · Extended by [0006](0006-lina-is-built-on-psyche.md)
 
-Partially superseded by [0012](0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md): affection, friendship, moods and an agent's own tastes belong to Pieria, and Moirai keeps memory and the factual history of a relationship. Cradle also hosts spaces that are not fiction. The sentences below that say otherwise describe today's code until 0012 is built.
+Partially superseded by [0012](0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md):
+
+- Affection, friendship, moods and an agent's own tastes belong to Lachesis. Atropos keeps memory and the factual history of a relationship.
+- Clotho marks each space `real` or `fiction` when it is created. Only events of a fictional space are fiction.
+
+The sentences below that say otherwise describe today's code until 0012 is built. They also keep the [old names](0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names): Pieria for Lachesis, Moirai for Atropos and Cradle for Clotho. The agent engines are now called Moirai, the foundation engines Gaia, and the host layer with Icarus Pieria.
 
 ## The choice
 

@@ -199,7 +199,7 @@ out the levels that Core or the list rules out.
 conversation. An engine that is off is absent. `state` is `running`, `idle`,
 `waiting` when the engine will try again, or `stopped` when it starts no more
 work in this process. `reason` says why it waits or stopped. `done` counts finished
-steps since the process opened. `pending` counts turns that Moirai has not
+steps since the process opened. `pending` counts turns that Atropos has not
 caught up with. `latest` is the engine's latest model call. `advisory` is one line
 about engines that failed several times in a row or gave up on their last steps. It
 is absent while there are none. `Status` and `Debug`

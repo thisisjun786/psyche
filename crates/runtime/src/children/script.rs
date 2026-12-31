@@ -3,7 +3,7 @@
 //! program takes the place of a model. Its calls meet the same judgment,
 //! journal and stop as any other call, and only its end reaches the parent.
 use psys_outlets::script::{MAX_CALLS, MAX_CHANGES, MAX_CODE, MAX_OUTPUT};
-use psys_types::{Json, Tool};
+use psys_types::{CALL_TOOL, Json, Tool, structured::FIND_TOOL};
 use serde::Deserialize;
 
 /// The name of the tool that runs a script.
@@ -30,19 +30,26 @@ pub(crate) fn parse(args: &str) -> Result<String, String> {
 }
 
 /// Include this definition in both the opening catalog and the root grant, and
-/// set `Parts::scripts`.
-pub fn code_tool() -> Tool {
-    let about = format!(
+/// set `Parts::scripts`. `external` says whether programs also get external
+/// tools, which they look up like the model does.
+pub fn code_tool(external: bool) -> Tool {
+    let mut about = format!(
         r#"Run a JavaScript program that batches, filters or joins many tool calls. Skip it when one call, such as `grep` or `shell`, can answer.
-`tools.call(name, args)` makes one call, `tools.parallel([{{tool, args}}, ...])` several. Each gives {{ok: true, text}} or {{ok: false, error}}. With `uncertain: true` it may have taken effect, so check before repeating. `text` is a raw string: the file for `read`, one name per line for `ls`.
+`await tools.call(name, args)` makes one call. Reads run together under `Promise.all`, or `tools.parallel([{{tool, args}}, ...])`, which returns all results in order. Each gives {{ok: true, text, data?}} or {{ok: false, error, code, retryable, effect_started, next_step, expected_signature?}}. With `uncertain: true` it may have taken effect, so check before repeating. `text` is a raw string: the file for `read`, one name per line for `ls`. `data` is there only if the tool returns structured output, already parsed.
 Unsure of a file or record's shape? Inspect one sample first. Never return whole files or full lists: filter and aggregate here, return only needed fields.
 Example:
 const paths = ["a.json", "b.json"];
-return tools.parallel(paths.map(path => ({{tool: "read", args: {{path}}}})))
-  .map((r, i) => [paths[i], r.ok ? JSON.parse(r.text).port : r.error]).filter(row => row[1] !== 80);
-You see only what it returns or logs, up to {} KiB. No state is kept between `run_code` calls. Limits: {MAX_CALLS} calls, {MAX_CHANGES} per changing tool. No files, network, modules, timers or approval."#,
+const files = await Promise.all(paths.map(path => tools.call("read", {{path}})));
+return files.map((r, i) => [paths[i], r.ok ? JSON.parse(r.text).port : r.error]).filter(row => row[1] !== 80);
+You see only what it returns or logs, up to {} KiB. For a later program, `store.set(key, json)`, `get`, `keys` and `delete` keep small values if this one succeeds. They can be gone, so be ready to make them again. Limits: {MAX_CALLS} calls, {MAX_CHANGES} per changing tool. No files, network, modules, timers or approval."#,
         MAX_OUTPUT / 1024,
     );
+    if external {
+        about.push_str(&format!(
+            r#"
+External tools: `tools.call("{FIND_TOOL}", {{names}})` gives their signatures in `data.tools`, and `tools.call("{CALL_TOOL}", {{name, arguments}})` calls one."#
+        ));
+    }
     Tool {
         name: CODE_TOOL.into(),
         about,
@@ -61,14 +68,17 @@ You see only what it returns or logs, up to {} KiB. No state is kept between `ru
 
 #[test]
 fn the_description_stays_short_and_warns_against_raw_dumps() {
-    let about = code_tool().about;
-    // Every request carries it. The version before these rules took 1,071 bytes.
-    assert!(about.len() < 1_071, "{}", about.len());
+    let about = code_tool(false).about;
+    // Every request carries it.
+    assert!(about.len() < 1_800, "{}", about.len());
+    assert!(!about.contains(CALL_TOOL));
+    let external = code_tool(true).about;
+    assert!(external.starts_with(&about) && external.len() < about.len() + 200);
     for rule in [
         "Skip it when one call, such as `grep` or `shell`, can answer",
         "Inspect one sample first",
         "Never return whole files or full lists",
-        "No state is kept between `run_code` calls",
+        "keep small values if this one succeeds",
         "`text` is a raw string",
         "JSON.parse(r.text)",
         "up to 16 KiB",

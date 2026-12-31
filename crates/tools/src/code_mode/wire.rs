@@ -2,50 +2,99 @@
 //! One JSON value on each line, first from the worker and then in turn.
 use super::{BufRead, Read};
 use crate::output::MAX_BYTES;
-use psys_outlets::script::{MAX_BATCH, ScriptCall, ScriptReply, ScriptStep};
+use psys_outlets::script::{
+    Fault, MAX_BATCH, ScriptCall, ScriptReply, ScriptStep, StoreChanges, Stored,
+};
 use psys_types::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
+use std::collections::BTreeMap;
 
 /// Both programs come from the same build.
-pub const HELLO: &str = concat!("psyche-code-mode/1 ", env!("CARGO_PKG_VERSION"));
+pub const HELLO: &str = concat!("psyche-code-mode/2 ", env!("CARGO_PKG_VERSION"));
 
 #[derive(Serialize, Deserialize)]
 pub struct Start {
     pub code: String,
     /// Computing time in milliseconds.
     pub ms: u64,
+    pub stored: Stored,
 }
 
 /// What a script gets back from a call. A field that says nothing is absent.
-#[derive(Serialize)]
+/// `error` comes last, so what a script can act on survives a cut.
+#[derive(Default, Serialize)]
 pub struct Reply {
     ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retryable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effect_started: Option<Effect>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    uncertain: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_step: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_signature: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    warning: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data: Option<Box<RawValue>>,
+    /// Absent beside `data` that says the same.
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    uncertain: bool,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Effect {
+    Known(bool),
+    Open(&'static str),
+}
+
+impl From<ScriptReply> for Reply {
+    fn from(reply: ScriptReply) -> Self {
+        // A cut or masked text may no longer be JSON.
+        let data = reply
+            .data
+            .and_then(|data| RawValue::from_string(data.0).ok());
+        let mut told = Self {
+            ok: reply.ok,
+            uncertain: reply.uncertain,
+            warning: reply.warning,
+            ..Self::default()
+        };
+        if reply.ok {
+            told.text = Some(reply.text).filter(|text| data.is_none() || !text.is_empty());
+        } else {
+            told.error = Some(reply.text);
+        }
+        if let Some(fault) = reply.fault {
+            let Fault {
+                code,
+                retryable,
+                effect_started,
+                next_step,
+                expected_signature,
+            } = fault;
+            told.code = Some(code);
+            told.retryable = Some(retryable);
+            told.effect_started =
+                Some(effect_started.map_or(Effect::Open("unknown"), Effect::Known));
+            told.next_step = Some(next_step);
+            told.expected_signature = expected_signature;
+        }
+        told.data = data;
+        told
+    }
 }
 
 pub fn replies(replies: Vec<ScriptReply>) -> Vec<Reply> {
-    replies
-        .into_iter()
-        .map(|reply| {
-            let (text, error) = if reply.ok {
-                (Some(reply.text), None)
-            } else {
-                (None, Some(reply.text))
-            };
-            Reply {
-                ok: reply.ok,
-                text,
-                error,
-                uncertain: reply.uncertain,
-            }
-        })
-        .collect()
+    replies.into_iter().map(Into::into).collect()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -58,8 +107,15 @@ pub struct Proposal {
 #[serde(rename_all = "snake_case")]
 pub enum Step {
     Calls(Vec<Proposal>),
-    Done { output: String },
-    Failed { reason: String, output: String },
+    Done {
+        output: String,
+        set: BTreeMap<String, Option<String>>,
+        read: Vec<String>,
+    },
+    Failed {
+        reason: String,
+        output: String,
+    },
 }
 
 impl From<Step> for ScriptStep {
@@ -78,7 +134,10 @@ impl From<Step> for ScriptStep {
                     })
                     .collect(),
             ),
-            Step::Done { output } => Self::Done { output },
+            Step::Done { output, set, read } => Self::Done {
+                output,
+                store: StoreChanges { set, read },
+            },
             Step::Failed { reason, output } => Self::Failed { reason, output },
         }
     }

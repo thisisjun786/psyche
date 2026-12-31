@@ -4,7 +4,7 @@ use crate::{cli::Exit, program::Failure};
 use psys_kit::hands::Unbound;
 pub(crate) use psys_kit::{
     boundary::Workspace,
-    hands::{classify, classify_call, gate, live_gate, reversible, worker_tool},
+    hands::{classify, external_gate, gate, reversible, worker_tool},
 };
 use psys_record::tools::Tools;
 use psys_runtime::ChildHands;

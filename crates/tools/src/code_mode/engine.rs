@@ -3,10 +3,13 @@
 //! that reach the computer, and the process gives up what they would need.
 use super::wire::{self, HELLO, Proposal, Start, Step};
 use crate::output::MAX_BYTES;
-use psys_outlets::script::{MAX_BATCH, MAX_CODE, MAX_OUTPUT};
-use rquickjs::{CatchResultExt, CaughtError, Context, Ctx, Error, Exception, Function, Runtime};
+use psys_outlets::script::{MAX_BATCH, MAX_CODE, MAX_KEY, MAX_OUTPUT, MAX_STORE, MAX_VALUE};
+use rquickjs::{
+    CatchResultExt, CaughtError, Context, Ctx, Error, Exception, Function, Object, Runtime,
+};
 use rquickjs::{Value, context::EvalOptions};
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -74,6 +77,13 @@ struct Output {
     cut: bool,
 }
 
+/// What the script asks the host to keep.
+#[derive(Default, serde::Deserialize)]
+struct Changes {
+    set: BTreeMap<String, Option<String>>,
+    read: Vec<String>,
+}
+
 impl Output {
     fn line(&mut self, line: &str) {
         if self.cut {
@@ -83,12 +93,46 @@ impl Output {
             self.text.push('\n');
         }
         self.text.push_str(line);
-        let room = MAX_OUTPUT - CUT.len();
+        self.shorten(MAX_OUTPUT);
+    }
+
+    fn shorten(&mut self, room: usize) {
         if self.text.len() > room {
+            if self.cut {
+                self.text.truncate(self.text.len() - CUT.len());
+            }
+            let room = room.saturating_sub(CUT.len());
             self.text.truncate(self.text.floor_char_boundary(room));
             self.text.push_str(CUT);
             self.cut = true;
         }
+    }
+
+    /// Add the returned value. It matters more than what was printed, which
+    /// keeps at most half of the room if both do not fit.
+    fn value(
+        &mut self,
+        text: String,
+        overflow: impl FnOnce(&str, usize) -> Result<String, String>,
+    ) -> Result<(), String> {
+        let half = MAX_OUTPUT / 2 - 1;
+        let printed = if self.text.is_empty() {
+            0
+        } else {
+            self.text.len() + 1
+        };
+        let room = MAX_OUTPUT - printed.min(half + 1);
+        let text = if text.len() > room {
+            overflow(&text, room)?
+        } else {
+            text
+        };
+        if printed > 0 {
+            self.shorten(MAX_OUTPUT - text.len() - 1);
+            self.text.push('\n');
+        }
+        self.text.push_str(&text);
+        Ok(())
     }
 }
 
@@ -101,7 +145,7 @@ fn run(start: &Start) -> Step {
     };
     let output = std::mem::take(&mut output.borrow_mut().text);
     match ended {
-        Ok(()) => Step::Done { output },
+        Ok(Changes { set, read }) => Step::Done { output, set, read },
         Err(mut reason) => {
             if reason.len() > MAX_REASON {
                 reason.truncate(reason.floor_char_boundary(MAX_REASON));
@@ -112,7 +156,7 @@ fn run(start: &Start) -> Step {
     }
 }
 
-fn evaluate(start: &Start, output: &Rc<RefCell<Output>>) -> Result<(), String> {
+fn evaluate(start: &Start, output: &Rc<RefCell<Output>>) -> Result<Changes, String> {
     let broken = |error: Error| format!("the script engine is not available: {error}");
     let runtime = Runtime::new().map_err(broken)?;
     runtime.set_memory_limit(MEMORY);
@@ -125,7 +169,7 @@ fn evaluate(start: &Start, output: &Rc<RefCell<Output>>) -> Result<(), String> {
     runtime.set_interrupt_handler(Some(Box::new(late.clone())));
     let context = Context::full(&runtime).map_err(broken)?;
     context.with(|ctx| {
-        script(&ctx, &start.code, output, &deadline).map_err(|reason| {
+        script(&ctx, start, output, &deadline, &late).map_err(|reason| {
             // An interrupt looks like any other failure of the program.
             if late() { TIMED_OUT.into() } else { reason }
         })
@@ -134,10 +178,12 @@ fn evaluate(start: &Start, output: &Rc<RefCell<Output>>) -> Result<(), String> {
 
 fn script(
     ctx: &Ctx<'_>,
-    code: &str,
+    start: &Start,
     output: &Rc<RefCell<Output>>,
     deadline: &Rc<Cell<Instant>>,
-) -> Result<(), String> {
+    late: &dyn Fn() -> bool,
+) -> Result<Changes, String> {
+    let code = &start.code;
     let deadline = deadline.clone();
     let send = move |ctx: Ctx<'_>, calls: String| -> rquickjs::Result<String> {
         let calls: Vec<Proposal> = serde_json::from_str(&calls)
@@ -153,35 +199,88 @@ fn script(
     };
     let printed = output.clone();
     let print = move |line: String| printed.borrow_mut().line(&line);
-    let show: Function<'_> = Function::new(ctx.clone(), send)
-        .and_then(|send| Ok((send, Function::new(ctx.clone(), print)?)))
-        .and_then(|functions| {
-            ctx.eval::<Function<'_>, _>(include_str!("prelude.js"))?
-                .call((functions.0, functions.1, MAX_BATCH, SHARE, MOST))
-        })
-        .catch(ctx)
-        .map_err(explain)?;
+    let size = |text: String| text.len();
+    let host = || -> rquickjs::Result<Object<'_>> {
+        let limits = Object::new(ctx.clone())?;
+        for (name, value) in [
+            ("batch", MAX_BATCH),
+            ("share", SHARE),
+            ("most", MOST),
+            ("key", MAX_KEY),
+            ("value", MAX_VALUE),
+            ("store", MAX_STORE),
+        ] {
+            limits.set(name, value)?;
+        }
+        let stored = serde_json::to_string(&start.stored).expect("a map of text");
+        ctx.eval::<Function<'_>, _>(include_str!("prelude.js"))?
+            .call((
+                Function::new(ctx.clone(), send)?,
+                Function::new(ctx.clone(), print)?,
+                Function::new(ctx.clone(), size)?,
+                stored,
+                limits,
+            ))
+    };
+    let host = host().catch(ctx).map_err(|error| explain(error, None))?;
+    let part = |name: &str| {
+        host.get::<_, Function<'_>>(name)
+            .catch(ctx)
+            .map_err(|e| explain(e, None))
+    };
+    let (show, flush) = (part("show")?, part("flush")?);
+    // Send what waits, once nothing else can go on. False if nothing did.
+    let sent = || {
+        flush
+            .call::<_, bool>(())
+            .catch(ctx)
+            .map_err(|e| explain(e, None))
+    };
     // A function body lets the program use both `await` and `return`. The
     // opening shares its first line, so reported lines stay right.
     let mut options = EvalOptions::default();
     options.strict = false;
     options.filename = Some("script.js".into());
-    let value: Value<'_> = ctx
+    let failed = |error| explain(error, Some(&show));
+    let promise = ctx
         .eval_with_options::<rquickjs::Promise<'_>, _>(
             format!("(async () => {{{code}\n}})()"),
             options,
         )
-        .and_then(|promise| promise.finish())
         .catch(ctx)
-        .map_err(explain)?;
-    if !value.is_undefined() {
-        let text: String = show.call((value,)).catch(ctx).map_err(explain)?;
-        output.borrow_mut().line(&text);
+        .map_err(failed)?;
+    let value: Value<'_> = loop {
+        match promise.finish().catch(ctx) {
+            Err(CaughtError::Error(Error::WouldBlock)) if sent()? => {}
+            ended => break ended.map_err(failed)?,
+        }
+    };
+    // Work that the script started and did not await ends as well.
+    // Nothing settles this promise, so waiting for it runs all that is left.
+    let (never, ..) = ctx.promise().catch(ctx).map_err(failed)?;
+    loop {
+        let _ = never.finish::<Value<'_>>();
+        if late() {
+            return Err(TIMED_OUT.into());
+        }
+        if !sent()? {
+            break;
+        }
     }
-    Ok(())
+    let changes: String = part("changes")?.call(()).catch(ctx).map_err(failed)?;
+    if !value.is_undefined() {
+        let text: String = show.call((value,)).catch(ctx).map_err(failed)?;
+        output.borrow_mut().value(text, |text, room| {
+            part("overflow")?
+                .call((text, room))
+                .catch(ctx)
+                .map_err(failed)
+        })?;
+    }
+    serde_json::from_str(&changes).map_err(|_| "the store holds text that is not valid".into())
 }
 
-fn explain(error: CaughtError<'_>) -> String {
+fn explain<'js>(error: CaughtError<'js>, show: Option<&Function<'js>>) -> String {
     match error {
         CaughtError::Exception(exception) => {
             let name = exception.as_object().get::<_, String>("name").ok();
@@ -202,7 +301,8 @@ fn explain(error: CaughtError<'_>) -> String {
             }
         }
         CaughtError::Value(value) => {
-            let text = value.as_string().and_then(|text| text.to_string().ok());
+            // Such as the reply of a call that failed.
+            let text = show.and_then(|show| show.call::<_, String>((value,)).ok());
             text.unwrap_or_else(|| "it threw a value that is not an error".into())
         }
         CaughtError::Error(Error::WouldBlock) => {

@@ -1231,7 +1231,7 @@ impl Backend for App {
                 let goal = matches!(start, Start::Run(_));
                 kit = contexts.open(&product.agent, &mut opening, &kits, goal);
                 if product.code_mode {
-                    psys_kit::code_mode::offer(&mut opening, hands::worker_tool);
+                    psys_kit::code_mode::offer(&mut opening, psys_kit::code_mode::program_tool);
                 }
             }
             Ok::<_, Failure>((opening, (calls, plan), behavior, worker, (kits, kit)))
@@ -1335,7 +1335,7 @@ impl Backend for App {
                     .any(|n| n == "all" || n == "shell"));
         let gate = match &self.bridge_scope {
             Some(scope) => scope.gate(&key, plan, allowed),
-            None => hands::live_gate(
+            None => hands::external_gate(
                 key.clone(),
                 std::mem::take(&mut folder.child_allow),
                 planning.clone(),
@@ -1349,6 +1349,7 @@ impl Backend for App {
                         Some(hands::Workspace::at(folder)?.with_local(&crate::memory::TOOLS))
                     }
                 },
+                external.read_only(),
             ),
         };
         let affinity = Sha256::new()
@@ -1458,7 +1459,8 @@ impl Backend for App {
             hands::code_mode(&mut parts)?;
         }
         parts.classify = hands::classify;
-        parts.classify_call = Some(hands::classify_call);
+        let read_only = external.read_only();
+        parts.classify_call = Some(Arc::new(move |tool, args| read_only.kind(tool, args)));
         parts.child_model = Some(contexts.efforts(connections.worker_model()));
         if self.bridge_scope.is_none() {
             parts.guards = Some(psys_runtime::WorkGuards {
@@ -1509,6 +1511,9 @@ impl Backend for App {
         } else {
             connect(&opening.grant.folder)?
         };
+        if !bridged {
+            external.serve_programs(&mut parts);
+        }
         parts.hands = Some(external.wrap(hands, key.clone()));
         let pieria_error = |cause: &str| Failure::new(Exit::Session, cause);
         let judge = judgments::judge(

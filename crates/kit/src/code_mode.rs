@@ -36,14 +36,28 @@ fn choice(switch: Option<&std::ffi::OsStr>, product: bool) -> Result<bool, Strin
 
 /// Add the tool to a new session's opening. A program gets only the tools the
 /// session already has, so call this after every other one is in place, and
-/// never for a saved session. `usable` is what `Parts::child_tools` will be.
+/// never for a saved session. `usable` says which tools a program may have, such as
+/// [`program_tool`].
 /// Without any such tool nothing is added.
 pub fn offer(opening: &mut Opening, usable: fn(&str) -> bool) {
     if offered(opening) || !opening.tools.iter().any(|tool| usable(&tool.name)) {
         return;
     }
     opening.grant.tools.push(CODE_TOOL.into());
-    opening.tools.push(code_tool());
+    let external = opening
+        .tools
+        .iter()
+        .any(|tool| tool.name == crate::external::FIND);
+    opening
+        .tools
+        .push(code_tool(external && usable(crate::external::FIND)));
+}
+
+/// Whether a program may have this tool: what a delegated worker may, and external
+/// tools. The gate judges each call.
+#[must_use]
+pub fn program_tool(name: &str) -> bool {
+    crate::hands::worker_tool(name) || crate::external::is(name)
 }
 
 /// Whether this opening, new or saved, has the tool.

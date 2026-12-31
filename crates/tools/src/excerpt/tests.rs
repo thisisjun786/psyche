@@ -93,6 +93,17 @@ fn a_long_page_shrinks_to_what_was_asked_and_names_the_rest() {
 }
 
 #[test]
+fn an_excerpt_of_a_part_does_not_offer_its_end_as_the_next_page() {
+    let rest = Rest {
+        next: Some(9000),
+        cut: false,
+    };
+    let (short, _) = cut(find, &guide(), 1, rest);
+    assert!(short.contains("[… lines ") && !short.contains("Next offset"));
+    assert!(short.ends_with("[Not searched: the text from line 9000 on.]\n"));
+}
+
+#[test]
 fn without_scores_the_page_is_the_ordinary_one() {
     let text = guide().repeat(2);
     let rest = Rest {

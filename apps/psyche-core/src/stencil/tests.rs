@@ -209,8 +209,9 @@ mod reranking {
             let server = MockGateway::answering(move |_| reply());
             let started = std::time::Instant::now();
             assert_eq!(order(&server, true).await, Ok(vec![0.5; 32]));
-            // Recall itself has a second and a half.
-            assert!(started.elapsed() < Duration::from_millis(1300));
+            // A search may have used a second of the second and a half before,
+            // and scores count for 350 ms more. A busy computer adds a little.
+            assert!(started.elapsed() < Duration::from_millis(600));
         }
         let server = MockGateway::answering(|_| Reply::Limited(30));
         assert!(order(&server, false).await.is_err());

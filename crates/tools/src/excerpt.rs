@@ -142,11 +142,15 @@ impl Reader {
         let short = without(text, &gaps, |gap: &Range<usize>| {
             format!("[… lines {}-{} …]", number(gap.start), number(gap.end) - 1)
         });
+        // An ordinary offset would look like the way to the lines left out.
+        let after = match rest.next {
+            Some(next) => format!("[Not searched: the text from line {next} on.]\n"),
+            None => ending(rest),
+        };
         // Lines too long to choose from. Read the page in order instead.
         (short.len() <= PAGE).then(|| {
             format!(
-                "[Only the lines that seem to be about your request. To read others, fetch this address without about, with the offset set to a line number.]\n{short}{}",
-                ending(rest)
+                "[Only the lines that seem to be about your request. To read others, fetch this address without about, with the offset set to a line number.]\n{short}{after}"
             )
         })
     }

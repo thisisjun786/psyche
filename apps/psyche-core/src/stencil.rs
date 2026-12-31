@@ -59,9 +59,8 @@ pub(crate) fn pass() -> Option<&'static Pass> {
             ));
             None
         });
-        if let Some(pass) = &pass {
-            psys_kit::hands::use_web(pass.web());
-        }
+        // A key that this refused must not serve the web tools either.
+        psys_kit::hands::use_web(pass.as_ref().map(Pass::web).unwrap_or_default());
         pass
     };
     PASS.get_or_init(read).as_ref()
@@ -260,8 +259,12 @@ impl Judge for Reranker {
                     .map(own)
                     .ok_or_else(|| PortError("the pass did not answer".into()));
             };
-            // Recall drops every score that misses its time.
+            // Recall drops every score that misses its time. It says how long it
+            // has in all, not how much is left, but searching never takes more
+            // than two thirds and scores count until nine tenths. A finished
+            // local order waits only for what is certain to be left.
             let within = self.wait.min(q.timeout * 3 / 5);
+            let certain = tokio::time::Instant::now() + q.timeout / 5;
             let local = local.score_recall(q, passages, sources);
             let cloud = self.ask(q, &texts, sources, within);
             let (mut local, mut cloud) = (std::pin::pin!(local), std::pin::pin!(cloud));
@@ -271,9 +274,9 @@ impl Judge for Reranker {
                     Some(scores) => Ok(own(scores)),
                     None => local.await,
                 },
-                scores = &mut local => match cloud.await {
-                    Some(better) => Ok(own(better)),
-                    None => scores,
+                scores = &mut local => match tokio::time::timeout_at(certain, cloud).await {
+                    Ok(Some(better)) => Ok(own(better)),
+                    _ => scores,
                 },
             }
         })

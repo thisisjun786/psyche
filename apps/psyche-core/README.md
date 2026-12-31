@@ -893,8 +893,8 @@ A key that cannot be used costs one line of warning. The session goes on.
 Set one of the first three to `0` to turn off that part alone. Judgments
 send the questions and the passages they are about, such as memories, to Stencil
 Cloud. Spotlight sends the text of the page and `about`, and search sends the query. The
-local reranker runs beside the pass, so its order is ready when the pass fails or
-is late. A `PSYCHE_JUDGMENT_*` route always comes before the pass. The key goes to
+local reranker runs beside the pass. Once its order is ready, it gives the pass at
+most 300 ms from the start of the comparison. A `PSYCHE_JUDGMENT_*` route always comes before the pass. The key goes to
 Stencil Cloud only, never to a page that `web_fetch` reads.
 
 ### Engine status

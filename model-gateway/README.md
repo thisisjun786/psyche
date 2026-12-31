@@ -32,6 +32,21 @@ psyche run --model deepseek-flash-latest --effort high "Say hello."
 RIYA uses the entry named by `RIYA_ACCOUNT` when `ICARUS_API_KEY` is unset.
 A set value always wins, and nothing replaces it if it fails.
 
+A Gemini API key works through Google's OpenAI-compatible endpoint:
+
+```sh
+psyche key set gemini
+export PSYCHE_GATEWAY=RIYA
+export PSYCHE_FORMAT=openai-responses
+export ICARUS_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+export RIYA_ACCOUNT=gemini
+```
+
+RIYA sends `--effort` as `reasoning_effort` and returns the thought signature of each
+tool call, which Gemini requires. This route is tested against a local server, not yet
+against Google. A Google subscription uses `PSYCHE_GATEWAY=antigravity-subscription`
+instead.
+
 | `ICARUS_API_KEY` | Where RIYA finds the key |
 | --- | --- |
 | unset | The keychain entry `psyche/RIYA_ACCOUNT` |

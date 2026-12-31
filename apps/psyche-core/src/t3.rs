@@ -91,6 +91,28 @@ impl Rules for Access {
     }
 }
 
+/// Whether an ACP client asks for this folder. It may name it through a link,
+/// such as `/var` for `/private/var` on macOS. A folder that is gone matches
+/// nothing. [`identity`] still decides whether it is the one that was opened.
+fn names(cwd: Option<&str>, folder: &Path) -> bool {
+    cwd.map(Path::new)
+        .filter(|cwd| cwd.is_absolute())
+        .and_then(|cwd| cwd.canonicalize().ok())
+        .is_some_and(|cwd| cwd == folder)
+}
+
+/// The names of the MCP servers an ACP client offers, or `None` if it is no
+/// list of servers. T3 Code always offers its own. They are never started or
+/// called, because the session keeps to its own tools, and nothing but the
+/// name is read, since a server can carry a credential.
+fn offered(params: &Value) -> Option<Vec<String>> {
+    let Some(servers) = params.get("mcpServers") else {
+        return Some(vec![]);
+    };
+    let name = |server: &Value| Some(field(server, "name")?.to_owned());
+    servers.as_array()?.iter().map(name).collect()
+}
+
 fn nonce() -> io::Result<String> {
     let mut bytes = [0; 16];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
@@ -198,16 +220,16 @@ impl Server<'_> {
                 .error(id, -32600, "Initialize first and use distinct request IDs");
         }
         let invalid = |wire: &mut Wire<'_>| wire.error(id, -32602, "Invalid parameters or session");
+        let mut unconnected = vec![];
         let (args, load, text) = match (mode, method) {
             (_, "ping") => return self.wire.reply(id, serde_json::json!({})),
             (Acp, "session/new" | "session/load") => {
-                if field(params, "cwd").map(Path::new) != Some(self.scope.folder.as_path())
-                    || params
-                        .get("mcpServers")
-                        .is_some_and(|v| !v.as_array().is_some_and(Vec::is_empty))
-                {
+                let Some(servers) =
+                    offered(params).filter(|_| names(field(params, "cwd"), &self.scope.folder))
+                else {
                     return invalid(&mut self.wire);
-                }
+                };
+                unconnected = servers;
                 (params, method == "session/load", None)
             }
             (Acp, "session/prompt") => {
@@ -272,9 +294,10 @@ impl Server<'_> {
         if self.sessions.len() >= 16 || self.sessions.contains_key(&name) {
             return invalid(&mut self.wire);
         }
-        let Some((session, events)) = Session::open(&self.scope, self.dir, &name, load) else {
+        let Some((mut session, events)) = Session::open(&self.scope, self.dir, &name, load) else {
             return self.wire.error(id, -32000, "Session unavailable");
         };
+        session.unconnected = unconnected;
         let Some(session) = session.announce(&mut self.wire, id, &name, load, progress)? else {
             return Ok(());
         };

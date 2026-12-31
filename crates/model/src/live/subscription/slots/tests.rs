@@ -303,13 +303,16 @@ fn a_file_from_before_the_setting_keeps_real_limits_and_reopens_its_cutoffs() {
     let slot = || Slot::new(&settings, &settings.sign_ins[0]);
     let file = slot().file.unwrap();
     let until = clock::now() + 100 * HOUR;
-    let write = |used: f64| {
-        let known = serde_json::json!({"limits":{"":until},"read_at":clock::now(),"windows":
+    let write = |owner: Option<&str>, used: f64| {
+        let known = serde_json::json!({"owner":owner,"limits":{"":until},"read_at":clock::now(),"windows":
             {"weekly":{"family":null,"used":used,"reset_at":until,"weekly":true}}});
         std::fs::write(&file, known.to_string()).unwrap();
     };
-    write(0.95);
-    assert_eq!(slot().limited(OPUS), None);
+    // Without an owner nothing reads the use again before the next request.
+    write(None, 0.95);
+    assert_eq!(slot().limited(OPUS), Some(until));
+    write(Some("me"), 0.95);
+    assert!(slot().limited(OPUS).is_none() && !slot().fresh("me"));
     // A refusal after that is the provider's own and stays.
     slot().report(Report::RateLimit {
         family: None,
@@ -317,7 +320,31 @@ fn a_file_from_before_the_setting_keeps_real_limits_and_reopens_its_cutoffs() {
     });
     assert_eq!(slot().limited(OPUS), Some(until));
     for used in [0.4, 0.98, 1.0] {
-        write(used);
+        write(Some("me"), used);
         assert_eq!(slot().limited(OPUS), Some(until), "{used}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_cutoff_that_cannot_be_saved_still_counts_in_this_process() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = tempfile::tempdir().unwrap();
+    let mode = |mode| {
+        std::fs::set_permissions(folder.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let mut settings = settings(&["a"], None, &[]);
+    settings.state = Some(folder.path().into());
+    let slot = Slot::new(&settings, &settings.sign_ins[0]);
+    slot.report(weekly(0.4, 100, true));
+    mode(0o500);
+    let writable = tempfile::NamedTempFile::new_in(folder.path()).is_ok();
+    slot.report(weekly(0.98, 100, true));
+    assert!(slot.limited(OPUS).is_some() && slot.limited(OPUS).is_some());
+    let other = Slot::new(&settings, &settings.sign_ins[0]);
+    // An administrator can write there anyway.
+    assert_eq!(other.limited(OPUS).is_some(), writable);
+    mode(0o700);
+    slot.report(weekly(0.98, 100, true));
+    assert!(other.limited(OPUS).is_some());
 }

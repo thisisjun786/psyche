@@ -99,6 +99,9 @@ struct Known {
     signed_out: bool,
     /// A digest of the account this describes, if the connection can tell.
     owner: Option<String>,
+    /// The file does not hold this yet, because it could not be written.
+    #[serde(skip)]
+    unsaved: bool,
 }
 
 fn covers(family: &str, model: &str) -> bool {
@@ -132,13 +135,15 @@ impl Known {
     }
 
     /// Tell an earlier cutoff from a limit that the provider reported: it ends
-    /// with a window that still had room. Read the account's use again before
-    /// anything is sent to it.
+    /// with a window that still had room. A refusal can look the same, so this
+    /// needs an account whose use is read again before anything is sent to it.
+    /// Only those have an owner. Other limits stay until they reset.
     fn upgrade(&mut self) {
         if self.revision >= REVISION {
             return;
         }
-        for (name, window) in &self.windows {
+        let windows = self.windows.iter().filter(|_| self.owner.is_some());
+        for (name, window) in windows {
             let family = window.family.clone().unwrap_or_default();
             if (0.95..1.0).contains(&window.used)
                 && window.reset_at.is_some()
@@ -287,6 +292,12 @@ impl Slot {
                     let limit = read.limits.entry(family.clone()).or_default();
                     *limit = (*limit).max(*until);
                 }
+                if known.unsaved && known.read_at >= read.read_at {
+                    read.windows = std::mem::take(&mut known.windows);
+                    read.payable = std::mem::take(&mut known.payable);
+                    read.read_at = known.read_at;
+                    read.unsaved = true;
+                }
             }
             *known = read;
         }
@@ -299,13 +310,9 @@ impl Slot {
         change(&mut known);
         known.revision = REVISION;
         // Without the file, what memory holds still counts in this process.
-        if let (Some(file), Some(Ok(_lock))) = (&self.file, lock) {
-            let _ = save(file, &known);
+        if let (Some(file), Some(lock)) = (&self.file, lock) {
+            known.unsaved = lock.and_then(|_lock| save(file, &known)).is_err();
         }
-    }
-
-    pub const fn cutoff(&self) -> Cutoff {
-        self.cutoff
     }
 
     /// When a limit that covers this model resets, if one is reached.

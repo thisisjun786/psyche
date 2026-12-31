@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Read what the provider says is left of the plan.
-use crate::live::subscription::{
-    Cutoff,
-    slots::{Report, Slot, Window},
-};
+use crate::live::subscription::slots::{Report, Slot, Window};
 use reqwest::header::HeaderMap;
 use serde_json::Value;
 
@@ -100,7 +97,7 @@ impl Reading {
     }
 
     /// The body of a usage request. An unknown shape is not a reading.
-    pub fn usage(body: &Value, cutoff: Cutoff) -> Option<Self> {
+    pub fn usage(body: &Value) -> Option<Self> {
         let rate = &body["rate_limit"];
         let mut windows = allowance(rate);
         let closed = closed(rate);
@@ -118,7 +115,7 @@ impl Reading {
             credits["unlimited"].as_bool(),
         );
         let more = body["additional_rate_limits"].as_array();
-        for limit in more.into_iter().flatten() {
+        for (at, limit) in more.into_iter().flatten().enumerate() {
             let rate = &limit["rate_limit"];
             let mut own = allowance(rate);
             let name = limit["limit_name"].as_str().unwrap_or_default();
@@ -132,12 +129,21 @@ impl Reading {
                     window.family = Some(name.clone());
                 }
                 windows.append(&mut own);
-            } else if payable
-                && (self::closed(rate) || own.iter().any(|(_, w)| w.used >= cutoff.fraction()))
-            {
+            } else if payable {
                 // Nothing says which model this covers, and credits would pay
                 // for it. Without credits the provider refuses by itself.
-                reached.push((None, reopens(&own, cutoff.fraction())));
+                if self::closed(rate) {
+                    reached.push((None, reopens(&own, 1.0)));
+                }
+                let name = if name.is_empty() {
+                    at.to_string()
+                } else {
+                    name
+                };
+                for (part, _) in &mut own {
+                    *part = format!("other {name} {part}");
+                }
+                windows.append(&mut own);
             }
         }
         Some(Self {

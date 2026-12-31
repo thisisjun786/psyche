@@ -213,7 +213,7 @@ impl Sending<'_> {
     }
 
     async fn read(slot: &Slot, account: &Account, by: &Credential) -> Result<Step<()>, Halt> {
-        match account.usage(by, slot.cutoff()).await {
+        match account.usage(by).await {
             Ok(reading) => {
                 reading.tell(slot, &by.owner());
                 Ok(Step::Done(()))

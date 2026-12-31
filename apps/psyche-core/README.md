@@ -10,9 +10,10 @@ supervision and withdrawal, so another core can use them too.
 This directory holds the commands, the terminal, T3 and the presets.
 
 Icarus runs the session. The `--engines` option selects Lachesis (instructions),
-Atropos (memory) and Clotho (daily life). Until the [v1.1 rename](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names) lands,
-commands, settings and screens call them `Pieria`, `Moirai` and `Cradle`, in lower case
-where you type them. The [module map](../../docs/development/modules.md)
+Atropos (memory) and Clotho (daily life). Until the [v1.1 rename](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names) is complete,
+commands, settings and screens still call the first two `Pieria` and `Moirai`. Clotho already
+goes by its name. `cradle` still selects it, and its files and records keep the name `Cradle`.
+Names are in lower case where you type them. The [module map](../../docs/development/modules.md)
 also covers Mnemosyne (storage), Larnax (methods) and RIYA (the model gateway).
 See the [licence](../../LICENSE).
 From the repository root, use the pinned Rust toolchain to install and
@@ -243,12 +244,14 @@ decision. In a folder without a map, nothing is added.
 
 The default is a [coding agent](coding/). `PSYCHE_PRESET=companion` starts the
 other [bundled product](preset/) with Moirai, one partner who weighs the
-past, decides what matters now and looks ahead. Ask Moirai for a tour of the
-Courtyard to explore the engines. That product's setting and its agent's
-expression of feelings are independent options in the opening instructions.
+past, decides what matters now and looks ahead. With Clotho selected, ask Moirai
+for a tour of the Courtyard to explore the engines. Without it, or with
+`PSYCHE_WORLD=off`, no word of the setting reaches the instructions or notes of a new
+conversation, nor the screen. The setting and the agent's expression of feelings are independent
+options in the opening instructions.
 
 ```sh
-PSYCHE_PRESET=companion psyche chat --session tour "Show me the Courtyard."
+PSYCHE_PRESET=companion psyche chat --engines pieria,moirai,clotho --session tour "Show me the Courtyard."
 PSYCHE_PRESET=companion PSYCHE_WORLD=off psyche run "Read the meeting notes."
 PSYCHE_PRODUCT=crates/contract/example PSYCHE_AGENT=mara psyche run "Who are you?"
 ```
@@ -267,8 +270,8 @@ Choose different names or session directories for unrelated products.
 Both bundled products keep the original local storage IDs, including `core`,
 so they share conversations and memories. The village of `psyche world` belongs
 to the companion.
-A saved conversation keeps its opening instructions. Start a fresh one to
-apply a new voice or setting. `PSYCHE_WORLD=off` also stops the optional
+A saved conversation keeps its opening instructions and the notes it was given. Start
+a fresh one to apply a new voice or setting, or to leave the village behind. `PSYCHE_WORLD=off` also stops the optional
 Clotho simulation on resume.
 
 An agent that does several kinds of work lists them under
@@ -564,7 +567,7 @@ limits above, and a failed call never moves to another provider.
 To enable typed judgments in the CLI, set `PSYCHE_JUDGMENT_URL` and
 `PSYCHE_JUDGMENT_MODEL` as described in
 [Dedicated judgments](../../crates/model/README.md#dedicated-judgments).
-Without them nothing is sent and the existing order stands. An invalid
+Without them and an [OMP Pass](#omp-pass), nothing is sent. An invalid
 setting stops the start. With the route set:
 
 - With the default Mind engine, Atropos asks four questions about each recalled
@@ -844,8 +847,8 @@ The model can search the web with `web_search` and read a public page with
 even though the shell sandbox has no network. To keep a product offline, list
 the tools it may use under `tools` in its agent file and leave these two out.
 Set `PSYCHE_WEB_SEARCH_URL` to search with your own SearXNG-compatible service
-instead of DuckDuckGo. With an OMP Pass, set `STENCIL_API_KEY` to search through
-Stencil Cloud first. See [web lookups](../../crates/tools/README.md#web-lookups).
+instead of DuckDuckGo. An [OMP Pass](#omp-pass) searches through Stencil Cloud
+first. See [web lookups](../../crates/tools/README.md#web-lookups).
 
 With `PSYCHE_APPROVALS=every`, parent and child shell commands run in an
 operating system sandbox. It offers basic file and text utilities, no network and no paths
@@ -869,6 +872,33 @@ file. Other background jobs end with their command. A stop or time limit
 ends everything the running command started, detached or not.
 
 Existing sessions keep the tools they opened with.
+
+### OMP Pass
+
+An OMP Pass from Stencil Cloud is an optional accessory. Without a key nothing
+is sent there and everything works as before. The first of these holds the key:
+
+1. `PSYCHE_KEY_STENCIL` or `STENCIL_API_KEY`, as the key itself or a
+   `RIYA_FILE:` or `RIYA_KEYCHAIN:` reference
+2. The file `~/.config/psyche/omp-pass.key`, which only you may read (`chmod 600`)
+3. The keychain account `stencil`, only with `PSYCHE_STENCIL_KEYCHAIN=1`, because
+   asking a keychain can open a dialog
+
+A key that cannot be used costs one line of warning. The session goes on.
+
+| Setting | Default | What the pass does, and what happens without it |
+| --- | --- | --- |
+| `PSYCHE_STENCIL_JUDGMENT` | on | Answers typed judgments and orders the 32 best memories. The usual model judges, and the local reranker orders. |
+| `PSYCHE_STENCIL_SPOTLIGHT` | on | Picks the lines of a long page that `web_fetch` asked `about`. The ordinary page comes back. |
+| `PSYCHE_STENCIL_SEARCH` | on | Searches first for `web_search`. DuckDuckGo searches. |
+| `PSYCHE_STENCIL_WAIT_MS` | 1200 | How long recall may wait for the pass, 1 to 60000 milliseconds |
+
+Set one of the first three to `0` to turn off that part alone. Judgments
+send the questions and the passages they are about, such as memories, to Stencil
+Cloud. Spotlight sends the text of the page and `about`, and search sends the query. The
+local reranker runs beside the pass. Once its order is ready, it gives the pass at
+most 300 ms from the start of the comparison. A `PSYCHE_JUDGMENT_*` route always comes before the pass. The key goes to
+Stencil Cloud only, never to a page that `web_fetch` reads.
 
 ### Engine status
 
@@ -976,8 +1006,8 @@ outward action must be checked before it can run again.
 
 ### Checking the project between turns
 
-In a coding session Clotho adapts to the project instead of simulating a
-world. When a turn ends and again when your next words arrive, it takes one
+In a coding session Psyche Core looks after the project folder. This belongs to no
+engine and does not depend on the village. When a turn ends and again when your next words arrive, it takes one
 short look at the working folder. If something changed in between, the model
 gets a brief private note: the branch, an unfinished merge or rebase, conflicts,
 staged, unstaged and untracked files, and what changed since its last turn. A
@@ -994,14 +1024,13 @@ other programs, so filters and hooks of the repository do not run. The check
 is skipped for root, where that restriction does not hold, in a home
 directory and in a plain folder with more than 5,000 entries.
 
-The bundled products check the project by default. An engine selection
-without `cradle` leaves it out, and so does `PSYCHE_PROJECT_CHECK=off`. A product loaded
-through `PSYCHE_PRODUCT` gets it only with `PSYCHE_PROJECT_CHECK=on`. A
-session with an active world never has it.
+The bundled products check the project by default, whichever engines are
+selected and with or without a village. `PSYCHE_PROJECT_CHECK=off` leaves it out. A product
+loaded through `PSYCHE_PRODUCT` gets it only with `PSYCHE_PROJECT_CHECK=on`.
 
 ### Simulating a world
 
-The optional Clotho simulation is off by default. Select `--engines pieria,moirai,cradle` to
+The optional Clotho simulation is off by default. Select `--engines pieria,moirai,clotho` to
 include it. It stays idle without a plan. For a meeting, put a JSON
 array like this in `$PSYCHE_HOME/cradle.json`. The examples use dates in
 2030. Before trying them, replace `at` or the first `slots` value with
@@ -1032,6 +1061,10 @@ be strictly earlier than `close`. All times are Unix milliseconds.
    "agent":{"agent_id":"a","character":"Gardener","place":"garden","free":true,"stance":"curious"}}
 ]
 ```
+
+`character`, `voice` and `stance` in this file are how people start out. The core
+hands them to Clotho through its `Voices` port, together with how two people
+have come to speak to each other since. Clotho itself keeps no persona.
 
 A missing or repeated day name stops startup when Clotho is enabled.
 Correct the plan before resuming.
@@ -1110,6 +1143,55 @@ enabled, a trusted launcher can pair an original reaction with a meeting
 the agent witnessed. Only the shared account goes to Atropos for private
 interpretation. This still works with Clotho off. It never changes the
 meeting or grants permission to act.
+
+### Asking the advisory room
+
+`psyche advise` puts one real question before several members who hold different
+evidence. Each answers alone. Then the evidence is compared, and the result is
+printed as one JSON line. It is a proposal: it changes nothing, approves nothing
+and needs neither the village nor `--engines`. The decision stays with you.
+
+```json
+{
+  "id":"server-move","question":"Should we cancel the old contract this month?",
+  "members":[{"id":"cost","perspective":"Reads contracts."},{"id":"operations"}],
+  "evidence":[
+    {"id":"contract","text":"30 days written notice.","to":["cost"]},
+    {"id":"backup","text":"The restore was never tested.","to":["operations"]}
+  ]
+}
+```
+
+```sh
+psyche advise question.json
+psyche advise forget server-move-1a2b3c4d
+psyche advise pair apps/psyche-core/evaluation/advisory/cases.json --max-calls 100
+```
+
+`-` reads the question from standard input. `by` names a deadline in Unix
+milliseconds, which the members are told. Without `members` there are two. If no
+evidence has a `to`, it is dealt out among them. If everyone would see the same,
+the room declines and suggests one model instead. Each point cites its evidence, and
+`grounded` says whether the quote really stands there.
+
+Asking the same question again prints the earlier advice without another call. A run
+that was stopped goes on from its last record. `forget` takes the `matter` of the
+printed line and withdraws the question with everything made from it, also while the
+room is switched off. Village events stay as they are. The room uses the `chat` model and the background budget.
+`PSYCHE_ADVISORY=off` switches it off and nothing else.
+
+`pair` takes a list of questions, each with an `expect` list of conditions that an
+answer has to mention. Every question goes through the room and then to the same
+model at the same effort by itself, which sees all of the evidence and improves its
+answer for as long as another call brings it closer to the cost of the room. Cost is money
+where the provider reports it and tokens otherwise. Each line shows for both sides the
+missed conditions, the points without a found quote and what was spent.
+`alone_cost_share` is the cost of the single model as a share of the room's. From 0.8
+to 1.25 the case is `comparable`. The last line adds up the results and costs of those cases
+only, with the cost of the whole run in `spent`. `--max-calls` counts every call that is sent, retries included,
+and no new day renews it. The three
+bundled [cases](evaluation/advisory/cases.json) are a pilot for the runner and no
+basis for a verdict. Nothing of a comparison is kept.
 
 ### Moving the world without a conversation
 
@@ -1781,7 +1863,8 @@ without it and Psyche says so on stderr when a session opens.
 Set a model to `off` to go without it and without the message, or to another
 ID from the [model list](../../crates/embed/README.md#published-figures). An
 unknown ID exits 3. Run `psyche models fetch` again after a change. The typed
-judgment route takes the place of the local reranker when it is configured.
+judgment route takes the place of the local reranker when it is configured. An
+[OMP Pass](#omp-pass) runs beside it instead.
 
 With the file seat, the index is built in memory each time a session opens.
 With `PSYCHE_SEAT_POSTGRES`, it stays in the `psyche_atropos` schema of that

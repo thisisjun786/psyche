@@ -242,7 +242,7 @@ fn what_the_person_told_reaches_its_holder_alone_and_never_the_record() {
         if runs.first.label == "world_witness" {
             assert!(knows);
             let what = |text: &str| json!({"what":text});
-            let side = |told: &str, manner: &str| json!({"manner":manner,"told":[told],"heard":[],"matters":{}});
+            let side = |told: &str, spoke: &str| json!({"spoke":spoke,"told":[told],"heard":[],"matters":{}});
             let fine = [
                 what("Reed and Kite greeted each other."),
                 side("I said hello.", "Plain."),

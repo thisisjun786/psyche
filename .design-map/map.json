@@ -3095,7 +3095,7 @@
         "crates/recall-pg/",
         "crates/mind-cli/",
         "apps/psyche-core/tests/background.rs",
-        "apps/psyche-core/tests/engines/cradle_memory.rs",
+        "apps/psyche-core/tests/engines/clotho_memory.rs",
         "apps/psyche-core/evaluation/stage1/store.rs",
         "tests/moirai-kit/"
       ],
@@ -3514,7 +3514,7 @@
       "live_paths": [
         "crates/world/src/life/",
         "crates/world/src/draw/",
-        "apps/psyche-core/src/cradle.rs"
+        "apps/psyche-core/src/clotho.rs"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -3545,7 +3545,7 @@
         "0006",
         "0012"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "가상 마을을 꺼도 업무 자문방은 계속 돈다. 자문방에서는 서로 다른 근거를 본 에이전트들이 따로 의견을 내고 담당자가 결정한다.",
       "must_keep": [
@@ -3561,7 +3561,7 @@
         "자문방 하나를 같은 비용의 강한 모델과 비교하지 않고 커널부터 일반화하는 구현",
         "도구 실행, 고정 검증 절차, 시각 예약을 클로토 안에 다시 만드는 구현"
       ],
-      "current_gap": "구조(0층~E층)와 v1.1 이름이 확정됐다. 경계 정리와 이름 변경은 한 번에 한다(A안). 지금은 세계나 프로젝트 중 하나만 켜지고 만남은 두 명으로 고정돼 있다.",
+      "current_gap": "커널·`Voices`·첫 자문방(`psyche advise`)은 테스트로 증명했다. 남은 것: 같은 비용의 단일 모델과 실제 비교(도구 `psyche advise pair`만 있음), D-1 흐름, 라케시스의 말투 직접 관리.",
       "evidence": [
         "review-concordia",
         "review-generative-agents",
@@ -3604,8 +3604,10 @@
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
         "crates/world/",
-        "apps/psyche-core/src/cradle.rs",
-        "apps/psyche-core/src/cradle/"
+        "apps/psyche-core/src/clotho.rs",
+        "apps/psyche-core/src/clotho/",
+        "apps/psyche-core/src/live/advise.rs",
+        "apps/psyche-core/src/project.rs"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -3618,7 +3620,9 @@
         "현실의 기분·일상은 마을 장면에 이어지고 업무 상세와 민감한 정보가 넘어가는 일은 0건이다 (test)",
         "마을 일이 업무 대화에 나오거나 먼저 보내는 알림의 이유가 되는 일은 0건이다 (test)"
       ],
-      "issues": []
+      "issues": [
+        602
+      ]
     },
     {
       "id": "mnemosyne/pg-single-backup",
@@ -4662,7 +4666,7 @@
         "기본 판정기 대신 일반 글쓰기 모델로 폴백하거나 로컬 재정렬기를 없애는 구현",
         "원문 없이 발췌만 남기거나 사용자의 취소까지 장애로 보고 다시 호출하는 구현"
       ],
-      "current_gap": "판정·줄 점수·대화 모델 어댑터와 웹 검색 폴백은 모의 서버로 확인했다. 판정·대화의 기본 작업 배선, 출력 접기·압축·기억 재정렬, 실제 API 시험은 남았다.",
+      "current_gap": "판정·기억 재정렬·웹 검색·`web_fetch` 발췌를 코어에 이었고, 장애 폴백을 모의 서버로 확인했다. 접은 웹 원문은 주소로 다시 읽는다. `look_back` 원문 보존과 압축 발췌, 도구 출력 접기 배선, 대화 LLM 배선, 실제 API 시험과 짝비교는 남았다.",
       "evidence": [],
       "decision_lines": [
         {

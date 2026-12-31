@@ -118,18 +118,19 @@ impl State {
         }
         if s.engine == "world"
             && proposals.iter().any(|p| {
-                !matches!(
-                    p.kind.as_str(),
-                    "world_open"
-                        | "world_event"
-                        | "world_views"
-                        | "world_day"
-                        | "world_day_close"
-                        | "world_gap"
-                        | "world_absent"
-                        | "world_skipped"
-                        | "world_give_up"
-                )
+                !p.kind.starts_with("life_")
+                    && !matches!(
+                        p.kind.as_str(),
+                        "world_open"
+                            | "world_event"
+                            | "world_views"
+                            | "world_day"
+                            | "world_day_close"
+                            | "world_gap"
+                            | "world_absent"
+                            | "world_skipped"
+                            | "world_give_up"
+                    )
             })
         {
             return Committed::Refused(Refusal::NotAllowed);

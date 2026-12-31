@@ -3,13 +3,17 @@ use super::*;
 use psys_outlets::run::Private;
 use std::collections::BTreeMap;
 
-fn plant(s: &mut Setting, l: &mut Life) -> Vec<(AgentId, String)> {
-    let mut notes = vec![];
+fn plant(s: &mut Setting, l: &mut Life) -> Minds {
+    let mut minds = minds();
     for (seq, id) in [(41, "kite"), (42, "reed")] {
         let p = s.cast.iter_mut().find(|p| p.id == id).unwrap();
-        p.character = format!("{id}-sheet");
         p.knows = vec![format!("{id}-brief")];
-        s.ties.iter_mut().find(|t| t.from == id).unwrap().stance = format!("{id}-stance");
+        minds = minds.with(id, |voice| {
+            voice.perspective = format!("{id}-sheet");
+            for toward in voice.toward.values_mut() {
+                toward.closeness = Some(format!("{id}-stance"));
+            }
+        });
         l.known.insert(
             id.into(),
             vec![Known {
@@ -70,9 +74,10 @@ fn plant(s: &mut Setting, l: &mut Life) -> Vec<(AgentId, String)> {
                 }],
             },
         );
-        notes.push((id.into(), format!("{id}-memory")));
+        let memory = (id.into(), format!("{id}-memory"));
+        minds.remembered.push(memory);
     }
-    notes
+    minds
 }
 
 fn private(run: &Private, own: &str, other: &str) {
@@ -185,8 +190,8 @@ fn a_growing_talk_leaves_the_front_of_the_input_as_it_was() {
     assert_eq!(fronts.len(), 2);
 }
 
-fn side(manner: &str) -> Value {
-    json!({"manner":manner,"told":["I failed."," "],"heard":[{"about":41,"text":"Lost it."},{"about":42,"text":"Found it."}],
+fn side(spoke: &str) -> Value {
+    json!({"spoke":spoke,"told":["I failed."," "],"heard":[{"about":41,"text":"Lost it."},{"about":42,"text":"Found it."}],
         "matters":{"held":[],"new":[{"toward":"ghost","text":"Missing."}]}})
 }
 
@@ -290,7 +295,7 @@ fn only_known_mentions_become_the_listeners_hearsay() {
     .unwrap();
     let Body::Close(c) = &b else { panic!() };
     assert_eq!(c.what.as_deref(), Some("They spoke."));
-    assert_eq!(c.sides[0].manner.as_deref(), Some("Polite."));
+    assert_eq!(c.sides[0].spoke.as_deref(), Some("Polite."));
     assert_eq!(c.sides[0].told, ["I failed."]);
     assert!(c.sides[0].heard.is_empty());
     assert_eq!(
@@ -317,10 +322,10 @@ fn how_one_spoke_is_kept_only_when_it_quotes_nobody() {
     speak(&s, &mut l, say("네"));
     let kept = |note: &str| {
         let mut one = side("Fine.");
-        one["manner"] = json!(note);
+        one["spoke"] = json!(note);
         let b = script(&s, &l, &[json!({"what":"They spoke."}), one, side("Fine.")]).unwrap();
         let Body::Close(c) = b else { panic!() };
-        c.sides[0].manner.is_some()
+        c.sides[0].spoke.is_some()
     };
     assert!(kept("Plain and friendly, by first name."));
     assert!(!kept("The boat left the pier before six."));
@@ -359,7 +364,7 @@ fn every_schema_object_is_closed_and_requires_all_fields() {
         &[("tick".into(), AT, tick(vec![encounter(Meaning::Everyday)]))],
     );
     let verify = |l: &Life| {
-        for run in ask(&s, l, &due(&s, l).unwrap(), &[]).unwrap().iter() {
+        for run in ask(&s, l, &due(&s, l).unwrap(), &minds()).unwrap().iter() {
             let schema: Value = serde_json::from_str(&run.shape.schema.0).unwrap();
             assert_eq!(schema["type"], "object");
             check(&schema);
@@ -392,7 +397,7 @@ fn strangers_are_not_given_a_name_and_each_turn_knows_how_many_remain() {
         let mut numbers = String::new();
         for left in [2, 1] {
             let step = due(&s, &l).unwrap();
-            let runs = ask(&s, &l, &step, &[]).unwrap();
+            let runs = ask(&s, &l, &step, &minds()).unwrap();
             let input: Value = serde_json::from_str(&runs.first.input).unwrap();
             assert_eq!(input["turns_left"], left);
             assert_eq!(input["scene"]["at"], "2026-03-02 Monday 12:00");
@@ -426,7 +431,7 @@ fn an_unsettled_matter_is_a_reason_only_for_the_one_who_holds_it() {
         let Due::Turn { agent, .. } = &step else {
             panic!()
         };
-        let runs = ask(&s, &l, &step, &[]).unwrap();
+        let runs = ask(&s, &l, &step, &minds()).unwrap();
         let input: Value = serde_json::from_str(&runs.first.input).unwrap();
         reasons.insert(agent.clone(), input["reason"].clone());
         speak(&s, &mut l, say("Hello."));
@@ -458,7 +463,7 @@ fn neither_the_side_request_nor_the_proposal_carries_a_relationship_verdict() {
     .unwrap();
     let serialized = serde_json::to_string(&body).unwrap();
     assert!(!serialized.contains("Private"));
-    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
+    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &minds()).unwrap();
     for run in runs.iter() {
         let shape: Value = serde_json::from_str(&run.shape.schema.0).unwrap();
         for key in ["felt", "shifts"] {
@@ -488,7 +493,7 @@ fn a_secret_cannot_come_out_at_a_first_meeting_even_in_a_quarrel() {
     ];
     let mut l = fold(&s, &steps);
     let request = |l: &Life| {
-        let run = *ask(&s, l, &due(&s, l).unwrap(), &[]).unwrap().first;
+        let run = *ask(&s, l, &due(&s, l).unwrap(), &minds()).unwrap().first;
         let input: Value = serde_json::from_str(&run.input).unwrap();
         (format!("{} {}", run.instructions, run.input), input)
     };
@@ -531,7 +536,7 @@ fn a_secret_cannot_come_out_at_a_first_meeting_even_in_a_quarrel() {
     speak(&s, &mut l, say("I will."));
 
     // Neither the shared account nor the other's own ever saw it.
-    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
+    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &minds()).unwrap();
     for run in runs.iter() {
         assert!(!format!("{} {}", run.instructions, run.input).contains(SECRET));
     }
@@ -584,7 +589,7 @@ fn an_ordinary_fact_is_not_kept_back_only_because_the_other_does_not_know_it() {
     let mut l = start(&s);
     speak(&s, &mut l, say("Who could lend me a lamp?"));
     let request = |l: &Life| {
-        let run = *ask(&s, l, &due(&s, l).unwrap(), &[]).unwrap().first;
+        let run = *ask(&s, l, &due(&s, l).unwrap(), &minds()).unwrap().first;
         let input: Value = serde_json::from_str(&run.input).unwrap();
         (run.instructions, input)
     };
@@ -642,7 +647,7 @@ fn a_want_is_for_its_owner_to_say_and_never_carries_a_secret() {
     reed.secrets = vec![SECRET.into()];
     let mut l = start(&s);
     let request = |l: &Life| {
-        let run = *ask(&s, l, &due(&s, l).unwrap(), &[]).unwrap().first;
+        let run = *ask(&s, l, &due(&s, l).unwrap(), &minds()).unwrap().first;
         let input: Value = serde_json::from_str(&run.input).unwrap();
         (run.input, input)
     };
@@ -682,7 +687,7 @@ fn a_want_is_for_its_owner_to_say_and_never_carries_a_secret() {
     ]
     .map(String::from)
     .into();
-    let run = *ask(&short, &l, &due(&short, &l).unwrap(), &[])
+    let run = *ask(&short, &l, &due(&short, &l).unwrap(), &minds())
         .unwrap()
         .first;
     let input: Value = serde_json::from_str(&run.input).unwrap();
@@ -711,7 +716,7 @@ fn a_reason_the_want_keeps_private_is_not_volunteered() {
         reed.secrets = guarded.then(|| SECRET.into()).into_iter().collect();
         let mut l = start(&s);
         speak(&s, &mut l, say("You look tired."));
-        let run = *ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap().first;
+        let run = *ask(&s, &l, &due(&s, &l).unwrap(), &minds()).unwrap().first;
         let input: Value = serde_json::from_str(&run.input).unwrap();
         assert_eq!(input["you"], "reed");
         // The want stays whole, so they know what to go after and what to leave unsaid.

@@ -89,6 +89,9 @@ async fn kinds_belong_to_their_engine_and_legacy_names_are_exact() {
         ("moirai", "memory_extra"),
         ("pieria", "memory"),
         ("moirai", "pieria_rule"),
+        ("space/advisory", "world_open"),
+        ("space/advisory", "task"),
+        ("world", "space_advice"),
         ("other", "world_open"),
         ("other", "mind_event"),
         ("other", "draft"),
@@ -125,6 +128,7 @@ async fn each_engine_can_persist_its_own_kinds() {
     let pieria = ["pieria_correction", "pieria_contact"];
     for (engine, kinds) in [
         ("world", world.as_slice()),
+        ("space/advisory", &["space_made", "space_advice"]),
         ("moirai", moirai.as_slice()),
         ("pieria", pieria.as_slice()),
     ] {

@@ -479,7 +479,7 @@ error without exposing the values.
 | `PSYCHE_JUDGMENT_PROTOCOL` | `system-one` for `/v1/systemone` (default) or `openai-decisions` for `/v1/decisions`. |
 | `PSYCHE_JUDGMENT_API_KEY` | Optional bearer key for this endpoint only, or a `RIYA_FILE:` or `RIYA_KEYCHAIN:` reference. |
 | `PSYCHE_JUDGMENT_BATCH_CAP` | 1 to 128 questions per call, default 16. |
-| `PSYCHE_JUDGMENT_WAIT_MS` | 1 to 60000 milliseconds per call, default 400. |
+| `PSYCHE_JUDGMENT_WAIT_MS` | 1 to 60000 milliseconds per call, default 1200. |
 | `PSYCHE_JUDGMENT_BOX` | `true` only when the System One model finds boxes. Default `false` lets the runtime omit just those questions. |
 
 Each call sends one JSON POST with no redirects or retries. The host checks
@@ -536,7 +536,9 @@ reports `GatewayOutage`.
 
 An OMP Pass opens [`stencil::Cloud`](src/stencil.rs), an optional accessory.
 `Cloud::from_env()` returns `Ok(None)` without a key, and a host that never
-calls it sends nothing there. Psyche Core does not call it yet.
+opens one sends nothing there. Clones of one `Cloud` share its pauses and known
+answers, so keep one for all sessions. Psyche Core opens it as its
+[README](../../apps/psyche-core/README.md#omp-pass) says.
 
 | Setting | Meaning |
 | --- | --- |
@@ -553,8 +555,17 @@ never reports `GatewayOutage`, so losing it stops no session. A cancelled or
 withdrawn question goes to nobody else. One batch can take
 several sends, so give the budget to `FailoverJudge::metered` and to the usual
 judge (`JudgmentGateway::metered`, or the `Gateway` of a `ModelJudge`). Leave
-`JudgmentRunner::with_budget` unset, because it admits a batch only once. Its replies are
-not known to carry a price. A budget in money then counts these sends as unknown.
+`JudgmentRunner::with_budget` unset, because it admits a batch only once.
+`FailoverJudge::metered` keeps no half of the budget for judgments. After a reply
+with `stencil-billed-to: exempt`, further sends leave the budget alone until a
+reply says otherwise. The pass pays, so a reply without a price adds tokens and
+calls but no unknown cost.
+
+`FailoverJudge` keeps the last 256 answered batches of its `Cloud` in memory. It
+holds a hash of each and the numbers of the answer. The same questions of the
+same owner in the same visibility scope are then not sent again.
+`FailoverJudge::batch_judge` asks up to 32 independent questions in each request.
+It never asks the usual judge, so its caller falls back in its own way.
 
 `Cloud::spotlight` opens [`Spotlight`](src/lanes/spotlight.rs), which implements
 [`Relevance`](../outlets/src/relevance.rs). It makes one attempt of five seconds

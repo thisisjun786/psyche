@@ -87,7 +87,7 @@ fn retelling_keeps_the_original_time_but_only_the_tellers_version() {
     assert_eq!(life.known["fern"][0].learned, 4);
     let side = |id: &str, heard| Side {
         agent: id.into(),
-        manner: None,
+        spoke: None,
         heard,
         told: vec![],
         matters: vec![],
@@ -169,7 +169,7 @@ fn a_day_keeps_its_own_verdicts_meetings_and_words_until_the_next_waking() {
     );
     let side = |id: &str, told: &str| Side {
         agent: id.into(),
-        manner: None,
+        spoke: None,
         told: vec![told.into()],
         heard: vec![],
         matters: vec![],

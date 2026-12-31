@@ -123,7 +123,7 @@ fn history_views_and_notes_follow_the_writer_and_shared_fields_are_checked() {
     let first = block(p.1.read("world", &owner(), 3, 1)).unwrap();
     let original: Value = serde_json::from_str(&first[0].proposal.body.0).unwrap();
     let close = json!({
-        "summary":"The charts were folded.","tags":["chart"],"agreement":null,"mood_shift":null,
+        "summary":"The charts were folded.","tags":["chart"],"agreement":null,
         "participant_views":original["participant_views"],
         "peer_updates":original["peer_updates"]
     });
@@ -135,7 +135,6 @@ fn history_views_and_notes_follow_the_writer_and_shared_fields_are_checked() {
         ("/peer_updates/1/note", NOTE),
         ("/summary", "The faded ink was clear in the afternoon."),
         ("/agreement", VIEW),
-        ("/mood_shift", NOTE),
         ("/tags/0", VIEW),
     ] {
         let mut leaked = close.clone();

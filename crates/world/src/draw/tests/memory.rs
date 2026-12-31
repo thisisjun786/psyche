@@ -439,7 +439,6 @@ fn ignorable_only_prose_is_refused_without_memories() {
                 "/summary",
                 "/tags/0",
                 "/agreement",
-                "/mood_shift",
                 "/participant_views/0/view",
                 "/peer_updates/1/note",
             ][..],

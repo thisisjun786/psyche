@@ -1,5 +1,165 @@
-//! Limits on the output a worker returns. The record masks the whole result
-//! and then chooses the part a model sees with `psys_types::output`.
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Limits on the output a worker returns, and which lines of a long text can be
+//! left out. The record masks the whole result and then chooses the part a
+//! model sees with `psys_types::output`.
+//!
+//! Nothing here uses a network or a clock. A fold only names byte ranges to
+//! leave out, so whoever applies it still has the whole text.
+use regex::Regex;
+use std::{ops::Range, sync::LazyLock};
 
 /// Hard limit for retained tool data, before masking.
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
+
+/// Lines at both ends that every fold keeps. They hold the command's own words
+/// about what it does and how it ended.
+pub const HEAD: usize = 3;
+pub const TAIL: usize = 4;
+/// A fold that saves fewer tokens is not worth a second look at the text.
+pub const LEAST_SAVED: usize = 100;
+/// Text that someone wrote to be read stays whole up to this many tokens.
+pub const WHOLE: usize = 12_000;
+/// What a line in place of a gap costs.
+const MARK: usize = 12;
+/// Lines shown before an error, and at most after it.
+const BEFORE: usize = 1;
+const AFTER: usize = 8;
+
+/// What a text is. Only its caller knows, so nothing here guesses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// What a build or a test run printed.
+    Log,
+    /// What a child session reports to its parent.
+    Report,
+    Edit,
+    Diff,
+    PullRequest,
+}
+
+static ERROR: LazyLock<Regex> = LazyLock::new(|| {
+    let words = r"(?i:\b(?:errors?|fail(?:s|ed|ure|ures|ing)?|panic(?:s|ked)?|fatal|\w*exception|traceback|abort(?:ed)?|assert\w*|undefined|unresolved|segmentation fault|core dumped|killed|denied|cannot|could not|unable to|not found|no such|timed? ?out)\b)";
+    let codes = r"\b(?:[A-Z][A-Za-z]*Error|E\d{3,}|TS\d{3,}|FAIL)";
+    let others = r"오류|에러|실패|错误|失败|エラー|失敗|✗|✘|✖|❌";
+    Regex::new(&format!("{words}|{codes}|{others}")).expect("a fixed expression")
+});
+static PASSED: LazyLock<Regex> = LazyLock::new(|| {
+    let rust = r"test \S.* \.\.\. (?:ok|ignored)";
+    let others = r"(?:PASS|ok|✓|✔)\s.*";
+    Regex::new(&format!(r"^\s*(?:{rust}|{others})\s*$")).expect("a fixed expression")
+});
+
+/// Whether a line of a log can say what went wrong. The name of a test that
+/// passed may speak of errors all it likes.
+#[must_use]
+pub fn is_error(line: &str) -> bool {
+    ERROR.is_match(line) && !PASSED.is_match(line)
+}
+
+/// A rough count that is too high for prose rather than too low.
+#[must_use]
+pub fn tokens(text: &str) -> usize {
+    let plain = text.bytes().filter(u8::is_ascii).count();
+    plain.div_ceil(4) + (text.chars().count() - plain)
+}
+
+/// Every line with its end, so that the ranges cover the whole text.
+pub(crate) fn lines(text: &str) -> Vec<Range<usize>> {
+    let mut from = 0;
+    text.split_inclusive('\n')
+        .map(|line| {
+            from += line.len();
+            from - line.len()..from
+        })
+        .collect()
+}
+
+/// The parts of `text` that a reader who looks for what went wrong can do
+/// without: whole lines, in order and apart from each other. Empty if the text
+/// should be read whole, as a failed result always is.
+#[must_use]
+pub fn fold(kind: Kind, failed: bool, text: &str) -> Vec<Range<usize>> {
+    if failed || kind != Kind::Log && tokens(text) <= WHOLE {
+        return Vec::new();
+    }
+    let lines = lines(text);
+    let mut shown = ends(lines.len());
+    if kind != Kind::Log {
+        // Keep as much of both ends as a shorter one would have.
+        let part = |at: &usize| tokens(&text[lines[*at].clone()]);
+        for order in [
+            &mut (0..lines.len()) as &mut dyn Iterator<Item = usize>,
+            &mut (0..lines.len()).rev(),
+        ] {
+            let mut left = WHOLE / 2;
+            for at in order {
+                let Some(rest) = left.checked_sub(part(&at)) else {
+                    break;
+                };
+                left = rest;
+                shown[at] = true;
+            }
+        }
+    }
+    let blank = |at: usize| text[lines[at].clone()].trim().is_empty();
+    for (at, line) in lines.iter().enumerate() {
+        if !is_error(&text[line.clone()]) {
+            continue;
+        }
+        shown[at.saturating_sub(BEFORE)..=at].fill(true);
+        // An explanation ends with a blank line.
+        let after = (at + 1..lines.len()).take(AFTER);
+        for next in after.take_while(|next| !blank(*next)) {
+            shown[next] = true;
+        }
+    }
+    gaps(text, &lines, shown)
+}
+
+/// The lines that every fold keeps.
+pub(crate) fn ends(count: usize) -> Vec<bool> {
+    (0..count)
+        .map(|at| at < HEAD || at + TAIL >= count)
+        .collect()
+}
+
+/// The runs of lines that are not shown. A run stays if a mark in its place
+/// would be longer, and all of them do if they save too little together.
+pub(crate) fn gaps(text: &str, lines: &[Range<usize>], shown: Vec<bool>) -> Vec<Range<usize>> {
+    let mut gaps: Vec<Range<usize>> = Vec::new();
+    for (line, _) in lines.iter().zip(shown).filter(|(_, shown)| !shown) {
+        match gaps.last_mut().filter(|gap| gap.end == line.start) {
+            Some(gap) => gap.end = line.end,
+            None => gaps.push(line.clone()),
+        }
+    }
+    let saved = |gap: &Range<usize>| tokens(&text[gap.clone()]).saturating_sub(MARK);
+    gaps.retain(|gap| saved(gap) > 0);
+    if gaps.iter().map(saved).sum::<usize>() < LEAST_SAVED {
+        gaps.clear();
+    }
+    gaps
+}
+
+/// The text with `mark` in place of each gap. A mark is a line of its own.
+#[must_use]
+pub fn without(
+    text: &str,
+    gaps: &[Range<usize>],
+    mark: impl Fn(&Range<usize>) -> String,
+) -> String {
+    let mut out = String::new();
+    let mut from = 0;
+    for gap in gaps {
+        out.push_str(&text[from..gap.start]);
+        out.push_str(&mark(gap));
+        out.push('\n');
+        from = gap.end;
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
+#[cfg(test)]
+#[path = "output/tests.rs"]
+mod tests;

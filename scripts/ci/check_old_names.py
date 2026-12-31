@@ -278,7 +278,7 @@ GUIDES = {
     "crates/runtime/README.md": ("Icarus",),
     "crates/behavior/README.md": ("Lachesis", "Pieria", "Outlet", "Plug"),
     "crates/cognition/README.md": ("Atropos", "Moirai"),
-    "crates/world/README.md": ("Clotho", "Cradle"),
+    "crates/world/README.md": ("Clotho",),
     "crates/storage/README.md": ("Mnemosyne",),
     "crates/method/README.md": ("Larnax",),
     "crates/mock-gateway/README.md": ("RIYA",),

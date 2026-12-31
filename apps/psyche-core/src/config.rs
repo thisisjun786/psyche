@@ -185,7 +185,7 @@ pub(crate) fn extract_sources(value: Option<&OsStr>) -> Result<ExtractSourceFilt
     })
 }
 
-const ENGINES: [&str; 3] = ["pieria", "moirai", "cradle"];
+const ENGINES: [&str; 3] = ["pieria", "moirai", "clotho"];
 
 pub(crate) fn engine_names(
     selection: &str,
@@ -195,11 +195,13 @@ pub(crate) fn engine_names(
         return Ok(enabled);
     }
     for name in selection.split(',') {
+        // Clotho's name before Brand v1.1.
+        let name = if name == "cradle" { "clotho" } else { name };
         let (engine, slot) = ENGINES
             .into_iter()
             .zip(&mut enabled)
             .find(|(engine, _)| *engine == name)
-            .ok_or("use pieria, moirai, cradle or none alone for --engines or PSYCHE_ENGINES")?;
+            .ok_or("use pieria, moirai, clotho or none alone for --engines or PSYCHE_ENGINES")?;
         if slot.replace(engine).is_some() {
             return Err("duplicate engine in --engines or PSYCHE_ENGINES");
         }
@@ -283,8 +285,9 @@ mod tests {
             (Some("pieria"), Some("none"), vec!["pieria"]),
             (Some("none"), Some("invalid"), vec![]),
             (Some("moirai,pieria"), None, vec!["pieria", "moirai"]),
-            (None, Some("cradle"), vec!["cradle"]),
-            (Some("cradle,pieria"), None, vec!["pieria", "cradle"]),
+            (None, Some("clotho"), vec!["clotho"]),
+            (None, Some("cradle"), vec!["clotho"]),
+            (Some("clotho,pieria"), None, vec!["pieria", "clotho"]),
         ] {
             let result = engines_from(option, configured.map(std::ffi::OsStr::new));
             assert_eq!(result.unwrap(), expected);

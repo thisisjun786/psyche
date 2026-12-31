@@ -73,10 +73,8 @@ fn world_owner() -> Owner {
 fn world(seat: Arc<FileSeat>) -> Box<dyn Worker> {
     let who = |id: &str| Participant {
         agent_id: id.into(),
-        character: "Records tides.".into(),
         place: "pier".into(),
         free: true,
-        stance: "curious".into(),
     };
     let plan = vec![
         Activity::Meet(Meeting {

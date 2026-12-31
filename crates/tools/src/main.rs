@@ -14,6 +14,7 @@ use catalog::Action;
 use files::Reach;
 use psys_tools::Kept;
 use psys_tools::catalog;
+use psys_tools::excerpt;
 use psys_tools::output::MAX_BYTES;
 use psys_tools::stencil;
 use std::fs::File;
@@ -56,7 +57,18 @@ fn execute(action: Action, reach: Reach) -> Result<(String, bool), String> {
             background,
             ..
         } => return supervise(&command, background),
-        Action::WebFetch { url, offset } => return Ok(looked_up(web::fetch(&url, offset))),
+        Action::WebFetch { url, offset, .. } => {
+            // Only a host that cuts the page itself asks for a long one.
+            let long = std::env::var_os(excerpt::LONG).is_some();
+            let found = web::fetch(&url, offset, long).map(|(text, rest)| {
+                if let Some(rest) = rest {
+                    // Without the note the host returns the text as it is.
+                    let _ = io::stderr().write_all(excerpt::note(rest).as_bytes());
+                }
+                text
+            });
+            return Ok(looked_up(found));
+        }
         Action::WebSearch { query } => {
             let setting = |name| std::env::var(name).ok();
             let (own, url) = (setting(psys_tools::SEARCH_URL), setting(stencil::URL));

@@ -4,7 +4,7 @@ mod context;
 mod days;
 mod history;
 mod memory;
-mod support;
+pub(crate) mod support;
 mod time;
 use crate::*;
 use psys_outlets::{

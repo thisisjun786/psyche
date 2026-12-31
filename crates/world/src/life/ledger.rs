@@ -46,8 +46,6 @@ pub struct Setting {
 pub struct Character {
     pub id: AgentId,
     pub name: String,
-    pub character: String,
-    pub voice: String,
     pub home: PlaceId,
     /// What they know before the first day. Nobody else is assumed to know it.
     #[serde(default)]
@@ -85,7 +83,6 @@ pub struct Place {
 pub struct Tie {
     pub from: AgentId,
     pub toward: AgentId,
-    pub stance: String,
     pub unsettled: Option<String>,
 }
 
@@ -515,9 +512,10 @@ pub enum Ending {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Side {
     pub agent: AgentId,
-    /// How they speak to the other from now on, described and never quoted.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub manner: Option<String>,
+    /// How they had come to speak to the other by the end, described and never quoted. It is
+    /// told once to whoever keeps their voice, and nothing here reads it again.
+    #[serde(default, alias = "manner", skip_serializing_if = "Option::is_none")]
+    pub spoke: Option<String>,
     /// What they said about their own life. Bedtime must not contradict it.
     pub told: Vec<String>,
     pub heard: Vec<Heard>,
@@ -613,10 +611,11 @@ pub struct Life {
     pub waiting: Vec<(Ms, Encounter)>,
     /// `meet`
     pub meeting: Option<Running>,
+    /// `meet`: how the last exchange ended, for whoever keeps the voices.
+    #[serde(skip)]
+    pub ended: Option<Finished>,
     /// `plan`
     pub plans: BTreeMap<PlanId, Plan>,
-    /// `bond`: how each speaker, the outer key, last spoke to each other person.
-    pub manners: BTreeMap<AgentId, BTreeMap<AgentId, String>>,
     /// `bond`
     pub matters: BTreeMap<MatterId, Matter>,
     /// `known`
@@ -665,6 +664,17 @@ pub struct Running {
     pub turns: Vec<Turn>,
     /// The records of the turns.
     pub records: Vec<Seq>,
+}
+
+/// The end of a chat or a meeting.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Finished {
+    pub meeting: MeetingId,
+    pub agents: [AgentId; 2],
+    pub record: Seq,
+    pub what: Option<String>,
+    /// Who spoke how to the other.
+    pub spoke: Vec<(AgentId, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

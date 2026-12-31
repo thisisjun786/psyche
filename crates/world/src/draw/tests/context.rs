@@ -397,18 +397,3 @@ fn restarted_character_gets_recent_unposted_backstory_across_days() {
         );
     }
 }
-
-#[test]
-fn a_missing_late_or_unchanged_hint_leaves_the_prefix_alone() {
-    let mut notes = vec![changed_hint(None, Some(("calm", src("record:1")))).unwrap()];
-    let original = notes.clone();
-    for mood in [None, Some("calm"), Some("quiet")] {
-        notes.extend(changed_hint(
-            notes.last(),
-            mood.map(|m| (m, src("record:2"))),
-        ));
-    }
-    assert_eq!(notes.len(), 2);
-    assert_eq!(&notes[..1], original);
-    assert_eq!(notes[1].from, [src("record:2")]);
-}

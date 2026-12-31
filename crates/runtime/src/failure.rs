@@ -24,6 +24,8 @@ impl Module {
             Self::Icarus => "Run stopped. Icarus is unavailable.".into(),
             Self::Mnemosyne => "Run stopped. Mnemosyne engine storage is unavailable.".into(),
             Self::Gateway => "Run stopped. The model gateway is unavailable.".into(),
+            // Journals and declarations keep the name from before Brand v1.1.
+            Self::Engine(name) if name == "Cradle" => "Run stopped. Clotho is unavailable.".into(),
             Self::Engine(name) => format!("Run stopped. {name} is unavailable.").into(),
         }
     }

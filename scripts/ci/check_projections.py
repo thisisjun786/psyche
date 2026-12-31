@@ -48,7 +48,7 @@ OWNERS: tuple[tuple[str, str | None], ...] = (
     ("crates/behavior/", "lachesis"),
     ("apps/psyche-core/src/pieria", "lachesis"),
     ("crates/world/", "clotho"),
-    ("apps/psyche-core/src/cradle", "clotho"),
+    ("apps/psyche-core/src/clotho", "clotho"),
 )
 REGISTRY = "crates/storage/src/schema.rs"
 NAME = re.compile(r"\b(?:" + "|".join(SCHEMAS) + r")\b", re.IGNORECASE)

@@ -105,8 +105,13 @@ impl Files {
         }
     }
 
+    /// Whether Git could list the changes here.
+    pub fn available(&self) -> bool {
+        self.root.is_some()
+    }
+
     pub fn summary(&self) -> Line {
-        if self.root.is_none() {
+        if !self.available() {
             return Line::new(Ink::Muted, "Git unavailable");
         }
         let changed = format!("  {} changed", self.changes.len());
@@ -173,7 +178,7 @@ impl Files {
         }
         let muted = |text: &str| Line::new(Ink::Muted, text).clip(columns);
         let Some(selected) = self.changes.get(self.selected) else {
-            return vec![muted(if self.root.is_some() {
+            return vec![muted(if self.available() {
                 "No changed files"
             } else {
                 "Git unavailable"

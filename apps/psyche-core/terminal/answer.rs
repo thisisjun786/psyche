@@ -186,7 +186,12 @@ fn table(node: &Node, align: &[Alignment], columns: usize, ink: Ink) -> Vec<Line
         rule.push('+');
     }
     let rule = Line::new(Ink::Muted, rule);
-    let lay = |row: Vec<Line>| row.iter().zip(&sizes).map(|(s, &n)| s.wrap(n)).collect();
+    let lay = |row: Vec<Line>| {
+        row.iter()
+            .zip(&sizes)
+            .map(|(s, &n)| s.wrap_words(n))
+            .collect()
+    };
     let laid: Vec<Vec<_>> = rows.into_iter().map(lay).collect();
     // Separate body rows when at least half of them run to three lines.
     let last = laid.len().saturating_sub(1);
@@ -218,8 +223,8 @@ fn table(node: &Node, align: &[Alignment], columns: usize, ink: Ink) -> Vec<Line
     out
 }
 
-// Start with each column's longest word up to an equal share, then distribute
-// spare space in proportion to how much of each widest cell still needs it.
+// Start with each column's longest word, held to an equal share when the longest
+// words do not all fit. Then distribute spare space in proportion to how much of each widest cell still needs it.
 fn widths(rows: &[Vec<Line>], count: usize, budget: usize) -> Vec<usize> {
     let mut most = vec![1; count];
     let mut least = vec![1; count];
@@ -227,12 +232,17 @@ fn widths(rows: &[Vec<Line>], count: usize, budget: usize) -> Vec<usize> {
         for (i, cell) in row.iter().enumerate() {
             most[i] = most[i].max(cell.width());
             let word = cell.text().split(' ').map(width).max().unwrap_or(0);
-            least[i] = least[i].max(word.min(budget / count));
+            least[i] = least[i].max(word);
         }
     }
     let total = most.iter().sum::<usize>();
     if total <= budget {
         return most;
+    }
+    if least.iter().sum::<usize>() > budget {
+        for size in &mut least {
+            *size = (*size).min(budget / count);
+        }
     }
     let used = least.iter().sum::<usize>();
     let (mut spare, mut wanted) = (budget - used, total - used);
@@ -300,6 +310,50 @@ mod tests {
                 "+------+-------+------+",
                 &format!("| {HANGUL} |     2 |  x   |"),
                 "|      |    10 |      |",
+            ]
+        );
+    }
+
+    #[test]
+    fn wraps_table_cells_between_words_with_every_border_in_line() {
+        let table = "|\u{d56d}\u{baa9}|Tools|\u{c124}\u{ba85}|\n|-|:-:|-:|\n\
+            |**\u{201c}\u{c5d4}\u{c9c4}\u{201d}**\u{c740}|Accelerators Mac Goals T3|\
+            \u{cf54}\u{c5b4}\u{ac00} \u{d655}\u{c815}\u{d55c}\u{b2e4} Accelerators and Goals on Mac|\n\
+            |T3 Code|`Goals` \u{d55c}\u{ae00} Mac|e\u{301} \u{1112}\u{1161}\u{11ab} \u{b05d}|";
+        let words = |text: &str| {
+            let words = text.split([' ', '|']).filter(|word| !word.is_empty());
+            words.map(str::to_owned).collect::<Vec<_>>()
+        };
+        let whole = words(&render(table, 200).join(" "));
+        for columns in 44..120 {
+            let rows = render(table, columns);
+            let edges = |row: &str| {
+                let edge = |(at, _): (usize, &str)| width(&row[..at]);
+                row.match_indices(['|', '+']).map(edge).collect::<Vec<_>>()
+            };
+            assert_eq!(edges(&rows[0]).len(), 4);
+            for row in &rows {
+                assert_eq!(edges(row), edges(&rows[0]), "{columns}: {row}");
+                assert_eq!(width(row), width(&rows[0]), "{columns}: {row}");
+                assert!(width(row) <= columns, "{columns}: {row}");
+                for word in words(row).iter().filter(|word| !word.starts_with('+')) {
+                    assert!(whole.contains(word), "{columns}: {word} in {row}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn breaks_a_word_only_when_it_is_wider_than_its_column() {
+        assert_eq!(
+            render("|a|\n|-|\n|to abcdefghij on Mac|", 10),
+            [
+                "| a      |",
+                "+--------+",
+                "| to     |",
+                "| abcdef |",
+                "| ghij   |",
+                "| on Mac |",
             ]
         );
     }
@@ -487,6 +541,87 @@ mod tests {
         shows(links, &[links]);
         shows("HTTPS://x.org/_a_/b", &["HTTPS://x.org/_a_/b"]);
         shows("**https://x.org**", &["https://x.org"]);
+    }
+
+    #[test]
+    fn reads_bold_between_punctuation_and_a_korean_word() {
+        use Ink::*;
+        for (open, words, close, after) in [
+            (
+                "\u{201c}",
+                "\u{c5d4}\u{c9c4}\u{c774} \u{c81c}\u{c548}\u{d558}\u{ace0}, \u{cf54}\u{c5b4}\u{ac00} \u{d655}\u{c815}\u{d55c}\u{b2e4}",
+                "\u{201d}",
+                "\u{c785}\u{b2c8}\u{b2e4}",
+            ),
+            ("\"", "test", "\"", "\u{c785}\u{b2c8}\u{b2e4}"),
+            ("'", "hello", "'", "\u{c758}"),
+            ("(", "\u{c911}\u{c694}", ")", "\u{d55c}"),
+            (
+                "\u{300c}",
+                "\u{d504}\u{c2dc}\u{cf00}",
+                "\u{300d}",
+                "\u{b294}",
+            ),
+            ("[", "a", "]", "\u{c744}"),
+            ("<", "1", ">", "\u{c640}"),
+            ("", "85", "%", "\u{c758}"),
+        ] {
+            let bold = format!("{open}{words}{close}");
+            let line = Line::new(Mark, &bold).with(Text, after);
+            assert_eq!(super::render(&format!("**{bold}**{after}"), 80), [line]);
+            let line = Line::new(Text, HANGUL).with(Mark, &bold).with(Text, after);
+            let text = format!("{HANGUL}**{bold}**{after}");
+            assert_eq!(super::render(&text, 80), [line], "{text}");
+            let text = format!("- a\n- ***{bold}***{after}\n\n# **{bold}**{after}");
+            assert!(!render(&text, 80).concat().contains('*'), "{text}");
+        }
+        // Each pair stays its own, and code or a link may stand inside.
+        let line = Line::new(Mark, "(a)")
+            .with(Text, "\u{c640} ")
+            .with(Mark, "b")
+            .with(Text, "\u{ace0}")
+            .with(Mark, "'c'")
+            .with(Text, "\u{b3c4}");
+        let text = "**(a)**\u{c640} **b**\u{ace0}**'c'**\u{b3c4}";
+        assert_eq!(super::render(text, 80), [line]);
+        let line = Line::new(Accent, "x").with(Text, "\u{b294}");
+        assert_eq!(super::render("**`x`**\u{b294}", 80), [line]);
+        shows(
+            "*\u{201c}a\u{201d}*\u{b294}",
+            &["\u{201c}a\u{201d}\u{b294}"],
+        );
+        shows("**[a](u)**\u{b294}", &["a (u)\u{b294}"]);
+        shows("[1]**(a)**\u{b294}", &["[1](a)\u{b294}"]);
+        shows(
+            "|**(a)**\u{b294}|\n|-|\n|b|",
+            &["| (a)\u{b294} |", "+-------+", "| b     |"],
+        );
+    }
+
+    #[test]
+    fn keeps_stars_in_code_and_plain_korean_text() {
+        let text = "**\u{201c}code\u{201d}**\u{c785}\u{b2c8}\u{b2e4}";
+        assert_eq!(
+            super::render(&format!("`{text}`"), 80),
+            [Line::new(Ink::Accent, text)]
+        );
+        for fence in ["```", "~~~"] {
+            shows(&format!("{fence}\n{text}\n{fence}"), &["```", text, "```"]);
+        }
+        shows(&format!("    {text}"), &["```", text, "```"]);
+        for text in [
+            "src/*\u{c640} lib/*\u{b97c}",
+            "src/**\u{c640} lib/**\u{b97c}",
+            "[a-z]*\u{c640} [0-9]*\u{b97c}",
+            "\u{ac12}*(\u{c218})*\u{d55c}",
+            "**(a)\u{b294}",
+            "(a)**\u{b294}",
+        ] {
+            shows(text, &[text]);
+        }
+        let escaped = "\\*\\*(a)\\*\\*\u{b294}";
+        shows(escaped, &["**(a)**\u{b294}"]);
+        shows("**(a)\n\nb)**\u{b294}", &["**(a)", "", "b)**\u{b294}"]);
     }
 
     #[test]

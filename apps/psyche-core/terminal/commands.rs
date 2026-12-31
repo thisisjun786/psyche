@@ -133,7 +133,10 @@ const KEYS: &[(&str, &str)] = &[
     ("Ctrl+O", "Expand or fold finished steps"),
     ("Page Up / Page Down", "Scroll"),
     ("F1 F2 F3", "Open a recent conversation on the start screen"),
-    ("Tab", "Focus the changed files in a window of 160 columns"),
+    (
+        "Tab",
+        "Focus the changed files in a Git folder, from 160 columns",
+    ),
 ];
 
 fn all() -> impl Iterator<Item = &'static Command> {

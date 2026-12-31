@@ -620,7 +620,9 @@ fn after_marker(line: &str) -> Option<&str> {
 /// Escapes marks that are text: emphasis inside a bare link, and the dollar sign of a
 /// price or a shell variable. The parser would drop both from the answer. A footnote on
 /// the line after a paragraph gets the blank line the parser needs, and a reference is
-/// kept apart from a bracket after it. Also returns where the added characters are.
+/// kept apart from a bracket after it. Bold and italic marks between punctuation and a
+/// Korean, Chinese or Japanese character get the letter that lets the parser read them.
+/// Also returns where the added characters are.
 fn escape_literals(text: &str, options: Options) -> Option<(String, Vec<Range<usize>>)> {
     let math = options.contains(Options::ENABLE_MATH) && text.contains('$');
     if !math && !text.contains(['*', '_', '~', '^']) {
@@ -631,8 +633,33 @@ fn escape_literals(text: &str, options: Options) -> Option<(String, Vec<Range<us
     let mut notes = Vec::new();
     let mut labels = Vec::new();
     let mut references = Vec::new();
+    let mut stars = Vec::new();
+    let mut letters = Vec::new();
     let (mut inert, mut linked) = (0_usize, 0);
     for (event, range) in events(text, options) {
+        match &event {
+            Event::Start(Tag::Emphasis | Tag::Strong) if inert == 0 => {
+                let len = if matches!(event, Event::Start(Tag::Strong)) {
+                    2
+                } else {
+                    1
+                };
+                let marks = (range.start..range.start + len).chain(range.end - len..range.end);
+                stars.extend(marks.filter(|at| bytes[*at] == b'*'));
+            }
+            Event::Text(_) if inert == 0 => {
+                let marks = range.clone().filter(|at| bytes[*at] == b'*');
+                stars.extend(marks.filter(|at| !escaped(bytes, *at)));
+            }
+            // Marks pair up within one block only.
+            Event::Start(tag) if !within_line(&tag.to_end()) => {
+                letters.append(&mut joined_emphasis(text, &mut stars));
+            }
+            Event::End(tag) if !within_line(tag) => {
+                letters.append(&mut joined_emphasis(text, &mut stars));
+            }
+            _ => {}
+        }
         match event {
             Event::Start(Tag::CodeBlock(_)) => inert += 1,
             Event::End(TagEnd::CodeBlock) => inert -= 1,
@@ -684,8 +711,11 @@ fn escape_literals(text: &str, options: Options) -> Option<(String, Vec<Range<us
         let line = before.rfind('\n').map_or(0, |end| end + 1);
         (at, format!("\n{}", &before[line..]))
     });
+    // An escaped mark is text, and a letter before its backslash would undo the escape.
+    letters.retain(|at| !escapes.contains(at));
+    let letters = letters.into_iter().map(|at| (at, "x".to_owned()));
     let escapes = escapes.into_iter().map(|at| (at, "\\".to_owned()));
-    let mut edits: Vec<_> = notes.chain(escapes).chain(joined).collect();
+    let mut edits: Vec<_> = notes.chain(escapes).chain(joined).chain(letters).collect();
     if edits.is_empty() {
         return None;
     }
@@ -702,6 +732,82 @@ fn escape_literals(text: &str, options: Options) -> Option<(String, Vec<Range<us
     }
     out.push_str(&text[from..]);
     Some((out, added))
+}
+
+fn within_line(tag: &TagEnd) -> bool {
+    matches!(
+        tag,
+        TagEnd::Emphasis
+            | TagEnd::Strong
+            | TagEnd::Strikethrough
+            | TagEnd::Superscript
+            | TagEnd::Subscript
+            | TagEnd::Link
+            | TagEnd::Image
+    )
+}
+
+/// Takes the places of one block's `*` and returns where a letter makes a pair readable.
+///
+/// CommonMark lets `**` close after punctuation only when a space or more punctuation
+/// follows. Korean puts a particle there, as in `**\u{201c}word\u{201d}**\u{c740}`, and may
+/// open bold right after a word. A letter between the punctuation and the mark allows both.
+fn joined_emphasis(text: &str, stars: &mut Vec<usize>) -> Vec<usize> {
+    stars.sort_unstable();
+    stars.dedup();
+    let runs: Vec<Range<usize>> = stars
+        .chunk_by(|a, b| a + 1 == *b)
+        .map(|run| run[0]..run[0] + run.len())
+        .collect();
+    stars.clear();
+    let mut letters = Vec::new();
+    // Marks still open, by length: where each starts, the letter it needs and
+    // whether it reads as the start of emphasis rather than the end of a glob.
+    let mut open: [Vec<(usize, Option<usize>, bool)>; 3] = Default::default();
+    for run in runs.iter().filter(|run| run.len() <= 3) {
+        let before = text[..run.start].chars().next_back().unwrap_or(' ');
+        let after = text[run.end..].chars().next().unwrap_or(' ');
+        let mark = |c: char| !c.is_alphanumeric() && !c.is_whitespace();
+        let bold = run.len() > 1;
+        // A lone `*` is often a glob or a product, so only quotes and brackets count there.
+        let ends = mark(before) && !"/\\*_~|".contains(before) && (bold || closes_quote(before));
+        let starts = mark(after) && !"/\\*_~|".contains(after) && bold;
+        let closes = !before.is_whitespace() && (!mark(before) || !after.is_alphanumeric());
+        let opens = !after.is_whitespace() && (!mark(after) || !before.is_alphanumeric());
+        let late_close = !closes && ends && is_cjk(after);
+        let late_open = !opens && starts && is_cjk(before);
+        let level = run.len() - 1;
+        if (closes || late_close)
+            && let Some((start, letter, sound)) = open[level].pop()
+        {
+            for marks in &mut open {
+                marks.retain(|(at, ..)| *at < start);
+            }
+            if sound {
+                letters.extend(letter);
+                letters.extend(late_close.then_some(run.start));
+            }
+        } else if opens || late_open {
+            let sound = before != '/' && (bold || !closes_quote(before));
+            open[level].push((run.start, late_open.then_some(run.end), sound));
+        }
+    }
+    letters
+}
+
+fn closes_quote(c: char) -> bool {
+    let quotes = "\"'`)]}>\u{2019}\u{201d}\u{203a}\u{bb}";
+    let wide = "\u{3009}\u{300b}\u{300d}\u{300f}\u{3011}\u{3015}\u{ff09}\u{ff3d}\u{ff63}";
+    quotes.contains(c) || wide.contains(c)
+}
+
+/// A Korean, Chinese or Japanese letter, which may follow a word without a space.
+fn is_cjk(c: char) -> bool {
+    let block = matches!(c,
+        '\u{1100}'..='\u{11ff}' | '\u{2e80}'..='\u{9fff}' | '\u{a960}'..='\u{a97f}'
+        | '\u{ac00}'..='\u{d7ff}' | '\u{f900}'..='\u{faff}' | '\u{ff66}'..='\u{ffdc}'
+        | '\u{20000}'..='\u{3ffff}');
+    block && c.is_alphanumeric()
 }
 
 /// The label of the `[^label]` at `at`, in lower case, and where its bracket ends.

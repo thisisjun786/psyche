@@ -631,6 +631,11 @@ fn colors_are_on_by_default_and_no_color_turns_every_style_off() {
 fn every_resize_repaints_the_whole_screen_and_keeps_unsent_text() {
     let root = tempfile::tempdir().unwrap();
     let gateway = support::Gateway::new(vec![answer("Only result")]);
+    let git = Command::new("git")
+        .args(["init", "-q"])
+        .arg(root.path())
+        .status();
+    assert!(git.unwrap().success());
     let (mut master, slave, _, mut child) = launch(root.path(), &gateway);
     let mut until = reader(master.try_clone().unwrap());
     until("terminal-test");
@@ -651,7 +656,7 @@ fn every_resize_repaints_the_whole_screen_and_keeps_unsent_text() {
         .unwrap();
         until("\x1b[2J");
         if columns >= 160 {
-            until("\u{2502}  Git unavailable"); // The side panel starts on the first row.
+            until("\u{2502}  Changed files"); // The side panel starts on the first row.
         }
         until("Only result");
         until(&format!("( {draft}"));

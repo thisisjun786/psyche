@@ -160,6 +160,38 @@ async fn health_stop_cancels_a_model_retry_and_releases_the_claim() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_model_that_stays_away_never_stops_a_conversation_that_outlives_it() {
+    let journal = Journal::new(away);
+    let live = journal.open(How::Create, None).await;
+    let mut bg = supervise(true);
+    bg.live = Some(live.clone());
+    bg.outlive_outage = true;
+    bg.launch::<true>(
+        &Handle::current(),
+        Arc::new(PrivateHost::new(journal.model.clone(), 64)),
+        journal.seat.clone(),
+        journal.owner.clone(),
+        journal.world(1),
+        clock(&journal.wall),
+    );
+    let twice = u64::from(Live::WORKER_FAILURE_LIMIT) * 2;
+    timeout(Duration::from_secs(600), async {
+        while journal.calls() < twice {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(live.health().cause(), None);
+    // Closing does not wait for the model either, and nothing is held back.
+    timeout(Duration::from_secs(60), bg.finish(false))
+        .await
+        .unwrap();
+    assert!(!live.pending_repair(Module::CRADLE));
+    live.close().await.unwrap();
+}
+
 #[tokio::test]
 async fn panic_stops_the_run_before_background_shutdown() {
     let journal = Journal::new(|_| panic!("worker crashed"));

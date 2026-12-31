@@ -57,6 +57,7 @@ impl Fixture {
             program: Some(self.0.path().join("claude")),
             state: Some(self.0.path().join("limits")),
             oauth: None,
+            cutoff: Default::default(),
         };
         let gateway =
             Gateway::open_subscription(&settings, String::new(), Arc::new(Now), |_| {}).unwrap();

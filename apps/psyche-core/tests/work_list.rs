@@ -270,3 +270,93 @@ fn open_items_stand_once_beside_every_summary_until_they_are_done() {
     // The later messages said nothing about the list, so none was held.
     assert_eq!(holds(root.path()), 0);
 }
+
+#[test]
+fn a_reopened_screen_shows_the_list_that_the_model_still_has() {
+    let root = scene();
+    let gateway = Gateway::new(vec![
+        list(false),
+        text("Which table is right?"),
+        text("handoff"),
+        text("Noted."),
+        list(true),
+        text("Both."),
+    ]);
+    // Every process is a restart, and the small window forces a summary.
+    let open = || {
+        let mut command = command(root.path(), &gateway);
+        command.env("PSYCHE_CONTEXT_WINDOW", "25000");
+        let rpc = Rpc::spawn(command.args(["rpc", "--session", "work", "--model", "fixture"]));
+        rpc.until("ready");
+        rpc
+    };
+    let long = "old inventory ".repeat(1_500);
+    let mut rpc = open();
+    rpc.send(json!({"type":"prompt","id":1,"text":long}));
+    rpc.until("accepted");
+    let live = rpc.until("tool_started")["list"].clone();
+    rpc.until("done");
+    rpc.finish(0);
+    let mut rpc = open();
+    rpc.send(json!({"type":"prompt","id":1,"text":long}));
+    rpc.until("accepted");
+    rpc.until("shortened");
+    rpc.until("done");
+    rpc.finish(0);
+
+    // What the model reads beside its summary.
+    let kept: Vec<_> = journal(root.path())
+        .into_iter()
+        .filter_map(|item| match item.event {
+            Entry::Shortened(cut) => Some(cut.notes),
+            _ => None,
+        })
+        .flatten()
+        .map(|note| note.text)
+        .collect();
+    let mut rpc = open();
+    rpc.send(json!({"type":"history","id":1}));
+    let shown = rpc.until("history")["list"].clone();
+    rpc.send(json!({"type":"replay","id":2,"after":0}));
+    let replayed = rpc.until("tool_started")["list"].clone();
+    for event in ["done", "shortened", "done", "replayed"] {
+        rpc.until(event);
+    }
+    assert_eq!((&shown, &replayed), (&live, &live));
+    let parts = shown.as_array().unwrap();
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0]["evidence"], "Its test passes.");
+    let open_parts: Vec<_> = parts
+        .iter()
+        .filter(|part| part["done"] == false)
+        .map(|part| {
+            let field = |name: &str| part[name].as_str().unwrap();
+            format!(
+                "Unfinished: {}\nEvidence: {}",
+                field("text"),
+                field("evidence")
+            )
+        })
+        .collect();
+    assert_eq!(kept, open_parts);
+    let request = gateway.requests()[3]["input"].to_string();
+    for text in &open_parts {
+        let quoted = Value::from(text.as_str()).to_string();
+        assert!(request.contains(quoted.trim_matches('"')), "{request}");
+    }
+
+    // Finishing the work changes both.
+    rpc.send(json!({"type":"prompt","id":3,"text":"Finish it."}));
+    rpc.until("accepted");
+    rpc.until("done");
+    rpc.send(json!({"type":"history","id":4}));
+    let shown = rpc.until("history")["list"].clone();
+    assert!(
+        shown
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|part| part["done"] == true)
+    );
+    rpc.finish(0);
+}

@@ -87,6 +87,7 @@ impl Fixture {
             program: Some(self.root.path().join("grok")),
             state: Some(self.root.path().join("state")),
             oauth: None,
+            cutoff: Default::default(),
         }
     }
 

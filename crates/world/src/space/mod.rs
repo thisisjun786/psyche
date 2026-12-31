@@ -15,6 +15,9 @@ mod tests;
 
 pub use alone::{alone, read_alone};
 pub use observe::{Observer, Sight, Surroundings};
+/// Every record of a space carries whether it counts as real, and a real one lets whatever
+/// was made from a withdrawn source go too. The ledger has the same two words for both.
+pub use psys_outlets::canon::{Reality, Withdrawal};
 pub use room::{Advice, Agenda, Dispute, Evidence, Matter, Point, Room};
 
 use crate::schedule::valid_id;
@@ -23,16 +26,7 @@ use psys_outlets::{
     commit::{Commit, Proposal, Record, Step},
     run::{Asked, Looks, Private, Todo, Worker, WorkerError},
 };
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-
-/// Whether what happens in a space counts as real. Every record carries it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Reality {
-    Real,
-    Fiction,
-}
 
 /// How a space moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,16 +39,6 @@ pub enum Protocol {
     Turns { limit: u32 },
     /// Everyone drafts alone, hears what the others say about the draft and revises it alone.
     DraftCritiqueRevise,
-}
-
-/// What a deleted source takes with it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Withdrawal {
-    /// What happened stays. It names its influences as `basis` and quotes none of them.
-    Stands,
-    /// Whatever was made from the source goes too.
-    Follows,
 }
 
 /// What becomes of a matter that came due while nobody was running.
@@ -96,8 +80,8 @@ impl Space {
             reality,
             protocol,
             withdrawal: match reality {
-                Reality::Real => Withdrawal::Follows,
-                Reality::Fiction => Withdrawal::Stands,
+                Reality::Real => Withdrawal::RemoveDerived,
+                Reality::Fiction => Withdrawal::Keep,
             },
             missed: Missed::CatchUp,
         })
@@ -108,7 +92,7 @@ impl Space {
     /// # Errors
     /// A summary of real work never outlives what it was made from.
     pub fn with_withdrawal(self, withdrawal: Withdrawal) -> Result<Self, WorkerError> {
-        if (self.reality, withdrawal) == (Reality::Real, Withdrawal::Stands) {
+        if (self.reality, withdrawal) == (Reality::Real, Withdrawal::Keep) {
             return Err(WorkerError(
                 "a real space cannot keep what a deleted source made".into(),
             ));

@@ -94,7 +94,7 @@ impl Observer {
                 made_from: vec![],
             });
         }
-        let stands = self.space.withdrawal() == Withdrawal::Stands;
+        let stands = self.space.withdrawal() == Withdrawal::Keep;
         let body = if stands && !sight.sources.is_empty() {
             // The event outlives what was seen, so it only names it.
             let ids: Vec<_> = sight.sources.iter().map(|source| &source.id).collect();

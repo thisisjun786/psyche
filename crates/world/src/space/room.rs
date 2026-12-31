@@ -340,8 +340,8 @@ impl Room {
             body["matter"] = json!(matter);
         }
         let made_from = match self.space.withdrawal() {
-            Withdrawal::Follows => basis,
-            Withdrawal::Stands => {
+            Withdrawal::RemoveDerived => basis,
+            Withdrawal::Keep => {
                 if !basis.is_empty() {
                     let ids: Vec<_> = basis.iter().map(|source| &source.id).collect();
                     body["basis"] = json!(ids);
@@ -558,7 +558,7 @@ impl Room {
             }
             Stage::Advice => answers::advice(matter, &asked[0].answer.0)?,
         };
-        if self.space.withdrawal() == Withdrawal::Stands {
+        if self.space.withdrawal() == Withdrawal::Keep {
             // The event outlives its influences, so it may not carry their words. A question
             // from nowhere cannot be withdrawn.
             answers::unquoted(&mut body);

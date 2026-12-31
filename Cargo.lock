@@ -2267,6 +2267,7 @@ name = "psys-kit"
 version = "0.0.1-alpha.1"
 dependencies = [
  "base16ct",
+ "psys-contract",
  "psys-outlets",
  "psys-permission",
  "psys-record",
@@ -2462,6 +2463,7 @@ dependencies = [
  "psys-storage",
  "psys-types",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-postgres",
 ]

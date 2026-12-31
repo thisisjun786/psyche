@@ -259,7 +259,7 @@ fn a_deleted_source_takes_the_advice_along_and_leaves_the_fiction() {
         vec![matter("play")],
     );
     let songs = space("songs", Reality::Fiction, Protocol::DraftCritiqueRevise);
-    let songs = songs.with_withdrawal(Withdrawal::Follows).unwrap();
+    let songs = songs.with_withdrawal(Withdrawal::RemoveDerived).unwrap();
     let songs = room(seat, songs, vec![matter("chorus")]);
     let advisory = room(seat, advisory(), vec![matter("move")]);
     // A play may not repeat what it was moved by.
@@ -589,7 +589,7 @@ fn what_a_room_agrees_on_is_a_proposal_and_a_play_is_no_advice() {
         ] {
             let place = start(&["space/any"]);
             let any = space("any", reality, protocol);
-            let any = any.with_withdrawal(Withdrawal::Follows).unwrap();
+            let any = any.with_withdrawal(Withdrawal::RemoveDerived).unwrap();
             let any = room(&place.1, any, vec![matter("move")]);
             let sent = drive(&place.1, &any, NOON, &reply);
             // Nothing it asks can act, and nobody is asked to vote.
@@ -624,7 +624,7 @@ fn the_reality_of_a_space_never_changes() {
     let place = start(&["space/any"]);
     let any = |reality| {
         let any = space("any", reality, Protocol::BlindRound);
-        let any = any.with_withdrawal(Withdrawal::Follows).unwrap();
+        let any = any.with_withdrawal(Withdrawal::RemoveDerived).unwrap();
         room(&place.1, any, vec![matter("move"), matter("next")])
     };
     let mut sent = vec![];
@@ -637,7 +637,7 @@ fn the_reality_of_a_space_never_changes() {
     ));
     let refused = block(any(Reality::Real).next(&support::owner(), NOON));
     assert!(refused.is_err_and(|e| e.0.contains("settled")));
-    assert!(advisory().with_withdrawal(Withdrawal::Stands).is_err());
+    assert!(advisory().with_withdrawal(Withdrawal::Keep).is_err());
 
     let mut kernel = Kernel::default();
     let real = space("village", Reality::Real, Protocol::Turns { limit: 2 });
@@ -664,7 +664,7 @@ fn how_someone_feels_and_sounds_never_reaches_work() {
         let place = start(&["space/any"]);
         let voices = Told::new(&[("ada", "Reads the small print."), ("ben", "Counts first.")]);
         let any = space("any", reality, Protocol::Turns { limit: 4 });
-        let any = any.with_withdrawal(Withdrawal::Follows).unwrap();
+        let any = any.with_withdrawal(Withdrawal::RemoveDerived).unwrap();
         let any = room(&place.1, any, vec![matter("move")]).with_voices(voices.clone());
         let sent = drive(&place.1, &any, NOON, &reply);
         assert_eq!(sent.len(), 5);

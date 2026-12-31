@@ -22,7 +22,7 @@ or an `Observer`. Every space has
 - its own withdrawal. In a real space whatever was made from a deleted source
   goes with it. A fictional space keeps its events, names their influences as
   `basis` only and quotes none of them, not even the question or what was observed. A fictional space for drafts can ask for
-  `Withdrawal::Follows`. A real one cannot ask for the opposite.
+  `Withdrawal::RemoveDerived`. A real one cannot ask for the opposite.
 - its own answer to missed time: catch up, take only the latest, or skip.
 
 | Protocol | What happens |

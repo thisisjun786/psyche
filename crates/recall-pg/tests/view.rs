@@ -70,7 +70,7 @@ async fn only_lines_and_claim_kinds_can_enter_search() {
     let db = pool.get().await.unwrap();
     // A journal marker records a revision without retaining retired words.
     let invalid = db.execute(
-        r#"INSERT INTO psyche_recall.docs(owner,ref,body,known,names,evidence,parents,words,fallen)
+        r#"INSERT INTO psyche_atropos.docs(owner,ref,body,known,names,evidence,parents,words,fallen)
            VALUES ('["p","authority","a"]','{"journal":"old"}',
                    '{"revision":2,"kind":"method","text":"private"}',0,'{}','{}','{}','',true)"#,
         &[],
@@ -83,7 +83,7 @@ async fn only_lines_and_claim_kinds_can_enter_search() {
     for seq in [Some(7_i64), None] {
         for kind in ["hypothesis", "method", "unknown"] {
             let error = db.execute(
-                r#"INSERT INTO psyche_recall.docs(owner,ref,seq,body,known,names,evidence,parents,words)
+                r#"INSERT INTO psyche_atropos.docs(owner,ref,seq,body,known,names,evidence,parents,words)
                    VALUES ('["p","authority","a"]','{"id":"extra","revision":1}',$1,
                            jsonb_build_object('kind',$2::text,'text','extra',
                                               'source','{"id":"extra","revision":1}'::jsonb),
@@ -98,7 +98,7 @@ async fn only_lines_and_claim_kinds_can_enter_search() {
     }
     for body in [serde_json::json!({}), serde_json::json!({"kind":null})] {
         let error = db.execute(
-            r#"UPDATE psyche_recall.docs SET body=$1 WHERE owner='["p","authority","a"]' AND seq=1"#,
+            r#"UPDATE psyche_atropos.docs SET body=$1 WHERE owner='["p","authority","a"]' AND seq=1"#,
             &[&body],
         ).await.expect_err("claim without a kind");
         assert_eq!(

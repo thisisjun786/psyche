@@ -24,7 +24,7 @@ async fn rebuild_and_drop_preserve_neighbors() {
         r#"
         BEGIN;
         DO $$ BEGIN
-            IF pg_catalog.to_regnamespace('psyche_recall') IS NOT NULL THEN
+            IF pg_catalog.to_regnamespace('psyche_atropos') IS NOT NULL THEN
                 RAISE EXCEPTION 'requires a fresh database';
             END IF;
         END $$;
@@ -87,7 +87,7 @@ async fn rebuild_and_drop_preserve_neighbors() {
         }
         view.apply(&owner, &b).await.unwrap();
         let db = pool.get().await.unwrap();
-        db.batch_execute("DROP SCHEMA psyche_recall CASCADE")
+        db.batch_execute("DROP SCHEMA psyche_atropos CASCADE")
             .await
             .unwrap();
         let row = db

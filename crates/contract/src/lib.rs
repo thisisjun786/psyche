@@ -8,6 +8,7 @@ use semver::Version;
 use serde::Deserialize;
 
 pub mod compatibility;
+pub mod core;
 pub mod handoff;
 mod read;
 
@@ -25,6 +26,9 @@ pub struct Contract {
     pub made_for: Version,
     /// What the product may use. A switch the person has still decides.
     pub features: BTreeSet<Feature>,
+    /// What the Core that attaches the engines declares. `None` keeps the
+    /// arrangement of the core that reads this contract.
+    pub core: Option<core::CoreDeclaration>,
     /// PostgreSQL schema names and their SQL migrations in version order, starting at 1.
     pub schemas: BTreeMap<String, Vec<String>>,
     /// External tool servers by name. The core starts or contacts them, and its
@@ -135,6 +139,13 @@ pub struct AgentEntry {
     /// Its character and way of speaking. It adds no rules.
     #[serde(default)]
     pub voice: String,
+    /// Its initial personality. Like every [initial setting](core::InitialSettings)
+    /// it is a starting point, and nothing locks it.
+    #[serde(default)]
+    pub personality: String,
+    /// Its first preferences, by topic.
+    #[serde(default)]
+    pub preferences: BTreeMap<String, String>,
     /// Left out, an agent that declares capabilities or a procedure works, and
     /// any other one talks.
     pub conduct: Option<Conduct>,
@@ -162,6 +173,17 @@ pub struct AgentEntry {
 }
 
 impl AgentEntry {
+    /// Where the agent starts. What it becomes later wins over all of this.
+    #[must_use]
+    pub fn initial(&self) -> core::InitialSettings<'_> {
+        core::InitialSettings {
+            name: &self.name,
+            personality: &self.personality,
+            base_tone: &self.voice,
+            preferences: &self.preferences,
+        }
+    }
+
     /// Every tool name the agent declares, with the field that holds it. The
     /// core knows which tools exist.
     pub fn declared_tools(&self) -> impl Iterator<Item = (&'static str, &str)> {

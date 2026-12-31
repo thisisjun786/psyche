@@ -559,6 +559,7 @@ fn a_lasting_request_reaches_the_next_session_and_a_single_one_does_not() {
 #[test]
 fn a_rule_that_both_engines_know_reaches_the_model_once() {
     const RULE: &str = "From now on, put commas in every total.";
+    const EARLIER: &str = "From now on, answer in one paragraph.";
     const TASTE: &str = "I love quiet harbor cafes.";
     let writer = MockGateway::answering(|request| {
         let format = &request.body["text"]["format"];
@@ -570,10 +571,10 @@ fn a_rule_that_both_engines_know_reaches_the_model_once() {
         let lines = input["new"].as_array().cloned().unwrap_or_default();
         let known = lines
             .iter()
-            .filter(|l| l["text"] == RULE || l["text"] == TASTE);
+            .filter(|l| l["text"] == RULE || l["text"] == EARLIER || l["text"] == TASTE);
         let claims: Vec<_> = known
             .map(|line| {
-                let always = line["text"] == RULE;
+                let always = line["text"] != TASTE;
                 json!({"line":line["line"],"text":line["text"],"holder":line["speaker"],
                     "kind":if always { "fact" } else { "opinion" },"always":always})
             })
@@ -591,6 +592,10 @@ fn a_rule_that_both_engines_know_reaches_the_model_once() {
             .env("PSYCHE_ADAPTATION", adaptation);
         Rpc::open(command, session)
     };
+    // Corrections were off, so only Moirai knows this request.
+    let mut rpc = open("before", "off");
+    rpc.say(EARLIER);
+    rpc.close();
     let mut rpc = open("first", "2");
     rpc.say(RULE);
     rpc.say(TASTE);
@@ -600,7 +605,7 @@ fn a_rule_that_both_engines_know_reaches_the_model_once() {
     let stored = || {
         let rows = std::fs::read_to_string(root.path().join("sessions/engines.json"));
         let rows = rows.unwrap_or_default();
-        rows.contains("always") && rows.contains(TASTE)
+        rows.contains("always") && rows.contains(TASTE) && rows.contains(EARLIER)
     };
     let end = Instant::now() + Duration::from_secs(20);
     while !stored() {
@@ -618,10 +623,18 @@ fn a_rule_that_both_engines_know_reaches_the_model_once() {
     let both = sent("third", "2", "Hello again.");
     assert_eq!(both.matches(RULE).count(), 1, "{both}");
     assert!(both.contains(&format!("): {RULE}")), "{both}");
+    assert_eq!(both.matches(EARLIER).count(), 1, "{both}");
     let alone = sent("fourth", "off", "Hello again.");
     assert_eq!(alone.matches(RULE).count(), 1, "{alone}");
     assert!(!alone.contains("A correction from the person"), "{alone}");
     // Tastes and the conversation around them are recalled as before.
     let taste = sent("fifth", "2", "Which cafes do I love?");
     assert!(taste.contains(TASTE), "{taste}");
+    // Moirai never brings back what the person withdrew.
+    let mut rpc = open("sixth", "2");
+    let rules = rpc.ask(json!({"type":"rules"}));
+    decide(&mut rpc, &rules["rules"][0], "withdraw", None);
+    rpc.close();
+    let after = sent("seventh", "2", "Hello again.");
+    assert!(!after.contains(RULE) && after.contains(EARLIER), "{after}");
 }

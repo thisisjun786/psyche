@@ -32,6 +32,8 @@ const CORRECTION: &str = "pieria_correction";
 const RULE: &str = "pieria_rule";
 const CASE: &str = "pieria_case";
 const ADVICE: &str = "pieria_advice";
+/// Marks a message whose correction the person withdrew.
+const DROPPED: &str = "pieria_dropped";
 /// Names the notes about corrections.
 pub const NOTE: &str = "pieria.corrections";
 const APPLIES: &str = "A correction from the person. Follow it in this and every later answer until they change it. A later correction wins";
@@ -241,14 +243,15 @@ pub struct Habits {
     repetitions: usize,
     judges: Arc<dyn Judges>,
     learners: Vec<Box<dyn Learner>>,
-    /// What the learners prepared for the next message.
-    /// With the place they were prepared for.
+    /// What the learners prepared for the next message, and for which place.
     hints: Mutex<Option<(Place, Vec<Hint>)>>,
     review: Review,
     /// Pairs a judge has compared in this process.
     compared: Mutex<BTreeSet<(String, String)>>,
     /// Whether this conversation began as a copy of another.
     forked: AtomicBool,
+    /// Messages whose requests are kept for good here, as of the last read.
+    kept: Mutex<BTreeSet<String>>,
 }
 
 /// One review at a time, so that none pays for the same question twice. A
@@ -298,7 +301,16 @@ impl Habits {
             review: Review::default(),
             compared: Mutex::default(),
             forked: AtomicBool::new(false),
+            kept: Mutex::default(),
         }
+    }
+
+    /// Whether a request in this message is kept here for later sessions, or
+    /// was withdrawn here. That is a lasting one, or one that the person has
+    /// decided about. Another engine that remembers the same message then
+    /// leaves the request out. Call it after [`Habits::open`].
+    pub fn keeps(&self, message: &SourceRef) -> bool {
+        lock(&self.kept).contains(&message.id)
     }
 
     /// Add a learner for [`Habits::after_turn`]. There is none by default.
@@ -314,6 +326,7 @@ impl Habits {
             latest: read.latest,
             ..Book::default()
         };
+        let mut kept = BTreeSet::new();
         for row in read.rows {
             let text = &row.proposal.body.0;
             match row.proposal.kind.as_str() {
@@ -343,6 +356,7 @@ impl Habits {
                         book.stale.extend(old.map(|(seq, _)| seq));
                     }
                 }
+                DROPPED => kept.extend(row.proposal.made_from.into_iter().map(|s| s.id)),
                 _ => {}
             }
         }
@@ -364,6 +378,17 @@ impl Habits {
             }
             stands
         });
+        let decided = |c: &SavedCorrection| {
+            let home = (c.rule.clone(), c.place.recipient.clone());
+            standing
+                .get(&home)
+                .is_some_and(|(_, s)| *s != Standing::Noted)
+        };
+        let ours = corrections
+            .iter()
+            .filter(|(_, c, _)| c.lasts() || decided(c));
+        kept.extend(ours.map(|(_, _, from)| from.id.clone()));
+        *lock(&self.kept) = kept;
         // Advice holds only for the corrections it compared.
         let advice = std::mem::take(advice);
         for (rule, (seq, saved)) in advice {
@@ -810,12 +835,16 @@ impl Habits {
                 recipient: at.1.clone(),
                 standing,
             };
-            if self
-                .log
-                .append(book.latest, vec![Row::new(RULE, &row)])
-                .await?
-                .is_some()
-            {
+            let mut rows = vec![Row::new(RULE, &row)];
+            if standing == Standing::Withdrawn {
+                // The corrections are erased, but their messages stay.
+                let gone = book
+                    .corrections
+                    .iter()
+                    .filter(|(_, c, _)| c.rule == at.0 && c.place.recipient == at.1);
+                rows.extend(gone.map(|(_, _, from)| Row::new(DROPPED, &()).from(from.clone())));
+            }
+            if self.log.append(book.latest, rows).await?.is_some() {
                 if let Some((seq, _)) = old {
                     self.log.retire(*seq).await?;
                 }
@@ -977,6 +1006,10 @@ impl Habits {
             };
             left = rest;
             let mut from = found.basis;
+            // The note quotes the latest wording, so it falls with it too.
+            from.extend(book.newest(rule).map(|(_, source)| source.clone()));
+            from.sort();
+            from.dedup();
             from.push(record(*case));
             for to in BTreeSet::from([&rule.place.recipient, &place.recipient]) {
                 if let Some((seq, _)) = book.standing.get(&(rule.rule.clone(), to.clone())) {
@@ -1056,15 +1089,18 @@ impl Book {
     /// The latest words the person used for a rule. Older ones differ only in
     /// ways that do not change what they ask for.
     fn wording<'a>(&'a self, of: &'a SavedCorrection) -> &'a str {
+        self.newest(of).map_or(&of.change, |(c, _)| &c.change)
+    }
+
+    /// The correction that gives a rule its wording, and its message.
+    fn newest(&self, of: &SavedCorrection) -> Option<(&SavedCorrection, &SourceRef)> {
         let mut said = self
             .corrections
             .iter()
             .rev()
             .filter(|(_, c, _)| c.rule == of.rule);
         let direct = said.clone().find(|(_, c, _)| c.origin == Origin::Direct);
-        direct
-            .or_else(|| said.next())
-            .map_or(&of.change, |(_, c, _)| &c.change)
+        direct.or_else(|| said.next()).map(|(_, c, from)| (c, from))
     }
 
     fn lasts(&self, of: &SavedCorrection) -> bool {

@@ -93,7 +93,7 @@ Three engines keep durable state in the core's commit seat. They need no runtime
 * `contacts::Room` is one room per person for all agents of a product. It enforces the person's preference, quiet hours, a cap per window and a growing gap, asks the judge at the policy's `proactivity`, and posts promised reports when due, whatever the limits. `run` returns `Notice`s for the host to show. Register `contacts::Commitments` on `words.heard` to remind the agent of open promises.
 * `questions::Questions` keeps decisions the person left open. The core binds whatever owns the review dates through `questions::Lifecycle`.
 
-Every write compares the last row it read, so two processes can never spend the same allowance or settle one decision twice. Forgetting a message erases what was made from it. If Moirai is linked too, call its `Engine::with_host_rules` whenever `Habits` is in use, so that a standing request reaches the model once.
+Every write compares the last row it read, so two processes can never spend the same allowance or settle one decision twice. Forgetting a message erases what was made from it. If Moirai is linked too, pass `Habits::keeps` to its `Engine::with_host_rules_for`, so that a standing request reaches the model once and a withdrawn one does not come back.
 
 ### Learn after a turn
 

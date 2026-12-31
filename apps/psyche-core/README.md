@@ -484,11 +484,11 @@ same thing. `/rules` shows the latest wording.
 Psyche repeats every correction that applies beside each new message, also after
 reopening, until it is changed or withdrawn. If two disagree, the later one wins.
 The wording stays the same from message to message, and the fixed instructions
-never change. While corrections are on, openings from the `moirai` engine leave the
-person's standing requests out, so none reaches the model twice there. Moirai still
-keeps the original words, and a question about them can recall them. A standing
-request made while corrections were off, or one that Psyche did not recognize as
-lasting, is then found only by recall. Repeat it with "From now on" or `/correct`.
+never change. While corrections are on, openings from the `moirai` engine leave out the requests
+that Psyche keeps this way, so none reaches the model twice there, and one that you
+withdraw does not come back. Moirai still keeps the original words, and a question
+about them can recall them. A standing request made while corrections were off, or
+one that Psyche did not recognize as lasting, stays in Moirai's openings.
 Once a correction is proposed as a rule, the judge also checks whether it fits
 other cases and agrees with the other corrections. `/rules` shows the result. It
 approves nothing. All of this happens after a turn, and no message waits for it.

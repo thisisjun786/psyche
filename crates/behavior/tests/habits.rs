@@ -300,6 +300,58 @@ fn from_now_on_outlives_the_conversation_until_it_is_withdrawn() {
 }
 
 #[test]
+fn a_note_falls_with_the_message_that_made_its_rule_last() {
+    block(async {
+        let desk = Desk::new();
+        let one = Person::at(&desk, "one", &Script::away()).await;
+        let words = "Use commas in totals";
+        let first = one.talk.say("one/0", words);
+        let said = (first, words);
+        let saved = one
+            .habits
+            .correct(said, words, Kind::Ambiguous, Origin::Direct);
+        assert_eq!(saved.await.unwrap().rules[0].state, State::CaseOnly);
+        one.say("From now on, use commas in totals").await;
+        assert_eq!(one.habits.list().await.unwrap().rules.len(), 1);
+
+        let two = Person::at(&desk, "two", &Script::away()).await;
+        let notes = two.say("Sum this").await;
+        assert!(notes[0].from.contains(&line("one/1")), "{notes:?}");
+        desk.seat.withdraw_source("one/1").await.unwrap();
+        assert!(two.say("Sum that").await.is_empty());
+        // The ordinary one still holds in its own case.
+        assert_eq!(one.say("Sum this").await.len(), 1);
+    });
+}
+
+#[test]
+fn another_engine_learns_which_requests_are_kept_here() {
+    block(async {
+        let desk = Desk::new();
+        let one = Person::at(&desk, "one", &Script::away()).await;
+        one.say("From now on, use commas in totals").await;
+        one.say("Sum this").await;
+        one.correct("Put the total first").await;
+        let two = Person::at(&desk, "two", &Script::away()).await;
+        let kept = |id: &str| two.habits.keeps(&line(id));
+        assert!(kept("one/0"));
+        // Neither a message without a correction nor one for its own case only.
+        assert!(!kept("one/1") && !kept("one/2"));
+
+        // What the person withdrew stays withdrawn, also after reopening.
+        let rule = two.habits.list().await.unwrap().rules[0].rule.clone();
+        let gone = two.habits.decide(&rule, Decision::Withdraw, None);
+        gone.await.unwrap();
+        assert!(two.say("Sum this").await.is_empty() && kept("one/0"));
+        let three = Person::at(&desk, "three", &Script::away()).await;
+        assert!(three.habits.keeps(&line("one/0")));
+        desk.seat.withdraw_source("one/0").await.unwrap();
+        three.habits.list().await.unwrap();
+        assert!(!three.habits.keeps(&line("one/0")));
+    });
+}
+
+#[test]
 fn classifying_what_was_heard_keeps_that_it_lasts() {
     block(async {
         let desk = Desk::new();

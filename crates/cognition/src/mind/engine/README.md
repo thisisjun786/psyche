@@ -65,12 +65,14 @@ request about conduct (`always`) is also a behavior rule, which Pieria scopes,
 approves and withdraws. By default an opening shows these requests, because
 nothing else may carry them into a new session. If the host gives such rules
 to the model itself, call `Engine::with_host_rules`. Openings then leave every
-standing request out. It is still recorded, and recall can find it as evidence
+standing request out. If the host keeps only some of them, call
+`Engine::with_host_rules_for` and tell which messages it keeps. A request is still recorded, and recall can find it as evidence
 when a question matches. Facts saved with `Remember` are not affected. They do
 not record whether they are rules.
 
 Psyche Core sets this while Pieria keeps corrections (`PSYCHE_ADAPTATION`).
-Pieria then carries a lasting request into every later session of the same task.
+Pieria then carries a lasting request into every later session of the same task,
+and `Habits::keeps` names its message. Requests it does not keep stay in openings.
 With corrections off, openings show standing requests as before.
 
 ## Link repeats and compare on demand

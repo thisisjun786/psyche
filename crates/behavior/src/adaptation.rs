@@ -91,7 +91,8 @@ pub struct Core<'a> {
 
 #[derive(Debug, Default, Eq, PartialEq)]
 pub struct Evaluation<'a> {
-    /// One current original per independent case, in case ID order.
+    /// One current original per independent case, in case ID order. One that
+    /// makes the rule last comes before an ordinary one of the same case.
     pub basis: Vec<&'a SourceRef>,
     /// The host may submit the rule for review. This grants no authority.
     pub propose: bool,
@@ -149,15 +150,16 @@ impl<'a> Core<'a> {
             {
                 latest.remove(&source.id);
                 lasting |= record.lasting;
-                let basis = cases.entry(id).or_insert(source);
-                *basis = (*basis).min(source);
+                let found = (!record.lasting, source);
+                let basis = cases.entry(id).or_insert(found);
+                *basis = (*basis).min(found);
             }
         }
         let repeated = self.repeated(cases.len());
         Evaluation {
             apply: (local && (lasting || cases.contains_key(case.id))) || (repeated && approved),
             propose: repeated && !approved,
-            basis: cases.into_values().collect(),
+            basis: cases.into_values().map(|(_, source)| source).collect(),
         }
     }
 

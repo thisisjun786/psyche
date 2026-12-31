@@ -1501,10 +1501,10 @@ impl Backend for App {
                 )
                 .with_extract_sources(extract_sources)
                 .with_workspace(workspace);
-                if adaptation.is_some() {
-                    // Pieria says how the person wants things done, beside each
-                    // message. Twice in one request would only repeat it.
-                    engine = engine.with_host_rules();
+                if let Some(rules) = adaptation.clone() {
+                    // Pieria gives the requests it keeps beside each message.
+                    // Twice in one request would only repeat them.
+                    engine = engine.with_host_rules_for(move |line| rules.keeps(line));
                 }
                 if let Some(index) = &durable {
                     let upkeep = Arc::new(crate::hygiene::Hygiene::new(

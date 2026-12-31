@@ -6,7 +6,7 @@ use deadpool_postgres::Transaction;
 use psys_outlets::past::Of;
 use serde_json::{Value, json};
 
-pub(super) const LOCK: &str = "INSERT INTO psyche_recall.marks(owner) VALUES($1)
+pub(super) const LOCK: &str = "INSERT INTO psyche_atropos.marks(owner) VALUES($1)
     ON CONFLICT(owner) DO UPDATE SET owner=excluded.owner RETURNING record,withdrawal,has_peers";
 
 pub(super) fn line(l: &Said) -> Value {
@@ -141,17 +141,17 @@ impl PgView {
                 }
                 decisions.push(json!({"ref":record(*seq),"value":v}));
             }
-            tx.execute("INSERT INTO psyche_recall.verdicts
+            tx.execute("INSERT INTO psyche_atropos.verdicts
                 SELECT $1,ref,value->'earlier',value->'later',value->'standing',(value->>'boundary')::bigint,
                        (value->>'learned_at')::bigint
                 FROM jsonb_to_recordset($2) AS rows(ref jsonb,value jsonb) ON CONFLICT DO NOTHING",
                 &[&owner,&Value::Array(decisions)]).await.map_err(unsure)?;
         }
         let state=tx.query_one(
-            "SELECT EXISTS(SELECT FROM psyche_recall.falls WHERE owner=$1),
-                    EXISTS(SELECT FROM psyche_recall.docs WHERE owner=$1 AND body->>'fiction'='true'),
-                    EXISTS(SELECT FROM psyche_recall.docs WHERE owner=$1 AND replaces IS NOT NULL)
-                    OR EXISTS(SELECT FROM psyche_recall.verdicts WHERE owner=$1)",
+            "SELECT EXISTS(SELECT FROM psyche_atropos.falls WHERE owner=$1),
+                    EXISTS(SELECT FROM psyche_atropos.docs WHERE owner=$1 AND body->>'fiction'='true'),
+                    EXISTS(SELECT FROM psyche_atropos.docs WHERE owner=$1 AND replaces IS NOT NULL)
+                    OR EXISTS(SELECT FROM psyche_atropos.verdicts WHERE owner=$1)",
             &[&owner]).await.map_err(unsure)?;
         let falls = !b.fallen.is_empty() || state.get::<_, bool>(0);
         let fiction: bool = state.get(1);
@@ -204,7 +204,7 @@ impl PgView {
         )
         .await?;
         tx.execute(
-            "UPDATE psyche_recall.marks SET record=$2,withdrawal=$3,has_peers=has_peers OR $4 WHERE owner=$1",
+            "UPDATE psyche_atropos.marks SET record=$2,withdrawal=$3,has_peers=has_peers OR $4 WHERE owner=$1",
             &[&owner, &number(b.upto.record)?, &number(b.upto.withdrawal)?, &!incoming.is_empty()],
         )
         .await
@@ -271,7 +271,7 @@ async fn reconcile_stretches(
     let lines: Vec<_> = delta.origins.keys().map(|line| json!(line)).collect();
     let rows = tx
         .query(
-            "SELECT ref,body->'stretch' FROM psyche_recall.docs
+            "SELECT ref,body->'stretch' FROM psyche_atropos.docs
          WHERE owner=$1 AND seq IS NULL AND NOT fallen AND
              (body#>>'{stretch,id}'=ANY($2) OR (NOT body ? 'stretch' AND ref=ANY($3)))",
             &[&owner, &ids, &lines],
@@ -302,7 +302,7 @@ async fn reconcile_stretches(
     }
     if !kept.is_empty() {
         tx.execute(
-            "UPDATE psyche_recall.docs d SET body=jsonb_set(d.body,'{stretch}',s.stretch)
+            "UPDATE psyche_atropos.docs d SET body=jsonb_set(d.body,'{stretch}',s.stretch)
              FROM jsonb_to_recordset($2) AS s(line jsonb,stretch jsonb)
              WHERE d.owner=$1 AND d.ref=s.line AND NOT d.fallen",
             &[&owner, &Value::Array(kept)],
@@ -327,7 +327,7 @@ pub(super) async fn retire_older<'a>(
     let rows = tx.query(
         "SELECT ref FROM (
              SELECT ref, row_number() OVER (PARTITION BY ref->>'id' ORDER BY ref->'revision' DESC) AS rank
-             FROM psyche_recall.docs
+             FROM psyche_atropos.docs
              WHERE owner=$1 AND seq IS NULL AND NOT fallen AND ref->>'id'=ANY($2)
          ) revisions WHERE rank > 1", &[&owner, &ids]
     ).await.map_err(unsure)?;
@@ -383,7 +383,7 @@ async fn reconcile(
         refresh(tx, owner, &touched, &predecessors).await?;
         if falls {
             tx.execute(
-                "SELECT psyche_recall.erase_verdicts($1,$2)",
+                "SELECT psyche_atropos.erase_verdicts($1,$2)",
                 &[&owner, &touched],
             )
             .await

@@ -16,7 +16,7 @@ impl PgView {
         // A bound owner needs no write lock, even while a follower is filling a page.
         if let Some(row) = self
             .rows(
-                "SELECT embedding_model FROM psyche_recall.marks
+                "SELECT embedding_model FROM psyche_atropos.marks
             WHERE owner=$1 AND embedding_model IS NOT NULL",
                 &[&owner],
             )
@@ -34,9 +34,9 @@ impl PgView {
         tx.query_one(write::LOCK, &[&owner]).await.map_err(unsure)?;
         if tx
             .execute(
-                "UPDATE psyche_recall.marks SET embedding_model=$2 WHERE owner=$1 AND
+                "UPDATE psyche_atropos.marks SET embedding_model=$2 WHERE owner=$1 AND
             (embedding_model=$2 OR (embedding_model IS NULL AND NOT EXISTS (
-                SELECT FROM psyche_recall.docs WHERE owner=$1 AND embedding IS NOT NULL)))",
+                SELECT FROM psyche_atropos.docs WHERE owner=$1 AND embedding IS NOT NULL)))",
                 &[&owner, &name],
             )
             .await
@@ -67,11 +67,11 @@ impl PgView {
         if !lines.is_empty() {
             let bodies: Vec<_> = lines.iter().map(write::line).collect();
             tx.execute(
-                "INSERT INTO psyche_recall.docs(owner,ref,body,known,uttered,names,evidence,parents,words)
+                "INSERT INTO psyche_atropos.docs(owner,ref,body,known,uttered,names,evidence,parents,words)
                  SELECT $1,b->'source',b,(b->>'at')::bigint,(b->>'at')::bigint,'{}','{}','{}',
                         to_tsvector('simple',b->>'text')
                  FROM unnest($2::jsonb[]) b WHERE NOT EXISTS (
-                     SELECT FROM psyche_recall.falls WHERE owner=$1 AND ref->>'id'=b#>>'{source,id}')
+                     SELECT FROM psyche_atropos.falls WHERE owner=$1 AND ref->>'id'=b#>>'{source,id}')
                  ON CONFLICT (owner,ref) DO NOTHING",
                 &[&owner, &bodies],
             ).await.map_err(unsure)?;

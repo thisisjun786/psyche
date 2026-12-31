@@ -315,6 +315,7 @@ mod tests {
                     text: "ok".into(),
                     view: 0..2,
                     from: vec![],
+                    gaps: Vec::new(),
                 },
             ),
             proposal(5, "shell"),
@@ -326,6 +327,7 @@ mod tests {
                     text: "no".into(),
                     view: 0..2,
                     from: vec![],
+                    gaps: Vec::new(),
                 },
             ),
         ];

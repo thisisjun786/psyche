@@ -66,8 +66,16 @@ impl Sessions {
                 }
                 _ if item.seq <= cut => {}
                 Entry::Note(name, note) => shown.notes.push((name, note)),
-                Entry::ToolResult { view, .. } | Entry::LateTool { view, .. } => {
-                    line(0, views.remove(&item.seq).unwrap_or(view));
+                Entry::ToolResult { view, gaps, .. } | Entry::LateTool { view, gaps, .. } => {
+                    let view = views.remove(&item.seq).unwrap_or(view);
+                    // One entry for each part, so that no gap counts as shown.
+                    if gaps.is_empty() {
+                        line(0, view);
+                    } else {
+                        for part in output::parts(&view, &gaps) {
+                            line(0, part);
+                        }
+                    }
                 }
                 Entry::ChildSettled(child) => line(0, 0..child.result.len()),
                 // An answer that broke off is not part of later requests.

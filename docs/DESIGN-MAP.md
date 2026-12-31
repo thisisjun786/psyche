@@ -3,21 +3,21 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 71 items — 대담 필요 0 · 겉핥기 0 · 구현 중 16 · 구현 전 7 · 검증됨 48
+- **Totals:** 71 items — 대담 필요 0 · 겉핥기 0 · 구현 중 17 · 구현 전 5 · 검증됨 49
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 0 | 5 | 5 | 20 | 30 |
-| P1 | 0 | 9 | 1 | 28 | 38 |
+| P0 | 0 | 7 | 3 | 20 | 30 |
+| P1 | 0 | 8 | 1 | 29 | 38 |
 | P2 | 0 | 2 | 1 | 0 | 3 |
 
 ## Status by Milestone
 
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
-| 0.0.1 · First release | 48 / 68 | 20 | 프시케가 단독으로 실행되는 첫 버전 |
+| 0.0.1 · First release | 49 / 68 | 19 | 프시케가 단독으로 실행되는 첫 버전 |
 | 0.1.0 · Next | 0 / 0 | 0 | 0.0.1 다음에 나오는 버전 |
 | Later | 0 / 3 | 3 | 하고 싶지만 아직 버전을 정하지 않은 일 |
 | Rolling | 0 / 0 | 0 | 끝나는 시점 없이 계속하는 유지 관리 |
@@ -41,7 +41,7 @@
 | `core-slot/product-opt-in-approval` | P2 | 대담 완료 | `planned` | Later | 제품이 직접 켜는 외부 발송 승인 | 어떤 제품은 메시지를 보내기 전에 받는 사람을 꼭 확인하고 싶다. 그 제품에서만 확인을 켜며, 같은 엔진을 쓰는 코딩 작업은 멈추지 않는다. |
 | `core-slot/multi-server-control-plane` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 중앙 허브와 바깥으로 접속하는 워커 서버 | 노트북 한 대로 쓰다가 빌드 서버를 초대해 붙인다. 일하던 서버가 끊기면 다른 서버가 이어받고, 뒤늦게 돌아온 옛 결과는 정식 기록이 되지 않는다. |
 | `core-slot/shared-backend-primitives` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공용 시계·메신저 계약·원격 승인 전달 | 아침 보고를 정해진 시각에 깨우고 메신저로 한 번만 보낸다. 다른 서버의 에이전트가 승인을 물으면 사람의 화면까지 전하고 답을 돌려준다. |
-| `core-slot/core-contract-five-parts` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 코어 계약 다섯 항목과 공용 부품 경계 | 코딩 도구를 만드는 사람이 규칙과 선호만 켜고 자문방 하나를 등록한다. 동반자 앱은 기분과 마을까지 켠다. 엔진 코드는 둘 다 같다. |
+| `core-slot/core-contract-five-parts` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 코어 계약 다섯 항목과 공용 부품 경계 | 코딩 도구를 만드는 사람이 규칙과 선호만 켜고 자문방 하나를 등록한다. 동반자 앱은 기분과 마을까지 켠다. 엔진 코드는 둘 다 같다. |
 
 ### 프시케 코어 (Psyche Core) — `module`
 
@@ -70,7 +70,7 @@
 | `icarus/external-worker-adapter` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 자식 세션 안전장치를 갖춘 외부 워커 | 사용자가 외부 워커를 멈춘다. 이카루스는 즉시 신호를 보내고, 자식 프로세스가 모두 끝난 뒤에야 중지를 확정한다. |
 | `icarus/typed-judgment-core` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 아트로포스와 라케시스를 위한 정형 판정 | 예전 메모가 정정 내용과 어긋난다. 아트로포스가 충돌을 표시하고, 라케시스는 그 메모를 쓰기 전에 사용자에게 물어보자고 제안한다. |
 | `icarus/judgment-budget-slot` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 배경 작업에 밀리지 않는 판정 전용 자리 | 아트로포스가 긴 기억 정리를 하는 동안에도 회상 근거 검사는 기다리지 않고 바로 실행된다. |
-| `icarus/kv-context-injection` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | KV 캐시를 지키는 배경 주입과 압축 모델 선택 | 며칠 만에 긴 대화로 돌아왔다. 중요한 사실은 압축 뒤에도 남고, 새로 생긴 일만 대화 끝에 짧게 덧붙는다. |
+| `icarus/kv-context-injection` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | KV 캐시를 지키는 배경 주입과 압축 모델 선택 | 며칠 만에 긴 대화로 돌아왔다. 중요한 사실은 압축 뒤에도 남고, 새로 생긴 일만 대화 끝에 짧게 덧붙는다. |
 | `icarus/progress-completion-loop` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 이카루스 진행 판단과 완료 근거 유지 | 테스트를 고치며 여러 번 실패하는 것은 정상이다. 같은 자리에서 맴돌 때만 방향을 바꾸라고 알리고, 요구사항마다 확인한 근거를 끝까지 남긴다. |
 | `icarus/native-code-mode-and-mcp` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 이카루스 네이티브 코드모드와 공용 외부 MCP 도구 연결 | LINA나 프시케 코어에 외부 MCP와 수십 개 도구가 붙어도 모든 AI가 짧은 코드 한 번으로 여러 도구를 묶어 안전하게 실행한다. |
 | `icarus/worker-placement-and-transport` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 워커 배치·격리·부하 조절과 작업 자료 옮기기 | 그래픽카드가 필요한 일은 그 카드가 있는 서버로 간다. 서버가 바쁘면 다른 곳으로 넘기고, 코드와 큰 파일이 함께 옮겨져 멈춘 곳부터 이어진다. |
@@ -133,7 +133,7 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | `mnemosyne/pg-single-backup` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 단일 Postgres 보관 · 동시점 복원 · 철회 부활 금지 | DB·벡터·대용량 파일을 한 시점으로 백업·복원하되, 이미 철회된 내용이 옛 백업을 덮어씌우며 다시 살아나지 않게 막는다. |
 | `mnemosyne/product-db-schema-extension` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 제품이 소유하는 PostgreSQL 스키마 | LINA가 자기 저장소에서 채널 테이블을 추가한다. 이전 백업을 복원해도 철회한 메시지는 계속 숨겨진다. |
 | `mnemosyne/local-git-forge` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 로컬 Git Forge와 특정 시점 복원 | 두 에이전트가 오프라인에서 각자의 워크트리로 변경을 검토한다. 장애가 나면 므네모시네가 데이터베이스, Git, 대용량 파일을 같은 시점으로 복원한다. |
-| `mnemosyne/three-engine-projections` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 정본 원장 하나와 세 엔진의 재구축 스키마 | 백업을 복원하면 기억, 승인한 규칙, 기분, 마을이 같은 시점으로 돌아온다. 이미 보낸 약속 보고는 다시 보내지 않는다. |
+| `mnemosyne/three-engine-projections` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 정본 원장 하나와 세 엔진의 재구축 스키마 | 백업을 복원하면 기억, 승인한 규칙, 기분, 마을이 같은 시점으로 돌아온다. 이미 보낸 약속 보고는 다시 보내지 않는다. |
 
 ### 라르낙스 (Larnax (Gaia · Method)) — `module`
 

@@ -6,12 +6,12 @@ WITH incoming(ref, body) AS (
     SELECT jsonb_build_object('journal',key), jsonb_build_object('revision',value)
     FROM jsonb_each($2::jsonb)
 ), saved AS (
-    INSERT INTO psyche_recall.docs AS d(owner,ref,body,known,names,evidence,parents,words,fallen)
+    INSERT INTO psyche_atropos.docs AS d(owner,ref,body,known,names,evidence,parents,words,fallen)
     SELECT $1,ref,body,0,'{}','{}','{}','',true FROM incoming
     ON CONFLICT (owner,ref) DO UPDATE SET body=excluded.body
     WHERE d.body->'revision' < excluded.body->'revision'
 )
 SELECT EXISTS (
-    SELECT FROM incoming i JOIN psyche_recall.docs d ON d.owner=$1 AND d.ref=i.ref
+    SELECT FROM incoming i JOIN psyche_atropos.docs d ON d.owner=$1 AND d.ref=i.ref
     WHERE d.body->'revision' > i.body->'revision'
 )

@@ -519,6 +519,18 @@ pub struct Receipt {
     pub retry_after_ms: Option<u64>,
 }
 
+impl Receipt {
+    /// The `request` of a call made beside the conversation, such as a summary
+    /// prepared while it goes on. Requests of the conversation start at one.
+    pub const BESIDE: u64 = 0;
+
+    /// Whether this call was not part of the conversation. Its receipt can come
+    /// at any point of the journal and says nothing about the next request.
+    pub fn beside(&self) -> bool {
+        self.request == Self::BESIDE
+    }
+}
+
 /// HYPOTHESIS. A tool that only looks. It has no kind to set: the host runs it as a read and nothing else, so an outward
 /// act or a child cannot be put here. What it may reach is decided by `Looks`, which belongs to the engine, and an
 /// engine's crate knows neither tools nor a network.

@@ -360,14 +360,24 @@ impl Sessions {
                         }
                     }
                     Entry::ToolResult {
-                        text, view, from, ..
+                        text,
+                        view,
+                        from,
+                        gaps,
+                        ..
                     }
                     | Entry::LateTool {
-                        text, view, from, ..
+                        text,
+                        view,
+                        from,
+                        gaps,
+                        ..
                     } => {
                         if lost(0) || from.iter().any(|s| fallen.contains(s)) {
                             wiped.insert(item.seq);
-                            crate::erase::drop_quote(text, view, from, |s| fallen.contains(s));
+                            crate::erase::drop_quote((text, view, gaps), from, |s| {
+                                fallen.contains(s)
+                            });
                         }
                     }
                     Entry::Note(_, n)

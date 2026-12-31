@@ -142,7 +142,11 @@ impl Journal {
             .iter()
             .rev()
             .filter(|i| i.run == run && i.seq < seq)
-            .find(|i| matches!(i.event, Entry::Answer { .. } | Entry::Used(_)))?;
+            .find(|i| match &i.event {
+                Entry::Answer { .. } => true,
+                Entry::Used(receipt) => !receipt.beside(),
+                _ => false,
+            })?;
         let Entry::Answer { answer, .. } = &last.event else {
             return None;
         };

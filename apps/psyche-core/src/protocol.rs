@@ -459,6 +459,7 @@ impl Tally {
         let Event::Usage {
             delegated: None,
             seq,
+            request,
             rejected: false,
             plain,
             read,
@@ -485,7 +486,8 @@ impl Tally {
             call += part;
         }
         // A provider that reports nothing says nothing about the size either.
-        if call > 0 {
+        // Neither does a summary made beside the conversation.
+        if call > 0 && *request != psys_types::Receipt::BESIDE {
             self.context = call;
         }
     }

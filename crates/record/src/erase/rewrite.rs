@@ -227,6 +227,7 @@ impl Snapshot {
                     text,
                     view,
                     from,
+                    gaps,
                     ..
                 }
                 | Entry::LateTool {
@@ -234,6 +235,7 @@ impl Snapshot {
                     text,
                     view,
                     from,
+                    gaps,
                     ..
                 } = &mut item.event
                 {
@@ -243,7 +245,7 @@ impl Snapshot {
                         .iter()
                         .any(|source| gone(source) || edited.contains(line_of(&source.id)))
                     {
-                        super::drop_quote(text, view, from, gone);
+                        super::drop_quote((text, view, gaps), from, gone);
                         quotes.gone.insert(seq);
                         quotes.arguments.extend(arguments);
                         // Its source only repeated the withdrawn words and stays. A

@@ -28,6 +28,7 @@ fn found(id: &str, text: &str, from: Vec<SourceRef>) -> Entry {
         how: How::Done,
         view: 0..usize::MAX,
         from,
+        gaps: Vec::new(),
     }
 }
 
@@ -331,4 +332,142 @@ async fn a_summary_made_from_a_slice_of_an_echo_goes_with_the_echo() {
         assert!(items.iter().any(|item| matches!(&item.event,
             Entry::Shortened(s) if s.from.contains(&result_line))));
     }
+}
+
+fn gapped(items: &[Item], wanted: &str) -> (String, Vec<std::ops::Range<usize>>) {
+    let mut results = items.iter().filter_map(|item| match &item.event {
+        Entry::ToolResult { id, text, gaps, .. } | Entry::LateTool { id, text, gaps, .. }
+            if id == wanted =>
+        {
+            Some((text.clone(), gaps.clone()))
+        }
+        _ => None,
+    });
+    results.next().unwrap()
+}
+
+fn with_gaps(mut result: Entry, at: Vec<std::ops::Range<usize>>) -> Entry {
+    if let Entry::ToolResult { gaps, .. } = &mut result {
+        *gaps = at;
+    }
+    result
+}
+
+#[tokio::test]
+#[expect(clippy::single_range_in_vec_init, reason = "a list of one gap")]
+async fn gaps_survive_a_reopen_and_a_result_without_any_keeps_its_old_line() {
+    let dir = Folder::new("gaps");
+    let db = Sessions::at(&dir.0);
+    let mut s = start(&db).await;
+    s.record_batch(vec![
+        asks("plain", "read", "{}"),
+        found("plain", "0123456789", vec![]),
+        asks("folded", "read", "{}"),
+        // Out of order and past the end. The writer settles both.
+        with_gaps(found("folded", "0123456789", vec![]), vec![7..99, 2..4]),
+    ])
+    .await
+    .unwrap();
+    // A result that comes after its placeholder keeps them as well.
+    let mut both = asks("late", "read", "{}");
+    if let (Entry::Answer { answer, .. }, Entry::Answer { answer: other, .. }) =
+        (&mut both, asks("next", "read", "{}"))
+    {
+        answer.blocks.extend(other.blocks);
+    }
+    let question = Entry::Question {
+        why: psys_types::QuestionWhy::Permission,
+        id: psys_types::QuestionId(90),
+        call_id: "late".into(),
+        call: Call {
+            act: Act {
+                id: 2,
+                rev: 0,
+                kind: Kind::Read,
+            },
+            tool: "read".into(),
+            args: "{}".into(),
+        },
+    };
+    s.record_batch(vec![
+        both,
+        question,
+        found("next", "next", vec![]),
+        with_gaps(found("late", "abcdef", vec![]), vec![1..3]),
+    ])
+    .await
+    .unwrap();
+    let lines: Vec<_> = s.read().iter().map(|line| line.0.clone()).collect();
+    let line = |id: &str| {
+        let id = format!(r#""id":"{id}""#);
+        let mut results = lines.iter().filter(|line| line.contains("tool_result"));
+        results.find(|line| line.contains(&id)).unwrap()
+    };
+    let plain = line("plain");
+    assert!(!plain.contains("gaps"), "{plain}");
+    assert!(line("folded").contains(r#""gaps":[[2,4],[7,10]]"#));
+    let items = s.items().unwrap().to_vec();
+    assert!(matches!(
+        items.last().unwrap().event,
+        Entry::LateTool { .. }
+    ));
+    drop(s);
+    let entries = db.entries(&key()).unwrap().items;
+    assert_eq!(entries, items);
+    assert_eq!(gapped(&entries, "plain").1, []);
+    assert_eq!(gapped(&entries, "folded").1, [2..4, 7..10]);
+    assert_eq!(gapped(&entries, "late").1, [1..3]);
+    // Recall may repeat what a gap hides, so only the rest counts as shown.
+    let shown = db.shown(&key()).unwrap().lines;
+    let ranges: Vec<_> = shown.into_iter().map(|(_, range)| range).collect();
+    assert!(ranges.contains(&(0..2)) && ranges.contains(&(4..7)));
+    assert!(ranges.contains(&(0..1)) && ranges.contains(&(3..6)));
+}
+
+#[tokio::test]
+#[expect(clippy::single_range_in_vec_init, reason = "a list of one gap")]
+async fn a_withdrawal_moves_gaps_with_the_text_and_clears_them_with_a_quote() {
+    const SAID: &str = "the vault opens with heliotrope-seven every night";
+    let dir = Folder::new("gap-sweep");
+    let db = Sessions::at(&dir.0);
+    let mut s = start(&db).await;
+    let said = say(&mut s, 2, SAID).await - 1;
+    let source = s.line_source(&s.items().unwrap()[said as usize - 1], 0);
+    let text = format!("start hidden-a {SAID} middle hidden-b end");
+    let at = |part: &str| {
+        let start = text.find(part).unwrap();
+        start..start + part.len()
+    };
+    s.record_batch(vec![
+        asks("copy", "read", "{}"),
+        with_gaps(
+            found("copy", &text, vec![]),
+            // The second one covers a part of the withdrawn words.
+            vec![at("hidden-a"), at("heliotrope"), at("hidden-b")],
+        ),
+        asks("quote", LOOK_BACK, "{}"),
+        with_gaps(
+            found("quote", "opens with heliotr", vec![source.clone()]),
+            vec![2..4],
+        ),
+    ])
+    .await
+    .unwrap();
+    s.record(Entry::Withdrawn {
+        source: source.clone(),
+    })
+    .await
+    .unwrap();
+    s.purge_withdrawals(std::slice::from_ref(&source))
+        .await
+        .unwrap();
+    let items = s.items().unwrap().to_vec();
+    let (text, gaps) = gapped(&items, "copy");
+    assert!(!text.contains("heliotrope"), "{text}");
+    let hidden: Vec<_> = gaps.iter().map(|gap| &text[gap.clone()]).collect();
+    assert_eq!(hidden, ["hidden-a", "hidden-b"]);
+    assert_eq!(gapped(&items, "quote"), (WITHDRAWN.into(), vec![]));
+    // The clean file still opens, and hides the quote everywhere else.
+    drop(s);
+    assert_eq!(gapped(&db.entries(&key()).unwrap().items, "quote").1, []);
 }

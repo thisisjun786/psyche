@@ -144,6 +144,18 @@ Remove forbidden declarations and break any reachable workspace dependency
 cycle. Run `python3 -m pytest tests/ci/test_check_icarus_layers.py` to test
 the check against temporary Cargo workspaces.
 
+## Views of the agent engines
+
+Run `python3 scripts/ci/check_projections.py` from the root. It fails when SQL of
+one agent engine names the schema of another, such as `psyche_clotho` in the
+recall store. `OWNERS` in the script says which files belong to which engine.
+The seat migrations may name no view, and in shared code one SQL text may not name
+two. The check also compares its list with `PROJECTIONS` in
+`crates/storage/src/schema.rs`, so register a new view in both. It reads string
+literals and SQL files, and skips comments, tests and examples. To fix a finding,
+pass the result through the ledger or a typed contract. Run
+`python3 -m pytest tests/ci/test_check_projections.py` to test the check.
+
 ## Published packages
 
 `python3 scripts/ci/check_packages.py` reads the same Cargo declarations. Every package that

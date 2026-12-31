@@ -131,6 +131,7 @@ run cli-storage cargo test --locked -p psys --test gateway_keys engine_setting_i
 run erasure cargo test --locked -p psys-seat-pg --test erase -- --ignored --nocapture --test-threads=1
 run contracts cargo test --locked -p psys-seat-pg --test conformance -- --ignored --nocapture --test-threads=1
 run inputs cargo test --locked -p psys-seat-pg --test inputs -- --ignored --nocapture --test-threads=1
+run projections cargo test --locked -p psys-seat-pg --test projections -- --ignored --nocapture --test-threads=1
 run settings cargo test --locked -p psys-seat-pg --test settings -- --ignored --nocapture --test-threads=1
 run transactions cargo test --locked -p psys-seat-pg --test transactions -- --ignored --nocapture --test-threads=1
 run client-crashes cargo test --manifest-path tests/seat-kit/Cargo.toml --locked --features postgres --test postgres -- --nocapture --test-threads=1

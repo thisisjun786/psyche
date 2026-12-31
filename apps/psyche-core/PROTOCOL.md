@@ -418,6 +418,10 @@ example at the limit of a subscription. The session stays open for another
 message, `change_model` or `close`. After `module_unavailable` the process ends.
 On EOF let accepted work finish. A pending question stays unanswered.
 
+A `usage` event with `request` 0 is a summary prepared beside the conversation.
+It can come at any point of a turn. Its tokens count, but it says nothing about
+the size of the conversation.
+
 A `usage` event with `session` and `parent` belongs to a call of the delegated
 session named by `session`. Its `seq` and `run` are positions in that session's
 journal, as in `cache --jsonl`, so do not use them as a `Replay` cursor. Events

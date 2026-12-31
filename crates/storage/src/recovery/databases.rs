@@ -257,9 +257,8 @@ impl Plan {
         }
         tx.batch_execute(&format!("TRUNCATE {names} RESTART IDENTITY"))
             .await?;
-        // The recall view repeats the words of the emptied records.
-        tx.batch_execute("DROP SCHEMA IF EXISTS psyche_recall CASCADE")
-            .await?;
+        // The projections repeat the words of the emptied records.
+        crate::schema::drop_projections(tx).await?;
         Ok(())
     }
 }

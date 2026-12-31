@@ -52,6 +52,12 @@ impl Engines {
         self.0.iter().find(|engine| engine.name == name)
     }
 
+    /// The part a listed engine stands for. `None` if this core brings none.
+    #[must_use]
+    pub fn attached(&self, name: &str) -> Option<Module> {
+        self.get(name).map(|engine| engine.module.clone())
+    }
+
     /// The kind policy for every handle that can publish proposals.
     #[must_use]
     pub fn allows(&self, engine: &str, _: &Owner, kind: &str) -> bool {

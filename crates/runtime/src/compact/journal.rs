@@ -21,9 +21,34 @@ pub struct Reduction {
     reason: String,
     views: super::overflow::Views,
     notice: &'static str,
+    shrink: bool,
 }
 
+/// Why a cut happened whose summary was prepared beside the conversation.
+pub const PREPARED: &str = "prepared summary";
+
 impl Reduction {
+    /// The last item that the summary replaces.
+    pub(crate) fn cut(&self) -> u64 {
+        self.cut
+    }
+
+    /// Bring a summary prepared at `through` up to the journal as it is now.
+    /// The cut and what was open there are fixed. Everything recorded since
+    /// stays in the tail in its order, so only what the summary says about the
+    /// rest is worked out again: calls that still wait, and shortened results.
+    ///
+    /// A withdrawal, another cut or a change of model since then is the
+    /// caller's to refuse. No text could be corrected for those.
+    pub(crate) fn renew(&mut self, items: &[Item], shrink: bool) -> Result<(), Error> {
+        self.through = items.last().ok_or(Error::NoProgress)?.seq;
+        self.plan.pending = super::overflow::waiting(items, &self.anchors);
+        self.views = super::overflow::views(items, self.cut, &self.anchors, self.shrink || shrink)?;
+        self.notice = super::overflow::notice(items, &self.views);
+        self.reason = PREPARED.into();
+        Ok(())
+    }
+
     /// Exact result sequences and masked byte ranges that finish will record.
     pub fn views(&self) -> &[(u64, std::ops::Range<usize>)] {
         &self.views
@@ -269,12 +294,8 @@ pub fn plan(
         Trigger::TooLong { .. } => "request too long",
     }
     .to_owned();
-    let views = super::overflow::views(
-        items,
-        cut,
-        &anchors,
-        !plan.short_views.is_empty() || matches!(trigger, Trigger::TooLong { .. }),
-    )?;
+    let shrink = !plan.short_views.is_empty() || matches!(trigger, Trigger::TooLong { .. });
+    let views = super::overflow::views(items, cut, &anchors, shrink)?;
     let candidates = visible
         .into_iter()
         .zip(lines)
@@ -296,5 +317,6 @@ pub fn plan(
         anchors,
         from: from.into_iter().collect(),
         reason,
+        shrink,
     }))
 }

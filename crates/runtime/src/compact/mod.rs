@@ -4,9 +4,13 @@
 
 pub mod fold;
 mod journal;
-pub use journal::{Reduction, plan};
+pub use journal::{PREPARED, Reduction, plan};
 mod retention;
 pub(crate) use journal::outstanding;
+pub mod compare;
+mod excerpts;
+pub(crate) use excerpts::keep_excerpts;
+pub use excerpts::{Excerpts, ExcerptsIn};
 pub use retention::{RetentionCandidate, RetentionScore, Unfinished, retain_unfinished};
 pub(crate) use retention::{clip, keep_unfinished};
 mod overflow;

@@ -214,6 +214,7 @@ fn round_trip(format: Format) {
         how: How::Failed,
         view: 0..usize::MAX,
         from: vec![],
+        gaps: vec![],
     };
     assert_eq!(
         block(session.record(second.clone())),
@@ -227,6 +228,7 @@ fn round_trip(format: Format) {
         how: How::Done,
         view: 0..cutoff,
         from: vec![],
+        gaps: vec![],
     }))
     .unwrap();
     block(session.record(follow_up.clone())).unwrap();
@@ -489,6 +491,7 @@ fn late_outcomes_follow_the_uninformed_answer_across_every_reopen() {
                     how: How::Blocked,
                     view: 0..6,
                     from: vec![],
+                    gaps: vec![],
                 });
             }
             let blocks = vec![Block::Text("Still waiting.".into())];
@@ -579,6 +582,7 @@ fn two_runs(file: &Journal, format: Format, older: bool) -> (Session<FileStore>,
         how: How::Unknown,
         view: 0..10,
         from: vec![],
+        gaps: vec![],
     }))
     .unwrap()
     .seq;
@@ -621,6 +625,7 @@ fn protected_result_view_survives_restart_on_both_wires() {
             view: 0..11,
             how: How::Unknown,
             from: vec![],
+            gaps: vec![],
         };
         block(session.record_batch(vec![
             Entry::Answer {
@@ -800,6 +805,7 @@ fn seeded_whitespace_across_every_entry_kind() {
                     how: How::Cut,
                     view: 0..usize::MAX,
                     from: vec![],
+                    gaps: vec![],
                 },
                 Entry::ChildStarted(ChildStarted {
                     call_id: "child".into(),
@@ -823,6 +829,7 @@ fn seeded_whitespace_across_every_entry_kind() {
                     view: 0..usize::MAX,
                     how: How::Blocked,
                     from: vec![],
+                    gaps: vec![],
                 },
                 Entry::Retrying {
                     after_ms: 0,
@@ -915,6 +922,7 @@ fn interrupted_output_is_kept_at_every_character_boundary() {
                         how,
                         view: 0..usize::MAX,
                         from: vec![],
+                        gaps: vec![],
                     },
                 ]))
                 .unwrap();

@@ -57,10 +57,10 @@ fn gateway(tokens: impl Fn(&str) -> u64 + Send + 'static) -> Gateway {
             let event = json!({"type":"response.completed","response":{"output":[
                 {"type":"message","role":"assistant",
                     "content":[{"type":"output_text","text":answer.to_string()}]}],
-                // A tenth is read from the cache, a twentieth written to it, a fifth is the answer.
+                // A tenth is read from the cache, a fiftieth written to it, a fifth is the answer.
                 "usage":{"input_tokens":tokens(name) * 4 / 5,"output_tokens":tokens(name) / 5,
                     "input_tokens_details":{"cached_tokens":tokens(name) / 10,
-                        "cache_write_tokens":tokens(name) / 20}}}});
+                        "cache_write_tokens":tokens(name) / 50}}}});
             let body = format!("data: {event}\n\n");
             let _ = write!(
                 stream,
@@ -123,9 +123,9 @@ fn psyche(home: &Path, gateway: &Gateway) -> Command {
 fn itemized(spent: &Value, tokens: u64) {
     let parts = [
         ("tokens", tokens),
-        ("input", tokens * 13 / 20),
+        ("input", tokens * 17 / 25),
         ("cached_read", tokens / 10),
-        ("cache_write", tokens / 20),
+        ("cache_write", tokens / 50),
         ("output", tokens / 5),
     ];
     for (name, count) in parts {

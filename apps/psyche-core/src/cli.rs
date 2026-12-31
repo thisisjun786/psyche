@@ -62,6 +62,12 @@ Usage:
   psyche -h, --help                     Show this help, also after a command
   psyche -V, --version                  Show the version
 
+Give work to other computers (psyche fleet --help tells more):
+  psyche fleet serve|invite|nodes|assign|jobs|stop
+                                       Attach computers and queue programs for them
+  psyche worker join URL | psyche worker run
+                                       Join a hub and work for it
+
 PSYCHE_SEAT_POSTGRES selects the database: \"managed\" for the one Psyche runs, or
 the address of a local PostgreSQL server. Neither replaces the other on failure.
 Maintenance requires PSYCHE_RECOVERY. See the recovery guide in the Core README.
@@ -109,13 +115,17 @@ OPTIONS for chat, run and rpc:
   --unconfined                 Run approved shell commands without the sandbox and
                                let file tools use any path. Approves nothing itself
 
-Psyche Core fills the Core Slot. A Plug adds behavior at a named Outlet.
-Icarus runs sessions. Pieria supplies instructions, Moirai recalls memories
-and Cradle simulates daily life. Mnemosyne handles storage and Larnax selects
-methods. RIYA is the built-in model gateway.
+PIERIA is the host: Psyche Core fills its Core Slot and Icarus runs sessions. A Plug
+adds behavior at a named Outlet.
+MOIRAI is the agent engines: Lachesis supplies instructions, Atropos recalls
+memories and Clotho simulates daily life.
+GAIA is the foundation engines: Mnemosyne handles storage, Larnax selects methods
+and RIYA is the built-in model gateway.
 
 Optional engines for chat and run:
-  --engines NAME[,NAME...]     Select from pieria, moirai and cradle
+  --engines NAME[,NAME...]     Select from pieria (Lachesis), moirai (Atropos)
+                               and cradle (Clotho). Type the lower-case names,
+                               which stay until the engines are renamed in code.
                                Overrides PSYCHE_ENGINES (default: pieria,moirai)
   --engines none               Disable all three optional engines
 
@@ -125,7 +135,7 @@ INPUT for chat and run combines these parts in command-line order:
   [--] TEXT                    Include one quoted argument. Use -- before a
                                leading dash and put that argument last.
 
-  --world-at UNIX_MS           Start Cradle's clock at this time instead of now.
+  --world-at UNIX_MS           Start Clotho's clock at this time instead of now.
                                It runs on from there. No other engine sees it
 
 Move the world without a conversation (needs people in cradle.json):
@@ -240,7 +250,7 @@ pub struct Options {
     pub max_output: Option<u32>,
     pub engines: Option<String>,
     pub wait_engines: bool,
-    /// Cradle's clock starts here instead of at the computer's time, in Unix milliseconds.
+    /// Clotho's clock starts here instead of at the computer's time, in Unix milliseconds.
     pub world_at: Option<u64>,
     pub sessions: Option<PathBuf>,
     /// Open or create this ID, or generate a new ID if absent.
@@ -313,10 +323,10 @@ fn session_name(s: String) -> Result<String, &'static str> {
     Ok(s)
 }
 
-const COMMANDS: [&str; 26] = [
+const COMMANDS: [&str; 28] = [
     "chat", "run", "rpc", "t3", "telegram", "sessions", "resume", "fork", "cache", "login",
     "logout", "accounts", "key", "hub", "models", "start", "stop", "status", "migrate", "backup",
-    "verify", "restore", "update", "rollback", "world", "doctor",
+    "verify", "restore", "update", "rollback", "world", "doctor", "fleet", "worker",
 ];
 
 /// The help for a command line that asks for it. A person asks before anything
@@ -326,6 +336,11 @@ pub fn help(args: &[String]) -> Option<&'static str> {
     let (command, rest) = args.split_first()?;
     if command == "telegram" {
         return rest.iter().any(asks).then_some(crate::telegram::HELP);
+    }
+    if command == "fleet" || command == "worker" {
+        // What follows -- belongs to the program of a job.
+        let mut own = rest.iter().take_while(|arg| *arg != "--");
+        return (rest.is_empty() || own.any(asks)).then_some(crate::fleet::HELP);
     }
     if command == "hub" {
         return rest.iter().any(asks).then_some(crate::hub::HELP);

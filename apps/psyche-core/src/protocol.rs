@@ -7,6 +7,7 @@ pub use psys_behavior::{
     initiative::Preference as ContactPreference,
     questions::{Choice as DecisionChoice, View as DecisionView},
 };
+pub use psys_kit::work_list::Part as WorkPart;
 pub use psys_runtime::Reason as QuestionReason;
 use psys_types::{Delivery, Entry, Item, Reset};
 pub use psys_types::{How as Outcome, Role};
@@ -674,6 +675,10 @@ pub enum Event {
         /// Its file, command or task in a few words, without credentials.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         about: Option<String>,
+        /// For `work_list`, the whole list it proposes, with the evidence. It
+        /// stands once the tool ends as done.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        list: Option<Vec<WorkPart>>,
     },
     /// A look at a command that still runs. It is not stored.
     ToolProgress {
@@ -801,6 +806,9 @@ pub enum Event {
     History {
         id: u64,
         messages: Vec<VisibleMessage>,
+        /// The model's list of the work, as it stands now.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        list: Vec<WorkPart>,
     },
     Shortened {
         seq: u64,

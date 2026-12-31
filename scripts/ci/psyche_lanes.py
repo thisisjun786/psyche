@@ -84,6 +84,7 @@ TOOLBOX_PREFIXES: tuple[str, ...] = (
 # validated on main pushes and guarded by scope-canary.yml.
 POSTGRES_PREFIXES: tuple[str, ...] = (
     "crates/storage/",
+    "crates/fleet/",
     "crates/seat-pg/",
     "crates/recall-pg/",
     "crates/cognition/",

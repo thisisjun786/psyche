@@ -1849,6 +1849,63 @@ async fn a_provider_item_that_is_not_json_is_retried_as_a_broken_stream() {
 }
 
 #[tokio::test]
+async fn a_local_policy_block_is_sent_once_recorded_and_leaves_the_session_usable() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(|turn| match turn {
+        1 => vec![Err(ModelError::LocalPolicyBlock)],
+        _ => reply(turn),
+    });
+    let first = Some(("first".into(), Delivery::Immediate));
+    let live = runtime(&dir, model.clone())
+        .open(key(), opening(), How::Create, first)
+        .await
+        .unwrap();
+    let seen = through_end(&mut live.events()).await;
+    assert!(
+        matches!(&seen.last().unwrap().kind,
+            EventKind::Ended { why, answer: None } if why == "LocalPolicyBlock"),
+        "{seen:?}"
+    );
+    assert!(
+        !seen
+            .iter()
+            .any(|event| matches!(event.kind, EventKind::Retrying { .. }))
+    );
+    assert_eq!(model.sent.lock().unwrap().len(), 1);
+    // Unlike a lost gateway, this is no failure of the session.
+    assert_eq!(live.health().cause(), None);
+    live.close().await.unwrap();
+    let journal = || -> String {
+        std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+            .collect()
+    };
+    let blocked = |text: &str| text.matches("local_policy_block").count();
+    let recorded = journal();
+    assert_eq!(blocked(&recorded), 1, "{recorded}");
+    assert!(!recorded.contains("malformed_stream"));
+
+    // Opening again neither repeats the blocked request nor refuses new words.
+    let live = runtime(&dir, model.clone())
+        .open(key(), opening(), How::Resume, None)
+        .await
+        .unwrap();
+    let mut events = live.events();
+    live.say("second", Delivery::Immediate).await.unwrap();
+    let end = loop {
+        match events.recv().await.unwrap().kind {
+            EventKind::Ended { why, answer } if why != "LocalPolicyBlock" => break (why, answer),
+            _ => {}
+        }
+    };
+    assert_eq!(end, ("Answer".into(), Some("reply 2".into())));
+    assert_eq!(model.sent.lock().unwrap().len(), 2);
+    live.close().await.unwrap();
+    assert_eq!(blocked(&journal()), 1);
+}
+
+#[tokio::test]
 async fn a_lost_gateway_or_crashed_model_worker_stops_until_the_original_request_can_resume() {
     for (responses, cause) in [
         (
@@ -1906,6 +1963,68 @@ async fn a_lost_gateway_or_crashed_model_worker_stops_until_the_original_request
         let sent = fixed.sent.lock().unwrap();
         assert_eq!(sent.len(), 1);
         assert_eq!(common::input(&sent[0]), "original");
+    }
+}
+
+#[tokio::test]
+async fn a_session_that_outlives_an_outage_ends_the_run_and_takes_the_next_message() {
+    let limit = Diagnostic {
+        text: "The sample account is full.",
+        resumes: Some(At(7)),
+    };
+    let full: Responses = |turn| match turn {
+        1 => vec![Err(ModelError::Fatal("private diagnostic".into()))],
+        _ => reply(turn),
+    };
+    let busy: Responses = |turn| match turn {
+        1 | 2 => vec![Err(ModelError::Later { after_ms: Some(1) })],
+        _ => reply(turn),
+    };
+    let retries = "The model retry limit was reached.";
+    for (responses, text, resumes) in [(full, limit.text, limit.resumes), (busy, retries, None)] {
+        let dir = tempfile::tempdir().unwrap();
+        let model = Arc::new(Script {
+            responses: Some(responses),
+            known: Some(limit),
+            ..Script::default()
+        });
+        let mut parts = parts(&dir, model.clone());
+        parts.outlive_outage = true;
+        let first = Some(("original".into(), Delivery::Immediate));
+        let live = Icarus::new(parts)
+            .open(key(), opening(), How::Create, first)
+            .await
+            .unwrap();
+        let mut events = live.events();
+        let mut seen = Vec::new();
+        while !matches!(seen.last(), Some(EventKind::Ended { .. })) {
+            seen.push(events.recv().await.unwrap().kind);
+        }
+        assert!(!format!("{seen:?}").contains("private diagnostic"));
+        assert!(
+            seen.iter().any(|kind| matches!(kind,
+                EventKind::ModelUnavailable { reason, resumes: at }
+                    if *reason == Some(text) && *at == resumes)),
+            "{seen:?}"
+        );
+        assert!(
+            matches!(seen.last(), Some(EventKind::Ended { why, answer: None }) if why == "ModelFailed")
+        );
+        assert_eq!(live.health().cause(), None);
+
+        live.say("again", Delivery::Immediate).await.unwrap();
+        let end = through_end(&mut events).await.pop().unwrap();
+        assert!(matches!(
+            end.kind,
+            EventKind::Ended {
+                answer: Some(_),
+                ..
+            }
+        ));
+        live.close().await.unwrap();
+        let sent = model.sent.lock().unwrap();
+        let last = String::from_utf8_lossy(&sent.last().unwrap().bytes).into_owned();
+        assert!(last.contains("original") && last.contains("again"));
     }
 }
 

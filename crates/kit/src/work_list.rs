@@ -7,8 +7,10 @@
 use crate::evidence;
 use psys_record::{Entries, Sessions, tools::Tools};
 use psys_runtime::advice::{Context, Unfinished};
-use psys_types::{ActResult, Block, Entry, How, Item, Json, RunId, SessionKey, Stop, Tool};
-use serde::Deserialize;
+use psys_types::{
+    ActResult, Block, Entry, How, Item, Json, RunId, SessionKey, SourceRef, Stop, Tool,
+};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::{
     Arc,
@@ -24,19 +26,22 @@ const ROOM: u64 = 8_000;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Arguments {
-    items: Vec<Entered>,
+    items: Vec<Part>,
 }
 
-#[derive(Deserialize)]
+/// One item of the list, as the model wrote it. A screen shows the same words
+/// that stay beside a summary for the model.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Entered {
-    text: String,
-    done: bool,
-    #[serde(default)]
-    evidence: String,
+pub struct Part {
+    pub text: String,
+    pub done: bool,
+    /// What shows its state. Empty if the model gave nothing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub evidence: String,
 }
 
-fn parse(args: &str) -> Result<Vec<Entered>, String> {
+fn parse(args: &str) -> Result<Vec<Part>, String> {
     let Arguments { items } =
         serde_json::from_str(args).map_err(|error| format!("invalid {LIST} arguments: {error}"))?;
     if items.len() > MOST {
@@ -46,6 +51,28 @@ fn parse(args: &str) -> Result<Vec<Entered>, String> {
         return Err("every item needs a text".into());
     }
     Ok(items)
+}
+
+/// The whole list in a call to this tool, with its evidence. `None` for any
+/// other tool and for a list that is refused.
+#[must_use]
+pub fn proposed(tool: &str, args: &str) -> Option<Vec<Part>> {
+    (tool == LIST).then(|| parse(args).ok()).flatten()
+}
+
+/// The list that stands in a session, for a screen that opens later. Its open
+/// items are those of [`WorkList::outstanding`]. Empty once a message the model
+/// had read before it is withdrawn, since an item may quote that message.
+#[must_use]
+pub fn standing(entries: &Entries, key: &SessionKey) -> Vec<Part> {
+    let Some((at, list)) = newest(&entries.items) else {
+        return vec![];
+    };
+    let from = read_before(entries, key, at);
+    let fallen = entries.items[at..]
+        .iter()
+        .any(|item| matches!(&item.event, Entry::Withdrawn { source } if from.contains(source)));
+    if fallen { vec![] } else { list }
 }
 
 /// The place and text of the first open item in a call that replaces the list,
@@ -138,11 +165,8 @@ fn lists(item: &Item) -> impl DoubleEndedIterator<Item = (&str, &str)> {
     })
 }
 
-/// What the newest accepted list leaves open. It holds an answer only if it was
-/// written after the person last spoke. A list from before that may no longer
-/// be what they want, so it only stays beside a summary.
-fn open(entries: &Entries, key: &SessionKey, run: RunId) -> Vec<Unfinished> {
-    let items = &entries.items;
+/// The newest accepted list and the place of its answer.
+fn newest(items: &[Item]) -> Option<(usize, Vec<Part>)> {
     // A provider may use an ID again, so take the first result after the call.
     let accepted = |at: usize, call: &str| {
         let run = items[at].run;
@@ -151,20 +175,17 @@ fn open(entries: &Entries, key: &SessionKey, run: RunId) -> Vec<Unfinished> {
             _ => None,
         }) == Some(How::Done)
     };
-    let newest = items.iter().enumerate().rev().find_map(|(at, item)| {
+    items.iter().enumerate().rev().find_map(|(at, item)| {
         let mut calls = lists(item).rev();
         let (_, args) = calls.find(|(id, _)| accepted(at, id))?;
         Some((at, parse(args).ok()?))
-    });
-    let Some((at, list)) = newest else {
-        return vec![];
-    };
-    let current = items[at].run == run
-        && !items[at..]
-            .iter()
-            .any(|item| matches!(item.event, Entry::Placed(_)));
-    // The model may have worded an item after anything it had read, so it falls
-    // with any of those messages. What was withdrawn before, it never read.
+    })
+}
+
+/// The model may have worded an item after anything it had read, so it falls
+/// with any of those messages. What was withdrawn before, it never read.
+fn read_before(entries: &Entries, key: &SessionKey, at: usize) -> Vec<SourceRef> {
+    let items = &entries.items;
     let gone: Vec<_> = items[..at]
         .iter()
         .filter_map(|item| match &item.event {
@@ -172,12 +193,27 @@ fn open(entries: &Entries, key: &SessionKey, run: RunId) -> Vec<Unfinished> {
             _ => None,
         })
         .collect();
-    let from: Vec<_> = items[..at]
+    items[..at]
         .iter()
         .filter(|item| matches!(item.event, Entry::Words(_)))
         .map(|item| evidence::source(key, item, &entries.origins))
         .filter(|source| !gone.contains(&source))
-        .collect();
+        .collect()
+}
+
+/// What the newest accepted list leaves open. It holds an answer only if it was
+/// written after the person last spoke. A list from before that may no longer
+/// be what they want, so it only stays beside a summary.
+fn open(entries: &Entries, key: &SessionKey, run: RunId) -> Vec<Unfinished> {
+    let items = &entries.items;
+    let Some((at, list)) = newest(items) else {
+        return vec![];
+    };
+    let current = items[at].run == run
+        && !items[at..]
+            .iter()
+            .any(|item| matches!(item.event, Entry::Placed(_)));
+    let from = read_before(entries, key, at);
     list.into_iter()
         .filter(|item| !item.done)
         .map(|item| Unfinished {
@@ -304,6 +340,12 @@ mod tests {
         let all = [said(1), said(2), list.clone()].concat();
         let work = open(&entries(vec![all]), &key, RunId(1));
         assert_eq!(work[0].from, [source(0), source(2)]);
+        // A screen shows both items until a message behind them is withdrawn.
+        let mut kept = [said(1), said(2), list.clone()].concat();
+        let shown = standing(&entries(vec![kept.clone()]), &key);
+        assert_eq!(Some(shown), proposed(LIST, TWO));
+        kept.push(withdrawn.clone());
+        assert_eq!(standing(&entries(vec![kept]), &key), []);
         // A list written after the withdrawal does not depend on it.
         let after = [
             said(1).to_vec(),

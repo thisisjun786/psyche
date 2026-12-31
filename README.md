@@ -73,7 +73,7 @@ The core enforces these rules even when no Plug is installed.
 
 One question decides: would another product need it just as it is? If so, it belongs to Psyche. If not, it belongs to the product.
 
-Psyche keeps a session going, and joining several computers is its job too. One hub is to keep the records, approvals and stops, and the worker servers you designate connect out to it ([not built yet](docs/decisions/0011-one-hub-many-workers.md)). Conversations, goals, agent roles, accounts and apps belong to the product. When a product needs something Psyche lacks, Psyche gains it in a form that every product can use.
+Psyche keeps a session going, and joining several computers is its job too. One hub keeps the records, approvals and stops, and the worker servers you designate connect out to it ([partly built](docs/decisions/0011-one-hub-many-workers.md)). Today you can [attach a computer and give it programs to run](apps/psyche-core/README.md#work-on-several-computers). Conversations, goals, agent roles, accounts and apps belong to the product. When a product needs something Psyche lacks, Psyche gains it in a form that every product can use.
 
 ## What exists today
 

@@ -226,6 +226,58 @@ fn a_limit_moves_to_the_next_account_and_then_stops_with_a_plain_reason() {
 }
 
 #[test]
+fn a_reached_limit_leaves_the_session_open_and_names_the_reset() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::{sync::mpsc, time::Duration};
+    let setup = Setup::new(json!({
+        "first":{"replies":[limited()]},
+        "second":{"replies":[limited()]}
+    }));
+    let mut child = setup
+        .command()
+        .args(["rpc", "--model", "claude-opus-5-6", "--session", "open"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let (tx, events) = mpsc::channel::<Value>();
+    std::thread::spawn(move || {
+        for line in lines.map_while(Result::ok) {
+            let _ = tx.send(serde_json::from_str(&line).unwrap());
+        }
+    });
+    let mut input = child.stdin.take().unwrap();
+    let until = |kind: &str| loop {
+        // A closed pipe ends the wait at once.
+        let event = events.recv_timeout(Duration::from_secs(30)).unwrap();
+        if event["type"] == kind {
+            return event;
+        }
+    };
+    let mut ask = |request: Value| writeln!(input, "{request}").unwrap();
+    until("ready");
+    for id in [1, 2] {
+        ask(json!({"type":"prompt","id":id,"text":"Hello"}));
+        let run = until("accepted")["run"].clone();
+        let error = until("error");
+        assert_eq!(error["run"], run);
+        assert_eq!(error["code"], "model_unavailable");
+        let cause = error["cause"].as_str().unwrap();
+        assert!(cause.contains("has reached its limit"), "{cause}");
+        assert!(cause.contains("First reset: 2100-01-01 00:00"), "{cause}");
+        assert!(!cause.contains("label") && !cause.contains("example.invalid"));
+    }
+    ask(json!({"type":"status","id":3}));
+    assert_eq!(until("status")["run"], Value::Null);
+    ask(json!({"type":"change_model","id":4,"model":"claude-sonnet-5-6"}));
+    assert_eq!(until("model_changed")["model"], "claude-sonnet-5-6");
+    ask(json!({"type":"close","id":5}));
+    until("closed");
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
 fn a_reopened_session_stays_on_the_account_that_knows_it() {
     let reply = || json!({"replies":[text("ONE"), text("TWO")]});
     let setup = Setup::new(json!({"first":reply(),"second":reply()}));

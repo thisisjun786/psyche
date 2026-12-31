@@ -16,6 +16,10 @@ const SEAT: [&str; 7] = [
     include_str!("../migrations/seat/007_memory.sql"),
 ];
 
+/// The ledger of a hub and its workers. Append only. It has a history of its
+/// own, because a product can use it without a seat.
+const FLEET: [&str; 1] = [include_str!("../migrations/fleet/001.sql")];
+
 /// Withdraw source `$2` of seat `$1` with everything made from it. The caller
 /// holds the seat row. Returns how many sources this call withdrew.
 pub const WITHDRAW: &str = include_str!("../migrations/withdraw.sql");
@@ -29,6 +33,8 @@ pub enum Error {
     Newer(i32),
     #[error("incomplete PostgreSQL seat migration history")]
     Incomplete,
+    #[error("the PostgreSQL fleet schema is newer than this version or incomplete")]
+    Fleet,
     #[error("embedding dimension differs from existing view")]
     Dimensions,
     #[error(transparent)]
@@ -70,6 +76,33 @@ pub async fn install(tx: &Transaction<'_>) -> Result<(), Error> {
         tx.batch_execute(sql).await?;
         tx.execute("INSERT INTO psyche_seat.migrations VALUES ($1)", &[version])
             .await?;
+    }
+    Ok(())
+}
+
+/// Bring the hub's ledger up to this version. Concurrent callers wait for each
+/// other. Nothing changes until the caller commits.
+pub async fn install_fleet(tx: &Transaction<'_>) -> Result<(), Error> {
+    tx.batch_execute(
+        "SELECT pg_advisory_xact_lock(1886615909, 1718379892);
+         CREATE SCHEMA IF NOT EXISTS psyche_fleet;
+         CREATE TABLE IF NOT EXISTS psyche_fleet.migrations (version integer PRIMARY KEY)",
+    )
+    .await?;
+    let sql = "SELECT version FROM psyche_fleet.migrations ORDER BY version";
+    let done = tx.query(sql, &[]).await?;
+    let done: Vec<i32> = done.iter().map(|row| row.get(0)).collect();
+    let steps: Vec<(i32, &str)> = (1..).zip(FLEET).collect();
+    if done.len() > steps.len() || done.iter().zip(&steps).any(|(have, (n, _))| have != n) {
+        return Err(Error::Fleet);
+    }
+    for (version, sql) in &steps[done.len()..] {
+        tx.batch_execute(sql).await?;
+        tx.execute(
+            "INSERT INTO psyche_fleet.migrations VALUES ($1)",
+            &[version],
+        )
+        .await?;
     }
     Ok(())
 }

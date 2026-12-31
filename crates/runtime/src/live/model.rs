@@ -408,20 +408,31 @@ impl Driver {
                 && !matches!(self.summary, Some(compact::Summary::Automatic(_)))
                 && !self.run.can_retry())
         {
-            self.receipt(&mut report).await?;
-            let health = &self.app.health;
-            match &report.error {
-                Some(ModelError::Later { .. }) => {
-                    health.gateway_stopped("The model retry limit was reached.", None);
+            let stop = match &report.error {
+                Some(ModelError::Later { .. }) => Some(psys_outlets::model::Diagnostic {
+                    text: "The model retry limit was reached.",
+                    resumes: None,
+                }),
+                _ => report.diagnostic,
+            };
+            if !self.app.parts.outlive_outage {
+                self.receipt(&mut report).await?;
+                if let Some(stop) = stop {
+                    self.app.health.gateway_stopped(stop.text, stop.resumes);
                 }
-                Some(ModelError::Fatal(_)) => {
-                    if let Some(stop) = report.diagnostic {
-                        health.gateway_stopped(stop.text, stop.resumes);
-                    }
-                }
-                _ => {}
+                return Err(Error::Unavailable(Module::Gateway));
             }
-            return Err(Error::Unavailable(Module::Gateway));
+            self.feed.transient(
+                self.session.run(),
+                EventKind::ModelUnavailable {
+                    reason: stop.map(|stop| stop.text),
+                    resumes: stop.and_then(|stop| stop.resumes),
+                },
+            );
+            if let Some(ModelError::Fatal(reason)) = &mut report.error {
+                // The provider's own words stay private.
+                *reason = Module::Gateway.cause().into_owned();
+            }
         }
         if let Some(summary) = self.summary.take() {
             return self.finish_summary(summary, report).await;

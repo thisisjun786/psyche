@@ -842,3 +842,129 @@ async fn a_broken_chat_choice_is_not_an_outage() {
         Err(ModelError::MalformedStream(_))
     ));
 }
+
+/// Send one request to a stand-in for Google's endpoint for API keys.
+async fn google(
+    root: &str,
+    call: &psys_types::Request,
+    reply: &str,
+) -> (Result<Vec<Piece>, ModelError>, Value) {
+    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let connection = Connection {
+        protocol: Protocol::Chat,
+        url: format!("http://{}{root}", peer.local_addr().unwrap()),
+        key: SECRET.into(),
+        account: ACCOUNT.into(),
+    };
+    let clock = Arc::new(Ticks(AtomicU64::new(1)));
+    let gateway = Gateway::open_connection(&connection, "same".into(), clock, |_| {}).unwrap();
+    let wire = gateway.wire(call).unwrap();
+    let cancel = Cancel::default();
+    let client = async {
+        let mut stream = gateway.send(&wire, &cancel).await?;
+        crate::collect(&mut *stream, &cancel, |_| Ok(())).await
+    };
+    let server = async {
+        let (mut conn, headers, body) = broken::receive_request(&peer).await;
+        assert!(headers.starts_with("POST /v1beta/openai/chat/completions HTTP/1.1\r\n"));
+        assert!(headers.contains(&format!("authorization: Bearer {SECRET}\r\n")));
+        assert!(!headers.contains("x-goog-api-key"));
+        conn.write_all(reply.as_bytes()).await.unwrap();
+        serde_json::from_slice(&body).unwrap()
+    };
+    let exchange = async { tokio::join!(client, server) };
+    tokio::time::timeout(Duration::from_secs(5), exchange)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn googles_endpoint_gets_its_own_path_and_takes_thinking_as_an_effort() {
+    use psys_outlets::thinking::Thinking;
+    for (root, setting, effort) in [
+        ("/v1beta/openai/", Thinking::Default, Value::Null),
+        (
+            "/v1beta/openai",
+            Thinking::Effort("low".into()),
+            json!("low"),
+        ),
+        (
+            "/v1beta/openai/v1",
+            Thinking::Effort("low".into()),
+            json!("low"),
+        ),
+        ("/v1beta/openai/", Thinking::Off, json!("none")),
+    ] {
+        let mut call = request();
+        call.model = MODEL.into();
+        (call.effort, call.thinking) = setting.settings();
+        let (result, body) = google(root, &call, &(chat() + DONE)).await;
+        assert!(result.unwrap().contains(&Piece::Text("ok".into())));
+        assert_eq!(body["reasoning_effort"], effort);
+        assert_eq!(body["stream_options"]["include_usage"], true);
+        // Fields of other providers.
+        assert!(body.get("thinking").is_none() && body.get("reasoning").is_none());
+    }
+    let refused = "HTTP/1.0 400 Bad Request\r\n\r\n{\"error\":{\"code\":400,\"status\":\"INVALID_ARGUMENT\"}}";
+    let mut call = request();
+    call.model = MODEL.into();
+    let (result, _) = google("/v1beta/openai/", &call, refused).await;
+    assert!(matches!(
+        result,
+        Err(ModelError::Refused(_) | ModelError::Fatal(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_call_returns_with_what_the_provider_attached_to_it() {
+    use psys_types::{ConversationItem, Role};
+    let extra = json!({"google":{"thought_signature":"c2ln+/=="}});
+    let part = json!({"model":MODEL,"choices":[{"index":0,"delta":{"tool_calls":[
+        {"index":0,"id":"a","type":"function","function":{"name":"read","arguments":"{}"},"extra_content":extra},
+        {"index":1,"id":"b","type":"function","function":{"name":"read","arguments":"{}"}}
+    ]},"finish_reason":"tool_calls"}]});
+    let mut call = request();
+    call.model = MODEL.into();
+    // One address keeps one route, so the provider of the item stays the same.
+    let mut f = Fixture::new().await;
+    let reply = format!("{HEAD}data: {part}\n\n{DONE}");
+    let pieces = f.exchange(&reply).await.result.unwrap();
+    let blocks: Vec<_> = pieces
+        .into_iter()
+        .filter_map(|piece| match piece {
+            Piece::Block(block) => Some(block),
+            _ => None,
+        })
+        .collect();
+    assert!(matches!(
+        blocks.as_slice(),
+        [Block::Opaque { .. }, Block::Call { .. }, Block::Call { .. }]
+    ));
+    let mut next = call.clone();
+    next.effort = "high".into();
+    next.messages.push(ConversationItem {
+        role: Role::Assistant,
+        blocks,
+    });
+    next.messages.push(ConversationItem {
+        role: Role::User,
+        blocks: ["a", "b"]
+            .map(|id| Block::Result {
+                id: id.into(),
+                text: "done".into(),
+                error: false,
+            })
+            .into(),
+    });
+    f.wire = f.gateway.wire(&next).unwrap();
+    let body = f.exchange(&(chat() + DONE)).await.body;
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    let messages = body["messages"].as_array().unwrap();
+    let calls = messages.iter().find_map(|m| m["tool_calls"].as_array());
+    let calls = calls.unwrap();
+    assert_eq!(calls[0]["extra_content"], extra);
+    assert!(calls[1].get("extra_content").is_none());
+    // Another route never sees it.
+    let (_, body) = google("/v1beta/openai/", &next, &(chat() + DONE)).await;
+    assert!(!body.to_string().contains("thought_signature"));
+}

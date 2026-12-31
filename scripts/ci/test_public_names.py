@@ -66,6 +66,7 @@ def test_a_product_name_cannot_return_to_a_public_surface(repo, capsys, path, na
     ("crates/behavior/README.md", "Pieria Outlet Plug"),
     ("model-gateway/README.md", "# RIYA or Riya"),
     ("apps/psyche-core/src/cli.rs", TERMS.replace("Icarus", "Runtime")),
+    ("apps/psyche-core/src/cli.rs", TERMS.replace("Lachesis", "Behavior")),
     ("crates/runtime/README.md", "Icarus uses agent-engine and toolbox"),
     (MODULES, f"{TERMS.replace('Outlet', 'Socket')}\n{HEADER}\n{ROW}"),
     (MODULES, TERMS),

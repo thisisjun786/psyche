@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Which conversation a message belongs to, and what it asks for.
-use super::api::{Chat, Message, User};
+use super::{
+    api::{Chat, Message, User},
+    channel,
+};
+use psys_backend::channel::Place;
 use serde_json::{Value, json};
 
 /// Telegram's menu of commands, also the text of `/help`.
@@ -58,6 +62,19 @@ impl Scope {
         match self {
             Self::Private(chat) | Self::Group(chat) => json!({"chat_id": chat}),
             Self::Topic(chat, topic) => json!({"chat_id": chat, "message_thread_id": topic}),
+        }
+    }
+
+    /// The same place in the shared messenger contract.
+    pub fn address(self) -> Place {
+        let (room, topic) = match self {
+            Self::Private(chat) | Self::Group(chat) => (chat, None),
+            Self::Topic(chat, topic) => (chat, Some(topic.to_string())),
+        };
+        Place {
+            channel: channel::NAME.into(),
+            room: room.to_string(),
+            topic,
         }
     }
 }

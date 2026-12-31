@@ -27,6 +27,7 @@
         "crates/outlets/",
         "crates/permission/",
         "crates/kit/",
+        "crates/backend/",
         "crates/second-core/",
         "crates/psyche-system/",
         "crates/fleet/"
@@ -827,7 +828,7 @@
         "0010",
         "0011"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "아침 보고를 정해진 시각에 깨우고 메신저로 한 번만 보낸다. 다른 서버의 에이전트가 승인을 물으면 사람의 화면까지 전하고 답을 돌려준다.",
       "must_keep": [
@@ -841,7 +842,7 @@
         "제품의 루틴 뜻·메신저 종류·승인 화면을 공용 부품에 넣는 구현",
         "승인 답이 늦거나 연결이 끊겼을 때 허락한 것으로 처리하거나, 평소 코딩에 새 승인을 더하는 구현"
       ],
-      "current_gap": "제품마다 다시 쓸 공용 시계·채널 계약·전달 장부·원격 승인 전달이 아직 없다. 지금은 호스트가 직접 만들어야 한다.",
+      "current_gap": "시계·채널 계약·전달 장부·승인 전달은 crates/backend에 있고 두 번째 제품에서 완료 기준 8개를 시험했다. 텔레그램은 알림만 계약을 쓴다. 허브와 실제 원격 워커 연결이 남았다(#574).",
       "evidence": [],
       "decision_lines": [
         {
@@ -859,6 +860,8 @@
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
+        "crates/backend/",
+        "crates/second-core/",
         "crates/contract/",
         "crates/outlets/",
         "crates/permission/",
@@ -878,7 +881,9 @@
         "승인을 켜지 않은 원격 코딩 작업에는 추가 확인이 0건이다 (test)",
         "두 제품이 서로 다른 루틴과 채널을 공용 부품의 수정 없이 연결한다 (test)"
       ],
-      "issues": []
+      "issues": [
+        574
+      ]
     },
     {
       "id": "core-slot/core-contract-five-parts",

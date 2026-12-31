@@ -52,7 +52,7 @@ This record replaces two parts of 0006: the rows that give several computers, sc
 
 The hub is a single point of failure. While it is away, a worker finishes what it holds, keeps the result and delivers it on return. It starts nothing new, and an act that needs a decision waits.
 
-The roster, keys, outbound connection, assignment, redelivery and stop are built in [`psys-fleet`](../../crates/fleet/README.md), and model access for workers in [`psys-model-relay`](../../crates/model-relay/README.md). The two do not know each other yet, so a person starts both and gives each worker a token for each. The rest, including placement by load, slots and moving code, is planned for `0.0.1`.
+The roster, keys, outbound connection, assignment, redelivery and stop are built in [`psys-fleet`](../../crates/fleet/README.md), and model access for workers in [`psys-model-relay`](../../crates/model-relay/README.md). The two do not know each other yet, so a person starts both and gives each worker a token for each. The clock, the contract for messengers and mail with its proof of delivery, and the approval relay are in [`crates/backend/`](../../crates/backend/README.md). The rest, including placement by load, slots and moving code, is planned for `0.0.1`.
 
 Phone pairing, automatic repair of workers, a spending limit for paid tools, lending a signed-in browser profile and previewing a remote screen wait for a later version.
 

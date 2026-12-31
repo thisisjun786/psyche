@@ -3,6 +3,7 @@
 #![doc = include_str!("../README.md")]
 
 // The core slot.
+pub use psys_backend as backend;
 pub use psys_contract as contract;
 pub use psys_fleet as fleet;
 pub use psys_kit as kit;

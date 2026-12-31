@@ -16,6 +16,7 @@ allow = [
 exceptions = [
     { crate = "psyche-system", allow = ["AGPL-3.0-only"] },
     { crate = "psys", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-backend", allow = ["AGPL-3.0-only"] },
     { crate = "psys-behavior", allow = ["AGPL-3.0-only"] },
     { crate = "psys-cognition", allow = ["AGPL-3.0-only"] },
     { crate = "psys-contract", allow = ["AGPL-3.0-only"] },

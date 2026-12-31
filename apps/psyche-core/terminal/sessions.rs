@@ -33,6 +33,14 @@ impl Recent {
         name.filter(|name| !name.is_empty()).unwrap_or(&self.id)
     }
 
+    /// Whether `wanted` is its ID, its name or its number in the list.
+    pub fn is(&self, wanted: &str) -> bool {
+        !wanted.is_empty()
+            && (self.id == wanted
+                || self.name.as_deref() == Some(wanted)
+                || wanted.parse() == Ok(self.number))
+    }
+
     pub fn when_and_where(&self) -> String {
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let now = now.map_or(0, |now| now.as_millis() as u64);

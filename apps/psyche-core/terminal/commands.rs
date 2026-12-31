@@ -281,13 +281,18 @@ fn arguments(name: &str, typed: &str, known: &Known) -> Choices {
         ..word(value, about)
     };
     let starts = |choice: &Choice| choice.label.starts_with(typed);
+    let exact = |id: &str| known.sessions.iter().any(|s| s.id == id && s.is(typed));
     let mut rows: Vec<Choice> = match command.name {
         "/resume" => {
             let sought = typed.to_lowercase();
             let sessions = known.sessions.iter();
             sessions
                 .filter(|s| s.id != known.current)
-                .filter(|s| s.id.starts_with(typed) || s.title().to_lowercase().contains(&sought))
+                .filter(|s| {
+                    s.is(typed)
+                        || s.id.starts_with(typed)
+                        || s.title().to_lowercase().contains(&sought)
+                })
                 .map(|s| Choice {
                     label: s.title().into(),
                     ..word(&s.id, &s.when_and_where())
@@ -334,12 +339,20 @@ fn arguments(name: &str, typed: &str, known: &Known) -> Choices {
             usage: true,
         };
     }
-    rows.sort_by_key(|row| row.fill[name.len() + 1..] != *typed);
+    rows.sort_by_key(|row| {
+        let value = &row.fill[name.len() + 1..];
+        value != typed && !(command.name == "/resume" && exact(value))
+    });
     Choices {
         rows,
         // `/plan ` alone turns planning on, and `/open ID` can name a new session.
         picks: match command.name {
-            "/resume" => name == "/resume",
+            // A name, a number or an ID already says which one. Only the
+            // command itself may look it up.
+            "/resume" => {
+                let number = !typed.is_empty() && typed.bytes().all(|b| b.is_ascii_digit());
+                name == "/resume" && !number && !known.sessions.iter().any(|s| s.is(typed))
+            }
             "/skill" => true,
             _ => !typed.is_empty(),
         },

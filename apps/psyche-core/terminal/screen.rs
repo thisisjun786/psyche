@@ -392,16 +392,10 @@ impl Screen {
     }
 
     /// `/resume` takes only what `/sessions` lists. `/open` can also name a new
-    /// session, as `--session` does.
-    /// Like `psyche resume`, it takes one that two conversations match for
-    /// neither.
+    /// session, as `--session` does. Like `psyche resume`, a selector that two
+    /// conversations match opens neither.
     fn find(&self, wanted: &str) -> Vec<&Recent> {
-        let number = wanted.parse::<usize>().ok();
-        let matches = |s: &&Recent| {
-            s.id == wanted || s.name.as_deref() == Some(wanted) || Some(s.number) == number
-        };
-        let listed = self.recent.iter().filter(|_| !wanted.is_empty());
-        listed.filter(matches).collect()
+        self.recent.iter().filter(|s| s.is(wanted)).collect()
     }
 
     /// `fresh` says that the list was read for this line.
@@ -1466,6 +1460,18 @@ mod tests {
         typed(&mut screen, "s");
         assert!(screen.finished(list(&[session(1, "other")])).is_none());
         assert!(matches!(screen.session.close, Close::Idle));
+
+        // A number is not a guess at a title, listed or not.
+        let mut screen = ready();
+        let mut title = session(1, "s7");
+        title.about = Some("Fix 2026 bugs".into());
+        screen.recent = vec![title, session(2, "s8")];
+        assert!(enter(&mut screen, "/resume 6").is_none());
+        assert_eq!(screen.editor.text(), "/resume 6");
+        assert!(matches!(screen.session.close, Close::Idle));
+        assert!(enter(&mut screen, "/resume 2").is_some());
+        assert!(matches!(&screen.session.close,
+            Close::Pending { next: Next::Open(id), .. } if id == "s8"));
 
         // The ID of one and the number of the other.
         let mut screen = ready();

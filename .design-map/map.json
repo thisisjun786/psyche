@@ -29,7 +29,8 @@
         "crates/kit/",
         "crates/backend/",
         "crates/second-core/",
-        "crates/psyche-system/"
+        "crates/psyche-system/",
+        "crates/fleet/"
       ],
       "ignore_paths": []
     },
@@ -744,7 +745,7 @@
         "0010",
         "0011"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "노트북 한 대로 쓰다가 빌드 서버를 초대해 붙인다. 일하던 서버가 끊기면 다른 서버가 이어받고, 뒤늦게 돌아온 옛 결과는 정식 기록이 되지 않는다.",
       "must_keep": [
@@ -759,7 +760,7 @@
         "임대 번호 확인 없이 먼저 도착한 결과를 확정하거나, 결과를 모르는 외부 행동을 다른 워커에서 바로 반복하는 구현",
         "워커가 스스로 기록을 확정하거나 승인하는 구현, Psyche Core만 쓸 수 있는 비공개 연결 경로"
       ],
-      "current_gap": "아직 구현이 없고 프시케는 한 컴퓨터에서만 돈다. 새 크레이트의 이름과 위치는 착수할 때 정해 live_paths에 더한다.",
+      "current_gap": "crates/fleet의 허브·워커와 psyche fleet·worker 명령으로 1~5·16번이 돈다. 에이전트가 직접 일을 넘기는 연결은 아직 없다.",
       "evidence": [
         "review-actions-runner-outbound",
         "review-fencing-token"
@@ -787,7 +788,8 @@
         "crates/storage/",
         "crates/seat-pg/",
         "crates/second-core/",
-        "apps/psyche-core/"
+        "apps/psyche-core/",
+        "crates/fleet/"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -800,7 +802,14 @@
         "결과를 모르는 외부 행동이 있는 작업은 확인 전에 다른 워커에서 반복되지 않고, 로컬 테스트는 바로 다시 돈다 (test)",
         "second-core가 Psyche Core 없이 같은 공용 부품으로 워커를 붙여 작업 하나를 끝낸다 (test)"
       ],
-      "issues": []
+      "issues": [
+        576
+      ],
+      "proof": {
+        "commit": "70e974b24b523731e97e603976ec7a00a0d1a897",
+        "checked_at": "2027-01-01",
+        "evidence": "Workspace: 4137 of 4137 passed. 39 fleet, 3 command, 5 PostgreSQL and 1 second-core tests cover every done_when line."
+      }
     },
     {
       "id": "core-slot/shared-backend-primitives",

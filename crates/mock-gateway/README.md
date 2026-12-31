@@ -9,7 +9,8 @@ the client at `server.base_url()`. After the client runs, inspect
 `server.requests()` to check what it sent.
 
 [`lanes`](src/lanes.rs) has answers for the auxiliary lanes: vectors, rankings,
-typed decisions, pictures and FLUX jobs. [The lane tests](../../apps/psyche-core/tests/lanes.rs)
+typed decisions, pictures and FLUX jobs. `lanes::stencil` answers like Stencil
+Cloud and refuses the requests that it refuses. [The lane tests](../../apps/psyche-core/tests/lanes.rs)
 use them with `MockGateway::answering`.
 
 For a process test, [tests/script.rs](tests/script.rs) starts the executable

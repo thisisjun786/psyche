@@ -89,10 +89,18 @@ impl<'a> Question<'a> {
     }
 }
 
+/// The format and data of a picture that travels in the request.
+pub(crate) fn picture(reference: &str) -> Option<(&str, &str)> {
+    reference
+        .strip_prefix("data:image/")?
+        .split_once(";base64,")
+}
+
 /// Returns whether the request carries a picture.
 pub(super) fn encode(
     model: &str,
     questions: &[JudgmentQuestion],
+    pictures: &[&str],
     body: &mut Body,
 ) -> Result<bool, Unsent> {
     let mut images = questions.iter().filter_map(|q| match &q.primitive {
@@ -103,10 +111,8 @@ pub(super) fn encode(
         None => None,
         // One request is about one picture, so an answer names no other.
         Some(first) if first.len() == 1 && images.all(|other| other == first) => {
-            let (kind, data) = first[0]
-                .strip_prefix("data:image/")
-                .and_then(|rest| rest.split_once(";base64,"))
-                .filter(|(kind, _)| matches!(*kind, "png" | "jpeg" | "jpg"))
+            let (kind, data) = picture(&first[0])
+                .filter(|(kind, _)| pictures.contains(kind))
                 .ok_or(Unsent::Unsupported)?;
             Some(Asset {
                 r#type: "image",
@@ -116,15 +122,15 @@ pub(super) fn encode(
         }
         Some(_) => return Err(Unsent::Unsupported),
     };
-    let picture = image.is_some();
+    let pictured = image.is_some();
     let request = Request {
         model,
-        state: if picture { PICTURE } else { STATE },
+        state: if pictured { PICTURE } else { STATE },
         questions: Questions(questions),
         assets: image.map(|image| Assets { image }),
     };
     serde_json::to_writer(body, &request).map_err(|_| Unsent::Invalid)?;
-    Ok(picture)
+    Ok(pictured)
 }
 
 pub(super) fn answers(

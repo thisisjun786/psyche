@@ -167,6 +167,10 @@ calls in the same session. `At` remains an instant for ordering and deadlines.
   model or size.
 * [Rerank](src/rerank.rs) scores documents against one question. It is
   separate from [typed judgments](src/judgment.rs), which return probabilities.
+* [Relevance](src/relevance.rs) scores the lines of one text for a reader's
+  task. `None` means that nothing was learned, so keep every line.
+* [`retry::longest_wait`](src/retry.rs) reads how long a provider asks to be
+  left alone from the usual headers.
 * [Store](src/store.rs) opens a session and issues a `Writer`. Each append
   checks the writer's fence and the expected last line, then persists the
   whole batch atomically. After `StoreError::Unsure`, reopen and read the

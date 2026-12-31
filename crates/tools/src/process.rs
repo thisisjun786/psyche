@@ -3,7 +3,7 @@
 //! production call site. The request travels over stdin to the worker.
 use crate::CLEANUP_UNCONFIRMED;
 use crate::Kept;
-use crate::catalog::{Access, Action, WORKER_HELLO, is_web, parse, time_limit};
+use crate::catalog::{Access, Action, WORKER_HELLO, parse, time_limit};
 use crate::idle::{self, Idle};
 use crate::output::MAX_BYTES;
 use crate::tree;
@@ -103,7 +103,7 @@ impl Process {
         name: &str,
         args: &str,
         access: Access,
-        search: Option<&str>,
+        search: &[(&str, &str)],
         kept: &Kept,
     ) -> io::Result<Self> {
         let mut random = [0; 16];
@@ -163,7 +163,7 @@ impl Process {
         // The host's own settings hold gateway keys and database addresses.
         for (name, _) in std::env::vars_os() {
             let bytes = name.as_encoded_bytes();
-            if [&b"PSYCHE_"[..], b"ICARUS_", b"RIYA_"]
+            if [&b"PSYCHE_"[..], b"ICARUS_", b"RIYA_", b"STENCIL_"]
                 .iter()
                 .any(|prefix| bytes.starts_with(prefix))
             {
@@ -171,10 +171,9 @@ impl Process {
             }
         }
         command.env("PSYCHE_LAUNCH", &nonce);
-        if let Some(url) = search
-            && is_web(name)
-        {
-            command.env(crate::SEARCH_URL, url);
+        // They can hold a key, which not even `web_fetch` may know.
+        if name == "web_search" {
+            command.envs(search.iter().copied());
         }
         // SAFETY: setsid is async-signal-safe, and needs no shared state.
         unsafe {

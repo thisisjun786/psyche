@@ -3,7 +3,7 @@
 //! its journal, the person's exclusions and its judge. Every rule about
 //! corrections, contacts and open decisions lives in `psys_behavior`.
 use crate::live::Wall;
-use psys_behavior::host::{Conversation, Host, Judges, Moment};
+use psys_behavior::host::{Conversation, Host, Judges, Moment, Said, Switched};
 use psys_kit::{
     exclusions::Exclusions,
     judgments::{CONFIDENCE, Judge},
@@ -78,6 +78,36 @@ impl Conversation for Talk {
             .shown(&self.key)
             .map(|shown| shown.notes)
             .map_err(unreadable)
+    }
+
+    /// The kits the model opened. One the person has not answered yet, or whose
+    /// lines they withdrew, teaches nothing.
+    fn switches(&self, since: Option<&str>) -> Result<Vec<Switched>, String> {
+        let entries = self.db.entries(&self.key).map_err(unreadable)?;
+        let lines = entries.items.iter().filter(words);
+        let lines: Vec<_> = lines
+            .map(|item| psys_kit::evidence::source(&self.key, item, &entries.origins).id)
+            .collect();
+        let at = |wanted: &str| lines.iter().position(|id| id == wanted);
+        let current = |first: &SourceRef| match since {
+            Some(since) => at(since).is_some_and(|since| at(&first.id) > Some(since)),
+            None => true,
+        };
+        let said = |said: psys_kit::contexts::Said| Said {
+            source: said.source,
+            text: said.text,
+        };
+        Ok(psys_kit::contexts::switches(&entries, &self.key)
+            .into_iter()
+            .filter_map(|switch| {
+                Some(Switched {
+                    to: switch.kit,
+                    before: said(switch.before?),
+                    after: said(switch.after?),
+                })
+            })
+            .filter(|switch: &Switched| current(&switch.before.source))
+            .collect())
     }
 
     /// A withdrawn line keeps its place in the history without its words. Leave

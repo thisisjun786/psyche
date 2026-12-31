@@ -568,12 +568,12 @@ fn coding_requires_both_a_declaration_and_real_tools() {
                 assert_eq!(selected.is_some(), declared && wired);
                 if let Some(body) = selected {
                     assert!(
-                        (32..=46).contains(&body.lines().count()),
+                        (8..=20).contains(&body.lines().count()),
                         "{}",
                         body.lines().count()
                     );
                     assert!(
-                        (350..=550).contains(&(body.len() / 4)),
+                        (200..=450).contains(&(body.len() / 4)),
                         "{}",
                         body.len() / 4
                     );

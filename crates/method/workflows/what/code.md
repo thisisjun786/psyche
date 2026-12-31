@@ -1,6 +1,6 @@
 ---
 sources: [sharpen, principle-prove-it-works, scopechk, demock]
-goal: [1, 2, 4, 5, 6]
+goal: [2]
 ---
 # Target: code
 

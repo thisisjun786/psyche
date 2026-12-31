@@ -7,8 +7,10 @@
 //! says lasts, as in "From now on", holds in every case of its scope until they
 //! change or withdraw it. A request for one time only is never kept.
 use crate::{
-    adaptation::{Case, Core, Correction, Kind, Origin, Rule, Scope, Status, Verdict, restated},
-    host::{Conversation, Host, Judges, Store},
+    adaptation::{
+        Case, Core, Correction, Kind, Origin, Rule, Scope, Status, Verdict, mistaken, restated,
+    },
+    host::{Conversation, Host, Judges, Said, Store},
     judge::CANDIDATE_LIMIT,
     log::{ATTEMPTS, BUSY, Log, Row, record},
     speech, wording,
@@ -32,6 +34,8 @@ const CORRECTION: &str = "pieria_correction";
 const RULE: &str = "pieria_rule";
 const CASE: &str = "pieria_case";
 const ADVICE: &str = "pieria_advice";
+/// A switch to a kind of work that the person said was wrong.
+const SWITCH: &str = "pieria_switch";
 /// Marks a message whose correction the person withdrew.
 const DROPPED: &str = "pieria_dropped";
 /// Names the notes about corrections.
@@ -44,6 +48,10 @@ const LESSONS: usize = 8;
 /// All hints for one message.
 const HINTS: usize = 2;
 const HINT_CHARS: usize = 400;
+/// How much of a message a note about a switch quotes.
+const EXCERPT: usize = 120;
+/// How much the judge reads from each end of a long message.
+const PASSAGE: usize = 1_000;
 const ONCE: &str = "This asks for one time only, so it was not kept as a correction.";
 
 /// What the person decided about a rule.
@@ -146,6 +154,10 @@ struct Place {
 #[derive(Serialize, Deserialize)]
 struct SavedCase {
     session: String,
+    /// The last message before the person chose this case. What the agent made
+    /// of an earlier one belongs to another case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    since: Option<String>,
     #[serde(flatten)]
     place: Place,
 }
@@ -199,6 +211,16 @@ struct SavedAdvice {
     advice: Verdict,
 }
 
+/// What the agent took for the wrong kind of work, in the person's words.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct SavedSwitch {
+    #[serde(flatten)]
+    place: Place,
+    to: String,
+    before: String,
+    after: String,
+}
+
 /// The current decision per rule and recipient, with its row.
 type Decided = BTreeMap<(String, String), (u64, Standing)>;
 
@@ -206,10 +228,14 @@ type Decided = BTreeMap<(String, String), (u64, Standing)>;
 struct Book {
     latest: u64,
     case: Option<(u64, Place)>,
+    /// See [`SavedCase::since`].
+    since: Option<String>,
     corrections: Vec<(u64, SavedCorrection, SourceRef)>,
     /// The current decision per rule and recipient. Notes cite its row.
     standing: Decided,
     advice: BTreeMap<String, (u64, SavedAdvice)>,
+    /// Each with the two messages it came from.
+    switches: Vec<(u64, SavedSwitch, Vec<SourceRef>)>,
     /// Rows that an interrupted change has yet to erase.
     stale: Vec<u64>,
 }
@@ -223,6 +249,31 @@ fn case_of<'a>(key: &'a SessionKey, place: &'a Place) -> Case<'a> {
         },
         id: &place.case,
     }
+}
+
+/// The start of the person's own words on one line.
+fn excerpt(words: &str) -> String {
+    let own = words
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('>'));
+    let own: Vec<_> = own.flat_map(str::split_whitespace).collect();
+    let own = own.join(" ");
+    match own.char_indices().nth(EXCERPT) {
+        Some((end, _)) => format!("{}…", &own[..end]),
+        None => own,
+    }
+}
+
+/// The whole message for the judge. Of a long one, usually pasted, the two
+/// ends say what the person wants.
+fn passage(words: &str) -> String {
+    let chars: Vec<_> = words.chars().collect();
+    if chars.len() <= 2 * PASSAGE {
+        return words.into();
+    }
+    let head: String = chars[..PASSAGE].iter().collect();
+    let tail: String = chars[chars.len() - PASSAGE..].iter().collect();
+    format!("{head} … {tail}")
 }
 
 /// The person's own words, or only lines they quoted?
@@ -246,7 +297,8 @@ pub struct Habits {
     /// What the learners prepared for the next message, and for which place.
     hints: Mutex<Option<(Place, Vec<Hint>)>>,
     review: Review,
-    /// Pairs a judge has compared in this process.
+    /// Pairs a judge has compared in this process. A switch is its message
+    /// and its kind.
     compared: Mutex<BTreeSet<(String, String)>>,
     /// Whether this conversation began as a copy of another.
     forked: AtomicBool,
@@ -349,9 +401,15 @@ impl Habits {
                     let old = book.advice.insert(saved.rule.clone(), (row.seq, saved));
                     book.stale.extend(old.map(|(seq, _)| seq));
                 }
+                SWITCH => {
+                    let saved = serde_json::from_str(text).map_err(|_| DAMAGED)?;
+                    book.switches
+                        .push((row.seq, saved, row.proposal.made_from.clone()));
+                }
                 CASE => {
                     let saved: SavedCase = serde_json::from_str(text).map_err(|_| DAMAGED)?;
                     if saved.session == self.key.name {
+                        book.since = saved.since;
                         let old = book.case.replace((row.seq, saved.place));
                         book.stale.extend(old.map(|(seq, _)| seq));
                     }
@@ -429,17 +487,23 @@ impl Habits {
             if book.case.is_some() {
                 return Ok(());
             }
-            let place = inherited.clone().unwrap_or_else(|| Place {
-                task: "conversation".into(),
-                case: self.key.name.clone(),
-                recipient: self.key.owner.person().into(),
+            let (place, since) = inherited.clone().unwrap_or_else(|| {
+                let place = Place {
+                    task: "conversation".into(),
+                    case: self.key.name.clone(),
+                    recipient: self.key.owner.person().into(),
+                };
+                (place, None)
             });
-            self.save_case(&book, place).await?;
+            self.save_case(&book, place, since).await?;
         }
         Err(BUSY)
     }
 
-    async fn place_of(&self, session: &str) -> Result<Option<Place>, &'static str> {
+    async fn place_of(
+        &self,
+        session: &str,
+    ) -> Result<Option<(Place, Option<String>)>, &'static str> {
         let rows = self.log.read().await?.rows;
         Ok(rows
             .iter()
@@ -447,12 +511,18 @@ impl Habits {
             .filter(|row| row.proposal.kind == CASE)
             .filter_map(|row| serde_json::from_str::<SavedCase>(&row.proposal.body.0).ok())
             .find(|saved| saved.session == session)
-            .map(|saved| saved.place))
+            .map(|saved| (saved.place, saved.since)))
     }
 
-    async fn save_case(&self, book: &Book, place: Place) -> Result<bool, &'static str> {
+    async fn save_case(
+        &self,
+        book: &Book,
+        place: Place,
+        since: Option<String>,
+    ) -> Result<bool, &'static str> {
         let row = SavedCase {
             session: self.key.name.clone(),
+            since,
             place,
         };
         let written = self
@@ -490,10 +560,13 @@ impl Habits {
             case: self.checked(case, 100)?,
             recipient: self.checked(recipient.unwrap_or(self.key.owner.person()), 100)?,
         };
+        let latest = self.talk.latest();
+        let latest = latest.map_err(|_| "Cannot read this conversation.")?;
+        let since = latest.map(|message| message.id);
         for _ in 0..ATTEMPTS {
             let book = self.load().await?;
             if book.case.as_ref().is_some_and(|(_, old)| *old == place)
-                || self.save_case(&book, place.clone()).await?
+                || self.save_case(&book, place.clone(), since.clone()).await?
             {
                 return self.list().await;
             }
@@ -612,7 +685,8 @@ impl Habits {
 
     /// Learn from the latest corrections. Call it in the background after a
     /// turn, a correction or a decision. It counts paraphrases together, asks
-    /// whether repeated corrections hold beyond their cases, and lets every
+    /// whether repeated corrections hold beyond their cases, notices a switch to
+    /// the wrong kind of work, and lets every
     /// [`Learner`] prepare hints for the next message. Only the person can
     /// approve a rule, so a missing answer changes nothing.
     pub async fn after_turn(&self, cancel: &Cancel) -> Result<(), &'static str> {
@@ -627,6 +701,7 @@ impl Habits {
             self.review.again.store(false, Ordering::SeqCst);
             self.consolidate(cancel).await?;
             self.advise(cancel).await?;
+            self.notice(cancel).await?;
             self.learn(cancel).await?;
         }
         Ok(())
@@ -785,6 +860,91 @@ impl Habits {
             }
         }
         self.settled().await.map(drop)
+    }
+
+    /// Keep each switch that the person said was wrong. It holds in this case
+    /// only, like a first correction. A request that already lasts, or one for
+    /// this time only, is no reason to weigh later messages differently.
+    async fn notice(&self, cancel: &Cancel) -> Result<(), &'static str> {
+        let book = self.load().await?;
+        let Some((_, place)) = &book.case else {
+            return Ok(());
+        };
+        let switches = match self.talk.switches(book.since.as_deref()) {
+            Ok(switches) => switches,
+            Err(cause) => {
+                self.log.host.report(&cause);
+                return Ok(());
+            }
+        };
+        let clean = |said: &Said| self.log.host.permitted(&said.text).as_ref() == Some(&said.text);
+        let first = switches.len().saturating_sub(LESSONS);
+        let open: Vec<_> = switches[first..]
+            .iter()
+            .filter(|s| {
+                let seen = (s.after.source.id.clone(), s.to.clone());
+                !lock(&self.compared).contains(&seen)
+                    && !book.noticed(&s.to, &s.after.source)
+                    && !speech::correction(&s.after.text)
+                    && !speech::once(&s.after.text)
+                    && clean(&s.before)
+                    && clean(&s.after)
+            })
+            .map(|s| {
+                let saved = SavedSwitch {
+                    place: place.clone(),
+                    to: s.to.clone(),
+                    before: excerpt(&s.before.text),
+                    after: excerpt(&s.after.text),
+                };
+                (s, saved)
+            })
+            .filter(|(_, saved)| !saved.before.is_empty() && !saved.after.is_empty())
+            .collect();
+        if open.is_empty() {
+            return Ok(());
+        }
+        let sources = open
+            .iter()
+            .flat_map(|(s, _)| [s.before.source.clone(), s.after.source.clone()]);
+        let (scope, outlet) = self
+            .judges
+            .snapshot(format!("switch/{}", self.key.name), sources.collect());
+        let texts: Vec<_> = open
+            .iter()
+            .map(|(s, _)| {
+                (
+                    s.to.clone(),
+                    passage(&s.before.text),
+                    passage(&s.after.text),
+                )
+            })
+            .collect();
+        let min = self.judges.min_confidence();
+        let found = mistaken(outlet.as_ref(), scope, &texts, min, cancel).await;
+        let Ok((wrong, answered)) = found else {
+            return Ok(());
+        };
+        for ((switch, saved), _) in open.iter().zip(wrong).filter(|(_, wrong)| *wrong) {
+            for _ in 0..ATTEMPTS {
+                let book = self.load().await?;
+                let row = Row::new(SWITCH, saved)
+                    .from(switch.before.source.clone())
+                    .from(switch.after.source.clone());
+                if book.noticed(&switch.to, &switch.after.source)
+                    || self.log.append(book.latest, vec![row]).await?.is_some()
+                {
+                    break;
+                }
+            }
+        }
+        if answered {
+            let seen = open
+                .iter()
+                .map(|(s, _)| (s.after.source.id.clone(), s.to.clone()));
+            lock(&self.compared).extend(seen);
+        }
+        Ok(())
     }
 
     /// Replace the hints as a whole. A learner that fails leaves none behind.
@@ -1046,11 +1206,30 @@ impl Habits {
                 });
             }
         }
+        let wrong = book
+            .switches
+            .iter()
+            .rev()
+            .filter(|(_, s, _)| s.place == *place);
+        for (seq, switch, said) in wrong.take(HINTS) {
+            let mut from = said.clone();
+            from.extend([record(*seq), record(*case)]);
+            from.extend(beside.clone());
+            notes.push(Note {
+                text: format!(
+                    "{HINT}: you took {:?} for work of the kind {}, and they said it was not: {:?}",
+                    switch.before, switch.to, switch.after
+                ),
+                from,
+                seen: Seen::ModelOnly,
+            });
+        }
         // In the order they were made, so a later one has the last word.
         notes.reverse();
         // A fork's copied notes and summary cite its parent's case, which
         // stands on. Shortening can rename or reword them, so do not look for them.
-        if self.forked.load(Ordering::Relaxed) && !book.corrections.is_empty() {
+        let learned = !book.corrections.is_empty() || !book.switches.is_empty();
+        if self.forked.load(Ordering::Relaxed) && learned {
             let text = format!(
                 "The current case is {} for {} (task: {}). Corrections noted for any other case do not apply.",
                 place.case, place.recipient, place.task
@@ -1091,6 +1270,11 @@ impl Plug<Heard> for Corrections {
 }
 
 impl Book {
+    fn noticed(&self, to: &str, after: &SourceRef) -> bool {
+        let mut saved = self.switches.iter();
+        saved.any(|(_, s, from)| s.to == to && from.contains(after))
+    }
+
     /// The latest words the person used for a rule. Older ones differ only in
     /// ways that do not change what they ask for.
     fn wording<'a>(&'a self, of: &'a SavedCorrection) -> &'a str {

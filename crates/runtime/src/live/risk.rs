@@ -190,7 +190,43 @@ fn same_arguments(tool: &str, prior: &str, current: Option<&serde_json::Value>) 
         // Erasure can replace just part of a delegated message.
         return task.contains(psys_record::WITHDRAWN) || new.get("task") == old.get("task");
     }
-    old == *new
+    same_value(&old, new)
+}
+
+// Some models send an object inside the arguments as text, and a tool may take
+// both forms for one operation.
+fn same_value(old: &serde_json::Value, new: &serde_json::Value) -> bool {
+    use serde_json::Value::{Object, String};
+    match (old, new) {
+        (Object(old), Object(new)) => {
+            old.len() == new.len()
+                && (old.iter())
+                    .all(|(key, old)| new.get(key).is_some_and(|new| same_value(old, new)))
+        }
+        (String(text), object @ Object(_)) | (object @ Object(_), String(text)) => {
+            serde_json::from_str::<serde_json::Value>(text).is_ok_and(|value| value == *object)
+        }
+        _ => old == new,
+    }
+}
+
+#[test]
+fn an_object_sent_as_text_does_not_hide_a_repeat() {
+    let sent = |arguments| serde_json::json!({"name": "mail__send", "arguments": arguments});
+    let object = sent(serde_json::json!({"to": "ada", "text": "hi"}));
+    let text = sent(serde_json::json!(r#"{"text": "hi", "to": "ada"}"#));
+    let other = sent(serde_json::json!(r#"{"text": "hi", "to": "bob"}"#));
+    for (prior, now, same) in [
+        (&object, &text, true),
+        (&text, &object, true),
+        (&object, &other, false),
+        (&other, &object, false),
+    ] {
+        assert_eq!(
+            same_arguments("call_tool", &prior.to_string(), Some(now)),
+            same
+        );
+    }
 }
 
 #[test]

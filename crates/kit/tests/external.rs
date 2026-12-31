@@ -435,6 +435,19 @@ async fn a_lost_answer_is_recorded_as_unknown_and_not_repeated() {
     assert_eq!(how, How::Unknown);
     assert!(text.contains("may have taken effect"), "{text}");
     assert_eq!(scene.reached(), ["vanish"]);
+
+    // The same call in the other form the tool takes is still a repeat.
+    let again = json!({"name":"pier__vanish","arguments":"{}"});
+    (scene.model.replies.lock().unwrap()).extend([call(CALL, again), done()]);
+    assert_eq!(scene.say(Decision::No).await.len(), 1);
+    let db = Sessions::at(scene.dir.path().join("sessions"));
+    let items = db.entries(&key()).unwrap().items;
+    let mut asked = items.iter().filter_map(|item| match &item.event {
+        Entry::Question { why, .. } => Some(*why),
+        _ => None,
+    });
+    assert_eq!(asked.next_back(), Some(QuestionWhy::Unknown));
+    assert_eq!(scene.reached(), ["vanish"]);
     scene.live.close().await.unwrap();
 }
 

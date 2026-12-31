@@ -175,7 +175,7 @@ not know it. The `tally` in `status` totals this session's own calls up to the
 `usage` with the sequence `through`. Add later `usage` events that have no
 `parent` and are not `rejected`. `context` is the size of the conversation after
 the latest call. The share of input that came from the cache is
-`read / (read + plain)`.
+`read / (read + plain + written)`.
 
 `Debug` returns what the background engines are doing, without reading the
 conversation. An engine that is off is absent. `state` is `running`, `idle`,

@@ -579,6 +579,12 @@ impl Bridge {
                     EventKind::QuestionClosed { id, .. } => {
                         projection.questions.remove(&(run, id));
                     }
+                    EventKind::Placed { .. } => {
+                        projection.joined.insert(run);
+                    }
+                    EventKind::Ended { .. } => {
+                        projection.joined.remove(&run);
+                    }
                     _ => {}
                 }
             }
@@ -628,9 +634,10 @@ impl Bridge {
                             code: "module_unavailable".into(),
                             cause: module_cause(module, &health),
                         }])
-                    } else if matches!(event.kind, EventKind::ToolEnded { .. })
-                        || matches!(&event.kind, EventKind::Ended { why, .. } if why == "MalformedStream")
-                    {
+                    } else if matches!(
+                        event.kind,
+                        EventKind::ToolEnded { .. } | EventKind::Ended { .. }
+                    ) {
                         tokio::task::block_in_place(|| projection.project(event))
                     } else {
                         projection.project(event)
@@ -805,7 +812,11 @@ impl Bridge {
                 let mut events = Vec::new();
                 for event in snapshot(&self.live) {
                     let Some(seq) = event.seq else { continue };
-                    if seq > after || matches!(event.kind, EventKind::Question { .. }) {
+                    let earlier = matches!(
+                        event.kind,
+                        EventKind::Question { .. } | EventKind::Placed { .. }
+                    );
+                    if seq > after || earlier {
                         let public = projection.project(event)?;
                         events.extend(public.into_iter().filter(|_| seq > after));
                     }

@@ -268,10 +268,23 @@ impl Transcript {
             matches!(content, Content::Steer { message, .. } | Content::Queued { message, .. }
                 if message == before)
         });
-        if let Some(at) = at {
-            let answer = Content::Message(Role::Assistant, text);
-            self.blocks.insert(at, (answer, Block::default()));
+        let answer = (Content::Message(Role::Assistant, text), Block::default());
+        let Some(at) = at else {
+            self.blocks.push(answer);
+            return;
+        };
+        // The recorded answer replaces what was streamed since the last message.
+        for before in (0..at).rev() {
+            match self.blocks[before].0 {
+                Content::Message(Role::Assistant, _) => {
+                    self.blocks[before] = answer;
+                    return;
+                }
+                Content::Message(..) | Content::Steer { .. } | Content::Queued { .. } => break,
+                _ => (),
+            }
         }
+        self.blocks.insert(at, answer);
     }
 
     pub fn notice(&mut self, text: impl Into<String>) {
@@ -603,8 +616,8 @@ mod tests {
         let mut log = Transcript::default();
         log.message(Role::User, "First".into());
         log.queued("7".into(), "Then this".into());
+        log.answered("7", "Streamed".into());
         log.answered("7", "One".into());
-        log.answered("9", "Nowhere".into());
         log.finish("1", Some("Two".into()));
         let rows = log.view(40, 20);
         let rows: Vec<_> = rows.iter().map(|l| l.text().trim()).collect();

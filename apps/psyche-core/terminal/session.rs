@@ -401,7 +401,10 @@ impl Session {
                     })
                 };
                 for message in messages.into_iter().filter(|m| !waits(m.seq)) {
-                    history.message(message.role, message.text);
+                    match message.seq.filter(|_| message.role == Role::User) {
+                        Some(seq) => history.queued(seq.to_string(), message.text),
+                        None => history.message(message.role, message.text),
+                    }
                 }
                 self.log.prepend(history);
             }
@@ -426,7 +429,8 @@ impl Session {
                     self.effort.clone_from(&effort);
                     self.window = window;
                 }
-                if let Some(tally) = tally {
+                // Usage can overtake the answer to `status`.
+                if let Some(tally) = tally.filter(|t| t.through >= self.tally.through) {
                     self.tally = tally;
                 }
                 let model = model.unwrap_or_else(|| "unknown".into());

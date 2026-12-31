@@ -39,7 +39,8 @@ pub fn context(tally: &Tally, window: Option<u64>) -> Option<String> {
 
 /// The share of the input that came from the provider's cache.
 pub fn cache(tally: &Tally) -> Option<String> {
-    let share = percent(tally.read, tally.read.saturating_add(tally.plain))?;
+    let input = [tally.read, tally.plain, tally.written].iter().sum();
+    let share = percent(tally.read, input)?;
     Some(format!("cache {share}%"))
 }
 
@@ -301,6 +302,8 @@ mod tests {
         assert_eq!(context(&tally, Some(200_000)).unwrap(), "ctx 8%");
         assert_eq!(context(&tally, None).unwrap(), "ctx 16.0k");
         assert_eq!(cache(&tally).unwrap(), "cache 86%");
+        tally.written = 720;
+        assert_eq!(cache(&tally).unwrap(), "cache 50%");
         for (count, text) in [
             (999, "999"),
             (12_345, "12.3k"),

@@ -217,12 +217,18 @@ fn a_screen_follows_workers_words_and_tokens_without_reading_the_journal() {
         ]
     );
     assert_eq!(events.last().unwrap()["answer"], "Rested");
+    let follow_seq = of(&events, "placed")[1]["seq"].clone();
     let before = core.ask(&json!({"type":"status","id":7}))["tally"].clone();
     core.close();
 
     // A session that opens again knows what it has spent.
     let mut core = Core::open(root.path(), &gateway, "none");
     assert_eq!(core.ask(&json!({"type":"status","id":1}))["tally"], before);
+    // A replay from after the follow-up still brings the answer before it.
+    core.send(&json!({"type":"replay","id":3,"after":follow_seq}));
+    let replayed = core.until(|event| event["type"] == "replayed");
+    assert!(of(&replayed, "placed").is_empty(), "{replayed:?}");
+    assert_eq!(of(&replayed, "answered")[0]["text"], "Turned");
     let engines = core.ask(&json!({"type":"debug","id":2}));
     assert_eq!(engines, json!({"type":"debug","id":2}));
     core.close();

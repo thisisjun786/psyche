@@ -2,6 +2,8 @@
 
 **Accepted, partly built** · [Decision index](README.md) · Extended by [0006](0006-lina-is-built-on-psyche.md)
 
+Partially superseded by [0012](0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md): affection, friendship, moods and an agent's own tastes belong to Pieria, and Moirai keeps memory and the factual history of a relationship. Cradle also hosts spaces that are not fiction. The sentences below that say otherwise describe today's code until 0012 is built.
+
 ## The choice
 
 A person asks what changed in a new contract. The agent compares the two versions but misses an appendix, and the person points it out. Next month a third version arrives. For the answer to be better, something must have kept both contracts, noticed why the appendix was missed, and changed the method that is used next time. Those are three jobs, and none of them may declare the work done.

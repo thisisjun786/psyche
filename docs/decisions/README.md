@@ -10,13 +10,14 @@ This folder holds only constitutional boundary decisions (safety, balance betwee
 | [0002](0002-approve-the-exact-act.md) | Approval covers one exact act, and preparation needs none | Accepted |
 | [0003](0003-core-proves-completion.md) | A result is done when the core has checked its evidence | Accepted |
 | [0004](0004-check-before-retry.md) | An unknown outcome is checked before it is repeated | Accepted |
-| [0005](0005-psyche-proposes-core-commits.md) | Psyche proposes, the core commits, and foundation engines keep what lasts | Accepted, partly built |
-| [0006](0006-lina-is-built-on-psyche.md) | Psyche sets the rules of a core and brings one, and LINA is a product built on them | Accepted, partly built. Licence superseded by 0009, several computers by 0011 |
+| [0005](0005-psyche-proposes-core-commits.md) | Psyche proposes, the core commits, and foundation engines keep what lasts | Accepted, partly built. Ownership of feelings and World superseded by 0012 |
+| [0006](0006-lina-is-built-on-psyche.md) | Psyche sets the rules of a core and brings one, and LINA is a product built on them | Accepted, partly built. Licence superseded by 0009, several computers by 0011, shared rooms amended by 0012 |
 | [0007](0007-release-number-names-the-contract.md) | A release number says which contract it keeps, and counts releases | Accepted, not built |
 | [0008](0008-licence-boundary.md) | The core slot is MIT and Psyche Core is source-available | Superseded by 0009 |
 | [0009](0009-agpl-dual-license-and-cla.md) | All of Psyche is AGPL-3.0-only with a commercial licence, and contributors sign a CLA | Accepted |
 | [0010](0010-protect-the-act-not-the-tool.md) | Protect the one harmful act, and leave the tool and ordinary work alone | Accepted, partly built |
 | [0011](0011-one-hub-many-workers.md) | Psyche runs on several servers through one hub and outbound workers | Accepted, not built |
+| [0012](0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md) | Moirai knows, Pieria acts, Cradle hosts spaces, and one ledger keeps all three | Accepted, not built. Engine names still open |
 
 ## Reading the safety records
 

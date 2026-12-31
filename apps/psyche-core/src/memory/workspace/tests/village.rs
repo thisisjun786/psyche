@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! From words said in a project folder to what the agent does in the village and back out
-//! of it, over the real journal, seat, memory engine and world.
+//! of it, over the real journal, seat, Moirai and world.
 use super::*;
 use crate::{
     cradle::{Engine as World, Mindful, Recollection, Shift, worker},

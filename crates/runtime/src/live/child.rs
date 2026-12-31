@@ -47,6 +47,13 @@ enum Control {
     Stop,
 }
 
+struct Handle {
+    session: String,
+    stop: Arc<StopSignal>,
+    alone: psys_types::Cancel,
+    done: psys_types::Cancel,
+}
+
 #[derive(Default)]
 pub(super) struct Group {
     pub(super) unconfirmed: Vec<Act>,
@@ -54,34 +61,45 @@ pub(super) struct Group {
     control: watch::Sender<Control>,
     pub(super) running: std::collections::HashSet<u64>,
     /// Each running child's session, tool signal and own request to stop.
-    stops: std::collections::HashMap<u64, (String, Arc<StopSignal>, psys_types::Cancel)>,
+    stops: std::collections::HashMap<u64, Handle>,
 }
 
 impl Group {
     pub fn launch(&mut self, app: Icarus, job: Job) {
         if self.running.insert(job.act.id) {
             let alone = psys_types::Cancel::default();
+            let done = psys_types::Cancel::default();
             self.stops.insert(
                 job.act.id,
-                (
-                    job.start.child.name.clone(),
-                    job.stop.clone(),
-                    alone.clone(),
-                ),
+                Handle {
+                    session: job.start.child.name.clone(),
+                    stop: job.stop.clone(),
+                    alone: alone.clone(),
+                    done: done.clone(),
+                },
             );
-            self.tasks
-                .spawn(execute(app, job, self.control.subscribe(), alone));
+            let work = execute(app, job, self.control.subscribe(), alone);
+            self.tasks.spawn(async move {
+                let completion = work.await;
+                done.cancel();
+                completion
+            });
         }
     }
 
     /// The child ends through its own journal and is collected like any other.
     pub fn stop_one(&self, session: &str) -> bool {
-        let Some((_, stop, alone)) = self.stops.values().find(|(name, ..)| name == session) else {
+        let Some(child) = self.stops.values().find(|child| child.session == session) else {
             return false;
         };
-        alone.cancel();
-        stop.cancel();
+        child.alone.cancel();
+        child.stop.cancel();
         true
+    }
+
+    /// Set once the child of this act has ended. None if it does not run here.
+    pub fn done(&self, act: Act) -> Option<psys_types::Cancel> {
+        self.stops.get(&act.id).map(|child| child.done.clone())
     }
 
     pub async fn next(&mut self) -> Result<Completion, Error> {

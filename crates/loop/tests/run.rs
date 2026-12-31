@@ -572,3 +572,77 @@ fn failed_compaction_and_fatal_errors_end_without_retries() {
         );
     }
 }
+
+/// One child in the background after its delegation was allowed.
+fn beside_a_child(kinds: Vec<Kind>) -> Run {
+    let mut run = thinking();
+    run.on(Event::Called { attempt: 1, kinds });
+    let effects = run.on(Event::Background { id: 0, rev: 0 });
+    assert!(effects.contains(&Do::Spawn(run.acts[0].0)));
+    run
+}
+
+#[test]
+fn a_background_child_lets_the_model_go_on_and_wakes_it_once_with_the_result() {
+    let mut run = beside_a_child(vec![Kind::Child]);
+    assert_eq!(run.state, State::Preparing);
+    run.on(Event::Ready { attempt: 2 });
+    run.on(Event::Called {
+        attempt: 2,
+        kinds: vec![Kind::Read],
+    });
+    run.on(Event::Allowed { id: 1, rev: 0 });
+    assert_eq!(
+        run.on(Event::Result { id: 1 }),
+        [Do::Write, Do::Prepare { attempt: 3 }]
+    );
+    run.on(Event::Ready { attempt: 3 });
+    // With nothing left to do the run waits instead of asking again or ending.
+    assert_eq!(run.on(Event::Answered { attempt: 3 }), [Do::Write]);
+    assert_eq!(run.state, State::Parked);
+    assert_eq!(run.on(Event::PowerOn), [Do::Spawn(run.acts[0].0)]);
+    assert_eq!(
+        run.on(Event::ChildDone { id: 0 }),
+        [Do::Write, Do::Prepare { attempt: 4 }]
+    );
+    run.on(Event::Ready { attempt: 4 });
+    run.on(Event::Answered { attempt: 4 });
+    assert_eq!(run.why, Why::Answer);
+}
+
+#[test]
+fn each_background_result_is_told_while_a_plain_child_still_holds_the_run() {
+    let both = |second: Event| {
+        let mut run = beside_a_child(vec![Kind::Child, Kind::Child]);
+        run.on(second);
+        run
+    };
+    let mut run = both(Event::Background { id: 1, rev: 0 });
+    run.on(Event::Ready { attempt: 2 });
+    // The first one ends while the model still thinks.
+    run.on(Event::ChildDone { id: 0 });
+    run.on(Event::Answered { attempt: 2 });
+    assert_eq!(run.state, State::Preparing);
+    run.on(Event::Ready { attempt: 3 });
+    run.on(Event::Answered { attempt: 3 });
+    assert_eq!(run.state, State::Parked);
+
+    let mut run = both(Event::Allowed { id: 1, rev: 0 });
+    assert_eq!(run.state, State::Parked);
+    run.on(Event::ChildDone { id: 0 });
+    assert_eq!(run.state, State::Parked);
+    run.on(Event::ChildDone { id: 1 });
+    assert_eq!(run.state, State::Preparing);
+}
+
+#[test]
+fn a_failing_model_does_not_spin_beside_a_background_child() {
+    let mut run = beside_a_child(vec![Kind::Child]);
+    run.on(Event::Ready { attempt: 2 });
+    run.on(Event::Failed {
+        attempt: 2,
+        error: ModelError::Fatal,
+    });
+    assert_eq!(run.state, State::Parked);
+    assert_eq!(run.on(Event::Stop), [Do::Cut(1), Do::Write]);
+}

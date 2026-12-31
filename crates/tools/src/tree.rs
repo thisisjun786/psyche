@@ -46,6 +46,18 @@ pub(crate) fn stop(pid: u32, start: u64, nonce: &str) -> io::Result<bool> {
     platform::check(pid, start, nonce, true).map(|alive| !alive)
 }
 
+/// What the tree of a live leader does right now, for a guess about whether it
+/// is stuck. This never authorizes a signal.
+pub(crate) fn activity(pid: u32, start: u64) -> io::Result<crate::idle::Activity> {
+    #[cfg(target_os = "linux")]
+    return platform::activity(pid, start);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (pid, start);
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
 /// What cleanup found after a shell ended on its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Background {
@@ -132,6 +144,7 @@ mod platform {
     use std::fs;
     use std::io;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::fs::FileTypeExt;
     use std::time::{Duration, Instant};
 
     #[derive(Debug, PartialEq)]
@@ -558,6 +571,104 @@ mod platform {
         Ok(names)
     }
 
+    pub(super) fn activity(pid: u32, start: u64) -> io::Result<crate::idle::Activity> {
+        let mut rows = HashMap::new();
+        for entry in fs::read_dir("/proc")? {
+            let Ok(id) = entry?.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            match fs::read(format!("/proc/{id}/stat")).and_then(|data| {
+                let task = parse(id, &data)?;
+                Ok((task, ticks(&data).ok_or_else(malformed)?))
+            }) {
+                Ok(row) => drop(rows.insert(id, row)),
+                Err(e) if vanished(&e) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        if rows.get(&pid).is_none_or(|(task, _)| task.start != start) {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        let mut tree = vec![pid];
+        let mut index = 0;
+        while let Some(&parent) = tree.get(index) {
+            let children = rows
+                .values()
+                .filter(|(task, _)| task.parent == parent && !tree.contains(&task.pid));
+            tree.extend(children.map(|(task, _)| task.pid).collect::<Vec<_>>());
+            index += 1;
+        }
+        tree.sort_unstable();
+        let mut activity = crate::idle::Activity {
+            ticks: 0,
+            tasks: Vec::new(),
+            waits: false,
+        };
+        for id in tree {
+            let (task, (spent, state)) = &rows[&id];
+            activity.ticks += spent;
+            activity.tasks.push((id, task.start));
+            // The worker itself only waits for its shell.
+            if id != pid && !task.dead {
+                activity.waits |= *state != b'S' || !starves(id)?;
+            }
+        }
+        Ok(activity)
+    }
+
+    /// Processor time in clock ticks and the state letter of one `stat` row.
+    fn ticks(data: &[u8]) -> Option<(u64, u8)> {
+        let end = data.iter().rposition(|&b| b == b')')?;
+        let tail = std::str::from_utf8(&data[end + 1..]).ok()?;
+        let fields: Vec<_> = tail.split_ascii_whitespace().collect();
+        let spent = |at: usize| fields.get(at)?.parse::<u64>().ok();
+        Some((
+            spent(11)? + spent(12)?,
+            *fields.first()?.as_bytes().first()?,
+        ))
+    }
+
+    /// Whether every thread sleeps until a pipe of this command or a terminal
+    /// gives it input, or until its own child ends. Anything else may go on by
+    /// itself, such as a timer, a lock or a reply. So may a wait that the
+    /// system hides.
+    fn starves(pid: u32) -> io::Result<bool> {
+        const PIPE: &[&str] = &["pipe_read", "pipe_wait_readable"];
+        let mut piped = false;
+        for thread in fs::read_dir(format!("/proc/{pid}/task"))? {
+            let place = fs::read_to_string(thread?.path().join("wchan"))?;
+            let pipe = PIPE.iter().any(|wait| place.contains(wait));
+            piped |= pipe;
+            // `futex_do_wait` is another matter.
+            if place != "do_wait" && !pipe && !place.contains("n_tty_read") {
+                return Ok(false);
+            }
+        }
+        Ok(!piped || !hears_others(pid)?)
+    }
+
+    /// Whether a wait for a pipe can end without the command itself: any
+    /// program can write to a pipe that has a name, and an alarm can interrupt.
+    fn hears_others(pid: u32) -> io::Result<bool> {
+        for file in fs::read_dir(format!("/proc/{pid}/fd"))? {
+            let file = file?.path();
+            if fs::metadata(&file)?.file_type().is_fifo()
+                && !fs::read_link(&file)?.to_string_lossy().starts_with("pipe:")
+            {
+                return Ok(true);
+            }
+        }
+        handles(pid, "SigCgt:", libc::SIGALRM)
+    }
+
+    /// Whether a mask in the status of this process has the signal.
+    fn handles(pid: u32, mask: &str, signal: i32) -> io::Result<bool> {
+        let status = fs::read_to_string(format!("/proc/{pid}/status"))?;
+        let mask = status.lines().find_map(|line| line.strip_prefix(mask));
+        let mask = mask.and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok());
+        Ok(mask.ok_or_else(malformed)? & (1 << (signal - 1)) != 0)
+    }
+
     // Only the single-threaded subreaper may consume these statuses. ECHILD
     // rules out even a detached orphan missed by a racing directory walk.
     pub(super) fn reap(deadline: Instant) -> io::Result<bool> {
@@ -582,13 +693,7 @@ mod platform {
 
     // A failed read only means the process still counts as attached.
     fn ignores_hangup(pid: u32) -> bool {
-        fs::read_to_string(format!("/proc/{pid}/status")).is_ok_and(|status| {
-            status
-                .lines()
-                .find_map(|line| line.strip_prefix("SigIgn:"))
-                .and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok())
-                .is_some_and(|mask| mask & (1 << (libc::SIGHUP - 1)) != 0)
-        })
+        handles(pid, "SigIgn:", libc::SIGHUP).unwrap_or(false)
     }
 
     pub(super) fn cleanup(

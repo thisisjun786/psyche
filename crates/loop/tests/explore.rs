@@ -36,6 +36,8 @@ struct World {
     disk: Run,
     queue: VecDeque<Do>,
     pending: Vec<Pending>,
+    /// What the last request could tell about each act.
+    sent: Vec<Mark>,
     tools: Vec<(Act, bool)>,
     orphan: bool,
     unconfirmed: bool,
@@ -138,6 +140,7 @@ impl World {
             disk,
             queue: VecDeque::new(),
             pending: vec![],
+            sent: vec![],
             tools: vec![],
             orphan: false,
             unconfirmed: false,
@@ -185,6 +188,11 @@ impl World {
         };
         let blind = matches!(event, Event::Allowed { id, .. } if self.open.is_some()
             && run.acts[id as usize].0.kind == O && run.acts[id as usize].1 == Mark::Proposed);
+        let marks = |run: &Run| run.acts.iter().map(|(_, m)| *m).collect::<Vec<_>>();
+        let heard_all = matches!(event, Event::Answered { .. })
+            && run.state == State::Thinking
+            && marks(run) == self.sent
+            && run.unread.iter().all(|(id, _)| run.reading == Some(*id));
         let was_live = run.state != State::Ended;
         let confirmed = run.state == State::Stopping
             && matches!(event, Event::Gone { cut, sure: true } if cut == run.cuts);
@@ -274,6 +282,8 @@ impl World {
             Some("ended without cancellation")
         } else if self.unheard && run.state == State::Thinking && run.unread.is_empty() {
             Some("cleared input before answer")
+        } else if heard_all && run.state == State::Preparing {
+            Some("asked again without news")
         } else if blind && self.queue.iter().any(|d| matches!(d, Do::Run(_))) {
             Some("repeated an unresolved request")
         } else {
@@ -331,10 +341,11 @@ impl World {
             }
             Do::Prepare { attempt } => {
                 if run.unread.is_empty()
-                    && run
-                        .acts
-                        .iter()
-                        .any(|(_, m)| matches!(m, Mark::Waiting | Mark::Handed))
+                    && run.acts.iter().any(|(a, m)| match m {
+                        Mark::Waiting => true,
+                        Mark::Handed => !run.background.contains(&a.id),
+                        _ => false,
+                    })
                 {
                     bad = Some("prepared while waiting");
                 }
@@ -350,6 +361,7 @@ impl World {
                     .acts
                     .iter()
                     .any(|(_, m)| matches!(m, Mark::Waiting | Mark::Handed | Mark::Answered));
+                n.sent = run.acts.iter().map(|(_, m)| *m).collect();
                 n.pending.push(Pending::Model(attempt));
             }
             Do::Compact { attempt } => n.pending.push(Pending::Compact(attempt)),
@@ -485,6 +497,9 @@ impl World {
                     send(Event::Unsure { id, rev });
                 } else {
                     send(Event::Allowed { id, rev });
+                    if a.kind == C && case.name == "background" {
+                        send(Event::Background { id, rev });
+                    }
                     if !approved {
                         send(Event::Ask { id, rev });
                     }
@@ -831,12 +846,29 @@ fn delayed_cut_search() {
 
 #[test]
 fn bounded_search() {
-    for mut case in CASES {
-        case.acts = case.acts.min(2);
-        case.crashes = 1;
-        case.said = case.name == "failure";
-        explore(case).unwrap();
-    }
+    // The cases share nothing, so the slowest one sets the time.
+    std::thread::scope(|scope| {
+        for mut case in CASES {
+            case.acts = case.acts.min(2);
+            case.crashes = 1;
+            case.said = case.name == "failure";
+            scope.spawn(move || explore(case).unwrap());
+        }
+    });
+}
+
+#[test]
+fn background_search() {
+    explore(Case {
+        name: "background",
+        batches: &[&[C], &[C, R]],
+        acts: 2,
+        crashes: 1,
+        runs: 1,
+        said: false,
+        fail: false,
+    })
+    .unwrap();
 }
 
 #[test]

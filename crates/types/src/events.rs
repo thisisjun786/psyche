@@ -53,6 +53,11 @@ pub enum Event {
         id: u64,
         rev: u64,
     },
+    /// Allows a child that the model works alongside instead of waiting for.
+    Background {
+        id: u64,
+        rev: u64,
+    },
     /// A recoverable refusal. Remember its origin across a restart.
     PolicyDenied {
         id: u64,

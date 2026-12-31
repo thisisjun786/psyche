@@ -18,6 +18,7 @@ pub use forget::{SessionSeat, forget_message};
 use journal::Journal;
 mod model;
 mod opening;
+mod progress;
 mod publication;
 use psys_record::publication::Publication;
 mod replay;
@@ -26,7 +27,9 @@ mod risk;
 mod script;
 mod store;
 mod stream;
+mod tasks;
 pub(crate) use stream::visible;
+pub use tasks::{OUTPUT as TASK_OUTPUT, STOP as TASK_STOP, task_tools};
 mod workers;
 use crate::host::{dispatch::Dispatcher, private::PrivateHost};
 use crate::{Module, RunHealth};
@@ -307,6 +310,8 @@ pub struct Icarus {
     /// The last one is the task it now works on.
     task_sources: Vec<Vec<psys_types::SourceRef>>,
     hands: Option<Arc<dyn Tools>>,
+    /// What may be left of the commands of a child's parent.
+    above: Option<workers::Left>,
 }
 impl Icarus {
     pub fn new(parts: Parts) -> Self {
@@ -324,6 +329,7 @@ impl Icarus {
             health,
             child: false,
             dedicated: false,
+            above: None,
             script: None,
             shelf: Arc::default(),
             origin: Default::default(),
@@ -434,7 +440,7 @@ const PREVIEWS: usize = 1024;
 #[derive(Default)]
 struct Log {
     next: u64,
-    /// Everything except text previews. Positions are stable.
+    /// Everything except previews. Positions are stable.
     kept: Vec<(u64, Event)>,
     previews: VecDeque<(u64, Event)>,
     readers_made: u64,
@@ -445,7 +451,14 @@ impl Log {
     fn push(&mut self, event: Event) {
         let id = self.next;
         self.next += 1;
-        if event.seq.is_none() && matches!(event.kind, EventKind::Text(_)) {
+        let passing = matches!(
+            event.kind,
+            EventKind::Text(_)
+                | EventKind::ToolProgress { .. }
+                | EventKind::ChildActivity { .. }
+                | EventKind::TaskEnded { .. }
+        );
+        if event.seq.is_none() && passing {
             if self.previews.len() == PREVIEWS {
                 self.previews.pop_front();
             }

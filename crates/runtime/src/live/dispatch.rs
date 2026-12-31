@@ -176,7 +176,7 @@ impl Driver {
                     && let Err(reason) = script::parse(&call.args)
                 {
                     Some(reason)
-                } else if a.kind == Kind::Outward
+                } else if (a.kind == Kind::Outward || delegation::may_act(&call))
                     && let Some(workers) = &mut self.workers
                 {
                     workers.objection().await
@@ -204,10 +204,15 @@ impl Driver {
                     }
                 }
                 let objection = self.outlets().before(&call).await?;
+                self.load_tasks()?;
                 let items = self.session.items()?;
                 let opening = delegation::settings(items)?;
                 let child = self.child_offer(&call, opening);
-                let available = opening.tools.iter().any(|t| t.name == call.tool)
+                // Only a session with these tools can look after the command.
+                let stranded = tasks::detaches(&call)
+                    && !opening.grant.tools.iter().any(|tool| tool == tasks::OUTPUT);
+                let available = !stranded
+                    && opening.tools.iter().any(|t| t.name == call.tool)
                     && opening.grant.tools.contains(&call.tool)
                     && if a.kind == Kind::Child {
                         child.is_ok()
@@ -235,6 +240,7 @@ impl Driver {
                         run,
                         &call,
                         child.as_ref().ok().and_then(|c| c.resumed.as_ref()),
+                        self.tasks.lost(&call),
                     );
                 let decision = if !available || matches!(objection, Narrow::Deny(_)) {
                     Judgment::Denied
@@ -256,6 +262,7 @@ impl Driver {
                 let event = match decision {
                     Judgment::Denied => {
                         let text = match &child {
+                            _ if stranded => tasks::STRANDED,
                             _ if available => "Blocked by policy.",
                             Err(why) if a.kind == Kind::Child => why,
                             _ => delegation::UNAVAILABLE,
@@ -342,7 +349,7 @@ impl Driver {
                     let (ready, opened) = oneshot::channel();
                     let reopening = job.reopening;
                     job.ready = reopening.then_some(ready);
-                    self.children.launch(self.app.clone(), job);
+                    self.launch_child(job);
                     if reopening && opened.await == Ok(true) {
                         while self.children.running.contains(&a.id) {
                             let done = self.children.next().await?;
@@ -385,6 +392,7 @@ impl Driver {
                     .allowed
                     .remove(&a.id)
                     .ok_or(Error::Invalid("missing authorization"))?;
+                let serves = tasks::serves(&grant.call().tool);
                 let begun = self
                     .session
                     .begin(vec![grant])
@@ -396,15 +404,26 @@ impl Driver {
                     .pop()
                     .ok_or(Error::Invalid("missing begin"))?;
                 self.check_health()?;
+                if serves {
+                    return self.serve_task(a, begun.call());
+                }
+                let preview = self.preview(a)?;
                 let w = self
                     .workers
                     .as_mut()
                     .ok_or(Error::Invalid("tools unavailable"))?;
                 match w
-                    .launch(&mut self.session, begun, &self.app.health, &self.stop.token)
+                    .launch(
+                        &mut self.session,
+                        begun,
+                        &self.app.health,
+                        &self.stop.token,
+                        preview,
+                    )
                     .await
                 {
-                    Ok(()) => {}
+                    Ok(None) => {}
+                    Ok(Some((receipt, worker))) => self.start_task(a, receipt, worker).await?,
                     Err(LaunchError::Revoked) => w.enqueue_failure(a, ActResult::Blocked),
                     Err(LaunchError::Spawn(reason)) => {
                         self.unstarted.insert(a.id);

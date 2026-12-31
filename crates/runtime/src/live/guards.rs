@@ -43,7 +43,7 @@ const PIVOT: &str = "work-pivot";
 const CHECK_TEXT: &str = "Files changed after the last successful check. Before finishing, run the real entry point or the relevant checks and confirm every requirement, including paths, formats, permissions and edge cases. Fix what fails, then give your complete final answer. If nothing can be run here, say so and finish.";
 /// Whether the runtime itself wrote this note about the session's own work.
 pub(super) fn own(name: &str) -> bool {
-    matches!(name, CHECK | PIVOT)
+    matches!(name, CHECK | PIVOT | super::tasks::NOTE)
 }
 
 const FAILURES: u32 = 3;
@@ -57,6 +57,8 @@ struct Progress<'a> {
     reminded: bool,
     /// The settled calls since the last note about a repetition.
     rounds: Vec<Round<'a>>,
+    /// Commands in the background that check the work as it is now.
+    checks: std::collections::HashSet<String>,
 }
 
 impl<'a> Progress<'a> {
@@ -76,7 +78,7 @@ impl<'a> Progress<'a> {
                 }
                 Entry::ToolResult { id, how, text, .. } | Entry::LateTool { id, how, text, .. } => {
                     if let Some((tool, args, seq)) = calls.remove(id.as_str()) {
-                        state.settled(tool, args, *how, guards);
+                        state.settled((tool, args, text), *how, guards);
                         let call = Call {
                             tool,
                             args,
@@ -102,18 +104,39 @@ impl<'a> Progress<'a> {
         state
     }
 
-    fn settled(&mut self, tool: &str, args: &str, how: Outcome, guards: Option<&WorkGuards>) {
+    /// A check that started before this says nothing about it.
+    fn changed(&mut self) {
+        self.unchecked = true;
+        self.checks.clear();
+    }
+
+    fn settled(
+        &mut self,
+        (tool, args, text): (&str, &str, &str),
+        how: Outcome,
+        guards: Option<&WorkGuards>,
+    ) {
         let Some(guards) = guards.filter(|_| how == Outcome::Done) else {
             return;
         };
-        if (guards.edits)(tool) {
-            self.unchecked = true;
+        let task = super::tasks::named(text);
+        if tool == super::tasks::OUTPUT {
+            if super::tasks::finished(text) && task.is_some_and(|id| self.checks.contains(id)) {
+                self.unchecked = false;
+                self.reminded = false;
+            }
+        } else if (guards.edits)(tool) {
+            self.changed();
         } else if (guards.runs)(tool) {
             match effect(args) {
                 Effect::Look => {}
-                Effect::Change => self.unchecked = true,
+                Effect::Change => self.changed(),
                 // Only real evidence opens another cycle, so a model that
                 // keeps editing without a check hears this once.
+                // A command in the background has only started.
+                Effect::Run if super::tasks::detached(args) => {
+                    self.checks.extend(task.map(str::to_owned));
+                }
                 Effect::Run => {
                     self.unchecked = false;
                     self.reminded = false;
@@ -183,5 +206,62 @@ impl Driver {
         let progress = Progress::read(items, self.session.run(), Some(guards));
         Ok((progress.unchecked && !progress.reminded)
             .then(|| reminder(CHECK, CHECK_TEXT.to_owned())))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_check_in_the_background_counts_once_it_has_finished() {
+        let guards = WorkGuards {
+            edits: |tool| tool == "edit",
+            runs: |tool| tool == "shell",
+            verify: true,
+        };
+        let mut progress = Progress::default();
+        const TEST: &str = r#"{"command":"cargo test","background":true}"#;
+        const TOUCH: &str = r#"{"command":"touch a.rs","background":true}"#;
+        for (tool, args, text, unchecked) in [
+            ("edit", "{}", "", true),
+            ("shell", TEST, "Started task-3 in the background.", true),
+            (
+                "task_output",
+                "{}",
+                "task-3 shell `cargo test` is running for 4 s.",
+                true,
+            ),
+            (
+                "task_output",
+                "{}",
+                "task-3 shell `cargo test` failed after 9 s.",
+                true,
+            ),
+            (
+                "task_output",
+                "{}",
+                "task-3 shell `cargo test` finished after 9 s.\nok",
+                false,
+            ),
+            // A change is no check, and an old check says nothing about it.
+            ("shell", TOUCH, "Started task-5 in the background.", true),
+            (
+                "task_output",
+                "{}",
+                "task-5 shell `touch a.rs` finished after 0 s.",
+                true,
+            ),
+            (
+                "task_output",
+                "{}",
+                "task-3 shell `cargo test` finished after 9 s.\nok",
+                true,
+            ),
+            ("shell", r#"{"command":"cargo test"}"#, "ok", false),
+        ] {
+            progress.settled((tool, args, text), Outcome::Done, Some(&guards));
+            assert_eq!(progress.unchecked, unchecked, "{tool} {text}");
+        }
     }
 }

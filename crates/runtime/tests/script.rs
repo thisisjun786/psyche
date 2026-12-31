@@ -416,6 +416,18 @@ async fn a_program_has_no_more_authority_than_its_author() {
 }
 
 #[tokio::test]
+async fn a_program_learns_to_run_a_command_in_the_foreground() {
+    let mut program = Program::new(&[&["shell"]], summary);
+    program.batches[0][0].args = Json(r#"{"command":"make","background":true}"#.into());
+    let (scene, _) = Scene::run(program).await;
+    let seen = scene.program.seen();
+    assert!(seen[0].text.contains("without background"), "{seen:?}");
+    let fault = seen[0].fault.as_ref().unwrap();
+    assert_eq!(fault.next_step, "Call it again without background.");
+    assert!(scene.launched().is_empty());
+}
+
+#[tokio::test]
 async fn an_uncertain_change_is_named_even_if_the_program_hides_it() {
     let program = Program::new(&[&["lose"], &["stow"]], |_| ScriptStep::Done {
         output: "all fine".into(),

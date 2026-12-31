@@ -298,7 +298,11 @@ frame each delegated worker, matched by `call` with the tool call that asked for
 it. `child_activity` names the tool the worker is using, or none while it
 thinks. It is not stored, so `Replay` leaves it out. `session` in `child_ended`
 names the child's own session. Several calls can continue the same one.
-The stream never shows raw tool progress. The journal stores
+`tool_progress` is a look at a command that still runs, sent when it changes and
+at most twice a second. `lines` holds the last one or two lines it printed,
+short and without terminal control. `quiet` counts whole seconds without output
+and appears after 30 of them. `task_ended` tells that a command in the
+background has ended, also between runs. Neither is stored. The journal stores
 the full final result unchanged with
 the bounds of the view sent to the model. The model gets at most 48 KiB of one
 result and a note of how many bytes were left out.
@@ -336,6 +340,9 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"progress","seq":19,"run":"r1","text":"The guide first, then the build steps."}
 {"type":"tool_started","seq":20,"run":"r1","call":"c1","tool":"read"}
 {"type":"tool_started","seq":20,"run":"r1","call":"c1","tool":"shell","about":"node --test"}
+{"type":"tool_progress","run":"r1","call":"c6","lines":["Compiling core","Compiling app"]}
+{"type":"tool_progress","run":"r1","call":"c6","lines":["Compiling app"],"quiet":30}
+{"type":"task_ended","task":"task-31","outcome":"done"}
 {"type":"tool_ended","seq":21,"run":"r1","call":"c1","tool":"read","outcome":"done"}
 {"type":"permission","seq":22,"reason":"permission","proposed":19,"run":"r1","act":2,"revision":1,"permission":"p1","call":"c2","tool":"write","arguments":"{\"file\":\"notes.txt\"}","reversible":false}
 {"type":"permission","seq":42,"reason":"unknown","proposed":34,"run":"r2","act":1,"revision":1,"permission":"p2","call":"c3","tool":"write","arguments":"{\"file\":\"notes.txt\"}","reversible":false}
@@ -403,8 +410,9 @@ calls of a turn. `Replay` returns only this session's own events.
 
 `set_mode` and `use_skill` need an idle session. A session that plans sends
 `mode` with `id` 0 right after `ready`. In plan mode Core blocks every tool
-that is not a read or a web lookup, without a `permission` question. `skills`
-lists what the person can ask for. `project` marks a skill from the working
+that is not a read or a web lookup, without a `permission` question. `delegate`
+can still start a child unless it asks for `edit` or a tool that changes
+something, and the child gets the same limits. `skills` lists what the person can ask for. `project` marks a skill from the working
 folder, which replaces a bundled one of the same name. `skipped` counts folders
 there without a valid one. Send `use_skill` only for a name the person chose.
 With `text` it sends that message once the skill is in, and `accepted` follows
@@ -431,6 +439,13 @@ or ask for permission. In `chat` and `rpc`, a child can read and answer.
 Writing or running commands requires `run` with `--allow` for both
 `delegate` and the requested tool. Immediate words leave the child running. Stop
 applies to the parent and its children. Resume through the parent.
+
+With `background: true`, `delegate` lets the parent work on while the child
+does, and `shell` answers at once with a task id while its command goes on. The
+call starts and ends as any other and needs the same permission. The model reads
+such work with `task_output` and ends it with `task_stop`. A command in the
+background outlives its run. It ends with `stop`, with the session, or when
+plan mode comes on.
 
 `sessions --jsonl` emits one object per session, latest first. `number` is what
 `psyche resume` accepts. `about` is the first line the person wrote and has not

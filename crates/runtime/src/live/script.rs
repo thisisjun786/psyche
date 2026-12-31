@@ -143,6 +143,9 @@ impl Told<'_> {
                 "needs_approval",
                 "End the program and make this call directly.",
             ),
+            Outcome::Blocked if call.text == tasks::STRANDED => {
+                fault("invalid_arguments", "Call it again without background.")
+            }
             Outcome::Blocked => fault("refused", "Do not repeat it. Go on without this call."),
             // Nobody saw it end. A read can simply be repeated.
             Outcome::Unknown | Outcome::Cut if call.kind == Kind::Read => Fault {

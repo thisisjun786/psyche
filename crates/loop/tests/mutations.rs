@@ -186,7 +186,7 @@ const MUTATIONS: [(&str, &str, usize, &str); 20] = [
         "lost a human answer",
     ),
     (
-        "if self.retry || self.outstanding() {",
+        "if self.retry || self.held() {",
         "if self.retry {",
         OUTWARD,
         "prepared while waiting",

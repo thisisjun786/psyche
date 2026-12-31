@@ -22,14 +22,14 @@ The packages carry their public names and version `0.0.1-alpha.1`. Nothing is on
 
 ## Engines
 
-The names are those of [Brand v1.1](../decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names). Code, commands and settings still use the old name in the third column until the rename lands. The folders are current.
+The names are those of [Brand v1.1](../decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names). The third column is the name that code, commands and settings use now. The folders are current.
 
 | Part | Name | In code today | What runs today |
 | --- | --- | --- | --- |
 | Pieria, the host | **Icarus** | Icarus | Runs sessions, model calls, tools, compaction and child sessions. |
 | Moirai, the agent engines | **Lachesis** | Pieria | Compiles product definitions into instructions and supplies context to Icarus. |
 | Moirai, the agent engines | **Atropos** | Moirai | Records and recalls memories, tracks sources and ranks evidence in `crates/cognition/src/mind/` and `crates/cognition/src/moirai/`. |
-| Moirai, the agent engines | **Clotho** | Cradle | Runs daily life and drawing through `crates/world/src/life/` and `crates/world/src/draw/`. |
+| Moirai, the agent engines | **Clotho** | Clotho, and Cradle in stored records and files | Runs separate spaces under one kernel in `crates/world/src/space/`, among them daily life and drawing through `crates/world/src/life/` and `crates/world/src/draw/`. |
 | Gaia, the foundation engines | **Mnemosyne** | Mnemosyne | Owns every database table and migration, including those of products, with backup, restore, withdrawal, the bundled PostgreSQL build and large files. |
 | Gaia, the foundation engines | **Larnax** | Larnax | Selects reviewed methods and pins a version for each run. Hosts supply the tools and verify results. |
 | Gaia, the foundation engines | **RIYA** | RIYA | The [built-in gateway](../../model-gateway/README.md) in `psys-model` calls OpenAI-compatible providers and signed-in subscriptions. `psys-model-relay` lends them to worker computers. The mock server supplies scripted replies for tests. |
@@ -89,7 +89,7 @@ Code that only the runtime uses is a module of `psys-runtime`. Two small package
 | `psys-mind-cli` | [`crates/mind-cli/`](../../crates/mind-cli/README.md) | Atropos | AGPL-3.0-only | The `psyche-mind` command for working with a local memory ledger |
 | `psys-recall-pg` | [`crates/recall-pg/`](../../crates/recall-pg/README.md) | Atropos, Mnemosyne | AGPL-3.0-only | PostgreSQL and pgvector recall store for Atropos |
 | `psys-embed` | [`crates/embed/`](../../crates/embed/README.md) | Atropos | AGPL-3.0-only | Embedding client for recall indexing |
-| `psys-world` | [`crates/world/`](../../crates/world/README.md) | Clotho | AGPL-3.0-only | Clotho simulation and drawing worker |
+| `psys-world` | [`crates/world/`](../../crates/world/README.md) | Clotho | AGPL-3.0-only | Clotho kernel for spaces, rooms, simulation and drawing worker |
 | `psys-storage` | [`crates/storage/`](../../crates/storage/README.md) | Mnemosyne | AGPL-3.0-only | Mnemosyne storage and recovery |
 | `psys-seat-pg` | [`crates/seat-pg/`](../../crates/seat-pg/README.md) | Mnemosyne | AGPL-3.0-only | PostgreSQL session storage and commit Outlets |
 | `psys-method` | [`crates/method/`](../../crates/method/README.md) | Larnax | AGPL-3.0-only | Larnax method selection, package review, kit checks and the design map |
@@ -109,7 +109,7 @@ These parts predate the current engines. Each still reads stored data or serves 
 
 The code today follows [0005](../decisions/0005-psyche-proposes-core-commits.md). A shared event belongs to the world engine (Clotho). The cognition engine (Atropos) interprets an agent's permitted observations and holds what they mean to it, including affection, friendship and tastes. The core checks access and provenance, commits each record and passes events on. Storage (Mnemosyne) preserves the resulting data. Stopping simulation leaves identity and work available.
 
-[0012](../decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md) sets where these records go next. The names and boundaries are final. None of it is built yet.
+[0012](../decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md) sets where these records go next. The names and boundaries are final. The kernel for spaces, its first room and the `Voices` port are built. The rest is not.
 
 | Engine | Records it will own |
 | --- | --- |

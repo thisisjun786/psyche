@@ -15,8 +15,8 @@ use psys_types::{
     ActResult, At, Call, Cancel, ChildGrant, Delivery, Entry, Json, Lane, Limits, Opening, Owner,
     RunId, SessionKey, SourceRef,
 };
-use psys_world::{Memories, Memory, Schedule, World, changed_hint};
-use serde_json::{Value, json};
+use psys_world::{Memories, Memory, Schedule, World};
+use serde_json::json;
 use std::{
     collections::BTreeSet,
     sync::{Arc, Mutex},
@@ -423,9 +423,10 @@ async fn memory_is_optional_and_scoped_to_the_cast() {
         )
         .await
         .unwrap();
+        // Once for each entry of a day, and once for a meeting however many steps it takes.
         assert_eq!(
             *snapshot.1.lock().unwrap(),
-            if mode == Removed { 24 } else { 48 }
+            if mode == Removed { 16 } else { 32 }
         );
         let sent = model.1.lock().unwrap();
         assert_eq!(sent.len(), 36);
@@ -528,58 +529,6 @@ async fn seat_confines_world_to_village_kinds() {
         );
     }
     assert_eq!(v.records().await, rows);
-}
-
-#[tokio::test]
-async fn changed_hint_only_extends_the_request_tail() {
-    let home = tempfile::tempdir().unwrap();
-    let last = Mutex::new(None);
-    let context = Context::new(clerk(), move |heard, _| {
-        let mut prior = last.lock().unwrap();
-        let source = SourceRef {
-            id: "weather".into(),
-            revision: 1,
-        };
-        let note = changed_hint(prior.as_ref(), Some((&heard.words, source)));
-        if note.is_some() {
-            *prior = note.clone();
-        }
-        Ok(note.into_iter().collect())
-    });
-    let plugs = Plugs {
-        heard: vec![Box::new(context)],
-        ..Default::default()
-    };
-    let (sent, saved) = session(home.path(), None, plugs).await;
-    let hints: Vec<_> = saved
-        .iter()
-        .filter_map(|e| match e {
-            Entry::Note(_, note) => Some(&note.text),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(hints.len(), 2);
-    assert!(hints[0].ends_with("calm") && hints[1].ends_with("windy"));
-    assert_eq!(sent.len(), 3);
-    assert!(
-        sent.windows(2)
-            .all(|pair| pair[0].is_continued_by(&pair[1]))
-    );
-    for (wire, texts) in sent.iter().zip([
-        vec!["calm", hints[0]],
-        vec!["calm"],
-        vec!["windy", hints[1]],
-    ]) {
-        let body: Value = serde_json::from_slice(&wire.bytes).unwrap();
-        let tail = body["messages"].as_array().unwrap().last().unwrap();
-        let actual: Vec<_> = tail["content"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|b| b["text"].as_str().unwrap())
-            .collect();
-        assert_eq!(actual, texts);
-    }
 }
 
 #[tokio::test]

@@ -584,7 +584,7 @@ pub struct PieriaView {
 /// The world the agent lives in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CradleView {
+pub struct ClothoView {
     pub state: EngineState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -794,7 +794,7 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pieria: Option<Box<PieriaView>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        cradle: Option<Box<CradleView>>,
+        cradle: Option<Box<ClothoView>>,
     },
     History {
         id: u64,

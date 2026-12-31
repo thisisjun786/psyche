@@ -45,7 +45,7 @@ fn marked(text: &str) -> String {
 
 /// Mark once, before the note is recorded. Replay then needs no special case,
 /// and notes from other engines and folder guides stay as they were written.
-pub(super) fn background(note: Note) -> Note {
+pub(crate) fn background(note: Note) -> Note {
     Note {
         text: marked(&note.text),
         ..note

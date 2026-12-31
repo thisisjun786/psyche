@@ -12,7 +12,7 @@ use crate::{
 };
 use psys_outlets::{
     At, BoxFuture, Json, Owner,
-    commit::{Commit, Proposal, Step, StepKey},
+    commit::{Commit, Proposal, Record, Step, StepKey},
     outlets::{Note, SourceRef},
     run::{Asked, CallProfile, Private, Todo, Worker, WorkerError},
 };
@@ -558,6 +558,31 @@ fn told(ended: &Finished) -> Ended {
         record: source(ended.record),
         what: ended.what.clone(),
         spoke: ended.spoke.iter().map(spoke).collect(),
+    }
+}
+
+impl Ended {
+    /// The end of a talk in a village as its record tells it, or `None` for any other record.
+    /// Whoever keeps the voices can read back what it was told before a restart.
+    #[must_use]
+    pub fn of(record: &Record) -> Option<Self> {
+        let body = super::body(record).ok()??;
+        let (meeting, what, sides) = match body {
+            Body::Close(close) => (close.meeting, close.what, close.sides),
+            Body::Chat(chat) => (chat.meeting, chat.what, vec![]),
+            _ => return None,
+        };
+        let (a, b) = meeting.rsplit('/').next()?.split_once('+')?;
+        Some(told(&Finished {
+            agents: [a.to_owned(), b.to_owned()],
+            record: record.seq,
+            what,
+            spoke: sides
+                .into_iter()
+                .filter_map(|side| Some((side.agent, side.spoke?)))
+                .collect(),
+            meeting: meeting.clone(),
+        }))
     }
 }
 

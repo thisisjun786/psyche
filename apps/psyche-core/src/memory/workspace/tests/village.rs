@@ -3,7 +3,7 @@
 //! of it, over the real journal, seat, Moirai and world.
 use super::*;
 use crate::{
-    cradle::{Engine as World, Mindful, Recollection, Shift, worker},
+    clotho::{Engine as World, Recollection, Shift, worker},
     live::Wall,
 };
 use psys_model::Clock as _;
@@ -44,11 +44,11 @@ impl Bench {
         let (owner, engine) = opened.unwrap().unwrap();
         let engine = engine
             .with_meetings(CallProfile::new("strong", "high"))
-            .with_memories(memories.clone());
+            .with_memories(memories);
         let World::Living(living) = engine else {
             panic!("expected a living village");
         };
-        (owner, Mindful::new(*living, memories))
+        (owner, *living)
     }
 }
 

@@ -93,7 +93,7 @@ fn help_names_the_engines_and_explains_which_ones_are_selectable() {
         "Icarus",
         "Pieria",
         "Moirai",
-        "Cradle",
+        "Clotho",
         "Mnemosyne",
         "Larnax",
         "RIYA",
@@ -103,7 +103,7 @@ fn help_names_the_engines_and_explains_which_ones_are_selectable() {
     ] {
         assert!(help.contains(term), "missing {term}");
     }
-    assert!(help.contains("Select from pieria, moirai and cradle"));
+    assert!(help.contains("Select from pieria, moirai and clotho"));
     assert!(!help.contains("Disable all engines"));
 }
 

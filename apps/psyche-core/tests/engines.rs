@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#[path = "engines/cradle_memory.rs"]
-mod cradle_memory;
+#[path = "engines/clotho_memory.rs"]
+mod clotho_memory;
 #[path = "engines/product.rs"]
 mod product;
 #[path = "engines/project.rs"]
@@ -131,8 +131,18 @@ fn cradle_is_idle_without_characters_for_every_engine_combination() {
         let idle = get(&format!("idle-{i}"), cradle);
         std::fs::remove_dir_all(dir.path().join("sessions")).unwrap();
         check(&plain, pieria, moirai);
-        for field in ["instructions", "tools", "input"] {
+        for field in ["tools", "input"] {
             assert_eq!(plain[field], idle[field], "{cradle}: {field}");
+        }
+        // Only the setting that the product gives its village comes along.
+        let setting = |request: &Value| request["instructions"].to_string().contains("Courtyard");
+        assert_eq!(
+            (setting(&plain), setting(&idle)),
+            (false, pieria),
+            "{cradle}"
+        );
+        if !pieria {
+            assert_eq!(plain["instructions"], idle["instructions"], "{cradle}");
         }
     }
 }
@@ -159,7 +169,7 @@ fn invalid_active_world_stops_before_any_model_send() {
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
         assert!(gateway.requests().is_empty());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("Cradle is unavailable"));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Clotho is unavailable"));
     }
 }
 
@@ -212,7 +222,7 @@ fn an_impossible_active_village_stops_the_session() {
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
     assert!(gateway.requests().is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("Cradle is unavailable"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Clotho is unavailable"));
 }
 
 #[test]

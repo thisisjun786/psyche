@@ -10,9 +10,10 @@ supervision and withdrawal, so another core can use them too.
 This directory holds the commands, the terminal, T3 and the presets.
 
 Icarus runs the session. The `--engines` option selects Lachesis (instructions),
-Atropos (memory) and Clotho (daily life). Until the [v1.1 rename](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names) lands,
-commands, settings and screens call them `Pieria`, `Moirai` and `Cradle`, in lower case
-where you type them. The [module map](../../docs/development/modules.md)
+Atropos (memory) and Clotho (daily life). Until the [v1.1 rename](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names) is complete,
+commands, settings and screens still call the first two `Pieria` and `Moirai`. Clotho already
+goes by its name. `cradle` still selects it, and its files and records keep the name `Cradle`.
+Names are in lower case where you type them. The [module map](../../docs/development/modules.md)
 also covers Mnemosyne (storage), Larnax (methods) and RIYA (the model gateway).
 See the [licence](../../LICENSE).
 From the repository root, use the pinned Rust toolchain to install and
@@ -202,12 +203,14 @@ decision. In a folder without a map, nothing is added.
 
 The default is a [coding agent](coding/). `PSYCHE_PRESET=companion` starts the
 other [bundled product](preset/) with Moirai, one partner who weighs the
-past, decides what matters now and looks ahead. Ask Moirai for a tour of the
-Courtyard to explore the engines. That product's setting and its agent's
-expression of feelings are independent options in the opening instructions.
+past, decides what matters now and looks ahead. With Clotho selected, ask Moirai
+for a tour of the Courtyard to explore the engines. Without it, or with
+`PSYCHE_WORLD=off`, no word of the setting reaches the instructions, the notes or
+the screen. The setting and the agent's expression of feelings are independent
+options in the opening instructions.
 
 ```sh
-PSYCHE_PRESET=companion psyche chat --session tour "Show me the Courtyard."
+PSYCHE_PRESET=companion psyche chat --engines pieria,moirai,clotho --session tour "Show me the Courtyard."
 PSYCHE_PRESET=companion PSYCHE_WORLD=off psyche run "Read the meeting notes."
 PSYCHE_PRODUCT=crates/contract/example PSYCHE_AGENT=mara psyche run "Who are you?"
 ```
@@ -934,8 +937,8 @@ outward action must be checked before it can run again.
 
 ### Checking the project between turns
 
-In a coding session Clotho adapts to the project instead of simulating a
-world. When a turn ends and again when your next words arrive, it takes one
+In a coding session Psyche Core looks after the project folder. This belongs to no
+engine and does not depend on the village. When a turn ends and again when your next words arrive, it takes one
 short look at the working folder. If something changed in between, the model
 gets a brief private note: the branch, an unfinished merge or rebase, conflicts,
 staged, unstaged and untracked files, and what changed since its last turn. A
@@ -952,14 +955,13 @@ other programs, so filters and hooks of the repository do not run. The check
 is skipped for root, where that restriction does not hold, in a home
 directory and in a plain folder with more than 5,000 entries.
 
-The bundled products check the project by default. An engine selection
-without `cradle` leaves it out, and so does `PSYCHE_PROJECT_CHECK=off`. A product loaded
-through `PSYCHE_PRODUCT` gets it only with `PSYCHE_PROJECT_CHECK=on`. A
-session with an active world never has it.
+The bundled products check the project by default, whichever engines are
+selected and with or without a village. `PSYCHE_PROJECT_CHECK=off` leaves it out. A product
+loaded through `PSYCHE_PRODUCT` gets it only with `PSYCHE_PROJECT_CHECK=on`.
 
 ### Simulating a world
 
-The optional Clotho simulation is off by default. Select `--engines pieria,moirai,cradle` to
+The optional Clotho simulation is off by default. Select `--engines pieria,moirai,clotho` to
 include it. It stays idle without a plan. For a meeting, put a JSON
 array like this in `$PSYCHE_HOME/cradle.json`. The examples use dates in
 2030. Before trying them, replace `at` or the first `slots` value with
@@ -990,6 +992,10 @@ be strictly earlier than `close`. All times are Unix milliseconds.
    "agent":{"agent_id":"a","character":"Gardener","place":"garden","free":true,"stance":"curious"}}
 ]
 ```
+
+`character`, `voice` and `stance` in this file are how people start out. The core
+hands them to Clotho through its `Voices` port, together with how two people
+have come to speak to each other since. Clotho itself keeps no persona.
 
 A missing or repeated day name stops startup when Clotho is enabled.
 Correct the plan before resuming.
@@ -1068,6 +1074,51 @@ enabled, a trusted launcher can pair an original reaction with a meeting
 the agent witnessed. Only the shared account goes to Atropos for private
 interpretation. This still works with Clotho off. It never changes the
 meeting or grants permission to act.
+
+### Asking the advisory room
+
+`psyche advise` puts one real question before several members who hold different
+evidence. Each answers alone. Then the evidence is compared, and the result is
+printed as one JSON line. It is a proposal: it changes nothing, approves nothing
+and needs neither the village nor `--engines`. The decision stays with you.
+
+```json
+{
+  "id":"server-move","question":"Should we cancel the old contract this month?",
+  "members":[{"id":"cost","perspective":"Reads contracts."},{"id":"operations"}],
+  "evidence":[
+    {"id":"contract","text":"30 days written notice.","to":["cost"]},
+    {"id":"backup","text":"The restore was never tested.","to":["operations"]}
+  ]
+}
+```
+
+```sh
+psyche advise question.json
+psyche advise forget server-move-1a2b3c4d
+psyche advise pair apps/psyche-core/evaluation/advisory/cases.json --max-calls 100
+```
+
+`-` reads the question from standard input. `by` names a deadline in Unix
+milliseconds, which the members are told. Without `members` there are two. If no
+evidence has a `to`, it is dealt out among them. If everyone would see the same,
+the room declines and suggests one model instead. Each point cites its evidence, and
+`grounded` says whether the quote really stands there.
+
+Asking the same question again prints the earlier advice without another call. A run
+that was stopped goes on from its last record. `forget` takes the `matter` of the
+printed line and withdraws the question with everything made from it. Village
+events stay as they are. The room uses the `chat` model and the background budget.
+`PSYCHE_ADVISORY=off` switches it off and nothing else.
+
+`pair` takes a list of questions, each with an `expect` list of conditions that an
+answer has to mention. Every question goes through the room and then to the same
+model at the same effort by itself, which sees all of the evidence and improves its
+answer until it has cost at least as much. Cost is money where the provider reports it and tokens
+otherwise. Each line shows for both sides the missed conditions, the
+points without a found quote and what was spent. The last line adds them up. The three
+bundled [cases](evaluation/advisory/cases.json) are a pilot for the runner and no
+basis for a verdict. Nothing of a comparison is kept.
 
 ### Moving the world without a conversation
 

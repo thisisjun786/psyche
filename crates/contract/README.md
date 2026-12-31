@@ -13,7 +13,7 @@ when the product reads the folder again. The host applies those changes.
 | --- | --- |
 | `product.yaml` | `format` (`unstable-1`), `name`, `made_for` and optional `features` (`feelings`, `world`, `code_mode`), `schemas` and [`mcp_servers`](#external-tool-servers) |
 | `agents/<id>.yaml` | One `AgentEntry` with optional `name`, `specialty`, `voice`, `conduct`, `model`, `effort`, `timezone`, `color`, `domains`, `kits` and the procedure fields below |
-| `world.yaml` | A `Setting` with `setting` and optional `places` |
+| `world.yaml` | A `Setting` with `setting` and optional `places`. Psyche Core shows it only while the `world` feature is on and Clotho is selected |
 | [texts/every-agent.md](example/texts/every-agent.md) | Instructions for every agent of the product |
 | [texts/app-words.md](example/texts/app-words.md) | One line of names the product uses on screen |
 | [methods](example/methods/) | Optional `skills`, `kits` and `scenarios` folders. The reader returns their paths and leaves their contents alone. |

@@ -263,6 +263,15 @@ impl Tiers {
         self.host(Task::World, calls::WORLD, &kinds)
     }
 
+    /// Work deserves the model of the conversation, on its connection. The calls still count as
+    /// background work, so they have its allowance and end where it ends.
+    pub fn advisory(&self, model: &str) -> Arc<PrivateHost> {
+        let gateway = self.connections.get(&self.plan.chat);
+        let model = gateway.metered(self.budget.clone(), Task::World, model);
+        let host = PrivateHost::recording(Arc::new(model), calls::WORLD, self.receipts.clone());
+        Arc::new(host)
+    }
+
     fn host(&self, task: Task, max_output: u32, kinds: &[CallKind]) -> Arc<PrivateHost> {
         let host = PrivateHost::recording(
             self.metered(task, &self.plan.background),

@@ -1,23 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the person told the agent, brought along into the village. Moirai keeps it. Here is
-//! only the snapshot that the next step may use, so turning either engine off ends it.
+//! only the snapshot that the next scene may use, so turning either engine off ends it.
 use super::Shift;
 use psys_cognition::mind::{
     claim::Moment,
     engine::{Engine as Mind, Personal},
 };
 use psys_model::Clock as _;
-use psys_outlets::{
-    At, BoxFuture, Owner,
-    commit::{Proposal, Step},
-    outlets::Cx,
-    run::{Asked, Private, Todo, Worker, WorkerError},
-};
+use psys_outlets::{At, BoxFuture, Owner, outlets::Cx, run::WorkerError};
 use psys_types::Cancel;
 use psys_world::{Memories, Memory};
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// A step waits this long at most for new memories.
+/// A scene waits this long at most for new memories.
 const REFRESH_MS: u64 = 3_000;
 /// The first look in a process may have to read every conversation.
 const OPEN_MS: u64 = 60_000;
@@ -39,8 +34,8 @@ impl Recollection {
         }
     }
 
-    /// Reads the memories anew before a step chooses. If that fails or takes too long, the
-    /// step goes on without any: an old snapshot could hold what was corrected since.
+    /// Reads the memories anew before a scene begins. If that fails or takes too long, the
+    /// scene goes on without any: an old snapshot could hold what was corrected since.
     pub(crate) async fn refresh(&self, cancel: &Cancel) {
         self.read(cancel, REFRESH_MS).await;
     }
@@ -90,45 +85,20 @@ impl Memories for Recollection {
     }
 }
 
-/// A world whose memories are read anew before each choice.
-pub(crate) struct Mindful<W>(W, Option<Arc<Recollection>>);
+/// The same, read anew whenever a scene asks. A scene asks once, when it begins.
+pub(crate) struct Fresh(pub Arc<Recollection>);
 
-impl<W> Mindful<W> {
-    pub(crate) fn new(world: W, memories: Option<Arc<Recollection>>) -> Self {
-        Self(world, memories)
-    }
-}
-
-impl<W: Worker> Worker for Mindful<W> {
-    fn name(&self) -> &str {
-        self.0.name()
-    }
-    fn next<'a>(
+impl Memories for Fresh {
+    fn recall<'a>(
         &'a self,
-        owner: &'a Owner,
-        now: At,
-    ) -> BoxFuture<'a, Result<Option<Todo>, WorkerError>> {
+        character: &'a Owner,
+        at: At,
+    ) -> BoxFuture<'a, Result<Option<Memory>, WorkerError>> {
         Box::pin(async move {
-            if let Some(memories) = &self.1 {
-                memories.refresh(&Cancel::default()).await;
+            if *character == self.0.owner {
+                self.0.refresh(&Cancel::default()).await;
             }
-            self.0.next(owner, now).await
+            self.0.recall(character, at).await
         })
-    }
-    fn wake_at<'a>(
-        &'a self,
-        owner: &'a Owner,
-        now: At,
-    ) -> BoxFuture<'a, Result<Option<At>, WorkerError>> {
-        self.0.wake_at(owner, now)
-    }
-    fn read(&self, step: &Step, asked: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {
-        self.0.read(step, asked)
-    }
-    fn shorter(&self, step: &Step, asked: &Private) -> Option<Private> {
-        self.0.shorter(step, asked)
-    }
-    fn give_up(&self, step: &Step) -> Vec<Proposal> {
-        self.0.give_up(step)
     }
 }

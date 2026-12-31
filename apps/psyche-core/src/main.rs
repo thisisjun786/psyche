@@ -142,6 +142,11 @@ fn start() -> Result<Exit, Failure> {
             &mut io::stdout().lock(),
         );
     }
+    if args.first().is_some_and(|first| first == "advise") {
+        connected()?;
+        let (mut input, mut out) = (io::stdin().lock(), io::stdout().lock());
+        return psys::live::advise::execute(&args, &mut input, &mut out);
+    }
     if args.first().is_some_and(|first| first == "telegram") {
         connected()?;
         return psys::telegram::execute(&args);

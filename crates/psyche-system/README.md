@@ -24,7 +24,7 @@ psyche-system = "=0.0.1-alpha.1"
 | `riya` | `psys-model` | **RIYA** carries model calls to the provider and account the core chose |
 
 The modules `pieria` and `moirai` keep the old names of Lachesis and Atropos, and
-`cradle` stays as an alias of `clotho`, until the [v1.1 rename](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names) lands.
+`cradle` stays as an alias of `clotho` until the [v1.1 rename](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names) lands.
 
 Each module is the whole package under a shorter name, so its own guide applies.
 Depend on a single `psys-*` package instead when you need only that part. Worker

@@ -10,7 +10,7 @@ use psys::lines::{
     COMPACT_LINE, display, mode_line, model_line, skill_added, skill_lines, task_line,
 };
 use psys::protocol::{
-    CradleView, Event, ModelRoute, MoiraiView, Outcome, PieriaView, Request, Role, SkillView,
+    ClothoView, Event, ModelRoute, MoiraiView, Outcome, PieriaView, Request, Role, SkillView,
     Tally, VisibleMessage, When, WorkMode,
 };
 use std::{collections::VecDeque, io, time::Duration};
@@ -66,7 +66,7 @@ pub struct Engines {
     pub advisory: Option<String>,
     pub moirai: Option<Box<MoiraiView>>,
     pub pieria: Option<Box<PieriaView>>,
-    pub cradle: Option<Box<CradleView>>,
+    pub cradle: Option<Box<ClothoView>>,
 }
 
 /// A message that waits for the end of the work before it.

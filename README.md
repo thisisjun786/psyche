@@ -52,7 +52,7 @@ Psyche has three parts. **Pieria** is the host, **Moirai** groups the agent engi
 
 <sub>*RIYA stands for Routing Intelligence, Yielding Access.*</sub>
 
-The names are new. Commands, settings and code still say `cradle` for Clotho, `pieria` for Lachesis and `moirai` for Atropos until they are [renamed together](docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names).
+The names are new. Commands, settings and code already say `clotho`, and only stored records and files still say `cradle` (Cradle). They still say `pieria` for Lachesis and `moirai` for Atropos until those are [renamed](docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names).
 
 Each product has one core. It decides who the agent is, which engines to use, what to allow, what to keep as fact and what to show on screen. The **Core Slot** is the contract for connecting those parts. You will be able to replace Psyche Core with your own core without changing the engines.
 
@@ -84,7 +84,7 @@ Psyche keeps a session going, and joining several computers is its job too. One 
 | **Icarus** | Runs as Rust crates. [`crates/runtime/`](crates/runtime/README.md) drives conversations and engine work, with the loop, the journal, permissions, model calls and tools in crates beside it. |
 | **Lachesis** (was Pieria) | [`crates/behavior/`](crates/behavior/README.md) compiles product definitions into instructions and supplies context through Icarus Outlets. |
 | **Atropos** (was Moirai) | [`crates/cognition/`](crates/cognition/README.md) learns from ended conversations and recalls in later ones, as a Plug and a worker for Icarus. It also holds the ontology rules and the packing of memories. |
-| **Clotho** (was Cradle) | [`crates/world/`](crates/world/README.md) moves meetings and days of characters forward, as a worker for Icarus. |
+| **Clotho** (was Cradle) | [`crates/world/`](crates/world/README.md) runs separate spaces, from the days of characters to a room that weighs evidence, as workers for Icarus. |
 | **Mnemosyne** | [`crates/storage/`](crates/storage/README.md) holds recovery code, the database schema, migrations, large file store and the [build for the bundled PostgreSQL server](crates/storage/postgres/server/README.md) |
 | **Larnax** | [`crates/method/`](crates/method/README.md) selects reviewed methods and pins the chosen version for a run. |
 | **RIYA** | The [built-in gateway](model-gateway/README.md) calls providers and signed-in subscriptions directly. Turn it on with `PSYCHE_GATEWAY`. The default, `external`, sends OpenAI Responses or Anthropic Messages requests to the endpoint you set. |

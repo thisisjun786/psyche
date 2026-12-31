@@ -44,7 +44,9 @@ It returns a whole Core or a `Refused`. There is no reduced arrangement.
 4. Send what is due through `psys_outlets::delivery`. Schedules and promises go
    out as they are. Only a check-in is judged. Check `rhythm().allows(reason)`
    before an engine speaks first for another reason.
-5. Commit `opened(space)` once for each new space.
+5. Commit `opened(space)` for each new space, and again when the declaration has
+   changed its `withdrawal`. Events have to follow the last one. A space never
+   changes its `reality`, and the ID of a forgotten one stays taken.
 
 ## Leave a detail out
 

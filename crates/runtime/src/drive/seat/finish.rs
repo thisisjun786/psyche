@@ -91,11 +91,10 @@ impl DriverSeat for FileSeat {
                         let row = state.records.iter().find(|row| row.seq == seq);
                         row.map(|row| row.work.engine.clone())
                     };
-                    let opened = state.records.iter().find(|row| {
-                        row.kind == canon::OPENED
-                            && !row.body.is_empty()
-                            && row.work.belongs_to(&step.engine, &step.owner)
+                    let opened = state.records.iter().filter(|row| {
+                        row.kind == canon::OPENED && row.work.belongs_to(&step.engine, &step.owner)
                     });
+                    let opened = opened.max_by_key(|row| (!row.body.is_empty(), row.seq));
                     let opened = opened.map(|row| row.body.as_str());
                     if let Err(reason) = canon::admit(step, &proposals, engine_of, opened) {
                         return Ok(Committed::Refused(reason));

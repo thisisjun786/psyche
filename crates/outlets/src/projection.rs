@@ -231,12 +231,14 @@ impl Touch {
             }
             Event::Contact(_) => before.cloned().unwrap_or_else(|| Value::from(at)),
             Event::LifeSetting(life) => life.setting,
-            // The first opening fixes what the space is.
-            Event::SpaceOpened(space) => before.cloned().unwrap_or_else(|| {
-                row(SpaceRow {
-                    reality: space.reality,
-                    withdrawal: space.withdrawal,
-                })
+            // The first opening fixes what the space is. A later one may only
+            // change the policy.
+            Event::SpaceOpened(space) => row(SpaceRow {
+                reality: match before {
+                    Some(old) => parse::<SpaceRow>(old)?.reality,
+                    None => space.reality,
+                },
+                withdrawal: space.withdrawal,
             }),
             Event::SpaceEvent(event) => row(EventRow {
                 reality: event.reality,

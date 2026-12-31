@@ -42,6 +42,7 @@ OWNERS: tuple[tuple[str, str | None], ...] = (
     ("crates/cognition/", "atropos"),
     ("crates/embed/", "atropos"),
     ("crates/mind-cli/", "atropos"),
+    ("apps/psyche-core/src/hygiene", "atropos"),
     ("apps/psyche-core/src/memory", "atropos"),
     ("apps/psyche-core/src/recall", "atropos"),
     ("crates/behavior/", "lachesis"),

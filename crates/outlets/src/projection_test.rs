@@ -387,5 +387,38 @@ pub fn admitted(b: &impl Bench) -> Vec<&'static str> {
             out.push(name);
         }
     }
+
+    // The policy may change, and events follow the last one.
+    let summary = Event::SpaceEvent(SpaceEvent {
+        reality: Reality::Fiction,
+        withdrawal: Withdrawal::RemoveDerived,
+        text: "A summary of the fair".into(),
+        basis: vec![],
+    });
+    let strict = Event::SpaceOpened(SpaceOpened {
+        reality: Reality::Fiction,
+        withdrawal: Withdrawal::RemoveDerived,
+    });
+    let rows = vec![strict.proposal(At(3)), summary.proposal(At(3))];
+    let Committed::Written(last) = write(b, "clotho", &village, "policy", rows) else {
+        panic!("a new policy is refused")
+    };
+    let heron = heron.proposal(At(4));
+    if write(b, "clotho", &village, "old", vec![heron]) != Committed::Refused(Invalid) {
+        out.push("an event of the former policy");
+    }
+    // Without any opening left, nobody can tell what the space was.
+    let Committed::Written(openings) = begun else {
+        unreachable!("checked above")
+    };
+    for seq in openings.into_iter().chain(last) {
+        b.withdraw(&format!("record:{seq}"));
+    }
+    for (name, event) in [("as fiction", &fiction), ("as real", &real)] {
+        let rows = vec![event.proposal(At(5))];
+        if write(b, "clotho", &village, name, rows) != Committed::Refused(NotAllowed) {
+            out.push("a forgotten space opened again");
+        }
+    }
     out
 }

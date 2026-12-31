@@ -354,12 +354,15 @@ impl Event {
 
 /// The kind of the record that creates a space.
 pub const OPENED: &str = "clotho_space_opened";
+/// How the kind of every record begins that needs to know its space.
+pub const SPACE: &str = "clotho_space_";
 
 /// Every seat calls this before it writes. It refuses a record that a
 /// projection could not read or that sits in another scope, a rule that would
 /// vanish with the talk behind it, and a record in another engine's name.
 /// `engine_of` names the engine of a record number. `opened` is the body of the
-/// first [`OPENED`] record that still stands in this stream.
+/// last [`OPENED`] record of this stream that still stands, or an empty text if
+/// all of them were withdrawn.
 ///
 /// # Errors
 /// The refusal for the whole batch.
@@ -370,12 +373,16 @@ pub fn admit(
     opened: Option<&str>,
 ) -> Result<(), Refusal> {
     let engine = EngineId::of(&step.engine);
-    let mut space = opened
-        .map(|body| match Event::read(OPENED, &Json(body.into())) {
-            Some(Ok(Event::SpaceOpened(space))) => Ok(space),
-            _ => Err(Refusal::Invalid),
-        })
-        .transpose()?;
+    let in_space = |proposal: &Proposal| proposal.kind.starts_with(SPACE);
+    let mut space = None;
+    if let Some(body) = opened.filter(|_| proposals.iter().any(in_space)) {
+        // Events can outlive a withdrawn opening, and nobody knows any more
+        // whether they were real. The ID stays taken.
+        let Some(Ok(Event::SpaceOpened(last))) = Event::read(OPENED, &Json(body.into())) else {
+            return Err(Refusal::NotAllowed);
+        };
+        space = Some(last);
+    }
     for proposal in proposals {
         if let Some(event) = Event::read(&proposal.kind, &proposal.body) {
             let event = event.map_err(|_| Refusal::Invalid)?;
@@ -386,12 +393,13 @@ pub fn admit(
             if !fits || !event.valid() {
                 return Err(Refusal::Invalid);
             }
-            // What a space is stays fixed, and its events are of the same kind.
+            // A space stays real or fiction. Opening it again can change its
+            // withdrawal policy for later events, which have to follow it.
             match (&event, space) {
-                (Event::SpaceOpened(new), None) => space = Some(*new),
-                (Event::SpaceOpened(new), Some(old)) if *new != old => {
+                (Event::SpaceOpened(new), Some(old)) if new.reality != old.reality => {
                     return Err(Refusal::NotAllowed);
                 }
+                (Event::SpaceOpened(new), _) => space = Some(*new),
                 (Event::SpaceEvent(_), None) => return Err(Refusal::Invalid),
                 (Event::SpaceEvent(event), Some(space))
                     if (event.reality, event.withdrawal) != (space.reality, space.withdrawal) =>

@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One RPC process serves one session. Only the core can accept messages or decisions.
-use crate::{approval::Question, transcript::Transcript};
+use crate::{
+    approval::Question,
+    transcript::{Entry, Transcript},
+};
 use crossterm::event::KeyCode;
-use psys::lines::{mode_line, skill_added, skill_lines};
-use psys::protocol::{Event, Request, Role, When, WorkMode};
+use psys::lines::{COMPACT_LINE, display, mode_line, model_line, skill_added, skill_lines};
+use psys::protocol::{Event, Request, Role, SkillView, VisibleMessage, When, WorkMode};
 use std::{collections::VecDeque, io};
 
 struct Pending {
@@ -15,15 +18,37 @@ struct Pending {
     sent: Option<u64>,
 }
 
+/// What follows once the core has closed the session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Next {
+    Exit,
+    New,
+    Open(String),
+    /// Copy the closed session and open the copy.
+    Fork(Option<String>),
+}
+
 #[derive(Default)]
 pub enum Close {
     #[default]
     Idle,
     Pending {
         id: u64,
-        next: Option<String>,
+        next: Next,
     },
-    Confirmed(Option<String>),
+    Confirmed(Next),
+}
+
+/// How to show the answer to a command the person typed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reply {
+    Status,
+    Model,
+    History,
+    /// In the words of the line client.
+    Whole,
+    /// Keep the list of skills for the menu and print nothing.
+    Skills,
 }
 
 #[derive(Default)]
@@ -37,6 +62,11 @@ pub struct Session {
     pub refresh: bool,
     /// Core holds the mode. This only shows it.
     pub planning: bool,
+    /// For the menu. `None` until it first needs them.
+    pub skills: Option<Vec<SkillView>>,
+    /// Whether anyone spoke, so there is something to return to.
+    pub spoken: bool,
+    asked: Vec<(u64, Reply)>,
     history: Option<u64>,
     sending: Option<(u64, String)>,
     next: u64,
@@ -90,8 +120,36 @@ impl Session {
         Some(request)
     }
 
-    /// `/plan`, `/skills`, `/skill`, `/map` and the doors, read as in the line
-    /// client. Core refuses a change while a run is active.
+    /// Load the skill names for the menu, once.
+    pub fn learn_skills(&mut self) -> Option<Request> {
+        if self.skills.is_some() || self.waiting() {
+            return None;
+        }
+        self.skills = Some(vec![]);
+        let id = self.id();
+        self.asked.push((id, Reply::Skills));
+        Some(Request::Skills { id })
+    }
+
+    /// Remember how to show the answer to a request that was just made.
+    pub fn show(&mut self, request: &Request, show: Reply) {
+        self.asked.push((request.id(), show));
+    }
+
+    fn shown(&mut self, id: u64) -> Option<Reply> {
+        let at = self.asked.iter().position(|(asked, _)| *asked == id)?;
+        Some(self.asked.swap_remove(at).1)
+    }
+
+    fn whole(&mut self, event: &Event) {
+        let mut text = Vec::new();
+        // Writing to memory cannot fail.
+        let _ = display(event, &mut text);
+        self.log.notice(String::from_utf8_lossy(&text).trim_end());
+    }
+
+    /// A command read as in the line client. Core refuses a change while a run
+    /// is active.
     pub fn workflow(&mut self, text: &str) -> Option<Request> {
         if self.waiting() || self.stopping.is_some() {
             return None;
@@ -118,7 +176,7 @@ impl Session {
         Some(request)
     }
 
-    pub fn request_close(&mut self, next: Option<String>) -> Option<Request> {
+    pub fn request_close(&mut self, next: Next) -> Option<Request> {
         if self.run.is_some() || self.stopping.is_some() || self.waiting() {
             return None;
         }
@@ -129,7 +187,7 @@ impl Session {
 
     pub fn stop_or_close(&mut self) -> Option<Request> {
         let Some(run) = self.run.clone() else {
-            return self.request_close(None);
+            return self.request_close(Next::Exit);
         };
         if !matches!(self.close, Close::Idle) || self.stopping.is_some() || self.name.is_empty() {
             return None;
@@ -188,6 +246,28 @@ impl Session {
         self.refresh = true;
     }
 
+    fn status(&mut self, model: String, effort: Option<String>) {
+        let state = match &self.run {
+            Some(_) => "working",
+            None => "idle",
+        };
+        let mode = if self.planning {
+            "plan, only reads and lookups run"
+        } else {
+            "default"
+        };
+        let pair = |name: &str, value: &str| Entry::Pair(name.into(), value.into());
+        let rows = vec![
+            Entry::Title("Status".into()),
+            pair("Session", &self.name),
+            pair("State", state),
+            pair("Mode", mode),
+            pair("Model", &model),
+            pair("Effort", effort.as_deref().unwrap_or("default")),
+        ];
+        self.log.sheet(rows);
+    }
+
     pub fn receive(&mut self, event: Event) -> io::Result<Option<Request>> {
         if self.name.is_empty() && !matches!(event, Event::Ready { version: 1, .. }) {
             return Err(io::Error::other("Expected Psyche Core JSONL v1 ready."));
@@ -208,15 +288,43 @@ impl Session {
             }
             Event::History { id, messages } if self.history == Some(id) => {
                 self.history = None;
+                self.spoken |= !messages.is_empty();
                 let mut history = Transcript::default();
                 for message in messages {
                     history.message(message.role, message.text);
                 }
                 self.log.prepend(history);
             }
-            Event::Status { run: Some(run), .. } => {
-                self.run.get_or_insert(run);
+            Event::History { id, messages } => {
+                if self.shown(id).is_some() {
+                    self.log.sheet(numbered(&messages));
+                }
             }
+            Event::Status {
+                id,
+                run,
+                model,
+                effort,
+            } => {
+                if let Some(run) = run {
+                    self.run.get_or_insert(run);
+                }
+                let model = model.unwrap_or_else(|| "unknown".into());
+                match self.shown(id) {
+                    Some(Reply::Status) => self.status(model, effort),
+                    Some(_) => self.log.notice(format!(
+                        "{} Change them with /model NAME and /effort LEVEL.",
+                        model_line(&model, effort.as_deref())
+                    )),
+                    None => (),
+                }
+            }
+            Event::ModelChanged { model, effort, .. } => {
+                self.log.notice(model_line(&model, effort.as_deref()));
+                self.usage = format!("{model}  -- tokens");
+            }
+            Event::CompactPlanned { .. } => self.log.notice(COMPACT_LINE),
+            Event::Shortened { .. } => self.log.notice("Earlier messages summarized."),
             Event::PrivacyNotice { id, scope } => {
                 // The composer contains the raw input. Never echo it into the transcript.
                 self.sending.take_if(|(n, _)| *n == id);
@@ -251,6 +359,7 @@ impl Session {
                 return Ok(Some(Request::History { id }));
             }
             Event::Accepted { id, run, .. } => {
+                self.spoken = true;
                 if let Some((_, text)) = self.sending.take_if(|(n, _)| *n == id) {
                     self.log.message(Role::User, text);
                 }
@@ -373,6 +482,11 @@ impl Session {
                     if self.stopping == Some(id) {
                         self.stopping = None;
                     }
+                    if self.shown(id) == Some(Reply::Skills) {
+                        // The menu asks again. `/skills` shows why it fails.
+                        self.skills = None;
+                        return Ok(None);
+                    }
                     self.sending.take_if(|(n, _)| *n == id);
                     self.queue.retain(|q| q.sent != Some(id));
                     if matches!(self.close, Close::Pending { id: pending, .. } if pending == id) {
@@ -386,16 +500,28 @@ impl Session {
                 self.log.notice(mode_line(mode));
             }
             Event::Skills {
-                skills, skipped, ..
+                id,
+                skills,
+                skipped,
             } => {
-                for line in skill_lines(&skills, skipped) {
-                    self.log.notice(line);
+                if self.shown(id) != Some(Reply::Skills) {
+                    for line in skill_lines(&skills, skipped) {
+                        self.log.notice(line);
+                    }
                 }
+                self.skills = Some(skills);
             }
             Event::SkillAdded { skill, project, .. } => {
                 self.log.notice(skill_added(&skill, project));
             }
             Event::Map { text, .. } => self.log.notice(text),
+            Event::Contacts { id, .. } | Event::Rules { id, .. } | Event::Undecided { id, .. }
+                if self.asked.iter().any(|(asked, _)| *asked == id) =>
+            {
+                self.shown(id);
+                self.whole(&event);
+            }
+            Event::DecisionQuestion { .. } => self.whole(&event),
             Event::Contacts { preference, .. } => {
                 if preference != psys::protocol::ContactPreference::Open {
                     self.log
@@ -410,13 +536,42 @@ impl Session {
                 if let Close::Pending { id: pending, next } = &mut self.close
                     && *pending == id
                 {
-                    self.close = Close::Confirmed(next.take());
+                    self.close = Close::Confirmed(next.clone());
                 }
             }
             _ => (),
         }
         Ok(None)
     }
+}
+
+/// One row per message, enough to choose a number for `/forget`.
+fn numbered(messages: &[VisibleMessage]) -> Vec<Entry> {
+    const MAX: usize = 200;
+    if messages.is_empty() {
+        return vec![Entry::Text("No messages yet.".into())];
+    }
+    let mut rows = vec![Entry::Title("Messages".into())];
+    for message in messages {
+        let who = match message.role {
+            Role::User => "you",
+            Role::Assistant => "answer",
+        };
+        let text = message.text.split_whitespace();
+        let mut text = text.collect::<Vec<_>>().join(" ");
+        if let Some((end, _)) = text.char_indices().nth(MAX) {
+            text.truncate(end);
+            text.push_str("...");
+        }
+        let number = message
+            .seq
+            .map_or_else(String::new, |seq| format!("{seq}  "));
+        rows.push(Entry::Pair(format!("{number}{who}"), text));
+    }
+    rows.push(Entry::Text(
+        "Withdraw one of yours with /forget and its number.".into(),
+    ));
+    rows
 }
 
 #[cfg(test)]

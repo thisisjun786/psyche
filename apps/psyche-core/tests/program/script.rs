@@ -491,6 +491,8 @@ impl Backend for Script {
             .unwrap()
             .iter()
             .map(|(id, trace)| Row {
+                folder: None,
+                about: None,
                 id: id.clone(),
                 title: trace.lock().unwrap().title.clone(),
                 started: 1,

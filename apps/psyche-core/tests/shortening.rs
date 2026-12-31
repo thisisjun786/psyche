@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod support;
 
+#[path = "stop_work/rpc.rs"]
+#[expect(dead_code)]
+mod rpc;
+
 use psys_types::Format;
+use rpc::Rpc;
 use serde_json::json;
 use support::Gateway;
 
@@ -265,4 +270,112 @@ fn local_recovery(failure: Option<&str>) {
             .to_string()
             .contains("Summarize the accepted history")
     );
+}
+
+#[test]
+fn a_person_can_ask_for_a_summary_of_a_short_conversation() {
+    for format in [Format::Messages, Format::Responses] {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("work")).unwrap();
+        let replies = ["noted", "private handoff", "final answer", "last answer"];
+        let server = Gateway::new(replies.map(|s| reply(format, s)).into());
+        let mut rpc = Rpc::open(root.path(), &server, format);
+        rpc.prompt("old inventory");
+        rpc.until("done");
+        rpc.send(json!({"type":"compact","id":2,"focus":"Keep the plum count."}));
+        rpc.until("compact_planned");
+        // Nothing is sent until the next message needs an answer.
+        assert_eq!(server.requests().len(), 1);
+        rpc.send(json!({"type":"prompt","id":3,"text":"current question"}));
+        rpc.until("accepted");
+        rpc.until("shortened");
+        assert_eq!(rpc.until("done")["answer"], "final answer");
+        // One request asks for one summary.
+        rpc.send(json!({"type":"prompt","id":4,"text":"and then"}));
+        rpc.until("accepted");
+        rpc.until("done");
+        rpc.finish(0);
+        let sent: Vec<_> = server.requests().iter().map(|r| r.to_string()).collect();
+        assert_eq!(sent.len(), 4);
+        assert!(sent[1].contains("old inventory") && sent[1].contains("Keep the plum count."));
+        assert!(sent[2].contains("private handoff") && sent[2].contains("current question"));
+        assert!(!sent[2].contains("old inventory"));
+        assert!(sent[3].contains("final answer"));
+    }
+}
+
+#[test]
+fn asking_for_a_summary_of_nothing_changes_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("work")).unwrap();
+    let server = Gateway::new(vec![reply(Format::Responses, "noted")]);
+    let mut rpc = Rpc::open(root.path(), &server, Format::Responses);
+    rpc.send(json!({"type":"compact","id":2}));
+    rpc.until("compact_planned");
+    rpc.prompt("first question");
+    rpc.until("done");
+    rpc.finish(0);
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn a_summary_the_person_wrote_replaces_the_one_they_asked_for() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("work")).unwrap();
+    let format = Format::Responses;
+    let server = Gateway::new(["noted", "final answer"].map(|s| reply(format, s)).into());
+    let mut rpc = Rpc::open(root.path(), &server, format);
+    rpc.prompt("old inventory");
+    rpc.until("done");
+    rpc.send(json!({"type":"compact","id":2}));
+    rpc.until("compact_planned");
+    rpc.send(json!({"type":"shorten","id":3,"words":"Seven plums are left."}));
+    rpc.until("shortened");
+    rpc.send(json!({"type":"prompt","id":4,"text":"current question"}));
+    rpc.until("accepted");
+    assert_eq!(rpc.until("done")["answer"], "final answer");
+    rpc.finish(0);
+    let sent = server.requests();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[1].to_string().contains("Seven plums are left."));
+}
+
+#[test]
+fn a_summary_that_was_stopped_is_not_made_at_a_later_message() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("work")).unwrap();
+    let format = Format::Responses;
+    let (asked, summary) = std::sync::mpsc::channel();
+    let (stopped, release) = std::sync::mpsc::channel::<()>();
+    let mut count = 0;
+    let server = Gateway::observed(
+        ["noted", "final answer"].map(|s| reply(format, s)).into(),
+        move |_| {
+            count += 1;
+            if count == 2 {
+                asked.send(()).unwrap();
+                let _ = release.recv();
+            }
+            count != 2
+        },
+    );
+    let mut rpc = Rpc::open(root.path(), &server, format);
+    rpc.prompt("old inventory");
+    rpc.until("done");
+    rpc.send(json!({"type":"compact","id":2}));
+    rpc.until("compact_planned");
+    rpc.send(json!({"type":"prompt","id":4,"text":"current question"}));
+    let run = rpc.until("accepted")["run"].clone();
+    let wait = std::time::Duration::from_secs(15);
+    summary.recv_timeout(wait).unwrap();
+    rpc.send(json!({"type":"stop","id":5,"run":run}));
+    rpc.until("stopped");
+    stopped.send(()).unwrap();
+    rpc.send(json!({"type":"prompt","id":6,"text":"another question"}));
+    rpc.until("accepted");
+    assert_eq!(rpc.until("done")["answer"], "final answer");
+    rpc.finish(0);
+    let sent = server.requests();
+    assert_eq!(sent.len(), 3);
+    assert!(sent[2].to_string().contains("old inventory"));
 }

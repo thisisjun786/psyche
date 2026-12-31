@@ -45,9 +45,9 @@ psyche
 ```
 
 `psyche` alone opens the [full screen](../../terminal/README.md) on the current
-folder and continues the folder's last conversation. If that conversation is
-open in another window, it starts a new one. `psyche chat` and
-`psyche-terminal` start a new conversation. Records stay in `PSYCHE_HOME`, by
+folder with a new conversation. To go back to an earlier one, press F1, F2 or F3
+on the start screen, type `/resume`, or start with `psyche resume`. `psyche chat`
+starts a new line-by-line conversation. Records stay in `PSYCHE_HOME`, by
 default `$HOME/.psyche`.
 
 Without gateway settings, Psyche uses the ChatGPT or Claude sign-in it finds on
@@ -88,7 +88,7 @@ psyche run --session review --mode plan --skill aim "Clarify the failing case."
 psyche run --session review --mode default --skill tdd "Reproduce the failure."
 ```
 
-In `chat` and the terminal, switch without leaving the conversation:
+In `chat` and the full screen, switch without leaving the conversation:
 
 ```text
 /plan          only read, search and look things up
@@ -592,7 +592,10 @@ exact arguments before entering the displayed `/yes` or `/no` command.
 With one open question, `/yes` or `/no` alone answers it. With several,
 include the displayed run, act, revision and permission ID.
 An approval belongs to one run, act and revision. `/stop` requests a stop.
-Wait for confirmation. Use `/close` when idle.
+Wait for confirmation. When idle, `/model NAME` and `/effort LEVEL` change the next
+answers, `/compact` has the model summarize the conversation before the next one,
+and `/exit` leaves. The [full screen](../../terminal/README.md#commands) has more
+commands and a menu for them.
 
 ```sh
 psyche sessions

@@ -4,11 +4,14 @@
 
 mod answer;
 mod approval;
+mod commands;
 mod editor;
 mod files;
 mod markdown;
+mod menu;
 mod screen;
 mod session;
+mod sessions;
 mod style;
 mod transcript;
 
@@ -22,11 +25,12 @@ use crossterm::{
 };
 use files::Files;
 use psys::protocol::{Event, Request};
-use screen::{Frame, Screen};
-use session::Close;
+use screen::{Finished, Frame, Job, Screen};
+use session::{Close, Next};
 use std::{
     env,
-    io::{self, BufRead, BufReader, IsTerminal, Write},
+    fs::File,
+    io::{self, BufRead, BufReader, IsTerminal, Read, Seek, Write},
     path::Path,
     process::{ChildStdin, Command, Stdio},
     sync::{
@@ -40,11 +44,14 @@ use std::{
 use style::Theme;
 
 const HELP: &str = "Usage: psyche-terminal [--session ID]
+Starts a new conversation, or opens the one with this ID.
 Keep psyche and psyche-worker next to this executable.
 Enter sends a message or queues a follow-up. Ctrl+J inserts a line.
 Ctrl+C stops work, or closes an idle session. Ctrl+O expands work.
+Type / to choose a command, or /help to list every command and key.
+/new starts over, /resume opens an earlier conversation and /exit leaves.
 During review, Enter refuses. Press r to add a refusal reason.
-F1-F3 open recent sessions. Use /open ID to switch when idle.";
+F1-F3 open recent sessions from the start screen.";
 
 struct Terminal;
 
@@ -83,30 +90,6 @@ fn valid_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-}
-
-fn recent(core: &Path) -> Vec<(String, String)> {
-    let Ok(output) = Command::new(core)
-        .arg("sessions")
-        .stdin(Stdio::null())
-        .output()
-    else {
-        return vec![];
-    };
-    if !output.status.success() {
-        return vec![];
-    }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .skip(1)
-        .filter_map(|row| {
-            let [_, id, title, _, _, state] = row.split('\t').collect::<Vec<_>>()[..] else {
-                return None;
-            };
-            (state != "damaged" && valid_id(id)).then(|| (id.to_owned(), title.to_owned()))
-        })
-        .take(3)
-        .collect()
 }
 
 fn send(input: &mut ChildStdin, request: Request) -> io::Result<()> {
@@ -193,7 +176,9 @@ fn drive(
     rx: Receiver<io::Result<Event>>,
     keys: &Receiver<io::Result<Keyboard>>,
     quit: &AtomicBool,
-) -> io::Result<Option<String>> {
+    core: &Path,
+) -> io::Result<Next> {
+    let (done, finished) = mpsc::channel();
     let (tx, scans) = mpsc::channel();
     let mut scanning = false;
     app.session.refresh = true;
@@ -219,7 +204,7 @@ fn drive(
                 send(input, request)?;
             }
             if let Close::Confirmed(next) = &mut app.session.close {
-                return Ok(next.take());
+                return Ok(next.clone());
             }
             dirty = true;
         }
@@ -236,6 +221,15 @@ fn drive(
             app.files.refresh(files);
             scanning = false;
             dirty = true;
+        }
+        while let Ok(work) = finished.try_recv() {
+            if let Some(request) = app.finished(work) {
+                send(input, request)?;
+            }
+            dirty = true;
+        }
+        if let Some(job) = app.job.take() {
+            start(job, core, &app.session.name, done.clone());
         }
         if app.session.refresh && !scanning {
             app.session.refresh = false;
@@ -321,6 +315,29 @@ fn drive(
     }
 }
 
+/// Ask the core about recorded sessions without holding up the screen.
+fn start(job: Job, core: &Path, session: &str, done: mpsc::Sender<Finished>) {
+    let (core, session) = (core.to_owned(), session.to_owned());
+    thread::spawn(move || {
+        let _ = done.send(match job {
+            Job::Sessions { print } => {
+                Finished::Sessions(sessions::load(&core, Path::new(".")), print)
+            }
+            Job::Cache => Finished::Cache(sessions::cache(&core, &session)),
+        });
+    });
+}
+
+/// Why a core that never greeted us gave up. It explains itself on stderr.
+fn failure(mut stderr: File) -> String {
+    let mut text = Vec::new();
+    let read = stderr.rewind().and_then(|()| stderr.read_to_end(&mut text));
+    match read {
+        Ok(_) => sessions::cause(&String::from_utf8_lossy(&text)),
+        Err(error) => error.to_string(),
+    }
+}
+
 fn main() -> io::Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let mut session = match args.as_slice() {
@@ -347,33 +364,78 @@ fn main() -> io::Result<()> {
     }
     let core = env::current_exe()?.with_file_name("psyche");
     let keys = std::cell::LazyCell::new(keyboard);
-    loop {
+    // One screen for every conversation, so a switch never shows the shell.
+    let mut screen = None;
+    let mut news: Option<Result<String, String>> = None;
+    let mut switched = false;
+    let last = loop {
         let mut app = Screen {
             folder: env::current_dir()?.display().to_string(),
-            recent: recent(&core),
+            recent: sessions::load(&core, Path::new(".")).unwrap_or_default(),
             ..Screen::default()
         };
+        match news.take() {
+            Some(Ok(text)) => app.session.log.notice(text),
+            Some(Err(cause)) => app.session.log.failure(cause),
+            None => (),
+        }
         let mut command = Command::new(&core);
         command.arg("rpc");
         if let Some(id) = &session {
             command.args(["--session", id]);
         }
+        let stderr = tempfile::tempfile()?;
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(stderr.try_clone()?)
             .spawn()?;
         let mut input = child.stdin.take().unwrap();
         let rx = events(child.stdout.take().unwrap());
-        let result = {
-            let _guard = Terminal::enter()?;
-            drive(&mut app, &mut input, rx, &keys, &quit)
-        };
-        drop(input);
-        session = result?;
-        child.wait()?;
-        if session.is_none() {
-            return Ok(());
+        if screen.is_none() {
+            screen = Some(Terminal::enter()?);
         }
+        let result = drive(&mut app, &mut input, rx, &keys, &quit, &core);
+        drop(input);
+        let name = app.session.name;
+        let next = match result {
+            Ok(next) => next,
+            Err(error) if name.is_empty() && error.kind() != io::ErrorKind::Interrupted => {
+                child.wait()?;
+                let cause = failure(stderr);
+                // After a switch a new conversation can still open.
+                let Some(id) = session.take().filter(|_| switched) else {
+                    return Err(io::Error::other(cause));
+                };
+                news = Some(Err(format!("Cannot open {id}: {cause}")));
+                switched = false;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        child.wait()?;
+        switched = true;
+        session = match next {
+            Next::Exit => break app.session.spoken.then_some(name),
+            Next::New => None,
+            Next::Open(id) => Some(id),
+            Next::Fork(to) => Some(match sessions::fork(&core, &name, to) {
+                Ok(copy) => {
+                    news = Some(Ok(format!(
+                        "This is a copy of {name}, which stays as it was."
+                    )));
+                    copy
+                }
+                Err(cause) => {
+                    news = Some(Err(format!("Cannot copy this conversation: {cause}")));
+                    name
+                }
+            }),
+        };
+    };
+    drop(screen);
+    if let Some(id) = last {
+        println!("Continue this conversation with: psyche resume {id}");
     }
+    Ok(())
 }

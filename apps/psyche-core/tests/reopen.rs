@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod support;
 
+#[path = "stop_work/rpc.rs"]
+#[expect(dead_code)]
+mod rpc;
+
 use psys_types::Format;
+use rpc::Rpc;
 use serde_json::json;
 use std::{process::Command, sync::mpsc, time::Duration};
 use support::Gateway;
@@ -611,4 +616,103 @@ fn changing_the_interactive_model_honors_the_recorded_route_even_at_zero_backgro
     drop(input);
     assert!(child.wait().unwrap().success());
     assert_eq!(f.gateway.requests()[0]["model"], "second");
+}
+
+#[test]
+fn model_and_effort_change_together_or_alone_and_last_until_the_session_reopens() {
+    let f = Fixture::new(2);
+    let open = || {
+        let mut command = f.command();
+        command
+            .env("ICARUS_BASE_URL", f.gateway.base_url())
+            .env("ICARUS_API_KEY", "local")
+            .env("PSYCHE_FORMAT", Format::Responses.name())
+            .env("PSYCHE_ENGINES", "none")
+            .args(["rpc", "--session", "tuned"]);
+        command
+    };
+    let mut rpc = Rpc::spawn(open().args(["--model", "first", "--effort", "low"]));
+    rpc.until("ready");
+    let mut id = 1;
+    let mut ask = |rpc: &mut Rpc, mut request: serde_json::Value, answer: &str| {
+        id += 1;
+        request["id"] = id.into();
+        rpc.send(request);
+        rpc.until(answer)
+    };
+    let status = ask(&mut rpc, json!({"type":"status"}), "status");
+    assert_eq!(
+        (&status["model"], &status["effort"]),
+        (&json!("first"), &json!("low"))
+    );
+    let changed = ask(
+        &mut rpc,
+        json!({"type":"change_model","effort":"high"}),
+        "model_changed",
+    );
+    assert_eq!(
+        (&changed["model"], &changed["effort"]),
+        (&json!("first"), &json!("high"))
+    );
+    let refused = ask(
+        &mut rpc,
+        json!({"type":"change_model","effort":"hihg"}),
+        "error",
+    );
+    assert!(refused["cause"].as_str().unwrap().contains("medium"));
+    rpc.prompt("Hello");
+    rpc.until("done");
+    // A new model starts with its own default.
+    let changed = ask(
+        &mut rpc,
+        json!({"type":"change_model","model":"second"}),
+        "model_changed",
+    );
+    assert!(changed.get("effort").is_none());
+    rpc.finish(0);
+
+    let mut rpc = Rpc::spawn(&mut open());
+    rpc.until("ready");
+    let status = ask(&mut rpc, json!({"type":"status"}), "status");
+    assert_eq!(status["model"], "second");
+    rpc.prompt("Hello again");
+    rpc.until("done");
+    rpc.finish(0);
+    let sent = f.gateway.requests();
+    assert_eq!(
+        (&sent[0]["model"], &sent[0]["reasoning"]["effort"]),
+        (&json!("first"), &json!("high"))
+    );
+    assert_eq!(sent[1]["model"], "second");
+    assert!(sent[1]["reasoning"]["effort"].is_null());
+}
+
+#[test]
+fn sessions_as_json_name_the_first_words_until_they_are_withdrawn() {
+    let f = Fixture::new(2);
+    let run = |args: &[&str]| {
+        let output = f
+            .command()
+            .env("ICARUS_BASE_URL", f.gateway.base_url())
+            .env("ICARUS_API_KEY", "local")
+            .env("PSYCHE_FORMAT", Format::Responses.name())
+            .env("PSYCHE_ENGINES", "none")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let about = || -> serde_json::Value {
+        serde_json::from_str(run(&["sessions", "--jsonl"]).trim()).unwrap()
+    };
+    for text in ["\n  My locker is 5150\nand more", "Pick plums"] {
+        run(&["run", "--session", "notes", "--model", "fixture", text]);
+    }
+    let row = about();
+    assert_eq!((&row["id"], &row["number"]), (&json!("notes"), &json!(1)));
+    assert_eq!(row["about"], "My locker is 5150");
+    assert!(row["folder"].is_string());
+    run(&["run", "--session", "notes", "Forget my locker is 5150"]);
+    assert_eq!(about()["about"], "Pick plums");
 }

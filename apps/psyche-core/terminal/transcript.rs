@@ -57,7 +57,60 @@ fn work(steps: &[Step], folded: bool, expanded: bool, cols: usize) -> Vec<Line> 
     rows
 }
 
+/// One line of a reference the person asked for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Entry {
+    Title(String),
+    Pair(String, String),
+    Text(String),
+}
+
+fn sheet(entries: &[Entry], cols: usize) -> Vec<Line> {
+    const INDENT: usize = 2;
+    let keys = entries.iter().filter_map(|entry| match entry {
+        Entry::Pair(key, _) => Some(width(&printable(key))),
+        _ => None,
+    });
+    let column = keys.max().unwrap_or(0) + INDENT;
+    // With no room beside the names, each explanation goes below its name.
+    let beside = cols >= INDENT + column + 24;
+    let mut rows = Vec::new();
+    for entry in entries {
+        match entry {
+            Entry::Title(text) => {
+                rows.push(Line::default());
+                rows.extend(Line::new(Ink::Mark, printable(text)).wrap(cols));
+            }
+            Entry::Text(text) => rows.extend(Line::new(Ink::Muted, printable(text)).wrap(cols)),
+            Entry::Pair(key, about) => {
+                let key = Line::new(Ink::Accent, printable(key).replace('\n', " "));
+                let indent = if beside { INDENT + column } else { INDENT * 2 };
+                let about = Line::new(Ink::Text, printable(about).replace('\n', " "));
+                let mut about = about.wrap(cols.saturating_sub(indent)).into_iter();
+                let mut names = key.wrap(cols.saturating_sub(INDENT)).into_iter();
+                if beside {
+                    let mut line = Line::new(Ink::Text, " ".repeat(INDENT));
+                    line.append(&names.next().unwrap_or_default());
+                    line.push(Ink::Text, &" ".repeat(indent - line.width()));
+                    line.append(&about.next().unwrap_or_default());
+                    rows.push(line);
+                }
+                for (indent, line) in names
+                    .map(|line| (INDENT, line))
+                    .chain(about.map(|line| (indent, line)))
+                {
+                    let mut row = Line::new(Ink::Text, " ".repeat(indent));
+                    row.append(&line);
+                    rows.push(row);
+                }
+            }
+        }
+    }
+    rows
+}
+
 enum Content {
+    Sheet(Vec<Entry>),
     Message(Role, String),
     Notice(String),
     Failure(String),
@@ -121,6 +174,7 @@ impl Block {
                     spaced(rows.collect())
                 }
                 Content::Notice(text) => Line::new(Ink::Muted, printable(text)).wrap(cols),
+                Content::Sheet(entries) => sheet(entries, cols),
                 Content::Failure(cause) => {
                     let text = format!("\u{2715} Error: {}", printable(cause));
                     Line::new(Ink::Failed, text).wrap(cols)
@@ -140,6 +194,8 @@ pub struct Transcript {
     pub scroll: usize,
     /// Rows below the last view, before anything new arrived.
     shown: usize,
+    /// Show the last block from its first row in the next view.
+    from_top: bool,
 }
 
 impl Transcript {
@@ -162,6 +218,13 @@ impl Transcript {
 
     pub fn notice(&mut self, text: impl Into<String>) {
         self.push(Content::Notice(text.into()));
+    }
+
+    /// Add a reference. A long one opens at its top, not at its end.
+    pub fn sheet(&mut self, entries: Vec<Entry>) {
+        self.push(Content::Sheet(entries));
+        self.scroll = 0;
+        self.from_top = true;
     }
 
     pub fn failure(&mut self, cause: impl Into<String>) {
@@ -299,6 +362,12 @@ impl Transcript {
     pub fn view(&mut self, cols: usize, height: usize) -> Vec<Line> {
         if self.scroll > 0 && self.shown > 0 {
             self.hold_place(cols);
+        }
+        if std::mem::take(&mut self.from_top)
+            && let Some((content, block)) = self.blocks.last_mut()
+        {
+            let rows = block.render(content, cols, self.expanded).len();
+            self.scroll = rows.saturating_sub(height);
         }
         self.shown = self.scroll;
         let mut visible = Vec::new();

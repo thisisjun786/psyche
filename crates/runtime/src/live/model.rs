@@ -161,8 +161,12 @@ impl Driver {
         }
         debug_assert_eq!(self.run.attempt, attempt);
         let items = self.session.items()?;
+        let asked = self.compact.as_deref();
         let (request, planned) =
-            compact::plan_summary(&self.app, self.run.compacted, items, request)?;
+            compact::plan_summary(&self.app, self.run.compacted, items, request, asked)?;
+        if planned.is_none() {
+            self.compact = None;
+        }
         if let (Some(compact::Summary::Automatic(reduction)), Some(advisor)) =
             (&planned, &self.app.parts.advisor)
         {

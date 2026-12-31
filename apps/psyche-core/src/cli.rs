@@ -12,17 +12,19 @@ pub const VERSION: &str = concat!("psyche ", env!("CARGO_PKG_VERSION"), "\n");
 pub const HELP: &str = "\
 Psyche Core
 Usage:
-  psyche                                Work on the current folder in the full screen,
-                                       from its last conversation if there is one
+  psyche                                Start a new conversation on the current folder in
+                                       the full screen
   psyche chat [OPTIONS] [INPUT]         Start a new line-by-line conversation,
                                        optionally with an initial message
   psyche run [OPTIONS] [--jsonl] [--allow NAME[,NAME]] INPUT
                                        Run one instruction and exit
   psyche rpc [OPTIONS]                  Exchange JSON lines over stdin and stdout
   psyche t3 acp | psyche t3 mcp         Serve T3 Code over JSON-RPC on stdio
-  psyche sessions [--sessions DIR]      List sessions with numbers, IDs and names
+  psyche sessions [--sessions DIR] [--jsonl]
+                                       List sessions with numbers, IDs and names
   psyche resume [--sessions DIR] [SESSION]
-                                       Continue a session (default: latest)
+                                       Continue a session (default: latest), in the full
+                                       screen unless --sessions is given
   psyche fork [--sessions DIR] SESSION NEW_ID
                                        Copy a session to a fresh ID
   psyche cache [--sessions DIR] [[--session] ID] [--jsonl]
@@ -159,6 +161,8 @@ Use --jsonl with cache for one JSON object per attempt. A session filter
 shows just that conversation. Omit it to include private engine calls.
 Ask 'Forget my locker number' or 'Forget the file note.txt' in this session.
 Use /history in chat to choose an exact user message, then /forget SEQ.
+Chat also accepts /model [NAME], /effort [LEVEL], /compact [NOTE] and /exit. In the
+full screen, type / to choose from every command, or /help to list them.
 With PSYCHE_ADAPTATION set, chat accepts /case, /correct, /rules and /rule.
 With PSYCHE_CONTACTS set, /contacts shows or changes how agents may reach you.
 With PSYCHE_DECISIONS=on, /undecided and /decide keep and settle open decisions.
@@ -188,6 +192,7 @@ pub enum Command {
     },
     Sessions {
         sessions: Option<PathBuf>,
+        jsonl: bool,
     },
     Resume {
         sessions: Option<PathBuf>,
@@ -336,7 +341,7 @@ fn session_command(
             "--session" if action == "cache" && session.is_none() => {
                 session = Some(option_value(args.next())?);
             }
-            "--jsonl" if action == "cache" && !jsonl => jsonl = true,
+            "--jsonl" if matches!(action, "cache" | "sessions") && !jsonl => jsonl = true,
             flag if flag.starts_with("--") => return Err("unexpected or repeated option"),
             _ if action != "sessions" && session.is_none() => session = Some(arg),
             _ if action == "fork" && new_id.is_none() => new_id = Some(arg),
@@ -344,7 +349,7 @@ fn session_command(
         }
     }
     match action {
-        "sessions" => Ok(Command::Sessions { sessions }),
+        "sessions" => Ok(Command::Sessions { sessions, jsonl }),
         "resume" => Ok(Command::Resume {
             sessions,
             selector: session.map(session_name).transpose()?,
@@ -560,7 +565,10 @@ mod tests {
         assert_eq!(parse_words(&["chat"]), parse_words(&[]));
         assert_eq!(
             parse_words(&["sessions"]),
-            Ok(Command::Sessions { sessions: None })
+            Ok(Command::Sessions {
+                sessions: None,
+                jsonl: false
+            })
         );
         assert_eq!(
             parse_words(&["resume"]),
@@ -683,6 +691,7 @@ mod tests {
             parse_words(&["sessions", "--sessions", "DIR"]),
             Ok(Command::Sessions {
                 sessions: sessions.clone(),
+                jsonl: false,
             })
         );
         assert_eq!(

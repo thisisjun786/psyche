@@ -137,11 +137,14 @@ fn attach(
     );
     resize(&slave, 160);
     let before = tcgetattr(&slave).unwrap().local_modes;
+    // A test may have blanked the default model.
+    if !command.get_envs().any(|(name, _)| name == "PSYCHE_MODEL") {
+        command.env("PSYCHE_MODEL", "fixture");
+    }
     let child = command
         .current_dir(folder)
         .env("PSYCHE_HOME", root)
         .env("PSYCHE_FORMAT", "openai-responses")
-        .env("PSYCHE_MODEL", "fixture")
         .env("PSYCHE_ENGINES", "none")
         .env("ICARUS_API_KEY", "fixture-only")
         .env("ICARUS_BASE_URL", gateway)
@@ -307,90 +310,179 @@ fn only_a_deliberate_choice_reaches_the_real_core_and_the_terminal_is_restored()
     assert_eq!(tcgetattr(&slave).unwrap().local_modes, before);
 }
 
+// The start screen of a new conversation, whose ID begins with its time.
+const FRESH: &str = "-- tokens   s1";
+
+/// `psyche` in `folder` with only the settings of the scripted gateway.
+fn start(
+    root: &Path,
+    folder: &Path,
+    gateway: &support::Gateway,
+    args: &[&str],
+) -> (File, Child, impl FnMut(&str) + use<>) {
+    let mut command = support::binary();
+    command.env_remove("PSYCHE_PRESET").args(args);
+    let (master, _slave, _, child) = attach(command, folder, root, &gateway.base_url());
+    let until = reader(master.try_clone().unwrap());
+    (master, child, until)
+}
+
+fn inputs(gateway: &support::Gateway) -> Vec<String> {
+    let requests = gateway.requests();
+    requests.iter().map(|r| r["input"].to_string()).collect()
+}
+
 #[test]
-fn psyche_alone_opens_this_folder_and_continues_after_a_restart() {
+fn psyche_alone_starts_afresh_and_an_earlier_conversation_is_one_step_away() {
     let root = tempfile::tempdir().unwrap();
-    let (work, other) = (root.path().join("work"), root.path().join("other"));
-    for folder in [&work, &other] {
-        fs::create_dir(folder).unwrap();
-    }
+    let work = root.path().join("work");
+    fs::create_dir(&work).unwrap();
     let gateway = support::Gateway::new(vec![
         reply(
             json!({"type":"function_call","call_id":"save","name":"write",
             "arguments":json!({"path":"plum.txt","content":"ripe"}).to_string()}),
         ),
         answer("Saved the plum note"),
-        answer("The note says ripe"),
         answer("A quiet orchard"),
-        answer("Beside the first window"),
-        answer("Back in the first window"),
-        answer("Not the older conversation"),
+        answer("The note says ripe"),
+        answer("Still ripe"),
     ]);
-    // The start screen of a new conversation, whose ID begins with its time.
-    const FRESH: &str = "-- tokens   s1";
-    // Only the settings of the scripted gateway. No session and no preset.
-    let start = |folder: &Path| {
-        let mut command = support::binary();
-        command.env_remove("PSYCHE_PRESET");
-        let (master, _slave, _, child) = attach(command, folder, root.path(), &gateway.base_url());
-        let until = reader(master.try_clone().unwrap());
-        (master, child, until)
-    };
-    let leave = |mut master: File, mut child: Child, mut until: Box<dyn FnMut(&str)>| {
-        // The name returns once the turn has ended. Until then the key is ignored.
-        until("tokens   s1");
-        master.write_all(b"\x04").unwrap();
-        until("\x1b[?1049l");
-        assert!(child.wait().unwrap().success());
-    };
+    let open = |args: &[&str]| start(root.path(), &work, &gateway, args);
 
-    let (mut master, child, mut until) = start(&work);
+    let (mut master, mut child, mut until) = open(&[]);
     until(FRESH);
     master.write_all(b"Write a plum note\r").unwrap();
     // The write ran without a question on the way.
     until("Saved the plum note");
     assert_eq!(fs::read_to_string(work.join("plum.txt")).unwrap(), "ripe");
-    leave(master, child, Box::new(until));
+    // The name returns once the turn has ended. Until then the command is refused.
+    until("tokens   s1");
+    master.write_all(b"/exit\r").unwrap();
+    until("\x1b[?1049l");
+    until("Continue this conversation with: psyche resume s1");
+    assert!(child.wait().unwrap().success());
 
-    // The same folder goes on where it stopped.
-    let (mut master, child, mut until) = start(&work);
+    // The same folder starts over and offers the earlier conversation.
+    let (mut master, mut child, mut until) = open(&[]);
+    until("P   S   Y   C   H   E");
+    until("Write a plum note");
+    until(FRESH);
+    master.write_all(b"Hello\r").unwrap();
+    until("A quiet orchard");
+    until("tokens   s1");
+    master.write_all(b"/new\r").unwrap();
+    // Still the same process and the same screen.
+    until("P   S   Y   C   H   E");
+    until(FRESH);
+    assert!(child.try_wait().unwrap().is_none());
+    // F2 is the older one of the two.
+    master.write_all(b"\x1b[12~").unwrap();
     until("Saved the plum note");
+    until("tokens   s1");
     master.write_all(b"What does it say?\r").unwrap();
     until("The note says ripe");
+    until("tokens   s1");
+    master.write_all(b"\x04").unwrap();
+    until("\x1b[?1049l");
+    assert!(child.wait().unwrap().success());
 
-    // Another folder starts its own conversation, and so does a second window.
-    let (mut second, beside, mut seen) = start(&other);
-    seen(FRESH);
-    second.write_all(b"Hello\r").unwrap();
-    seen("A quiet orchard");
-    leave(second, beside, Box::new(seen));
-    let (mut second, beside, mut seen) = start(&work);
-    seen(FRESH);
-    second.write_all(b"Hello again\r").unwrap();
-    seen("Beside the first window");
-    leave(second, beside, Box::new(seen));
-    // An older conversation is free now, but the open one is still the latest.
+    // `resume` without a name continues the latest one in the full screen.
+    let (mut master, mut child, mut until) = open(&["resume"]);
+    until("The note says ripe");
     until("tokens   s1");
     master.write_all(b"And now?\r").unwrap();
-    until("Back in the first window");
-    let (mut second, beside, mut seen) = start(&work);
-    seen(FRESH);
-    second.write_all(b"Third\r").unwrap();
-    seen("Not the older conversation");
-    leave(second, beside, Box::new(seen));
-    leave(master, child, Box::new(until));
+    until("Still ripe");
+    until("tokens   s1");
+    master.write_all(b"\x04").unwrap();
+    until("\x1b[?1049l");
+    assert!(child.wait().unwrap().success());
 
-    let requests: Vec<_> = gateway
-        .requests()
-        .iter()
-        .map(|r| r["input"].to_string())
-        .collect();
-    let knows: Vec<_> = requests
+    let knows: Vec<_> = inputs(&gateway)
         .iter()
         .map(|r| r.contains("Write a plum note"))
         .collect();
-    assert_eq!(knows, [true, true, true, false, false, true, false]);
-    assert!(!requests[6].contains("Hello again"));
+    assert_eq!(knows, [true, true, false, true, true]);
+}
+
+#[test]
+fn a_copy_opens_and_a_busy_conversation_leaves_the_screen_usable() {
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    fs::create_dir(&work).unwrap();
+    let gateway = support::Gateway::new(vec![answer("Seven plums"), answer("Eight plums")]);
+    let open = |args: &[&str]| start(root.path(), &work, &gateway, args);
+    let (mut master, mut child, mut until) = open(&["chat", "--session", "jam", "Count"]);
+    until("Seven plums");
+    master.write_all(b"/exit\n").unwrap();
+    assert!(child.wait().unwrap().success());
+
+    let (mut first, mut holder, mut seen) = open(&["resume", "jam"]);
+    seen("Seven plums");
+    seen("tokens   jam");
+    let (mut master, mut child, mut until) = open(&[]);
+    until(FRESH);
+    master.write_all(b"/resume jam\r").unwrap();
+    until("Cannot open jam: session is already open");
+    until(FRESH);
+
+    first.write_all(b"/fork\r").unwrap();
+    seen("This is a copy of jam");
+    seen("tokens   jam-fork");
+    first.write_all(b"One more\r").unwrap();
+    seen("Eight plums");
+    seen("tokens   jam-fork");
+    first.write_all(b"\x04").unwrap();
+    seen("\x1b[?1049l");
+    assert!(holder.wait().unwrap().success());
+    // The original is free now and never saw the message to its copy.
+    master.write_all(b"/resume jam\r").unwrap();
+    until("Seven plums");
+    until("tokens   jam");
+    master.write_all(b"/history\r").unwrap();
+    until("Messages");
+    master.write_all(b"\x04").unwrap();
+    until("\x1b[?1049l");
+    assert!(child.wait().unwrap().success());
+    let owner = psys_types::Owner::new("psyche", "local", "core").unwrap();
+    let name = "jam".to_owned();
+    let entries = psys_record::Sessions::at(root.path().join("sessions"))
+        .entries(&psys_types::SessionKey { owner, name })
+        .unwrap();
+    assert!(!format!("{:?}", entries.items).contains("One more"));
+    assert!(inputs(&gateway)[1].contains("Seven plums"));
+}
+
+#[test]
+fn an_earlier_conversation_resumes_with_its_own_model_when_there_is_no_default() {
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    fs::create_dir(&work).unwrap();
+    let gateway = support::Gateway::new(vec![answer("Seven plums"), answer("Eight plums")]);
+    let open = |args: &[&str]| start(root.path(), &work, &gateway, args);
+    let (mut master, mut child, mut until) =
+        open(&["chat", "--session", "jam", "--model", "own", "Count"]);
+    until("Seven plums");
+    master.write_all(b"/exit\n").unwrap();
+    assert!(child.wait().unwrap().success());
+
+    let mut command = support::binary();
+    command
+        .env_remove("PSYCHE_PRESET")
+        .env("PSYCHE_MODEL", "")
+        .args(["resume", "jam"]);
+    let (mut master, _slave, _, mut child) =
+        attach(command, &work, root.path(), &gateway.base_url());
+    let mut until = reader(master.try_clone().unwrap());
+    until("Seven plums");
+    until("tokens   jam");
+    master.write_all(b"One more\r").unwrap();
+    until("Eight plums");
+    until("tokens   jam");
+    master.write_all(b"\x04").unwrap();
+    until("\x1b[?1049l");
+    assert!(child.wait().unwrap().success());
+    let requests = gateway.requests();
+    assert!(requests.iter().all(|request| request["model"] == "own"));
 }
 
 #[test]

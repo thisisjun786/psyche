@@ -85,12 +85,36 @@ pub fn command(line: &str, id: u64, run: Option<&str>) -> Result<Request, &'stat
                 .map_err(|_| "expected /forget SEQ (see /history)")?;
             Ok(Request::Forget { id, seq: seq.get() })
         }
-        "/shorten" | "/close" if run.is_some() => Err("wait for the run to finish or use /stop"),
-        "/shorten" => Ok(Request::Shorten {
+        "/exit" | "/quit" if !args.is_empty() => Err("unexpected arguments"),
+        "/shorten" | "/compact" | "/model" | "/effort" | "/close" | "/exit" | "/quit"
+            if run.is_some() && !(args.is_empty() && matches!(name, "/model" | "/effort")) => {
+            Err("wait for the run to finish or use /stop")
+        }
+        // Alone it would throw the conversation away, so the model summarizes it.
+        "/shorten" if !args.is_empty() => Ok(Request::Shorten {
             id,
             words: args.into(),
         }),
-        "/close" => Ok(Request::Close { id }),
+        "/compact" | "/shorten" => Ok(Request::Compact {
+            id,
+            focus: args.into(),
+        }),
+        // The answer to `status` names both.
+        "/model" | "/effort" if args.is_empty() => Ok(Request::Status { id }),
+        "/model" | "/effort" if args.contains(char::is_whitespace) => {
+            Err("expected /model NAME or /effort LEVEL")
+        }
+        "/model" => Ok(Request::ChangeModel {
+            id,
+            model: Some(args.into()),
+            effort: None,
+        }),
+        "/effort" => Ok(Request::ChangeModel {
+            id,
+            model: None,
+            effort: Some(args.into()),
+        }),
+        "/close" | "/exit" | "/quit" => Ok(Request::Close { id }),
         "/plan" => {
             let mode = match args {
                 "" => WorkMode::Plan,
@@ -258,6 +282,14 @@ fn spelled(value: &impl serde::Serialize) -> String {
         .unwrap_or_default()
 }
 
+/// Shown once a requested summary is planned.
+pub const COMPACT_LINE: &str =
+    "The earlier conversation will be summarized when you send the next message.";
+
+pub fn model_line(model: &str, effort: Option<&str>) -> String {
+    format!("Model: {model}. Effort: {}.", effort.unwrap_or("default"))
+}
+
 pub fn mode_line(mode: WorkMode) -> &'static str {
     match mode {
         WorkMode::Plan => "Plan mode. Only reads and lookups run. Use /plan off to start work.",
@@ -362,7 +394,10 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
             writeln!(out, "Forgot message {seq}. {}", Safe(scope))?
         }
         Event::Replayed { .. } => writeln!(out, "Replay complete")?,
-        Event::ModelChanged { .. } => writeln!(out, "Model changed")?,
+        Event::ModelChanged { model, effort, .. } => {
+            writeln!(out, "{}", Safe(&model_line(model, effort.as_deref())))?;
+        }
+        Event::CompactPlanned { .. } => writeln!(out, "{COMPACT_LINE}")?,
         Event::Text { text, .. } => write_answer(out, text)?,
         Event::ToolStarted { call, tool, .. } => {
             writeln!(out, "[{}] Started {}", Safe(call), Safe(tool))?;
@@ -456,8 +491,17 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
         } => {
             writeln!(out, "Retrying in {after_ms} ms: {}", Safe(reason))?;
         }
-        Event::Status { run: Some(run), .. } => writeln!(out, "Running {}", Safe(run))?,
-        Event::Status { run: None, .. } => writeln!(out, "Idle")?,
+        Event::Status {
+            run, model, effort, ..
+        } => {
+            match run {
+                Some(run) => writeln!(out, "Running {}", Safe(run))?,
+                None => writeln!(out, "Idle")?,
+            }
+            if let Some(model) = model {
+                writeln!(out, "{}", Safe(&model_line(model, effort.as_deref())))?;
+            }
+        }
         Event::History { messages, .. } => {
             writeln!(out, "History ({} messages)", messages.len())?;
             for message in messages {
@@ -753,6 +797,47 @@ mod tests {
         );
         assert!(lines[0].starts_with("/fw  word") && lines[0].ends_with("word..."));
         assert!(lines[0].len() < 140);
+    }
+
+    #[test]
+    fn conversation_settings_and_summaries_have_familiar_names() {
+        let ask = |line: &str| command(line, 2, None);
+        for line in ["/exit", "/quit", "/close"] {
+            assert_eq!(ask(line), Ok(Request::Close { id: 2 }));
+        }
+        let change = |model: Option<&str>, effort: Option<&str>| {
+            Ok(Request::ChangeModel {
+                id: 2,
+                model: model.map(Into::into),
+                effort: effort.map(Into::into),
+            })
+        };
+        assert_eq!(ask("/model plum-2"), change(Some("plum-2"), None));
+        assert_eq!(ask("/effort high"), change(None, Some("high")));
+        for line in ["/model", "/effort"] {
+            assert_eq!(command(line, 2, Some("r")), Ok(Request::Status { id: 2 }));
+            assert!(command(&format!("{line} x"), 2, Some("r")).is_err());
+        }
+        let compact = |focus: &str| {
+            Ok(Request::Compact {
+                id: 2,
+                focus: focus.into(),
+            })
+        };
+        assert_eq!(ask("/compact"), compact(""));
+        assert_eq!(ask("/compact keep names"), compact("keep names"));
+        // Without words this used to replace the conversation with nothing.
+        assert_eq!(ask("/shorten"), compact(""));
+        assert!(command("/compact", 2, Some("r")).is_err());
+        let mut out = Vec::new();
+        let status = Event::Status {
+            id: 2,
+            run: None,
+            model: Some("plum-2".into()),
+            effort: None,
+        };
+        display(&status, &mut out).unwrap();
+        assert_eq!(out, b"Idle\nModel: plum-2. Effort: default.\n");
     }
 
     #[test]

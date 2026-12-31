@@ -8,6 +8,7 @@ use crate::session::Input;
 use psys_kit::forget::user_source;
 use psys_model::budget::{Budget, Totals};
 use psys_outlets::budget::Task;
+use psys_outlets::thinking::EFFORTS;
 use psys_record::{Entries, Sessions};
 use psys_runtime::{Decision, Error, EventKind, Live, Module, RunHealth, Status, Stopped};
 use psys_types::{At, Block, Delivery, Entry, Item, MessageId, QuestionId, RunId, SessionKey};
@@ -409,6 +410,8 @@ impl Bridge {
                 announce(Event::Status {
                     id: 0,
                     run: Some(run),
+                    model: None,
+                    effort: None,
                 })?;
             }
             Ok(None)
@@ -598,10 +601,15 @@ impl Bridge {
                     Event::StillRunning { id, run, calls }
                 }
             },
-            Request::Status { .. } => Event::Status {
-                id,
-                run: self.journal.active(&self.live, u64::MAX)?,
-            },
+            Request::Status { .. } => {
+                let now = self.settings()?;
+                Event::Status {
+                    id,
+                    run: self.journal.active(&self.live, u64::MAX)?,
+                    model: Some(now.model),
+                    effort: chosen(now.effort),
+                }
+            }
             Request::History { .. } => {
                 // Entries includes private records. Use it only to exclude unavailable lines.
                 let history = self.journal.history()?;
@@ -660,16 +668,52 @@ impl Bridge {
                 events.push(Event::Replayed { id });
                 return Ok(events);
             }
-            Request::ChangeModel { model, .. } => {
-                let config = crate::config::model(Some(&model)).map_err(Error::Invalid)?;
-                let (effort, thinking) = crate::calls::Calls::from_env()
-                    .map_err(|_| Error::Invalid("invalid PSYCHE_CALL_KINDS"))?
-                    .chat_thinking()
-                    .unwrap_or_default();
+            Request::Compact { focus, .. } => {
+                let focus = self.exclusions.summary(focus).map_err(Error::Invalid)?;
+                self.live.compact_next(focus).await?;
+                Event::CompactPlanned { id }
+            }
+            Request::ChangeModel { model, effort, .. } => {
+                let now = self.settings()?;
+                let calls = crate::calls::Calls::from_env()
+                    .map_err(|_| Error::Invalid("invalid PSYCHE_CALL_KINDS"))?;
+                let (format, model) = match model {
+                    // The address stays the same, so a name that says nothing
+                    // about its format keeps the one in use.
+                    Some(model) => (
+                        crate::config::model(Some(&model)).map_or(now.format, |c| c.format),
+                        model,
+                    ),
+                    None => (now.format, now.model),
+                };
+                let (effort, thinking) = match effort {
+                    Some(level) if level != "default" => {
+                        if level != "none" && !EFFORTS.contains(&level.as_str()) {
+                            let known = EFFORTS.join(", ");
+                            return Ok(vec![refused(
+                                id,
+                                format!("Unknown effort. Use default, none, {known}."),
+                            )]);
+                        }
+                        (level, None)
+                    }
+                    _ => calls.chat_thinking().unwrap_or_default(),
+                };
+                // A setting the connection cannot carry would also stop the
+                // session from opening again.
+                if let Err(why) =
+                    calls.plan(format, &model, &effort, thinking.as_ref(), now.max_output)
+                {
+                    return Ok(vec![refused(id, why)]);
+                }
                 self.live
-                    .change_model(config.format, model, effort, thinking)
+                    .change_model(format, model.clone(), effort.clone(), thinking)
                     .await?;
-                Event::ModelChanged { id }
+                Event::ModelChanged {
+                    id,
+                    model,
+                    effort: chosen(effort),
+                }
             }
             Request::SetMode { mode, .. } => {
                 self.workflow()?.set_mode(&self.live, mode).await?;
@@ -709,6 +753,12 @@ impl Bridge {
             | Request::Offer { .. } => self.contact(request).await?,
             Request::Undecided { .. } | Request::Decide { .. } => self.undecided(request).await?,
         }])
+    }
+
+    /// The settings of the next request, after every recorded change.
+    fn settings(&self) -> Result<psys_types::Opening, Error> {
+        let entries = self.journal.db.entries(&self.journal.key)?;
+        crate::live::recorded(&entries.items).ok_or(Error::Missing)
     }
 
     fn workflow(&self) -> Result<&crate::workflow::Workflow, Error> {
@@ -1005,6 +1055,20 @@ fn visible(item: Item) -> Option<VisibleMessage> {
         _ => return None,
     };
     Some(VisibleMessage { seq, role, text })
+}
+
+/// An empty effort leaves the choice to the model.
+fn chosen(effort: String) -> Option<String> {
+    Some(effort).filter(|effort| !effort.is_empty())
+}
+
+fn refused(id: u64, cause: String) -> Event {
+    Event::Error {
+        id: Some(id),
+        run: None,
+        code: "invalid".into(),
+        cause,
+    }
 }
 
 fn request_cause(error: Error) -> &'static str {

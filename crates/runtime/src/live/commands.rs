@@ -192,6 +192,15 @@ impl Driver {
             Command::Shorten(words, r) => {
                 respond(r, self.shorten(words).await)?;
             }
+            Command::Compact(focus, r) => {
+                let taken = if self.active {
+                    Err(Error::Busy)
+                } else {
+                    self.compact = Some(focus);
+                    Ok(())
+                };
+                respond(r, taken)?;
+            }
             Command::Model(format, model, effort, thinking, r) => {
                 respond(
                     r,

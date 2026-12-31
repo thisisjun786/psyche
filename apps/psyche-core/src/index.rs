@@ -49,11 +49,18 @@ pub fn list(owner: &Owner, dir: &Path) -> Result<Vec<Row>, Failure> {
     let db = Sessions::at(dir);
     let rows = db.list(owner).map_err(failure)?;
     let mut hidden = std::collections::HashSet::new();
+    let mut found = std::collections::HashMap::new();
     for info in &rows {
         if let Ok(entries) = db.entries(&info.key) {
             if parent(&entries.items).is_some() {
                 hidden.insert(info.key.name.clone());
             }
+            let folder = match entries.items.first().map(|item| &item.event) {
+                Some(Entry::Opened(opening)) => Some(opening.grant.folder.clone()),
+                _ => None,
+            };
+            let about = first_words(&entries.items, |seq| entries.withdrawn.contains(&seq));
+            found.insert(info.key.name.clone(), (folder, about));
             // A start can survive even when the child journal is unreadable.
             for item in entries.items {
                 if let Entry::ChildStarted(start) = item.event
@@ -67,8 +74,14 @@ pub fn list(owner: &Owner, dir: &Path) -> Result<Vec<Row>, Failure> {
     Ok(rows
         .into_iter()
         .filter(|info| !hidden.contains(&info.key.name))
-        .map(|info| Row {
+        .map(|info| {
+            let (folder, about) = found.remove(&info.key.name).unwrap_or_default();
+            (info, folder, about)
+        })
+        .map(|(info, folder, about)| Row {
             id: info.key.name,
+            folder,
+            about,
             title: info.title,
             started: info.started.map_or(0, |at| at.0),
             last: info.last.map_or(0, |at| at.0),
@@ -78,28 +91,18 @@ pub fn list(owner: &Owner, dir: &Path) -> Result<Vec<Row>, Failure> {
         .collect())
 }
 
-/// The most recent conversation whose opening fits. `None` if a process holds
-/// it, because an older one would bring back stale work.
-pub(crate) fn latest(
-    owner: &Owner,
-    dir: &Path,
-    fits: impl Fn(&psys_types::Opening) -> bool,
-) -> Result<Option<String>, Failure> {
-    crate::recovery_sessions::ready(dir)?;
-    let db = Sessions::at(dir);
-    let mut rows = db.list(owner).map_err(failure)?;
-    rows.retain(|info| !info.damaged && crate::cli::valid_session(&info.key.name));
-    rows.sort_by_key(|info| std::cmp::Reverse(info.last.map(|at| at.0)));
-    let latest = rows.into_iter().map(|info| info.key).find(|key| {
-        let Ok(entries) = db.entries(key) else {
-            return false;
-        };
-        matches!(entries.items.first().map(|item| &item.event),
-            Some(Entry::Opened(opening)) if opening.parent.is_none() && fits(opening))
-    });
-    Ok(latest
-        .filter(|key| db.held(key).is_ok_and(|held| !held))
-        .map(|key| key.name))
+/// The first line the person wrote and has not withdrawn.
+fn first_words(items: &[psys_types::Item], withdrawn: impl Fn(u64) -> bool) -> Option<String> {
+    const MAX: usize = 100;
+    items.iter().find_map(|item| match &item.event {
+        Entry::Words(message) if !withdrawn(item.seq) => message
+            .text
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .map(|line| line.chars().take(MAX).collect()),
+        _ => None,
+    })
 }
 
 pub(crate) fn parent(items: &[psys_types::Item]) -> Option<&SessionKey> {

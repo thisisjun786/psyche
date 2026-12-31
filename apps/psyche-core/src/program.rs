@@ -162,8 +162,13 @@ pub fn execute(
             write!(out, "{}", cli::VERSION)?;
             return Ok(Exit::Success);
         }
-        Command::Sessions { sessions } => {
-            listing::sessions(out, &backend.list(&folder(sessions)?)?)?;
+        Command::Sessions { sessions, jsonl } => {
+            let rows = backend.list(&folder(sessions)?)?;
+            if jsonl {
+                listing::sessions_jsonl(out, &rows)?;
+            } else {
+                listing::sessions(out, &rows)?;
+            }
             return Ok(Exit::Success);
         }
         Command::Cache {

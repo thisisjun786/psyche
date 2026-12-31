@@ -583,7 +583,12 @@ fn malformed_input_is_private_and_the_next_line_still_works() {
     let wire = "private malformed data\n{\"type\":\"status\",\"id\":8}\n";
     let runtime = |request| {
         assert_eq!(request, Request::Status { id: 8 });
-        vec![Event::Status { id: 8, run: None }]
+        vec![Event::Status {
+            id: 8,
+            run: None,
+            model: None,
+            effort: None,
+        }]
     };
     let (out, err) = script(Mode::Rpc, commands(wire), runtime, Exit::Success);
     assert!(err.is_empty());

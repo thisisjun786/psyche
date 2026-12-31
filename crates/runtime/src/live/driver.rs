@@ -38,6 +38,8 @@ pub(super) struct Driver {
     // Keep Stop before Used and Gone even if the report wins select.
     pub(super) cut_receipt: Option<psys_types::Receipt>,
     pub(super) summary: Option<compact::Summary>,
+    /// The person asked for a summary before the next answer, with this focus.
+    pub(super) compact: Option<String>,
     pub(super) wake: Option<(Instant, u64)>,
     pub(super) answer: Option<String>,
     /// Indexed by act id, never by a reusable provider call id.
@@ -315,6 +317,7 @@ impl Driver {
                 || self.app.child && self.workers.as_ref().is_some_and(Workers::unconfirmed)
             {
                 self.active = false;
+                self.compact = None;
                 self.wake = None;
                 let news = self.stopped() && !self.unsure;
                 self.unsure |= news;
@@ -393,6 +396,7 @@ impl Driver {
             });
             self.save_end(entries).await?;
             self.active = false;
+            self.compact = None;
             self.wake = None;
             self.unsure = self.run.why == Why::StillRunning;
             self.notices = Some(Notices {

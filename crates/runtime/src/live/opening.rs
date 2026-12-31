@@ -269,6 +269,7 @@ impl Driver {
             flight: None,
             cut_receipt: None,
             summary: None,
+            compact: None,
             wake: None,
             answer: items.iter().rev().find_map(|i| match &i.event {
                 Entry::Answer { answer, .. }

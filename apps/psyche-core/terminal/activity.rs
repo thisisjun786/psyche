@@ -66,6 +66,7 @@ fn phrase(tool: &str, about: Option<&str>) -> String {
         ("delegate", _) => "Starting an agent".into(),
         ("engine_status", _) => "Checking the engines".into(),
         ("work_list", _) => "Tracking the work".into(),
+        ("provider_auth", _) => "Looking after sign-ins".into(),
         _ => format!("Using {tool}"),
     };
     printable(&known).replace('\n', " ")

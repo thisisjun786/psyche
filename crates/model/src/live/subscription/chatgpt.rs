@@ -44,6 +44,16 @@ pub fn codex_signed_in(folder: &Path) -> bool {
     !matches!(store::linked(folder), Err(AuthError::NotSubscription))
 }
 
+/// Remove a sign-in file once no process is renewing it. A renewal that waits
+/// for the lock then finds no sign-in. Returns whether there was one.
+pub(super) async fn remove(file: &Path) -> Result<bool, AuthError> {
+    if std::fs::symlink_metadata(file).is_err() {
+        return Ok(false);
+    }
+    let _lock = store::lock(file).await?;
+    store::remove(file)
+}
+
 pub(super) fn login(folder: &Path) -> Result<Login, AuthError> {
     Login::new(Endpoints::default(), file(folder))
 }

@@ -4,11 +4,13 @@
 //! and never keeps or passes on a credential.
 use crate::program::Failure;
 use crate::{cli::Exit, config};
+use psys_kit::provider_auth::Request;
 use psys_model::{
     OAuthClient, Provider, SignIn, Subscription,
     adapter::{Account, Adapter, RiyaAdapter, State},
     chatgpt::{AuthError, codex_signed_in},
 };
+use psys_record::tools::Effect;
 use psys_types::{At, Cancel, ModelError};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -18,6 +20,13 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
+
+mod leaving;
+mod registry;
+
+pub use leaving::logout;
+pub(crate) use leaving::one as sign_out;
+pub(crate) use registry::Lookup;
 
 pub(crate) const SETTING: &str = "PSYCHE_SUBSCRIPTIONS";
 const GATEWAY: &str = "PSYCHE_GATEWAY";
@@ -102,6 +111,27 @@ fn claude_signed_in(folder: &Path) -> bool {
     // On macOS the credential is in the keychain and only the account is here.
     holds(&folder.join(".credentials.json"), "claudeAiOauth")
         || holds(&folder.with_extension("json"), "oauthAccount")
+        // Beside the usual folder, but inside a chosen one.
+        || holds(&folder.join(".claude.json"), "oauthAccount")
+}
+
+/// Whether an account is signed in, as far as files on this computer tell.
+/// This opens no connection and starts no client. `None` if they cannot tell.
+pub(crate) fn signed_in(settings: &Subscription, sign_in: &SignIn, lookup: Lookup) -> Option<bool> {
+    if let Some(held) = settings.holds(&sign_in.account) {
+        return Some(held);
+    }
+    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let home = lookup(name).ok().flatten().as_deref().and_then(folder);
+    let usual = || Some(home?.join(usual_folder(settings.provider)?));
+    let folder = sign_in.directory.clone().or_else(usual)?;
+    Some(match settings.provider {
+        Provider::Claude => claude_signed_in(&folder),
+        Provider::ChatGpt | Provider::Codex => codex_usable(&folder),
+        Provider::Grok => folder.join("auth.json").exists(),
+        // The client can keep its sign-in in a system keyring.
+        Provider::GrokDirect | Provider::Antigravity => return None,
+    })
 }
 
 /// Whether the file is a JSON object with something under this name.
@@ -344,7 +374,11 @@ pub(crate) fn settings(
     };
     let listed = match lookup(SETTING)? {
         Some(raw) => listed(provider, &raw, named)?,
-        None => None,
+        // The accounts that Psyche remembers, in the same form.
+        None => match registry::listing(provider, &lookup)? {
+            Some(raw) => listed(provider, &raw, named)?,
+            None => None,
+        },
     };
     let Listed {
         mut sign_ins,
@@ -450,13 +484,13 @@ fn registration(raw: &str) -> Result<OAuthClient, String> {
     Ok(client.paid_usage_is_off(&accounts))
 }
 
-const LOGIN: &str = "use psyche login claude|codex|grok|antigravity [ACCOUNT] or psyche login chatgpt|grok-direct [ACCOUNT] [--device]";
+const LOGIN: &str = "use psyche login claude|codex|grok|antigravity [ACCOUNT] or psyche login chatgpt|grok-direct [ACCOUNT] [--device]. For an API key, use psyche key set NAME";
 
 /// `psyche login claude [ACCOUNT]` runs the official client's own sign-in on
 /// this terminal. The client prints a link and accepts a pasted code, so it
 /// also works over a remote shell. `psyche login chatgpt [ACCOUNT]` shows a
 /// link for a browser on this computer, or with `--device` a code to enter in
-/// a browser anywhere.
+/// a browser anywhere. A new account label is remembered once it signed in.
 ///
 /// `psyche login antigravity` runs `agy acp --login`, Google's own sign-in for
 /// this official client. The person is responsible for checking that Google's
@@ -480,28 +514,48 @@ pub fn login(args: &[String]) -> Result<Exit, Failure> {
     if device && !matches!(provider, Provider::ChatGpt | Provider::GrokDirect) {
         return Err(usage());
     }
-    let settings = settings(provider, variable).map_err(|why| Failure::new(Exit::Config, why))?;
-    if account.is_some_and(|name| settings.sign_ins.iter().all(|s| s.account != name)) {
-        return Err(Failure::new(
-            Exit::Usage,
-            format!("this account is not listed in {SETTING}"),
-        ));
+    let (settings, account) = prepare(provider, account, &variable)?;
+    let named = Some(account.as_str());
+    let ended = match provider {
+        Provider::GrokDirect => direct_login(&settings, named, device)?,
+        Provider::ChatGpt => chatgpt(&settings, named, device)?,
+        _ => {
+            let status = settings
+                .login(named)
+                .map_err(|_| Failure::new(Exit::Config, missing(provider)))?
+                .status()?;
+            if status.success() {
+                Exit::Success
+            } else {
+                Exit::Failed
+            }
+        }
+    };
+    if ended == Exit::Success && finished(&settings, &account, &variable)? {
+        println!("Remembered the account {account}. New conversations can use it.");
     }
-    if provider == Provider::GrokDirect {
-        return direct_login(&settings, account, device);
-    }
-    if provider == Provider::ChatGpt {
-        return chatgpt(&settings, account, device);
-    }
-    let status = settings
-        .login(account)
-        .map_err(|_| Failure::new(Exit::Config, missing(provider)))?
-        .status()?;
-    if !status.success() {
-        return Ok(Exit::Failed);
-    }
-    settings.renewed(account);
-    Ok(Exit::Success)
+    Ok(ended)
+}
+
+/// The settings to sign in to one account with, which can be a new one.
+pub(crate) fn prepare(
+    provider: Provider,
+    account: Option<&str>,
+    lookup: Lookup,
+) -> Result<(Subscription, String), Failure> {
+    // A setting that cannot be read is not a wrong argument.
+    settings(provider, lookup).map_err(|why| Failure::new(Exit::Config, why))?;
+    registry::prepare(provider, account, lookup).map_err(|why| Failure::new(Exit::Usage, why))
+}
+
+/// Note that an account signed in. Returns whether Psyche had not known it.
+pub(crate) fn finished(
+    settings: &Subscription,
+    account: &str,
+    lookup: Lookup,
+) -> Result<bool, Failure> {
+    settings.renewed(Some(account));
+    registry::remember(settings, account, lookup).map_err(|why| Failure::new(Exit::Failed, why))
 }
 
 /// Sign in with the product's own registration. `device` needs no browser here.
@@ -549,7 +603,6 @@ fn direct_login(
         runtime.block_on(session.login_browser(open, &cancel))
     };
     result.map_err(failed)?;
-    settings.renewed(account);
     println!("Signed in.");
     Ok(Exit::Success)
 }
@@ -584,7 +637,6 @@ fn chatgpt(settings: &Subscription, account: Option<&str>, device: bool) -> Resu
         writeln!(out, "Signed in.")?;
         Ok::<_, Failure>(())
     })?;
-    settings.renewed(account);
     Ok(Exit::Success)
 }
 
@@ -608,42 +660,165 @@ fn describe(standing: &Account) -> String {
     parts.join("; ")
 }
 
+const ACCOUNTS: &str = "use psyche accounts, psyche accounts pin PROVIDER ACCOUNT, psyche accounts unpin PROVIDER, or psyche accounts order PROVIDER [ACCOUNT...]";
+/// A session opens its accounts once.
+const LATER: &str = "Conversations that are already open keep their accounts.";
+
 /// `psyche accounts` shows what earlier requests learned. It asks no provider.
+/// `pin`, `unpin` and `order` choose which account comes first.
 ///
 /// # Errors
-/// Names an invalid setting.
-pub fn accounts(out: &mut impl Write) -> Result<Exit, Failure> {
-    let wrong = |why| Failure::new(Exit::Config, why);
-    let selected = selected(|name| variable(name).ok().flatten())
+/// Names an invalid argument or setting.
+pub fn accounts(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
+    let usage = || Failure::new(Exit::Usage, ACCOUNTS);
+    let named = |name: &String| Provider::parse(name).ok_or_else(usage);
+    let chosen = match args {
+        [_] => {
+            for row in rows(false, &variable)? {
+                writeln!(out, "{}  {}  {}", row.provider, row.account, row.state)?;
+            }
+            return Ok(Exit::Success);
+        }
+        [_, action, provider, account] if action == "pin" => {
+            pin(named(provider)?, Some(account), &variable)
+        }
+        [_, action, provider] if action == "unpin" => pin(named(provider)?, None, &variable),
+        [_, action, provider, accounts @ ..] if action == "order" => {
+            order(named(provider)?, accounts, &variable)
+        }
+        _ => return Err(usage()),
+    };
+    writeln!(out, "{}", chosen.map_err(|why| Failure(Exit::Config, why))?)?;
+    Ok(Exit::Success)
+}
+
+/// Start new conversations on one account, or on none in particular.
+pub(crate) fn pin(
+    provider: Provider,
+    account: Option<&str>,
+    lookup: Lookup,
+) -> Result<String, String> {
+    registry::pin(provider, account, lookup)?;
+    let name = provider.name();
+    Ok(match account {
+        Some(account) => format!("Pinned {name} to {account}. {LATER}"),
+        None => format!("No account of {name} is pinned. {LATER}"),
+    })
+}
+
+/// Choose which accounts to use first.
+pub(crate) fn order(
+    provider: Provider,
+    accounts: &[String],
+    lookup: Lookup,
+) -> Result<String, String> {
+    registry::order(provider, accounts, lookup)?;
+    let name = provider.name();
+    Ok(if accounts.is_empty() {
+        format!("The {name} account with the most room comes first. {LATER}")
+    } else {
+        format!("The order for {name} is {}. {LATER}", accounts.join(", "))
+    })
+}
+
+/// Whether a change that was cut off took effect, as far as files tell.
+pub(crate) fn effect(request: &Request, lookup: Lookup) -> Effect {
+    let look = |name: &str| settings(Provider::parse(name)?, lookup).ok();
+    let holds = |known: Option<bool>| match known {
+        Some(true) => Effect::Happened,
+        Some(false) => Effect::DidNotHappen,
+        None => Effect::Unknown,
+    };
+    match request {
+        Request::Status => Effect::DidNotHappen,
+        Request::Login { provider, account } | Request::Logout { provider, account } => {
+            let Some(settings) = look(provider) else {
+                return Effect::Unknown;
+            };
+            let sign_in = match account {
+                Some(account) => settings.sign_ins.iter().find(|s| s.account == *account),
+                None => settings.sign_ins.first(),
+            };
+            let there = sign_in.map_or(Some(false), |s| signed_in(&settings, s, lookup));
+            match (request, there) {
+                (Request::Logout { .. }, there) => holds(there.map(|there| !there)),
+                // It may have been signed in before.
+                (_, Some(true)) => Effect::Unknown,
+                (_, there) => holds(there),
+            }
+        }
+        Request::Pin { provider, account } => {
+            holds(look(provider).map(|s| s.pin.as_ref() == Some(account)))
+        }
+        Request::Unpin { provider } => holds(look(provider).map(|s| s.pin.is_none())),
+        Request::Order { provider, accounts } => {
+            holds(look(provider).map(|s| s.order == *accounts))
+        }
+    }
+}
+
+/// One sign-in or stored key, for a person or a model to read.
+pub(crate) struct Row {
+    pub provider: String,
+    pub account: String,
+    pub state: String,
+}
+
+/// Every sign-in and every stored key that a setting names. Without `every`,
+/// leave out a client that nobody set up or used, unless that is all.
+pub(crate) fn rows(every: bool, lookup: Lookup) -> Result<Vec<Row>, Failure> {
+    let wrong = |why: String| Failure(Exit::Config, why);
+    let selected = selected(|name| lookup(name).ok().flatten())
         .map_err(|why| Failure::new(Exit::Config, why))?;
-    let raw = variable(SETTING).map_err(wrong)?;
+    let raw = lookup(SETTING).map_err(wrong)?;
     let mut shown = Vec::new();
     for provider in Provider::ALL {
-        let settings = settings(provider, variable).map_err(wrong)?;
+        let settings = settings(provider, lookup).map_err(wrong)?;
+        let known: Vec<_> = settings
+            .sign_ins
+            .iter()
+            .map(|sign_in| signed_in(&settings, sign_in, lookup))
+            .collect();
+        let place = |account: &str| {
+            let pinned = settings.pin.as_deref() == Some(account);
+            let place = settings.order.iter().position(|name| name == account);
+            let place = place.map(|at| format!("; number {} in order", at + 1));
+            (if pinned { "; pinned" } else { "" }).to_owned() + &place.unwrap_or_default()
+        };
         let empty = settings.sign_ins.iter().all(SignIn::absent);
         let mut adapter = RiyaAdapter::default();
         adapter
-            .add_subscription(settings)
+            .add_subscription(settings.clone())
             .map_err(|_| wrong(format!("{SETTING}: {} cannot be used", provider.name())))?;
+        // The adapter keeps the order of the list.
         let standings = adapter.accounts();
         let named = match &raw {
             Some(raw) => listed(provider, raw, Some).map_err(wrong)?.is_some(),
-            None => false,
+            None => registry::listing(provider, lookup)
+                .map_err(wrong)?
+                .is_some(),
         };
         let used = |s: &Account| s.state != State::NotChecked;
         let used = !empty && standings.iter().any(used);
         let chosen = named || selected == Some(provider) || used;
-        shown.push((provider, chosen, standings));
+        let rows = standings.iter().zip(known).map(|(standing, known)| Row {
+            provider: provider.name().into(),
+            account: standing.id.account.clone(),
+            state: if known == Some(false) && standing.state == State::NotChecked {
+                "not signed in".to_owned() + &place(&standing.id.account)
+            } else {
+                describe(standing) + &place(&standing.id.account)
+            },
+        });
+        shown.push((chosen, rows.collect::<Vec<_>>()));
     }
-    // Leave out a client that nobody set up or used, unless that is all.
-    let any = shown.iter().any(|(_, chosen, _)| *chosen);
-    for (provider, _, standings) in shown.into_iter().filter(|s| s.1 || !any) {
-        for standing in standings {
-            let (name, state) = (&standing.id.account, describe(&standing));
-            writeln!(out, "{}  {name}  {state}", provider.name())?;
-        }
-    }
-    Ok(Exit::Success)
+    let any = shown.iter().any(|(chosen, _)| *chosen);
+    let shown = shown
+        .into_iter()
+        .filter(|(chosen, _)| every || *chosen || !any);
+    let mut rows: Vec<_> = shown.flat_map(|(_, rows)| rows).collect();
+    rows.extend(crate::key::rows());
+    Ok(rows)
 }
 
 #[cfg(test)]

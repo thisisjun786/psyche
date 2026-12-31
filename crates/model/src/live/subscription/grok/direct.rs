@@ -71,6 +71,6 @@ impl Subscription {
         let client = self.oauth.clone().ok_or_else(|| fatal(SIGN_IN))?;
         let sign_in = self.find(account).ok_or_else(|| fatal(SIGN_IN))?;
         let folder = sign_in.directory.as_ref().ok_or_else(|| fatal(SIGN_IN))?;
-        GrokSession::new(*client, folder.join("grok-direct.json"))
+        GrokSession::new(*client, super::super::signing::grok_file(folder))
     }
 }

@@ -261,20 +261,135 @@ fn accounts_tell_a_limit_from_a_failed_sign_in() {
         assert!(output.status.success());
         streams(&output).0
     };
-    assert_eq!(
-        accounts(),
-        "claude  work-label  ready\nclaude  home-label  ready\n"
-    );
+    let first = accounts();
+    let place = |line: &str, label: &str, at: u8| {
+        line.starts_with(&format!("claude  {label}  "))
+            && line.ends_with(&format!("; number {at} in order"))
+    };
+    let lines: Vec<_> = first.lines().collect();
+    assert!(place(lines[0], "work-label", 1) && place(lines[1], "home-label", 2));
+    assert_eq!(lines.len(), 2);
     let (_, stderr) = streams(&setup.run("stopped", &[]));
     assert!(stderr.contains("or needs a new sign-in"), "{stderr}");
     let shown = accounts();
     let mut lines = shown.lines();
     let work = lines.next().unwrap();
     assert!(work.starts_with("claude  work-label  limit reached, resets 2100-01-01"));
-    assert_eq!(lines.next(), Some("claude  home-label  sign in again"));
+    let again = "claude  home-label  sign in again; number 2 in order";
+    assert_eq!(lines.next(), Some(again));
     let login = ["login", "claude", "home-label"];
     assert!(setup.command().args(login).status().unwrap().success());
-    assert!(accounts().ends_with("home-label  ready\n"));
+    assert!(accounts().ends_with("home-label  ready; number 2 in order\n"));
+}
+
+#[test]
+fn accounts_added_by_login_rotate_without_a_setting_and_leave_by_logout() {
+    let setup = Setup::new(json!({
+        "work":{"replies":[limited()]},
+        "home":{"replies":[text("FROM HOME"), text("PINNED")]}
+    }));
+    let psyche = |args: &[&str]| {
+        let mut command = setup.command();
+        let output = command
+            .env("HOME", setup.path().join("user"))
+            .env_remove("PSYCHE_SUBSCRIPTIONS")
+            .args(args);
+        output.output().unwrap()
+    };
+    let ask = |args: &[&str]| {
+        let output = psyche(args);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        streams(&output).0
+    };
+    for name in ["work", "home"] {
+        let said = ask(&["login", "claude", name]);
+        assert!(
+            said.contains(&format!("Remembered the account {name}.")),
+            "{said}"
+        );
+    }
+    let run = |session: &str| {
+        ask(&[
+            "run",
+            "--model",
+            "claude-opus-5-6",
+            "--session",
+            session,
+            "Hello",
+        ])
+    };
+    ask(&["accounts", "order", "claude", "work", "home"]);
+    assert!(run("moved").contains("FROM HOME"));
+    ask(&["accounts", "pin", "claude", "home"]);
+    assert!(run("pinned").contains("PINNED"));
+    let shown = ask(&["accounts"]);
+    assert!(shown.contains("claude  work  limit reached"), "{shown}");
+    assert!(
+        shown.contains("claude  home  ready; pinned; number 2 in order\n"),
+        "{shown}"
+    );
+    ask(&["accounts", "unpin", "claude"]);
+    assert!(!ask(&["accounts"]).contains("pinned"));
+    // The variable replaces the list, so changing the list would do nothing.
+    let fixed = setup
+        .command()
+        .args(["accounts", "unpin", "claude"])
+        .output()
+        .unwrap();
+    assert_eq!(fixed.status.code(), Some(3));
+
+    let state = setup.path().join("home/subscriptions");
+    let kept = fs::read_to_string(state.join("accounts.json")).unwrap();
+    assert!(!kept.to_lowercase().contains("token") && !kept.contains("secret-marker"));
+    let several = psyche(&["logout", "claude"]);
+    assert_eq!(several.status.code(), Some(2));
+    let why = streams(&several).1;
+    assert!(why.contains("Name one of work, home"), "{why}");
+    assert_eq!(
+        ask(&["logout", "claude", "work"]),
+        "Signed out of claude (account: work).\n"
+    );
+    assert!(!state.join("claude/work").exists() && state.join("claude/home").exists());
+    assert_eq!(psyche(&["logout", "claude", "work"]).status.code(), Some(2));
+
+    // The person's own client is named, never signed out with the rest.
+    let own = setup.path().join("user/.claude");
+    fs::create_dir_all(&own).unwrap();
+    fs::write(own.join(".credentials.json"), r#"{"claudeAiOauth":{}}"#).unwrap();
+    let mut command = setup.command();
+    let list = json!({"claude":[
+        {"account":"claude"},
+        {"account":"home","config_dir":state.join("claude/home")}
+    ]});
+    let all = command
+        .env("HOME", setup.path().join("user"))
+        .env("PSYCHE_SUBSCRIPTIONS", list.to_string())
+        .args(["logout", "--all"])
+        .output()
+        .unwrap();
+    let said = streams(&all).0;
+    assert!(all.status.success(), "{all:?}");
+    #[cfg(target_os = "linux")]
+    assert!(
+        said.contains("Left claude (account: claude) alone"),
+        "{said}"
+    );
+    assert!(
+        said.contains("Signed out of claude (account: home)."),
+        "{said}"
+    );
+    assert!(own.join(".credentials.json").exists() && !state.join("claude/home").exists());
+
+    for help in [&["logout", "--help"][..], &["accounts", "--help"]] {
+        assert!(ask(help).contains("psyche logout PROVIDER"));
+    }
+    for wrong in [
+        &["logout"][..],
+        &["logout", "claude", "-x"],
+        &["accounts", "pin"],
+    ] {
+        assert_eq!(psyche(wrong).status.code(), Some(2), "{wrong:?}");
+    }
 }
 
 #[test]

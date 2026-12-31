@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Interactive line input and terminal output for the public protocol.
 use crate::protocol::{
-    Event, MapAction, Outcome, QuestionReason, Request, Role, SkillView, When, WorkMode,
+    Event, MapAction, Outcome, QuestionReason, Request, Role, SkillView, When, WorkMode, WorkPart,
 };
 use std::fmt;
 use std::io::{self, Write};
@@ -388,6 +388,19 @@ impl fmt::Display for Safe<'_> {
     }
 }
 
+/// The model's list of the work, one item to a line.
+fn write_list(out: &mut impl Write, list: &[WorkPart]) -> io::Result<()> {
+    for part in list {
+        let mark = if part.done { 'x' } else { ' ' };
+        write!(out, "  [{mark}] {}", Safe(&part.text))?;
+        if !part.evidence.trim().is_empty() {
+            write!(out, ": {}", Safe(&part.evidence))?;
+        }
+        writeln!(out)?;
+    }
+    Ok(())
+}
+
 /// Preserve answer layout and leave the final newline to the caller.
 pub fn write_answer(out: &mut impl Write, text: &str) -> io::Result<()> {
     let mut start = 0;
@@ -448,8 +461,11 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
             write_answer(out, text)?;
             writeln!(out)?;
         }
-        Event::ToolStarted { call, tool, .. } => {
+        Event::ToolStarted {
+            call, tool, list, ..
+        } => {
             writeln!(out, "[{}] Started {}", Safe(call), Safe(tool))?;
+            write_list(out, list.as_deref().unwrap_or_default())?;
         }
         Event::ToolEnded { call, outcome, .. } => {
             let result = match outcome {
@@ -554,7 +570,7 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
                 writeln!(out, "{}", Safe(&model_line(model, effort.as_deref())))?;
             }
         }
-        Event::History { messages, .. } => {
+        Event::History { messages, list, .. } => {
             writeln!(out, "History ({} messages)", messages.len())?;
             for message in messages {
                 let role = match message.role {
@@ -567,6 +583,10 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
                 write!(out, "{role}: ")?;
                 write_answer(out, &message.text)?;
                 writeln!(out)?;
+            }
+            if !list.is_empty() {
+                writeln!(out, "Work list")?;
+                write_list(out, list)?;
             }
         }
         Event::Shortened { reason, .. } => writeln!(out, "Shortened: {}", Safe(reason))?,
@@ -1272,13 +1292,18 @@ mod tests {
                     role: Role::Assistant,
                     text: "First.\n\tSecond.\r\x1b".into(),
                 }],
+                list: vec![WorkPart {
+                    text: "Port\x1b".into(),
+                    done: false,
+                    evidence: "Its test fails.".into(),
+                }],
             },
             &mut out,
         )
         .unwrap();
         assert_eq!(
             out,
-            b"History (1 messages)\nAssistant: First.\n\tSecond.\\r\\u{1b}\n"
+            b"History (1 messages)\nAssistant: First.\n\tSecond.\\r\\u{1b}\nWork list\n  [ ] Port\\u{1b}: Its test fails.\n"
         );
     }
 

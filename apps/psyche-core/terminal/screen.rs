@@ -3,7 +3,7 @@ use crate::{
     accounts::{self, Step},
     activity::pulse,
     commands::{self, Choices, Known},
-    editor::Editor,
+    editor::{Editor, printable},
     files::Files,
     menu::Menu,
     panel,
@@ -34,6 +34,8 @@ const MIN_CONVERSATION: usize = 60;
 const NOTCH: usize = 3;
 /// Waiting messages shown above the composer.
 const TRAY: usize = 3;
+/// Items of the model's list shown above the composer.
+const PARTS: usize = 6;
 const LARGE: &[&str] = &[
     "⠀⠀⢀⣤⣶⣾⣿⣿⠿⠷⠶⢄⡀⠀⠀⠀⠀⢀⡠⠶⠾⠿⣿⣿⣷⣶⣤⡀⠀⠀",
     "⠀⣴⣿⣿⡿⠛⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠛⢿⣿⣿⣦⠀",
@@ -325,6 +327,41 @@ impl Screen {
         Some(line.clip(cols))
     }
 
+    /// The model's own list with its evidence, from the last item before the
+    /// first open one. It leaves once nothing is open and the work is over.
+    fn list(&self, cols: usize, room: usize) -> Vec<Line> {
+        let list = &self.session.list;
+        let open = list.iter().position(|part| !part.done);
+        let room = room.min(PARTS);
+        if room == 0 || open.is_none() && self.session.run.is_none() {
+            return vec![];
+        }
+        let last = list.len().saturating_sub(room);
+        let first = open.unwrap_or(last).saturating_sub(1).min(last);
+        let line = |text: &str| printable(text).replace('\n', " ");
+        let mut rows: Vec<_> = list[first..]
+            .iter()
+            .take(room)
+            .map(|part| {
+                let (mark, ink) = match part.done {
+                    true => ("\u{2713} ", Ink::Muted),
+                    false => ("\u{25cb} ", Ink::Text),
+                };
+                let mut row = Line::new(ink, mark).with(ink, line(&part.text));
+                if !part.evidence.trim().is_empty() {
+                    row.push(Ink::Muted, &format!(" \u{b7} {}", line(&part.evidence)));
+                }
+                row.clip(cols)
+            })
+            .collect();
+        let hidden = list.len() - rows.len();
+        if let Some(last) = rows.last_mut().filter(|_| hidden > 0) {
+            *last = last.clip(cols.saturating_sub(12));
+            last.push(Ink::Muted, &format!("  +{hidden} more"));
+        }
+        rows
+    }
+
     /// Messages that wait for the end of the work, the next one first.
     fn tray(&self, cols: usize) -> Vec<Line> {
         const LABEL: &str = "Queued: ";
@@ -347,17 +384,22 @@ impl Screen {
     }
 
     /// What stands between the conversation and the composer, in at most `room`
-    /// rows. The engines give way first, then the workers.
+    /// rows. The engines give way first, then the model's list, then the workers.
     fn above_composer(&self, cols: usize, room: usize, wide: bool) -> Vec<Line> {
         let mut rows = Vec::new();
         rows.extend(self.live(cols));
         let tray = self.tray(cols);
-        if !wide {
-            let mut free = room.saturating_sub(rows.len() + tray.len());
+        let mut free = room.saturating_sub(rows.len() + tray.len());
+        if wide {
+            rows.extend(self.list(cols, free));
+        } else {
             if let Some(workers) = panel::workers(&self.session, cols).filter(|_| free > 0) {
                 rows.push(workers);
                 free -= 1;
             }
+            let list = self.list(cols, free);
+            free -= list.len();
+            rows.extend(list);
             let engines = if self.debug && self.picker.is_none() {
                 panel::brief(&self.session, cols)
             } else {
@@ -1866,6 +1908,61 @@ mod tests {
     }
 
     #[test]
+    fn the_whole_list_stands_with_its_evidence_until_nothing_is_open() {
+        use serde_json::json;
+        let mut screen = busy();
+        let started = |call: &str, list: serde_json::Value| json!({"type":"tool_started","seq":5,"run":"r","call":call,"tool":"work_list","list":list});
+        let ended = |call: &str, outcome: &str| json!({"type":"tool_ended","seq":6,"run":"r","call":call,"tool":"work_list","outcome":outcome});
+        let part = |n: usize, done: bool| json!({"text":format!("Part {n}"),"done":done,"evidence":format!("check {n}")});
+        let (first, second) = (
+            "\u{2713} Part 1 \u{b7} check 1",
+            "\u{25cb} Part 2 \u{b7} check 2",
+        );
+        tell(
+            &mut screen,
+            started("l", json!([part(1, true), part(2, false)])),
+        );
+        assert!(!shown(&mut screen, 100, 28).contains("Part"));
+        tell(&mut screen, ended("l", "done"));
+        // A refused list changes nothing.
+        tell(&mut screen, started("m", json!([part(9, false)])));
+        tell(&mut screen, ended("m", "failed"));
+        for (cols, height) in [(100, 28), (160, 40)] {
+            let page = shown(&mut screen, cols, height);
+            assert!(page.contains(first) && page.contains(second), "{page}");
+            assert!(!page.contains("Part 9"), "{page}");
+        }
+        // An open item outlives the run, as it does for the model.
+        tell(
+            &mut screen,
+            json!({"type":"done","seq":7,"run":"r","answer":"Which one?"}),
+        );
+        assert!(shown(&mut screen, 100, 28).contains(second));
+
+        // Reopened, the list comes with the history. A long one starts near
+        // its first open item.
+        let mut screen = Screen::default();
+        tell(
+            &mut screen,
+            json!({"type":"ready","version":1,"session":"old","resumed":true}),
+        );
+        let long: Vec<_> = (1..=12).map(|n| part(n, n < 6)).collect();
+        tell(
+            &mut screen,
+            json!({"type":"history","id":1,"messages":[{"role":"user","seq":2,"text":"Go"}],"list":long}),
+        );
+        let page = shown(&mut screen, 100, 40);
+        assert!(!page.contains("Part 4"), "{page}");
+        for text in [
+            "\u{2713} Part 5 \u{b7} check 5",
+            "\u{25cb} Part 6 \u{b7} check 6",
+            "  +6 more",
+        ] {
+            assert!(page.contains(text), "{text}: {page}");
+        }
+    }
+
+    #[test]
     fn enter_steers_and_follow_waits_in_the_tray_until_its_turn() {
         use serde_json::json;
         let mut screen = busy();
@@ -2938,7 +3035,11 @@ mod tests {
         let id = ask.id();
         screen
             .session
-            .receive(Event::History { id, messages })
+            .receive(Event::History {
+                id,
+                messages,
+                list: vec![],
+            })
             .unwrap();
         assert!(shown(&mut screen, 80, 24).contains("7  you  Pick plums"));
         let changed = Event::ModelChanged {

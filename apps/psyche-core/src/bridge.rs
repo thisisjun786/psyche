@@ -262,6 +262,7 @@ impl Projection {
                     run: run.clone(),
                     call: call_id.clone(),
                     about: psys_kit::glance::about(&call.tool, &call.args),
+                    list: psys_kit::work_list::proposed(&call.tool, &call.args),
                     tool: call.tool,
                 };
                 let child = child.map(|(name, task)| Event::ChildStarted {
@@ -859,6 +860,7 @@ impl Bridge {
                 Event::History {
                     id,
                     messages: visible_history(history, &entries, snapshot(&self.live)),
+                    list: psys_kit::work_list::standing(&entries, &self.journal.key),
                 }
             }
             Request::Forget { seq, .. } => {
@@ -1637,6 +1639,7 @@ mod tests {
             &Event::History {
                 id: 1,
                 messages: vec![visible(words).unwrap()],
+                list: vec![],
             },
             &mut out,
         )

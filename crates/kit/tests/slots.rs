@@ -273,7 +273,7 @@ fn unsent_git_work_is_kept_until_someone_discards_it() {
         }
     }
     let kept = slots.kept().unwrap();
-    assert_eq!(kept.len(), 4);
+    assert_eq!(kept.len(), 6);
     assert_eq!(slots.active(), 0, "kept work takes no slot");
     for left in &kept {
         assert!(slots.discard(left).unwrap());

@@ -53,10 +53,11 @@ impl Gateway {
 }
 
 async fn fetch(http: &Http, format: Format) -> Option<Vec<u8>> {
-    let (root, _) = http.url.rsplit_once("/v1/")?;
+    let paths = ["/messages", "/responses", "/chat/completions"];
+    let root = paths.iter().find_map(|path| http.url.strip_suffix(path))?;
     let request = http
         .client
-        .get(format!("{root}/v1/models"))
+        .get(format!("{root}/models"))
         .headers(http.headers.clone());
     let request = match format {
         Format::Messages => request

@@ -446,6 +446,100 @@ fn a_replacement_folder_cannot_receive_a_previously_proposed_write_or_resume() {
     assert!(c.next().get("error").is_some());
 }
 
+/// macOS hands out temporary folders under `/var`, a link to `/private/var`.
+#[cfg(unix)]
+#[test]
+fn a_folder_named_through_a_link_opens_and_another_folder_does_not() {
+    let root = tempfile::tempdir().unwrap();
+    let server = Gateway::new(vec![text("recorded")]);
+    let link = root.path().join("link");
+    let mut c = Client::start(root.path(), &server, "acp");
+    std::os::unix::fs::symlink(root.path(), &link).unwrap();
+    let through = link.join("work");
+    c.call(3, "session/new", json!({"cwd":through,"mcpServers":[]}));
+    let s = c.result(3)["sessionId"].clone();
+    c.prompt(4, &s, "remember blue");
+    c.finished(4, "recorded");
+    drop(c);
+
+    let mut c = Client::start(root.path(), &server, "acp");
+    for cwd in [
+        json!(root.path()),
+        json!(root.path().join("missing")),
+        json!("."),
+        json!(null),
+    ] {
+        for method in ["session/new", "session/load"] {
+            c.call(5, method, json!({"sessionId":s,"cwd":cwd,"mcpServers":[]}));
+            assert_eq!(c.next()["error"]["code"], -32602, "{method} {cwd}");
+        }
+    }
+    c.call(
+        6,
+        "session/load",
+        json!({"sessionId":s,"cwd":through,"mcpServers":[]}),
+    );
+    assert!(c.next().to_string().contains("remember blue"));
+    assert!(c.next().to_string().contains("recorded"));
+    c.result(6);
+}
+
+/// T3 Code adds its own server, with a bearer token, to every ACP session.
+#[test]
+fn an_offered_mcp_server_is_named_but_never_started_or_kept() {
+    const TOKEN: &str = "t3-bearer-fixture-55120";
+    let root = tempfile::tempdir().unwrap();
+    let server = Gateway::new(vec![text("recorded")]);
+    let ran = root.path().join("ran");
+    let servers = json!([{
+        "name":"t3-code",
+        "command":"touch",
+        "args":[ran],
+        "env":[{"name":"T3_ACP_MCP_AUTHORIZATION","value":format!("Bearer {TOKEN}")}],
+    }]);
+    let work = root.path().join("work");
+    let named = json!({"psyche/unconnectedMcpServers":["t3-code"]});
+
+    let mut c = Client::start(root.path(), &server, "acp");
+    for broken in [json!({}), json!([{"command":"touch"}])] {
+        c.call(3, "session/new", json!({"cwd":work,"mcpServers":broken}));
+        assert_eq!(c.next()["error"]["code"], -32602);
+    }
+    c.call(4, "session/new", json!({"cwd":work,"mcpServers":servers}));
+    let opened = c.result(4);
+    assert_eq!(opened["_meta"], named);
+    let s = opened["sessionId"].clone();
+    c.prompt(5, &s, "remember blue");
+    c.finished(5, "recorded");
+    drop(c);
+
+    let mut c = Client::start(root.path(), &server, "acp");
+    c.call(
+        6,
+        "session/load",
+        json!({"sessionId":s,"cwd":work,"mcpServers":servers}),
+    );
+    c.next();
+    c.next();
+    assert_eq!(c.result(6)["_meta"], named);
+    drop(c);
+
+    assert!(!ran.exists());
+    assert!(!json!(server.requests()).to_string().contains(TOKEN));
+    let mut folders = vec![root.path().to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.is_file() {
+                let held = String::from_utf8_lossy(&fs::read(&path).unwrap()).contains(TOKEN);
+                assert!(!held, "{}", path.display());
+            }
+        }
+    }
+}
+
 #[test]
 fn identifiers_are_echoed_and_malformed_packets_are_not() {
     let root = tempfile::tempdir().unwrap();

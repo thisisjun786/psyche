@@ -72,6 +72,7 @@ impl Wire<'_> {
         resume: bool,
         recovered: Option<&str>,
         notice: Option<&str>,
+        unconnected: &[String],
     ) -> io::Result<()> {
         let mut handle = json!({"sessionId":session});
         if let Some(notice) = notice {
@@ -80,13 +81,16 @@ impl Wire<'_> {
         if let Some(answer) = recovered {
             handle["answer"] = json!(answer)
         }
-        let result = match self.mode {
+        let mut result = match self.mode {
             Acp if resume => json!({}),
             Acp => handle,
             Mcp => {
                 json!({"content":[{"type":"text","text":handle.to_string()}],"structuredContent":handle})
             }
         };
+        if !unconnected.is_empty() {
+            result["_meta"] = json!({"psyche/unconnectedMcpServers":unconnected});
+        }
         self.reply(id, result)
     }
 

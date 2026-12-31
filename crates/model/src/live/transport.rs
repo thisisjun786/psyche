@@ -26,8 +26,10 @@ use super::{
     failure::{classify, http_failure, invalid_wire, later, malformed, unexplained},
     hub::{Hub, hub_diagnostic},
     responses::{Responses, responses_diagnostic},
-    riya::request::grok_body,
-    riya::{self, Chat, Riya, RiyaReceipt, request::chat_body},
+    riya::{
+        self, Chat, Riya, RiyaReceipt,
+        request::{chat_body, effort_body},
+    },
     sse::{Frames, MAX_EVENT},
     subscription::{
         self, Direct, Lane, Provider, Serving, Subscription,
@@ -404,7 +406,8 @@ impl Gateway {
         Ok(Riya::new(base, account))
     }
 
-    /// The base is the API root, with or without a final `/v1`.
+    /// The base is the API root, with or without a final `/v1`, or the root of
+    /// Google's Chat Completions endpoint, which ends in `/v1beta/openai`.
     pub fn from_env(
         format: Format,
         affinity: String,
@@ -536,7 +539,10 @@ impl Gateway {
             Format::Responses if riya.is_some() => ("chat/completions", "Bearer "),
             Format::Responses => ("responses", "Bearer "),
         };
-        let url = format!("{base}/v1/{path}");
+        let url = match &riya {
+            Some(_) if riya::is_google(base) => format!("{base}/{path}"),
+            _ => format!("{base}/v1/{path}"),
+        };
         let parsed = reqwest::Url::parse(&url).map_err(|_| invalid())?;
         if !matches!(parsed.scheme(), "https" | "http")
             || (riya.is_some() && parsed.scheme() == "http" && !loopback(&parsed))
@@ -661,11 +667,14 @@ impl Gateway {
             .header("accept", "text/event-stream")
             .headers(http.headers.clone());
         let (request, decoder) = match (&http.riya, self.format) {
-            (Some(_), _) => {
+            (Some(route), _) => {
                 if model.contains(char::is_control) {
                     return Err(ModelError::Fatal("Invalid RIYA request".into()));
                 }
-                let body = chat_body(wire)?;
+                let body = match route.effort_only {
+                    true => effort_body(wire)?,
+                    false => chat_body(wire)?,
+                };
                 (
                     request.header("authorization", &http.key).body(body),
                     Decoder::Chat(Chat::default()),
@@ -904,7 +913,7 @@ impl Ask for Opening<'_, '_, '_> {
                             slot.report(Report::AuthError);
                         }
                     })?;
-                let body = grok_body(self.wire)?;
+                let body = effort_body(self.wire)?;
                 let request = self
                     .http
                     .client

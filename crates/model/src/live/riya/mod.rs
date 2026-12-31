@@ -11,6 +11,16 @@ use std::sync::Arc;
 
 pub(super) use chat::Chat;
 
+/// The end of the root of Google's own Chat Completions endpoint for Gemini API
+/// keys. It has no `/v1` before the path.
+const GOOGLE: &str = "/v1beta/openai";
+
+/// Whether a root is Google's. Like any other root, it may end in `/v1`.
+pub(crate) fn is_google(root: &str) -> bool {
+    let root = root.trim_end_matches('/');
+    root.strip_suffix("/v1").unwrap_or(root).ends_with(GOOGLE)
+}
+
 /// References say where RIYA finds a key. They are never external gateway
 /// credentials themselves.
 pub(crate) fn is_reference(credential: &str) -> bool {
@@ -80,6 +90,8 @@ pub(super) struct Riya {
     pub grok: bool,
     /// Whether Stencil Cloud's names of models apply.
     pub stencil: bool,
+    /// Whether an effort level is the only thinking setting the provider takes.
+    pub effort_only: bool,
 }
 
 impl Riya {
@@ -97,6 +109,7 @@ impl Riya {
             emit: None,
             grok: false,
             stencil: false,
+            effort_only: is_google(base),
         }
     }
 }

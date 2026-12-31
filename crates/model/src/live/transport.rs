@@ -260,9 +260,11 @@ impl Gateway {
             return Ok(gateway);
         }
         let carrier = match settings.provider {
-            Provider::Claude | Provider::Codex | Provider::Grok | Provider::GrokDirect => {
-                Carrier::Subscription(Arc::new(Lane::open(settings)?))
-            }
+            Provider::Claude
+            | Provider::Codex
+            | Provider::Grok
+            | Provider::GrokDirect
+            | Provider::Antigravity => Carrier::Subscription(Arc::new(Lane::open(settings)?)),
             Provider::ChatGpt => Carrier::Direct(Arc::new(subscription::direct(settings)?)),
         };
         Ok(Self {

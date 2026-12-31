@@ -743,7 +743,7 @@
         "0010",
         "0011"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "노트북 한 대로 쓰다가 빌드 서버를 초대해 붙인다. 일하던 서버가 끊기면 다른 서버가 이어받고, 뒤늦게 돌아온 옛 결과는 정식 기록이 되지 않는다.",
       "must_keep": [
@@ -802,7 +802,12 @@
       ],
       "issues": [
         576
-      ]
+      ],
+      "proof": {
+        "commit": "68d2725fbe5408d4174f2a93dca21c223a2c4554",
+        "checked_at": "2027-01-01",
+        "evidence": "Workspace: 3950 of 3951 passed, the T3 bridge test that is flaky under load then passed 5 of 5 alone. 32 fleet, 3 command, 5 PostgreSQL and 1 second-core tests cover every done_when line."
+      }
     },
     {
       "id": "core-slot/shared-backend-primitives",

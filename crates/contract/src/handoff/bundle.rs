@@ -251,6 +251,15 @@ impl Report {
     }
 }
 
+impl Notes {
+    /// The rules every frame applies to its notes.
+    pub(super) fn check(&self) -> Result<()> {
+        let mut texts = Vec::new();
+        shared_texts(self, &[], &mut texts);
+        check(&texts, self, &[])
+    }
+}
+
 fn shared_texts<'a>(notes: &'a Notes, files: &'a [File], texts: &mut Vec<(&'static str, &'a str)>) {
     let Notes {
         decisions,
@@ -310,7 +319,7 @@ fn check(texts: &[(&'static str, &str)], notes: &Notes, files: &[File]) -> Resul
 }
 
 /// A name that stays below its folder on every system.
-fn inside(name: &str) -> bool {
+pub(super) fn inside(name: &str) -> bool {
     !name.contains(|c: char| c == '\\' || c.is_control())
         && !name.as_bytes().get(1).is_some_and(|&c| c == b':')
         && name

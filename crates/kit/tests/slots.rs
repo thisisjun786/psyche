@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Jobs on one worker never meet, and a finished one leaves only what would
+//! otherwise be lost.
+use psys_kit::outbound::Outbound;
+use psys_kit::slots::{Finished, Keep, Slot, SlotError, Slots};
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+fn open(root: &Path, max: u32) -> Slots {
+    let (slots, left) = Slots::open(root, max).unwrap();
+    assert!(left.is_empty(), "{left:?}");
+    slots
+}
+
+fn git(folder: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .current_dir(folder)
+        .args([
+            "-c",
+            "user.name=Keeper",
+            "-c",
+            "user.email=keeper@localhost",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(status.status.success(), "{args:?} {status:?}");
+}
+
+/// A bare repository with one commit, as a server would hold it.
+fn origin(dir: &Path) -> PathBuf {
+    let (seed, origin) = (dir.join("seed"), dir.join("origin.git"));
+    fs::create_dir(&seed).unwrap();
+    git(&seed, &["init", "--quiet", "--initial-branch=main"]);
+    fs::write(seed.join("log.txt"), "one\n").unwrap();
+    git(&seed, &["add", "--all"]);
+    git(&seed, &["commit", "--quiet", "-m", "Start"]);
+    git(dir, &["clone", "--quiet", "--bare", "seed", "origin.git"]);
+    origin
+}
+
+fn checkout(slot: &Slot, origin: &Path) -> PathBuf {
+    git(
+        &slot.work(),
+        &["clone", "--quiet", origin.to_str().unwrap(), "repo"],
+    );
+    slot.work().join("repo")
+}
+
+fn entries(folder: PathBuf) -> usize {
+    fs::read_dir(folder).unwrap().count()
+}
+
+/// A program that leaves its parent, as a development server might.
+fn detached(slot: &Slot) -> PathBuf {
+    let pid = slot.tmp().join("pid");
+    let status = slot
+        .command("/bin/sh", &Outbound::default())
+        .args(["-c", "(trap '' HUP; echo ready > pid; mv pid \"$TMPDIR/pid\"; exec sleep 300) >/dev/null 2>&1 &"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    for _ in 0..500 {
+        if pid.exists() {
+            return pid;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the program did not start");
+}
+
+fn running(id: &str) -> bool {
+    let output = Command::new("ps")
+        .args(["-eww", "-o", "command=", "-E"])
+        .output();
+    if cfg!(target_os = "linux") {
+        let mark = format!("PSYCHE_SLOT={id}");
+        return fs::read_dir("/proc").unwrap().flatten().any(|entry| {
+            fs::read(entry.path().join("environ")).is_ok_and(|text| {
+                text.split(|&b| b == 0)
+                    .any(|field| field == mark.as_bytes())
+            })
+        });
+    }
+    String::from_utf8_lossy(&output.unwrap().stdout).contains(id)
+}
+
+#[test]
+fn two_jobs_on_one_repository_never_share_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let origin = origin(dir.path());
+    let slots = open(&dir.path().join("slots"), 2);
+    let (a, b) = (slots.acquire("a").unwrap(), slots.acquire("b").unwrap());
+    for slot in [&a, &b] {
+        let repo = checkout(slot, &origin);
+        fs::write(repo.join("log.txt"), slot.job()).unwrap();
+        let status = slot
+            .command("/bin/sh", &Outbound::default())
+            .args(["-c", "echo $0 > \"$TMPDIR/same-name\"; mktemp", slot.job()])
+            .output()
+            .unwrap();
+        let made = String::from_utf8(status.stdout).unwrap();
+        assert!(Path::new(made.trim()).starts_with(slot.tmp()));
+        let mode = |path: PathBuf| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        for folder in [slot.work(), slot.tmp(), slot.out()] {
+            assert_eq!(mode(folder), 0o700);
+        }
+    }
+    for slot in [&a, &b] {
+        let read = |path: PathBuf| fs::read_to_string(path).unwrap().trim().to_owned();
+        assert_eq!(read(slot.work().join("repo/log.txt")), slot.job());
+        assert_eq!(read(slot.tmp().join("same-name")), slot.job());
+    }
+    assert!(matches!(a.finish_sent().unwrap(), Finished::Removed));
+    assert!(b.work().join("repo/log.txt").exists());
+}
+
+#[test]
+fn the_limit_holds_under_a_rush_and_a_finished_slot_is_free_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let slots = open(dir.path(), 3);
+    let taken: Vec<_> = std::thread::scope(|scope| {
+        let tries: Vec<_> = (0..16)
+            .map(|n| {
+                let slots = slots.clone();
+                scope.spawn(move || slots.acquire(&format!("job{n}")))
+            })
+            .collect();
+        tries.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let (got, refused): (Vec<_>, Vec<_>) = taken.into_iter().partition(Result::is_ok);
+    assert_eq!((got.len(), slots.active()), (3, 3));
+    assert!(refused.iter().all(|r| matches!(r, Err(SlotError::Full))));
+    let mut got: Vec<_> = got.into_iter().map(Result::unwrap).collect();
+    let paths: std::collections::BTreeSet<_> = got.iter().map(Slot::work).collect();
+    assert_eq!(paths.len(), 3);
+    assert_eq!(got.pop().unwrap().finish().unwrap(), Finished::Removed);
+    let again = slots.acquire("late").unwrap();
+    drop(got);
+    assert!(matches!(slots.acquire("late"), Err(SlotError::Taken)));
+    drop(again);
+    assert_eq!(slots.active(), 0);
+    assert_eq!(entries(dir.path().join("active")), 0);
+}
+
+#[test]
+fn finishing_ends_what_the_job_started_and_removes_only_its_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("precious"), "intact").unwrap();
+    let slots = open(&dir.path().join("slots"), 2);
+    let neighbour = slots.acquire("neighbour").unwrap();
+    detached(&neighbour);
+    let slot = slots.acquire("job").unwrap();
+    let (id, path) = (slot.id().to_owned(), slot.work());
+    detached(&slot);
+    symlink(&outside, slot.work().join("link")).unwrap();
+    // Module caches look like this.
+    let cache = slot.tmp().join("cache/module");
+    fs::create_dir_all(&cache).unwrap();
+    fs::write(cache.join("file"), "x").unwrap();
+    symlink(&outside, cache.join("link")).unwrap();
+    fs::set_permissions(&cache, fs::Permissions::from_mode(0o555)).unwrap();
+    assert_eq!(slot.finish().unwrap(), Finished::Removed);
+    assert!(!path.exists() && !running(&id));
+    assert_eq!(fs::read(outside.join("precious")).unwrap(), b"intact");
+    let mode = fs::metadata(&outside).unwrap().permissions().mode();
+    assert_eq!(mode & 0o200, 0o200);
+    assert!(running(neighbour.id()) && neighbour.work().exists());
+}
+
+#[test]
+fn unsent_git_work_is_kept_until_someone_discards_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let origin = origin(dir.path());
+    let slots = open(&dir.path().join("slots"), 1);
+    let commit = |repo: &Path| {
+        fs::write(repo.join("log.txt"), "two\n").unwrap();
+        git(repo, &["commit", "--quiet", "--all", "-m", "Two"]);
+    };
+    type Change<'a> = &'a dyn Fn(&Path);
+    let cases: [(Change, Option<&str>); 6] = [
+        (&|_| (), None),
+        (
+            &|repo| fs::write(repo.join("new.txt"), "x").unwrap(),
+            Some("uncommitted changes"),
+        ),
+        (&commit, Some("commits that were not pushed")),
+        (
+            &|repo| {
+                git(repo, &["switch", "--quiet", "-c", "side"]);
+                commit(repo);
+                git(repo, &["switch", "--quiet", "main"]);
+            },
+            Some("commits that were not pushed"),
+        ),
+        (
+            &|repo| {
+                fs::write(repo.join("log.txt"), "two\n").unwrap();
+                git(repo, &["stash", "--quiet"]);
+            },
+            Some("a stash"),
+        ),
+        (
+            &|repo| {
+                git(repo, &["switch", "--quiet", "-c", "done"]);
+                commit(repo);
+                git(repo, &["push", "--quiet", "origin", "done"]);
+            },
+            None,
+        ),
+    ];
+    for (n, (change, expected)) in cases.into_iter().enumerate() {
+        let slot = slots.acquire(&format!("job{n}")).unwrap();
+        let repo = checkout(&slot, &origin);
+        change(&repo);
+        match (slot.finish().unwrap(), expected) {
+            (Finished::Removed, None) => {}
+            (Finished::Kept { path, why }, Some(reason)) => {
+                assert_eq!(why, Keep::Unsent(reason.into()));
+                assert!(path.join("work/repo/log.txt").exists());
+            }
+            other => panic!("job{n}: {other:?}"),
+        }
+    }
+    let kept = slots.kept().unwrap();
+    assert_eq!(kept.len(), 4);
+    assert_eq!(slots.active(), 0, "kept work takes no slot");
+    for left in &kept {
+        assert!(slots.discard(left).unwrap());
+        assert!(!slots.discard(left).unwrap());
+    }
+    assert_eq!(slots.kept().unwrap(), []);
+}
+
+#[test]
+fn results_and_marked_slots_stay_and_delivered_code_does_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let slots = open(dir.path(), 2);
+    let slot = slots.acquire("build").unwrap();
+    fs::write(slot.work().join("scratch"), "x").unwrap();
+    fs::write(slot.out().join("app.tar"), "bytes").unwrap();
+    let Finished::Kept { path, why } = slot.finish().unwrap() else {
+        panic!("the result is gone");
+    };
+    assert_eq!(why, Keep::Results);
+    assert_eq!(fs::read(path.join("out/app.tar")).unwrap(), b"bytes");
+    assert!(!path.join("work").exists() && !path.join("tmp").exists());
+
+    let slot = slots.acquire("odd").unwrap();
+    slot.retain("the crash is being studied").unwrap();
+    assert!(matches!(slot.finish().unwrap(), Finished::Kept { .. }));
+
+    let slot = slots.acquire("sent").unwrap();
+    git(&slot.work(), &["init", "--quiet"]);
+    fs::write(slot.work().join("new"), "in the parcel").unwrap();
+    assert_eq!(slot.finish_sent().unwrap(), Finished::Removed);
+
+    let reasons: Vec<_> = slots.kept().unwrap();
+    let mut jobs: Vec<_> = reasons.iter().map(|k| k.job.as_str()).collect();
+    jobs.sort_unstable();
+    assert_eq!(jobs, ["build", "odd"]);
+}
+
+/// Runs in a process of its own and dies without cleaning up.
+#[test]
+fn a_worker_that_crashes() {
+    let Some(root) = std::env::var_os("SLOTS_CRASH") else {
+        return;
+    };
+    let slots = open(Path::new(&root), 4);
+    let plain = slots.acquire("plain").unwrap();
+    detached(&plain);
+    let marked = slots.acquire("marked").unwrap();
+    marked.retain("spool").unwrap();
+    let edited = slots.acquire("edited").unwrap();
+    git(&edited.work(), &["init", "--quiet"]);
+    fs::write(edited.work().join("draft"), "half").unwrap();
+    println!("slot:{}:", plain.id());
+    std::process::abort();
+}
+
+#[test]
+fn the_next_start_clears_what_a_crashed_worker_left_and_nothing_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("slots");
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "a_worker_that_crashes", "--nocapture"])
+        .env("SLOTS_CRASH", &root)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let id = text
+        .split("slot:")
+        .nth(1)
+        .and_then(|rest| rest.split(':').next())
+        .unwrap_or_else(|| panic!("{output:?}"));
+    assert!(running(id), "the program outlived its worker");
+
+    // None of these is a slot, whatever it looks like.
+    let outside = dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("precious"), "intact").unwrap();
+    symlink(&outside, root.join("active").join("a".repeat(32))).unwrap();
+    symlink(&outside, root.join("trash").join("b".repeat(32))).unwrap();
+    fs::create_dir(root.join("active/notes")).unwrap();
+    // A removal the crash cut short.
+    fs::create_dir_all(root.join("trash").join("c".repeat(32)).join("work")).unwrap();
+
+    let (slots, mut left) = Slots::open(&root, 4).unwrap();
+    left.sort_by(|a, b| a.job.cmp(&b.job));
+    let jobs: Vec<_> = left.iter().map(|l| l.job.as_str()).collect();
+    assert_eq!(jobs, ["edited", "marked", "plain"]);
+    let why = |n: usize| match left[n].result.as_ref().unwrap() {
+        Finished::Kept { why, .. } => Some(why.clone()),
+        Finished::Removed => None,
+    };
+    assert_eq!(why(0), Some(Keep::Unsent("uncommitted changes".into())));
+    assert_eq!(why(1), Some(Keep::Asked("spool".into())));
+    assert_eq!(why(2), None);
+    assert!(!running(id));
+    assert_eq!(slots.active(), 0);
+    assert_eq!(fs::read(outside.join("precious")).unwrap(), b"intact");
+    assert!(root.join("active/notes").exists());
+    assert_eq!(entries(root.join("trash")), 1, "only the foreign link");
+    assert!(slots.reclaim().unwrap().is_empty());
+}
+
+#[test]
+fn one_folder_serves_one_worker() {
+    let dir = tempfile::tempdir().unwrap();
+    let slots = open(dir.path(), 1);
+    assert!(matches!(Slots::open(dir.path(), 1), Err(SlotError::InUse)));
+    drop(slots);
+    open(dir.path(), 1);
+}

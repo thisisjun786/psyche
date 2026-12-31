@@ -97,14 +97,17 @@ impl Process {
         }
     }
 
+    /// `command` starts the worker. `prepare` gets the last word on its
+    /// environment, after the host's own settings are gone.
     pub fn gated(
-        worker: &Path,
+        mut command: Command,
         root: &Path,
         name: &str,
         args: &str,
         access: Access,
         search: &[(&str, &str)],
         kept: &Kept,
+        prepare: &dyn Fn(&mut Command),
     ) -> io::Result<Self> {
         let mut random = [0; 16];
         File::open("/dev/urandom")?.read_exact(&mut random)?;
@@ -143,7 +146,6 @@ impl Process {
         if unsafe { libc::fcntl(output.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
             return Err(io::Error::last_os_error());
         }
-        let mut command = Command::new(worker);
         if access == Access::Confined || name != "shell" {
             command.env_clear();
         }
@@ -170,6 +172,7 @@ impl Process {
                 command.env_remove(name);
             }
         }
+        prepare(&mut command);
         command.env("PSYCHE_LAUNCH", &nonce);
         // They can hold a key, which not even `web_fetch` may know.
         if name == "web_search" {

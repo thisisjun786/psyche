@@ -1,0 +1,448 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! A job stops on one worker and goes on where it was on another.
+#![cfg(unix)]
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::{Path as Name, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::get;
+use psys_contract::handoff::{Notes, Parcel, ParcelLimits, Refusal};
+use psys_storage::large_files::{Address, LargeFiles};
+use psys_storage::transport::*;
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+const LIMITS: ParcelLimits = ParcelLimits {
+    files: 100,
+    file_bytes: 1 << 30,
+    total_bytes: 1 << 31,
+};
+
+fn git(folder: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .current_dir(folder)
+        .args([
+            "-c",
+            "user.name=Keeper",
+            "-c",
+            "user.email=keeper@localhost",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?} {out:?}");
+    String::from_utf8(out.stdout).unwrap().trim_end().into()
+}
+
+fn notes() -> Notes {
+    Notes {
+        decisions: vec!["keep the old format".into()],
+        next_action: "run the tests".into(),
+        ..Notes::default()
+    }
+}
+
+struct Desk {
+    dir: tempfile::TempDir,
+}
+
+impl Desk {
+    /// A checkout in the middle of its work, with a session beside it.
+    fn new() -> Self {
+        let desk = Self {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        let work = desk.at("work");
+        fs::create_dir(&work).unwrap();
+        git(&work, &["init", "--quiet", "--initial-branch=main"]);
+        fs::write(work.join("log.txt"), "one\n").unwrap();
+        fs::write(work.join("gone.txt"), "x\n").unwrap();
+        fs::write(work.join(".gitignore"), "/model.bin\n/cache/\n").unwrap();
+        git(&work, &["add", "--all"]);
+        git(&work, &["commit", "--quiet", "-m", "Start"]);
+        git(&work, &["switch", "--quiet", "-c", "feat/tide"]);
+        fs::write(work.join("log.txt"), "two\n").unwrap();
+        git(&work, &["commit", "--quiet", "--all", "-m", "Two"]);
+        // Not committed yet: a change, a removal, a new script.
+        fs::write(work.join("log.txt"), "three\n").unwrap();
+        fs::remove_file(work.join("gone.txt")).unwrap();
+        fs::create_dir(work.join("bin")).unwrap();
+        fs::write(work.join("bin/run"), "#!/bin/sh\n").unwrap();
+        let run = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(work.join("bin/run"), run).unwrap();
+        // Ignored: only one of them is worth taking along.
+        fs::write(work.join("model.bin"), vec![7; 3 << 20]).unwrap();
+        fs::create_dir(work.join("cache")).unwrap();
+        fs::write(work.join("cache/junk"), "junk").unwrap();
+        fs::create_dir_all(desk.at("state/runs")).unwrap();
+        fs::write(desk.at("state/runs/journal.jsonl"), "{\"turn\":4}\n").unwrap();
+        desk
+    }
+
+    fn at(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    fn store(&self, name: &str) -> LargeFiles {
+        LargeFiles::built_in(self.at(name))
+    }
+
+    async fn pack(&self, store: &LargeFiles, files: &[&str]) -> Result<Parcel, TransportError> {
+        let files: Vec<String> = files.iter().map(|name| (*name).into()).collect();
+        let contents = Contents {
+            job: "tide",
+            notes: &notes(),
+            work: &self.at("work"),
+            files: &files,
+            session: Some((&self.at("state"), &["runs/journal.jsonl".into()])),
+        };
+        Ok(pack(store, contents, &LIMITS).await?.parcel)
+    }
+
+    /// Nothing but these names is left beside the job.
+    fn holds_only(&self, names: &[&str]) {
+        let mut found: Vec<_> = fs::read_dir(self.dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        found.sort();
+        assert_eq!(found, names);
+    }
+}
+
+fn status(work: &Path) -> String {
+    git(work, &["status", "--porcelain", "--untracked-files=all"])
+}
+
+#[tokio::test]
+async fn a_job_goes_on_elsewhere_exactly_where_it_was() {
+    let desk = Desk::new();
+    let work = desk.at("work");
+    let (head, before) = (git(&work, &["rev-parse", "HEAD"]), status(&work));
+    let refs = git(&work, &["for-each-ref"]);
+    let (here, there) = (desk.store("here"), desk.store("there"));
+    let parcel = desk.pack(&here, &["model.bin"]).await.unwrap();
+    assert_eq!(
+        (status(&work), git(&work, &["for-each-ref"])),
+        (before.clone(), refs)
+    );
+
+    // The manifest crosses as text, the bytes from store to store.
+    let parcel: Parcel = serde_json::from_str(&serde_json::to_string(&parcel).unwrap()).unwrap();
+    drop(carry(&parcel, &here, &there, &LIMITS).await.unwrap());
+    fs::remove_dir_all(desk.at("here")).unwrap();
+    fs::remove_dir_all(&work).unwrap();
+
+    let moved = unpack(&there, &parcel, &desk.at("job"), &LIMITS)
+        .await
+        .unwrap();
+    assert_eq!(moved.work, desk.at("job/work"));
+    assert_eq!(git(&moved.work, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&moved.work, &["branch", "--show-current"]), "feat/tide");
+    assert_eq!(status(&moved.work), before);
+    assert_eq!(git(&moved.work, &["for-each-ref", "refs/psyche"]), "");
+    assert_eq!(fs::read(moved.work.join("log.txt")).unwrap(), b"three\n");
+    assert_eq!(
+        fs::read(moved.work.join("model.bin")).unwrap(),
+        vec![7; 3 << 20]
+    );
+    assert!(!moved.work.join("cache").exists() && !moved.work.join("gone.txt").exists());
+    let mode = |path: PathBuf| fs::metadata(path).unwrap().permissions().mode();
+    assert_eq!(mode(moved.work.join("bin/run")) & 0o100, 0o100);
+    assert_eq!(mode(desk.at("job")) & 0o777, 0o700);
+    let journal = fs::read_to_string(moved.session.join("runs/journal.jsonl")).unwrap();
+    assert_eq!(journal, "{\"turn\":4}\n");
+    assert_eq!(parcel.notes, notes());
+    // It is an ordinary checkout and can be moved again.
+    git(&moved.work, &["fsck", "--strict"]);
+    git(&moved.work, &["add", "--all"]);
+    git(&moved.work, &["commit", "--quiet", "-m", "Three"]);
+    desk.holds_only(&["job", "state", "there"]);
+}
+
+#[tokio::test]
+async fn damaged_or_missing_content_restores_nothing() {
+    let desk = Desk::new();
+    let store = desk.store("store");
+    let parcel = desk.pack(&store, &["model.bin"]).await.unwrap();
+    let names = ["state", "store", "work"];
+    for blob in parcel.blobs() {
+        let object = desk.at("store/files").join(&blob.sha256);
+        let good = fs::read(&object).unwrap();
+        let mut flipped = good.clone();
+        flipped[good.len() / 2] ^= 1;
+        let longer = [&good[..], b"x"].concat();
+        for bad in [&flipped, &longer, &good[..good.len() - 1].to_vec()] {
+            fs::write(&object, bad).unwrap();
+            let result = unpack(&store, &parcel, &desk.at("job"), &LIMITS).await;
+            assert!(
+                matches!(result, Err(TransportError::Damaged(_))),
+                "{result:?}"
+            );
+            desk.holds_only(&names);
+            // A copy of the same length does not reach another store either.
+            let other = desk.store("other");
+            let carried = carry(&parcel, &store, &other, &LIMITS).await;
+            assert!(matches!(carried, Err(TransportError::Damaged(_))));
+            assert!(!desk.at("other/files").join(&blob.sha256).exists());
+            fs::remove_dir_all(desk.at("other")).unwrap();
+        }
+        fs::remove_file(&object).unwrap();
+        let result = unpack(&store, &parcel, &desk.at("job"), &LIMITS).await;
+        assert!(
+            matches!(result, Err(TransportError::Missing(_))),
+            "{result:?}"
+        );
+        desk.holds_only(&names);
+        fs::write(&object, good).unwrap();
+    }
+    unpack(&store, &parcel, &desk.at("job"), &LIMITS)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_changed_manifest_cannot_write_outside_or_over_the_code() {
+    let desk = Desk::new();
+    let outside = desk.at("outside");
+    fs::create_dir(&outside).unwrap();
+    symlink(&outside, desk.at("work/exit")).unwrap();
+    let store = desk.store("store");
+    let parcel = desk.pack(&store, &["model.bin"]).await.unwrap();
+    let dest = desk.at("job");
+    for (name, inside) in [
+        ("../escape", false),
+        ("/tmp/escape", false),
+        ("a/../../escape", false),
+        (".git/hooks/post-checkout", false),
+        ("exit/escape", true),
+        ("log.txt/escape", true),
+        ("log.txt", true),
+        ("bin", true),
+    ] {
+        let mut changed = parcel.clone();
+        changed.files[0].name = name.into();
+        let result = unpack(&store, &changed, &dest, &LIMITS).await;
+        match result {
+            Err(TransportError::Refused(Refusal::Invalid(_))) if !inside => {}
+            Err(TransportError::InTheWay(_)) if inside => {}
+            other => panic!("{name}: {other:?}"),
+        }
+        assert!(!dest.exists() && fs::read_dir(&outside).unwrap().next().is_none());
+    }
+    let mut other = parcel.clone();
+    other.code.as_mut().unwrap().head = "0".repeat(40);
+    let result = unpack(&store, &other, &dest, &LIMITS).await;
+    assert!(matches!(result, Err(TransportError::Code(_))), "{result:?}");
+    desk.holds_only(&["outside", "state", "store", "work"]);
+}
+
+#[tokio::test]
+async fn limits_an_existing_destination_and_links_are_refused() {
+    let desk = Desk::new();
+    let store = desk.store("store");
+    symlink("/etc/hostname", desk.at("work/cache/link")).unwrap();
+    symlink("/etc", desk.at("work/cache/folder")).unwrap();
+    for name in [
+        "cache/link",
+        "cache/folder/hostname",
+        "cache",
+        "nothing",
+        "../state",
+    ] {
+        let result = desk.pack(&store, &[name]).await;
+        assert!(matches!(result, Err(TransportError::NotAFile(_))), "{name}");
+    }
+    let parcel = desk.pack(&store, &["model.bin"]).await.unwrap();
+    let small = ParcelLimits {
+        file_bytes: 1 << 20,
+        ..LIMITS
+    };
+    let result = unpack(&store, &parcel, &desk.at("job"), &small).await;
+    assert!(matches!(
+        result,
+        Err(TransportError::Refused(Refusal::ParcelTooLarge))
+    ));
+    fs::create_dir(desk.at("job")).unwrap();
+    let result = unpack(&store, &parcel, &desk.at("job"), &LIMITS).await;
+    assert!(matches!(result, Err(TransportError::Occupied)));
+    assert!(fs::read_dir(desk.at("job")).unwrap().next().is_none());
+}
+
+#[tokio::test]
+async fn a_cleanup_of_the_store_cannot_take_a_parcel_that_is_being_recorded() {
+    let desk = Desk::new();
+    let store = desk.store("store");
+    let work = desk.at("work");
+    let contents = Contents {
+        job: "tide",
+        notes: &notes(),
+        work: &work,
+        files: &[],
+        session: None,
+    };
+    let packed = pack(&store, contents, &LIMITS).await.unwrap();
+    let key = packed.parcel.code.as_ref().unwrap().bundle.sha256.clone();
+    drop(packed.guard);
+    let bucket = psys_storage::large_files::Bucket::Files;
+    assert!(!store.delete_if_unpinned(bucket, &key).await.unwrap());
+}
+
+#[tokio::test]
+async fn shallow_detached_and_plain_folders_travel_too() {
+    let desk = Desk::new();
+    let work = desk.at("work");
+    git(&work, &["commit", "--quiet", "--all", "-m", "Three"]);
+    let url = format!("file://{}", work.display());
+    let args = ["clone", "--quiet", "--depth=1", &url, "shallow"];
+    git(desk.dir.path(), &args);
+    let shallow = desk.at("shallow");
+    git(&shallow, &["checkout", "--quiet", "--detach"]);
+    let plain = desk.at("plain");
+    fs::create_dir(&plain).unwrap();
+    fs::write(plain.join("data.csv"), "1,2").unwrap();
+    let store = desk.store("store");
+    let session = desk.at("state");
+    for (n, (folder, files)) in [(&shallow, vec![]), (&plain, vec!["data.csv".to_owned()])]
+        .into_iter()
+        .enumerate()
+    {
+        let contents = Contents {
+            job: "tide",
+            notes: &notes(),
+            work: folder,
+            files: &files,
+            session: Some((&session, &[])),
+        };
+        let parcel = pack(&store, contents, &LIMITS).await.unwrap().parcel;
+        let dest = desk.at(&format!("job{n}"));
+        let moved = unpack(&store, &parcel, &dest, &LIMITS).await.unwrap();
+        if parcel.code.is_some() {
+            let head = |at: &Path| git(at, &["rev-parse", "HEAD"]);
+            assert_eq!(head(&moved.work), head(&shallow));
+            assert_eq!(git(&moved.work, &["branch", "--show-current"]), "");
+            assert_eq!(git(&moved.work, &["rev-list", "--count", "HEAD"]), "1");
+        } else {
+            assert_eq!(fs::read(moved.work.join("data.csv")).unwrap(), b"1,2");
+        }
+    }
+}
+
+#[tokio::test]
+async fn work_that_would_be_lost_is_named_instead() {
+    let desk = Desk::new();
+    let work = desk.at("work");
+    let store = desk.store("store");
+    let inner = work.join("inner");
+    fs::create_dir(&inner).unwrap();
+    git(&inner, &["init", "--quiet"]);
+    git(
+        &inner,
+        &["commit", "--quiet", "--allow-empty", "-m", "Inner"],
+    );
+    let error = desk.pack(&store, &[]).await.unwrap_err().to_string();
+    assert!(error.contains("inner"), "{error}");
+    fs::remove_dir_all(&inner).unwrap();
+
+    git(&work, &["commit", "--quiet", "--all", "-m", "Three"]);
+    git(&work, &["switch", "--quiet", "main"]);
+    fs::write(work.join("log.txt"), "other\n").unwrap();
+    git(&work, &["commit", "--quiet", "--all", "-m", "Other"]);
+    let merge = Command::new("git")
+        .current_dir(&work)
+        .args(["merge", "--quiet", "feat/tide"])
+        .output()
+        .unwrap();
+    assert!(!merge.status.success());
+    let error = desk.pack(&store, &[]).await.unwrap_err().to_string();
+    assert!(error.contains("under way"), "{error}");
+}
+
+type Objects = Arc<Mutex<BTreeMap<String, (Bytes, String)>>>;
+
+/// As much of S3 as a parcel needs, checksums included.
+async fn bucket() -> (LargeFiles, Objects) {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    let objects = Objects::default();
+    async fn read(
+        State(objects): State<Objects>,
+        Name(key): Name<String>,
+    ) -> Result<(HeaderMap, Bytes), StatusCode> {
+        let objects = objects.lock().unwrap();
+        let (bytes, sum) = objects.get(&key).ok_or(StatusCode::NOT_FOUND)?;
+        let mut headers = HeaderMap::new();
+        headers.insert("x-amz-checksum-sha256", sum.parse().unwrap());
+        Ok((headers, bytes.clone()))
+    }
+    async fn write(
+        State(objects): State<Objects>,
+        Name(key): Name<String>,
+        headers: HeaderMap,
+        bytes: Bytes,
+    ) -> StatusCode {
+        let sum = headers["x-amz-checksum-sha256"]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let digest = sha2::Sha256::digest(&bytes);
+        let length = headers["content-length"].to_str().unwrap();
+        if base64::engine::general_purpose::STANDARD.encode(digest) != sum
+            || length != bytes.len().to_string()
+        {
+            return StatusCode::BAD_REQUEST;
+        }
+        objects.lock().unwrap().insert(key, (bytes, sum));
+        StatusCode::OK
+    }
+    let router = Router::new()
+        .route("/files/{key}", get(read).put(write))
+        .layer(axum::extract::DefaultBodyLimit::disable())
+        .with_state(objects.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/files", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    let address = Address::parse(&base).unwrap();
+    let store = LargeFiles::new(address, "us-east-1", "id".into(), "secret".into());
+    (store, objects)
+}
+
+#[tokio::test]
+async fn an_external_store_carries_a_parcel_and_its_damage_is_seen() {
+    let desk = Desk::new();
+    let (remote, objects) = bucket().await;
+    let parcel = desk.pack(&remote, &["model.bin"]).await.unwrap();
+    assert_eq!(objects.lock().unwrap().len(), 3);
+    let local = desk.store("local");
+    drop(carry(&parcel, &remote, &local, &LIMITS).await.unwrap());
+    unpack(&local, &parcel, &desk.at("near"), &LIMITS)
+        .await
+        .unwrap();
+    unpack(&remote, &parcel, &desk.at("far"), &LIMITS)
+        .await
+        .unwrap();
+
+    // Only what is missing is sent again.
+    let model = parcel.files[0].blob.sha256.clone();
+    objects.lock().unwrap().remove(&model);
+    let result = unpack(&remote, &parcel, &desk.at("again"), &LIMITS).await;
+    assert!(
+        matches!(result, Err(TransportError::Missing(_))),
+        "{result:?}"
+    );
+    drop(carry(&parcel, &local, &remote, &LIMITS).await.unwrap());
+    let good = objects.lock().unwrap().len();
+    assert_eq!(good, 3);
+    let wrong = Bytes::from(vec![8; 3 << 20]);
+    objects.lock().unwrap().get_mut(&model).unwrap().0 = wrong;
+    let result = unpack(&remote, &parcel, &desk.at("again"), &LIMITS).await;
+    assert!(
+        matches!(result, Err(TransportError::Damaged(_))),
+        "{result:?}"
+    );
+    assert!(!desk.at("again").exists());
+}

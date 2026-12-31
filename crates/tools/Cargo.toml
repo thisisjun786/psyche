@@ -17,6 +17,7 @@ name = "psyche-worker"
 path = "src/main.rs"
 
 [dependencies]
+psys-contract.workspace = true
 psys-types.workspace = true
 psys-outlets = { workspace = true, features = ["signatures"] }
 psys-record.workspace = true

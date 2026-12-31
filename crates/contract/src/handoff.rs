@@ -10,9 +10,12 @@
 //! No frame carries memory, private records, internal instructions or
 //! permissions. The frames have no field for them, unknown fields are refused,
 //! and packing refuses private items. The host's screen checks the free text.
+//!
+//! A [`Parcel`] is not a frame. It moves a job between two workers of one hub.
 use serde::{Deserialize, Serialize};
 
 mod bundle;
+mod parcel;
 mod receiving;
 mod sending;
 
@@ -20,6 +23,7 @@ pub use bundle::{
     Check, File, Item, MAX_TEXT_BYTES, Notes, Offer, Origin, Outcome, Pending, Private, Report,
     Request, Result, Screen, Subject,
 };
+pub use parcel::{Attachment, Blob, Code, Parcel, ParcelLimits};
 pub use receiving::{Inbox, Key, Working};
 pub use sending::{Answer, Outbox, Side, State};
 
@@ -162,6 +166,8 @@ pub enum Refusal {
     Invalid(&'static str),
     #[error("the text exceeds {MAX_TEXT_BYTES} bytes")]
     TooLarge,
+    #[error("the parcel has more files or bytes than allowed")]
+    ParcelTooLarge,
     #[error("this ID was already used")]
     ReusedId,
     #[error("no such handoff with this app")]

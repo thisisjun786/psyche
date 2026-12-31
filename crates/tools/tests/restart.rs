@@ -80,13 +80,14 @@ while time.monotonic() < end:
         _ => panic!("unexpected action"),
     };
     let mut worker = Process::gated(
-        Path::new(env!("CARGO_BIN_EXE_psyche-worker")),
+        std::process::Command::new(env!("CARGO_BIN_EXE_psyche-worker")),
         Path::new("."),
         tool,
         &args.to_string(),
         psys_tools::Access::Session,
         &[],
         &Kept::default(),
+        &|_| (),
     )
     .unwrap();
     let identity = (worker.pid(), worker.start, &worker.nonce);

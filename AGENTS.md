@@ -34,7 +34,7 @@ Until the code migration lands, `cradle`, `pieria` and `moirai` in code, command
 | --- | --- |
 | Built-in Psyche Core CLI, terminal, T3 and presets (`psyche`) | `apps/psyche-core/` |
 | Product declaration contract (`made_for`, agents, features) | `crates/contract/` |
-| Assembly any core can use: privacy exclusions, background supervision, engine rights, withdrawal | `crates/kit/` |
+| Assembly any core can use: privacy exclusions, background supervision, engine rights, withdrawal, job slots | `crates/kit/` |
 | Hub, workers on other computers, job leases and stops | `crates/fleet/` (PostgreSQL ledger in `crates/seat-pg/src/fleet.rs`) |
 | Scheduler clock, messenger channels, delivery ledger and approval relay | `crates/backend/` |
 | Second core that CI runs without Psyche Core | `crates/second-core/` |

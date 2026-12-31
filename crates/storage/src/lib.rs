@@ -9,4 +9,6 @@ pub mod recovery;
 pub mod schema;
 #[cfg(unix)]
 pub mod server;
+#[cfg(unix)]
+pub mod transport;
 pub mod wal;

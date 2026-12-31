@@ -37,6 +37,9 @@ gateway in this repository. The caller supplies a `Model`.
 - A report that a crash interrupted arrives once, and a second product runs its
   own routine and messenger on the same parts.
 - A question about one act reaches two screens, and ordinary file work asks none.
+- Three computers share its jobs. A job goes to the one with the right card, a
+  busy one takes no more, and a moved job goes on with its code, files and session until
+  it is merged ([test](tests/workers.rs)). These tests also use storage.
 - The source stays within 1,000 lines and names no part of Psyche Core.
 
 The tests script the model provider and read the exact bytes it would receive.

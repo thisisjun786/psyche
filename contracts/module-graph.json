@@ -69,6 +69,7 @@
     },
     "second-core": {
       "path": "crates/second-core",
+      "allowed_dev_dependencies": ["storage-engine"],
       "allowed_dependencies": [
         "contracts",
         "icarus",

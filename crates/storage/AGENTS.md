@@ -12,6 +12,8 @@ For a change to that original store, follow `.agents/skills/store-migration/SKIL
 | Tables that a product registers | `crates/storage/src/products.rs` |
 | Withdrawal and the checkpoint after it | `crates/storage/migrations/withdraw.sql`, `crates/storage/src/wal.rs` |
 | Blobs by SHA-256 in a folder or S3 | `crates/storage/src/large_files.rs`, [docs/store.md](../../docs/store.md) |
+| Moving a job between computers | `crates/storage/src/transport.rs` |
+| Git sync, required checks and merging | `crates/storage/src/recovery/forge/` |
 | HTTP clients | `crates/storage/src/http_client.rs` |
 | First start: roles, extensions, row security | `crates/storage/postgres/initdb/10-original-store.sh` |
 | Image and settings of the database | `crates/storage/postgres/compose.yaml` |
@@ -23,7 +25,7 @@ For a change to that original store, follow `.agents/skills/store-migration/SKIL
 
 ## Conventions
 
-- The crate depends on no other Psyche crate, and `contracts/module-graph.json` allows it `contracts` only. A type of a core domain does not belong here.
+- The crate depends only on `psys-contract`, whose parcel types it carries, and `contracts/module-graph.json` allows it `contracts` only. A type of a core domain does not belong here.
 - To change a table of the seat or of recall, append a file under `crates/storage/migrations/` and to the list in `crates/storage/src/schema.rs`. Installed databases keep a checksum or version of the earlier files, so never edit those.
 - No other crate has SQL that creates or alters a table. `forge` has its own tables, which `Forge::prepare` creates.
 - **Row security on a new table of the original store.** Since migration `0206` an event trigger adds the agent policy to tables with an `agent_id` column, but only in `talk`, `goals`, `memory`, `world`, `permissions` and `public`. In any other schema, such as `learning`, `channels` or `capture`, call `public.lina_apply_agent_rls` yourself. The `holder` policy is never automatic: call `public.lina_apply_holder_rls`.

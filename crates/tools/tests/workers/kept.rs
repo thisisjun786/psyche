@@ -50,7 +50,7 @@ impl Home {
     }
 
     fn run(&self, access: Access, name: &str, args: serde_json::Value) -> (String, bool) {
-        let mut worker = Process::gated(
+        let mut worker = gated(
             Path::new(env!("CARGO_BIN_EXE_psyche-worker")),
             &self.session.0,
             name,

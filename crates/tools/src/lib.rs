@@ -5,6 +5,7 @@ mod hands;
 mod idle;
 mod kept;
 pub mod mcp;
+pub mod outbound;
 pub mod output;
 mod process;
 #[doc(hidden)]

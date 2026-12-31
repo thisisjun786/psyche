@@ -61,7 +61,11 @@ fn with_sign_in(args: &[String]) -> Result<(), Failure> {
 /// given one. Returns if the screen is not installed.
 fn full_screen(app: &psys::live::App, session: Option<&str>) -> Result<(), Failure> {
     connected()?;
-    app.ready(&std::env::current_dir()?)?;
+    // An earlier conversation brings its own model, and the screen tells why
+    // one cannot open.
+    if session.is_none() {
+        app.ready(&std::env::current_dir()?)?;
+    }
     let screen = std::env::current_exe()?.with_file_name("psyche-terminal");
     if !screen.is_file() {
         return Ok(());

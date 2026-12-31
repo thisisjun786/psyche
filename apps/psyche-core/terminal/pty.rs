@@ -137,11 +137,14 @@ fn attach(
     );
     resize(&slave, 160);
     let before = tcgetattr(&slave).unwrap().local_modes;
+    // A test may have blanked the default model.
+    if !command.get_envs().any(|(name, _)| name == "PSYCHE_MODEL") {
+        command.env("PSYCHE_MODEL", "fixture");
+    }
     let child = command
         .current_dir(folder)
         .env("PSYCHE_HOME", root)
         .env("PSYCHE_FORMAT", "openai-responses")
-        .env("PSYCHE_MODEL", "fixture")
         .env("PSYCHE_ENGINES", "none")
         .env("ICARUS_API_KEY", "fixture-only")
         .env("ICARUS_BASE_URL", gateway)
@@ -447,6 +450,39 @@ fn a_copy_opens_and_a_busy_conversation_leaves_the_screen_usable() {
         .unwrap();
     assert!(!format!("{:?}", entries.items).contains("One more"));
     assert!(inputs(&gateway)[1].contains("Seven plums"));
+}
+
+#[test]
+fn an_earlier_conversation_resumes_with_its_own_model_when_there_is_no_default() {
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    fs::create_dir(&work).unwrap();
+    let gateway = support::Gateway::new(vec![answer("Seven plums"), answer("Eight plums")]);
+    let open = |args: &[&str]| start(root.path(), &work, &gateway, args);
+    let (mut master, mut child, mut until) =
+        open(&["chat", "--session", "jam", "--model", "own", "Count"]);
+    until("Seven plums");
+    master.write_all(b"/exit\n").unwrap();
+    assert!(child.wait().unwrap().success());
+
+    let mut command = support::binary();
+    command
+        .env_remove("PSYCHE_PRESET")
+        .env("PSYCHE_MODEL", "")
+        .args(["resume", "jam"]);
+    let (mut master, _slave, _, mut child) =
+        attach(command, &work, root.path(), &gateway.base_url());
+    let mut until = reader(master.try_clone().unwrap());
+    until("Seven plums");
+    until("tokens   jam");
+    master.write_all(b"One more\r").unwrap();
+    until("Eight plums");
+    until("tokens   jam");
+    master.write_all(b"\x04").unwrap();
+    until("\x1b[?1049l");
+    assert!(child.wait().unwrap().success());
+    let requests = gateway.requests();
+    assert!(requests.iter().all(|request| request["model"] == "own"));
 }
 
 #[test]

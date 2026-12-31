@@ -482,7 +482,7 @@ impl App {
         Ok(crate::completion::Records::new(seat, owner))
     }
 
-    /// Check that a conversation can open in `folder` before a full-screen
+    /// Check that a new conversation can open in `folder` before a full-screen
     /// client takes over the terminal. Nothing is written.
     ///
     /// # Errors

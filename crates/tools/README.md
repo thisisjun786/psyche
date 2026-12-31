@@ -160,7 +160,9 @@ come before each call.
   what it held in memory. A remote server is told, and may still finish. In
   both cases the outcome of a call that was already sent stays unknown.
 - Dropping `Servers` ends every program. A program that leaves its session and
-  whose parent has ended can escape this, as for the shell below.
+  whose parent has ended can escape this, as for the shell below. If the host itself
+  is killed, a program sees its input close and is expected to end. One that does
+  not has to be ended by hand. The call it had is recorded as unknown.
 - A tool is called `server__tool`. A name that some provider would refuse is
   shortened and ends in a digest of the original.
 

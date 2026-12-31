@@ -205,6 +205,8 @@ async fn chunk(response: &mut Response) -> Result<Option<impl AsRef<[u8]> + use<
 struct Events {
     line: Vec<u8>,
     data: String,
+    /// The name of the event being read. It counts once the event is complete.
+    id: Option<String>,
     last: Option<String>,
     pause: Option<Duration>,
 }
@@ -224,6 +226,9 @@ impl Events {
             self.line.clear();
             let line = line.trim_end_matches(['\r', '\n']);
             if line.is_empty() {
+                if let Some(id) = self.id.take() {
+                    self.last = Some(id);
+                }
                 if !self.data.is_empty() {
                     found.push(std::mem::take(&mut self.data));
                 }
@@ -238,7 +243,7 @@ impl Events {
                     }
                     self.data.push_str(value);
                 }
-                "id" => self.last = Some(value.into()),
+                "id" => self.id = Some(value.into()),
                 "retry" => self.pause = value.parse().ok().map(Duration::from_millis),
                 _ => {}
             }
@@ -250,6 +255,7 @@ impl Events {
     fn resume(&mut self) -> Option<String> {
         self.line.clear();
         self.data.clear();
+        self.id = None;
         self.last.take().filter(|last| !last.is_empty())
     }
 }
@@ -273,5 +279,14 @@ mod tests {
             assert_eq!(events.resume().as_deref(), Some("7"));
             assert_eq!(events.resume(), None);
         }
+    }
+
+    #[test]
+    fn an_event_that_broke_off_is_read_again() {
+        let mut events = Events::default();
+        let whole = events.add(b"id: 1\ndata: a\n\nid: 2\ndata: b\n");
+        assert_eq!(whole.ok().unwrap(), ["a"]);
+        assert_eq!(events.resume().as_deref(), Some("1"));
+        assert_eq!(events.resume(), None);
     }
 }

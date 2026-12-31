@@ -29,10 +29,10 @@ impl Memories for Recalled {
     ) -> BoxFuture<'a, Result<Option<Memory>, WorkerError>> {
         Box::pin(async {
             Ok(Some(Memory {
-                source: SourceRef {
+                sources: vec![SourceRef {
                     id: "note".into(),
                     revision: 1,
-                },
+                }],
                 detail: self.0.into(),
             }))
         })

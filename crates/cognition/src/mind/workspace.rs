@@ -70,6 +70,22 @@ impl WorkspaceScope {
         Self { here, origins }
     }
 
+    /// No workspace at all, so only the personal layer is readable. For a reader that
+    /// carries what it learns from one workspace to the next.
+    pub fn nowhere() -> Self {
+        struct Unknown;
+        impl Workspaces for Unknown {
+            fn of<'a>(
+                &'a self,
+                _: &'a Owner,
+                lines: &'a [String],
+            ) -> BoxFuture<'a, Result<Vec<Option<Workspace>>, Unsure>> {
+                Box::pin(async { Ok(vec![None; lines.len()]) })
+            }
+        }
+        Self::new(Workspace("nowhere".into()), Arc::new(Unknown))
+    }
+
     pub fn here(&self) -> &Workspace {
         &self.here
     }

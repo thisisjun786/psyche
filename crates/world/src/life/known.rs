@@ -510,14 +510,18 @@ const KEPT: [&str; 43] = [
     "\u{c544}\u{bb34}\u{b3c4} \u{baa8}\u{b974}",
 ];
 
+/// Whether a text says of itself that it is not for others.
+pub(crate) fn confided(text: &str) -> bool {
+    KEPT.iter().any(|mark| memory::holds(text, &[mark]))
+}
+
 /// The part of [`alone`] to keep from others: what says so itself or holds part of a secret.
 /// That nobody else knows a thing yet does not make it private.
 pub(super) fn kept_back<'a>(setting: &'a Setting, who: &'a Character) -> Vec<&'a String> {
     // Each on its own: given together, the end of one and the start of the next also match.
-    let secrets = who.secrets.iter().map(String::as_str);
-    let marks: Vec<_> = secrets.chain(KEPT).collect();
+    let holds = |k: &str, secret: &String| memory::holds(k, &[secret]);
     let mut kept = alone(setting, who);
-    kept.retain(|k| marks.iter().any(|mark| memory::holds(k, &[mark])));
+    kept.retain(|k| confided(k) || who.secrets.iter().any(|secret| holds(k, secret)));
     kept
 }
 

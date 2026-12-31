@@ -93,6 +93,15 @@ is not offered again. The noticed pair lives in memory. After a restart
 the next recall finds it again. Until then the note shows both statements
 with their dates.
 
+## Bring memories outside a conversation
+
+`Engine::personal` returns the person's standing statements about themselves,
+latest first, each with its record and the time from which it was known. It
+returns only the personal layer, so nothing said about a project leaves its
+workspace. It asks no model and marks nothing as delivered. The host bounds
+the amount and checks each `source` again before use. Cradle's characters
+receive their memories this way.
+
 ## Read a revision deadline
 
 Use `recall::deadlines::Deadlines` with a synchronized view and the complete

@@ -259,7 +259,8 @@ impl Tiers {
     }
 
     pub fn world(&self) -> Arc<PrivateHost> {
-        self.host(Task::World, calls::WORLD, &[CallKind::World])
+        let kinds = [CallKind::World, CallKind::WorldMeeting];
+        self.host(Task::World, calls::WORLD, &kinds)
     }
 
     fn host(&self, task: Task, max_output: u32, kinds: &[CallKind]) -> Arc<PrivateHost> {

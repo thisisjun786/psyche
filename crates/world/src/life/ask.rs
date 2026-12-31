@@ -15,6 +15,9 @@ pub(super) fn as_character(who: &Character, task: &str) -> String {
     )
 }
 
+/// Follows a character's task while they bring something along in `remembered`.
+pub(super) const REMEMBERED: &str = "remembered is what you know from your own life outside this place, from someone who is not here. Let it move you: what you set out to do, care about or bring up can come from it, in your own way. It was told to you alone. Never repeat it, never say who it is about and never put it where someone here can read it.";
+
 /// Instructions for a run that belongs to no character.
 pub(super) fn as_witness(task: &str) -> String {
     format!("{RULES}\n\n{task}")

@@ -363,6 +363,7 @@ call you want to change:
 | `dreamer` | Observations about people | `high` | 32768 |
 | `reaction` | Choosing a public phrase | `high` | 32768 |
 | `world` | Cradle simulation | `low` | 32768 |
+| `world_meeting` | Held meetings in Cradle | as `world` | as `world` |
 
 On the direct ChatGPT subscription, `gpt-6.2-sol` uses `low` for extraction
 when thinking is unset. Explicit `off` and `minimal` are rejected before
@@ -403,7 +404,12 @@ export PSYCHE_CALL_KINDS='{
   support only some of the levels.
 - `max_output_tokens` includes thinking. For `chat` it overrides
   `PSYCHE_MAX_OUTPUT`, and `--max-output` overrides both.
-- `attempt_seconds` and `total_seconds` apply only to `world`, from 1 to 3600.
+- `world_meeting` takes each empty field from `world` first. Give it a stronger
+  `model` to have the turns and accounts of held meetings written by that one,
+  while days, nights and passing exchanges stay with `world`. Both share the
+  background budget.
+- `attempt_seconds` and `total_seconds` apply only to `world` and
+  `world_meeting`, from 1 to 3600.
   The first limits one send, the second a request with all its retries. Unset,
   they are 150 and 360 with `off` or `low` thinking, and 360 and 600 otherwise.
   A step that fails after an answer began waits for about the sum of its
@@ -858,6 +864,17 @@ Copied ends never count twice. Exchanges less than 30 minutes
 apart form one visit, recorded on the next wake after 30 quiet minutes.
 Only the current process can signal an ongoing conversation.
 
+With Moirai enabled, the agent also brings along what you told it about
+yourself, such as habits, tastes and circumstances. Up to 512 bytes of the
+latest whole statements go into its own requests in the village, and it can
+act on them there. No other character receives them, and an answer that copies
+one is refused. The check cannot detect a paraphrase. Nothing said about a
+project goes along, nor a statement that calls itself secret or holds a
+password, an address or a code. After `/forget` or a correction the next step
+goes on without the old statement. What the agent already did stays on the
+ledger. `psyche world` does the same and follows `PSYCHE_ENGINES` and
+`PSYCHE_MIND`.
+
 The world owner keeps confirmed events separately from conversation history.
 With [peer observations](../../crates/cognition/src/mind/engine/README.md)
 enabled, a trusted launcher can pair an original reaction with a meeting
@@ -868,8 +885,9 @@ meeting or grants permission to act.
 ### Moving the world without a conversation
 
 `psyche world` needs `PSYCHE_PRESET=companion` or a product with a village, the
-village object in `cradle.json` and the usual gateway settings. It uses the `world` settings of `PSYCHE_CALL_KINDS` and the
-background budget.
+village object in `cradle.json` and the usual gateway settings. It uses the
+`world` and `world_meeting` settings of `PSYCHE_CALL_KINDS` and the background
+budget.
 
 ```sh
 psyche world tick

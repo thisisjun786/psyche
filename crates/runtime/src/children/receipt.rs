@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What one worker did, read from the two journals that already record it.
 //! Nothing here is stored again, so a receipt cannot disagree with them.
-use super::WorkerSpec;
+use super::{WorkerSpec, script::CODE_TOOL};
 use psys_types::{
     Block, ChildGrant, ChildHow, ChildStarted, Entry, How, Item, Receipt, SessionKey,
 };
@@ -77,11 +77,21 @@ fn called<'a>(items: &'a [Item], id: &str) -> Option<(&'a str, &'a str)> {
     })
 }
 
+/// Whether this child session runs a program instead of a delegated task.
+pub(crate) fn runs_code(parent: &[Item], start: &ChildStarted) -> bool {
+    let at = parent
+        .iter()
+        .rposition(|item| matches!(&item.event, Entry::ChildStarted(s) if s == start))
+        .unwrap_or(parent.len());
+    called(&parent[..at], &start.call_id).is_some_and(|(tool, _)| tool == CODE_TOOL)
+}
+
 impl WorkerReceipt {
-    /// The workers this session started, in start order.
+    /// The workers this session started, in start order. A program that called
+    /// tools is not one of them.
     pub fn started(parent: &[Item]) -> impl Iterator<Item = &ChildStarted> {
         parent.iter().filter_map(|item| match &item.event {
-            Entry::ChildStarted(start) => Some(start),
+            Entry::ChildStarted(start) if !runs_code(parent, start) => Some(start),
             _ => None,
         })
     }

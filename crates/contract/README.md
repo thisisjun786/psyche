@@ -11,7 +11,7 @@ when the product reads the folder again. The host applies those changes.
 
 | File | Contents |
 | --- | --- |
-| `product.yaml` | `format` (`unstable-1`), `name`, `made_for` and optional `features` (`feelings`, `world`) and `schemas` |
+| `product.yaml` | `format` (`unstable-1`), `name`, `made_for` and optional `features` (`feelings`, `world`, `code_mode`) and `schemas` |
 | `agents/<id>.yaml` | One `AgentEntry` with optional `name`, `specialty`, `voice`, `conduct`, `model`, `effort`, `timezone`, `color`, `domains`, `kits` and the procedure fields below |
 | `world.yaml` | A `Setting` with `setting` and optional `places` |
 | [texts/every-agent.md](example/texts/every-agent.md) | Instructions for every agent of the product |

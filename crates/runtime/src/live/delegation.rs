@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::driver::Driver;
 use super::*;
+use crate::children::script::{self, CODE_TOOL};
 pub(super) use crate::children::spec::NAME;
 use crate::children::{Children, WorkerSpec};
 use psys_loop::Event as Input;
@@ -13,18 +14,19 @@ pub type ChildHands =
 /// What the product wants to have back when this child ends. The parent's key and the approved call come in.
 pub type ChildCarry = dyn Fn(&SessionKey, &Call) -> Option<Json> + Send + Sync;
 
+/// Whether a call to this tool runs in a session of its own.
+pub(super) fn opens_session(tool: &str) -> bool {
+    tool == NAME || tool == CODE_TOOL
+}
+
 /// A fresh session of the parent's owner. The name only helps a reader.
-pub(super) fn key(spec: &WorkerSpec, parent: &SessionKey) -> Result<SessionKey, Error> {
+pub(super) fn key(name: &str, parent: &SessionKey) -> Result<SessionKey, Error> {
     use std::io::Read;
     let mut nonce = [0; 16];
     std::fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(&mut nonce))
         .map_err(|_| Error::Invalid("cannot allocate child identity"))?;
-    let label: String = spec
-        .name
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .collect();
+    let label: String = name.chars().filter(char::is_ascii_alphanumeric).collect();
     Ok(SessionKey {
         owner: parent.owner.clone(),
         name: format!("child-{label}-{:032x}", u128::from_be_bytes(nonce)),
@@ -59,6 +61,9 @@ impl Driver {
     }
 
     pub(super) fn child_grant(&self, call: &Call, opening: &Opening) -> Option<ChildGrant> {
+        if call.tool == CODE_TOOL {
+            return self.script_grant(call, opening);
+        }
         // A pending approval cannot authorize a different task after erasure.
         if opening.parent.is_some()
             || call.tool != NAME
@@ -107,10 +112,17 @@ impl Driver {
     ) -> Result<(), Error> {
         let act = allowed.call().act;
         let (call_id, call) = self.call(act)?;
-        let task = WorkerSpec::parse(&call.args).ok_or(Error::Invalid("missing child task"))?;
+        let name = if call.tool == CODE_TOOL {
+            script::parse(&call.args).map_err(|_| Error::Invalid("missing program"))?;
+            CODE_TOOL.into()
+        } else {
+            WorkerSpec::parse(&call.args)
+                .ok_or(Error::Invalid("missing child task"))?
+                .name
+        };
         let start = ChildStarted {
             call_id,
-            child: key(&task, self.session.key())?,
+            child: key(&name, self.session.key())?,
             grant,
             carry,
         };

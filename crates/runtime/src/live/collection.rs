@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{
     child::{Completion, Job},
-    delegation::{NAME, settings},
+    delegation::{opens_session, settings},
     driver::Driver,
     *,
 };
-use crate::children::{Action, WorkerSpec};
+use crate::children::script::{self, CODE_TOOL};
+use crate::children::{Action, WorkerSpec, receipt};
 use psys_loop::Event as Input;
 use psys_types::{ChildHow, ChildSettled, Entry, Item};
 use std::io;
@@ -30,6 +31,9 @@ impl Driver {
             }
         }
         let (start, at, seq) = start.ok_or(Error::Invalid("missing child start"))?;
+        if call.tool == CODE_TOOL {
+            return self.script_job(act, start, (at, seq), &call).map(Some);
+        }
         let task =
             WorkerSpec::parse(&call.args).ok_or(Error::Invalid("invalid child arguments"))?;
         // Recompute on revival as well. A child can outlive withdrawal of
@@ -69,7 +73,7 @@ impl Driver {
         opening.grant = start.grant.clone();
         opening
             .tools
-            .retain(|t| opening.grant.tools.contains(&t.name) && t.name != NAME);
+            .retain(|t| opening.grant.tools.contains(&t.name) && !opens_session(&t.name));
         opening.shape = None;
         if (task.model.is_some() || task.effort.is_some() || kit.is_some())
             && let Some(choose) = &self.app.parts.child_model
@@ -90,6 +94,7 @@ impl Driver {
             dedicated: worker.is_some(),
             kit: kit.is_some(),
             task: task.prompt(),
+            script: None,
             sources,
             parent_filter: self.session.withdrawal_filter(),
             expires: at.0.saturating_add(start.grant.limits.ms),
@@ -102,6 +107,49 @@ impl Driver {
         }))
     }
 
+    // The program carries no instructions, notes or model hints with it.
+    fn script_job(
+        &self,
+        act: Act,
+        start: &psys_types::ChildStarted,
+        (at, seq): (psys_types::At, u64),
+        call: &psys_types::Call,
+    ) -> Result<Job, Error> {
+        let items = self.session.items()?;
+        let code = script::parse(&call.args).map_err(|_| Error::Invalid("invalid program"))?;
+        let mut opening = opening::current(settings(items)?, items);
+        opening.fixed = String::new();
+        opening.tail = String::new();
+        opening.parent = Some(start.first(self.session.key()));
+        opening.affinity = start.child.clone();
+        opening.grant = start.grant.clone();
+        opening
+            .tools
+            .retain(|t| opening.grant.tools.contains(&t.name) && !opens_session(&t.name));
+        opening.shape = None;
+        Ok(Job {
+            stop: self.stop.child(),
+            reopening: seq <= self.opened && !start.grant.tools.is_empty(),
+            ready: None,
+            act,
+            start: start.clone(),
+            opening,
+            dedicated: true,
+            kit: true,
+            script: Some(code.as_str().into()),
+            task: code,
+            sources: Vec::new(),
+            parent_filter: self.session.withdrawal_filter(),
+            expires: at.0.saturating_add(start.grant.limits.ms),
+            book: self.children_book(items)?,
+            feed: self.feed.child(
+                self.session.run(),
+                start.call_id.clone(),
+                start.child.clone(),
+            ),
+        })
+    }
+
     // A stopped parent can reopen without a Spawn effect. Reconcile every
     // dedicated session, including workers left behind by a dead driver.
     pub(super) async fn stop_children(&mut self) -> Result<(), Error> {
@@ -109,7 +157,7 @@ impl Driver {
         for &(act, _) in &self.run.acts {
             if act.kind == Kind::Child
                 && !self.children.unconfirmed.contains(&act)
-                && self.call(act)?.1.tool == NAME
+                && opens_session(&self.call(act)?.1.tool)
                 && self.was_started(act)?
                 && let Some(job) = self.child_job(act)?
             {
@@ -194,7 +242,10 @@ impl Driver {
                 Action::Delivered(end)
             }
         };
-        if let Some(note) = delivered.notification(self.session.key(), &start) {
+        // Nobody delegated the work of a program.
+        if !receipt::runs_code(self.session.items()?, &start)
+            && let Some(note) = delivered.notification(self.session.key(), &start)
+        {
             self.notifications()
                 .child_ended(note.child, note.how, note.carry)
                 .await?;

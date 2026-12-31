@@ -4,7 +4,8 @@
 
 mod calls;
 mod grant;
-mod receipt;
+pub(crate) mod receipt;
+pub(crate) mod script;
 pub(crate) mod spec;
 pub mod worker;
 use calls::Calls;
@@ -12,6 +13,7 @@ use psys_outlets::outlets::{ChildEnded, ChildIn, Outlet};
 use psys_types::events::Event;
 use psys_types::*;
 pub use receipt::{WorkerAct, WorkerReceipt, WorkerUsage};
+pub use script::{CODE_TOOL, code_tool};
 pub use spec::{ChildModel, WorkerMode, WorkerModel, WorkerSpec, delegate_tool};
 use std::collections::HashSet;
 use std::io;

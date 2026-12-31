@@ -12,8 +12,8 @@ pub mod judgment;
 
 mod live;
 pub use children::{
-    ChildModel, WorkerAct, WorkerMode, WorkerModel, WorkerReceipt, WorkerSpec, WorkerUsage,
-    delegate_tool, worker::Worker,
+    CODE_TOOL, ChildModel, WorkerAct, WorkerMode, WorkerModel, WorkerReceipt, WorkerSpec,
+    WorkerUsage, code_tool, delegate_tool, worker::Worker,
 };
 pub use live::{
     ChildCarry, ChildHands, Decision, Error, Event, EventKind, Events, How, Icarus, Live, Parts,

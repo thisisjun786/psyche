@@ -125,6 +125,8 @@ pub(crate) struct Product {
     pub agent: AgentEntry,
     pub world: bool,
     pub feelings: bool,
+    /// A new session may call its tools from a program.
+    pub code_mode: bool,
     approvals: Approvals,
     /// The launcher named the approvals.
     chosen: bool,
@@ -263,11 +265,14 @@ impl Product {
         let world = enabled("PSYCHE_WORLD")? && contract.features.contains(&Feature::World);
         let feelings =
             enabled("PSYCHE_FEELINGS")? && contract.features.contains(&Feature::Feelings);
+        let code_mode = psys_kit::code_mode::wanted(contract.features.contains(&Feature::CodeMode))
+            .map_err(|cause| config(&cause))?;
         let product = Self {
             owner,
             agent,
             world,
             feelings,
+            code_mode,
             approvals,
             chosen,
             coding,

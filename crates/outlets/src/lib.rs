@@ -32,6 +32,7 @@ pub mod receipt;
 pub mod replay;
 pub mod rerank;
 pub mod run;
+pub mod script;
 pub mod seat;
 pub mod seat_test;
 pub mod store;

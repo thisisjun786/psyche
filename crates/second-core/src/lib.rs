@@ -11,6 +11,7 @@ use notebook::Notebook;
 use psys_kit::{
     Report, assembly,
     background::Background,
+    code_mode,
     engines::{Engine, Engines, Kinds},
     exclusions::Exclusions,
     forget, hands,
@@ -21,7 +22,7 @@ use psys_outlets::{
     outlets::{Plugs, Required},
     store::StoreError,
 };
-use psys_record::{Entries, Sessions};
+use psys_record::{Entries, Sessions, tools::Tools};
 use psys_runtime::{
     EventKind, How, Icarus, Live, Module, Parts,
     drive::seat::FileSeat,
@@ -30,7 +31,10 @@ use psys_runtime::{
 use psys_types::{
     ChildGrant, Delivery, Entry, Format, Lane, Limits, MessageId, Opening, Owner, RunId, SessionKey,
 };
-use std::{path::Path, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use tide::Tide;
 
 /// What this product says to the person when something goes wrong.
@@ -63,6 +67,17 @@ pub struct Settings {
     /// When the harbour turns, in Unix milliseconds.
     pub turns: Vec<u64>,
     pub report: Report,
+    /// Files the keeper can work with. Without them the model has no tools.
+    pub desk: Option<Desk>,
+}
+
+/// The harbour's files, which the model reaches one call or one program at a time.
+#[derive(Clone)]
+pub struct Desk {
+    /// Runs `read` and `write` once they are allowed.
+    pub hands: Arc<dyn Tools>,
+    /// This product's own program that runs what the model writes.
+    pub worker: PathBuf,
 }
 
 /// Which engine may write what, and which part of a run stops with it.
@@ -160,13 +175,17 @@ impl Core {
         parts.plugs = Dispatcher::new(plugs(&notebook, &tide))
             .map_err(|_| Failure("invalid plug registration".into()))?;
 
+        let mut opening = opening(&key, dir, settings.model);
+        if let Some(desk) = settings.desk {
+            offer(&mut parts, &mut opening, desk)?;
+        }
+
         let app = Icarus::new(parts);
         let how = if recorded.is_some() {
             How::Resume
         } else {
             How::Create
         };
-        let opening = opening(&key, dir, settings.model);
         let live = rt
             .block_on(app.open(key.clone(), opening, how, None))
             .map_err(failure)?;
@@ -333,6 +352,22 @@ fn plugs(notebook: &Notebook, tide: &Tide) -> Plugs {
         session: String::new(),
     };
     assembly::assemble(plugs, instructions, Vec::new())
+}
+
+/// Give the session its files, and programs that can use them.
+fn offer(parts: &mut Parts, opening: &mut Opening, desk: Desk) -> Result<(), Failure> {
+    let ours = |name: &str| matches!(name, "read" | "write");
+    opening.tools = hands::tools(hands::access(false));
+    opening.tools.retain(|tool| ours(&tool.name));
+    opening.grant.tools = opening.tools.iter().map(|t| t.name.clone()).collect();
+    opening.grant.limits.turns = 8;
+    let children = desk.hands.clone();
+    parts.hands = Some(desk.hands);
+    parts.child_hands = Some(Arc::new(move |_, _| Ok(children.clone())));
+    parts.child_tools = ours;
+    parts.classify = hands::classify;
+    code_mode::offer(opening, ours);
+    code_mode::enable(parts, &desk.worker).map_err(|cause| Failure(format!("{cause:?}")))
 }
 
 fn opening(key: &SessionKey, dir: &Path, model: String) -> Opening {

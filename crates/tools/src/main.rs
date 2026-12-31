@@ -262,6 +262,9 @@ fn restrict(required: bool, kept: &Kept) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    if let Some(status) = psys_tools::code_mode::worker_entry() {
+        return status;
+    }
     if std::env::args_os().skip(1).any(|arg| arg == "--handshake")
         && io::stderr().write_all(catalog::WORKER_HELLO).is_err()
     {

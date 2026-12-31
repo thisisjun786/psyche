@@ -720,6 +720,11 @@ fn unknown_workflow_does_not_reserve_a_session_name() {
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(3));
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("agent pilot: unknown workflow method \"unknown\""),
+            "{error}"
+        );
         let sessions = Sessions::at(dir.path().join("sessions"));
         assert!(
             sessions

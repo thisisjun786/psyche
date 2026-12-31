@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use support::Gateway;
 
 const CHECK: &str = "Files changed after the last successful check.";
-const PIVOT: &str = "failed 3 times in a row";
+const PIVOT: &str = "failed 3 times with the same problem";
 const NOW_FULL: &str = "Shell commands now run without the sandbox";
 const NOW_CONFINED: &str = "Shell commands now run in a sandbox";
 
@@ -216,8 +216,12 @@ fn granting_the_shell_alone_keeps_the_sandbox_and_records_its_denials() {
         let output = scene.run(&gateway, &args);
         assert!(output.status.success(), "{output:?}");
         let (how, text) = scene.result("go");
-        // The pipe's own exit status counts, and the model reads the refusal.
-        assert_eq!(how, How::Done, "{text}");
+        // The model reads the refusal. Bash also reports it as a failure, while
+        // a smaller sandboxed shell only knows how `cat` ended.
+        assert!(
+            how == How::Done || (how == How::Failed && !unconfined),
+            "{text}"
+        );
         // macOS and Linux word the refusal differently.
         let refused = text.contains("not permitted") || text.contains("Permission denied");
         assert_eq!(refused, !unconfined, "{text}");

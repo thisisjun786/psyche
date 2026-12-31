@@ -267,7 +267,10 @@ fn a_judge_reviews_a_repeated_correction_but_only_the_person_approves_it() {
         let root = tempfile::tempdir().unwrap();
         let writer = judging(move |_, _| json!({ "yes": yes }));
         let mut command = command_to(root.path(), &writer.base_url());
-        command.env("PSYCHE_ADAPTATION", "2");
+        command.env("PSYCHE_ADAPTATION", "2").env(
+            "PSYCHE_CALL_KINDS",
+            r#"{"background":{"thinking":"medium"}}"#,
+        );
         let mut rpc = Rpc::open(command, "books");
         for name in ["alpha", "beta"] {
             assert!(private(&writer).is_empty());
@@ -288,7 +291,9 @@ fn a_judge_reviews_a_repeated_correction_but_only_the_person_approves_it() {
         case(&mut rpc, "invoices", "gamma", "sam");
         let rule = rpc.ask(json!({"type":"rules"}))["rules"][0].clone();
         assert_eq!(rule["applies"], false, "{rule}");
-        assert_eq!(private(&writer).len(), 1);
+        let asked = private(&writer);
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0]["reasoning"]["effort"], "medium");
     }
 }
 

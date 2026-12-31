@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use psys_contract::{Contract, Feature, Unreadable};
+use psys_contract::{Conduct, Contract, Feature, Unreadable};
 use semver::Version;
 
 /// A folder of its own for one test, removed with the value.
@@ -388,4 +388,58 @@ fn newer_contracts_report_version_before_unknown_features_or_fields() {
         let details = Contract::read(&folder.0, &version).unwrap_err();
         assert!(details.to_string().contains("made_for is 9.0.0"));
     }
+}
+
+#[test]
+fn startup_names_the_unknown_word_and_nothing_else() {
+    let startup = |files: &[(&str, &str)]| {
+        let folder = Folder::new(files);
+        Contract::for_startup(&folder.0, &running("0.1.0-alpha.2"))
+            .unwrap_err()
+            .to_string()
+    };
+    let product = |line: &str| format!("{PRODUCT}{line}\n");
+    let error = startup(&[("product.yaml", &product("features: [world, telepathy]"))]);
+    assert!(
+        error.contains("product.yaml has the unknown feature \"telepathy\""),
+        "{error}"
+    );
+    let agent = "name: Mara\nvoice: private words\nconduct: wander\n";
+    let error = startup(&[("product.yaml", PRODUCT), ("agents/mara.yaml", agent)]);
+    assert!(
+        error.contains("agents/mara.yaml has the unknown conduct \"wander\""),
+        "{error}"
+    );
+    assert!(!error.contains("private"), "{error}");
+    // Text in the wrong place is not repeated.
+    let error = startup(&[("product.yaml", &product("features: ['private words']"))]);
+    assert_eq!(error, "invalid product contract");
+}
+
+#[test]
+fn an_agent_can_declare_its_conduct_and_lists_every_tool_it_names() {
+    let agent = "conduct: conversation\ntools: [read]\n\
+        goal: {how: work-on, what: code, capability: coding, tools: [edit]}\n\
+        worker: {kind: code, capability: coding, tools: [shell]}\n";
+    let folder = Folder::new(&[
+        ("product.yaml", PRODUCT),
+        ("agents/mara.yaml", agent),
+        ("agents/oskar.yaml", "name: Oskar\n"),
+    ]);
+    let [mara, oskar] = &folder.read().unwrap().agents[..] else {
+        panic!("two agents")
+    };
+    assert_eq!(
+        (mara.conduct, oskar.conduct),
+        (Some(Conduct::Conversation), None)
+    );
+    let named: Vec<_> = mara.declared_tools().collect();
+    assert_eq!(
+        named,
+        [
+            ("tools", "read"),
+            ("goal.tools", "edit"),
+            ("worker.tools", "shell")
+        ]
+    );
 }

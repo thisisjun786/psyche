@@ -662,6 +662,32 @@ fn full_access_runs_ordinary_programs_and_changes_modes() {
 }
 
 #[test]
+fn a_pipeline_reports_the_failure_its_last_stage_would_hide() {
+    if !catalog::full_shell().ends_with("bash") {
+        return;
+    }
+    let session = Session::new();
+    for access in [Access::Session, Access::Full] {
+        let shell = |command: &str| run(&session, access, "shell", json!({"command": command}));
+        let (text, failed) = shell("(echo one; exit 101) 2>&1 | tail -n 5");
+        assert!(failed, "{text}");
+        assert_eq!(
+            text,
+            "one\n\n[pipeline exit statuses: 101 0]\n[exit status: 101]"
+        );
+        // Readers that stop early, empty searches and handled failures.
+        for command in [
+            "yes | head -n 5",
+            "echo a | grep b | wc -l",
+            "false | cat || true",
+        ] {
+            let (text, failed) = shell(command);
+            assert!(!failed && !text.contains("pipeline"), "{command}: {text}");
+        }
+    }
+}
+
+#[test]
 fn output_about_a_denied_permission_does_not_fail_a_command_that_exits_zero() {
     let session = Session::new();
     let command = "echo 'open: Permission denied'; echo 'kill: Operation not permitted'";

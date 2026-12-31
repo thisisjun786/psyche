@@ -2,8 +2,13 @@
 //! One checked product per invocation, including offline session operations.
 use crate::{cli::Exit, program::Failure};
 use psys_behavior::{Behavior, Conduct, Definition};
-use psys_contract::{AgentEntry, Contract, Feature, Setting};
-use psys_method::start::{Procedure, Registration};
+use psys_contract::{
+    AgentEntry, Conduct as Declared, Contract, Feature, Setting, WorkKit, Workflow,
+};
+use psys_method::{
+    Error as MethodError,
+    start::{Procedure, Registration},
+};
 use psys_outlets::outlets::Plugs;
 use psys_types::{Instructions, Owner, Tool};
 use std::{env, fs, path::Path};
@@ -241,6 +246,9 @@ impl Product {
         let version = env!("CARGO_PKG_VERSION").parse().expect("Cargo version");
         let contract =
             Contract::for_startup(folder, &version).map_err(|error| config(&error.to_string()))?;
+        for agent in &contract.agents {
+            check_names(agent)?;
+        }
         let selected = env::var_os("PSYCHE_AGENT");
         let agent = contract
             .agents
@@ -274,26 +282,46 @@ impl Product {
         // Offline commands and work records share the same owner. Validate
         // the selection even when no session plug will be installed.
         let tools = crate::hands::tools(psys_tools::Access::Confined);
-        product
-            .definition(product.conduct(), &product.manner(world, feelings))
-            .compile_as(product.conduct(), &names(&tools), "")
-            .map_err(|error| product.invalid(&error))?;
+        for goal in [false, true] {
+            let conduct = product.conduct(goal);
+            product
+                .definition(conduct, &product.manner(conduct, world, feelings))
+                .compile_as(conduct, &names(&tools), "")
+                .map_err(|error| product.invalid(&error))?;
+        }
         Ok(product)
     }
 
     /// Whether this product's agent opened the conversation. Both presets
     /// share one owner. Without instructions only the tools tell them apart.
     pub fn opened(&self, opening: &psys_types::Opening) -> bool {
-        let agent = self.definition(self.conduct(), "");
-        let own = format!("You are {}, a {} agent.", agent.name, agent.product);
         let workspace = crate::hands::Reach::Workspace.tools();
-        opening.fixed.contains(&own)
+        self.introduced(&opening.fixed)
             || (self.coding
                 && !opening.fixed.contains("You are ")
                 && opening
                     .tools
                     .iter()
                     .any(|tool| tool.name == "shell" && workspace.contains(tool)))
+    }
+
+    /// Whether the instructions name this product's agent.
+    fn introduced(&self, fixed: &str) -> bool {
+        let conduct = self.conduct(false);
+        let agent = self.definition(conduct, "");
+        // One that talks is introduced without its product. Its goals and
+        // conversations of earlier releases use the longer form.
+        let talks = conduct == Conduct::Conversation
+            && !agent.name.trim().is_empty()
+            && ["You are", "Your character:"].iter().any(|start| {
+                let own = format!("{start} {}.", agent.name);
+                fixed.lines().any(|line| line == own)
+            });
+        talks
+            || fixed.contains(&format!(
+                "You are {}, a {} agent.",
+                agent.name, agent.product
+            ))
     }
 
     /// The approvals for a conversation, new or saved. One that another agent
@@ -314,25 +342,30 @@ impl Product {
         ))
     }
 
-    /// Work rules belong to an agent whose product gives it work. Any other
-    /// agent is a character to talk with, and its own voice leads.
-    fn conduct(&self) -> Conduct {
+    /// The agent's own choice comes first. Without one, work rules belong to an
+    /// agent whose product gives it work. Any other agent is a character to talk
+    /// with, and its own voice leads. A goal with a procedure is always work.
+    fn conduct(&self, goal: bool) -> Conduct {
         let agent = &self.agent;
-        if agent.capabilities.is_empty()
-            && agent.conversation.is_none()
-            && agent.goal.is_none()
-            && agent.worker.is_none()
-        {
-            Conduct::Conversation
-        } else {
-            Conduct::Work
+        match agent.conduct {
+            Some(Declared::Work) => Conduct::Work,
+            Some(Declared::Conversation) if goal && agent.goal.is_some() => Conduct::Work,
+            Some(Declared::Conversation) => Conduct::Conversation,
+            None if agent.capabilities.is_empty()
+                && agent.conversation.is_none()
+                && agent.goal.is_none()
+                && agent.worker.is_none() =>
+            {
+                Conduct::Conversation
+            }
+            None => Conduct::Work,
         }
     }
 
     /// The method for a new session. A character has no result to deliver.
-    fn manner(&self, world: bool, feelings: bool) -> String {
+    fn manner(&self, conduct: Conduct, world: bool, feelings: bool) -> String {
         let method = self.method(world, feelings);
-        match self.conduct() {
+        match conduct {
             Conduct::Work => method,
             Conduct::Conversation => method
                 .strip_prefix(DELIVERY)
@@ -398,28 +431,19 @@ impl Product {
             return Ok(String::new());
         };
 
-        let registration = Registration {
-            procedure: if goal {
-                Procedure::Goal(&workflow.how, &workflow.what)
-            } else {
-                Procedure::Conversation(&workflow.how, &workflow.what)
-            },
-            capability: &workflow.capability,
-            tools: &workflow.tools,
-            instructions: &workflow.instructions,
-        };
-        registration
+        workflow_of(workflow, goal)
             .pin(&self.agent.capabilities, tools)
             .map(Option::unwrap_or_default)
-            .map_err(|_| config("invalid Larnax workflow"))
+            .map_err(|error| refused(&self.agent.id, &error))
     }
 
     pub fn behavior(&self, inventory: &[Tool], goal: bool) -> Result<Behavior, Failure> {
         let tools = names(inventory);
+        let conduct = self.conduct(goal);
         Behavior::with_conduct(
             self.owner.clone(),
-            self.definition(self.conduct(), &self.manner(self.world, self.feelings)),
-            self.conduct(),
+            self.definition(conduct, &self.manner(conduct, self.world, self.feelings)),
+            conduct,
             &tools,
             &self.specialist(&tools, goal)?,
         )
@@ -438,15 +462,9 @@ impl Product {
             })
             .collect();
         let (body, kit_tools) = if let Some(kit) = &self.agent.worker {
-            let registration = Registration {
-                procedure: Procedure::Worker(&kit.kind),
-                capability: &kit.capability,
-                tools: &kit.tools,
-                instructions: &kit.instructions,
-            };
-            match registration
+            match kit_of(kit)
                 .pin(&self.agent.capabilities, &available)
-                .map_err(|_| config("invalid Larnax worker kit"))?
+                .map_err(|error| refused(&self.agent.id, &error))?
             {
                 Some(body) => (body, Some(kit.tools.clone())),
                 // An unavailable kit must never fall back to a broader grant.
@@ -470,6 +488,66 @@ impl Product {
         .map_err(|error| config(&format!("invalid worker instructions: {error}")))?;
         Ok(psys_runtime::Worker { fixed, kit_tools })
     }
+}
+
+fn workflow_of(workflow: &Workflow, goal: bool) -> Registration<'_> {
+    Registration {
+        procedure: if goal {
+            Procedure::Goal(&workflow.how, &workflow.what)
+        } else {
+            Procedure::Conversation(&workflow.how, &workflow.what)
+        },
+        capability: &workflow.capability,
+        tools: &workflow.tools,
+        instructions: &workflow.instructions,
+    }
+}
+
+fn kit_of(kit: &WorkKit) -> Registration<'_> {
+    Registration {
+        procedure: Procedure::Worker(&kit.kind),
+        capability: &kit.capability,
+        tools: &kit.tools,
+        instructions: &kit.instructions,
+    }
+}
+
+fn refused(agent: &str, error: &MethodError) -> Failure {
+    config(&match error {
+        MethodError::Unknown(..) => format!("agent {agent}: {error}"),
+        _ => format!("agent {agent}: invalid Larnax procedure"),
+    })
+}
+
+/// Refuse a tool, method or kit that does not exist. One that exists and is
+/// missing in this session only turns its procedure off.
+fn check_names(agent: &AgentEntry) -> Result<(), Failure> {
+    let tools = crate::hands::tools(psys_tools::Access::Full);
+    let known: Vec<_> = names(&tools)
+        .into_iter()
+        .chain(crate::memory::TOOLS)
+        .collect();
+    if let Some((field, name)) = agent
+        .declared_tools()
+        .find(|(_, name)| !name.trim().is_empty() && !known.contains(name))
+    {
+        return Err(config(&format!(
+            "agent {}: unknown tool {name:?} in {field}, use {}",
+            agent.id,
+            known.join(", ")
+        )));
+    }
+    let conversation = agent.conversation.iter().map(|w| workflow_of(w, false));
+    let goal = agent.goal.iter().map(|w| workflow_of(w, true));
+    for registration in conversation
+        .chain(goal)
+        .chain(agent.worker.iter().map(kit_of))
+    {
+        registration
+            .check()
+            .map_err(|error| refused(&agent.id, &error))?;
+    }
+    Ok(())
 }
 
 /// The number of the message being answered. The host records a repeated note
@@ -544,7 +622,7 @@ mod tests {
         let options = Options::default();
         let first = opening(&options, "/one").await;
         let second = opening(&options, "/two").await;
-        assert!(first.fixed.contains("You are Moirai, a Psyche agent."));
+        assert!(first.fixed.contains("You are Moirai."));
         assert_eq!(first.fixed, second.fixed);
         assert_eq!(first.session, "Working directory: /one");
         assert_eq!(second.session, "Working directory: /two");
@@ -569,7 +647,7 @@ mod tests {
     #[tokio::test]
     async fn the_bundled_agent_states_its_korean_name_on_its_own() {
         let fixed = opening(&Options::default(), "/work").await.fixed;
-        assert!(fixed.contains("You are Moirai, a Psyche agent."));
+        assert!(fixed.contains("You are Moirai."));
         assert!(
             fixed.contains("Your Korean name is '모이라이' (Moirai)."),
             "{fixed}"
@@ -581,7 +659,7 @@ mod tests {
     fn setting_and_mood_stay_short_and_yield_to_the_person() {
         let mut product = companion();
         for (world, feelings) in [(true, true), (true, false), (false, true)] {
-            let method = product.manner(world, feelings);
+            let method = product.manner(Conduct::Work, world, feelings);
             assert_eq!(method.matches(PRIORITY).count(), 1);
             // The priority is read before the setting it limits.
             let courtyard = method.find("Seven doors");
@@ -589,14 +667,14 @@ mod tests {
             assert!(courtyard.is_none_or(|at| method.find(PRIORITY).unwrap() < at));
         }
         // Without a background there is nothing to put second.
-        assert_eq!(product.manner(false, false), DELIVERY);
+        assert_eq!(product.manner(Conduct::Work, false, false), DELIVERY);
         // The previous text took 1,058 bytes.
-        let background = product.manner(true, true).len() - DELIVERY.len();
+        let background = product.manner(Conduct::Work, true, true).len() - DELIVERY.len();
         assert!(background < 850, "{background} bytes");
 
         // A world without a setting adds no words.
         product.setting = None;
-        assert_eq!(product.manner(true, false), DELIVERY);
+        assert_eq!(product.manner(Conduct::Work, true, false), DELIVERY);
     }
 
     #[test]
@@ -614,7 +692,8 @@ mod tests {
             assert!(work.contains("# Working with code"), "{work}");
         }
         let words = Preset::Coding.files().iter().map(|(_, text)| *text);
-        let words = words.collect::<String>() + &product.manner(product.world, product.feelings);
+        let words = words.collect::<String>()
+            + &product.manner(Conduct::Work, product.world, product.feelings);
         for story in [
             "Moirai",
             "모이라이",
@@ -628,12 +707,82 @@ mod tests {
     }
 
     #[test]
+    fn a_declared_conduct_wins_and_a_goal_is_still_work() {
+        let coding = Product::from(None, Preset::Coding).unwrap();
+        let mut product = companion();
+        for product in [&coding, &product] {
+            assert_eq!(product.conduct(true), Conduct::Work);
+        }
+        assert_eq!(coding.conduct(false), Conduct::Work);
+        // The companion can code when asked to and otherwise talks.
+        assert!(!product.agent.capabilities.is_empty());
+        assert_eq!(product.conduct(false), Conduct::Conversation);
+        let tools = hands::tools(psys_tools::Access::Confined);
+        let goal = product.specialist(&names(&tools), true).unwrap();
+        assert!(goal.contains("# Working with code"));
+        // A product that declares nothing keeps the earlier reading.
+        product.agent.conduct = None;
+        assert_eq!(product.conduct(false), Conduct::Work);
+        product.agent.capabilities.clear();
+        product.agent.goal = None;
+        assert_eq!(product.conduct(true), Conduct::Conversation);
+        product.agent.conduct = Some(Declared::Work);
+        assert_eq!(product.conduct(false), Conduct::Work);
+    }
+
+    #[test]
+    fn a_saved_conversation_or_goal_is_recognized_by_its_own_agent_only() {
+        let tools = hands::tools(psys_tools::Access::Confined);
+        let (coding, talking) = (Product::from(None, Preset::Coding).unwrap(), companion());
+        for goal in [false, true] {
+            let fixed = |product: &Product| {
+                let conduct = product.conduct(goal);
+                product
+                    .definition(conduct, &product.manner(conduct, true, true))
+                    .compile_as(conduct, &names(&tools), "")
+                    .unwrap()
+            };
+            assert!(talking.introduced(&fixed(&talking)));
+            assert!(coding.introduced(&fixed(&coding)));
+            assert!(!coding.introduced(&fixed(&talking)));
+            assert!(!talking.introduced(&fixed(&coding)));
+        }
+    }
+
+    #[test]
+    fn unknown_tools_and_methods_are_named_and_known_ones_pass() {
+        let agent = companion().agent;
+        check_names(&agent).unwrap();
+        let refused = |change: fn(&mut AgentEntry)| {
+            let mut agent = agent.clone();
+            change(&mut agent);
+            check_names(&agent).unwrap_err().1
+        };
+        let tool = refused(|a| a.tools = Some(["read", "shel"].map(Into::into).into()));
+        assert!(
+            tool.contains("agent core: unknown tool \"shel\" in tools"),
+            "{tool}"
+        );
+        let tool = refused(|a| a.goal.as_mut().unwrap().tools.push("browze".into()));
+        assert!(tool.contains("\"browze\" in goal.tools"), "{tool}");
+        let method = refused(|a| a.goal.as_mut().unwrap().how = "wrok-on".into());
+        assert_eq!(method, "agent core: unknown workflow method \"wrok-on\"");
+        let mut agent = agent;
+        agent.tools = Some(
+            ["delegate", "remember", "web_search"]
+                .map(Into::into)
+                .into(),
+        );
+        check_names(&agent).unwrap();
+    }
+
+    #[test]
     fn the_coding_agent_keeps_its_own_name_and_voice_from_workers() {
         let product = Product::from(None, Preset::Coding).unwrap();
         let tools = hands::tools(psys_tools::Access::Confined);
         let agent = product
-            .definition(product.conduct(), &product.manner(false, false))
-            .compile_as(product.conduct(), &names(&tools), "")
+            .definition(Conduct::Work, &product.manner(Conduct::Work, false, false))
+            .compile_as(product.conduct(false), &names(&tools), "")
             .unwrap();
         let worker = product.worker(&tools).unwrap().fixed;
         assert!(

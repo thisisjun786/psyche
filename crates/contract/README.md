@@ -12,7 +12,7 @@ when the product reads the folder again. The host applies those changes.
 | File | Contents |
 | --- | --- |
 | `product.yaml` | `format` (`unstable-1`), `name`, `made_for` and optional `features` (`feelings`, `world`) and `schemas` |
-| `agents/<id>.yaml` | One `AgentEntry` with optional `name`, `specialty`, `voice`, `model`, `effort`, `timezone`, `color` `domains` and the procedure fields below |
+| `agents/<id>.yaml` | One `AgentEntry` with optional `name`, `specialty`, `voice`, `conduct`, `model`, `effort`, `timezone`, `color`, `domains` and the procedure fields below |
 | `world.yaml` | A `Setting` with `setting` and optional `places` |
 | [texts/every-agent.md](example/texts/every-agent.md) | Instructions for every agent of the product |
 | [texts/app-words.md](example/texts/app-words.md) | One line of names the product uses on screen |
@@ -30,6 +30,10 @@ It skips the example's leading licence notice in each Markdown text file.
   `"#1a6b8c"` because `#` starts a YAML comment.
 - Leave `name` out for a character without one. An agent that declares
   `capabilities` or a procedure then goes by its ID. An empty `name` is an error.
+- `conduct` is `work` for an agent that carries out tasks or `conversation` for
+  one that talks as itself. Left out, `capabilities` or a procedure mean `work`.
+  Declare `conversation` for a companion that also has `capabilities`. A goal
+  with a procedure is still work.
 - Use lowercase ASCII letters, digits, `-` and `_` in agent IDs.
 - Each domain has an `area` and a `label`, with optional `keywords` and
   `default`. Several agents can share an area, but only one can be its
@@ -49,6 +53,9 @@ worker: {kind: proofreader, capability: writing, tools: [read], instructions: Ch
 The agent's `tools` limits the host inventory. Omit it to keep the inventory
 or use `[]` to offer no tools. Each procedure needs a declared capability and
 all its listed tools. [Larnax](../method/README.md) checks these at startup.
+Psyche Core refuses to start on a tool, method, target or kit that does not
+exist and names it. A known tool that this session lacks only turns the
+procedure off.
 For example, a code procedure requires `coding`, `read`, `edit` and `shell`.
 A product may add `instructions` to a workflow or define a worker kit with
 its own kind and instructions. A worker receives only its kit's tools.
@@ -91,8 +98,8 @@ fails, as do a contract made for `0.4.2` on `0.5.0` and one made for
 `2.0.0` on `1.5.0`.
 
 Use `Contract::for_startup` when the refusal may reach a public pipe.
-It reports the supported format or running version without quoting the
-product's files. Use `Contract::read` for detailed local validation.
+It reports the supported format, the running version or an unknown feature or
+conduct by name, and quotes nothing else from the product's files. Use `Contract::read` for detailed local validation.
 
 ## Rehearse a replacement
 

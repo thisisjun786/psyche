@@ -3,6 +3,7 @@
 #[cfg(not(target_os = "macos"))]
 mod confine;
 mod files;
+mod pipeline;
 #[cfg(any(target_os = "macos", test))]
 mod seatbelt;
 #[cfg(target_os = "linux")]
@@ -95,8 +96,12 @@ fn supervise(command: &str) -> Result<(String, bool), String> {
     }
     let program = if full {
         catalog::full_shell()
-    } else {
+    } else if cfg!(target_os = "macos") || required {
         "/bin/sh"
+    } else {
+        // Bash, started as `sh` below, keeps the status of each stage in a
+        // pipeline. Some systems have a smaller shell under that name.
+        catalog::full_shell()
     };
     #[cfg(target_os = "macos")]
     let mut shell = if required {
@@ -111,6 +116,14 @@ fn supervise(command: &str) -> Result<(String, bool), String> {
     };
     #[cfg(not(target_os = "macos"))]
     let mut shell = Command::new(program);
+    #[cfg(not(target_os = "macos"))]
+    if !full {
+        use std::os::unix::process::CommandExt;
+        shell.arg0("sh");
+    }
+    let checked = pipeline::supported(program)
+        .then(|| pipeline::checked(command))
+        .flatten();
     // Merge the command's stderr into its stdout. The worker's own stderr
     // carries completion metadata, never bytes of interrupted output.
     let errors = io::stdout()
@@ -120,7 +133,7 @@ fn supervise(command: &str) -> Result<(String, bool), String> {
     shell
         .stdin(Stdio::null())
         .stderr(errors)
-        .args(["-c", command]);
+        .args(["-c", checked.as_deref().unwrap_or(command)]);
     #[cfg(target_os = "macos")]
     let (reader, writer) = io::pipe().map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]

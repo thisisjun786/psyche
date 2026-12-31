@@ -7,6 +7,7 @@ pub mod capability;
 pub mod judgment;
 pub mod lanes;
 mod live;
+pub mod relay;
 /// Sign in to a ChatGPT subscription.
 pub mod chatgpt {
     pub use crate::live::{AuthError, BrowserLogin, DeviceLogin, Login, codex_signed_in};

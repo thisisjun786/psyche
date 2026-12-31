@@ -9,7 +9,7 @@ use crate::live::{
     failure::{classify, http_failure, later},
     subscription::{
         Subscription, fatal,
-        slots::{Ask, Halt, Report, Slot, Slots},
+        slots::{Ask, Halt, Report, Seat, Slot, Slots},
     },
     transport::{failed_body, http, interruptible},
 };
@@ -110,6 +110,16 @@ impl Direct {
         })
     }
 
+    /// The same sign-ins and connections for one remote conversation.
+    pub fn lend(&self, accounts: &[String]) -> Option<Self> {
+        Some(Self {
+            slots: self.slots.lend(accounts)?,
+            accounts: self.accounts.clone(),
+            client: self.client.clone(),
+            url: self.url.clone(),
+        })
+    }
+
     fn account(&self, slot: &Slot) -> Result<&Arc<Account>, Halt> {
         let found = self.accounts.iter().find(|a| a.label() == slot.account);
         found.ok_or_else(|| fatal("Invalid model configuration").into())
@@ -142,7 +152,7 @@ impl Direct {
         cancel: &Cancel,
         usage: &mut Usage,
         reason: &mut Option<&'static str>,
-    ) -> Result<Served, ModelError> {
+    ) -> Result<(Served, Seat), ModelError> {
         let request = Sending {
             lane: self,
             body,

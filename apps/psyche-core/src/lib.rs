@@ -16,6 +16,7 @@ pub mod doctor;
 mod forget;
 pub mod guides;
 mod hands;
+pub mod hub;
 mod hygiene;
 mod index;
 pub mod initiative;

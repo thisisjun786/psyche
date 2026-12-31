@@ -38,6 +38,14 @@ impl Direct {
         })
     }
 
+    /// The same sign-ins for one remote conversation.
+    pub fn lend(&self, accounts: &[String]) -> Option<Self> {
+        Some(Self {
+            slots: self.slots.lend(accounts)?,
+            sessions: self.sessions.clone(),
+        })
+    }
+
     /// Where requests go, and a public name for that route. A reasoning item
     /// can follow the conversation to another account.
     pub fn route(settings: &Subscription) -> Result<(String, Riya), ModelError> {

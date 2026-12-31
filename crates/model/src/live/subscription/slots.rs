@@ -9,7 +9,7 @@
 use super::{SignIn, Subscription, clock, exhausted, fatal};
 use crate::live::failure::malformed;
 use psys_outlets::BoxFuture;
-use psys_types::ModelError;
+use psys_types::{BudgetStop, ModelError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -142,6 +142,23 @@ pub(in crate::live) struct Slot {
     pub checked: AtomicBool,
     file: Option<PathBuf>,
     known: Mutex<Known>,
+    seats: Mutex<Seats>,
+}
+
+/// How many requests use a sign-in right now. Only a hub sets a limit.
+#[derive(Default)]
+struct Seats {
+    taken: usize,
+    most: Option<usize>,
+}
+
+/// One request's place on a sign-in until its answer ends.
+pub(in crate::live) struct Seat(Arc<Slot>);
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        self.0.seats().taken -= 1;
+    }
 }
 
 fn load(file: &Path) -> Option<Known> {
@@ -185,7 +202,33 @@ impl Slot {
             checked: AtomicBool::new(false),
             file: state.map(|folder| folder.join(format!("{name}.json"))),
             known: Mutex::default(),
+            seats: Mutex::default(),
         }
+    }
+
+    fn seats(&self) -> MutexGuard<'_, Seats> {
+        self.seats.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Let at most this many requests use the sign-in at the same time.
+    pub fn limit(&self, most: usize) {
+        self.seats().most = Some(most);
+    }
+
+    fn full(&self) -> bool {
+        let seats = self.seats();
+        seats.most.is_some_and(|most| seats.taken >= most)
+    }
+
+    /// `None` while every place is taken.
+    pub fn seat(self: &Arc<Self>) -> Option<Seat> {
+        let mut seats = self.seats();
+        if seats.most.is_some_and(|most| seats.taken >= most) {
+            return None;
+        }
+        seats.taken += 1;
+        drop(seats);
+        Some(Seat(self.clone()))
     }
 
     /// Everything known here or recorded by another process. A limit only
@@ -413,6 +456,19 @@ impl Slots {
         })
     }
 
+    /// The same sign-ins, narrowed to these accounts, for another
+    /// conversation. It shares what is known about each of them, but not which
+    /// one answered last. `None` if no account is left.
+    pub fn lend(&self, accounts: &[String]) -> Option<Self> {
+        let kept = |slot: &&Arc<Slot>| accounts.contains(&slot.account);
+        let slots: Vec<_> = self.slots.iter().filter(kept).cloned().collect();
+        (!slots.is_empty()).then(|| Self {
+            ranked: self.slots[..self.ranked].iter().filter(kept).count(),
+            slots,
+            assigned: Mutex::default(),
+        })
+    }
+
     pub fn find(&self, account: &str) -> Option<&Slot> {
         let mut slots = self.slots.iter();
         slots
@@ -472,6 +528,10 @@ impl Slots {
             return ready.first().map(|(i, _)| *i);
         }
         let preferred = self.preferred(model);
+        // Only a conversation without a sign-in of its own avoids a full one.
+        if preferred.is_none() && ready.iter().any(|(i, _)| !self.slots[*i].full()) {
+            ready.retain(|(i, _)| !self.slots[*i].full());
+        }
         let settled = |i: usize| Some(i) == preferred || (preferred.is_none() && i < self.ranked);
         // A session whose own sign-in closed also follows the person's order.
         let first = ready.iter().map(|(i, _)| *i);
@@ -493,6 +553,9 @@ impl Slots {
             if ready.iter().any(|(_, known)| !known.signed_out) {
                 ready.retain(|(_, known)| !known.signed_out);
             }
+            if ready.iter().any(|(i, _)| !self.slots[*i].full()) {
+                ready.retain(|(i, _)| !self.slots[*i].full());
+            }
         }
         let room = |known: &Known| known.room(model, now);
         let most = ready.iter().map(|(_, k)| room(k)).fold(0.0, f64::max);
@@ -507,26 +570,36 @@ impl Slots {
     /// nothing is replaced, so no request is ever answered twice.
     ///
     /// `failed` already stopped for this request. `account` always names the
-    /// sign-in that was asked last.
+    /// sign-in that was asked last. Keep the seat until the answer ends. A
+    /// request that finds no seat has not been sent.
     pub async fn serve<A: Ask>(
         &self,
         model: &str,
         failed: Option<&Arc<Slot>>,
         account: &mut Option<String>,
         request: &A,
-    ) -> Result<A::Answer, ModelError> {
+    ) -> Result<(A::Answer, Seat), ModelError> {
         let failed = failed.and_then(|f| self.slots.iter().position(|s| Arc::ptr_eq(s, f)));
         let mut tried: Vec<_> = failed.into_iter().collect();
         while let Some(i) = self.choose(model, &tried, request).await {
             let slot = &self.slots[i];
             *account = Some(slot.account.clone());
+            let Some(seat) = slot.seat() else {
+                return Err(ModelError::BudgetDeferred(BudgetStop::Busy));
+            };
             match request.ask(slot).await {
                 Ok(answer) => {
                     slot.renewed();
                     self.assign(model, i);
-                    return Ok(answer);
+                    return Ok((answer, seat));
                 }
-                Err(Halt::Model(error)) => return Err(error),
+                Err(Halt::Model(error)) => {
+                    // A passing failure is no reason to try another account.
+                    if self.preferred(model).is_none() {
+                        self.assign(model, i);
+                    }
+                    return Err(error);
+                }
                 Err(Halt::Stale) => return Err(malformed()),
                 Err(Halt::Exhausted | Halt::SignedOut) => tried.push(i),
             }

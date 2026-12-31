@@ -16,7 +16,7 @@ This folder holds only constitutional boundary decisions (safety, balance betwee
 | [0008](0008-licence-boundary.md) | The core slot is MIT and Psyche Core is source-available | Superseded by 0009 |
 | [0009](0009-agpl-dual-license-and-cla.md) | All of Psyche is AGPL-3.0-only with a commercial licence, and contributors sign a CLA | Accepted |
 | [0010](0010-protect-the-act-not-the-tool.md) | Protect the one harmful act, and leave the tool and ordinary work alone | Accepted, partly built |
-| [0011](0011-one-hub-many-workers.md) | Psyche runs on several servers through one hub and outbound workers | Accepted, not built |
+| [0011](0011-one-hub-many-workers.md) | Psyche runs on several servers through one hub and outbound workers | Accepted, partly built |
 
 ## Reading the safety records
 

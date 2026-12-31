@@ -46,6 +46,8 @@ Usage:
                                        Choose which accounts come first, or none
   psyche key set|check|delete NAME      Keep a provider key in the system keychain. set reads
                                        it from the terminal or stdin. Nothing shows it
+  psyche hub serve|token|revoke|status  Answer model calls of worker computers with the accounts
+                                       of this one. See psyche hub --help
   psyche models fetch                   Download the local models that search memory by meaning
   psyche start | stop | status          Run the database and report when it is ready
   psyche migrate                        Bring the database up to this version
@@ -71,6 +73,8 @@ PSYCHE_GATEWAY=claude-subscription, chatgpt-subscription, codex-subscription
 or antigravity-subscription (the official agy client) for a subscription signed in here.
 Signing in with a new ACCOUNT label adds it to the accounts Psyche remembers and
 switches between. PSYCHE_SUBSCRIPTIONS replaces that list while it is set.
+On a worker computer, PSYCHE_GATEWAY=hub sends model calls to the hub at ICARUS_BASE_URL
+with the token in ICARUS_API_KEY.
 
 Run and inspect a session:
   psyche run --model M --effort E --sessions DIR [--session NAME] TEXT
@@ -309,9 +313,9 @@ fn session_name(s: String) -> Result<String, &'static str> {
     Ok(s)
 }
 
-const COMMANDS: [&str; 25] = [
+const COMMANDS: [&str; 26] = [
     "chat", "run", "rpc", "t3", "telegram", "sessions", "resume", "fork", "cache", "login",
-    "logout", "accounts", "key", "models", "start", "stop", "status", "migrate", "backup",
+    "logout", "accounts", "key", "hub", "models", "start", "stop", "status", "migrate", "backup",
     "verify", "restore", "update", "rollback", "world", "doctor",
 ];
 
@@ -322,6 +326,9 @@ pub fn help(args: &[String]) -> Option<&'static str> {
     let (command, rest) = args.split_first()?;
     if command == "telegram" {
         return rest.iter().any(asks).then_some(crate::telegram::HELP);
+    }
+    if command == "hub" {
+        return rest.iter().any(asks).then_some(crate::hub::HELP);
     }
     let grouped = [
         "t3", "login", "logout", "accounts", "key", "models", "backup", "restore", "world",
@@ -983,6 +990,8 @@ mod tests {
             assert_eq!(ask(&["key", "set", flag]), Some(HELP));
             let telegram = ask(&["telegram", "--allow-user", "5", flag]);
             assert_eq!(telegram, Some(crate::telegram::HELP));
+            let hub = ask(&["hub", "token", "--worker", "build", flag]);
+            assert_eq!(hub, Some(crate::hub::HELP));
         }
         for words in [
             &["run", "go"][..],

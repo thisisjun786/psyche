@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Hold a [`Gateway`] to what its models have shown, and let a registry try
 //! them over the same route that later requests use.
-use super::{Gateway, Thought, subscription::Provider, transport::Carrier};
+use super::{Gateway, Seen, subscription::Provider, transport::Carrier};
 use crate::capability::demands;
 use psys_outlets::{
     BoxFuture, Cancel,
@@ -54,7 +54,9 @@ impl Gateway {
         // Check the form that this route really reads.
         let bytes = match &self.carrier {
             Carrier::Subscription(_) => &wire.plain,
-            Carrier::Http(_) | Carrier::Direct(_) | Carrier::Grok(..) => &wire.bytes,
+            Carrier::Http(_) | Carrier::Direct(_) | Carrier::Grok(..) | Carrier::Hub(_) => {
+                &wire.bytes
+            }
         };
         let (model, options) = demands(self.format, bytes);
         let here = self.place().ok();
@@ -108,6 +110,10 @@ impl Gateway {
                 let place = Provider::ChatGpt.name().to_owned();
                 (RouteKind::SignIn, Protocol::Responses.name(), place)
             }
+            Carrier::Hub(hub) => {
+                let place = RouteKey::endpoint(hub.address())?;
+                (RouteKind::Api, "riya-relay", place)
+            }
             Carrier::Grok(http, _) => {
                 let place = RouteKey::endpoint(&http.url)?;
                 (RouteKind::SignIn, Protocol::Chat.name(), place)
@@ -139,7 +145,7 @@ impl Gateway {
     }
 
     async fn answer(&self, request: &Request, cancel: &Cancel) -> Result<Answered, Trouble> {
-        let witness = Arc::new(Mutex::new(Thought::default()));
+        let witness = Arc::new(Mutex::new(Seen::default()));
         let mut route = self.clone();
         // A trial asks for what is not verified yet. Its budget and
         // measurements stay in force.
@@ -178,7 +184,7 @@ impl Gateway {
         if answer.text.is_empty() {
             answer.text = blocks;
         }
-        let thought = *witness.lock().unwrap_or_else(PoisonError::into_inner);
+        let Seen { thought, .. } = *witness.lock().unwrap_or_else(PoisonError::into_inner);
         answer.thinking |= thought.seen;
         answer.thinking_tokens = thought.tokens;
         answer.output_tokens = usage.output;

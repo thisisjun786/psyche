@@ -2,6 +2,8 @@
 //! A single transport attempt. The runtime owns the retry budget and journal.
 mod anthropic;
 mod failure;
+mod hub;
+mod lend;
 mod probe;
 mod responses;
 mod riya;
@@ -9,6 +11,8 @@ mod sse;
 mod subscription;
 mod transport;
 pub(crate) use failure::classify;
+pub use hub::HubConnection;
+pub use lend::Lent;
 use psys_outlets::usage::Measurement;
 use psys_types::{At, Format, Usage};
 pub use responses::{recorded_diagnostic, responses_diagnostic};
@@ -35,8 +39,15 @@ pub trait Clock: Send + Sync {
 struct Recorder {
     clock: Arc<dyn Clock>,
     emit: Arc<dyn Fn(Measurement) + Send + Sync>,
-    /// Receives what a probe has to know about an answer's thinking.
-    witness: Option<Arc<Mutex<Thought>>>,
+    /// Receives what the measurement leaves out, just before `emit`.
+    witness: Option<Arc<Mutex<Seen>>>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Seen {
+    thought: Thought,
+    /// Every token of the prompt, also where the parts are not all known.
+    prompt: Option<u64>,
 }
 
 /// Signs of thinking that the released pieces do not carry.
@@ -65,6 +76,10 @@ struct SendGuard<'a> {
     recorder: &'a Recorder,
     billing: Option<riya::Billing<'a>>,
     served: Option<subscription::Serving<'a>>,
+    /// Its place on a subscription account, given back at the end.
+    seat: Option<subscription::Seat>,
+    /// The charge that a hub reported.
+    cost: Option<String>,
     model: String,
     format: Format,
     sent: At,
@@ -92,6 +107,8 @@ impl Recorder {
             recorder: self,
             billing: None,
             served: None,
+            seat: None,
+            cost: None,
             model,
             format,
             sent: self.clock.now(),
@@ -114,7 +131,10 @@ impl SendGuard<'_> {
 impl Drop for SendGuard<'_> {
     fn drop(&mut self) {
         if let Some(witness) = &self.recorder.witness {
-            *witness.lock().unwrap_or_else(PoisonError::into_inner) = self.thought;
+            *witness.lock().unwrap_or_else(PoisonError::into_inner) = Seen {
+                thought: self.thought,
+                prompt: self.billing.as_ref().and_then(|b| b.prompt).or(self.prompt),
+            };
         }
         let measurement = Measurement {
             rejected: self.rejected,
@@ -124,7 +144,10 @@ impl Drop for SendGuard<'_> {
             first_piece: self.first_piece,
             ended: self.recorder.clock.now(),
             usage: std::mem::take(&mut self.usage),
-            cost_usd: self.billing.as_ref().and_then(|b| b.cost.clone()),
+            cost_usd: match &self.billing {
+                Some(billing) => billing.cost.clone(),
+                None => self.cost.take(),
+            },
             retry_reason: self.retry_reason,
         };
         if let Some(permit) = self.permit.take() {
@@ -132,7 +155,7 @@ impl Drop for SendGuard<'_> {
             let mut charge = psys_outlets::budget::Charge::measured(
                 &measurement.usage,
                 billing.and_then(|b| b.prompt).or(self.prompt),
-                billing.and_then(|b| b.cost.as_deref()),
+                measurement.cost_usd.as_deref(),
             );
             if measurement.rejected {
                 // Pre-output refusal counts are diagnostic. Keep any explicit bill.
@@ -152,6 +175,7 @@ impl Drop for SendGuard<'_> {
         if let Some(billing) = self.billing.take() {
             billing.finish(&measurement);
         }
+        drop(self.seat.take());
         (self.recorder.emit)(measurement);
     }
 }

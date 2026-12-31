@@ -78,20 +78,22 @@ pub(super) fn encode(item: &Item) -> Result<Value, StoreError> {
             text,
             how,
             view,
+            from,
         }
         | Entry::LateTool {
             id,
             text,
             how,
             view,
-        } => (
-            if matches!(item.event, Entry::LateTool { .. }) {
-                "late_tool"
-            } else {
-                "tool_result"
-            },
-            json!({"id":id,"text":text,"how":match how { How::Done=>"done",How::Failed=>"failed",How::Blocked=>"blocked",How::Cut=>"cut",How::Unknown=>"unknown" },"start":view.start,"end":view.end}),
-        ),
+            from,
+        } => {
+            let mut data = json!({"id":id,"text":text,"how":match how { How::Done=>"done",How::Failed=>"failed",How::Blocked=>"blocked",How::Cut=>"cut",How::Unknown=>"unknown" },"start":view.start,"end":view.end});
+            if !from.is_empty() {
+                data["from"] = json!(encode_sources(from));
+            }
+            let late = matches!(item.event, Entry::LateTool { .. });
+            (if late { "late_tool" } else { "tool_result" }, data)
+        }
         Entry::Question {
             id,
             call_id,
@@ -184,12 +186,17 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
                 _ => return Err(BAD),
             };
             let view = get(d, "start")?..get(d, "end")?;
+            let from = match d.get("from") {
+                Some(from) => decode_sources(from)?,
+                None => Vec::new(),
+            };
             if kind == "late_tool" {
                 Entry::LateTool {
                     id,
                     text,
                     how,
                     view,
+                    from,
                 }
             } else {
                 Entry::ToolResult {
@@ -197,6 +204,7 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
                     text,
                     how,
                     view,
+                    from,
                 }
             }
         }
@@ -235,12 +243,7 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
             target: get(d, "target")?,
             upto: get(d, "upto")?,
             summary: get(d, "summary")?,
-            from: d["from"]
-                .as_array()
-                .ok_or(BAD)?
-                .iter()
-                .map(decode_source)
-                .collect::<Result<_, _>>()?,
+            from: decode_sources(&d["from"])?,
         },
         "plug_failed" => Entry::PlugFailed {
             plug: get(d, "plug")?,

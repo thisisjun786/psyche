@@ -64,6 +64,7 @@ fn history() -> Vec<Item> {
                 how: How::Done,
                 text: "ok".into(),
                 view: 0..2,
+                from: vec![],
             },
         ),
         note(5),

@@ -118,6 +118,11 @@ pub enum ActResult {
     /// The gate stayed closed. The worker was never released.
     Blocked,
     Completed(String),
+    /// Completed by repeating recorded lines. The text falls with any of them.
+    Quoted {
+        text: String,
+        from: alloc::vec::Vec<SourceRef>,
+    },
     Failed(String),
     Interrupted,
     Stopped {

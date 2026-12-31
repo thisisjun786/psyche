@@ -2,6 +2,7 @@
 use super::*;
 use crate::{Validated, codec, identity, past};
 use psys_permission::fingerprint;
+use psys_types::output::LOOK_BACK;
 use serde_json::json;
 use std::collections::{BTreeMap, HashSet};
 
@@ -91,8 +92,13 @@ impl Snapshot {
                     }
                     continue;
                 }
-                Entry::ToolResult { text, .. } | Entry::LateTool { text, .. } if mark(&line) => {
-                    copies.remember(text);
+                Entry::ToolResult { text, from, .. } | Entry::LateTool { text, from, .. } => {
+                    if mark(&line) {
+                        copies.remember(text);
+                    }
+                    for r in from {
+                        mark(r);
+                    }
                     continue;
                 }
                 Entry::ChildSettled(child) if mark(&line) => {
@@ -189,7 +195,18 @@ impl Snapshot {
             .first()
             .is_some_and(|item| matches!(&item.event, Entry::Opened(o) if o.parent.is_some()));
         let mut results = BTreeMap::new();
+        // Lines whose text this sweep changes, and what repeated them.
+        let mut edited = HashSet::new();
+        let mut quotes = Quotes::default();
         let mut invalid = BTreeSet::new();
+        let own = |seq, revision| {
+            let mut key = self.key.clone();
+            let origins = &self.journal.origins;
+            if let Some((_, name)) = origins.iter().find(|(end, _)| seq <= *end) {
+                key.name.clone_from(name);
+            }
+            past::line_source(&identity(&key).to_string(), seq, 0, revision)
+        };
         for (index, line) in self.lines.iter_mut().enumerate() {
             let seq = index as u64 + 1;
             let bad = || StoreError::Damaged { seq };
@@ -204,10 +221,47 @@ impl Snapshot {
                     invalid.insert(source.clone());
                 }
                 copies.scrub(&mut item.event);
+                quotes.see(&item);
+                if let Entry::ToolResult {
+                    id,
+                    text,
+                    view,
+                    from,
+                    ..
+                }
+                | Entry::LateTool {
+                    id,
+                    text,
+                    view,
+                    from,
+                    ..
+                } = &mut item.event
+                {
+                    let arguments = quotes.open.remove(id);
+                    let gone = |source: &SourceRef| self.markers.contains_key(source);
+                    if from
+                        .iter()
+                        .any(|source| gone(source) || edited.contains(line_of(&source.id)))
+                    {
+                        super::drop_quote(text, view, from, gone);
+                        quotes.gone.insert(seq);
+                        quotes.arguments.extend(arguments);
+                        // Its source only repeated the withdrawn words and stays. A
+                        // summary made from the slice cannot, so withdraw the result.
+                        if from.is_empty() {
+                            let source = own(seq, item.revision);
+                            self.markers.entry(source.clone()).or_insert(u64::MAX);
+                            invalid.insert(source);
+                        }
+                    }
+                }
                 if item.event != old
                     && let Entry::ToolResult { text, .. } | Entry::LateTool { text, .. } = &old
                 {
                     results.insert(seq, copies.result_spans(text));
+                }
+                if self.losses.contains_key(&seq) || item.event != old {
+                    edited.insert(line_of(&own(seq, 1).id).to_owned());
                 }
                 match &mut item.event {
                     Entry::Words(m) if self.losses.contains_key(&seq) => m.text = WITHDRAWN.into(),
@@ -223,6 +277,7 @@ impl Snapshot {
                         invalid.remove(source);
                     }
                     Entry::Shortened(s) => {
+                        s.views.retain(|(seq, _)| !quotes.gone.contains(seq));
                         for (id, view) in &mut s.views {
                             if let Some(spans) = results.get(id) {
                                 Copies::remap(view, spans);
@@ -253,20 +308,8 @@ impl Snapshot {
                     let Some(Value::String(args)) = act.get_mut("args") else {
                         return Err(bad());
                     };
-                    if copies.arguments(&tool, args) && act["kind"] == "read" {
-                        let call = Call {
-                            act: Act {
-                                id: act["id"].as_u64().ok_or_else(bad)?,
-                                rev: act["rev"].as_u64().ok_or_else(bad)?,
-                                kind: Kind::Read,
-                            },
-                            tool,
-                            args: act["args"].as_str().ok_or_else(bad)?.into(),
-                        };
-                        act["print"] = json!(fingerprint(
-                            RunId(act["run"].as_u64().ok_or_else(bad)?),
-                            &call
-                        ));
+                    if copies.arguments(&tool, args) {
+                        reprint(act).ok_or_else(bad)?;
                     }
                 }
             }
@@ -274,6 +317,9 @@ impl Snapshot {
                 line.0 = data.to_string();
                 changed = true;
             }
+        }
+        if !edited.is_empty() {
+            changed |= quotes.redact_calls(&mut self.lines)?;
         }
 
         let before = self.lines.len();
@@ -330,6 +376,122 @@ impl Snapshot {
         }
         Ok(changed)
     }
+}
+
+/// A line without its part. A result repeats blocks of an answer, and any
+/// change to that answer can be in the slice it holds.
+fn line_of(source: &str) -> &str {
+    source.rsplit_once('/').map_or(source, |(line, _)| line)
+}
+
+/// Calls that read this journal, and the ones whose result is dropped. The
+/// model often searches for the very words that it remembers of a line.
+#[derive(Default)]
+struct Quotes {
+    /// Arguments by call ID, until the call has a result.
+    open: BTreeMap<String, String>,
+    gone: BTreeSet<u64>,
+    arguments: BTreeSet<String>,
+}
+
+impl Quotes {
+    fn see(&mut self, item: &Item) {
+        let Entry::Answer { answer, .. } = &item.event else {
+            return;
+        };
+        for block in &answer.blocks {
+            if let Block::Call { id, tool, args, .. } = block
+                && tool == LOOK_BACK
+            {
+                self.open.insert(id.clone(), args.0.clone());
+            }
+        }
+    }
+
+    /// The result of a call still under way will be dropped as well.
+    fn redact_calls(mut self, lines: &mut [Json]) -> Result<bool, StoreError> {
+        self.arguments.extend(self.open.into_values());
+        self.arguments.remove(MASKED_ARGUMENTS);
+        if self.arguments.is_empty() {
+            return Ok(false);
+        }
+        let mut changed = false;
+        for (index, line) in lines.iter_mut().enumerate() {
+            if !line.0.contains(LOOK_BACK) {
+                continue;
+            }
+            let bad = || StoreError::Damaged {
+                seq: index as u64 + 1,
+            };
+            let mut data: Value = serde_json::from_str(&line.0).map_err(|_| bad())?;
+            let mut edited = false;
+            if let Some(raw) = data.get_mut("item") {
+                let mut item = codec::decode(raw)?;
+                match &mut item.event {
+                    Entry::Answer { answer, .. } => {
+                        for block in &mut answer.blocks {
+                            if let Block::Call { tool, args, .. } = block
+                                && tool == LOOK_BACK
+                                && self.arguments.contains(&args.0)
+                            {
+                                args.0 = MASKED_ARGUMENTS.into();
+                                edited = true;
+                            }
+                        }
+                    }
+                    Entry::Question { call, .. }
+                        if call.tool == LOOK_BACK && self.arguments.contains(&call.args) =>
+                    {
+                        call.args = MASKED_ARGUMENTS.into();
+                        edited = true;
+                    }
+                    _ => {}
+                }
+                if edited {
+                    *raw = codec::encode(&item)?;
+                }
+            }
+            for act in data
+                .get_mut("allowed")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                if act["tool"] == LOOK_BACK
+                    && act["args"]
+                        .as_str()
+                        .is_some_and(|args| self.arguments.contains(args))
+                {
+                    act["args"] = json!(MASKED_ARGUMENTS);
+                    reprint(act).ok_or_else(bad)?;
+                    edited = true;
+                }
+            }
+            if edited {
+                line.0 = data.to_string();
+                changed = true;
+            }
+        }
+        Ok(changed)
+    }
+}
+
+/// A repeated read is compared by the fingerprint of its arguments.
+fn reprint(act: &mut Value) -> Option<()> {
+    if act["kind"] != "read" {
+        return Some(());
+    }
+    let call = Call {
+        act: Act {
+            id: act["id"].as_u64()?,
+            rev: act["rev"].as_u64()?,
+            kind: Kind::Read,
+        },
+        tool: act["tool"].as_str()?.into(),
+        args: act["args"].as_str()?.into(),
+    };
+    act["print"] = json!(fingerprint(RunId(act["run"].as_u64()?), &call));
+    Some(())
 }
 
 /// What to remove from each journal. An unrelated conversation can use the

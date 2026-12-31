@@ -54,6 +54,7 @@ pub fn classify(name: &str) -> Kind {
             name,
             crate::contexts::OPEN
                 | crate::external::FIND
+                | crate::look_back::LOOK_BACK
                 | crate::status::STATUS
                 | crate::work_list::LIST
         )

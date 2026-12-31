@@ -6,7 +6,7 @@ use psys_outlets::{
 use psys_permission::{Gate, Rules};
 use psys_record::{FileStore, Session, Sessions};
 use psys_types::*;
-use std::{env, fs, io::Write, path::PathBuf, process};
+use std::{collections::HashMap, env, fs, io::Write, path::PathBuf, process};
 
 struct Deny;
 impl Rules for Deny {
@@ -95,6 +95,8 @@ mod free_text;
 mod offset;
 #[path = "support/purge.rs"]
 mod purge;
+#[path = "support/quote.rs"]
+mod quote;
 #[path = "support/review.rs"]
 mod review;
 #[path = "support/shown.rs"]
@@ -242,6 +244,7 @@ async fn write_conversation(s: &mut Session<FileStore>, opening: Opening) {
                 text: "full output".into(),
                 view: 0..4,
                 how: How::Done,
+                from: vec![],
             },
             Entry::RebuildProgress {
                 target: 8,
@@ -257,6 +260,7 @@ async fn write_conversation(s: &mut Session<FileStore>, opening: Opening) {
                 views: vec![],
                 anchors: Anchors::default(),
                 reason: "budget".into(),
+                marked: false,
             }),
             Entry::Ended {
                 why: "done".into(),
@@ -415,6 +419,7 @@ async fn code_passes_through_arguments_results_and_the_journal_untouched() {
                 text: text.into(),
                 how: How::Done,
                 view: 0..text.len(),
+                from: vec![],
             },
         ];
         for entry in entries {
@@ -1153,6 +1158,7 @@ async fn hand_off(s: &mut Session<FileStore>) {
         views: vec![],
         anchors: Anchors::default(),
         reason: "budget".into(),
+        marked: false,
     }))
     .await
     .unwrap();

@@ -360,6 +360,7 @@ fn an_unknown_outcome_holds_back_a_push_but_not_a_test() {
                 text: String::new(),
                 how: How::Unknown,
                 view: 0..0,
+                from: vec![],
             },
         ]
         .map(|event| Item {

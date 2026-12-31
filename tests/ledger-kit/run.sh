@@ -85,7 +85,7 @@ if [[ ${REDRAW:-0} == 1 ]]; then phases=(initial rebuild redraw redraw-rebuild d
 for phase in "${phases[@]}"; do
     echo "STEP $phase"
     if [[ $phase != initial ]]; then
-        sql <<<'DROP SCHEMA psyche_recall CASCADE'
+        sql <<<'DROP SCHEMA psyche_atropos CASCADE'
     fi
     case $phase in
         initial|rebuild|redraw|redraw-rebuild|derived|derived-rebuild) driver "$phase" initial | tee "$out/$phase.log" ;;
@@ -108,15 +108,15 @@ FOR EACH ROW EXECUTE FUNCTION psyche_seat.pause_publish();
 SQL
             else
             sql <<'SQL'
-CREATE FUNCTION psyche_recall.pause_import() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION psyche_atropos.pause_import() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF current_setting('application_name')='ledger-interrupt' THEN
         PERFORM pg_sleep(120);
     END IF;
     RETURN NEW;
 END $$;
-CREATE TRIGGER pause_import BEFORE UPDATE OF record,withdrawal ON psyche_recall.marks
-FOR EACH ROW EXECUTE FUNCTION psyche_recall.pause_import();
+CREATE TRIGGER pause_import BEFORE UPDATE OF record,withdrawal ON psyche_atropos.marks
+FOR EACH ROW EXECUTE FUNCTION psyche_atropos.pause_import();
 SQL
             fi
             exec 3<>"$work/request" 4<>"$work/reply"

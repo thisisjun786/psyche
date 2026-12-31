@@ -24,7 +24,7 @@ impl PgView {
         self.rows(
             "SELECT (v.ref->>'id'),jsonb_build_object('earlier',v.earlier,'later',v.later,
                      'standing',v.standing,'boundary',v.boundary,'learned_at',v.learned_at)
-             FROM psyche_recall.edges e JOIN psyche_recall.verdicts v USING(owner,ref)
+             FROM psyche_atropos.edges e JOIN psyche_atropos.verdicts v USING(owner,ref)
              WHERE owner=$1 AND (e.earlier=ANY($2) OR e.later=ANY($2))
              ORDER BY split_part(v.ref->>'id',':',2)::numeric",
             &[&self.key(owner), &ids],

@@ -166,7 +166,7 @@ impl Village {
             promises: self.promises,
             rules,
         };
-        Living::new(setting, seat).map_err(|_| "invalid Cradle village")
+        Living::new(setting, seat).map_err(|_| "invalid Clotho village")
     }
 }
 
@@ -443,7 +443,7 @@ pub(crate) fn worker(
                 .map(Plan::activity)
                 .collect::<Result<_, _>>()?;
             let schedule =
-                Schedule::new(world.clone(), activities).map_err(|_| "invalid Cradle schedule")?;
+                Schedule::new(world.clone(), activities).map_err(|_| "invalid Clotho schedule")?;
             let world = World::new(schedule, seat, profile.model.clone());
             Engine::Planned(Box::new(world.with_profile(profile.clone())))
         }
@@ -543,7 +543,7 @@ mod tests {
 
         let mut unknown = village();
         unknown["cast"][0]["home"] = json!("nowhere");
-        assert_eq!(load(&unknown).err(), Some("invalid Cradle village"));
+        assert_eq!(load(&unknown).err(), Some("invalid Clotho village"));
         let mut misspelt = village();
         misspelt["promisses"] = json!([]);
         assert_eq!(load(&misspelt).err(), Some("invalid cradle.json"));
@@ -855,7 +855,7 @@ mod tests {
             };
             assert_eq!(step.key.0, "day/a/named/first watch/1");
         }
-        assert_eq!(load(1).err(), Some("invalid Cradle schedule"));
-        assert_eq!(load(0).err(), Some("invalid Cradle schedule"));
+        assert_eq!(load(1).err(), Some("invalid Clotho schedule"));
+        assert_eq!(load(0).err(), Some("invalid Clotho schedule"));
     }
 }

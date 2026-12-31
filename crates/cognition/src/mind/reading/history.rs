@@ -103,7 +103,6 @@ mod tests {
                 held_utc_offset_min: None,
                 learned_at: Moment(0),
                 fiction: false,
-                always: false,
                 evidence: vec![],
                 derived_from: vec![],
                 replaces: previous.map(|seq| Replaces {

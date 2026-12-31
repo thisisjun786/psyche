@@ -7,6 +7,7 @@ use crate::{
     host::{Conversation, Host, Judges, Moment, Store},
     initiative::{self, Limits, Pending, Preference},
     log::{ATTEMPTS, BUSY, Log, Row, record},
+    promise::{Spoken, cancels, spoken},
     speech::{Intent, intent},
 };
 use psys_outlets::{
@@ -31,9 +32,13 @@ const CHECK_IN: &str = "pieria_check_in";
 const DROPPED: &str = "pieria_dropped";
 const PROMISE: &str = "pieria_promise";
 const REPORT: &str = "pieria_report";
+/// The person called a promise off.
+const CANCEL: &str = "pieria_cancel";
+/// How much of the person's request a booked promise quotes.
+const ASKED_CHARS: usize = 200;
 /// Names the notes about what the agent still owes.
 pub const NOTE: &str = "pieria.commitments";
-const OPEN: &str = "A commitment to the person that is still open. The report posts by itself when it is due, so keep to it and do not say that it was sent";
+const OPEN: &str = "A commitment to the person that is still open. The report posts by itself when it is due, so keep to it and do not say that it was sent. The person can cancel it in plain words, as in \"cancel the reminder\"";
 const NOTE_CHARS: usize = 4_000;
 /// Another process can add work, so look again even without a local wake.
 const POLL_MS: u64 = 15_000;
@@ -186,6 +191,9 @@ struct SavedPromise {
     agent: String,
     due: u64,
     text: String,
+    /// The agent said it in the conversation. Nobody called a command.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    spoken: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -213,6 +221,8 @@ struct Book {
     /// The row behind each promise.
     accepted: BTreeMap<String, u64>,
     posted: BTreeSet<String>,
+    /// Called off for good. The same words never book them again.
+    cancelled: BTreeSet<String>,
 }
 
 /// Something for the person, unprompted. The host shows it.
@@ -369,6 +379,7 @@ impl Room {
             promises: BTreeMap::new(),
             accepted: BTreeMap::new(),
             posted: BTreeSet::new(),
+            cancelled: BTreeSet::new(),
         };
         for row in saved.rows {
             let (text, at) = (&row.proposal.body.0, row.proposal.at);
@@ -432,6 +443,12 @@ impl Room {
                 REPORT => {
                     room.posted.insert(read::<Posted>(text)?.promise);
                 }
+                CANCEL => {
+                    let name = read::<Posted>(text)?.promise;
+                    room.promises.remove(&name);
+                    room.stale.extend(room.accepted.remove(&name));
+                    room.cancelled.insert(name);
+                }
                 _ => {}
             }
         }
@@ -478,7 +495,11 @@ impl Room {
         Ok(View {
             preference: room.preference,
             waiting: room.waiting.len() as u64,
-            promised: (room.promises.len() - room.posted.len()) as u64,
+            promised: room
+                .promises
+                .keys()
+                .filter(|name| !room.posted.contains(*name))
+                .count() as u64,
             reports: room
                 .posted
                 .iter()
@@ -580,8 +601,12 @@ impl Room {
 
     /// Read the person's words before the model does. A request to stop is
     /// not a reply, and an unclear one does not bring the next contact closer.
-    /// Returns whether it closed the room.
+    /// Calling off a promise the agent spoke cancels it. Returns whether the
+    /// message closed the room.
     pub async fn heard(&self, words: &str) -> Result<bool, &'static str> {
+        if let Some(named) = cancels(words) {
+            self.call_off(named).await?;
+        }
         match intent(words) {
             Intent::Stop => {
                 self.prefer(Preference::Stopped).await?;
@@ -630,6 +655,7 @@ impl Room {
             agent: self.agent.agent().into(),
             due,
             text: self.checked(text)?,
+            spoken: false,
         };
         self.commit(|room| match room.promises.get(&saved.promise) {
             Some(old) if *old == saved => Ok((None, ())),
@@ -639,6 +665,105 @@ impl Room {
         .await?;
         self.wake.wake();
         self.view().await
+    }
+
+    /// Book what the agent promised in its own words, if the time is clear.
+    /// `answer` was said at `said`, and `from` holds its source and the source
+    /// of `asked`, the person's message before it. Reading the same answer again
+    /// books nothing new. Returns how many it booked.
+    pub async fn keep_word(
+        &self,
+        (answer, said): (&str, At),
+        asked: &str,
+        from: &[SourceRef],
+    ) -> Result<usize, &'static str> {
+        let offset = self.policy.offset(self.log.host.as_ref(), said);
+        let Some(source) = from.first() else {
+            return Ok(0);
+        };
+        let mut booked = 0;
+        for Spoken { due, text } in spoken(answer, said, offset) {
+            let own = asked.lines().filter(|l| !l.trim_start().starts_with('>'));
+            let own: Vec<_> = own.flat_map(str::split_whitespace).collect();
+            let own: String = own.join(" ").chars().take(ASKED_CHARS).collect();
+            let text = if own.is_empty() {
+                text
+            } else {
+                format!("{text}\n> {own}")
+            };
+            let Ok(text) = self.checked(&text) else {
+                continue;
+            };
+            let saved = SavedPromise {
+                promise: format!("spoken/{}/{}", source.id, due.0),
+                agent: self.agent.agent().into(),
+                due: due.0,
+                text,
+                spoken: true,
+            };
+            let new = self
+                .commit(|room| {
+                    // One time from one agent is one promise, however often it
+                    // repeats it or books it with a command as well.
+                    let known = room.cancelled.contains(&saved.promise)
+                        || room.promises.values().any(|p| {
+                            p.promise == saved.promise
+                                || (p.agent == saved.agent && p.due.abs_diff(saved.due) < 60_000)
+                        });
+                    let row = Row::new(PROMISE, &saved);
+                    let row = from.iter().cloned().fold(row, Row::from);
+                    Ok(((!known).then_some(row), !known))
+                })
+                .await?;
+            booked += usize::from(new);
+        }
+        if booked > 0 {
+            self.wake.wake();
+        }
+        Ok(booked)
+    }
+
+    /// Cancel a promise that is not posted yet, so that it never is.
+    pub async fn cancel(&self, promise: &str) -> Result<View, &'static str> {
+        self.commit(|room| {
+            if room.cancelled.contains(promise) {
+                return Ok((None, ()));
+            }
+            if !room.promises.contains_key(promise) {
+                return Err("No such promise.");
+            }
+            if room.posted.contains(promise) {
+                return Err("This report is already in the room.");
+            }
+            let row = Posted {
+                promise: promise.into(),
+            };
+            Ok((Some(Row::new(CANCEL, &row)), ()))
+        })
+        .await?;
+        self.wake.wake();
+        self.view().await
+    }
+
+    /// Cancel the latest promise this agent spoke. Without a name for it, only
+    /// one that its last answer made.
+    async fn call_off(&self, named: bool) -> Result<(), &'static str> {
+        let answered = self.talk.answered();
+        let answered = answered.map_err(|_| "Cannot read this conversation.")?;
+        let answered = answered.unwrap_or_default();
+        let room = self.load().await?;
+        let open = room.promises.values().filter(|p| {
+            let said = p.text.lines().next().unwrap_or_default();
+            p.spoken
+                && p.agent == self.agent.agent()
+                && !room.posted.contains(&p.promise)
+                && (named || answered.contains(said))
+        });
+        let latest = open.max_by_key(|p| room.accepted[&p.promise]);
+        if let Some(promise) = latest {
+            self.cancel(&promise.promise).await?;
+        }
+        Ok(())
     }
 
     /// Queue a check-in. The judge weighs it when a contact next fits.
@@ -822,7 +947,9 @@ impl Room {
                     agent: p.agent,
                     due_ms: p.due,
                     text: self.shown(&p.text),
-                    notify: room.preference == Preference::Open && !quiet,
+                    // The person was promised this very hour. Quiet hours and a
+                    // wish for distance hold back only what nobody promised.
+                    notify: room.preference != Preference::NotificationsOff,
                 }));
             }
         }

@@ -159,7 +159,7 @@ fn invalid_active_world_stops_before_any_model_send() {
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
         assert!(gateway.requests().is_empty());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("Cradle is unavailable"));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Clotho is unavailable"));
     }
 }
 
@@ -212,7 +212,7 @@ fn an_impossible_active_village_stops_the_session() {
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
     assert!(gateway.requests().is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("Cradle is unavailable"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Clotho is unavailable"));
 }
 
 #[test]

@@ -210,8 +210,6 @@ pub struct Claim {
     /// It happened in the simulated world. Whatever rests on such a claim is fiction too, and none of it is evidence
     /// about the real person, their work or a permission.
     pub fiction: bool,
-    /// Useful at the start of any talk, whatever its subject.
-    pub always: bool,
     pub evidence: Vec<Quote>,
     /// Claims it was made from. Empty for what rests directly on words.
     pub derived_from: Vec<Ref>,
@@ -275,5 +273,30 @@ pub struct Verdict {
 impl Verdict {
     pub fn rests_on(&self) -> Vec<SourceRef> {
         vec![(&self.earlier).into(), (&self.later).into()]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Earlier versions marked standing requests. The mark means nothing now.
+    #[test]
+    fn a_claim_stored_with_the_retired_request_mark_still_reads() {
+        let stored = |mark: Option<bool>| {
+            let mut body = json!({"kind":"fact","holder":"Ada","origin":null,
+                "text":"Use metric units.","relation":null,"about":[],
+                "held":{"from":null,"to":null},"said_at":1,"learned_at":2,"fiction":false,
+                "evidence":[{"line":{"id":"line","revision":1},"start":0,"end":17}],
+                "derived_from":[],"replaces":null});
+            if let Some(mark) = mark {
+                body["always"] = json!(mark);
+            }
+            serde_json::from_value::<Claim>(body).unwrap()
+        };
+        assert_eq!(stored(Some(true)), stored(None));
+        assert_eq!(stored(Some(false)), stored(None));
+        assert!(json!(stored(Some(true))).get("always").is_none());
     }
 }

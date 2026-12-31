@@ -1,0 +1,633 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! A promise the agent makes in plain words, with a clear time. Fixed rules in
+//! English and Korean read it, so that booking never waits for a model. An
+//! unclear time or promise books nothing.
+use crate::speech::sentences;
+use psys_types::At;
+
+const MINUTE: u64 = 60_000;
+const HOUR: u64 = 60 * MINUTE;
+const DAY: u64 = 24 * HOUR;
+/// A later promise is a plan. Book it on purpose.
+const FARTHEST: u64 = 62 * DAY;
+const LONGEST: usize = 240;
+
+/// One promise with its time, in the agent's own words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Spoken {
+    pub due: At,
+    pub text: String,
+}
+
+/// The promises in one answer, made at `now`. `offset` is the person's minutes
+/// east of UTC. Without it only "in ten minutes" is clear.
+pub fn spoken(answer: &str, now: At, offset: Option<i32>) -> Vec<Spoken> {
+    let mut found: Vec<Spoken> = vec![];
+    let mut code = false;
+    for line in answer.lines() {
+        let line = line.trim();
+        if line.starts_with("```") {
+            code = !code;
+            continue;
+        }
+        // Code, quotations, headings and tables promise nothing.
+        if code || line.starts_with(['>', '#', '|']) {
+            continue;
+        }
+        for (sentence, asks) in sentences(line) {
+            let low = sentence.to_lowercase().replace('\u{2019}', "'");
+            if asks
+                || sentence.chars().count() > LONGEST
+                || low.contains(['"', '\u{201c}', '\u{300c}', '`'])
+                || !(english(&low) || korean(&low))
+            {
+                continue;
+            }
+            let Some(due) = due(&low, now, offset) else {
+                continue;
+            };
+            let text = sentence.trim().to_owned();
+            if found.iter().all(|old| old.due != due) {
+                found.push(Spoken { due, text });
+            }
+        }
+    }
+    found
+}
+
+/// Whether the person calls off what was promised, and whether they name it.
+/// "Cancel that" alone means whatever the agent has just said.
+pub fn cancels(words: &str) -> Option<bool> {
+    const BARE: [&str; 8] = [
+        "cancel that",
+        "cancel it",
+        "never mind",
+        "nevermind",
+        "취소",
+        "취소해",
+        "취소해줘",
+        "취소해주세요",
+    ];
+    const NAMED: [&str; 12] = [
+        "cancel the reminder",
+        "cancel that reminder",
+        "never mind the reminder",
+        "forget the reminder",
+        "you don't need to remind me",
+        "no need to remind me",
+        "don't remind me",
+        "no reminder needed",
+        "cancel the promise",
+        "cancel your promise",
+        "you don't have to remind me",
+        "no need to check back",
+    ];
+    const KOREAN: [&str; 9] = [
+        "약속취소",
+        "알림취소",
+        "예약취소",
+        "안알려줘도돼",
+        "안알려줘도돼요",
+        "알려주지않아도돼",
+        "알려주지마",
+        "안챙겨줘도돼",
+        "다시안알려줘도돼",
+    ];
+    let own: Vec<_> = words
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('>'))
+        .collect();
+    let own = own.join("\n").to_lowercase().replace('\u{2019}', "'");
+    let all = sentences(&own);
+    if all.len() > 3 {
+        return None;
+    }
+    all.iter().filter(|(_, asks)| !asks).find_map(|(said, _)| {
+        let plain = said.trim_start_matches("please ");
+        let plain = plain.trim_end_matches(" please").trim();
+        let packed: String = said
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .collect();
+        let packed = ["아니", "그", "아까", "그냥"]
+            .iter()
+            .fold(packed.as_str(), |text, lead| {
+                text.strip_prefix(lead).unwrap_or(text)
+            });
+        let korean = KOREAN.iter().any(|mark| {
+            packed.strip_prefix(mark).is_some_and(|rest| {
+                ["", "해", "해줘", "해주세요", "할게", "부탁해"].contains(&rest)
+            })
+        });
+        if NAMED.contains(&plain) || korean {
+            Some(true)
+        } else {
+            (BARE.contains(&plain) || BARE.contains(&packed)).then_some(false)
+        }
+    })
+}
+
+/// "I'll remind you", "I will report back", but not "I'll keep this short" or
+/// what somebody else will do.
+fn english(low: &str) -> bool {
+    const LEADS: [&str; 5] = [
+        "i'll ",
+        "i will ",
+        "i'm going to ",
+        "i am going to ",
+        "let me ",
+    ];
+    const ACTS: [&str; 26] = [
+        "remind you",
+        "report",
+        "check back",
+        "check in",
+        "get back to you",
+        "let you know",
+        "tell you",
+        "ping you",
+        "message you",
+        "text you",
+        "write you",
+        "write to you",
+        "send you",
+        "update you",
+        "wake you",
+        "follow up",
+        "ask you",
+        "ask again",
+        "give you",
+        "come back",
+        "share the",
+        "send the",
+        "post the",
+        "notify you",
+        "nudge you",
+        "say hello",
+    ];
+    // A condition leaves open whether it ever comes.
+    if [" if ", " unless ", " might ", " maybe ", " try to "]
+        .iter()
+        .any(|w| format!(" {low} ").contains(w))
+    {
+        return false;
+    }
+    LEADS.iter().any(|lead| {
+        low.match_indices(lead).any(|(at, _)| {
+            let starts = at == 0 || low[..at].ends_with([' ', ',', '(']);
+            let rest = low[at + lead.len()..].trim_start_matches("then ");
+            let rest = rest.trim_start_matches("also ");
+            let near: String = rest.chars().take(40).collect();
+            let act = ACTS.iter().find_map(|act| near.find(act));
+            starts
+                && act.is_some_and(|at| at == 0 || !near[..at].contains(" not "))
+                && !rest.starts_with("not ")
+        })
+    })
+}
+
+/// "알려줄게", "보고드리겠습니다".
+fn korean(low: &str) -> bool {
+    const ACTS: [&str; 18] = [
+        "알려",
+        "보고",
+        "챙겨",
+        "깨워",
+        "물어",
+        "연락",
+        "말해",
+        "말씀",
+        "보내",
+        "확인해",
+        "공유",
+        "정리해",
+        "메시지",
+        "리마인드",
+        "알림",
+        "인사",
+        "전해",
+        "전달",
+    ];
+    const ENDS: [&str; 14] = [
+        "줄게",
+        "줄게요",
+        "드릴게요",
+        "드리겠습니다",
+        "주겠습니다",
+        "할게",
+        "할게요",
+        "하겠습니다",
+        "볼게",
+        "볼게요",
+        "보겠습니다",
+        "올릴게요",
+        "보낼게",
+        "보낼게요",
+    ];
+    // "비가 오면" leaves open whether it ever comes.
+    if low
+        .split_whitespace()
+        .any(|w| w.ends_with('면') && !["화면", "장면", "측면"].iter().any(|t| w.ends_with(t)))
+    {
+        return false;
+    }
+    let packed: String = low.split_whitespace().collect();
+    let packed = packed.trim_end_matches(|c: char| "~.!ㅎㅋ^)".contains(c));
+    ENDS.iter().any(|end| {
+        packed.strip_suffix(end).is_some_and(|rest| {
+            let near: Vec<char> = rest.chars().rev().take(8).collect();
+            let near: String = near.into_iter().rev().chain(end.chars()).collect();
+            ACTS.iter().any(|act| near.contains(act))
+        })
+    })
+}
+
+/// The one time in this sentence. Two different ones are not clear.
+fn due(low: &str, now: At, offset: Option<i32>) -> Option<At> {
+    let mut all = relative(low);
+    let near = all.pop().filter(|_| all.is_empty());
+    if let Some(ms) = near {
+        let at = now.0.checked_add(ms)?;
+        return (absolute(low, now, offset).is_none() && (MINUTE..=FARTHEST).contains(&ms))
+            .then_some(At(at));
+    }
+    if !all.is_empty() {
+        return None;
+    }
+    let at = absolute(low, now, offset)?;
+    (at.0 > now.0 && at.0 - now.0 <= FARTHEST).then_some(at)
+}
+
+/// "in 20 minutes" and "20분 뒤에".
+fn relative(low: &str) -> Vec<u64> {
+    let mut found = vec![];
+    let words: Vec<&str> = low
+        .split(|c: char| c.is_whitespace() || ",()".contains(c))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let unit = |word: &str| match word.trim_end_matches('s') {
+        "minute" | "min" => Some(MINUTE),
+        "hour" | "hr" => Some(HOUR),
+        "day" => Some(DAY),
+        "week" => Some(7 * DAY),
+        _ => None,
+    };
+    for (at, word) in words.iter().enumerate() {
+        if *word != "in" {
+            continue;
+        }
+        let rest = &words[at + 1..];
+        let ms = match rest {
+            ["half", "an", "hour", ..] => Some(HOUR / 2),
+            [count, name, ..] => count_of(count)
+                .zip(unit(name))
+                .and_then(|(count, unit)| count.checked_mul(unit)),
+            _ => None,
+        };
+        found.extend(ms);
+    }
+    // Spaces are optional in "20 분 뒤".
+    let packed: Vec<char> = low.chars().filter(|c| !c.is_whitespace()).collect();
+    let text: String = packed.iter().collect();
+    for (at, _) in text.match_indices(['뒤', '후']) {
+        let before = &text[..at];
+        let half = before.ends_with("시간반");
+        let before = before.strip_suffix('반').unwrap_or(before);
+        for (name, ms) in [
+            ("분", MINUTE),
+            ("시간", HOUR),
+            ("일", DAY),
+            ("주일", 7 * DAY),
+            ("주", 7 * DAY),
+        ] {
+            let Some(rest) = before.strip_suffix(name) else {
+                continue;
+            };
+            let digits: String = rest
+                .chars()
+                .rev()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            let digits: String = digits.chars().rev().collect();
+            let count = digits.parse().ok().or_else(|| {
+                let words = [("한", 1), ("두", 2), ("세", 3), ("네", 4), ("일", 1)];
+                let last = rest.chars().last()?.to_string();
+                let found = words.iter().find(|(word, _)| last == *word);
+                found
+                    .map(|(_, n)| *n)
+                    .filter(|_| name != "일" && name != "분")
+            });
+            if let Some(count) = count {
+                let ms: u64 = ms;
+                found.extend(
+                    ms.checked_mul(count)
+                        .map(|all| all + if half { HOUR / 2 } else { 0 }),
+                );
+                break;
+            }
+        }
+    }
+    found
+}
+
+fn count_of(word: &str) -> Option<u64> {
+    const WORDS: [(&str, u64); 14] = [
+        ("a", 1),
+        ("an", 1),
+        ("one", 1),
+        ("two", 2),
+        ("three", 3),
+        ("four", 4),
+        ("five", 5),
+        ("six", 6),
+        ("ten", 10),
+        ("fifteen", 15),
+        ("twenty", 20),
+        ("thirty", 30),
+        ("forty", 40),
+        ("sixty", 60),
+    ];
+    let named = WORDS.iter().find(|(name, _)| *name == word);
+    word.parse().ok().or(named.map(|(_, n)| *n))
+}
+
+/// "at 3pm", "tomorrow at 09:30", "내일 오전 9시", "15시 30분에".
+fn absolute(low: &str, now: At, offset: Option<i32>) -> Option<At> {
+    let offset = i64::from(offset?) * MINUTE as i64;
+    let local = now.0 as i64 + offset;
+    let midnight = local.div_euclid(DAY as i64) * DAY as i64;
+    let days = days(low, midnight / DAY as i64)?;
+    let mut clocks = clock(low);
+    let first = clocks.pop()?;
+    if !clocks.is_empty() {
+        return None;
+    }
+    let (minute, sure) = first;
+    let at = |day: i64, minute: i64| midnight + day * DAY as i64 + minute * MINUTE as i64;
+    let mut due = at(days.unwrap_or(0), minute);
+    if !sure && minute <= 12 * 60 {
+        // "at 3" can only mean the next one. Another day leaves it open.
+        if days.is_some_and(|day| day > 0) {
+            return None;
+        }
+        let afternoon = at(0, minute % (12 * 60) + 12 * 60);
+        due = [at(0, minute), afternoon]
+            .into_iter()
+            .find(|at| *at > local)?;
+    }
+    if due <= local {
+        // "at 9am", said at noon without a day, is tomorrow's.
+        if days.is_some() {
+            return None;
+        }
+        due += DAY as i64;
+    }
+    u64::try_from(due - offset).ok().map(At)
+}
+
+/// How many days ahead, `Some(None)` if no day is named, `None` if unclear.
+fn days(low: &str, today: i64) -> Option<Option<i64>> {
+    const NAMES: [(&str, i64); 8] = [
+        ("tomorrow", 1),
+        ("tonight", 0),
+        ("today", 0),
+        ("this evening", 0),
+        ("this afternoon", 0),
+        ("내일", 1),
+        ("모레", 2),
+        ("오늘", 0),
+    ];
+    // Day zero, 1970-01-01, was a Thursday.
+    const WEEK: [(&str, &str); 7] = [
+        ("thursday", "목요일"),
+        ("friday", "금요일"),
+        ("saturday", "토요일"),
+        ("sunday", "일요일"),
+        ("monday", "월요일"),
+        ("tuesday", "화요일"),
+        ("wednesday", "수요일"),
+    ];
+    let mut found: Vec<i64> = vec![];
+    for (name, ahead) in NAMES {
+        if low.contains(name) {
+            found.push(ahead);
+        }
+    }
+    for (index, (english, korean)) in WEEK.iter().enumerate() {
+        if low.contains(english) || low.contains(korean) {
+            // "Next Monday" can be either of two days.
+            if low.contains("next ") || low.contains("다음") {
+                return None;
+            }
+            let ahead = (index as i64 - today).rem_euclid(7);
+            found.push(if ahead == 0 { 7 } else { ahead });
+        }
+    }
+    found.dedup();
+    match found.as_slice() {
+        [] => Some(None),
+        [day] => Some(Some(*day)),
+        _ => None,
+    }
+}
+
+/// Minutes after midnight, and whether morning or afternoon is certain.
+fn clock(low: &str) -> Vec<(i64, bool)> {
+    let mut found = vec![];
+    let chars: Vec<char> = low.chars().collect();
+    let evening = [
+        "tonight",
+        "this evening",
+        "this afternoon",
+        "오후",
+        "저녁",
+        "밤",
+    ]
+    .iter()
+    .any(|w| low.contains(w));
+    let morning = ["this morning", "오전", "아침", "새벽"]
+        .iter()
+        .any(|w| low.contains(w));
+    let mut at = 0;
+    while at < chars.len() {
+        if !chars[at].is_ascii_digit() {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        while at < chars.len() && chars[at].is_ascii_digit() {
+            at += 1;
+        }
+        let number = |from: usize, to: usize| -> Option<i64> {
+            let text: String = chars[from..to].iter().collect();
+            text.parse().ok()
+        };
+        let Some(hour) = number(start, at).filter(|h| at - start <= 2 && *h <= 24) else {
+            continue;
+        };
+        let mut end = at;
+        let mut minute = 0;
+        let mut written = false;
+        if chars.get(end) == Some(&':') {
+            let from = end + 1;
+            let to = (from + 2).min(chars.len());
+            if let Some(m) = number(from, to).filter(|m| to == from + 2 && *m < 60) {
+                (minute, end, written) = (m, to, true);
+            }
+        }
+        let rest: String = chars[end..].iter().collect();
+        let rest = rest.trim_start();
+        let before: String = chars[..start].iter().collect();
+        let half = ["am", "a.m", "pm", "p.m"]
+            .iter()
+            .find(|mark| {
+                rest.strip_prefix(**mark)
+                    .is_some_and(|r| !r.starts_with(char::is_alphanumeric))
+            })
+            .map(|mark| mark.starts_with('p'));
+        let korean = rest.strip_prefix('시').filter(|r| !r.starts_with('간'));
+        if let Some(rest) = korean {
+            let rest = rest.trim_start();
+            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            if rest[digits.len()..].trim_start().starts_with('분') {
+                minute = digits.parse().unwrap_or(0);
+            } else if rest.starts_with('반') {
+                minute = 30;
+            }
+        }
+        // "at 3" names a time. A bare number does not.
+        let said = before.trim_end().ends_with(" at")
+            || before.trim() == "at"
+            || before.trim_end().ends_with(" by");
+        if korean.is_none() && half.is_none() && !written && !said {
+            continue;
+        }
+        if !written
+            && korean.is_none()
+            && half.is_none()
+            && rest.starts_with(|c: char| c.is_alphanumeric() || c == '%')
+            && ![
+                "today", "tomorrow", "tonight", "sharp", "on ", "with", "and", "to ",
+            ]
+            .iter()
+            .any(|w| rest.starts_with(w))
+        {
+            continue;
+        }
+        at = at.max(end);
+        let half = half.or(match (evening, morning) {
+            (true, false) => Some(true),
+            (false, true) => Some(false),
+            _ => None,
+        });
+        let hour = match half {
+            Some(true) if hour < 12 => hour + 12,
+            Some(false) if hour == 12 => 0,
+            _ => hour,
+        };
+        if hour * 60 + minute >= 24 * 60 || minute >= 60 {
+            continue;
+        }
+        let sure = half.is_some() || hour > 12 || (written && chars[start] == '0');
+        found.push((hour * 60 + minute, sure));
+    }
+    for (word, minute) in [(" noon", 12 * 60), ("정오", 12 * 60), ("자정", 24 * 60)] {
+        if low.contains(word) {
+            found.push((minute, true));
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Tuesday 2026-12-29, 12:00 UTC.
+    const NOON: u64 = 1_798_545_600_000;
+
+    fn one(answer: &str) -> Option<i64> {
+        let found = spoken(answer, At(NOON), Some(0));
+        assert!(found.len() <= 1, "{answer}: {found:?}");
+        found
+            .first()
+            .map(|s| (s.due.0 as i64 - NOON as i64) / MINUTE as i64)
+    }
+
+    #[test]
+    fn a_clear_promise_has_one_time() {
+        for (answer, minutes) in [
+            ("Sure. I'll remind you in 20 minutes.", 20),
+            ("I will get back to you in half an hour.", 30),
+            ("I'll check back in an hour!", 60),
+            ("I'll remind you at 3pm.", 180),
+            ("I'll let you know at 15:30.", 210),
+            ("I'll remind you at 3.", 180),
+            ("I'll remind you tomorrow at 9am.", 21 * 60),
+            ("I'll send you the summary on Friday at 10:00 am", 70 * 60),
+            ("I'll remind you at 9 am.", 21 * 60),
+            ("20분 뒤에 알려줄게.", 20),
+            ("한 시간 뒤에 다시 물어볼게요", 60),
+            ("1시간 반 뒤에 알려드릴게요.", 90),
+            ("내일 오전 9시에 챙겨줄게!", 21 * 60),
+            ("오늘 저녁 7시 30분에 알려드리겠습니다.", 450),
+            ("오후 3시에 보고할게요", 180),
+        ] {
+            assert_eq!(one(answer), Some(minutes), "{answer}");
+        }
+    }
+
+    #[test]
+    fn anything_less_clear_books_nothing() {
+        for answer in [
+            "I'll remind you later.",
+            "I'll keep this under 20 minutes.",
+            "Should I remind you in 20 minutes?",
+            "The build will report in 20 minutes.",
+            "I'll remind you at 3pm or at 5pm.",
+            "I'll let you know if it fails in 10 minutes.",
+            "> I'll remind you in 20 minutes.",
+            "```\nI'll remind you in 20 minutes.\n```",
+            "She said \"I'll remind you in 20 minutes\".",
+            "I'll remind you next Monday at 9am.",
+            "I'll remind you tomorrow at 9.",
+            "I'll tell you about 3 files.",
+            "I'll give you 5 options.",
+            "I'll not remind you in 20 minutes.",
+            "나중에 알려줄게.",
+            "20분 뒤에 알려줄까?",
+            "3시간짜리 영상을 정리해 줄게",
+            "비가 오면 20분 뒤에 알려줄게",
+            "20분 뒤에 회의가 있어",
+        ] {
+            assert_eq!(one(answer), None, "{answer}");
+        }
+        // Nobody knows which three o'clock without the person's time zone.
+        assert!(spoken("I'll remind you at 3pm.", At(NOON), None).is_empty());
+        assert_eq!(
+            spoken("I'll remind you in 5 minutes.", At(NOON), None).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_plain_cancellation_is_read() {
+        for (words, named) in [
+            ("Cancel that", false),
+            ("No need to remind me.", true),
+            ("그 약속 취소해줘", true),
+            ("안 알려줘도 돼", true),
+            ("알림 취소", true),
+            ("취소해줘", false),
+        ] {
+            assert_eq!(cancels(words), Some(named), "{words}");
+        }
+        for words in [
+            "How do I cancel that?",
+            "Add a cancel button",
+            "주문 취소 기능을 만들어줘",
+            "> cancel that",
+        ] {
+            assert_eq!(cancels(words), None, "{words}");
+        }
+    }
+}

@@ -24,7 +24,15 @@ impl Module {
             Self::Icarus => "Run stopped. Icarus is unavailable.".into(),
             Self::Mnemosyne => "Run stopped. Mnemosyne engine storage is unavailable.".into(),
             Self::Gateway => "Run stopped. The model gateway is unavailable.".into(),
-            Self::Engine(name) => format!("Run stopped. {name} is unavailable.").into(),
+            Self::Engine(name) => {
+                // Journals keep the names these two engines had before Brand v1.1.
+                let shown = match name.as_ref() {
+                    "Moirai" => "Atropos",
+                    "Cradle" => "Clotho",
+                    name => name,
+                };
+                format!("Run stopped. {shown} is unavailable.").into()
+            }
         }
     }
 

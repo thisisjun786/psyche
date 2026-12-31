@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Private interpretations live on the same receipt stream as corrections.
-//! The host binds a reason and an independent experience ID to a journal
-//! revision. Neither a model nor the absence of a copy link grants that status.
-mod answer;
+//! What the agent concludes about the person lives on the same receipt stream
+//! as corrections. The host binds a reason and an independent experience ID to
+//! a journal revision. Neither a model nor the absence of a copy link grants
+//! that status.
+//!
+//! Earlier versions also kept what the agent felt and how close the two were.
+//! Those records stay in the seat, and every reader here passes over them.
 mod dream;
 mod sources;
-
-pub use answer::AnswerCards;
 
 use super::{Engine, NAME, error, kind, moment, record};
 use crate::mind::{
@@ -21,34 +22,17 @@ use psys_outlets::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     ops::Range,
     sync::Arc,
 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Target {
-    Observer,
-    Person,
-}
-
-impl Target {
-    fn name(self, owner: &Owner) -> &str {
-        match self {
-            Self::Observer => owner.agent(),
-            Self::Person => owner.person(),
-        }
-    }
-}
 
 #[derive(Clone)]
 pub struct Experience {
     /// Stable host identity across retellings, independent of message IDs.
     pub id: u64,
-    /// UTF-8 bytes in a confirmed person line that explain the reaction.
+    /// UTF-8 bytes in a confirmed person line that explain it.
     pub reason: Range<usize>,
-    pub target: Target,
 }
 
 #[derive(Clone)]
@@ -56,14 +40,12 @@ pub struct Dreamer {
     pub owner: Owner,
     /// Clock for this background pass, including the time learned.
     pub now: At,
-    /// Allowed sessions. False permits only self-observation in that session.
-    pub sessions: BTreeMap<String, bool>,
+    /// The sessions whose words may support a conclusion about the person.
+    pub sessions: BTreeSet<String>,
     pub experiences: BTreeMap<Ref, Experience>,
     world: BTreeMap<Ref, Witnessed>,
     /// Raise after the driver exhausts a step to authorize another attempt.
     pub retry: u32,
-    /// The host must opt in before the model may infer or deliver affect.
-    pub feelings: bool,
 }
 
 #[derive(Clone)]
@@ -84,11 +66,10 @@ impl Dreamer {
         Self {
             owner,
             now,
-            sessions: BTreeMap::new(),
+            sessions: BTreeSet::new(),
             experiences: BTreeMap::new(),
             world: BTreeMap::new(),
             retry: 0,
-            feelings: false,
         }
     }
 }
@@ -96,10 +77,10 @@ impl Dreamer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Facet {
+    /// A lasting quality or habit of the person.
     Trait,
+    /// What the person likes or dislikes.
     Taste,
-    Feeling,
-    Relationship,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,7 +146,7 @@ impl PeerEntry {
         let mut lines = HashSet::new();
         let mut records = HashSet::new();
         self.observer == owner.agent()
-            && [owner.agent(), owner.person()].contains(&self.target.as_str())
+            && self.target == owner.person()
             && words(&self.topic)
             && words(&self.text)
             && (2..=dream::LIMIT).contains(&self.evidence.len())
@@ -194,6 +175,34 @@ impl PeerEntry {
                 .eq(p.made_from.iter().cloned()))
         .then_some(entry)
     }
+
+    /// A stored entry about the person, or `None` for a retired kind.
+    pub(super) fn stored(owner: &Owner, p: &Proposal) -> Result<Option<Self>, WorkerError> {
+        current(owner, p, Self::decode, "invalid peer record")
+    }
+}
+
+/// Read a stored conclusion. `None` means that an earlier version drew it
+/// about the agent itself, a feeling or the relationship.
+fn current<T>(
+    owner: &Owner,
+    p: &Proposal,
+    decode: impl Fn(&Owner, &Proposal) -> Option<T>,
+    broken: &str,
+) -> Result<Option<T>, WorkerError> {
+    let row = decode(owner, p);
+    if row.is_none() && !retired(owner, p) {
+        return Err(error(broken));
+    }
+    Ok(row)
+}
+
+fn retired(owner: &Owner, p: &Proposal) -> bool {
+    let Ok(row) = serde_json::from_str::<serde_json::Value>(&p.body.0) else {
+        return false;
+    };
+    let kind = row.get("observation").unwrap_or(&row)["kind"].as_str();
+    row["target"] == owner.agent() || matches!(kind, Some("feeling" | "relationship"))
 }
 
 pub(crate) fn is_step(step: &Step) -> bool {
@@ -236,9 +245,7 @@ pub struct PeerCard {
 pub struct Cards {
     pub as_of: Moment,
     pub sessions: Vec<String>,
-    pub observer: PeerCard,
     pub person: PeerCard,
-    experienced: BTreeMap<u64, Moment>,
 }
 
 impl Engine {
@@ -265,55 +272,40 @@ impl Engine {
         self.follow(owner, &Cancel::default()).await?;
         let ledger = self.ledger(owner).await?;
         let eligible = self.peer_sources(policy, &ledger, as_of).await?;
-        let mut basis = Vec::new();
-        let mut read =
-            |target: &str, projected: Option<PeerRows>| -> Result<PeerCard, WorkerError> {
-                let mut latest = BTreeMap::new();
-                let projected = projected.map(|rows| rows.into_iter().collect::<BTreeMap<_, _>>());
-                for row in &ledger.rows {
-                    if row.proposal.kind == kind::LEFT_OUT
-                        && row.key.0.starts_with("induce/")
-                        && moment(row.proposal.at) <= as_of
-                        && let Some(d) = eligible.rejected_pattern(&row.proposal)
-                        && d.target == target
-                    {
-                        latest.remove(&(d.observation.kind, d.observation.topic.clone()));
-                    }
-                    if row.proposal.kind != kind::PEER {
-                        continue;
-                    }
-                    let entry = PeerEntry::decode(owner, &row.proposal)
-                        .ok_or_else(|| error("invalid peer record"))?;
-                    if entry.target != target
-                        || entry.learned_at > as_of
-                        || projected
-                            .as_ref()
-                            .is_some_and(|p| p.get(&row.seq) != Some(&entry))
-                        || !entry.evidence.iter().all(|e| eligible.matches(&entry, e))
-                    {
-                        continue;
-                    }
-                    latest.insert((entry.kind, entry.topic.clone()), (row.seq, entry));
-                }
-                for (seq, entry) in latest.values() {
-                    basis.push(record(*seq));
-                    basis.extend(entry.sources().iter().map(SourceRef::from));
-                }
-                Ok(PeerCard {
-                    observer: owner.agent().into(),
-                    target: target.into(),
-                    entries: latest.into_values().collect(),
-                })
+        let projected = self.view.peer_entries(owner, owner.person()).await;
+        let projected = projected
+            .map_err(|e| error(&e.0))?
+            .map(|rows| rows.into_iter().collect::<BTreeMap<_, _>>());
+        let mut latest = BTreeMap::new();
+        for row in &ledger.rows {
+            if row.proposal.kind == kind::LEFT_OUT
+                && row.key.0.starts_with("induce/")
+                && moment(row.proposal.at) <= as_of
+                && let Some(d) = eligible.rejected_pattern(&row.proposal)
+            {
+                latest.remove(&(d.observation.kind, d.observation.topic.clone()));
+            }
+            if row.proposal.kind != kind::PEER {
+                continue;
+            }
+            let Some(entry) = PeerEntry::stored(owner, &row.proposal)? else {
+                continue;
             };
-        let load = |target| self.view.peer_entries(owner, target);
-        let observer = read(
-            owner.agent(),
-            load(owner.agent()).await.map_err(|e| error(&e.0))?,
-        )?;
-        let person = read(
-            owner.person(),
-            load(owner.person()).await.map_err(|e| error(&e.0))?,
-        )?;
+            if entry.learned_at > as_of
+                || projected
+                    .as_ref()
+                    .is_some_and(|p| p.get(&row.seq) != Some(&entry))
+                || !entry.evidence.iter().all(|e| eligible.matches(&entry, e))
+            {
+                continue;
+            }
+            latest.insert((entry.kind, entry.topic.clone()), (row.seq, entry));
+        }
+        let mut basis = Vec::new();
+        for (seq, entry) in latest.values() {
+            basis.push(record(*seq));
+            basis.extend(entry.sources().iter().map(SourceRef::from));
+        }
         if !self
             .seat
             .done(NAME, owner, ledger.through(), 1)
@@ -336,14 +328,12 @@ impl Engine {
         }
         Ok(Some(Cards {
             as_of,
-            experienced: eligible
-                .originals
-                .into_iter()
-                .map(|(id, o)| (id, o.at))
-                .collect(),
-            sessions: policy.sessions.keys().cloned().collect(),
-            observer,
-            person,
+            sessions: policy.sessions.iter().cloned().collect(),
+            person: PeerCard {
+                observer: owner.agent().into(),
+                target: owner.person().into(),
+                entries: latest.into_values().collect(),
+            },
         }))
     }
 }

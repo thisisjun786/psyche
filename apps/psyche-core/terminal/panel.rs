@@ -245,9 +245,9 @@ fn cradle(view: Option<&CradleView>, now: Duration) -> Vec<Line> {
 
 fn engines(view: &Engines, now: Duration) -> [(&'static str, Vec<Line>); 3] {
     [
-        ("Moirai", moirai(view.moirai.as_deref(), now)),
-        ("Pieria", pieria(view.pieria.as_deref())),
-        ("Cradle", cradle(view.cradle.as_deref(), now)),
+        ("Atropos", moirai(view.moirai.as_deref(), now)),
+        ("Lachesis", pieria(view.pieria.as_deref())),
+        ("Clotho", cradle(view.cradle.as_deref(), now)),
     ]
 }
 

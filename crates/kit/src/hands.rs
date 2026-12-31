@@ -58,6 +58,7 @@ pub fn classify(name: &str) -> Kind {
             crate::contexts::OPEN
                 | crate::external::FIND
                 | crate::look_back::LOOK_BACK
+                | crate::persona::PERSONA
                 | crate::status::STATUS
                 | crate::work_list::LIST
                 | psys_runtime::TASK_OUTPUT

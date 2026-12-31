@@ -22,7 +22,7 @@ The packages carry their public names and version `0.0.1-alpha.1`. Nothing is on
 
 ## Engines
 
-The names are those of [Brand v1.1](../decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names). Code, commands and settings still use the old name in the third column until the rename lands. The folders are current.
+The names are those of [Brand v1.1](../decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names). Screens and commands use them, and commands also accept the older ones. Code and stored records use the old name in the third column. The folders are current.
 
 | Part | Name | In code today | What runs today |
 | --- | --- | --- | --- |
@@ -106,9 +106,9 @@ These parts predate the current engines. Each still reads stored data or serves 
 
 ## Record ownership
 
-The code today follows [0005](../decisions/0005-psyche-proposes-core-commits.md). A shared event belongs to the world engine (Clotho). The cognition engine (Atropos) interprets an agent's permitted observations and holds what they mean to it, including affection, friendship and tastes. The core checks access and provenance, commits each record and passes events on. Storage (Mnemosyne) preserves the resulting data. Stopping simulation leaves identity and work available.
+The code follows [0005](../decisions/0005-psyche-proposes-core-commits.md) and the boundary of 0012 between Lachesis and Atropos. A shared event belongs to the world engine (Clotho). The memory engine (Atropos) keeps facts, the past and what the person likes. The behavior engine (Lachesis) keeps rules, mood, closeness and the agent's own tastes. The core checks access and provenance, commits each record and passes events on. Storage (Mnemosyne) preserves the resulting data. Stopping simulation leaves identity and work available.
 
-[0012](../decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md) sets where these records go next. The names and boundaries are final. None of it is built yet.
+[0012](../decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md) sets where these records go next. The names and boundaries are final. The split between Lachesis and Atropos is built. The other rows show where records still have to move.
 
 | Engine | Records it will own |
 | --- | --- |

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Source filters and the boundary with a host's behavior rules, through the
-//! public worker and plugs.
+//! Source filters and rules that the person withdrew, through the public
+//! worker and plugs.
 use super::*;
 use crate::mind::{
-    claim::Layer,
+    claim::{Layer, Ref},
     engine::ExtractSourceFilter::{self, All, PersonAndActions, PersonOnly},
     workspace::{Workspace, WorkspaceScope, Workspaces},
 };
 use psys_outlets::{
     Cancel,
-    outlets::{Cx, Heard, HeardIn, How, Note, Opening, OpeningIn, Plug},
+    outlets::{Cx, Heard, HeardIn, How, Note, Opening, OpeningIn, Plug, Shortening, ShorteningIn},
 };
 
 const TASTE: &str = "I love quiet cafes.";
@@ -121,7 +121,6 @@ fn settle(seat: &Seat, engine: &Engine) -> Vec<Private> {
                             raw["personal"] = json!(true);
                         }
                         if row["text"] == RULE {
-                            raw["always"] = json!(true);
                             raw["personal"] = json!(true);
                         }
                         raw
@@ -478,61 +477,111 @@ fn a_long_reply_read_in_part_can_finish_under_another_filter() {
     assert!(settle(&seat, &engine).is_empty());
 }
 
+/// Store an impression of the person made from these claims.
+fn impression(seat: &Arc<Seat>, engine: &Engine, from: &str, text: &str) {
+    let ledger = block(engine.ledger(&owner())).unwrap();
+    let (seq, parent) = ledger
+        .rows
+        .iter()
+        .filter(|row| row.proposal.kind == crate::mind::engine::kind::CLAIM)
+        .map(|row| {
+            let claim: Claim = serde_json::from_str(&row.proposal.body.0).unwrap();
+            (row.seq, claim)
+        })
+        .find(|(_, claim)| claim.text == from)
+        .unwrap();
+    let mut reading = parent;
+    reading.kind = crate::mind::claim::Kind::Reading;
+    reading.holder = owner().agent().into();
+    reading.about = vec![owner().person().into()];
+    reading.text = text.into();
+    reading.derived_from = vec![Ref::from(&crate::mind::engine::record(seq))];
+    let step = ledger.step(&owner(), format!("think/1/{seq}/1"), reading.rests_on());
+    let row = crate::mind::engine::ledger::claim_record(&reading);
+    write(seat, lease(seat, step, NOW), vec![row]);
+}
+
+const CALM: &str = "Nia prefers calm places";
+const BRIEF: &str = "Nia values brevity";
+
+/// Everything a conversation can receive without asking for the originals.
+fn volunteered(engine: &Engine) -> String {
+    let questions = [
+        "Did I ask you to answer in one paragraph?",
+        "Does Nia value brevity?",
+        "Which cafes do I love?",
+        "Which port does the Aurora build use?",
+    ];
+    let personal = block(engine.personal(&owner(), &cx())).unwrap().unwrap();
+    let mut all: String = personal.into_iter().map(|one| one.text + "\n").collect();
+    all.push_str(&opened(engine));
+    all.push_str(&shortened(engine));
+    for question in questions {
+        all.push_str(&asked(engine, question));
+    }
+    all
+}
+
+fn shortened(engine: &Engine) -> String {
+    let input = ShorteningIn {
+        owner: owner(),
+        session: "later".into(),
+    };
+    let notes = block(Plug::<Shortening>::at(engine, &input, &cx())).unwrap();
+    notes.into_iter().map(|note| note.text).collect()
+}
+
 #[test]
-fn a_host_with_its_own_rules_never_gets_them_from_an_opening_too() {
+fn a_withdrawn_rule_and_what_was_made_from_it_are_never_volunteered() {
     let (_dir, seat) = started();
     let talk = conversation();
     let plain = worker(&seat, &talk, All, "alpha");
     settle(&seat, &plain);
-    // Interpretations of the person are Moirai's either way.
-    let taste = claims(&seat)
-        .into_iter()
-        .find(|(c, _)| c.text == TASTE)
-        .unwrap()
-        .0;
-    let mut reading = taste;
-    reading.kind = crate::mind::claim::Kind::Reading;
-    reading.holder = owner().agent().into();
-    reading.about = vec![owner().person().into()];
-    reading.text = "Nia prefers calm places".into();
-    let step = block(plain.ledger(&owner())).unwrap().step(
-        &owner(),
-        "think/1/taste/1".into(),
-        reading.rests_on(),
-    );
-    let row = crate::mind::engine::ledger::claim_record(&reading);
-    write(&seat, lease(&seat, step, NOW), vec![row]);
+    impression(&seat, &plain, TASTE, CALM);
+    impression(&seat, &plain, RULE, BRIEF);
 
-    let before = opened(&worker(&seat, &talk, All, "alpha"));
-    assert!(before.contains(RULE) && before.contains(&reading.text));
-
-    let hosted = worker(&seat, &talk, All, "alpha").with_host_rules();
-    let after = opened(&hosted);
-    assert!(!after.contains(RULE), "{after}");
-    assert!(after.contains(&reading.text), "{after}");
-    assert_eq!(hosted.path_counts().opening_omitted, 0);
-    // A request stays unless the host keeps it, by the message that made it.
-    let said = claims(&seat).into_iter().find(|(c, _)| c.text == RULE);
-    let line = SourceRef::from(&said.unwrap().0.evidence[0].line);
-    for keeps in [true, false] {
-        let line = line.clone();
-        let some = worker(&seat, &talk, All, "alpha")
-            .with_host_rules_for(move |source| keeps && *source == line);
-        assert_eq!(opened(&some).contains(RULE), !keeps);
+    let withdrawn = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = withdrawn.clone();
+    let hosted = || {
+        let flag = flag.clone();
+        worker(&seat, &talk, All, "alpha").with_withdrawn(move |line| {
+            line.id == "alpha/1" && flag.load(std::sync::atomic::Ordering::SeqCst)
+        })
+    };
+    // One engine, so that the answer follows the host between two messages.
+    let engine = hosted();
+    let before = volunteered(&engine);
+    for text in [RULE, BRIEF, TASTE, CALM, PROJECT] {
+        assert!(before.contains(text), "{text}: {before}");
     }
-    // The words stay evidence, and tastes and facts are recalled as before.
+    assert!(!opened(&hosted()).contains(RULE));
+    // Its words also come along as the line before another hit.
+    let near = "Which port does the Aurora build use?";
+    assert!(asked(&hosted(), near).contains(RULE));
+    assert_eq!(volunteered(&worker(&seat, &talk, All, "alpha")), before);
+
+    withdrawn.store(true, std::sync::atomic::Ordering::SeqCst);
+    for session in ["opened", "asked"] {
+        engine.restore(&owner(), session, &[]);
+    }
+    let after = volunteered(&engine);
+    for gone in [RULE, "one paragraph", BRIEF] {
+        assert!(!after.contains(gone), "{gone}: {after}");
+    }
+    for text in [TASTE, CALM, PROJECT] {
+        assert!(after.contains(text), "{text}: {after}");
+    }
+    let note = asked(&hosted(), near);
+    assert!(note.contains(PROJECT) && !note.contains(RULE), "{note}");
+    // A direct search by the person still finds the original words.
+    let view = block(engine.recall_view(&owner())).unwrap();
+    let rule = Ref {
+        id: "alpha/1".into(),
+        revision: 1,
+    };
+    let said = block(view.lines(&owner(), &[rule], 0)).unwrap();
+    assert_eq!(said[0].text, RULE);
     assert!(texts(&seat).contains(&RULE.to_owned()));
-    for (question, answer) in [
-        ("Which cafes do I love?", TASTE),
-        ("Which port does the Aurora build use?", PROJECT),
-        ("Did I ask you to answer in one paragraph?", RULE),
-    ] {
-        let hosted = worker(&seat, &talk, All, "alpha").with_host_rules();
-        let note = asked(&hosted, question);
-        assert!(note.contains(answer), "{note}");
-        let plain = worker(&seat, &talk, All, "alpha");
-        assert_eq!(asked(&plain, question), note);
-    }
 }
 
 #[test]
@@ -543,7 +592,7 @@ fn neither_setting_leaks_a_withdrawn_line_or_another_workspace() {
         settle(&seat, &worker(&seat, &talk, filter, "alpha"));
         let extracted = filter != ExtractSourceFilter::None;
 
-        let away = worker(&seat, &talk, filter, "beta").with_host_rules();
+        let away = worker(&seat, &talk, filter, "beta");
         let note = opened(&away) + &asked(&away, "Aurora port 8123 restart quiet cafes");
         for hidden in ["Aurora", "8123", RULE] {
             assert!(!note.contains(hidden), "{filter:?} {note}");

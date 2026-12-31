@@ -3,6 +3,7 @@ mod pages;
 mod reads;
 mod selective;
 mod sources;
+mod tastes;
 use super::*;
 use crate::mind::{claim::Claim, recall::MemoryView};
 use psys_outlets::{

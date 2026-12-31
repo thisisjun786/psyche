@@ -13,10 +13,9 @@ pub(crate) mod judgments;
 mod tiers;
 use crate::calls::Calls;
 use psys_cognition::mind::{
-    claim::Moment,
     engine::{
         Engine as Mind,
-        peer::{Dreamer, Experience, Target},
+        peer::{Dreamer, Experience},
     },
     ports::View,
     recall::MemoryView,
@@ -46,9 +45,6 @@ pub(crate) use tiers::budget_name;
 struct PeerPolicy {
     owner: [String; 3],
     sessions: std::collections::BTreeMap<String, bool>,
-    // Only a trusted host can opt a specific conversational prompt in.
-    answers: std::collections::BTreeMap<String, Vec<String>>,
-    reactions: Vec<String>,
     experiences: Vec<Witness>,
 }
 
@@ -61,8 +57,16 @@ struct Witness {
     id: u64,
     start: usize,
     end: usize,
-    target: Target,
+    #[serde(rename = "target")]
+    _target: Target,
     world_record: Option<u64>,
+}
+
+/// Memory concludes something only about the person.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Target {
+    Person,
 }
 
 impl PeerPolicy {
@@ -78,9 +82,10 @@ impl PeerPolicy {
             return Err(invalid());
         }
         let mut policy = Dreamer::new(owner.clone(), Wall.now());
-        policy.sessions = self.sessions;
+        let allowed = self.sessions.into_iter().filter(|(_, allowed)| *allowed);
+        policy.sessions = allowed.map(|(session, _)| session).collect();
         for witness in self.experiences {
-            if !policy.sessions.contains_key(&witness.session) {
+            if !policy.sessions.contains(&witness.session) {
                 continue;
             }
             let origin = index::session(owner, &witness.session);
@@ -142,7 +147,6 @@ impl PeerPolicy {
             }
             let event = Experience {
                 id: witness.id,
-                target: witness.target,
                 reason,
             };
             if policy.experiences.insert((&source).into(), event).is_some() {
@@ -168,10 +172,6 @@ pub fn memory_engine(
         .with_thought(Arc::new(psys_cognition::mind::period::Duplicate))
 }
 
-fn switch(name: &str) -> Result<bool, Failure> {
-    switch_or(name, false)
-}
-
 fn switch_or(name: &str, default: bool) -> Result<bool, Failure> {
     Ok(switch_set(name)?.unwrap_or(default))
 }
@@ -188,234 +188,6 @@ fn switch_set(name: &str) -> Result<Option<bool>, Failure> {
             Exit::Config,
             format!("{name} must be on or off"),
         )),
-    }
-}
-
-// Only the parent display receives the optional aside. It never becomes a
-// journal item, tool-capable request, permission argument or replay input.
-struct AnswerDisplay {
-    engine: Mind,
-    host: Arc<psys_runtime::host::private::PrivateHost>,
-    seat: Arc<dyn Commit>,
-    db: Sessions,
-    key: SessionKey,
-    feelings: bool,
-    prompts: Vec<String>,
-    reactions: Vec<String>,
-    exclusions: psys_kit::exclusions::Exclusions,
-}
-
-// Compare visible letters, ignoring case and punctuation. Treat a compound
-// grapheme as a possible match for a single composed letter. A false match
-// can only suppress the optional phrase.
-fn quotes_impression(phrase: &str, impression: &str) -> bool {
-    use unicode_segmentation::UnicodeSegmentation;
-    if phrase.contains(impression) {
-        return true;
-    }
-    let letters = |s: &str| {
-        // Lowercase each scalar without word context, then expand uppercase
-        // forms so both sharp S spellings and both sigmas compare alike.
-        s.chars()
-            .flat_map(char::to_lowercase)
-            .flat_map(char::to_uppercase)
-            .collect::<String>()
-            .graphemes(true)
-            .filter(|g| g.chars().any(char::is_alphanumeric))
-            .map(|g| {
-                let mut chars = g.chars();
-                let first = chars.next();
-                if chars.next().is_some() { None } else { first }
-            })
-            .collect::<Vec<_>>()
-    };
-    let needle = letters(impression);
-    needle.is_empty()
-        || letters(phrase).windows(needle.len()).any(|part| {
-            part.iter()
-                .zip(&needle)
-                .all(|(a, b)| a.is_none() || b.is_none() || a == b)
-        })
-}
-
-#[test]
-fn display_rejects_repunctuated_and_decomposed_private_text() {
-    let composed = "Enjoys caf\u{e9} tea.";
-    let decomposed = "Enjoys cafe\u{301} tea!";
-    assert!(quotes_impression(
-        "enjoys tea with snacks!",
-        "Enjoys tea with snacks."
-    ));
-    assert!(quotes_impression(composed, decomposed));
-    assert!(quotes_impression(decomposed, composed));
-    assert!(!quotes_impression("I might have a cup.", composed));
-    // German sharp S has both a capital form and a two-letter expansion.
-    let original = "Er mag s\u{fc}\u{df}en Tee.";
-    for upper in ["ER MAG S\u{dc}\u{1e9e}EN TEE!", "ER MAG S\u{dc}SSEN TEE!"] {
-        assert!(quotes_impression(upper, original));
-        assert!(quotes_impression(original, upper));
-    }
-    // Greek final sigma has context-dependent lowercase forms.
-    assert!(quotes_impression(
-        "\u{039f}\u{03a3}.\u{039a}",
-        "\u{039f}\u{03a3}."
-    ));
-    assert!(quotes_impression("\u{03bf}\u{03c2}", "\u{03bf}\u{03c3}"));
-}
-
-impl AnswerDisplay {
-    fn question(&self, run: &str, seq: u64, answer: &str) -> Option<(String, SourceRef)> {
-        let log = self.db.entries(&self.key).ok()?;
-        let last = log.items.last()?;
-        // A guarded Done carries the later release receipt sequence. Require
-        // the latest visible end to match, including its released answer.
-        if last.seq > seq
-            || last.run.0.to_string() != run
-            || !matches!(&last.event, Entry::Ended { why, answer: Some(text) } if why == "Answer" && text == answer)
-        {
-            return None;
-        }
-        let mut placed = None;
-        for item in log.items.iter().filter(|i| i.run == last.run) {
-            match &item.event {
-                Entry::Placed(id) => placed = Some(id),
-                Entry::Question { .. } | Entry::ChildStarted(_) | Entry::ToolResult { .. } => {
-                    return None;
-                }
-                Entry::Answer { answer, .. }
-                    if answer
-                        .blocks
-                        .iter()
-                        .any(|b| matches!(b, psys_types::Block::Call { .. })) =>
-                {
-                    return None;
-                }
-                _ => {}
-            }
-        }
-        let id = placed?;
-        log.items.iter().find_map(|i| match &i.event {
-            Entry::Words(m) if m.id == *id && !log.withdrawn.contains(&i.seq) => Some((
-                m.text.clone(),
-                psys_kit::evidence::source(&self.key, i, &log.origins),
-            )),
-            _ => None,
-        })
-    }
-
-    async fn aside(&self, run: &str, seq: u64, answer: &str) -> Option<String> {
-        use psys_outlets::run::{Host, PrivateEnd};
-        if answer.trim().is_empty()
-            || answer.contains("```")
-            || serde_json::from_str::<serde_json::Value>(answer).is_ok()
-        {
-            return None;
-        }
-        use sha2::{Digest, Sha256};
-        let (question, line) = self.question(run, seq, answer)?;
-        let hash = base16ct::lower::encode_string(&Sha256::digest(question.as_bytes()));
-        if !self.prompts.contains(&hash) || self.reactions.is_empty() {
-            return None;
-        }
-        let owner = &self.key.owner;
-        let at = Moment(Wall.now().0.try_into().ok()?);
-        let select = || {
-            self.engine
-                .answer_cards(owner, &question, at, self.feelings)
-        };
-        // The background worker may still hold the one memory slot for this
-        // turn. Retry only before dispatch, against a fresh source snapshot.
-        let (cards, json) = loop {
-            let cards = match select().await {
-                Ok(cards) => cards?,
-                Err(e) if e.0 == "peer sources changed" => {
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                    continue;
-                }
-                Err(_) => return None,
-            };
-            let mut sources = cards.sources.clone();
-            sources.push(line.clone());
-            let request =
-                self.engine
-                    .private_answer(owner, &cards, &question, answer, &self.reactions);
-            if request.input.len() > 32_768
-                || self.exclusions.receipt(request.input.clone())? != request.input
-                || self.question(run, seq, answer)? != (question.clone(), line.clone())
-            {
-                return None;
-            }
-            let host = self.host.guarded(self.seat.clone(), sources);
-            match host.private(request, None, &Default::default()).await.end {
-                PrivateEnd::Answer(json) => break (cards, json),
-                PrivateEnd::BudgetDeferred(psys_types::BudgetStop::Busy) => {
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                }
-                _ => return None,
-            }
-        };
-        // Private model text never crosses the display boundary. Only a
-        // one-based index into the host's public phrases is accepted.
-        #[derive(serde::Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Choice {
-            choice: usize,
-        }
-        let choice = serde_json::from_str::<Choice>(&json.0).ok()?.choice;
-        let text = self.reactions.get(choice.checked_sub(1)?)?.trim();
-        if text.is_empty()
-            || cards
-                .impressions()
-                .any(|entry| quotes_impression(text, entry))
-            || text.chars().any(char::is_control)
-            || text.chars().count() > 160
-            || select().await.ok()?? != cards
-            || self.question(run, seq, answer)? != (question, line)
-        {
-            return None;
-        }
-        self.exclusions.receipt(format!(" {text}"))
-    }
-
-    fn connect(
-        self,
-        rt: &tokio::runtime::Runtime,
-        events: SyncSender<session::Input>,
-    ) -> Result<SyncSender<session::Input>, Failure> {
-        use crate::{protocol::Event, session::Input};
-        let (tx, rx) = std::sync::mpsc::sync_channel(16);
-        let handle = rt.handle().clone();
-        std::thread::Builder::new().spawn(move || {
-            for mut message in rx {
-                if let Input::Live(event) = &mut message
-                    && let Event::Done { seq, run, answer } = &mut **event
-                    && let Some(text) = handle.block_on(async {
-                        tokio::time::timeout(
-                            std::time::Duration::from_secs(8),
-                            self.aside(run, *seq, answer),
-                        )
-                        .await
-                        .ok()
-                        .flatten()
-                    })
-                {
-                    // The durable answer and machine-readable result stay byte-identical.
-                    if events
-                        .send(Input::live(Event::Text {
-                            run: run.clone(),
-                            text,
-                        }))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-                if events.send(message).is_err() {
-                    break;
-                }
-            }
-        })?;
-        Ok(tx)
     }
 }
 
@@ -644,10 +416,10 @@ fn load_cradle(
     let start = std::thread::Builder::new().spawn(move || {
         let _ = send.send(load());
     });
-    let result = start.map_err(|_| "cannot start Cradle").and_then(|_| {
+    let result = start.map_err(|_| "cannot start Clotho").and_then(|_| {
         receive
             .recv_timeout(std::time::Duration::from_millis(Opening::LIMIT_MS))
-            .map_err(|_| "Cradle did not start in time")?
+            .map_err(|_| "Clotho did not start in time")?
     });
     result.map_err(|_| Failure::new(Exit::Session, Module::CRADLE.cause()))
 }
@@ -1118,11 +890,15 @@ impl Backend for App {
         let off = switches.off(pieria);
         if !pieria && !switches.named().is_empty() {
             eprintln!(
-                "psyche: {} has no effect without the pieria engine. Add pieria to --engines or PSYCHE_ENGINES",
+                "psyche: {} has no effect without the lachesis engine. Add lachesis to --engines or PSYCHE_ENGINES",
                 switches.named().join(", ")
             );
         }
         let moirai = engines.iter().any(|name| name == "moirai");
+        let own_side = pieria && {
+            let parts = product.parts(false)?;
+            parts.self_preference_and_growth || parts.mood_and_closeness
+        };
         // A bridge host grants its own fixed tools and never the whole account.
         let bridged = self.bridge_scope.is_some();
         let unconfined = folder.unconfined;
@@ -1151,6 +927,9 @@ impl Backend for App {
                 tools.extend(crate::memory::tools());
             }
             tools.push(crate::status::tool());
+            if own_side {
+                tools.push(crate::pieria::persona::tool());
+            }
             let mut opening = settings(
                 (product, &calls),
                 &key,
@@ -1443,6 +1222,8 @@ impl Backend for App {
         // The engines start later. The tool finds them once they have.
         let status = Arc::new(crate::status::Status::default());
         let hands = contexts.wrap(crate::status::wrap(hands, status.clone()));
+        let tidying = Arc::new(crate::pieria::persona::Tidying::default());
+        let hands = crate::pieria::persona::wrap(hands, tidying.clone());
         let hands = psys_kit::provider_auth::wrap(
             hands,
             db.clone(),
@@ -1470,12 +1251,11 @@ impl Backend for App {
             Arc::new(crate::pieria::host::Bench(judge.clone()));
         let desk: Arc<dyn psys_behavior::host::Host> =
             Arc::new(crate::pieria::host::Desk(exclusions.clone()));
-        let talk: Arc<dyn psys_behavior::host::Conversation> =
-            Arc::new(crate::pieria::host::Talk {
-                db: db.clone(),
-                key: key.clone(),
-                exclusions: exclusions.clone(),
-            });
+        let talk = Arc::new(crate::pieria::host::Talk {
+            db: db.clone(),
+            key: key.clone(),
+            exclusions: exclusions.clone(),
+        });
         let rows = psys_behavior::host::Store::new(seat.clone());
         let questions = if switches.decisions && pieria {
             let questions = Arc::new(crate::pieria::questions::open(
@@ -1490,57 +1270,55 @@ impl Backend for App {
         } else {
             None
         };
-        let adaptation = match switches.adaptation {
-            Some(repetitions) if pieria => {
-                let rules = Arc::new(psys_behavior::habits::Habits::new(
-                    rows.clone(),
-                    desk.clone(),
-                    talk.clone(),
-                    judges.clone(),
-                    key.clone(),
-                    repetitions,
-                ));
-                rt.block_on(crate::seat::announced(rules.open()))
-                    .map_err(pieria_error)?;
-                plugs
-                    .heard
-                    .push(Box::new(psys_behavior::habits::Corrections(rules.clone())));
-                Some(rules)
-            }
-            _ => None,
-        };
-        let contacts = match switches.contacts {
-            Some(policy) if pieria => {
-                let folder = Path::new(&opening.grant.folder).canonicalize()?;
-                let may_read = opening.grant.tools.iter().any(|tool| tool == "read");
-                let room = Arc::new(psys_behavior::contacts::Room::new(
-                    rows,
-                    desk,
-                    talk,
+        let working = product.works(matches!(start, Start::Run(_)));
+        let engine = pieria
+            .then(|| -> Result<_, Failure> {
+                let rules = switches.adaptation.is_some() || switches.contacts.is_some();
+                let core = psys_behavior::lachesis::Core {
+                    store: rows,
+                    host: desk,
+                    talk: talk.clone(),
                     judges,
-                    key.clone(),
-                    policy,
-                ));
-                rt.block_on(crate::seat::announced(room.open()))
+                    key: key.clone(),
+                };
+                let settings = psys_behavior::lachesis::Settings {
+                    parts: product.parts(rules)?,
+                    reach: psys_behavior::habits::Reach {
+                        agent: product.behaves(),
+                        project: Some(crate::pieria::persona::project(&opening.grant.folder)),
+                    },
+                    repetitions: switches.adaptation,
+                    contacts: switches.contacts,
+                    temper: Product::temper()?,
+                };
+                let engine = psys_behavior::lachesis::Lachesis::new(core, settings);
+                rt.block_on(crate::seat::announced(engine.open()))
                     .map_err(pieria_error)?;
-                plugs
-                    .heard
-                    .push(Box::new(psys_behavior::contacts::Commitments(room.clone())));
-                Some(Arc::new(crate::pieria::contacts::Contacts {
-                    room,
-                    agent: key.owner.clone(),
-                    folder,
-                    may_read,
-                    exclusions: exclusions.clone(),
-                }))
-            }
-            _ => None,
+                engine.register(&mut plugs, !working);
+                Ok(engine)
+            })
+            .transpose()?;
+        let adaptation = engine.as_ref().and_then(|engine| engine.habits.clone());
+        let contacts = match engine.as_ref().and_then(|engine| engine.room.clone()) {
+            Some(room) => Some(Arc::new(crate::pieria::contacts::Contacts {
+                room,
+                agent: key.owner.clone(),
+                folder: Path::new(&opening.grant.folder).canonicalize()?,
+                may_read: opening.grant.tools.iter().any(|tool| tool == "read"),
+                exclusions: exclusions.clone(),
+            })),
+            None => None,
         };
+        tidying.bind(
+            engine.as_ref().and_then(|engine| engine.persona.clone()),
+            seat.clone(),
+            key.owner.clone(),
+            moirai,
+        );
         let mut mind = None;
         let past: Arc<dyn psys_outlets::past::Past> = Arc::new(db.clone());
         let mut hygiene = None;
         let mut short_facts = None;
-        let mut display = None;
         if moirai {
             rt.block_on(crate::seat::announced(seat.start("moirai")))
                 .map_err(|_| Failure::new(Exit::Session, Module::Mnemosyne.cause()))?;
@@ -1576,9 +1354,8 @@ impl Backend for App {
                 .with_extract_sources(extract_sources)
                 .with_workspace(workspace);
                 if let Some(rules) = adaptation.clone() {
-                    // Pieria gives the requests it keeps beside each message.
-                    // Twice in one request would only repeat them.
-                    engine = engine.with_host_rules_for(move |line| rules.keeps(line));
+                    // A rule that the person took back stays out of recall.
+                    engine = engine.with_withdrawn(move |line| rules.withdrew(line));
                 }
                 if let Some(index) = &durable {
                     let upkeep = Arc::new(crate::hygiene::Hygiene::new(
@@ -1612,30 +1389,12 @@ impl Backend for App {
                     engine = judgments::attach(route, engine);
                 }
                 if let Some(raw) = std::env::var_os("PSYCHE_PEER_POLICY") {
-                    let mut policy: PeerPolicy = serde_json::from_slice(raw.as_encoded_bytes())
+                    let policy: PeerPolicy = serde_json::from_slice(raw.as_encoded_bytes())
                         .map_err(|_| {
                             Failure::new(Exit::Config, "invalid peer observation policy")
                         })?;
-                    let prompts = policy.answers.remove(&key.name);
-                    let reactions = std::mem::take(&mut policy.reactions);
-                    // A launcher can narrow the product's declaration, never widen it.
-                    let feelings = switch("PSYCHE_PEER_FEELINGS")? && product.feelings;
-                    let mut policy = rt.block_on(policy.bind(&db, &key, seat.as_ref()))?;
-                    policy.feelings = feelings;
+                    let policy = rt.block_on(policy.bind(&db, &key, seat.as_ref()))?;
                     engine = engine.with_dreamer(policy);
-                    if let Some(prompts) = prompts {
-                        display = Some(AnswerDisplay {
-                            engine: engine.clone(),
-                            host: tiers.memory(),
-                            seat: seat.clone(),
-                            db: db.clone(),
-                            key: key.clone(),
-                            exclusions: exclusions.clone(),
-                            feelings,
-                            reactions,
-                            prompts,
-                        });
-                    }
                 }
                 // Build the index, or add what a durable one lacks, before the
                 // first lookup, whose time limit is for finding things. That
@@ -1677,8 +1436,11 @@ impl Backend for App {
                 plugs.ended.push(Box::new(engine.clone()));
                 mind = Some((engine, models));
             } else {
-                let recall =
+                let mut recall =
                     psys_cognition::moirai::Recall::new(seat.clone()).with_workspace(workspace);
+                if let Some(rules) = adaptation.clone() {
+                    recall = recall.with_withdrawn(move |line| rules.withdrew(line));
+                }
                 short_facts = Some(recall.clone());
                 plugs.opening.push(Box::new(recall.clone()));
                 plugs.shortening.push(Box::new(recall.clone()));
@@ -1693,9 +1455,12 @@ impl Backend for App {
                 plugs.opening.push(Box::new(talk.clone()));
             }
             plugs.shortening.push(Box::new(talk.clone()));
-            plugs.heard.push(Box::new(assembly::Within {
-                key: key.clone(),
-                plug: talk,
+            // News from the village waits while the person works.
+            plugs.heard.push(Box::new(psys_behavior::space::Offstage {
+                plug: assembly::Within {
+                    key: key.clone(),
+                    plug: talk,
+                },
             }));
             crate::cradle::require(&mut plugs);
         }
@@ -1911,6 +1676,14 @@ impl Backend for App {
                 shift,
             ))
         });
+        let behaving = engine.map(|engine| {
+            Arc::new(crate::pieria::persona::Behaving {
+                engine,
+                mind: mind.as_ref().map(|(engine, _)| engine.clone()),
+                talk,
+                owner: key.owner.clone(),
+            })
+        });
         if let Some((engine, models)) = mind {
             let engine = models.stopping(engine, background.cancel.clone());
             let engine = crate::hygiene::Tended::new(engine, past, hygiene, Wall.now());
@@ -1961,10 +1734,6 @@ impl Backend for App {
         if let Some(name) = options.name {
             db.set_title(&key, &name)?;
         }
-        let events = match display {
-            Some(display) => display.connect(&rt, events)?,
-            None => events,
-        };
         let workflow = self
             .bridge_scope
             .is_none()
@@ -1989,6 +1758,7 @@ impl Backend for App {
                 notice,
                 removal,
                 adaptation,
+                behaving,
                 contacts,
                 questions,
                 off,

@@ -235,19 +235,13 @@ impl Hygiene {
                 if claim.text.trim().is_empty() || claim.text.contains('\0') {
                     continue;
                 }
-                let (retention, prune_at) = if claim.always {
-                    (Retention::Permanent, i64::MAX)
-                } else {
-                    let end = claim.learned_at.0.saturating_add(WORKING_MS);
-                    (Retention::Standard, end)
-                };
                 found.push(Memory {
                     source: record(row.seq),
                     text: claim.text,
                     created_at: claim.learned_at,
-                    prune_at: Moment(prune_at),
+                    prune_at: Moment(claim.learned_at.0.saturating_add(WORKING_MS)),
                     private: true,
-                    retention,
+                    retention: Retention::Standard,
                     opening: Opening::None,
                 });
             }

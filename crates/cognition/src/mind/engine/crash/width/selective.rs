@@ -252,12 +252,7 @@ fn one_oversized_utterance_resumes_at_utf8_boundaries_after_a_revision() {
 }
 
 #[test]
-fn opening_restores_only_the_standing_sentence_from_a_long_message() {
-    use psys_outlets::{
-        Cancel,
-        outlets::{Cx, OpeningIn},
-    };
-
+fn a_claim_from_a_long_message_cites_only_its_own_sentence() {
     let dir = Scratch::new();
     let seat = Arc::new(Seat::open(&dir.0));
     block(seat.start(NAME)).unwrap();
@@ -275,35 +270,14 @@ fn opening_restores_only_the_standing_sentence_from_a_long_message() {
         step,
         &run,
         json!([
-            {"line":1,"holder":"Nia","kind":"fact","text":request,"always":true}
+            {"line":1,"holder":"Nia","kind":"fact","text":request}
         ]),
     );
     let saved = claims(&seat);
     let span = &saved[0].0.evidence[0];
     assert_eq!(&text[span.start as usize..span.end as usize], request);
-    let open = || {
-        block(worker(&seat, &talks).opening(
-            &OpeningIn {
-                owner: owner(),
-                session: "later".into(),
-            },
-            &Cx {
-                now: NOW,
-                utc_offset_min: None,
-                deadline: At(4000),
-                cancel: Cancel::default(),
-            },
-            4096,
-        ))
-        .unwrap()
-    };
-    let notes = open();
-    assert_eq!(notes.len(), 1);
-    assert!(notes[0].text.contains(request));
-    assert!(!notes[0].text.contains("Oslo") && !notes[0].text.contains("train"));
-    assert!(notes[0].from.contains(&talks[0].lines[0].source));
     seat.withdraw("line-1-0");
-    assert!(open().is_empty());
+    assert!(claims(&seat).is_empty());
 }
 
 struct Compacted(Stretch, Vec<u64>);
@@ -585,17 +559,9 @@ fn every_kind_of_request_carries_only_its_own_settings() {
         input: "{}".into(),
         schema: Json("{}".into()),
     };
-    let cards = crate::mind::engine::peer::AnswerCards {
-        input: json!({}),
-        sources: vec![],
-    };
     for (run, call) in [
         (engine.private(&owner(), "period", &q), CallKind::Organize),
         (engine.dreaming(&owner(), "deduce", &q), CallKind::Dreamer),
-        (
-            engine.private_answer(&owner(), &cards, "", "", &[]),
-            CallKind::Reaction,
-        ),
     ] {
         assert_eq!(run.call, Some(call));
         assert_eq!(CallProfile::of(&run), profile(call));

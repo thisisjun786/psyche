@@ -156,7 +156,7 @@ fn statement(line: &Value) -> Option<Value> {
     };
     Some(
         json!({"line":line["line"],"text":text,"holder":line["speaker"],
-        "kind":kind,"about":about,"always":text.starts_with("Always")}),
+        "kind":kind,"about":about}),
     )
 }
 

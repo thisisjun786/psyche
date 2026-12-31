@@ -16,12 +16,16 @@ use std::{env, fs, path::Path};
 pub(crate) mod contacts;
 pub(crate) mod evidence;
 pub(crate) mod host;
+pub(crate) mod persona;
 pub(crate) mod questions;
 
-/// Switches of the trusted launcher. Everything here is off without them.
+/// Switches of the trusted launcher. Corrections are on without one. Contacts
+/// and open decisions are off.
 pub(crate) struct Switches {
     /// Separate cases before a correction can be proposed as a rule.
     pub adaptation: Option<usize>,
+    /// The launcher set it, on or off.
+    chosen: bool,
     pub contacts: Option<Policy>,
     /// Keep open decisions and ask about one that is due.
     pub decisions: bool,
@@ -43,10 +47,12 @@ impl Switches {
             Err(env::VarError::NotPresent) => Ok(None),
             Err(_) => Err(config(&format!("invalid {name}"))),
         };
+        let chosen = env::var_os("PSYCHE_ADAPTATION").is_some();
         let adaptation = text("PSYCHE_ADAPTATION")?
             .map(|n| n.parse().ok().filter(|n| *n >= 2))
             .map(|n| n.ok_or_else(|| config("PSYCHE_ADAPTATION must be off or at least 2")))
-            .transpose()?;
+            .transpose()?
+            .or((!chosen).then_some(CASES));
         let contacts = text("PSYCHE_CONTACTS")?
             .map(|raw| Policy::parse(&raw).ok_or_else(|| config("invalid PSYCHE_CONTACTS policy")))
             .transpose()?;
@@ -57,6 +63,7 @@ impl Switches {
         };
         Ok(Self {
             adaptation,
+            chosen,
             contacts,
             decisions,
         })
@@ -65,7 +72,10 @@ impl Switches {
     /// The switches that are set and need the engine.
     pub fn named(&self) -> Vec<&'static str> {
         [
-            ("PSYCHE_ADAPTATION", self.adaptation.is_some()),
+            (
+                "PSYCHE_ADAPTATION",
+                self.chosen && self.adaptation.is_some(),
+            ),
             ("PSYCHE_CONTACTS", self.contacts.is_some()),
             ("PSYCHE_DECISIONS", self.decisions),
         ]
@@ -80,22 +90,25 @@ impl Switches {
         Off {
             corrections: why(
                 self.adaptation.is_some(),
-                "Corrections need the pieria engine. Add pieria to --engines or PSYCHE_ENGINES.",
-                "Corrections are off. Set PSYCHE_ADAPTATION.",
+                "Corrections need the lachesis engine. Add lachesis to --engines or PSYCHE_ENGINES.",
+                "Corrections are off. Unset PSYCHE_ADAPTATION, or set it to at least 2.",
             ),
             contacts: why(
                 self.contacts.is_some(),
-                "Contacts need the pieria engine. Add pieria to --engines or PSYCHE_ENGINES.",
+                "Contacts need the lachesis engine. Add lachesis to --engines or PSYCHE_ENGINES.",
                 "Contacts are off. Set PSYCHE_CONTACTS.",
             ),
             decisions: why(
                 self.decisions,
-                "Open decisions need the pieria engine. Add pieria to --engines or PSYCHE_ENGINES.",
+                "Open decisions need the lachesis engine. Add lachesis to --engines or PSYCHE_ENGINES.",
                 "Open decisions are off. Set PSYCHE_DECISIONS=on.",
             ),
         }
     }
 }
+
+/// Two separate cases are the fewest that can show a habit.
+const CASES: usize = 2;
 
 /// Which calls wait for the person. The launcher decides, never the product.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,6 +145,8 @@ pub(crate) struct Product {
     chosen: bool,
     /// The bundled coding agent.
     coding: bool,
+    /// One of the presets in the binary.
+    bundled: bool,
     name: String,
     rules: String,
     setting: Option<Setting>,
@@ -234,6 +249,7 @@ impl Product {
         let coding = external.is_none() && preset == Preset::Coding;
         let approvals = Approvals::from_env(coding)?;
         let chosen = env::var_os("PSYCHE_APPROVALS").is_some();
+        let packaged = external.is_none();
         let bundled;
         let folder = match &external {
             Some(path) => Path::new(path),
@@ -279,6 +295,7 @@ impl Product {
             approvals,
             chosen,
             coding,
+            bundled: packaged,
             name: contract.name,
             rules: contract.texts.every_agent.unwrap_or_default(),
             setting: contract.world,
@@ -332,6 +349,47 @@ impl Product {
             ))
     }
 
+    /// Which parts of Lachesis are on besides the rules. The product declares
+    /// feelings. A launcher can give any agent preferences of its own.
+    pub fn parts(&self, rules: bool) -> Result<psys_behavior::parts::Parts, Failure> {
+        Ok(psys_behavior::parts::Parts {
+            rules_and_intervention: rules,
+            self_preference_and_growth: match env::var_os("PSYCHE_GROWTH") {
+                None => self.feelings,
+                Some(_) => enabled("PSYCHE_GROWTH")?,
+            },
+            mood_and_closeness: self.feelings,
+        })
+    }
+
+    /// Whether the agent shifts to a closer way of speaking by itself.
+    pub fn temper() -> Result<psys_behavior::persona::Temper, Failure> {
+        use psys_behavior::persona::Temper;
+        match env::var_os("PSYCHE_TEMPER")
+            .as_deref()
+            .map(std::ffi::OsStr::to_str)
+        {
+            None | Some(Some("checks")) => Ok(Temper::Checks),
+            Some(Some("easygoing")) => Ok(Temper::Easygoing),
+            _ => Err(config("PSYCHE_TEMPER must be checks or easygoing")),
+        }
+    }
+
+    /// Who owns the agent's tone, mood and unclear requests. Both presets share
+    /// one session owner, so the companion gets records of its own.
+    pub fn behaves(&self) -> Owner {
+        if self.bundled && !self.coding {
+            Owner::new(self.owner.product(), self.owner.person(), "companion").expect("fixed name")
+        } else {
+            self.owner.clone()
+        }
+    }
+
+    /// Whether a single command is work rather than one more thing to say.
+    pub fn works(&self, goal: bool) -> bool {
+        goal && self.conduct(true) == Conduct::Work
+    }
+
     /// The approvals for a conversation, new or saved. One that another agent
     /// opened keeps asking unless the launcher chose otherwise.
     pub fn approvals_for(&self, items: &[psys_types::Item]) -> Approvals {
@@ -345,7 +403,7 @@ impl Product {
 
     fn invalid(&self, error: &psys_behavior::Invalid) -> Failure {
         config(&format!(
-            "invalid Pieria definition of agent {}: {error}",
+            "invalid Lachesis definition of agent {}: {error}",
             self.agent.id
         ))
     }
@@ -537,7 +595,7 @@ fn check_names(
     let known: Vec<_> = names(&tools)
         .into_iter()
         .chain(crate::memory::TOOLS)
-        .chain([psys_kit::status::STATUS])
+        .chain([psys_kit::status::STATUS, psys_kit::persona::PERSONA])
         .collect();
     if let Some((field, name)) = agent.declared_tools().find(|(_, name)| {
         !name.trim().is_empty() && !known.contains(name) && !crate::external::known(name, servers)

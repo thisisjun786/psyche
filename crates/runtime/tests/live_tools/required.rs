@@ -226,10 +226,10 @@ async fn conversation(
 #[tokio::test]
 async fn missing_memory_and_broken_active_world_block_text_and_outward_actions_until_repair() {
     // The last one is a product's own engine. The runtime has never heard of it.
-    for (name, module) in [
-        ("moirai.heard", "Moirai"),
-        ("cradle.heard", "Cradle"),
-        ("acme.heard", "Acme"),
+    for (name, module, shown) in [
+        ("moirai.heard", "Moirai", "Atropos"),
+        ("cradle.heard", "Cradle", "Clotho"),
+        ("acme.heard", "Acme", "Acme"),
     ] {
         let plug = Some((name, module));
         let dir = tempfile::tempdir().unwrap();
@@ -242,7 +242,7 @@ async fn missing_memory_and_broken_active_world_block_text_and_outward_actions_u
                 .iter()
                 .any(|e| matches!(e, EventKind::Text(_) | EventKind::Ended { .. }))
         );
-        assert!(matches!(seen.last(), Some(EventKind::Failure(cause)) if cause.contains(module)));
+        assert!(matches!(seen.last(), Some(EventKind::Failure(cause)) if cause.contains(shown)));
         let journal = fs::read_to_string(&path).unwrap();
         assert!(!journal.contains("private error details"));
         // open(first) must save requirements in the opening batch, before
@@ -257,7 +257,7 @@ async fn missing_memory_and_broken_active_world_block_text_and_outward_actions_u
             .await
             .err()
             .expect("cannot drop a required engine on resume");
-        assert!(error.to_string().contains(module));
+        assert!(error.to_string().contains(shown));
         assert_eq!(model.sends.load(SeqCst), 0);
         assert_eq!(counts.releases.load(SeqCst), 0);
         let (seen, attempts, sends, acts) = conversation(&path, plug, 99, How::Resume).await;

@@ -18,7 +18,7 @@ pub mod usage;
 
 pub use super::form::ExtractSourceFilter;
 pub use follow::Followed;
-pub use notes::{PathCounts, Personal};
+pub use notes::{PathCounts, Personal, Recurring};
 
 use super::{
     authority::Role,
@@ -26,7 +26,7 @@ use super::{
     hypothesis::{self, Suggestion},
     ports::{Embed, Judge, View},
     thought::Thought,
-    workspace::WorkspaceScope,
+    workspace::{Scoped, Withdrawn, WorkspaceScope},
 };
 use psys_outlets::{
     At, BoxFuture, Cancel, Owner,
@@ -62,7 +62,6 @@ struct Profiles {
     extract: CallProfile,
     organize: CallProfile,
     dreamer: CallProfile,
-    reaction: CallProfile,
 }
 
 impl Profiles {
@@ -71,7 +70,6 @@ impl Profiles {
             extract: CallProfile::new(model, "none"),
             organize: CallProfile::new(model, "low"),
             dreamer: CallProfile::new(model, "high"),
-            reaction: CallProfile::new(model, "high"),
         }
     }
 }
@@ -155,9 +153,8 @@ pub struct Engine {
     thoughts: Vec<Arc<dyn Thought>>,
     profiles: Profiles,
     sources: ExtractSourceFilter,
-    /// Tells which messages hold standing requests that the host delivers.
-    /// Openings leave those out.
-    host_rules: Option<Arc<HostRules>>,
+    /// Tells which messages hold a rule that the person withdrew.
+    withdrawn: Option<Arc<Withdrawn>>,
     person_label: Option<(Owner, String)>,
     pending: Arc<Mutex<HashMap<Owner, Requests>>>,
     ledgers: Arc<Mutex<HashMap<Owner, ledger::Ledger>>>,
@@ -165,9 +162,6 @@ pub struct Engine {
     /// only a hint. A restart loses it and the next such recall finds it again.
     contested: Arc<Mutex<HashMap<Owner, (u64, u64)>>>,
 }
-
-/// Whether the host keeps the standing request in this message.
-pub type HostRules = dyn Fn(&SourceRef) -> bool + Send + Sync;
 
 impl Engine {
     pub fn new(
@@ -183,7 +177,7 @@ impl Engine {
             view,
             profiles: Profiles::new(&model),
             sources: ExtractSourceFilter::default(),
-            host_rules: None,
+            withdrawn: None,
             person_label: None,
             embed: None,
             judge: None,
@@ -211,10 +205,11 @@ impl Engine {
             CallKind::Extract => &mut self.profiles.extract,
             CallKind::Organize => &mut self.profiles.organize,
             CallKind::Dreamer => &mut self.profiles.dreamer,
-            CallKind::Reaction => &mut self.profiles.reaction,
-            CallKind::Chat | CallKind::Summary | CallKind::World | CallKind::WorldMeeting => {
-                return self;
-            }
+            CallKind::Chat
+            | CallKind::Summary
+            | CallKind::World
+            | CallKind::WorldMeeting
+            | CallKind::Reaction => return self,
         };
         *slot = profile;
         self
@@ -228,27 +223,23 @@ impl Engine {
         self
     }
 
-    /// Leave the person's standing requests about conduct to the host. Set
-    /// this only if something else, such as Pieria's approved rules, gives
-    /// them to the model in every session. An opening then holds no request
-    /// marked `always`, not even one that changed since the last conversation.
-    /// Facts, tastes and relationships stay. The request is still recorded as
-    /// evidence and can be found by a question about it.
-    pub fn with_host_rules(mut self) -> Self {
-        self.host_rules = Some(Arc::new(|_| true));
-        self
-    }
-
-    /// Like [`Engine::with_host_rules`], but leave out only the requests that
-    /// cite a message for which `keeps` is true. A request that the host never
-    /// took over stays in every opening. `keeps` is asked at each opening and
-    /// must answer from memory. It should stay true after the person withdraws
-    /// the rule there, or the opening brings the request back.
-    pub fn with_host_rules_for(
+    /// Never volunteer a rule that the person withdrew. `withdrew` tells
+    /// whether a message holds one. Its words, every statement that cites it
+    /// and everything made from those stay out of openings, the note after a
+    /// cut, live recall, [`Engine::personal`] and [`Engine::recurring_tastes`].
+    ///
+    /// The originals stay in the journal, and a search through
+    /// [`Engine::recall_view`] still finds them. `withdrew` is asked anew for
+    /// each note, so it must answer from memory.
+    pub fn with_withdrawn(
         mut self,
-        keeps: impl Fn(&SourceRef) -> bool + Send + Sync + 'static,
+        withdrew: impl Fn(&SourceRef) -> bool + Send + Sync + 'static,
     ) -> Self {
-        self.host_rules = Some(Arc::new(keeps));
+        let withdrew: Arc<Withdrawn> = Arc::new(withdrew);
+        self.short_facts = self
+            .short_facts
+            .map(|facts| facts.leaving_out(withdrew.clone()));
+        self.withdrawn = Some(withdrew);
         self
     }
 
@@ -281,6 +272,9 @@ impl Engine {
         if let Some(scope) = &self.workspace {
             facts = facts.with_workspace(scope.clone());
         }
+        if let Some(withdrew) = &self.withdrawn {
+            facts = facts.leaving_out(withdrew.clone());
+        }
         self.short_facts = Some(facts);
         self
     }
@@ -294,6 +288,21 @@ impl Engine {
             .map(|facts| facts.with_workspace(scope.clone()));
         self.workspace = Some(scope);
         self
+    }
+
+    /// What a note may draw on: the workspace that asks and the personal
+    /// layer, without the rules that the person withdrew.
+    fn offered(&self, view: Arc<dyn View>) -> Arc<dyn View> {
+        if self.workspace.is_none() && self.withdrawn.is_none() {
+            return view;
+        }
+        Scoped::new(view, self.workspace.clone(), self.withdrawn.clone())
+    }
+
+    /// Whether any of these is a message with a withdrawn rule.
+    fn withdrew<'a>(&self, sources: impl IntoIterator<Item = &'a SourceRef>) -> bool {
+        let rule = self.withdrawn.as_ref();
+        rule.is_some_and(|rule| sources.into_iter().any(|source| rule(source)))
     }
 
     pub fn with_embed(mut self, embed: Arc<dyn Embed>) -> Self {

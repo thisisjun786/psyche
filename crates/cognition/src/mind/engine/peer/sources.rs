@@ -10,8 +10,6 @@ use crate::mind::{
 pub(super) struct Original {
     pub support: Support,
     pub key: String,
-    pub target: Target,
-    pub at: Moment,
     pub quote: String,
     pub witnessed: Option<String>,
 }
@@ -34,8 +32,7 @@ impl Sources {
 
     pub fn matches(&self, entry: &PeerEntry, support: &Support) -> bool {
         self.deductions.get(&support.deduction).is_some_and(|d| {
-            d.target == entry.target
-                && d.observation.kind == entry.kind
+            d.observation.kind == entry.kind
                 && d.observation.topic == entry.topic
                 && d.support == *support
         })
@@ -77,9 +74,10 @@ impl Engine {
                 let c: Claim = serde_json::from_str(&row.proposal.body.0)
                     .map_err(|_| error("invalid claim"))?;
                 // A card is read in every workspace, so only what the person
-                // told about themselves may shape one.
+                // told about themselves may shape one, and no withdrawn rule.
                 let shared = self.workspace.is_none() || c.layer == Layer::Personal;
                 if shared
+                    && !self.withdrew(&c.rests_on())
                     && c.rests_on() == row.proposal.made_from
                     && c.evidence
                         .iter()
@@ -176,10 +174,7 @@ impl Engine {
                 continue;
             };
             let event = &policy.experiences[&q.line];
-            let Some(others) = policy.sessions.get(&line.session) else {
-                continue;
-            };
-            if !others && event.target == Target::Person {
+            if !policy.sessions.contains(&line.session) {
                 continue;
             }
             let range = q.start as usize..q.end as usize;
@@ -193,7 +188,7 @@ impl Engine {
                 || event.reason.end > range.end
                 || !words(reason)
                 || !words(quote)
-                || repeats.contains(&(event.target.name(owner), row.seq))
+                || repeats.contains(&row.seq)
             {
                 continue;
             }
@@ -205,18 +200,14 @@ impl Engine {
             }
             let mut stack = vec![row.seq];
             while let Some(id) = stack.pop() {
-                if repeats.insert((event.target.name(owner), id))
+                if repeats.insert(id)
                     && let Some(peers) = links.get(&id)
                 {
                     stack.extend(peers);
                 }
             }
-            let direction = match event.target {
-                Target::Observer => "self",
-                Target::Person => "person",
-            };
             let mut key = format!(
-                "deduce/1/{direction}/{}/{}/{}/{}",
+                "deduce/1/person/{}/{}/{}/{}",
                 row.seq, event.id, event.reason.start, event.reason.end
             );
             if let Some(w) = witness {
@@ -235,8 +226,6 @@ impl Engine {
                         world_record: witness.map(|w| w.seq),
                     },
                     key,
-                    target: event.target,
-                    at: line.at,
                     quote: quote.into(),
                     witnessed: witness.map(|w| w.what.clone()),
                 },
@@ -250,18 +239,17 @@ impl Engine {
             if row.proposal.kind != kind::DEDUCTION || moment(row.proposal.at) > as_of {
                 continue;
             }
-            let mut d = Deduction::decode(owner, &row.proposal)
-                .ok_or_else(|| error("invalid deduction"))?;
+            let Some(mut d) = Deduction::stored(owner, &row.proposal)? else {
+                continue;
+            };
             if let Some(&through) = corrections.get(&d.support.claim) {
-                let key = (d.target, d.observation.kind, d.observation.topic);
+                let key = (d.observation.kind, d.observation.topic);
                 let cutoff = corrected.entry(key).or_insert(through);
                 *cutoff = through.max(*cutoff);
                 continue;
             }
             if result.originals.get(&d.support.claim).is_some_and(|o| {
                 o.support == d.support
-                    && d.target == o.target.name(owner)
-                    && (policy.feelings || d.observation.kind == Facet::Trait)
                     && row.key.0.rsplit_once('/').is_some_and(|(k, _)| {
                         k == o.key
                             || (d.observation.kind == Facet::Trait
@@ -273,11 +261,7 @@ impl Engine {
             }
         }
         result.deductions.retain(|_, d| {
-            let key = (
-                d.target.clone(),
-                d.observation.kind,
-                d.observation.topic.clone(),
-            );
+            let key = (d.observation.kind, d.observation.topic.clone());
             // Edits writes the replacement before its verdict, potentially
             // across a restart. Only that exact earlier claim is exempt.
             corrected.get(&key).is_none_or(|&(cutoff, replacement)| {

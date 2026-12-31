@@ -1,6 +1,6 @@
 # Lachesis
 
-> Lachesis was called `Pieria`. Commands, settings and records keep the old name until the [v1.1 rename](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names) lands.
+> Lachesis was called `Pieria`. Records and plug names keep the old name ([0012](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names)).
 
 `psys-behavior` compiles a product's agent definition, selects evidence for a turn and keeps what the person wants from their agents: corrections, contact limits, promised reports and open decisions. The host owns the session, tools, record and model. Every part works without Psyche Core, so any core can use it.
 
@@ -78,7 +78,28 @@ After a correction repeats, the host can call `Core::generalize`. It asks whethe
 
 `habits::Habits` below does all of this with the core's own record.
 
-Keep the owner's voice and private material outside a worker's request. Today mood and closeness are still kept by Atropos. [Record 0012](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md) moves them here, where they shape the voice and never the work. That is not built yet.
+Keep the owner's voice and private material outside a worker's request. Build work requests from [`voice::Rules`](src/voice.rs) and spoken text from `voice::Voice`. They are separate types, so a work request cannot take the voice.
+
+## Run the whole engine
+
+`lachesis::Lachesis::open` joins the parts below behind one set of calls. A core turns on any combination of `parts::Parts`:
+
+| Part | Keeps |
+| --- | --- |
+| `rules_and_intervention` | Corrections, approved rules, contacts and promises |
+| `self_preference_and_growth` | The agent's own preferences and what it learned about itself |
+| `mood_and_closeness` | Mood, closeness and how the agent addresses the person |
+
+A part that is off writes no record and adds no note.
+
+1. `Lachesis::heard` reads each message before it goes to the model. A clear request takes effect at once.
+2. `register(plugs, talks)` places the notes. Pass `talks: false` for a session that only works. It gets rules but no mood or closeness.
+3. `after_turn` learns in the background.
+4. `rules` returns what work may use. `voice` returns how the agent speaks. `Voice::text(Channel)` is the one place that words come from for a conversation, a space and a notification.
+
+`persona::Persona` stores changes, never a running score. Mood and closeness are integers computed from those changes, the version of the decay rule and the time of reading, so a restored record gives the same result without a model. `Persona::tidy` lets the model look at and clear its own state. `persona::Temper` says whether the agent checks before it becomes casual.
+
+`promise::spoken` finds a promise with a clear time in an answer, in English or Korean. `contacts::Room::keep_word` books it once. `space::Focus` tells work from everyday talk, so that village life stays out of a work answer and a work rule stays out of the village.
 
 ## Keep corrections, contacts and open decisions
 
@@ -91,11 +112,11 @@ Three engines keep durable state in the core's commit seat. They need no runtime
 | `Judges` | One judgment snapshot over named sources, and the least confidence that counts |
 | `Store` | The core's `SessionSeat`, narrowed to Lachesis's own rows |
 
-* `habits::Habits` keeps corrections. `hear` finds a lasting request in a message, `correct` saves one the person classified, `decide` approves, suspends or withdraws a rule, and `list` shows them. A first correction holds in its own case. A lasting one, as in "From now on", holds in every case of its task and recipient. A request for one time only is never kept. Corrections that differ only in politeness, framing or Korean endings count as one rule. Register `habits::Corrections` on `words.heard` to place them beside each message.
-* `contacts::Room` is one room per person for all agents of a product. It enforces the person's preference, quiet hours, a cap per window and a growing gap, asks the judge at the policy's `proactivity`, and posts promised reports when due, whatever the limits. `run` returns `Notice`s for the host to show. Register `contacts::Commitments` on `words.heard` to remind the agent of open promises.
+* `habits::Habits` keeps corrections. `hear` finds a lasting request in a message, `correct` saves one the person classified, `decide` approves, suspends or withdraws a rule, and `list` shows them. A first correction holds in its own case. A lasting one, as in "From now on", holds in every case of its task and recipient. A request for one time only is never kept. `Habits::with_reach` sets how far rules go: tone belongs to one agent, work to the project and all its agents, and anything unclear to that agent in that project. `offer` asks once about a taste that keeps coming back. An approved rule is a record of its own with text, scope and version, so forgetting the conversation leaves it. Corrections that differ only in politeness, framing or Korean endings count as one rule. Register `habits::Corrections` on `words.heard` to place them beside each message.
+* `contacts::Room` is one room per person for all agents of a product. It enforces the person's preference, quiet hours, a cap per window and a growing gap, asks the judge at the policy's `proactivity`, and posts promised reports when due, whatever the limits or the preference. `run` returns `Notice`s for the host to show. Register `contacts::Commitments` on `words.heard` to remind the agent of open promises.
 * `questions::Questions` keeps decisions the person left open. The core binds whatever owns the review dates through `questions::Lifecycle`.
 
-Every write compares the last row it read, so two processes can never spend the same allowance or settle one decision twice. Forgetting a message erases what was made from it. If Atropos is linked too, pass `Habits::keeps` to its `Engine::with_host_rules_for`, so that a standing request reaches the model once and a withdrawn one does not come back.
+Every write compares the last row it read, so two processes can never spend the same allowance or settle one decision twice. Forgetting a message erases what was made from it, except a rule the person approved. If Atropos is linked too, pass `Habits::keeps` to its `Engine::with_host_rules_for`, so that a standing request reaches the model once and a withdrawn one does not come back.
 
 ### Learn after a turn
 

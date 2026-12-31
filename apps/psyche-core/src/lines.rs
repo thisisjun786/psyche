@@ -155,7 +155,7 @@ pub fn command(line: &str, id: u64, run: Option<&str>) -> Result<Request, &'stat
             })
         }
         "/correct" => {
-            const USAGE: &str = "expected /correct SEQ KIND CHANGE (see /history), where KIND is method, greeting, personal, promise or ambiguous";
+            const USAGE: &str = "expected /correct SEQ KIND CHANGE (see /history), where KIND is method, tone, greeting, personal, promise or ambiguous";
             let (seq, rest) = args.split_once(char::is_whitespace).ok_or(USAGE)?;
             let (kind, change) = rest
                 .trim_start()

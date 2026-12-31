@@ -247,7 +247,6 @@ fn opening_row(original: &Said, kind: Kind, learned_at: Moment) -> (Kept, Record
         held_utc_offset_min: None,
         learned_at,
         fiction: false,
-        always: false,
         evidence: vec![Quote {
             line: original.source.clone(),
             start: 0,
@@ -307,22 +306,10 @@ fn pre_epoch_replacement_is_new_only_after_the_last_conversation() {
             Some(Moment(last)),
             std::slice::from_ref(&row),
             &ledger,
-            Moment(1),
         )
         .unwrap();
-        let selection = opening::select(
-            candidates,
-            &HashMap::new(),
-            &[],
-            Heard::MAX_CHARS,
-            Moment(1),
-        )
-        .unwrap();
-        assert_eq!(
-            selection.note.is_some(),
-            expected,
-            "last conversation at {last}"
-        );
+        let note = opening::select(candidates, &HashMap::new(), &[], Heard::MAX_CHARS).unwrap();
+        assert_eq!(note.is_some(), expected, "last conversation at {last}");
     }
 }
 
@@ -332,18 +319,10 @@ fn opening_keeps_record_and_support_without_hiding_the_paraphrased_line() {
     let (row, source) = opening_row(&original, Kind::Reading, Moment(6));
     let (rows, ledger) = ([row], [source]);
     let who = (owner().agent().to_owned(), owner().person().to_owned());
-    let candidates =
-        opening::candidates((&who.0, &who.1), None, &rows, &ledger, Moment(7)).unwrap();
-    let (note, _) = opening::select(
-        candidates,
-        &HashMap::new(),
-        &[],
-        Heard::MAX_CHARS,
-        Moment(7),
-    )
-    .unwrap()
-    .note
-    .unwrap();
+    let candidates = opening::candidates((&who.0, &who.1), None, &rows, &ledger).unwrap();
+    let (note, _) = opening::select(candidates, &HashMap::new(), &[], Heard::MAX_CHARS)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         note.from,
         [SourceRef::from(&original.source), record(2), record(4)]

@@ -44,6 +44,14 @@ pub trait Conversation: Send + Sync {
     /// note that a summary carries has lost its name.
     fn notes(&self) -> Result<Vec<(String, Note)>, String>;
 
+    /// The agent's last finished answer. Only a rule that it quoted in a
+    /// question can be approved with a plain yes. A core that cannot tell keeps
+    /// the default. The agent then never asks, and the person decides in the
+    /// core's own way.
+    fn answered(&self) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+
     /// Where the agent turned to a kind of work and the person wrote again
     /// afterwards, oldest first. With `since`, a message id, only those whose first message
     /// came after that one, or none if it is unknown. A core without such a

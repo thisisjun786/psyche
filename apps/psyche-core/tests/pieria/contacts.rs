@@ -673,7 +673,7 @@ fn a_product_that_chooses_nothing_gets_the_conservative_rule() {
 }
 
 #[test]
-fn quiet_hours_hold_everything_but_a_muted_report() {
+fn quiet_hours_hold_everything_but_a_promised_report() {
     let mut desk = Desk::new(9, 1);
     let hour = now() / HOUR % 24;
     let clock = |hour: u64| format!("{:02}:00", hour % 24);
@@ -683,7 +683,7 @@ fn quiet_hours_hold_everything_but_a_muted_report() {
     assert_eq!(check_in(&mut rpc, "Hello")["waiting"], 1);
     assert_eq!(offer(&mut rpc, "plan.txt")["reason"], "quiet_hours");
     rpc.ask(json!({"type":"promise","promise":"p1","due_ms":now(),"text":"Backup done"}));
-    assert_eq!(rpc.wait("report")["notify"], false);
+    assert_eq!(rpc.wait("report")["notify"], true);
     assert!(rpc.silent("check_in"));
 }
 

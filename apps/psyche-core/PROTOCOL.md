@@ -206,7 +206,7 @@ stops before the summary is done, withdraws the request.
 
 ### Corrections
 
-These requests need `PSYCHE_ADAPTATION`. `Correct` saves a one-line `change`
+`PSYCHE_ADAPTATION=off` turns these requests off. `Correct` saves a one-line `change`
 that the person made in the message `seq`. The client supplies its kind. It applies to the
 current case, which `SetCase` names by `task`, `case` and `recipient` while idle.
 The recipient defaults to the person. Without `SetCase` the session is its own
@@ -219,10 +219,12 @@ corrections stand in enough separate cases, then `proposed`. Only
 `DecideRule` with `approve` makes it apply to other cases of the same task and
 recipient. A `method` can be approved again for another `recipient`. No other
 kind can. `suspend` holds a conflicting rule and `resume` returns it to its
-undecided state. `withdraw` erases the rule and its corrections, or ends the
+undecided state. A `tone` rule holds for that agent in every project, a `method` for all
+agents of the project, and any other kind for that agent in that project. `version` counts
+the changes to an approved rule. `withdraw` erases the rule and its corrections, or ends the
 approval of the named other recipient. Changes apply from the next message,
 also after shortening or reopening. Forgetting the message erases its
-corrections.
+corrections, but not a rule that the person approved.
 
 Core also keeps a lasting correction the person says in a `prompt` or `words`,
 such as "From now on, use commas", with the kind `ambiguous`. A `rules` event with
@@ -258,7 +260,9 @@ sets `stopped` and "Don't bother me" sets `quiet`, unless it is already `stopped
 
 `Promise` saves an obligation the host has already accepted. Reuse the same
 `promise` ID when retrying. From `due_ms` it produces one `report`, whatever
-the limits. Do not notify if `notify` is false. `reports` in `contacts`
+the limits. Do not notify if `notify` is false, which only `notifications_off`
+causes. A report that the agent promised in its answer for a clear time is booked in
+the same way, once, and the person cancels it in plain words. `reports` in `contacts`
 lists every report in the room, including one lost to a crash before display.
 
 `CheckIn` waits for a suitable moment and then produces one `check_in` with the

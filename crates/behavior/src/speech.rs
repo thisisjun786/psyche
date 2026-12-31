@@ -243,6 +243,265 @@ fn single(sentence: &str) -> bool {
     (english || korean) && !lasts
 }
 
+/// Whether a request is about how the agent speaks to the person: its tone,
+/// formality, emoji or form of address. Anything else is no tone rule, so doubt
+/// keeps a request in its own project.
+pub fn tone(words: &str) -> bool {
+    const ENGLISH: [&str; 22] = [
+        "tone",
+        "casual",
+        "formal",
+        "polite",
+        "friendly",
+        "friendlier",
+        "blunt",
+        "emoji",
+        "emojis",
+        "emoticon",
+        "emoticons",
+        "slang",
+        "joke",
+        "jokes",
+        "joking",
+        "sarcasm",
+        "sarcastic",
+        "small talk",
+        "call me",
+        "address me",
+        "greet",
+        "apologize",
+    ];
+    const KOREAN: [&str; 17] = [
+        "말투",
+        "어투",
+        "반말",
+        "존댓말",
+        "존대말",
+        "존대",
+        "높임말",
+        "경어",
+        "이모지",
+        "이모티콘",
+        "농담",
+        "호칭",
+        "라고불러",
+        "라고부르",
+        "말놓",
+        "말편하게",
+        "편하게말",
+    ];
+    /// The same words about a thing the agent makes: "a formal proof".
+    const MADE: [&str; 21] = [
+        "commit",
+        "readme",
+        "document",
+        "report",
+        "email",
+        "letter",
+        "code",
+        "comment",
+        "proof",
+        "method",
+        "커밋",
+        "문서",
+        "보고서",
+        "메일",
+        "편지",
+        "코드",
+        "주석",
+        "함수",
+        "번역",
+        "제목",
+        "버튼",
+    ];
+    let text = plain(words);
+    let tokens: Vec<&str> = text
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|w| !w.is_empty())
+        .collect();
+    let spaced = format!(" {} ", tokens.join(" "));
+    let packed = tokens.concat();
+    let made = MADE.iter().any(|thing| {
+        tokens
+            .iter()
+            .any(|w| w.starts_with(thing) || (!thing.is_ascii() && w.contains(thing)))
+    });
+    !made
+        && (ENGLISH.iter().any(|mark| {
+            spaced.contains(&format!(" {mark} ")) || spaced.contains(&format!(" {mark}ly "))
+        }) || KOREAN.iter().any(|mark| packed.contains(mark)))
+}
+
+/// The words of a short reply, without the marks around them.
+fn reply(words: &str) -> Option<String> {
+    const LONGEST: usize = 40;
+    let text = plain(words);
+    let words: Vec<&str> = text
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|w| !w.is_empty())
+        .collect();
+    let text = words.join(" ");
+    (!text.is_empty() && text.chars().count() <= LONGEST).then_some(text)
+}
+
+/// A plain yes or no to the agent's question. Anything with a condition or
+/// another request in it is neither.
+pub fn yes(words: &str) -> Option<bool> {
+    const YES: [&str; 40] = [
+        "yes",
+        "yes please",
+        "yep",
+        "yeah",
+        "yeah please",
+        "yup",
+        "sure",
+        "sure do that",
+        "ok",
+        "okay",
+        "please do",
+        "do it",
+        "do that",
+        "go ahead",
+        "sounds good",
+        "yes do that",
+        "yes make it a rule",
+        "of course",
+        "absolutely",
+        "that's fine",
+        "응",
+        "응응",
+        "어",
+        "네",
+        "넵",
+        "넹",
+        "예",
+        "그래",
+        "그래요",
+        "좋아",
+        "좋아요",
+        "응 그렇게 해",
+        "응 그렇게 해줘",
+        "네 그렇게 해주세요",
+        "그렇게 해",
+        "그렇게 해줘",
+        "그렇게 해주세요",
+        "ㅇㅇ",
+        "당연하지",
+        "응 좋아",
+    ];
+    const NO: [&str; 22] = [
+        "no",
+        "nope",
+        "nah",
+        "no thanks",
+        "no thank you",
+        "not needed",
+        "don't",
+        "no need",
+        "please don't",
+        "no don't",
+        "아니",
+        "아니야",
+        "아니요",
+        "아뇨",
+        "아니 괜찮아",
+        "괜찮아",
+        "괜찮아요",
+        "필요 없어",
+        "필요없어",
+        "하지 마",
+        "그럴 필요 없어",
+        "ㄴㄴ",
+    ];
+    let text = reply(words)?;
+    if YES.contains(&text.as_str()) {
+        return Some(true);
+    }
+    NO.contains(&text.as_str()).then_some(false)
+}
+
+/// Which of two numbered requests the person picked, if that is all they said.
+pub fn first(words: &str) -> Option<bool> {
+    const FIRST: [&str; 11] = [
+        "1",
+        "1번",
+        "the first",
+        "first",
+        "the first one",
+        "first one",
+        "number 1",
+        "첫번째",
+        "첫 번째",
+        "첫 번째로 해줘",
+        "1번으로",
+    ];
+    const SECOND: [&str; 11] = [
+        "2",
+        "2번",
+        "the second",
+        "second",
+        "the second one",
+        "second one",
+        "number 2",
+        "두번째",
+        "두 번째",
+        "두 번째로 해줘",
+        "2번으로",
+    ];
+    let text = reply(words)?;
+    if FIRST.contains(&text.as_str()) {
+        return Some(true);
+    }
+    SECOND.contains(&text.as_str()).then_some(false)
+}
+
+/// How formally the agent speaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Register {
+    Casual,
+    Polite,
+}
+
+/// How the person asks to be spoken to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Address {
+    pub name: Option<String>,
+    /// Drop whatever name was used so far.
+    pub nameless: bool,
+    pub register: Option<Register>,
+}
+
+/// Read a direct request about names or formality, so that the very next words
+/// of the agent follow it. A question, a quotation or a request about a text
+/// changes nothing.
+pub fn address(words: &str) -> Option<Address> {
+    let text = plain(words);
+    if text.chars().count() > SHORT || text.contains(QUOTES) || once(words) {
+        return None;
+    }
+    // Names keep their capitals.
+    let own: String = words
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('>'))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace(['\u{2019}', '\u{2018}'], "'");
+    let mut found = Address::default();
+    for part in own.split(['.', '!', '\n', ',', ';', '…']) {
+        let part = part.trim();
+        if part.is_empty() || part.contains(['?', '？']) || part.chars().count() > SENTENCE {
+            continue;
+        }
+        let low = part.to_lowercase();
+        // Lowercasing can change lengths outside English. Skip the name then.
+        let same = low.len() == part.len();
+        english::address(&low, same.then_some(part), &mut found);
+        korean::address(part, &mut found);
+    }
+    (found != Address::default()).then_some(found)
+}
+
 fn plain(words: &str) -> String {
     words
         .lines()
@@ -255,7 +514,7 @@ fn plain(words: &str) -> String {
 
 /// Sentences without their final mark, and whether that was a question mark.
 /// A dot or comma inside a number or name ends nothing.
-fn sentences(text: &str) -> Vec<(String, bool)> {
+pub(crate) fn sentences(text: &str) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     let mut start = 0;
     let mut push = |part: &str, asks| {
@@ -340,6 +599,92 @@ mod english {
         "thanks",
         "i'm ",
     ];
+
+    /// "Call me Sam", "please don't call me boss" and "you can be casual".
+    pub fn address(low: &str, own: Option<&str>, found: &mut super::Address) {
+        const NAME: usize = 40;
+        let clause = direct(low);
+        let at = low.len() - clause.len();
+        if let Some(rest) = after(
+            clause,
+            &["don't call me ", "do not call me ", "stop calling me "],
+        ) {
+            if !rest.starts_with("back") {
+                found.nameless = true;
+            }
+            return;
+        }
+        if let Some(rest) = clause.strip_prefix("call me ") {
+            /// "Call me when it is done" asks for a call.
+            const NO_NAME: [&str; 16] = [
+                "when", "if", "back", "at", "on", "in", "later", "tomorrow", "today", "tonight",
+                "after", "before", "once", "as", "a", "about",
+            ];
+            let first = rest.split_whitespace().next().unwrap_or_default();
+            let start = at + "call me ".len();
+            if let Some(own) = own
+                && !NO_NAME.contains(&first)
+                && !first.is_empty()
+            {
+                let name = own[start..].trim();
+                let name = ["from now on", "please", "instead", "again", "now"]
+                    .iter()
+                    .fold(name, |name, tail| {
+                        let cut = name.len().saturating_sub(tail.len());
+                        match name.get(cut..) {
+                            Some(end) if end.eq_ignore_ascii_case(tail) => name[..cut].trim_end(),
+                            _ => name,
+                        }
+                    });
+                let plain = name.split_whitespace().count() <= 3
+                    && name.chars().count() <= NAME
+                    && name
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || " -'".contains(c));
+                if plain && !name.is_empty() {
+                    found.name = Some(name.into());
+                }
+            }
+            return;
+        }
+        let clause = clause.strip_prefix("you can ").unwrap_or(clause);
+        let ends_here = |phrases: &[&str]| {
+            after(clause, phrases).is_some_and(|rest| {
+                let rest = rest.trim();
+                [
+                    "",
+                    "with me",
+                    "to me",
+                    "from now on",
+                    "please",
+                    "again",
+                    "now",
+                ]
+                .contains(&rest)
+            })
+        };
+        if ends_here(&[
+            "be casual",
+            "speak casually",
+            "talk casually",
+            "be less formal",
+            "don't be so formal",
+            "drop the formalities",
+        ]) {
+            found.register = Some(super::Register::Casual);
+        } else if ends_here(&[
+            "be formal",
+            "be more formal",
+            "speak formally",
+            "talk formally",
+            "speak politely",
+            "be polite",
+            "don't be so casual",
+            "don't be casual",
+        ]) {
+            found.register = Some(super::Register::Polite);
+        }
+    }
 
     fn direct(clause: &str) -> &str {
         let mut rest = clause.trim_start_matches([' ', ',']);
@@ -576,6 +921,154 @@ mod korean {
             endings
                 .iter()
                 .any(|e| self.text[at..].starts_with(e) && self.finished(at + e.len()))
+        }
+    }
+
+    /// "나를 준이라고 불러줘", "반말로 해" and "존댓말 써줘".
+    pub fn address(sentence: &str, found: &mut super::Address) {
+        use super::Register;
+        const NAME: usize = 20;
+        let words: Vec<&str> = sentence
+            .split(|c: char| c.is_whitespace() || "~()ㅠㅜㅋㅎ".contains(c))
+            .filter(|w| !w.is_empty())
+            .collect();
+        // Somebody else or a text to write is no request about this talk.
+        if words.iter().any(|w| {
+            someone(
+                w.trim_end_matches(['한', '테', '에', '게', '는', '은', '이', '가', '를', '을']),
+            ) || ["번역", "문서", "편지", "메일", "문장", "대사", "글을"]
+                .iter()
+                .any(|thing| w.contains(thing))
+        }) {
+            return;
+        }
+        let packed = words.concat();
+        const DONT: [&str; 8] = [
+            "지마",
+            "지마요",
+            "지마세요",
+            "지말아줘",
+            "지말아주세요",
+            "지말아",
+            "지말자",
+            "지말고",
+        ];
+        const CALL: [&str; 12] = [
+            "불러",
+            "불러줘",
+            "불러줘요",
+            "불러주세요",
+            "불러라",
+            "불러주라",
+            "부르세요",
+            "불러봐",
+            "부르면돼",
+            "부르면돼요",
+            "불러도돼",
+            "불러도돼요",
+        ];
+        if let Some(at) = words
+            .iter()
+            .rposition(|w| w.starts_with("부르") || w.starts_with("불러"))
+        {
+            let verb = words[at..].concat();
+            let named = at.checked_sub(1).map(|i| words[i]);
+            let name = named.and_then(|w| {
+                w.strip_suffix("이라고")
+                    .or_else(|| w.strip_suffix("라고"))
+                    .or_else(|| w.strip_suffix("으로"))
+                    .or_else(|| w.strip_suffix('로'))
+            });
+            let verb = verb.strip_suffix("앞으로").unwrap_or(&verb);
+            if let Some(name) = name.filter(|n| !n.is_empty() && n.chars().count() <= NAME) {
+                if CALL.contains(&verb) {
+                    found.name = Some(name.into());
+                } else if verb
+                    .strip_prefix("부르")
+                    .is_some_and(|rest| DONT.contains(&rest))
+                {
+                    found.nameless = true;
+                }
+            }
+            return;
+        }
+        const SPEAK: [&str; 26] = [
+            "해",
+            "해줘",
+            "해줘요",
+            "해주세요",
+            "하자",
+            "해요",
+            "하세요",
+            "해라",
+            "해도돼",
+            "해도돼요",
+            "해도괜찮아",
+            "써",
+            "써줘",
+            "써줘요",
+            "써주세요",
+            "쓰자",
+            "쓰세요",
+            "써도돼",
+            "써도돼요",
+            "써도괜찮아",
+            "말해",
+            "말해줘",
+            "말해주세요",
+            "말하자",
+            "얘기해줘",
+            "부탁해",
+        ];
+        for (nouns, register, other) in [
+            (&["반말", "편한말"][..], Register::Casual, Register::Polite),
+            (
+                &["존댓말", "존대말", "존대", "높임말", "경어"][..],
+                Register::Polite,
+                Register::Casual,
+            ),
+        ] {
+            for noun in nouns {
+                let Some((_, rest)) = packed.split_once(noun) else {
+                    continue;
+                };
+                let rest = ["으로", "로", "을", "를", "은", "는"]
+                    .iter()
+                    .find_map(|p| rest.strip_prefix(p))
+                    .unwrap_or(rest);
+                if SPEAK.contains(&rest) {
+                    found.register = Some(register);
+                } else if ["하", "쓰"]
+                    .iter()
+                    .any(|v| rest.strip_prefix(v).is_some_and(|r| DONT.contains(&r)))
+                {
+                    found.register = Some(other);
+                }
+                return;
+            }
+        }
+        const EASE: [&str; 13] = [
+            "말놓자",
+            "말놔",
+            "말놔도돼",
+            "말놔줘",
+            "말놓아줘",
+            "말놓아도돼",
+            "말편하게해",
+            "말편하게해줘",
+            "말편하게해도돼",
+            "편하게말해",
+            "편하게말해줘",
+            "편하게말해도돼",
+            "말편하게하자",
+        ];
+        let ease = ["우리", "이제", "이제부터", "앞으로", "그냥", "나한테"]
+            .iter()
+            .fold(packed.as_str(), |text, lead| {
+                text.strip_prefix(lead).unwrap_or(text)
+            });
+        if EASE.contains(&ease) {
+            found.register = Some(Register::Casual);
         }
     }
 

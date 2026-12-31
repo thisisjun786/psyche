@@ -191,7 +191,6 @@ impl Context<'_> {
             held_utc_offset_min: None,
             learned_at: now,
             fiction: self.fiction,
-            always: false,
             evidence: vec![],
             derived_from: sources.into_iter().map(record).collect(),
             replaces,

@@ -129,8 +129,8 @@ impl Watch {
         let world = crate::cradle::owner(&self.owner);
         let mut lines = Vec::new();
         for (name, engine, owner, runs) in [
-            ("Moirai", MOIRAI, &self.owner, self.models.moirai.is_some()),
-            ("Cradle", CRADLE, &world, self.models.cradle.is_some()),
+            ("Atropos", MOIRAI, &self.owner, self.models.moirai.is_some()),
+            ("Clotho", CRADLE, &world, self.models.cradle.is_some()),
         ] {
             if runs {
                 let now = self.activities.of(engine).unwrap_or_default();
@@ -305,20 +305,20 @@ mod tests {
             (
                 now(3, busy),
                 1,
-                Some("Moirai has failed 3 times in a row (model busy)."),
+                Some("Atropos has failed 3 times in a row (model busy)."),
             ),
             (
                 now(0, Doing::Idle),
                 1,
-                Some("Moirai gave up on its last step."),
+                Some("Atropos gave up on its last step."),
             ),
             (
                 now(1, busy),
                 2,
-                Some("Moirai gave up on its last 2 steps (model busy)."),
+                Some("Atropos gave up on its last 2 steps (model busy)."),
             ),
         ] {
-            assert_eq!(trouble("Moirai", activity, given_up).as_deref(), line);
+            assert_eq!(trouble("Atropos", activity, given_up).as_deref(), line);
         }
     }
 

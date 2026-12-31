@@ -12,6 +12,7 @@ use psys_world::Memories;
 
 const DAY: u64 = 86_400_000;
 const MINUTE: u64 = 60_000;
+const TEA: &str = "I prefer tea to coffee in the morning.";
 const DREAM: &str = "I am learning to swim before the summer.";
 const SHED: &str = "I use the password tulip-bulb for the shed.";
 
@@ -66,7 +67,7 @@ async fn the_village_gets_what_the_person_said_of_themselves_and_nothing_of_a_pr
     let bench = Bench::new();
     let alpha = bench.folder("project_alpha");
     let before = Wall.now();
-    let mut said = vec![FACT, SHED, HABIT, DREAM];
+    let mut said = vec![FACT, SHED, HABIT, DREAM, TEA];
     let many: Vec<_> = (0..12)
         .map(|n| format!("I enjoy walk number {n} along the river when it is quiet there."))
         .collect();
@@ -78,7 +79,8 @@ async fn the_village_gets_what_the_person_said_of_themselves_and_nothing_of_a_pr
     let memories = bench.brought(Shift::default()).await;
     let known = detail(&memories, agent, now).await.unwrap();
     assert_eq!(known.lines().count(), 2, "{known}");
-    assert!(known.contains(HABIT) && known.contains(DREAM), "{known}");
+    // A way of working is no small talk, so it stays out as well.
+    assert!(known.contains(TEA) && known.contains(DREAM), "{known}");
     // Bea never met the person, and nobody knows a thing before it was said.
     let bea = Owner::new(agent.product(), agent.person(), "bea").unwrap();
     assert_eq!(detail(&memories, &bea, now).await, None);
@@ -104,7 +106,7 @@ async fn the_village_gets_what_the_person_said_of_themselves_and_nothing_of_a_pr
     bench.forget("first", &lines[3].source).await;
     memories.refresh(&Cancel::default()).await;
     let left = detail(&memories, agent, now).await.unwrap();
-    assert_eq!(left, HABIT);
+    assert_eq!(left, TEA);
     // An abandoned look leaves nothing behind that could be out of date.
     let gone = Cancel::default();
     gone.cancel();

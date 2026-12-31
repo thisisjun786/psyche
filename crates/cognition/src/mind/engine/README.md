@@ -60,22 +60,34 @@ the originals. A settled line is not read again after the filter changes.
 `FromStr` reads the names `all`, `person_and_actions`, `person_only` and `none`.
 What each filter does to recall and answers has not been measured.
 
-## Leave behavior rules to the host
+## Keep withdrawn rules out
 
-Atropos keeps evidence, facts, tastes and relationships. A person's standing
-request about conduct (`always`) is also a behavior rule, which Lachesis scopes,
-approves and withdraws. By default an opening shows these requests, because
-nothing else may carry them into a new session. If the host gives such rules
-to the model itself, call `Engine::with_host_rules`. Openings then leave every
-standing request out. If the host keeps only some of them, call
-`Engine::with_host_rules_for` and tell which messages it keeps. A request is still recorded, and recall can find it as evidence
-when a question matches. Facts saved with `Remember` are not affected. They do
-not record whether they are rules.
+Atropos keeps memory only: facts, events, exact words, what people like and
+the history between them, each with its sources and dates. How the agent
+behaves, feels or presents itself belongs to Lachesis. When a person asks for
+a way of working, Atropos records that they asked for it, as a plain fact.
+An opening never volunteers such a request, and recall finds it as evidence
+when a question matches. Lachesis scopes, approves and withdraws the rule.
 
-Psyche Core sets this while Lachesis keeps corrections (`PSYCHE_ADAPTATION`).
-Lachesis then carries a lasting request into every later session of the same task,
-and `Habits::keeps` names its message. Requests it does not keep stay in openings.
-With corrections off, openings show standing requests as before.
+A withdrawn rule must not come back as a memory. Tell the engine which
+messages hold one:
+
+```rust
+let engine = engine.with_withdrawn(move |line| rules.withdrew(line));
+```
+
+The engine then leaves out the message, every claim that cites it and
+everything derived from those claims. This covers the opening, the note after
+a cut, live recall with its neighboring lines, `Engine::personal`,
+`Engine::recurring_tastes` and peer cards. It asks again for each note, so a
+rule withdrawn between two messages is gone from the next one. Other memories
+are unaffected. A claim that the withdrawn message had replaced stands again.
+The originals stay in the journal, and a direct search through `recall_view`
+still finds them. `moirai::Recall::with_withdrawn` does the same for a host
+that uses the short facts without this engine.
+
+Psyche Core passes `Habits::withdrew` while Lachesis keeps corrections
+(`PSYCHE_ADAPTATION`).
 
 ## Link repeats and compare on demand
 
@@ -106,6 +118,14 @@ returns only the personal layer, so nothing said about a project leaves its
 workspace. It asks no model and marks nothing as delivered. The host bounds
 the amount and checks each `source` again before use. Clotho's characters
 receive their memories this way.
+
+`Engine::recurring_tastes` returns what the person said they like or prefer on
+at least two separate original lines, or more if the host asks. It counts
+statements linked as repeats together, and never a copy or a relay of a line.
+A taste that the person took back starts at zero again. Each `Recurring` holds
+the latest wording and the original lines behind it. Tastes that a peer card
+concluded from enough lines are included. Atropos only reports them. Whether
+the agent picks one up is for Lachesis to decide.
 
 ## Read a revision deadline
 
@@ -166,15 +186,16 @@ it. The host decides when to propose and apply methods.
 
 ## Build a private peer card
 
-A tutor and a writing assistant can use the same worker. The host binds
+A tutor and a writing assistant can use the same worker. It concludes what
+the agent knows about the person, as a `Trait` (a lasting quality or habit) or
+a `Taste` (what they like or dislike). The host binds
 `peer::Dreamer::new(owner, now)` to a background pass with `with_dreamer`.
-Supply the allowed original sessions, whether each permits observation of
-others, and the exact line revisions of witnessed experiences. Each needs
-a stable event ID across retellings, a target (the observer or the person)
-and the UTF-8 byte range explaining the response. Only authorize direct
-person lines with that evidence. Unknown origins, visit counters and
-copies cannot establish independent experiences. Keep IDs opaque and
-stable. Omit the policy to disable both reasoning and card delivery.
+Supply the allowed original sessions and the exact line revisions of
+witnessed experiences. Each needs a stable event ID across retellings and the
+UTF-8 byte range that gives the reason. Only authorize direct person lines
+with that evidence. Unknown origins, visit counters and copies cannot
+establish independent experiences. Keep IDs opaque and stable. Omit the
+policy to disable both reasoning and cards.
 
 After extraction, drive the same worker and past writer. Allow the
 `mind_deduction` and `mind_peer` record kinds in the host. One private
@@ -186,15 +207,19 @@ the driver exhausts its attempts. A successful empty answer settles
 that input. Fresh evidence changes the induction key.
 
 Call `peer_cards` with the authenticated owner, host-selected audience and
-knowledge cutoff. Only the answer audience receives separate self and
-person cards. Keep these interpretations out of search, instructions,
-work and permission decisions. Recheck the seat records and source
-revisions before dispatch. An edit supersedes prior evidence for the
-affected topic. Removing a session invalidates entries that depended on
-it and permits fresh induction from survivors. Restore the seat and its
-withdrawal log before opening a restored view.
+knowledge cutoff. Only the answer audience receives a card. Keep these
+interpretations out of search, instructions, work and permission decisions.
+Recheck the seat records and source revisions before dispatch. An edit
+supersedes prior evidence for the affected topic. Removing a session
+invalidates entries that depended on it and permits fresh induction from
+survivors. Restore the seat and its withdrawal log before opening a restored
+view.
 
-### Use a card in a conversation
+Earlier versions also stored feelings, the relationship and observations of
+the agent itself in these two record kinds. They stay in the seat, and every
+reader passes over them.
+
+### Run it in Psyche Core
 
 In Psyche Core, selecting Atropos runs this worker
 and its opening, heard and ended plugs. It rebuilds a memory view from
@@ -204,18 +229,15 @@ correct available across sessions. Editable facts and invalidations take
 priority within the shared note budget. Mind skips their delivered or
 corrected source ranges during recall. A correction also retires claims
 that cite any part of the corrected range and interpretations based on
-those claims, including paraphrased requests at the start of a session.
+those claims.
 
 The trusted launcher can additionally supply `PSYCHE_PEER_POLICY` as JSON.
 This example authorizes one observation. A pattern needs at least one
-more independent experience. Only the exact question `Tea?` in the
-`chat` session is eligible for a reaction.
+more independent experience.
 
 ```json
 {
   "owner": ["psyche", "local", "core"],
-  "answers": {"chat": ["039a7de45a806263b24546690ebedd0f5ffab636ff906e84ba17bcc2e54689b3"]},
-  "reactions": ["I like the aroma, too.", "Thank you for asking."],
   "sessions": {"past0": true},
   "experiences": [
     {"session":"past0", "seq":3, "revision":1, "id":17,
@@ -224,35 +246,13 @@ more independent experience. Only the exact question `Tea?` in the
 }
 ```
 
-In `answers`, map each conversational session to lowercase SHA-256
-digests of the permitted UTF-8 prompts. Keep work requests out of this
-list. Supply short, public phrases in the conversation language. The
-private model may choose a phrase by number or abstain. It cannot write
-text to the display.
-
 Use the original journal sequence and revision, a stable event ID and
-the half-open UTF-8 range containing the reason. Use `observer` for self.
-A false session flag permits self-observation only. Reopen with an updated
-policy after adding or removing witnesses. An optional `world_record` must
-name a current Clotho meeting close witnessed by this agent. Only its
-shared account accompanies the person's words. Atropos never writes back
-to Clotho. Ordinary conversations work with World off.
-
-Traits can be inferred independently. Set `PSYCHE_PEER_FEELINGS=on` to
-also infer and use tastes, feelings and relationships for a product with
-feelings enabled. `PSYCHE_FEELINGS=off` takes precedence. Their strength
-falls linearly to zero over 30 days from the latest supporting experience.
-Rebuilding an interpretation after withdrawal does not reset this clock.
-The stored entry and confidence stay unchanged.
-
-After a parent answer with no actions, `answer_cards` matches whole topics
-in the latest placed question, up to four per perspective and 8 KiB total.
-Only sessions supporting those entries go to the tool-free background
-model. Its choice can add a phrase to the live text stream. No reaction enters
-the final result, history, factual notes, child or permission requests.
-If the sources change or the eight-second limit expires, omit the reaction.
-Run `python3 crates/cognition/src/mind/engine/crash/peer_live.py target/debug/psyche`
-after building both Core and the sibling worker to exercise this path.
+the half-open UTF-8 range containing the reason. `target` can only be
+`person`. A session marked `false` or left out supports nothing. Reopen with
+an updated policy after adding or removing witnesses. An optional
+`world_record` must name a current Clotho meeting close witnessed by this
+agent. Only its shared account accompanies the person's words. Atropos never
+writes back to Clotho. Ordinary conversations work with World off.
 
 ## Rank with a dedicated judgment model
 
@@ -324,14 +324,11 @@ remove it too.
 - Losing either original invalidates a jointly supported claim. A replacement
   link retains record numbers, the reason and positions for another
   comparison. It supplies no evidence. A redrawn predecessor and its
-  surviving replacement remain unsettled until compared. Opening keeps the
-  surviving request. Older verdicts without links cannot trigger this
+  surviving replacement remain unsettled until compared. Older verdicts without links cannot trigger this
   comparison. Historical reads omit pending marks whose onset is unknown.
-- Opening prioritizes active standing requests by when they were said,
-  falling back to when they were learned. Future requests follow active
-  ones. Expired requests are excluded. Entries must fit whole. The host
-  can read the cumulative `path_counts().opening_omitted` counter. The note
-  includes `more_requests` when space permits.
+- An opening shows impressions of the person, then what changed since the last
+  conversation. Entries must fit whole, and what does not fit waits for a
+  question.
 - Notes spend at most a third of their time limit on embeddings. A late
   question vector removes only semantic matches from that note. Stored
   text left without a vector stays searchable by words until a later

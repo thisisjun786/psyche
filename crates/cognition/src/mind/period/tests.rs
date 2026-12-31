@@ -37,7 +37,6 @@ fn claim(seq: u64, value: &str, start: i64) -> Kept {
             held_utc_offset_min: None,
             learned_at: Moment(start),
             fiction: false,
-            always: false,
             evidence: vec![Quote {
                 line: Ref {
                     id: format!("line-{seq}"),

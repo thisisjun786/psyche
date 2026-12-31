@@ -110,13 +110,14 @@ OPTIONS for chat, run and rpc:
                                let file tools use any path. Approves nothing itself
 
 Psyche Core fills the Core Slot. A Plug adds behavior at a named Outlet.
-Icarus runs sessions. Pieria supplies instructions, Moirai recalls memories
-and Cradle simulates daily life. Mnemosyne handles storage and Larnax selects
+Icarus runs sessions. Lachesis supplies instructions, Atropos recalls memories
+and Clotho simulates daily life. Mnemosyne handles storage and Larnax selects
 methods. RIYA is the built-in model gateway.
 
 Optional engines for chat and run:
-  --engines NAME[,NAME...]     Select from pieria, moirai and cradle
-                               Overrides PSYCHE_ENGINES (default: pieria,moirai)
+  --engines NAME[,NAME...]     Select from lachesis, atropos and clotho
+                               (pieria, moirai and cradle still work)
+                               Overrides PSYCHE_ENGINES (default: lachesis,atropos)
   --engines none               Disable all three optional engines
 
 INPUT for chat and run combines these parts in command-line order:
@@ -180,7 +181,7 @@ Ask 'Forget my locker number' or 'Forget the file note.txt' in this session.
 Use /history in chat to choose an exact user message, then /forget SEQ.
 Chat also accepts /model [NAME], /effort [LEVEL], /compact [NOTE] and /exit. In the
 full screen, type / to choose from every command, or /help to list them.
-With PSYCHE_ADAPTATION set, chat accepts /case, /correct, /rules and /rule.
+Unless PSYCHE_ADAPTATION=off, chat accepts /case, /correct, /rules and /rule.
 With PSYCHE_CONTACTS set, /contacts shows or changes how agents may reach you.
 With PSYCHE_DECISIONS=on, /undecided and /decide keep and settle open decisions.
 RPC reserves stdin for protocol requests.

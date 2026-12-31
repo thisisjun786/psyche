@@ -165,12 +165,12 @@ fn standalone_approval_memory_and_usage_survive_a_restart() {
     let opening = requests[0].body["instructions"].as_str().unwrap();
     for part in [
         "You are Moirai.",
-        "Courtyard (Cradle)",
-        "Archive (Moirai)",
+        "Courtyard (Clotho)",
+        "Archive (Atropos)",
         "Workshop (Larnax)",
         "Records Room (Mnemosyne)",
         "runway (Icarus)",
-        "Studio (Pieria)",
+        "Studio (Lachesis)",
         "Switchboard (RIYA)",
     ] {
         assert!(opening.contains(part), "missing {part}");

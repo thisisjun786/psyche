@@ -97,7 +97,10 @@ impl Log {
             engine: ENGINE.into(),
             owner: self.owner.clone(),
             key: StepKey(format!("after/{latest}")),
-            basis: rows.iter().flat_map(|row| row.sources.clone()).collect(),
+            basis: rows
+                .iter()
+                .flat_map(|row| row.sources.iter().chain(&row.basis).cloned())
+                .collect(),
             seen: Some(latest),
         };
         let claim = match self
@@ -148,6 +151,7 @@ pub(crate) struct Row {
     kind: &'static str,
     body: String,
     sources: Vec<SourceRef>,
+    basis: Vec<SourceRef>,
 }
 
 impl Row {
@@ -156,11 +160,18 @@ impl Row {
             kind,
             body: serde_json::to_string(value).expect("plain row"),
             sources: vec![],
+            basis: vec![],
         }
     }
 
     pub fn from(mut self, source: SourceRef) -> Self {
         self.sources.push(source);
+        self
+    }
+
+    /// Something that only prompted the row. The row stays without it.
+    pub fn based_on(mut self, source: SourceRef) -> Self {
+        self.basis.push(source);
         self
     }
 }

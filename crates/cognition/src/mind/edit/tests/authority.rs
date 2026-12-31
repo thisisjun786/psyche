@@ -337,7 +337,8 @@ fn a_background_replacement_also_invalidates_indirect_advice() {
             .is_empty()
     );
     let fresh = opening::open_at(&f.follow().0, 16000, 21);
-    assert!(!fresh[0].text.contains("enjoys living in Oslo"));
+    let mut texts = fresh.iter().map(|note| &note.text);
+    assert!(texts.all(|text| !text.contains("enjoys living in Oslo")));
 }
 
 #[test]

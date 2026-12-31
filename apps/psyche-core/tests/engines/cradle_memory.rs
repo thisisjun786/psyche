@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A trusted launcher pairs original reactions with meetings while Cradle is off.
+//! A trusted launcher pairs what the person said with meetings while Clotho is off.
 use super::*;
 use psys_cognition::mind::engine::{kind, peer::PeerEntry};
 use psys_mock_gateway::{MockGateway, Reply, Request};
@@ -24,7 +24,7 @@ fn input(request: &Request) -> Value {
     .unwrap()
 }
 
-fn respond(request: &Request, facet: Option<&str>) -> Reply {
+fn respond(request: &Request, facet: &str) -> Reply {
     let text = match request.body["text"]["format"]["name"].as_str() {
         Some("form_draw") => {
             let line = &input(request)["new"][0];
@@ -36,10 +36,9 @@ fn respond(request: &Request, facet: Option<&str>) -> Reply {
                 json!({"claims":[]})
             }
         }
-        Some("moirai_deduce") => json!({"observations":facet.map(|facet| json!({
-            "kind":facet,"topic":"garden","text":"Enjoyed our time together."}))
-            .into_iter().collect::<Vec<_>>()}),
-        Some("moirai_induce") => json!({"patterns":[{"text":"Seems at ease with me in the garden.",
+        Some("moirai_deduce") => json!({"observations":[{
+            "kind":facet,"topic":"garden","text":"Enjoys time in the garden."}]}),
+        Some("moirai_induce") => json!({"patterns":[{"text":"Likes being in the garden.",
             "confidence":"medium"}]}),
         None => return Reply::Raw(answer()),
         Some(label) => panic!("unexpected request {label}"),
@@ -70,8 +69,7 @@ fn world_events() -> [Value; WORDS.len()] {
     ]
 }
 
-/// Without a facet, the person has switched feelings off.
-async fn interpret(facet: Option<&'static str>) {
+async fn interpret(facet: &'static str) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let sessions = root.join("sessions");
@@ -86,7 +84,7 @@ async fn interpret(facet: Option<&'static str>) {
     seat.start("world").await.unwrap();
     let events = world_events();
     let mut policy = json!({"owner":["psyche","local","core"],"sessions":{},
-        "answers":{},"reactions":[],"experiences":[]});
+        "experiences":[]});
     for (i, event) in events.iter().enumerate() {
         let step = Step {
             owner: world.clone(),
@@ -139,11 +137,6 @@ async fn interpret(facet: Option<&'static str>) {
         run(root, &chat, "return")
             .env("ICARUS_BASE_URL", gateway.base_url())
             .env("PSYCHE_MIND", "on")
-            .env("PSYCHE_PEER_FEELINGS", "on")
-            .env(
-                "PSYCHE_FEELINGS",
-                if facet.is_some() { "on" } else { "off" },
-            )
             .env("PSYCHE_PEER_POLICY", policy.to_string())
             .env("PSYCHE_WORLD", "off")
             .args(["--engines", "moirai,cradle", "--wait-engines"]),
@@ -168,7 +161,7 @@ async fn interpret(facet: Option<&'static str>) {
         if request.body["text"]["format"]["name"] == "moirai_deduce" {
             let schema = request.body["text"]["format"].to_string();
             for kind in ["\"feeling\"", "\"relationship\""] {
-                assert_eq!(schema.contains(kind), facet.is_some(), "{kind}");
+                assert!(!schema.contains(kind), "{kind}");
             }
             let data = input(&request);
             seen.push((data["quote"].clone(), data["witnessed_event"].clone()));
@@ -192,7 +185,7 @@ async fn interpret(facet: Option<&'static str>) {
             assert!(!record.proposal.body.0.contains(fact), "{fact}");
         }
     }
-    // All reactions became direct claims, including the three negative controls.
+    // All of them became direct claims, including the three negative controls.
     let claims: Vec<Value> = memory
         .iter()
         .filter(|r| r.proposal.kind == kind::CLAIM)
@@ -206,7 +199,7 @@ async fn interpret(facet: Option<&'static str>) {
         .filter(|r| r.proposal.kind == kind::PEER)
         .map(|r| serde_json::from_str(&r.proposal.body.0).unwrap())
         .collect();
-    assert_eq!(peers.len(), usize::from(facet.is_some()));
+    assert_eq!(peers.len(), 1);
     for peer in &peers {
         assert_eq!(json!(peer.kind), json!(facet));
         assert!(peer.valid_for(&owner));
@@ -230,12 +223,7 @@ async fn interpret(facet: Option<&'static str>) {
 }
 
 #[tokio::test]
-async fn only_witnessed_meetings_inform_feelings_and_relationships_with_world_off() {
-    interpret(Some("feeling")).await;
-    interpret(Some("relationship")).await;
-}
-
-#[tokio::test]
-async fn switching_feelings_off_overrides_the_launcher() {
-    interpret(None).await;
+async fn only_witnessed_meetings_inform_tastes_and_traits_with_world_off() {
+    interpret("taste").await;
+    interpret("trait").await;
 }

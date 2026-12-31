@@ -390,5 +390,5 @@ fn blocked_active_village_stops_within_its_startup_deadline() {
     watchdog.join().unwrap().unwrap();
     assert!(!output.status.success());
     assert!(gateway.requests().is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("Cradle is unavailable"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Clotho is unavailable"));
 }

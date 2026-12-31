@@ -175,7 +175,6 @@ fn write(seat: &dyn Commit, key: &str, proposals: Vec<Proposal>) {
 fn reading(f: &Fixture) -> Proposal {
     let mut c = f.list().claims.remove(0).claim;
     c.kind = Kind::Reading;
-    c.always = false;
     c.about = vec!["Ada".into()];
     c.text = "Ada enjoys living in Oslo".into();
     c.holder = owner().agent().into();
@@ -219,7 +218,6 @@ fn setup_with(kind: Kind, configure: impl FnOnce(&mut Claim)) -> Fixture {
         held_utc_offset_min: None,
         learned_at: Moment(2),
         fiction: false,
-        always: true,
         evidence: vec![Quote {
             line: Ref::from(&source("first")),
             start: 0,

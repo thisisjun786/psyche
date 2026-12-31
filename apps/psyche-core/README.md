@@ -10,9 +10,8 @@ supervision and withdrawal, so another core can use them too.
 This directory holds the commands, the terminal, T3 and the presets.
 
 Icarus runs the session. The `--engines` option selects Lachesis (instructions),
-Atropos (memory) and Clotho (daily life). Until the [v1.1 rename](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names) lands,
-commands, settings and screens call them `Pieria`, `Moirai` and `Cradle`, in lower case
-where you type them. The [module map](../../docs/development/modules.md)
+Atropos (memory) and Clotho (daily life). Type their names in lower case.
+The [older names](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names) `pieria`, `moirai` and `cradle` still work, and records keep them. The [module map](../../docs/development/modules.md)
 also covers Mnemosyne (storage), Larnax (methods) and RIYA (the model gateway).
 See the [licence](../../LICENSE).
 From the repository root, use the pinned Rust toolchain to install and
@@ -538,14 +537,15 @@ setting stops the start. With the route set:
 
 #### Corrections and contacts
 
-These features need the `pieria` engine and are off by default. Their limits have
-no recommended values yet, because no live comparison has measured them. If a
+These features need the `lachesis` engine. Corrections are on by default. Contacts and
+open decisions are off. Their limits have no recommended values yet, because no live
+comparison has measured them. If a
 switch is set and the engine is not selected, Psyche says so on stderr and in the
 answer to each request.
 
-`PSYCHE_ADAPTATION=N` lets the person keep corrections. Set `N` to the number
-of separate cases, at least 2, that must share a correction before Psyche
-proposes it as a rule. A first correction applies only to its own case, and
+Psyche keeps the person's corrections. `PSYCHE_ADAPTATION=N` sets the number of
+separate cases, at least 2, that must share a correction before Psyche proposes it
+as a rule. It is 2 unless set, and `off` turns corrections off. A first correction applies only to its own case, and
 only the person can approve a rule. In chat:
 
 ```text
@@ -572,7 +572,7 @@ same thing. `/rules` shows the latest wording.
 Psyche repeats every correction that applies beside each new message, also after
 reopening, until it is changed or withdrawn. If two disagree, the later one wins.
 The wording stays the same from message to message, and the fixed instructions
-never change. While corrections are on, openings from the `moirai` engine leave out the requests
+never change. While corrections are on, openings from Atropos leave out the requests
 that Psyche keeps this way, so none reaches the model twice there, and one that you
 withdraw does not come back. Atropos still keeps the original words, and a question
 about them can recall them. A standing request made while corrections were off, or
@@ -588,7 +588,18 @@ carry a short hint about the mix-up, also after reopening. Only the two latest h
 are shown. One leaves when you forget either message. A hint is no rule, so `/rules`
 does not list it.
 
-Take the number from `/history`. The kind is `method`, `greeting`, `personal`,
+How far a rule reaches depends on what it is about. One about tone or address
+belongs to that agent, in every project. One about work belongs to the project, and
+all its agents share it. If it is unclear, it stays with that agent in that project.
+A project is a repository with all its worktrees, or else the folder.
+
+If you state the same taste in three separate messages, the agent asks once whether to
+make it a rule. Your "yes" does so, and it is not asked again. An approved rule
+is a record of its own with its text, scope and version, so it stays when you forget
+the conversation it came from. Withdraw it to end it. A clear new request replaces an
+older one at once. If two could both be meant, the agent asks once.
+
+Take the number from `/history`. The kind is `method`, `tone`, `greeting`, `personal`,
 `promise` or `ambiguous`. Only a method can reach another recipient, after a
 separate approval. Delegated workers never receive corrections or the agent's
 name, voice and specialty.
@@ -606,7 +617,7 @@ export PSYCHE_CONTACTS='{"cap":1,"window_ms":86400000,"first_gap_ms":3600000,
 - `first_gap_ms` is the first wait after a contact without a reply. It doubles
   each time until the person replies.
 - `quiet` holds check-ins and drafts between two local times. Promised
-  reports still arrive without a notification. Set `utc_offset_min` if the
+  reports still arrive. Set `utc_offset_min` if the
   host cannot tell the local time. If neither is known, every hour is quiet.
 - `check_ins` is `false` unless set. Turning it off also holds check-ins that
   already wait.
@@ -638,6 +649,12 @@ A request such as "Stop checking in" or "연락하지 말아줘" stops check-ins
 recognize both before the message goes anywhere, without a model. Both last until
 `/contacts open`. Every check-in that will not be sent is reported with its reason.
 
+If the agent itself promises something for a clear time, as in "I'll report back at
+3 pm", the report is booked once without a question. "Don't remind me" or "알려주지
+마" cancels it. A promise without a clear time books nothing, and neither does
+a one-shot `run`. Reports ignore quiet hours and limits. Only `notifications_off` shows
+them silently.
+
 A promised report that is still open also stands beside each new message, so the
 agent keeps to it. Beside a message, corrections come first, then open promises,
 then what the engines recall. If `PSYCHE_CONTEXT_WINDOW` leaves too little room,
@@ -646,6 +663,26 @@ only the last of the recalled notes are left out.
 Contacts are delivered while a `chat` or `rpc` session is open. In chat, use
 `/contacts` to read the state and `/contacts stopped` to end check-ins. See the
 [protocol](PROTOCOL.md#contacts) for host requests.
+
+#### Mood, closeness and the agent's own tastes
+
+Lachesis can keep two more parts of an agent. A product that declares `feelings` turns
+both on, and the coding preset does not. `PSYCHE_GROWTH=on` or `off` changes the second
+one alone.
+
+- Mood and closeness, with how the agent addresses you. They come from what happened
+  between you, fade with time and shape only how the agent speaks. No screen shows
+  a number. Work requests, delegated workers and promises never receive them.
+- The agent's own preferences and what it learned about itself. The product's persona is
+  where it starts, and it may grow from there.
+
+As you grow closer, the tone softens first. `PSYCHE_TEMPER` decides about casual speech
+and nicknames: `checks`, the default, asks you first, and `easygoing` lets the agent
+switch by itself. "Call me Jo" or "존댓말로 해줘" applies from the next answer either way.
+
+With either part on, the model also has a `persona` tool. With it the agent can look at
+these parts, change or clear them and let one recalled memory go. Forgetting a message
+does not roll back mood or closeness.
 
 #### Open decisions
 
@@ -891,8 +928,8 @@ in chat and run.
 
 ```sh
 psyche run --engines none "Explain the main entry point."
-psyche run --engines moirai --allow remember "Remember that I prefer brief summaries."
-psyche run --engines pieria,moirai --wait-engines "What kind of summaries do I prefer?"
+psyche run --engines atropos --allow remember "Remember that I prefer brief summaries."
+psyche run --engines lachesis,atropos --wait-engines "What kind of summaries do I prefer?"
 psyche cache
 ```
 
@@ -959,7 +996,7 @@ session with an active world never has it.
 
 ### Simulating a world
 
-The optional Clotho simulation is off by default. Select `--engines pieria,moirai,cradle` to
+The optional Clotho simulation is off by default. Select `--engines lachesis,atropos,clotho` to
 include it. It stays idle without a plan. For a meeting, put a JSON
 array like this in `$PSYCHE_HOME/cradle.json`. The examples use dates in
 2030. Before trying them, replace `at` or the first `slots` value with

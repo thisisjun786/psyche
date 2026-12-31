@@ -179,14 +179,13 @@ impl Contacts {
         true
     }
 
-    /// For accepted obligations only. A muted room still gets its report.
-    /// Explicit stop or quiet requests suspend posting, independently of limits.
+    /// For accepted obligations only. Whatever the person said about contact,
+    /// a promise is kept until they cancel it.
     pub fn post_report(&mut self, report: &Report, now: At) -> bool {
         let room = self.rooms.entry(key(&report.owner)).or_default();
         if now < report.due
             || report.promise.trim().is_empty()
             || report.text.trim().is_empty()
-            || matches!(room.preference, Preference::Stopped | Preference::Quiet)
             || room.reports.contains_key(&report.promise)
         {
             return false;

@@ -72,7 +72,6 @@ fn scene(texts: &[&str]) -> Material {
             held_utc_offset_min: None,
             learned_at: at,
             fiction: false,
-            always: false,
             evidence: vec![Quote {
                 line,
                 start: 0,

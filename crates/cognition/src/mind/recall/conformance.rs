@@ -78,7 +78,6 @@ fn depot(line: &Said, city: &str, from: i64) -> Claim {
         held_utc_offset_min: None,
         learned_at: line.at,
         fiction: false,
-        always: false,
         evidence: vec![Quote {
             line: line.source.clone(),
             start: 0,

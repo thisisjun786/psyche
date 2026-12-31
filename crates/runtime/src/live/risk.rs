@@ -21,7 +21,7 @@ pub(super) fn uncertain(
     let mut children = HashMap::new();
     let mut outstanding = false;
     let mut question = None;
-    let args = serde_json::from_str::<serde_json::Value>(&call.args).ok();
+    let (named, args) = target(&call.tool, &call.args);
     for item in items {
         match &item.event {
             Entry::Answer { answer, .. } if answer.end == Some(Stop::Calls) => {
@@ -52,12 +52,7 @@ pub(super) fn uncertain(
                 ..
             } => {
                 if let Some((tool, previous)) = proposals.get(&(item.run, id))
-                    && **tool == call.tool
-                    // Once erased, the previous arguments cannot prove a
-                    // different operation. Ask before risking a repeat.
-                    && (previous.0 == psys_record::MASKED_ARGUMENTS
-                        || previous.0 == call.args
-                        || same_arguments(&call.tool, &previous.0, args.as_ref()))
+                    && repeats((tool, &previous.0), call, (&named, args.as_ref()))
                 {
                     outstanding = true;
                     question = None;
@@ -86,6 +81,35 @@ pub(super) fn uncertain(
         }
     }
     outstanding
+}
+
+/// The tool a call reaches and its arguments, whichever way it is called.
+fn target(tool: &str, args: &str) -> (String, Option<serde_json::Value>) {
+    let mut args = serde_json::from_str::<serde_json::Value>(args).ok();
+    if tool == psys_types::CALL_TOOL
+        && let Some(call) = &mut args
+        && let Some(name) = call["name"].as_str().map(str::to_owned)
+    {
+        return (name, call.get_mut("arguments").map(serde_json::Value::take));
+    }
+    (tool.into(), args)
+}
+
+fn repeats(
+    (tool, previous): (&str, &str),
+    call: &Call,
+    (named, args): (&str, Option<&serde_json::Value>),
+) -> bool {
+    // Once erased, the previous arguments cannot prove a different operation.
+    // Ask before risking a repeat.
+    if previous == psys_record::MASKED_ARGUMENTS {
+        return tool == call.tool || tool == psys_types::CALL_TOOL && named.contains("__");
+    }
+    if tool == call.tool && previous == call.args {
+        return true;
+    }
+    let (prior, previous) = target(tool, previous);
+    prior == named && same_arguments(named, previous.as_ref(), args)
 }
 
 /// A local test or build, which is safe to run again whatever became of the
@@ -180,8 +204,12 @@ fn is_check(words: &[&str]) -> bool {
 
 // Renaming a child or changing the proposed tool list does not settle
 // an earlier attempt to perform the same delegated task.
-fn same_arguments(tool: &str, prior: &str, current: Option<&serde_json::Value>) -> bool {
-    let (Ok(old), Some(new)) = (serde_json::from_str::<serde_json::Value>(prior), current) else {
+fn same_arguments(
+    tool: &str,
+    prior: Option<&serde_json::Value>,
+    current: Option<&serde_json::Value>,
+) -> bool {
+    let (Some(old), Some(new)) = (prior, current) else {
         return false;
     };
     if tool == super::delegation::NAME
@@ -190,7 +218,7 @@ fn same_arguments(tool: &str, prior: &str, current: Option<&serde_json::Value>) 
         // Erasure can replace just part of a delegated message.
         return task.contains(psys_record::WITHDRAWN) || new.get("task") == old.get("task");
     }
-    same_value(&old, new)
+    same_value(old, new)
 }
 
 // Some models send an object inside the arguments as text, and a tool may take
@@ -211,22 +239,31 @@ fn same_value(old: &serde_json::Value, new: &serde_json::Value) -> bool {
 }
 
 #[test]
-fn an_object_sent_as_text_does_not_hide_a_repeat() {
-    let sent = |arguments| serde_json::json!({"name": "mail__send", "arguments": arguments});
-    let object = sent(serde_json::json!({"to": "ada", "text": "hi"}));
-    let text = sent(serde_json::json!(r#"{"text": "hi", "to": "ada"}"#));
-    let other = sent(serde_json::json!(r#"{"text": "hi", "to": "bob"}"#));
-    for (prior, now, same) in [
-        (&object, &text, true),
-        (&text, &object, true),
-        (&object, &other, false),
-        (&other, &object, false),
-    ] {
-        assert_eq!(
-            same_arguments("call_tool", &prior.to_string(), Some(now)),
-            same
-        );
+fn another_way_to_call_an_external_tool_does_not_hide_a_repeat() {
+    let own = r#"{"to":"ada","text":"hi"}"#;
+    let wrapped = r#"{"name":"mail__send","arguments":{"text":"hi","to":"ada"}}"#;
+    let text = r#"{"name":"mail__send","arguments":"{\"text\":\"hi\",\"to\":\"ada\"}"}"#;
+    let bob = r#"{"name":"mail__send","arguments":{"text":"hi","to":"bob"}}"#;
+    let draft = r#"{"name":"mail__draft","arguments":{"text":"hi","to":"ada"}}"#;
+    let masked = psys_record::MASKED_ARGUMENTS;
+    let wrapper = psys_types::CALL_TOOL;
+    let same = |(tool, args): (&str, &str), (now, with): (&str, &str)| {
+        let mut call = shell("");
+        (call.tool, call.args) = (now.into(), with.into());
+        let (named, args_now) = target(now, with);
+        repeats((tool, args), &call, (&named, args_now.as_ref()))
+    };
+    let ways = [("mail__send", own), (wrapper, wrapped), (wrapper, text)];
+    for prior in ways {
+        for now in ways {
+            assert!(same(prior, now), "{prior:?} {now:?}");
+        }
+        for other in [(wrapper, bob), (wrapper, draft), ("write", own)] {
+            assert!(!same(prior, other) && !same(other, prior), "{other:?}");
+        }
+        assert!(same((wrapper, masked), prior));
     }
+    assert!(!same((wrapper, masked), ("write", own)));
 }
 
 #[test]
@@ -236,8 +273,8 @@ fn a_partially_withdrawn_task_cannot_rule_out_a_repeat() {
         "task": format!("send {}", psys_record::WITHDRAWN),
     });
     let now = serde_json::json!({"name": "new", "task": "send report"});
-    assert!(same_arguments("delegate", &prior.to_string(), Some(&now)));
-    assert!(!same_arguments("write", &prior.to_string(), Some(&now)));
+    assert!(same_arguments("delegate", Some(&prior), Some(&now)));
+    assert!(!same_arguments("write", Some(&prior), Some(&now)));
 }
 
 #[cfg(test)]

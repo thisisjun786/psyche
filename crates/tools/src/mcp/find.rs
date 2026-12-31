@@ -11,7 +11,7 @@ use std::sync::Arc;
 /// Looks up tools of the external servers. It changes nothing.
 pub const FIND: &str = "find_tools";
 /// Calls a tool that [`FIND`] returned, under the host's usual approval.
-pub const CALL: &str = "call_tool";
+pub const CALL: &str = psys_types::CALL_TOOL;
 /// Definitions in one result. The model sees at most 48 KiB of it.
 const SHOWN: usize = 10;
 const ROOM: usize = 32 * 1024;

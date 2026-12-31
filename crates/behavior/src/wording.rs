@@ -44,6 +44,121 @@ pub(crate) fn related(a: &str, b: &str) -> bool {
         && shared * 2 >= a.0.len().min(b.0.len())
 }
 
+/// Whether two promises name the same matter. The first line of each is the
+/// promise itself and the rest is what the person asked. A promise that names
+/// nothing, as in "I'll remind you at 3", repeats the other one in the same
+/// conversation. In another one, what the person asked decides.
+pub(crate) fn restates(a: &str, b: &str, together: bool) -> bool {
+    let matter = |text: &str| -> BTreeSet<String> {
+        let words = text.to_lowercase();
+        let words = words.split(|c: char| !c.is_alphanumeric());
+        let words = words.filter(|w| !w.is_empty() && !w.contains(char::is_numeric));
+        words
+            .filter(|w| !SMALL.contains(w))
+            .map(str::to_owned)
+            .collect()
+    };
+    let shares = |a: &BTreeSet<String>, b: &BTreeSet<String>| a.intersection(b).next().is_some();
+    let first = |text: &str| matter(text.lines().next().unwrap_or_default());
+    let (own, other) = (first(a), first(b));
+    if own.is_empty() || other.is_empty() {
+        together || shares(&matter(a), &matter(b))
+    } else {
+        shares(&own, &other)
+    }
+}
+
+/// Words of a promise that are not about its matter.
+const SMALL: &[&str] = &[
+    "please",
+    "can",
+    "could",
+    "my",
+    "that",
+    "this",
+    "is",
+    "be",
+    "yes",
+    "ok",
+    "okay",
+    "sure",
+    "don",
+    "t",
+    "re",
+    "i",
+    "ll",
+    "m",
+    "will",
+    "going",
+    "to",
+    "you",
+    "your",
+    "the",
+    "a",
+    "an",
+    "about",
+    "at",
+    "on",
+    "in",
+    "by",
+    "for",
+    "of",
+    "it",
+    "then",
+    "and",
+    "with",
+    "back",
+    "again",
+    "let",
+    "me",
+    "know",
+    "tell",
+    "remind",
+    "report",
+    "check",
+    "get",
+    "ping",
+    "message",
+    "text",
+    "write",
+    "send",
+    "update",
+    "follow",
+    "up",
+    "ask",
+    "give",
+    "am",
+    "pm",
+    "today",
+    "tomorrow",
+    "tonight",
+    "minute",
+    "minutes",
+    "hour",
+    "hours",
+    "o",
+    "clock",
+    "오늘",
+    "내일",
+    "오전",
+    "오후",
+    "분",
+    "시",
+    "시간",
+    "뒤에",
+    "후에",
+    "이따",
+    "다시",
+    "꼭",
+    "제가",
+    "알려줄게",
+    "알려줄게요",
+    "알려드릴게요",
+    "보고할게요",
+    "말해줄게",
+    "확인할게요",
+];
+
 fn hangul(c: char) -> bool {
     ('\u{ac00}'..='\u{d7a3}').contains(&c)
 }

@@ -96,9 +96,30 @@ pub fn correction(words: &str) -> bool {
     {
         return false;
     }
-    sentences(&text).iter().any(|(sentence, _)| {
-        !single(sentence) && (korean::lasting(sentence) || english::lasting(sentence))
-    })
+    sentences(&text).iter().any(|(sentence, _)| lasts(sentence))
+}
+
+/// The person's own words of a [`correction`] that last. A task for now that
+/// stands in the same message is no part of it.
+pub(crate) fn lasting(words: &str) -> String {
+    let own = words.lines();
+    let own = own.filter(|line| !line.trim_start().starts_with('>'));
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let own: Vec<_> = own.collect();
+    let all = sentences(&own.join("\n"));
+    let kept: Vec<_> = all
+        .iter()
+        .filter(|(sentence, _)| lasts(&plain(sentence)))
+        .map(|(sentence, _)| flat(sentence))
+        .collect();
+    if kept.is_empty() || kept.len() == all.len() {
+        return flat(&own.join(" "));
+    }
+    kept.join(". ")
+}
+
+fn lasts(sentence: &str) -> bool {
+    !single(sentence) && (korean::lasting(sentence) || english::lasting(sentence))
 }
 
 /// Whether the words say themselves that they hold one time only: "just this
@@ -616,14 +637,73 @@ mod english {
         }
         if let Some(rest) = clause.strip_prefix("call me ") {
             /// "Call me when it is done" asks for a call.
-            const NO_NAME: [&str; 16] = [
-                "when", "if", "back", "at", "on", "in", "later", "tomorrow", "today", "tonight",
-                "after", "before", "once", "as", "a", "about",
+            const NO_NAME: [&str; 60] = [
+                "when",
+                "whenever",
+                "whatever",
+                "anytime",
+                "any",
+                "every",
+                "if",
+                "unless",
+                "back",
+                "at",
+                "on",
+                "in",
+                "by",
+                "around",
+                "until",
+                "till",
+                "during",
+                "while",
+                "for",
+                "with",
+                "to",
+                "and",
+                "or",
+                "about",
+                "because",
+                "as",
+                "a",
+                "an",
+                "the",
+                "this",
+                "next",
+                "first",
+                "after",
+                "before",
+                "once",
+                "later",
+                "soon",
+                "sometime",
+                "asap",
+                "maybe",
+                "tomorrow",
+                "today",
+                "tonight",
+                "morning",
+                "afternoon",
+                "evening",
+                "noon",
+                "day",
+                "week",
+                "weekend",
+                "month",
+                "minutes",
+                "hours",
+                "monday",
+                "tuesday",
+                "wednesday",
+                "thursday",
+                "friday",
+                "saturday",
+                "sunday",
             ];
             let first = rest.split_whitespace().next().unwrap_or_default();
+            let timed = rest.split_whitespace().any(|word| NO_NAME.contains(&word));
             let start = at + "call me ".len();
             if let Some(own) = own
-                && !NO_NAME.contains(&first)
+                && !timed
                 && !first.is_empty()
             {
                 let name = own[start..].trim();
@@ -971,6 +1051,45 @@ mod korean {
             .iter()
             .rposition(|w| w.starts_with("부르") || w.starts_with("불러"))
         {
+            // "이 함수를 헬퍼라고 불러줘" names something else.
+            const OURS: [&str; 26] = [
+                "나를",
+                "날",
+                "저를",
+                "절",
+                "나는",
+                "난",
+                "저는",
+                "전",
+                "너는",
+                "넌",
+                "우리는",
+                "이제는",
+                "앞으로는",
+                "지금은",
+                "오늘은",
+                "이름을",
+                "이름은",
+                "이제부터는",
+                "지금부터는",
+                "오늘부터는",
+                "다음부터는",
+                "둘이서는",
+                "여기서는",
+                "평소에는",
+                "대화할땐",
+                "우리끼리는",
+            ];
+            const THINGS: [&str; 14] = [
+                "이", "그", "이건", "그건", "저건", "이거", "그거", "저거", "이걸", "그걸", "저걸",
+                "얘", "걔", "쟤",
+            ];
+            let other = words[..at.saturating_sub(1)].iter().any(|w| {
+                THINGS.contains(w) || (!OURS.contains(w) && w.ends_with(['를', '을', '은', '는']))
+            });
+            if other {
+                return;
+            }
             let verb = words[at..].concat();
             let named = at.checked_sub(1).map(|i| words[i]);
             let name = named.and_then(|w| {

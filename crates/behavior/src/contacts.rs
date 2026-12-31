@@ -9,6 +9,7 @@ use crate::{
     log::{ATTEMPTS, BUSY, Log, Row, record},
     promise::{Spoken, cancels, spoken},
     speech::{Intent, intent},
+    wording,
 };
 use psys_outlets::{
     BoxFuture,
@@ -194,6 +195,9 @@ struct SavedPromise {
     /// The agent said it in the conversation. Nobody called a command.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     spoken: bool,
+    /// The conversation it was made in, if the agent said it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -332,6 +336,13 @@ impl Room {
             dropped: Mutex::default(),
             wake: Wake::default(),
         }
+    }
+
+    /// Say which agent this is, if two of them share a session owner. The room
+    /// stays the person's, and each promise belongs to the agent that made it.
+    pub fn with_agent(mut self, agent: Owner) -> Self {
+        self.agent = agent;
+        self
     }
 
     fn now(&self) -> At {
@@ -656,6 +667,7 @@ impl Room {
             due,
             text: self.checked(text)?,
             spoken: false,
+            session: None,
         };
         self.commit(|room| match room.promises.get(&saved.promise) {
             Some(old) if *old == saved => Ok((None, ())),
@@ -682,7 +694,7 @@ impl Room {
             return Ok(0);
         };
         let mut booked = 0;
-        for Spoken { due, text } in spoken(answer, said, offset) {
+        for (at, Spoken { due, text }) in spoken(answer, said, offset).into_iter().enumerate() {
             let own = asked.lines().filter(|l| !l.trim_start().starts_with('>'));
             let own: Vec<_> = own.flat_map(str::split_whitespace).collect();
             let own: String = own.join(" ").chars().take(ASKED_CHARS).collect();
@@ -695,20 +707,27 @@ impl Room {
                 continue;
             };
             let saved = SavedPromise {
-                promise: format!("spoken/{}/{}", source.id, due.0),
+                promise: format!("spoken/{}/{}/{at}", source.id, due.0),
                 agent: self.agent.agent().into(),
                 due: due.0,
                 text,
                 spoken: true,
+                session: Some(self.key.name.clone()),
             };
             let new = self
                 .commit(|room| {
-                    // One time from one agent is one promise, however often it
-                    // repeats it or books it with a command as well.
+                    // Saying it again for the same time is one promise. Another
+                    // matter at that time is another.
                     let known = room.cancelled.contains(&saved.promise)
                         || room.promises.values().any(|p| {
                             p.promise == saved.promise
-                                || (p.agent == saved.agent && p.due.abs_diff(saved.due) < 60_000)
+                                || (p.agent == saved.agent
+                                    && p.due.abs_diff(saved.due) < 60_000
+                                    && wording::restates(
+                                        &p.text,
+                                        &saved.text,
+                                        p.session == saved.session,
+                                    ))
                         });
                     let row = Row::new(PROMISE, &saved);
                     let row = from.iter().cloned().fold(row, Row::from);

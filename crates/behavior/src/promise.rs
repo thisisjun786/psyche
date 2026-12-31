@@ -2,7 +2,7 @@
 //! A promise the agent makes in plain words, with a clear time. Fixed rules in
 //! English and Korean read it, so that booking never waits for a model. An
 //! unclear time or promise books nothing.
-use crate::speech::sentences;
+use crate::{speech::sentences, wording::restates};
 use psys_types::At;
 
 const MINUTE: u64 = 60_000;
@@ -47,7 +47,10 @@ pub fn spoken(answer: &str, now: At, offset: Option<i32>) -> Vec<Spoken> {
                 continue;
             };
             let text = sentence.trim().to_owned();
-            if found.iter().all(|old| old.due != due) {
+            if found
+                .iter()
+                .all(|old| old.due != due || !restates(&old.text, &text, true))
+            {
                 found.push(Spoken { due, text });
             }
         }
@@ -177,7 +180,37 @@ fn english(low: &str) -> bool {
             let rest = low[at + lead.len()..].trim_start_matches("then ");
             let rest = rest.trim_start_matches("also ");
             let near: String = rest.chars().take(40).collect();
-            let act = ACTS.iter().find_map(|act| near.find(act));
+            let act = ACTS.iter().find_map(|act| {
+                let at = near.find(act)?;
+                // "I'll check in the changes" is work with a repository.
+                let next = near[at + act.len()..].split_whitespace().next();
+                let calls = [
+                    "with",
+                    "again",
+                    "in",
+                    "at",
+                    "on",
+                    "about",
+                    "then",
+                    "and",
+                    "before",
+                    "after",
+                    "once",
+                    "tomorrow",
+                    "tonight",
+                    "later",
+                    "monday",
+                    "tuesday",
+                    "wednesday",
+                    "thursday",
+                    "friday",
+                    "saturday",
+                    "sunday",
+                ];
+                let into = near[at + act.len()..].trim_start().starts_with("in the ");
+                let ours = next.is_none_or(|next| calls.contains(&next));
+                (*act != "check in" || (ours && !into)).then_some(at)
+            });
             starts
                 && act.is_some_and(|at| at == 0 || !near[..at].contains(" not "))
                 && !rest.starts_with("not ")
@@ -228,6 +261,15 @@ fn korean(low: &str) -> bool {
         .split_whitespace()
         .any(|w| w.ends_with('면') && !["화면", "장면", "측면"].iter().any(|t| w.ends_with(t)))
     {
+        return false;
+    }
+    // "안 알려줄게요" promises the opposite.
+    if low.split_whitespace().any(|w| {
+        ["안", "못"].iter().any(|not| {
+            w.strip_prefix(not)
+                .is_some_and(|rest| rest.is_empty() || ACTS.iter().any(|a| rest.starts_with(a)))
+        })
+    }) {
         return false;
     }
     let packed: String = low.split_whitespace().collect();
@@ -559,6 +601,9 @@ mod tests {
             ("Sure. I'll remind you in 20 minutes.", 20),
             ("I will get back to you in half an hour.", 30),
             ("I'll check back in an hour!", 60),
+            ("I'll check in with you in an hour.", 60),
+            ("I'll check in in 10 minutes.", 10),
+            ("10분 뒤에 안내 사항을 알려드릴게요.", 10),
             ("I'll remind you at 3pm.", 180),
             ("I'll let you know at 15:30.", 210),
             ("I'll remind you at 3.", 180),
@@ -593,6 +638,10 @@ mod tests {
             "I'll tell you about 3 files.",
             "I'll give you 5 options.",
             "I'll not remind you in 20 minutes.",
+            "I'll check in the changes in 10 minutes.",
+            "I'll check in this file in 10 minutes.",
+            "10분 뒤에 안 알려줄게요.",
+            "10분 뒤에는 못 알려드릴게요.",
             "나중에 알려줄게.",
             "20분 뒤에 알려줄까?",
             "3시간짜리 영상을 정리해 줄게",

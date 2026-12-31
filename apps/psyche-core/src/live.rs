@@ -157,6 +157,36 @@ impl PeerPolicy {
     }
 }
 
+/// Register a memory engine whose notes leave out the rules that the person
+/// withdrew, also in another process a moment ago.
+fn recalls<M, H>(
+    plugs: &mut psys_outlets::outlets::Plugs,
+    rules: &Arc<psys_behavior::habits::Habits>,
+    memory: &M,
+    heard: H,
+) where
+    M: psys_outlets::outlets::Plug<psys_outlets::outlets::Opening>
+        + psys_outlets::outlets::Plug<psys_outlets::outlets::Shortening>
+        + Clone
+        + 'static,
+    H: psys_outlets::outlets::Plug<psys_outlets::outlets::Heard> + 'static,
+{
+    fn fresh<P>(
+        rules: &Arc<psys_behavior::habits::Habits>,
+        plug: P,
+    ) -> psys_behavior::habits::Fresh<P> {
+        psys_behavior::habits::Fresh {
+            rules: rules.clone(),
+            plug,
+        }
+    }
+    plugs.opening.push(Box::new(fresh(rules, memory.clone())));
+    plugs
+        .shortening
+        .push(Box::new(fresh(rules, memory.clone())));
+    plugs.heard.push(Box::new(fresh(rules, heard)));
+}
+
 /// Core and the evaluation use the same Moirai configuration. Storing a
 /// conversation asks the model only to extract statements. Repeated ones are
 /// linked by code. A recall that shows two possible states of one thing has
@@ -1426,13 +1456,19 @@ impl Backend for App {
                         );
                     }
                 }
-                plugs.opening.push(Box::new(engine.clone()));
-                plugs.shortening.push(Box::new(engine.clone()));
-                plugs.heard.push(Box::new(current::CurrentTalk {
+                let talk = current::CurrentTalk {
                     engine: engine.clone(),
                     db: db.clone(),
                     seat: seat.clone(),
-                }));
+                };
+                match adaptation.clone() {
+                    Some(rules) => recalls(&mut plugs, &rules, &engine, talk),
+                    None => {
+                        plugs.opening.push(Box::new(engine.clone()));
+                        plugs.shortening.push(Box::new(engine.clone()));
+                        plugs.heard.push(Box::new(talk));
+                    }
+                }
                 plugs.ended.push(Box::new(engine.clone()));
                 mind = Some((engine, models));
             } else {
@@ -1442,9 +1478,14 @@ impl Backend for App {
                     recall = recall.with_withdrawn(move |line| rules.withdrew(line));
                 }
                 short_facts = Some(recall.clone());
-                plugs.opening.push(Box::new(recall.clone()));
-                plugs.shortening.push(Box::new(recall.clone()));
-                plugs.heard.push(Box::new(recall));
+                match adaptation.clone() {
+                    Some(rules) => recalls(&mut plugs, &rules, &recall, recall.clone()),
+                    None => {
+                        plugs.opening.push(Box::new(recall.clone()));
+                        plugs.shortening.push(Box::new(recall.clone()));
+                        plugs.heard.push(Box::new(recall));
+                    }
+                }
             }
         }
         if moirai {

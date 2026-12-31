@@ -643,3 +643,149 @@ fn a_direct_schedule_and_a_forgotten_promise_each_keep_their_own_rule() {
         assert!(room.cancel("direct").await.is_err());
     });
 }
+
+#[test]
+fn a_yes_to_another_question_or_in_another_window_approves_nothing() {
+    block(async {
+        let desk = Desk::new();
+        let one = Agent::open(&desk, "one", &Script::away(), settings("ada", None)).await;
+        let habits = one.engine.habits.clone().unwrap();
+        habits.offer(&[taste()]).await.unwrap();
+        *one.talk.answered.lock().unwrap() = Some("Hello!".into());
+        assert_eq!(one.say("Sum this").await.len(), 1);
+        // The question belongs to this conversation. No other one asks too.
+        let two = Agent::open(&desk, "two", &Script::away(), settings("ada", None)).await;
+        *two.talk.answered.lock().unwrap() = Some("Hello!".into());
+        assert!(two.say("Sum that").await.is_empty());
+        let asked = "Shall I make \"I like tables with units.\" a standing rule?";
+        *two.talk.answered.lock().unwrap() = Some(asked.into());
+        two.say("Yes").await;
+        let other = "You said I like tables with units. Shall I send the report?";
+        *one.talk.answered.lock().unwrap() = Some(other.into());
+        one.say("Yes").await;
+        assert!(
+            habits
+                .list()
+                .await
+                .unwrap()
+                .rules
+                .iter()
+                .all(|r| !r.applies)
+        );
+        *one.talk.answered.lock().unwrap() = Some(asked.into());
+        one.say("Yes").await;
+        let rules = habits.list().await.unwrap().rules;
+        assert!(rules[0].applies);
+        // Withdrawing the rule also keeps the taste behind it out of recall.
+        assert!(!habits.withdrew(&line("old/1")));
+        habits
+            .decide(&rules[0].rule, Decision::Withdraw, None)
+            .await
+            .unwrap();
+        assert!(habits.withdrew(&line("old/1")) && habits.withdrew(&line("old/2")));
+        // Another window knows it as soon as it looks again.
+        let stale = two.engine.habits.as_ref().unwrap();
+        stale.refresh().await.unwrap();
+        assert!(stale.withdrew(&line("old/1")));
+    });
+}
+
+#[test]
+fn a_declined_taste_stays_a_memory() {
+    block(async {
+        let desk = Desk::new();
+        let here = Agent::open(&desk, "one", &Script::away(), settings("ada", None)).await;
+        let habits = here.engine.habits.clone().unwrap();
+        habits.offer(&[taste()]).await.unwrap();
+        *here.talk.answered.lock().unwrap() = Some("Hello!".into());
+        here.say("Sum this").await;
+        let asked = "Should I keep this as a rule? \"I like tables with units\"";
+        *here.talk.answered.lock().unwrap() = Some(asked.into());
+        here.say("No thanks").await;
+        assert!(habits.list().await.unwrap().rules.is_empty());
+        assert!(!habits.withdrew(&line("old/1")));
+    });
+}
+
+#[test]
+fn a_name_leaves_with_its_message_and_with_its_withdrawn_rule() {
+    block(async {
+        let voice = |notes: &[(String, Note)]| from_plug(notes, VOICE, true).join("\n");
+        // A later request about formality never keeps the name alive.
+        let desk = Desk::new();
+        let here = Agent::open(&desk, "one", &Script::away(), settings("ada", None)).await;
+        here.say("Call me Jo").await;
+        let notes = here.say("Speak politely").await;
+        assert!(voice(&notes).contains("Jo") && voice(&notes).contains("politely"));
+        desk.seat.withdraw_source("one/0").await.unwrap();
+        let notes = here.say("Hello").await;
+        assert!(!voice(&notes).contains("Jo") && voice(&notes).contains("politely"));
+
+        let desk = Desk::new();
+        let here = Agent::open(&desk, "one", &Script::away(), settings("ada", None)).await;
+        assert!(voice(&here.say("From now on, call me Jo").await).contains("Jo"));
+        let habits = here.engine.habits.as_ref().unwrap();
+        let rule = habits.list().await.unwrap().rules[0].rule.clone();
+        habits
+            .decide(&rule, Decision::Withdraw, None)
+            .await
+            .unwrap();
+        let again = Agent::open(&desk, "two", &Script::away(), settings("ada", None)).await;
+        assert!(!voice(&again.say("Hello").await).contains("Jo"));
+    });
+}
+
+#[test]
+fn only_the_lasting_sentence_becomes_a_rule() {
+    block(async {
+        let desk = Desk::new();
+        let one = Agent::open(&desk, "one", &Script::away(), settings("ada", Some("p1"))).await;
+        one.say("From now on, answer in a casual tone. Deploy Orion to staging.")
+            .await;
+        let two = Agent::open(&desk, "two", &Script::away(), settings("ada", Some("p2"))).await;
+        let notes = texts_of(&two.say("Hello").await).join("\n");
+        assert!(
+            notes.contains("casual tone") && !notes.contains("Orion"),
+            "{notes}"
+        );
+    });
+}
+
+#[test]
+fn a_forgotten_message_gives_an_approval_no_words() {
+    block(async {
+        let desk = Desk::new();
+        let one = Agent::open(&desk, "one", &Script::away(), settings("ada", None)).await;
+        let rule = one.rule("Use tabs in lists", Kind::Method).await;
+        let two = Agent::open(&desk, "two", &Script::away(), settings("ada", None)).await;
+        two.rule("Use tabs in lists", Kind::Method).await;
+        desk.seat.withdraw_source("two/0").await.unwrap();
+        let habits = one.engine.habits.as_ref().unwrap();
+        assert!(habits.decide(&rule, Decision::Approve, None).await.is_err());
+    });
+}
+
+#[test]
+fn agents_of_one_owner_keep_their_own_promises() {
+    block(async {
+        let desk = Desk::new();
+        let one = Agent::open(&desk, "one", &Script::away(), settings("ada", None)).await;
+        let two = Agent::open(&desk, "two", &Script::away(), settings("bea", None)).await;
+        let room = |agent: &Agent| agent.engine.room.clone().unwrap();
+        let tea = ("I'll remind you in 20 minutes.", At(NOON));
+        let keep = |agent: &Agent, said, asked: &'static str, id: &str| {
+            let (room, from) = (room(agent), [line(id)]);
+            async move { room.keep_word(said, asked, &from).await.unwrap() }
+        };
+        assert_eq!(keep(&one, tea, "Remind me about the tea", "one/a").await, 1);
+        room(&two).heard("Cancel the reminder").await.unwrap();
+        assert_eq!(room(&one).view().await.unwrap().promised, 1);
+        // Saying it again is the same promise. Another matter is not.
+        assert_eq!(keep(&one, tea, "Don't forget", "one/b").await, 0);
+        let more = Agent::open(&desk, "more", &Script::away(), settings("ada", None)).await;
+        let asked = "Remind me to call the dentist";
+        assert_eq!(keep(&more, tea, asked, "more/a").await, 1);
+        room(&one).heard("Cancel the reminder").await.unwrap();
+        assert_eq!(room(&one).view().await.unwrap().promised, 1);
+    });
+}

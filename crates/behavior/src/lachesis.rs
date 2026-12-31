@@ -69,18 +69,7 @@ impl Lachesis {
             contacts,
             temper,
         } = settings;
-        let own = parts.self_preference_and_growth || parts.mood_and_closeness;
-        let persona = own.then(|| {
-            Arc::new(Persona::new(
-                store.clone(),
-                host.clone(),
-                talk.clone(),
-                judges.clone(),
-                key.clone(),
-                &reach.agent,
-                (parts, temper),
-            ))
-        });
+        let agent = reach.agent.clone();
         let repetitions = repetitions.filter(|_| parts.rules_and_intervention);
         let habits = repetitions.map(|repetitions| {
             let habits = Habits::new(
@@ -93,9 +82,24 @@ impl Lachesis {
             );
             Arc::new(habits.with_reach(reach))
         });
+        let own = parts.self_preference_and_growth || parts.mood_and_closeness;
+        let persona = own.then(|| {
+            let persona = Persona::new(
+                store.clone(),
+                host.clone(),
+                talk.clone(),
+                judges.clone(),
+                key.clone(),
+                &agent,
+                (parts, temper),
+            );
+            Arc::new(persona.with_rules(habits.clone()))
+        });
         let contacts = contacts.filter(|_| parts.rules_and_intervention);
-        let room = contacts
-            .map(|policy| Arc::new(Room::new(store, host, talk, judges, key.clone(), policy)));
+        let room = contacts.map(|policy| {
+            let room = Room::new(store, host, talk, judges, key.clone(), policy);
+            Arc::new(room.with_agent(agent))
+        });
         Self {
             habits,
             room,

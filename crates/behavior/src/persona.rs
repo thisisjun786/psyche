@@ -5,6 +5,7 @@
 //! They reach the [`Voice`] alone.
 use crate::{
     affect::{Band, Closeness, DECAY, Mood, Shade, UnknownRule},
+    habits::Habits,
     host::{Conversation, Host, Judges, Store},
     judge::{Stage, agreed},
     log::{ATTEMPTS, BUSY, Log, Row, record},
@@ -114,12 +115,16 @@ struct SavedCloseness {
     after: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Only what changed. Copying the rest would keep a name whose message the
+/// person has forgotten.
+#[derive(Serialize, Deserialize)]
 struct SavedAddress {
     toward: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    nameless: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     register: Option<Register>,
     /// The person's own words, not the agent's choice.
     asked: bool,
@@ -158,7 +163,13 @@ struct Book {
     /// The latest warm change, to space out the next one.
     warmed: Option<At>,
     felt: Vec<String>,
-    address: Vec<(u64, SavedAddress)>,
+    /// Every row about names and formality, and the messages behind them.
+    address: Vec<u64>,
+    told: Vec<String>,
+    /// The rows that the name and the formality come from, and whether the
+    /// person asked for them.
+    named: Option<(u64, bool)>,
+    styled: Option<(u64, bool)>,
     closer: BTreeMap<Band, (u64, String)>,
 }
 
@@ -170,6 +181,8 @@ pub struct Persona {
     key: SessionKey,
     parts: Parts,
     temper: Temper,
+    /// A withdrawn rule takes the form of address along that it brought.
+    rules: Option<Arc<Habits>>,
     /// The last message a judge has weighed in this process.
     weighed: Mutex<Option<String>>,
 }
@@ -195,8 +208,14 @@ impl Persona {
             key,
             parts,
             temper,
+            rules: None,
             weighed: Mutex::default(),
         }
+    }
+
+    pub(crate) fn with_rules(mut self, rules: Option<Arc<Habits>>) -> Self {
+        self.rules = rules;
+        self
     }
 
     pub async fn open(&self) -> Result<(), &'static str> {
@@ -209,6 +228,13 @@ impl Persona {
             serde_json::from_str(text).map_err(|_| DAMAGED)
         }
         let unknown = |UnknownRule(_)| "A newer version saved this mood. Update to read it.";
+        if let Some(rules) = &self.rules {
+            rules.refresh().await?;
+        }
+        let withdrew = |source: &SourceRef| {
+            let rules = self.rules.as_ref();
+            rules.is_some_and(|rules| rules.withdrew(source))
+        };
         let saved = self.log.read().await?;
         let mut book = Book {
             latest: saved.latest,
@@ -240,10 +266,24 @@ impl Persona {
                 }
                 ADDRESS if self.parts.mood_and_closeness => {
                     let saved: SavedAddress = read(text)?;
-                    if saved.toward == self.key.owner.person() {
-                        state.name.clone_from(&saved.name);
+                    if saved.toward != self.key.owner.person() {
+                        continue;
+                    }
+                    book.address.push(row.seq);
+                    let from = &row.proposal.made_from;
+                    if from.iter().any(withdrew) {
+                        continue;
+                    }
+                    book.told
+                        .extend(from.iter().map(|source| source.id.clone()));
+                    let origin = Some((row.seq, saved.asked));
+                    if saved.nameless || saved.name.is_some() {
+                        state.name = saved.name;
+                        book.named = origin;
+                    }
+                    if saved.register.is_some() {
                         state.register = saved.register;
-                        book.address.push((row.seq, saved));
+                        book.styled = origin;
                     }
                 }
                 CLOSER if self.parts.mood_and_closeness => {
@@ -310,23 +350,28 @@ impl Persona {
         }
         let mut changed = false;
         self.commit(|book| {
-            let row = self.next(book, &asked, true);
-            // Saying it again beside a later message is no news.
-            changed = book.address.last().is_none_or(|(_, old)| *old != row);
-            let row = Row::new(ADDRESS, &row).from(source.clone());
-            Ok(if changed { vec![row] } else { vec![] })
+            // The same message is read more than once. A later one that says it
+            // again keeps it if the first is forgotten.
+            if book.told.contains(&source.id) {
+                return Ok(vec![]);
+            }
+            let old = &book.state;
+            changed = asked.name.is_some() && asked.name != old.name
+                || asked.nameless && asked.name.is_none() && old.name.is_some()
+                || asked.register.is_some() && asked.register != old.register;
+            let row = Row::new(ADDRESS, &self.addressed(&asked, true));
+            Ok(vec![row.from(source.clone())])
         })
         .await?;
         Ok(changed)
     }
 
-    fn next(&self, book: &Book, change: &Address, asked: bool) -> SavedAddress {
-        let old = &book.state;
-        let kept = old.name.clone().filter(|_| !change.nameless);
+    fn addressed(&self, change: &Address, asked: bool) -> SavedAddress {
         SavedAddress {
             toward: self.key.owner.person().into(),
-            name: change.name.clone().or(kept),
-            register: change.register.or(old.register),
+            name: change.name.clone(),
+            nameless: change.nameless,
+            register: change.register,
             asked,
         }
     }
@@ -489,21 +534,25 @@ impl Persona {
                     register,
                 };
                 self.commit(|book| {
-                    if !agreed && book.address.last().is_some_and(|(_, old)| old.asked) {
+                    let theirs = |origin: Option<(u64, bool)>| origin.is_some_and(|(_, own)| own);
+                    let settled = change.name.is_some() && theirs(book.named)
+                        || change.register.is_some() && theirs(book.styled);
+                    if !agreed && settled {
                         return Err(
                             "The person asked for the present way. Ask them, and pass agreed once they say yes.",
                         );
                     }
-                    let row = self.next(book, &change, false);
-                    Ok(vec![Row::new(ADDRESS, &row)])
+                    if change == Address::default() {
+                        return Err("Say which name or formality to use.");
+                    }
+                    Ok(vec![Row::new(ADDRESS, &self.addressed(&change, false))])
                 })
                 .await?;
             }
             Tidy::ClearAddress => {
                 self.feels()?;
                 let book = self.load(self.log.host.now()).await?;
-                self.retire(book.address.into_iter().map(|(seq, _)| seq))
-                    .await?;
+                self.retire(book.address).await?;
             }
             Tidy::Prefer { text } => self.own(OwnKind::Preference, &text).await?,
             Tidy::Learned { text } => self.own(OwnKind::Growth, &text).await?,
@@ -596,7 +645,8 @@ impl Persona {
         let band = book.state.closeness.band();
         let mut from = vec![];
         // The person's own way of speaking falls with the message that set it.
-        from.extend(book.address.last().map(|(seq, _)| record(*seq)));
+        let origins = [book.named, book.styled].into_iter().flatten();
+        from.extend(origins.map(|(seq, _)| record(seq)));
         if band >= Band::Familiar
             && book.state.register != Some(Register::Casual)
             && let Some(beside) = &beside

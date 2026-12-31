@@ -125,7 +125,6 @@ impl Look {
         let chosen = chosen.or_else(|| env::var("PSYCHE_MODEL").ok());
         let configured = [Some(now.model.clone()), chosen];
         let models = complete(configured.into_iter().flatten(), offered);
-        let accepts = plan.map(|plan| plan.checker());
         let models = models.into_iter().map(|model| ModelView {
             window: windows.of(&model.id),
             efforts: EFFORTS
@@ -133,7 +132,9 @@ impl Look {
                 .filter(|level| {
                     let listed = model.efforts.as_ref();
                     listed.is_none_or(|levels| levels.iter().any(|one| one == level))
-                        && accepts.as_ref().is_none_or(|ok| ok(&model.id, level, None))
+                        && plan
+                            .as_ref()
+                            .is_none_or(|plan| plan.takes(&plan.chat, &model.id, level, None))
                 })
                 .map(str::to_owned)
                 .collect(),

@@ -14,7 +14,10 @@ use psys_types::events::Event;
 use psys_types::*;
 pub use receipt::{WorkerAct, WorkerReceipt, WorkerUsage};
 pub use script::{CODE_TOOL, code_tool};
-pub use spec::{ChildModel, WorkerMode, WorkerModel, WorkerSpec, delegate_tool};
+pub use spec::{
+    ChildConnection, ChildConnections, ChildModel, WorkerMode, WorkerModel, WorkerSpec,
+    delegate_tool,
+};
 use std::collections::HashSet;
 use std::io;
 

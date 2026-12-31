@@ -92,14 +92,24 @@ impl Driver {
             .tools
             .retain(|t| opening.grant.tools.contains(&t.name) && !opens_session(&t.name));
         opening.shape = None;
-        if (task.model.is_some() || task.effort.is_some() || kit.is_some())
-            && let Some(choose) = &self.app.parts.child_model
-            && let Some(chosen) = choose(&opening, &task)
-        {
-            opening.format = chosen.format;
-            opening.model = chosen.model;
-            opening.effort = chosen.effort;
-            opening.thinking = chosen.thinking;
+        let home = opening.format;
+        let mut link = None;
+        // The start recorded the choice, so a restart never makes another.
+        if let Some(route) = &start.route {
+            opening.format = route.format;
+            opening.model.clone_from(&route.model);
+            opening.effort.clone_from(&route.effort);
+            opening.thinking.clone_from(&route.thinking);
+            link = route.connection.as_ref().map(|name| Link {
+                name: name.clone(),
+                connection: self.child_connection(route).unwrap_or_else(|why| {
+                    crate::children::ChildConnection {
+                        model: Arc::new(crate::children::spec::Gone(why)),
+                        window: None,
+                    }
+                }),
+                home,
+            });
         }
         Ok(Some(Job {
             stop: self.stop.child(),
@@ -108,6 +118,7 @@ impl Driver {
             act,
             start: start.clone(),
             opening,
+            link,
             dedicated: worker.is_some(),
             kit: kit.is_some(),
             task: task.prompt(),
@@ -152,6 +163,7 @@ impl Driver {
             act,
             start: start.clone(),
             opening,
+            link: None,
             dedicated: true,
             kit: true,
             script: Some(code.as_str().into()),

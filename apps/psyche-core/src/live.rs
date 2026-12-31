@@ -10,6 +10,7 @@ mod current;
 #[cfg(any(test, feature = "evaluation-clock"))]
 mod evaluation;
 pub(crate) mod judgments;
+mod routes;
 mod tiers;
 use crate::calls::Calls;
 use psys_cognition::mind::{
@@ -1185,6 +1186,9 @@ impl Backend for App {
                     opening.max_output,
                 )
                 .map_err(|e| Failure::new(Exit::Config, e))?;
+            if items.is_empty() {
+                routes::describe(&plan, &mut opening);
+            }
             let behavior = if items.is_empty() && pieria && options.instructions.is_none() {
                 Some(product.behavior(&opening.tools, matches!(start, Start::Run(_)))?)
             } else {
@@ -1334,7 +1338,7 @@ impl Backend for App {
             .finalize();
         let affinity = base16ct::lower::encode_string(&affinity);
         let windows = windows.through(routes.chat.as_ref());
-        let tiers = tiers::Tiers::open(dir, &key, routes, &affinity)?;
+        let tiers = Arc::new(tiers::Tiers::open(dir, &key, routes, &affinity)?);
         let judgments = dedicated.map(|gateway| {
             Arc::new(judgments::route(
                 gateway,
@@ -1349,11 +1353,20 @@ impl Backend for App {
         let parent = key.clone();
         let writer = Arc::downgrade(&store.file);
         let sessions = db.clone();
-        let model = psys_kit::children::ChildGuidance {
-            gateway,
-            parent: opening.affinity.clone(),
+        // Every connection of this session gets the same guidance and leaves
+        // out the same private details.
+        let guarded = {
+            let (exclusions, db, key) = (exclusions.clone(), db.clone(), key.clone());
+            let affinity = opening.affinity.clone();
+            move |gateway| {
+                let model = psys_kit::children::ChildGuidance {
+                    gateway,
+                    parent: affinity.clone(),
+                };
+                exclusions.wrap(affinity.clone(), db.clone(), key.clone(), model)
+            }
         };
-        let model = exclusions.wrap(opening.affinity.clone(), db.clone(), key.clone(), model);
+        let model = guarded(gateway);
         let shift = options
             .world_at
             .map(|at| crate::cradle::Shift::to(At(at), Wall.now()))
@@ -1409,6 +1422,16 @@ impl Backend for App {
         let read_only = external.read_only();
         parts.classify_call = Some(Arc::new(move |tool, args| read_only.kind(tool, args)));
         parts.child_model = Some(contexts.efforts(tiers.worker_model()));
+        parts.child_connection = Some({
+            let tiers = tiers.clone();
+            Arc::new(move |route| {
+                let (gateway, window) = tiers.worker_connection(route, windows)?;
+                Ok(psys_runtime::ChildConnection {
+                    model: Arc::new(guarded(gateway)),
+                    window,
+                })
+            })
+        });
         if self.bridge_scope.is_none() {
             parts.guards = Some(psys_runtime::WorkGuards {
                 edits: |tool| matches!(tool, "write" | "edit"),
@@ -1984,7 +2007,7 @@ impl Backend for App {
                 first: with_words,
                 background,
                 pending_folder: update,
-                budget: tiers.budget,
+                budget: tiers.budget.clone(),
                 exclusions,
                 notice,
                 removal,

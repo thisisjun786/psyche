@@ -659,10 +659,13 @@ impl Session {
                 call,
                 name,
                 task,
+                model,
                 ..
             } => {
                 if self.doing(&run).is_some() {
-                    self.workers.push(Worker::new(call, name, task, self.now));
+                    let mut worker = Worker::new(call, name, task, self.now);
+                    worker.model = model;
+                    self.workers.push(worker);
                 }
             }
             Event::ChildActivity { run, call, tool } => {

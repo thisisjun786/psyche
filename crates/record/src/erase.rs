@@ -547,6 +547,10 @@ impl Copies {
                 if c.carry.as_ref().is_some_and(|v| self.copied_json(&v.0)) {
                     c.carry = None;
                 }
+                // It repeats what the call asked for.
+                if let Some(note) = c.route.as_mut().and_then(|r| r.fallback.as_mut()) {
+                    self.redact(note);
+                }
             }
             Entry::ChildSettled(c) => {
                 self.redact_reply(&mut c.result);

@@ -201,6 +201,8 @@ pub struct Parts {
     pub program_hands: Option<Arc<ChildHands>>,
     /// Resolves the model and effort a delegation hints at. None ignores hints.
     pub child_model: Option<Arc<crate::children::ChildModel>>,
+    /// Opens the other connections that `child_model` names.
+    pub child_connection: Option<Arc<crate::children::ChildConnections>>,
     /// A separately assembled worker opening, never the parent's transcript.
     pub worker: Option<crate::children::worker::Worker>,
     /// Openings that a delegation can choose with `kit`, in place of `worker`.
@@ -259,6 +261,7 @@ impl Parts {
             program_tools: |_| false,
             program_hands: None,
             child_model: None,
+            child_connection: None,
             worker: None,
             kit_workers: Default::default(),
             child_carry: None,
@@ -312,7 +315,18 @@ pub struct Icarus {
     hands: Option<Arc<dyn Tools>>,
     /// What may be left of the commands of a child's parent.
     above: Option<workers::Left>,
+    /// A child's own connection, in place of the parent's.
+    link: Option<Link>,
 }
+
+#[derive(Clone)]
+struct Link {
+    name: String,
+    connection: crate::children::ChildConnection,
+    /// What the parent's connection speaks. A summary may still go there.
+    home: Format,
+}
+
 impl Icarus {
     pub fn new(parts: Parts) -> Self {
         let private = Arc::new(PrivateHost::new(
@@ -335,6 +349,7 @@ impl Icarus {
             origin: Default::default(),
             task_sources: Vec::new(),
             hands: parts.hands.clone(),
+            link: None,
             parts: Arc::new(parts),
             private,
         }
@@ -355,6 +370,23 @@ impl Icarus {
     }
     pub fn private_host(&self) -> &PrivateHost {
         &self.private
+    }
+    /// The connection that answers this conversation.
+    fn model(&self) -> &Arc<dyn Model> {
+        match &self.link {
+            Some(link) => &link.connection.model,
+            None => &self.parts.model,
+        }
+    }
+    fn window(&self, model: &str) -> Option<u64> {
+        match &self.link {
+            Some(link) => self
+                .parts
+                .context_window
+                .or(link.connection.window)
+                .filter(|n| *n > 0),
+            None => self.parts.window(model),
+        }
     }
     pub async fn open(
         &self,

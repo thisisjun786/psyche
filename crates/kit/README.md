@@ -116,8 +116,10 @@ assembles them from the crates under `crates/` alone.
    With `background` the parent works on meanwhile and each result reaches it as
    a message. `hands::tools` adds `task_output` and `task_stop`, which also serve
    commands in the background. Without them such a command is refused.
-3. Set `Parts::child_model` to follow model hints. Return `None` to keep the
-   parent's settings. Without it, hints are recorded and ignored.
+3. Set `Parts::child_model` to follow model hints. Return a reason to keep the
+   parent's settings, which the parent then reads beside the result. Without it,
+   hints are recorded and ignored. `Parts::child_connection` opens any other
+   connection that a hint leads to.
 4. Stop one worker with `Live::stop_child` and its session. Stopping the parent
    stops all of them. Both wait until the worker's processes have ended.
 5. Read `children::receipts` for each worker's summary, outcome, model, token

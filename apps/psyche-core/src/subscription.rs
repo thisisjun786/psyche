@@ -44,6 +44,62 @@ pub(crate) const fn background_model(provider: Provider) -> &'static str {
     }
 }
 
+/// The models a child can ask for on each subscription. An alias or an older
+/// model still works where a setting names it.
+pub(crate) const fn models(provider: Provider) -> &'static [&'static str] {
+    match provider {
+        Provider::Claude => &[
+            "claude-fable-5-2",
+            "claude-haiku-5-5",
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
+        ],
+        Provider::ChatGpt | Provider::Codex => &["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"],
+        Provider::Grok | Provider::GrokDirect => &["grok-4.5", "grok-4.6"],
+        Provider::Antigravity => &[
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "gemini-4-carbon",
+            "gemini-4-hydrogen",
+            "gemini-4-neon",
+            "gemini-helium",
+        ],
+    }
+}
+
+const SIGNED_OUT: &str = "provider not signed in";
+
+/// Why no request can use this subscription. It looks at local files alone and
+/// opens the connection without sending anything.
+pub(crate) fn unusable(settings: &Subscription, lookup: Lookup) -> Option<&'static str> {
+    let ready = |one: &SignIn| {
+        let there = signed_in(settings, one, lookup).unwrap_or_else(|| {
+            settings.provider == Provider::Antigravity
+                && client_folder(settings, one, lookup).is_some_and(|f| antigravity_signed_in(&f))
+        });
+        there && !one.absent()
+    };
+    if !settings.sign_ins.iter().any(ready) {
+        return Some(SIGNED_OUT);
+    }
+    let endpoint = crate::calls::Endpoint::Subscription(settings.clone());
+    let client = "official client not installed";
+    endpoint.open("").err().map(|_| client)
+}
+
+/// What earlier requests learned that keeps every account from this model.
+pub(crate) fn obstacle(settings: &Subscription, model: &str) -> Option<&'static str> {
+    let standings = settings.standings();
+    if standings.iter().all(|account| account.needs_sign_in) {
+        return Some(SIGNED_OUT);
+    }
+    let full = |family: &str| model.contains(family);
+    let spent = |account: &psys_model::Standing| {
+        account.needs_sign_in || account.limits.iter().any(|(family, _)| full(family))
+    };
+    standings.iter().all(spent).then_some("usage limit reached")
+}
+
 /// The variable that names the official client's executable, if Psyche runs
 /// one, and the client's own variable for its folder, if there is a client.
 const fn variables(provider: Provider) -> (Option<&'static str>, Option<&'static str>) {
@@ -138,10 +194,7 @@ pub(crate) fn signed_in(settings: &Subscription, sign_in: &SignIn, lookup: Looku
     if let Some(held) = settings.holds(&sign_in.account) {
         return Some(held);
     }
-    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    let home = lookup(name).ok().flatten().as_deref().and_then(folder);
-    let usual = || Some(home?.join(usual_folder(settings.provider)?));
-    let folder = sign_in.directory.clone().or_else(usual)?;
+    let folder = client_folder(settings, sign_in, lookup)?;
     Some(match settings.provider {
         Provider::Claude => claude_signed_in(&folder),
         Provider::ChatGpt | Provider::Codex => codex_usable(&folder),
@@ -149,6 +202,28 @@ pub(crate) fn signed_in(settings: &Subscription, sign_in: &SignIn, lookup: Looku
         // The client can keep its sign-in in a system keyring.
         Provider::GrokDirect | Provider::Antigravity => return None,
     })
+}
+
+/// The folder of the official client that holds this sign-in.
+fn client_folder(settings: &Subscription, sign_in: &SignIn, lookup: Lookup) -> Option<PathBuf> {
+    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let home = lookup(name).ok().flatten().as_deref().and_then(folder);
+    let usual = || Some(home?.join(usual_folder(settings.provider)?));
+    sign_in.directory.clone().or_else(usual)
+}
+
+/// Looks only at the names of the client's files. On macOS the credential can be
+/// in the keychain, so there a client that was used counts, and its own answer
+/// closes the sign-in if it is signed out.
+fn antigravity_signed_in(folder: &Path) -> bool {
+    let Ok(mut files) = std::fs::read_dir(folder.join("antigravity-cli")) else {
+        return false;
+    };
+    let token = |name: OsString| {
+        name.to_str()
+            .is_some_and(|name| name.starts_with("antigravity-oauth-token"))
+    };
+    cfg!(target_os = "macos") || files.any(|file| file.is_ok_and(|file| token(file.file_name())))
 }
 
 /// Whether the file is a JSON object with something under this name.

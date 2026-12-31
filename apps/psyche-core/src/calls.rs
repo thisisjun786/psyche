@@ -137,22 +137,36 @@ impl Plan {
         self.kinds.get(&call).unwrap_or(&self.background)
     }
 
-    /// Models configured on the same connection as the conversation.
-    pub fn chat_models(&self) -> impl Iterator<Item = &str> {
-        self.kinds
-            .values()
-            .chain([&self.background])
-            .filter(|route| route.endpoint == self.chat)
-            .map(|route| route.profile.model.as_str())
-            .filter(|model| !model.is_empty())
+    /// Every configured route except the conversation's own.
+    pub fn routes(&self) -> impl Iterator<Item = &Route> {
+        self.kinds.values().chain([&self.background])
     }
 
-    /// Whether the conversation's connection takes these settings.
-    pub fn checker(&self) -> impl Fn(&str, &str, Option<&Json>) -> bool + Send + Sync + use<> {
-        let (chat, shared) = (self.chat.clone(), self.shared);
-        move |model, effort, thinking| {
-            check_model(chat.as_ref(), shared, model, (effort, thinking)).is_ok()
+    /// The request form recorded for a connection. `None` is the shared one.
+    pub fn format_of(&self, endpoint: &Option<Endpoint>) -> Format {
+        endpoint
+            .as_ref()
+            .map_or(self.format, |endpoint| endpoint.protocol().format())
+    }
+
+    /// Whether a connection takes these settings for a model.
+    pub fn takes(
+        &self,
+        endpoint: &Option<Endpoint>,
+        model: &str,
+        effort: &str,
+        thinking: Option<&Json>,
+    ) -> bool {
+        // Its client offers these levels and refuses to turn thinking off.
+        if let Some(Endpoint::Subscription(s)) = endpoint
+            && s.provider == Provider::Antigravity
+        {
+            let highest = model.starts_with("gemini-") && model != "gemini-4-carbon";
+            return thinking.is_none()
+                && (matches!(effort, "" | "low" | "medium" | "high")
+                    || (effort == "xhigh" && highest));
         }
+        check_model(endpoint.as_ref(), self.shared, model, (effort, thinking)).is_ok()
     }
 }
 
@@ -189,7 +203,9 @@ impl Calls {
         Self::read(subscription::variable)
     }
 
-    fn read(lookup: impl Fn(&str) -> Result<Option<String>, String>) -> Result<Self, String> {
+    pub(crate) fn read(
+        lookup: impl Fn(&str) -> Result<Option<String>, String>,
+    ) -> Result<Self, String> {
         let mut calls = Self::default();
         if let Some(raw) = lookup(SETTING)? {
             let table: Map<String, Value> = serde_json::from_str(&raw)
@@ -319,7 +335,7 @@ impl Calls {
         )
     }
 
-    fn plan_with(
+    pub(crate) fn plan_with(
         &self,
         session: Format,
         model: &str,

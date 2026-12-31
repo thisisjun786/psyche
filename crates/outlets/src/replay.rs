@@ -294,15 +294,33 @@ fn continues(tools: &[Tool], name: &str) -> bool {
     })
 }
 
-/// A child's result, and the session that a later call can continue.
-fn settled(end: &ChildSettled, child: Option<&&str>) -> String {
-    match child {
-        Some(child) if end.how != ChildHow::Unknown => {
-            let gap = if end.result.is_empty() { "" } else { "\n\n" };
-            format!("{}{gap}[child session: {child}]", end.result)
+/// How a child started, as far as its result has to say it.
+#[derive(Default)]
+struct Started<'a> {
+    /// Set if a later call can continue it.
+    session: Option<&'a str>,
+    fallback: Option<&'a str>,
+}
+
+/// A child's result, the model it did not get and the session that a later
+/// call can continue.
+fn settled(end: &ChildSettled, start: Option<&Started>) -> String {
+    let mut text = end.result.clone();
+    let mut add = |line: String| {
+        if !text.is_empty() {
+            text.push_str("\n\n");
         }
-        _ => end.result.clone(),
+        text.push_str(&line);
+    };
+    if let Some(why) = start.and_then(|start| start.fallback) {
+        add(format!("[model fallback: {why}]"));
     }
+    if let Some(child) = start.and_then(|start| start.session)
+        && end.how != ChildHow::Unknown
+    {
+        add(format!("[child session: {child}]"));
+    }
+    text
 }
 
 fn conversation(
@@ -379,11 +397,15 @@ fn conversation(
                     .iter()
                     .find_map(|(id, tool)| (*id == &start.call_id).then_some(tool))
                     .or_else(|| deferred.get(&start.call_id));
-                if tool.is_some_and(|tool| continues(tools, tool)) {
-                    children.insert(start.call_id.as_str(), start.child.name.as_str());
-                } else {
-                    children.remove(start.call_id.as_str());
-                }
+                let named = tool.is_some_and(|tool| continues(tools, tool));
+                let fallback = start.route.as_ref().and_then(|r| r.fallback.as_deref());
+                children.insert(
+                    start.call_id.as_str(),
+                    Started {
+                        session: named.then_some(start.child.name.as_str()),
+                        fallback,
+                    },
+                );
             }
             Entry::Answer { answer, .. } if complete(answer) => {
                 if !pending.is_empty() {

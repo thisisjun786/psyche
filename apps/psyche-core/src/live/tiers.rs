@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Bind one session to explicit foreground and background model routes.
-use super::*;
+use super::{routes::Routes, *};
 use crate::calls::{self, Endpoint, Plan, Route};
 use crate::windows::Windows;
 use psys_model::{
     budget::{Budget, Limits},
     judgment::ModelJudge,
 };
-use psys_outlets::{budget::Task, thinking::EFFORTS};
+use psys_outlets::budget::Task;
 use psys_runtime::{
     SummaryModel,
     drive::receipts::{FileReceipts, Recorded, Source},
@@ -32,17 +32,26 @@ pub(super) struct Tiers {
     pub budget: Arc<Budget>,
     plan: Plan,
     connections: Connections,
+    routes: Routes,
     receipts: Arc<FileReceipts>,
 }
 
 /// One gateway for each distinct connection. Calls to it share its sockets.
-struct Connections {
+pub(super) struct Connections {
     /// `ICARUS_BASE_URL`, unless every call has its own endpoint.
     shared: Option<Gateway>,
     endpoints: Vec<(Endpoint, Gateway)>,
 }
 
 impl Connections {
+    #[cfg(test)]
+    pub fn none() -> Self {
+        Self {
+            shared: None,
+            endpoints: Vec::new(),
+        }
+    }
+
     fn open(plan: &Plan, affinity: &str) -> Result<Self, Failure> {
         // The connection explains which setting to change, without its value.
         let invalid = |error| {
@@ -76,6 +85,11 @@ impl Connections {
     }
 
     fn get(&self, endpoint: &Option<Endpoint>) -> &Gateway {
+        self.find(endpoint)
+            .expect("every planned connection is open")
+    }
+
+    pub fn find(&self, endpoint: &Option<Endpoint>) -> Option<&Gateway> {
         match endpoint {
             None => self.shared.as_ref(),
             Some(endpoint) => self
@@ -83,7 +97,6 @@ impl Connections {
                 .iter()
                 .find_map(|(known, gateway)| (known == endpoint).then_some(gateway)),
         }
-        .expect("every planned connection is open")
     }
 }
 
@@ -152,32 +165,30 @@ impl Tiers {
             budget: Arc::new(budget),
             plan,
             connections,
+            routes: Routes::new(affinity),
             receipts: Arc::new(FileReceipts::at(dir)),
         })
     }
 
-    /// A worker keeps the session's connection. It may use the session's
-    /// model or one the host configured there, so a model cannot choose what
-    /// the account pays for. Anything else falls back to the parent's.
-    pub fn worker_model(&self) -> Arc<psys_runtime::ChildModel> {
-        let allowed: Vec<String> = self.plan.chat_models().map(str::to_owned).collect();
-        let check = self.plan.checker();
-        Arc::new(move |parent, worker| {
-            let model = worker.model.as_ref().unwrap_or(&parent.model);
-            if model != &parent.model && !allowed.contains(model) {
-                return None;
-            }
-            let (effort, thinking) = match &worker.effort {
-                Some(effort) if EFFORTS.contains(&effort.as_str()) => (effort.clone(), None),
-                _ => (parent.effort.clone(), parent.thinking.clone()),
-            };
-            check(model, &effort, thinking.as_ref()).then(|| psys_runtime::WorkerModel {
-                format: parent.format,
-                model: model.clone(),
-                effort,
-                thinking,
-            })
-        })
+    /// A worker may use any connection that the host configured or that is
+    /// signed in on this computer. Anything else falls back to the parent's
+    /// with a reason.
+    pub fn worker_model(self: &Arc<Self>) -> Arc<psys_runtime::ChildModel> {
+        let tiers = self.clone();
+        Arc::new(move |parent, worker| tiers.routes.choose(&tiers.plan, parent, worker))
+    }
+
+    /// The recorded connection of a worker, charged to this session's budget,
+    /// with the context size of its model there.
+    pub fn worker_connection(
+        &self,
+        route: &psys_types::ChildRoute,
+        windows: Windows,
+    ) -> Result<(Arc<Gateway>, Option<u64>), &'static str> {
+        let (endpoint, gateway) = self.routes.connect(&self.plan, &self.connections, route)?;
+        let window = windows.through(endpoint.as_ref()).of(&route.model);
+        let gateway = gateway.metered(self.budget.clone(), Task::Foreground, &route.model);
+        Ok((Arc::new(gateway), window))
     }
 
     pub fn foreground(&self, model: &str) -> Arc<Gateway> {

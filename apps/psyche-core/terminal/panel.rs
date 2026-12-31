@@ -102,13 +102,21 @@ fn about(s: &Session, folder: &str, files: &Files, cols: usize) -> Vec<Line> {
     rows
 }
 
-/// The row of one worker. A long name gives way to its state.
-fn named(worker: &Worker, mark: Line, state: &Line, end: &Line, cols: usize) -> Line {
+/// The row of one worker, and whether its model found room there. A long name
+/// gives way to its state, and the model to both.
+fn named(worker: &Worker, mark: Line, state: &Line, end: &Line, cols: usize) -> (Line, bool) {
     let room = cols.saturating_sub(mark.width() + state.width() + end.width() + 1);
+    let name = Line::new(Ink::Text, &worker.name);
+    let model = worker.model.as_ref().map(|model| {
+        let model = format!(" \u{b7} {model}");
+        name.clone().with(Ink::Muted, model)
+    });
+    let full = model.filter(|line| line.width() <= room);
+    let fits = full.is_some();
     let mut line = mark;
-    line.append(&Line::new(Ink::Text, &worker.name).shorten(room));
+    line.append(&full.unwrap_or_else(|| name.shorten(room)));
     line.append(state);
-    ends(&line, end, cols)
+    (ends(&line, end, cols), fits)
 }
 
 fn agents(s: &Session, cols: usize) -> Vec<Line> {
@@ -126,14 +134,13 @@ fn agents(s: &Session, cols: usize) -> Vec<Line> {
     for worker in s.workers.iter().filter(|worker| worker.running()) {
         let (mark, ink, state) = worker.state(s.now);
         let state = Line::new(ink, format!("  {state}"));
-        rows.push(named(
-            worker,
-            mark,
-            &state,
-            &muted(worker.elapsed(s.now)),
-            cols,
-        ));
-        rows.push(muted(format!("  {}", worker.task)).shorten(cols));
+        let (row, fits) = named(worker, mark, &state, &muted(worker.elapsed(s.now)), cols);
+        rows.push(row);
+        let below = match &worker.model {
+            Some(model) if !fits => format!("  {model} \u{b7} {}", worker.task),
+            _ => format!("  {}", worker.task),
+        };
+        rows.push(muted(below).shorten(cols));
     }
     // The last to end comes first.
     for worker in s.workers.iter().rev().filter(|worker| !worker.running()) {
@@ -141,7 +148,7 @@ fn agents(s: &Session, cols: usize) -> Vec<Line> {
         let id = worker.id.as_ref().map(|id| format!("{id} "));
         let end = muted(id.unwrap_or_default() + &worker.elapsed(s.now));
         let state = Line::new(Ink::Muted, " \u{b7} ").with(ink, state);
-        rows.push(named(worker, mark, &state, &end, cols));
+        rows.push(named(worker, mark, &state, &end, cols).0);
     }
     rows
 }

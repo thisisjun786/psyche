@@ -230,15 +230,17 @@ impl Driver {
             request.effort.clone_from(&profile.effort);
             request.thinking.clone_from(&profile.thinking);
             request.max_output = profile.max_output.unwrap_or(request.max_output);
-            if let Some(separate) = route.separate {
+            // Without a format of its own the route is the parent's connection.
+            let home = self.app.link.as_ref().map(|link| link.home);
+            if let Some(separate) = route.separate.or(home) {
                 format = separate;
                 unbind(&mut request.messages);
             }
             let window = self.app.parts.context_window.or(route.window);
             (route.model.clone(), window)
         } else {
-            let window = self.app.parts.window(&request.model);
-            (self.app.parts.model.clone(), window)
+            let window = self.app.window(&request.model);
+            (self.app.model().clone(), window)
         };
         compact::fit_output(window, used, &mut request);
         let mut send = Attempt {
@@ -349,7 +351,10 @@ impl Driver {
         // Only a provider outage on a separate summary route can be deferred.
         // Failed local protection must never trigger a foreground retry.
         let summary_outage = self.summary.is_some() && self.app.parts.summary_model.is_some();
-        if (matches!(report.error, Some(ModelError::Fatal(_))) && !summary_outage)
+        // Another connection's outage ends only the child that uses it.
+        if self.app.link.is_some() && self.summary.is_none() && report.error.is_some() {
+            self.trouble = report.diagnostic.as_ref().map(|d| d.text);
+        } else if (matches!(report.error, Some(ModelError::Fatal(_))) && !summary_outage)
             || (matches!(report.error, Some(ModelError::Later { .. }))
                 && report.answer.end.is_none()
                 && !matches!(self.summary, Some(compact::Summary::Automatic(_)))

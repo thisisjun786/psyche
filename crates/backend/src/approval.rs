@@ -17,7 +17,7 @@ use psys_types::{Act, At, Call, Kind, Owner, RunId, SessionKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, sync::Arc};
-use tokio::sync::broadcast;
+use tokio::sync::{Mutex, broadcast};
 
 const CARDS: &str = "approval/card/";
 const OPEN: &str = "approval/open/";
@@ -306,6 +306,9 @@ pub struct Relay {
     store: Arc<dyn Store>,
     approvers: Box<dyn Approvers>,
     events: broadcast::Sender<News>,
+    /// Held from a commit until its events are out, so that surfaces hear of
+    /// changes in the order in which they were saved.
+    turn: Mutex<()>,
 }
 
 impl Relay {
@@ -315,6 +318,7 @@ impl Relay {
             store,
             approvers,
             events: broadcast::Sender::new(BACKLOG),
+            turn: Mutex::default(),
         }
     }
 
@@ -402,6 +406,7 @@ impl Relay {
             }
         }
         let open = old.filter(|old| old.ending.is_none());
+        let _turn = self.turn.lock().await;
         self.save(version, open.is_some(), &card).await?;
         if let Some(old) = open.filter(|old| old.question.revision < question.revision) {
             self.resolved(&old, Ending::Superseded);
@@ -462,6 +467,7 @@ impl Relay {
         let was_open = card.ending.is_none();
         card.ending = Some(ending);
         card.changed_ms = now.0;
+        let _turn = self.turn.lock().await;
         self.save(version, was_open, &card).await?;
         self.resolved(&card, ending);
         Ok(card)

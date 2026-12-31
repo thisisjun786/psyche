@@ -3,11 +3,19 @@
 use psys_backend::{
     Error,
     approval::{Ending, Event, Missed, Question, Relay, SurfaceKeys, Vote},
-    store::FileStore,
+    store::{Change, FileStore, Row, Store},
 };
+use psys_outlets::BoxFuture;
 use psys_permission::{Decision, Gate, Rules};
 use psys_types::{Act, At, Call, Kind, Owner, RunId, SessionKey};
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 const NOW: At = At(1_000);
 const LATER: At = At(61_000);
@@ -40,12 +48,16 @@ fn question(call: &Call) -> Question {
 }
 
 fn relay(dir: &Path) -> Relay {
+    relay_over(Arc::new(FileStore::open(dir).unwrap()))
+}
+
+fn relay_over(store: Arc<dyn Store>) -> Relay {
     let mut keys = SurfaceKeys::default();
     keys.add("terminal", "mara", TERMINAL.into()).unwrap();
     keys.add("phone", "mara", PHONE.into()).unwrap();
     keys.add("office", "oskar", OTHERS.into()).unwrap();
     assert!(keys.add("weak", "mara", vec![1; 8]).is_err());
-    Relay::new(Arc::new(FileStore::open(dir).unwrap()), Box::new(keys))
+    Relay::new(store, Box::new(keys))
 }
 
 /// Payments ask. Everything else is ordinary work.
@@ -300,4 +312,53 @@ async fn a_surface_that_falls_behind_is_told_so() {
     let mut call = payment(1, "A");
     call.act.id = 5;
     assert_eq!(relay.card(&question(&call).card_id()).await, Ok(None));
+}
+
+/// A store whose first reply takes longer than the later ones.
+struct Distant(FileStore, AtomicBool);
+impl Store for Distant {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Row>, Error>> {
+        self.0.get(key)
+    }
+    fn scan<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<(String, Row)>, Error>> {
+        self.0.scan(prefix)
+    }
+    fn commit(&self, changes: Vec<Change>) -> BoxFuture<'_, Result<(), Error>> {
+        Box::pin(async move {
+            self.0.commit(changes).await?;
+            if !self.1.swap(true, Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            Ok(())
+        })
+    }
+    fn durable(&self) -> bool {
+        self.0.durable()
+    }
+}
+
+#[tokio::test]
+async fn a_surface_hears_of_changes_in_the_order_they_were_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = FileStore::open(dir.path()).unwrap();
+    let relay = relay_over(Arc::new(Distant(store, AtomicBool::new(false))));
+    let mut phone = relay.subscribe("harbour", "mara").await.unwrap();
+    let (older, newer) = (question(&payment(1, "A")), question(&payment(2, "B")));
+    let (first, second) = tokio::join!(relay.ask(&older, NOW), relay.ask(&newer, NOW));
+    first.unwrap();
+    let newest = second.unwrap();
+
+    let mut shown = None;
+    for _ in 0..3 {
+        match phone.next().await.unwrap().unwrap() {
+            Event::Asked(card) => shown = Some(*card),
+            Event::Resolved { revision, .. } => {
+                assert_eq!(
+                    shown.take().map(|card| card.question.revision),
+                    Some(revision)
+                );
+            }
+        }
+    }
+    assert_eq!(shown, Some(newest));
 }

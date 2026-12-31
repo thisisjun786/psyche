@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
+use psys_outlets::outlets::{Cx, Plug, PlugError, Plugs, Shortening, ShorteningIn};
 use psys_runtime::Live;
 use std::{collections::VecDeque, sync::Mutex};
 
@@ -687,5 +688,102 @@ async fn retention_advice_cannot_drop_the_hosts_outstanding_review() {
         let sent = script.sent.lock().unwrap();
         let replay = body(sent.last().unwrap());
         assert!(replay.contains("Get the other review") && replay.contains("Only one reply"));
+    }
+}
+
+/// Gives one lasting fact and one note that can never fit.
+struct Lasting(AtomicUsize);
+
+impl Plug<Shortening> for Lasting {
+    fn name(&self) -> &str {
+        "memory"
+    }
+    fn at<'a>(
+        &'a self,
+        _: &'a ShorteningIn,
+        _: &'a Cx,
+    ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+        Box::pin(async {
+            self.0.fetch_add(1, SeqCst);
+            let note = |text: String| Note {
+                text,
+                from: vec![],
+                seen: Seen::ModelOnly,
+            };
+            Ok(vec![note("z".repeat(20_000)), note(FACT.into())])
+        })
+    }
+}
+
+const FACT: &str = "The person deploys on Fridays only.";
+
+#[tokio::test]
+async fn facts_and_open_work_stand_once_beside_each_summary_within_a_limit() {
+    use psys_runtime::{advice::Unfinished, host::dispatch::Dispatcher};
+    for format in FORMATS {
+        let dir = tempfile::tempdir().unwrap();
+        let steps = [
+            Batch("one"),
+            Text("handoff A"),
+            Batch("two"),
+            Text("handoff B"),
+            Text("finished"),
+        ];
+        let (mut parts, script, _) = fixture(
+            &dir.path().join("chat"),
+            Scenario {
+                format,
+                steps: Mutex::new(steps.into()),
+                sent: Mutex::default(),
+                entered: Notify::new(),
+                release: Notify::new(),
+            },
+            false,
+        );
+        parts.context_window = WINDOW;
+        parts.plugs = Dispatcher::new(Plugs {
+            shortening: vec![Box::new(Lasting(AtomicUsize::new(0)))],
+            ..Default::default()
+        })
+        .unwrap();
+        let asked = AtomicUsize::new(0);
+        parts.unfinished = Some(Arc::new(move |_| {
+            let task = |obligation: &str| Unfinished {
+                obligation: obligation.into(),
+                evidence: "e".repeat(5_000),
+                from: vec![],
+            };
+            // The second table is done before the second cut.
+            let mut work = vec![task("Migrate the first table")];
+            if asked.fetch_add(1, SeqCst) == 0 {
+                work.push(task("Migrate the second table"));
+            }
+            work.extend((0..40).map(|_| task(&"o".repeat(700))));
+            (100_000, work)
+        }));
+        let mut settings = opening("read");
+        settings.format = format;
+        let live = Icarus::new(parts)
+            .open(
+                key(),
+                settings,
+                How::Create,
+                Some((GOAL.repeat(340), Delivery::Immediate)),
+            )
+            .await
+            .unwrap();
+        finish(live, 2).await;
+        let sent = script.sent.lock().unwrap();
+        let [first, second] = [body(&sent[2]), body(&sent[4])];
+        for request in [first, second] {
+            assert_eq!(request.matches(FACT).count(), 1);
+            assert_eq!(request.matches("Migrate the first table").count(), 1);
+            assert_eq!(request.matches("more unfinished items").count(), 1);
+            assert!(!request.contains("zzz"));
+            // An eighth of this small window, whatever the host offers.
+            assert!(request.matches('e').count() < 2_000);
+        }
+        // The first cut already had no room for the second task.
+        assert!(!second.contains("Migrate the second table"));
     }
 }

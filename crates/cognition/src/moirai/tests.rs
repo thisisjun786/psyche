@@ -7,7 +7,10 @@ use psys_outlets::{
         Claim, Claimed, Commit, Committed, Proposal, Record, RecordReader, Refusal, Step, StepKey,
         Unsure,
     },
-    outlets::{Cx, Heard, HeardIn, Note, Opening, OpeningIn, Plug, Seen, SourceRef},
+    outlets::{
+        Cx, Heard, HeardIn, Note, Opening, OpeningIn, Plug, Seen, Shortening, ShorteningIn,
+        SourceRef,
+    },
     past::{By, Line, Past, Stretch, What},
     run::{Asked, Private, Runs, Todo, Worker},
     seat_test::{self, Bench, block},
@@ -522,6 +525,31 @@ fn opening_and_heard_share_the_retained_notes() {
     silent(&replay, &owner, &cx);
     replay.restore(&owner, "session", &[]);
     assert_eq!(opening(&replay, &owner, &cx), retained[..1]);
+}
+
+#[test]
+fn a_cut_offers_the_standing_facts_again_until_they_are_withdrawn() {
+    let db = Scratch::new();
+    let (_, owner, _) = verified(db.seat.clone());
+    let recall = Recall::new(db.seat.clone());
+    let cx = context();
+    let opened = opening(&recall, &owner, &cx);
+    let topical = heard(&recall, &owner, &cx);
+    let input = ShorteningIn {
+        owner: owner.clone(),
+        session: "session".into(),
+    };
+    let cut = || block(Plug::<Shortening>::at(&recall, &input, &cx)).unwrap();
+    for _ in 0..2 {
+        // The passing fact stays out, however often the history is cut.
+        let kept = cut();
+        assert_eq!(kept, opened);
+        // The host passes on what stands beside the summary.
+        recall.restore(&owner, "session", &kept);
+        assert_eq!(heard(&recall, &owner, &cx), topical);
+    }
+    db.withdraw("a");
+    assert!(cut().is_empty());
 }
 
 #[test]

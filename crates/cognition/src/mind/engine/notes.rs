@@ -17,7 +17,7 @@ use psys_outlets::{
     commit::{RecordReader, Unsure},
     outlets::{
         Answer, Cx, Ended, EndedIn, Heard, HeardIn, Look, Note, Opening, OpeningIn, Outlet, Plug,
-        PlugError, Seen, SourceRef,
+        PlugError, Seen, Shortening, ShorteningIn, SourceRef,
     },
 };
 use std::{
@@ -124,11 +124,13 @@ impl Engine {
 
     // The two note formats share one outlet, time limit and character budget.
     // Select editable facts first so a long search result cannot hide their IDs.
-    async fn live_notes(&self, input: Request<'_>, cx: &Cx) -> Result<Vec<Note>, PlugError> {
-        let limit = match input {
-            Request::Opening(..) => self.recall_chars.min(Self::OPENING_CHARS),
-            Request::Heard(_) => self.recall_chars,
-        };
+    async fn live_notes(
+        &self,
+        input: Request<'_>,
+        cx: &Cx,
+        limit: usize,
+    ) -> Result<Vec<Note>, PlugError> {
+        let limit = limit.min(self.recall_chars);
         let Some(facts) = &self.short_facts else {
             return self.notes(input, cx, limit, vec![], &[]).await;
         };
@@ -624,7 +626,36 @@ impl Plug<Opening> for Engine {
         input: &'a OpeningIn,
         cx: &'a Cx,
     ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
-        Box::pin(self.live_notes(Request::Opening(input, moment(cx.now)), cx))
+        Box::pin(self.live_notes(
+            Request::Opening(input, moment(cx.now)),
+            cx,
+            Self::OPENING_CHARS,
+        ))
+    }
+}
+
+/// The request loses its earlier notes at a cut. Choose the lasting memories
+/// again, as at an opening but shorter, from what stands now.
+impl Plug<Shortening> for Engine {
+    fn name(&self) -> &str {
+        crate::moirai::SHORTENING
+    }
+
+    fn at<'a>(
+        &'a self,
+        input: &'a ShorteningIn,
+        cx: &'a Cx,
+    ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+        Box::pin(async move {
+            self.restore(&input.owner, &input.session, &[]);
+            let input = OpeningIn {
+                owner: input.owner.clone(),
+                session: input.session.clone(),
+            };
+            let request = Request::Opening(&input, moment(cx.now));
+            self.live_notes(request, cx, crate::moirai::KEPT_CHARS)
+                .await
+        })
     }
 }
 
@@ -638,7 +669,7 @@ impl Plug<Heard> for Engine {
         input: &'a HeardIn,
         cx: &'a Cx,
     ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
-        Box::pin(self.live_notes(Request::Heard(input), cx))
+        Box::pin(self.live_notes(Request::Heard(input), cx, self.recall_chars))
     }
 }
 

@@ -257,6 +257,8 @@ models count as 272,000 tokens, since longer requests cost more, and every model
 of a Claude subscription as 200,000. Set `PSYCHE_CONTEXT_WINDOW` to the total
 size in tokens for any other model or to replace a known size. Without either,
 Psyche shortens only after the provider rejects a request for length.
+Lasting memories and the character's day are chosen again at each cut and kept
+word for word beside the summary, within a fixed size.
 With a known size, a long conversation also lowers the output limit when the
 remaining window cannot hold it. See [Output limit](#output-limit).
 
@@ -826,7 +828,8 @@ village. The original example runs independently of your conversations.
 
 On a new session, `cradle.today` can describe the character's day. After
 your words, `cradle.heard` can add news whose sources have not already
-been shared in this owner's conversations. Delegated tasks receive no
+been shared in this owner's conversations, under a shorter notice than the
+opening note. Delegated tasks receive no
 village notes and their journals do not count as delivery. These private model notes are
 appended to the journal. Reopening preserves the recorded prefix and
 does not add another opening note. A new session without a plan leaves

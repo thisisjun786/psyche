@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::compact::fold::{Fold, Step};
 use crate::compact::{
-    Budget, Error, Reduction, RetentionScore, Trigger, Unfinished, plan, retain_unfinished,
+    Budget, Error, Reduction, RetentionScore, Trigger, Unfinished, keep_unfinished, plan,
+    retain_unfinished,
 };
 use psys_types::*;
 
@@ -193,4 +194,29 @@ fn rebuilding_after_withdrawal_keeps_only_independent_obligations() {
     assert_eq!(clean.notes.len(), 1);
     assert!(clean.notes[0].text.contains("Notify the coordinator"));
     assert!(clean.notes[0].text.contains("Journal message 12"));
+}
+
+#[test]
+fn a_long_list_is_counted_and_never_fails_the_cut() {
+    let task = |n: usize| Unfinished {
+        obligation: format!("task {n}"),
+        evidence: String::new(),
+        from: vec![source()],
+    };
+    for (room, chars, kept) in [
+        (1_000, 1_000, 5),
+        (1_000, 100, 2),
+        (20, 1_000, 1),
+        (0, 0, 0),
+    ] {
+        let mut r = finish(reduce(&history()));
+        keep_unfinished(&mut r, (0..5).map(task).collect(), room, chars);
+        let sourced = r.notes.iter().filter(|n| n.from == [source()]).count();
+        assert_eq!(sourced, kept, "{room} {chars}");
+        assert_eq!(r.notes.len(), kept + usize::from(kept < 5));
+        if kept < 5 {
+            let last = &r.notes.last().unwrap().text;
+            assert!(last.starts_with(&format!("{} more", 5 - kept)), "{last}");
+        }
+    }
 }

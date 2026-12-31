@@ -100,19 +100,27 @@ fn sources(prefix: &[Item]) -> Vec<SourceRef> {
 impl Driver {
     // Every cut replaces prior notes, including a local extract after a
     // refused recovery. Ask the host for still-open work at the final frontier.
-    fn preserve_work(&self, summary: &mut Shortened) -> Result<(), Error> {
-        if !self.app.child
-            && let Some(outstanding) = &self.app.parts.unfinished
-        {
-            let (room, tasks) = outstanding(self.advice_context()?);
-            crate::compact::retain_unfinished(summary, tasks, room, |note| {
-                (note.text.len() as u64).div_ceil(4) + 8
-            })
-            .map_err(|_| {
-                Error::Invalid("invalid unfinished work or insufficient retention budget")
-            })?;
-        }
+    // What does not fit is counted, never a reason to end the session.
+    fn preserve_work(&self, summary: &mut Shortened, chars: usize) -> Result<(), Error> {
+        let (room, work) = self.open_work()?;
+        crate::compact::keep_unfinished(summary, work, room, chars);
         Ok(())
+    }
+
+    /// Characters that verbatim notes may take beside a summary. They never
+    /// use up what the cut just freed.
+    fn beside_summary(&self, overflow: bool) -> Result<usize, Error> {
+        let items = self.session.items()?;
+        let opened = super::delegation::settings(items)?;
+        let model = super::opening::current(opened, items).model;
+        Ok(match self.app.parts.window(&model) {
+            Some(window) => usize::try_from(window / 8)
+                .unwrap_or(usize::MAX)
+                .min(crate::host::session::BESIDE_SUMMARY),
+            // The window is unknown and was just exceeded.
+            None if overflow => crate::host::session::BESIDE_SUMMARY / 4,
+            None => crate::host::session::BESIDE_SUMMARY,
+        })
     }
 
     pub(super) async fn shorten(&mut self, words: String) -> Result<(), Error> {
@@ -129,8 +137,9 @@ impl Driver {
             anchors: anchors(items),
             reason: "requested".into(),
         };
-        self.preserve_work(&mut summary)?;
-        self.outlets().shorten(summary).await?;
+        let chars = self.beside_summary(false)?;
+        self.preserve_work(&mut summary, chars / 2)?;
+        self.outlets().shorten_with(summary, vec![], chars).await?;
         Ok(())
     }
 
@@ -411,16 +420,14 @@ impl Driver {
             shortened.summary.push('\n');
             shortened.summary.push_str(&extract(&request.messages));
         }
-        if let Err(error) = self.preserve_work(&mut shortened) {
-            self.receipt(&mut report).await?;
-            return Err(error);
-        }
+        let chars = self.beside_summary(overflow)?;
+        self.preserve_work(&mut shortened, chars / 2)?;
         let batch = report
             .receipt
             .into_iter()
             .map(|r| Entry::Used(Box::new(r)))
             .collect();
-        match self.outlets().shorten_with(shortened, batch).await {
+        match self.outlets().shorten_with(shortened, batch, chars).await {
             Err(crate::host::session::Error::Cancelled) if self.stop.token.is_cancelled() => {
                 return Ok(());
             }

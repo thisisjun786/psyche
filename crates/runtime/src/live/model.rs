@@ -412,9 +412,16 @@ impl Driver {
             entries.push(reminder);
             Input::Called { attempt, kinds }
         } else {
-            self.hold_answer().await?;
-            self.answer = Some(report.text);
-            Input::Answered { attempt }
+            let held = self.hold_open_work(attempt, &report.text).await?;
+            if held.is_empty() {
+                self.hold_answer().await?;
+                self.answer = Some(report.text);
+                Input::Answered { attempt }
+            } else {
+                // Continues the run in the same way.
+                entries.extend(held);
+                Input::Called { attempt, kinds }
+            }
         };
         let first = self.run.acts.len();
         self.transition(event, entries).await?;

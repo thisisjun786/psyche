@@ -79,6 +79,18 @@ it when fewer than four turns remain or the grant lacks a running tool. Set
 `verify` only when those tools need no further approval. Both notes are
 recorded and appended, so earlier request bytes stay the same.
 
+Set `parts.unfinished` to list the work that is still open. A finished answer
+then continues the run with a reminder of up to five items, at most twice per
+run. The second time needs a successful call since the first. The answer
+stands at once when it asks or waits for the person, after a refused call,
+after three rounds of nothing but failures and when fewer than four turns
+remain. New words, a pending approval and a stop always come first. No call is
+blocked. While work is open, the journal records why the run rests in a line
+such as `rest question`. The other reasons are `waiting`, `approval`,
+`refusal`, `interrupted`, `repeated-failure`, `no-progress`, `limit` and
+`failed`. Without `parts.unfinished` nothing changes. Give sources only with
+`parts.seat`, which checks them for withdrawal. Psyche Core supplies no list yet.
+
 The parent syncs the child key before launch. Several children can run
 together. Each records its end before the parent delivers the result once.
 Reopening uses the recorded key. An inaccessible child yields `Unknown`.
@@ -221,7 +233,13 @@ of that request until it fits with 4,096 tokens to spare. It keeps at least
 4,096 tokens beyond a thinking budget. With less room it sends the original
 limit and waits for a length refusal. The recorded limit never changes.
 The [planner](src/compact/README.md) keeps up to 20,000 recent tokens or
-half the remaining budget, plus protected exchanges. A cut can fall between
+half the remaining budget, plus protected exchanges. Open work and then the
+notes of the `shortening` plugs stand word for word beside the summary, in at
+most 16,000 characters or an eighth of the window's tokens. Half of that is for
+open work, and items that do not fit are counted. Without a known window, a cut
+after a length refusal allows 4,000. Each cut asks again and replaces the
+earlier notes. Withdrawn notes, repeated ones and ones that do not fit whole
+are left out. A cut can fall between
 whole call batches during a single task.
 
 With neither, the driver waits for a length refusal. Recovery summarizes the last

@@ -157,6 +157,20 @@ fn failures(errors: Vec<Failure>) -> Vec<Entry> {
         .collect()
 }
 
+/// The notes beside the latest summary. No plug name was recorded for them,
+/// so theirs is empty.
+fn summary_notes(items: &[Item], gone: &Gone) -> Notes {
+    let latest = items.iter().rev().find_map(|i| match &i.event {
+        Entry::Shortened(s) => Some(&s.notes),
+        _ => None,
+    });
+    let notes = latest.into_iter().flatten();
+    notes
+        .filter(|note| survives(&note.from, gone))
+        .map(|note| (String::new(), note.clone()))
+        .collect()
+}
+
 fn live_notes(items: &[Item], gone: &Gone) -> Notes {
     let cut = items
         .iter()
@@ -176,6 +190,35 @@ fn live_notes(items: &[Item], gone: &Gone) -> Notes {
             _ => None,
         })
         .collect()
+}
+
+/// The most characters that verbatim notes take beside a summary.
+pub(crate) const BESIDE_SUMMARY: usize = 16_000;
+
+/// Keep what the plugs give beside a summary, in their order. The plugs are
+/// asked afresh at each cut and the notes of an earlier summary are replaced,
+/// so nothing piles up. A note stays whole or is left out, because its sources
+/// cover all of it. A withdrawn one is left out, and so is one that the
+/// summary or the messages after the cut already show.
+fn promote(summary: &mut Shortened, offered: Notes, items: &[Item], chars: usize) {
+    let gone = known(items);
+    let size = |note: &Note| note.text.chars().count();
+    let mut left = chars.saturating_sub(summary.notes.iter().map(size).sum());
+    for (_, note) in offered {
+        let shown = summary.notes.contains(&note)
+            || items
+                .iter()
+                .rev()
+                .take_while(|item| item.seq > summary.cut)
+                .any(|item| matches!(&item.event, Entry::Note(_, old) if *old == note));
+        if shown || !survives(&note.from, &gone) || note.text.trim().is_empty() {
+            continue;
+        }
+        if let Some(rest) = left.checked_sub(size(&note)) {
+            left = rest;
+            summary.notes.push(note);
+        }
+    }
 }
 
 fn add_notes(batch: &mut Vec<Entry>, notes: Notes) {
@@ -332,8 +375,12 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
             };
             view
         } else if track {
+            let mut notes = summary_notes(&items, &gone);
+            let summary_len = notes.len();
+            notes.extend(live_notes(&items, &gone));
             Retained {
-                notes: live_notes(&items, &gone),
+                notes,
+                summary_len,
                 ..Default::default()
             }
         } else {
@@ -349,7 +396,7 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
             let key = track.then(|| self.session.key().clone());
             let reset = || {
                 if let Some(key) = &key {
-                    restore(key, retained.deliveries());
+                    restore(key, &retained.notes);
                 }
             };
             reset();
@@ -452,7 +499,7 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
         let recorded = self.session.record_batch(batch).await?;
         if track {
             retained.notes.extend(live_notes(&recorded, &gone));
-            restore(self.session.key(), retained.deliveries());
+            restore(self.session.key(), &retained.notes);
         }
         Ok(Placement::Recorded)
     }
@@ -516,13 +563,14 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
     }
 
     pub async fn shorten(&mut self, summary: Shortened) -> Result<(), Error> {
-        self.shorten_with(summary, Vec::new()).await
+        self.shorten_with(summary, Vec::new(), BESIDE_SUMMARY).await
     }
 
     pub(crate) async fn shorten_with(
         &mut self,
         mut summary: Shortened,
         mut batch: Vec<Entry>,
+        chars: usize,
     ) -> Result<(), Error> {
         if self.parent()?.is_some() {
             summary.notes.clear();
@@ -533,9 +581,7 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
                 .shortening(ShorteningIn { owner, session }, self.cancel)
                 .await;
             batch.extend(failures(report.failures));
-            summary
-                .notes
-                .extend(report.value.into_iter().map(|(_, n)| n));
+            promote(&mut summary, report.value, self.session.items()?, chars);
         }
         if self.cancel.is_cancelled() {
             self.session.record_batch(batch).await?;
@@ -901,7 +947,12 @@ mod selection_tests {
             cancel: &cancel,
         };
         let restore = |key: &SessionKey, notes: &[(String, Note)]| {
-            assert!(notes.iter().all(|(name, _)| name == "memory"));
+            // Notes beside the summary come without a plug name.
+            assert!(
+                notes
+                    .iter()
+                    .all(|(name, _)| name == "memory" || name.is_empty())
+            );
             memory.restore(key, notes)
         };
         let mut requests = vec![];
@@ -1214,6 +1265,102 @@ mod selection_tests {
             );
         }
         assert_eq!(host.session.items().unwrap().last().unwrap().event, pending);
+    }
+
+    struct Lasting(Vec<Note>);
+    impl Plug<Shortening> for Lasting {
+        fn name(&self) -> &str {
+            "lasting"
+        }
+        fn at<'a>(
+            &'a self,
+            _: &'a ShorteningIn,
+            _: &'a Cx,
+        ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+            Box::pin(async { Ok(self.0.clone()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn repeated_cuts_keep_each_standing_note_once_with_its_sources() {
+        let note = |text: &str, id: &str| Note {
+            text: text.into(),
+            from: vec![SourceRef {
+                id: id.into(),
+                revision: 1,
+            }],
+            seen: Seen::ModelOnly,
+        };
+        let long = "가".repeat(BESIDE_SUMMARY);
+        let [fact, gone, task] = [
+            note("fact", "record:1"),
+            note("gone", "record:2"),
+            note("open", "record:3"),
+        ];
+        let dispatcher = Dispatcher::new(Plugs {
+            shortening: vec![Box::new(Lasting(vec![
+                note(&long, "record:4"),
+                gone.clone(),
+                task.clone(),
+                fact.clone(),
+                fact.clone(),
+            ]))],
+            ..Default::default()
+        })
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = open(&dir.path().join("journal")).await;
+        let mut host = SessionOutlets {
+            session: &mut session,
+            plugs: &dispatcher,
+            cancel: &Cancel::default(),
+        };
+        let mut expected = vec![task.clone(), gone.clone(), fact.clone()];
+        for cut in 0..3 {
+            if cut == 1 {
+                let source = gone.from[0].clone();
+                let withdrawn = Entry::Withdrawn { source };
+                host.session.record(withdrawn).await.unwrap();
+                expected.retain(|n| *n != gone);
+            }
+            let seq = host.session.items().unwrap().last().unwrap().seq;
+            if cut == 2 {
+                // Still in the messages after the cut.
+                let shown = Entry::Note("memory".into(), fact.clone());
+                host.session.record(shown).await.unwrap();
+                expected.retain(|n| *n != fact);
+            }
+            host.shorten(Shortened {
+                cut: seq,
+                summary: "handoff".into(),
+                views: vec![],
+                from: vec![],
+                notes: vec![task.clone()],
+                anchors: Default::default(),
+                reason: "limit".into(),
+            })
+            .await
+            .unwrap();
+            let Entry::Shortened(s) = &host.session.items().unwrap().last().unwrap().event else {
+                panic!("expected a cut");
+            };
+            assert_eq!(s.notes, expected, "cut {cut}");
+        }
+        // A collector sees what stands beside the summary.
+        host.session.record(words(1)).await.unwrap();
+        let seen = Mutex::new(vec![]);
+        let accept = Pick(&|_| Ok(()), &|| true);
+        let placed = host
+            .place_with(MessageId(1), &accept, &|_, notes| {
+                *seen.lock().unwrap() = notes.to_vec();
+            })
+            .await
+            .unwrap();
+        assert_eq!(placed, Placement::Recorded);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [(String::new(), task), ("memory".into(), fact)]
+        );
     }
 
     #[tokio::test]

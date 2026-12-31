@@ -18,7 +18,7 @@ use psys_outlets::{
 mod drawing;
 mod notes;
 mod told;
-pub(crate) use notes::{HEARD, OPENING};
+pub(crate) use notes::{HEARD, KEPT_CHARS, OPENING, SHORTENING};
 pub use notes::{Recall, require};
 pub(crate) use told::replaced;
 pub use told::{FactPlace, Remember};

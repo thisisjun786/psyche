@@ -6,7 +6,8 @@ use psys_outlets::{
     At, BoxFuture, Owner,
     commit::{Commit, Proposal, Step},
     outlets::{
-        Cx, Heard, HeardIn, Note, Opening, OpeningIn, Plug, PlugError, Plugs, Required, SourceRef,
+        Cx, Heard, HeardIn, Note, Opening, OpeningIn, Plug, PlugError, Plugs, Required, Shortening,
+        ShorteningIn, SourceRef,
     },
     run::{Asked, CallProfile, Private, Todo, Worker, WorkerError},
 };
@@ -339,6 +340,15 @@ impl Talk {
     }
 }
 
+impl Talk {
+    async fn today(&self, cx: &Cx) -> Result<Vec<Note>, PlugError> {
+        let life = self.living.life().await.map_err(|e| PlugError(e.0))?;
+        let now = self.shift.there(cx.now);
+        let note = self.living.today(&life, now, &self.agent);
+        Ok(note.map(note::background).into_iter().collect())
+    }
+}
+
 impl Plug<Opening> for Talk {
     fn name(&self) -> &str {
         TODAY
@@ -348,13 +358,21 @@ impl Plug<Opening> for Talk {
         _: &'a OpeningIn,
         cx: &'a Cx,
     ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
-        Box::pin(async {
-            let life = self.living.life().await.map_err(|e| PlugError(e.0))?;
-            let note = self
-                .living
-                .today(&life, self.shift.there(cx.now), &self.agent);
-            Ok(note.map(note::background).into_iter().collect())
-        })
+        Box::pin(self.today(cx))
+    }
+}
+
+/// The day as it is at the cut replaces the one that the cut takes away.
+impl Plug<Shortening> for Talk {
+    fn name(&self) -> &str {
+        "cradle.shortening"
+    }
+    fn at<'a>(
+        &'a self,
+        _: &'a ShorteningIn,
+        cx: &'a Cx,
+    ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+        Box::pin(self.today(cx))
     }
 }
 

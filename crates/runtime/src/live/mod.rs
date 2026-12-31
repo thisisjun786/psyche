@@ -21,6 +21,7 @@ mod opening;
 mod publication;
 use psys_record::publication::Publication;
 mod replay;
+mod rest;
 mod risk;
 mod stream;
 pub(crate) use stream::visible;
@@ -157,6 +158,9 @@ impl SummaryModel {
 type KnownWindow = dyn Fn(&str) -> Option<u64> + Send + Sync;
 type Sessions = dyn Fn(&SessionKey) -> Result<Journal, StoreError> + Send + Sync;
 pub struct Parts {
+    /// Work that is still open. A finished answer continues the run at most
+    /// twice while some remains, and a shortened conversation keeps it beside
+    /// the summary. Asked on the session writer, so answer from memory.
     pub unfinished: Option<Arc<crate::advice::Outstanding>>,
     pub turn_observer: Option<Arc<dyn crate::advice::TurnObserver>>,
     pub advisor: Option<Arc<dyn crate::advice::Advisor>>,

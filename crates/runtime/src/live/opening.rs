@@ -302,6 +302,7 @@ impl Driver {
                 })
                 .unwrap_or_default(),
             purged: 0,
+            rest: None,
         };
         // Only a worker that exhausted its retries owes a probe. If a crash
         // left no failure count, recheck every declared worker. An inline

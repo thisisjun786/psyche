@@ -6,7 +6,7 @@ use psys_outlets::{
     commit::RecordReader,
     outlets::{
         Cx, Declaration, Ended, EndedIn, Heard, HeardIn, Look, Note, Opening, OpeningIn, Outlet,
-        Plug, PlugError, Plugs, Required, Seen, SourceRef,
+        Plug, PlugError, Plugs, Required, Seen, Shortening, ShorteningIn, SourceRef,
     },
 };
 use serde_json::{Value, json};
@@ -91,6 +91,9 @@ struct Session {
 
 pub(crate) const OPENING: &str = "moirai.opening";
 pub(crate) const HEARD: &str = "moirai.heard";
+pub(crate) const SHORTENING: &str = "moirai.shortening";
+/// The most characters of lasting memories kept beside a summary.
+pub(crate) const KEPT_CHARS: usize = 8_000;
 
 /// Declare the recall plugs already registered here: the run stops when one
 /// stays unavailable, and what it heard is recalled evidence. A lookup marks
@@ -463,6 +466,28 @@ impl Plug<Opening> for Recall {
         cx: &'a Cx,
     ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
         Box::pin(self.notes(&input.owner, &input.session, None, cx))
+    }
+}
+
+/// A cut takes the opening facts out of the request. Select the standing ones
+/// again from the records, so a corrected or withdrawn one does not return.
+impl Plug<Shortening> for Recall {
+    fn name(&self) -> &str {
+        SHORTENING
+    }
+
+    fn at<'a>(
+        &'a self,
+        input: &'a ShorteningIn,
+        cx: &'a Cx,
+    ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+        Box::pin(async move {
+            self.restore(&input.owner, &input.session, &[]);
+            Ok(self
+                .prepare(&input.owner, &input.session, None, cx, Some(KEPT_CHARS))
+                .await?
+                .map_or_else(Vec::new, |delivery| delivery.publish(cx)))
+        })
     }
 }
 

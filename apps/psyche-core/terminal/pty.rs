@@ -361,7 +361,7 @@ fn psyche_alone_starts_afresh_and_an_earlier_conversation_is_one_step_away() {
 
     // The same folder starts over and offers the earlier conversation.
     let (mut master, mut child, mut until) = open(&[]);
-    until("PSYCHE SYSTEM");
+    until("P   S   Y   C   H   E");
     until("Write a plum note");
     until(FRESH);
     master.write_all(b"Hello\r").unwrap();
@@ -369,7 +369,7 @@ fn psyche_alone_starts_afresh_and_an_earlier_conversation_is_one_step_away() {
     until("tokens   s1");
     master.write_all(b"/new\r").unwrap();
     // Still the same process and the same screen.
-    until("PSYCHE SYSTEM");
+    until("P   S   Y   C   H   E");
     until(FRESH);
     assert!(child.try_wait().unwrap().is_none());
     // F2 is the older one of the two.

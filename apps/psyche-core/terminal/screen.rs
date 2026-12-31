@@ -42,7 +42,7 @@ const SMALL: &[&str] = &[
     "⠀⠀⠀⣾⠀⠀⠀⠀⠀⠀⠀⠀⣷⠀⠀⠀",
     "⠀⠀⠀⠹⢦⣄⡀⠀⠀⢀⣠⡴⠏⠀⠀⠀",
 ];
-const TITLE: &str = "PSYCHE SYSTEM";
+const TITLE: &str = "P   S   Y   C   H   E";
 /// The cells left free on each side of the conversation and the status.
 const MARGIN: usize = 2;
 /// Rows below a centered composer that are enough for the menu.
@@ -849,7 +849,7 @@ mod tests {
 
     #[test]
     fn the_name_stands_alone_and_centered_below_the_mark() {
-        let title = Line::new(Ink::Mark, "PSYCHE SYSTEM");
+        let title = Line::new(Ink::Mark, "P   S   Y   C   H   E");
         for (cols, height, logo) in [
             (180, 36, LARGE),
             (100, 24, LARGE),
@@ -862,7 +862,7 @@ mod tests {
             assert!(frame.rows[mark + 1].left.is_empty());
             let name = &frame.rows[mark + 2];
             assert_eq!(name.left, title);
-            assert_eq!(name.x, (cols - 13) / 2);
+            assert_eq!(name.x, (cols - 21) / 2);
             // No slogan or greeting before the person speaks.
             assert!(frame.rows[mark + 3].left.is_empty());
             assert!(frame.rows[mark + 4].left.tint);

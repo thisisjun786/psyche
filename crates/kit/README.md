@@ -107,6 +107,9 @@ assembles them from the crates under `crates/` alone.
    optional role, folder, mode, tools, model and effort. The grant is the
    intersection with the parent's. `read_only` keeps only tools that `classify`
    as reads. A worker cannot start another one.
+   With `background` the parent works on meanwhile and each result reaches it as
+   a message. `hands::tools` adds `task_output` and `task_stop`, which also serve
+   commands in the background. Without them such a command is refused.
 3. Set `Parts::child_model` to follow model hints. Return `None` to keep the
    parent's settings. Without it, hints are recorded and ignored.
 4. Stop one worker with `Live::stop_child` and its session. Stopping the parent

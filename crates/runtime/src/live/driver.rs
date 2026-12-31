@@ -29,6 +29,7 @@ pub(super) struct Driver {
     pub(super) held: Option<Vec<Module>>,
     pub(super) workers: Option<Workers>,
     pub(super) children: child::Group,
+    pub(super) tasks: tasks::Tasks,
     pub(super) timeout: Duration,
     pub(super) cancel: Cancel,
     // Unlike a model attempt, this signal survives timeouts and ordinary cuts.
@@ -342,6 +343,10 @@ impl Driver {
                 );
             }
             self.stop_children().await?;
+            if self.app.child {
+                // Nobody could look after them once this session has ended.
+                self.stop_tasks().await?;
+            }
             // Leave the journal open for recovery. An Ended entry would
             // bypass launch reconciliation on the next child opening.
             if !self.children.unconfirmed.is_empty()
@@ -579,18 +584,21 @@ impl Driver {
         if let Some(workers) = &mut self.workers {
             workers.signal();
         }
+        self.tasks.signal();
         // A failed journal write may have committed. Never append to that
         // writer again. Reopening reconciles all outstanding launch receipts.
         if matches!(result, Err(Error::Store(_))) {
             if let Some(task) = self.flight.take() {
                 task.abort();
             }
+            self.tasks.abandon().await;
         } else {
             if !self.app.child
                 && let Some(worker) = self.app.health.exhausted()
             {
                 self.worker_progress(worker, false).await?;
             }
+            self.stop_tasks().await?;
             if self.cut().await? && self.active && self.deferred.is_none() {
                 self.session.note("parked").await?;
             }
@@ -643,6 +651,7 @@ impl Driver {
                         return Err(error);
                     }
                 },
+                (index,result)=self.tasks.next()=>{self.task_ended(index,result).await?;}
                 (act,result)=async{match &mut self.workers{Some(w)=>w.finished().await,None=>pending::<(Act,ActResult)>().await}}=>self.finished(act,result).await?,
                 attempt=async{match self.wake{Some((at,n))=>{sleep_until(at).await;n},None=>pending().await}}=>{
                     self.wake=None;

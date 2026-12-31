@@ -295,16 +295,33 @@ impl Product {
     /// Whether this product's agent opened the conversation. Both presets
     /// share one owner. Without instructions only the tools tell them apart.
     pub fn opened(&self, opening: &psys_types::Opening) -> bool {
-        let agent = self.definition(self.conduct(false), "");
-        let own = format!("You are {}, a {} agent.", agent.name, agent.product);
         let workspace = crate::hands::Reach::Workspace.tools();
-        opening.fixed.contains(&own)
+        self.introduced(&opening.fixed)
             || (self.coding
                 && !opening.fixed.contains("You are ")
                 && opening
                     .tools
                     .iter()
                     .any(|tool| tool.name == "shell" && workspace.contains(tool)))
+    }
+
+    /// Whether the instructions name this product's agent.
+    fn introduced(&self, fixed: &str) -> bool {
+        let conduct = self.conduct(false);
+        let agent = self.definition(conduct, "");
+        // One that talks is introduced without its product. Its goals and
+        // conversations of earlier releases use the longer form.
+        let talks = conduct == Conduct::Conversation
+            && !agent.name.trim().is_empty()
+            && ["You are", "Your character:"].iter().any(|start| {
+                let own = format!("{start} {}.", agent.name);
+                fixed.lines().any(|line| line == own)
+            });
+        talks
+            || fixed.contains(&format!(
+                "You are {}, a {} agent.",
+                agent.name, agent.product
+            ))
     }
 
     /// The approvals for a conversation, new or saved. One that another agent
@@ -711,6 +728,25 @@ mod tests {
         assert_eq!(product.conduct(true), Conduct::Conversation);
         product.agent.conduct = Some(Declared::Work);
         assert_eq!(product.conduct(false), Conduct::Work);
+    }
+
+    #[test]
+    fn a_saved_conversation_or_goal_is_recognized_by_its_own_agent_only() {
+        let tools = hands::tools(psys_tools::Access::Confined);
+        let (coding, talking) = (Product::from(None, Preset::Coding).unwrap(), companion());
+        for goal in [false, true] {
+            let fixed = |product: &Product| {
+                let conduct = product.conduct(goal);
+                product
+                    .definition(conduct, &product.manner(conduct, true, true))
+                    .compile_as(conduct, &names(&tools), "")
+                    .unwrap()
+            };
+            assert!(talking.introduced(&fixed(&talking)));
+            assert!(coding.introduced(&fixed(&coding)));
+            assert!(!coding.introduced(&fixed(&talking)));
+            assert!(!talking.introduced(&fixed(&coding)));
+        }
     }
 
     #[test]

@@ -80,9 +80,21 @@ pub enum Request {
         id: u64,
         after: u64,
     },
+    /// Summarize the earlier exchanges when the next message arrives.
+    Compact {
+        id: u64,
+        /// What the summary must keep.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        focus: String,
+    },
+    /// At least one of the two. A new model starts with its own default effort.
     ChangeModel {
         id: u64,
-        model: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        /// `default` leaves the choice to the model.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
     },
     Close {
         id: u64,
@@ -261,6 +273,7 @@ impl Request {
             | Self::History { id }
             | Self::Forget { id, .. }
             | Self::Shorten { id, .. }
+            | Self::Compact { id, .. }
             | Self::Close { id }
             | Self::SetMode { id, .. }
             | Self::Skills { id }
@@ -296,7 +309,13 @@ impl Request {
                 Self::Words { run, text, .. } => token(run) && !text.trim().is_empty(),
                 Self::TakeBack { message, .. } => token(message),
                 Self::Forget { seq, .. } => *seq != 0,
-                Self::ChangeModel { model, .. } => token(model),
+                Self::ChangeModel { model, effort, .. } => {
+                    (model.is_some() || effort.is_some())
+                        && [model, effort]
+                            .into_iter()
+                            .flatten()
+                            .all(|word| token(word))
+                }
                 Self::UseSkill { skill, text, .. } => {
                     token(skill) && text.as_ref().is_none_or(|text| !text.trim().is_empty())
                 }
@@ -348,6 +367,7 @@ impl Request {
                 | Self::Status { .. }
                 | Self::History { .. }
                 | Self::Shorten { .. }
+                | Self::Compact { .. }
                 | Self::Close { .. }
                 | Self::Replay { .. } => true,
             }
@@ -436,6 +456,15 @@ pub enum Event {
     },
     ModelChanged {
         id: u64,
+        #[serde(default)]
+        model: String,
+        /// Absent while the model decides.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+    },
+    /// The next message starts with a summary of the earlier ones.
+    CompactPlanned {
+        id: u64,
     },
     Text {
         run: String,
@@ -493,6 +522,12 @@ pub enum Event {
     Status {
         id: u64,
         run: Option<String>,
+        /// The settings of the next request, in the answer to `status`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        /// Absent while the model decides.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
     },
     History {
         id: u64,

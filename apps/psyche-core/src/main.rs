@@ -9,7 +9,7 @@ mod update;
 
 use psys::cli::{self, Command, Exit};
 use psys::config;
-use psys::program::{self, Failure};
+use psys::program::{self, Backend as _, Failure};
 use std::io::{self, IsTerminal, Write};
 use std::os::unix::process::CommandExt;
 use std::process::ExitCode;
@@ -57,23 +57,31 @@ fn with_sign_in(args: &[String]) -> Result<(), Failure> {
     Err(failed.into())
 }
 
-/// `psyche` alone in a terminal opens the full screen on this folder's last
-/// conversation. Returns the arguments of a plain chat if the screen is not
-/// installed.
-fn open_folder(app: &psys::live::App) -> Result<Vec<String>, Failure> {
-    let session: Vec<_> = app
-        .continues(&std::env::current_dir()?)?
-        .into_iter()
-        .flat_map(|id| ["--session".to_owned(), id])
-        .collect();
+/// Replace this process with the full screen, on a new conversation or on the
+/// given one. Returns if the screen is not installed.
+fn full_screen(app: &psys::live::App, session: Option<&str>) -> Result<(), Failure> {
+    connected()?;
+    app.ready(&std::env::current_dir()?)?;
     let screen = std::env::current_exe()?.with_file_name("psyche-terminal");
-    if screen.is_file() {
-        return Err(std::process::Command::new(screen)
-            .args(session)
-            .exec()
-            .into());
+    if !screen.is_file() {
+        return Ok(());
     }
-    Ok(["chat".to_owned()].into_iter().chain(session).collect())
+    let session = session.into_iter().flat_map(|id| ["--session", id]);
+    Err(std::process::Command::new(screen)
+        .args(session)
+        .exec()
+        .into())
+}
+
+/// The session that `resume` names in the usual directory.
+fn chosen(app: &psys::live::App, selector: Option<&str>) -> Result<String, Failure> {
+    let dir = config::home()
+        .map_err(|cause| Failure::new(Exit::Config, cause))?
+        .join("sessions");
+    let rows = app.list(&dir)?;
+    psys::listing::resolve(&rows, selector)
+        .map(str::to_owned)
+        .map_err(|cause| Failure::new(Exit::Session, cause))
 }
 
 fn start() -> Result<Exit, Failure> {
@@ -134,13 +142,21 @@ fn start() -> Result<Exit, Failure> {
         }
         _ => (app, args),
     };
-    let args = if args.is_empty() && io::stdin().is_terminal() && io::stdout().is_terminal() {
-        connected()?;
-        open_folder(&app)?
-    } else {
-        args
-    };
+    let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
+    if args.is_empty() && interactive {
+        full_screen(&app, None)?;
+    }
     let command = cli::parse(args).map_err(|message| Failure::new(Exit::Usage, message))?;
+    // The full screen always uses the usual directory.
+    if let Command::Resume {
+        sessions: None,
+        selector,
+    } = &command
+        && interactive
+    {
+        let session = chosen(&app, selector.as_deref())?;
+        full_screen(&app, Some(&session))?;
+    }
     if matches!(
         command,
         Command::Chat { .. } | Command::Run { .. } | Command::Resume { .. } | Command::Rpc { .. }

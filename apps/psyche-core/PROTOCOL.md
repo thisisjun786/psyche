@@ -21,7 +21,7 @@ Psyche Core reads `PSYCHE_HOME` (default `$HOME/.psyche`), `PSYCHE_MODEL`
 and `PSYCHE_FORMAT`.
 
 For measurements run these commands. The second `run` with the same
-name continues the session. Effort is fixed at creation. `run` prints
+name continues the session. `run` keeps the effort chosen at creation. It prints
 the final answer. Add `--jsonl` to stream events. `cache` is read-only.
 
 ```sh
@@ -66,6 +66,8 @@ each request. The runtime supplies `run`, `message` and `permission` identifiers
 {"type":"close","id":10}
 {"type":"replay","id":11,"after":32}
 {"type":"change_model","id":12,"model":"example"}
+{"type":"change_model","id":32,"effort":"high"}
+{"type":"compact","id":33,"focus":"Keep the file names."}
 {"type":"forget","id":13,"seq":2}
 {"type":"decision","id":14,"run":"r3","act":1,"revision":1,"permission":"p3","allow":false,"refusal_reason":"Keep my draft."}
 {"type":"set_case","id":15,"task":"invoices","case":"march","recipient":"sam"}
@@ -135,7 +137,7 @@ that an arbitrary write has a safe inverse.
 
 ### Other requests
 
-`Status` and `History` return snapshots. `Shorten` and `Close` require idle.
+`Status` and `History` return snapshots. `Shorten`, `Compact` and `Close` require idle.
 `Forget` takes the sequence of a user message from `History`. The runtime
 withdraws its source from the commit seat before recording the withdrawal.
 Later requests replace the message with `[withdrawn by the user]` and
@@ -162,7 +164,15 @@ retrying. A write may already have committed.
 `Replay` returns journal events with `seq` greater than `after` and then
 `replayed`. `ChangeModel` records a reset, adopts the new model's format
 and clears effort and thinking because those settings belong to the previous
-model. A fork retains account affinity.
+model. With `effort` alone it keeps the model. `default` returns the choice to
+the model. Core refuses a setting that the connection is known not to accept.
+`status` and `model_changed` name the model and effort of the next request, and
+leave `effort` out while the model decides. A fork retains account affinity.
+
+`Shorten` replaces the conversation with the given `words`. `Compact` has the
+model write that summary instead, with `focus` as a hint. It takes effect when
+the next message arrives in this process, and `shortened` follows. If there is
+nothing to summarize, the message is answered as usual.
 
 ### Corrections
 
@@ -285,7 +295,7 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"permission_closed","seq":23,"run":"r1","act":2,"revision":1,"permission":"p1"}
 {"type":"tool_ended","seq":24,"run":"r1","call":"c2","tool":"write","outcome":"blocked"}
 {"type":"retrying","run":"r1","after_ms":500,"reason":"unavailable"}
-{"type":"status","id":7,"run":"r1"}
+{"type":"status","id":7,"run":"r1","model":"example","effort":"high"}
 {"type":"history","id":8,"messages":[{"seq":2,"role":"user","text":"Read the guide."}]}
 {"type":"forget_question","id":12,"matches":[2,8],"proposed":8}
 {"type":"forget_cancelled","id":13}
@@ -293,7 +303,9 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"shortened","seq":25,"reason":"requested"}
 {"type":"still_running","id":5,"run":"r1","calls":["c3"]}
 {"type":"replayed","id":11}
-{"type":"model_changed","id":12}
+{"type":"model_changed","id":12,"model":"example"}
+{"type":"model_changed","id":32,"model":"example","effort":"high"}
+{"type":"compact_planned","id":33}
 {"type":"closed","id":10}
 {"type":"mode","id":24,"mode":"plan"}
 {"type":"skills","id":25,"skills":[{"name":"tdd","about":"Drive a change with a failing test.","project":false}],"skipped":0}
@@ -355,6 +367,10 @@ or ask for permission. In `chat` and `rpc`, a child can read and answer.
 Writing or running commands requires `run` with `--allow` for both
 `delegate` and the requested tool. Immediate words leave the child running. Stop
 applies to the parent and its children. Resume through the parent.
+
+`sessions --jsonl` emits one object per session, latest first. `number` is what
+`psyche resume` accepts. `about` is the first line the person wrote and has not
+withdrawn, and null before that. `folder` is where the session opened.
 
 `cache --jsonl` emits one `usage` object per conversation attempt with
 `session` set to the session ID and `engine` set to null. Without a session

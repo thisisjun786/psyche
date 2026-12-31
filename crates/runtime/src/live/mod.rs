@@ -591,6 +591,7 @@ enum Command {
     Forget(psys_types::SourceRef, Reply<()>),
     Note(String, Note, Reply<()>),
     Shorten(String, Reply<()>),
+    Compact(String, Reply<()>),
     Model(Format, String, String, Option<Json>, Reply<()>),
 }
 #[derive(Clone)]
@@ -768,6 +769,12 @@ impl Live {
     }
     pub async fn shorten(&self, words: String) -> Result<(), Error> {
         self.request(|reply| Command::Shorten(words, reply)).await
+    }
+    /// Have the model summarize the earlier exchanges before it answers the next
+    /// message, whatever the size of the conversation. `focus` says what the
+    /// summary must keep. A request that finds nothing to shorten goes out whole.
+    pub async fn compact_next(&self, focus: String) -> Result<(), Error> {
+        self.request(|reply| Command::Compact(focus, reply)).await
     }
     pub async fn change_model(
         &self,

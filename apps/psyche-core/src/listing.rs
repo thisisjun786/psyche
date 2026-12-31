@@ -8,6 +8,10 @@ use std::io::{self, Write};
 pub struct Row {
     pub id: String,
     pub title: Option<String>,
+    /// Where it was opened.
+    pub folder: Option<String>,
+    /// The first line the person wrote. `None` before that.
+    pub about: Option<String>,
     pub started: u64,
     pub last: u64,
     pub end: String,
@@ -41,6 +45,22 @@ pub fn sessions(out: &mut impl Write, rows: &[Row]) -> io::Result<()> {
             row.last,
             end.escape_debug(),
         )?;
+    }
+    out.flush()
+}
+
+/// One JSON object per session, for programs that show a choice.
+pub fn sessions_jsonl(out: &mut impl Write, rows: &[Row]) -> io::Result<()> {
+    for (index, row) in ordered(rows).into_iter().enumerate() {
+        let line = serde_json::json!({
+            "number": index + 1, "id": row.id, "name": row.title,
+            "about": row.about, "folder": row.folder,
+            "started_ms": row.started, "last_ms": row.last,
+            "end": Some(&row.end).filter(|end| !end.is_empty()),
+            "damaged": row.unusable(),
+        });
+        serde_json::to_writer(&mut *out, &line).map_err(io::Error::other)?;
+        writeln!(out)?;
     }
     out.flush()
 }
@@ -370,6 +390,8 @@ mod tests {
         Row {
             id: id.into(),
             title: title.map(String::from),
+            folder: None,
+            about: None,
             started: 1,
             last,
             end: "done".into(),

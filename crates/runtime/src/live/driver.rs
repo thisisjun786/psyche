@@ -38,6 +38,8 @@ pub(super) struct Driver {
     // Keep Stop before Used and Gone even if the report wins select.
     pub(super) cut_receipt: Option<psys_types::Receipt>,
     pub(super) summary: Option<compact::Summary>,
+    /// The person asked for a summary before the next answer, with this focus.
+    pub(super) compact: Option<String>,
     pub(super) wake: Option<(Instant, u64)>,
     pub(super) answer: Option<String>,
     /// Indexed by act id, never by a reusable provider call id.

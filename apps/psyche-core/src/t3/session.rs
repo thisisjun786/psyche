@@ -409,6 +409,8 @@ mod tests {
             s.state.observe(&Event::Status {
                 id: 0,
                 run: Some("1".into()),
+                model: None,
+                effort: None,
             });
             s.turn = Some(Turn {
                 id: json!(7),

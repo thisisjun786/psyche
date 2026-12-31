@@ -84,6 +84,7 @@ impl Controller {
         match request {
             Request::Prompt { .. }
             | Request::Shorten { .. }
+            | Request::Compact { .. }
             | Request::ChangeModel { .. }
             | Request::SetMode { .. }
             | Request::UseSkill { .. }

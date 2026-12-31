@@ -482,29 +482,19 @@ impl App {
         Ok(crate::completion::Records::new(seat, owner))
     }
 
-    /// The conversation that a plain start in `folder` goes on with. It is the
-    /// latest one this agent opened there for the same kind of model. One that
-    /// another window holds is left to it. Nothing is written.
+    /// Check that a conversation can open in `folder` before a full-screen
+    /// client takes over the terminal. Nothing is written.
     ///
     /// # Errors
-    /// Names a setting or an installation that would stop the session, which a
-    /// full-screen client could not show.
-    pub fn continues(&self, folder: &Path) -> Result<Option<String>, Failure> {
+    /// Names a setting or an installation that would stop the session.
+    pub fn ready(&self, folder: &Path) -> Result<(), Failure> {
         let product = self.product()?;
         let wrong = |cause: &str| Failure::new(Exit::Config, cause);
         let dir = config::home().map_err(wrong)?.join("sessions");
         hands::check(folder, &dir)?;
         let model = config::model_with_default(None, product.agent.model.as_deref());
-        let format = model.map_err(wrong)?.format;
-        if !dir.exists() {
-            return Ok(None);
-        }
-        let folder = folder.canonicalize()?;
-        index::latest(&product.owner, &dir, |opening| {
-            Path::new(&opening.grant.folder) == folder
-                && opening.format == format
-                && product.opened(opening)
-        })
+        model.map_err(wrong)?;
+        Ok(())
     }
 
     fn product(&self) -> Result<&Product, Failure> {
@@ -787,6 +777,30 @@ fn access_changed(items: &[Item], reach: Reach) -> bool {
     !noted.map_or_else(opened, |noted| noted == reach)
 }
 
+/// The opening with every later change of the model applied.
+pub(crate) fn recorded(items: &[Item]) -> Option<Opening> {
+    let Entry::Opened(saved) = &items.first()?.event else {
+        return None;
+    };
+    let mut saved = (**saved).clone();
+    for item in items {
+        if let Entry::ModelChanged {
+            model,
+            format,
+            effort,
+            thinking,
+            ..
+        } = &item.event
+        {
+            saved.model.clone_from(model);
+            saved.format = *format;
+            saved.effort.clone_from(effort);
+            saved.thinking.clone_from(thinking);
+        }
+    }
+    Some(saved)
+}
+
 fn settings(
     (product, calls): (&Product, &Calls),
     key: &SessionKey,
@@ -796,26 +810,9 @@ fn settings(
     addition_bytes: Option<usize>,
     mut tools: Vec<psys_types::Tool>,
 ) -> Result<Opening, Failure> {
-    if let Some(item) = items.first() {
-        let Entry::Opened(saved) = &item.event else {
-            return Err(Failure::new(Exit::Session, "missing session opening"));
-        };
-        let mut saved = (**saved).clone();
-        for item in items {
-            if let Entry::ModelChanged {
-                model,
-                format,
-                effort,
-                thinking,
-                ..
-            } = &item.event
-            {
-                saved.model.clone_from(model);
-                saved.format = *format;
-                saved.effort.clone_from(effort);
-                saved.thinking.clone_from(thinking);
-            }
-        }
+    if !items.is_empty() {
+        let saved = recorded(items)
+            .ok_or_else(|| Failure::new(Exit::Session, "missing session opening"))?;
         let ended = items.last().is_some_and(|last| {
             items
                 .iter()

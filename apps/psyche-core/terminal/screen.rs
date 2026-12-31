@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::{
+    commands::{self, Choices, Known},
     editor::Editor,
     files::Files,
-    session::Session,
+    menu::Menu,
+    session::{Next, Reply, Session},
+    sessions::{self, Recent},
     style::{Ink, Line, Theme, keys},
+    transcript::Entry,
 };
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
@@ -41,6 +45,8 @@ const SMALL: &[&str] = &[
 const TITLE: &str = "PSYCHE SYSTEM";
 /// The cells left free on each side of the conversation and the status.
 const MARGIN: usize = 2;
+/// Rows below a centered composer that are enough for the menu.
+const MENU_BELOW: usize = 6;
 
 #[derive(Default)]
 pub struct Screen {
@@ -48,8 +54,42 @@ pub struct Screen {
     pub editor: Editor,
     pub files: Files,
     pub folder: String,
-    pub recent: Vec<(String, String)>,
+    pub recent: Vec<Recent>,
     pub in_files: bool,
+    pub menu: Menu,
+    /// Work for the core's offline commands, taken by the main loop.
+    pub job: Option<Job>,
+    /// A line that looked like a mistyped command. Enter again sends it.
+    pub unsure: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Job {
+    /// Refresh the list for the menu, and print it if asked to.
+    Sessions {
+        print: bool,
+    },
+    Cache,
+}
+
+pub enum Finished {
+    Sessions(Result<Vec<Recent>, String>, bool),
+    Cache(Result<Vec<Entry>, String>),
+}
+
+/// What became of a line.
+enum Outcome {
+    Sent(Request),
+    /// Handled here. The composer is cleared.
+    Done,
+    /// Refused. The text stays for a correction.
+    Kept,
+}
+
+impl From<Option<Request>> for Outcome {
+    fn from(request: Option<Request>) -> Self {
+        request.map_or(Self::Kept, Self::Sent)
+    }
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -121,16 +161,6 @@ impl Screen {
 
     fn status(&self, cols: usize) -> Line {
         let s = &self.session;
-        if self.editor.text() == "/" {
-            return if s.run.is_some() {
-                keys(&[("/interrupt TEXT", "redirect"), ("/stop", "stop")], cols)
-            } else {
-                let plan = ("/plan", "plan first");
-                let skills = ("/skills", "list skills");
-                let leave = ("/close", "leave");
-                keys(&[plan, skills, ("/open ID", "switch"), leave], cols)
-            };
-        }
         let mut state = Line::default();
         if s.planning {
             state.push(Ink::Mark, "PLAN  ");
@@ -259,6 +289,8 @@ impl Screen {
         let first = (cursor + 1).saturating_sub(count);
         // The composer ends above this row. The status always has the last one.
         let mut bottom = height - 1;
+        let choices = self.choices();
+        let open = !self.in_files && self.menu.open(self.editor.text(), &choices);
         if opening {
             let jobs = self.recent.len().min(3);
             let list = if jobs > 0 { jobs + 1 } else { 0 };
@@ -277,17 +309,45 @@ impl Screen {
                     frame.rows[y].left = line;
                 }
                 bottom = title + 2 + count;
-                for (n, (id, title)) in self.recent.iter().take(jobs).enumerate() {
+                for (n, session) in self.recent.iter().take(jobs).enumerate() {
                     let row = &mut frame.rows[bottom + 1 + n];
+                    let when = format!("   {}", session.when_and_where());
+                    let room = (area - MARGIN * 2).saturating_sub(5 + when.len());
                     row.x = x + MARGIN;
-                    row.left = Line::new(Ink::Text, format!("F{}", n + 1))
-                        .with(Ink::Muted, format!("   {id}   "))
-                        .with(Ink::Text, title)
+                    row.left = Line::new(Ink::Accent, format!("F{}", n + 1))
+                        .with(Ink::Text, "   ")
+                        .with(
+                            Ink::Text,
+                            Line::new(Ink::Text, session.title()).clip(room).text(),
+                        )
+                        .with(Ink::Muted, when)
                         .clip(area - MARGIN * 2);
                 }
             }
+        }
+        // The menu goes below a centered composer, and above one at the bottom,
+        // where the conversation moves up for it.
+        let (above, below) = (bottom - count, height - 1 - bottom);
+        let under = opening && below >= MENU_BELOW;
+        let menu = if open {
+            let room = if under { below } else { above };
+            self.menu.rows(&choices, area, room)
         } else {
-            self.conversation(&mut frame, bottom - count);
+            vec![]
+        };
+        let start = if under { bottom } else { above - menu.len() };
+        if !opening {
+            // One free row keeps the menu apart from the text.
+            let gap = usize::from(!menu.is_empty() && start > 0);
+            self.conversation(&mut frame, start - gap);
+        } else if !menu.is_empty() {
+            // Never show half a logo or half a list of sessions beside it.
+            let covered = if under { bottom..height - 1 } else { 0..above };
+            frame.rows[covered].fill_with(Row::default);
+        }
+        for (row, line) in frame.rows[start..].iter_mut().zip(menu) {
+            row.left = line;
+            row.x = x;
         }
         for (n, text) in rows.iter().skip(first).take(count).enumerate() {
             let text = if self.editor.text().is_empty() {
@@ -321,7 +381,231 @@ impl Screen {
                 .notice("Use /open followed by a session ID.");
             return None;
         }
-        self.session.request_close(Some(id))
+        if id == self.session.name {
+            self.session.log.notice("That conversation is open here.");
+            return None;
+        }
+        self.session.request_close(Next::Open(id))
+    }
+
+    /// `/resume` takes only what `/sessions` lists. `/open` can also name a new
+    /// session, as `--session` does.
+    fn find(&mut self, wanted: &str) -> Option<String> {
+        let by = |test: &dyn Fn(&Recent) -> bool| {
+            let mut found = self.recent.iter().filter(|session| test(session));
+            let first = found.next()?;
+            found.next().is_none().then(|| first.id.clone())
+        };
+        let number = wanted.parse::<usize>().ok();
+        let id = by(&|s| s.id == wanted)
+            .or_else(|| by(&|s| s.name.as_deref() == Some(wanted)))
+            .or_else(|| by(&|s| Some(s.number) == number));
+        if id.is_none() {
+            self.session.log.notice(format!(
+                "No single conversation matches {wanted}. Use /sessions to list them."
+            ));
+        }
+        id
+    }
+
+    pub fn finished(&mut self, work: Finished) {
+        let log = &mut self.session.log;
+        match work {
+            Finished::Sessions(Ok(sessions), print) => {
+                if print {
+                    log.sheet(sessions::sheet(&sessions, &self.session.name));
+                }
+                self.recent = sessions;
+            }
+            Finished::Cache(Ok(rows)) => log.sheet(rows),
+            Finished::Sessions(Err(cause), true) | Finished::Cache(Err(cause)) => {
+                log.failure(cause);
+            }
+            Finished::Sessions(Err(_), false) => (),
+        }
+    }
+
+    fn choices(&self) -> Choices {
+        commands::choices(
+            self.editor.text(),
+            &Known {
+                running: self.session.run.is_some(),
+                sessions: &self.recent,
+                current: &self.session.name,
+                skills: self.session.skills.as_deref().unwrap_or_default(),
+            },
+        )
+    }
+
+    /// Keys of the open menu. `None` passes the key on to the composer.
+    fn choose(&mut self, key: KeyEvent) -> Option<Option<Request>> {
+        use KeyCode::*;
+        let ctrl = key.modifiers == KeyModifiers::CONTROL;
+        if !ctrl && !key.modifiers.is_empty() {
+            return None;
+        }
+        let choices = self.choices();
+        if key.code == Tab && !choices.rows.is_empty() {
+            self.menu.show();
+        }
+        if !self.menu.open(self.editor.text(), &choices) {
+            return None;
+        }
+        match key.code {
+            Up | Down if !ctrl && !choices.usage => self.menu.step(&choices, key.code == Down),
+            Char(c @ ('p' | 'n')) if ctrl => self.menu.step(&choices, c == 'n'),
+            Esc if !ctrl => self.menu.dismiss(),
+            Tab if !ctrl => {
+                let choice = self.menu.choice(&choices);
+                if let Some(choice) = choice.or(choices.rows.first()).filter(|_| !choices.usage) {
+                    let space = if choice.more { " " } else { "" };
+                    self.editor.set(&format!("{}{space}", choice.fill));
+                }
+                return Some(self.session_skills());
+            }
+            Enter if !ctrl => {
+                let choice = self.menu.choice(&choices)?;
+                let typed = self.editor.text() == choice.fill;
+                if choice.more && (choice.needs || !typed) {
+                    self.editor.set(&format!("{} ", choice.fill));
+                    return Some(self.session_skills());
+                }
+                self.editor.set(&choice.fill);
+                return None;
+            }
+            _ => return None,
+        }
+        Some(None)
+    }
+
+    /// The menu needs the names once somebody starts to type one.
+    fn session_skills(&mut self) -> Option<Request> {
+        let typing = self.editor.text().starts_with("/skill ");
+        typing.then(|| self.session.learn_skills()).flatten()
+    }
+
+    fn notice(&mut self, text: impl Into<String>) -> Outcome {
+        self.session.log.notice(text);
+        Outcome::Kept
+    }
+
+    /// A line that starts like a command but is none. It could still be meant
+    /// as a message, so the next Enter sends it.
+    fn doubt(&mut self, text: &str, why: String) -> Outcome {
+        if self.unsure.take().as_deref() == Some(text) {
+            return self.session.submit(text, false).into();
+        }
+        self.unsure = Some(text.into());
+        self.notice(format!("{why} Press Enter again to send it as a message."))
+    }
+
+    fn unknown(&mut self, text: &str, word: &str, args: &str) -> Outcome {
+        let name = &word[1..];
+        let plain = |b: u8| b.is_ascii_lowercase() || b"-_".contains(&b);
+        let plain = !name.is_empty() && name.bytes().all(plain);
+        let near = commands::near(word);
+        let skills = self.session.skills.iter().flatten();
+        let skill = skills.map(|skill| &skill.name).any(|skill| skill == name);
+        match near {
+            Some(near) if plain => self.doubt(
+                text,
+                format!("Unknown command {word}. Did you mean {near}?"),
+            ),
+            _ if plain && skill => self.doubt(
+                text,
+                format!("Use /skill {name} to give the model that skill."),
+            ),
+            _ if plain && args.is_empty() => self.doubt(
+                text,
+                format!("Unknown command {word}. Type / to choose one, or /help to list them."),
+            ),
+            // A path or a sentence that happens to start with a slash.
+            _ => self.session.submit(text, false).into(),
+        }
+    }
+
+    fn line(&mut self, text: &str) -> Outcome {
+        if !text.starts_with('/') {
+            return self.session.submit(text, false).into();
+        }
+        let (word, args) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+        let args = args.trim();
+        let Some(command) = commands::find(word) else {
+            return self.unknown(text, word, args);
+        };
+        if command.hint.is_empty() && !args.is_empty() {
+            return self.doubt(text, format!("{word} takes no text."));
+        }
+        let running = self.session.run.is_some();
+        if !command.available(running) {
+            return self.notice(if running {
+                format!("Stop the work before using {word}. Use /stop or Ctrl+C.")
+            } else {
+                "Already idle.".into()
+            });
+        }
+        if command.needs_text() && args.is_empty() {
+            return self.notice(format!("Use {word} {}.", command.hint));
+        }
+        match command.name {
+            "/new" => self.session.request_close(Next::New).into(),
+            "/exit" => self.session.request_close(Next::Exit).into(),
+            "/stop" => self.session.stop_or_close().into(),
+            "/resume" if args.is_empty() => {
+                self.job = Some(Job::Sessions { print: false });
+                if self.recent.iter().all(|s| s.id == self.session.name) {
+                    return self.notice("No earlier conversations yet.");
+                }
+                // The menu lists them.
+                self.editor.set("/resume ");
+                self.menu.show();
+                Outcome::Kept
+            }
+            "/resume" if word == "/open" => self.resume(args.into()).into(),
+            "/resume" => match self.find(args) {
+                Some(id) => self.resume(id).into(),
+                None => Outcome::Kept,
+            },
+            "/fork" => {
+                let id = Some(args).filter(|id| !id.is_empty());
+                if id.is_some_and(|id| !crate::valid_id(id) || id.len() > 111) {
+                    return self.notice(
+                        "Use /fork alone, or with a new ID of letters, digits, hyphens or underscores.",
+                    );
+                }
+                let next = Next::Fork(id.map(Into::into));
+                self.session.request_close(next).into()
+            }
+            "/sessions" => {
+                self.job = Some(Job::Sessions { print: true });
+                Outcome::Done
+            }
+            "/cache" => {
+                self.job = Some(Job::Cache);
+                Outcome::Done
+            }
+            "/help" => {
+                self.session.log.sheet(commands::help());
+                Outcome::Done
+            }
+            "/interrupt" => self.session.submit(args, true).into(),
+            "/follow" => self.session.submit(args, false).into(),
+            name => {
+                let show = match name {
+                    "/status" => Some(Reply::Status),
+                    "/model" | "/effort" if args.is_empty() => Some(Reply::Model),
+                    "/history" => Some(Reply::History),
+                    "/rules" | "/rule" | "/correct" | "/case" | "/contacts" | "/undecided"
+                    | "/decide" => Some(Reply::Whole),
+                    _ => None,
+                };
+                let request = self.session.workflow(text);
+                if let (Some(request), Some(show)) = (&request, show) {
+                    self.session.show(request, show);
+                }
+                request.into()
+            }
+        }
     }
 
     pub fn paste(&mut self, text: &str) {
@@ -348,6 +632,11 @@ impl Screen {
         if ctrl && key.code == Char('d') && self.session.run.is_none() {
             return self.session.stop_or_close();
         }
+        if !self.in_files
+            && let Some(request) = self.choose(key)
+        {
+            return request;
+        }
         let page = height.saturating_sub(3).max(1);
         if cols >= WIDE && !self.opening() && (self.in_files || matches!(key.code, Up | Down | Tab))
         {
@@ -371,7 +660,8 @@ impl Screen {
             Char('j') if ctrl => self.editor.insert("\n"),
             Enter if key.modifiers.contains(KeyModifiers::SHIFT) => self.editor.insert("\n"),
             Char(c) if !ctrl && !key.modifiers.contains(KeyModifiers::ALT) => {
-                self.editor.insert(&c.to_string())
+                self.editor.insert(&c.to_string());
+                return self.session_skills();
             }
             Left => self.editor.left(),
             Right => self.editor.right(),
@@ -382,38 +672,17 @@ impl Screen {
             PageUp => self.session.log.scroll = self.session.log.scroll.saturating_add(page),
             PageDown => self.session.log.scroll = self.session.log.scroll.saturating_sub(page),
             F(n @ 1..=3) if self.opening() && self.editor.text().is_empty() => {
-                return self.resume(self.recent.get(usize::from(n - 1))?.0.clone());
+                return self.resume(self.recent.get(usize::from(n - 1))?.id.clone());
             }
             Enter => {
-                let text = self.editor.text();
-                let request = if let Some(id) = text.strip_prefix("/open ") {
-                    self.resume(id.trim().to_owned())
-                } else if matches!(text, "/stop" | "/close") {
-                    if (text == "/stop") != self.session.run.is_some() {
-                        self.session.log.notice(if text == "/stop" {
-                            "Already idle."
-                        } else {
-                            "Stop work before closing."
-                        });
-                        return None;
-                    }
-                    self.session.stop_or_close()
-                } else if matches!(
-                    text.split_whitespace().next(),
-                    Some("/plan" | "/skills" | "/skill" | "/map")
-                ) || psys::lines::door(text, 1).is_some()
-                {
-                    let text = text.to_owned();
-                    self.session.workflow(&text)
-                } else if let Some(words) = text.strip_prefix("/interrupt ") {
-                    self.session.submit(words, true)
-                } else {
-                    self.session.submit(text, false)
+                let text = self.editor.text().to_owned();
+                let sent = match self.line(&text) {
+                    Outcome::Sent(request) => Some(request),
+                    Outcome::Done => None,
+                    Outcome::Kept => return None,
                 };
-                if request.is_some() {
-                    self.editor.clear();
-                }
-                return request;
+                self.editor.clear();
+                return sent;
             }
             _ => (),
         }
@@ -427,6 +696,13 @@ mod tests {
     use crate::editor::width;
     use crate::session::Close;
     use psys::protocol::{Event, QuestionReason, WorkMode};
+
+    fn recent(id: &str) -> Recent {
+        Recent {
+            id: id.into(),
+            ..Recent::default()
+        }
+    }
 
     #[test]
     fn a_rejected_switch_cannot_redirect_a_later_exit() {
@@ -452,7 +728,7 @@ mod tests {
             .session
             .receive(Event::Closed { id: exit.id() })
             .unwrap();
-        assert!(matches!(screen.session.close, Close::Confirmed(None)));
+        assert!(matches!(screen.session.close, Close::Confirmed(Next::Exit)));
     }
 
     #[test]
@@ -521,7 +797,7 @@ mod tests {
     fn a_recent_session_opens_only_after_its_matching_close() {
         let mut screen = Screen::default();
         screen.session.name = "current".into();
-        screen.recent.push(("other".into(), String::new()));
+        screen.recent.push(recent("other"));
         let switch = screen.key(KeyCode::F(1).into(), 120, 14).unwrap();
         screen
             .session
@@ -534,15 +810,13 @@ mod tests {
             .session
             .receive(Event::Closed { id: switch.id() })
             .unwrap();
-        assert!(matches!(screen.session.close, Close::Confirmed(Some(id)) if id == "other"));
+        assert!(matches!(screen.session.close, Close::Confirmed(Next::Open(id)) if id == "other"));
     }
 
     #[test]
     fn the_opening_is_centered_with_three_shortcuts_and_no_permanent_header() {
         let mut screen = Screen {
-            recent: (1..=5)
-                .map(|n| (format!("job{n}"), String::new()))
-                .collect(),
+            recent: (1..=5).map(|n| recent(&format!("job{n}"))).collect(),
             ..Screen::default()
         };
         let frame = screen.frame(180, 36);
@@ -884,10 +1158,316 @@ mod tests {
             let state = idle.text().trim_end_matches("   / commands");
             assert!(state.ends_with("job"), "{cols}");
         }
-        screen.editor.insert("/");
-        assert!(screen.status(80).text().contains("/open ID switch"));
-        screen.editor.clear();
         assert!(screen.status(80).text().contains("1234567 tokens"));
         assert!(screen.status(120).text().contains("Git unavailable"));
+    }
+
+    /// A screen whose core has greeted it.
+    fn ready() -> Screen {
+        let mut screen = Screen::default();
+        screen.session.name = "current".into();
+        screen
+    }
+
+    fn press(screen: &mut Screen, code: KeyCode) -> Option<Request> {
+        screen.key(code.into(), 100, 24)
+    }
+
+    fn typed(screen: &mut Screen, text: &str) -> Option<Request> {
+        text.chars()
+            .filter_map(|c| press(screen, KeyCode::Char(c)))
+            .last()
+    }
+
+    fn enter(screen: &mut Screen, text: &str) -> Option<Request> {
+        screen.editor.set(text);
+        press(screen, KeyCode::Enter)
+    }
+
+    fn shown(screen: &mut Screen, cols: usize, height: usize) -> String {
+        painted(&screen.frame(cols, height), cols).join("\n")
+    }
+
+    #[test]
+    fn the_menu_filters_moves_completes_and_hides_without_losing_text() {
+        let mut screen = ready();
+        typed(&mut screen, "/");
+        assert!(shown(&mut screen, 100, 24).contains("\u{276f} /new"));
+        typed(&mut screen, "e");
+        let frame = screen.frame(100, 24);
+        let row = |name: &str| {
+            let row = frame.rows.iter().find(|r| r.left.text().contains(name));
+            row.unwrap().left.clone()
+        };
+        assert!(row("/exit").tint && row("/exit").text().starts_with("\u{276f}"));
+        assert!(!row("/effort").tint);
+        press(&mut screen, KeyCode::Down);
+        assert!(shown(&mut screen, 100, 24).contains("\u{276f} /effort"));
+        // The selection wraps, and both pairs of keys move it.
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        screen.key(ctrl('n'), 100, 24);
+        assert!(shown(&mut screen, 100, 24).contains("\u{276f} /exit"));
+        screen.key(ctrl('p'), 100, 24);
+        press(&mut screen, KeyCode::Tab);
+        assert_eq!(screen.editor.text(), "/effort ");
+        // Nothing is chosen yet, so Enter shows the current setting.
+        assert!(!shown(&mut screen, 100, 24).contains('\u{276f}'));
+        assert!(matches!(
+            press(&mut screen, KeyCode::Enter),
+            Some(Request::Status { .. })
+        ));
+        typed(&mut screen, "/effort h");
+        assert!(matches!(press(&mut screen, KeyCode::Enter),
+            Some(Request::ChangeModel { model: None, effort: Some(e), .. }) if e == "high"));
+
+        typed(&mut screen, "/e");
+        press(&mut screen, KeyCode::Esc);
+        assert!(!shown(&mut screen, 100, 24).contains("/exit"));
+        assert_eq!(screen.editor.text(), "/e");
+        typed(&mut screen, "x");
+        assert!(!shown(&mut screen, 100, 24).contains("/exit"));
+        press(&mut screen, KeyCode::Tab);
+        assert_eq!(screen.editor.text(), "/exit");
+        assert!(matches!(
+            press(&mut screen, KeyCode::Enter),
+            Some(Request::Close { .. })
+        ));
+    }
+
+    #[test]
+    fn enter_runs_a_plain_command_and_waits_for_the_text_of_another() {
+        let mut screen = ready();
+        typed(&mut screen, "/ne");
+        assert!(press(&mut screen, KeyCode::Enter).is_some());
+        assert!(matches!(
+            &screen.session.close,
+            Close::Pending {
+                next: Next::New,
+                ..
+            }
+        ));
+        let mut screen = ready();
+        typed(&mut screen, "/forg");
+        assert!(press(&mut screen, KeyCode::Enter).is_none());
+        assert_eq!(screen.editor.text(), "/forget ");
+        // A command that works alone runs once its whole name is there.
+        assert!(matches!(
+            enter(&mut screen, "/plan"),
+            Some(Request::SetMode { .. })
+        ));
+    }
+
+    #[test]
+    fn the_menu_fits_every_window_and_leaves_nothing_behind() {
+        for (cols, height) in [(80, 24), (140, 40), (100, 24), (24, 12), (60, 8), (12, 4)] {
+            for talking in [false, true] {
+                let mut screen = ready();
+                screen.recent = (1..5).map(|n| recent(&format!("job{n}"))).collect();
+                if talking {
+                    screen.session.log.notice("Hello");
+                }
+                let before = painted(&screen.frame(cols, height), cols);
+                for text in ["/", "/e", "/resume ", "/model g", "/zzz"] {
+                    screen.editor.set(text);
+                    for _ in 0..30 {
+                        press(&mut screen, KeyCode::Down);
+                        let frame = screen.frame(cols, height);
+                        painted(&frame, cols);
+                        let chosen = |row: &Row| row.left.text().starts_with('\u{276f}');
+                        let chosen = frame.rows.iter().filter(|row| chosen(row)).count();
+                        let menu = height > 4 && !matches!(text, "/model g" | "/zzz");
+                        assert!(!menu || chosen == 1, "{cols}x{height} {text}");
+                        let (x, y) = frame.cursor.unwrap();
+                        assert!(x < cols && y < height - 1);
+                    }
+                }
+                screen.editor.clear();
+                assert_eq!(painted(&screen.frame(cols, height), cols), before);
+            }
+        }
+        // At the usual width no command or explanation is cut.
+        let mut screen = ready();
+        typed(&mut screen, "/");
+        for _ in 0..40 {
+            assert!(!shown(&mut screen, 80, 24).contains("..."));
+            press(&mut screen, KeyCode::Down);
+        }
+    }
+
+    #[test]
+    fn a_mistyped_command_is_held_back_once_and_a_sentence_is_not() {
+        let mut screen = ready();
+        for text in ["/foo", "/modle gpt-6", "/clear up the tests"] {
+            assert!(enter(&mut screen, text).is_none(), "{text}");
+            assert_eq!(screen.editor.text(), text);
+            let sent = press(&mut screen, KeyCode::Enter);
+            assert!(matches!(&sent, Some(Request::Prompt { text: sent, .. }) if sent == text));
+            screen = ready();
+        }
+        assert!(
+            shown(
+                &mut {
+                    enter(&mut screen, "/modle x");
+                    screen
+                },
+                100,
+                24
+            )
+            .contains("Did you mean /model?")
+        );
+        for text in ["/usr/bin/env is missing", "/planning is hard", " /foo"] {
+            let mut screen = ready();
+            assert!(
+                matches!(enter(&mut screen, text), Some(Request::Prompt { .. })),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn work_in_progress_must_stop_before_a_switch() {
+        let mut screen = ready();
+        screen.session.run = Some("r".into());
+        for text in [
+            "/new",
+            "/clear",
+            "/exit",
+            "/close",
+            "/fork",
+            "/resume x",
+            "/compact",
+        ] {
+            assert!(enter(&mut screen, text).is_none(), "{text}");
+            assert_eq!(screen.editor.text(), text);
+            assert!(matches!(screen.session.close, Close::Idle));
+        }
+        assert!(shown(&mut screen, 100, 24).contains("Stop the work before using /new."));
+        assert!(matches!(
+            enter(&mut screen, "/stop"),
+            Some(Request::Stop { .. })
+        ));
+        let mut screen = ready();
+        for text in ["/stop", "/follow later", "/interrupt now"] {
+            assert!(enter(&mut screen, text).is_none(), "{text}");
+        }
+        assert!(shown(&mut screen, 100, 24).contains("Already idle."));
+    }
+
+    #[test]
+    fn resume_takes_a_listed_session_and_open_can_name_a_new_one() {
+        let listed = || {
+            let mut screen = ready();
+            let session = |number: usize, id: &str, about: &str| Recent {
+                number,
+                about: Some(about.into()),
+                ..recent(id)
+            };
+            screen.recent = vec![session(4, "s9", "Plum jam"), session(1, "s8", "Bread")];
+            screen
+        };
+        let target = |screen: &Screen| match &screen.session.close {
+            Close::Pending {
+                next: Next::Open(id),
+                ..
+            } => Some(id.clone()),
+            _ => None,
+        };
+        for (text, id) in [
+            ("/resume s9", "s9"),
+            ("/resume 1", "s8"),
+            ("/open new", "new"),
+        ] {
+            let mut screen = listed();
+            assert!(enter(&mut screen, text).is_some(), "{text}");
+            assert_eq!(target(&screen).as_deref(), Some(id));
+        }
+        let mut screen = listed();
+        assert!(enter(&mut screen, "/resume other").is_none());
+        assert!(enter(&mut screen, "/open current").is_none());
+        assert_eq!(target(&screen), None);
+        // Alone it lists them to choose from.
+        assert!(enter(&mut screen, "/resume").is_none());
+        assert_eq!(screen.job, Some(Job::Sessions { print: false }));
+        assert!(shown(&mut screen, 100, 24).contains("\u{276f} Plum jam"));
+        press(&mut screen, KeyCode::Down);
+        assert!(press(&mut screen, KeyCode::Enter).is_some());
+        assert_eq!(target(&screen).as_deref(), Some("s8"));
+        assert!(enter(&mut ready(), "/resume").is_none());
+    }
+
+    #[test]
+    fn skill_names_arrive_quietly_for_the_menu() {
+        let mut screen = ready();
+        let ask = typed(&mut screen, "/skill ").unwrap();
+        assert!(typed(&mut screen, "t").is_none());
+        let skill = |name: &str| psys::protocol::SkillView {
+            name: name.into(),
+            about: "Test first".into(),
+            project: false,
+        };
+        let skills = |id| Event::Skills {
+            id,
+            skills: vec![skill("aim"), skill("tdd")],
+            skipped: 0,
+        };
+        screen.session.receive(skills(ask.id())).unwrap();
+        assert!(screen.session.log.empty());
+        assert!(shown(&mut screen, 100, 24).contains("\u{276f} tdd"));
+        assert!(matches!(press(&mut screen, KeyCode::Enter),
+            Some(Request::UseSkill { skill, .. }) if skill == "tdd"));
+        let ask = enter(&mut screen, "/skills").unwrap();
+        screen.session.receive(skills(ask.id())).unwrap();
+        assert!(!screen.session.log.empty());
+    }
+
+    #[test]
+    fn a_long_reference_opens_at_its_top() {
+        let mut screen = ready();
+        assert!(enter(&mut screen, "/help").is_none());
+        assert!(screen.editor.text().is_empty());
+        let page = shown(&mut screen, 80, 24);
+        assert!(page.contains("/new, /clear") && !page.contains("Ctrl+O"));
+        for _ in 0..4 {
+            press(&mut screen, KeyCode::PageDown);
+        }
+        assert!(shown(&mut screen, 80, 24).contains("Ctrl+O"));
+    }
+
+    #[test]
+    fn requested_answers_are_shown_and_say_what_applies() {
+        let mut screen = ready();
+        let ask = enter(&mut screen, "/status").unwrap();
+        let status = |id| Event::Status {
+            id,
+            run: None,
+            model: Some("plum-1".into()),
+            effort: None,
+        };
+        screen.session.receive(status(ask.id())).unwrap();
+        let page = shown(&mut screen, 80, 24);
+        assert!(page.contains("Model    plum-1") && page.contains("State    idle"));
+        let ask = enter(&mut screen, "/history").unwrap();
+        let message = |seq, role, text: &str| psys::protocol::VisibleMessage {
+            seq,
+            role,
+            text: text.into(),
+        };
+        let messages = vec![
+            message(Some(7), psys::protocol::Role::User, "Pick\nplums"),
+            message(None, psys::protocol::Role::Assistant, "Picked"),
+        ];
+        let id = ask.id();
+        screen
+            .session
+            .receive(Event::History { id, messages })
+            .unwrap();
+        assert!(shown(&mut screen, 80, 24).contains("7  you  Pick plums"));
+        let changed = Event::ModelChanged {
+            id: 9,
+            model: "plum-2".into(),
+            effort: Some("high".into()),
+        };
+        screen.session.receive(changed).unwrap();
+        assert!(screen.status(100).text().contains("plum-2"));
     }
 }

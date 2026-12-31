@@ -1,0 +1,452 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Every slash command of the full screen. The menu, the help and the
+//! dispatcher read this one table, so none of them can name a command that
+//! does nothing.
+use crate::{sessions::Recent, transcript::Entry};
+use psys::protocol::SkillView;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum When {
+    Always,
+    Idle,
+    Running,
+}
+
+#[derive(Debug)]
+pub struct Command {
+    pub name: &'static str,
+    /// Other names for the same thing. The menu shows one only once it is typed.
+    pub also: &'static [&'static str],
+    /// In brackets when the command also works alone.
+    pub hint: &'static str,
+    pub about: &'static str,
+    pub when: When,
+}
+
+impl Command {
+    pub fn needs_text(&self) -> bool {
+        !self.hint.is_empty() && !self.hint.starts_with('[')
+    }
+
+    pub fn available(&self, running: bool) -> bool {
+        match self.when {
+            When::Always => true,
+            When::Idle => !running,
+            When::Running => running,
+        }
+    }
+}
+
+const fn command(
+    name: &'static str,
+    hint: &'static str,
+    about: &'static str,
+    when: When,
+) -> Command {
+    Command {
+        name,
+        also: &[],
+        hint,
+        about,
+        when,
+    }
+}
+
+const fn also(command: Command, also: &'static [&'static str]) -> Command {
+    Command { also, ..command }
+}
+
+use When::{Always, Idle, Running};
+
+pub const GROUPS: &[(&str, &[Command])] = &[
+    (
+        "Sessions",
+        &[
+            also(
+                command("/new", "", "Start a new conversation", Idle),
+                &["/clear"],
+            ),
+            also(
+                command("/resume", "[ID]", "Open an earlier conversation", Idle),
+                &["/open"],
+            ),
+            command("/sessions", "", "List recent conversations", Always),
+            command("/fork", "[NEW_ID]", "Continue in a copy of this one", Idle),
+            also(
+                command("/exit", "", "Close Psyche", Idle),
+                &["/quit", "/close"],
+            ),
+        ],
+    ),
+    (
+        "Conversation",
+        &[
+            command("/help", "", "Show every command and key", Always),
+            command("/status", "", "Show the session, model and state", Always),
+            command("/stop", "", "Stop the work", Running),
+            command("/interrupt", "TEXT", "Redirect the work now", Running),
+            command("/follow", "TEXT", "Queue a message for afterwards", Running),
+            command("/history", "", "List the messages with numbers", Always),
+            command("/forget", "SEQ", "Withdraw a message by number", Always),
+            command("/compact", "[NOTE]", "Summarize the earlier messages", Idle),
+            command("/shorten", "TEXT", "Replace them with your summary", Idle),
+            command("/cache", "", "Show how much input was cached", Always),
+        ],
+    ),
+    (
+        "Mode, model and skills",
+        &[
+            command("/plan", "[off]", "Only read and plan", Idle),
+            command("/model", "[NAME]", "Show or change the model", Always),
+            command("/effort", "[LEVEL]", "Show or change the effort", Always),
+            command("/skills", "", "List the skills", Always),
+            command("/skill", "NAME", "Give the model a skill", Idle),
+            command("/fw", "[TEXT]", "Find out and explain", Idle),
+            command("/fu", "[TEXT]", "Firm up a rough request", Idle),
+            command("/fg", "[TEXT]", "Finish the agreed work", Idle),
+            command("/fc", "[TEXT]", "Fact-check a result", Idle),
+            command("/map", "[ACTION]", "Show the design map", Always),
+        ],
+    ),
+    (
+        "Corrections and decisions",
+        &[
+            command("/rules", "", "List your corrections", Always),
+            command("/rule", "RULE CHOICE", "Approve or withdraw one", Always),
+            command("/correct", "SEQ KIND TEXT", "Save a correction", Always),
+            command("/case", "TASK CASE", "Name the current case", Idle),
+            command("/contacts", "[LEVEL]", "Choose who may write first", Always),
+            command("/undecided", "[SEQ TEXT]", "List open decisions", Always),
+            command("/decide", "ID CHOICE", "Settle an open decision", Always),
+        ],
+    ),
+];
+
+const KEYS: &[(&str, &str)] = &[
+    ("Enter", "Send, or queue a follow-up during work"),
+    ("Ctrl+J", "New line"),
+    (
+        "Ctrl+C",
+        "Stop the work, or close Psyche when nothing is running",
+    ),
+    ("Ctrl+D", "Close Psyche when nothing is running"),
+    ("Ctrl+O", "Expand or fold finished steps"),
+    ("Page Up / Page Down", "Scroll"),
+    ("F1 F2 F3", "Open a recent conversation on the start screen"),
+    ("Tab", "Focus the changed files in a window of 160 columns"),
+];
+
+fn all() -> impl Iterator<Item = &'static Command> {
+    GROUPS.iter().flat_map(|(_, commands)| *commands)
+}
+
+pub fn find(name: &str) -> Option<&'static Command> {
+    all().find(|c| c.name == name || c.also.contains(&name))
+}
+
+pub fn help() -> Vec<Entry> {
+    let mut rows = vec![Entry::Text(
+        "Type / to choose a command. Page Down shows the rest of this list.".into(),
+    )];
+    for (title, commands) in GROUPS {
+        rows.push(Entry::Title((*title).into()));
+        for c in *commands {
+            let names = [c.name].into_iter().chain(c.also.iter().copied());
+            let names = names.collect::<Vec<_>>().join(", ");
+            let key = format!("{names} {}", c.hint).trim_end().to_owned();
+            rows.push(Entry::Pair(key, c.about.into()));
+        }
+    }
+    rows.push(Entry::Title("Keys".into()));
+    let keys = KEYS.iter();
+    rows.extend(keys.map(|(key, about)| Entry::Pair((*key).into(), (*about).into())));
+    rows
+}
+
+/// A command one slip away from `word`: a letter missing, added, wrong or
+/// swapped with its neighbor.
+pub fn near(word: &str) -> Option<&'static str> {
+    all()
+        .flat_map(|c| [c.name].into_iter().chain(c.also.iter().copied()))
+        .filter(|name| name.len() > 4)
+        .find(|name| one_slip(name.as_bytes(), word.as_bytes()))
+}
+
+fn one_slip(a: &[u8], b: &[u8]) -> bool {
+    let start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let (a, b) = (&a[start..], &b[start..]);
+    match (a, b) {
+        ([], []) => false,
+        ([x, y, rest @ ..], [p, q, more @ ..]) if x == q && y == p && rest == more => true,
+        _ => {
+            let skip = |s: &[u8]| s.get(1..).unwrap_or_default().to_vec();
+            skip(a) == b || a == skip(b) || (a.len() == b.len() && skip(a) == skip(b))
+        }
+    }
+}
+
+/// One row of the menu.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice {
+    /// What the composer holds after choosing it.
+    pub fill: String,
+    pub label: String,
+    pub hint: String,
+    pub about: String,
+    /// It takes an argument, so choosing it leaves room to type one.
+    pub more: bool,
+    /// It means nothing without that argument.
+    pub needs: bool,
+}
+
+/// What the menu shows for the text in the composer.
+#[derive(Debug, Default, PartialEq)]
+pub struct Choices {
+    pub rows: Vec<Choice>,
+    /// Enter takes the first row before anyone moves the selection.
+    pub picks: bool,
+    /// Only a reminder of how to write the command. Nothing to choose.
+    pub usage: bool,
+}
+
+pub struct Known<'a> {
+    pub running: bool,
+    pub sessions: &'a [Recent],
+    /// The open session, which nobody can switch to.
+    pub current: &'a str,
+    pub skills: &'a [SkillView],
+}
+
+pub fn choices(text: &str, known: &Known) -> Choices {
+    if !text.starts_with('/') || text.contains('\n') {
+        return Choices::default();
+    }
+    match text.split_once(' ') {
+        None => names(text, known.running),
+        Some((name, typed)) => arguments(name, typed, known),
+    }
+}
+
+fn row(command: &Command, name: &str) -> Choice {
+    Choice {
+        fill: name.into(),
+        label: name.into(),
+        hint: command.hint.into(),
+        about: command.about.into(),
+        more: !command.hint.is_empty(),
+        needs: command.needs_text(),
+    }
+}
+
+fn names(typed: &str, running: bool) -> Choices {
+    let mut rows: Vec<_> = all()
+        .filter(|command| command.available(running))
+        .filter_map(|command| {
+            let mut names = [command.name]
+                .into_iter()
+                .chain(command.also.iter().copied());
+            let exact = names.clone().find(|name| *name == typed);
+            let name = exact.or_else(|| names.find(|name| name.starts_with(typed)))?;
+            Some(row(command, name))
+        })
+        .collect();
+    // `/skill` must not lead to `/skills`.
+    rows.sort_by_key(|row| row.fill != typed);
+    Choices {
+        rows,
+        picks: true,
+        usage: false,
+    }
+}
+
+fn arguments(name: &str, typed: &str, known: &Known) -> Choices {
+    let Some(command) = find(name).filter(|command| command.available(known.running)) else {
+        return Choices::default();
+    };
+    if typed.contains(char::is_whitespace) || command.hint.is_empty() {
+        return Choices::default();
+    }
+    let word = |value: &str, about: &str| Choice {
+        fill: format!("{name} {value}"),
+        label: value.into(),
+        hint: String::new(),
+        about: about.into(),
+        more: false,
+        needs: false,
+    };
+    let more = |value: &str, hint: &str, about: &str| Choice {
+        hint: hint.into(),
+        more: true,
+        needs: true,
+        ..word(value, about)
+    };
+    let starts = |choice: &Choice| choice.label.starts_with(typed);
+    let mut rows: Vec<Choice> = match command.name {
+        "/resume" => {
+            let sought = typed.to_lowercase();
+            let sessions = known.sessions.iter();
+            sessions
+                .filter(|s| s.id != known.current)
+                .filter(|s| s.id.starts_with(typed) || s.title().to_lowercase().contains(&sought))
+                .map(|s| Choice {
+                    label: s.title().into(),
+                    ..word(&s.id, &s.when_and_where())
+                })
+                .collect()
+        }
+        "/skill" => {
+            let skills = known.skills.iter();
+            let skills = skills.map(|s| word(&s.name, &s.about));
+            skills.filter(starts).collect()
+        }
+        "/plan" => vec![word("off", "Return to ordinary permissions")],
+        "/effort" => [
+            ("low", "Quick answers"),
+            ("medium", "Balanced"),
+            ("high", "Think longer"),
+            ("xhigh", "Longer still, where the model allows it"),
+            ("default", "Leave it to the model"),
+        ]
+        .map(|(value, about)| word(value, about))
+        .into(),
+        "/map" => vec![
+            word("check", "Run every check"),
+            more("brief", "ID", "Give one card to the model"),
+            more("record", "DECISION", "Record a decision"),
+        ],
+        "/contacts" => [
+            ("open", "Agents may write first"),
+            ("notifications_off", "Keep them for later"),
+            ("quiet", "No check-ins for now"),
+            ("stopped", "No check-ins at all"),
+        ]
+        .map(|(value, about)| word(value, about))
+        .into(),
+        _ => vec![],
+    };
+    if command.name != "/resume" {
+        rows.retain(starts);
+    }
+    if rows.is_empty() {
+        return Choices {
+            rows: vec![row(command, name)],
+            picks: false,
+            usage: true,
+        };
+    }
+    rows.sort_by_key(|row| row.fill[name.len() + 1..] != *typed);
+    Choices {
+        rows,
+        // `/plan ` alone turns planning on, and `/open ID` can name a new session.
+        picks: match command.name {
+            "/resume" => name == "/resume",
+            "/skill" => true,
+            _ => !typed.is_empty(),
+        },
+        usage: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn labels(text: &str, running: bool) -> Vec<String> {
+        let known = Known {
+            running,
+            sessions: &[],
+            current: "",
+            skills: &[],
+        };
+        let rows = choices(text, &known).rows.into_iter();
+        rows.map(|row| row.label).collect()
+    }
+
+    #[test]
+    fn typing_narrows_the_commands_and_the_state_decides_which_are_offered() {
+        assert_eq!(labels("/e", false), ["/exit", "/effort"]);
+        assert_eq!(labels("/re", false), ["/resume"]);
+        assert_eq!(labels("/st", false), ["/status"]);
+        assert_eq!(labels("/st", true), ["/status", "/stop"]);
+        // Another name appears once somebody types it.
+        assert_eq!(
+            labels("/cl", false),
+            ["/new", "/exit"].map(|n| match n {
+                "/new" => "/clear",
+                _ => "/close",
+            })
+        );
+        assert_eq!(labels("/skill", false), ["/skill", "/skills"]);
+        let idle = labels("/", false);
+        let busy = labels("/", true);
+        assert!(idle.contains(&"/new".into()) && !idle.contains(&"/stop".into()));
+        assert!(busy.contains(&"/interrupt".into()) && !busy.contains(&"/new".into()));
+        for text in ["", "hello", "/usr/bin", "/zzz", "/e\nx", " /e"] {
+            assert!(labels(text, false).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn arguments_complete_from_sessions_skills_and_fixed_words() {
+        let session = |id: &str, about: &str| Recent {
+            id: id.into(),
+            about: Some(about.into()),
+            ..Recent::default()
+        };
+        let skill = |name: &str| SkillView {
+            name: name.into(),
+            about: String::new(),
+            project: false,
+        };
+        let known = Known {
+            running: false,
+            sessions: &[
+                session("s10", "Fix the login"),
+                session("s1", "Plum jam"),
+                session("here", "Now"),
+            ],
+            current: "here",
+            skills: &[skill("aim"), skill("tdd")],
+        };
+        let fills = |text: &str| -> Vec<String> {
+            let rows = choices(text, &known).rows.into_iter();
+            rows.map(|row| row.fill).collect()
+        };
+        assert_eq!(fills("/resume "), ["/resume s10", "/resume s1"]);
+        assert_eq!(fills("/resume s1"), ["/resume s1", "/resume s10"]);
+        assert_eq!(fills("/open plum"), ["/open s1"]);
+        assert_eq!(fills("/skill t"), ["/skill tdd"]);
+        assert_eq!(fills("/effort h"), ["/effort high"]);
+        assert!(choices("/resume ", &known).picks);
+        // A bare Enter must not pick what nobody chose.
+        for text in ["/plan ", "/effort ", "/open s1"] {
+            assert!(!choices(text, &known).picks, "{text}");
+        }
+        let usage = choices("/model g", &known);
+        assert!(usage.usage && usage.rows[0].hint == "[NAME]");
+    }
+
+    #[test]
+    fn a_slip_is_told_apart_from_another_word() {
+        for word in ["/modle", "/modl", "/modell", "/mudel"] {
+            assert_eq!(near(word), Some("/model"), "{word}");
+        }
+        for word in ["/planning", "/tmp", "/model", "/usr", "/home"] {
+            assert_eq!(near(word), None, "{word}");
+        }
+    }
+
+    #[test]
+    fn every_command_reaches_the_dispatcher_by_one_name() {
+        let mut names: Vec<_> = all()
+            .flat_map(|c| [c.name].into_iter().chain(c.also.iter().copied()))
+            .collect();
+        let count = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), count);
+        for door in psys_method::DOORS {
+            assert!(find(&format!("/{door}")).is_some());
+        }
+    }
+}

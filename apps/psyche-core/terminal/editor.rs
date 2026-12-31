@@ -116,6 +116,11 @@ impl Editor {
         self.at = 0;
     }
 
+    pub fn set(&mut self, s: &str) {
+        self.clear();
+        self.insert(s);
+    }
+
     pub fn insert(&mut self, s: &str) {
         self.replace(self.at..self.at, s);
     }

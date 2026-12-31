@@ -170,8 +170,11 @@ pub(super) fn plan_summary(
     compacted: bool,
     items: &[Item],
     request: Request,
+    asked: Option<&str>,
 ) -> Result<(Request, Option<Summary>), Error> {
-    let Some(window) = app.parts.window(&request.model) else {
+    let known = app.parts.window(&request.model);
+    // A person can ask for a summary even if nobody knows the window.
+    let Some(window) = known.or(asked.map(|_| USUAL_WINDOW)) else {
         return Ok((request, None));
     };
     // A cut is durable before the next send. PowerOn, retries and the
@@ -195,9 +198,11 @@ pub(super) fn plan_summary(
         Some(at) => Cow::Owned([&items[..words + at], &items[words + at + 1..]].concat()),
         None => Cow::Borrowed(items),
     };
-    let reduction = match plan(&planned, (budget, Trigger::Automatic { used }), |i| {
-        costs.item(i)
-    }) {
+    let trigger = match asked {
+        Some(focus) => Trigger::Manual { focus },
+        None => Trigger::Automatic { used },
+    };
+    let reduction = match plan(&planned, (budget, trigger), |i| costs.item(i)) {
         Ok(Some(r)) => r,
         Ok(None) | Err(crate::compact::Error::NoProgress) => return Ok((request, None)),
         Err(e) => return Err(Error::Failure(format!("cannot plan shortening: {e:?}"))),
@@ -433,6 +438,7 @@ impl Driver {
             }
             result => result?,
         }
+        self.compact = None;
         if overflow {
             self.input(Input::Compacted {
                 attempt,
@@ -446,6 +452,7 @@ impl Driver {
     }
 
     async fn send_unshortened(&mut self, mut report: Report) -> Result<(), Error> {
+        self.compact = None;
         self.receipt(&mut report).await?;
         // Bypass planning once. An actual length refusal can still trigger Compact.
         let (format, request, reset) = self.request().await?;
@@ -482,6 +489,8 @@ fn synced_recovery(items: &[Item], run: psys_types::RunId) -> bool {
     false
 }
 
+/// Assumed only for a summary the person asked for.
+const USUAL_WINDOW: u64 = 200_000;
 /// Kept free because prompt sizes are estimates.
 const MARGIN: u64 = 4096;
 /// Room for an answer beyond any thinking budget. With less than this the

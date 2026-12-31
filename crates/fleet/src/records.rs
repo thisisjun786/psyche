@@ -375,7 +375,8 @@ pub enum Decision {
     Done { result: Value },
     /// Every machine that held it was checked, and nothing of it runs there.
     Ended,
-    /// Give up. This does not claim that anything has ended.
+    /// Give up. This does not claim that anything has ended. A job that has its
+    /// result keeps it, and only its open stop is given up.
     Abandon,
 }
 

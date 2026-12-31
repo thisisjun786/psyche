@@ -470,7 +470,7 @@ async fn a_result_does_not_close_a_stop_while_an_earlier_holder_may_be_at_work()
 
 #[tokio::test]
 async fn a_finished_job_can_be_stopped_for_an_earlier_holder() {
-    for by_a_person in [false, true] {
+    for person in [None, Some(Decision::Ended), Some(Decision::Abandon)] {
         let bench = Bench::new();
         let (a, b) = (bench.machine(&[]).await, bench.machine(&[]).await);
         bench.hub.assign(job("build")).await.unwrap();
@@ -492,13 +492,16 @@ async fn a_finished_job_can_be_stopped_for_an_earlier_holder() {
         assert!(bench.poll(&b, &[], 1).await.unwrap().is_empty());
         let orders = bench.poll(&a, &[("build", old)], 1).await.unwrap();
         assert_eq!(orders.stops, [("build".to_owned(), old)]);
-        if by_a_person {
-            bench.hub.decide("build", Decision::Ended).await.unwrap();
+        let given_up = person == Some(Decision::Abandon);
+        if let Some(decision) = person {
+            bench.hub.decide("build", decision).await.unwrap();
         } else {
             bench.report(&a, "build", old, 1, ended()).await.unwrap();
         }
         assert_eq!(bench.shown("build").await, Shown::Succeeded);
-        assert!(bench.hub.job("build").await.unwrap().result.is_some());
+        let kept = bench.hub.job("build").await.unwrap();
+        assert!(kept.result.is_some());
+        assert_eq!(kept.loose().count(), usize::from(given_up));
         assert!(bench.hub.jobs(false).await.unwrap().is_empty());
         bench.hub.command(forget()).await.unwrap();
     }

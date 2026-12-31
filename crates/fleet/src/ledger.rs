@@ -567,7 +567,7 @@ impl Desk<'_> {
             // Nobody holds it now, so a decision cannot race with its result.
             Decision::Retry => job.phase == Phase::Unknown && job.stop_at.is_none(),
             Decision::Done { .. } | Decision::Ended => job.phase == Phase::Unknown,
-            Decision::Abandon => !job.phase.settled(),
+            Decision::Abandon => job.open(),
         };
         // Stale runs can keep a stop open after the job went back to the queue.
         let allowed = allowed
@@ -596,6 +596,8 @@ impl Desk<'_> {
                 job.runs.values_mut().for_each(|run| run.ended = true);
                 self.stopped(&mut job).await?;
             }
+            // Only the stop is given up. The job has its result already.
+            Decision::Abandon if job.phase.settled() => job.stop_at = None,
             Decision::Abandon => job.phase = Phase::Abandoned,
         }
         self.save(&job).await?;

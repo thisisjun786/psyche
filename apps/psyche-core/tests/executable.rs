@@ -90,10 +90,13 @@ fn help_names_the_engines_and_explains_which_ones_are_selectable() {
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
     for term in [
+        "PIERIA",
+        "MOIRAI",
+        "GAIA",
         "Icarus",
-        "Pieria",
-        "Moirai",
-        "Cradle",
+        "Lachesis",
+        "Atropos",
+        "Clotho",
         "Mnemosyne",
         "Larnax",
         "RIYA",
@@ -103,7 +106,13 @@ fn help_names_the_engines_and_explains_which_ones_are_selectable() {
     ] {
         assert!(help.contains(term), "missing {term}");
     }
-    assert!(help.contains("Select from pieria, moirai and cradle"));
+    // The accepted values keep the old names, each beside the engine it selects.
+    for value in ["pieria (Lachesis)", "moirai (Atropos)", "cradle (Clotho)"] {
+        assert!(help.contains(value), "missing {value}");
+    }
+    for old in ["Pieria", "Moirai", "Cradle"] {
+        assert!(!help.contains(old), "{old}");
+    }
     assert!(!help.contains("Disable all engines"));
 }
 

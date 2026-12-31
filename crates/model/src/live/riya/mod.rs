@@ -11,6 +11,15 @@ use std::sync::Arc;
 
 pub(super) use chat::Chat;
 
+/// The end of the root of Google's own Chat Completions endpoint for Gemini API
+/// keys. It has no `/v1` before the path.
+const GOOGLE: &str = "/v1beta/openai";
+
+/// Whether a root without its final slashes is Google's.
+pub(crate) fn is_google(root: &str) -> bool {
+    root.ends_with(GOOGLE)
+}
+
 /// References say where RIYA finds a key. They are never external gateway
 /// credentials themselves.
 pub(crate) fn is_reference(credential: &str) -> bool {
@@ -78,6 +87,8 @@ pub(super) struct Riya {
     pub emit: Option<Arc<dyn Fn(RiyaReceipt) + Send + Sync>>,
     /// Whether xAI's variations of Chat Completions apply.
     pub grok: bool,
+    /// Whether an effort level is the only thinking setting the provider takes.
+    pub effort_only: bool,
 }
 
 impl Riya {
@@ -94,6 +105,7 @@ impl Riya {
             provider: format!("riya-{}", base16ct::lower::encode_string(&route)),
             emit: None,
             grok: false,
+            effort_only: is_google(base.trim_end_matches('/')),
         }
     }
 }

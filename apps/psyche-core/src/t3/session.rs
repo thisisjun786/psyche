@@ -38,6 +38,8 @@ pub(super) struct Session<C = Bridge> {
     questions: HashMap<String, Request>,
     /// What the core must tell the person as the session opens.
     notice: Option<String>,
+    /// MCP servers the client offered. Nothing connects to them.
+    pub unconnected: Vec<String>,
 }
 
 impl Session {
@@ -92,6 +94,7 @@ impl Session {
                 turn: None,
                 questions: HashMap::new(),
                 notice,
+                unconnected: vec![],
             },
             first.into_iter().chain(rx),
         ))
@@ -138,7 +141,14 @@ impl<C: Connection> Session<C> {
                 stopping: false,
             });
         } else {
-            wire.opened(id, name, resume, None, self.notice.as_deref())?;
+            wire.opened(
+                id,
+                name,
+                resume,
+                None,
+                self.notice.as_deref(),
+                &self.unconnected,
+            )?;
         }
         Ok(Some(self))
     }
@@ -333,7 +343,14 @@ impl<C: Connection> Session<C> {
                     }
                 } else if let Event::Done { answer, .. } = event {
                     if turn.loading {
-                        wire.opened(id, name, true, Some(&answer), self.notice.as_deref())?;
+                        wire.opened(
+                            id,
+                            name,
+                            true,
+                            Some(&answer),
+                            self.notice.as_deref(),
+                            &self.unconnected,
+                        )?;
                         return Ok(Registration::Keep);
                     }
                     wire.answer(id, &(turn.notice + &answer), None)?;
@@ -387,6 +404,7 @@ mod tests {
             turn: None,
             questions: HashMap::new(),
             notice: None,
+            unconnected: vec![],
         }
     }
 

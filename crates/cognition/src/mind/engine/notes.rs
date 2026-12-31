@@ -319,6 +319,10 @@ impl Engine {
                             }
                             rows.retain(|r| r.seq != earlier);
                         }
+                        // Last, so that a request still retires what it replaced.
+                        if self.host_rules {
+                            rows.retain(|r| !r.claim.always);
+                        }
                         // An impression nobody used for long waits for a question.
                         if let Some(habits) = &habits {
                             rows.retain(|r| {

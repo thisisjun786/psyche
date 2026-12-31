@@ -38,6 +38,40 @@ General assistant explanations stay searchable in the journal.
 The [Icarus test](../../../../../tests/moirai-kit/tests/support/mod.rs)
 shows the host connections with a file seat and an in-memory index.
 
+## Choose what extraction reads
+
+Pass an `ExtractSourceFilter` to `Engine::with_extract_sources`:
+
+- `All`, the default, shows every line in full.
+- `PersonAndActions` shortens only the agent's own replies, to about 40
+  tokens. It keeps the opening and the end word for word around `[…]`, so
+  that an accepted offer still has something to refer to. The person, other
+  speakers, session background and settled actions stay in full.
+- `PersonOnly` shows only the person's lines. The model cannot cite another.
+- `None` asks for no extraction and writes no receipt. A later change to
+  another filter extracts the conversations that were waiting.
+
+The filter changes the request alone. Lines keep their numbers, a claim cites
+bytes of the original, and a step still depends on every line it settles, so
+withdrawal and workspace isolation work as before. Indexing and recall read
+the originals. A settled line is not read again after the filter changes.
+`FromStr` reads the names `all`, `person_and_actions`, `person_only` and `none`.
+What each filter does to recall and answers has not been measured.
+
+## Leave behavior rules to the host
+
+Moirai keeps evidence, facts, tastes and relationships. A person's standing
+request about conduct (`always`) is also a behavior rule, which Pieria scopes,
+approves and withdraws. By default an opening shows these requests, because
+nothing else may carry them into a new session. If the host gives such rules
+to the model itself, call `Engine::with_host_rules`. Openings then leave every
+standing request out. It is still recorded, and recall can find it as evidence
+when a question matches. Facts saved with `Remember` are not affected. They do
+not record whether they are rules.
+
+Psyche Core does not set this yet. Pieria there carries a correction into a new
+session only after approval, so a request made once would be lost.
+
 ## Link repeats and compare on demand
 
 Register `period::Duplicate` to link repeated statements in code. It needs

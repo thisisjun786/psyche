@@ -16,6 +16,7 @@ mod reflect;
 mod think;
 pub mod usage;
 
+pub use super::form::ExtractSourceFilter;
 pub use follow::Followed;
 pub use notes::PathCounts;
 
@@ -152,6 +153,9 @@ pub struct Engine {
     dreamer: Option<Arc<peer::Dreamer>>,
     thoughts: Vec<Arc<dyn Thought>>,
     profiles: Profiles,
+    sources: ExtractSourceFilter,
+    /// The host delivers standing requests, so openings leave them out.
+    host_rules: bool,
     person_label: Option<(Owner, String)>,
     pending: Arc<Mutex<HashMap<Owner, Requests>>>,
     ledgers: Arc<Mutex<HashMap<Owner, ledger::Ledger>>>,
@@ -173,6 +177,8 @@ impl Engine {
             past_epoch: Moment(0),
             view,
             profiles: Profiles::new(&model),
+            sources: ExtractSourceFilter::default(),
+            host_rules: false,
             person_label: None,
             embed: None,
             judge: None,
@@ -203,6 +209,25 @@ impl Engine {
             CallKind::Chat | CallKind::Summary | CallKind::World => return self,
         };
         *slot = profile;
+        self
+    }
+
+    /// Choose which original lines background extraction reads. Indexing,
+    /// recall, `Remember`, corrections and withdrawal are the same for every
+    /// choice. A line already settled is not read again after a change.
+    pub fn with_extract_sources(mut self, filter: ExtractSourceFilter) -> Self {
+        self.sources = filter;
+        self
+    }
+
+    /// Leave the person's standing requests about conduct to the host. Set
+    /// this only if something else, such as Pieria's approved rules, gives
+    /// them to the model in every session. An opening then holds no request
+    /// marked `always`, not even one that changed since the last conversation.
+    /// Facts, tastes and relationships stay. The request is still recorded as
+    /// evidence and can be found by a question about it.
+    pub fn with_host_rules(mut self) -> Self {
+        self.host_rules = true;
         self
     }
 
@@ -593,7 +618,7 @@ impl Worker for Engine {
     fn give_up(&self, step: &Step) -> Vec<Proposal> {
         let pending = self.request(step);
         if let Some(draw) = pending.as_ref().and_then(|p| p.draw.as_ref()) {
-            return vec![draw.gave_up(&step.basis)];
+            return vec![draw.left_out(&step.basis, "gave_up")];
         }
         let mut records = vec![ledger::omitted(&step.basis, "gave_up")];
         records.extend(pending.and_then(|p| p.turn_input.clone()));

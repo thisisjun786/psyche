@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+use super::source::{Lens, size, weight};
 use crate::mind::ports::Said;
 use psys_outlets::past::LineGroup;
 use std::ops::Range;
@@ -11,21 +12,17 @@ const BUDGET: usize = (TOKENS - 1024) * 4;
 // needs room for at least one claim even when its input is very short.
 const MAX_NEW_LINES: usize = TOKENS / 64;
 
-fn weight(c: char) -> usize {
-    match c {
-        '"' | '\\' | '\n' | '\r' | '\t' => 2,
-        '\0'..='\x1f' => 6,
-        c if c.is_ascii() => 1,
-        _ => 4,
-    }
-}
-
 fn overhead(row: &Said) -> usize {
-    100 + row.speaker.chars().map(weight).sum::<usize>()
+    100 + size(&row.speaker)
 }
 
-fn cost(row: &Said) -> usize {
-    overhead(row) + row.text.chars().map(weight).sum::<usize>()
+// A line left out of the request takes no space in it.
+fn cost(row: &Said, lens: &Lens) -> usize {
+    if lens.shows(row) {
+        overhead(row) + size(&lens.text(row, &row.text))
+    } else {
+        0
+    }
 }
 
 pub struct Chunk<'a> {
@@ -36,6 +33,7 @@ pub struct Chunk<'a> {
     pub(super) fiction: bool,
     // Only a single utterance too large to fit by itself needs a byte range.
     pub(crate) fragment: Option<Range<usize>>,
+    pub(super) lens: Lens,
 }
 
 impl Chunk<'_> {
@@ -47,6 +45,7 @@ impl Chunk<'_> {
         let new = self.new.clone();
         let fiction = self.fiction;
         let fragment = self.fragment.clone();
+        let lens = self.lens.clone();
         move |lines| Chunk {
             lines,
             context,
@@ -54,6 +53,7 @@ impl Chunk<'_> {
             new: new.clone(),
             fiction,
             fragment: fragment.clone(),
+            lens: lens.clone(),
         }
     }
 
@@ -76,8 +76,15 @@ impl Chunk<'_> {
             .into_iter()
             .chain(self.context..self.new.start)
             .map(|i| &self.lines[i])
+            .filter(|line| self.lens.shows(line))
     }
 
+    /// Whether the request would show any line that a claim could cite.
+    pub(crate) fn has_shown(&self) -> bool {
+        self.new_lines().iter().any(|line| self.lens.shows(line))
+    }
+
+    /// Every line this chunk settles, including those the request leaves out.
     pub(crate) fn new_lines(&self) -> &[Said] {
         &self.lines[self.new.clone()]
     }
@@ -85,7 +92,7 @@ impl Chunk<'_> {
 
 /// Line numbers include the already read prefix of the supplied snapshot.
 pub fn chunks(lines: &[Said], already_read: usize, fiction: bool) -> Vec<Chunk<'_>> {
-    grouped_chunks(lines, already_read, fiction, &[])
+    grouped_chunks(lines, already_read, fiction, &[], &Lens::default())
 }
 
 pub(crate) fn grouped_chunks<'a>(
@@ -93,6 +100,7 @@ pub(crate) fn grouped_chunks<'a>(
     already_read: usize,
     fiction: bool,
     groups: &[LineGroup],
+    lens: &Lens,
 ) -> Vec<Chunk<'a>> {
     debug_assert!(groups.is_empty() || groups.len() == lines.len());
     let leaf = |i: usize| groups.get(i).map(|g| g.after_cut);
@@ -109,7 +117,7 @@ pub(crate) fn grouped_chunks<'a>(
             }
         }
         scanned = start;
-        let mut used = cost(first);
+        let mut used = cost(first, lens);
         if used > BUDGET {
             let limit = BUDGET.saturating_sub(overhead(first)).max(6);
             let mut from = 0;
@@ -122,6 +130,7 @@ pub(crate) fn grouped_chunks<'a>(
                     new: start..start + 1,
                     fiction,
                     fragment: Some(range),
+                    lens: lens.clone(),
                 })
             };
             for (offset, c) in first.text.char_indices() {
@@ -146,7 +155,7 @@ pub(crate) fn grouped_chunks<'a>(
             && leaf(end) == leaf(start)
             && !lines[end].person
         {
-            let extra = cost(&lines[end]);
+            let extra = cost(&lines[end], lens);
             if used + extra > BUDGET {
                 break;
             }
@@ -154,26 +163,30 @@ pub(crate) fn grouped_chunks<'a>(
             end += 1;
         }
         let mut context = start;
-        for row in lines[..start].iter().rev().take(2) {
-            if row.session != first.session
+        let mut shown = 0;
+        for row in lines[..start].iter().rev() {
+            if shown == 2
+                || row.session != first.session
                 || leaf(context - 1) != leaf(start)
-                || row.text.len() > 2048
-                || used + cost(row) > BUDGET
+                || lens.shows(row) && lens.text(row, &row.text).len() > 2048
+                || used + cost(row, lens) > BUDGET
             {
                 break;
             }
-            used += cost(row);
+            used += cost(row, lens);
+            shown += usize::from(lens.shows(row));
             context -= 1;
         }
-        let backdrop = background.filter(|&i| i < context && used + cost(&lines[i]) <= BUDGET);
+        let backdrop =
+            background.filter(|&i| i < context && used + cost(&lines[i], lens) <= BUDGET);
         if let Some(i) = backdrop {
-            used += cost(&lines[i]);
+            used += cost(&lines[i], lens);
         }
         for row in &lines[end..limit] {
             if row.session != first.session || leaf(end) != leaf(start) {
                 break;
             }
-            used += cost(row);
+            used += cost(row, lens);
             if used > BUDGET {
                 break;
             }
@@ -200,6 +213,7 @@ pub(crate) fn grouped_chunks<'a>(
             fiction,
             background: backdrop,
             fragment: None,
+            lens: lens.clone(),
         });
         start = end;
     }

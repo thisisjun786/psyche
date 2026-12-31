@@ -370,7 +370,7 @@ fn leaf_cuts_keep_global_line_numbers_and_fit_whole_exchanges() {
             after_cut,
             exchange,
         });
-    let parts = grouped_chunks(&rows, 1, false, &groups);
+    let parts = grouped_chunks(&rows, 1, false, &groups, &Lens::default());
     assert_eq!(
         parts.iter().map(|c| c.new.clone()).collect::<Vec<_>>(),
         [1..2, 2..3, 3..5, 5..6]
@@ -379,7 +379,10 @@ fn leaf_cuts_keep_global_line_numbers_and_fit_whole_exchanges() {
         draw(&parts[2], json!([item(4, "calling")])).claims[0].evidence[0].line,
         rows[3].source
     );
-    assert_eq!(grouped_chunks(&rows, 4, false, &groups)[0].new, 4..5);
+    assert_eq!(
+        grouped_chunks(&rows, 4, false, &groups, &Lens::default())[0].new,
+        4..5
+    );
 }
 
 #[test]
@@ -392,7 +395,7 @@ fn the_cap_moves_a_question_with_its_answer_inside_one_leaf() {
         after_cut: 1,
         exchange,
     });
-    let parts = grouped_chunks(&rows, 0, false, &groups);
+    let parts = grouped_chunks(&rows, 0, false, &groups, &Lens::default());
     assert_eq!(
         parts.iter().map(|c| c.new.clone()).collect::<Vec<_>>(),
         [0..2, 2..4]
@@ -444,4 +447,187 @@ fn only_a_host_with_workspaces_asks_what_is_personal() {
     assert!(after.instructions.starts_with(&before.instructions));
     assert!(after.shape.schema.0.contains(r#""personal""#));
     assert_eq!(after.input, before.input);
+}
+
+fn dialogue() -> Vec<Said> {
+    let reply = format!(
+        "Oslo is lovely in May. {} Shall I book the Tuesday train?",
+        "There is a lot to see. ".repeat(60)
+    );
+    let mut rows = lines(&[
+        "Where should I go? I dislike crowds.",
+        &reply,
+        "Yes, do that.",
+        "Ticket 77 booked.",
+        "Done.",
+        "I will join you.",
+    ]);
+    for (row, speaker) in
+        rows.iter_mut()
+            .zip(["Rio", "Pip", "Rio", "tool:book:Done", "Pip", "Mina"])
+    {
+        row.speaker = speaker.into();
+        row.person = speaker == "Rio";
+    }
+    rows
+}
+
+#[test]
+fn each_source_filter_shows_only_its_lines_and_keeps_their_numbers() {
+    let owner = Owner::new("studio", "Rio", "Pip").unwrap();
+    let rows = dialogue();
+    let request = |filter| {
+        let lens = Lens::new(filter, owner.agent());
+        let chunk = grouped_chunks(&rows, 0, false, &[], &lens).remove(0);
+        assert_eq!(chunk.new_lines().len(), rows.len());
+        chunk.request(&model(&owner))
+    };
+    let shown = |filter| {
+        let data: Value = serde_json::from_str(&request(filter).input).unwrap();
+        let new = data["new"].as_array().unwrap();
+        new.iter()
+            .map(|row| {
+                let line = usize::try_from(row["line"].as_u64().unwrap()).unwrap();
+                (line, row["text"].as_str().unwrap().to_owned())
+            })
+            .collect::<Vec<_>>()
+    };
+    let full = |i: usize| (i, rows[i - 1].text.clone());
+
+    let all = request(ExtractSourceFilter::All);
+    assert_eq!(all, chunks(&rows, 0, false)[0].request(&model(&owner)));
+    assert_eq!(
+        shown(ExtractSourceFilter::All),
+        (1..=6).map(full).collect::<Vec<_>>()
+    );
+
+    let some = shown(ExtractSourceFilter::PersonAndActions);
+    for i in [1, 3, 4, 5, 6] {
+        assert_eq!(some[i - 1], full(i));
+    }
+    let reply = &some[1].1;
+    assert!(reply.starts_with("Oslo is lovely in May."), "{reply}");
+    assert!(
+        reply.ends_with("Shall I book the Tuesday train?"),
+        "{reply}"
+    );
+    assert!(reply.contains(" […] ") && source::size(reply) <= source::REPLY);
+    let short = request(ExtractSourceFilter::PersonAndActions);
+    assert!(short.instructions.starts_with(&all.instructions));
+    assert_eq!(short.shape, all.shape);
+
+    assert_eq!(shown(ExtractSourceFilter::PersonOnly), [full(1), full(3)]);
+    assert_eq!(shown(ExtractSourceFilter::None), []);
+}
+
+#[test]
+fn a_shortened_reply_is_bounded_in_any_script_and_a_short_one_is_untouched() {
+    let mut row = dialogue().remove(1);
+    let lens = Lens::new(ExtractSourceFilter::PersonAndActions, "Pip");
+    for (text, cut) in [
+        (" Fine.\n".to_owned(), false),
+        ("a".repeat(source::REPLY), false),
+        ("a".repeat(source::REPLY + 1), true),
+        ("네, 화요일 기차를 예약할게요. ".repeat(30), true),
+        ("明日の予定を確認しました。".repeat(30), true),
+        ("\"\\\n\t\u{1}".repeat(90), true),
+        ("👩‍👩‍👧 ".repeat(90), true),
+    ] {
+        let shown = lens.text(&row, &text);
+        assert!(source::size(&shown) <= source::REPLY, "{shown}");
+        assert_eq!(shown.contains('…'), cut, "{shown}");
+        if cut {
+            let (head, tail) = shown.split_once(" […] ").unwrap();
+            assert!(!head.is_empty() && !tail.is_empty());
+            assert!(text.trim().starts_with(head) && text.trim().ends_with(tail));
+        } else {
+            assert_eq!(shown, text);
+        }
+    }
+    // The person can share the agent's label and is never shortened.
+    let long = "a ".repeat(400);
+    row.person = true;
+    assert_eq!(lens.text(&row, &long), long);
+}
+
+#[test]
+fn claims_keep_exact_support_and_cannot_cite_a_line_that_was_left_out() {
+    let rows = dialogue();
+    let read = |filter, layers| {
+        let lens = Lens::new(filter, "Pip");
+        let chunk = grouped_chunks(&rows, 0, false, &[], &lens).remove(0);
+        let item = |line: usize, text: &str, personal: bool| {
+            let mut raw = item(line, text);
+            raw["holder"] = json!(rows[line - 1].speaker);
+            if personal {
+                raw["personal"] = json!(true);
+            }
+            raw
+        };
+        let answer = json!({"claims":[
+            item(1, "I dislike crowds.", true),
+            item(2, "Shall I book the Tuesday train?", true),
+            item(4, "Ticket 77 booked.", false),
+        ]});
+        let answer = Json(answer.to_string());
+        // The reply arrives after the request, against the same selection.
+        chunk.replay()(&rows)
+            .read(&answer, layers, Moment(42))
+            .unwrap()
+    };
+    use crate::mind::claim::Layer;
+    let formed = read(ExtractSourceFilter::PersonAndActions, true);
+    assert_eq!(formed.claims.len(), 3);
+    for (claim, line) in formed.claims.iter().zip([0, 1, 3]) {
+        let quote = &claim.evidence[0];
+        assert_eq!(rows[line].passage(quote), Some(claim.text.as_str()));
+        assert_eq!(claim.holder, rows[line].speaker);
+    }
+    let layers: Vec<_> = formed.claims.iter().map(|c| c.layer).collect();
+    assert_eq!(
+        layers,
+        [Layer::Personal, Layer::Workspace, Layer::Workspace]
+    );
+
+    let formed = read(ExtractSourceFilter::PersonOnly, true);
+    assert_eq!(formed.claims.len(), 1);
+    let dropped = &formed.coverage.dropped;
+    assert_eq!(dropped.len(), 2);
+    assert!(dropped.iter().all(|d| d.reason == Reason::NotNewLine));
+}
+
+#[test]
+fn shortened_replies_leave_room_for_more_of_the_person_in_each_request() {
+    let mut rows = lines(&["question"; 12]);
+    for row in rows.iter_mut().skip(1).step_by(2) {
+        row.speaker = "Pip".into();
+        row.person = false;
+        row.text = "x".repeat(90_000);
+    }
+    let count = |filter| {
+        let lens = Lens::new(filter, "Pip");
+        let parts = grouped_chunks(&rows, 0, false, &[], &lens);
+        assert_eq!(parts.last().unwrap().new.end, rows.len());
+        parts.len()
+    };
+    assert!(count(ExtractSourceFilter::All) > 12);
+    assert_eq!(count(ExtractSourceFilter::PersonAndActions), 1);
+    assert_eq!(count(ExtractSourceFilter::PersonOnly), 1);
+
+    // Context reaches past a line that is left out.
+    let lens = Lens::new(ExtractSourceFilter::PersonOnly, "Pip");
+    let chunk = grouped_chunks(&rows, 6, false, &[], &lens).remove(0);
+    let context: Vec<_> = chunk.context_lines().map(|l| l.place).collect();
+    assert_eq!(context, [2, 4]);
+}
+
+#[test]
+fn source_filters_are_read_by_their_stable_names() {
+    for filter in ExtractSourceFilter::EVERY {
+        assert_eq!(filter.name().parse(), Ok(filter));
+    }
+    assert_eq!(ExtractSourceFilter::default(), ExtractSourceFilter::All);
+    for name in ["", "ALL", "person", "off"] {
+        assert!(name.parse::<ExtractSourceFilter>().is_err(), "{name}");
+    }
 }

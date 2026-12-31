@@ -204,7 +204,7 @@ impl Desk<'_> {
                 if self.rows.get(Kind::Gone, job).await?.is_some() {
                     return Ok(Reply::Done);
                 }
-                if !self.job(job).await?.phase.settled() {
+                if self.job(job).await?.open() {
                     return Err(Refusal::State.into());
                 }
                 self.rows.remove(Kind::Job, job).await?;
@@ -270,7 +270,7 @@ impl Desk<'_> {
     }
 
     async fn save(&mut self, job: &Job) -> Result<(), Error> {
-        let open = !job.phase.settled();
+        let open = job.open();
         self.rows
             .put(Kind::Job, &job.work.id, open, &write(job)?)
             .await
@@ -537,7 +537,10 @@ impl Desk<'_> {
 
     async fn stop(&mut self, id: &str) -> Result<Reply, Error> {
         let mut job = self.job(id).await?;
-        if !job.phase.settled() && job.stop_at.is_none() {
+        // An earlier holder can still be at work after another one finished.
+        let left =
+            matches!(job.phase, Phase::Succeeded | Phase::Failed) && job.loose().next().is_some();
+        if (!job.phase.settled() || left) && job.stop_at.is_none() {
             job.stop_at = Some(self.now);
             let epoch = job.epoch;
             self.note(&mut job, epoch, Event::StopAsked).await?;
@@ -569,8 +572,8 @@ impl Desk<'_> {
         // Stale runs can keep a stop open after the job went back to the queue.
         let allowed = allowed
             || (*decision == Decision::Ended
-                && job.phase == Phase::Queued
-                && job.stop_at.is_some());
+                && (job.phase == Phase::Queued || job.phase.settled())
+                && job.stopping());
         if !allowed {
             return Err(Refusal::State.into());
         }

@@ -469,6 +469,42 @@ async fn a_result_does_not_close_a_stop_while_an_earlier_holder_may_be_at_work()
 }
 
 #[tokio::test]
+async fn a_finished_job_can_be_stopped_for_an_earlier_holder() {
+    for by_a_person in [false, true] {
+        let bench = Bench::new();
+        let (a, b) = (bench.machine(&[]).await, bench.machine(&[]).await);
+        bench.hub.assign(job("build")).await.unwrap();
+        let old = bench.take(&a).await;
+        bench.lapse();
+        let new = bench.take(&b).await;
+        let report = done("new");
+        bench.report(&b, "build", new, 1, report).await.unwrap();
+        assert_eq!(bench.shown("build").await, Shown::Succeeded);
+
+        bench.hub.stop("build").await.unwrap();
+        assert_eq!(bench.shown("build").await, Shown::Stopping);
+        assert_eq!(bench.hub.jobs(false).await.unwrap().len(), 1);
+        let forget = || Command::Forget {
+            job: "build".into(),
+        };
+        assert_eq!(refused(bench.hub.command(forget()).await), Refusal::State);
+        // Nobody gets it again, and the first holder is told.
+        assert!(bench.poll(&b, &[], 1).await.unwrap().is_empty());
+        let orders = bench.poll(&a, &[("build", old)], 1).await.unwrap();
+        assert_eq!(orders.stops, [("build".to_owned(), old)]);
+        if by_a_person {
+            bench.hub.decide("build", Decision::Ended).await.unwrap();
+        } else {
+            bench.report(&a, "build", old, 1, ended()).await.unwrap();
+        }
+        assert_eq!(bench.shown("build").await, Shown::Succeeded);
+        assert!(bench.hub.job("build").await.unwrap().result.is_some());
+        assert!(bench.hub.jobs(false).await.unwrap().is_empty());
+        bench.hub.command(forget()).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn a_stop_asks_about_a_run_that_the_worker_did_not_name() {
     let bench = Bench::new();
     let (a, b) = (bench.machine(&[]).await, bench.machine(&[]).await);

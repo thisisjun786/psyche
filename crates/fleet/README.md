@@ -125,7 +125,9 @@ instead of moving, and waits for `Hub::decide`. So does a job that was handed ou
 has confirmed that nothing of it is left, including an earlier holder that lost its lease. If a
 machine never comes back, look at it yourself and use `Decision::Ended`, or give up with
 `Decision::Abandon`, which claims nothing. A result that arrives while such an earlier holder is
-unconfirmed goes to `Job::late` and does not end the stop.
+unconfirmed goes to `Job::late` and does not end the stop. You can also stop a job that has its
+result while an earlier holder is unconfirmed. It shows `stopping` until that one has ended, and
+keeps its result.
 
 On Linux, `Processes` finds descendants through a mark in their environment. That
 covers a double fork, a new session and a worker that was killed. On other systems it knows

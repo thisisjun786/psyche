@@ -265,14 +265,29 @@ impl Job {
             .map(|(epoch, run)| (*epoch, run))
     }
 
+    /// A stop was asked for, and something may still be at work. That can also
+    /// be an earlier holder of a job that has its result.
+    #[must_use]
+    pub fn stopping(&self) -> bool {
+        self.stop_at.is_some()
+            && self.phase != Phase::Abandoned
+            && (!self.phase.settled() || self.loose().next().is_some())
+    }
+
+    /// Whether the hub still has something to do for it.
+    #[must_use]
+    pub fn open(&self) -> bool {
+        !self.phase.settled() || self.stopping()
+    }
+
     #[must_use]
     pub fn shown(&self, policy: &Policy) -> Shown {
         match self.phase {
+            _ if self.stopping() => Shown::Stopping,
             Phase::Succeeded => Shown::Succeeded,
             Phase::Failed => Shown::Failed,
             Phase::Stopped => Shown::Stopped,
             Phase::Abandoned => Shown::Abandoned,
-            _ if self.stop_at.is_some() => Shown::Stopping,
             Phase::Queued => Shown::Queued,
             Phase::Running => Shown::Running,
             Phase::Unknown if self.repeatable(policy) => Shown::Moving,
@@ -506,7 +521,7 @@ pub enum Command {
         job: String,
         decision: Decision,
     },
-    /// Drop a settled job. Its ID stays taken.
+    /// Drop a job that is not open any more. Its ID stays taken.
     Forget {
         job: String,
     },

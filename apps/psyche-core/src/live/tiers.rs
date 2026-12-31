@@ -107,6 +107,14 @@ fn limits(get: impl Fn(&str) -> Option<OsString>) -> Result<Limits, Failure> {
     })
 }
 
+fn capped(limits: Limits, calls: u64) -> Limits {
+    Limits {
+        window_seconds: None,
+        calls: calls.min(limits.calls),
+        ..limits
+    }
+}
+
 fn amount(name: &str, value: Option<OsString>) -> Result<Option<u64>, Failure> {
     value
         .map(|value| {
@@ -147,7 +155,8 @@ impl Tiers {
         Self::open_up_to(dir, key, plan, affinity, None)
     }
 
-    /// `calls` lowers the number of background sends, retries included.
+    /// `calls` lowers the number of background sends, retries included, and holds for as long as
+    /// the ledger does. No new day renews it.
     pub fn open_up_to(
         dir: &Path,
         key: &SessionKey,
@@ -158,7 +167,9 @@ impl Tiers {
         let connections = Connections::open(&plan, affinity)?;
         let file = dir.join(budget_name(key));
         let mut limits = limits(|name| std::env::var_os(name))?;
-        limits.calls = calls.map_or(limits.calls, |calls| calls.min(limits.calls));
+        if let Some(calls) = calls {
+            limits = capped(limits, calls);
+        }
         let budget = Budget::open(&file, limits)
             .map_err(|_| Failure::new(Exit::Session, "cannot confirm the session model budget"))?;
         Ok(Self {
@@ -327,6 +338,21 @@ mod tests {
         };
         budget.begin(task)?.finish(charge, Completion::Completed);
         Ok(())
+    }
+
+    #[test]
+    fn a_call_limit_is_not_renewed_by_the_next_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let short = limits(|name| (name == "PSYCHE_BACKGROUND_WINDOW_SECONDS").then(|| "1".into()));
+        let limits = capped(short.ok().unwrap(), 2);
+        let budget = Arc::new(Budget::open(&dir.path().join("ledger"), limits).unwrap());
+        for _ in 0..2 {
+            spend(&budget, Task::World, 5).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(1_100));
+        }
+        let used = budget.totals(Task::World);
+        assert_eq!((used.calls, used.tokens), (2, 10));
+        assert_eq!(spend(&budget, Task::World, 5), Err(Deferred::Calls));
     }
 
     #[test]

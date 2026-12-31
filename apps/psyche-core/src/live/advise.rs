@@ -234,8 +234,9 @@ struct Spent {
 fn between(before: Totals, after: Totals) -> Spent {
     let known = !after.unknown_cost && after.cost_micros > before.cost_micros;
     Spent {
-        calls: after.calls - before.calls,
-        tokens: after.tokens - before.tokens,
+        // A question asked over midnight ends in an allowance that began again.
+        calls: after.calls.saturating_sub(before.calls),
+        tokens: after.tokens.saturating_sub(before.tokens),
         cost_micros: known.then(|| after.cost_micros - before.cost_micros),
     }
 }

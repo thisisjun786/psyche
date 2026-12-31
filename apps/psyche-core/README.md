@@ -721,6 +721,13 @@ Each result names the child's session. The model can pass that name as
 it has read. It keeps its folder, tools and model. A child that still works, or
 that belongs to another conversation, cannot be continued.
 
+The model can also let a child or a command work in the background and go on
+meanwhile. It reads such work with `task_output` and ends it with `task_stop`.
+Both need no approval. Starting it needs the same approval as any other
+delegation or command. A background command outlives the answer. It ends with a
+stop, in plan mode and with the session, also when Psyche is killed. A line
+tells you when it ends, and the model reads that with your next message.
+
 With `PSYCHE_APPROVALS=every`, approve the delegation in chat or use
 `--allow delegate` for one `run`. In `chat` and `rpc`, a child can then only
 read and answer. Writes and commands require `run` with the corresponding

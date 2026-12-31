@@ -230,6 +230,16 @@ An empty list confirms exit. A worker alone, an identity race or an
 unreadable executable leaves the result uncertain. Keep an uncertain act
 unresolved.
 
+A foreground command that shows no sign of life for five minutes ends early
+with a reason. On Linux this means no output, no processor time and nothing the
+system can name that it waits for, such as a timer, a socket or a lock. Quiet
+compilers, downloads and `sleep` go on. Other systems never end one early.
+
+With `background: true` a command has no time limit unless one is given and
+does not hold the session folder. `Running::background` tells the host, and
+`Running::output` shows the last 64 KiB. The worker ends such a command when its
+host has gone.
+
 The default shell limit is two minutes. The caller can choose up to thirty
 minutes. Tool data is bounded by `output::MAX_BYTES` per retained buffer.
 This is not a limit on total resident memory of a command. When output

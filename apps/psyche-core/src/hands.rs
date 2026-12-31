@@ -32,7 +32,7 @@ pub(crate) enum Reach {
 /// The session's tools with the list of open work, which this process keeps.
 pub(crate) fn tools(access: Access) -> Vec<Tool> {
     let mut tools = psys_kit::hands::tools(access);
-    tools.push(psys_kit::work::tool());
+    tools.push(psys_kit::work_list::tool());
     tools
 }
 
@@ -42,7 +42,7 @@ impl Reach {
             Self::Confined => tools(Access::Confined),
             Self::Workspace => {
                 let mut tools = psys_kit::hands::workspace_tools();
-                tools.push(psys_kit::work::tool());
+                tools.push(psys_kit::work_list::tool());
                 tools
             }
             Self::Full => tools(Access::Full),

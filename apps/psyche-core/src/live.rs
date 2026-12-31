@@ -1386,7 +1386,7 @@ impl Backend for App {
         }
         let mut plugs = psys_outlets::outlets::Plugs::default();
         parts.seat = Some(seat.clone());
-        let list = psys_kit::work::WorkList::new(db.clone(), key.clone(), &items);
+        let list = psys_kit::work_list::WorkList::new(db.clone(), key.clone(), &items);
         parts.unfinished = Some({
             let (list, planning) = (list.clone(), planning.clone());
             Arc::new(move |cx| {

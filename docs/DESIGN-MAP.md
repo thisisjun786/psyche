@@ -3,7 +3,7 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 70 items — 대담 필요 4 · 겉핥기 0 · 구현 중 21 · 구현 전 8 · 검증됨 41
+- **Totals:** 70 items — 대담 필요 0 · 겉핥기 0 · 구현 중 21 · 구현 전 8 · 검증됨 41
 
 ## Status by Tier
 
@@ -24,9 +24,9 @@
 
 ## Modules & Pillars
 
-### 코어 슬롯 (Core Slot) — `module`
+### 코어 슬롯 (Core Slot (Pieria · Host)) — `module`
 
-에이전트 서비스가 자기 코어를 꽂아 쓰는 커넥터 규약(빈자리)과 안전 바닥선
+호스트 층 피에리아에 있는 빈자리. 서비스가 자기 코어를 꽂아 쓰는 커넥터 규약과 안전 바닥선
 
 - **Live paths:** `crates/contract/`, `crates/outlets/`, `crates/permission/`, `crates/kit/`, `crates/second-core/`, `crates/psyche-system/`
 
@@ -41,7 +41,7 @@
 | `core-slot/product-opt-in-approval` | P2 | 대담 완료 | `planned` | Later | 제품이 직접 켜는 외부 발송 승인 | 어떤 제품은 메시지를 보내기 전에 받는 사람을 꼭 확인하고 싶다. 그 제품에서만 확인을 켜며, 같은 엔진을 쓰는 코딩 작업은 멈추지 않는다. |
 | `core-slot/multi-server-control-plane` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 중앙 허브와 바깥으로 접속하는 워커 서버 | 노트북 한 대로 쓰다가 빌드 서버를 초대해 붙인다. 일하던 서버가 끊기면 다른 서버가 이어받고, 뒤늦게 돌아온 옛 결과는 정식 기록이 되지 않는다. |
 | `core-slot/shared-backend-primitives` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 공용 시계·메신저 계약·원격 승인 전달 | 아침 보고를 정해진 시각에 깨우고 메신저로 한 번만 보낸다. 다른 서버의 에이전트가 승인을 물으면 사람의 화면까지 전하고 답을 돌려준다. |
-| `core-slot/core-contract-five-parts` | P0 | 대담 필요 | `planned` | 0.0.1 · First release | 코어 계약 다섯 항목과 공용 부품 경계 | 코딩 도구를 만드는 사람이 규칙과 선호만 켜고 자문방 하나를 등록한다. 동반자 앱은 기분과 마을까지 켠다. 엔진 코드는 둘 다 같다. |
+| `core-slot/core-contract-five-parts` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 코어 계약 다섯 항목과 공용 부품 경계 | 코딩 도구를 만드는 사람이 규칙과 선호만 켜고 자문방 하나를 등록한다. 동반자 앱은 기분과 마을까지 켠다. 엔진 코드는 둘 다 같다. |
 
 ### 프시케 코어 (Psyche Core) — `module`
 
@@ -52,15 +52,15 @@
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
 | `psyche-core/reference-assembly` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 프시케 코어 · 공개 슬롯으로 조립하는 내장 예시 | 프시케 코어가 제품 선언을 읽고 공개 슬롯으로 엔진을 조립한다. 파일 생성과 발송을 따로 확인하고, 완료 후 오류가 발견되면 정정판을 남긴다. |
-| `psyche-core/coding-agent-v001` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 프시케 코어 0.0.1 · OMP 기준 로컬 코딩 에이전트 기본형 | 맥에서 명령 하나로 코딩 에이전트를 열면 수정·테스트·웹 조회·위임·git push까지 묻지 않고 해낸다. 취향은 공통·코드는 폴더별로 기억하며 크래들 자가 점검까지 완주한다. |
+| `psyche-core/coding-agent-v001` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 프시케 코어 0.0.1 · OMP 기준 로컬 코딩 에이전트 기본형 | 맥에서 명령 하나로 코딩 에이전트를 열면 수정·테스트·웹 조회·위임·git push까지 묻지 않고 해낸다. 취향은 공통·코드는 폴더별로 기억하며 클로토 자가 점검까지 완주한다. |
 | `psyche-core/work-orchestration` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 한 컴퓨터에서 작업 분할·산출물 검증·중단 지점 재개 | 두 자료를 나눠 검토하다 한쪽이 멈추면 보고서 작성을 보류한다. 멈춘 검토를 재개해 코어가 두 결과물을 모두 확인한 뒤에만 보고서를 쓴다. |
-| `psyche-core/judgment-dispatch-expansion` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 작업 배분 · 답변 점검 · 크래들과 Box | 두 검토는 동시에 진행할 수 있지만 보고서는 둘 다 끝나야 쓴다. 답변이 끝나지 않은 검토를 끝났다고 하면 이카루스가 표시한다. |
+| `psyche-core/judgment-dispatch-expansion` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 작업 배분 · 답변 점검 · 클로토와 Box | 두 검토는 동시에 진행할 수 있지만 보고서는 둘 다 끝나야 쓴다. 답변이 끝나지 않은 검토를 끝났다고 하면 이카루스가 표시한다. |
 | `psyche-core/t3-code-bridge` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 프시케 코어와 T3 Code의 양방향 연동 | 프시케 코어가 T3 Code 워커에게 변경 검토를 맡기고 결과를 확인한다. T3 Code 사용자도 프시케 에이전트를 직접 실행할 수 있다. |
 | `psyche-core/public-benchmark-vs-omo` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공개 벤치 5종으로 프시케 코어와 OmO·Letta 비교 | 프시케 코어와 OmO가 같은 고난도 공개 과제를 푼다. 코어는 OmO만큼 완료하고, 주입된 지시에 버티며, 끝나지 않은 일을 끝났다고 보고하지 않아야 한다. |
 
-### 이카루스 (Runtime) — `module`
+### 이카루스 (Icarus (Pieria · Runtime)) — `module`
 
-세션 실행 루프, 저널 복구, 마스킹, 모델 호출, 도구 실행과 아웃렛 연결을 돌린다
+호스트 층의 공용 실행기. 세션 루프, 저널 복구, 마스킹, 모델 호출, 도구 실행과 아웃렛 연결을 돌린다
 
 - **Live paths:** `crates/runtime/`, `crates/loop/`, `crates/record/`, `crates/model/`, `crates/tools/`, `crates/types/`, `crates/masking/`
 
@@ -68,16 +68,16 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `icarus/rust-session-loop` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | Rust 실행 루프 · 파일 저널 복구 · 아웃렛 계약 | 세션 실행, 도구 호출, 크래시 복구와 자식 세션을 Rust 런루프로 돌리고, 모든 엔진은 아웃렛 계약으로만 갈아끼운다. |
 | `icarus/external-worker-adapter` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 자식 세션 안전장치를 갖춘 외부 워커 | 사용자가 외부 워커를 멈춘다. 이카루스는 즉시 신호를 보내고, 자식 프로세스가 모두 끝난 뒤에야 중지를 확정한다. |
-| `icarus/typed-judgment-core` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 모이라이와 피에리아를 위한 정형 판정 | 예전 메모가 정정 내용과 어긋난다. 모이라이가 충돌을 표시하고, 피에리아는 그 메모를 쓰기 전에 사용자에게 물어보자고 제안한다. |
-| `icarus/judgment-budget-slot` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 배경 작업에 밀리지 않는 판정 전용 자리 | 모이라이가 긴 기억 정리를 하는 동안에도 회상 근거 검사는 기다리지 않고 바로 실행된다. |
+| `icarus/typed-judgment-core` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 아트로포스와 라케시스를 위한 정형 판정 | 예전 메모가 정정 내용과 어긋난다. 아트로포스가 충돌을 표시하고, 라케시스는 그 메모를 쓰기 전에 사용자에게 물어보자고 제안한다. |
+| `icarus/judgment-budget-slot` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 배경 작업에 밀리지 않는 판정 전용 자리 | 아트로포스가 긴 기억 정리를 하는 동안에도 회상 근거 검사는 기다리지 않고 바로 실행된다. |
 | `icarus/kv-context-injection` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | KV 캐시를 지키는 배경 주입과 압축 모델 선택 | 며칠 만에 긴 대화로 돌아왔다. 중요한 사실은 압축 뒤에도 남고, 새로 생긴 일만 대화 끝에 짧게 덧붙는다. |
 | `icarus/progress-completion-loop` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 이카루스 진행 판단과 완료 근거 유지 | 테스트를 고치며 여러 번 실패하는 것은 정상이다. 같은 자리에서 맴돌 때만 방향을 바꾸라고 알리고, 요구사항마다 확인한 근거를 끝까지 남긴다. |
 | `icarus/native-code-mode-and-mcp` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 이카루스 네이티브 코드모드와 공용 외부 MCP 도구 연결 | LINA나 프시케 코어에 외부 MCP와 수십 개 도구가 붙어도 모든 AI가 짧은 코드 한 번으로 여러 도구를 묶어 안전하게 실행한다. |
 | `icarus/worker-placement-and-transport` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 워커 배치·격리·부하 조절과 작업 자료 옮기기 | 그래픽카드가 필요한 일은 그 카드가 있는 서버로 간다. 서버가 바쁘면 다른 곳으로 넘기고, 코드와 큰 파일이 함께 옮겨져 멈춘 곳부터 이어진다. |
 
-### 피에리아 (Behavior) — `module`
+### 라케시스 (Lachesis (Moirai · Behavior)) — `module`
 
-이카루스 위의 행동 엔진. 규칙·습관, 개입과 침묵, 페르소나·기분·친밀도, 말투를 맡는 유일한 표현 창구다. 다른 엔진과는 코어가 이어 준다
+이카루스 위의 행동 엔진(옛 이름 피에리아). 규칙·습관, 개입과 침묵, 페르소나·기분·친밀도, 말투를 맡는 유일한 표현 창구다. 다른 엔진과는 코어가 이어 준다
 
 - **Live paths:** `crates/behavior/`
 
@@ -87,13 +87,13 @@
 | `pieria/harness-instruction-layers` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 하네스 지시 5계층 · 라르낙스 절차와 작업 키트로 KV 캐시 접두부 고정 | 상담 봇에는 개발 지시가 없다. 개발 도우미가 계획 모드로 바꾸고 새 작업 절차를 읽어도 모델에 보내는 고정 지시와 도구 목록은 한 바이트도 바뀌지 않는다. |
 | `pieria/online-action-selection` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 직접 답변 · 범위를 좁힌 판정 · 3단계 먼저 말 걸기 | 여러 에이전트가 동시에 안부를 건네려 해도 약속한 보고는 제때 도착한다. 새 기회를 찾으면 원본을 건드리지 않고 확인한 근거와 임시 초안을 보여 준다. |
 | `pieria/behavior-adaptation` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 정정 학습 · 적용 범위와 담당 인격·실행 워커 분리 | 정산표 양식을 한 번 고치면 그 표만 바뀐다. 다른 정산에서도 같은 수정이 반복되면 승인을 받아 다음 정산에 적용한다. 워커에게는 사적인 대화를 넘기지 않는다. |
-| `pieria/public-persona-benchmark` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공개 대화·페르소나·먼저 말 걸기 벤치로 피에리아 평가 | 사용자가 몇 턴 전에 에이전트를 바로잡았다. 피에리아를 켜면 페르소나를 유지하고 정정을 따르며, 도움이 될 때만 먼저 말한다. |
-| `pieria/irreplaceable-role` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 피에리아만의 대체 불가능한 역할 재정의 | 같은 정정을 몇 번 받으면 승인된 습관으로 익히고, 약속이나 마감이 있을 때만 먼저 말을 건다. 확신이 없으면 조용히 있는다. |
-| `pieria/persona-affect-and-voice` | P0 | 대담 필요 | `planned` | 0.0.1 · First release | 인격·기분·친밀도와 단일 표현 창구 | 다툰 다음 날에는 말투가 조금 서먹하지만 맡긴 보고서는 같은 품질로 제때 온다. 코딩 에이전트도 자기 선호와 동료와의 친숙함을 가질 수 있다. |
+| `pieria/public-persona-benchmark` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공개 대화·페르소나·먼저 말 걸기 벤치로 라케시스 평가 | 사용자가 몇 턴 전에 에이전트를 바로잡았다. 라케시스를 켜면 페르소나를 유지하고 정정을 따르며, 도움이 될 때만 먼저 말한다. |
+| `pieria/irreplaceable-role` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 라케시스만의 대체 불가능한 역할 재정의 | 같은 정정을 몇 번 받으면 승인된 습관으로 익히고, 약속이나 마감이 있을 때만 먼저 말을 건다. 확신이 없으면 조용히 있는다. |
+| `pieria/persona-affect-and-voice` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 인격·기분·친밀도와 단일 표현 창구 | 다툰 다음 날에는 말투가 조금 서먹하지만 맡긴 보고서는 같은 품질로 제때 온다. 코딩 에이전트도 자기 선호와 동료와의 친숙함을 가질 수 있다. |
 
-### 모이라이 (Cognition) — `module`
+### 아트로포스 (Atropos (Moirai · Cognition)) — `module`
 
-대화와 사건에서 사실·경험·상대 취향·관계 이력을 기억하고 시점과 권한에 맞춰 떠올린다
+순수 기억 엔진(옛 이름 모이라이). 사실·경험·상대 취향·관계 이력을 기억하고 시점과 권한에 맞춰 떠올린다
 
 - **Live paths:** `crates/cognition/src/mind/`, `crates/cognition/src/moirai/`, `crates/mind-cli/`, `crates/recall-pg/`, `crates/embed/`
 
@@ -104,13 +104,13 @@
 | `moirai/lcm-x-trace` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | LCM-X 요약→원문 역추적 · 압축 연속성 | 긴 대화가 압축되거나 세션이 넘어가도 요약 노드에서 원문 메시지까지 페이지 단위로 되짚고, 현재 대화와 안 겹치는 맥락만 예산 안에서 잇는다. |
 | `moirai/gbrain-time-lineage` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | GBrain · Graphiti 시간 유효기간 · 공동 지식 계보 | 사실이 언제 유효했는지와 언제 알게 됐는지를 구분해, 수정본과 승인본이 다를 때 질문에 맞는 판본을 근거와 함께 꺼낸다. |
 | `moirai/three-loop-write-authority` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 하나의 기억 기록에서 과거·현재·미래의 쓰기 권한 분리 | 정산 비율을 바로잡으면 다음 답부터 새 값을 쓴다. 과거는 정정된 사실을 정리하고 미래는 반복 오류를 줄일 방법을 찾아 같은 기록에 남긴다. |
-| `moirai/open-decision-and-usage-hygiene` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 미결 안건 재확인과 기억의 순위·보존 기준 | 휴가 뒤 첫 대화에서 저장하지 못한 기록부터 보존한다. 피에리아가 이 프로젝트에서 가장 오래 미룬 결제사 선택을 묻고, 질문이 실제로 전달돼야 다시 묻는 간격을 잰다. |
+| `moirai/open-decision-and-usage-hygiene` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 미결 안건 재확인과 기억의 순위·보존 기준 | 휴가 뒤 첫 대화에서 저장하지 못한 기록부터 보존한다. 라케시스가 이 프로젝트에서 가장 오래 미룬 결제사 선택을 묻고, 질문이 실제로 전달돼야 다시 묻는 간격을 잰다. |
 | `moirai/selective-single-pass-extraction` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 오래 쓸 기억만 한 번에 뽑는 선별 추출 | 긴 상담이 끝나면 사용자의 취향·결정과 에이전트가 실제로 한 일만 한 번에 기억한다. 길었던 일반 설명은 나중에 원문 검색으로 찾는다. |
-| `moirai/lightweight-extraction-catalog` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 모이라이 경량 모델 추출의 최적 지점 | 긴 대화가 끝났다. 싼 모델이 사용자의 말과 에이전트가 실제로 한 일만 짧게 읽고 기억하며, 나머지는 필요할 때 원문에서 찾는다. |
+| `moirai/lightweight-extraction-catalog` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 아트로포스 경량 모델 추출의 최적 지점 | 긴 대화가 끝났다. 싼 모델이 사용자의 말과 에이전트가 실제로 한 일만 짧게 읽고 기억하며, 나머지는 필요할 때 원문에서 찾는다. |
 
-### 크래들 (World) — `module`
+### 클로토 (Clotho (Moirai · World)) — `module`
 
-에이전트들이 만나고 자문하고 변화를 살피는 공용 공간과 그 안의 사건을 굴린다. 가상 마을은 그중 한 공간이다
+에이전트들이 만나고 자문하고 변화를 살피는 공용 공간과 그 안의 사건을 굴린다(옛 이름 크래들). 가상 마을은 그중 한 공간이다
 
 - **Live paths:** `crates/world/src/life/`, `crates/world/src/draw/`
 
@@ -118,11 +118,11 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `cradle/people-autonomous-life` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | People식 자율 일상 · 복귀 후 대화 연결 | 자리를 비운 사이 에이전트가 스스로 일하고 누군가를 만나며, 돌아왔을 때 자연스럽게 이야기하되 월드를 꺼도 업무와 기억은 그대로 돌아간다. |
 | `cradle/risuai-turn-order` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | RisuAI식 그룹 발언 순서 · 화자 선택 안전성 | 여러 에이전트가 함께 있는 장면에서 호명과 발언 확률에 따라 자연스럽게 다음 화자를 고르고, 직전 화자만 남거나 전원이 빠져도 깨지지 않는다. |
-| `cradle/public-social-benchmark` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공개 사회성·정체성 벤치로 크래들 평가 | 사용자가 없는 사이 에이전트들이 거듭 만난다. 많은 에피소드가 지난 뒤에도 목표를 좇고 서로를 기억하며 정체성을 유지한다. |
-| `cradle/light-world-and-cache-order` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 크래들 경량 월드와 캐시에 유리한 입력 순서 | 사용자가 자리를 비운 사이 인물들은 싼 모델로 하루를 보낸다. 돌아오면 자연스럽게 이야기를 잇고 매 턴 같은 설명을 새로 계산하지 않는다. |
-| `cradle/multi-space-kernel` | P0 | 대담 필요 | `planned` | 0.0.1 · First release | 여러 공간을 굴리는 얇은 크래들 커널 | 가상 마을을 꺼도 업무 자문방은 계속 돈다. 자문방에서는 서로 다른 근거를 본 에이전트들이 따로 의견을 내고 담당자가 결정한다. |
+| `cradle/public-social-benchmark` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공개 사회성·정체성 벤치로 클로토 평가 | 사용자가 없는 사이 에이전트들이 거듭 만난다. 많은 에피소드가 지난 뒤에도 목표를 좇고 서로를 기억하며 정체성을 유지한다. |
+| `cradle/light-world-and-cache-order` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 클로토 경량 월드와 캐시에 유리한 입력 순서 | 사용자가 자리를 비운 사이 인물들은 싼 모델로 하루를 보낸다. 돌아오면 자연스럽게 이야기를 잇고 매 턴 같은 설명을 새로 계산하지 않는다. |
+| `cradle/multi-space-kernel` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 여러 공간을 굴리는 얇은 클로토 커널 | 가상 마을을 꺼도 업무 자문방은 계속 돈다. 자문방에서는 서로 다른 근거를 본 에이전트들이 따로 의견을 내고 담당자가 결정한다. |
 
-### 므네모시네 (Storage) — `module`
+### 므네모시네 (Mnemosyne (Gaia · Storage)) — `module`
 
 PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고 철회 부활을 막는다
 
@@ -133,9 +133,9 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | `mnemosyne/pg-single-backup` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 단일 Postgres 보관 · 동시점 복원 · 철회 부활 금지 | DB·벡터·대용량 파일을 한 시점으로 백업·복원하되, 이미 철회된 내용이 옛 백업을 덮어씌우며 다시 살아나지 않게 막는다. |
 | `mnemosyne/product-db-schema-extension` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 제품이 소유하는 PostgreSQL 스키마 | LINA가 자기 저장소에서 채널 테이블을 추가한다. 이전 백업을 복원해도 철회한 메시지는 계속 숨겨진다. |
 | `mnemosyne/local-git-forge` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 로컬 Git Forge와 특정 시점 복원 | 두 에이전트가 오프라인에서 각자의 워크트리로 변경을 검토한다. 장애가 나면 므네모시네가 데이터베이스, Git, 대용량 파일을 같은 시점으로 복원한다. |
-| `mnemosyne/three-engine-projections` | P0 | 대담 필요 | `planned` | 0.0.1 · First release | 정본 원장 하나와 세 엔진의 재구축 스키마 | 백업을 복원하면 기억, 승인한 규칙, 기분, 마을이 같은 시점으로 돌아온다. 이미 보낸 약속 보고는 다시 보내지 않는다. |
+| `mnemosyne/three-engine-projections` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 정본 원장 하나와 세 엔진의 재구축 스키마 | 백업을 복원하면 기억, 승인한 규칙, 기분, 마을이 같은 시점으로 돌아온다. 이미 보낸 약속 보고는 다시 보내지 않는다. |
 
-### 라르낙스 (Method) — `module`
+### 라르낙스 (Larnax (Gaia · Method)) — `module`
 
 작업에 맞는 워크플로·스킬을 찾고 검증한 판본만 실행에 고정한다
 
@@ -147,7 +147,7 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | `larnax/design-map-integration` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | design-map 완전 흡수 · 대담·설계 지도·공통 검증 키트 | 사용자와 설계를 대담하면 라르낙스 공식 스킬이 결정을 설계 지도와 결정 피드에 남긴다. 지도 검사와 공통 CI도 외부 레포 없이 프시케 안에서 돈다. |
 | `larnax/context-kit-composition` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 한 제품 안의 일상·비개발·코딩 맥락 조합과 전환 | LINA에게 저녁 약속을 상의하다가 보고서를 맡기고 바로 코드 수정을 부탁한다. 작업에 맞게 도구와 행동이 바뀌고 앞선 맥락은 서로 방해하지 않는다. |
 
-### 리야 (RIYA · Model Gateway) — `module`
+### 리야 (RIYA (Gaia · Model Gateway)) — `module`
 
 코어가 고른 모델과 계정으로만 호출을 전달하고 사용량 영수증을 돌려준다
 
@@ -186,18 +186,17 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 
 ## Decisions & Open Gates
 
-- **[확인 필요] 2027-01-01 — 구조는 확정됐고 엔진 이름만 열려 있다:** 이름을 정한 뒤 코드와 이름을 한 번에 바꾼다. 모이라이를 세 엔진의 묶음, 피에리아를 코어 슬롯 이름으로 쓰는 안을 논의 중이며 그때까지 지금 이름을 쓰고 새 카드 네 장은 구현하지 않는다.
 - **[확인 필요] 2027-01-01 — LINA에 남은 프시케 소관 옛 결정 기록을 나중에 정리한다:** LINA의 0033·0034처럼 이제 프시케가 맡는 결정 기록은 대담이 끝난 뒤 LINA 총괄과 맞춰 정리한다.
+- **[바뀐 결정] 2027-01-01 — 브랜드 v1.1 이름을 확정하고 구현을 연다 (A안):** 세계는 클로토, 행동은 라케시스, 기억은 아트로포스다. 피에리아는 호스트 층, 모이라이는 이 세 엔진의 묶음, 가이아는 므네모시네·라르낙스·리야의 묶음이다. 경계 정리와 이름 변경은 함께 한다. _(was: 크래들·피에리아·모이라이가 각각 세계·행동·기억 엔진이었고, 이름이 정해질 때까지 새 카드 네 장의 구현을 막았다.)_
+- **[정한 것] 2027-01-01 — 옛 결정 기록과 카드 주소는 옛 이름을 그대로 둔다:** 2026년 항목의 크래들·피에리아·모이라이는 지금의 클로토·라케시스·아트로포스다. `pieria/`·`moirai/`·`cradle/` 카드 주소도 연결이 끊기지 않게 그대로 둔다.
 - **[정한 것] 2027-01-01 — 코어 계약은 다섯 항목으로 확정한다:** 필수·선택 엔진, 에이전트 초기 설정, 켤 행동 축, 먼저 말 걸기 리듬, 공간 목록과 정책이다. 외부 행동 승인·즉시 중단·완료 판정과 엔진 간 읽기 중계는 코어가 맡는다.
 - **[정한 것] 2027-01-01 — 감정과 선호는 제품 종류가 아니라 코어가 골라 켠다:** 규칙·개입, 자기 선호·관점·성장, 기분·친밀도·관계를 자유롭게 조합한다. 코딩 에이전트도 선호와 친숙함을 가질 수 있고, 기분이 업무를 해치지 않는 벽은 늘 유지한다.
-- **[정한 것] 2027-01-01 — 공용 스케줄러는 시간만 재고 갈 곳으로 넘긴다:** 직접 예약과 말 약속은 바로 전달하고, 공간의 때는 크래들로, 안부의 때는 피에리아의 심사로 보낸다. 전달 부품은 전송과 중복 방지만 맡고 내부 알림 끄기는 없다.
+- **[정한 것] 2027-01-01 — 공용 스케줄러는 시간만 재고 갈 곳으로 넘긴다:** 직접 예약과 말 약속은 바로 전달하고, 공간의 때는 클로토로, 안부의 때는 라케시스의 심사로 보낸다. 전달 부품은 전송과 중복 방지만 맡고 내부 알림 끄기는 없다.
 - **[정한 것] 2027-01-01 — 에이전트의 세계를 진짜로 대하고 양쪽을 잇는다:** 업무 상세와 민감한 정보를 빼고, 현실의 기분·일상은 마을로, 마을 일은 잡담으로 이어진다. 업무 대화 중에는 꺼내지 않고 알림의 이유로 쓰지 않으며 업무 판단에 닿지 않는다.
 - **[정한 것] 2027-01-01 — 친해지면 말투부터 풀리고 호칭은 대화로 확인한다:** 반말·호칭 전환은 대화로 슬쩍 확인하는 것이 기본이다. 시스템으로 잠그지 않아 스스럼없는 성격은 먼저 바꿔도 되고, 사용자가 싫으면 말로 바로 고친다.
 - **[정한 것] 2027-01-01 — 엔진은 코어를 조립할 때 필수·선택으로 정한다:** 엔진을 붙이는 바깥 주체를 코어라고 부른다. 필수 엔진이 빠지거나 복구되지 않으면 땜빵 없이 바로 멈춘다. 켜고 끄는 스위치는 가상 월드만 예외다.
 - **[정한 것] 2027-01-01 — 기분과 친밀도는 말투에만 드러나고 업무에는 닿지 않는다:** 화면에 숫자로 보이지 않는다. 업무 판단·약속·작업 규칙·품질·기한에는 영향이 없어야 하며 `Rules`와 `Voice` 타입을 나눠 구조로 막는다.
-- **[바뀐 결정] 2027-01-01 — 크래들은 코어가 공간과 규칙을 꽂아 쓰는 멀티 공간 커널이다:** 공간마다 현실·가상 표시, 스위치, 철회와 놓친 시간 정책을 따로 둔다. 마을을 꺼도 업무 자문방은 그대로다. 같은 커널로 자문·관찰·창작을 돌린다. _(was: 마을 하나, 스위치 하나, 철회 규칙 하나로 고정된 가상 일상 엔진이었다.)_
-- **[정한 것] 2027-01-01 — 자문방 하나로 이긴 뒤에만 커널을 넓힌다:** 자문방 하나를 먼저 내고 같은 비용의 강한 모델 하나와 비교한다. 이길 때만 커널 일반화를 넓힌다.
-- **[정한 것] 2027-01-01 — 장면은 시작할 때 한 번 읽고 끝날 때 한 번 갱신한다:** 크래들 자체의 성격·말투와 기분 변화를 없앤다. 시작할 때 피에리아와 모이라이를 한 번 읽고, 대화를 진행한 뒤, 끝날 때 각자 한 번 갱신한다.
+- **[바뀐 결정] 2027-01-01 — 클로토는 코어가 공간과 규칙을 꽂아 쓰는 멀티 공간 커널이다:** 공간마다 현실·가상 표시, 스위치, 철회와 놓친 시간 정책을 따로 둔다. 마을을 꺼도 업무 자문방은 그대로다. 같은 커널로 자문·관찰·창작을 돌린다. _(was: 마을 하나, 스위치 하나, 철회 규칙 하나로 고정된 가상 일상 엔진이었다.)_
 
 ---
 Run `design-map brief <id> --agent` for the full anti-shallow agent brief and `design-map check --check-doc` to verify sync.

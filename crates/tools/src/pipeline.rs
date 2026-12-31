@@ -182,6 +182,14 @@ fn program(stage: &[String]) -> (&str, &[String]) {
         if assigns(word) {
             continue;
         }
+        // `2>/dev/null grep x` may also name the file as a word of its own.
+        let redirect = word.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&');
+        if redirect.starts_with(['<', '>']) {
+            if redirect.trim_start_matches(['<', '>', '|', '&']).is_empty() {
+                rest = args.get(1..).unwrap_or_default();
+            }
+            continue;
+        }
         // The options that take the next word as their value.
         let valued: &[&str] = match name {
             "command" | "nohup" => &[],
@@ -317,6 +325,7 @@ mod tests {
             ("sh -c 'exit 101' 2>&1 | tail -5", 101),
             ("cd / && sh -c 'exit 7' |& tail -n 3 # the end", 7),
             ("sh -c 'exit 3' | cat | cat;\n", 3),
+            ("2>/dev/null sh -c 'exit 3' | cat", 3),
             ("true || echo no; sh -c 'exit 4' |\n  sort", 4),
             ("set -eu; IFS=x; sh -c 'exit 5' | cat", 5),
             ("(exit 6) | cat", 6),
@@ -347,6 +356,8 @@ mod tests {
             ("echo a | env LC_ALL=C /bin/grep b | cat", 0),
             ("echo a | env -u LC_ALL grep b | cat", 0),
             ("echo /dev/null | xargs -n 1 grep b | cat", 0),
+            ("echo a | 2>/dev/null grep b | cat", 0),
+            ("echo a | 2> /dev/null LC_ALL=C grep b | cat", 0),
             ("false | cat; true", 0),
             ("false | cat & wait", 0),
             ("if false | cat; then true; fi", 0),

@@ -3,7 +3,7 @@
 //! and folders from the environment. It only asks whether a client is signed in,
 //! and never keeps or passes on a credential.
 use crate::program::Failure;
-use crate::{cli::Exit, config};
+use crate::{cli::Exit, config, protocol::RouteState};
 use psys_kit::provider_auth::Request;
 use psys_model::{
     OAuthClient, Provider, SignIn, Subscription,
@@ -30,6 +30,9 @@ pub(crate) use registry::Lookup;
 
 pub(crate) const SETTING: &str = "PSYCHE_SUBSCRIPTIONS";
 const GATEWAY: &str = "PSYCHE_GATEWAY";
+/// The gateway that a plain start found by itself. While `PSYCHE_GATEWAY` still
+/// has this value, nobody chose it.
+const FOUND: &str = "PSYCHE_GATEWAY_FOUND";
 /// The product's own registration with xAI, for `grok-direct`.
 const GROK_OAUTH: &str = "PSYCHE_GROK_OAUTH";
 
@@ -73,9 +76,26 @@ pub(crate) fn selected(
         .ok_or("PSYCHE_GATEWAY names an unknown subscription. Use claude-subscription, chatgpt-subscription, codex-subscription, grok-subscription, grok-direct-subscription or antigravity-subscription")
 }
 
+/// Whether the person chose the gateway, so that a session keeps to it.
+pub(crate) fn pinned(lookup: impl Fn(&str) -> Option<String>) -> bool {
+    lookup(GATEWAY).is_some_and(|gateway| lookup(FOUND).as_ref() != Some(&gateway))
+}
+
+/// The provider's name for a person to read.
+pub(crate) const fn title(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Claude => "Claude",
+        Provider::ChatGpt => "ChatGPT",
+        Provider::Codex => "ChatGPT through Codex",
+        Provider::Grok => "Grok",
+        Provider::GrokDirect => "Grok over HTTP",
+        Provider::Antigravity => "Antigravity",
+    }
+}
+
 /// The model for conversations when nobody chose one, and the request format
 /// that the provider's subscription speaks.
-const fn chat_model(provider: Provider) -> (&'static str, &'static str) {
+pub(crate) const fn chat_model(provider: Provider) -> (&'static str, &'static str) {
     match provider {
         Provider::Claude => ("opus", "anthropic-messages"),
         Provider::ChatGpt | Provider::Codex => ("gpt-6.2-sol", "openai-responses"),
@@ -117,6 +137,101 @@ pub(crate) fn ready_providers(
         ready(Provider::Claude, claude_signed_in),
     ];
     both.into_iter().flatten().collect()
+}
+
+/// Every provider that is signed in on this computer, as far as files tell.
+/// This opens no connection and starts no client. Codex comes after ChatGPT,
+/// because both use one sign-in.
+pub(crate) fn discovered(lookup: Lookup) -> Vec<Subscription> {
+    const ORDER: [Provider; 6] = [
+        Provider::Claude,
+        Provider::ChatGpt,
+        Provider::Codex,
+        Provider::Antigravity,
+        Provider::Grok,
+        Provider::GrokDirect,
+    ];
+    let here = |provider| {
+        let settings = settings(provider, lookup).ok()?;
+        let mut sign_ins = settings.sign_ins.iter();
+        let found = match provider {
+            // A person who names an account knows that it is signed in.
+            Provider::Antigravity => {
+                named(provider, lookup).unwrap_or(false)
+                    || sign_ins.any(|one| antigravity_signed_in(one, lookup))
+            }
+            Provider::GrokDirect if settings.oauth.is_none() => false,
+            _ => sign_ins.any(|one| signed_in(&settings, one, lookup) == Some(true)),
+        };
+        // A Codex sign-in alone does not mean that its client is here.
+        (found && (provider != Provider::Codex || installed(&settings))).then_some(settings)
+    };
+    ORDER.into_iter().filter_map(here).collect()
+}
+
+/// Whether a setting or an earlier login names accounts of this provider.
+fn named(provider: Provider, lookup: Lookup) -> Result<bool, String> {
+    Ok(match lookup(SETTING)? {
+        Some(raw) => listed(provider, &raw, Some)?.is_some(),
+        None => registry::listing(provider, lookup)?.is_some(),
+    })
+}
+
+/// Whether the official client is there, if this provider needs one.
+pub(crate) fn installed(settings: &Subscription) -> bool {
+    crate::calls::Endpoint::Subscription(settings.clone())
+        .open("")
+        .is_ok()
+}
+
+/// The client leaves a token file unless a system keyring holds the sign-in.
+/// Only the file's name is read. A keyring cannot be asked without a prompt.
+fn antigravity_signed_in(sign_in: &SignIn, lookup: Lookup) -> bool {
+    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let usual = || Some(folder(&lookup(name).ok()??)?.join(".gemini"));
+    let Some(root) = sign_in.directory.clone().or_else(usual) else {
+        return false;
+    };
+    std::fs::read_dir(root.join("antigravity-cli"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|file| {
+            let name = file.file_name();
+            name.to_string_lossy()
+                .starts_with("antigravity-oauth-token")
+        })
+}
+
+/// What stands in the way of a request to this provider, as far as earlier
+/// requests told.
+pub(crate) fn standing(settings: &Subscription) -> (RouteState, Option<u64>) {
+    if !installed(settings) {
+        return (RouteState::NoClient, None);
+    }
+    let standings = settings.standings();
+    // One free account is enough.
+    let mut resets = None;
+    let mut out = 0;
+    for account in &standings {
+        let limits = account.limits.iter();
+        // An empty family covers every model.
+        let whole = limits.filter(|(family, _)| family.is_empty());
+        let until = whole.map(|(_, at)| *at).max();
+        if !account.needs_sign_in && until.is_none() {
+            return (RouteState::Ready, None);
+        }
+        if account.needs_sign_in {
+            out += 1;
+        } else {
+            resets = resets.into_iter().chain(until).min();
+        }
+    }
+    if out == standings.len() {
+        (RouteState::SignInNeeded, None)
+    } else {
+        (RouteState::LimitReached, resets)
+    }
 }
 
 /// A damaged file is reported to someone who chose ChatGPT, but chooses nothing.
@@ -195,11 +310,15 @@ fn defaults_from(
     };
     let (model, format) = chat_model(provider);
     let mut values = vec![(GATEWAY, gateway), ("PSYCHE_FORMAT", format)];
+    if !set(GATEWAY) {
+        values.push((FOUND, gateway));
+    }
     // A product can name its own model, which a setting would replace.
     if !set("PSYCHE_PRODUCT") {
         values.push(("PSYCHE_MODEL", model));
     }
-    values.retain(|(name, _)| !set(name));
+    // A value left from another start would hide that nobody chose this one.
+    values.retain(|(name, _)| *name == FOUND || !set(name));
     values
 }
 
@@ -691,9 +810,16 @@ pub fn accounts(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> 
     let named = |name: &String| Provider::parse(name).ok_or_else(usage);
     let chosen = match args {
         [_] => {
-            for row in rows(false, &variable)? {
-                writeln!(out, "{}  {}  {}", row.provider, row.account, row.state)?;
-            }
+            let set = |name: &str| variable(name).ok().flatten();
+            // Without a choice, a new conversation starts on the first one found.
+            let other = set("ICARUS_BASE_URL").is_some() || set(GATEWAY).is_some();
+            let first = || found(variable).filter(|_| !other);
+            list(selected(set).ok().flatten().or_else(first), out)?;
+            return Ok(Exit::Success);
+        }
+        // The screen names the provider of its conversation.
+        [_, flag, name] if flag == "--active" => {
+            list(Provider::parse(name), out)?;
             return Ok(Exit::Success);
         }
         [_, action, provider, account] if action == "pin" => {
@@ -707,6 +833,13 @@ pub fn accounts(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> 
     };
     writeln!(out, "{}", chosen.map_err(|why| Failure(Exit::Config, why))?)?;
     Ok(Exit::Success)
+}
+
+fn list(active: Option<Provider>, out: &mut impl Write) -> Result<(), Failure> {
+    for row in rows(false, active, &variable)? {
+        writeln!(out, "{}  {}  {}", row.provider, row.account, row.state)?;
+    }
+    Ok(())
 }
 
 /// Start new conversations on one account, or on none in particular.
@@ -782,25 +915,42 @@ pub(crate) struct Row {
 }
 
 /// Every sign-in and every stored key that a setting names. Without `every`,
-/// leave out a client that nobody set up or used, unless that is all.
-pub(crate) fn rows(every: bool, lookup: Lookup) -> Result<Vec<Row>, Failure> {
+/// leave out a client that nobody set up or used, unless that is all. `active`
+/// answers the conversation, or the next one.
+pub(crate) fn rows(
+    every: bool,
+    active: Option<Provider>,
+    lookup: Lookup,
+) -> Result<Vec<Row>, Failure> {
     let wrong = |why: String| Failure(Exit::Config, why);
     let selected = selected(|name| lookup(name).ok().flatten())
         .map_err(|why| Failure::new(Exit::Config, why))?;
-    let raw = lookup(SETTING).map_err(wrong)?;
+    let here = discovered(lookup);
     let mut shown = Vec::new();
     for provider in Provider::ALL {
+        let here = here.iter().any(|one| one.provider == provider);
         let settings = settings(provider, lookup).map_err(wrong)?;
         let known: Vec<_> = settings
             .sign_ins
             .iter()
             .map(|sign_in| signed_in(&settings, sign_in, lookup))
             .collect();
+        let installed = !here || installed(&settings);
         let place = |account: &str| {
             let pinned = settings.pin.as_deref() == Some(account);
             let place = settings.order.iter().position(|name| name == account);
             let place = place.map(|at| format!("; number {} in order", at + 1));
-            (if pinned { "; pinned" } else { "" }).to_owned() + &place.unwrap_or_default()
+            let first = settings.pin.as_ref().or(settings.order.first());
+            let first = first.or(settings.sign_ins.first().map(|one| &one.account));
+            let mut words = String::new();
+            if here && !installed {
+                words.push_str("; the official client is not installed");
+            }
+            if active == Some(provider) && first.is_some_and(|first| first == account) {
+                words.push_str("; active");
+            }
+            words.push_str(if pinned { "; pinned" } else { "" });
+            words + &place.unwrap_or_default()
         };
         let empty = settings.sign_ins.iter().all(SignIn::absent);
         let mut adapter = RiyaAdapter::default();
@@ -809,20 +959,17 @@ pub(crate) fn rows(every: bool, lookup: Lookup) -> Result<Vec<Row>, Failure> {
             .map_err(|_| wrong(format!("{SETTING}: {} cannot be used", provider.name())))?;
         // The adapter keeps the order of the list.
         let standings = adapter.accounts();
-        let named = match &raw {
-            Some(raw) => listed(provider, raw, Some).map_err(wrong)?.is_some(),
-            None => registry::listing(provider, lookup)
-                .map_err(wrong)?
-                .is_some(),
-        };
+        let named = named(provider, lookup).map_err(wrong)?;
         let used = |s: &Account| s.state != State::NotChecked;
         let used = !empty && standings.iter().any(used);
-        let chosen = named || selected == Some(provider) || used;
+        let chosen = named || selected == Some(provider) || used || here;
         let rows = standings.iter().zip(known).map(|(standing, known)| Row {
             provider: provider.name().into(),
             account: standing.id.account.clone(),
             state: if known == Some(false) && standing.state == State::NotChecked {
                 "not signed in".to_owned() + &place(&standing.id.account)
+            } else if !installed && known == Some(true) {
+                "signed in".to_owned() + &place(&standing.id.account)
             } else {
                 describe(standing) + &place(&standing.id.account)
             },
@@ -886,6 +1033,7 @@ mod tests {
         let expected = [
             ("PSYCHE_GATEWAY", "claude-subscription"),
             ("PSYCHE_FORMAT", "anthropic-messages"),
+            ("PSYCHE_GATEWAY_FOUND", "claude-subscription"),
             ("PSYCHE_MODEL", "opus"),
         ];
         assert_eq!(read(&[]), expected);
@@ -912,9 +1060,9 @@ mod tests {
         }
         assert!(read(&[("PSYCHE_GATEWAY", "RIYA")]).is_empty());
         let chosen = [("PSYCHE_GATEWAY", "claude-subscription")];
-        assert_eq!(read(&chosen), expected[1..]);
+        assert_eq!(read(&chosen), [expected[1], expected[3]]);
         let chosen = [("PSYCHE_MODEL", "mine"), ("PSYCHE_FORMAT", "x")];
-        assert_eq!(read(&chosen).len(), 1);
+        assert_eq!(read(&chosen).len(), 2);
         let names = read(&[("PSYCHE_PRODUCT", "/p")]);
         assert!(names.iter().all(|(name, _)| *name != "PSYCHE_MODEL"));
     }

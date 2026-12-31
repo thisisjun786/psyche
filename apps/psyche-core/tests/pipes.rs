@@ -588,6 +588,7 @@ fn malformed_input_is_private_and_the_next_line_still_works() {
             run: None,
             model: None,
             effort: None,
+            provider: None,
             window: None,
             tally: None,
         }]

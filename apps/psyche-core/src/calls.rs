@@ -109,6 +109,9 @@ pub(crate) struct Calls {
     kinds: BTreeMap<CallKind, Entry>,
     /// `PSYCHE_MAX_OUTPUT`, for a chat entry without its own limit.
     max_output: Option<u32>,
+    /// Nobody gave background work a connection of its own, so it goes where
+    /// the conversation goes.
+    follows: bool,
 }
 
 /// The settings left after every fallback.
@@ -215,6 +218,7 @@ impl Calls {
                 .ok_or_else(|| format!("{MAX_OUTPUT} must be a positive integer"))?;
             calls.max_output = Some(limit);
         }
+        calls.follows = calls.background.endpoint.is_none();
         // A selected subscription stands in for the shared address and key.
         let selected = subscription::selected(|name| lookup(name).ok().flatten())?;
         if let Some(provider) = selected {
@@ -237,6 +241,48 @@ impl Calls {
         Ok(calls)
     }
 
+    /// These settings with the conversation on this subscription. Background
+    /// work without a connection of its own goes along. Models and thinking
+    /// that were chosen for the earlier provider stay behind with it.
+    pub fn through(&self, subscription: Subscription) -> Self {
+        let mut calls = self.clone();
+        let provider = subscription.provider;
+        let endpoint = Endpoint::Subscription(subscription);
+        let max_output = self.chat().and_then(|entry| entry.max_output);
+        let chat = Entry {
+            endpoint: Some(endpoint.clone()),
+            max_output,
+            ..Entry::default()
+        };
+        calls.kinds.insert(CallKind::Chat, chat);
+        if self.follows {
+            let followers = calls.kinds.values_mut().chain([&mut calls.background]);
+            for entry in followers.filter(|entry| entry.endpoint.is_none()) {
+                (entry.model, entry.thinking) = (None, None);
+            }
+            calls.background = Entry {
+                endpoint: Some(endpoint),
+                model: Some(subscription::background_model(provider).into()),
+                thinking: None,
+                ..calls.background
+            };
+        }
+        calls
+    }
+
+    /// What answers the conversation. `None` is the shared address.
+    pub fn chat_endpoint(&self) -> Option<&Endpoint> {
+        self.chat()?.endpoint.as_ref()
+    }
+
+    /// The subscription that answers the conversation, if one does.
+    pub fn chat_provider(&self) -> Option<Provider> {
+        match self.chat_endpoint()? {
+            Endpoint::Subscription(subscription) => Some(subscription.provider),
+            Endpoint::Http(_) => None,
+        }
+    }
+
     fn chat(&self) -> Option<&Entry> {
         self.kinds.get(&CallKind::Chat)
     }
@@ -246,7 +292,7 @@ impl Calls {
     }
 
     pub fn chat_format(&self) -> Option<Format> {
-        Some(self.chat()?.endpoint.as_ref()?.protocol().format())
+        Some(self.chat_endpoint()?.protocol().format())
     }
 
     /// The effort and thinking object for a new session or a changed model.

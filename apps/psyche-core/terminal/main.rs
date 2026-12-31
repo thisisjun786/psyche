@@ -431,9 +431,15 @@ fn start(job: Job, core: &Path, session: &str, done: mpsc::Sender<Finished>) {
                 Finished::Sessions(sessions::load(&core, Path::new(".")), print)
             }
             Job::Cache => Finished::Sheet(sessions::cache(&core, &session)),
-            Job::Accounts => Finished::Sheet(
-                accounts::ask(&core, &["accounts".into()]).map(|s| accounts::sheet(&s)),
-            ),
+            Job::Accounts { active } => {
+                let mut args = vec!["accounts".to_owned()];
+                args.extend(
+                    active
+                        .into_iter()
+                        .flat_map(|name| ["--active".into(), name]),
+                );
+                Finished::Sheet(accounts::ask(&core, &args).map(|s| accounts::sheet(&s)))
+            }
             Job::Account(args) => Finished::Said(accounts::ask(&core, &args)),
             // The main loop keeps this one.
             Job::Login { .. } => return,

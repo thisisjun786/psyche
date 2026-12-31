@@ -222,7 +222,7 @@ impl Driver {
             .unwrap_or(1);
         let used = compact::prompt_tokens(items, &request, self.summary.as_ref());
         let (model, window) = if self.summary.is_some()
-            && let Some(route) = &self.app.parts.summary_model
+            && let Some(route) = self.app.parts.summary_for(&request.model)
         {
             let profile = &route.profile;
             request.model.clone_from(&profile.model);
@@ -234,10 +234,10 @@ impl Driver {
                 unbind(&mut request.messages);
             }
             let window = self.app.parts.context_window.or(route.window);
-            (route.model.clone(), window)
+            (route.model, window)
         } else {
             let window = self.app.parts.window(&request.model);
-            (self.app.parts.model.clone(), window)
+            (self.app.parts.model_for(&request.model), window)
         };
         compact::fit_output(window, used, &mut request);
         let mut send = Attempt {
@@ -347,7 +347,7 @@ impl Driver {
         }
         // Only a provider outage on a separate summary route can be deferred.
         // Failed local protection must never trigger a foreground retry.
-        let summary_outage = self.summary.is_some() && self.app.parts.summary_model.is_some();
+        let summary_outage = self.summary.is_some() && self.app.parts.summarizes();
         if (matches!(report.error, Some(ModelError::Fatal(_))) && !summary_outage)
             || (matches!(report.error, Some(ModelError::Later { .. }))
                 && report.answer.end.is_none()

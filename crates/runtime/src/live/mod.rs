@@ -156,6 +156,16 @@ impl SummaryModel {
     }
 }
 
+/// Chooses the connection of each request, for a host that can move a session
+/// to another provider between runs. A worker keeps the model it opened with,
+/// so an earlier connection can still be asked for.
+pub trait Routes: Send + Sync {
+    /// The connection that serves this model.
+    fn model(&self, name: &str) -> Arc<dyn Model>;
+    /// The route for summaries of a conversation with this model.
+    fn summary(&self, name: &str) -> SummaryModel;
+}
+
 type KnownWindow = dyn Fn(&str) -> Option<u64> + Send + Sync;
 type Sessions = dyn Fn(&SessionKey) -> Result<Journal, StoreError> + Send + Sync;
 pub struct Parts {
@@ -172,6 +182,9 @@ pub struct Parts {
     pub model: Arc<dyn Model>,
     /// A core-selected, separately metered route for both kinds of summary.
     pub summary_model: Option<SummaryModel>,
+    /// Asked before every request. It takes the place of `model` and
+    /// `summary_model`.
+    pub routes: Option<Arc<dyn Routes>>,
     /// Direct private checks use the core's background route when provided.
     pub private_model: Option<Arc<dyn Model>>,
     /// Total context tokens, whatever the model. None asks `known_window`.
@@ -232,6 +245,7 @@ impl Parts {
         Self {
             model,
             summary_model: None,
+            routes: None,
             private_model: None,
             unfinished: None,
             turn_observer: None,
@@ -265,6 +279,21 @@ impl Parts {
     fn kind(&self, tool: &str, args: &str) -> Kind {
         self.classify_call
             .map_or_else(|| (self.classify)(tool), |kind| kind(tool, args))
+    }
+    fn model_for(&self, name: &str) -> Arc<dyn Model> {
+        self.routes
+            .as_ref()
+            .map_or_else(|| self.model.clone(), |routes| routes.model(name))
+    }
+    fn summary_for(&self, name: &str) -> Option<SummaryModel> {
+        self.routes.as_ref().map_or_else(
+            || self.summary_model.clone(),
+            |routes| Some(routes.summary(name)),
+        )
+    }
+    /// Whether summaries have a route of their own.
+    fn summarizes(&self) -> bool {
+        self.routes.is_some() || self.summary_model.is_some()
     }
     fn window(&self, model: &str) -> Option<u64> {
         self.context_window

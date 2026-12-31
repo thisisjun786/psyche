@@ -98,12 +98,16 @@ The sheet stands above the input bar and takes the keys until it closes.
 | Enter | Apply the selection, the model and effort together. |
 | Esc, Ctrl+C | Close the sheet and change nothing. While work goes on, Ctrl+C stops the work. |
 
-`/model` lists what the connection of this conversation offers: the list of a
-gateway, the one that the Codex client saved for a ChatGPT account, or published
-names. The heading says which. The dial shows only the levels that Core and the
-list allow for the model. Type any other ID in full to use it. Another
-subscription signed in on this computer is named with the setting that a new
-session needs, because a conversation keeps its connection.
+`/model` lists the models of every provider signed in on this computer, in one group
+each, with the one in use first. The heading says whether the provider is ready or
+when its limit ends, and where the names come from: the list of a gateway, the one
+that the Codex client saved for a ChatGPT account, or published names. The filter
+finds models by provider too. Choosing a model of another provider moves the
+conversation there from the next answer on, with its messages and tool results.
+Reasoning that only the earlier provider can read stays behind. The dial shows only the levels that Core and the
+list allow for the model. Type any other ID in full to use it, or
+`PROVIDER:ID` to say where it goes. If you set `PSYCHE_GATEWAY`, the conversation
+keeps to that gateway, and the sheet names the setting that each other one needs.
 
 [Skills, plan mode and the design map](../apps/psyche-core/README.md#use-a-reviewed-skill)
 work as in `psyche chat`, and so do the commands for corrections and open

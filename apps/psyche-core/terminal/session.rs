@@ -9,7 +9,7 @@ use crossterm::event::KeyCode;
 use psys::lines::{COMPACT_LINE, display, mode_line, model_line, skill_added, skill_lines};
 use psys::protocol::{
     CradleView, Event, ModelRoute, MoiraiView, Outcome, PieriaView, Request, Role, SkillView,
-    Tally, VisibleMessage, When, WorkMode,
+    Tally, VisibleMessage, When, WorkMode, provider_title,
 };
 use std::{collections::VecDeque, io, time::Duration};
 
@@ -95,6 +95,8 @@ pub struct Session {
     /// The settings of the next request.
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// The subscription that answers. `None` for a gateway.
+    pub provider: Option<String>,
     pub window: Option<u64>,
     pub tally: Tally,
     /// The time since the screen opened. The main loop moves it.
@@ -200,12 +202,18 @@ impl Session {
         &mut self,
         model: Option<String>,
         effort: Option<String>,
+        provider: Option<String>,
     ) -> Option<Request> {
         if self.waiting() || self.stopping.is_some() || self.run.is_some() {
             return None;
         }
         let id = self.id();
-        Some(Request::ChangeModel { id, model, effort })
+        Some(Request::ChangeModel {
+            id,
+            model,
+            effort,
+            provider,
+        })
     }
 
     /// What the screen asks for by itself: the settings once, and the engines
@@ -475,6 +483,7 @@ impl Session {
                 run,
                 model,
                 effort,
+                provider,
                 window,
                 tally,
             } => {
@@ -484,6 +493,7 @@ impl Session {
                 if model.is_some() {
                     self.model.clone_from(&model);
                     self.effort.clone_from(&effort);
+                    self.provider = provider;
                     self.window = window;
                 }
                 // Usage can overtake the answer to `status`.
@@ -498,10 +508,21 @@ impl Session {
             Event::ModelChanged {
                 model,
                 effort,
+                provider,
                 window,
                 ..
             } => {
-                self.log.notice(model_line(&model, effort.as_deref()));
+                let mut line = model_line(&model, effort.as_deref());
+                let moved = provider.as_deref().filter(|_| self.provider != provider);
+                if let Some(provider) = moved {
+                    line = format!("{line} Provider: {}.", provider_title(provider));
+                }
+                self.log.notice(line);
+                if self.provider != provider {
+                    // The last list says which connection was in use before.
+                    self.routes = None;
+                }
+                self.provider = provider;
                 self.model = Some(model);
                 self.effort = effort;
                 self.window = window;

@@ -419,6 +419,7 @@ mod tests {
                 run: Some("1".into()),
                 model: None,
                 effort: None,
+                provider: None,
                 window: None,
                 tally: None,
             });

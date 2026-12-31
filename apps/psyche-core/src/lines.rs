@@ -2,6 +2,7 @@
 //! Interactive line input and terminal output for the public protocol.
 use crate::protocol::{
     Event, MapAction, Outcome, QuestionReason, Request, Role, SkillView, When, WorkMode,
+    provider_title,
 };
 use std::fmt;
 use std::io::{self, Write};
@@ -108,11 +109,13 @@ pub fn command(line: &str, id: u64, run: Option<&str>) -> Result<Request, &'stat
             id,
             model: Some(args.into()),
             effort: None,
+            provider: None,
         }),
         "/effort" => Ok(Request::ChangeModel {
             id,
             model: None,
             effort: Some(args.into()),
+            provider: None,
         }),
         "/close" | "/exit" | "/quit" => Ok(Request::Close { id }),
         "/plan" => {
@@ -419,8 +422,17 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
             writeln!(out, "Forgot message {seq}. {}", Safe(scope))?
         }
         Event::Replayed { .. } => writeln!(out, "Replay complete")?,
-        Event::ModelChanged { model, effort, .. } => {
-            writeln!(out, "{}", Safe(&model_line(model, effort.as_deref())))?;
+        Event::ModelChanged {
+            model,
+            effort,
+            provider,
+            ..
+        } => {
+            let mut line = model_line(model, effort.as_deref());
+            if let Some(provider) = provider {
+                line = format!("{line} Provider: {}.", provider_title(provider));
+            }
+            writeln!(out, "{}", Safe(&line))?;
         }
         Event::CompactPlanned { .. } => writeln!(out, "{COMPACT_LINE}")?,
         // A line-by-line view already shows the message and the `delegate` call.
@@ -904,6 +916,7 @@ mod tests {
                 id: 2,
                 model: model.map(Into::into),
                 effort: effort.map(Into::into),
+                provider: None,
             })
         };
         assert_eq!(ask("/model plum-2"), change(Some("plum-2"), None));
@@ -929,6 +942,7 @@ mod tests {
             run: None,
             model: Some("plum-2".into()),
             effort: None,
+            provider: None,
             window: None,
             tally: None,
         };

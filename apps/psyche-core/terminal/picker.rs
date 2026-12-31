@@ -10,11 +10,14 @@ use crate::{
     style::{Ink, Line, keys},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use psys::protocol::{ModelRoute, ModelSource, SkillView};
+use psys::protocol::{ModelRoute, ModelSource, RouteState, SkillView};
+use psys_types::At;
 use std::ops::Range;
 
 /// Choices shown at once in a tall window.
 const SHOWN: usize = 14;
+/// Models come in one group for each provider, so more of them have to fit.
+const SHOWN_MODELS: usize = 24;
 /// The widest gauge. A longer one is harder to read, not finer.
 const GAUGE: usize = 76;
 
@@ -50,6 +53,8 @@ pub enum Act {
     Change {
         model: Option<String>,
         effort: Option<String>,
+        /// Set for a model on another connection.
+        provider: Option<String>,
     },
     Open(String),
     Skill(String),
@@ -143,13 +148,28 @@ const LEVELS: [Level; 8] = [
 
 const DEFAULT: &str = "default";
 
+/// What tells one row from every other: the connection of a model, if it is not
+/// the one in use, and the value. Two connections can offer the same name.
+type Key = (Option<String>, String);
+
 /// One row that can be chosen.
 struct Item {
+    route: Option<String>,
     value: String,
     label: String,
     detail: String,
     meta: String,
     current: bool,
+}
+
+impl Item {
+    fn key(&self) -> Key {
+        (self.route.clone(), self.value.clone())
+    }
+
+    fn is(&self, key: Option<&Key>) -> bool {
+        key.is_some_and(|(route, value)| *route == self.route && *value == self.value)
+    }
 }
 
 /// One row of the list.
@@ -161,7 +181,7 @@ enum Entry {
 
 #[derive(Clone)]
 enum Hit {
-    Item(String),
+    Item(Key),
     /// The cells of each stop of the gauge.
     Dial(Vec<(Range<usize>, &'static str)>),
 }
@@ -176,7 +196,7 @@ pub struct Picker {
     pub kind: Kind,
     filter: String,
     /// The value of the selected row. `None` until a key or the list sets it.
-    chosen: Option<String>,
+    chosen: Option<Key>,
     /// The level the person set. `None` keeps the one in use.
     effort: Option<&'static str>,
     /// The dial of the model sheet takes the keys.
@@ -224,6 +244,24 @@ fn head(title: &str, now: &str, cols: usize) -> Line {
     line.push(Ink::Muted, &rule("\u{2500}", free));
     line.append(&tail);
     line.clip(cols)
+}
+
+/// Whether a connection can answer, and when it can again.
+fn badge(route: &ModelRoute) -> Line {
+    match route.state {
+        RouteState::Ready => Line::new(Ink::Added, "ready"),
+        RouteState::SignInNeeded => Line::new(Ink::Waiting, "sign in again"),
+        RouteState::NoClient => Line::new(Ink::Failed, "client not installed"),
+        RouteState::LimitReached => {
+            let resets = route
+                .resets_ms
+                .and_then(|at| psys_record::local_time(At(at)));
+            // The offset says nothing to a person at this computer.
+            let resets = resets.as_deref().and_then(|time| time.rsplit_once(' '));
+            let resets = resets.map_or_else(String::new, |(time, _)| format!(", resets {time}"));
+            Line::new(Ink::Waiting, format!("limit reached{resets}"))
+        }
+    }
 }
 
 fn hairline(cols: usize) -> Line {
@@ -285,17 +323,18 @@ impl Picker {
     fn models(&self, source: &Source) -> Vec<Entry> {
         let mut entries = Vec::new();
         let muted = |text: &str| Line::new(Ink::Muted, text);
-        let item = |id: &str, window: Option<u64>| Item {
+        let item = |id: &str, window: Option<u64>, route: Option<&str>| Item {
+            route: route.map(Into::into),
             value: id.into(),
             label: id.into(),
             detail: String::new(),
             meta: window.map_or_else(String::new, |n| format!("{} context", tokens(n))),
-            current: source.model == Some(id),
+            current: route.is_none() && source.model == Some(id),
         };
         let Some(routes) = source.routes else {
             // The setting in use is known before any list.
             let current = source.model.filter(|id| self.matches(&[id]));
-            entries.extend(current.map(|id| Entry::Item(item(id, None))));
+            entries.extend(current.map(|id| Entry::Item(item(id, None, None))));
             entries.push(Entry::Gap);
             entries.push(Entry::Head(
                 muted("Asking for the other models\u{2026}"),
@@ -311,7 +350,7 @@ impl Picker {
         };
         let current = source.model.filter(|id| !listed(id) && self.matches(&[id]));
         if let Some(id) = current {
-            entries.push(Entry::Item(item(id, None)));
+            entries.push(Entry::Item(item(id, None, None)));
             entries.push(Entry::Gap);
         }
         let mut elsewhere = Vec::new();
@@ -320,19 +359,27 @@ impl Picker {
             for account in &route.accounts {
                 name.push(Ink::Muted, &format!(" \u{b7} {account}"));
             }
-            if !route.active {
+            // Nothing here can be chosen, so only say why.
+            let how = match (&route.setting, route.state) {
+                _ if route.active => None,
+                (Some(setting), _) => Some(format!("signed in \u{b7} needs {setting}")),
+                (None, RouteState::NoClient) => {
+                    Some("signed in \u{b7} its official client is not installed".into())
+                }
+                _ => None,
+            };
+            if let Some(how) = how {
                 if self.matches(&[&route.name]) {
-                    let how = route.setting.as_deref().unwrap_or_default();
-                    let how = format!("signed in \u{b7} needs {how}");
                     elsewhere.push(Entry::Head(muted(&route.name), muted(&how)));
                 }
                 continue;
             }
+            let elsewhere = route.provider.as_deref().filter(|_| !route.active);
             let accounts = route.accounts.join(" ");
             let models = route.models.iter();
             let items: Vec<_> = models
                 .filter(|model| self.matches(&[&model.id, &route.name, &accounts]))
-                .map(|model| Entry::Item(item(&model.id, model.window)))
+                .map(|model| Entry::Item(item(&model.id, model.window, elsewhere)))
                 .collect();
             if !items.is_empty() {
                 let known = match route.source {
@@ -340,7 +387,12 @@ impl Picker {
                     ModelSource::Known => "published names, a plan may lack some",
                     ModelSource::Unlisted => "this connection has no list",
                 };
-                entries.push(Entry::Head(name, muted(known)));
+                let mut about = badge(route);
+                // What stands in the way matters more than where the names are from.
+                if route.state == RouteState::Ready {
+                    about.push(Ink::Muted, &format!(" \u{b7} {known}"));
+                }
+                entries.push(Entry::Head(name, about));
                 entries.extend(items);
                 entries.push(Entry::Gap);
             }
@@ -362,6 +414,7 @@ impl Picker {
         if !typed.is_empty() && !typed.contains(char::is_whitespace) && !entries.iter().any(listed)
         {
             entries.push(Entry::Item(Item {
+                route: None,
                 value: typed.into(),
                 label: typed.into(),
                 detail: String::new(),
@@ -384,6 +437,7 @@ impl Picker {
                 .map(|s| {
                     let id = if s.title() == s.id { "" } else { &s.id };
                     Entry::Item(Item {
+                        route: None,
                         value: s.id.clone(),
                         label: s.title().into(),
                         detail: id.into(),
@@ -410,6 +464,7 @@ impl Picker {
                 .filter(|s| self.matches(&[&s.name, &s.about]))
                 .map(|s| {
                     Entry::Item(Item {
+                        route: None,
                         value: s.name.clone(),
                         label: s.name.clone(),
                         detail: s.about.clone(),
@@ -434,16 +489,27 @@ impl Picker {
             Entry::Item(item) => Some(item),
             _ => None,
         });
-        let chosen = self.chosen.as_deref();
-        let mine = items.clone().find(|item| Some(&*item.value) == chosen);
+        let chosen = self.chosen.as_ref();
+        let mine = items.clone().find(|item| item.is(chosen));
         // After typing, the best match is what the person looks for.
         let current = items.clone().find(|i| i.current && self.filter.is_empty());
         mine.or(current).or_else(|| items.next())
     }
 
     /// The levels of the dial for one model, with the one in use.
-    fn levels(&self, source: &Source, model: Option<&str>) -> Vec<&'static Level> {
-        let mut models = source.routes.into_iter().flatten().flat_map(|r| &r.models);
+    fn levels(
+        &self,
+        source: &Source,
+        model: Option<&str>,
+        route: Option<&str>,
+    ) -> Vec<&'static Level> {
+        let routes = source.routes.into_iter().flatten();
+        let mut models = routes
+            .filter(|one| match route {
+                Some(route) => one.provider.as_deref() == Some(route),
+                None => one.active,
+            })
+            .flat_map(|route| &route.models);
         let known = models.find(|view| Some(&*view.id) == model);
         let now = source.effort.unwrap_or(DEFAULT);
         LEVELS
@@ -453,7 +519,7 @@ impl Picker {
                 level.name == DEFAULT
                     || (level.usual && accepted)
                     // The model in use has already taken its own setting.
-                    || (level.name == now && (source.model == model || accepted))
+                    || (level.name == now && ((source.model == model && route.is_none()) || accepted))
             })
             .collect()
     }
@@ -470,11 +536,12 @@ impl Picker {
 
     fn turn(&mut self, source: &Source, to: impl FnOnce(usize, usize) -> usize) {
         let entries = self.entries(source);
-        let model = match self.kind {
-            Kind::Model => self.selected(&entries).map(|item| &*item.value),
-            _ => source.model,
+        let (model, route) = match (self.kind, self.selected(&entries)) {
+            (Kind::Model, Some(item)) => (Some(&*item.value), item.route.as_deref()),
+            (Kind::Model, None) => (None, None),
+            _ => (source.model, None),
         };
-        let levels = self.levels(source, model);
+        let levels = self.levels(source, model, route);
         let at = to(self.stop(&levels, source), levels.len() - 1);
         self.effort = levels.get(at).map(|level| level.name).or(self.effort);
     }
@@ -492,15 +559,15 @@ impl Picker {
     /// Move the selection. Only single steps go around the ends.
     fn step(&mut self, source: &Source, by: isize) {
         let entries = self.entries(source);
-        let chosen = self.selected(&entries).map(|item| &item.value);
+        let chosen = self.selected(&entries).map(Item::key);
         let values: Vec<_> = entries
             .iter()
             .filter_map(|entry| match entry {
-                Entry::Item(item) => Some(&item.value),
+                Entry::Item(item) => Some(item),
                 _ => None,
             })
             .collect();
-        let Some(at) = values.iter().position(|value| Some(*value) == chosen) else {
+        let Some(at) = values.iter().position(|item| item.is(chosen.as_ref())) else {
             return;
         };
         let last = values.len() as isize - 1;
@@ -509,7 +576,7 @@ impl Picker {
             to if to > last && by == 1 => 0,
             to => to.clamp(0, last),
         };
-        self.chosen = Some(values[to as usize].clone());
+        self.chosen = Some(values[to as usize].key());
     }
 
     fn type_text(&mut self, text: &str) {
@@ -541,14 +608,14 @@ impl Picker {
             }),
             Kind::Skill => item.map_or(Act::Stay, |item| Act::Skill(item.value.clone())),
             Kind::Model | Kind::Effort => {
-                let model = match (self.kind, item) {
-                    (Kind::Model, Some(item)) => Some(&*item.value),
+                let (model, route) = match (self.kind, item) {
+                    (Kind::Model, Some(item)) => (Some(&*item.value), item.route.as_deref()),
                     (Kind::Model, None) => return Act::Stay,
-                    _ => source.model,
+                    _ => (source.model, None),
                 };
-                let levels = self.levels(source, model);
+                let levels = self.levels(source, model, route);
                 let effort = levels[self.stop(&levels, source)].name;
-                let changed = model.filter(|_| model != source.model);
+                let changed = model.filter(|_| model != source.model || route.is_some());
                 let same = effort == source.effort.unwrap_or(DEFAULT);
                 if changed.is_none() && same {
                     return Act::Close;
@@ -557,6 +624,7 @@ impl Picker {
                     model: changed.map(str::to_owned),
                     // A new model would otherwise start with its own default.
                     effort: Some(effort.to_owned()),
+                    provider: route.map(str::to_owned),
                 }
             }
         }
@@ -629,9 +697,9 @@ impl Picker {
         } else {
             // The end of the list is the end of the wheel's way.
             let entries = self.entries(source);
-            let before = self.selected(&entries).map(|item| item.value.clone());
+            let before = self.selected(&entries).map(Item::key);
             let items = entries.iter().filter_map(|entry| match entry {
-                Entry::Item(item) => Some(&item.value),
+                Entry::Item(item) => Some(item.key()),
                 _ => None,
             });
             let end = if up {
@@ -639,7 +707,7 @@ impl Picker {
             } else {
                 items.clone().next_back()
             };
-            if before.as_ref() != end {
+            if before != end {
                 self.step(source, if up { -1 } else { 1 });
             }
         }
@@ -648,8 +716,8 @@ impl Picker {
     /// A click only selects. Enter applies.
     pub fn click(&mut self, column: usize, row: usize) {
         match self.hit(column, row).map(|(x, hit)| (x, hit.clone())) {
-            Some((_, Hit::Item(value))) => {
-                self.chosen = Some(value);
+            Some((_, Hit::Item(key))) => {
+                self.chosen = Some(key);
                 self.dial = false;
             }
             Some((x, Hit::Dial(stops))) => {
@@ -725,9 +793,9 @@ impl Picker {
 
     /// Rows of the list, at most `size`, with the selected one among them.
     fn list(&mut self, entries: &[Entry], cols: usize, size: usize) -> Vec<(Line, Option<Hit>)> {
-        let selected = self.selected(entries).map(|item| item.value.clone());
+        let selected = self.selected(entries).map(Item::key);
         let chosen = |entry: &Entry| match entry {
-            Entry::Item(item) => Some(&item.value) == selected.as_ref(),
+            Entry::Item(item) => item.is(selected.as_ref()),
             _ => false,
         };
         let size = size.min(entries.len());
@@ -754,8 +822,15 @@ impl Picker {
         // Leave room for what stands beside the names.
         let column = labels.max().unwrap_or(0).min(cols * 9 / 20);
         let inner = cols.saturating_sub(4);
-        let shown = entries.iter().skip(self.first).take(size);
+        let mut shown = &entries[self.first..self.first + size];
+        // A heading at the end of the view says nothing without its first row.
+        if self.first + size < entries.len() {
+            while let [rest @ .., Entry::Head(..) | Entry::Gap] = shown {
+                shown = rest;
+            }
+        }
         shown
+            .iter()
             .map(|entry| match entry {
                 Entry::Gap => (Line::default(), None),
                 Entry::Head(name, about) => {
@@ -771,7 +846,7 @@ impl Picker {
                 }
                 Entry::Item(item) => {
                     let on = chosen(entry);
-                    let hit = Hit::Item(item.value.clone());
+                    let hit = Hit::Item(item.key());
                     (
                         Self::item(item, on, (!brief).then_some(column), cols),
                         Some(hit),
@@ -850,14 +925,19 @@ impl Picker {
                 let model = source.model.unwrap_or("pending");
                 let effort = source.effort.unwrap_or(DEFAULT);
                 let now = format!("{model} \u{b7} {effort}");
-                ("MODEL", now, "Filter, or type a model ID")
+                (
+                    "MODEL",
+                    now,
+                    "Filter by model or provider, or type a model ID",
+                )
             }
             Kind::Session => ("SESSION", String::new(), "Filter by title, ID or folder"),
             _ => ("SKILL", String::new(), "Filter by name or purpose"),
         };
-        let selected = self.selected(&entries).map(|item| item.value.clone());
+        let selected = self.selected(&entries).map(Item::key);
         let dial = (self.kind == Kind::Model).then(|| {
-            let levels = self.levels(source, selected.as_deref());
+            let (route, model) = selected.unzip();
+            let levels = self.levels(source, model.as_deref(), route.flatten().as_deref());
             let at = self.stop(&levels, source);
             self.dial_row(&levels, at, cols)
         });
@@ -874,7 +954,11 @@ impl Picker {
         let hints = take(1);
         let line = take(1);
         let air = take(1);
-        let size = (free + room.min(2)).min(SHOWN);
+        let most = match self.kind {
+            Kind::Model => SHOWN_MODELS,
+            _ => SHOWN,
+        };
+        let size = (free + room.min(2)).min(most);
 
         let mut rows = Vec::new();
         let mut cursor = None;
@@ -943,7 +1027,7 @@ impl Picker {
 
     fn effort_rows(&mut self, source: &Source, cols: usize, room: usize) -> Sheet {
         const X: usize = 4;
-        let levels = self.levels(source, source.model);
+        let levels = self.levels(source, source.model, None);
         let at = self.stop(&levels, source);
         let level = levels[at];
         let now = source.effort.unwrap_or(DEFAULT);
@@ -1030,5 +1114,145 @@ impl Picker {
             rows.push(self.hints(&pairs, cols));
         }
         Sheet { rows, cursor: None }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use psys::protocol::ModelView;
+
+    fn route(provider: &str, name: &str, state: RouteState, ids: &[&str]) -> ModelRoute {
+        ModelRoute {
+            name: format!("{name} subscription"),
+            provider: Some(provider.into()),
+            accounts: Vec::new(),
+            active: provider == "chatgpt",
+            state,
+            resets_ms: (state == RouteState::LimitReached).then_some(4_102_444_800_000),
+            source: ModelSource::Known,
+            setting: None,
+            models: ids
+                .iter()
+                .map(|id| ModelView {
+                    id: (*id).into(),
+                    window: Some(200_000),
+                    efforts: vec!["low".into(), "medium".into(), "high".into()],
+                })
+                .collect(),
+        }
+    }
+
+    fn routes() -> Vec<ModelRoute> {
+        use RouteState::{LimitReached, Ready};
+        vec![
+            route("chatgpt", "ChatGPT", Ready, &["gpt-6.2-sol", "shared"]),
+            route(
+                "claude",
+                "Claude",
+                LimitReached,
+                &["claude-opus-5-6", "opus"],
+            ),
+            route(
+                "antigravity",
+                "Antigravity",
+                Ready,
+                &["gemini-4-neon", "shared"],
+            ),
+        ]
+    }
+
+    fn source(routes: &[ModelRoute]) -> Source<'_> {
+        Source {
+            model: Some("gpt-6.2-sol"),
+            effort: None,
+            routes: Some(routes),
+            sessions: &[],
+            session: "here",
+            skills: &[],
+            learning: false,
+        }
+    }
+
+    fn shown(picker: &mut Picker, source: &Source, cols: usize, room: usize) -> Vec<String> {
+        let rows = picker.rows(source, cols, room).rows;
+        assert!(rows.iter().all(|row| row.width() <= cols), "{rows:?}");
+        rows.iter().map(|row| row.text().to_owned()).collect()
+    }
+
+    fn row<'a>(rows: &'a [String], part: &str) -> &'a str {
+        let found = rows.iter().find(|row| row.contains(part));
+        found.unwrap_or_else(|| panic!("no {part} in {rows:#?}"))
+    }
+
+    #[test]
+    fn every_provider_has_its_own_group_and_badge() {
+        let routes = routes();
+        let mut picker = Picker::new(Kind::Model);
+        for cols in [60, 80, 130] {
+            let rows = shown(&mut picker, &source(&routes), cols, 40);
+            assert!(row(&rows, "ChatGPT subscription").contains("ready"));
+            assert!(row(&rows, "Antigravity subscription").contains("ready"));
+            let limited = row(&rows, "Claude subscription");
+            assert!(limited.contains("limit reached, resets 21"), "{limited}");
+            // A narrow window may only lose the time of day.
+            assert!(cols < 80 || !limited.contains('\u{2026}'), "{limited}");
+            assert!(row(&rows, "gpt-6.2-sol  ").contains("\u{2713} current"));
+        }
+    }
+
+    #[test]
+    fn the_filter_finds_models_by_name_and_by_provider() {
+        let routes = routes();
+        let source = source(&routes);
+        let mut picker = Picker::new(Kind::Model);
+        picker.paste("antigrav");
+        let rows = shown(&mut picker, &source, 80, 40);
+        row(&rows, "gemini-4-neon");
+        assert!(
+            !rows
+                .iter()
+                .any(|row| row.contains("opus") || row.contains("Claude"))
+        );
+        let enter = KeyEvent::from(KeyCode::Enter);
+        let change = |model: &str, provider: Option<&str>| Act::Change {
+            model: Some(model.into()),
+            effort: Some("default".into()),
+            provider: provider.map(Into::into),
+        };
+        assert_eq!(
+            picker.key(enter, &source),
+            change("gemini-4-neon", Some("antigravity"))
+        );
+
+        // A name that two providers offer goes to the one it stands under.
+        let mut picker = Picker::new(Kind::Model);
+        picker.paste("shared");
+        assert_eq!(picker.key(enter, &source), change("shared", None));
+        picker.key(KeyCode::Down.into(), &source);
+        assert_eq!(
+            picker.key(enter, &source),
+            change("shared", Some("antigravity"))
+        );
+        // Both words count, whichever of the two names they are in.
+        let mut picker = Picker::new(Kind::Model);
+        picker.paste("claude opus-5");
+        let rows = shown(&mut picker, &source, 80, 40);
+        row(&rows, "claude-opus-5-6");
+        assert!(!rows.iter().any(|row| row.contains("gemini")));
+    }
+
+    #[test]
+    fn a_short_view_never_ends_with_a_lone_heading() {
+        let routes = routes();
+        let mut picker = Picker::new(Kind::Model);
+        for room in 8..24 {
+            let rows = shown(&mut picker, &source(&routes), 80, room);
+            for (at, row) in rows.iter().enumerate() {
+                if row.contains("Claude subscription") {
+                    assert!(rows[at + 1].contains("opus"), "{rows:#?}");
+                }
+            }
+        }
     }
 }

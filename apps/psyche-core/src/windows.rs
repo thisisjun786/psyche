@@ -4,7 +4,7 @@
 //! A name missing here has no default and waits for the refusal.
 use crate::calls::Endpoint;
 use psys_model::Provider;
-use std::ffi::OsStr;
+use std::{ffi::OsStr, sync::Arc};
 
 const SETTING: &str = "PSYCHE_CONTEXT_WINDOW";
 
@@ -74,6 +74,27 @@ pub(crate) fn names(provider: Provider) -> impl Iterator<Item = &'static str> {
     short.iter().chain(own).copied()
 }
 
+/// The providers that make models with such a name. `None` if the name does not
+/// tell, as with most names on a gateway.
+pub(crate) fn makers(model: &str) -> Option<&'static [Provider]> {
+    let name = model.to_ascii_lowercase();
+    let starts = |parts: &[&str]| parts.iter().any(|part| name.starts_with(part));
+    if starts(&["claude-"]) || ["opus", "sonnet", "haiku"].contains(&&*name) {
+        Some(&[Provider::Claude])
+    } else if starts(&["gpt-oss"]) {
+        // Anyone can serve these.
+        None
+    } else if starts(&["gpt-"]) {
+        Some(&[Provider::ChatGpt, Provider::Codex])
+    } else if starts(&["grok-"]) {
+        Some(&[Provider::Grok, Provider::GrokDirect])
+    } else if starts(&["gemini-"]) {
+        Some(&[Provider::Antigravity])
+    } else {
+        None
+    }
+}
+
 /// Not every Claude plan includes the long window of the same model.
 const CLAUDE_PLAN: u64 = 200_000;
 
@@ -90,11 +111,15 @@ fn known(model: &str, subscription: Option<Provider>) -> Option<u64> {
 }
 
 /// The host's setting always wins over the known size.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Windows {
     pub setting: Option<u64>,
     subscription: Option<Provider>,
+    /// Which subscription serves a model now, where a session can change it.
+    serving: Option<Arc<Serving>>,
 }
+
+type Serving = dyn Fn(&str) -> Option<Provider> + Send + Sync;
 
 impl Windows {
     pub fn from_env() -> Result<Self, String> {
@@ -110,12 +135,12 @@ impl Windows {
             .transpose()?;
         Ok(Self {
             setting,
-            subscription: None,
+            ..Self::default()
         })
     }
 
     /// Follow the connection that serves a call. `None` is the shared one.
-    pub fn through(self, endpoint: Option<&Endpoint>) -> Self {
+    pub fn through(&self, endpoint: Option<&Endpoint>) -> Self {
         let subscription = match endpoint {
             Some(Endpoint::Subscription(subscription)) => Some(subscription.provider),
             Some(Endpoint::Http(_)) => None,
@@ -124,13 +149,28 @@ impl Windows {
                 .flatten(),
         };
         Self {
+            setting: self.setting,
             subscription,
-            ..self
+            serving: None,
+        }
+    }
+
+    /// Ask for the connection each time, since it can change.
+    pub fn following(
+        &self,
+        serving: impl Fn(&str) -> Option<Provider> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            serving: Some(Arc::new(serving)),
+            ..self.clone()
         }
     }
 
     pub fn of(&self, model: &str) -> Option<u64> {
-        self.setting.or_else(|| known(model, self.subscription))
+        self.setting.or_else(|| {
+            let serving = self.serving.as_ref();
+            known(model, serving.map_or(self.subscription, |ask| ask(model)))
+        })
     }
 }
 
@@ -171,6 +211,25 @@ mod tests {
         assert_eq!(unset("gpt-6.2-sol", Some(Provider::Codex)), Some(272_000));
         for bad in ["", "0", "-1", "many"] {
             assert!(set(bad).is_err());
+        }
+    }
+
+    #[test]
+    fn only_a_name_that_one_maker_uses_points_to_its_provider() {
+        let first = |model| makers(model).map(|all| all[0]);
+        for (model, provider) in [
+            ("claude-opus-5-6", Some(Provider::Claude)),
+            ("Opus", Some(Provider::Claude)),
+            ("gpt-6.2-sol", Some(Provider::ChatGpt)),
+            ("grok-4.6", Some(Provider::Grok)),
+            ("gemini-4-neon", Some(Provider::Antigravity)),
+            // Any gateway can serve these.
+            ("gpt-oss-120b", None),
+            ("experiential/deepseek-flash-latest", None),
+            ("anthropic/claude-opus-5-6", None),
+            ("opus-mini", None),
+        ] {
+            assert_eq!(first(model), provider, "{model}");
         }
     }
 }

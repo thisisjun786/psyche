@@ -303,9 +303,7 @@ impl Driver {
             Some(ModelError::BudgetDeferred(reason)) => {
                 Some(super::EventKind::SummaryDeferred(*reason))
             }
-            Some(ModelError::Refused(_) | ModelError::Fatal(_))
-                if self.app.parts.summary_model.is_some() =>
-            {
+            Some(ModelError::Refused(_) | ModelError::Fatal(_)) if self.app.parts.summarizes() => {
                 Some(super::EventKind::SummaryUnavailable)
             }
             _ => None,

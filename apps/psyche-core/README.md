@@ -51,8 +51,9 @@ starts a new line-by-line conversation. Records stay in `PSYCHE_HOME`, by
 default `$HOME/.psyche`.
 
 Without gateway settings, Psyche uses the ChatGPT or Claude sign-in it finds on
-this computer, ChatGPT first. `PSYCHE_GATEWAY` picks one, and `PSYCHE_MODEL`
-replaces the model. For a compatible external gateway, set `ICARUS_BASE_URL`,
+this computer, ChatGPT first. `psyche accounts` lists every sign-in it finds, and
+`/model` [moves a conversation](../../model-gateway/README.md#change-the-provider-in-a-conversation)
+between them. `PSYCHE_GATEWAY` keeps to one, and `PSYCHE_MODEL` replaces the model. For a compatible external gateway, set `ICARUS_BASE_URL`,
 `ICARUS_API_KEY`, `PSYCHE_MODEL` and a [request format](#model-settings).
 Missing required settings cause exit 3. For the built-in gateway, see
 [RIYA](../../model-gateway/README.md). `psyche --version` works without

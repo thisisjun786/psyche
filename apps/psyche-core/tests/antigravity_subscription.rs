@@ -120,7 +120,7 @@ fn signing_in_runs_the_official_client_for_the_named_account() {
     let accounts = setup.command().arg("accounts").output().unwrap();
     let shown = text(&accounts.stdout);
     let expected = [
-        "antigravity  first-label  ready",
+        "antigravity  first-label  ready; active",
         "antigravity  second-label  ready",
     ];
     assert_eq!(shown.lines().collect::<Vec<_>>(), expected);

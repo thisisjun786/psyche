@@ -5,11 +5,12 @@ use crate::hands::Reach;
 use crate::models::RecallModels;
 use crate::pieria::{Approvals, Product};
 use crate::program::{Backend, Failure, Folder, Start};
-use crate::{bridge::Bridge, config, hands, index, input, listing, session};
+use crate::{bridge::Bridge, config, hands, index, input, listing, session, subscription};
 mod current;
 #[cfg(any(test, feature = "evaluation-clock"))]
 mod evaluation;
 pub(crate) mod judgments;
+pub(crate) mod switch;
 mod tiers;
 use crate::calls::Calls;
 use psys_cognition::mind::{
@@ -537,6 +538,10 @@ struct Locked {
     files: psys_kit::forget::Files,
     // Stored on the opening envelope. Markdown within either part is arbitrary.
     addition_bytes: Option<usize>,
+    /// The route of the model, stored on the envelope of each choice.
+    via: switch::Via,
+    /// Set for a child session, which stays on the route it began on.
+    child: Option<Arc<switch::Switch>>,
 }
 
 impl Locked {
@@ -544,6 +549,8 @@ impl Locked {
         Self {
             file: Arc::new(file),
             files,
+            via: Default::default(),
+            child: None,
             addition_bytes: None,
         }
     }
@@ -663,7 +670,14 @@ fn load_cradle(
 
 impl Store for Locked {
     fn open(&self, key: SessionKey) -> BoxFuture<'_, Result<Opened, StoreError>> {
-        self.file.open(key)
+        Box::pin(async move {
+            let opened = self.file.open(key.clone()).await?;
+            if let Some(switch) = &self.child {
+                let recorded = switch::Via::recorded(&opened.lines);
+                self.via.set(switch.bind(&key, recorded));
+            }
+            Ok(opened)
+        })
     }
     fn append<'a>(
         &'a self,
@@ -674,16 +688,18 @@ impl Store for Locked {
         Box::pin(async move {
             let mut tagged = None;
             for (i, raw) in lines.iter().enumerate() {
-                if !raw.0.contains(r#""words""#) {
+                let marks = [r#""words""#, r#""opened""#, r#""model_changed""#];
+                if !marks.iter().any(|mark| raw.0.contains(mark)) {
                     continue;
                 }
                 let seq = after + i as u64 + 1;
                 let mut envelope: serde_json::Value =
                     serde_json::from_str(&raw.0).map_err(|_| StoreError::Damaged { seq })?;
-                if envelope["item"]["kind"] != "words" {
-                    continue;
+                match envelope["item"]["kind"].as_str() {
+                    Some("words") => self.files.attach(seq, &mut envelope),
+                    Some("opened" | "model_changed") => self.via.attach(&mut envelope),
+                    _ => continue,
                 }
-                self.files.attach(seq, &mut envelope);
                 tagged.get_or_insert_with(|| lines.to_vec())[i] = Json(envelope.to_string());
             }
             if after == 0
@@ -1153,7 +1169,17 @@ impl Backend for App {
                 .map_err(|cause| Failure::new(Exit::Config, cause))
         };
         let external = connect(&folder.path)?;
-        let prepare = |items: &[Item], addition_bytes| {
+        let prepare = |items: &[Item], addition_bytes, via: Option<&str>| {
+            let model = match recorded(items) {
+                Some(saved) => saved.model,
+                None => {
+                    let default = product.agent.model.as_deref();
+                    config::model_with_default(options.model.as_deref(), default)
+                        .map_err(|e| Failure::new(Exit::Config, e))?
+                        .model
+                }
+            };
+            let calls = switch::opening(&calls, &model, via)?;
             let reach = reach(product.approvals_for(items));
             let mut tools = reach.tools();
             if moirai {
@@ -1170,6 +1196,10 @@ impl Backend for App {
                 tools,
             )?;
             if items.is_empty() {
+                // The model can belong to another provider than the settings.
+                if let Some(format) = calls.chat_format() {
+                    opening.format = format;
+                }
                 for absent in rt.block_on(external.offer(&mut opening, items)) {
                     eprintln!("psyche: tool server {absent}");
                 }
@@ -1223,7 +1253,7 @@ impl Backend for App {
                     psys_kit::code_mode::offer(&mut opening, psys_kit::code_mode::program_tool);
                 }
             }
-            Ok::<_, Failure>((opening, plan, behavior, worker, (kits, kit)))
+            Ok::<_, Failure>((opening, (calls, plan), behavior, worker, (kits, kit)))
         };
         let mut fresh = None;
         let store = match db.resume(&key) {
@@ -1232,7 +1262,7 @@ impl Backend for App {
                 if e.kind() == std::io::ErrorKind::NotFound && !matches!(start, Start::Resume) =>
             {
                 // Validate before reserving a durable name for a new session.
-                fresh = Some(prepare(&[], None)?);
+                fresh = Some(prepare(&[], None, None)?);
                 db.create(&key)
                     .map_err(|e| Failure(Exit::Session, e.to_string()))?
             }
@@ -1248,6 +1278,7 @@ impl Backend for App {
         let reach = reach(approvals);
         let addition_bytes = recorded_addition_bytes(journal.read())?;
         folder.files.restore(journal.read()).map_err(storage)?;
+        let via = switch::Via::recorded(journal.read());
         if index::parent(&items).is_some() {
             return Err(Failure::new(Exit::Session, "resume the parent session"));
         }
@@ -1271,8 +1302,12 @@ impl Backend for App {
         let resumed = !items.is_empty();
         let (opening, routes, behavior, worker_opening, (kit_workers, kit)) = match fresh {
             Some(fresh) => fresh,
-            None => prepare(&items, addition_bytes)?,
+            None => {
+                let via = via.as_ref().and_then(|(_, via)| via.as_deref());
+                prepare(&items, addition_bytes, via)?
+            }
         };
+        let (chosen, routes) = routes;
         // Instructions that replace the agent's also replace its kit's.
         let kit = kit.filter(|_| options.instructions.is_none());
         if items.is_empty()
@@ -1343,7 +1378,7 @@ impl Backend for App {
             .finalize();
         let affinity = base16ct::lower::encode_string(&affinity);
         let windows = windows.through(routes.chat.as_ref());
-        let tiers = tiers::Tiers::open(dir, &key, routes, &affinity)?;
+        let tiers = Arc::new(tiers::Tiers::open(dir, &key, routes, &affinity)?);
         let judgments = dedicated.map(|gateway| {
             Arc::new(judgments::route(
                 gateway,
@@ -1353,16 +1388,36 @@ impl Backend for App {
                 seat.clone(),
             ))
         });
-        let gateway = tiers.foreground(&opening.model);
-        let offers = gateway.clone();
         let parent = key.clone();
         let writer = Arc::downgrade(&store.file);
         let sessions = db.clone();
-        let model = psys_kit::children::ChildGuidance {
-            gateway,
-            parent: opening.affinity.clone(),
+        let wrap = {
+            let (exclusions, db, key) = (exclusions.clone(), db.clone(), key.clone());
+            let affinity = opening.affinity.clone();
+            move |gateway| {
+                let model = psys_kit::children::ChildGuidance {
+                    gateway,
+                    parent: affinity.clone(),
+                };
+                let model = exclusions.wrap(affinity.clone(), db.clone(), key.clone(), model);
+                Arc::new(model) as Arc<dyn psys_outlets::model::Model>
+            }
         };
-        let model = exclusions.wrap(opening.affinity.clone(), db.clone(), key.clone(), model);
+        let connections = Arc::new(switch::Switch::new(
+            (calls.clone(), chosen),
+            tiers.clone(),
+            &opening,
+            &affinity,
+            windows.clone(),
+            Box::new(wrap),
+        ));
+        store.via.set(connections.now().name());
+        let via = store.via.clone();
+        let windows = {
+            let connections = connections.clone();
+            windows.following(move || connections.now().provider())
+        };
+        let model = psys_runtime::Routes::model(connections.as_ref(), &key);
         let shift = options
             .world_at
             .map(|at| crate::cradle::Shift::to(At(at), Wall.now()))
@@ -1381,7 +1436,8 @@ impl Backend for App {
         } else {
             Cradle::default()
         };
-        let mut parts = Parts::new(Arc::new(model), gate, move |requested| {
+        let routes = connections.clone();
+        let mut parts = Parts::new(model, gate, move |requested| {
             if requested == &parent {
                 return Ok(store.clone());
             }
@@ -1395,10 +1451,13 @@ impl Backend for App {
                 other => other,
             };
             child
-                .map(|file| Locked::new(file, Default::default()))
+                .map(|file| Locked {
+                    child: Some(routes.clone()),
+                    ..Locked::new(file, Default::default())
+                })
                 .map_err(|e| StoreError::Unsure(e.to_string()))
         });
-        parts.summary_model = Some(tiers.summary(windows));
+        parts.routes = Some(connections.clone());
         // One command ends with its answer. Anyone else stays to choose again.
         let outlive_outage = !matches!(start, Start::Run(_));
         parts.outlive_outage = outlive_outage;
@@ -1406,11 +1465,10 @@ impl Backend for App {
         if pieria {
             parts.selector = Some(Arc::new(crate::pieria::evidence::Selection {
                 key: key.clone(),
-                windows,
+                windows: windows.clone(),
             }));
         }
         parts.context_window = windows.setting;
-        parts.known_window = Some(Arc::new(move |model: &str| windows.of(model)));
         let worker = hands::hands(key.clone(), &opening.grant.folder, dir, reach)?;
         parts.child_hands = Some(hands::children(&opening.grant, dir, reach)?);
         parts.child_tools = hands::worker_tool;
@@ -1420,7 +1478,7 @@ impl Backend for App {
         parts.classify = hands::classify;
         let read_only = external.read_only();
         parts.classify_call = Some(Arc::new(move |tool, args| read_only.kind(tool, args)));
-        parts.child_model = Some(contexts.efforts(tiers.worker_model()));
+        parts.child_model = Some(contexts.efforts(connections.worker_model()));
         if self.bridge_scope.is_none() {
             parts.guards = Some(psys_runtime::WorkGuards {
                 edits: |tool| matches!(tool, "write" | "edit"),
@@ -1459,7 +1517,10 @@ impl Backend for App {
             hands,
             db.clone(),
             key.clone(),
-            Arc::new(crate::provider_auth::Accounts::new()),
+            Arc::new(crate::provider_auth::Accounts::new({
+                let connections = connections.clone();
+                Arc::new(move || connections.now().provider())
+            })),
         );
         // A saved session's programs start in the folder it recorded.
         let external = if opening.grant.folder == folder.path {
@@ -1862,7 +1923,7 @@ impl Backend for App {
             watch: watch.clone(),
             db: db.clone(),
             key: key.clone(),
-            windows,
+            windows: windows.clone(),
         });
         let mut first = first;
         let mut notes = Vec::new();
@@ -1997,7 +2058,7 @@ impl Backend for App {
                 first: with_words,
                 background,
                 pending_folder: update,
-                budget: tiers.budget,
+                budget: tiers.budget.clone(),
                 exclusions,
                 notice,
                 removal,
@@ -2007,7 +2068,8 @@ impl Backend for App {
                 off,
                 workflow,
                 windows,
-                gateway: offers,
+                switch: connections,
+                via,
                 watch,
             },
             interrupted,

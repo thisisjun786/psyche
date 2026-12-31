@@ -156,6 +156,16 @@ impl Tiers {
         })
     }
 
+    /// The same session on another connection. It keeps the budget and receipts.
+    pub fn beside(&self, plan: Plan, affinity: &str) -> Result<Self, Failure> {
+        Ok(Self {
+            budget: self.budget.clone(),
+            connections: Connections::open(&plan, affinity)?,
+            plan,
+            receipts: self.receipts.clone(),
+        })
+    }
+
     /// A worker keeps the session's connection. It may use the session's
     /// model or one the host configured there, so a model cannot choose what
     /// the account pays for. Anything else falls back to the parent's.
@@ -199,7 +209,7 @@ impl Tiers {
         self.plan.route(CallKind::Extract).profile_or("low")
     }
 
-    pub fn summary(&self, windows: Windows) -> SummaryModel {
+    pub fn summary(&self, windows: &Windows) -> SummaryModel {
         let route = self.plan.route(CallKind::Summary);
         SummaryModel {
             profile: route.profile.clone(),

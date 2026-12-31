@@ -88,7 +88,7 @@ impl Driver {
         let items = self.session.items()?;
         let opened = super::delegation::settings(items)?;
         let model = super::opening::current(opened, items).model;
-        Ok(match self.app.parts.window(&model) {
+        Ok(match self.app.parts.window(self.session.key(), &model) {
             Some(window) => usize::try_from(window / 8)
                 .unwrap_or(usize::MAX)
                 .min(crate::host::session::BESIDE_SUMMARY),
@@ -164,13 +164,13 @@ impl Driver {
 }
 
 pub(super) fn plan_summary(
-    app: &super::Icarus,
+    (app, session): (&super::Icarus, &psys_types::SessionKey),
     compacted: bool,
     items: &[Item],
     request: Request,
     asked: Option<&str>,
 ) -> Result<(Request, Option<Summary>), Error> {
-    let known = app.parts.window(&request.model);
+    let known = app.parts.window(session, &request.model);
     // A person can ask for a summary even if nobody knows the window.
     let Some(window) = known.or(asked.map(|_| USUAL_WINDOW)) else {
         return Ok((request, None));
@@ -318,9 +318,7 @@ impl Driver {
             Some(ModelError::BudgetDeferred(reason)) => {
                 Some(super::EventKind::SummaryDeferred(*reason))
             }
-            Some(ModelError::Refused(_) | ModelError::Fatal(_))
-                if self.app.parts.summary_model.is_some() =>
-            {
+            Some(ModelError::Refused(_) | ModelError::Fatal(_)) if self.app.parts.summarizes() => {
                 Some(super::EventKind::SummaryUnavailable)
             }
             _ => None,

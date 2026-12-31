@@ -76,6 +76,7 @@ impl Fixture {
             program: Some(self.root.path().join("claude")),
             state: Some(self.root.path().join("state")),
             oauth: None,
+            cutoff: Default::default(),
         }
     }
 
@@ -436,8 +437,12 @@ async fn extra_usage_is_never_continued() {
             true,
         ),
         (
-            json!({"status":"allowed_warning","overageStatus":"allowed","utilization":0.96}),
+            json!({"status":"allowed_warning","overageStatus":"allowed","utilization":0.98}),
             true,
+        ),
+        (
+            json!({"status":"allowed_warning","overageStatus":"allowed","utilization":0.97}),
+            false,
         ),
         (
             json!({"status":"allowed_warning","overageStatus":"allowed"}),
@@ -512,7 +517,7 @@ async fn a_new_session_goes_to_the_account_with_the_most_room() {
             "seven_day_opus":null,"extra_usage":{"is_enabled":true}})
     };
     let fixture = Fixture::new(json!({
-        "full": {"replies": [], "usage": usage(10.0, 96.0)},
+        "full": {"replies": [], "usage": usage(10.0, 98.0)},
         "busy": {"replies": [], "usage": usage(70.0, 20.0)},
         "calm": {"replies": [text("Now")], "usage": usage(10.0, 30.0)}
     }));

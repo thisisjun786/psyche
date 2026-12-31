@@ -108,6 +108,7 @@ fn setup(server: &Server, names: &[&str]) -> Setup {
         program: None,
         state: Some(folder.path().join("state")),
         oauth: None,
+        cutoff: Default::default(),
     };
     let log = Log::default();
     let gateway = open(&settings, server, &log);
@@ -389,7 +390,7 @@ async fn a_nearly_full_allowance_of_one_model_leaves_the_others_open() {
     let server = Server::start(|seen| match seen.path.as_str() {
         "/wham/usage" => usage(10),
         _ if seen.body.contains("gpt-6.2-sol") => status(
-            "200 OK\r\nContent-Type: text/event-stream\r\nx-codex-active-limit: codex_other\r\nx-codex-primary-used-percent: 20\r\nx-codex-other-primary-used-percent: 96",
+            "200 OK\r\nContent-Type: text/event-stream\r\nx-codex-active-limit: codex_other\r\nx-codex-primary-used-percent: 20\r\nx-codex-other-primary-used-percent: 98",
             stream(&[json!({"type":"response.completed","response":{"status":"completed","output":[]}})]),
         ),
         _ => answer(),
@@ -409,10 +410,10 @@ async fn a_nearly_full_allowance_of_one_model_leaves_the_others_open() {
 async fn a_separate_allowance_is_checked_before_credits_could_pay_for_it() {
     // The name, its use, whether credits exist, then which models may go on.
     for (name, percent, credits, sol, luna) in [
-        ("GPT-6.2-Sol", 97, true, false, true),
-        ("GPT-6.2-Sol", 97, false, true, true),
+        ("GPT-6.2-Sol", 98, true, false, true),
+        ("GPT-6.2-Sol", 98, false, true, true),
         ("GPT-6.2-Sol", 100, false, false, true),
-        ("codex_other", 97, true, false, false),
+        ("codex_other", 98, true, false, false),
         ("codex_other", 40, true, true, true),
         ("codex_other", 100, false, true, true),
     ] {
@@ -452,7 +453,7 @@ fn replace(setup: &Setup, account: &str, user: &str) {
 async fn a_new_sign_in_never_inherits_what_the_last_one_had_left() {
     let full = || {
         ok(json!({"rate_limit":{"allowed":true,"limit_reached":false,
-            "primary_window":{"used_percent":97,"reset_at":now() + 5000}},
+            "primary_window":{"used_percent":98,"reset_at":now() + 5000}},
             "credits":{"has_credits":true,"unlimited":false}}))
     };
     // The second person may even share the first one's workspace.
@@ -486,7 +487,12 @@ async fn a_new_sign_in_never_inherits_what_the_last_one_had_left() {
 
 #[tokio::test]
 async fn a_nearly_full_plan_stops_before_credits_pay() {
-    for (percent, credits, sends) in [(100, false, 0), (96, true, 0), (96, false, 1)] {
+    for (percent, credits, sends) in [
+        (100, false, 0),
+        (98, true, 0),
+        (97, true, 1),
+        (98, false, 1),
+    ] {
         let server = Server::start(move |seen| match seen.path.as_str() {
             "/wham/usage" => ok(json!({
                 "rate_limit": {"allowed": true, "limit_reached": false,
@@ -598,6 +604,7 @@ async fn an_api_key_is_never_a_way_out() {
         program: None,
         state: None,
         oauth: None,
+        cutoff: Default::default(),
     };
     let gateway = open(&settings, &server, &Log::default());
     stopped(ask(&gateway).await);

@@ -43,7 +43,8 @@ pub enum When {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Misfire {
-    /// Leave out every slot that is later than the grace period.
+    /// Leave out every slot that is later than the grace period, and all but the
+    /// latest 1000 within it.
     Skip,
     /// Wake once for all of them.
     CoalesceOne,

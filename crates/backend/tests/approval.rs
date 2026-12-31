@@ -231,6 +231,9 @@ async fn silence_and_late_answers_allow_nothing_and_hold_up_nobody() {
     again.expires_ms = LATER.0 + 5;
     let card = relay.ask(&again, LATER).await.unwrap();
     assert_eq!(card.ending, None);
+    // The late answer was to the first asking and does not count for this one.
+    assert_eq!(relay.decide(&vote, LATER).await, Err(Error::Expired));
+    assert_eq!(relay.card(&card.id).await, Ok(Some(card.clone())));
     assert_eq!(relay.expire(LATER).await, Ok(Some(At(LATER.0 + 5))));
     assert_eq!(relay.expire(At(LATER.0 + 5)).await, Ok(None));
     assert_eq!(relay.wait(&card.id, 1).await, Ok(Ending::Expired));

@@ -169,6 +169,9 @@ pub struct Vote {
     pub revision: u64,
     /// The seal of the card that was on the screen.
     pub seal: String,
+    /// The expiry of the card that was on the screen. An answer to an expired
+    /// question does not count when the same question is asked again.
+    pub expires_ms: u64,
     pub allow: bool,
     pub surface: String,
     pub approver: String,
@@ -186,6 +189,7 @@ impl Vote {
             card: card.id.clone(),
             revision: card.question.revision,
             seal: card.seal.clone(),
+            expires_ms: card.question.expires_ms,
             allow,
             surface: surface.into(),
             approver: approver.into(),
@@ -434,6 +438,9 @@ impl Relay {
         }
         if card.question.expires_ms <= now.0 {
             self.end(version, card, Ending::Expired, now).await?;
+            return Err(Error::Expired);
+        }
+        if vote.expires_ms != card.question.expires_ms {
             return Err(Error::Expired);
         }
         card.answered_by = Some((vote.approver.clone(), vote.surface.clone()));

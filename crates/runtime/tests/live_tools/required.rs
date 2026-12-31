@@ -340,7 +340,10 @@ async fn storage_loss_during_a_stream_blocks_both_preview_and_outward_release() 
     while let Some(event) = events.recv().await {
         assert!(!matches!(
             event.kind,
-            EventKind::Text(_) | EventKind::ToolStarted { .. } | EventKind::Ended { .. }
+            EventKind::Text(_)
+                | EventKind::Progress { .. }
+                | EventKind::ToolStarted { .. }
+                | EventKind::Ended { .. }
         ));
     }
     assert!(

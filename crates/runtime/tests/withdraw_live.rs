@@ -759,3 +759,131 @@ async fn a_stop_while_a_child_reopens_confirms_that_the_child_ended() {
     assert!(journals.contains(r#"\"how\":\"cut\""#), "{journals}");
     assert!(!journals.contains(r#"\"how\":\"unknown\""#));
 }
+
+/// A turn that says something beside a call, after reasoning nobody may see.
+fn noted_turn(format: Format, words: &str) -> Vec<Piece> {
+    let opaque = |raw: Value| {
+        Piece::Block(Block::Opaque {
+            provider: format.name().into(),
+            model: "script".into(),
+            raw: Json(raw.to_string()),
+        })
+    };
+    let mut pieces = vec![Piece::Text(words.into())];
+    pieces.extend(match format {
+        Format::Responses => [
+            opaque(json!({"type":"reasoning","id":"rs_1",
+                "summary":[{"type":"summary_text","text":"private thought"}]})),
+            opaque(
+                json!({"type":"message","role":"assistant","phase":"commentary","id":"msg_1",
+                "content":[{"type":"output_text","text":words}]}),
+            ),
+        ],
+        Format::Messages => [
+            opaque(json!({"type":"thinking","thinking":"private thought","signature":"s"})),
+            Piece::Block(Block::Text(words.into())),
+        ],
+    });
+    pieces.extend([
+        Piece::Block(Block::Call {
+            id: "inspect".into(),
+            item_id: None,
+            tool: "unavailable".into(),
+            args: Json("{}".into()),
+        }),
+        Piece::End(Stop::Calls),
+    ]);
+    pieces
+}
+
+#[tokio::test]
+async fn words_beside_a_call_are_shown_before_the_answer_and_apart_from_it() {
+    for (format, seated) in FORMATS.into_iter().flat_map(|f| [(f, true), (f, false)]) {
+        let dir = tempfile::tempdir().unwrap();
+        let (live, mut sends) = if seated {
+            open(&dir, format).await
+        } else {
+            open_parts(&dir, format, true, How::Create, |_| {}).await
+        };
+        let mut events = live.events();
+        live.say("begin", Delivery::Immediate).await.unwrap();
+        let first = sends.recv().await.unwrap();
+        first
+            .reply
+            .send(noted_turn(format, "Reading the map first."))
+            .unwrap();
+        // The next request is held, so the note arrives while the run goes on.
+        let next = sends.recv().await.unwrap();
+        let mut seen = Vec::new();
+        while !matches!(seen.last(), Some(EventKind::ToolEnded { .. })) {
+            seen.push(events.recv().await.unwrap().kind);
+        }
+        let notes: Vec<_> = seen
+            .iter()
+            .filter_map(|e| match e {
+                EventKind::Progress { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(notes, ["Reading the map first."], "{seen:?}");
+        assert!(!format!("{seen:?}").contains("private thought"));
+        // With a seat no unchecked text may appear while a run goes on.
+        let streamed = seen.iter().any(|e| matches!(e, EventKind::Text(_)));
+        assert_eq!(streamed, !seated, "{seen:?}");
+
+        next.answer("Finished.");
+        let mut text = String::new();
+        loop {
+            match events.recv().await.unwrap().kind {
+                EventKind::Text(piece) => text += &piece,
+                EventKind::Progress { text } => panic!("a second note: {text}"),
+                EventKind::Ended { answer, .. } => {
+                    assert_eq!(answer.as_deref(), Some("Finished."));
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(text, "Finished.");
+        let mut replay = live.events_after(0);
+        live.close().await.unwrap();
+        let mut notes = 0;
+        while let Some(event) = replay.recv().await {
+            notes += usize::from(matches!(event.kind, EventKind::Progress { .. }));
+        }
+        assert_eq!(notes, 1);
+    }
+}
+
+#[tokio::test]
+async fn a_withdrawal_removes_its_words_from_a_note_that_was_shown() {
+    for format in FORMATS {
+        let dir = tempfile::tempdir().unwrap();
+        let (live, mut sends) = open(&dir, format).await;
+        let id = live.say(WORDS, Delivery::Immediate).await.unwrap();
+        let first = sends.recv().await.unwrap();
+        let note = format!("Looking for {WORDS} now.");
+        first.reply.send(noted_turn(format, &note)).unwrap();
+        let _held = sends.recv().await.unwrap();
+        live.forget(source(id)).await.unwrap();
+        let mut late = sends.recv().await.unwrap();
+        // The request in flight is replaced once the source is gone.
+        while let Ok(next) = sends.try_recv() {
+            late = next;
+        }
+        late.answer("Done.");
+        let mut events = live.events_after(0);
+        let mut notes = Vec::new();
+        loop {
+            match events.recv().await.unwrap().kind {
+                EventKind::Progress { text } => notes.push(text),
+                EventKind::Failure(e) => panic!("{e}"),
+                EventKind::Ended { .. } => break,
+                _ => {}
+            }
+        }
+        assert_eq!(notes.len(), 1);
+        assert!(!notes[0].contains(WORDS), "{notes:?}");
+        live.close().await.unwrap();
+    }
+}

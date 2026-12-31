@@ -360,7 +360,6 @@ async fn overlapping_changes_in_one_transaction_take_back_only_themselves() {
         assert_eq!(refused, Err(Error::Conflict));
         assert_eq!(also, Ok(()));
     }
-    drop(within);
     tx.commit().await.unwrap();
     assert_eq!(store.scan("").await.unwrap().len(), 100);
     drop((store, db));

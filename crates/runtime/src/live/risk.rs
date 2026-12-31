@@ -103,7 +103,9 @@ fn repeats(
     // Once erased, the previous arguments cannot prove a different operation.
     // Ask before risking a repeat.
     if previous == psys_record::MASKED_ARGUMENTS {
-        return tool == call.tool || tool == psys_types::CALL_TOOL && named.contains("__");
+        return tool == call.tool
+            || tool == named
+            || tool == psys_types::CALL_TOOL && named.contains("__");
     }
     if tool == call.tool && previous == call.args {
         return true;
@@ -262,6 +264,8 @@ fn another_way_to_call_an_external_tool_does_not_hide_a_repeat() {
             assert!(!same(prior, other) && !same(other, prior), "{other:?}");
         }
         assert!(same((wrapper, masked), prior));
+        assert!(same(("mail__send", masked), prior));
+        assert!(!same(("mail__draft", masked), prior));
     }
     assert!(!same((wrapper, masked), ("write", own)));
 }

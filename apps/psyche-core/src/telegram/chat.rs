@@ -91,8 +91,9 @@ struct Ask {
 
 struct Step {
     call: String,
-    /// The tool and what it works on.
-    label: String,
+    tool: String,
+    /// What it works on, if core named it.
+    about: Option<String>,
     outcome: Option<Outcome>,
 }
 
@@ -630,7 +631,11 @@ impl Worker {
     fn progress(&self) {
         let mut text = String::from("Working");
         for step in &self.live.steps {
-            text += &format!("\n{} {}", visible(&step.label), outcome(step.outcome));
+            text += &format!("\n{}", visible(&step.tool));
+            if let Some(about) = &step.about {
+                text += &format!(" {}", visible(about));
+            }
+            text += &format!(" {}", outcome(step.outcome));
         }
         if let Some(retry) = &self.live.retrying {
             text += &format!("\n{retry}");
@@ -728,10 +733,8 @@ impl Worker {
                 self.live.retrying = None;
                 self.live.steps.push_back(Step {
                     call,
-                    label: match about {
-                        Some(about) => format!("{tool} {about}"),
-                        None => tool,
-                    },
+                    tool,
+                    about,
                     outcome: None,
                 });
                 if self.live.steps.len() > STEPS {
@@ -876,6 +879,14 @@ impl Worker {
             | Event::ChildEnded { .. } => {}
             // The rest reads as in the line client.
             event => {
+                // The progress message can quote what was withdrawn.
+                if matches!(event, Event::Forgotten { .. }) && self.live.run.is_some() {
+                    self.live.partial.clear();
+                    for step in &mut self.live.steps {
+                        step.about = None;
+                    }
+                    self.progress();
+                }
                 let mut shown = Vec::new();
                 if lines::display(&event, &mut shown).is_ok() {
                     self.note(String::from_utf8_lossy(&shown));

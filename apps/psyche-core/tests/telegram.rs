@@ -812,6 +812,12 @@ fn the_progress_message_carries_the_latest_note_and_names_each_step() {
     telegram.write(OWNER, &private(), "look around");
     let shown = "Working\nfind plum \u{2713}\n\nSearching the jars first.";
     let (after, _) = telegram.text(0, shown);
+    // A withdrawal takes the words that may quote the message.
+    telegram.write(OWNER, &private(), "/forget 2");
+    telegram.call(after, "a clean progress message", |_, call| {
+        call["text"] == "Working\nfind \u{2713}"
+    });
+    let (after, _) = telegram.text(after, "Withdrawn from this journal");
     gate.open();
     // The answer is a message of its own, without the note.
     let (_, call) = telegram.text(after, "Three jars.");

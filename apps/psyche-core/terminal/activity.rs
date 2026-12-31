@@ -165,6 +165,17 @@ impl Work {
         self.plan = None;
     }
 
+    /// A message was withdrawn. A label can quote it, so only the names of the
+    /// tools and the count stay.
+    pub fn forgot(&mut self) {
+        self.milestone = None;
+        self.plan = None;
+        let last = self.last.iter_mut().map(|(used, _)| used);
+        for used in self.tools.iter_mut().chain(last) {
+            used.about = None;
+        }
+    }
+
     pub fn elapsed(&self, now: Duration) -> String {
         elapsed(now.saturating_sub(self.since))
     }
@@ -349,6 +360,25 @@ mod tests {
         // New words make the earlier place stale.
         work.redirected();
         assert_eq!(work.phrase(later), "Thinking \u{b7} step 7");
+    }
+
+    #[test]
+    fn a_withdrawal_takes_every_label_and_keeps_the_count() {
+        let mut work = Work::new(at(0));
+        for (call, tool) in [("1", "work_list"), ("2", "read"), ("3", "edit")] {
+            work.started(call, tool, Some("alice.txt".into()));
+            if call != "3" {
+                work.ended(call, Outcome::Done, at(0));
+            }
+        }
+        work.forgot();
+        assert_eq!(work.phrase(at(0)), "Editing files");
+        // The tool that was running does not bring its label back.
+        work.ended("3", Outcome::Done, at(0));
+        assert_eq!(work.phrase(at(0)), "Editing files");
+        assert_eq!(work.phrase(at(9000)), "Thinking \u{b7} step 3");
+        work.started("4", "read", Some("b.txt".into()));
+        assert_eq!(work.phrase(at(9000)), "Reading b.txt");
     }
 
     #[test]

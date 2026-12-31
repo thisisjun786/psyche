@@ -536,6 +536,9 @@ impl Session {
                 self.queued.retain(|q| q.message != gone);
                 // Even a previous answer on screen can contain a quote.
                 self.log = Transcript::default();
+                if let Some(work) = &mut self.work {
+                    work.forgot();
+                }
                 self.log.notice(format!("Forgot message {seq}. {scope}"));
                 let id = self.id();
                 self.history = Some(id);
@@ -1114,11 +1117,19 @@ mod tests {
                 .contains("[2, 4]")
         );
         assert!(session.submit("yes", When::Follow).is_some());
+        receive(&mut session, json!({"type":"status","id":0,"run":"r"}));
+        receive(
+            &mut session,
+            json!({"type":"tool_started","seq":5,"run":"r","call":"c","tool":"read","about":"hello.txt"}),
+        );
+        let phrase = |session: &Session| session.work.as_ref().unwrap().phrase(session.now);
+        assert_eq!(phrase(&session), "Reading hello.txt");
         let request = receive(
             &mut session,
             json!({"type":"forgotten","id":3,"seq":4,"scope":"Linked records withdrawn."}),
         );
         assert_eq!(request, Some(Request::History { id: 4 }));
+        assert_eq!(phrase(&session), "Inspecting files");
         receive(
             &mut session,
             json!({"type":"history","id":4,"messages":[{"role":"user","seq":2,"text":"kept"}]}),

@@ -24,6 +24,9 @@ pub struct Unfinished {
     pub obligation: String,
     pub evidence: String,
     pub from: Vec<SourceRef>,
+    /// Whether a finished answer goes on for this work. Leave it false for
+    /// work of an earlier message, which only stays beside a summary.
+    pub hold: bool,
 }
 
 impl Reduction {

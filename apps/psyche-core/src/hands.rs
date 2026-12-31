@@ -4,7 +4,7 @@ use crate::{cli::Exit, program::Failure};
 use psys_kit::hands::Unbound;
 pub(crate) use psys_kit::{
     boundary::Workspace,
-    hands::{classify, gate, live_gate, reversible, tools, worker_tool},
+    hands::{classify, gate, live_gate, reversible, worker_tool},
 };
 use psys_record::tools::Tools;
 use psys_runtime::ChildHands;
@@ -29,11 +29,22 @@ pub(crate) enum Reach {
     Full,
 }
 
+/// The session's tools with the list of open work, which this process keeps.
+pub(crate) fn tools(access: Access) -> Vec<Tool> {
+    let mut tools = psys_kit::hands::tools(access);
+    tools.push(psys_kit::work::tool());
+    tools
+}
+
 impl Reach {
     pub fn tools(self) -> Vec<Tool> {
         match self {
             Self::Confined => tools(Access::Confined),
-            Self::Workspace => psys_kit::hands::workspace_tools(),
+            Self::Workspace => {
+                let mut tools = psys_kit::hands::workspace_tools();
+                tools.push(psys_kit::work::tool());
+                tools
+            }
             Self::Full => tools(Access::Full),
         }
     }

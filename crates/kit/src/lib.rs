@@ -16,6 +16,7 @@ pub mod hands;
 pub mod judgments;
 pub mod seat;
 pub mod seat_test;
+pub mod work;
 
 use std::sync::Arc;
 

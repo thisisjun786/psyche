@@ -1788,9 +1788,9 @@
         605
       ],
       "proof": {
-        "commit": "538a54c8881f08519d673bfca2aa2012aa27bebc",
+        "commit": "9aab6ce056732bf76123dbc15c90e1f6de99ac58",
         "checked_at": "2027-01-01",
-        "evidence": "early_summary.rs (8): order, withdrawal, stop, close, newer cut, full window, B2, H-K4. replay.rs prefix bytes. compaction.rs facts once. work_list.rs open work. Scripted model only."
+        "evidence": "early_summary.rs (9): order, withdrawal, stop, close, newer cut, full window, B2, H-K4. replay.rs prefix bytes. compaction.rs facts once. work_list.rs open work. Scripted model only."
       }
     },
     {

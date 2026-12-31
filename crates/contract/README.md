@@ -217,7 +217,8 @@ and no clock, so a host feeds it what its workers report.
    `NodePressure` and the jobs it holds. Pass it to `Roster::report`.
 2. `Roster::offer` takes a job and its `Requirements` (system, processor, cores,
    memory, disk, graphics card, tags and a preferred computer). It answers
-   `Placed::On` with a computer or `Placed::Waiting` with what each one lacks.
+   `Placed::On` with a computer, which a host of the [hub](../fleet/README.md)
+   passes on in `NewJob::node`, or `Placed::Waiting` with what each one lacks.
    `Unplaced::impossible` tells a job that no computer could ever run from
    one that waits for room.
 3. `BestFit` is the default `PlacementPolicy`. The same reports always give the
@@ -239,8 +240,7 @@ state of a job that moves, with the notes of a handover.
 
 [`handoff`](src/handoff.rs) is the contract between two apps on the same
 computer. It does not connect computers. That is the work of Psyche's
-[hub and workers](../../docs/decisions/0011-one-hub-many-workers.md). The
-connection between them is not built yet. The module sends nothing, runs nothing and grants no
+[hub and workers](../fleet/README.md). The module sends nothing, runs nothing and grants no
 permission. The host moves the frames and saves the ledgers.
 
 ```text

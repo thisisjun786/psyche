@@ -274,7 +274,7 @@ impl Talk {
         first
     }
 
-    fn summaries(&self) -> usize {
+    fn summary_calls(&self) -> usize {
         let sent = self.model.sent.lock().unwrap();
         sent.iter()
             .filter(|(asked, _)| asked.starts_with(HANDOFF))
@@ -336,7 +336,7 @@ async fn the_conversation_goes_on_and_the_cut_keeps_every_later_word_in_order() 
         assert_eq!(talk.say(words).await.1, "Noted.");
     }
     assert_eq!(talk.say(&long("fifth", 350)).await.1, "Noted.");
-    assert_eq!(talk.summaries(), 1);
+    assert_eq!(talk.summary_calls(), 1);
     assert!(talk.cuts().await.is_empty());
     talk.model.gate.add_permits(1);
     talk.beside().await;
@@ -364,7 +364,7 @@ async fn the_conversation_goes_on_and_the_cut_keeps_every_later_word_in_order() 
     let cuts = talk.cuts().await;
     assert_eq!(cuts.len(), 1);
     assert_eq!(cuts[0].reason, PREPARED);
-    assert_eq!(talk.summaries(), 1);
+    assert_eq!(talk.summary_calls(), 1);
     let found = record(&talk.items().await, &[]);
     assert_eq!((found.prepared, found.discarded.calls), (1, 0));
 }
@@ -487,7 +487,7 @@ async fn a_request_without_room_waits_for_the_summary_and_no_longer() {
     id.await.unwrap();
     // The answer cannot come before the summary.
     talk.waits().await;
-    assert_eq!(talk.summaries(), 1);
+    assert_eq!(talk.summary_calls(), 1);
     // A stop still ends it at once, and the next message starts over.
     timeout(WAIT, talk.live.stop()).await.unwrap().unwrap();
     talk.model.gate.add_permits(9);
@@ -508,7 +508,7 @@ async fn a_request_without_room_waits_for_the_summary_and_no_longer() {
     assert_eq!(talk.answer().await, "Noted.");
     talk.live.close().await.unwrap();
     // The one summary was enough.
-    assert_eq!(talk.summaries(), 1);
+    assert_eq!(talk.summary_calls(), 1);
     assert_eq!(talk.cuts().await[0].reason, PREPARED);
 }
 
@@ -525,12 +525,12 @@ async fn failures_beside_the_conversation_never_reach_it_and_end_after_two() {
         for words in ["fourth", "fifth"] {
             assert_eq!(talk.say(words).await.1, "Noted.");
         }
-        assert_eq!(talk.summaries(), 2);
+        assert_eq!(talk.summary_calls(), 2);
         // The cut that is due waits for a summary of its own.
         talk.say(&long("sixth", 400)).await;
         assert_eq!(talk.say("Which code?").await.1, "heron-41");
         talk.live.close().await.unwrap();
-        assert_eq!(talk.summaries(), 3);
+        assert_eq!(talk.summary_calls(), 3);
         assert_eq!(talk.cuts().await[0].reason, "context limit");
         assert_eq!(record(&talk.items().await, &[]).discarded.calls, 2);
     }

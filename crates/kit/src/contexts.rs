@@ -5,19 +5,14 @@
 //! arrives as that tool's result, so instructions and tool definitions keep
 //! their bytes however often the subject changes. Nothing is classified ahead
 //! of an answer, and every other tool works with or without a kind open.
-use crate::actions::{Local, gone};
 use crate::evidence;
 use psys_outlets::BoxFuture;
 use psys_outlets::outlets::{Cx, Instructing, OpeningIn, Plug, PlugError};
-use psys_record::Begun;
 use psys_record::Entries;
-use psys_record::tools::{
-    Effect, Gone, Identity, Launched, Pending, Release, Reopened, Running, Stopped, Survivors,
-    Tools,
-};
+use psys_record::tools::Tools;
 use psys_types::{
-    ActResult, Block, Call, Entry, How, Instructions, Item, Json, Opening, RunId, SessionKey,
-    SourceRef, Stop, Tool,
+    ActResult, Block, Entry, How, Instructions, Item, Json, Opening, RunId, SessionKey, SourceRef,
+    Stop, Tool,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -75,110 +70,18 @@ pub fn offer(opening: &mut Opening, contents: &str, kinds: &[&str], delegates: &
 /// Serve [`OPEN`] beside the session's other tools.
 #[must_use]
 pub fn wrap(tools: Arc<dyn Tools>, guidance: BTreeMap<String, String>) -> Arc<dyn Tools> {
-    Arc::new(ContextTools { tools, guidance })
-}
-
-struct ContextTools {
-    tools: Arc<dyn Tools>,
-    guidance: BTreeMap<String, String>,
-}
-
-impl ContextTools {
-    fn answer(&self, call: &Call) -> ActResult {
-        match asked(&call.args).and_then(|kit| self.guidance.get(&kit)) {
+    crate::actions::answered(tools, OPEN, move |call| {
+        match asked(&call.args).and_then(|kit| guidance.get(&kit)) {
             Some(text) => ActResult::Completed(text.clone()),
             None => {
-                let known: Vec<_> = self.guidance.keys().map(String::as_str).collect();
+                let known: Vec<_> = guidance.keys().map(String::as_str).collect();
                 ActResult::Failed(format!(
                     "No such kit. Go on without one, or use {}.",
                     known.join(", ")
                 ))
             }
         }
-    }
-}
-
-impl Tools for ContextTools {
-    fn prerequisites(&self, begun: &Begun) -> Option<Vec<u64>> {
-        if begun.call().tool == OPEN {
-            return Some(Vec::new());
-        }
-        self.tools.prerequisites(begun)
-    }
-
-    fn launch(&self, begun: Begun) -> BoxFuture<'_, Result<Box<dyn Pending>, String>> {
-        if begun.call().tool != OPEN {
-            return self.tools.launch(begun);
-        }
-        let result = self.answer(begun.call());
-        Box::pin(async move {
-            let local = Local::reserve()?;
-            let act = begun.call().act;
-            Ok(Box::new(Ready {
-                expected: Launched {
-                    run: begun.run(),
-                    act: act.id,
-                    revision: act.rev,
-                    identity: local.identity(),
-                },
-                _local: local,
-                result,
-            }) as Box<dyn Pending>)
-        })
-    }
-
-    fn reopen<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Reopened> {
-        if identity.pid != 0 {
-            return self.tools.reopen(identity);
-        }
-        Box::pin(async move { gone(identity) })
-    }
-
-    fn survivors<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Survivors> {
-        if identity.pid != 0 {
-            return self.tools.survivors(identity);
-        }
-        Box::pin(async move { matches!(gone(identity), Reopened::Gone).then(Vec::new) })
-    }
-
-    fn check<'a>(&'a self, act: Gone<'a>) -> BoxFuture<'a, Effect> {
-        self.tools.check(act)
-    }
-}
-
-struct Ready {
-    expected: Launched,
-    _local: Local,
-    result: ActResult,
-}
-
-impl Pending for Ready {
-    fn identity(&self) -> Identity {
-        self.expected.identity.clone()
-    }
-
-    fn release(self: Box<Self>, permit: Release<'_>) -> Option<Box<dyn Running>> {
-        if permit.receipt() != &self.expected {
-            return None;
-        }
-        Some(self)
-    }
-}
-
-impl Running for Ready {
-    fn finish(&mut self) -> BoxFuture<'_, ActResult> {
-        let result = self.result.clone();
-        Box::pin(async move { result })
-    }
-
-    fn stop(self: Box<Self>) -> BoxFuture<'static, Stopped> {
-        Box::pin(async {
-            Stopped {
-                gone: true,
-                text: String::new(),
-            }
-        })
-    }
+    })
 }
 
 /// The text of an agent's only kind of work. It belongs in the opening, where

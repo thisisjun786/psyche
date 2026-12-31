@@ -91,6 +91,7 @@ fn review() -> Unfinished {
         obligation: "Collect second review".into(),
         evidence: "Only ticket 73 arrived".into(),
         from: vec![source()],
+        hold: true,
     }
 }
 
@@ -179,6 +180,7 @@ fn rebuilding_after_withdrawal_keeps_only_independent_obligations() {
         obligation: "Notify the coordinator".into(),
         evidence: "Journal message 12".into(),
         from: vec![],
+        hold: true,
     };
     retain_unfinished(&mut r, [review(), independent], 20, |_| 10).unwrap();
     items.push(item(7, Entry::Shortened(r)));
@@ -202,6 +204,7 @@ fn a_long_list_is_counted_and_never_fails_the_cut() {
         obligation: format!("task {n}"),
         evidence: String::new(),
         from: vec![source()],
+        hold: true,
     };
     for (room, chars, kept) in [
         (1_000, 1_000, 5),

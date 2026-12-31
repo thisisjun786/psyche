@@ -93,7 +93,10 @@ blocked. While work is open, the journal records why the run rests in a line
 such as `rest question`. The other reasons are `waiting`, `approval`,
 `refusal`, `interrupted`, `repeated-failure`, `no-progress`, `limit` and
 `failed`. Without `parts.unfinished` nothing changes. Give sources only with
-`parts.seat`, which checks them for withdrawal. Psyche Core supplies no list yet.
+`parts.seat`, which checks them for withdrawal. Set `hold` only on work of the
+message being answered. Other items never hold an answer, but a shortened
+conversation still keeps them. Psyche Core supplies the
+[work list](../kit/src/work_list.rs) that the model writes.
 
 The parent syncs the child key before launch. Several children can run
 together. Each records its end before the parent delivers the result once.

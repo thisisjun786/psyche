@@ -249,6 +249,13 @@ impl Driver {
         Ok((room, work))
     }
 
+    /// The part of the open work that this run is answering for.
+    fn held_work(&self) -> Result<Vec<Unfinished>, Error> {
+        let (_, mut work) = self.open_work()?;
+        work.retain(|task| task.hold);
+        Ok(work)
+    }
+
     /// Continue instead of ending on open work, at most `HOLDS` times in a
     /// run. Empty when the answer stands.
     pub(super) async fn hold_open_work(
@@ -256,7 +263,7 @@ impl Driver {
         attempt: u64,
         text: &str,
     ) -> Result<Vec<Entry>, Error> {
-        let (_, work) = self.open_work()?;
+        let work = self.held_work()?;
         if work.is_empty() {
             return Ok(vec![]);
         }
@@ -333,7 +340,7 @@ impl Driver {
                 return Ok(());
             }
         };
-        if self.rest == Some(rest) || self.open_work()?.1.is_empty() {
+        if self.rest == Some(rest) || self.held_work()?.is_empty() {
             return Ok(());
         }
         self.rested(rest).await
@@ -401,6 +408,7 @@ mod tests {
         let task = |n: usize| Unfinished {
             obligation: format!("{n} {}", "긴 일 ".repeat(200)),
             evidence: String::new(),
+            hold: true,
             from: vec![psys_types::SourceRef {
                 id: format!("record:{n}"),
                 revision: 1,

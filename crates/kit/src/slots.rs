@@ -235,7 +235,7 @@ impl Slots {
             // Without a record the slot was never handed out.
             let keep = record.and_then(|record| record.keep);
             left.push(Reclaimed {
-                result: self.clear(&id, keep, false),
+                result: self.clear(&id, keep, None),
                 job,
             });
         }
@@ -282,18 +282,18 @@ impl Slots {
         }
     }
 
-    fn clear(&self, id: &str, asked: Option<Keep>, sent: bool) -> Result<Finished, SlotError> {
+    fn clear(
+        &self,
+        id: &str,
+        asked: Option<Keep>,
+        sent: Option<&Path>,
+    ) -> Result<Finished, SlotError> {
         processes::end(&format!("{MARKER}={id}")).map_err(|left| match left {
             processes::Left::Running(pids) => SlotError::StillRunning(pids),
             processes::Left::Unknown(error) => SlotError::Io(error),
         })?;
         let path = self.0.root.join("active").join(id);
-        let why = asked.or_else(|| {
-            (!sent)
-                .then(|| unsent::find(&path.join("work")))
-                .flatten()
-                .map(Keep::Unsent)
-        });
+        let why = asked.or_else(|| unsent::find(&path.join("work"), sent).map(Keep::Unsent));
         let results = !empty(&path.join("out"))?;
         let Some(why) = why.or(results.then_some(Keep::Results)) else {
             self.throw("active", id)?;
@@ -391,19 +391,21 @@ impl Slot {
     /// slot is then free for another job, its files stay and
     /// [`Slots::reclaim`] tries again.
     pub fn finish(mut self) -> Result<Finished, SlotError> {
-        self.close(false)
+        self.close(None)
     }
 
     /// Like [`Self::finish`], for a job whose code is safe elsewhere, such as
-    /// in a stored parcel. Only `out` and a [`Self::retain`] mark still count.
+    /// in a stored parcel. `code` is the checkout that was sent. Its commit and
+    /// its uncommitted files no longer count. Whatever did not travel still
+    /// does: a stash, other branches, other repositories and `out`.
     ///
     /// # Errors
     /// As for [`Self::finish`].
-    pub fn finish_sent(mut self) -> Result<Finished, SlotError> {
-        self.close(true)
+    pub fn finish_sent(mut self, code: &Path) -> Result<Finished, SlotError> {
+        self.close(Some(code))
     }
 
-    fn close(&mut self, sent: bool) -> Result<Finished, SlotError> {
+    fn close(&mut self, sent: Option<&Path>) -> Result<Finished, SlotError> {
         self.open = false;
         let keep = read(&self.path).and_then(|record| record.keep);
         let result = self.slots.clear(&self.id, keep, sent);
@@ -415,7 +417,7 @@ impl Slot {
 impl Drop for Slot {
     fn drop(&mut self) {
         if self.open {
-            let _ = self.close(false);
+            let _ = self.close(None);
         }
     }
 }

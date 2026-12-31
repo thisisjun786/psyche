@@ -121,7 +121,8 @@ fn two_jobs_on_one_repository_never_share_a_file() {
         assert_eq!(read(slot.work().join("repo/log.txt")), slot.job());
         assert_eq!(read(slot.tmp().join("same-name")), slot.job());
     }
-    assert!(matches!(a.finish_sent().unwrap(), Finished::Removed));
+    let a_code = a.work().join("repo");
+    assert!(matches!(a.finish_sent(&a_code).unwrap(), Finished::Removed));
     assert!(b.work().join("repo/log.txt").exists());
 }
 
@@ -303,7 +304,8 @@ fn results_and_marked_slots_stay_and_delivered_code_does_not() {
     let slot = slots.acquire("sent").unwrap();
     git(&slot.work(), &["init", "--quiet"]);
     fs::write(slot.work().join("new"), "in the parcel").unwrap();
-    assert_eq!(slot.finish_sent().unwrap(), Finished::Removed);
+    let code = slot.work();
+    assert_eq!(slot.finish_sent(&code).unwrap(), Finished::Removed);
 
     let reasons: Vec<_> = slots.kept().unwrap();
     let mut jobs: Vec<_> = reasons.iter().map(|k| k.job.as_str()).collect();
@@ -465,5 +467,54 @@ async fn a_session_in_a_slot_starts_its_tools_there_and_behind_its_gate() {
         let gated = started.lines().any(|line| line == "GATE=none");
         assert_eq!(gated, policy.restricts());
         fs::remove_file(dir.path().join("started")).unwrap();
+    }
+}
+
+#[test]
+fn a_sent_checkout_keeps_what_did_not_travel() {
+    let dir = tempfile::tempdir().unwrap();
+    let origin = origin(dir.path());
+    let slots = open(&dir.path().join("slots"), 1);
+    let change = |repo: &Path| fs::write(repo.join("log.txt"), "two\n").unwrap();
+    type Change<'a> = &'a dyn Fn(&Path);
+    let cases: [(Change, Option<&str>); 4] = [
+        (&|_| (), None),
+        (
+            &|repo| {
+                change(repo);
+                git(repo, &["stash", "--quiet"]);
+            },
+            Some("a stash"),
+        ),
+        (
+            &|repo| {
+                git(repo, &["switch", "--quiet", "-c", "side"]);
+                change(repo);
+                git(repo, &["commit", "--quiet", "--all", "-m", "Side"]);
+                git(repo, &["switch", "--quiet", "main"]);
+            },
+            Some("commits that were not pushed"),
+        ),
+        (
+            &|repo| git(repo, &["clone", "--quiet", ".", "../other"]),
+            None,
+        ),
+    ];
+    for (n, (left, expected)) in cases.into_iter().enumerate() {
+        let slot = slots.acquire(&format!("job{n}")).unwrap();
+        let repo = checkout(&slot, &origin);
+        left(&repo);
+        // The commit and the files that travelled.
+        fs::write(repo.join("new.txt"), "x").unwrap();
+        git(&repo, &["add", "--all"]);
+        git(&repo, &["commit", "--quiet", "-m", "New"]);
+        fs::write(repo.join("new.txt"), "y").unwrap();
+        match (slot.finish_sent(&repo).unwrap(), expected) {
+            (Finished::Removed, None) => {}
+            (Finished::Kept { why, .. }, Some(reason)) => {
+                assert_eq!(why, Keep::Unsent(reason.into()));
+            }
+            other => panic!("job{n}: {other:?}"),
+        }
     }
 }

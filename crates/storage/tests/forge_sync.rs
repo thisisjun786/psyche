@@ -141,6 +141,31 @@ fn a_conflict_is_named_and_the_checkout_is_as_before() {
 }
 
 #[test]
+fn a_rebase_that_someone_paused_is_left_alone() {
+    let yard = Yard::new();
+    let ours = yard.clone_as("ours");
+    let checkout = open(&ours);
+    checkout.fetch("main").unwrap();
+    commit(&ours, "a.txt", "a");
+    // Stops with a clean tree in the middle.
+    let paused = Command::new("git")
+        .current_dir(&ours)
+        .args(["rebase", "--quiet", "--exec", "false", "HEAD^"])
+        .output()
+        .unwrap();
+    assert!(!paused.status.success());
+    git(
+        &ours,
+        &["commit", "--quiet", "--allow-empty", "-m", "Amended"],
+    );
+    let head = git(&ours, &["rev-parse", "HEAD"]);
+    assert!(matches!(checkout.rebase("main"), Err(SyncError::UnderWay)));
+    assert!(matches!(checkout.merge("main"), Err(SyncError::UnderWay)));
+    assert_eq!(git(&ours, &["rev-parse", "HEAD"]), head);
+    assert!(ours.join(".git/rebase-merge").exists());
+}
+
+#[test]
 fn a_push_never_replaces_what_it_did_not_expect() {
     let yard = Yard::new();
     let (ours, theirs) = (yard.clone_as("ours"), yard.clone_as("theirs"));

@@ -52,6 +52,15 @@ impl Taken {
     }
 }
 
+/// Files that Git keeps while something is unfinished.
+pub(super) const UNDER_WAY: [&str; 5] = [
+    "MERGE_HEAD",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+    "rebase-merge",
+    "rebase-apply",
+];
+
 fn text(command: Command) -> Result<String> {
     let bytes = output(command, b"")?;
     let text = String::from_utf8(bytes).map_err(|_| super::invalid())?;
@@ -89,13 +98,7 @@ pub(crate) fn take(work: &Path, out: &Path) -> Result<Taken> {
     let at = |name: &str| -> Result<PathBuf> {
         Ok(work.join(git(work, &["rev-parse", "--git-path", name])?))
     };
-    for name in [
-        "MERGE_HEAD",
-        "CHERRY_PICK_HEAD",
-        "REVERT_HEAD",
-        "rebase-merge",
-        "rebase-apply",
-    ] {
+    for name in UNDER_WAY {
         if at(name)?.exists() {
             return Err(SnapshotError::UnderWay);
         }

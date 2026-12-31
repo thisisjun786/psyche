@@ -206,7 +206,7 @@ async fn a_job_is_placed_shed_moved_finished_and_merged() {
             .await
             .unwrap(),
     );
-    assert_eq!(survey.finish_sent().unwrap(), Finished::Removed);
+    assert_eq!(survey.finish_sent(&work).unwrap(), Finished::Removed);
     assert_eq!(hub.requeue("survey"), Some(on("mole")));
     // The neighbour still has what it had not sent.
     let paint = paint.work().join("log.txt");
@@ -256,5 +256,5 @@ async fn a_job_is_placed_shed_moved_finished_and_merged() {
     assert_eq!(git(&origin, &["show", "main:log.txt"]), "a whole sentence");
     assert!(hub.ended("survey"));
     hub.report("shed", shed.report(|_| {}));
-    assert_eq!(slot.finish_sent().unwrap(), Finished::Removed);
+    assert_eq!(slot.finish_sent(&moved.work).unwrap(), Finished::Removed);
 }

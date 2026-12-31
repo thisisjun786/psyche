@@ -92,6 +92,8 @@ damaged or interrupted parcel leaves nothing at the destination.
 - The code travels as a Git bundle with the branch, its commits and the
   uncommitted changes. The new folder has the same HEAD, the same staged
   changes and the same modified files.
+- Only the current branch travels. Stashes and other branches stay behind, and
+  `Slot::finish_sent` keeps the old folder if it still has any that were not pushed.
 - Ignored files travel only when `Contents::files` names them. Remotes, Git
   settings and the contents of submodules do not travel, so set the remote again.
 - Every object is checked against its SHA-256 and size. Absolute paths, `..`

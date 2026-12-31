@@ -58,7 +58,8 @@ pub struct Contents<'a> {
     pub job: &'a str,
     pub notes: &'a Notes,
     /// The folder of the job. If it is a Git checkout, its branch and its
-    /// uncommitted files travel as well. Ignored files do not.
+    /// uncommitted files travel as well. Ignored files, stashes and other
+    /// branches do not.
     pub work: &'a Path,
     /// Files in `work` that Git does not hold, such as a model or a data set.
     pub files: &'a [String],

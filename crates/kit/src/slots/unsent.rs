@@ -6,11 +6,15 @@ use std::process::{Command, Stdio};
 
 /// Look at every repository in the job's folder, however deep. Returns what
 /// exists nowhere else. A repository that Git cannot read counts too.
-pub(super) fn find(work: &Path) -> Option<String> {
+/// Of the checkout `sent`, the current commit and the files are elsewhere.
+pub(super) fn find(work: &Path, sent: Option<&Path>) -> Option<String> {
+    let sent = sent.and_then(|sent| sent.canonicalize().ok());
+    let is_sent = |folder: &Path| sent.is_some() && folder.canonicalize().ok() == sent;
     let mut folders = vec![work.to_owned()];
     while let Some(folder) = folders.pop() {
         if folder.join(".git").symlink_metadata().is_ok()
-            && let Some(why) = look(&folder).unwrap_or(Some("Git cannot read the repository"))
+            && let Some(why) =
+                look(&folder, is_sent(&folder)).unwrap_or(Some("Git cannot read the repository"))
         {
             return Some(why.into());
         }
@@ -25,27 +29,29 @@ pub(super) fn find(work: &Path) -> Option<String> {
     None
 }
 
-fn look(folder: &Path) -> Option<Option<&'static str>> {
-    if !git(
-        folder,
-        &["status", "--porcelain", "--untracked-files=normal"],
-    )?
-    .is_empty()
+fn look(folder: &Path, sent: bool) -> Option<Option<&'static str>> {
+    if !sent
+        && !git(
+            folder,
+            &["status", "--porcelain", "--untracked-files=normal"],
+        )?
+        .is_empty()
     {
         return Some(Some("uncommitted changes"));
     }
     // Branches of a linked worktree live in the repository it belongs to. Only
     // a detached commit would be lost with the folder.
     let linked = folder.join(".git").is_file();
-    let mine: &[&str] = if linked {
-        &["HEAD", "--not", "--branches", "--remotes"]
-    } else {
-        &["HEAD", "--branches", "--not", "--remotes"]
+    let mine: &[&str] = match (linked, sent) {
+        (true, true) => &[],
+        (true, false) => &["HEAD", "--not", "--branches", "--remotes"],
+        (false, true) => &["--branches", "--not", "--remotes", "HEAD"],
+        (false, false) => &["HEAD", "--branches", "--not", "--remotes"],
     };
     // A repository without a commit has nothing to lose.
     if git(folder, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_some() {
         let args = [&["rev-list", "--max-count=1"], mine].concat();
-        if !git(folder, &args)?.is_empty() {
+        if !mine.is_empty() && !git(folder, &args)?.is_empty() {
             return Some(Some("commits that were not pushed"));
         }
         if !linked && tagged(folder)? {
@@ -61,7 +67,14 @@ fn look(folder: &Path) -> Option<Option<&'static str>> {
 /// Whether only a tag still holds a commit that was made here. A clone has
 /// tags of its own whose commits are on no branch, and those do not count.
 fn tagged(folder: &Path) -> Option<bool> {
-    let args = ["rev-list", "--tags", "--not", "--branches", "--remotes"];
+    let args = [
+        "rev-list",
+        "--tags",
+        "--not",
+        "--branches",
+        "--remotes",
+        "HEAD",
+    ];
     let held = String::from_utf8(git(folder, &args)?).ok()?;
     if held.is_empty() {
         return Some(false);

@@ -157,8 +157,8 @@ account, and an environment that points there. Bind the session's tools with
 
 - `finish` stops the job's processes and removes its folder. If the work holds
   changes that no remote has, or files under `out`, it keeps the folder and
-  names the reason. `finish_sent` skips that check once the host has
-  confirmed that the work arrived elsewhere. `retain` keeps the folder whatever happens.
+  names the reason. `finish_sent` takes the checkout that
+  the host has confirmed to be elsewhere, and still keeps its stashes and other unpushed branches. `retain` keeps the folder whatever happens.
 - After a crash, `Slots::open` clears what the last run left by the same rules.
   `kept` lists the folders that remain, and `discard` removes one the owner no longer needs.
 - Cleanup never follows a link and never removes anything outside the slot folder.

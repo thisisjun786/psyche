@@ -23,6 +23,9 @@ pub enum SyncError {
     Name(String),
     #[error("the checkout has uncommitted changes")]
     Dirty,
+    /// Someone's own operation. It is neither used nor ended.
+    #[error("a merge, rebase or similar is under way: finish or abort it first")]
+    UnderWay,
     #[error("changes on both sides touch {}", .0.join(", "))]
     Conflict(Vec<String>),
     #[error(transparent)]
@@ -164,7 +167,7 @@ impl Checkout {
     /// Returns the new commit.
     ///
     /// # Errors
-    /// Fails if there are uncommitted changes or a conflict. The checkout is
+    /// Fails if there are uncommitted changes, a conflict or an unfinished rebase. The checkout is
     /// then as it was.
     pub fn rebase(&self, branch: &str) -> Result<String> {
         self.name(branch)?;
@@ -310,6 +313,12 @@ impl Checkout {
 
     /// Untracked files do not count. Git itself refuses to overwrite them.
     fn clean(&self) -> Result<()> {
+        for name in super::snapshot::UNDER_WAY {
+            let path = self.git(&["rev-parse", "--git-path", name])?;
+            if self.dir.join(path).exists() {
+                return Err(SyncError::UnderWay);
+            }
+        }
         let changes = self.git(&["status", "--porcelain", "--untracked-files=no"])?;
         if changes.is_empty() {
             Ok(())

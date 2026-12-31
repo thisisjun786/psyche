@@ -128,6 +128,7 @@
         "cognition-engine",
         "icarus",
         "storage-engine",
+        "assembly-kit",
         "fleet"
       ]
     },

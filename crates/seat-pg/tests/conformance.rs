@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#[path = "conformance/backend.rs"]
+mod backend;
 mod common;
 use common::{client, config, name};
 use psys_outlets::{BoxFuture, commit::Commit, seat_test};

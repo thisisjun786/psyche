@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod common;
+#[path = "measure/rebuild.rs"]
+mod rebuild;
 #[path = "measure/withdrawal.rs"]
 mod withdrawal;
 use common::{client, config, name};

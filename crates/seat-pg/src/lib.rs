@@ -17,6 +17,7 @@ use tokio::{
 };
 use tokio_postgres::{Client, Config, NoTls, Transaction};
 
+pub mod backend;
 mod claim;
 mod finish;
 pub mod fleet;

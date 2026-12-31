@@ -45,6 +45,9 @@ pub enum Error {
     NoChannel(String),
     #[error("the channel could not be read: {0}")]
     Channel(String),
+    /// Nothing was sent. The delivery stays as it is.
+    #[error("the words of the message could not be read: {0}")]
+    Payload(String),
     #[error("this approver may not decide here")]
     Unauthorized,
     #[error("the act is now at revision {current}")]

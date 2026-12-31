@@ -172,9 +172,12 @@ impl Process {
         }
         command.env("PSYCHE_LAUNCH", &nonce);
         // They can hold a key, which not even `web_fetch` may know.
-        if name == "web_search" {
-            command.envs(search.iter().copied());
-        }
+        let told = search.iter().copied().filter(|(setting, _)| match name {
+            "web_search" => true,
+            "web_fetch" => *setting == crate::excerpt::LONG,
+            _ => false,
+        });
+        command.envs(told);
         // SAFETY: setsid is async-signal-safe, and needs no shared state.
         unsafe {
             command.pre_exec(|| {

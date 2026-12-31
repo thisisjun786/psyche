@@ -22,6 +22,8 @@ pub(crate) struct Attempt {
     unsent: bool,
     /// Refused before any work. An explicit bill still counts.
     rejected: bool,
+    /// Paid for in another way unless the provider names a price.
+    prepaid: bool,
 }
 
 impl Attempt {
@@ -56,6 +58,7 @@ impl Attempt {
             permit: None,
             unsent: false,
             rejected: false,
+            prepaid: false,
         }
     }
 
@@ -66,6 +69,17 @@ impl Attempt {
 
     pub fn unsent(&mut self) {
         self.unsent = true;
+    }
+
+    /// The provider did the work for nobody's money, so no limit counts it.
+    pub fn exempt(&mut self) {
+        self.unsent = true;
+    }
+
+    /// A pass pays, so a price that nobody named is not unknown spending.
+    pub fn prepaid(mut self, prepaid: bool) -> Self {
+        self.prepaid = prepaid;
+        self
     }
 
     pub fn rejected(&mut self) {
@@ -110,6 +124,9 @@ impl Drop for Attempt {
             } else if self.rejected && charge.tokens == 0 && !self.receipt.units.iter().any(sold) {
                 // An unknown cost would close a budget with a dollar limit.
                 charge.incomplete = false;
+                charge.cost_micros.get_or_insert(0);
+            }
+            if self.prepaid {
                 charge.cost_micros.get_or_insert(0);
             }
             permit.settle(

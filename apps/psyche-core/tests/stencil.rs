@@ -293,9 +293,10 @@ async fn a_passing_fault_is_tried_again_and_another_request_is_not_punished() {
     assert_eq!((yes(&response), server.requests().len()), (0.75, 3));
     // Two sends may have been charged, and nobody knows how much.
     assert_eq!(response.usage.unwrap().tokens.input, None);
-    let refused = judge.send(&[noul(1)], &Cancel::default()).await;
+    let other = |prompt| [question(1, prompt, Primitive::Noul)];
+    let refused = judge.send(&other("And so?"), &Cancel::default()).await;
     assert_eq!((yes(&refused), server.requests().len()), (0.25, 4));
-    let next = judge.send(&[noul(1)], &Cancel::default()).await;
+    let next = judge.send(&other("Or so?"), &Cancel::default()).await;
     assert_eq!((yes(&next), server.requests().len()), (0.75, 5));
 }
 
@@ -361,11 +362,14 @@ async fn a_box_that_only_the_service_finds_costs_no_other_answer() {
 #[derive(Default)]
 struct Purse {
     closed: bool,
+    reserved: Mutex<bool>,
     settled: Mutex<Vec<(Charge, Completion)>>,
 }
 struct Slot(Arc<Purse>);
 impl Allowance for Purse {
-    fn reserve_judgments(&self) {}
+    fn reserve_judgments(&self) {
+        *self.reserved.lock().unwrap() = true;
+    }
     fn admit(self: Arc<Self>, _: Task) -> Result<Box<dyn Settle>, Deferred> {
         if self.closed {
             return Err(Deferred::Calls);
@@ -422,6 +426,178 @@ async fn every_send_to_the_service_is_metered_and_reported_once() {
     let judge = cloud(&server).judge(usual.clone()).unwrap().metered(closed);
     assert_eq!(yes(&judge.send(&[noul(1)], &Cancel::default()).await), 0.25);
     assert_eq!(server.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn a_known_question_is_not_sent_again_even_while_the_service_rests() {
+    let mut count = 0;
+    let server = MockGateway::answering(move |request| {
+        count += 1;
+        if count == 1 {
+            answer(request)
+        } else {
+            Reply::Limited(30)
+        }
+    });
+    let (usual, pass) = (Usual::new(), cloud(&server));
+    let judge = pass.judge(usual.clone()).unwrap();
+    let cancel = Cancel::default();
+    judge.send(&[noul(1)], &cancel).await;
+    let other = question(2, "Is it otherwise?", Primitive::Noul);
+    assert_eq!(
+        yes(&judge.send(std::slice::from_ref(&other), &cancel).await),
+        0.25
+    );
+    // Another session of the same pass knows both the answer and the pause.
+    let later = pass.judge(usual.clone()).unwrap();
+    let known = later.send(&[noul(8)], &cancel).await;
+    assert_eq!(known.answers, Ok(vec![(8, Judgment::Noul { yes: 0.75 })]));
+    let bill = known.usage.unwrap();
+    assert_eq!((bill.tokens.input, bill.cost_micros), (Some(0), Some(0)));
+    later.send(&[other], &cancel).await;
+    assert_eq!((server.requests().len(), usual.count()), (2, 2));
+    // Someone else's question is not known.
+    let mut theirs = noul(1);
+    theirs.scope.owner = Owner::new("product", "another", "agent").unwrap();
+    assert_eq!(yes(&later.send(&[theirs], &cancel).await), 0.25);
+}
+
+#[tokio::test]
+async fn independent_questions_travel_together_and_keep_their_order() {
+    let yes = |prompt: &str| if prompt.contains("odd") { 0.9 } else { 0.1 };
+    let server = MockGateway::answering(move |request| {
+        let questions = request.body["questions"].as_object().unwrap();
+        let answers: serde_json::Map<_, _> = (questions.iter())
+            .map(|(name, q)| {
+                let noul = yes(q["instructions"].as_str().unwrap());
+                (name.clone(), json!({"type":"noul","noul":noul}))
+            })
+            .collect();
+        let usage = json!({"input_tokens":4,"output_tokens":1});
+        Reply::Status(
+            200,
+            json!({"model":JEV,"answers":answers,"usage":usage}).to_string(),
+        )
+    });
+    let (usual, owner) = (Usual::new(), Owner::new("p", "q", "r").unwrap());
+    let judge = judge(&server, &usual);
+    let asked: Vec<_> = (0..40)
+        .map(|n| {
+            let kind = if n % 2 == 1 { "odd" } else { "even" };
+            (format!("{n} is {kind}"), Primitive::Noul)
+        })
+        .collect();
+    let standing: &SourceCheck<'_> = &|| Box::pin(async { true });
+    let (within, cancel) = (Duration::from_secs(20), Cancel::default());
+    let ask = |judge: FailoverJudge, standing| {
+        let (owner, asked, cancel) = (&owner, &asked, &cancel);
+        async move {
+            let reader = (owner, "x");
+            judge
+                .batch_judge(reader, asked, within, standing, cancel)
+                .await
+        }
+    };
+    let answers = ask(judge, standing).await.unwrap();
+    assert_eq!(answers.len(), 40);
+    for (n, answer) in answers.iter().enumerate() {
+        let expected = if n % 2 == 1 { 0.9 } else { 0.1 };
+        assert_eq!(*answer, Judgment::Noul { yes: expected });
+    }
+    let sizes: Vec<_> = (server.requests().iter())
+        .map(|r| r.body["questions"].as_object().unwrap().len())
+        .collect();
+    assert_eq!(sizes, [32, 8]);
+    // A withdrawn passage stays here, and nobody else is asked in its place.
+    let gone: &SourceCheck<'_> = &|| Box::pin(async { false });
+    let fresh = cloud(&server).judge(usual.clone()).unwrap();
+    assert_eq!(ask(fresh, gone).await, None);
+    let down = MockGateway::answering(|_| Reply::Limited(30));
+    let fresh = cloud(&down).judge(usual.clone()).unwrap();
+    assert_eq!(ask(fresh, standing).await, None);
+    assert_eq!((server.requests().len(), usual.count()), (2, 0));
+}
+
+#[tokio::test]
+async fn a_send_that_nobody_is_billed_for_leaves_the_budget_alone() {
+    let mut count = 0;
+    let server = MockGateway::answering(move |request| {
+        let Reply::Headed(status, mut headers, body) = answer(request) else {
+            panic!("another kind of reply")
+        };
+        count += 1;
+        let to = if count == 3 { "credits" } else { "exempt" };
+        headers.push(("stencil-billed-to".into(), to.into()));
+        Reply::Headed(status, headers, body)
+    });
+    let (usual, purse) = (Usual::new(), Arc::new(Purse::default()));
+    let judge = judge(&server, &usual).metered(purse.clone());
+    let mut settled = vec![];
+    for n in 0..5 {
+        let asked = question(n, &format!("Is it {n}?"), Primitive::Noul);
+        judge.send(&[asked], &Cancel::default()).await;
+        settled.push(purse.settled.lock().unwrap().len());
+    }
+    // The first send cannot know yet. The third says that it was billed.
+    assert_eq!(settled, [1, 1, 1, 2, 2]);
+    for (charge, completion) in purse.settled.lock().unwrap().iter() {
+        assert_eq!((charge.tokens, charge.cost_micros), (0, Some(0)));
+        assert_eq!(
+            (charge.incomplete, *completion),
+            (false, Completion::Completed)
+        );
+    }
+    assert!(!*purse.reserved.lock().unwrap());
+}
+
+/// Every reply that can go wrong, in an order that a failure repeats.
+#[tokio::test]
+async fn no_reply_of_the_service_stops_a_session() {
+    const STATUSES: [u16; 14] = [
+        200, 204, 302, 400, 401, 402, 403, 404, 408, 422, 429, 500, 503, 529,
+    ];
+    let long = "x".repeat(4000);
+    let bodies = [
+        "",
+        "{",
+        "null",
+        "[]",
+        "<html>",
+        "\u{0}",
+        r#"{"model":"jev-1.16.0","answers":{"q0":{"type":"noul","noul":7}}}"#,
+        r#"{"model":"whiskers-1.0.0","answers":{"line":{"scores":[0.1,null]}}}"#,
+        r#"{"error":{"type":"rate_limit_error"}}"#,
+        r#"{"error":"insufficient_credits"}"#,
+        long.as_str(),
+    ];
+    let waits = ["0", "-1", "NaN", "soon", "999999999999999999999", ""];
+    let mut dice = 0x51_7c_c1_b7_u64;
+    let mut roll = |sides: usize| {
+        dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (dice >> 33) as usize % sides
+    };
+    for round in 0..60 {
+        let status = STATUSES[roll(STATUSES.len())];
+        let body = bodies[roll(bodies.len())].to_owned();
+        let headers = vec![
+            // A named wait also spares this test the pauses between tries.
+            ("retry-after".into(), waits[roll(waits.len())].into()),
+            ("x-ratelimit-reset-ms".into(), "1".into()),
+        ];
+        let seen = format!("{round}: {status} {headers:?} {body}");
+        let server =
+            MockGateway::answering(move |_| Reply::Headed(status, headers.clone(), body.clone()));
+        let outage = Usual::with(false, Err(ProviderError::GatewayOutage));
+        let (usual, pass, cancel) = (Usual::new(), cloud(&server), Cancel::default());
+        let answered = pass.judge(usual.clone()).unwrap();
+        let answered = answered.send(&[noul(1)], &cancel).await;
+        assert_eq!(yes(&answered), 0.25, "{seen}");
+        let down = pass.judge(outage).unwrap().send(&[noul(1)], &cancel).await;
+        assert_eq!(down.answers, Err(ProviderError::Transient), "{seen}");
+        let spotlight = pass.spotlight(Arc::new(Still), Arc::new(|_| {})).unwrap();
+        let scores = spotlight.score(&log(&["a", "b"]), &cancel).await;
+        assert_eq!(scores, None, "{seen}");
+    }
 }
 
 /// Admits a number of sends and refuses the rest.

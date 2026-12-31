@@ -119,6 +119,10 @@ assembles them from the crates under `crates/` alone.
 With `run_code` a model reads forty files, keeps the three lines that matter
 and sees only those. It works with any model that can call a tool.
 
+Turn it on for work that joins many results of tools without a shell, such as
+external MCP, web or per-record tools. Leave it off when one `shell` or `grep`
+call gives the answer, since each request also carries the tool's definition.
+
 ```rust,ignore
 // A new session, after every other tool is in place.
 if code_mode::wanted(product_wants_it)? {

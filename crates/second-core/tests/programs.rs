@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The model runs one program over this product's files. The program runs for
 //! real, in the product's own worker. Nothing here comes from the first core.
+use psys_kit::code_mode::CodeMode;
 use psys_outlets::{
     BoxFuture,
     model::{Answering, Format, Model},
+    script::{ScriptReply, ScriptStep, Scripts},
     wire::{affinity, wire},
 };
 use psys_record::{
@@ -173,6 +175,30 @@ fn a_program_filters_the_products_files_without_new_permission() {
     let found = chats[1].contains("Found: log7 deep water. Not kept.");
     assert_eq!(found, on(), "{}", chats[1]);
     assert!(!chats[1].contains("shallow"), "{}", chats[1]);
+}
+
+/// The example is the first program a model imitates, so it has to work.
+#[tokio::test]
+async fn the_example_in_the_tool_description_runs() {
+    let about = psys_runtime::code_tool().about;
+    let example = about.split_once("Example:\n").unwrap().1;
+    let (example, _) = example.split_once("\nYou see only").unwrap();
+    let worker = env!("CARGO_BIN_EXE_harbour-worker").into();
+    let mut program = CodeMode::new(worker).start(example).unwrap();
+    let ScriptStep::Calls(calls) = program.next(vec![]).await else {
+        panic!("the example makes calls")
+    };
+    assert_eq!(calls.len(), 2);
+    let reply = |text: &str| ScriptReply {
+        ok: true,
+        text: text.into(),
+        uncertain: false,
+    };
+    let usual = reply(r#"{"port": 80, "notes": "long"}"#);
+    let other = reply(r#"{"port": 81, "notes": "long"}"#);
+    let end = program.next(vec![usual, other]).await;
+    let output = r#"[["b.json",81]]"#.into();
+    assert_eq!(end, ScriptStep::Done { output });
 }
 
 #[test]

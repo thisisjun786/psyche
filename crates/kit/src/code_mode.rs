@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Let the model call its tools from a short program, whatever provider it
-//! comes from. Off unless a host turns it on: one more tool definition is of
-//! little use to an agent that has only a few tools.
+//! comes from. Off unless a host turns it on. Turn it on when work joins many
+//! results that no one command reaches, as with external MCP, web or per-record
+//! tools. Leave it off when a shell or `grep` answers in one call, since every
+//! request pays for one more tool definition.
 use crate::hands::Unbound;
 use psys_runtime::{CODE_TOOL, Parts, code_tool};
 pub use psys_tools::code_mode::{CodeMode, worker_entry};

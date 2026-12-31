@@ -112,13 +112,37 @@ async fn mistakes_name_their_line_and_keep_what_was_printed() {
 async fn code_output_and_memory_are_bounded() {
     let (reason, _) = failure(&" ".repeat(MAX_CODE + 1)).await;
     assert!(reason.contains("longer than"), "{reason}");
-    let text = output("console.log('한'.repeat(100000)); return 'lost';").await;
-    assert!(text.len() <= MAX_OUTPUT && text.ends_with("Return a shorter summary.]"));
     let (reason, _) =
         failure("const all = []; for (;;) all.push('x'.repeat(1e6) + all.length);").await;
     assert!(reason.contains("memory"), "{reason}");
     let (reason, _) = failure("const deep = () => deep(); deep();").await;
     assert!(reason.contains("stack"), "{reason}");
+}
+
+#[tokio::test]
+async fn a_raw_dump_is_cut_on_a_character_and_says_what_to_return_instead() {
+    assert_eq!(MAX_OUTPUT, 16 * 1024);
+    // Three bytes a character. Each prefix moves the limit within one.
+    for prefix in ["", "a", "ab"] {
+        let code = format!("console.log('{prefix}' + '한'.repeat(20000)); return 'lost';");
+        let text = output(&code).await;
+        let (kept, notice) = text.split_once("\n[").unwrap();
+        assert!(text.len() <= MAX_OUTPUT && text.len() > MAX_OUTPUT - 3);
+        assert!(
+            kept.strip_prefix(prefix)
+                .unwrap()
+                .chars()
+                .all(|c| c == '한')
+        );
+        assert!(notice.contains("Filter or aggregate inside the program"));
+        assert!(notice.ends_with("not raw tool output.]"), "{notice}");
+    }
+    let short = output("return 'x'.repeat(16000)").await;
+    assert_eq!(short, "x".repeat(16000));
+    // Throwing a tool result is no way around the limit.
+    let (reason, _) = failure("throw new Error('한'.repeat(20000))").await;
+    assert!(reason.starts_with("Error: 한") && reason.len() < 1100);
+    assert!(reason.ends_with("error was cut.]"), "{reason}");
 }
 
 #[tokio::test]

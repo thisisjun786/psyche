@@ -21,12 +21,14 @@ mod cloud;
 mod page;
 
 use page::Hit;
+use psys_tools::excerpt::{self, Rest};
+use std::collections::BTreeSet;
 
 /// The most of one reply that is read, before extraction.
 const MAX_BODY: u64 = 4 * 1024 * 1024;
-/// Text of one page of a document. It fits whole in a model's view.
-const PAGE: usize = 40 * 1024;
 const MAX_RESULTS: usize = 8;
+/// Letters of one result's excerpt. Eight of them fit whole in a model's view.
+const MAX_ABOUT: usize = 2500;
 const TIMEOUT: Duration = Duration::from_secs(25);
 const DEFAULT_SEARCH: &str = "https://html.duckduckgo.com/html/";
 
@@ -147,14 +149,15 @@ fn describe(error: &Error) -> String {
     }
 }
 
-/// Fetch one public page. `offset` is the one-based line to start from.
-pub fn fetch(url: &str, offset: usize) -> Result<String, String> {
+/// Fetch one public page. `offset` is the one-based line to start from. A
+/// `long` text comes with what follows it, for a host that cuts it.
+pub fn fetch(url: &str, offset: usize, long: bool) -> Result<(String, Option<Rest>), String> {
     let agent = Agent::with_parts(
         config().https_only(true).max_redirects(5).build(),
         DefaultConnector::new(),
         PublicOnly,
     );
-    document(&agent, &secure(url), offset)
+    document(&agent, &secure(url), offset, long)
 }
 
 /// Documentation links often still say http.
@@ -165,42 +168,37 @@ fn secure(url: &str) -> String {
     }
 }
 
-fn document(agent: &Agent, url: &str, offset: usize) -> Result<String, String> {
+fn document(
+    agent: &Agent,
+    url: &str,
+    offset: usize,
+    long: bool,
+) -> Result<(String, Option<Rest>), String> {
     let reply = get(agent, url)?;
     let text = if reply.kind.contains("html") {
         page::text(&reply.text)
     } else {
         reply.text
     };
-    let mut out = String::new();
-    let mut next = None;
-    for (index, line) in text.lines().enumerate().skip(offset - 1) {
-        if out.len() + line.len() + 1 > PAGE {
-            if out.is_empty() {
-                out.push_str(&line[..line.floor_char_boundary(PAGE)]);
-                out.push_str("\n[Line cut.]\n");
-                next = Some(index + 2);
-            } else {
-                next = Some(index + 1);
-            }
-            break;
-        }
-        out.push_str(line);
-        out.push('\n');
-    }
-    if out.trim().is_empty() {
+    let skipped = text.split_inclusive('\n').take(offset - 1).map(str::len);
+    let text = &text[skipped.sum::<usize>()..];
+    if text.trim().is_empty() {
         return Err(if offset > 1 {
             format!("no text at line {offset}")
         } else {
             "the page has no readable text".into()
         });
     }
-    if let Some(next) = next {
-        out.push_str(&format!("[More text. Next offset: {next}]\n"));
-    } else if reply.cut {
-        out.push_str("[The rest of this large document was not read.]\n");
-    }
-    Ok(out)
+    let rest = Rest {
+        next: None,
+        cut: reply.cut,
+    };
+    Ok(if long {
+        let (text, rest) = excerpt::piece(text, offset, excerpt::MOST, rest);
+        (text, Some(rest))
+    } else {
+        (excerpt::page(text, offset, rest), None)
+    })
 }
 
 /// Search with the host's SearXNG-compatible endpoint, else on Stencil Cloud
@@ -254,13 +252,15 @@ fn public_search(query: &str) -> Result<Vec<Hit>, String> {
 
 fn listed(found: &[Hit]) -> String {
     let mut out = String::new();
-    for (index, hit) in found.iter().take(MAX_RESULTS).enumerate() {
+    let mut seen = BTreeSet::new();
+    let fresh = found.iter().filter(|hit| seen.insert(address(&hit.url)));
+    for (index, hit) in fresh.take(MAX_RESULTS).enumerate() {
         out.push_str(&format!(
             "{}. {}\n{}\n{}\n\n",
             index + 1,
             page::short(&hit.title, 200),
             page::short(&hit.url, 2048),
-            page::short(&hit.about, 500)
+            page::short(&hit.about, MAX_ABOUT)
         ));
     }
     if out.is_empty() {
@@ -268,6 +268,16 @@ fn listed(found: &[Hit]) -> String {
     } else {
         out
     }
+}
+
+/// The page behind an address. A fragment only names a place in it, unless a
+/// script reads it as a path.
+fn address(url: &str) -> &str {
+    let page = match url.split_once('#') {
+        Some((page, place)) if !place.starts_with(['/', '!']) => page,
+        _ => url,
+    };
+    page.trim_end_matches('/')
 }
 
 fn encode(text: &str) -> String {
@@ -336,7 +346,7 @@ mod tests {
         }
         for host in ["127.0.0.1", "[::1]", "[::ffff:127.0.0.1]", "localhost"] {
             assert_eq!(
-                fetch(&format!("https://{host}/"), 1).unwrap_err(),
+                fetch(&format!("https://{host}/"), 1, false).unwrap_err(),
                 PRIVATE,
                 "{host}"
             );
@@ -349,7 +359,7 @@ mod tests {
             PublicOnly,
         );
         assert_eq!(
-            document(&plain, "http://1.1.1.1/", 1).unwrap_err(),
+            document(&plain, "http://1.1.1.1/", 1, false).unwrap_err(),
             "a redirect left https"
         );
     }
@@ -362,7 +372,7 @@ mod tests {
         let mut offset = 1;
         let mut seen = 0;
         loop {
-            let text = document(&agent, &url, offset).unwrap();
+            let (text, _) = document(&agent, &url, offset, false).unwrap();
             assert!(text.len() < 48 * 1024);
             seen += text.lines().filter(|l| l.starts_with("line ")).count();
             let Some((_, next)) = text.rsplit_once("Next offset: ") else {
@@ -371,12 +381,52 @@ mod tests {
             offset = next.trim_end().trim_end_matches(']').parse().unwrap();
         }
         assert_eq!(seen, 6000);
-        assert!(document(&agent, &url, 6001).is_err());
+        assert!(document(&agent, &url, 6001, false).is_err());
 
-        let long = document(&agent, &serve("text/plain", "한".repeat(PAGE)), 1).unwrap();
-        assert!(long.contains("[Line cut.]"));
-        let binary = document(&agent, &serve("image/png", "x".into()), 1);
+        let line = serve("text/plain", "한".repeat(excerpt::PAGE));
+        let (cut, _) = document(&agent, &line, 1, false).unwrap();
+        assert!(cut.contains("[Line cut.]"));
+        let binary = document(&agent, &serve("image/png", "x".into()), 1, false);
         assert_eq!(binary.unwrap_err(), "the reply is not text");
+    }
+
+    #[test]
+    fn a_host_that_cuts_the_page_gets_the_same_lines_and_what_follows() {
+        let agent = config().build().new_agent();
+        let lines: String = (1..=30_000).map(|n| format!("line {n}\n")).collect();
+        let url = serve("text/plain", lines);
+        let (long, rest) = document(&agent, &url, 3, true).unwrap();
+        assert!(long.len() <= excerpt::MOST && long.starts_with("line 3\n"));
+        let last = long.lines().last().unwrap().strip_prefix("line ").unwrap();
+        let next = last.parse::<usize>().unwrap() + 1;
+        assert_eq!(rest.unwrap().next, Some(next));
+        // Cut here or there, one page is the same.
+        let (page, rest) = document(&agent, &url, 3, false).unwrap();
+        assert_eq!(rest, None);
+        assert_eq!(excerpt::page(&long, 3, Rest::default()), page);
+    }
+
+    #[test]
+    fn one_page_is_listed_once_with_most_of_its_excerpt() {
+        let hit = |url: &str, about: &str| Hit {
+            title: "t".into(),
+            url: url.into(),
+            about: about.into(),
+        };
+        let long = "한글 ".repeat(800);
+        let found = listed(&[
+            hit("https://a.example/x", &long),
+            hit("https://a.example/x/", "again"),
+            hit("https://a.example/x#part", "again"),
+            hit("https://a.example/#/x", "a path"),
+            hit("https://a.example/#/y", "another"),
+        ]);
+        assert!(found.contains(long.trim()) && !found.contains("again"));
+        assert!(found.contains("2. t\nhttps://a.example/#/x") && found.contains("3. t\n"));
+        let most: Vec<_> = (0..20)
+            .map(|n| hit(&format!("https://a.example/{n}"), &"x".repeat(9000)))
+            .collect();
+        assert!(listed(&most).len() < 48 * 1024);
     }
 
     #[test]
@@ -461,7 +511,7 @@ mod tests {
         let hours = 6 * 3600;
         for (status, extra, body, pause) in [
             (401, "", "{}", Some(hours)),
-            (402, "", r#"{"error":"insufficient_credits"}"#, Some(600)),
+            (402, "", r#"{"error":"insufficient_credits"}"#, Some(60)),
             (403, "", "error code: 1010", Some(hours)),
             (404, "", "{}", Some(hours)),
             (429, "retry-after: 30\r\n", "{}", Some(30)),
@@ -483,6 +533,32 @@ mod tests {
         let (found, rest) = search_or("rust", None, Some((&url, "pass-1234")), failed);
         assert_eq!(found.unwrap_err(), "the server cannot be reached");
         assert_eq!(rest, Some(Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn no_reply_stops_a_search_or_shows_the_key() {
+        let statuses = [200, 204, 400, 401, 402, 403, 408, 429, 500, 503];
+        let bodies = [
+            "",
+            "{",
+            "null",
+            r#"{"results":7}"#,
+            r#"{"results":[{"url":7}]}"#,
+            r#"{"results":[{"url":"https://a.example/pass-1234","title":"pass-1234"}]}"#,
+            r#"{"error":"Bearer pass-1234 is wrong"}"#,
+        ];
+        for (n, status) in statuses.into_iter().enumerate() {
+            for (m, body) in bodies.into_iter().enumerate() {
+                let wait = ["", "retry-after: NaN\r\n", "retry-after: -9\r\n"][(n + m) % 3];
+                let (url, served) = cloud(status, wait, body);
+                let (found, _) = search_or("rust", None, Some((&url, "pass-1234")), |_| {
+                    Err("the server cannot be reached".into())
+                });
+                served.join().unwrap();
+                let (Ok(text) | Err(text)) = found;
+                assert!(!text.contains("pass-1234"), "{status} {body}: {text}");
+            }
+        }
     }
 
     #[test]

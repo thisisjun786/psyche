@@ -567,7 +567,7 @@ limits above, and a failed call never moves to another provider.
 To enable typed judgments in the CLI, set `PSYCHE_JUDGMENT_URL` and
 `PSYCHE_JUDGMENT_MODEL` as described in
 [Dedicated judgments](../../crates/model/README.md#dedicated-judgments).
-Without them nothing is sent and the existing order stands. An invalid
+Without them and an [OMP Pass](#omp-pass), nothing is sent. An invalid
 setting stops the start. With the route set:
 
 - With the default Mind engine, Atropos asks four questions about each recalled
@@ -863,8 +863,8 @@ The model can search the web with `web_search` and read a public page with
 even though the shell sandbox has no network. To keep a product offline, list
 the tools it may use under `tools` in its agent file and leave these two out.
 Set `PSYCHE_WEB_SEARCH_URL` to search with your own SearXNG-compatible service
-instead of DuckDuckGo. With an OMP Pass, set `STENCIL_API_KEY` to search through
-Stencil Cloud first. See [web lookups](../../crates/tools/README.md#web-lookups).
+instead of DuckDuckGo. An [OMP Pass](#omp-pass) searches through Stencil Cloud
+first. See [web lookups](../../crates/tools/README.md#web-lookups).
 
 With `PSYCHE_APPROVALS=every`, parent and child shell commands run in an
 operating system sandbox. It offers basic file and text utilities, no network and no paths
@@ -888,6 +888,33 @@ file. Other background jobs end with their command. A stop or time limit
 ends everything the running command started, detached or not.
 
 Existing sessions keep the tools they opened with.
+
+### OMP Pass
+
+An OMP Pass from Stencil Cloud is an optional accessory. Without a key nothing
+is sent there and everything works as before. The first of these holds the key:
+
+1. `PSYCHE_KEY_STENCIL` or `STENCIL_API_KEY`, as the key itself or a
+   `RIYA_FILE:` or `RIYA_KEYCHAIN:` reference
+2. The file `~/.config/psyche/omp-pass.key`, which only you may read (`chmod 600`)
+3. The keychain account `stencil`, only with `PSYCHE_STENCIL_KEYCHAIN=1`, because
+   asking a keychain can open a dialog
+
+A key that cannot be used costs one line of warning. The session goes on.
+
+| Setting | Default | What the pass does, and what happens without it |
+| --- | --- | --- |
+| `PSYCHE_STENCIL_JUDGMENT` | on | Answers typed judgments and orders the 32 best memories. The usual model judges, and the local reranker orders. |
+| `PSYCHE_STENCIL_SPOTLIGHT` | on | Picks the lines of a long page that `web_fetch` asked `about`. The ordinary page comes back. |
+| `PSYCHE_STENCIL_SEARCH` | on | Searches first for `web_search`. DuckDuckGo searches. |
+| `PSYCHE_STENCIL_WAIT_MS` | 1200 | How long recall may wait for the pass, 1 to 60000 milliseconds |
+
+Set one of the first three to `0` to turn off that part alone. Judgments
+send the questions and the passages they are about, such as memories, to Stencil
+Cloud. Spotlight sends the text of the page and `about`, and search sends the query. The
+local reranker runs beside the pass. Once its order is ready, it gives the pass at
+most 300 ms from the start of the comparison. A `PSYCHE_JUDGMENT_*` route always comes before the pass. The key goes to
+Stencil Cloud only, never to a page that `web_fetch` reads.
 
 ### Engine status
 
@@ -1852,7 +1879,8 @@ without it and Psyche says so on stderr when a session opens.
 Set a model to `off` to go without it and without the message, or to another
 ID from the [model list](../../crates/embed/README.md#published-figures). An
 unknown ID exits 3. Run `psyche models fetch` again after a change. The typed
-judgment route takes the place of the local reranker when it is configured.
+judgment route takes the place of the local reranker when it is configured. An
+[OMP Pass](#omp-pass) runs beside it instead.
 
 With the file seat, the index is built in memory each time a session opens.
 With `PSYCHE_SEAT_POSTGRES`, it stays in the `psyche_atropos` schema of that

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Dedicated, product-selected judgment gateway. Each send makes one bounded
 //! HTTP attempt. Share a gateway across sessions to retain outage history.
+mod answers;
 mod channel;
 mod failover;
 mod wire;
 
+pub(crate) use answers::Answers;
 pub use channel::ModelJudge;
 pub use failover::FailoverJudge;
 pub use wire::DecisionProtocol;
@@ -43,7 +45,8 @@ use tokio::time::Instant;
 
 const INVALID: &str = "Invalid judgment gateway configuration";
 const MAX_BATCH: usize = 128;
-const WAIT: Duration = Duration::from_millis(400);
+/// Hosted judges often take longer than half a second for one batch.
+const WAIT: Duration = Duration::from_millis(1200);
 /// Nobody waits a minute for advice.
 const LONGEST_WAIT: u64 = 60_000;
 const TRIAL_WAIT: Duration = Duration::from_secs(30);
@@ -80,6 +83,8 @@ struct Seen {
     late: bool,
     status: Option<u16>,
     wait: Option<Duration>,
+    /// What the service says about the bill, if anything.
+    billed: Option<bool>,
 }
 
 /// For a send that nobody asked to report.
@@ -334,6 +339,12 @@ impl JudgmentGateway {
         if let Some(attempt) = attempt.as_mut().filter(|_| seen.free) {
             attempt.rejected();
         }
+        if self.stencil {
+            seen.billed = stencil::billed(response.headers());
+            if let Some(attempt) = attempt.as_mut().filter(|_| seen.billed == Some(false)) {
+                attempt.exempt();
+            }
+        }
         if let Some(attempt) = attempt {
             let id = response.headers().get("x-request-id");
             let id = id.and_then(|id| id.to_str().ok());
@@ -457,6 +468,7 @@ impl JudgmentGateway {
                 ledger.receipts,
             )
             .admitted(permit)
+            .prepaid(self.stencil)
         });
         let mut response = tokio::select! {
             biased;

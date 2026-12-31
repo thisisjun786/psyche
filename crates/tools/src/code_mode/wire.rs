@@ -91,7 +91,7 @@ pub fn line(value: &impl Serialize) -> Vec<u8> {
 }
 
 /// The most that a host accepts from a worker, which runs a model's code.
-pub const FROM_WORKER: u64 = 2 * MAX_BYTES as u64;
+pub const FROM_WORKER: u64 = 8 * MAX_BYTES as u64;
 /// The host only passes on results that its tools already bounded.
 pub const FROM_HOST: u64 = u64::MAX;
 

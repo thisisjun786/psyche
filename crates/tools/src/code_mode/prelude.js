@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The only globals a script gets beside the language itself.
-((send, print, size) => {
+((send, print, size, share, most) => {
   const show = (value) => {
     if (typeof value === "string") return value;
     if (value instanceof Error) return `${value}`;
@@ -19,14 +19,23 @@
     if (args === null || typeof args !== "object" || Array.isArray(args)) {
       throw new TypeError(`The arguments of ${chosen} must be an object`);
     }
-    return { tool: chosen, args };
+    const sent = JSON.stringify({ tool: chosen, args });
+    if (sent.length > most) throw new RangeError(`The arguments of ${chosen} are too large`);
+    return sent;
   };
   const parallel = (calls) => {
     if (!Array.isArray(calls)) throw new TypeError("tools.parallel takes an array of {tool, args}");
     const all = calls.map(proposal);
     const results = [];
-    for (let at = 0; at < all.length; at += size) {
-      results.push(...JSON.parse(send(JSON.stringify(all.slice(at, at + size)))));
+    for (let at = 0; at < all.length; ) {
+      // Large arguments go in smaller groups, at least one call at a time.
+      const group = [all[at++]];
+      let room = share - group[0].length;
+      while (at < all.length && group.length < size && all[at].length <= room) {
+        room -= all[at].length;
+        group.push(all[at++]);
+      }
+      results.push(...JSON.parse(send(`[${group.join()}]`)));
     }
     return results;
   };

@@ -227,3 +227,23 @@ async fn a_batch_of_large_results_arrives_whole_or_the_program_says_why() {
     };
     assert!(reason.contains("memory"), "{reason}");
 }
+
+#[tokio::test]
+async fn large_arguments_go_in_smaller_groups_and_none_is_lost() {
+    let code = r#"
+        const page = "line\n".repeat(1_200_000);
+        const writes = [1, 2, 3, 4].map(n => ({tool: "write", args: {path: `${n}`, content: page}}));
+        const small = [5, 6].map(n => ({tool: "write", args: {path: `${n}`, content: ""}}));
+        return tools.parallel([...writes, ...small]).map(r => JSON.parse(r.text.slice(6)).path).join();
+    "#;
+    let (batches, end) = drive(&mode(), code).await;
+    assert_eq!(batches.iter().sum::<usize>(), 6);
+    let output = "1,2,3,4,5,6".into();
+    assert_eq!(end, ScriptStep::Done { output });
+
+    let (reason, _) = failure("tools.call('write', {content: 'x'.repeat(20_000_000)})").await;
+    assert!(
+        reason.contains("arguments of write are too large"),
+        "{reason}"
+    );
+}

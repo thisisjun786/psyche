@@ -2,6 +2,7 @@
 //! The worker's side. QuickJS brings the language and none of the modules
 //! that reach the computer, and the process gives up what they would need.
 use super::wire::{self, HELLO, Proposal, Start, Step};
+use crate::output::MAX_BYTES;
 use psys_outlets::script::{MAX_BATCH, MAX_CODE, MAX_OUTPUT};
 use rquickjs::{CatchResultExt, CaughtError, Context, Ctx, Error, Exception, Function, Runtime};
 use rquickjs::{Value, context::EvalOptions};
@@ -14,6 +15,10 @@ use std::time::{Duration, Instant};
 pub const TIMED_OUT: &str = "it ran out of computing time, so check for an endless loop";
 const MEMORY: usize = 128 * 1024 * 1024;
 const STACK: usize = 512 * 1024;
+/// Characters of calls sent together, and of one call. A character takes at most
+/// three bytes, so both stay below `wire::FROM_WORKER`.
+const SHARE: usize = MAX_BYTES / 2;
+const MOST: usize = 2 * MAX_BYTES;
 const CUT: &str = "\n[The rest was cut. Return a shorter summary.]";
 
 pub fn serve() -> ExitCode {
@@ -144,7 +149,7 @@ fn script(
         .and_then(|send| Ok((send, Function::new(ctx.clone(), print)?)))
         .and_then(|functions| {
             ctx.eval::<Function<'_>, _>(include_str!("prelude.js"))?
-                .call((functions.0, functions.1, MAX_BATCH))
+                .call((functions.0, functions.1, MAX_BATCH, SHARE, MOST))
         })
         .catch(ctx)
         .map_err(explain)?;

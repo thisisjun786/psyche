@@ -103,6 +103,7 @@ fn cost_is_compared_in_money_when_both_are_known() {
         calls: 1,
         tokens,
         cost_micros,
+        ..Spent::default()
     };
     let share = |own: Spent, other| (own.share(other) * 100.0).round();
     assert_eq!(share(spent(10, Some(5)), spent(99, Some(5))), 100.0);
@@ -118,6 +119,27 @@ fn cost_is_compared_in_money_when_both_are_known() {
     assert!(!spent(300, None).another(room) && !spent(500, None).another(room));
     assert!(SAME.contains(&spent(250, None).share(room)));
     assert!(!SAME.contains(&spent(500, None).share(room)));
+}
+
+#[test]
+fn the_kinds_of_tokens_add_up_and_silence_is_not_zero() {
+    let send = |input, cache_read, output| Usage {
+        input,
+        cache_read,
+        output,
+        ..Usage::default()
+    };
+    let sends = [
+        send(Some(5), None, Some(2)),
+        // Turned away, or lost on the way.
+        Usage::default(),
+        send(Some(7), Some(0), None),
+    ];
+    let parts = Parts::of(&sends);
+    let expected = json!({"input":12,"cached_read":0,"cache_write":null,"output":2});
+    assert_eq!(json!(parts), expected);
+    assert_eq!(parts.plus(Parts::default()), parts);
+    assert_eq!(Parts::of(&[]), Parts::default());
 }
 
 #[test]

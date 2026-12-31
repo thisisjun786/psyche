@@ -120,7 +120,10 @@ fn the_macos_keychain_round_trips_and_leaves_nothing() {
     let name = format!("psyche-test-{}/roundtrip", std::process::id());
     let entry = Cleanup(Entry::parse(&name).unwrap());
     assert_eq!(entry.0.key(), Err(KeychainError::Missing));
+    let (service, account) = name.split_once('/').unwrap();
+    assert!(!listed(service, account));
     entry.0.set("an-earlier-key").unwrap();
+    assert!(listed(service, account));
     assert_eq!(entry.0.key().as_deref(), Ok("an-earlier-key"));
     entry.0.set(KEY).unwrap();
     assert_eq!(entry.0.key().as_deref(), Ok(KEY));
@@ -130,6 +133,13 @@ fn the_macos_keychain_round_trips_and_leaves_nothing() {
     entry.0.delete().unwrap();
     assert_eq!(entry.0.key(), Err(KeychainError::Missing));
     assert_eq!(entry.0.delete(), Err(KeychainError::Missing));
+}
+
+#[test]
+fn an_item_nobody_stored_is_not_listed_even_while_the_keychain_is_asked() {
+    assert!(!listed("psyche-test-only", "never-stored"));
+    let _asking = asking();
+    assert!(!listed("psyche-test-only", "never-stored"));
 }
 
 #[test]

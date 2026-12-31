@@ -57,7 +57,10 @@ fn gateway(tokens: impl Fn(&str) -> u64 + Send + 'static) -> Gateway {
             let event = json!({"type":"response.completed","response":{"output":[
                 {"type":"message","role":"assistant",
                     "content":[{"type":"output_text","text":answer.to_string()}]}],
-                "usage":{"input_tokens":tokens(name),"output_tokens":0}}});
+                // A tenth is read from the cache, a twentieth written to it, a fifth is the answer.
+                "usage":{"input_tokens":tokens(name) * 4 / 5,"output_tokens":tokens(name) / 5,
+                    "input_tokens_details":{"cached_tokens":tokens(name) / 10,
+                        "cache_write_tokens":tokens(name) / 20}}}});
             let body = format!("data: {event}\n\n");
             let _ = write!(
                 stream,
@@ -116,6 +119,21 @@ fn psyche(home: &Path, gateway: &Gateway) -> Command {
     command
 }
 
+/// The kinds of tokens as [`gateway`] splits this sum. The time has to be there too.
+fn itemized(spent: &Value, tokens: u64) {
+    let parts = [
+        ("tokens", tokens),
+        ("input", tokens * 13 / 20),
+        ("cached_read", tokens / 10),
+        ("cache_write", tokens / 20),
+        ("output", tokens / 5),
+    ];
+    for (name, count) in parts {
+        assert_eq!(spent[name], count, "{name} in {spent}");
+    }
+    assert!(spent["elapsed_ms"].is_u64(), "{spent}");
+}
+
 fn question(home: &Path) {
     let file = json!({"id":"move","question":"Do we leave the old server?",
         "evidence":[{"id":"contract","text":FEE},{"id":"load","text":LOAD}]});
@@ -149,10 +167,9 @@ fn the_room_advises_with_the_village_off_and_forgets_on_request() {
         (&grounded[0]["grounded"], &grounded[1]["grounded"]),
         (&json!(true), &json!(false))
     );
-    assert_eq!(
-        first["spent"],
-        json!({"calls":3,"tokens":300,"cost_micros":null})
-    );
+    assert_eq!(first["spent"]["calls"], 3);
+    assert_eq!(first["spent"]["cost_micros"], Value::Null);
+    itemized(&first["spent"], 300);
 
     let asked = gateway.requests();
     let shown = |request: &Value, text: &str| request.to_string().contains(text);
@@ -177,6 +194,7 @@ fn the_room_advises_with_the_village_off_and_forgets_on_request() {
     let [again] = told(&ask()).try_into().unwrap();
     assert_eq!(again["advice"], first["advice"]);
     assert_eq!(again["spent"]["calls"], 0);
+    assert_eq!(again["spent"]["input"], Value::Null);
 
     let records = || fs::read_to_string(home.join("sessions/engines.json")).unwrap();
     assert!(records().contains("Leave on the 15th."));
@@ -264,15 +282,16 @@ fn a_comparison_gives_one_model_the_cost_of_the_room_and_leaves_nothing_behind()
     );
     assert_eq!((&a["case"], &b["case"]), (&json!("a"), &json!("b")));
     for side in ["room", "alone"] {
-        assert_eq!(a[side]["spent"]["tokens"], 300, "{side}");
+        itemized(&a[side]["spent"], 300);
+        itemized(&sum[side], 600);
         assert_eq!(a[side]["score"]["missed"], json!(["load"]), "{side}");
         assert_eq!(a[side]["score"]["ungrounded"], 1, "{side}");
-        assert_eq!(sum[side]["tokens"], 600);
         assert_eq!(
             (&sum[side]["missed"], &sum[side]["unanswered"]),
             (&json!(2), &json!(0))
         );
     }
+    itemized(&sum["spent"], 1200);
     assert_eq!(
         (&sum["room"]["calls"], &sum["alone"]["calls"]),
         (&json!(6), &json!(4))

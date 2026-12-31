@@ -302,9 +302,10 @@ fn serve(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
         } else {
             "http"
         };
-        writeln!(out, "hub ready at {scheme}://{}", door.address()?)?;
-        writeln!(out, "accounts: {}", accounts.join(", "))?;
-        out.flush()?;
+        let ready = format!("hub ready at {scheme}://{}", door.address()?);
+        // A reader that leaves after the address must not end the hub.
+        let _ = writeln!(out, "{ready}\naccounts: {}", accounts.join(", "));
+        let _ = out.flush();
         let mut exit = Exit::Stopped;
         let stop = async {
             tokio::select! {

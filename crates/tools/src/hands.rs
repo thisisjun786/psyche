@@ -167,7 +167,13 @@ impl Running for Handle {
                         text.truncate(raw_len);
                         return Stopped { gone: true, text };
                     }
-                    Ok((ActResult::Unknown | ActResult::Interrupted | ActResult::Blocked, _))
+                    Ok((
+                        ActResult::Quoted { .. }
+                        | ActResult::Unknown
+                        | ActResult::Interrupted
+                        | ActResult::Blocked,
+                        _,
+                    ))
                     | Err(_) => {}
                 }
             }

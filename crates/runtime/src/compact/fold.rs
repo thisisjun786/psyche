@@ -49,6 +49,9 @@ pub struct Fold<'log> {
     anchors: Anchors,
     notes: Vec<Note>,
     views: super::overflow::Views,
+    notice: &'static str,
+    waiting: String,
+    ends: BTreeSet<u64>,
 }
 
 pub struct Piece<'a> {
@@ -105,14 +108,18 @@ impl<'log> Fold<'log> {
             .filter(|n| !n.from.iter().any(|s| gone.contains(s)))
             .cloned()
             .collect();
+        let views =
+            super::overflow::views(items, old.cut, &anchors, false).map_err(FoldError::Policy)?;
         Ok(Self {
+            notice: super::overflow::notice(items, &views),
+            waiting: super::overflow::waiting(items, &anchors),
+            ends: super::overflow::ends(original),
             original,
             cost: Box::new(cost),
             target,
             groups,
             cut: old.cut,
-            views: super::overflow::views(items, old.cut, &anchors, false)
-                .map_err(FoldError::Policy)?,
+            views,
             anchors,
             notes,
         })
@@ -152,11 +159,9 @@ impl<'log> Fold<'log> {
         let rest = &self.groups[start..];
         let Some(first) = rest.first() else {
             let mut summary = previous.map_or_else(String::new, |p| p.0.to_owned());
-            for id in &self.anchors.open_calls {
-                summary.push_str(&format!("\nAwaiting a later result for call {id:?}"));
-            }
-            if !self.views.is_empty() {
-                summary.push_str(super::overflow::NOTICE);
+            summary.push_str(&self.waiting);
+            if !summary.ends_with(self.notice) {
+                summary.push_str(self.notice);
             }
             return Ok(Step::Done(Shortened {
                 cut: self.cut,
@@ -166,6 +171,7 @@ impl<'log> Fold<'log> {
                 anchors: self.anchors.clone(),
                 notes: self.notes.clone(),
                 reason: "withdrawn source".into(),
+                marked: true,
             }));
         };
         let too_long = FoldError::TooLong {
@@ -259,12 +265,9 @@ impl Piece<'_> {
                 if let Entry::ToolResult { text, view, .. } | Entry::LateTool { text, view, .. } =
                     &mut item.event
                 {
-                    let shown = text
-                        .get(view.clone())
+                    let end = self.fold.ends.contains(&item.seq);
+                    *view = psys_types::output::narrow(text, view, view, end, cap)
                         .ok_or(FoldError::Policy(Error::InvalidHistory))?;
-                    if shown.len() > cap {
-                        view.end = view.start + shown.floor_char_boundary(cap);
-                    }
                     largest = largest.max(view.len());
                     ranges.push((item.seq, view.clone()));
                 }

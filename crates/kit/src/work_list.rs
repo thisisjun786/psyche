@@ -120,7 +120,7 @@ impl WorkList {
         if cx.session != &self.key || !self.used.load(Ordering::Acquire) {
             return (0, vec![]);
         }
-        let entries = self.sessions.entries(&self.key);
+        let entries = self.sessions.current(&self.key);
         let work = entries.map(|entries| open(&entries, &self.key, cx.run));
         (ROOM, work.unwrap_or_default())
     }
@@ -227,6 +227,7 @@ mod tests {
                 text: String::new(),
                 how,
                 view: 0..0,
+                from: vec![],
             },
         ]
     }

@@ -356,8 +356,16 @@ fn text(bytes: &[u8]) -> Result<String, ModelError> {
 }
 
 impl Hub {
-    pub fn address(&self) -> &str {
-        &self.line.base
+    /// Names the route too. One hub offers the same model on several, and what
+    /// was verified on one says nothing about another.
+    pub fn place(&self) -> String {
+        let reader = match &self.route.reader {
+            relay::Reader::Direct => "direct",
+            relay::Reader::Client => "client",
+            relay::Reader::Chat(scope) => scope,
+            relay::Reader::ChatGpt => "chatgpt",
+        };
+        format!("{}/{}/{reader}", self.line.base, self.route.name)
     }
 
     fn last(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, String>> {
@@ -552,6 +560,7 @@ impl Answer<'_> {
                 .insert(attempt.model.clone(), account.clone());
         }
         attempt.prompt = record.prompt_tokens;
+        attempt.thought = record.thinking.into();
         attempt.cost = record.cost_usd;
         attempt.rejected = record.rejected;
         // The core also journals through the streaming outlet.

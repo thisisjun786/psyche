@@ -111,8 +111,11 @@ impl Gateway {
                 (RouteKind::SignIn, Protocol::Responses.name(), place)
             }
             Carrier::Hub(hub) => {
-                let place = RouteKey::endpoint(hub.address())?;
-                (RouteKind::Api, "riya-relay", place)
+                let protocol = match self.format {
+                    Format::Messages => "riya-relay-messages",
+                    Format::Responses => "riya-relay-responses",
+                };
+                (RouteKind::Api, protocol, RouteKey::endpoint(&hub.place())?)
             }
             Carrier::Grok(http, _) => {
                 let place = RouteKey::endpoint(&http.url)?;

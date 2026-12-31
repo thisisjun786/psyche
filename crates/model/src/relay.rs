@@ -170,10 +170,28 @@ pub struct Record {
     /// Every prompt token, if the provider reported one inclusive count.
     pub prompt_tokens: Option<u64>,
     pub cost_usd: Option<String>,
+    pub thinking: ThinkingData,
     /// What this attempt takes from the token's budget. It is the reservation
     /// while the attempt runs and for as long as its usage is unknown.
     pub charged_tokens: u64,
     pub error: Option<ErrorData>,
+}
+
+/// Signs of thinking that the pieces do not carry. A probe needs them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThinkingData {
+    /// The provider's own count.
+    pub tokens: Option<u64>,
+    /// Thinking arrived in a form that is not recorded.
+    pub seen: bool,
+}
+
+/// What a measurement leaves out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Extra {
+    /// The whole prompt, which a provider can report without its parts.
+    pub prompt_tokens: Option<u64>,
+    pub thinking: ThinkingData,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

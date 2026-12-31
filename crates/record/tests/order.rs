@@ -121,6 +121,7 @@ fn result(id: &str, text: &str) -> Entry {
         text: text.into(),
         how: How::Done,
         view: 0..text.len(),
+        from: vec![],
     }
 }
 fn started(id: &str) -> Entry {
@@ -580,6 +581,7 @@ async fn shortening_keeps_unknown_child_and_tool_outcomes_at_the_cut() {
         text: String::new(),
         how: How::Unknown,
         view: 0..0,
+        from: vec![],
     })
     .await
     .unwrap();
@@ -598,6 +600,7 @@ async fn shortening_keeps_unknown_child_and_tool_outcomes_at_the_cut() {
         notes: vec![],
         anchors: Anchors::default(),
         reason: "full".into(),
+        marked: false,
     };
     for id in ["tool", "child"] {
         assert!(s.record(Entry::Shortened(summary.clone())).await.is_err());
@@ -716,6 +719,7 @@ async fn a_view_outside_the_output_is_cut_to_it() {
             text: "sent".into(),
             how: How::Done,
             view,
+            from: vec![],
         };
         let Entry::ToolResult { text, view, .. } = s.record(sent).await.unwrap().event else {
             panic!("another entry")
@@ -803,6 +807,7 @@ async fn an_oversized_result_is_stored_whole_and_shown_in_part() {
                 text: raw.clone(),
                 how,
                 view: 0..usize::MAX,
+                from: vec![],
             })
             .await
             .unwrap();
@@ -820,6 +825,7 @@ async fn an_oversized_result_is_stored_whole_and_shown_in_part() {
         text: "b".repeat(VIEW * 2),
         how: How::Done,
         view: 0..VIEW * 2,
+        from: vec![],
     };
     assert_eq!(s.record(whole.clone()).await.unwrap().event, whole);
 }

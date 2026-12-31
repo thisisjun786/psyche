@@ -151,7 +151,7 @@ pub(super) enum Carrier {
 
 #[derive(Clone)]
 pub(super) struct Http {
-    client: Client,
+    pub client: Client,
     pub url: String,
     pub key: HeaderValue,
     pub riya: Option<Riya>,

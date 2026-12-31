@@ -135,6 +135,41 @@ error repeats it.
 A request ends after 25 seconds. Without a network, or after a refusal, the
 call fails with its reason and the session goes on.
 
+## External tool servers
+
+[`mcp`](src/mcp/mod.rs) connects to servers that speak the Model Context
+Protocol, either a program over its pipes or a Streamable HTTP address. It
+supports the revisions with an `initialize` handshake, up to `2025-11-25`. A
+server that only speaks the later revision without one is not supported yet, nor
+is the older HTTP transport with two addresses. It offers servers no sampling,
+no file roots and no questions to the person.
+
+`Servers` connects on first use and decides nothing. A core binds it with the
+[kit](../kit/README.md#connect-external-tool-servers), whose gate and journal
+come before each call.
+
+- A program starts in the session folder with `PATH`, `HOME` and a few other basic
+  variables. Name any further one in `env`. The host's own `PSYCHE_`, `ICARUS_`
+  and `RIYA_` variables cannot be passed on. It is an ordinary program with the
+  rights of your account, so connect only ones you trust.
+- Each call is sent once. If the answer is lost or late, the outcome stays
+  unknown and the model is told to check. Only a call that an HTTP server
+  refused because its session expired is sent again, in a new session.
+- Stopping a call, or reaching its time limit, tells the server and then ends the
+  program with everything it started. It starts again when next needed, without
+  what it held in memory. A remote server is told, and may still finish. In
+  both cases the outcome of a call that was already sent stays unknown.
+- Dropping `Servers` ends every program. A program that leaves its session and
+  whose parent has ended can escape this, as for the shell below. If the host itself
+  is killed, a program sees its input close and is expected to end. One that does
+  not has to be ended by hand. The call it had is recorded as unknown.
+- A tool is called `server__tool`. A name that some provider would refuse is
+  shortened and ends in a digest of the original.
+
+`find_tools` and `call_tool` keep large tool sets out of the opening. The model
+looks up what a task needs and gets the definitions as an ordinary result. The
+fixed tool list never changes, so the provider's cache still fits.
+
 ## Shell execution
 
 Shell calls run with the caller's environment and working folder by default.

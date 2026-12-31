@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A single transport attempt. The runtime owns the retry budget and journal.
 mod anthropic;
+mod catalog;
 mod failure;
 mod hub;
 mod lend;
@@ -10,6 +11,7 @@ mod riya;
 mod sse;
 mod subscription;
 mod transport;
+pub use catalog::{Offered, codex_models};
 pub(crate) use failure::classify;
 pub use hub::HubConnection;
 pub use lend::Lent;
@@ -57,6 +59,15 @@ struct Thought {
     tokens: Option<u64>,
     /// Thinking arrived in a form that is not recorded.
     seen: bool,
+}
+
+impl From<crate::relay::ThinkingData> for Thought {
+    fn from(data: crate::relay::ThinkingData) -> Self {
+        Self {
+            tokens: data.tokens,
+            seen: data.seen,
+        }
+    }
 }
 
 impl Thought {

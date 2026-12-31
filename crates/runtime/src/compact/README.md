@@ -83,10 +83,15 @@ returned by `recover`. Each pair holds the journal sequence number of
 the result and a half-open byte range into its masked tool text.
 `finish` moves those exact ranges into
 `Shortened.views`. Model replay applies them directly on every reopen.
-Retained tool results share 16 KiB, up to 4 KiB per result rounded down to
-a UTF-8 boundary. The journal keeps the masked originals. Results with
-the same call ID keep independent ranges on either side of the cut. The handoff
-mentions the originals. Automatic cuts use this rule when retained groups
+Retained tool results share 16 KiB, up to 4 KiB per result at a UTF-8
+boundary. A short result leaves its unused part to the long ones. Shell output
+and results that were stopped or have an unknown outcome keep their end, which
+names the error. Any other result keeps its start. A range that an earlier cut
+recorded moves only if it no longer fits. The journal keeps the masked originals.
+Results with the same call ID keep independent ranges on either side of the cut.
+With `Shortened.marked`, replay says at each shortened result how much is left
+out. Records without it keep their exact bytes. The handoff names `look_back`
+only in a session that opened with it. Automatic cuts use this rule when retained groups
 exceed two thirds of the trigger. `Plan::short_views` supplies token targets
 for cost simulations.
 

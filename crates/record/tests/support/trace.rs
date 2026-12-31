@@ -11,6 +11,7 @@ fn shortened(cut: u64, text: &str) -> Entry {
         anchors: Anchors::default(),
         reason: "budget".into(),
         views: vec![],
+        marked: false,
     })
 }
 
@@ -260,6 +261,7 @@ async fn call(s: &mut Session<FileStore>, value: &str) -> Item {
         text: "ok".into(),
         view: 0..2,
         how: How::Done,
+        from: vec![],
     })
     .await
     .unwrap()
@@ -398,6 +400,7 @@ async fn late_execution_owns_only_the_completed_call_even_across_a_handoff() {
             text: "done".into(),
             how: How::Done,
             view: 0..4,
+            from: vec![],
         })
         .await
         .unwrap();

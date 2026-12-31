@@ -109,11 +109,20 @@ pub struct Call {
     pub args: String,
 }
 
+/// The tool that calls the external tool its arguments name, as
+/// `{"name", "arguments"}`. Both ways to reach that tool are one operation.
+pub const CALL_TOOL: &str = "call_tool";
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum ActResult {
     /// The gate stayed closed. The worker was never released.
     Blocked,
     Completed(String),
+    /// Completed by repeating recorded lines. The text falls with any of them.
+    Quoted {
+        text: String,
+        from: alloc::vec::Vec<SourceRef>,
+    },
     Failed(String),
     Interrupted,
     Stopped {

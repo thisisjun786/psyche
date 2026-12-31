@@ -20,6 +20,7 @@ pub struct Reduction {
     from: Vec<SourceRef>,
     reason: String,
     views: super::overflow::Views,
+    notice: &'static str,
 }
 
 impl Reduction {
@@ -45,8 +46,8 @@ impl Reduction {
     /// the session writer and rejects results invalidated in flight.
     pub fn finish(self, answer: Option<String>, notes: Vec<Note>) -> Result<Shortened, Error> {
         let (_, _, mut summary) = self.plan.finish(answer)?;
-        if !self.views.is_empty() {
-            summary.push_str(super::overflow::NOTICE);
+        if !summary.ends_with(self.notice) {
+            summary.push_str(self.notice);
         }
         Ok(Shortened {
             cut: self.cut,
@@ -56,6 +57,7 @@ impl Reduction {
             anchors: self.anchors,
             reason: self.reason,
             views: self.views,
+            marked: true,
         })
     }
 }
@@ -287,6 +289,7 @@ pub fn plan(
     Ok(Some(Reduction {
         candidates,
         through,
+        notice: super::overflow::notice(items, &views),
         views,
         plan,
         cut,

@@ -75,6 +75,10 @@ pub(super) fn encode_sources(sources: &[SourceRef]) -> Vec<Value> {
         .collect()
 }
 
+pub(super) fn decode_sources(sources: &Value) -> Result<Vec<SourceRef>, StoreError> {
+    list(sources, decode_source)
+}
+
 pub(super) fn decode_source(source: &Value) -> Result<SourceRef, StoreError> {
     Ok(SourceRef {
         id: string(&source["id"])?,
@@ -103,7 +107,7 @@ pub(super) fn decode_note(v: &Value) -> Result<Note, StoreError> {
 }
 
 pub(super) fn encode_shortened(x: &Shortened) -> Value {
-    json!({
+    let mut data = json!({
         "cut": x.cut,
         "views":x.views.iter().map(|(seq,r)|json!({"seq":seq,"start":r.start,"end":r.end})).collect::<Vec<_>>(),
         "summary": x.summary,
@@ -115,7 +119,11 @@ pub(super) fn encode_shortened(x: &Shortened) -> Value {
             "unknown_outcomes": x.anchors.unknown_outcomes,
         },
         "reason": x.reason,
-    })
+    });
+    if x.marked {
+        data["marked"] = json!(true);
+    }
+    data
 }
 
 pub(super) fn decode_shortened(v: &Value) -> Result<Shortened, StoreError> {
@@ -137,6 +145,10 @@ pub(super) fn decode_shortened(v: &Value) -> Result<Shortened, StoreError> {
             unknown_outcomes: list(&anchors["unknown_outcomes"], string)?,
         },
         reason: string(&v["reason"])?,
+        marked: match v.get("marked") {
+            Some(marked) => marked.as_bool().ok_or(DAMAGED)?,
+            None => false,
+        },
     })
 }
 
@@ -342,6 +354,7 @@ mod tests {
                 unknown_outcomes: vec!["outward".into()],
             },
             reason: "context full".into(),
+            marked: false,
         };
         for note in &item.notes {
             round_trip(note, encode_note, decode_note);

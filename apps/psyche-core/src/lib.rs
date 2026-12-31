@@ -4,6 +4,7 @@
 
 mod bridge;
 mod calls;
+mod catalog;
 pub mod cli;
 pub mod completion;
 pub mod config;
@@ -13,6 +14,7 @@ mod cradle;
 pub mod database;
 mod debug;
 pub mod doctor;
+mod external;
 mod forget;
 pub mod guides;
 mod hands;

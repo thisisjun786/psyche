@@ -12,7 +12,7 @@ use psys_model::{
     Gateway,
     relay::{
         Attempt, ErrorData, Event, Lent, PieceData, Reader, Record, Refusal, Refused, Route, State,
-        UsageData,
+        ThinkingData, UsageData,
     },
 };
 use psys_outlets::{budget::Charge, model::Model};
@@ -421,6 +421,7 @@ impl Relay {
             usage: UsageData::default(),
             prompt_tokens: None,
             cost_usd: None,
+            thinking: ThinkingData::default(),
             charged_tokens: reserved,
             error: None,
         };
@@ -633,9 +634,9 @@ async fn carry(
     };
     let heard = Arc::new(Mutex::new(None));
     let measured = heard.clone();
-    let gateway = lent.metered(move |measurement, prompt| {
+    let gateway = lent.metered(move |measurement, extra| {
         let mut heard = measured.lock().unwrap_or_else(PoisonError::into_inner);
-        *heard = Some((measurement, prompt));
+        *heard = Some((measurement, extra));
     });
     let _ = events.send(Event::Open(record.attempt_id.clone())).await;
     // Leaving this block drops the request, whatever it was waiting for. That
@@ -657,13 +658,14 @@ async fn carry(
     };
     record.error = result.err().map(|error| ErrorData::from(&error));
     // Without a measurement the gateway refused the request itself.
-    record.charged_tokens = measured.map_or(0, |(measured, prompt)| {
+    record.charged_tokens = measured.map_or(0, |(measured, extra)| {
         let cost = measured.cost_usd.as_deref();
-        let charge = Charge::measured(&measured.usage, prompt, cost);
+        let charge = Charge::measured(&measured.usage, extra.prompt_tokens, cost);
         record.rejected = measured.rejected;
         record.began = measured.first_piece.is_some();
         record.first_piece_ms = measured.first_piece.map(|at| at.0);
-        record.prompt_tokens = prompt;
+        record.prompt_tokens = extra.prompt_tokens;
+        record.thinking = extra.thinking;
         if let Some(account) = &measured.usage.account {
             record.account = Some(account.clone());
         }

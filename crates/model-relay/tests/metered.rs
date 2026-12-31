@@ -2,12 +2,14 @@
 //! Workers that use the hub's API key against a scripted provider.
 mod support;
 
+use psys_model::capability::{Registration, Registry};
 use psys_model::relay::{
     ATTEMPTS, ErrorData, HubConnection, ROUTES, Record, Refusal, Refused, State,
 };
 use psys_model_relay::{Certificate, Door, Grants, Limits, Relay};
 use psys_outlets::{
     Cancel,
+    capability::{Capability, Verdict},
     model::{Model, ModelError, Piece, Stop},
 };
 use std::{path::Path, sync::Arc, time::Duration};
@@ -681,5 +683,47 @@ async fn an_unreadable_piece_never_ends_as_a_whole_answer() {
     let shown = worker.gateway.diagnostic(&error).unwrap();
     assert!(shown.text.contains("outcome is unknown"), "{error:?}");
     assert_eq!(provider.asked(), 1);
+    hub.stop().await;
+}
+
+#[tokio::test]
+async fn a_probe_through_the_hub_measures_thinking_and_holds_for_its_route_only() {
+    let home = tempfile::tempdir().unwrap();
+    let end = serde_json::json!({"model":MODEL,"choices":[{"index":0,
+        "delta":{"content":"391"},"finish_reason":"stop"}],
+        "usage":{"prompt_tokens":9,"completion_tokens":3,
+            "completion_tokens_details":{"reasoning_tokens":0}}});
+    let reply = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {end}\n\ndata: [DONE]\n\n"
+    );
+    let replies = (0..8).map(|_| Reply::Whole(reply.clone())).collect();
+    let provider = Provider::start(replies).await;
+    let routes = vec![provider.route("research"), provider.route("other")];
+    let hub = Hub::start(home.path(), routes, Limits::default()).await;
+    let first = hub.worker(grant("build", &["research"])).await;
+    let second = hub.worker(grant("build", &["other"])).await;
+
+    let place = first.gateway.route_key(MODEL).await.unwrap();
+    let registry = Registry::new(home.path().join("models"), |_| {});
+    let model = Registration {
+        name: "fixture".into(),
+        route: place.clone(),
+        metadata: None,
+        options: vec![Capability::Answer, Capability::ThinkingOff],
+    };
+    let cancel = Cancel::default();
+    let probed = registry.register(&model, &first.gateway, &cancel);
+    let record = Arc::new(probed.await.unwrap());
+    assert_eq!(record.verdict(&Capability::ThinkingOff), Verdict::Verified);
+
+    assert!(!place.same_place(&second.gateway.route_key(MODEL).await.unwrap()));
+    let off = psys_types::Request {
+        effort: "none".into(),
+        ..request(MODEL)
+    };
+    let bound = first.gateway.verified(vec![record.clone()]);
+    assert!(bound.wire(&off).is_ok());
+    let bound = second.gateway.verified(vec![record]);
+    assert!(bound.wire(&off).is_err());
     hub.stop().await;
 }

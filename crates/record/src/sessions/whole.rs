@@ -63,9 +63,18 @@ fn omissions(sources: &BTreeSet<Omission>) -> [u8; 32] {
 type Related = (HashSet<SourceRef>, HashMap<String, u64>);
 impl Sessions {
     pub(super) fn related(&self, key: &SessionKey, items: &[Item]) -> Result<Related, StoreError> {
+        self.related_in(key, items, self.keys(&key.owner)?)
+    }
+
+    fn related_in(
+        &self,
+        key: &SessionKey,
+        items: &[Item],
+        others: Vec<SessionKey>,
+    ) -> Result<Related, StoreError> {
         let mut fallen = withdrawals(items);
         let mut through = HashMap::new();
-        for other in self.keys(&key.owner)? {
+        for other in others {
             if other != *key
                 && let Ok(other_items) = self.items(&other)
             {
@@ -85,9 +94,33 @@ impl Sessions {
 
     /// Like `entries`, retaining the basis for [`crate::Session::record_rebuilt`].
     pub fn rebuild_view(&self, key: &SessionKey) -> Result<RebuildView, StoreError> {
+        self.view(key, false)
+    }
+
+    /// Like `entries`, but read only this journal and the ones it was forked
+    /// from, however many sessions the owner has. A withdrawal in any other
+    /// session reaches this file by the sweep that completes it, and the writer
+    /// of an open session checks its sources again before every request.
+    pub fn current(&self, key: &SessionKey) -> Result<Entries, StoreError> {
+        Ok(self.view(key, true)?.entries)
+    }
+
+    fn view(&self, key: &SessionKey, own: bool) -> Result<RebuildView, StoreError> {
         let journal = self.journal(key)?;
         let mut items = journal.items;
-        let (fallen, through) = self.related(key, &items)?;
+        let others = if own {
+            let mut names: Vec<_> = journal.origins.iter().map(|(_, name)| name).collect();
+            names.sort();
+            names.dedup();
+            let session = |name: &String| SessionKey {
+                owner: key.owner.clone(),
+                name: name.clone(),
+            };
+            names.into_iter().map(session).collect()
+        } else {
+            self.keys(&key.owner)?
+        };
+        let (fallen, through) = self.related_in(key, &items, others)?;
         let origins: Vec<_> = journal
             .origins
             .into_iter()
@@ -136,9 +169,12 @@ impl Sessions {
             match &mut item.event {
                 Entry::Words(m) if lost(0) => m.text.clear(),
                 Entry::Note(_, n) if lost(0) || depends(&n.from) => n.text.clear(),
-                Entry::ToolResult { text, view, .. } | Entry::LateTool { text, view, .. }
-                    if lost(0) =>
-                {
+                Entry::ToolResult {
+                    text, view, from, ..
+                }
+                | Entry::LateTool {
+                    text, view, from, ..
+                } if lost(0) || depends(from) => {
                     text.clear();
                     *view = 0..0;
                 }

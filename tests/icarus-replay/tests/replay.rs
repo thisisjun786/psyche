@@ -213,6 +213,7 @@ fn round_trip(format: Format) {
         text: r#"missing {"dsn":"private\u002dfixture-value-long-enough"}"#.into(),
         how: How::Failed,
         view: 0..usize::MAX,
+        from: vec![],
     };
     assert_eq!(
         block(session.record(second.clone())),
@@ -225,6 +226,7 @@ fn round_trip(format: Format) {
         text: format!("found {output} end-of-page"),
         how: How::Done,
         view: 0..cutoff,
+        from: vec![],
     }))
     .unwrap();
     block(session.record(follow_up.clone())).unwrap();
@@ -485,6 +487,7 @@ fn late_outcomes_follow_the_uninformed_answer_across_every_reopen() {
                     text: "denied".into(),
                     how: How::Blocked,
                     view: 0..6,
+                    from: vec![],
                 });
             }
             let blocks = vec![Block::Text("Still waiting.".into())];
@@ -574,6 +577,7 @@ fn two_runs(file: &Journal, format: Format, older: bool) -> (Session<FileStore>,
         text: "old result".into(),
         how: How::Unknown,
         view: 0..10,
+        from: vec![],
     }))
     .unwrap()
     .seq;
@@ -595,6 +599,7 @@ fn two_runs(file: &Journal, format: Format, older: bool) -> (Session<FileStore>,
         summary: "prior".into(),
         from: vec![],
         notes: vec![],
+        marked: false,
         anchors: Anchors {
             unknown_outcomes: vec!["c1".into()],
             ..Anchors::default()
@@ -614,6 +619,7 @@ fn protected_result_view_survives_restart_on_both_wires() {
             text: "αkeep tail".into(),
             view: 0..11,
             how: How::Unknown,
+            from: vec![],
         };
         block(session.record_batch(vec![
             Entry::Answer {
@@ -639,6 +645,7 @@ fn protected_result_view_survives_restart_on_both_wires() {
                 summary: "prior".into(),
                 from: vec![],
                 notes: vec![],
+                marked: false,
                 anchors: Anchors {
                     unknown_outcomes: vec!["a".into()],
                     ..Anchors::default()
@@ -667,7 +674,7 @@ fn protected_result_view_survives_restart_on_both_wires() {
         let project = |s: &Session<FileStore>| {
             let items = s.items().unwrap();
             assert!(
-                matches!(&items[4].event,Entry::ToolResult{id,text,view,how:How::Unknown}
+                matches!(&items[4].event,Entry::ToolResult{id,text,view,how:How::Unknown,..}
                 if id=="a" && text=="αkeep tail\n[tool outcome unknown]" && *view==(0..11))
             );
             let (_, request, _) = replay(s.key(), items).unwrap();
@@ -791,6 +798,7 @@ fn seeded_whitespace_across_every_entry_kind() {
                     text: format!("{value} azure"),
                     how: How::Cut,
                     view: 0..usize::MAX,
+                    from: vec![],
                 },
                 Entry::ChildStarted(ChildStarted {
                     call_id: "child".into(),
@@ -812,6 +820,7 @@ fn seeded_whitespace_across_every_entry_kind() {
                     text: value.clone(),
                     view: 0..usize::MAX,
                     how: How::Blocked,
+                    from: vec![],
                 },
                 Entry::Retrying {
                     after_ms: 0,
@@ -842,6 +851,7 @@ fn seeded_whitespace_across_every_entry_kind() {
                     notes: vec![note],
                     reason: value.clone(),
                     views: vec![],
+                    marked: false,
                     anchors: Anchors::default(),
                     from: vec![],
                 }),
@@ -902,6 +912,7 @@ fn interrupted_output_is_kept_at_every_character_boundary() {
                         text: output,
                         how,
                         view: 0..usize::MAX,
+                        from: vec![],
                     },
                 ]))
                 .unwrap();

@@ -8,8 +8,8 @@ use crate::{
 use crossterm::event::KeyCode;
 use psys::lines::{COMPACT_LINE, display, mode_line, model_line, skill_added, skill_lines};
 use psys::protocol::{
-    CradleView, Event, MoiraiView, Outcome, PieriaView, Request, Role, SkillView, Tally,
-    VisibleMessage, When, WorkMode,
+    CradleView, Event, ModelRoute, MoiraiView, Outcome, PieriaView, Request, Role, SkillView,
+    Tally, VisibleMessage, When, WorkMode,
 };
 use std::{collections::VecDeque, io, time::Duration};
 
@@ -47,12 +47,13 @@ pub enum Close {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reply {
     Status,
-    Model,
     History,
     /// In the words of the line client.
     Whole,
     /// Keep the list of skills for the menu and print nothing.
     Skills,
+    /// The list for the model sheet. It keeps the last one after a refusal.
+    Models,
     /// The screen asked by itself. Even a refusal is nobody's business.
     Quiet,
 }
@@ -117,6 +118,10 @@ pub struct Session {
     pub planning: bool,
     /// For the menu. `None` until it first needs them.
     pub skills: Option<Vec<SkillView>>,
+    /// The routes and models of the last answer.
+    pub routes: Option<Vec<ModelRoute>>,
+    /// The model sheet waits for a fresh list.
+    pub wants_models: bool,
     /// Whether anyone spoke, so there is something to return to.
     pub spoken: bool,
     asked: Vec<(u64, Reply)>,
@@ -184,6 +189,25 @@ impl Session {
         Some(Request::Skills { id })
     }
 
+    /// Whether the names of the skills are still on their way.
+    pub fn learning_skills(&self) -> bool {
+        self.asked.iter().any(|(_, reply)| *reply == Reply::Skills)
+    }
+
+    /// Change the model, the effort or both for the next request. Core alone
+    /// decides, and its answer changes what the screen shows.
+    pub fn change_model(
+        &mut self,
+        model: Option<String>,
+        effort: Option<String>,
+    ) -> Option<Request> {
+        if self.waiting() || self.stopping.is_some() || self.run.is_some() {
+            return None;
+        }
+        let id = self.id();
+        Some(Request::ChangeModel { id, model, effort })
+    }
+
     /// What the screen asks for by itself: the settings once, and the engines
     /// every few seconds while somebody looks at them.
     pub fn upkeep(&mut self, debug: bool) -> Option<Request> {
@@ -194,6 +218,11 @@ impl Session {
             let id = self.id();
             self.asked.push((id, Reply::Quiet));
             return Some(Request::Status { id });
+        }
+        if std::mem::take(&mut self.wants_models) {
+            let id = self.id();
+            self.asked.push((id, Reply::Models));
+            return Some(Request::Models { id });
         }
         let every = if self.run.is_some() {
             LOOK_BUSY
@@ -462,14 +491,8 @@ impl Session {
                     self.tally = tally;
                 }
                 let model = model.unwrap_or_else(|| "unknown".into());
-                match self.shown(id) {
-                    Some(Reply::Status) => self.status(model, effort),
-                    Some(Reply::Quiet) => (),
-                    Some(_) => self.log.notice(format!(
-                        "{} Change them with /model NAME and /effort LEVEL.",
-                        model_line(&model, effort.as_deref())
-                    )),
-                    None => (),
+                if self.shown(id) == Some(Reply::Status) {
+                    self.status(model, effort);
                 }
             }
             Event::ModelChanged {
@@ -503,6 +526,10 @@ impl Session {
                     pieria,
                     cradle,
                 });
+            }
+            Event::Models { id, routes } => {
+                self.shown(id);
+                self.routes = Some(routes);
             }
             Event::CompactPlanned { .. } => self.log.notice(COMPACT_LINE),
             Event::Shortened { .. } => self.log.notice("Earlier messages summarized."),
@@ -733,6 +760,11 @@ impl Session {
                         Some(Reply::Skills) => {
                             // The menu asks again. `/skills` shows why it fails.
                             self.skills = None;
+                            return Ok(None);
+                        }
+                        Some(Reply::Models) => {
+                            // The model in use and a typed name still work.
+                            self.routes.get_or_insert_default();
                             return Ok(None);
                         }
                         Some(Reply::Quiet) => {

@@ -328,6 +328,7 @@ impl Driver {
                     how,
                     text: text.into(),
                     view: 0..usize::MAX,
+                    from: vec![],
                 });
                 continue;
             }
@@ -383,6 +384,7 @@ impl Driver {
                         format!("{how:?}")
                     },
                     view: 0..usize::MAX,
+                    from: vec![],
                 });
             }
         }

@@ -53,6 +53,17 @@ order, including full results. An equal-cut rebuild starts from the
 surviving originals. IDs are local to the session. Refresh the snapshot and
 check sources again before use after a withdrawal.
 
+`current(&key)` returns the same view from this journal and the ones it was
+forked from, without reading the owner's other sessions. Use it to answer a tool
+call in the session itself. `summary_trace().originals()` lists every surviving
+original in placement order, without private notes and hidden reasoning.
+
+A tool that repeats recorded lines returns `ActResult::Quoted` with their
+sources. The result keeps them in `from`. A withdrawal of any of these lines, or
+a change to one of them during erasure, replaces the whole result, because
+a slice of a sentence matches no later comparison. `look_back` calls lose
+their arguments with it, and `Past` leaves their results out.
+
 A withdrawal in another session or an unavailable original can invalidate
 a copied handoff. Obtain a fresh `view` with `rebuild_view(&key)?`. Rebuild
 from the originals in `view.entries` and call `record_rebuilt(&view, summary).await`.

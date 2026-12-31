@@ -4,7 +4,7 @@
 //! Each conversation gets a gateway of its own. It shares sockets, sign-ins
 //! and known limits with the others, but never which account answered last.
 use super::{Gateway, Seen, subscription::slots::Slots, transport::Carrier};
-use crate::relay::Reader;
+use crate::relay::{Extra, Reader, ThinkingData};
 use psys_outlets::usage::Measurement;
 use psys_types::Format;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -86,18 +86,22 @@ impl Lent {
         &self.0
     }
 
-    /// The gateway for one request. `emit` also gets the size of the whole
-    /// prompt, which a provider can report without its parts.
+    /// The gateway for one request. `emit` also gets what the measurement
+    /// leaves out.
     #[must_use]
-    pub fn metered(
-        &self,
-        emit: impl Fn(Measurement, Option<u64>) + Send + Sync + 'static,
-    ) -> Gateway {
+    pub fn metered(&self, emit: impl Fn(Measurement, Extra) + Send + Sync + 'static) -> Gateway {
         let seen = Arc::new(Mutex::new(Seen::default()));
         let counted = seen.clone();
         let mut gateway = self.0.with_observer(move |measurement| {
-            let Seen { prompt, .. } = *counted.lock().unwrap_or_else(PoisonError::into_inner);
-            emit(measurement, prompt);
+            let Seen { thought, prompt } = *counted.lock().unwrap_or_else(PoisonError::into_inner);
+            let extra = Extra {
+                prompt_tokens: prompt,
+                thinking: ThinkingData {
+                    tokens: thought.tokens,
+                    seen: thought.seen,
+                },
+            };
+            emit(measurement, extra);
         });
         gateway.recorder.witness = Some(seen);
         gateway

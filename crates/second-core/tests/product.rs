@@ -9,8 +9,8 @@ use psys_outlets::{
 use psys_runtime::drive::seat::FileSeat;
 use psys_second_core::{Core, Failure, Settings, notebook, tide};
 use psys_types::{
-    At, Cancel, Json, ModelError, Owner, Piece, Proposal, Receipt, Request, Step, StepKey, Stop,
-    Wire,
+    At, Block, Cancel, Json, ModelError, Owner, Piece, Proposal, Receipt, Request, Step, StepKey,
+    Stop, Wire,
 };
 use serde_json::{Value, json};
 use std::{
@@ -26,6 +26,8 @@ struct Provider {
     continued: Mutex<usize>,
     chats: Mutex<Vec<String>>,
     engines: Mutex<Vec<String>>,
+    /// Tool calls to make before the next answer, last first.
+    calls: Mutex<Vec<(&'static str, String)>>,
 }
 
 struct Pieces(std::vec::IntoIter<Piece>);
@@ -114,7 +116,26 @@ impl Model for Provider {
         _: &'a Cancel,
     ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
         Box::pin(async {
-            let text = self.reply(std::str::from_utf8(&wire.bytes).unwrap());
+            let sent = std::str::from_utf8(&wire.bytes).unwrap();
+            let engine = [notebook::INSTRUCTIONS, tide::INSTRUCTIONS];
+            let mut calls = self.calls.lock().unwrap();
+            if !engine
+                .iter()
+                .any(|instructions| sent.contains(instructions))
+                && let Some((tool, args)) = calls.pop()
+            {
+                self.chats.lock().unwrap().push(sent.into());
+                let call = Piece::Block(Block::Call {
+                    id: format!("call-{}", calls.len()),
+                    item_id: None,
+                    tool: tool.into(),
+                    args: Json(args),
+                });
+                let pieces = vec![call, Piece::End(Stop::Calls)];
+                return Ok(Box::new(Pieces(pieces.into_iter())) as Box<dyn Answering>);
+            }
+            drop(calls);
+            let text = self.reply(sent);
             if text.is_empty() {
                 return Err(ModelError::Fatal("private provider reply".into()));
             }
@@ -135,6 +156,8 @@ fn open(dir: &Path, name: &str, provider: &Arc<Provider>) -> Result<Core, Failur
         hidden: vec!["provider-secret".into()],
         turns: vec![DUE],
         report: Arc::new(|line| eprintln!("{line}")),
+        servers: vec![],
+        approve: Arc::new(|_| false),
         desk: None,
     };
     Core::open(dir, name, provider.clone(), settings)
@@ -317,4 +340,56 @@ fn the_conversation_keeps_every_hook_of_the_callers_model() {
     let Failure(cause) = core.say("Is the line down?").unwrap_err();
     assert!(!cause.contains("private provider reply"), "{cause}");
     assert!(cause.contains(OUTAGE), "{cause}");
+}
+
+#[test]
+fn the_model_reads_back_what_a_handoff_replaced_until_it_is_withdrawn() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Arc::new(Provider::default());
+    let ask = |query: &str| {
+        let call = ("look_back", json!({ "query": query }).to_string());
+        *provider.calls.lock().unwrap() = vec![call];
+    };
+    let mut core = open(dir.path(), "monday", &provider).unwrap();
+    core.say("The north lamp blinks 등대 seven times.").unwrap();
+    core.hand_over("They talked about lamps.").unwrap();
+    core.close().unwrap();
+
+    let mut core = open(dir.path(), "monday", &provider).unwrap();
+    ask("blinks 등대");
+    core.say("How often?").unwrap();
+    let chats = provider.chats();
+    let [.., before, after] = &chats[..] else {
+        panic!()
+    };
+    assert!(!before.contains("blinks") && before.contains("Use look_back to find"));
+    assert!(
+        after.contains("The north lamp blinks 등대 seven times."),
+        "{after}"
+    );
+
+    let (seq, _) = core.messages().unwrap().remove(0);
+    core.forget(seq).unwrap();
+    ask("lamp");
+    core.say("And again?").unwrap();
+    assert!(!provider.last_chat().contains("blinks"));
+    core.close().unwrap();
+    assert!(!stored(dir.path()).contains("blinks"));
+}
+
+#[test]
+fn a_handoff_leaves_out_what_the_person_excluded() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Arc::new(Provider::default());
+    let mut core = open(dir.path(), "visit", &provider).unwrap();
+    core.say("My locker number is 55281974, don't keep it.")
+        .unwrap();
+    core.hand_over("They have a locker. My locker number is 55281974.")
+        .unwrap();
+    core.say("Which side is it on?").unwrap();
+    let sent = provider.last_chat();
+    assert!(sent.contains("They have a locker."), "{sent}");
+    assert!(!sent.contains("55281974"), "{sent}");
+    core.close().unwrap();
+    assert!(!stored(dir.path()).contains("55281974"));
 }

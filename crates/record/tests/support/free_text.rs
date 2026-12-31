@@ -52,6 +52,7 @@ fn events(format: Format, text: &str, grant: &ChildGrant) -> Vec<Entry> {
             text: text.into(),
             how: How::Done,
             view: 0..0,
+            from: vec![],
         },
         Entry::ChildStarted(ChildStarted {
             call_id: "c".into(),
@@ -86,6 +87,7 @@ fn events(format: Format, text: &str, grant: &ChildGrant) -> Vec<Entry> {
             notes: vec![],
             views: vec![],
             anchors: Anchors::default(),
+            marked: false,
         }),
     ]
 }

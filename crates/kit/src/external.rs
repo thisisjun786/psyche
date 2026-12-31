@@ -13,10 +13,12 @@ use psys_record::{
         Tools,
     },
 };
+use psys_runtime::Parts;
 pub use psys_tools::mcp::{CALL, FIND, Link, Server, shown};
 use psys_tools::mcp::{Flight, Servers, called};
-use psys_types::{ActResult, Entry, Item, Kind, Opening, SessionKey};
+use psys_types::{ActResult, Entry, Item, Kind, Opening, SessionKey, structured};
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -27,6 +29,30 @@ pub fn named<'a>(tool: &'a str, args: &str) -> Cow<'a, str> {
     match called(args).filter(|_| tool == CALL) {
         Some((name, _)) => name.into(),
         None => tool.into(),
+    }
+}
+
+/// Whether this is an external tool, the lookup, or the call of one.
+#[must_use]
+pub fn is(tool: &str) -> bool {
+    structured::declares(tool)
+}
+
+/// The external tools that the host declared to change nothing. Only the person
+/// or the product can name one. A server cannot.
+#[derive(Clone, Debug, Default)]
+pub struct ReadOnly(Arc<BTreeSet<String>>);
+
+impl ReadOnly {
+    /// The kind of one call. Pass it as `Parts::classify_call` together with
+    /// [`external_gate`](crate::hands::external_gate), so that both agree.
+    #[must_use]
+    pub fn kind(&self, tool: &str, args: &str) -> Kind {
+        if is(tool) && self.0.contains(&*named(tool, args)) {
+            Kind::Read
+        } else {
+            crate::hands::classify_call(tool, args)
+        }
     }
 }
 
@@ -64,11 +90,33 @@ impl External {
         absent
     }
 
+    /// The tools that [`Server::read_only`] names.
+    #[must_use]
+    pub fn read_only(&self) -> ReadOnly {
+        ReadOnly(Arc::new(self.0.servers().flat_map(Server::reads).collect()))
+    }
+
+    /// Let the programs of [`code_mode`](crate::code_mode) call external tools
+    /// too, over the same connections. Call it after `Parts::child_hands` is set.
+    /// A delegated child still gets none.
+    pub fn serve_programs(&self, parts: &mut Parts) {
+        let (external, own) = (self.clone(), parts.child_hands.clone());
+        parts.program_tools = is;
+        parts.program_hands = Some(Arc::new(move |key, grant| {
+            let tools = match &own {
+                Some(bind) => bind(key, grant)?,
+                None => Arc::new(Nothing) as Arc<dyn Tools>,
+            };
+            Ok(external.wrap(tools, key.clone()))
+        }));
+    }
+
     /// Serve the external tools beside the session's other ones.
     #[must_use]
     pub fn wrap(&self, tools: Arc<dyn Tools>, key: SessionKey) -> Arc<dyn Tools> {
         Arc::new(ExternalTools {
             servers: self.0.clone(),
+            read_only: self.read_only(),
             tools,
             key,
         })
@@ -99,6 +147,7 @@ impl Tools for Nothing {
 
 struct ExternalTools {
     servers: Arc<Servers>,
+    read_only: ReadOnly,
     tools: Arc<dyn Tools>,
     key: SessionKey,
 }
@@ -117,11 +166,7 @@ impl Tools for ExternalTools {
         }
         Box::pin(async move {
             let call = begun.call();
-            let kind = if call.tool == FIND {
-                Kind::Read
-            } else {
-                Kind::Outward
-            };
+            let kind = self.read_only.kind(&call.tool, &call.args);
             if begun.session() != &self.key || call.act.kind != kind {
                 return Err("session or tool kind does not match authorization".into());
             }

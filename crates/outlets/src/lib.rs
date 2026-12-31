@@ -35,6 +35,8 @@ pub mod run;
 pub mod script;
 pub mod seat;
 pub mod seat_test;
+#[cfg(feature = "signatures")]
+pub mod signature;
 pub mod store;
 #[cfg(feature = "requests")]
 pub mod thinking;

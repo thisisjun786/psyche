@@ -71,6 +71,11 @@ pub struct ToolServer {
     /// task needs one, and the opening stays small.
     #[serde(default)]
     pub eager: bool,
+    /// Tools of this server that change nothing, in its own spelling. They run
+    /// without a question, also in plan mode and in programs. List only what the
+    /// product has checked. What the server says about its tools never counts.
+    #[serde(default)]
+    pub read_only: Vec<String>,
     /// The longest one call may take, from 1 to 3600.
     pub timeout_seconds: Option<u16>,
 }
@@ -88,6 +93,9 @@ impl ToolServer {
         }
         if !matches!(self.timeout_seconds, None | Some(1..=3600)) {
             return Some("timeout_seconds goes from 1 to 3600");
+        }
+        if self.read_only.iter().any(|tool| tool.trim().is_empty()) {
+            return Some("read_only takes the names of tools");
         }
         match (&self.command, &self.url) {
             (Some(_), None) if self.token_env.is_some() => Some("token_env belongs to a url"),

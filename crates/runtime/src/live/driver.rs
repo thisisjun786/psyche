@@ -37,6 +37,8 @@ pub(super) struct Driver {
     pub(super) flight: Option<JoinHandle<Report>>,
     /// The running program of a child session without a model.
     pub(super) program: Option<script::Program>,
+    /// Calls that ended before any tool took them.
+    pub(super) unstarted: std::collections::HashSet<u64>,
     // Keep Stop before Used and Gone even if the report wins select.
     pub(super) cut_receipt: Option<psys_types::Receipt>,
     pub(super) summary: Option<compact::Summary>,

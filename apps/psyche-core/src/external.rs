@@ -73,6 +73,7 @@ fn server((name, declared): (String, ToolServer)) -> Option<Server> {
     Some(Server {
         about: declared.about,
         eager: declared.eager,
+        read_only: declared.read_only,
         timeout: seconds.map_or(Server::TIMEOUT, Duration::from_secs),
         ..Server::new(&name, link)
     })

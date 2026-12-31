@@ -180,11 +180,13 @@ fn a_program_filters_the_products_files_without_new_permission() {
 /// The example is the first program a model imitates, so it has to work.
 #[tokio::test]
 async fn the_example_in_the_tool_description_runs() {
-    let about = psys_runtime::code_tool().about;
+    let about = psys_runtime::code_tool(false).about;
     let example = about.split_once("Example:\n").unwrap().1;
     let (example, _) = example.split_once("\nYou see only").unwrap();
     let worker = env!("CARGO_BIN_EXE_harbour-worker").into();
-    let mut program = CodeMode::new(worker).start(example).unwrap();
+    let mut program = CodeMode::new(worker)
+        .start(example, Default::default())
+        .unwrap();
     let ScriptStep::Calls(calls) = program.next(vec![]).await else {
         panic!("the example makes calls")
     };
@@ -192,13 +194,19 @@ async fn the_example_in_the_tool_description_runs() {
     let reply = |text: &str| ScriptReply {
         ok: true,
         text: text.into(),
-        uncertain: false,
+        ..ScriptReply::default()
     };
     let usual = reply(r#"{"port": 80, "notes": "long"}"#);
     let other = reply(r#"{"port": 81, "notes": "long"}"#);
     let end = program.next(vec![usual, other]).await;
     let output = r#"[["b.json",81]]"#.into();
-    assert_eq!(end, ScriptStep::Done { output });
+    assert_eq!(
+        end,
+        ScriptStep::Done {
+            output,
+            store: Default::default()
+        }
+    );
 }
 
 #[test]

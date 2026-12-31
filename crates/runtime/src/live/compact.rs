@@ -428,6 +428,7 @@ impl Driver {
             shortened.summary.push_str(&extract(&request.messages));
         }
         let chars = self.beside_summary(overflow)?;
+        let cut = shortened.cut;
         self.preserve_work(&mut shortened, chars / 2)?;
         let batch = report
             .receipt
@@ -439,6 +440,9 @@ impl Driver {
                 return Ok(());
             }
             result => result?,
+        }
+        if !self.app.child {
+            self.app.shelf.lock().expect("shelf").shorten(cut);
         }
         self.compact = None;
         if overflow {

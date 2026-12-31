@@ -22,6 +22,8 @@ pub(super) struct Job {
     pub task: String,
     /// Set for a program, which then takes the place of the model.
     pub script: Option<Arc<str>>,
+    /// What that program was made from.
+    pub origin: store::Origin,
     /// See `Icarus::task_sources`.
     pub sources: Vec<Vec<psys_types::SourceRef>>,
     pub parent_filter: psys_record::WithdrawalFilter,
@@ -153,14 +155,15 @@ impl Job {
         app.child = true;
         app.dedicated = self.dedicated;
         app.script = self.script.take();
+        app.origin = std::mem::take(&mut self.origin);
         app.task_sources = std::mem::take(&mut self.sources);
         app.hands = if grant.tools.is_empty() {
             None
         } else {
-            let bind = app
-                .parts
-                .child_hands
-                .as_ref()
+            let program = app.parts.program_hands.as_ref();
+            let bind = program
+                .filter(|_| app.script.is_some())
+                .or(app.parts.child_hands.as_ref())
                 .ok_or(Error::Invalid("missing child tools"))?;
             Some(bind(key, grant)?)
         };

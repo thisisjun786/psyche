@@ -212,8 +212,7 @@ impl Driver {
                     && if a.kind == Kind::Child {
                         child.is_ok()
                     } else {
-                        self.workers.is_some()
-                            && (!self.app.child || (self.app.parts.child_tools)(&call.tool))
+                        self.workers.is_some() && (!self.app.child || self.app.usable(&call.tool))
                     };
                 let old_outward = a.kind == Kind::Outward
                     && self
@@ -242,6 +241,8 @@ impl Driver {
                 } else if let Some(first) = &opening.parent {
                     if renewed {
                         gate.resume_child(&first.parent, who, run, call)
+                    } else if self.app.script.is_some() {
+                        gate.decide_program(&first.parent, who, run, call)
                     } else {
                         gate.decide_child(&first.parent, who, run, call)
                     }
@@ -406,6 +407,7 @@ impl Driver {
                     Ok(()) => {}
                     Err(LaunchError::Revoked) => w.enqueue_failure(a, ActResult::Blocked),
                     Err(LaunchError::Spawn(reason)) => {
+                        self.unstarted.insert(a.id);
                         w.enqueue_failure(a, ActResult::Failed(reason))
                     }
                     Err(LaunchError::Unknown(_)) => w.enqueue_failure(a, ActResult::Unknown),

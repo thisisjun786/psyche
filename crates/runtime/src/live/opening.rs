@@ -288,6 +288,7 @@ impl Driver {
             queue: Default::default(),
             flight: None,
             program: None,
+            unstarted: Default::default(),
             cut_receipt: None,
             summary: None,
             compact: None,

@@ -2,8 +2,8 @@
 //! Real connections to a tool server on this computer, over pipes and over
 //! loopback HTTP. Nothing leaves the computer.
 use psys_tools::mcp::{CALL, FIND, Flight, Link, Server, Servers};
-use psys_types::ActResult;
-use serde_json::Value;
+use psys_types::{ActResult, structured};
+use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -100,11 +100,23 @@ fn completed(result: ActResult) -> String {
 
 /// The name of the best match.
 async fn found(servers: &Arc<Servers>, query: &str) -> String {
-    let args = serde_json::json!({ "query": query }).to_string();
+    let args = json!({ "query": query }).to_string();
     let text = completed(servers.find(&args).await);
-    let first: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
-    assert_eq!(first["arguments"]["type"], "object");
-    first["name"].as_str().unwrap().into()
+    let found: Value = serde_json::from_str(structured::parts(&text).data.unwrap()).unwrap();
+    let first = &found["tools"][0];
+    let name = first["name"].as_str().unwrap();
+    assert!(first["signature"].as_str().unwrap().starts_with(name));
+    name.into()
+}
+
+/// The message and the details of a failure.
+fn failed(result: ActResult) -> (String, Value) {
+    let ActResult::Failed(text) = result else {
+        panic!("{result:?}")
+    };
+    let parts = structured::parts(&text);
+    let details = serde_json::from_str(parts.details.expect("details")).unwrap();
+    (parts.text.into(), details)
 }
 
 async fn call(servers: &Arc<Servers>, name: &str, args: &str) -> ActResult {
@@ -141,8 +153,36 @@ async fn round_trip(scene: &Scene, link: Link) {
     assert_eq!(found(&servers, "paint").await, "pier__paint_boat");
     let depth = call(&servers, &name, r#"{"pier":"north"}"#).await;
     assert_eq!(depth, ActResult::Completed(DEPTH.into()));
-    let refused = call(&servers, "pier__refuse", "{}").await;
-    assert_eq!(refused, ActResult::Failed("The dock is closed.".into()));
+    let (text, details) = failed(call(&servers, "pier__refuse", "{}").await);
+    assert_eq!(text, "The dock is closed.");
+    assert_eq!(details["code"], "tool_failed");
+    assert!(details["effect_started"].is_null());
+
+    // Data and its declared shape stay beside the text.
+    let args = json!({"names":["pier__boats"]}).to_string();
+    let text = completed(servers.find(&args).await);
+    let shape =
+        "pier__boats(a: {cursor?: string}): {items: {id: string, total: number}[], next?: string}";
+    assert!(text.contains(shape), "{text}");
+    let boats = completed(call(&servers, "pier__boats", "{}").await);
+    let boats = structured::parts(&boats);
+    assert_eq!((boats.text, boats.warning), ("Two boats.", None));
+    let data: Value = serde_json::from_str(boats.data.unwrap()).unwrap();
+    assert_eq!(data["items"][1]["total"], 2);
+    let odd = completed(call(&servers, "pier__boats", r#"{"cursor":"odd"}"#).await);
+    assert!(
+        structured::parts(&odd)
+            .warning
+            .unwrap()
+            .contains("not the declared shape")
+    );
+    let (_, details) = failed(call(&servers, "pier__boats", r#"{"cursor":7}"#).await);
+    assert_eq!(details["code"], "invalid_arguments");
+    assert_eq!(details["effect_started"], false);
+    assert_eq!(
+        details["expected_signature"],
+        "pier__boats(a: {cursor?: string})"
+    );
 
     // What cannot work never reaches the server.
     for (name, args) in [
@@ -150,13 +190,13 @@ async fn round_trip(scene: &Scene, link: Link) {
         ("other__paint_boat", "{}"),
         ("pier__paint_boat", "[]"),
     ] {
-        let result = call(&servers, name, args).await;
-        assert!(matches!(result, ActResult::Failed(_)), "{result:?}");
+        let (_, details) = failed(call(&servers, name, args).await);
+        assert_eq!(details["effect_started"], false, "{name}");
     }
     assert_eq!(scene.count("initialize"), 1);
     assert_eq!(scene.count("notifications/initialized"), 1);
     assert_eq!(scene.count("tools/list"), 2);
-    assert_eq!(scene.count("tools/call"), 2);
+    assert_eq!(scene.count("tools/call"), 5);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -340,6 +380,6 @@ async fn a_server_that_cannot_start_leaves_the_others_working() {
 
     let text = completed(servers.find("{}").await);
     assert!(text.contains("pier__wait") && !text.contains("eager__"));
-    assert!(text.contains("Not available now: broken:"), "{text}");
+    assert!(text.contains(r#""unavailable":["broken:"#), "{text}");
     assert!(text.contains("the key is missing"), "{text}");
 }

@@ -2371,6 +2371,7 @@ dependencies = [
 name = "psys-tools"
 version = "0.0.1-alpha.1"
 dependencies = [
+ "jsonschema",
  "libc",
  "psys-outlets",
  "psys-record",

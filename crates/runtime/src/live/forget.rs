@@ -46,7 +46,13 @@ impl Driver {
             None => self.stop.token.clone(),
         };
         // A stop can interrupt the rewrite after its marker is durable.
-        if self.record(source, stop.clone()).await? || self.withdrawn()? > self.purged {
+        let recorded = self.record(source, stop.clone()).await?;
+        if !self.app.child {
+            // Before anything else can fail or wait.
+            let known = crate::host::history::known(self.session.items()?);
+            self.app.shelf.lock().expect("shelf").withdraw(known);
+        }
+        if recorded || self.withdrawn()? > self.purged {
             self.purge(stop).await?;
         }
         Ok(())

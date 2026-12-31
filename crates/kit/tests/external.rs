@@ -3,12 +3,14 @@
 //! The server is a real program on this computer.
 use psys_kit::{
     boundary::Workspace,
+    code_mode,
     external::{CALL, External, FIND, Link, Server},
     hands::{self, PlanMode},
 };
 use psys_outlets::{
     BoxFuture,
     model::{Answering, Model},
+    script::{RunningScript, ScriptCall, ScriptReply, ScriptStep, Scripts, Stored},
     store::StoreError,
     wire,
 };
@@ -55,6 +57,39 @@ impl Model for Script {
             self.sent.lock().unwrap().push(body);
             let reply = self.replies.lock().unwrap().pop_front().unwrap();
             Ok(Box::new(Reply(reply.into_iter())) as Box<dyn Answering>)
+        })
+    }
+}
+
+/// Proposes these batches of external calls and keeps every reply.
+#[derive(Clone, Default)]
+struct Program {
+    batches: Vec<Vec<ScriptCall>>,
+    seen: Arc<Mutex<Vec<ScriptReply>>>,
+}
+impl Program {
+    fn then(mut self, count: usize, tool: &str, args: Value) -> Self {
+        let args = Json(json!({"name":tool,"arguments":args}).to_string());
+        let tool = CALL.into();
+        self.batches.push(vec![ScriptCall { tool, args }; count]);
+        self
+    }
+}
+impl Scripts for Program {
+    fn start(&self, _: &str, _: Stored) -> Result<Box<dyn RunningScript>, String> {
+        Ok(Box::new(self.clone()))
+    }
+}
+impl RunningScript for Program {
+    fn next(&mut self, replies: Vec<ScriptReply>) -> BoxFuture<'_, ScriptStep> {
+        Box::pin(async {
+            self.seen.lock().unwrap().extend(replies);
+            if self.batches.is_empty() {
+                let output = "ended".into();
+                let store = Default::default();
+                return ScriptStep::Done { output, store };
+            }
+            ScriptStep::Calls(self.batches.remove(0))
         })
     }
 }
@@ -116,6 +151,16 @@ impl Scene {
         replies: Vec<Vec<Piece>>,
         change: impl Fn(&mut Server),
     ) -> Self {
+        Self::assemble(dir, replies, change, (&[], None)).await
+    }
+
+    /// Also allow these tools ahead of time and let the model run this program.
+    async fn assemble(
+        dir: tempfile::TempDir,
+        replies: Vec<Vec<Piece>>,
+        change: impl Fn(&mut Server),
+        (allow, program): (&[&str], Option<Program>),
+    ) -> Self {
         let model = Arc::new(Script {
             replies: Mutex::new(replies.into()),
             ..Script::default()
@@ -134,12 +179,17 @@ impl Scene {
         } else {
             Open::Resume
         };
-        let gate = hands::live_gate(
+        if program.is_some() {
+            code_mode::offer(&mut opening, code_mode::program_tool);
+        }
+        let read_only = external.read_only();
+        let gate = hands::external_gate(
             key(),
-            vec![],
+            allow.iter().map(|&tool| tool.into()).collect(),
             PlanMode::default(),
             None,
             Some(Workspace::at(dir.path()).unwrap()),
+            read_only.clone(),
         );
         let mut parts = Parts::new(model.clone(), gate, move |key| {
             match db.resume(key) {
@@ -149,7 +199,13 @@ impl Scene {
             .map_err(|e| StoreError::Unsure(e.to_string()))
         });
         parts.classify = hands::classify;
+        parts.classify_call = Some(Arc::new(move |tool, args| read_only.kind(tool, args)));
         parts.hands = Some(external.alone(key()));
+        parts.child_tools = hands::worker_tool;
+        if let Some(program) = program {
+            external.serve_programs(&mut parts);
+            parts.scripts = Some(Arc::new(program));
+        }
         let live = Icarus::new(parts)
             .open(key(), opening, how, None)
             .await
@@ -298,7 +354,7 @@ async fn finding_tools_leaves_the_opening_and_the_tool_list_as_they_were() {
     }
     // Two hundred tools cost two short definitions.
     assert_eq!(sent[0]["tools"].as_array().unwrap().len(), 2);
-    assert!(sent[0]["tools"].to_string().len() < 2_000);
+    assert!(sent[0]["tools"].to_string().len() < 2_200);
     assert!(!sent[0]["tools"].to_string().contains("paint_boat"));
     // Each request only adds to the one before it.
     let turns = |body: &Value| body["messages"].as_array().unwrap().clone();
@@ -324,9 +380,116 @@ async fn finding_tools_leaves_the_opening_and_the_tool_list_as_they_were() {
             .contains("color")
     );
     let ends = scene.ends();
-    assert!(ends[0].1.contains("pier__paint_boat"));
+    assert!(
+        ends[0]
+            .1
+            .contains("pier__paint_boat(a: {color?: string}): unknown")
+    );
     assert_eq!(ends[1], (How::Done, "Painted it red.".into()));
     assert!(ends[2].1.contains("pier__extra_199"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_counts_each_external_tool_by_its_own_name() {
+    let red = || json!({"color":"red"});
+    let program = Program::default()
+        .then(16, "pier__paint_boat", red())
+        .then(1, "pier__paint_boat", red())
+        .then(1, "pier__extra_1", json!({}))
+        // Known to change nothing, so only the total limit holds.
+        .then(16, "pier__boats", json!({}))
+        .then(4, "pier__boats", json!({}))
+        // Nobody allowed this one.
+        .then(1, "pier__vanish", json!({}))
+        .then(1, "pier__refuse", json!({}));
+    let seen = program.seen.clone();
+    let replies = vec![call("run_code", json!({"code":"return 1"})), done()];
+    let allow = ["pier__paint_boat", "pier__extra_1", "pier__refuse"];
+    let mut scene = Scene::assemble(
+        tempfile::tempdir().unwrap(),
+        replies,
+        |server| server.read_only = vec!["boats".into()],
+        (&allow, Some(program)),
+    )
+    .await;
+    // The person is not asked about any of it.
+    assert!(scene.say(Decision::No).await.is_empty());
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 16 + 1 + 1 + 20 + 2);
+    assert!(
+        seen[..16]
+            .iter()
+            .all(|r| r.ok && r.text == "Painted it red.")
+    );
+    let code = |at: usize| seen[at].fault.as_ref().unwrap().code.as_str();
+    assert_eq!(code(16), "limit_reached");
+    assert!(seen[16].text.contains("16 calls to pier__paint_boat"));
+    // Another tool behind the same `call_tool` still has its own room. This
+    // one is unknown to the server, which it says itself.
+    assert_eq!(seen[17].fault.as_ref().unwrap().effect_started, Some(false));
+    let boats = |r: &ScriptReply| r.ok && r.data.as_ref().unwrap().0.contains("gull");
+    assert!(seen[18..38].iter().all(boats));
+    assert_eq!(code(38), "needs_approval");
+    let refused = seen[39].fault.as_ref().unwrap();
+    assert_eq!(
+        (refused.code.as_str(), refused.effect_started),
+        ("tool_failed", None)
+    );
+    assert_eq!(seen[39].text, "The dock is closed.");
+    let count = |tool: &str| scene.reached().iter().filter(|name| *name == tool).count();
+    assert_eq!((count("paint_boat"), count("extra_1")), (16, 1));
+    assert_eq!((count("boats"), count("vanish")), (20, 0));
+    scene.live.close().await.unwrap();
+}
+
+#[test]
+fn only_a_program_and_only_a_known_call_passes_without_the_person() {
+    use psys_permission::Decision as Judged;
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = server(dir.path(), 0);
+    server.read_only = vec!["tide.lookup".into()];
+    let external = External::new(vec![server], dir.path()).unwrap();
+    let read_only = external.read_only();
+    let child = SessionKey {
+        name: "child".into(),
+        ..key()
+    };
+    let depth = psys_kit::external::shown("pier__tide.lookup");
+    let through = |tool: &str| (CALL, json!({"name":tool,"arguments":{}}).to_string());
+    let judge = |plan: bool, (tool, args): (&str, String), program: bool| {
+        let plan = PlanMode::new(plan);
+        let allow = vec!["pier__paint_boat".into()];
+        let gate = hands::external_gate(key(), allow, plan, None, None, read_only.clone());
+        let act = Act {
+            id: 1,
+            rev: 1,
+            kind: read_only.kind(tool, &args),
+        };
+        let tool = tool.into();
+        let call = Call { act, tool, args };
+        match program {
+            true => gate.decide_program(&key(), &child, RunId(1), call),
+            false => gate.decide_child(&key(), &child, RunId(1), call),
+        }
+    };
+    // Its kind, whether a program may, and whether it may while planning.
+    for (call, kind, free, planned) in [
+        ((FIND, "{}".to_owned()), Kind::Read, true, true),
+        (through(&depth), Kind::Read, true, true),
+        ((depth.as_str(), "{}".to_owned()), Kind::Read, true, true),
+        (through("pier__paint_boat"), Kind::Outward, true, false),
+        (through("pier__refuse"), Kind::Outward, false, false),
+        ((CALL, "not json".to_owned()), Kind::Outward, false, false),
+        (("remember", "{}".to_owned()), Kind::Outward, false, false),
+    ] {
+        assert_eq!(read_only.kind(call.0, &call.1), kind);
+        let allowed = |plan| matches!(judge(plan, call.clone(), true), Judged::Allowed(_));
+        assert_eq!((allowed(false), allowed(true)), (free, planned), "{call:?}");
+        // A delegated child gets none of them, whatever was allowed.
+        for plan in [false, true] {
+            assert!(matches!(judge(plan, call.clone(), false), Judged::Denied));
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -169,7 +169,16 @@ impl Core {
         let tide = Tide::new(seat.clone(), settings.turns, settings.model.clone());
         let guarded = exclusions.wrap(key.clone(), sessions.clone(), key.clone(), model.clone());
         let files = sessions.clone();
-        let mut parts = Parts::new(Arc::new(guarded), hands::gate(), move |key| {
+        let external = External::new(settings.servers, dir).map_err(Failure)?;
+        let gate = hands::external_gate(
+            key.clone(),
+            Vec::new(),
+            hands::PlanMode::default(),
+            None,
+            None,
+            external.read_only(),
+        );
+        let mut parts = Parts::new(Arc::new(guarded), gate, move |key| {
             match files.resume(key) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => files.create(key),
                 other => other,
@@ -184,7 +193,6 @@ impl Core {
             .map_err(|_| Failure("invalid plug registration".into()))?;
 
         let mut opening = opening(&key, dir, settings.model);
-        let external = External::new(settings.servers, dir).map_err(Failure)?;
         let worker = settings.desk.as_ref().map(|desk| desk.worker.clone());
         parts.hands = Some(match settings.desk {
             Some(desk) => {
@@ -194,6 +202,9 @@ impl Core {
             None => external.alone(key.clone()),
         });
         parts.classify = hands::classify;
+        let read_only = external.read_only();
+        parts.classify_call = Some(Arc::new(move |tool, args| read_only.kind(tool, args)));
+        external.serve_programs(&mut parts);
         let items = recorded.as_ref().map_or(&[][..], |saved| &saved.items);
         for absent in rt.block_on(external.offer(&mut opening, items)) {
             (settings.report)(&absent);
@@ -202,7 +213,7 @@ impl Core {
             let programs = code_mode::wanted(true).map_err(Failure)?;
             // A saved conversation keeps the tools it opened with.
             if programs && items.is_empty() {
-                code_mode::offer(&mut opening, usable);
+                code_mode::offer(&mut opening, code_mode::program_tool);
             }
             if programs && code_mode::offered(&opening) {
                 code_mode::enable(&mut parts, &worker)

@@ -182,6 +182,8 @@ fn english_requests_against_unasked_or_frequent_contact() {
             "Don't message me every morning",
             "Don't text me at night",
             "Do not contact me after 8 pm",
+            "Stop messaging me every single day, please",
+            "Don't message me on your own when I'm busy",
         ],
     );
     all(Intent::Quiet, &["Stop interrupting me every ten minutes"]);
@@ -193,6 +195,12 @@ fn english_requests_against_unasked_or_frequent_contact() {
             "Don't contact the customer on your own",
             "Stop the notifications service every night",
             "Don't message me about the invoice",
+            "Don't message me every time a build fails",
+            "Stop messaging me every detail of the invoice",
+            "Don't message me every little thing",
+            "Stop messaging me constantly changing totals",
+            "Don't message me all the time stamps",
+            "Don't message me after each commit",
         ],
     );
 }

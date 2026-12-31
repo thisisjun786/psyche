@@ -591,7 +591,7 @@ mod english {
         "from now on ",
     ];
     /// What can follow a finished request.
-    const TAIL: [&str; 45] = [
+    const TAIL: [&str; 27] = [
         "again",
         "anymore",
         "any more",
@@ -619,26 +619,6 @@ mod english {
         "because ",
         "thanks",
         "i'm ",
-        // Contact that nobody asked for.
-        "on your own",
-        "by yourself",
-        "yourself",
-        "unprompted",
-        "unasked",
-        "uninvited",
-        "out of the blue",
-        "out of nowhere",
-        "without being asked",
-        "without asking",
-        "without me asking",
-        // How often and when.
-        "all the time",
-        "constantly",
-        "every ",
-        "at night",
-        "at work",
-        "on weekends",
-        "after ",
     ];
 
     /// "Call me Sam", "please don't call me boss" and "you can be casual".
@@ -794,12 +774,69 @@ mod english {
         rest
     }
 
+    /// Says how the contact comes and not what it is about. Nothing but another
+    /// ending can follow: "every morning" is one, "every time a build fails" and
+    /// "constantly changing totals" are matters.
+    fn manner(rest: &str) -> Option<&str> {
+        const MANNER: [&str; 16] = [
+            "on your own",
+            "by yourself",
+            "yourself",
+            "unprompted",
+            "unasked",
+            "uninvited",
+            "out of the blue",
+            "out of nowhere",
+            "without being asked",
+            "without asking",
+            "without me asking",
+            "all the time",
+            "constantly",
+            "at night",
+            "at work",
+            "on weekends",
+        ];
+        const SPANS: [&str; 10] = [
+            "minute", "minutes", "hour", "hours", "day", "morning", "evening", "night", "week",
+            "weekend",
+        ];
+        if let Some(rest) = after(rest, &MANNER) {
+            return Some(rest);
+        }
+        let (first, rest) = rest.split_once(' ')?;
+        let next = |rest: &str| rest.find(' ').unwrap_or(rest.len());
+        match first {
+            // "every morning", "every ten minutes"
+            "every" => {
+                let end = next(rest);
+                if SPANS.contains(&&rest[..end]) {
+                    return Some(&rest[end..]);
+                }
+                let rest = rest.get(end + 1..)?;
+                let end = next(rest);
+                SPANS.contains(&&rest[..end]).then(|| &rest[end..])
+            }
+            // "after 8 pm", "after 20:00"
+            "after" => {
+                let end = next(rest);
+                let hour = rest.starts_with(|c: char| c.is_ascii_digit());
+                let rest = hour.then(|| rest[end..].trim_start())?;
+                Some(after(rest, &["pm", "am"]).unwrap_or(rest))
+            }
+            _ => None,
+        }
+    }
+
     fn ends(rest: &str) -> bool {
         let rest = rest.trim_matches([' ', ',']);
         rest.is_empty()
-            || TAIL
-                .iter()
-                .any(|t| rest.starts_with(t) || rest == t.trim_end())
+            || manner(rest)
+                .is_some_and(|more| (more.is_empty() || more.starts_with([' ', ','])) && ends(more))
+            || TAIL.iter().any(|t| {
+                // A whole word: "ever" is no start of "every".
+                let more = rest.strip_prefix(t.trim_end());
+                more.is_some_and(|more| !more.starts_with(char::is_alphanumeric))
+            })
     }
 
     pub fn request(sentence: &str, asks: bool) -> Option<Intent> {

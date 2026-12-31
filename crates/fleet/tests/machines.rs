@@ -5,13 +5,13 @@ use psys_fleet::{
     BoxFuture, Refusal,
     http::{HttpLink, router, serve},
     hub::Hub,
-    key::{Secret, Token},
+    key::{Digest, Secret, Token},
     process::{Processes, Program},
     records::*,
     spool::{Left, Spool},
     sqlite::SqliteLedger,
     tls::Certificate,
-    worker::{Ended, LinkError, Pace, Quit, Runner, Task, Worker, join},
+    worker::{Auth, Ended, Link, LinkError, Pace, Quit, Runner, Task, Worker, join},
 };
 use serde_json::{Value, json};
 use std::{
@@ -798,6 +798,88 @@ async fn a_stop_ends_when_the_offer_never_arrived() {
     let worker = Worker::new(spool, link, runner, 1, pace());
     let work = tokio::spawn(worker.work(asked));
     site.wait_for("build", Shown::Stopped).await;
+    quit.send_replace(true);
+    assert_eq!(work.await.unwrap(), Ok(Quit::Asked));
+}
+
+/// A hub that is quick to answer but slow to hear reports.
+struct SlowReports(Arc<Hub>, watch::Receiver<bool>);
+
+impl Link for SlowReports {
+    fn enroll(&self, enroll: Enroll) -> BoxFuture<'_, Result<String, LinkError>> {
+        Link::enroll(&*self.0, enroll)
+    }
+    fn rotate(&self, auth: Auth, key: Digest) -> BoxFuture<'_, Result<(), LinkError>> {
+        Link::rotate(&*self.0, auth, key)
+    }
+    fn poll(&self, auth: Auth, poll: Poll) -> BoxFuture<'_, Result<Orders, LinkError>> {
+        Link::poll(&*self.0, auth, poll)
+    }
+    fn begin(
+        &self,
+        auth: Auth,
+        job: String,
+        epoch: u64,
+        act: String,
+    ) -> BoxFuture<'_, Result<(), LinkError>> {
+        Link::begin(&*self.0, auth, job, epoch, act)
+    }
+    fn report(
+        &self,
+        auth: Auth,
+        reports: Vec<Report>,
+    ) -> BoxFuture<'_, Result<Vec<Ack>, LinkError>> {
+        let mut open = self.1.clone();
+        Box::pin(async move {
+            open.wait_for(|open| *open).await.unwrap();
+            Link::report(&*self.0, auth, reports).await
+        })
+    }
+}
+
+/// Begins an act, says that it did not happen, and begins it again.
+struct Twice(Arc<watch::Sender<bool>>);
+
+impl Runner for Twice {
+    fn run(&self, task: Task) -> BoxFuture<'static, Ended> {
+        let again = self.0.clone();
+        Box::pin(async move {
+            task.begin("send").await.unwrap();
+            task.acted("send", false).unwrap();
+            task.begin("send").await.unwrap();
+            again.send_replace(true);
+            task.stopping().await;
+            Ended::Terminated(Exit::note("stopped"))
+        })
+    }
+
+    fn recover(&self, _: Left) -> BoxFuture<'static, Ended> {
+        Box::pin(async { Ended::Terminated(Exit::note("cut off")) })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_try_waits_until_the_hub_knows_of_the_first() {
+    let site = Site::new().await;
+    let spool = Spool::open(&site.dir.path().join("local")).unwrap();
+    site.hub.join_here(&spool).await.unwrap();
+    let (open, opened) = watch::channel(false);
+    let link = Arc::new(SlowReports(site.hub.clone(), opened));
+    let again = Arc::new(watch::Sender::new(false));
+    let runner = Arc::new(Twice(again.clone()));
+    let (quit, asked) = watch::channel(false);
+    let work = tokio::spawn(Worker::new(spool, link, runner, 1, pace()).work(asked));
+    site.run("order", "", None).await;
+
+    sleep(Duration::from_millis(500)).await;
+    assert!(!*again.borrow(), "the hub does not know of the first try");
+    open.send_replace(true);
+    let mut done = again.subscribe();
+    let done = timeout(LONG, done.wait_for(|again| *again)).await;
+    done.unwrap().unwrap();
+    sleep(Duration::from_millis(300)).await;
+    let act = &site.hub.job("order").await.unwrap().acts["send"];
+    assert_eq!(act.state, ActState::Begun, "the old report hit the new try");
     quit.send_replace(true);
     assert_eq!(work.await.unwrap(), Ok(Quit::Asked));
 }

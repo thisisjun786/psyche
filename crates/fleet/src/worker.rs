@@ -190,6 +190,14 @@ impl Task {
             if *self.stop.borrow() {
                 return Err(Refusal::Stopping);
             }
+            // What became of an earlier try must reach the hub first. It would
+            // otherwise arrive late and be taken for the outcome of this one.
+            if !matches!(self.shared.spool.told(&self.job, self.epoch, act), Ok(true)) {
+                tokio::select! {
+                    () = sleep(Duration::from_millis(20)) => continue,
+                    () = self.stopping() => return Err(Refusal::Stopping),
+                }
+            }
             let asked = async {
                 let auth = self.shared.auth()?;
                 self.shared

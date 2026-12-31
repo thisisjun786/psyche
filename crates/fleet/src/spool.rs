@@ -326,6 +326,20 @@ impl Spool {
         .collect()
     }
 
+    /// Whether the hub has confirmed every report about this act.
+    ///
+    /// # Errors
+    /// Fails if the spool cannot be read.
+    pub fn told(&self, job: &str, epoch: u64, act: &str) -> Result<bool, Error> {
+        let sql = format!(
+            "SELECT NOT EXISTS (SELECT 1 FROM outbox WHERE job=?1 AND epoch=?2
+             AND {NOW} AND json_extract(body,'$.act.name')=?3)"
+        );
+        self.db()
+            .query_row(&sql, params![job, number(epoch)?, act], |row| row.get(0))
+            .map_err(failed)
+    }
+
     /// The oldest reports that the hub has not confirmed.
     ///
     /// # Errors

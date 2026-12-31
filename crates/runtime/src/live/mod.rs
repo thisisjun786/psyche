@@ -215,6 +215,9 @@ pub struct Parts {
     /// Called when an opening waits for `seat`, before `Live::events` exists.
     pub opening_waits: Option<Arc<dyn Fn() + Send + Sync>>,
     pub classify: fn(&str) -> Kind,
+    /// The kind of one call, for a tool whose arguments decide whether it only
+    /// reads. Without it, `classify` judges by the name alone.
+    pub classify_call: Option<fn(&str, &str) -> Kind>,
     /// Reminders for repeated failures and unchecked work. The default only
     /// suggests another approach after three failures. None turns both off.
     pub guards: Option<WorkGuards>,
@@ -255,11 +258,16 @@ impl Parts {
             opening_waits: None,
             world: false,
             classify: |_| Kind::Outward,
+            classify_call: None,
             guards: Some(WorkGuards::default()),
             hidden: vec![],
             external_tool: None,
             sessions: Box::new(move |key| sessions(key).map(Journal::new)),
         }
+    }
+    fn kind(&self, tool: &str, args: &str) -> Kind {
+        self.classify_call
+            .map_or_else(|| (self.classify)(tool), |kind| kind(tool, args))
     }
     fn window(&self, model: &str) -> Option<u64> {
         self.context_window

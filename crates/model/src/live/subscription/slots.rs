@@ -314,6 +314,21 @@ impl Slot {
         }
     }
 
+    /// The person signed out. Nothing known about the old account counts for
+    /// the next one. An account that stays configured is tried last until then.
+    pub fn left(&self, stays: bool) {
+        if stays {
+            self.change(|known| {
+                *known = Known {
+                    signed_out: true,
+                    ..Known::default()
+                };
+            });
+        } else if let Some(file) = &self.file {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+
     pub fn standing(&self) -> Standing {
         let (known, now) = (self.known().clone(), clock::now());
         let current = |window: &&Window| window.reset_at.is_none_or(|at| at > now);

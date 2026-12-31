@@ -130,6 +130,18 @@ pub(super) fn write(file: &Path, tokens: &Tokens) -> Result<(), AuthError> {
     })
 }
 
+/// Remove the sign-in and what a crash left of a newer one. The caller holds
+/// the lock.
+pub(super) fn remove(file: &Path) -> Result<bool, AuthError> {
+    let gone = |path: &Path| match fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(AuthError::Storage),
+    };
+    gone(&beside(file, ".new"))?;
+    gone(file)
+}
+
 /// Serialize sign-in and renewal across processes. The lock ends on drop.
 pub(super) async fn lock(file: &Path) -> Result<File, AuthError> {
     let folder = file.parent().ok_or(AuthError::Storage)?;

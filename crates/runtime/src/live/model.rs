@@ -24,11 +24,11 @@ fn unbind(messages: &mut [psys_types::ConversationItem]) {
 
 impl Driver {
     /// The runtime names the calls that open a session. The host judges the rest.
-    pub(super) fn kind(&self, tool: &str) -> Kind {
+    pub(super) fn kind(&self, tool: &str, args: &str) -> Kind {
         if delegation::opens_session(tool) {
             Kind::Child
         } else {
-            (self.app.parts.classify)(tool)
+            self.app.parts.kind(tool, args)
         }
     }
 
@@ -392,7 +392,7 @@ impl Driver {
             .blocks
             .iter()
             .filter_map(|b| match b {
-                Block::Call { tool, .. } => Some(self.kind(tool)),
+                Block::Call { tool, args, .. } => Some(self.kind(tool, &args.0)),
                 _ => None,
             })
             .collect();

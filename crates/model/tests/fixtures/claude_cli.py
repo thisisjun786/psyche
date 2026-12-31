@@ -220,6 +220,13 @@ def main():
         return
     if ARGS[:2] == ["auth", "login"]:
         print("Open the sign-in page and paste the code.")
+        if "CLAUDE_CONFIG_DIR" in os.environ:
+            os.makedirs(os.environ["CLAUDE_CONFIG_DIR"], exist_ok=True)
+            with open(os.path.join(os.environ["CLAUDE_CONFIG_DIR"], ".credentials.json"), "w") as out:
+                json.dump({"claudeAiOauth": {"accessToken": "secret-marker"}}, out)
+        return
+    if ARGS[:2] == ["auth", "logout"]:
+        os.remove(os.path.join(os.environ["CLAUDE_CONFIG_DIR"], ".credentials.json"))
         return
     if SCRIPT.get("helper"):
         # A helper of the client. It must not outlive the client either.

@@ -16,6 +16,7 @@ pub mod forget;
 pub mod glance;
 pub mod hands;
 pub mod judgments;
+pub mod provider_auth;
 pub mod seat;
 pub mod seat_test;
 pub mod status;

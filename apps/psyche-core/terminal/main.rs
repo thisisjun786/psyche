@@ -2,6 +2,7 @@
 //! Full-screen client for the sibling Psyche Core executable.
 #![forbid(unsafe_code)]
 
+mod accounts;
 mod activity;
 mod answer;
 mod approval;
@@ -17,6 +18,7 @@ mod sessions;
 mod style;
 mod transcript;
 
+use accounts::Login;
 use approval::ReviewKeys;
 use crossterm::{
     cursor::Show,
@@ -231,6 +233,8 @@ fn drive(
     let (done, finished) = mpsc::channel();
     let (tx, scans) = mpsc::channel();
     let mut scanning = false;
+    // Leaving this conversation ends a sign-in that still waits.
+    let mut login: Option<Login> = None;
     app.session.refresh = true;
     let theme = Theme::from_env();
     let mut previous = Frame::default();
@@ -290,8 +294,34 @@ fn drive(
         if let Some(request) = app.session.upkeep(app.debug) {
             send(input, request)?;
         }
-        if let Some(job) = app.job.take() {
-            start(job, core, &app.session.name, done.clone());
+        while let Some(step) = login.as_mut().and_then(Login::poll) {
+            if let Some(ended) = app.login(step) {
+                login = None;
+                app.session.log.notice(ended);
+            }
+            dirty = true;
+        }
+        match app.job.take() {
+            Some(Job::Login { provider, account }) => {
+                // A new attempt ends the one before it.
+                login = None;
+                match Login::start(core, provider, account.as_deref()) {
+                    Ok(started) => login = Some(started),
+                    Err(error) => app.session.log.failure(error.to_string()),
+                }
+                dirty = true;
+            }
+            Some(job) => {
+                if let Job::Account(args) = &job
+                    && login.take_if(|login| login.undone_by(args)).is_some()
+                {
+                    app.session
+                        .log
+                        .notice("The sign-in that was waiting has ended.");
+                }
+                start(job, core, &app.session.name, done.clone());
+            }
+            None => (),
         }
         if app.session.refresh && !scanning {
             app.session.refresh = false;
@@ -398,7 +428,13 @@ fn start(job: Job, core: &Path, session: &str, done: mpsc::Sender<Finished>) {
             Job::Sessions { print } => {
                 Finished::Sessions(sessions::load(&core, Path::new(".")), print)
             }
-            Job::Cache => Finished::Cache(sessions::cache(&core, &session)),
+            Job::Cache => Finished::Sheet(sessions::cache(&core, &session)),
+            Job::Accounts => Finished::Sheet(
+                accounts::ask(&core, &["accounts".into()]).map(|s| accounts::sheet(&s)),
+            ),
+            Job::Account(args) => Finished::Said(accounts::ask(&core, &args)),
+            // The main loop keeps this one.
+            Job::Login { .. } => return,
         });
     });
 }

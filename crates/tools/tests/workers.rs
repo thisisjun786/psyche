@@ -18,7 +18,7 @@ mod kept;
 
 use process::Process;
 use psys_tools::{
-    Access, CLEANUP_UNCONFIRMED, Kept, SEARCH_URL, TOOL_FAILED, catalog, output, stencil,
+    Access, CLEANUP_UNCONFIRMED, Kept, SEARCH_URL, TOOL_FAILED, catalog, excerpt, output, stencil,
 };
 use serde_json::json;
 use std::fs;
@@ -1170,7 +1170,11 @@ fn only_a_search_gets_the_key_of_stencil_and_no_result_repeats_it() {
     let session = Session::new();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1/search", listener.local_addr().unwrap());
-    let cloud = [(stencil::URL, url.as_str()), (stencil::KEY, "pass-1234")];
+    let cloud = [
+        (stencil::URL, url.as_str()),
+        (stencil::KEY, "pass-1234"),
+        (excerpt::LONG, "1"),
+    ];
     let served = std::thread::spawn(move || {
         use std::io::Read;
         let (mut stream, _) = listener.accept().unwrap();
@@ -1220,6 +1224,8 @@ fn only_a_search_gets_the_key_of_stencil_and_no_result_repeats_it() {
         let known = String::from_utf8_lossy(&known).into_owned();
         worker.interrupt("done").unwrap();
         assert_eq!(known.contains("pass-1234"), given, "{name}");
+        assert_eq!(known.contains("STENCIL_"), given, "{name}");
+        assert_eq!(known.contains(excerpt::LONG), name != "read", "{name}");
     }
 }
 

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::{
-    catalog::{self, Access},
+    catalog::{self, Access, Action},
+    excerpt::{self, Reader},
     kept::Kept,
     outbound::Outbound,
     process::{Process, Start},
     stencil::StencilSearch,
     tree,
 };
-use psys_outlets::BoxFuture;
+use psys_outlets::{BoxFuture, Relevance};
 use psys_record::{
     Begun,
     tools::{
@@ -15,7 +16,7 @@ use psys_record::{
         Tools,
     },
 };
-use psys_types::{ActResult, Kind, SessionKey};
+use psys_types::{ActResult, Call, Kind, SessionKey};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::{
@@ -51,6 +52,7 @@ pub struct Hands {
     access: Access,
     search: Option<String>,
     stencil: Option<StencilSearch>,
+    relevance: Option<Arc<dyn Relevance>>,
     kept: Kept,
     quiet: Duration,
     environment: Vec<(String, OsString)>,
@@ -66,6 +68,7 @@ impl Hands {
             access: Access::Session,
             search: None,
             stencil: None,
+            relevance: None,
             kept: Kept::default(),
             quiet: crate::idle::LIMIT,
             environment: Vec::new(),
@@ -86,6 +89,33 @@ impl Hands {
     pub fn with_stencil(mut self, search: Option<StencilSearch>) -> Self {
         self.stencil = search;
         self
+    }
+
+    /// Let a `web_fetch` that says what it is about return only the lines that
+    /// matter for that. The scorer runs here, so no worker learns its key.
+    /// Whenever it has no scores, the page is read in order.
+    pub fn with_relevance(mut self, relevance: Option<Arc<dyn Relevance>>) -> Self {
+        self.relevance = relevance;
+        self
+    }
+
+    /// The reader of a call that asks for a part of a page.
+    fn reader(&self, call: &Call) -> Option<Reader> {
+        let scorer = self
+            .relevance
+            .clone()
+            .filter(|_| call.tool == "web_fetch")?;
+        let Ok(Action::WebFetch { url, offset, about }) = catalog::parse(&call.tool, &call.args)
+        else {
+            return None;
+        };
+        Some(Reader {
+            scorer,
+            runtime: tokio::runtime::Handle::try_current().ok()?,
+            url,
+            offset,
+            about: about.filter(|about| !about.trim().is_empty())?,
+        })
     }
 
     /// Keep these paths out of reach of every tool in any access mode. A shell
@@ -276,7 +306,9 @@ impl Tools for Hands {
             let own = self.search.as_deref().map(|url| [(crate::SEARCH_URL, url)]);
             let cloud = self.stencil.as_ref().filter(|_| own.is_none());
             let settings = cloud.and_then(StencilSearch::settings);
+            let reader = self.reader(call);
             let search = match (&own, &settings) {
+                _ if reader.is_some() => &[(excerpt::LONG, "1")],
                 (Some(own), _) => own.as_slice(),
                 (None, Some(settings)) => settings,
                 (None, None) => &[],
@@ -336,6 +368,13 @@ impl Tools for Hands {
                     if let (Some(cloud), Ok(text)) = (cloud, &mut ended) {
                         cloud.hear(text, process.raw_len);
                     }
+                    let mut raw_len = process.raw_len;
+                    if let (Some(reader), Ok(text)) = (reader, &mut ended)
+                        && !process.interrupted
+                    {
+                        reader.cut(text, raw_len, &cancel);
+                        raw_len = raw_len.min(text.len());
+                    }
                     let result = match ended {
                         Ok(_) if process.interrupted => ActResult::Stopped {
                             gone: true,
@@ -348,7 +387,7 @@ impl Tools for Hands {
                             text: process.partial(),
                         },
                     };
-                    let _ = tx.send((result, process.raw_len));
+                    let _ = tx.send((result, raw_len));
                     // The receipt remains live on unconfirmed cleanup. Report
                     // immediately, then reap on this thread whenever it exits.
                     let _ = process.child.wait();

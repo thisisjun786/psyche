@@ -142,8 +142,20 @@ becomes plain text, other text types stay as they are and binary types are
 refused. One call returns at most 40 KiB of whole lines and names the next
 offset. A single longer line is cut.
 
-`web_search` returns up to eight titles, addresses and excerpts from the first
-of these that applies.
+A call can say in `about` what it looks for. If the host gave
+`Hands::with_relevance` a scorer, a text of 8 KiB or more then comes back as the
+lines that matter for that, in about a fifth of its size and at most 32 KiB of
+chosen lines. The first three and last four lines always stay. Marks name the
+line numbers left out, and a call without `about` reads them from the page again,
+so the journal holds only the lines that were returned. At most 256 KiB are
+scored at once. The worker reads the page and the host scores it, so the worker
+never learns the scorer's key. The scorer gets the address without its query.
+Without a scorer, without scores within six seconds or for a shorter text, the
+call returns the ordinary page.
+
+`web_search` returns up to eight titles, addresses and excerpts of at most 2500
+characters. A page that a service names twice is listed once. The results come
+from the first of these that applies.
 
 1. The host's own service. Pass `Hands::with_search` the address of one that
    answers like SearXNG's JSON API. The Psyche assembly reads it from
@@ -152,7 +164,7 @@ of these that applies.
 2. Stencil Cloud, if `STENCIL_API_KEY` is set or the host passes a
    `StencilSearch` to `Hands::with_stencil`. If it fails or takes longer than 12
    seconds, the same call goes on to DuckDuckGo. After a refusal, later
-   searches skip it for as long as it asks, for ten minutes without such a time
+   searches skip it for as long as it asks, for one minute without such a time
    and for six hours if the key is refused.
 3. DuckDuckGo's page for browsers without scripts, which can refuse automated
    searches.
@@ -165,6 +177,15 @@ start without any `STENCIL_` variable, and no result or error repeats them.
 
 A request ends after 25 seconds. Without a network, or after a refusal, the
 call fails with its reason and the session goes on.
+
+## Folding long output
+
+[`output::fold`](src/output.rs) names the byte ranges of a long text that a
+reader can do without. It needs no network and changes nothing itself. In a
+build or test log it keeps every line that can name an error with the lines
+around it, the first three lines and the last four. Reports, edits, diffs and
+pull requests stay whole up to 12,000 tokens, and a failed result always does. A
+fold that saves fewer than 100 tokens is dropped. No tool uses it yet.
 
 ## External tool servers
 

@@ -3,19 +3,19 @@
 use crate::boundary::Workspace;
 use crate::external::{self, ReadOnly};
 use crate::slots::Slot;
-use psys_outlets::BoxFuture;
+use psys_outlets::{BoxFuture, Relevance};
 use psys_permission::{Gate, Rules};
 use psys_record::Begun;
 use psys_record::tools::{Effect, Gone, Identity, Pending, Reopened, Survivors, Tools};
 use psys_runtime::{Reason, WorkerMode, WorkerSpec};
-use psys_tools::{Access, Hands, Kept, catalog, outbound::Outbound};
+use psys_tools::{Access, Hands, Kept, StencilSearch, catalog, outbound::Outbound};
 use psys_types::{Call, Kind, SessionKey};
 use std::collections::BTreeSet;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc,
+    Arc, PoisonError, RwLock,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -415,11 +415,38 @@ impl Tools for Coding {
     }
 }
 
+/// What the web tools of this process may use besides the public web.
+#[derive(Clone, Default)]
+pub struct WebAccess {
+    /// Asked before the public search.
+    pub search: Option<StencilSearch>,
+    /// Finds the lines of a long page that a call is about.
+    pub relevance: Option<Arc<dyn Relevance>>,
+}
+
+static WEB: RwLock<Option<WebAccess>> = RwLock::new(None);
+
+/// Let all tools bound from now on use this. A host that never calls it gets
+/// what the environment names, which is a search at most.
+pub fn use_web(web: WebAccess) {
+    *WEB.write().unwrap_or_else(PoisonError::into_inner) = Some(web);
+}
+
+fn web() -> WebAccess {
+    let chosen = WEB.read().unwrap_or_else(PoisonError::into_inner).clone();
+    chosen.unwrap_or_else(|| WebAccess {
+        search: StencilSearch::from_env(),
+        relevance: None,
+    })
+}
+
 /// Give the tools exactly this access.
 pub fn bound(hands: Hands, access: Access) -> Hands {
+    let web = web();
     let hands = hands
         .with_search(std::env::var(psys_tools::SEARCH_URL).ok())
-        .with_stencil(psys_tools::StencilSearch::from_env());
+        .with_stencil(web.search)
+        .with_relevance(web.relevance);
     match access {
         Access::Confined => hands.with_confinement(true),
         Access::Session => hands.with_confinement(false),

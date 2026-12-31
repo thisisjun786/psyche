@@ -3,7 +3,13 @@
 use super::{
     KIND, bond, book::Book, clock, day, guest, guest::Guest, known, ledger::*, meet, post, reach,
 };
-use crate::{Memories, draw::memory};
+use crate::{
+    Memories,
+    context::{Brought, Keepsakes},
+    draw::memory,
+    space::Reality,
+    voices::{Ended, Minds, Scene, Spoke, Voices, Voicing},
+};
 use psys_outlets::{
     At, BoxFuture, Json, Owner,
     commit::{Commit, Proposal, Step, StepKey},
@@ -37,14 +43,18 @@ struct Chosen {
     life: Life,
     due: Due,
     at: Ms,
-    remembered: Vec<(AgentId, String)>,
+    minds: Minds,
 }
+
+/// The space every life belongs to. It is always fiction.
+pub const VILLAGE: &str = "village";
 
 pub struct Living {
     setting: Arc<Setting>,
     seat: Arc<dyn Commit>,
     news: Option<Arc<dyn News>>,
-    memories: Option<Arc<dyn Memories>>,
+    memories: Keepsakes,
+    voices: Voicing,
     guest: Option<Arc<dyn Guest>>,
     meetings: Option<CallProfile>,
     // Taken out while reading. A cancelled read drops it, and the next one starts over.
@@ -65,7 +75,8 @@ impl Living {
             setting: Arc::new(setting),
             seat,
             news: None,
-            memories: None,
+            memories: Keepsakes::default(),
+            voices: Voicing::default(),
             guest: None,
             meetings: None,
             book: Mutex::new(None),
@@ -81,7 +92,14 @@ impl Living {
 
     #[must_use]
     pub fn with_memories(mut self, memories: Arc<dyn Memories>) -> Self {
-        self.memories = Some(memories);
+        self.memories = Keepsakes::from(memories);
+        self
+    }
+
+    /// Who the people here are. Without it they have only their names.
+    #[must_use]
+    pub fn with_voices(mut self, voices: Arc<dyn Voices>) -> Self {
+        self.voices = Voicing::from(voices);
         self
     }
 
@@ -206,34 +224,26 @@ impl Living {
         Ok(items)
     }
 
-    /// Prepared memories only. One that is late, empty or withdrawn is left out.
+    /// What of it still stands for this step. Something forgotten in the middle of a scene is
+    /// gone from its next request.
     async fn remember(
         &self,
         minds: &[AgentId],
-        at: Ms,
+        brought: Vec<Brought>,
         basis: &mut Vec<SourceRef>,
     ) -> Result<Vec<(AgentId, String)>, WorkerError> {
-        let Some(memories) = &self.memories else {
-            return Ok(Vec::new());
-        };
         let mut remembered = Vec::new();
-        for agent in minds {
-            let owner = &self.setting.owner;
-            let character = Owner::new(owner.product(), owner.person(), agent)
-                .ok_or_else(|| WorkerError("invalid character".into()))?;
-            let mut recall = memories.recall(&character, At(at));
-            let answer =
-                std::future::poll_fn(|cx| std::task::Poll::Ready(recall.as_mut().poll(cx))).await;
-            let std::task::Poll::Ready(Ok(Some(note))) = answer else {
+        for (agent, note) in brought {
+            if !minds.contains(&agent) {
                 continue;
-            };
+            }
             let fallen = self
                 .seat
                 .fallen(&note.sources)
                 .await
                 .map_err(|e| WorkerError(e.0))?;
-            if fallen.is_empty() && note.fits() {
-                remembered.push((agent.clone(), note.detail));
+            if fallen.is_empty() {
+                remembered.push((agent, note.detail));
                 basis.extend(note.sources);
             }
         }
@@ -270,6 +280,9 @@ impl Living {
 
     async fn choose(&self, now: At, reach: bool) -> Result<Option<Todo>, WorkerError> {
         let (life, seen, finished) = self.read_book().await?;
+        if let Some(ended) = &life.ended {
+            self.voices.end(&told(ended)).await?;
+        }
         let outside = self.outside(now, &finished).await?;
         let meeting = meet::due(&self.setting, &life);
         let time = now.0.max(life.now);
@@ -372,18 +385,27 @@ impl Living {
             let proposal = self.proposal(&body, at, made_from)?;
             return Ok(Some(Todo::Ready(step, vec![proposal])));
         }
+        let scene = scene(&life, &due);
+        let voices = self.voices.begin(&scene).await?;
+        let brought = self
+            .memories
+            .bring(&self.setting.owner, &scene, At(at))
+            .await?;
         let minds = minds(&self.setting, &life, &due);
         step.basis = said(&life, &due);
         step.basis
             .extend(outside_words(&life, &due, &minds).into_keys().map(source));
-        let remembered = self.remember(&minds, at, &mut step.basis).await?;
+        let minds = Minds {
+            voices,
+            remembered: self.remember(&minds, brought, &mut step.basis).await?,
+        };
         step.basis.sort();
         step.basis.dedup();
         let mut runs = match &due {
             Due::Wake { .. } | Due::Rethink { .. } | Due::Sleep { .. } => {
-                day::ask(&self.setting, &life, &due, &remembered)?
+                day::ask(&self.setting, &life, &due, &minds)?
             }
-            _ => meet::ask(&self.setting, &life, &due, &remembered)?,
+            _ => meet::ask(&self.setting, &life, &due, &minds)?,
         };
         if let Some(profile) = &self.meetings
             && matches!(due, Due::Turn { .. } | Due::Close { .. })
@@ -398,7 +420,7 @@ impl Living {
             life,
             due,
             at,
-            remembered,
+            minds,
         });
         Ok(Some(Todo::Ask(step, runs)))
     }
@@ -409,7 +431,7 @@ impl Living {
             life,
             due,
             at,
-            remembered,
+            minds: asking,
             ..
         } = held
             .as_ref()
@@ -428,7 +450,8 @@ impl Living {
         // Check the prose together so a quote split over two sources also counts.
         // A fallback has no new prose and must be able to finish the step.
         if asked.is_some() {
-            let mut notes: Vec<_> = remembered
+            let mut notes: Vec<_> = asking
+                .remembered
                 .iter()
                 .flat_map(|(_, text)| text.lines())
                 .collect();
@@ -495,6 +518,46 @@ fn omit_ledger_fields(value: &mut Value) {
         }
         Value::Array(items) => items.iter_mut().for_each(omit_ledger_fields),
         _ => {}
+    }
+}
+
+/// The scene a step that asks belongs to: a whole talk, or one look at one's own day.
+fn scene(life: &Life, due: &Due) -> Scene {
+    let (id, agents) = match (due, &life.meeting) {
+        (Due::Turn { .. } | Due::Close { .. }, Some(running)) => (
+            running.open.meeting.clone(),
+            running.open.encounter.agents.to_vec(),
+        ),
+        (Due::Chat { at, encounter }, _) => (meeting_id(*at, encounter), encounter.agents.to_vec()),
+        (Due::Wake { agent, .. } | Due::Rethink { agent, .. } | Due::Sleep { agent, .. }, _) => {
+            (due.key(), vec![agent.clone()])
+        }
+        _ => (due.key(), vec![]),
+    };
+    village(id, agents)
+}
+
+fn village(id: String, agents: Vec<AgentId>) -> Scene {
+    Scene {
+        id,
+        space: VILLAGE.into(),
+        reality: Reality::Fiction,
+        agents,
+    }
+}
+
+fn told(ended: &Finished) -> Ended {
+    let [a, b] = &ended.agents;
+    let spoke = |(from, how): &(AgentId, String)| Spoke {
+        from: from.clone(),
+        toward: if from == a { b } else { a }.clone(),
+        how: how.clone(),
+    };
+    Ended {
+        scene: village(ended.meeting.clone(), ended.agents.to_vec()),
+        record: source(ended.record),
+        what: ended.what.clone(),
+        spoke: ended.spoke.iter().map(spoke).collect(),
     }
 }
 

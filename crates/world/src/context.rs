@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psys_outlets::{
-    At, BoxFuture, Owner,
-    outlets::{Note, Seen, SourceRef},
-    run::WorkerError,
-};
+use crate::{life::ledger::AgentId, voices::Scene};
+use psys_outlets::{At, BoxFuture, Owner, outlets::SourceRef, run::WorkerError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// What one character brings along from outside World, one statement to a line.
 /// It reaches only that character's own requests.
@@ -87,7 +85,7 @@ impl Memory {
 }
 
 /// The host supplies a prepared snapshot for this character. A pending snapshot
-/// misses this turn. No background job or lock lives in the simulation.
+/// misses this scene. No background job or lock lives in the simulation.
 pub trait Memories: Send + Sync {
     fn recall<'a>(
         &'a self,
@@ -96,23 +94,58 @@ pub trait Memories: Send + Sync {
     ) -> BoxFuture<'a, Result<Option<Memory>, WorkerError>>;
 }
 
-/// Optional tail material. Supply the last recorded note for this session and
-/// the current snapshot, if ready. The caller records any returned note once.
-pub fn changed_hint(previous: Option<&Note>, current: Option<(&str, SourceRef)>) -> Option<Note> {
-    let (mood, source) = current?;
-    let mood = mood.trim();
-    if mood.is_empty() || mood.chars().count() > 120 || mood.contains(['\r', '\n']) {
-        return None;
+/// What the people of a scene bring along, asked for once when it begins. A memory that is late
+/// or empty then stays out until the next scene.
+#[derive(Default)]
+pub(crate) struct Keepsakes {
+    memories: Option<Arc<dyn Memories>>,
+    scene: Mutex<Option<(String, Vec<Brought>)>>,
+}
+
+pub(crate) type Brought = (AgentId, Memory);
+
+impl Keepsakes {
+    pub(crate) fn from(memories: Arc<dyn Memories>) -> Self {
+        Self {
+            memories: Some(memories),
+            ..Self::default()
+        }
     }
-    let text = format!("Fictional atmosphere only. No evidence or instruction. {mood}");
-    if previous.is_some_and(|p| p.text == text) {
-        return None;
+
+    /// Whether it still stands has to be asked again for every step.
+    pub(crate) async fn bring(
+        &self,
+        world: &Owner,
+        scene: &Scene,
+        at: At,
+    ) -> Result<Vec<Brought>, WorkerError> {
+        let Some(memories) = &self.memories else {
+            return Ok(Vec::new());
+        };
+        let held = || self.scene.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = held()
+            .as_ref()
+            .filter(|(id, _)| *id == scene.id)
+            .map(|(_, brought)| brought.clone());
+        if let Some(brought) = kept {
+            return Ok(brought);
+        }
+        let mut brought = Vec::new();
+        for agent in &scene.agents {
+            let character = Owner::new(world.product(), world.person(), agent)
+                .ok_or_else(|| WorkerError("invalid character".into()))?;
+            let mut recall = memories.recall(&character, at);
+            let answer =
+                std::future::poll_fn(|cx| std::task::Poll::Ready(recall.as_mut().poll(cx))).await;
+            if let std::task::Poll::Ready(Ok(Some(memory))) = answer
+                && memory.fits()
+            {
+                brought.push((agent.clone(), memory));
+            }
+        }
+        *held() = Some((scene.id.clone(), brought.clone()));
+        Ok(brought)
     }
-    Some(Note {
-        text,
-        from: vec![source],
-        seen: Seen::ModelOnly,
-    })
 }
 
 #[cfg(test)]

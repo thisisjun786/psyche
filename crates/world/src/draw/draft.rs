@@ -28,7 +28,6 @@ pub(crate) struct Exchange {
     post: Option<Post>,
     summary: String,
     agreement: Option<String>,
-    mood_shift: Option<String>,
     #[serde(default)]
     tags: Vec<String>,
     #[serde(deserialize_with = "views")]
@@ -155,14 +154,13 @@ impl Exchange {
         if !crate::prose::finished(&draft.summary) {
             return Err(WorkerError("meeting summary stops midway".into()));
         }
-        for field in [&mut draft.agreement, &mut draft.mood_shift] {
-            *field = field
-                .take()
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty());
-            if field.as_ref().is_some_and(|v| !text(v)) {
-                return Err(WorkerError("invalid meeting details".into()));
-            }
+        draft.agreement = draft
+            .agreement
+            .take()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        if draft.agreement.as_ref().is_some_and(|v| !text(v)) {
+            return Err(WorkerError("invalid meeting details".into()));
         }
         if draft.participant_views.len() != 2
             || !pair

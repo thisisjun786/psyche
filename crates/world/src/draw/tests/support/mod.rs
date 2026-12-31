@@ -13,17 +13,13 @@ pub fn owner() -> Owner {
 pub fn plan() -> Vec<Activity> {
     let reed = Participant {
         agent_id: "reed".into(),
-        character: "Records precise tide marks.".into(),
         place: "blue table".into(),
         free: true,
-        stance: "curious".into(),
     };
     let kite = Participant {
         agent_id: "kite".into(),
-        character: "Draws coastal maps.".into(),
         place: "blue table".into(),
         free: true,
-        stance: "reserved".into(),
     };
     vec![
         Activity::Journal(Day {
@@ -42,6 +38,50 @@ pub fn plan() -> Vec<Activity> {
             basis: vec![],
         }),
     ]
+}
+/// Voices that count how often a scene asked for them and told them its end.
+pub struct Told {
+    pub voices: Vec<Voice>,
+    pub read: std::sync::Mutex<Vec<Scene>>,
+    pub ended: std::sync::Mutex<Vec<Ended>>,
+}
+impl Told {
+    pub fn new(people: &[(&str, &str)]) -> Arc<Self> {
+        let voice = |(id, perspective): &(&str, &str)| Voice {
+            agent: (*id).into(),
+            perspective: (*perspective).into(),
+            tone: format!("{id}-tone"),
+            toward: [(
+                "other".into(),
+                Toward {
+                    closeness: Some(format!("{id}-closeness")),
+                    spoke: Some(format!("{id}-spoke")),
+                },
+            )]
+            .into(),
+        };
+        Arc::new(Self {
+            voices: people.iter().map(voice).collect(),
+            read: Default::default(),
+            ended: Default::default(),
+        })
+    }
+}
+impl Voices for Told {
+    fn read<'a>(
+        &'a self,
+        scene: &'a Scene,
+    ) -> psys_outlets::BoxFuture<'a, Result<Vec<Voice>, WorkerError>> {
+        self.read.lock().unwrap().push(scene.clone());
+        Box::pin(async { Ok(self.voices.clone()) })
+    }
+    fn ended<'a>(
+        &'a self,
+        ended: &'a Ended,
+    ) -> psys_outlets::BoxFuture<'a, Result<(), WorkerError>> {
+        self.ended.lock().unwrap().push(ended.clone());
+        Box::pin(async { Ok(()) })
+    }
 }
 pub fn world(seat: &Seat) -> World {
     let mut w = World::new(
@@ -72,7 +112,7 @@ pub fn answer(s: &Step) -> Json {
     Json(match s.key.0.as_str() {
         "meet/kite+reed@32400000/1"=>r#"{"event":"Reed laid the tide chart on the blue table."}"#,
         "meet/kite+reed@32400000/2"=>r#"{"event":"Kite traced the shifted coast along the edge."}"#,
-        "meet/kite+reed@32400000/close"=>r#"{"summary":"The agents compared charts.","participant_views":[{"agent_id":"reed","view":"A tide mark was missing."},{"agent_id":"kite","view":"The coast had shifted."}],"peer_updates":[{"agent_id":"reed","peer_agent_id":"kite","effect":"closer","note":"Careful eye."},{"agent_id":"kite","peer_agent_id":"reed","effect":"neutral","note":"Quiet precision."}],"agreement":null,"mood_shift":"reflective","tags":["chart"]}"#,
+        "meet/kite+reed@32400000/close"=>r#"{"summary":"The agents compared charts.","participant_views":[{"agent_id":"reed","view":"A tide mark was missing."},{"agent_id":"kite","view":"The coast had shifted."}],"peer_updates":[{"agent_id":"reed","peer_agent_id":"kite","effect":"closer","note":"Careful eye."},{"agent_id":"kite","peer_agent_id":"reed","effect":"neutral","note":"Quiet precision."}],"agreement":null,"tags":["chart"]}"#,
         "day/reed/named/watch/54000000"=>r#"{"cause":"chart","summary":"Reed marked the gap.","detail":"The faded ink was clear in the afternoon.","made_from":["record:4@1"],"post":{"who":"reed","text":"A recovered tide mark."}}"#,
         "day/reed/named/watch/close"=>r#"{"cause":"day","summary":"Reed finished the tide record.","detail":"A missing mark surfaced.","made_from":["record:5@1"]}"#,
         k=>panic!("unexpected key {k}")

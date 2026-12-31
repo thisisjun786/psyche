@@ -42,7 +42,7 @@ fn start(s: &Setting) -> Life {
 
 fn script(s: &Setting, l: &Life, values: &[Value]) -> Result<Body, WorkerError> {
     let step = due(s, l).unwrap();
-    let runs = ask(s, l, &step, &[])?;
+    let runs = ask(s, l, &step, &minds())?;
     let raw: Vec<_> = values
         .iter()
         .map(|v| Json(format!("```json\n{v}\n```")))
@@ -89,7 +89,7 @@ fn busy_open_consumes_only_its_encounter() {
         &s,
         &[("tick".into(), AT, tick(vec![e.clone(), next.clone()]))],
     );
-    assert!(ask(&s, &l, &due(&s, &l).unwrap(), &[]).is_err());
+    assert!(ask(&s, &l, &due(&s, &l).unwrap(), &minds()).is_err());
     let o = open(&s, &l, AT, &e, &["reed".into()]);
     assert!(!o.held);
     push(&s, &mut l, &Body::Open(o));
@@ -122,13 +122,13 @@ fn a_finished_activity_is_no_longer_what_someone_is_doing() {
         };
         l.stays.insert(id.into(), stay);
     }
-    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
+    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &minds()).unwrap();
     let input: Value = serde_json::from_str(&runs.iter().next().unwrap().input).unwrap();
     assert_eq!(input["people"][0]["doing"], Value::Null);
     assert_eq!(input["people"][1]["doing"], "Look for the book.");
     assert_eq!(input["sought_by"], Value::Null);
     l.waiting[0].1.sought_by = Some("reed".into());
-    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
+    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &minds()).unwrap();
     let input: Value = serde_json::from_str(&runs.first.input).unwrap();
     assert_eq!(input["sought_by"], "reed");
 }
@@ -184,7 +184,7 @@ fn a_light_exchange_goes_on_from_what_both_went_through() {
         ]
         .concat(),
     );
-    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
+    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &minds()).unwrap();
     let input: Value = serde_json::from_str(&runs.first.input).unwrap();
     let told: Vec<_> = input["earlier"]
         .as_array()
@@ -226,7 +226,7 @@ fn only_a_shared_plan_makes_two_people_do_something_together() {
             t.verdicts = ["kite", "reed"].into_iter().zip(plans).map(went).collect();
         }
         let l = fold(&s, &[("tick".into(), AT, both)]);
-        let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
+        let runs = ask(&s, &l, &due(&s, &l).unwrap(), &minds()).unwrap();
         let input: Value = serde_json::from_str(&runs.first.input).unwrap();
         assert_eq!(input["people"][0]["doing"], input["people"][1]["doing"]);
         input["together"].clone()
@@ -272,7 +272,7 @@ fn everyone_is_told_the_time_that_is_kept() {
     speak(&s, &mut l, say("Ready."));
     speak(&s, &mut l, say("Coming."));
     let kept = finish(&s, &l).agreed[0].next.clone().unwrap();
-    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
+    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &minds()).unwrap();
     assert_eq!(runs.iter().count(), 3);
     for run in runs.iter() {
         let input: Value = serde_json::from_str(&run.input).unwrap();
@@ -291,7 +291,7 @@ fn a_name_is_hidden_only_from_who_has_not_heard_it() {
     s.ties.clear();
     let mut l = start(&s);
     let name = |l: &Life, reader: usize| {
-        let run = ask(&s, l, &due(&s, l).unwrap(), &[]).unwrap().first;
+        let run = ask(&s, l, &due(&s, l).unwrap(), &minds()).unwrap().first;
         let input: Value = serde_json::from_str(&run.input).unwrap();
         assert_eq!(input["you"], ["kite", "reed"][reader]);
         input["scene"]["people"][1 - reader]["name"].clone()
@@ -309,7 +309,7 @@ fn what_both_keep_names_only_who_the_other_can_name() {
     s.rules.turns = 2;
     let ties = std::mem::take(&mut s.ties);
     let names = |s: &Setting, l: &Life, step: &Due| {
-        let run = ask(s, l, step, &[]).unwrap().first;
+        let run = ask(s, l, step, &minds()).unwrap().first;
         let input: Value = serde_json::from_str(&run.input).unwrap();
         [0, 1].map(|i| input["people"][i]["name"].clone())
     };
@@ -335,9 +335,11 @@ fn what_both_keep_names_only_who_the_other_can_name() {
     let mut told = s.clone();
     let kite = told.cast.iter_mut().find(|p| p.id == "kite").unwrap();
     kite.name = "Maribel".into();
-    kite.character = "Maribel draws maps.".into();
-    kite.voice = "Maribel hums.".into();
-    let input = ask(&told, &l, &chat, &[]).unwrap().first.input;
+    let named = minds().with("kite", |voice| {
+        voice.perspective = "Maribel draws maps.".into();
+        voice.tone = "Maribel hums.".into();
+    });
+    let input = ask(&told, &l, &chat, &named).unwrap().first.input;
     assert!(input.contains("draws maps.") && !input.contains("Maribel"));
     // A passing exchange tells no names, whatever is written of it.
     let b = script(&s, &l, &[json!({"what":"They waved."})]).unwrap();
@@ -356,46 +358,28 @@ fn each_goes_on_speaking_to_the_other_as_they_last_did() {
     let mut s = setting();
     s.rules.turns = 2;
     let mut l = start(&s);
-    let manner = |l: &Life, from: &str, to: &str| {
-        crate::life::bond::toward(&s, l, from, to)["manner"].clone()
-    };
     speak(&s, &mut l, say("One."));
     speak(&s, &mut l, say("Two."));
     let mut c = finish(&s, &l);
     c.sides = ["kite", "reed"]
         .map(|id| Side {
             agent: id.into(),
-            manner: (id == "kite").then(|| "Polite.".into()),
+            spoke: (id == "kite").then(|| "Polite.".into()),
             told: vec![],
             heard: vec![],
             matters: vec![],
         })
         .into();
-    assert_eq!(manner(&l, "kite", "reed"), Value::Null);
-    let (closed, c_side) = (c.clone(), c.sides[0].clone());
     push(&s, &mut l, &Body::Close(c));
-    assert_eq!(manner(&l, "kite", "reed"), "Polite.");
-    assert_eq!(manner(&l, "reed", "kite"), Value::Null);
-    assert_eq!(manner(&l, "kite", "fern"), Value::Null);
-    // Nothing is written while it stays the same, and nothing is lost by that.
-    let mut same = l.clone();
-    crate::life::bond::apply(
-        &mut same,
-        &s,
-        &Entry {
-            seq: l.seq + 1,
-            at: closed.at,
-            key: "later",
-            body: &Body::Close(Close {
-                sides: vec![Side {
-                    manner: None,
-                    ..c_side.clone()
-                }],
-                ..closed.clone()
-            }),
-        },
-    );
-    assert_eq!(manner(&same, "kite", "reed"), "Polite.");
+    // The end is told outside, and the records say nothing about it any more.
+    let ended = l.ended.clone().unwrap();
+    assert_eq!(ended.record, l.seq);
+    assert_eq!(ended.spoke, [("kite".into(), "Polite.".into())]);
+    let bare = crate::life::bond::toward(&s, &l, &minds(), "kite", "reed");
+    assert_eq!(bare["spoke"], Value::Null);
+    let minds = minds().with("kite", |voice| {
+        voice.toward.get_mut("reed").unwrap().spoke = Some("Polite.".into());
+    });
     let meets = |why| {
         let later = Body::Tick(Tick {
             at: AT + HOUR,
@@ -411,9 +395,9 @@ fn each_goes_on_speaking_to_the_other_as_they_last_did() {
     // Both heard it, so in passing they speak to each other the same way.
     let mut passing = meets(Meaning::Everyday);
     let sheets = |s: &Setting, l: &Life| {
-        let run = ask(s, l, &due(s, l).unwrap(), &[]).unwrap().first;
+        let run = ask(s, l, &due(s, l).unwrap(), &minds).unwrap().first;
         let input: Value = serde_json::from_str(&run.input).unwrap();
-        [0, 1].map(|i| input["sheets"][i]["manner"].clone())
+        [0, 1].map(|i| input["sheets"][i]["spoke"].clone())
     };
     assert_eq!(sheets(&s, &passing), [json!("Polite."), Value::Null]);
     // It may hold either name, so it is given only while both know the other's.
@@ -437,7 +421,7 @@ fn each_goes_on_speaking_to_the_other_as_they_last_did() {
     let held = open(&s, &talk, AT + HOUR, &encounter(Meaning::Sought), &[]);
     push(&s, &mut talk, &Body::Open(held));
     for asked in [1, 1, 3] {
-        let runs = ask(&s, &talk, &due(&s, &talk).unwrap(), &[]).unwrap();
+        let runs = ask(&s, &talk, &due(&s, &talk).unwrap(), &minds).unwrap();
         assert_eq!(runs.iter().count(), asked);
         for run in runs.iter() {
             let input: Value = serde_json::from_str(&run.input).unwrap();
@@ -447,9 +431,14 @@ fn each_goes_on_speaking_to_the_other_as_they_last_did() {
             speak(&s, &mut talk, say("Again."));
         }
     }
-    // Records from before this field still read.
+    // Records from before this field still read, and so do those that had another name for it.
+    let named: Side = serde_json::from_value(
+        json!({"agent":"kite","manner":"Polite.","told":[],"heard":[],"matters":[]}),
+    )
+    .unwrap();
+    assert_eq!(named.spoke.as_deref(), Some("Polite."));
     let old = json!({"agent":"kite","felt":"Fine.","told":[],"heard":[],"shifts":[],"matters":[]});
-    assert_eq!(serde_json::from_value::<Side>(old).unwrap().manner, None);
+    assert_eq!(serde_json::from_value::<Side>(old).unwrap().spoke, None);
 }
 
 #[test]
@@ -801,7 +790,7 @@ fn what_is_left_of_a_talk_counts_as_if_nothing_else_was_said() {
 fn a_talk_is_not_over_once_each_has_said_their_piece() {
     let s = setting();
     let l = start(&s);
-    let run = *ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap().first;
+    let run = *ask(&s, &l, &due(&s, &l).unwrap(), &minds()).unwrap().first;
     let told = |part: &str| run.instructions.contains(part);
     assert!(!told("one short turn") && !told("when you have said what you wanted"));
     for part in [
@@ -822,7 +811,7 @@ fn a_talk_settles_what_it_can_and_ends_on_a_goodbye_of_both() {
     let mut s = setting();
     s.rules.turns = Rules::default().turns;
     let mut l = start(&s);
-    let run = *ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap().first;
+    let run = *ask(&s, &l, &due(&s, &l).unwrap(), &minds()).unwrap().first;
     for part in [
         "do it now instead of putting it off",
         "nothing you ask, offer or bring up in that turn will be worked out",
@@ -864,7 +853,7 @@ fn a_talk_starts_closing_late_however_short_it_may_be() {
         let mut l = start(&s);
         let mut closing = vec![];
         for n in 1..=turns {
-            let run = *ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap().first;
+            let run = *ask(&s, &l, &due(&s, &l).unwrap(), &minds()).unwrap().first;
             let input: Value = serde_json::from_str(&run.input).unwrap();
             if input["closing"] == true {
                 closing.push(n);
@@ -880,12 +869,12 @@ fn a_talk_starts_closing_late_however_short_it_may_be() {
 fn where_one_stands_with_the_other_is_theirs_to_show() {
     let s = setting();
     let l = start(&s);
-    let run = *ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap().first;
+    let run = *ask(&s, &l, &due(&s, &l).unwrap(), &minds()).unwrap().first;
     let input: Value = serde_json::from_str(&run.input).unwrap();
-    assert_eq!(input["toward"]["stance"], "Likes the calm.");
+    assert_eq!(input["toward"]["closeness"], "Likes the calm.");
     assert!(
         run.instructions
-            .contains("toward.stance is where you stand")
+            .contains("toward.closeness is where you stand")
     );
     // The other's view of them is not theirs to see.
     assert!(!run.input.contains("Trusts the eye"));
@@ -894,8 +883,8 @@ fn where_one_stands_with_the_other_is_theirs_to_show() {
 #[test]
 fn wants_are_optional_in_a_character_sheet() {
     let sheet = |more: Value| {
-        let mut sheet = json!({"id":"guard","name":"Guard","character":"Keeps the gate.",
-            "voice":"Curt.","home":"pier","wakes":480,"sleeps":1320});
+        let mut sheet =
+            json!({"id":"guard","name":"Guard","home":"pier","wakes":480,"sleeps":1320});
         sheet
             .as_object_mut()
             .unwrap()
@@ -916,7 +905,7 @@ fn even_the_highest_turn_limit_can_be_counted_down() {
     let mut s = setting();
     s.rules.turns = u32::MAX;
     let l = start(&s);
-    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
+    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &minds()).unwrap();
     let input: Value = serde_json::from_str(&runs.first.input).unwrap();
     assert_eq!(input["turns_left"], u32::MAX);
 }
@@ -1248,7 +1237,7 @@ fn consecutive_silences_close_without_inventing_a_scene() {
         push(&s, &mut l, &b);
     }
     let step = due(&s, &l).unwrap();
-    assert!(ask(&s, &l, &step, &[]).is_err());
+    assert!(ask(&s, &l, &step, &minds()).is_err());
     let Body::Close(c) = read(&s, &l, &step, &[]).unwrap() else {
         panic!()
     };
@@ -1273,7 +1262,7 @@ fn a_spoken_line_resets_silence_and_still_needs_three_accounts() {
     }
     assert_eq!(finish(&s, &l).ending, Ending::Silent);
     let step = due(&s, &l).unwrap();
-    assert_eq!(ask(&s, &l, &step, &[]).unwrap().iter().count(), 3);
+    assert_eq!(ask(&s, &l, &step, &minds()).unwrap().iter().count(), 3);
     assert!(read(&s, &l, &step, &[]).is_err());
 }
 
@@ -1286,7 +1275,7 @@ fn what_one_told_the_other_comes_back_only_in_their_next_talk() {
     let mut l = start(&s);
     speak(&s, &mut l, say("300 for the map."));
     speak(&s, &mut l, say("250 is my limit."));
-    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
+    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &minds()).unwrap();
     // A first talk is asked as it was, and residents settle things by offers, not by this.
     assert!(!runs.first.instructions.contains("terms") && !runs.first.input.contains("terms"));
     for (run, part) in [
@@ -1296,7 +1285,7 @@ fn what_one_told_the_other_comes_back_only_in_their_next_talk() {
         assert!(run.instructions.contains(part), "{part}");
     }
     let account =
-        |told: &str| json!({"manner":null,"told":[told],"heard":[],"matters":{"held":[],"new":[]}});
+        |told: &str| json!({"spoke":null,"told":[told],"heard":[],"matters":{"held":[],"new":[]}});
     let what = json!({"what":"Kite asked 300 and Reed offered 250."});
     let b = script(&s, &l, &[what, account(MINE), account(THEIRS)]).unwrap();
     push(&s, &mut l, &b);
@@ -1318,7 +1307,7 @@ fn what_one_told_the_other_comes_back_only_in_their_next_talk() {
         l
     };
     let turn = |l: &Life| {
-        let run = *ask(&s, l, &due(&s, l).unwrap(), &[]).unwrap().first;
+        let run = *ask(&s, l, &due(&s, l).unwrap(), &minds()).unwrap().first;
         let input: Value = serde_json::from_str(&run.input).unwrap();
         (run.instructions, input)
     };

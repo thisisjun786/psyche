@@ -28,7 +28,10 @@ fn wake_shows_local_context_and_held_plans() {
     assert_eq!(input["places"][0]["open"], json!([["09:00", "22:00"]]));
     assert_eq!(input["places"][0]["travel_minutes"], 20);
     assert_eq!(input["people"][0]["id"], "kite");
-    assert_eq!(input["people"][0]["toward"]["stance"], s.ties[0].stance);
+    assert_eq!(
+        input["people"][0]["toward"]["closeness"],
+        "Trusts the eye, not the promises."
+    );
     assert_eq!(input["unanswered"], json!(["promise#0"]));
     assert_eq!(input["plans"]["promise#0"]["state"], "held");
     assert_eq!(input["today"], json!([]));
@@ -61,7 +64,7 @@ fn each_run_sees_only_its_own_private_material() {
         assert_eq!(input["remembered"], json!(["Mine."]));
         assert_eq!(input["known"]["always"], json!(s.cast[3].knows));
         for secret in [
-            &s.cast[1].character,
+            "Draws coastal maps.",
             &s.cast[1].knows[0],
             "Other letter.",
             "Hidden.",
@@ -105,7 +108,7 @@ fn only_shown_posts_are_read_and_commentable() {
     let d = Day::new(&s, &life, &due).unwrap();
     let mut agenda = d.agenda();
     agenda.unread = vec![1, 3];
-    let mut input = d.morning(agenda, &[]);
+    let mut input = d.morning(agenda, &minds(), &[]);
     assert_eq!(
         input["posts"][0],
         json!({"seq":1,"author":"kite","text":"Post 1"})
@@ -215,7 +218,7 @@ fn promise() -> Setting {
 }
 
 fn answer(s: &Setting, l: &Life, d: &Due, v: Value) -> Result<Body, WorkerError> {
-    let runs = ask(s, l, d, &[])?;
+    let runs = ask(s, l, d, &minds())?;
     read(
         s,
         l,
@@ -228,16 +231,14 @@ fn answer(s: &Setting, l: &Life, d: &Due, v: Value) -> Result<Body, WorkerError>
 }
 
 fn request(s: &Setting, l: &Life, d: &Due) -> Box<Private> {
-    let runs = ask(
-        s,
-        l,
-        d,
-        &[
+    let minds = Minds {
+        remembered: vec![
             ("reed".into(), "Mine.".into()),
             ("kite".into(), "Hidden.".into()),
         ],
-    )
-    .unwrap();
+        ..minds()
+    };
+    let runs = ask(s, l, d, &minds).unwrap();
     assert_eq!(runs.iter().count(), 1);
     runs.first
 }

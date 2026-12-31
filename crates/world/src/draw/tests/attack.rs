@@ -29,10 +29,8 @@ fn on(seat: &Seat, plan: Vec<Activity>) -> World {
 fn someone(id: &str) -> Participant {
     Participant {
         agent_id: id.into(),
-        character: "Quiet.".into(),
         place: "blue table".into(),
         free: true,
-        stance: "calm".into(),
     }
 }
 fn day(
@@ -255,10 +253,12 @@ fn one_action_in_the_language_of_the_character_material() {
     let Activity::Meet(m) = &mut activities[1] else {
         panic!()
     };
-    m.participants[0].character = "조수의 높이를 꼼꼼하게 기록한다.".into();
-    m.participants[1].character = "해안선을 그리는 지도 제작자다.".into();
     m.topic = "번진 해도와 조수 기록을 비교한다.".into();
-    let w = on(&p.1, activities);
+    let voices = Told::new(&[
+        ("reed", "조수의 높이를 꼼꼼하게 기록한다."),
+        ("kite", "해안선을 그리는 지도 제작자다."),
+    ]);
+    let w = on(&p.1, activities).with_voices(voices);
     go(&p.1, &w, END, 0, &Json("{}".into())).unwrap();
     let Some(Todo::Ask(s, q)) = block(w.next(&owner(), END)).unwrap() else {
         panic!()

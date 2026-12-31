@@ -14,7 +14,7 @@ fn bedtime() -> Due {
 fn side(id: &str, told: &[&str]) -> Side {
     Side {
         agent: id.into(),
-        manner: None,
+        spoke: None,
         told: told.iter().map(|s| s.to_string()).collect(),
         heard: vec![],
         matters: vec![],
@@ -164,7 +164,7 @@ fn whoever_has_an_early_date_gets_up_in_time_to_be_there() {
 #[test]
 fn bedtime_preserves_only_what_the_speaker_told_others() {
     let s = setting();
-    let run = ask(&s, &events(&s), &bedtime(), &[]).unwrap().first;
+    let run = ask(&s, &events(&s), &bedtime(), &minds()).unwrap().first;
     let input: Value = parse(&run.input).unwrap();
     assert_eq!(
         input["told"],
@@ -179,7 +179,7 @@ fn bedtime_preserves_only_what_the_speaker_told_others() {
 #[test]
 fn bedtime_distinguishes_failed_visits_present_and_missed_people() {
     let s = setting();
-    let run = ask(&s, &events(&s), &bedtime(), &[]).unwrap().first;
+    let run = ask(&s, &events(&s), &bedtime(), &minds()).unwrap().first;
     let input: Value = parse(&run.input).unwrap();
     assert_eq!(input["ticks"][0]["result"], "closed");
     assert_eq!(
@@ -210,7 +210,7 @@ fn bedtime_shows_the_last_three_posts_of_ones_own() {
         };
         life.posts.insert(seq, post);
     }
-    let run = ask(&s, &life, &bedtime(), &[]).unwrap().first;
+    let run = ask(&s, &life, &bedtime(), &minds()).unwrap().first;
     let input: Value = parse(&run.input).unwrap();
     let post =
         |n: u64| json!({"at":format!("2026-03-02 Monday 01:0{n}"),"text":format!("Fog {n}.")});
@@ -220,7 +220,7 @@ fn bedtime_shows_the_last_three_posts_of_ones_own() {
 fn reflect(v: Value) -> Sleep {
     let s = setting();
     let l = events(&s);
-    let run = ask(&s, &l, &bedtime(), &[]).unwrap().first;
+    let run = ask(&s, &l, &bedtime(), &minds()).unwrap().first;
     let Body::Sleep(sleep) = read(
         &s,
         &l,
@@ -291,7 +291,7 @@ fn next_waking_sees_recent_activity() {
         day: 1,
         at: at(1, 7, 30),
     };
-    let input: Value = parse(&ask(&s, &l, &due, &[]).unwrap().first.input).unwrap();
+    let input: Value = parse(&ask(&s, &l, &due, &minds()).unwrap().first.input).unwrap();
     assert!(
         items(&input["known"], "recent")
             .iter()
@@ -304,7 +304,7 @@ fn next_waking_sees_recent_activity() {
 fn a_night_reports_what_happened_without_rating_a_relationship() {
     let s = setting();
     let life = events(&s);
-    let run = ask(&s, &life, &bedtime(), &[]).unwrap().first;
+    let run = ask(&s, &life, &bedtime(), &minds()).unwrap().first;
     let shape: Value = parse(&run.shape.schema.0).unwrap();
     assert!(shape["properties"].get("shifts").is_none());
     assert!(!run.instructions.contains("If a relationship shifted"));

@@ -57,10 +57,8 @@ impl Journal {
             name: "day".into(),
             agent: Participant {
                 agent_id: "kite".into(),
-                character: "Kite.".into(),
                 place: "pier".into(),
                 free: true,
-                stance: String::new(),
             },
             slots: (0..slots).rev().map(|i| At(START - i)).collect(),
             close: At(START + 9_000_000),

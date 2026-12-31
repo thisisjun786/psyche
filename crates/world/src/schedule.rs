@@ -7,13 +7,12 @@ use std::collections::BTreeSet;
 
 pub(crate) const DAY: u64 = 86_400_000;
 
+/// Where somebody is. Who they are comes through `Voices`.
 #[derive(Clone, Debug, Serialize)]
 pub struct Participant {
     pub agent_id: String,
-    pub character: String,
     pub place: String,
     pub free: bool,
-    pub stance: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -172,7 +171,7 @@ impl Schedule {
 }
 
 mod progress;
-pub(crate) use progress::Due;
+pub(crate) use progress::{Due, scene};
 impl Meeting {
     pub(crate) fn ids(&self) -> [&str; 2] {
         self.participants.each_ref().map(|p| p.agent_id.as_str())

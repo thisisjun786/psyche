@@ -5,8 +5,13 @@ mod history;
 pub(crate) mod memory;
 mod request;
 #[cfg(test)]
-mod tests;
-use crate::{Activity, Due, Memories, Phase, Schedule, Slot};
+pub(crate) mod tests;
+use crate::{
+    Activity, Due, Memories, Phase, Schedule, Slot,
+    context::{Brought, Keepsakes},
+    schedule,
+    voices::{Voice, Voices, Voicing},
+};
 use draft::{Beat, Entry, Exchange, parse};
 use psys_outlets::{At, BoxFuture, Json, Owner, commit::*, run::*};
 use serde_json::{Value, json};
@@ -17,7 +22,8 @@ pub struct World {
     seat: Arc<dyn Commit>,
     profile: CallProfile,
     meetings: Option<CallProfile>,
-    memories: Option<Arc<dyn Memories>>,
+    memories: Keepsakes,
+    voices: Voicing,
     // Advisory only. The seat owns the retry budget across restarts.
     copied: Mutex<Option<StepKey>>,
     shortened: Mutex<Option<(Step, Arc<Value>)>>,
@@ -43,7 +49,8 @@ impl World {
             extract: draw,
             shortened: Mutex::new(None),
             meetings: None,
-            memories: None,
+            memories: Keepsakes::default(),
+            voices: Voicing::default(),
             copied: Mutex::new(None),
         }
     }
@@ -61,45 +68,36 @@ impl World {
     }
     #[must_use]
     pub fn with_memories(mut self, memories: Arc<dyn Memories>) -> Self {
-        self.memories = Some(memories);
+        self.memories = Keepsakes::from(memories);
+        self
+    }
+    /// Who the people here are. Without it they have only their names.
+    #[must_use]
+    pub fn with_voices(mut self, voices: Arc<dyn Voices>) -> Self {
+        self.voices = Voicing::from(voices);
         self
     }
 
-    async fn remember(
-        &self,
-        step: &mut Step,
-        item: &Activity,
-        at: At,
-    ) -> Result<Value, WorkerError> {
+    async fn remember(&self, step: &mut Step, brought: Vec<Brought>) -> Result<Value, WorkerError> {
         let mut notes = Vec::new();
-        if let Some(memories) = &self.memories {
-            for agent in cast(item) {
-                let character = Owner::new(step.owner.product(), step.owner.person(), agent)
-                    .ok_or_else(|| WorkerError("invalid character".into()))?;
-                let mut f = memories.recall(&character, at);
-                let answer =
-                    std::future::poll_fn(|cx| std::task::Poll::Ready(f.as_mut().poll(cx))).await;
-                let std::task::Poll::Ready(Ok(Some(note))) = answer else {
-                    continue;
-                };
-                if !note.fits() || note.sources.iter().any(|s| step.basis.contains(s)) {
-                    continue;
+        for (agent, note) in brought {
+            if note.sources.iter().any(|s| step.basis.contains(s)) {
+                continue;
+            }
+            if self
+                .seat
+                .fallen(&note.sources)
+                .await
+                .map_err(|e| WorkerError(e.0))?
+                .is_empty()
+            {
+                let mut item = json!({"agent_id":agent,"detail":note.detail});
+                // Reading the answer takes these off the end of the basis again.
+                if note.sources.len() > 1 {
+                    item["sources"] = json!(note.sources.len());
                 }
-                if self
-                    .seat
-                    .fallen(&note.sources)
-                    .await
-                    .map_err(|e| WorkerError(e.0))?
-                    .is_empty()
-                {
-                    let mut item = json!({"agent_id":agent,"detail":note.detail});
-                    // Reading the answer takes these off the end of the basis again.
-                    if note.sources.len() > 1 {
-                        item["sources"] = json!(note.sources.len());
-                    }
-                    notes.push(item);
-                    step.basis.extend(note.sources);
-                }
+                notes.push(item);
+                step.basis.extend(note.sources);
             }
         }
         Ok(Value::Array(notes))
@@ -153,7 +151,10 @@ impl World {
             input["participants"] = json!(m.ids());
             return Ok(ready(step, slot.at, kind, input));
         }
-        input["remembers"] = self.remember(&mut step, item, slot.at).await?;
+        let scene = schedule::scene(slot, item);
+        introduce(&mut input, &self.voices.begin(&scene).await?);
+        let brought = self.memories.bring(&step.owner, &scene, slot.at).await?;
+        input["remembers"] = self.remember(&mut step, brought).await?;
         if self
             .copied
             .lock()
@@ -182,7 +183,11 @@ impl Worker for World {
             if owner != &self.schedule.owner {
                 return Err(WorkerError("wrong world owner".into()));
             }
-            match self.schedule.due(self.seat.as_ref(), now).await? {
+            let (due, ended) = self.schedule.due(self.seat.as_ref(), now).await?;
+            if let Some(ended) = &ended {
+                self.voices.end(ended).await?;
+            }
+            match due {
                 Some(due) => self.prepare(due).await.map(Some),
                 None => Ok(None),
             }
@@ -281,6 +286,27 @@ impl Worker for World {
             body: Json("{}".into()),
             made_from: vec![],
         }]
+    }
+}
+
+/// Adds to each person in a request how they are in this scene.
+fn introduce(input: &mut Value, voices: &[Voice]) {
+    let person = |person: &mut Value| {
+        let id = person["agent_id"].as_str();
+        if let Some(voice) = voices.iter().find(|v| Some(v.agent.as_str()) == id) {
+            person["perspective"] = json!(voice.perspective);
+            person["tone"] = json!(voice.tone);
+            person["toward"] = voice
+                .toward
+                .iter()
+                .map(|(to, how)| json!({"agent_id":to,"closeness":how.closeness,"spoke":how.spoke}))
+                .collect();
+        }
+    };
+    if let Some(people) = input.get_mut("participants").and_then(Value::as_array_mut) {
+        people.iter_mut().for_each(person);
+    } else if let Some(agent) = input.get_mut("agent") {
+        person(agent);
     }
 }
 

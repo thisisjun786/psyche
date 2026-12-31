@@ -3,13 +3,13 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 70 items — 대담 필요 0 · 겉핥기 0 · 구현 중 21 · 구현 전 8 · 검증됨 41
+- **Totals:** 70 items — 대담 필요 0 · 겉핥기 0 · 구현 중 22 · 구현 전 7 · 검증됨 41
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 0 | 8 | 7 | 15 | 30 |
+| P0 | 0 | 9 | 6 | 15 | 30 |
 | P1 | 0 | 11 | 0 | 26 | 37 |
 | P2 | 0 | 2 | 1 | 0 | 3 |
 
@@ -28,7 +28,7 @@
 
 호스트 층 피에리아에 있는 빈자리. 서비스가 자기 코어를 꽂아 쓰는 커넥터 규약과 안전 바닥선
 
-- **Live paths:** `crates/contract/`, `crates/outlets/`, `crates/permission/`, `crates/kit/`, `crates/second-core/`, `crates/psyche-system/`
+- **Live paths:** `crates/contract/`, `crates/outlets/`, `crates/permission/`, `crates/kit/`, `crates/backend/`, `crates/second-core/`, `crates/psyche-system/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -40,7 +40,7 @@
 | `core-slot/inter-app-handoff` | P2 | 대담 완료 | `in_progress` | Later | 프시케 앱 간 에이전트 작업 핸드오프 | 한 컴퓨터에서 문서 앱이 표 계산을 다른 앱에 맡긴다. 필요한 표와 작업 목표만 건네고 받는 앱의 사용자가 승인해 코어가 수락하면 결과와 근거를 돌려받는다. |
 | `core-slot/product-opt-in-approval` | P2 | 대담 완료 | `planned` | Later | 제품이 직접 켜는 외부 발송 승인 | 어떤 제품은 메시지를 보내기 전에 받는 사람을 꼭 확인하고 싶다. 그 제품에서만 확인을 켜며, 같은 엔진을 쓰는 코딩 작업은 멈추지 않는다. |
 | `core-slot/multi-server-control-plane` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 중앙 허브와 바깥으로 접속하는 워커 서버 | 노트북 한 대로 쓰다가 빌드 서버를 초대해 붙인다. 일하던 서버가 끊기면 다른 서버가 이어받고, 뒤늦게 돌아온 옛 결과는 정식 기록이 되지 않는다. |
-| `core-slot/shared-backend-primitives` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 공용 시계·메신저 계약·원격 승인 전달 | 아침 보고를 정해진 시각에 깨우고 메신저로 한 번만 보낸다. 다른 서버의 에이전트가 승인을 물으면 사람의 화면까지 전하고 답을 돌려준다. |
+| `core-slot/shared-backend-primitives` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공용 시계·메신저 계약·원격 승인 전달 | 아침 보고를 정해진 시각에 깨우고 메신저로 한 번만 보낸다. 다른 서버의 에이전트가 승인을 물으면 사람의 화면까지 전하고 답을 돌려준다. |
 | `core-slot/core-contract-five-parts` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 코어 계약 다섯 항목과 공용 부품 경계 | 코딩 도구를 만드는 사람이 규칙과 선호만 켜고 자문방 하나를 등록한다. 동반자 앱은 기분과 마을까지 켠다. 엔진 코드는 둘 다 같다. |
 
 ### 프시케 코어 (Psyche Core) — `module`

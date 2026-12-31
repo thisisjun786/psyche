@@ -5,6 +5,7 @@
 //! chat or topic has a worker with its own session and `psyche rpc` process,
 //! and an outbox that respects Telegram's limits.
 mod api;
+mod channel;
 mod chat;
 mod core;
 mod outbox;

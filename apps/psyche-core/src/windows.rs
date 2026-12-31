@@ -51,6 +51,19 @@ const KNOWN: &[(u64, &[&str])] = &[
     (CLAUDE_PLAN, &["claude-haiku-4-5"]),
 ];
 
+/// Known models of one provider, the latest first. Its plan may lack some.
+pub(crate) fn names(provider: Provider) -> impl Iterator<Item = &'static str> {
+    let (short, part): (&[&str], _) = match provider {
+        // The official client resolves these to the current models.
+        Provider::Claude => (&["opus", "sonnet", "haiku"], "claude-"),
+        Provider::ChatGpt | Provider::Codex => (&[], "gpt-"),
+        Provider::Grok | Provider::GrokDirect => (&[], "grok-"),
+    };
+    let known = KNOWN.iter().flat_map(|(_, names)| names.iter().rev());
+    let own = known.filter(move |name| name.starts_with(part));
+    short.iter().chain(own).copied()
+}
+
 /// Not every Claude plan includes the long window of the same model.
 const CLAUDE_PLAN: u64 = 200_000;
 

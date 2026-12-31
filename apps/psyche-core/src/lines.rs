@@ -403,6 +403,7 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
         | Event::ChildStarted { .. }
         | Event::ChildActivity { .. }
         | Event::ChildEnded { .. }
+        | Event::Models { .. }
         | Event::Debug { .. } => {}
         Event::Text { text, .. } => write_answer(out, text)?,
         Event::ToolStarted { call, tool, .. } => {

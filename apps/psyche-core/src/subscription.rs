@@ -74,6 +74,17 @@ const fn chat_model(provider: Provider) -> (&'static str, &'static str) {
 
 /// A sign-in that already exists on this computer. This opens no connection.
 fn found(lookup: impl Fn(&str) -> Result<Option<String>, String>) -> Option<Provider> {
+    signed_in(lookup).into_iter().next()
+}
+
+/// The client's folder when nothing else is chosen.
+pub(crate) fn usual(provider: Provider) -> Option<PathBuf> {
+    let home = variable(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    Some(folder(&home.ok()??)?.join(usual_folder(provider)?))
+}
+
+/// Every such sign-in, the preferred one first.
+pub(crate) fn signed_in(lookup: impl Fn(&str) -> Result<Option<String>, String>) -> Vec<Provider> {
     let ready = |provider, signed_in: fn(&Path) -> bool| {
         let settings = settings(provider, &lookup).ok()?;
         let home = lookup("HOME").ok().flatten();
@@ -87,7 +98,11 @@ fn found(lookup: impl Fn(&str) -> Result<Option<String>, String>) -> Option<Prov
             .then_some(provider)
     };
     // Direct requests need no other program, so ChatGPT comes first.
-    ready(Provider::ChatGpt, codex_usable).or_else(|| ready(Provider::Claude, claude_signed_in))
+    let both = [
+        ready(Provider::ChatGpt, codex_usable),
+        ready(Provider::Claude, claude_signed_in),
+    ];
+    both.into_iter().flatten().collect()
 }
 
 /// A damaged file is reported to someone who chose ChatGPT, but chooses nothing.

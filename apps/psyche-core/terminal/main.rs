@@ -11,6 +11,7 @@ mod files;
 mod markdown;
 mod menu;
 mod panel;
+mod picker;
 mod screen;
 mod session;
 mod sessions;
@@ -352,23 +353,24 @@ fn drive(
                         && key.code == event::KeyCode::Char('c')
                         && key.modifiers.contains(event::KeyModifiers::CONTROL) =>
                 {
-                    if let Some(request) = app.session.stop_or_close() {
+                    if let Some(request) = app.interrupt() {
                         send(input, request)?;
                     }
                     break;
                 }
                 // The divider moves whether or not a question holds the keys.
                 Input::Mouse(mouse) if held(mouse.kind) => {
-                    app.drag(
-                        mouse.kind,
-                        usize::from(mouse.column),
-                        usize::from(mouse.row),
-                    );
+                    let (column, row) = (usize::from(mouse.column), usize::from(mouse.row));
+                    let press = matches!(mouse.kind, MouseEventKind::Down(_));
+                    if !app.drag(mouse.kind, column, row) && press {
+                        app.click(column, row);
+                    }
                 }
                 _ if asking && !review_keys.accepts(read_at) => (),
                 Input::Mouse(mouse) => {
+                    let (column, row) = (usize::from(mouse.column), usize::from(mouse.row));
                     if let Some(up) = notch(mouse.kind) {
-                        app.wheel(usize::from(mouse.column), usize::from(mouse.row), up);
+                        app.wheel(column, row, up);
                     }
                 }
                 Input::Paste(text) => app.paste(&text),

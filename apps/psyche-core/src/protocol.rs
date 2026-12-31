@@ -185,6 +185,10 @@ pub enum Request {
     Debug {
         id: u64,
     },
+    /// The models that this conversation can change to.
+    Models {
+        id: u64,
+    },
     /// Show a temporary draft of one edit. Nothing is written or kept.
     Offer {
         id: u64,
@@ -275,6 +279,7 @@ impl Request {
             | Self::Stop { id, .. }
             | Self::Status { id }
             | Self::Debug { id }
+            | Self::Models { id }
             | Self::History { id }
             | Self::Forget { id, .. }
             | Self::Shorten { id, .. }
@@ -371,6 +376,7 @@ impl Request {
                 | Self::Contacts { .. }
                 | Self::Status { .. }
                 | Self::Debug { .. }
+                | Self::Models { .. }
                 | Self::History { .. }
                 | Self::Shorten { .. }
                 | Self::Compact { .. }
@@ -473,6 +479,46 @@ impl Tally {
             self.context = call;
         }
     }
+}
+
+/// How a route knows its models.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelSource {
+    /// The provider or its official client lists them for this account.
+    Listed,
+    /// Published names. This account may not have every one.
+    Known,
+    /// There is no list. Only configured names are here.
+    Unlisted,
+}
+
+/// One model of a route.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelView {
+    pub id: String,
+    /// The tokens the model can hold, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<u64>,
+    /// Effort levels not known to be refused. `default` always works.
+    pub efforts: Vec<String>,
+}
+
+/// One way to reach models. Only the active one answers this conversation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelRoute {
+    pub name: String,
+    /// Public account labels, where they say more than the name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<String>,
+    pub active: bool,
+    pub source: ModelSource,
+    /// The setting that starts a new session on a route that is not active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setting: Option<String>,
+    pub models: Vec<ModelView>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -702,6 +748,11 @@ pub enum Event {
         window: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tally: Option<Tally>,
+    },
+    /// The active route comes first. Only its models can answer here.
+    Models {
+        id: u64,
+        routes: Vec<ModelRoute>,
     },
     /// An engine that does not run here is absent.
     Debug {

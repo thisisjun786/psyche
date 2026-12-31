@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A single transport attempt. The runtime owns the retry budget and journal.
 mod anthropic;
+mod catalog;
 mod failure;
 mod probe;
 mod responses;
@@ -8,6 +9,7 @@ mod riya;
 mod sse;
 mod subscription;
 mod transport;
+pub use catalog::{Offered, codex_models};
 pub(crate) use failure::classify;
 use psys_outlets::usage::Measurement;
 use psys_types::{At, Format, Usage};

@@ -56,7 +56,8 @@ pub(crate) fn checked(command: &str) -> Option<String> {
             format!("; psyche_f=${{psyche_s[{at}]}}")
         };
         let one = match kind {
-            Stage::Answers => "1) ;; ",
+            // `xargs` turns the 1 of its program into 123.
+            Stage::Answers => "1|123) ;; ",
             Stage::Group => "1) psyche_n=1;; ",
             Stage::Work | Stage::Looks => "",
         };
@@ -169,17 +170,39 @@ fn push(stages: &mut [Vec<String>], word: &mut String) {
 
 /// The program of a stage without assignments and wrappers, and its arguments.
 fn program(stage: &[String]) -> (&str, &[String]) {
-    let leads = |word: &String| {
-        matches!(word.as_str(), "env" | "command" | "time" | "nice" | "sudo")
-            || word.split_once('=').is_some_and(|(name, _)| {
-                !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            })
+    let assigns = |word: &str| {
+        word.split_once('=').is_some_and(|(name, _)| {
+            !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
     };
-    let start = stage.iter().position(|word| !leads(word));
-    match stage[start.unwrap_or(stage.len())..].split_first() {
-        Some((name, args)) => (name.rsplit('/').next().unwrap_or(name), args),
-        None => ("", &[]),
+    let mut rest = stage;
+    while let Some((word, args)) = rest.split_first() {
+        let name = word.rsplit('/').next().unwrap_or(word);
+        rest = args;
+        if assigns(word) {
+            continue;
+        }
+        // The options that take the next word as their value.
+        let valued: &[&str] = match name {
+            "command" | "nohup" => &[],
+            "env" => &["-u", "--unset", "-C", "--chdir"],
+            "time" => &["-f", "--format", "-o", "--output"],
+            "nice" => &["-n", "--adjustment"],
+            "sudo" => &["-u", "--user", "-g", "--group", "-D", "--chdir"],
+            "timeout" => &["-k", "--kill-after", "-s", "--signal"],
+            "stdbuf" => &["-i", "-o", "-e", "--input", "--output", "--error"],
+            "xargs" => &["-I", "-n", "-P", "-L", "-d", "-s", "-a", "-E"],
+            _ => return (name, args),
+        };
+        while let Some((option, args)) = rest.split_first().filter(|(o, _)| o.starts_with('-')) {
+            let value = usize::from(valued.contains(&option.as_str()));
+            rest = args.get(value..).unwrap_or_default();
+        }
+        if name == "timeout" {
+            rest = rest.get(1..).unwrap_or_default();
+        }
     }
+    ("", &[])
 }
 
 fn kind(stage: &[String]) -> Stage {
@@ -322,6 +345,8 @@ mod tests {
             ("true || false | cat", 0),
             ("echo a | grep b | wc -l > /dev/null", 0),
             ("echo a | env LC_ALL=C /bin/grep b | cat", 0),
+            ("echo a | env -u LC_ALL grep b | cat", 0),
+            ("echo /dev/null | xargs -n 1 grep b | cat", 0),
             ("false | cat; true", 0),
             ("false | cat & wait", 0),
             ("if false | cat; then true; fi", 0),
@@ -345,10 +370,21 @@ mod tests {
             "git diff",
             "git -C sub diff",
             "git -c a.b=c --no-pager grep x",
+            "env -u LC_ALL -i A=b grep x",
+            "sudo -u me nice -n 5 /bin/grep x",
+            "timeout -k 5 30 git diff",
+            "xargs -0 -I {} grep x {}",
         ] {
             assert_eq!(kind(&words(text)), Stage::Answers, "{text}");
         }
-        for text in ["git push", "git -C diff push", "git -C sub commit"] {
+        for text in [
+            "git push",
+            "timeout 30 cargo test",
+            "xargs -n1 cargo test",
+            "env",
+            "git -C diff push",
+            "git -C sub commit",
+        ] {
             assert_eq!(kind(&words(text)), Stage::Work, "{text}");
         }
         for text in [

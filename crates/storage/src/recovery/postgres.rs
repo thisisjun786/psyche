@@ -169,7 +169,7 @@ impl Plan {
             "psyche_product.history",
             "psyche_product.access",
         ]);
-        // Every open can rebuild the recall view from the seat and the journal.
+        // Every engine can rebuild its projection from the seat and the journal.
         // A restored lease would hand out fencing numbers for a second time, so
         // the hub starts empty and its machines join again.
         for row in db
@@ -184,8 +184,8 @@ impl Plan {
                  AND d.objid=c.oid AND d.refclassid='pg_class'::regclass
                  AND d.refobjsubid>0 AND d.deptype IN ('a','i'))))
              AND n.nspname !~ '^pg_'
-             AND n.nspname NOT IN ('information_schema', 'psyche_recall', 'psyche_fleet')",
-                &[],
+             AND n.nspname NOT IN ('information_schema', 'psyche_fleet') AND n.nspname <> ALL($1::text[])",
+                &[&crate::schema::derived()],
             )
             .await?
         {
@@ -388,6 +388,8 @@ impl Plan {
                 .await?;
             }
         }
+        // A view of what this database held before must not outlive the import.
+        crate::schema::drop_projections(tx).await?;
         for t in &self.tables {
             t.import(tx, set).await?;
         }

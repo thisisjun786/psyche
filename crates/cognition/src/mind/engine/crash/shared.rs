@@ -44,7 +44,7 @@ pub(super) async fn run(mode: &str) {
     }
     let count: i64 = db
         .query_one(
-            "SELECT count(*) FROM psyche_recall.docs WHERE seq IS NOT NULL AND NOT fallen",
+            "SELECT count(*) FROM psyche_atropos.docs WHERE seq IS NOT NULL AND NOT fallen",
             &[],
         )
         .await

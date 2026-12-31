@@ -113,8 +113,8 @@ async fn peers_are_private_ordered_and_outside_search() {
     tx.batch_execute(&format!(
         "CREATE ROLE {role} NOSUPERUSER NOBYPASSRLS;
         GRANT {role} TO CURRENT_USER WITH SET TRUE;
-        GRANT USAGE ON SCHEMA psyche_recall TO {role};
-        GRANT SELECT, UPDATE ON psyche_recall.peer_entries TO {role};
+        GRANT USAGE ON SCHEMA psyche_atropos TO {role};
+        GRANT SELECT, UPDATE ON psyche_atropos.peer_entries TO {role};
         SET LOCAL ROLE {role}"
     ))
     .await
@@ -122,7 +122,7 @@ async fn peers_are_private_ordered_and_outside_search() {
     let forced: bool = tx
         .query_one(
             "SELECT relrowsecurity AND relforcerowsecurity
-             FROM pg_class WHERE oid='psyche_recall.peer_entries'::regclass",
+             FROM pg_class WHERE oid='psyche_atropos.peer_entries'::regclass",
             &[],
         )
         .await
@@ -131,28 +131,28 @@ async fn peers_are_private_ordered_and_outside_search() {
     assert!(forced);
     for (settings, count) in [
         ("", 0),
-        (r#"SET LOCAL psyche_recall.owner='["p","peers","a"]'"#, 0),
-        ("SET LOCAL psyche_recall.observer='b'", 0),
-        ("SET LOCAL psyche_recall.observer='a'", 5),
-        ("SET LOCAL psyche_recall.owner=''", 0),
+        (r#"SET LOCAL psyche_atropos.owner='["p","peers","a"]'"#, 0),
+        ("SET LOCAL psyche_atropos.observer='b'", 0),
+        ("SET LOCAL psyche_atropos.observer='a'", 5),
+        ("SET LOCAL psyche_atropos.owner=''", 0),
     ] {
         if !settings.is_empty() {
             tx.batch_execute(settings).await.unwrap();
         }
         assert_eq!(
-            tx.query("SELECT seq FROM psyche_recall.peer_entries", &[])
+            tx.query("SELECT seq FROM psyche_atropos.peer_entries", &[])
                 .await
                 .unwrap()
                 .len(),
             count
         );
     }
-    tx.batch_execute(r#"SET LOCAL psyche_recall.owner='["p","peers","a"]'"#)
+    tx.batch_execute(r#"SET LOCAL psyche_atropos.owner='["p","peers","a"]'"#)
         .await
         .unwrap();
     let denied = tx
         .execute(
-            r#"UPDATE psyche_recall.peer_entries
+            r#"UPDATE psyche_atropos.peer_entries
                SET owner='["p","elsewhere","a"]',seq=20 WHERE seq=5"#,
             &[],
         )

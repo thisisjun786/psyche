@@ -89,7 +89,7 @@ async fn check<S: Commit + 'static>(
     );
     let mut upto = view.mark(&owner).await.unwrap();
     let db = pool.get().await.unwrap();
-    let indexed = "SELECT EXISTS (SELECT FROM psyche_recall.docs
+    let indexed = "SELECT EXISTS (SELECT FROM psyche_atropos.docs
         WHERE seq IS NOT NULL AND $1 = ANY(names) AND words @@ plainto_tsquery('simple',$1))";
     assert!(
         db.query_one(indexed, &[&JOINT])
@@ -144,7 +144,7 @@ async fn check<S: Commit + 'static>(
     let mut found = false;
     // Whole rows include tsvectors, name arrays and any future derived columns.
     let tables = "SELECT format('%I.%I',schemaname,tablename)
-        FROM pg_catalog.pg_tables WHERE schemaname='psyche_recall'";
+        FROM pg_catalog.pg_tables WHERE schemaname='psyche_atropos'";
     for table in db.query(tables, &[]).await.unwrap() {
         let name: String = table.get(0);
         let sql = format!(

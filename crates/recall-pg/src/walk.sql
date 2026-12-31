@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 WITH RECURSIVE active AS NOT MATERIALIZED (
-    SELECT subj,obj,kind FROM psyche_recall.relations
-    WHERE owner=$1 AND ref NOT IN (SELECT psyche_recall.restricted($1,true)) AND fiction=$8 AND known<=$2 AND (replaced_at IS NULL OR replaced_at>$2)
+    SELECT subj,obj,kind FROM psyche_atropos.relations
+    WHERE owner=$1 AND ref NOT IN (SELECT psyche_atropos.restricted($1,true)) AND fiction=$8 AND known<=$2 AND (replaced_at IS NULL OR replaced_at>$2)
       AND (starts IS NULL OR starts<=$4) AND (ends IS NULL OR ends>$4)
 ), walk(side,e,d) AS (
     SELECT side,e,0 FROM (VALUES (0,$6::text COLLATE "C"),(1,$7::text COLLATE "C")) seed(side,e)

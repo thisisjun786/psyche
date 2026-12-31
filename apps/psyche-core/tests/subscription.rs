@@ -377,7 +377,7 @@ fn accounts_added_by_login_rotate_without_a_setting_and_leave_by_logout() {
     let shown = ask(&["accounts"]);
     assert!(shown.contains("claude  work  limit reached"), "{shown}");
     assert!(
-        shown.contains("claude  home  ready; pinned; number 2 in order\n"),
+        shown.contains("claude  home  ready; active; pinned; number 2 in order\n"),
         "{shown}"
     );
     ask(&["accounts", "unpin", "claude"]);

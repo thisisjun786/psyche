@@ -55,8 +55,10 @@ Without gateway settings, Psyche uses the ChatGPT or Claude sign-in it finds on
 this computer, ChatGPT first. A new conversation passes over one whose accounts
 are all known to be at their limit, and `/new` looks again. An earlier
 conversation keeps its provider, and a model you chose stays with the provider
-that has it. `PSYCHE_GATEWAY` picks one, and `PSYCHE_MODEL`
-replaces the model. For a compatible external gateway, set `ICARUS_BASE_URL`,
+that has it. `psyche accounts` lists every sign-in it finds, and `/model`
+[moves a conversation](../../model-gateway/README.md#change-the-provider-in-a-conversation)
+between them. `PSYCHE_GATEWAY` keeps to one, and `PSYCHE_MODEL` replaces the
+model. For a compatible external gateway, set `ICARUS_BASE_URL`,
 `ICARUS_API_KEY`, `PSYCHE_MODEL` and a [request format](#model-settings).
 Missing required settings cause exit 3. For the built-in gateway, see
 [RIYA](../../model-gateway/README.md). `psyche --version` works without
@@ -1821,7 +1823,7 @@ unknown ID exits 3. Run `psyche models fetch` again after a change. The typed
 judgment route takes the place of the local reranker when it is configured.
 
 With the file seat, the index is built in memory each time a session opens.
-With `PSYCHE_SEAT_POSTGRES`, it stays in the `psyche_recall` schema of that
+With `PSYCHE_SEAT_POSTGRES`, it stays in the `psyche_atropos` schema of that
 database, and a session adds only what is new. Opening embeds earlier conversations for up to 10 seconds.
 The background worker does the rest, and words find those memories until then.
 `--wait-engines` removes the limit. `PSYCHE_MIND=off` uses neither model.
@@ -1840,7 +1842,7 @@ and says so on stderr, in these cases:
 
 - The extension or the index is not available.
 - The database already holds vectors of another size. To change the size, close
-  all sessions and drop the `psyche_recall` schema. The next open builds it again.
+  all sessions and drop the `psyche_atropos` schema. The next open builds it again.
 - Another open session uses the index with another model.
 
 Forgetting a message erases it from this index before Psyche confirms the

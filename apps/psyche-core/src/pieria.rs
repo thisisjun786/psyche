@@ -262,7 +262,18 @@ impl Product {
         let version = env!("CARGO_PKG_VERSION").parse().expect("Cargo version");
         let contract =
             Contract::for_startup(folder, &version).map_err(|error| config(&error.to_string()))?;
+        // Nothing here assembles these yet. Ignoring them would start another Core
+        // than the one declared.
+        if contract.core.is_some() {
+            return Err(config("Psyche Core does not run a `core` declaration yet"));
+        }
         for agent in &contract.agents {
+            if !agent.personality.is_empty() || !agent.preferences.is_empty() {
+                let id = &agent.id;
+                return Err(config(&format!(
+                    "Psyche Core does not use the personality or preferences of {id} yet"
+                )));
+            }
             check_names(agent, &contract.mcp_servers)?;
         }
         let selected = env::var_os("PSYCHE_AGENT");
@@ -641,6 +652,34 @@ mod tests {
 
     fn companion() -> Product {
         Product::from(None, Preset::Companion).unwrap()
+    }
+
+    #[test]
+    fn a_declaration_nothing_assembles_yet_is_refused_and_not_ignored() {
+        let version = env!("CARGO_PKG_VERSION");
+        let head = format!("format: unstable-1\nname: harbor\nmade_for: {version}\n");
+        let core = "core: {engines: {required: [atropos]}}\n";
+        for (product, agent, named) in [
+            (core, "", Some("`core`")),
+            ("", "personality: Careful\n", Some("personality")),
+            ("", "preferences: {tests: few}\n", Some("preferences")),
+            ("", "", None),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir(dir.path().join("agents")).unwrap();
+            std::fs::write(dir.path().join("product.yaml"), format!("{head}{product}")).unwrap();
+            let agent = format!("name: Mara\n{agent}");
+            std::fs::write(dir.path().join("agents/mara.yaml"), agent).unwrap();
+            let refusal = Product::from(Some(dir.path().into()), Preset::Companion).err();
+            let refusal = refusal.map(|error| error.1);
+            match named {
+                Some(named) => {
+                    let refusal = refusal.unwrap();
+                    assert!(refusal.contains(named), "{refusal}");
+                }
+                None => assert_eq!(refusal, None),
+            }
+        }
     }
 
     async fn opening(options: &Options, folder: &str) -> Instructions {

@@ -6,7 +6,7 @@ The storage engine owns every PostgreSQL table of an installation: its migration
 
 ## Contents
 
-- `migrations/`: the tables of the [seat](migrations/seat), of [recall](migrations/recall) and of the [hub's ledger](migrations/fleet), the withdrawal walk (`withdraw.sql`) and the search terms of a memory (`memory_terms.sql`).
+- `migrations/`: the tables of the [seat](migrations/seat), the views of Atropos ([recall](migrations/recall)), [Lachesis](migrations/lachesis) and [Clotho](migrations/clotho), the [hub's ledger](migrations/fleet), the withdrawal walk (`withdraw.sql`) and the search terms of a memory (`memory_terms.sql`).
 - `src/schema.rs`: the one place that installs those tables, on a new database or from any earlier version. `PostgresSeat` and `PgView` call it when they open.
 - `src/products.rs`: [tables that a product registers](#product-owned-postgresql-schemas).
 - `src/recovery/`: [backup, restore and upgrade rehearsal](#recovering-a-postgresql-installation).
@@ -19,6 +19,21 @@ The storage engine owns every PostgreSQL table of an installation: its migration
 - `postgres/server/`: build and test of the PostgreSQL that comes with storage, for a product that does not connect to one already running ([README](postgres/server/README.md)).
 - `postgres/initdb/`: first-start script of that original store, which creates its roles and extensions.
 - `postgres/renames.tsv`: map of renamed store objects, from before `0206` and later, to their current names.
+
+## One ledger and three views
+
+`psyche_seat` is the only original. Each agent engine rebuilds one schema from it:
+
+| Engine | Schema | Opened by |
+| --- | --- | --- |
+| Atropos | `psyche_atropos`, before migration 013 `psyche_recall` | `psys_recall_pg::PgView` |
+| Lachesis | `psyche_lachesis` | `psys_seat_pg::PgProjection` |
+| Clotho | `psyche_clotho` | `psys_seat_pg::PgProjection` |
+
+`PROJECTIONS` in `src/schema.rs` lists them. A backup leaves them out, a restore
+drops them and the next opening builds them again. Add a view there first.
+[`check_projections.py`](../../scripts/ci/check_projections.py) fails when the SQL
+of one engine names the schema of another.
 
 ## Product-owned PostgreSQL schemas
 
@@ -112,7 +127,7 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
    Use Original for independent records such as world events. Register only
    canonical tables. Rebuild disposable recall projections from the restored
    records. Never reuse a projection from the previous database.
-   A backup ignores the `psyche_recall` schema, and clearing a copy drops it.
+   A backup ignores the [three views](#one-ledger-and-three-views), and clearing a copy drops them.
    It ignores `psyche_fleet` too. The hub starts empty after a restore, and its
    computers join again.
    Install the complete plan with `plan.protect_copies(&mut db).await?`
@@ -222,6 +237,7 @@ agents. Run synchronous Git work on a blocking worker.
 - `python3 scripts/ci/check_migration_numbers.py --base origin/main`
 - `python3 scripts/ci/check_migration_data.py --base origin/main`
 - `python3 scripts/ci/check_domain_boundaries.py`
+- `python3 scripts/ci/check_projections.py`
 
 For live recovery tests use a disposable PostgreSQL with pgvector and database
 creation rights. Set `PSYCHE_RECOVERY_TEST_URL` to its connection string and run

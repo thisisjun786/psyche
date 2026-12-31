@@ -6,7 +6,7 @@ are those in [the recall folder](../storage/migrations/recall).
 
 Pass a `deadpool_postgres::Pool` and the embedding dimension to
 `PgView::new(pool, dims).await`. Use one embedding model per database.
-The first connection needs permission to create the `psyche_recall` schema
+The first connection needs permission to create the `psyche_atropos` schema
 and the `vector` extension in `public` if absent. An existing installation
 can be in another schema. The connection needs usage on that schema.
 Later opens reject a different dimension once the database holds a vector.
@@ -31,6 +31,10 @@ Migration 011 checks existing and incoming documents. Search accepts original
 lines and the six claim kinds. Hypotheses and methods stay in the commit seat.
 Withdrawn documents retain only an empty body after scrubbing. Separate
 journal markers retain a numeric revision to prevent stale replays.
+
+Migration 013 renames the schema from `psyche_recall` to `psyche_atropos` and
+keeps every row. If an older program has since built `psyche_recall` again, the
+next opening drops it.
 
 Migration 012 keeps peer entries outside search. The pool role should be a
 non-superuser without `BYPASSRLS`. Forced row security uses the authenticated
@@ -58,7 +62,7 @@ seat before showing evidence to a model.
 
 The engine supplies deltas from `Commit::read` and `fallen_since`. `PgView`
 never queries the commit seat. For a complete rebuild, stop view
-clients, drop only `psyche_recall`, reopen the pool and replay the journal
+clients, drop only `psyche_atropos`, reopen the pool and replay the journal
 and seat. Leave the shared extension installed.
 
 ## Durable memories in the seat database

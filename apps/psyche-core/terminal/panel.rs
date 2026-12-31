@@ -71,10 +71,13 @@ fn about(s: &Session, folder: &str, files: &Files, cols: usize) -> Vec<Line> {
         rows.push(pair("Branch", &text(branch), cols));
     }
     let model = s.model.as_deref().unwrap_or("pending");
-    let effort = s.effort.as_deref().filter(|effort| *effort != "default");
-    let effort = effort.map_or_else(String::new, |effort| format!("  {effort} effort"));
-    let model = text(model).with(Ink::Muted, effort);
-    rows.push(pair("Model", &model, cols));
+    rows.push(pair("Model", &text(model), cols));
+    let effort = s.effort.as_deref().unwrap_or("default");
+    rows.push(pair("Effort", &text(effort), cols));
+    if let Some(provider) = &s.provider {
+        let name = text(psys::protocol::provider_title(provider));
+        rows.push(pair("Provider", &name, cols));
+    }
     if s.planning {
         let mode = Line::new(Ink::Mark, "PLAN").with(Ink::Muted, "  reads and lookups only");
         rows.push(pair("Mode", &mode, cols));

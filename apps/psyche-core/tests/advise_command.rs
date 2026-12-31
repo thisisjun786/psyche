@@ -222,6 +222,12 @@ fn a_question_with_one_view_is_declined_and_a_switch_closes_the_room() {
     let one = json!({"id":"move","question":"Go?","evidence":[{"id":"contract","text":FEE}]});
     assert!(ask(one.clone(), "on").contains("same evidence. Ask one model instead"));
     assert!(ask(one.clone(), "off").contains("switched off"));
+    // Neither could be named to `advise forget`.
+    for id in ["", "-move"] {
+        let mut unnamed = one.clone();
+        unnamed["id"] = json!(id);
+        assert!(ask(unnamed, "on").contains("cannot be empty or start with a dash"));
+    }
     let mut wrong = one;
     wrong["evidence"][0]["to"] = json!(["nobody"]);
     assert!(ask(wrong, "on").contains("invalid question"));
@@ -321,4 +327,10 @@ fn a_case_in_which_one_side_costs_far_more_is_shown_but_not_counted() {
         (&json!(0), &json!(0))
     );
     assert_eq!(sum["alone"]["missed"], 0);
+    assert_eq!(sum["alone"]["tokens"], 0);
+    // What the whole run cost is told apart from what counts.
+    assert_eq!(
+        (&sum["spent"]["calls"], &sum["spent"]["tokens"]),
+        (&json!(4), &json!(1200))
+    );
 }

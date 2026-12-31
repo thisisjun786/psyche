@@ -1160,8 +1160,8 @@ answer for as long as another call brings it closer to the cost of the room. Cos
 where the provider reports it and tokens otherwise. Each line shows for both sides the
 missed conditions, the points without a found quote and what was spent.
 `alone_cost_share` is the cost of the single model as a share of the room's. From 0.8
-to 1.25 the case is `comparable`. The last line adds up the results of those cases
-only. `--max-calls` counts every call that is sent, retries included. The three
+to 1.25 the case is `comparable`. The last line adds up the results and costs of those cases
+only, with the cost of the whole run in `spent`. `--max-calls` counts every call that is sent, retries included. The three
 bundled [cases](evaluation/advisory/cases.json) are a pilot for the runner and no
 basis for a verdict. Nothing of a comparison is kept.
 

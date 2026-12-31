@@ -446,6 +446,7 @@ fn emit(out: &mut impl Write, value: &Value) -> Result<(), Failure> {
 /// Every case through the room and then past one model at the same cost. Only cases in which
 /// both really cost about the same count in the last line.
 async fn pair(desk: &mut Desk, cases: &[Question], out: &mut impl Write) -> Result<Exit, Failure> {
+    let start = desk.used();
     let mut comparable = 0;
     let mut expected = 0;
     let mut sums = [(Spent::default(), 0, 0, 0); 2];
@@ -467,9 +468,9 @@ async fn pair(desk: &mut Desk, cases: &[Question], out: &mut impl Write) -> Resu
         let sides = [("room", room, cost), ("alone", by_itself, spent)];
         for ((name, advice, spent), sum) in sides.into_iter().zip(&mut sums) {
             let score = score(&case.expect, advice.as_ref());
-            sum.0.calls += spent.calls;
-            sum.0.tokens += spent.tokens;
             if same {
+                sum.0.calls += spent.calls;
+                sum.0.tokens += spent.tokens;
                 sum.1 += score.missed.len();
                 sum.2 += score.ungrounded;
                 sum.3 += usize::from(advice.is_none());
@@ -488,7 +489,7 @@ async fn pair(desk: &mut Desk, cases: &[Question], out: &mut impl Write) -> Resu
     emit(
         out,
         &json!({"cases":cases.len(),"comparable":comparable,"expected":expected,"model":desk.profile.model,
-            "effort":desk.profile.effort,"room":sum(sums[0]),"alone":sum(sums[1])}),
+            "effort":desk.profile.effort,"spent":between(start, desk.used()),"room":sum(sums[0]),"alone":sum(sums[1])}),
     )?;
     Ok(Exit::Success)
 }
@@ -531,8 +532,9 @@ pub fn execute(
     }
 
     // `advise forget` takes the printed name, and there it would look like an option.
-    if questions.iter().any(|q| q.id.starts_with('-')) {
-        let why = "invalid question: an id cannot start with a dash";
+    let unnamed = |q: &Question| q.id.trim().is_empty() || q.id.starts_with('-');
+    if questions.iter().any(unnamed) {
+        let why = "invalid question: an id cannot be empty or start with a dash";
         return Err(Failure::new(Exit::Usage, why));
     }
     // The room would find its earlier answer and pay nothing for it.

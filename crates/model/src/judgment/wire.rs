@@ -5,6 +5,8 @@
 mod openai;
 mod system_one;
 
+pub(super) use system_one::picture;
+
 use psys_outlets::judgment::*;
 use psys_types::Usage;
 use serde_json::Value;
@@ -94,6 +96,7 @@ pub(super) fn encode(
     protocol: DecisionProtocol,
     model: &str,
     questions: &[JudgmentQuestion],
+    pictures: &[&str],
 ) -> Result<Encoded, Unsent> {
     // Bound the inputs before cloning them for the shared validator.
     let size: usize = questions
@@ -127,7 +130,7 @@ pub(super) fn encode(
     }
     let mut body = Body::new(MAX_PICTURE_BYTES);
     let picture = match protocol {
-        DecisionProtocol::SystemOne => system_one::encode(model, questions, &mut body)?,
+        DecisionProtocol::SystemOne => system_one::encode(model, questions, pictures, &mut body)?,
         DecisionProtocol::OpenAi => {
             openai::encode(model, questions, &mut body)?;
             false
@@ -144,7 +147,7 @@ pub(super) fn encode(
 
 /// Whether `actual` can be the answer to a request for `requested`. A provider
 /// may resolve a name to one of its versions, never to another model.
-pub(super) fn same_model(requested: &str, actual: &str) -> bool {
+pub(crate) fn same_model(requested: &str, actual: &str) -> bool {
     let family = requested.strip_suffix("-latest").unwrap_or(requested);
     let Some(rest) = actual.strip_prefix(family) else {
         return false;
@@ -232,6 +235,9 @@ fn only_a_version_of_the_same_model_may_answer() {
     for (requested, actual) in [
         ("Clef", "Clef"),
         ("jev-latest", "jev-1.16.0"),
+        ("jev-1.16.0", "jev-1.16.0"),
+        ("gemini-decision-2", "gemini-decision-2"),
+        ("whiskers-latest", "whiskers-1.0.0"),
         ("gpt-6-luna", "gpt-6-luna-2026-11-02"),
         ("pplx-decider-flash", "pplx-decider-flash-v1.3"),
     ] {
@@ -244,6 +250,7 @@ fn only_a_version_of_the_same_model_may_answer() {
         ("gpt-6-luna", "gpt-6"),
         ("Clef", "clef"),
         ("jev-1.16.0", "jev-1.17.0"),
+        ("jev-1.16.0", "gemini-decision-2"),
     ] {
         assert!(!same_model(requested, actual), "{requested} {actual}");
     }

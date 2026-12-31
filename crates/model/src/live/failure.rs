@@ -42,7 +42,7 @@ pub(super) fn http_failure(status: u16, body: &Value, retry: Option<&str>) -> Ht
         .pointer("/response/error")
         .or_else(|| body.get("error"))
         .unwrap_or(body);
-    let throttled = [&error["code"], &error["type"], &body["code"]]
+    let throttled = [error, &error["code"], &error["type"], &body["code"]]
         .into_iter()
         .filter_map(Value::as_str)
         .any(|code| {
@@ -73,17 +73,18 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
     // An event name alone is not a provider error. Flat error events can
     // still carry their own code or message without a nested error object.
     if status == 200
+        && !error.is_string()
         && matches!(kind, "" | "error" | "response.failed")
         && !error["code"].is_string()
         && !error["message"].is_string()
     {
         return malformed();
     }
-    let code = error["code"].as_str().unwrap_or(kind);
-    let message = error["message"]
-        .as_str()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
+    // Some gateways name the error directly and put its message beside it.
+    let flat = error.as_str();
+    let code = flat.or_else(|| error["code"].as_str()).unwrap_or(kind);
+    let message = flat.map_or(&error["message"], |_| &body["message"]);
+    let message = message.as_str().unwrap_or_default().to_ascii_lowercase();
     // A gateway may wrap account failures in invalid_request_error or HTTP 503.
     // They must never spend a private worker's per-source refusal budget.
     if matches!(status, 401 | 403)
@@ -262,6 +263,21 @@ mod tests {
                 ModelError::Fatal(_)
             ));
         }
+        // The same two diagnoses from a gateway with flat errors.
+        assert_eq!(
+            classify(
+                400,
+                &json!({"error":"invalid_request","message":"prompt is too long"}),
+                None
+            ),
+            ModelError::TooLong
+        );
+        assert_eq!(
+            classify(400, &json!({"error":"rate_limit_exceeded"}), Some("2")),
+            ModelError::Later {
+                after_ms: Some(2000)
+            }
+        );
         assert_eq!(
             classify(429, &Value::Null, Some("12")),
             ModelError::Later {

@@ -2130,6 +2130,7 @@ name = "psys"
 version = "0.0.1-alpha.1"
 dependencies = [
  "base16ct",
+ "base64 0.23.1",
  "crossterm",
  "deadpool-postgres",
  "psys-backend",
@@ -2483,6 +2484,7 @@ dependencies = [
 name = "psys-tools"
 version = "0.0.1-alpha.1"
 dependencies = [
+ "httpdate",
  "jsonschema",
  "libc",
  "psys-outlets",

@@ -128,6 +128,8 @@ impl Drop for Attempt {
 pub(crate) struct Reply {
     pub status: u16,
     pub retry: Option<String>,
+    /// The longest wait that any header names.
+    pub wait: Option<std::time::Duration>,
     /// The provider's name for this request.
     pub id: Option<String>,
     pub bytes: Vec<u8>,
@@ -166,6 +168,7 @@ pub(crate) async fn fetch(request: RequestBuilder, limit: usize) -> Result<Reply
     let mut reply = Reply {
         status: response.status().as_u16(),
         retry: header(RETRY_AFTER.as_str()),
+        wait: crate::stencil::wait(response.headers()),
         id,
         bytes: Vec::new(),
     };

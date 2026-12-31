@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Stencil Cloud, the service behind an OMP Pass. It is an accessory: every
+//! part of it has an ordinary path that takes over when the key, the allowance
+//! or the service is gone. The host decides whether to use it at all.
+use crate::{
+    Clock, Connection, Gateway,
+    judgment::{FailoverJudge, same_model},
+    lanes::{Route, Settings, Spotlight, address, secret},
+};
+use psys_outlets::{
+    PortError, judgment::JudgmentProvider, model::ModelError, receipt::Receipts,
+    retry::longest_wait, thinking::Protocol, usage::Measurement,
+};
+use reqwest::header::{ACCEPT, HeaderMap, HeaderValue, USER_AGENT};
+use serde_json::Value;
+use std::{
+    env,
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, SystemTime},
+};
+use tokio::time::Instant;
+
+pub const ORIGIN: &str = "https://cloud.stencil.so";
+/// Typed decisions about text and ordinary pictures.
+pub const JEV: &str = "jev-1.16.0";
+/// Typed decisions about long text and any other picture.
+pub const GEMINI_DECISION: &str = "gemini-decision-2";
+/// Scores the lines of a long text.
+pub const WHISKERS: &str = "whiskers-1.0.0";
+/// The writing models of the pass.
+pub const CHAT_MODELS: [&str; 3] = [
+    "deepseek/deepseek-v4.1-flash",
+    "zai/glm-5.4",
+    "meta/muse-glimmer-1.5",
+];
+/// The label of the key in receipts.
+const ACCOUNT: &str = "stencil";
+const INVALID: &str = "Invalid Stencil Cloud configuration";
+
+const MINUTE: Duration = Duration::from_secs(60);
+const CLOSED: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// One pass. It has no `Debug`, because it holds the key.
+#[derive(Clone)]
+pub struct Cloud {
+    origin: String,
+    spotlight: Option<String>,
+    key: String,
+}
+
+impl Cloud {
+    /// The key itself, a `RIYA_FILE:` or a `RIYA_KEYCHAIN:` reference, which is
+    /// read here once.
+    ///
+    /// # Errors
+    /// Fails if the key cannot be read.
+    pub fn new(key: &str) -> Result<Self, PortError> {
+        Ok(Self {
+            origin: ORIGIN.into(),
+            spotlight: None,
+            key: secret(key)?,
+        })
+    }
+
+    /// Use another server, with or without a final `/v1`.
+    ///
+    /// # Errors
+    /// Fails if a key must not be sent to this address.
+    pub fn at(mut self, origin: &str) -> Result<Self, PortError> {
+        let origin = origin.trim_end_matches('/');
+        let origin = origin.strip_suffix("/v1").unwrap_or(origin);
+        address(origin).ok_or_else(|| PortError(INVALID.into()))?;
+        self.origin = origin.trim_end_matches('/').into();
+        Ok(self)
+    }
+
+    /// Use another full address for Spotlight only.
+    ///
+    /// # Errors
+    /// Fails if a key must not be sent to this address.
+    pub fn spotlight_at(mut self, url: &str) -> Result<Self, PortError> {
+        address(url).ok_or_else(|| PortError(INVALID.into()))?;
+        self.spotlight = Some(url.into());
+        Ok(self)
+    }
+
+    /// Read `STENCIL_API_KEY`, `STENCIL_CLOUD_URL` and `STENCIL_SPOTLIGHT_URL`.
+    /// Without a key there is no pass.
+    ///
+    /// # Errors
+    /// Fails if a setting is invalid. The error names no value.
+    pub fn from_env() -> Result<Option<Self>, PortError> {
+        Self::from_settings(|name| env::var(name).ok())
+    }
+
+    fn from_settings(read: impl Fn(&str) -> Option<String>) -> Result<Option<Self>, PortError> {
+        let setting = |name| {
+            let value: Option<String> = read(name);
+            value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
+        };
+        let Some(key) = setting("STENCIL_API_KEY") else {
+            return Ok(None);
+        };
+        let mut cloud = Self::new(&key)?;
+        if let Some(origin) = setting("STENCIL_CLOUD_URL") {
+            cloud = cloud.at(&origin)?;
+        }
+        if let Some(url) = setting("STENCIL_SPOTLIGHT_URL") {
+            cloud = cloud.spotlight_at(&url)?;
+        }
+        Ok(Some(cloud))
+    }
+
+    /// The key itself, for a host that has to mask it.
+    #[must_use]
+    pub fn hidden(&self) -> &str {
+        &self.key
+    }
+
+    /// Ask the pass first and `usual` whenever it gives no answer.
+    ///
+    /// # Errors
+    /// Fails if the addresses do not work with this key.
+    pub fn judge(&self, usual: Arc<dyn JudgmentProvider>) -> Result<FailoverJudge, PortError> {
+        let url = format!("{}/v1/systemone", self.origin);
+        FailoverJudge::new(&url, &self.key, usual).map_err(|why| PortError(why.into()))
+    }
+
+    /// Every send leaves one receipt in the rerank lane.
+    ///
+    /// # Errors
+    /// Fails if the address does not work with this key.
+    pub fn spotlight(
+        &self,
+        clock: Arc<dyn Clock>,
+        receipts: Receipts,
+    ) -> Result<Spotlight, PortError> {
+        let own = format!("{}/v1/spotlight", self.origin);
+        let settings = Settings {
+            url: self.spotlight.clone().unwrap_or(own),
+            key: Some(self.key.clone()),
+            account: ACCOUNT.into(),
+            model: WHISKERS.into(),
+        };
+        Ok(Spotlight::new(Route::open(&settings, clock, receipts)?))
+    }
+
+    /// Open Chat Completions for the [`CHAT_MODELS`]. It is an ordinary
+    /// `Gateway`, so the core still chooses what answers after a failure.
+    ///
+    /// # Errors
+    /// Fails if the address does not work with this key.
+    pub fn chat(
+        &self,
+        affinity: String,
+        clock: Arc<dyn Clock>,
+        emit: impl Fn(Measurement) + Send + Sync + 'static,
+    ) -> Result<Gateway, ModelError> {
+        let connection = Connection {
+            protocol: Protocol::Chat,
+            url: self.origin.clone(),
+            key: self.key.clone(),
+            account: ACCOUNT.into(),
+        };
+        Gateway::open_stencil(&connection, affinity, clock, emit)
+    }
+}
+
+/// The service blocks a request that does not name its client.
+pub(crate) fn headers(accept: &'static str) -> HeaderMap {
+    let client = format!(
+        "psyche/{} ({}-{})",
+        env!("CARGO_PKG_VERSION"),
+        env::consts::OS,
+        env::consts::ARCH
+    );
+    let client = HeaderValue::from_str(&client).expect("a version and two plain names");
+    let mut headers = HeaderMap::new();
+    headers.insert(ACCEPT, HeaderValue::from_static(accept));
+    headers.insert(USER_AGENT, client.clone());
+    headers.insert("x-stencil-client", client);
+    headers
+}
+
+/// The longest wait that a reply asks for.
+pub(crate) fn wait(headers: &HeaderMap) -> Option<Duration> {
+    longest_wait(
+        |name| headers.get(name)?.to_str().ok(),
+        |date| httpdate::parse_http_date(date).ok(),
+        SystemTime::now(),
+    )
+}
+
+/// Whether `answered` names the model that was asked for.
+pub(crate) fn answers_for(requested: &str, answered: &str) -> bool {
+    let short = requested.rsplit('/').next().unwrap_or(requested);
+    same_model(requested, answered) || same_model(short, answered)
+}
+
+/// The status that fits an error best. An error is an object with a type and a
+/// message or a bare name beside its message, and its status can be vague.
+pub(crate) fn meaning(status: u16, body: &[u8]) -> u16 {
+    if (200..300).contains(&status) || matches!(status, 401..=404 | 429) {
+        return status;
+    }
+    let body: Value = serde_json::from_slice(body).unwrap_or_default();
+    let error = &body["error"];
+    let kind = [error, &error["type"], &error["code"]]
+        .into_iter()
+        .find_map(Value::as_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let names = |parts: &[&str]| parts.iter().any(|part| kind.contains(part));
+    if names(&["credit", "quota", "billing", "payment"]) {
+        402
+    } else if names(&["rate_limit", "too_many_requests"]) {
+        429
+    } else if names(&["authentication", "unauthorized", "api_key"]) {
+        401
+    } else if names(&["permission", "forbidden"]) {
+        403
+    } else {
+        status
+    }
+}
+
+/// When a route may be asked again. Clones share it.
+#[derive(Clone, Default)]
+pub(crate) struct Rest(Arc<Mutex<Option<Instant>>>);
+
+impl Rest {
+    pub fn resting(&self) -> bool {
+        let until = *self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        until.is_some_and(|until| Instant::now() < until)
+    }
+
+    /// Stay away after a failure. No status means that no answer arrived.
+    pub fn after(&self, status: Option<u16>, wait: Option<Duration>) {
+        let pause = match status {
+            // Another request can be fine.
+            Some(400 | 413 | 415 | 422) => return,
+            // Only the owner of the key can change this.
+            Some(401 | 403 | 404) => wait.unwrap_or_default().max(CLOSED),
+            _ => wait.unwrap_or(MINUTE),
+        };
+        let until = Instant::now() + pause;
+        let mut rest = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        *rest = (*rest).max(Some(until));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pass_needs_a_key_and_a_safe_address() {
+        let read = |settings: &[(&str, &str)]| {
+            Cloud::from_settings(|name| {
+                let found = settings.iter().find(|(key, _)| *key == name);
+                found.map(|(_, value)| (*value).to_owned())
+            })
+        };
+        let key = ("STENCIL_API_KEY", "pass-secret");
+        assert!(read(&[]).unwrap().is_none());
+        assert!(read(&[("STENCIL_API_KEY", " ")]).unwrap().is_none());
+        assert_eq!(read(&[key]).unwrap().unwrap().origin, ORIGIN);
+        for origin in [
+            "https://eu.stencil.example/v1/",
+            "https://eu.stencil.example/",
+        ] {
+            let cloud = read(&[key, ("STENCIL_CLOUD_URL", origin)]).unwrap();
+            assert_eq!(cloud.unwrap().origin, "https://eu.stencil.example");
+        }
+        for bad in [
+            ("STENCIL_CLOUD_URL", "http://stencil.example"),
+            ("STENCIL_SPOTLIGHT_URL", "ftp://stencil.example"),
+            ("STENCIL_API_KEY", "two words"),
+        ] {
+            let error = read(&[bad, key]).err().unwrap();
+            assert!(!error.0.contains(bad.1), "{}", error.0);
+        }
+    }
+
+    #[test]
+    fn both_forms_of_an_error_mean_the_same() {
+        for body in [
+            r#"{"error":{"type":"insufficient_credits","message":"m"}}"#,
+            r#"{"error":"insufficient_credits","message":"m"}"#,
+        ] {
+            assert_eq!(meaning(400, body.as_bytes()), 402);
+            assert_eq!(meaning(429, body.as_bytes()), 429);
+        }
+        assert_eq!(meaning(400, br#"{"error":"rate_limited"}"#), 429);
+        assert_eq!(
+            meaning(422, br#"{"error":{"type":"invalid_request"}}"#),
+            422
+        );
+        assert_eq!(meaning(500, b"<html>"), 500);
+    }
+
+    #[test]
+    fn a_model_may_answer_without_its_makers_name() {
+        for name in ["zai/glm-5.4", "glm-5.4", "glm-5.4-20261130"] {
+            assert!(answers_for("zai/glm-5.4", name), "{name}");
+        }
+        for name in ["glm-5.4-air", "glm-5", "other/glm-5.4", ""] {
+            assert!(!answers_for("zai/glm-5.4", name), "{name}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_key_rests_for_hours_and_a_bad_request_not_at_all() {
+        let second = Duration::from_secs(1);
+        for (status, wait, pause) in [
+            (Some(422), Some(MINUTE), Duration::ZERO),
+            (Some(403), Some(second), CLOSED),
+            (Some(429), Some(7 * second), 7 * second),
+            (Some(402), None, MINUTE),
+            (None, None, MINUTE),
+        ] {
+            let rest = Rest::default();
+            rest.after(status, wait);
+            assert_eq!(rest.resting(), !pause.is_zero(), "{status:?}");
+            // A shorter wait later does not shorten a longer one.
+            if !pause.is_zero() {
+                rest.after(Some(429), Some(Duration::ZERO));
+                tokio::time::advance(pause - Duration::from_millis(1)).await;
+                assert!(rest.resting(), "{status:?}");
+                tokio::time::advance(Duration::from_millis(1)).await;
+            }
+            assert!(!rest.resting(), "{status:?}");
+        }
+    }
+}

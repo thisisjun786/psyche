@@ -78,6 +78,8 @@ pub(super) struct Riya {
     pub emit: Option<Arc<dyn Fn(RiyaReceipt) + Send + Sync>>,
     /// Whether xAI's variations of Chat Completions apply.
     pub grok: bool,
+    /// Whether Stencil Cloud's names of models apply.
+    pub stencil: bool,
 }
 
 impl Riya {
@@ -94,6 +96,7 @@ impl Riya {
             provider: format!("riya-{}", base16ct::lower::encode_string(&route)),
             emit: None,
             grok: false,
+            stencil: false,
         }
     }
 }
@@ -196,6 +199,7 @@ impl<'a> SendGuard<'a> {
         });
         let same = match event["model"].as_str() {
             Some(name) if billing.route.grok => same_model(&self.model, name),
+            Some(name) if billing.route.stencil => crate::stencil::answers_for(&self.model, name),
             Some(name) => name == self.model,
             None => event["model"].is_null(),
         };

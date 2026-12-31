@@ -46,6 +46,7 @@ sha2 = "0.11"
 tempfile = "3"
 
 psys-method.workspace = true
+psys-backend.workspace = true
 psys-kit.workspace = true
 psys-model.workspace = true
 psys-model-relay.workspace = true

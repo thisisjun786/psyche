@@ -160,12 +160,16 @@ impl Chat {
                 }));
             }
             let mut ids = BTreeSet::new();
-            for call in self.calls.drain(..) {
+            for mut call in self.calls.drain(..) {
                 if call.id.trim().is_empty()
                     || call.tool.trim().is_empty()
                     || !ids.insert(call.id.clone())
                 {
                     return Err(malformed());
+                }
+                // A call without arguments can stream only empty fragments.
+                if call.arguments.trim().is_empty() {
+                    call.arguments = "{}".into();
                 }
                 validate_arguments(&call.arguments)?;
                 pieces.push(Piece::Block(Block::Call {

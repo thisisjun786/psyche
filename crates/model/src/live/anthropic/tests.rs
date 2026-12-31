@@ -77,6 +77,37 @@ fn calls_wait_for_message_stop_and_keep_argument_bytes() {
 }
 
 #[test]
+fn a_call_with_only_blank_fragments_keeps_its_initial_arguments() {
+    for (initial, fragments) in [
+        ("{}", &[""][..]),
+        ("{}", &["", ""]),
+        ("{}", &[" ", "\n"]),
+        (r#"{"path":"."}"#, &[""]),
+    ] {
+        let mut a = started();
+        let call = CALL.replace(r#""input":{}"#, &format!(r#""input":{initial}"#));
+        a.event(&call).unwrap();
+        for text in fragments {
+            fragment(&mut a, text);
+        }
+        a.event(CLOSE).unwrap();
+        a.event(CALLS).unwrap();
+        assert_eq!(
+            a.event(STOP).unwrap(),
+            [
+                Piece::Block(Block::Call {
+                    item_id: None,
+                    id: "a".into(),
+                    tool: "lookup".into(),
+                    args: Json(initial.into()),
+                }),
+                Piece::End(Stop::Calls),
+            ]
+        );
+    }
+}
+
+#[test]
 fn signed_and_redacted_blocks_keep_order_and_configured_model() {
     let mut a = started();
     for raw in [
@@ -135,7 +166,7 @@ fn refusal_and_cutoff_discard_truncated_calls() {
 
 #[test]
 fn invalid_arguments_or_bad_sequence_cannot_commit_calls() {
-    for args in ["", "[1]", "{", "{}{}"] {
+    for args in ["[1]", "{", "{}{}", r#"{"path":"#] {
         let mut a = started();
         a.event(CALL).unwrap();
         fragment(&mut a, args);

@@ -190,6 +190,11 @@ fn program(stage: &[String]) -> (&str, &[String]) {
             }
             continue;
         }
+        // `command -v x` looks a program up instead of running it.
+        let looks = |arg: &String| arg.starts_with("-v") || arg.starts_with("-V");
+        if name == "command" && args.first().is_some_and(looks) {
+            return ("which", args);
+        }
         // The options that take the next word as their value.
         let valued: &[&str] = match name {
             "command" | "nohup" => &[],
@@ -215,11 +220,22 @@ fn program(stage: &[String]) -> (&str, &[String]) {
 
 fn kind(stage: &[String]) -> Stage {
     let (name, args) = program(stage);
+    let has = |any: &[&str]| args.iter().any(|arg| any.contains(&arg.as_str()));
     match name {
         "grep" | "egrep" | "fgrep" | "zgrep" | "rg" | "ag" | "ack" | "diff" | "cmp" | "comm"
-        | "test" | "[" | "[[" | "expr" | "pgrep" | "which" | "type" => Stage::Answers,
+        | "test" | "[" | "[[" | "expr" | "pgrep" | "pidof" | "which" | "type" | "hash" => {
+            Stage::Answers
+        }
+        // Asking for a setting, a service or a package that is not there.
+        "getent" | "whereis" | "locate" | "dpkg-query" => Stage::Looks,
+        "systemctl" if has(&["status", "is-active", "is-enabled", "is-failed"]) => Stage::Looks,
+        "dpkg" if has(&["-s", "-l", "-L", "-S"]) => Stage::Looks,
+        "rpm" if args.first().is_some_and(|arg| arg.starts_with("-q")) => Stage::Looks,
         "git" => match git_verb(args) {
-            Some("grep" | "diff") => Stage::Answers,
+            Some(
+                "grep" | "diff" | "diff-index" | "diff-files" | "diff-tree" | "config" | "show-ref"
+                | "check-ignore" | "merge-base" | "ls-files" | "ls-remote",
+            ) => Stage::Answers,
             _ => Stage::Work,
         },
         "cat" | "ls" | "find" | "fd" | "du" | "df" | "ps" | "stat" | "file" | "head" | "tail"
@@ -357,6 +373,8 @@ mod tests {
             ("echo a | env -u LC_ALL grep b | cat", 0),
             ("echo /dev/null | xargs -n 1 grep b | cat", 0),
             ("echo a | 2>/dev/null grep b | cat", 0),
+            ("command -v no-such-program | cat", 0),
+            ("type no-such-program 2>/dev/null | cat", 0),
             ("echo a | 2> /dev/null LC_ALL=C grep b | cat", 0),
             ("false | cat; true", 0),
             ("false | cat & wait", 0),
@@ -382,6 +400,9 @@ mod tests {
             "git -C sub diff",
             "git -c a.b=c --no-pager grep x",
             "env -u LC_ALL -i A=b grep x",
+            "command -v cargo",
+            "sudo command -V cargo",
+            "git config --get user.name",
             "sudo -u me nice -n 5 /bin/grep x",
             "timeout -k 5 30 git diff",
             "xargs -0 -I {} grep x {}",
@@ -390,6 +411,10 @@ mod tests {
         }
         for text in [
             "git push",
+            "systemctl restart x",
+            "dpkg -i x.deb",
+            "command cargo test",
+            "command cargo test",
             "timeout 30 cargo test",
             "xargs -n1 cargo test",
             "env",

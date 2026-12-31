@@ -9,8 +9,10 @@ The [assembly kit](../../crates/kit/README.md) supplies the privacy exclusions, 
 supervision and withdrawal, so another core can use them too.
 This directory holds the commands, the terminal, T3 and the presets.
 
-Icarus runs the session. The `--engines` option selects Pieria (instructions),
-Moirai (memory) and Cradle (daily life). The [module map](../../docs/development/modules.md)
+Icarus runs the session. The `--engines` option selects Lachesis (instructions),
+Atropos (memory) and Clotho (daily life). Until the [v1.1 rename](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names) lands,
+commands, settings and screens call them `Pieria`, `Moirai` and `Cradle`, in lower case
+where you type them. The [module map](../../docs/development/modules.md)
 also covers Mnemosyne (storage), Larnax (methods) and RIYA (the model gateway).
 See the [licence](../../LICENSE).
 From the repository root, use the pinned Rust toolchain to install and
@@ -262,7 +264,7 @@ so they share conversations and memories. The village of `psyche world` belongs
 to the companion.
 A saved conversation keeps its opening instructions. Start a fresh one to
 apply a new voice or setting. `PSYCHE_WORLD=off` also stops the optional
-Cradle simulation on resume.
+Clotho simulation on resume.
 
 An agent that does several kinds of work lists them under
 [`kits`](../../crates/contract/README.md#kits-for-an-agent-that-does-several-things).
@@ -294,8 +296,10 @@ The model finds these tools with `find_tools`, which starts or contacts the
 servers without a question. It uses them through `call_tool`, and Psyche asks
 before each call, also when coding work runs freely. For one command, allow a
 tool ahead with `--allow github__get_issue`. If a server is missing, the
-conversation goes on without it. Child sessions, plan mode and the T3 bridge do not
-call these tools. A saved conversation keeps the tools it opened with, so start a
+conversation goes on without it. Tools that change nothing can be listed, as in
+`"read_only": ["get_issue"]`. Psyche then runs them without a question and in plan
+mode. What a server says about its own tools is not taken for this. Child sessions
+and the T3 bridge do not call these tools. A saved conversation keeps the tools it opened with, so start a
 fresh one after adding the first server.
 
 ## First conversation with the live runtime
@@ -472,8 +476,8 @@ call you want to change:
 | `organize` | Comparing and reflecting on memories | `low` | 32768 |
 | `dreamer` | Observations about people | `high` | 32768 |
 | `reaction` | Choosing a public phrase | `high` | 32768 |
-| `world` | Cradle simulation | `low` | 32768 |
-| `world_meeting` | Held meetings in Cradle | as `world` | as `world` |
+| `world` | Clotho simulation | `low` | 32768 |
+| `world_meeting` | Held meetings in Clotho | as `world` | as `world` |
 
 On the direct ChatGPT subscription, `gpt-6.2-sol` uses `low` for extraction
 when thinking is unset. Explicit `off` and `minimal` are rejected before
@@ -558,9 +562,9 @@ To enable typed judgments in the CLI, set `PSYCHE_JUDGMENT_URL` and
 Without them nothing is sent and the existing order stands. An invalid
 setting stops the start. With the route set:
 
-- With the default Mind engine, Moirai asks four questions about each recalled
+- With the default Mind engine, Atropos asks four questions about each recalled
   passage and reorders them. It removes nothing.
-- Pieria asks it before a check-in or draft and about a repeated correction, as
+- Lachesis asks it before a check-in or draft and about a repeated correction, as
   described below. A direct question goes straight to the writing model.
 - Judgment calls share the token, cost and call limits above, but not the
   retry limit. A deferred, late or uncertain answer leaves the turn
@@ -606,9 +610,9 @@ reopening, until it is changed or withdrawn. If two disagree, the later one wins
 The wording stays the same from message to message, and the fixed instructions
 never change. While corrections are on, openings from the `moirai` engine leave out the requests
 that Psyche keeps this way, so none reaches the model twice there, and one that you
-withdraw does not come back. Moirai still keeps the original words, and a question
+withdraw does not come back. Atropos still keeps the original words, and a question
 about them can recall them. A standing request made while corrections were off, or
-one that Psyche did not recognize as lasting, stays in Moirai's openings.
+one that Psyche did not recognize as lasting, stays in Atropos's openings.
 Once a correction is proposed as a rule, the judge also checks whether it fits
 other cases and agrees with the other corrections. `/rules` shows the result. It
 approves nothing. All of this happens after a turn, and no message waits for it.
@@ -784,7 +788,10 @@ and `PSYCHE_CODE_MODE=off` always turns it off.
 
 A program gets no further permission. Each of its calls follows the rules above, and
 one that would ask you is refused, so the model has to make it directly. Plan mode
-still allows only reads.
+still allows only reads. A program can use the tools of
+[external servers](#external-tool-servers) that you allowed with `--allow` or listed
+in `read_only`. It can keep small values for the next program until the session
+closes, and `/forget` also removes those made from the forgotten message.
 
 ### Sign-ins from a conversation
 
@@ -914,7 +921,7 @@ keep the real result. Astra did not show this in our checks.
 
 ## Engines and memory
 
-Pieria and Moirai are on by default. Use `PSYCHE_ENGINES` to select a
+Lachesis and Atropos are on by default. Use `PSYCHE_ENGINES` to select a
 comma-separated list or `none`. The `--engines` option takes precedence
 in chat and run.
 
@@ -925,10 +932,10 @@ psyche run --engines pieria,moirai --wait-engines "What kind of summaries do I p
 psyche cache
 ```
 
-Pieria supplies the default instructions. Moirai adds relevant private
+Lachesis supplies the default instructions. Atropos adds relevant private
 notes when it hears a message. Its `remember` and `correct` tools ask
 for permission and save before reporting success. A session keeps the
-instructions and tools it opened with. Turning off Moirai prevents new
+instructions and tools it opened with. Turning off Atropos prevents new
 memory actions even when those tools remain in the recorded list.
 
 Memory has two layers and needs no setup. Your habits, preferences and
@@ -945,7 +952,7 @@ number”, “Forget the file note.txt” or “Forget what I told you about the
 audition”. You can also use `/history` in chat and then `/forget 17`.
 See [what withdrawal covers](#what-withdrawal-covers).
 
-Moirai can also read completed conversations in the selected sessions
+Atropos can also read completed conversations in the selected sessions
 directory in the background. This can include earlier runs made with
 engines off. Use a separate `--sessions DIR` to keep experiments apart.
 By default `run` cancels pending work once the answer is recorded.
@@ -963,7 +970,7 @@ outward action must be checked before it can run again.
 
 ### Checking the project between turns
 
-In a coding session Cradle adapts to the project instead of simulating a
+In a coding session Clotho adapts to the project instead of simulating a
 world. When a turn ends and again when your next words arrive, it takes one
 short look at the working folder. If something changed in between, the model
 gets a brief private note: the branch, an unfinished merge or rebase, conflicts,
@@ -988,7 +995,7 @@ session with an active world never has it.
 
 ### Simulating a world
 
-The optional Cradle simulation is off by default. Select `--engines pieria,moirai,cradle` to
+The optional Clotho simulation is off by default. Select `--engines pieria,moirai,cradle` to
 include it. It stays idle without a plan. For a meeting, put a JSON
 array like this in `$PSYCHE_HOME/cradle.json`. The examples use dates in
 2030. Before trying them, replace `at` or the first `slots` value with
@@ -996,7 +1003,7 @@ the current Unix time in milliseconds. In a macOS or Linux shell, run
 `echo $(( $(date +%s) * 1000 ))` and copy the number into the JSON.
 For `close`, add 3600000 to that number for one hour later. Keep the
 chosen times stable across restarts. Future slots wait until they are
-due. Cradle can close work a day or more overdue as a gap.
+due. Clotho can close work a day or more overdue as a gap.
 
 ```json
 [
@@ -1020,7 +1027,7 @@ be strictly earlier than `close`. All times are Unix milliseconds.
 ]
 ```
 
-A missing or repeated day name stops startup when Cradle is enabled.
+A missing or repeated day name stops startup when Clotho is enabled.
 Correct the plan before resuming.
 
 Use an object instead of an array for characters who choose their own
@@ -1053,7 +1060,7 @@ goals and ordinary circumstances there and only what must stay hidden in
 others can see of their day, but a character with no `secrets` may mention it
 in a talk. An `outside` character has no day of their own. Another program
 speaks for them, as described below. Keep the file unchanged once the first
-day has begun. A name or place that does not exist prevents startup with Cradle enabled.
+day has begun. A name or place that does not exist prevents startup with Clotho enabled.
 
 To connect the village to a conversation, include the agent you talk to
 in `cast`. The built-in agent uses the ID `core`. For example, change Ari's
@@ -1072,7 +1079,7 @@ to resume. A failed or timed-out startup stops the run.
 
 Each arrival records whether the speaker was an active village resident.
 Only exchanges marked throughout count as visits. Older unmarked exchanges
-and those with Cradle off cannot start or extend a visit or keep someone
+and those with Clotho off cannot start or extend a visit or keep someone
 out of a meeting after a restart. Existing events stay on the ledger.
 Work and memory still see the ordinary conversation. The village
 receives only a stable identifier and the first end time.
@@ -1080,7 +1087,7 @@ Copied ends never count twice. Exchanges less than 30 minutes
 apart form one visit, recorded on the next wake after 30 quiet minutes.
 Only the current process can signal an ongoing conversation.
 
-With Moirai enabled, the agent also brings along what you told it about
+With Atropos enabled, the agent also brings along what you told it about
 yourself, such as habits, tastes and circumstances. Up to 512 bytes of the
 latest whole statements go into its own requests in the village, and it can
 act on them there. No other character receives them, and an answer that copies
@@ -1094,8 +1101,8 @@ ledger. `psyche world` does the same and follows `PSYCHE_ENGINES` and
 The world owner keeps confirmed events separately from conversation history.
 With [peer observations](../../crates/cognition/src/mind/engine/README.md)
 enabled, a trusted launcher can pair an original reaction with a meeting
-the agent witnessed. Only the shared account goes to Moirai for private
-interpretation. This still works with Cradle off. It never changes the
+the agent witnessed. Only the shared account goes to Atropos for private
+interpretation. This still works with Clotho off. It never changes the
 meeting or grants permission to act.
 
 ### Moving the world without a conversation
@@ -1134,7 +1141,7 @@ as gone.
 What the two agree on, promise or only offer in plain words is recorded when the
 talk ends, with who said it. The resident brings it to the next visit.
 
-`--world-at UNIX_MS` on `chat` and `run` starts Cradle's clock at that time.
+`--world-at UNIX_MS` on `chat` and `run` starts Clotho's clock at that time.
 It runs on from there, and nothing else sees it. Pass it again when you
 reopen a simulated world.
 
@@ -1251,9 +1258,9 @@ retained SHA-256 head) with `PSYCHE_SEAT_POSTGRES`. See the
 | Running turn | The next request of the turn, also after a restart, omits the message. Other messages added to the turn still arrive. | [`forget.rs`](../../crates/runtime/src/live/forget.rs) | `forgetting_mid_turn_then_restarting_leaves_no_trace`, `forgetting_unread_words_keeps_the_next_boundary_message` |
 | Child session | A child whose task came from the message sends no further request with it. Other children keep their task. | [`forget.rs`](../../crates/runtime/src/live/forget.rs) | `a_running_child_loses_its_task_only_with_the_source_of_that_task` |
 | Engine records | The commit seat clears dependent bodies. A later independent correction survives. | [`withdraw.sql`](../../crates/storage/migrations/withdraw.sql), [file seat](../../crates/runtime/src/drive/seat/mod.rs) | `withdrawal_erases_only_the_root_and_descendants`, `immediate_correction_outlives_its_withdrawn_line` |
-| Search and vectors | Moirai fences stale views and erases their copies on synchronization. A rebuilt view does not bring them back. Mnemosyne deletes registered product projections in the withdrawal transaction. | [view](../../crates/recall-pg/src/write.rs), [`copies.rs`](../../crates/storage/src/recovery/copies.rs) | `stale_recall_is_blocked_then_every_copy_is_erased`, `replay_restores_history_and_withdrawals_without_crossing_owners`, `forgetting_mid_turn_then_restarting_leaves_no_trace` |
+| Search and vectors | Atropos fences stale views and erases their copies on synchronization. A rebuilt view does not bring them back. Mnemosyne deletes registered product projections in the withdrawal transaction. | [view](../../crates/recall-pg/src/write.rs), [`copies.rs`](../../crates/storage/src/recovery/copies.rs) | `stale_recall_is_blocked_then_every_copy_is_erased`, `replay_restores_history_and_withdrawals_without_crossing_owners`, `forgetting_mid_turn_then_restarting_leaves_no_trace` |
 | Permissions | Icarus keeps the decision as given. | [`erase.rs`](../../crates/record/src/erase.rs) | `old_snapshot_cannot_revive_a_withdrawn_message` |
-| Original World events | Cradle keeps the event and its history, also through restore. | [world](../../crates/world/README.md) | `a_committed_event_stays_when_its_outside_source_is_withdrawn`, `old_snapshot_cannot_revive_a_withdrawn_message` |
+| Original World events | Clotho keeps the event and its history, also through restore. | [world](../../crates/world/README.md) | `a_committed_event_stays_when_its_outside_source_is_withdrawn`, `old_snapshot_cannot_revive_a_withdrawn_message` |
 | Work receipts | The seat retains completion identities so completed work cannot run twice. | [`withdraw.sql`](../../crates/storage/migrations/withdraw.sql), [file seat](../../crates/runtime/src/drive/seat/mod.rs) | `commit_first_withdraws_only_the_dependent_record`, `withdrawal_of_basis_after_commit_preserves_independent_records` |
 
 If the store refuses or ends during a withdrawal, Core reports it as
@@ -1648,7 +1655,7 @@ failure once. Keep credentials out of commands and reports.
 The [four original cases](evaluation/cases.rs) cover Korean correction twins,
 a LongMemEval-style update and a LoCoMo-style recurring activity. They are
 smoke checks, not results on the public datasets. Both arms reopen identical
-Moirai histories. The baseline reads standing facts at opening. The candidate
+Atropos histories. The baseline reads standing facts at opening. The candidate
 retrieves by question. Both receive the same peer card and memory byte limit.
 The first call derives findings with source IDs. The second uses those findings
 to answer and propose actions. A temporary local sandbox saves the plan and
@@ -1706,13 +1713,13 @@ order. Model answers and elapsed time can vary.
 - Speaker-only ranks speaker sessions by topic overlap and repeated interests.
 - Fusion-only fuses word overlap, corpus co-occurrence similarity, links
   through names and dates by reciprocal rank.
-- Moirai stores each history with the engine Core ships, including its own
+- Atropos stores each history with the engine Core ships, including its own
   extraction by the live model, before any question exists.
   The live Mind engine then recalls with a fresh memory view.
 
 The first two are [local strategy baselines](evaluation/stage1/baselines.rs)
 over the verbatim history. These results establish no score for upstream
-products or the public dataset. Only Moirai calls a model while storing. The
+products or the public dataset. Only Atropos calls a model while storing. The
 report lists those calls apart from the equal reading budgets. Offline, and
 for the safety probes, a scripted import stands in for extraction.
 
@@ -1747,7 +1754,7 @@ another person's or agent's words never arrive.
 
 ### Memory search models
 
-Moirai finds memories by words, links and time. Two local models add search
+Atropos finds memories by words, links and time. Two local models add search
 by meaning and rerank the best matches. They run on the CPU and send nothing
 anywhere. Download them once, about 183 MB:
 
@@ -1776,7 +1783,7 @@ database, and a session adds only what is new. Opening embeds earlier conversati
 The background worker does the rest, and words find those memories until then.
 `--wait-engines` removes the limit. `PSYCHE_MIND=off` uses neither model.
 
-Moirai reaches a model only through the `Embed` and `Judge` ports. A host can
+Atropos reaches a model only through the `Embed` and `Judge` ports. A host can
 pass its own implementation, for example a client for a remote embedding
 endpoint, to [`App::with_recall_models`](src/live.rs). That replaces the
 settings above. Core has no remote provider itself, and such a client sends
@@ -1801,7 +1808,7 @@ archive described in the [model guide](../../crates/embed/README.md#reproduce).
 
 ### Memory worker
 
-Selecting Moirai runs the Mind engine. It extracts statements from ended
+Selecting Atropos runs the Mind engine. It extracts statements from ended
 conversations, compares them, and leaves out statements that a later one
 corrected or replaced unless the question asks about the past or about a part
 that did not change. It never sends lines the conversation still shows. Set

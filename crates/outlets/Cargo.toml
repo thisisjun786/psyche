@@ -14,8 +14,11 @@ publish = true
 
 [features]
 host = ["dep:serde", "dep:serde_json"]
+# Write a JSON schema as a short signature.
+signatures = ["dep:serde_json"]
 # Replay a journal, encode its requests and account for their usage.
 requests = [
+    "signatures",
     "dep:base16ct", "dep:png", "dep:serde", "dep:serde_json", "dep:sha2",
     "serde/derive", "serde_json/arbitrary_precision", "serde_json/raw_value",
 ]

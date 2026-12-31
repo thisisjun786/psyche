@@ -170,7 +170,16 @@ impl Core {
         let tide = Tide::new(seat.clone(), settings.turns, settings.model.clone());
         let guarded = exclusions.wrap(key.clone(), sessions.clone(), key.clone(), model.clone());
         let files = sessions.clone();
-        let mut parts = Parts::new(Arc::new(guarded), hands::gate(), move |key| {
+        let external = External::new(settings.servers, dir).map_err(Failure)?;
+        let gate = hands::external_gate(
+            key.clone(),
+            Vec::new(),
+            hands::PlanMode::default(),
+            None,
+            None,
+            external.read_only(),
+        );
+        let mut parts = Parts::new(Arc::new(guarded), gate, move |key| {
             match files.resume(key) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => files.create(key),
                 other => other,
@@ -189,10 +198,10 @@ impl Core {
             Some(Entry::Opened(saved)) => Some(saved),
             _ => None,
         };
-        let external = External::new(settings.servers, dir).map_err(Failure)?;
         if let Some(desk) = &settings.desk {
             offer(&mut parts, &mut opening, desk);
         }
+        external.serve_programs(&mut parts);
         let items = recorded.as_ref().map_or(&[][..], |saved| &saved.items);
         for absent in rt.block_on(external.offer(&mut opening, items)) {
             (settings.report)(&absent);
@@ -200,7 +209,7 @@ impl Core {
         if let Some(desk) = settings.desk {
             let programs = code_mode::wanted(true).map_err(Failure)?;
             if programs && saved.is_none_or(|saved| code_mode::offered(saved)) {
-                code_mode::offer(&mut opening, usable);
+                code_mode::offer(&mut opening, in_programs);
                 code_mode::enable(&mut parts, &desk.worker)
                     .map_err(|cause| Failure(format!("{cause:?}")))?;
             }
@@ -217,6 +226,8 @@ impl Core {
         };
         parts.hands = Some(external.wrap(hands, key.clone()));
         parts.classify = hands::classify;
+        let read_only = external.read_only();
+        parts.classify_call = Some(Arc::new(move |tool, args| read_only.kind(tool, args)));
 
         let app = Icarus::new(parts);
         let how = if recorded.is_some() {
@@ -419,6 +430,11 @@ fn plugs(notebook: &Notebook, tide: &Tide) -> Plugs {
 
 fn usable(tool: &str) -> bool {
     matches!(tool, "read" | "write")
+}
+
+/// A program of the model may also use what the harbour's servers offer.
+fn in_programs(tool: &str) -> bool {
+    usable(tool) || psys_kit::external::is(tool)
 }
 
 /// Give the session its files.

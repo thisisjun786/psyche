@@ -7,7 +7,7 @@ import pytest
 
 from scripts.ci import check_old_names, check_psyche_alone
 
-TERMS = "Icarus Pieria Moirai Cradle Mnemosyne Larnax RIYA Core Slot Outlet Plug"
+TERMS = "Icarus Pieria Moirai Cradle Mnemosyne Larnax RIYA Core Slot Outlet Plug Gaia Clotho Lachesis Atropos"
 MODULES = "docs/development/modules.md"
 HEADER = "| Package | Folder | Owner | Licence | Purpose |\n| --- | --- | --- | --- | --- |"
 ROW = "| `psys-runtime` | [`crates/runtime/`](../../crates/runtime/README.md) | Icarus | AGPL-3.0-only | Host |"
@@ -61,6 +61,9 @@ def test_a_product_name_cannot_return_to_a_public_surface(repo, capsys, path, na
 
 @pytest.mark.parametrize(("path", "text"), [
     ("README.md", TERMS.replace("Core Slot", "core slot")),
+    ("README.md", TERMS.replace("Gaia", "Foundation")),
+    (MODULES, f"{TERMS.replace('Clotho', 'World')}\n{HEADER}\n{ROW}"),
+    ("crates/behavior/README.md", "Pieria Outlet Plug"),
     ("model-gateway/README.md", "# RIYA or Riya"),
     ("apps/psyche-core/src/cli.rs", TERMS.replace("Icarus", "Runtime")),
     ("crates/runtime/README.md", "Icarus uses agent-engine and toolbox"),

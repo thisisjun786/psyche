@@ -70,6 +70,9 @@ pub(super) fn serves(tool: &str) -> bool {
     matches!(tool, OUTPUT | STOP)
 }
 
+pub(super) const STRANDED: &str =
+    "Not started. This session cannot follow background work. Run the command without background.";
+
 /// Whether this command asks to go on after its call was answered.
 pub(super) fn detaches(call: &Call) -> bool {
     call.tool == "shell" && detached(&call.args)

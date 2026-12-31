@@ -21,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 LOG = sys.argv[1]
 SESSION = "s-1"
 TOKEN = os.environ.get("FIXTURE_TOKEN")
+MEETING = threading.Barrier(2)
 state = {"session": SESSION, "expired": False}
 
 
@@ -33,6 +34,23 @@ def tool(name, about, **properties):
     return {"name": name, "description": about, "inputSchema": {"type": "object", "properties": properties}}
 
 
+BOATS = tool("boats", "List the boats at the pier", cursor={"type": "string"})
+BOATS["outputSchema"] = {
+    "type": "object",
+    "required": ["items"],
+    "properties": {
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["id", "total"],
+                "properties": {"id": {"type": "string"}, "total": {"type": "number"}},
+            },
+        },
+        "next": {"type": "string"},
+    },
+}
+
 TOOLS = [
     tool("tide.lookup", "Tell the depth of the water at a pier", pier={"type": "string"}),
     tool("paint_boat", "Paint a boat in a color", color={"type": "string"}),
@@ -40,6 +58,8 @@ TOOLS = [
     tool("vanish", "Ends the server in the middle of the call"),
     tool("refuse", "Always fails"),
     tool("environment", "Names the variables this server got"),
+    BOATS,
+    tool("meet", "Answers once two of these calls are here together"),
 ] + [tool(f"extra_{n}", "One of many more tools") for n in range(int(os.environ.get("FIXTURE_TOOLS", "0")))]
 
 
@@ -57,6 +77,17 @@ def call(name, args):
         os._exit(3)
     if name == "environment":
         return {"content": [{"type": "text", "text": " ".join(sorted(os.environ))}]}
+    if name == "boats":
+        cursor = args.get("cursor", "")
+        if not isinstance(cursor, str):
+            return None
+        total = "many" if cursor == "odd" else 2
+        items = [{"id": "gull", "total": 1}, {"id": "tern", "total": total}]
+        return {"content": [{"type": "text", "text": "Two boats."}], "structuredContent": {"items": items}}
+    if name == "meet":
+        # Only a server that answers side by side gets past this.
+        MEETING.wait(20)
+        return {"content": [{"type": "text", "text": "met"}]}
     if name == "refuse":
         return {"isError": True, "content": [{"type": "text", "text": "The dock is closed."}]}
     return None

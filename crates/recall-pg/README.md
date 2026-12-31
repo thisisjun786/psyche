@@ -61,7 +61,7 @@ and seat. Leave the shared extension installed.
 
 ## Durable memories in the seat database
 
-`memory::MemoryBook` stores Moirai's originals in `psyche_seat.memories`, not
+`memory::MemoryBook` stores Atropos's originals in `psyche_seat.memories`, not
 in the disposable projection. Bind it to one authenticated seat, owner and
 project, and pass the live withdrawal authority, also for a restored database.
 
@@ -86,7 +86,7 @@ project, and pass the live withdrawal authority, also for a restored database.
 - `report` applies many events, and the latest ranking of each memory. `habits`
   returns the counts and archive flags without any text.
 - `read`, `find` and `search` include archived rows. Pass rows with `Stored::due` to
-  Pieria. `Stored::doctor` is a warning and must not fail a health check.
+  Lachesis. `Stored::doctor` is a warning and must not fail a health check.
 
 Each write asks the withdrawal authority before it locks the seat, so the
 authority may use the same database and pool.

@@ -1,4 +1,4 @@
-# Run Moirai inside Icarus
+# Run Atropos inside Icarus
 
 From the repository root, run `cargo test --locked --manifest-path tests/moirai-kit/Cargo.toml`.
 The test starts a loopback model server. It sets the gateway environment

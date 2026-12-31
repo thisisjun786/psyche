@@ -84,7 +84,7 @@ These files describe how a host can route requests and prepare worker runs. The 
 
 | Path | Contents |
 | --- | --- |
-| [Pieria shared rules](../behavior/shared.md) | The host supplies product instructions. Shared rules take precedence over conflicting workflows and kits. |
+| [Lachesis shared rules](../behavior/shared.md) | The host supplies product instructions. Shared rules take precedence over conflicting workflows and kits. |
 | [`workflows/index.yaml`](workflows/index.yaml), [`workflows/how/`](workflows/how/), [`workflows/what/`](workflows/what/) | Routing keys, labels and playbook parts. Combine a method with an optional target. The `goal:` field selects planning and verification criteria. |
 | [`skills/`](skills/) | Each skill has a `SKILL.md` and can include scripts and references. Sibling links use `../<name>/SKILL.md`. The thinking skills translate into `crates/method/workflows/`. |
 | [`kits/`](kits/) | One folder per kind of work, holding the kit's manifest and sample config ([format](kits/README.md)). A kit's skills and code stay in `skills/`. |

@@ -2,7 +2,7 @@
 
 **Accepted, not built** · [Decision index](README.md) · Extends [0005](0005-psyche-proposes-core-commits.md)
 
-Licence terms superseded by [0009](0009-agpl-dual-license-and-cla.md). Partially superseded by [0011](0011-one-hub-many-workers.md): joining several computers, the scheduler clock and the messenger contract now belong to Psyche. The rows and sentences below that give them to LINA no longer apply. Amended by [0012](0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md): Psyche owns how a shared room runs, and the product owns its purpose, participants and acceptance.
+Licence terms superseded by [0009](0009-agpl-dual-license-and-cla.md). Partially superseded by [0011](0011-one-hub-many-workers.md): joining several computers, the scheduler clock and the messenger contract now belong to Psyche. The rows and sentences below that give them to LINA no longer apply. Amended by [0012](0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md): Clotho, the engine called Cradle below, runs shared rooms where agents work together. The product still owns the goal, who takes part, who is accountable and whether the result is accepted. The core slot and the runtime Icarus form the host layer, Pieria.
 
 ## The choice
 

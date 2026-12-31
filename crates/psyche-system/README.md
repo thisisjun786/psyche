@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Psyche System
 
-`psyche-system` brings the core slot and the seven engines of
+`psyche-system` brings the core slot and all seven engines of
 [Psyche](../../README.md) into one dependency. Write your own core on top of it.
 It is an alpha: any `0.0.1-alpha` release may change the contract, so pin the
 exact version.
@@ -17,12 +17,15 @@ psyche-system = "=0.0.1-alpha.1"
 | `fleet` | `psys-fleet` | A hub, the workers that connect to it, and the leases of their jobs |
 | `icarus` | `psys-runtime` | **Icarus** runs sessions, model calls, tools and child sessions |
 | `record` | `psys-record` | The session journal that Icarus writes |
-| `pieria` | `psys-behavior` | **Pieria** turns an agent's definition into instructions |
-| `moirai` | `psys-cognition` | **Moirai** records and recalls memories |
-| `cradle` | `psys-world` | **Cradle** simulates daily life |
+| `pieria` | `psys-behavior` | **Lachesis** turns an agent's definition into instructions |
+| `moirai` | `psys-cognition` | **Atropos** records and recalls memories |
+| `cradle` | `psys-world` | **Clotho** simulates daily life |
 | `mnemosyne` | `psys-storage` | **Mnemosyne** keeps the database schemas, backups and large files |
 | `larnax` | `psys-method` | **Larnax** selects reviewed methods and pins their versions |
 | `riya` | `psys-model` | **RIYA** carries model calls to the provider and account the core chose |
+
+The modules `pieria`, `moirai` and `cradle` keep the old names of Lachesis, Atropos
+and Clotho until the [v1.1 rename](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names) lands.
 
 Each module is the whole package under a shorter name, so its own guide applies.
 Depend on a single `psys-*` package instead when you need only that part. Worker

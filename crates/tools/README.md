@@ -168,7 +168,15 @@ come before each call.
 
 `find_tools` and `call_tool` keep large tool sets out of the opening. The model
 looks up what a task needs and gets the definitions as an ordinary result. The
-fixed tool list never changes, so the provider's cache still fits.
+fixed tool list never changes, so the provider's cache still fits. A lookup takes a
+`query`, a `server` or up to 50 exact `names`. `detail` is `names`, `summary` with
+one signature such as `crm__list(a: {cursor?: string}): {items: {id: string}[]}`,
+or `full` with the schemas. A long list goes on with the `cursor` it returned.
+
+A server's `structuredContent` stays data next to its text. If it does not fit the
+declared `outputSchema`, it is kept with a warning. A failed call says in its
+details whether it reached the server and, for wrong arguments, the signature.
+A server's own `readOnlyHint` is never trusted.
 
 ## Shell execution
 
@@ -300,8 +308,24 @@ and cannot open a file or start a program.
 | Source | 64 KiB |
 | Computing, without the time tools take | 30 seconds |
 | Memory of the program | 128 MiB |
-| Text it prints and returns | 16 KiB, then cut with a notice |
+| Text it prints and returns | 16 KiB. A larger value becomes a summary, and longer text is cut with a notice |
 | Message of an error it throws | 1 KiB, then cut with a notice |
+| One value in `store`, and its key | 16 KiB, and 128 bytes |
+| All values in `store` | 256 KiB |
+
+Each call returns `{ok, text, data, warning, error, uncertain}`, with the fields
+that apply. `data` is there only if the tool returned structured data. Text is
+never parsed on a guess. A failed call also has `code`, `retryable`,
+`effect_started` (`true`, `false` or `"unknown"`), `next_step` and, where known,
+`expected_signature`. Calls that are awaited together, as with `Promise.all`, go
+out together.
+
+The summary of a value over the limit is valid JSON with `truncated`,
+`total_bytes`, `item_count`, `keys` with their types, up to three whole rows and a
+hint to filter or project.
+
+`store.set`, `get`, `keys` and `delete` keep JSON values for later programs of the
+same open session. A program that fails changes nothing.
 
 An endless loop ends at the time limit. The host kills and reaps the process when
 the program ends, stops or fails. A program of your own can serve as the worker if

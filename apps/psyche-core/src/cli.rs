@@ -20,6 +20,7 @@ Usage:
                                        Run one instruction and exit
   psyche rpc [OPTIONS]                  Exchange JSON lines over stdin and stdout
   psyche t3 acp | psyche t3 mcp         Serve T3 Code over JSON-RPC on stdio
+  psyche telegram [--allow-user ID[,ID]] Work on the current folder from Telegram
   psyche sessions [--sessions DIR] [--jsonl]
                                        List sessions with numbers, IDs and names
   psyche resume [--sessions DIR] [SESSION]

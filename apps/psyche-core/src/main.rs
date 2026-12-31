@@ -132,6 +132,10 @@ fn start() -> Result<Exit, Failure> {
             &mut io::stdout().lock(),
         );
     }
+    if args.first().is_some_and(|first| first == "telegram") {
+        connected()?;
+        return psys::telegram::execute(&args);
+    }
     let app = psys::live::App::command();
     #[cfg(feature = "evaluation-clock")]
     let (app, args) = match args.as_slice() {

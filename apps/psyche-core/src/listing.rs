@@ -24,7 +24,7 @@ impl Row {
     }
 }
 
-fn ordered(rows: &[Row]) -> Vec<&Row> {
+pub(crate) fn ordered(rows: &[Row]) -> Vec<&Row> {
     let mut view: Vec<_> = rows.iter().collect();
     view.sort_by(|a, b| b.last.cmp(&a.last).then_with(|| a.id.cmp(&b.id)));
     view

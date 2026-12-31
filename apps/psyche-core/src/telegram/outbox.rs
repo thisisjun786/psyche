@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Everything sent to one chat, in order. Telegram's limits and a lost
+//! connection only delay this task, never the conversation behind it.
+use super::{
+    api::{Bot, Error},
+    route::Scope,
+    text,
+};
+use serde_json::{Value, json};
+use std::{collections::HashMap, sync::Arc, time::Duration};
+use tokio::{sync::mpsc::UnboundedReceiver, time::Instant};
+
+/// Telegram allows about one message per second in a chat.
+const EDIT_EVERY: Duration = Duration::from_millis(1500);
+/// The typing sign fades after five seconds.
+const TYPING_EVERY: Duration = Duration::from_millis(4500);
+/// Leaves room for the outcome below a question.
+const QUESTION: usize = text::LIMIT - 96;
+
+pub enum Out {
+    /// Markdown from the model or the gateway.
+    Say(String),
+    /// Exactly this text, without a sound.
+    Note(String),
+    /// Replace the text of the one progress message, or remove it.
+    Progress(Option<String>),
+    Typing(bool),
+    Ask(Question),
+    /// Show the outcome in place of the buttons.
+    Settle {
+        token: String,
+        outcome: String,
+    },
+}
+
+pub struct Question {
+    pub token: String,
+    pub text: String,
+    /// The whole action, if the text shows only a part.
+    pub file: Option<String>,
+    pub allow: &'static str,
+    pub deny: &'static str,
+}
+
+struct Outbox {
+    bot: Arc<Bot>,
+    scope: Scope,
+    /// The message with the buttons of each open question.
+    questions: HashMap<String, (i64, String)>,
+    bubble: Option<(i64, String)>,
+    wanted: Option<String>,
+    next_edit: Instant,
+}
+
+fn with(mut place: Value, more: Value) -> Value {
+    if let (Some(place), Value::Object(more)) = (place.as_object_mut(), more) {
+        place.extend(more);
+    }
+    place
+}
+
+pub async fn run(bot: Arc<Bot>, scope: Scope, mut queue: UnboundedReceiver<Out>) {
+    let mut outbox = Outbox {
+        bot,
+        scope,
+        questions: HashMap::new(),
+        bubble: None,
+        wanted: None,
+        next_edit: Instant::now(),
+    };
+    let mut typing = false;
+    let mut next_typing = Instant::now();
+    loop {
+        tokio::select! {
+            out = queue.recv() => match out {
+                Some(Out::Typing(on)) => {
+                    typing = on;
+                    next_typing = Instant::now();
+                }
+                Some(out) => outbox.send(out).await,
+                None => return,
+            },
+            () = tokio::time::sleep_until(outbox.next_edit), if outbox.stale() => {
+                outbox.show_progress().await;
+            }
+            () = tokio::time::sleep_until(next_typing), if typing => {
+                next_typing = Instant::now() + TYPING_EVERY;
+                let action = with(scope.place(), json!({"action": "typing"}));
+                if let Err(Error::Wait(time)) = outbox.bot.call("sendChatAction", &action).await {
+                    next_typing = Instant::now() + time;
+                }
+            }
+        }
+    }
+}
+
+impl Outbox {
+    fn stale(&self) -> bool {
+        self.wanted.is_some() && self.wanted.as_ref() != self.bubble.as_ref().map(|(_, text)| text)
+    }
+
+    async fn send(&mut self, out: Out) {
+        match out {
+            Out::Say(markdown) => {
+                for part in text::chunks(&markdown, text::LIMIT) {
+                    self.post(&part, true, json!({})).await;
+                }
+            }
+            Out::Note(note) => {
+                for part in text::chunks(&note, text::LIMIT) {
+                    self.post(&part, false, json!({"disable_notification": true}))
+                        .await;
+                }
+            }
+            Out::Progress(Some(progress)) => {
+                if self.wanted.is_none() {
+                    // Work that ends at once needs no progress message.
+                    self.next_edit = self.next_edit.max(Instant::now() + EDIT_EVERY);
+                }
+                self.wanted = Some(progress);
+            }
+            Out::Progress(None) => {
+                self.wanted = None;
+                if let Some((id, _)) = self.bubble.take() {
+                    self.refused("deleteMessage", json!({"message_id": id}))
+                        .await;
+                }
+            }
+            Out::Ask(question) => self.ask(question).await,
+            Out::Settle { token, outcome } => {
+                if let Some((id, text)) = self.questions.remove(&token) {
+                    self.edit(id, &format!("{text}\n\n**{outcome}**")).await;
+                }
+            }
+            Out::Typing(_) => {}
+        }
+    }
+
+    /// Deliver and log a refusal.
+    async fn refused(&self, method: &str, arguments: Value) -> Option<Value> {
+        let arguments = with(self.scope.place(), arguments);
+        match self.bot.deliver(method, &arguments).await {
+            Ok(result) => Some(result),
+            Err(error) => {
+                self.bot.log(&format!("{method}: {error}"));
+                None
+            }
+        }
+    }
+
+    /// Send one message and return its number. Text that Telegram cannot
+    /// format goes out as it is.
+    async fn post(&self, part: &str, markdown: bool, more: Value) -> Option<i64> {
+        let more = with(more, json!({"link_preview_options": {"is_disabled": true}}));
+        let html = if markdown {
+            text::html(part)
+        } else {
+            String::new()
+        };
+        if !html.is_empty() {
+            let styled = with(more.clone(), json!({"text": html, "parse_mode": "HTML"}));
+            let arguments = with(self.scope.place(), styled);
+            match self.bot.deliver("sendMessage", &arguments).await {
+                Ok(sent) => return sent["message_id"].as_i64(),
+                Err(Error::Refused(400, _)) => {}
+                Err(error) => {
+                    self.bot.log(&format!("sendMessage: {error}"));
+                    return None;
+                }
+            }
+        }
+        let sent = self.refused("sendMessage", with(more, json!({"text": part})));
+        sent.await?["message_id"].as_i64()
+    }
+
+    async fn edit(&self, id: i64, part: &str) {
+        let styled = json!({"message_id": id, "text": text::html(part), "parse_mode": "HTML"});
+        let arguments = with(self.scope.place(), styled);
+        if let Err(Error::Refused(400, _)) = self.bot.deliver("editMessageText", &arguments).await {
+            self.refused("editMessageText", json!({"message_id": id, "text": part}))
+                .await;
+        }
+    }
+
+    /// One attempt. The next progress replaces a lost one.
+    async fn show_progress(&mut self) {
+        self.next_edit = Instant::now() + EDIT_EVERY;
+        let Some(wanted) = self.wanted.clone() else {
+            return;
+        };
+        let shown = json!({"text": wanted, "link_preview_options": {"is_disabled": true}});
+        let (method, more) = match &self.bubble {
+            Some((id, _)) => ("editMessageText", json!({"message_id": id})),
+            None => ("sendMessage", json!({"disable_notification": true})),
+        };
+        let arguments = with(self.scope.place(), with(shown, more));
+        match self.bot.call(method, &arguments).await {
+            Ok(sent) => {
+                let sent = sent["message_id"].as_i64();
+                let id = self.bubble.as_ref().map(|(id, _)| *id).or(sent);
+                self.bubble = id.map(|id| (id, wanted));
+            }
+            Err(Error::Wait(time)) => self.next_edit = Instant::now() + time,
+            Err(Error::Network(_)) => self.next_edit = Instant::now() + 4 * EDIT_EVERY,
+            Err(Error::Refused(..)) => {
+                // Unchanged, or someone deleted it. Do not insist on this text.
+                match &mut self.bubble {
+                    Some((_, text)) => *text = wanted,
+                    None => self.wanted = None,
+                }
+            }
+        }
+    }
+
+    async fn ask(&mut self, question: Question) {
+        let Question {
+            token,
+            mut text,
+            file,
+            allow,
+            deny,
+        } = question;
+        // Nobody can allow what they cannot read in full.
+        let mut readable = true;
+        if let Some(file) = file {
+            let mut pause = super::api::Backoff::default();
+            let place = self.scope.place();
+            loop {
+                match self.bot.upload(&place, "action.json", &file).await {
+                    Ok(()) => break,
+                    Err(error @ Error::Wait(_)) => tokio::time::sleep(pause.after(&error)).await,
+                    Err(error) => {
+                        self.bot.log(&format!("sendDocument: {error}"));
+                        readable = false;
+                        text += "\n\nThe whole action could not be sent, so it can only be refused here.";
+                        break;
+                    }
+                }
+            }
+        }
+        let mut buttons = vec![json!({"text": deny, "callback_data": format!("d:{token}")})];
+        if readable {
+            let allow = json!({"text": allow, "callback_data": format!("a:{token}")});
+            buttons.insert(0, allow);
+        }
+        let mut parts = text::chunks(&text, QUESTION);
+        let Some(last) = parts.pop() else { return };
+        for part in parts {
+            self.post(&part, true, json!({})).await;
+        }
+        let keyboard = json!({"reply_markup": {"inline_keyboard": [buttons]}});
+        if let Some(id) = self.post(&last, true, keyboard).await {
+            self.questions.insert(token, (id, last));
+        }
+    }
+}

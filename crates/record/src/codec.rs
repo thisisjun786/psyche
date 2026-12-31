@@ -79,6 +79,7 @@ pub(super) fn encode(item: &Item) -> Result<Value, StoreError> {
             how,
             view,
             from,
+            gaps,
         }
         | Entry::LateTool {
             id,
@@ -86,10 +87,16 @@ pub(super) fn encode(item: &Item) -> Result<Value, StoreError> {
             how,
             view,
             from,
+            gaps,
         } => {
             let mut data = json!({"id":id,"text":text,"how":match how { How::Done=>"done",How::Failed=>"failed",How::Blocked=>"blocked",How::Cut=>"cut",How::Unknown=>"unknown" },"start":view.start,"end":view.end});
             if !from.is_empty() {
                 data["from"] = json!(encode_sources(from));
+            }
+            // Earlier versions never wrote this field and ignore it.
+            if !gaps.is_empty() {
+                let pairs: Vec<_> = gaps.iter().map(|gap| [gap.start, gap.end]).collect();
+                data["gaps"] = json!(pairs);
             }
             let late = matches!(item.event, Entry::LateTool { .. });
             (if late { "late_tool" } else { "tool_result" }, data)
@@ -190,6 +197,13 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
                 Some(from) => decode_sources(from)?,
                 None => Vec::new(),
             };
+            let gaps = match d.get("gaps") {
+                Some(_) => get::<Vec<[usize; 2]>>(d, "gaps")?
+                    .into_iter()
+                    .map(|[start, end]| start..end)
+                    .collect(),
+                None => Vec::new(),
+            };
             if kind == "late_tool" {
                 Entry::LateTool {
                     id,
@@ -197,6 +211,7 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
                     how,
                     view,
                     from,
+                    gaps,
                 }
             } else {
                 Entry::ToolResult {
@@ -205,6 +220,7 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
                     how,
                     view,
                     from,
+                    gaps,
                 }
             }
         }

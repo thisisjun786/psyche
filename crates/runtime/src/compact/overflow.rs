@@ -263,31 +263,50 @@ pub(crate) fn views(
         .collect();
     let ends = ends(items);
     for item in items {
-        if let Entry::ToolResult { id, text, view, .. } | Entry::LateTool { id, text, view, .. } =
-            &item.event
+        if let Entry::ToolResult {
+            id,
+            text,
+            view,
+            gaps,
+            ..
+        }
+        | Entry::LateTool {
+            id,
+            text,
+            view,
+            gaps,
+            ..
+        } = &item.event
             && (item.seq > cut || protected.contains(id))
         {
             let shown = prior.get(&item.seq).copied().unwrap_or(view);
             if text.get(shown.clone()).is_none() {
                 return Err(Error::InvalidHistory);
             }
-            outputs.push((item.seq, text, view, shown));
+            // What a gap already leaves out takes no room.
+            outputs.push((
+                item.seq,
+                text,
+                (view, gaps),
+                shown,
+                output::kept(shown, gaps),
+            ));
         }
     }
-    let cap = share(outputs.iter().map(|(.., shown)| shown.len()).collect());
+    let cap = share(outputs.iter().map(|(.., size)| *size).collect());
     // Leave out so little only if there is no room for it. The mark in its
     // place is about as long.
     let whole = cap + output::MARK;
-    let sizes = outputs.iter().map(|(.., shown)| shown.len());
+    let sizes = outputs.iter().map(|(.., size)| *size);
     let all: usize = sizes
         .map(|size| if size > whole { cap } else { size })
         .sum();
     let most = if all > ROOM { cap } else { whole };
     let mut ranges = vec![];
-    for (seq, text, original, shown) in outputs {
+    for (seq, text, (original, gaps), shown, size) in outputs {
         let mut range = shown.clone();
-        if shrink && shown.len() > most {
-            range = output::narrow(text, original, shown, ends.contains(&seq), cap)
+        if shrink && size > most {
+            range = output::narrow(text, original, shown, gaps, ends.contains(&seq), cap)
                 .ok_or(Error::InvalidHistory)?;
         }
         if range != *original {

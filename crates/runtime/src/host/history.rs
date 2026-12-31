@@ -90,15 +90,24 @@ impl Withdrawals {
             }
             // A result that repeats a lost line can hold any slice of it.
             if let Entry::ToolResult {
-                text, view, from, ..
+                text,
+                view,
+                from,
+                gaps,
+                ..
             }
             | Entry::LateTool {
-                text, view, from, ..
+                text,
+                view,
+                from,
+                gaps,
+                ..
             } = &mut item.event
                 && !survives(from, &gone)
             {
                 *text = WITHDRAWN.into();
                 *view = 0..text.len();
+                gaps.clear();
                 emptied.insert(item.seq);
             }
             // A cut can have recorded a range of the text that was there.

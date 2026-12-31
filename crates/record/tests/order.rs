@@ -122,6 +122,7 @@ fn result(id: &str, text: &str) -> Entry {
         how: How::Done,
         view: 0..text.len(),
         from: vec![],
+        gaps: Vec::new(),
     }
 }
 fn started(id: &str) -> Entry {
@@ -583,6 +584,7 @@ async fn shortening_keeps_unknown_child_and_tool_outcomes_at_the_cut() {
         how: How::Unknown,
         view: 0..0,
         from: vec![],
+        gaps: Vec::new(),
     })
     .await
     .unwrap();
@@ -721,6 +723,7 @@ async fn a_view_outside_the_output_is_cut_to_it() {
             how: How::Done,
             view,
             from: vec![],
+            gaps: Vec::new(),
         };
         let Entry::ToolResult { text, view, .. } = s.record(sent).await.unwrap().event else {
             panic!("another entry")
@@ -809,6 +812,7 @@ async fn an_oversized_result_is_stored_whole_and_shown_in_part() {
                 how,
                 view: 0..usize::MAX,
                 from: vec![],
+                gaps: Vec::new(),
             })
             .await
             .unwrap();
@@ -827,6 +831,7 @@ async fn an_oversized_result_is_stored_whole_and_shown_in_part() {
         how: How::Done,
         view: 0..VIEW * 2,
         from: vec![],
+        gaps: Vec::new(),
     };
     assert_eq!(s.record(whole.clone()).await.unwrap().event, whole);
 }

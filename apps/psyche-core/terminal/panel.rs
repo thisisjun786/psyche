@@ -320,6 +320,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_summary_beside_the_conversation_costs_tokens_and_leaves_its_size() {
+        let mut tally = Tally::default();
+        for (seq, request, read) in [(1, 1, 900), (2, 0, 700)] {
+            let usage = serde_json::json!({
+                "type": "usage", "seq": seq, "run": "r1", "request": request, "attempt": 1,
+                "rejected": false, "model": "m", "used": null, "format": "openai-responses",
+                "account": null, "sent_ms": 1, "first_ms": 2, "ended_ms": 3, "front_length": 1,
+                "front": "a", "reset": null, "plain": 10, "read": read, "written": 0,
+                "output": 5, "miss": null,
+            });
+            tally.add(&serde_json::from_value(usage).unwrap());
+        }
+        assert_eq!((tally.context, tally.read, tally.output), (915, 1600, 10));
+    }
+
+    #[test]
     fn shares_and_counts_stay_short_and_say_nothing_before_the_first_call() {
         let mut tally = Tally::default();
         assert_eq!(context(&tally, Some(1000)), None);

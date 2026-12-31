@@ -98,6 +98,7 @@ async fn erasure_preserves_identity_approval_and_the_live_writer_across_replacem
             how: How::Done,
             view: 0..KEEP.len(),
             from: vec![],
+            gaps: Vec::new(),
         })
         .await
         .unwrap();

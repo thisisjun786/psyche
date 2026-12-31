@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod cost;
+mod early;
 
 use self::cost::Costs;
 use super::{Commit, Error, driver::Driver, stream::Report};
 use crate::compact::{Accepted, Budget, Recovery, Reduction, Trigger, plan, recover};
 use crate::host::history;
 pub use cost::estimate;
+pub(super) use early::{Early, Step};
 use psys_loop::{Do, Event as Input};
 use psys_outlets::replay::replay;
 use psys_types::{
@@ -73,6 +75,25 @@ fn sources(prefix: &[Item]) -> Vec<SourceRef> {
 }
 
 impl Driver {
+    /// Exact words first, then open work, each within its part of `chars`. The
+    /// plugs share what is left. Every kind of cut goes through here.
+    fn keep_beside(&self, summary: &mut Shortened, chars: usize) -> Result<(), Error> {
+        // A child gets no notes, see `shorten_with`.
+        if let Some(choose) = self.app.parts.excerpts.as_ref().filter(|_| !self.app.child) {
+            let mut items = self.session.items()?.to_vec();
+            history::Withdrawals::project(&self.session, &mut items);
+            let chars = chars / 4;
+            let notes = choose(crate::compact::ExcerptsIn {
+                items: &items,
+                cut: summary.cut,
+                chars,
+                source: &|item, part| self.session.line_source(item, part),
+            });
+            crate::compact::keep_excerpts(summary, notes, &items, chars);
+        }
+        self.preserve_work(summary, chars / 2)
+    }
+
     // Every cut replaces prior notes, including a local extract after a
     // refused recovery. Ask the host for still-open work at the final frontier.
     // What does not fit is counted, never a reason to end the session.
@@ -119,7 +140,7 @@ impl Driver {
             marked: true,
         };
         let chars = self.beside_summary(false)?;
-        self.preserve_work(&mut summary, chars / 2)?;
+        self.keep_beside(&mut summary, chars)?;
         self.replace(summary, vec![], chars).await?;
         // These words are the summary the person wants.
         self.compact = None;
@@ -138,6 +159,8 @@ impl Driver {
         if !self.app.child {
             self.app.shelf.lock().expect("shelf").shorten(cut);
         }
+        // It would replace text that this cut has already replaced.
+        self.discard_early();
         Ok(())
     }
 
@@ -175,14 +198,34 @@ pub(super) fn plan_summary(
     let Some(window) = known.or(asked.map(|_| USUAL_WINDOW)) else {
         return Ok((request, None));
     };
+    let trigger = match asked {
+        Some(focus) => Trigger::Manual { focus },
+        None => Trigger::Automatic {
+            used: Costs::new(items).used(items, &request),
+        },
+    };
+    let Some(reduction) = reduce(compacted, items, budget(window, &request), trigger)? else {
+        return Ok((request, None));
+    };
+    let prompt = reduction
+        .request(&request)
+        .ok_or(Error::Invalid("missing summary prompt"))?;
+    Ok((prompt, Some(Summary::Automatic(reduction))))
+}
+
+/// Where a cut would go now, if one is due and would help.
+fn reduce(
+    compacted: bool,
+    items: &[Item],
+    budget: Budget,
+    trigger: Trigger<'_>,
+) -> Result<Option<Reduction>, Error> {
     // A cut is durable before the next send. PowerOn, retries and the
     // post-cut Ready do not themselves create more conversation work.
     if compacted || !new_work(items) {
-        return Ok((request, None));
+        return Ok(None);
     }
     let costs = Costs::new(items);
-    let used = costs.used(items, &request);
-    let budget = budget(window, &request);
     // The newest group always survives a cut. That has to be what the person
     // just said, so the list of running children after it does not count here.
     let words = items
@@ -196,19 +239,11 @@ pub(super) fn plan_summary(
         Some(at) => Cow::Owned([&items[..words + at], &items[words + at + 1..]].concat()),
         None => Cow::Borrowed(items),
     };
-    let trigger = match asked {
-        Some(focus) => Trigger::Manual { focus },
-        None => Trigger::Automatic { used },
-    };
-    let reduction = match plan(&planned, (budget, trigger), |i| costs.item(i)) {
-        Ok(Some(r)) => r,
-        Ok(None) | Err(crate::compact::Error::NoProgress) => return Ok((request, None)),
-        Err(e) => return Err(Error::Failure(format!("cannot plan shortening: {e:?}"))),
-    };
-    let prompt = reduction
-        .request(&request)
-        .ok_or(Error::Invalid("missing summary prompt"))?;
-    Ok((prompt, Some(Summary::Automatic(reduction))))
+    match plan(&planned, (budget, trigger), |i| costs.item(i)) {
+        Ok(reduction) => Ok(reduction),
+        Err(crate::compact::Error::NoProgress) => Ok(None),
+        Err(e) => Err(Error::Failure(format!("cannot plan shortening: {e:?}"))),
+    }
 }
 
 impl Driver {
@@ -242,6 +277,7 @@ impl Driver {
         let Some(prompt) = recovery.request().cloned() else {
             return self.no_room(attempt).await;
         };
+        self.discard_early();
         self.summary = Some(Summary::Overflow(Box::new(recovery), receipt));
         self.launch_model(format, prompt, reset, Some(&items))?;
         Ok(())
@@ -362,7 +398,12 @@ impl Driver {
             .iter()
             .rev()
             .take_while(|i| i.seq > through)
-            .any(|i| !matches!(i.event, Entry::Words(_)))
+            .any(|i| match &i.event {
+                Entry::Words(_) => false,
+                // One given up for this summary can end while it is made.
+                Entry::Used(receipt) => !receipt.beside(),
+                _ => true,
+            })
         {
             self.receipt(&mut report).await?;
             self.queue.push_back(if overflow {
@@ -422,20 +463,14 @@ impl Driver {
             shortened.summary.push('\n');
             shortened.summary.push_str(&extract(&request.messages));
         }
-        let chars = self.beside_summary(overflow)?;
-        self.preserve_work(&mut shortened, chars / 2)?;
         let batch = report
             .receipt
             .into_iter()
             .map(|r| Entry::Used(Box::new(r)))
             .collect();
-        match self.replace(shortened, batch, chars).await {
-            Err(crate::host::session::Error::Cancelled) if self.stop.token.is_cancelled() => {
-                return Ok(());
-            }
-            result => result?,
+        if !self.commit_cut(shortened, batch, overflow).await? {
+            return Ok(());
         }
-        self.compact = None;
         if overflow {
             self.input(Input::Compacted {
                 attempt,
@@ -446,6 +481,26 @@ impl Driver {
             self.queue.push_back(Do::CallModel { attempt });
         }
         Ok(())
+    }
+
+    /// Record a finished summary with everything that stays beside it. False if
+    /// a stop came first, which leaves the conversation as it was.
+    async fn commit_cut(
+        &mut self,
+        mut shortened: Shortened,
+        batch: Vec<Entry>,
+        overflow: bool,
+    ) -> Result<bool, Error> {
+        let chars = self.beside_summary(overflow)?;
+        self.keep_beside(&mut shortened, chars)?;
+        match self.replace(shortened, batch, chars).await {
+            Err(crate::host::session::Error::Cancelled) if self.stop.token.is_cancelled() => {
+                return Ok(false);
+            }
+            result => result?,
+        }
+        self.compact = None;
+        Ok(true)
     }
 
     async fn send_unshortened(&mut self, mut report: Report) -> Result<(), Error> {
@@ -478,7 +533,7 @@ fn synced_recovery(items: &[Item], run: psys_types::RunId) -> bool {
             && tail
                 .clone()
                 .find(|p| !matches!(p.event, Entry::PlugFailed { .. }))
-                .is_some_and(|p| matches!(p.event, Entry::Used(_)))
+                .is_some_and(|p| matches!(&p.event, Entry::Used(r) if !r.beside()))
         {
             return true;
         }
@@ -503,21 +558,25 @@ pub(super) fn fit_output(window: Option<u64>, used: u64, request: &mut Request) 
     let Some(window) = window.filter(|n| *n > 0) else {
         return;
     };
-    let room = window.saturating_sub(used).saturating_sub(MARGIN);
-    let limit = u64::from(request.max_output);
-    let thinking = psys_outlets::thinking::budget(request.thinking.as_ref())
-        .filter(|_| request.effort != "none")
-        .map_or(0, u64::from);
-    let least = limit.min(thinking + ANSWER);
-    if room < least {
+    let Some((room, least)) = room_to_answer(window, used, request) else {
         return;
-    }
-    let mut fitted = limit;
+    };
+    let mut fitted = u64::from(request.max_output);
     while fitted > room {
         fitted = (fitted / 2).max(least);
     }
     // Never above the original limit, which is a u32.
     request.max_output = fitted as u32;
+}
+
+/// Tokens left for an answer and the least that one needs, if it has them.
+fn room_to_answer(window: u64, used: u64, request: &Request) -> Option<(u64, u64)> {
+    let room = window.saturating_sub(used).saturating_sub(MARGIN);
+    let thinking = psys_outlets::thinking::budget(request.thinking.as_ref())
+        .filter(|_| request.effort != "none")
+        .map_or(0, u64::from);
+    let least = u64::from(request.max_output).min(thinking + ANSWER);
+    (room >= least).then_some((room, least))
 }
 
 /// Estimate the prompt of a request about to be sent.

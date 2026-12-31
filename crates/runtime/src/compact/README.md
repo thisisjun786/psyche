@@ -42,6 +42,45 @@ runtime owns the session lock, the model, cancellation and durable appends.
    that text behind. `fork` selects a complete visible prefix. The record
    layer copies it to a new key with the original affinity.
 
+## Preparing a summary while the conversation goes on
+
+With `Parts::early_summary` (on by default) the live driver starts the next
+summary at three quarters of the trigger, beside the request that crossed it.
+Both read the same cached prefix. Nothing waits for the summary, and its text
+stays in memory until a cut is due, so the prefix is not given up early.
+
+- The cut covers only what the summary has read. Words, answers and tool
+  results since then follow it unchanged and in order. `Reduction::renew`
+  works out again which calls still wait and which results are shortened.
+- A withdrawal, another cut or a change of model since then discards it. The
+  driver checks this on the session writer, after it has recorded the
+  withdrawals of the seat. Stop and close cancel it and wait for its receipt.
+- If a cut is due and the summary is not ready, the request goes out while
+  there is still room for an answer. Only then does it wait.
+- After two calls without a cut, or if too much has come since, the
+  conversation waits for a summary of its own like before.
+
+Its receipt has the request number `Receipt::BESIDE`. Replay ignores it, so it
+can be recorded between any two entries. A prepared cut gives `PREPARED` as its
+reason. A host that asks once and leaves should turn `early_summary` off.
+
+`Parts::excerpts` can keep exact words beside each summary, prepared or not.
+It gets the journal, the cut and a character limit, and names a source for
+each note. Notes without a source, with withdrawn text or over the limit are
+left out. The rest falls with its source like any other note.
+
+## Comparing arrangements
+
+`compare::record` reads one finished journal and returns the cache read, cache
+write, plain input and output of the conversation, of the used summaries and
+of the discarded ones. It adds the time a ready request waited, the cache read
+of the first request after each cut, and how many probe questions were still
+answered after the last cut. Play the same conversation once per arrangement
+and compare the records. `crates/runtime/tests/early_summary.rs` does so with a scripted model
+for a prepared summary against one that is waited for, and for the conversation's
+own model against a cheap one without a cache. Prices and quality of real models
+need live runs.
+
 ## Evaluating retention and carrying unfinished work
 
 After a successful plan, use `Reduction::candidates()` for the unprotected

@@ -123,6 +123,7 @@ fn result(id: &str) -> Entry {
         how: How::Done,
         view: 0..6,
         from: vec![],
+        gaps: Vec::new(),
     }
 }
 fn question(call_id: &str) -> Entry {
@@ -464,6 +465,7 @@ fn ready_preserves_prior_messages_across_random_arrivals_and_interruptions() {
                                     how: How::Done,
                                     view: 0..4,
                                     from: vec![],
+                                    gaps: Vec::new(),
                                 },
                             );
                         }
@@ -655,6 +657,38 @@ fn results_must_finish_in_call_order_before_notes_and_words() {
 }
 
 #[test]
+fn a_receipt_beside_the_conversation_never_changes_a_request() {
+    let mut plain = journal();
+    words(&mut plain, "go");
+    push(
+        &mut plain,
+        answer(vec![call("z"), call("a")], Some(Stop::Calls)),
+    );
+    push(&mut plain, result("z"));
+    let before = plain.len();
+    push(&mut plain, result("a"));
+    push(&mut plain, Entry::Note("fixture".into(), note("after")));
+    push(&mut plain, Entry::Shortened(shorten(2)));
+    // One between two results, and one while a cache reset is still unsent.
+    let mut beside = plain.clone();
+    let Entry::Used(mut receipt) = used() else {
+        unreachable!()
+    };
+    receipt.request = Receipt::BESIDE;
+    let mut item = plain[before].clone();
+    item.event = Entry::Used(receipt);
+    beside.insert(before, item.clone());
+    beside.push(item);
+    for (index, item) in beside.iter_mut().enumerate() {
+        item.seq = index as u64 + 1;
+    }
+    let (expected, reset) = projected(&plain);
+    assert!(reset.is_some());
+    assert_eq!(projected(&beside), (expected, reset));
+    assert!(psys_outlets::replay::previous(&beside, RunId(9), 1).is_none());
+}
+
+#[test]
 fn arrival_is_invisible_and_placement_can_cross_a_cut() {
     let mut items = journal();
     words(&mut items, "first");
@@ -720,6 +754,7 @@ fn deferred_child_and_permission_append_messages_on_both_wires() {
             text: "hidden denied hidden".into(),
             view: 7..13,
             from: vec![],
+            gaps: Vec::new(),
         },
     );
     let middle = projected(&items).0;
@@ -764,6 +799,7 @@ fn unknown_tool_outcomes_are_required_at_the_cut_in_journal_order() {
             text: "uncertain".into(),
             view: 0..9,
             from: vec![],
+            gaps: Vec::new(),
         },
     );
     push(
@@ -774,6 +810,7 @@ fn unknown_tool_outcomes_are_required_at_the_cut_in_journal_order() {
             text: "lost".into(),
             view: 0..4,
             from: vec![],
+            gaps: Vec::new(),
         },
     );
     let mut summary = shorten(6);
@@ -813,6 +850,7 @@ fn a_cut_keeps_the_call_that_is_unsettled_and_not_an_earlier_one_with_its_id() {
         text: text.into(),
         view: 0..text.len(),
         from: vec![],
+        gaps: Vec::new(),
     };
     for (settled, how) in [(true, How::Unknown), (false, How::Done)] {
         let mut items = journal();
@@ -1188,6 +1226,7 @@ fn unseen_outcomes_follow_the_answer_and_its_result_group() {
             text: "refused".into(),
             view: 0..7,
             from: vec![],
+            gaps: Vec::new(),
         },
     );
     push(&mut items, used());
@@ -1541,6 +1580,7 @@ fn a_large_result_recorded_in_part_names_what_was_left_out() {
             how: How::Done,
             view: 0..4,
             from: vec![],
+            gaps: Vec::new(),
         },
     );
     let late = items.len() as u64 + 1;
@@ -1552,6 +1592,7 @@ fn a_large_result_recorded_in_part_names_what_was_left_out() {
             how: How::Done,
             view: 6..10,
             from: vec![],
+            gaps: Vec::new(),
         },
     );
     let seen = |items: &[Item]| format!("{:?}", projected(items).0.messages);
@@ -1569,4 +1610,55 @@ fn a_large_result_recorded_in_part_names_what_was_left_out() {
             && !request.contains("6789")
     );
     assert!(request.contains(&format!("[{} more bytes", left(8))));
+}
+
+#[test]
+#[expect(clippy::single_range_in_vec_init, reason = "a list of one gap")]
+fn gaps_replay_in_direct_and_late_results_and_leave_the_others_unchanged() {
+    let mut items = journal();
+    words(&mut items, "go");
+    push(
+        &mut items,
+        answer(vec![call("a"), call("b"), call("c")], Some(Stop::Calls)),
+    );
+    let folded = |entry| match entry {
+        Entry::ToolResult {
+            id,
+            how,
+            view,
+            from,
+            ..
+        } => (id, how, view, from),
+        _ => unreachable!(),
+    };
+    push(&mut items, Entry::Pending { id: "a".into() });
+    let (id, how, _, from) = folded(result("b"));
+    push(
+        &mut items,
+        Entry::ToolResult {
+            id,
+            text: "0123456789".into(),
+            how,
+            view: 0..10,
+            from: from.clone(),
+            gaps: vec![2..4, 6..9],
+        },
+    );
+    push(&mut items, result("c"));
+    push(
+        &mut items,
+        Entry::LateTool {
+            id: "a".into(),
+            text: "abcdef".into(),
+            how,
+            view: 0..6,
+            from,
+            gaps: vec![1..5],
+        },
+    );
+    let seen = format!("{:?}", projected(&items).0.messages);
+    assert!(seen.contains("01\\n[2 bytes of output omitted here.]\\n45\\n[3 bytes"));
+    assert!(seen.contains("a\\n[4 bytes of output omitted here.]\\nf"));
+    assert!(seen.contains(r#"text: "output""#));
+    assert_eq!(seen, format!("{:?}", projected(&items).0.messages));
 }

@@ -15,9 +15,10 @@ pub(super) use chat::Chat;
 /// keys. It has no `/v1` before the path.
 const GOOGLE: &str = "/v1beta/openai";
 
-/// Whether a root without its final slashes is Google's.
+/// Whether a root is Google's. Like any other root, it may end in `/v1`.
 pub(crate) fn is_google(root: &str) -> bool {
-    root.ends_with(GOOGLE)
+    let root = root.trim_end_matches('/');
+    root.strip_suffix("/v1").unwrap_or(root).ends_with(GOOGLE)
 }
 
 /// References say where RIYA finds a key. They are never external gateway
@@ -105,7 +106,7 @@ impl Riya {
             provider: format!("riya-{}", base16ct::lower::encode_string(&route)),
             emit: None,
             grok: false,
-            effort_only: is_google(base.trim_end_matches('/')),
+            effort_only: is_google(base),
         }
     }
 }

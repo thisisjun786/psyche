@@ -845,13 +845,14 @@ async fn a_broken_chat_choice_is_not_an_outage() {
 
 /// Send one request to a stand-in for Google's endpoint for API keys.
 async fn google(
+    root: &str,
     call: &psys_types::Request,
     reply: &str,
 ) -> (Result<Vec<Piece>, ModelError>, Value) {
     let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let connection = Connection {
         protocol: Protocol::Chat,
-        url: format!("http://{}/v1beta/openai/", peer.local_addr().unwrap()),
+        url: format!("http://{}{root}", peer.local_addr().unwrap()),
         key: SECRET.into(),
         account: ACCOUNT.into(),
     };
@@ -880,15 +881,24 @@ async fn google(
 #[tokio::test]
 async fn googles_endpoint_gets_its_own_path_and_takes_thinking_as_an_effort() {
     use psys_outlets::thinking::Thinking;
-    for (setting, effort) in [
-        (Thinking::Default, Value::Null),
-        (Thinking::Effort("low".into()), json!("low")),
-        (Thinking::Off, json!("none")),
+    for (root, setting, effort) in [
+        ("/v1beta/openai/", Thinking::Default, Value::Null),
+        (
+            "/v1beta/openai",
+            Thinking::Effort("low".into()),
+            json!("low"),
+        ),
+        (
+            "/v1beta/openai/v1",
+            Thinking::Effort("low".into()),
+            json!("low"),
+        ),
+        ("/v1beta/openai/", Thinking::Off, json!("none")),
     ] {
         let mut call = request();
         call.model = MODEL.into();
         (call.effort, call.thinking) = setting.settings();
-        let (result, body) = google(&call, &(chat() + DONE)).await;
+        let (result, body) = google(root, &call, &(chat() + DONE)).await;
         assert!(result.unwrap().contains(&Piece::Text("ok".into())));
         assert_eq!(body["reasoning_effort"], effort);
         assert_eq!(body["stream_options"]["include_usage"], true);
@@ -898,7 +908,7 @@ async fn googles_endpoint_gets_its_own_path_and_takes_thinking_as_an_effort() {
     let refused = "HTTP/1.0 400 Bad Request\r\n\r\n{\"error\":{\"code\":400,\"status\":\"INVALID_ARGUMENT\"}}";
     let mut call = request();
     call.model = MODEL.into();
-    let (result, _) = google(&call, refused).await;
+    let (result, _) = google("/v1beta/openai/", &call, refused).await;
     assert!(matches!(
         result,
         Err(ModelError::Refused(_) | ModelError::Fatal(_))
@@ -955,6 +965,6 @@ async fn a_call_returns_with_what_the_provider_attached_to_it() {
     assert_eq!(calls[0]["extra_content"], extra);
     assert!(calls[1].get("extra_content").is_none());
     // Another route never sees it.
-    let (_, body) = google(&next, &(chat() + DONE)).await;
+    let (_, body) = google("/v1beta/openai/", &next, &(chat() + DONE)).await;
     assert!(!body.to_string().contains("thought_signature"));
 }

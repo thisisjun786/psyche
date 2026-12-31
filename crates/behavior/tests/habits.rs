@@ -543,6 +543,25 @@ fn a_learner_works_after_the_turn_and_only_prepares_the_next_one() {
             assert_eq!(fallen, delivered);
         }
 
+        // A suspended rule teaches nothing, and hints made from it fall.
+        let hinted = |notes: &[Note]| {
+            let hint = notes.iter().find(|n| n.text.contains("summary before"));
+            hint.map(|n| n.from.clone())
+        };
+        let from = hinted(&here.notes("Sum this").await).unwrap();
+        let rule = here.habits.list().await.unwrap().rules[0].rule.clone();
+        let suspended = here.habits.decide(&rule, Decision::Suspend, None);
+        suspended.await.unwrap();
+        assert!(!desk.seat.fallen(&from).await.unwrap().is_empty());
+        assert!(here.notes("Sum this").await.is_empty());
+        here.habits.after_turn(&Cancel::default()).await.unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 1, "nothing left to learn from");
+        let resumed = here.habits.decide(&rule, Decision::Resume, None);
+        resumed.await.unwrap();
+        here.habits.after_turn(&Cancel::default()).await.unwrap();
+        assert!(hinted(&here.notes("Sum this").await).is_some());
+        let learned = seen.lock().unwrap().len();
+
         // A hint leaves with the correction it was made from.
         desk.seat.withdraw_source("one/0").await.unwrap();
         assert!(here.say("And this").await.is_empty());
@@ -550,6 +569,6 @@ fn a_learner_works_after_the_turn_and_only_prepares_the_next_one() {
         let stopped = Cancel::default();
         stopped.cancel();
         here.habits.after_turn(&stopped).await.unwrap();
-        assert_eq!(seen.lock().unwrap().len(), 1);
+        assert_eq!(seen.lock().unwrap().len(), learned);
     });
 }

@@ -1030,11 +1030,14 @@ impl Habits {
             .into_iter()
             .filter(|(at, _)| at.task == place.task && at.recipient == place.recipient);
         for hint in here.flat_map(|(_, hints)| hints) {
-            let current = |source| book.corrections.iter().any(|(_, _, from)| from == source);
-            if hint.from.iter().all(current) {
+            // It leaves the conversation once the case changes or the person
+            // decides anew about a rule it was made from.
+            let decided: Option<Vec<_>> =
+                hint.from.iter().map(|s| book.teaches(s, place)).collect();
+            if let Some(decided) = decided {
                 let mut from = hint.from.clone();
-                // It leaves the conversation once the case changes.
                 from.push(record(*case));
+                from.extend(decided.concat().into_iter().map(record));
                 from.extend(beside.clone());
                 notes.push(Note {
                     text: format!("{HINT}: {}", hint.text),
@@ -1122,14 +1125,35 @@ impl Book {
         decided.all(|(_, (_, standing))| *standing == Standing::Noted)
     }
 
+    /// The decisions behind what this message corrected for this task and
+    /// recipient. `None` if it corrected nothing there or the person has
+    /// suspended any of it, so that nobody learns from it.
+    fn teaches(&self, message: &SourceRef, place: &Place) -> Option<Vec<u64>> {
+        let said = self.corrections.iter().filter(|(_, c, source)| {
+            source == message
+                && c.origin == Origin::Direct
+                && c.place.task == place.task
+                && c.place.recipient == place.recipient
+        });
+        let decided: Option<Vec<_>> = said
+            .map(|(_, c, _)| {
+                let home = (c.rule.clone(), c.place.recipient.clone());
+                let (seq, standing) = self.standing.get(&home)?;
+                (*standing != Standing::Conflict).then_some(*seq)
+            })
+            .collect();
+        decided.filter(|rows| !rows.is_empty())
+    }
+
     fn lessons(&self) -> Vec<Lesson> {
         let Some((_, place)) = &self.case else {
             return vec![];
         };
-        let direct = self.corrections.iter().rev().filter(|(_, c, _)| {
+        let direct = self.corrections.iter().rev().filter(|(_, c, source)| {
             c.origin == Origin::Direct
                 && c.place.task == place.task
                 && c.place.recipient == place.recipient
+                && self.teaches(source, place).is_some()
         });
         let lesson = |(_, c, source): &(u64, SavedCorrection, SourceRef)| Lesson {
             change: c.change.clone(),

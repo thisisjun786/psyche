@@ -118,7 +118,8 @@ impl WorkerSpec {
             && spec.name.chars().count() <= MAX_LABEL
             && !spec.task.trim().is_empty()
             && spec.role.as_deref().is_none_or(label)
-            && spec.kit.as_deref().is_none_or(label)
+            // The host's own list decides which names exist.
+            && hint(&spec.kit)
             && hint(&spec.model)
             && hint(&spec.effort))
         .then_some(spec)

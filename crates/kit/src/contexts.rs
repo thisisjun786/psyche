@@ -16,8 +16,8 @@ use psys_record::tools::{
     Tools,
 };
 use psys_types::{
-    ActResult, Block, Call, Entry, Instructions, Item, Json, Opening, RunId, SessionKey, SourceRef,
-    Stop, Tool,
+    ActResult, Block, Call, Entry, How, Instructions, Item, Json, Opening, RunId, SessionKey,
+    SourceRef, Stop, Tool,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -226,6 +226,15 @@ pub struct Switch {
     pub after: Option<Said>,
 }
 
+/// Whether the first result of this call brought the kit's text.
+fn opened(after: &[Item], run: RunId, call: &str) -> bool {
+    let result = after.iter().find_map(|item| match &item.event {
+        Entry::ToolResult { id, how, .. } if item.run == run && id == call => Some(*how),
+        _ => None,
+    });
+    result == Some(How::Done)
+}
+
 /// Every change of context in one conversation, in order. A withdrawn line is
 /// left out and no other line takes its place.
 #[must_use]
@@ -250,10 +259,11 @@ pub fn switches(entries: &Entries, key: &SessionKey) -> Vec<Switch> {
             continue;
         }
         for block in &answer.blocks {
-            let Block::Call { tool, args, .. } = block else {
+            let Block::Call { id, tool, args, .. } = block else {
                 continue;
             };
             if tool == OPEN
+                && opened(&entries.items[at..], item.run, id)
                 && let Some(kit) = asked(&args.0)
             {
                 found.push(Switch {

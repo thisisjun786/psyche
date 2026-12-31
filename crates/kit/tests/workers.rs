@@ -318,6 +318,9 @@ async fn stopping_one_worker_leaves_its_sibling_and_the_parent_running() {
     assert_eq!(all[1].how, Some(ChildHow::Done));
 }
 
+/// As long as a kit's name may be.
+const PAINTING: &str = "painting-the-hull-below-the-waterline-and-every-rail-above-it-64";
+
 #[tokio::test]
 async fn a_worker_opens_with_the_kit_its_call_names() {
     let dir = tempfile::tempdir().unwrap();
@@ -325,10 +328,10 @@ async fn a_worker_opens_with_the_kit_its_call_names() {
         kit: kit.map(Into::into),
         ..WorkerSpec::new(name, task)
     };
-    let mut narrow = with("narrow", "study chart", Some("painting"));
+    let mut narrow = with("narrow", "study chart", Some(PAINTING));
     narrow.mode = Some(WorkerMode::ReadOnly);
     let specs = vec![
-        with("painter", "use paint", Some("painting")),
+        with("painter", "use paint", Some(PAINTING)),
         narrow,
         with("plain", "study chart", None),
         with("lost", "study chart", Some("sailing")),
@@ -339,7 +342,7 @@ async fn a_worker_opens_with_the_kit_its_call_names() {
     };
     let (live, db) = open_with(dir.path(), specs, |parts| {
         parts.worker = Some(worker("Read charts.", &["chart"]));
-        parts.kit_workers = [("painting".into(), worker("Paint.", &["chart", "paint"]))].into();
+        parts.kit_workers = [(PAINTING.into(), worker("Paint.", &["chart", "paint"]))].into();
     })
     .await;
     answered(&live).await;

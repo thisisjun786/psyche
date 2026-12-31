@@ -198,6 +198,7 @@ fn an_unknown_kit_never_stops_the_task() {
     rpc.finish(0);
     let result = gateway.requests()[1]["input"].to_string();
     assert!(result.contains("Go on without one, or use code, research."));
+    assert_eq!(recorded(root.path()), []);
 }
 
 #[test]
@@ -228,6 +229,29 @@ fn an_agent_with_one_kind_of_work_carries_no_table_of_contents() {
     assert!(!request["tools"].to_string().contains("\"kit\""));
     let fixed = request["instructions"].as_str().unwrap();
     assert_eq!(fixed.matches(first(CODE)).count(), 1, "{fixed}");
+
+    // The text does not depend on the engine that writes the character, and
+    // the person's own addition still follows it and matches on reopening.
+    let root = work();
+    let folder = product(root.path(), "name: Mara\nconduct: work\nkits: [code]\n");
+    let gateway = Gateway::new(vec![answer(), answer()]);
+    for id in [1, 2] {
+        let mut command = command(root.path(), &gateway);
+        command
+            .env("PSYCHE_PRODUCT", &folder)
+            .env("PSYCHE_ENGINES", "none")
+            .args(["--append-instructions", "Use tabs."]);
+        let mut rpc = open(&mut command);
+        say(&mut rpc, id, "Hello.");
+        rpc.finish(0);
+    }
+    let requests = gateway.requests();
+    let fixed = requests[0]["instructions"].as_str().unwrap();
+    assert!(
+        fixed.contains(CODE.trim()) && fixed.contains("published change.\nUse tabs.\n"),
+        "{fixed}"
+    );
+    assert_append_only(&requests);
 }
 
 #[test]

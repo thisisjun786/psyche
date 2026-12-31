@@ -1216,13 +1216,6 @@ impl Backend for App {
         let approvals = product.approvals_for(&items);
         let reach = reach(approvals);
         let addition_bytes = recorded_addition_bytes(journal.read())?;
-        if items.is_empty()
-            && pieria
-            && options.instructions.is_none()
-            && !folder.instructions.fixed.is_empty()
-        {
-            store.addition_bytes = Some(folder.instructions.fixed.len());
-        }
         folder.files.restore(journal.read()).map_err(storage)?;
         if index::parent(&items).is_some() {
             return Err(Failure::new(Exit::Session, "resume the parent session"));
@@ -1249,6 +1242,14 @@ impl Backend for App {
             Some(fresh) => fresh,
             None => prepare(&items, addition_bytes)?,
         };
+        // Instructions that replace the agent's also replace its kit's.
+        let kit = kit.filter(|_| options.instructions.is_none());
+        if items.is_empty()
+            && (behavior.is_some() || kit.is_some())
+            && !folder.instructions.fixed.is_empty()
+        {
+            store.addition_bytes = Some(folder.instructions.fixed.len());
+        }
         let active = pending_answer
             || items.last().is_some_and(|last| {
                 let mut run = items.iter().rev().take_while(|i| i.run == last.run);
@@ -1635,9 +1636,11 @@ impl Backend for App {
         parts.kit_workers = kit_workers;
         if let Some(behavior) = behavior {
             crate::pieria::register(&mut plugs, behavior, &mut folder.instructions);
-            if let Some(kit) = kit {
-                plugs.instructing.push(Box::new(kit));
-            }
+        } else if kit.is_some() && !folder.instructions.fixed.is_empty() {
+            folder.instructions.fixed.insert(0, '\n');
+        }
+        if let Some(kit) = kit {
+            plugs.instructing.push(Box::new(kit));
         }
         if active && matches!(start, Start::Run(_)) && update.is_some() {
             let pending = std::sync::Mutex::new(update.take());

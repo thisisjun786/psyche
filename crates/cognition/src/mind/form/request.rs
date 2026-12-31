@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use super::{Chunk, Model, calendar};
+use super::{Chunk, ExtractSourceFilter, Model, calendar};
 use crate::mind::ports::Said;
 use psys_types::{CallKind, Json, Lane, Limits, Private, Shape, Urgency};
 use serde_json::{Value, json};
@@ -16,6 +16,10 @@ At most {limit} claims, 512 characters per sentence, 16 names and 128 characters
 /// Added only where the host separates workspaces.
 const LAYERS: &str = r#"
 Optional: personal:true only for the person's own habits, tastes, feelings, communication style, standing working preferences or personal circumstances that hold in any project. Leave it out for everything about this project: its code, files, architecture, tools, names, decisions, tasks and rules that apply only here. When one sentence mixes both, write separate claims. When unsure, leave it out."#;
+
+/// Added only where the agent's replies are shortened.
+const SHORTENED: &str = r#"
+An assistant text with […] shows only the opening and the end of a longer reply. Use it to understand what the person answered. Never guess what was left out."#;
 
 impl Model<'_> {
     fn line(&self, said: &Said, text: &str) -> Value {
@@ -78,13 +82,15 @@ impl Chunk<'_> {
     pub fn request(&self, model: &Model<'_>) -> Private {
         let context: Vec<_> = self
             .context_lines()
-            .map(|line| model.line(line, &line.text))
+            .map(|line| model.line(line, &self.lens.text(line, &line.text)))
             .collect();
         let new: Vec<_> = self
             .new
             .clone()
+            .filter(|&i| self.lens.shows(&self.lines[i]))
             .map(|i| {
-                let mut row = model.line(&self.lines[i], &self.lines[i].text[self.span(i)]);
+                let line = &self.lines[i];
+                let mut row = model.line(line, &self.lens.text(line, &line.text[self.span(i)]));
                 row["line"] = json!(i + 1);
                 row
             })
@@ -106,6 +112,9 @@ impl Chunk<'_> {
             instructions.push_str(LAYERS);
             schema["properties"]["claims"]["items"]["properties"]["personal"] =
                 json!({"type":"boolean"});
+        }
+        if self.lens.filter == ExtractSourceFilter::PersonAndActions {
+            instructions.push_str(SHORTENED);
         }
         model.run(
             "form_draw",

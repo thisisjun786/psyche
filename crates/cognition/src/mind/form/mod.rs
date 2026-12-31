@@ -5,6 +5,7 @@ mod batch;
 mod calendar;
 mod evidence;
 mod request;
+mod source;
 #[cfg(test)]
 mod tests;
 
@@ -14,6 +15,8 @@ pub use batch::{Chunk, chunks};
 use psys_types::{CallProfile, Json, Owner};
 use serde::Serialize;
 use serde_json::Value;
+pub use source::ExtractSourceFilter;
+pub(crate) use source::Lens;
 
 pub struct Model<'a> {
     pub owner: &'a Owner,
@@ -77,7 +80,7 @@ impl Chunk<'_> {
             let line = raw["line"].as_u64().and_then(|n| usize::try_from(n).ok());
             let result = line
                 .and_then(|n| n.checked_sub(1))
-                .filter(|i| self.new.contains(i))
+                .filter(|&i| self.new.contains(&i) && self.lens.shows(&self.lines[i]))
                 .ok_or(Reason::NotNewLine)
                 .and_then(|i| self.extract(i, raw, learned_at, layers));
             match result {

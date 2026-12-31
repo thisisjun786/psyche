@@ -6,7 +6,7 @@ use super::{
 };
 use crate::mind::{
     claim::{Moment, Ref},
-    form::{self, Model},
+    form::{self, ExtractSourceFilter, Lens, Model},
     ports::Said,
 };
 use psys_outlets::{Json, Owner, commit::Proposal, outlets::SourceRef, run::WorkerError};
@@ -119,7 +119,8 @@ pub(super) struct Coverage {
 }
 
 impl Coverage {
-    pub(super) fn gave_up(&self, basis: &[SourceRef]) -> Proposal {
+    /// Settle these lines without a claim.
+    pub(super) fn left_out(&self, basis: &[SourceRef], reason: &str) -> Proposal {
         let basis: Vec<_> = basis.iter().map(Ref::from).collect();
         Proposal {
             kind: super::kind::LEFT_OUT.into(),
@@ -127,13 +128,22 @@ impl Coverage {
             made_from: vec![],
             body: Json(
                 json!({
-                    "reason":"gave_up", "basis":basis, "context":self.context,
+                    "reason":reason, "basis":basis, "context":self.context,
                     "ids":self.ids, "undrawn":self.ids, "dropped":[], "partial":self.partial,
                     "positions":self.positions
                 })
                 .to_string(),
             ),
         }
+    }
+}
+
+/// The filter that divided a conversation, from the rest of a step key. Keys
+/// of single lines and redraws hold for every filter.
+fn divided_by(key: &str) -> Option<ExtractSourceFilter> {
+    match key.split('/').next()? {
+        "batch" | "leaf" | "after" => Some(ExtractSourceFilter::All),
+        name => name.parse().ok(),
     }
 }
 
@@ -154,6 +164,11 @@ impl Engine {
         width: usize,
     ) -> Result<Vec<Work>, WorkerError> {
         let mut work = vec![];
+        // Leave no receipt, so that turning extraction on later reads these too.
+        if self.sources == ExtractSourceFilter::None {
+            return Ok(work);
+        }
+        let lens = Lens::new(self.sources, owner.agent());
         ended.retain(|(source, _)| !ledger.exhausted.contains(source));
         // The talks the last wave finished come first, then those for this wave. Double from
         // there, so a long finished history takes few passes over the journals.
@@ -188,8 +203,24 @@ impl Engine {
                     .filter_map(|l| talk.groups.get(&l.place).map(|(group, _)| *group))
                     .collect::<Vec<_>>()
             };
+            // Another filter divides the same lines differently. Neither its
+            // ordinals nor ours from before its last step fit the lines left
+            // now. Keyed apart, both count only through their coverage below.
+            let mut sources = match self.sources {
+                ExtractSourceFilter::All => String::new(),
+                other => format!("{}/", other.name()),
+            };
+            let other = ledger.forms.get(&id).into_iter().flatten().rev();
+            let other = other.map(|&i| &ledger.rows[i]).find(|row| {
+                parts(&row.key)
+                    .and_then(|(_, key)| divided_by(key.strip_prefix(&prefix)?))
+                    .is_some_and(|filter| filter != self.sources)
+            });
+            if let Some(row) = other {
+                sources.push_str(&format!("after/{}/", row.seq));
+            }
             let batch = if talk.groups.is_empty() {
-                format!("{prefix}batch/{}/", ledger.withdrawal)
+                format!("{prefix}{sources}batch/{}/", ledger.withdrawal)
             } else {
                 talk.lines.sort_by_key(|l| talk.groups[&l.place].0.exchange);
                 let cut = talk
@@ -198,7 +229,7 @@ impl Engine {
                     .map(|(group, _)| group.after_cut)
                     .max()
                     .unwrap_or_default();
-                format!("{prefix}leaf/{cut}/{}/", ledger.withdrawal)
+                format!("{prefix}{sources}leaf/{cut}/{}/", ledger.withdrawal)
             };
             let zero = format!("{prefix}0");
             let mut legacy_zero = false;
@@ -230,13 +261,18 @@ impl Engine {
                         draw.start,
                         false,
                         &groups_for(&draw.snapshot),
+                        &lens,
                     );
                     let next = chunks
                         .iter()
                         .find(|chunk| {
                             chunk.new_lines()[0].source == draw.snapshot[draw.start].source
-                                && chunk.fragment.as_ref().map_or(0, |r| r.start)
-                                    == draw.partial.unwrap_or(0)
+                                // A line read in part under another filter can
+                                // fit whole once it is shortened.
+                                && chunk
+                                    .fragment
+                                    .as_ref()
+                                    .is_none_or(|r| r.start == draw.partial.unwrap_or(0))
                         })
                         .ok_or_else(|| error("missing redraw"))?;
                     if let Some(end) = draw.partial {
@@ -261,7 +297,7 @@ impl Engine {
                 .into_iter()
                 .filter(|l| !covered.contains(&l.source))
                 .collect();
-            for (index, chunk) in form::grouped_chunks(&lines, 0, false, &groups_for(&lines))
+            for (index, chunk) in form::grouped_chunks(&lines, 0, false, &groups_for(&lines), &lens)
                 .iter()
                 .enumerate()
             {
@@ -309,7 +345,6 @@ impl Engine {
         chunk: &form::Chunk<'_>,
     ) -> Result<Work, WorkerError> {
         let lines = &draw.snapshot;
-        let run = chunk.request(&self.model(owner));
         let context: Vec<_> = chunk.context_lines().map(|l| l.source.clone()).collect();
         let ids: Vec<_> = chunk.new_lines().iter().map(|l| l.source.clone()).collect();
         let mut basis = vec![talk.source.clone()];
@@ -331,6 +366,12 @@ impl Engine {
             joint: vec![],
             undrawn: vec![],
         });
+        if !chunk.has_shown() {
+            // Nothing here may be read. Settle it without asking a model.
+            let rows = vec![coverage.left_out(&step.basis, "source_filter")];
+            return Ok(Work::Ready(step, rows));
+        }
+        let run = chunk.request(&self.model(owner));
         let at = talk.at;
         let replay = chunk.replay();
         let draw = coverage.clone();

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::calls::Calls;
+use psys_cognition::mind::engine::ExtractSourceFilter;
 use psys_model::keychain::{Entry, KeychainError};
 use psys_outlets::outlets::{Heard, Outlet};
 use std::{
@@ -171,6 +172,15 @@ pub(crate) fn recall_chars(value: Option<&OsStr>) -> Result<Option<usize>, &'sta
         .transpose()
 }
 
+/// Which original lines memory extraction reads. Unset reads all of them.
+pub(crate) fn extract_sources(value: Option<&OsStr>) -> Result<ExtractSourceFilter, &'static str> {
+    value.map_or(Ok(ExtractSourceFilter::default()), |value| {
+        value.to_str().and_then(|name| name.parse().ok()).ok_or(
+            "PSYCHE_EXTRACT_SOURCE_FILTER must be all, person_and_actions, person_only or none",
+        )
+    })
+}
+
 const ENGINES: [&str; 3] = ["pieria", "moirai", "cradle"];
 
 pub(crate) fn engine_names(
@@ -242,6 +252,20 @@ mod tests {
         assert_eq!(read("6000"), Ok(Some(6_000)));
         assert_eq!(read("32000"), Ok(Some(Heard::MAX_CHARS)));
         for value in ["", "0", "32001", "-1", "4k"] {
+            assert!(read(value).is_err(), "{value}");
+        }
+    }
+
+    #[test]
+    fn extraction_reads_everything_unless_a_known_filter_is_named() {
+        let read = |value: &str| extract_sources(Some(OsStr::new(value)));
+        assert_eq!(extract_sources(None), Ok(ExtractSourceFilter::All));
+        assert_eq!(
+            read("person_and_actions"),
+            Ok(ExtractSourceFilter::PersonAndActions)
+        );
+        assert_eq!(read("none"), Ok(ExtractSourceFilter::None));
+        for value in ["", "off", "Person_Only"] {
             assert!(read(value).is_err(), "{value}");
         }
     }

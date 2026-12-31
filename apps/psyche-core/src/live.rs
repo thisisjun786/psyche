@@ -1063,6 +1063,9 @@ impl Backend for App {
             crate::windows::Windows::from_env().map_err(|e| Failure::new(Exit::Config, e))?;
         let recall_chars = config::recall_chars(std::env::var_os("PSYCHE_RECALL_CHARS").as_deref())
             .map_err(|e| Failure::new(Exit::Config, e))?;
+        let extract_sources =
+            config::extract_sources(std::env::var_os("PSYCHE_EXTRACT_SOURCE_FILTER").as_deref())
+                .map_err(|e| Failure::new(Exit::Config, e))?;
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -1479,6 +1482,7 @@ impl Backend for App {
                     view,
                     tiers.profile(CallKind::Extract).model,
                 )
+                .with_extract_sources(extract_sources)
                 .with_workspace(workspace);
                 if let Some(index) = &durable {
                     let upkeep = Arc::new(crate::hygiene::Hygiene::new(

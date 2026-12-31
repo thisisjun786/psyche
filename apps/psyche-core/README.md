@@ -263,6 +263,15 @@ remaining window cannot hold it. See [Output limit](#output-limit).
 Memory adds at most 32,000 characters to a message, about 8,000 tokens. Set
 `PSYCHE_RECALL_CHARS` to a smaller number for a model with a small context.
 
+After a conversation, a background model extracts memories from it. Set
+`PSYCHE_EXTRACT_SOURCE_FILTER` to choose what that model reads. The default is
+`all`. `person_and_actions` shortens the agent's own replies to about 40 tokens
+and keeps everything else. `person_only` reads only your messages. `none` turns
+extraction off. The conversation stays searchable and `remember` works with
+every value. The filters other than `all` are for comparison. Their effect on
+answers has not been measured. The setting does not apply with
+`PSYCHE_MIND=off`.
+
 The core sends chat and delegated turns to the session model. Set
 `PSYCHE_BACKGROUND_MODEL` to a lightweight model on the same gateway and
 account for memory, world activity, periodic checks and summaries. The

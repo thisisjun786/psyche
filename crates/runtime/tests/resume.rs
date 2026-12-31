@@ -10,7 +10,7 @@ use psys_outlets::{
 };
 use psys_permission::{Gate, Rules};
 use psys_record::Sessions;
-use psys_runtime::{EventKind, How as Open, Icarus, Live, Parts};
+use psys_runtime::{EventKind, How as Open, Icarus, Live, Parts, Worker};
 use psys_types::*;
 use serde_json::{Value, json};
 use std::{
@@ -172,13 +172,21 @@ impl Scene {
 
     async fn open(&self, name: &str) -> Live {
         let db = self.sessions();
-        let parts = Parts::new(self.model.clone(), Gate::new(Box::new(Policy)), move |k| {
+        let mut parts = Parts::new(self.model.clone(), Gate::new(Box::new(Policy)), move |k| {
             match db.resume(k) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => db.create(k),
                 other => other,
             }
             .map_err(|e| StoreError::Unsure(e.to_string()))
         });
+        // Two kits with the same tools and different instructions.
+        parts.kit_workers = ["survey", "review"]
+            .map(|kit| {
+                let fixed = format!("Follow the {kit} kit.");
+                let kit_tools = None;
+                (kit.into(), Worker { fixed, kit_tools })
+            })
+            .into();
         Icarus::new(parts)
             .open(key(name), opening(self.dir.path()), Open::Either, None)
             .await
@@ -336,7 +344,7 @@ async fn only_a_finished_child_of_this_conversation_goes_on() {
         let mut call = json!({"name":"x","task":"Go on","resume":"scout"});
         call[extra] = value;
         scene.ask(&live, json!([call])).await;
-        assert!(scene.told().contains("keeps the folder and tools"));
+        assert!(scene.told().contains("keeps the folder, tools and kit"));
     }
     // The same restriction is no conflict.
     let same = json!([{"name":"scout","task":"Go on","resume":child,"folder":"east","tools":[]}]);
@@ -404,5 +412,33 @@ async fn a_stopped_child_goes_on_without_a_question() {
     let children = scene.children("parent");
     assert_eq!(children.len(), 2);
     assert_eq!(children[0], children[1]);
+    live.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_child_goes_on_only_with_the_kit_it_opened_with() {
+    let scene = Scene::new();
+    let live = scene.open("parent").await;
+    let start = json!([
+        {"name":"scout","task":"Measure","tools":[],"kit":"survey"},
+        {"name":"plain","task":"Measure","tools":[]},
+    ]);
+    scene.ask(&live, start).await;
+    assert_eq!(scene.children("parent").len(), 2);
+    for (who, kit) in [("scout", "review"), ("plain", "survey")] {
+        let other = json!([{"name":who,"task":"Go on","resume":who,"tools":[],"kit":kit}]);
+        scene.ask(&live, other).await;
+        assert!(scene.told().contains("keeps the folder, tools and kit"));
+    }
+    assert_eq!(scene.children("parent").len(), 2);
+    // Its own kit is no conflict, also on a later call that follows one without it.
+    for extra in [json!({}), json!({"kit":"survey"})] {
+        let mut call = json!({"name":"scout","task":"Go on","resume":"scout"});
+        call.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        scene.ask(&live, json!([call])).await;
+        assert!(scene.told().starts_with("true"), "{}", scene.told());
+    }
     live.close().await.unwrap();
 }

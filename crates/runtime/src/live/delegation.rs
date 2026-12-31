@@ -145,16 +145,21 @@ impl Driver {
         {
             return Err(UNAVAILABLE.into());
         }
-        // Never widen or silently ignore a restriction the call asks for.
-        if spec.narrows()
-            && self.fresh_grant(spec, opening).is_none_or(|asked| {
-                let mut tools = [asked.tools, grant.tools.clone()];
-                tools.iter_mut().for_each(|tools| tools.sort());
-                asked.folder != grant.folder || tools[0] != tools[1]
-            })
+        // Never widen or silently ignore a restriction the call asks for. Two
+        // kits can hold the same tools, but only one wrote its instructions.
+        let opened = served.first().and_then(|call| call.spec.as_ref());
+        let other_kit =
+            spec.kit.is_some() && spec.kit.as_ref() != opened.and_then(|s| s.kit.as_ref());
+        if other_kit
+            || spec.narrows()
+                && self.fresh_grant(spec, opening).is_none_or(|asked| {
+                    let mut tools = [asked.tools, grant.tools.clone()];
+                    tools.iter_mut().for_each(|tools| tools.sort());
+                    asked.folder != grant.folder || tools[0] != tools[1]
+                })
         {
             return refuse(
-                "It keeps the folder and tools it started with. Omit folder, mode, tools and kit, or omit resume to start a new one.",
+                "It keeps the folder, tools and kit it started with. Omit folder, mode, tools and kit, or omit resume to start a new one.",
             );
         }
         Ok(Offer {

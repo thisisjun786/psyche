@@ -57,10 +57,11 @@ for the person go through [`Report`](src/lib.rs) and hold no conversation text.
 | [`actions`](src/actions.rs) | Add an engine's tools, such as saving a memory, to the session's tools. The adapter checks each call against the journal first |
 | [`boundary`](src/boundary.rs) | Tell which calls of a coding session need the person. `hands::live_gate` with a `Workspace` runs coding work at once and asks before a wipe of the computer or a home folder and before engine actions. Without one it asks before every write, command and delegation |
 | [`contexts`](src/contexts.rs) | Let the model open guidance for a kind of work at the end of the conversation, with a fixed opening and tool list. `switches` lists each change with the person's words before and after it, so an engine can learn from a correction in the background |
-| [`lookup`](src/lookup.rs) | Answer a read-only tool from what the process already holds, without a worker |
 | [`forget`](src/forget.rs) | Find the message a person wants withdrawn and follow an interrupted withdrawal |
 | [`hands`](src/hands.rs), [`children`](src/children.rs) | Bind the session's and each child's tools to a trusted worker program, switch plan mode, read workers' receipts |
 | [`judgments`](src/judgments.rs) | Ask a judge for advice without letting it stop a conversation |
+| [`status`](src/status.rs) | Let the model read how the engines are when it is asked. The product describes the tool and answers it |
+| [`work_list`](src/work_list.rs) | Let the model keep a list of what a longer request still needs. Add `tool()` to the opening and pass `outstanding` to `Parts::unfinished`. Open items hold an answer at most twice and stay beside a summary. Without a list nothing is ever held |
 | [`seat`](src/seat.rs) | `CoreSeat`, the storage that all of the above share |
 | [`seat_test`](src/seat_test.rs) | Hide a seat's concrete type to test a core against the interface alone |
 

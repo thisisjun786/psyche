@@ -6,9 +6,8 @@ use crate::{
     protocol::{EngineCall, EngineState, Event, Tally, usage},
     windows::Windows,
 };
-use psys_kit::lookup::{Lookup, STATUS};
-use psys_outlets::BoxFuture;
-use psys_record::Sessions;
+use psys_kit::status::STATUS;
+use psys_record::{Sessions, tools::Tools};
 use psys_runtime::WorkerSpec;
 use psys_types::{ActResult, Block, ChildHow, Entry, Item, Json, SessionKey, Tool};
 use serde_json::{Map, Value, json};
@@ -50,19 +49,17 @@ impl Status {
     }
 }
 
-impl Lookup for Status {
-    fn tool(&self) -> &str {
-        STATUS
-    }
-
-    fn answer<'a>(&'a self, _: &'a str) -> BoxFuture<'a, ActResult> {
+/// Serve the tool beside the session's others.
+pub(crate) fn wrap(tools: Arc<dyn Tools>, status: Arc<Status>) -> Arc<dyn Tools> {
+    psys_kit::status::wrap(tools, move || {
+        let status = status.clone();
         Box::pin(async move {
-            match self.0.get() {
+            match status.0.get() {
                 Some(sources) => ActResult::Completed(sources.read().await),
                 None => ActResult::Failed("The engines are still starting.".into()),
             }
         })
-    }
+    })
 }
 
 impl Sources {

@@ -61,6 +61,7 @@ fn task() -> Unfinished {
         obligation: TASK.into(),
         evidence: "Only the first is done".into(),
         from: vec![],
+        hold: true,
     }
 }
 
@@ -174,6 +175,14 @@ async fn finished_work_and_a_host_without_a_list_end_at_once() {
     };
     ends(|parts| parts.unfinished = None).await;
     ends(|parts| parts.unfinished = Some(Arc::new(|_| (1_000, vec![])))).await;
+    // Work of an earlier message only stays beside a summary.
+    ends(|parts| {
+        parts.unfinished = Some(Arc::new(|_| {
+            let hold = false;
+            (1_000, vec![Unfinished { hold, ..task() }])
+        }));
+    })
+    .await;
     // The work is settled while the run goes on.
     let asked = Arc::new(AtomicUsize::new(0));
     let (_, answer, held, rests) = Play::start(&["One.", "read", "Two."], false, |parts| {

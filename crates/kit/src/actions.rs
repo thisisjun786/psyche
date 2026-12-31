@@ -5,7 +5,8 @@ use psys_outlets::{BoxFuture, past::Line};
 use psys_record::{
     Begun, Sessions,
     tools::{
-        Effect, Gone, Identity, Launched, Pending, Release, Reopened, Running, Stopped, Tools,
+        Effect, Gone, Identity, Launched, Pending, Release, Reopened, Running, Stopped, Survivors,
+        Tools,
     },
 };
 use psys_types::{Act, ActResult, Call, Kind, Owner, RunId, SessionKey};
@@ -183,10 +184,7 @@ impl Tools for EngineTools {
         Box::pin(async move { gone(identity) })
     }
 
-    fn survivors<'a>(
-        &'a self,
-        identity: &'a Identity,
-    ) -> BoxFuture<'a, psys_record::tools::Survivors> {
+    fn survivors<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Survivors> {
         if identity.pid != 0 {
             return self.worker.survivors(identity);
         }
@@ -262,6 +260,124 @@ impl Running for Released {
 
     fn stop(self: Box<Self>) -> BoxFuture<'static, Stopped> {
         drop(self);
+        Box::pin(async {
+            Stopped {
+                gone: true,
+                text: String::new(),
+            }
+        })
+    }
+}
+
+/// Serve one tool that this process answers at once from its own memory. It
+/// starts no worker and changes nothing, so it may run again after a crash.
+pub(crate) fn answered(
+    tools: Arc<dyn Tools>,
+    name: &'static str,
+    answer: impl Fn(&Call) -> ActResult + Send + Sync + 'static,
+) -> Arc<dyn Tools> {
+    answered_later(tools, name, move |call| {
+        let result = answer(call);
+        Box::pin(async move { result })
+    })
+}
+
+/// The same for an answer that waits a moment, such as for engine storage.
+pub(crate) fn answered_later(
+    tools: Arc<dyn Tools>,
+    name: &'static str,
+    answer: impl Fn(&Call) -> BoxFuture<'static, ActResult> + Send + Sync + 'static,
+) -> Arc<dyn Tools> {
+    Arc::new(AnsweredTools {
+        tools,
+        name,
+        answer: Box::new(answer),
+    })
+}
+
+type Answer = dyn Fn(&Call) -> BoxFuture<'static, ActResult> + Send + Sync;
+
+struct AnsweredTools {
+    tools: Arc<dyn Tools>,
+    name: &'static str,
+    answer: Box<Answer>,
+}
+
+impl Tools for AnsweredTools {
+    fn prerequisites(&self, begun: &Begun) -> Option<Vec<u64>> {
+        if begun.call().tool == self.name {
+            return Some(Vec::new());
+        }
+        self.tools.prerequisites(begun)
+    }
+
+    fn launch(&self, begun: Begun) -> BoxFuture<'_, Result<Box<dyn Pending>, String>> {
+        if begun.call().tool != self.name {
+            return self.tools.launch(begun);
+        }
+        let answer = (self.answer)(begun.call());
+        Box::pin(async move {
+            let result = answer.await;
+            let local = Local::reserve()?;
+            let act = begun.call().act;
+            Ok(Box::new(Ready {
+                expected: Launched {
+                    run: begun.run(),
+                    act: act.id,
+                    revision: act.rev,
+                    identity: local.identity(),
+                },
+                _local: local,
+                result,
+            }) as Box<dyn Pending>)
+        })
+    }
+
+    fn reopen<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Reopened> {
+        if identity.pid != 0 {
+            return self.tools.reopen(identity);
+        }
+        Box::pin(async move { gone(identity) })
+    }
+
+    fn survivors<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Survivors> {
+        if identity.pid != 0 {
+            return self.tools.survivors(identity);
+        }
+        Box::pin(async move { matches!(gone(identity), Reopened::Gone).then(Vec::new) })
+    }
+
+    fn check<'a>(&'a self, act: Gone<'a>) -> BoxFuture<'a, Effect> {
+        self.tools.check(act)
+    }
+}
+
+struct Ready {
+    expected: Launched,
+    _local: Local,
+    result: ActResult,
+}
+
+impl Pending for Ready {
+    fn identity(&self) -> Identity {
+        self.expected.identity.clone()
+    }
+
+    fn release(self: Box<Self>, permit: Release<'_>) -> Option<Box<dyn Running>> {
+        if permit.receipt() != &self.expected {
+            return None;
+        }
+        Some(self)
+    }
+}
+
+impl Running for Ready {
+    fn finish(&mut self) -> BoxFuture<'_, ActResult> {
+        let result = self.result.clone();
+        Box::pin(async move { result })
+    }
+
+    fn stop(self: Box<Self>) -> BoxFuture<'static, Stopped> {
         Box::pin(async {
             Stopped {
                 gone: true,

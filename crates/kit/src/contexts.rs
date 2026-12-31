@@ -6,7 +6,6 @@
 //! their bytes however often the subject changes. Nothing is classified ahead
 //! of an answer, and every other tool works with or without a kind open.
 use crate::evidence;
-use crate::lookup::Lookup;
 use psys_outlets::BoxFuture;
 use psys_outlets::outlets::{Cx, Instructing, OpeningIn, Plug, PlugError};
 use psys_record::Entries;
@@ -71,29 +70,18 @@ pub fn offer(opening: &mut Opening, contents: &str, kinds: &[&str], delegates: &
 /// Serve [`OPEN`] beside the session's other tools.
 #[must_use]
 pub fn wrap(tools: Arc<dyn Tools>, guidance: BTreeMap<String, String>) -> Arc<dyn Tools> {
-    crate::lookup::wrap(tools, Arc::new(Guidance(guidance)))
-}
-
-struct Guidance(BTreeMap<String, String>);
-
-impl Lookup for Guidance {
-    fn tool(&self) -> &str {
-        OPEN
-    }
-
-    fn answer<'a>(&'a self, args: &'a str) -> BoxFuture<'a, ActResult> {
-        let result = match asked(args).and_then(|kit| self.0.get(&kit)) {
+    crate::actions::answered(tools, OPEN, move |call| {
+        match asked(&call.args).and_then(|kit| guidance.get(&kit)) {
             Some(text) => ActResult::Completed(text.clone()),
             None => {
-                let known: Vec<_> = self.0.keys().map(String::as_str).collect();
+                let known: Vec<_> = guidance.keys().map(String::as_str).collect();
                 ActResult::Failed(format!(
                     "No such kit. Go on without one, or use {}.",
                     known.join(", ")
                 ))
             }
-        };
-        Box::pin(async move { result })
-    }
+        }
+    })
 }
 
 /// The text of an agent's only kind of work. It belongs in the opening, where

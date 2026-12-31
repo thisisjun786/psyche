@@ -1387,7 +1387,19 @@ impl Backend for App {
         }
         let mut plugs = psys_outlets::outlets::Plugs::default();
         parts.seat = Some(seat.clone());
-        let hands = psys_kit::actions::wrap(
+        let list = psys_kit::work_list::WorkList::new(db.clone(), key.clone(), &items);
+        parts.unfinished = Some({
+            let (list, planning) = (list.clone(), planning.clone());
+            Arc::new(move |cx| {
+                let (room, mut work) = list.outstanding(cx);
+                // Planning cannot do the work, so its answer stands.
+                if planning.on() {
+                    work.iter_mut().for_each(|item| item.hold = false);
+                }
+                (room, work)
+            })
+        });
+        let hands = list.wrap(psys_kit::actions::wrap(
             worker,
             db.clone(),
             key.clone(),
@@ -1395,10 +1407,10 @@ impl Backend for App {
                 seat: seat.clone(),
                 enabled: moirai,
             }),
-        );
+        ));
         // The engines start later. The tool finds them once they have.
         let status = Arc::new(crate::status::Status::default());
-        parts.hands = Some(contexts.wrap(psys_kit::lookup::wrap(hands, status.clone())));
+        parts.hands = Some(contexts.wrap(crate::status::wrap(hands, status.clone())));
         let pieria_error = |cause: &str| Failure::new(Exit::Session, cause);
         let judge = judgments::judge(
             judgments.clone(),

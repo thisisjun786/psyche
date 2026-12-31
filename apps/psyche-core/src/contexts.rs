@@ -38,7 +38,7 @@ fn check(agent: &AgentEntry) -> Result<(), Failure> {
     let tools = hands::tools(psys_tools::Access::Full);
     let known = |name: &str| {
         memory::TOOLS.contains(&name)
-            || name == psys_kit::lookup::STATUS
+            || name == psys_kit::status::STATUS
             || tools.iter().any(|t| t.name == name)
     };
     for kit in kits(agent)?.iter() {

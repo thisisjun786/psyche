@@ -665,6 +665,18 @@ The T3 bridge always asks.
 A child cannot ask, so a call that needs an answer fails there and the parent
 has to make it.
 
+### The work list
+
+For a request with several separate steps, the model can keep a list with
+`work_list`. It needs no approval and changes no file. If the model gives a
+final answer while parts of that list are open, Psyche sends it back to the
+work, at most twice for one message. A question to you, a refusal, a stop and
+plan mode always let the answer stand, and so does anything you say after the
+list was written. Parts that are still open also stay beside the summary of a
+shortened conversation. Without a list, as in ordinary talk or a single step,
+nothing is held. A product that names its own `tools` has the list only if it
+includes `work_list`.
+
 ### Delegation and the sandbox
 
 In a new session the model can `delegate` a named task. Each child

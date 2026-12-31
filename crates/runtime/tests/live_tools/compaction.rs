@@ -671,6 +671,7 @@ async fn retention_advice_cannot_drop_the_hosts_outstanding_review() {
                     obligation: "Get the other review".into(),
                     evidence: "Only one reply".into(),
                     from: vec![],
+                    hold: true,
                 }],
             )
         }));
@@ -752,6 +753,7 @@ async fn facts_and_open_work_stand_once_beside_each_summary_within_a_limit() {
                 obligation: obligation.into(),
                 evidence: "e".repeat(5_000),
                 from: vec![],
+                hold: true,
             };
             // The second table is done before the second cut.
             let mut work = vec![task("Migrate the first table")];

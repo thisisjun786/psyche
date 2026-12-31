@@ -15,9 +15,11 @@ publish = true
 [dependencies]
 psys-types.workspace = true
 psys-outlets.workspace = true
+psys-fleet.workspace = true
 psys-storage.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 tokio-postgres = "0.7.18"
 
 [dev-dependencies]
+serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "process", "io-util"] }

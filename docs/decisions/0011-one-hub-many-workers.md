@@ -52,7 +52,7 @@ This record replaces two parts of 0006: the rows that give several computers, sc
 
 The hub is a single point of failure. While it is away, a worker finishes what it holds, keeps the result and delivers it on return. It starts nothing new, and an act that needs a decision waits.
 
-The clock, the contract for messengers and mail with its proof of delivery, and the approval relay are in [`crates/backend/`](../../crates/backend/README.md). The hub and its workers are not built yet. They are planned for `0.0.1`. Until they ship, Psyche runs on one computer.
+The clock, the contract for messengers and mail with its proof of delivery, and the approval relay are in [`crates/backend/`](../../crates/backend/README.md). The model access for workers is [`psys-model-relay`](../../crates/model-relay/README.md). The rest is planned for `0.0.1`. Until it ships, a person starts the hub and gives each worker its token.
 
 Phone pairing, automatic repair of workers, a spending limit for paid tools, lending a signed-in browser profile and previewing a remote screen wait for a later version.
 

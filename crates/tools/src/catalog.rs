@@ -141,13 +141,17 @@ pub fn catalog_for(access: Access) -> Vec<Value> {
         tool(
             "shell",
             &format!(
-                "{shell} The last command sets the exit status. Timeout defaults to {DEFAULT_TIMEOUT} seconds, maximum {MAX_TIMEOUT} seconds. {background}"
+                "{shell} The last command sets the exit status. Input is empty, so pass flags that answer prompts. Timeout defaults to {DEFAULT_TIMEOUT} seconds, maximum {MAX_TIMEOUT} seconds. {background}"
             ),
             json!({
                 "command": {"type": "string", "minLength": 1},
                 "timeout": {
                     "type": "integer", "minimum": 1,
                     "maximum": MAX_TIMEOUT, "default": DEFAULT_TIMEOUT
+                },
+                "background": {
+                    "type": "boolean",
+                    "description": "Return an id at once and keep the command running, such as a server or a long build. Read it with task_output, end it with task_stop. It ends with the session. Only a given timeout limits it."
                 }
             }),
             &["command"],
@@ -200,8 +204,14 @@ fn default_limit() -> usize {
     DEFAULT_LIMIT
 }
 
-fn default_timeout() -> u64 {
-    DEFAULT_TIMEOUT
+/// An explicit null is not an omitted limit.
+fn seconds<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<u64>, D::Error> {
+    u64::deserialize(value).map(Some)
+}
+
+/// How long a shell call may take. Background work has no limit of its own.
+pub fn time_limit(timeout: Option<u64>, background: bool) -> Option<u64> {
+    timeout.or((!background).then_some(DEFAULT_TIMEOUT))
 }
 
 #[derive(Debug, Deserialize)]
@@ -238,8 +248,10 @@ pub enum Action {
     },
     Shell {
         command: String,
-        #[serde(default = "default_timeout")]
-        timeout: u64,
+        #[serde(default, deserialize_with = "seconds")]
+        timeout: Option<u64>,
+        #[serde(default)]
+        background: bool,
     },
     #[serde(rename = "web_fetch")]
     WebFetch {
@@ -356,11 +368,13 @@ pub fn parse(name: &str, args: &str) -> Result<Action, String> {
                 return Err(format!("query must have 1 to {MAX_QUERY} characters"));
             }
         }
-        Action::Shell { command, timeout } => {
+        Action::Shell {
+            command, timeout, ..
+        } => {
             if command.trim().is_empty() || command.contains('\0') {
                 return Err("provide a nonblank command without NUL".into());
             }
-            if !(1..=MAX_TIMEOUT).contains(timeout) {
+            if timeout.is_some_and(|limit| !(1..=MAX_TIMEOUT).contains(&limit)) {
                 return Err(format!(
                     "timeout must be between 1 and {MAX_TIMEOUT} seconds"
                 ));
@@ -471,10 +485,21 @@ mod tests {
         assert!(matches!(
             parse("shell", r#"{"command":"pwd"}"#).unwrap(),
             Action::Shell {
-                timeout: DEFAULT_TIMEOUT,
+                timeout: None,
+                background: false,
                 ..
             }
         ));
+        assert!(matches!(
+            parse("shell", r#"{"command":"pwd","background":true}"#).unwrap(),
+            Action::Shell {
+                background: true,
+                ..
+            }
+        ));
+        assert_eq!(time_limit(None, false), Some(DEFAULT_TIMEOUT));
+        assert_eq!(time_limit(None, true), None);
+        assert_eq!(time_limit(Some(9), true), Some(9));
         assert!(matches!(
             parse("write", r#"{"path":"f","content":""}"#).unwrap(),
             Action::Write { content, .. } if content.is_empty()
@@ -496,6 +521,8 @@ mod tests {
             ("grep", r#"{"pattern":""}"#),
             ("shell", r#"{"command":" "}"#),
             ("shell", r#"{"command":"pwd","timeout":null}"#),
+            ("shell", r#"{"command":"pwd","background":null}"#),
+            ("shell", r#"{"command":"pwd","background":"yes"}"#),
         ] {
             assert!(parse(name, args).is_err(), "{name} {args}");
         }
@@ -526,7 +553,10 @@ mod tests {
         assert!(description.contains(&MAX_TIMEOUT.to_string()));
         assert!(matches!(
             parse("shell", r#"{"command":"pwd","timeout":121}"#).unwrap(),
-            Action::Shell { timeout: 121, .. }
+            Action::Shell {
+                timeout: Some(121),
+                ..
+            }
         ));
         for limit in [0, 1, MAX_LIMIT, MAX_LIMIT + 1] {
             let args = json!({"path":"f", "limit":limit}).to_string();

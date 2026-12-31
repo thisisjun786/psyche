@@ -3,9 +3,11 @@
 //! production call site. The request travels over stdin to the worker.
 use crate::CLEANUP_UNCONFIRMED;
 use crate::Kept;
-use crate::catalog::{Access, Action, WORKER_HELLO, is_web, parse};
+use crate::catalog::{Access, Action, WORKER_HELLO, is_web, parse, time_limit};
+use crate::idle::{self, Idle};
 use crate::output::MAX_BYTES;
 use crate::tree;
+use psys_record::tools::Output;
 use std::fs::File;
 use std::io::{self, PipeReader, Read, Write};
 use std::os::fd::AsRawFd;
@@ -33,6 +35,11 @@ pub(crate) struct Process {
     pub raw_len: usize,
     limit: Option<Duration>,
     deadline: Option<Instant>,
+    /// The end of the output, shared with the host while the call runs.
+    pub live: Output,
+    /// Outlives its call, so only the end of its output is kept.
+    pub background: bool,
+    idle: Option<Idle>,
 }
 
 // Use the very process that will receive the request. A separate version
@@ -67,11 +74,26 @@ fn check_worker(stderr: &mut std::process::ChildStderr) -> io::Result<()> {
 }
 
 impl Process {
+    /// Change how long a command may show no sign of life.
+    pub fn quiet_limit(&mut self, limit: Duration) {
+        if let Some(idle) = &mut self.idle {
+            idle.limit = limit;
+        }
+    }
+
+    fn raw(&self) -> String {
+        if self.background {
+            self.live.text(usize::MAX)
+        } else {
+            String::from_utf8_lossy(&self.bytes).into_owned()
+        }
+    }
+
     pub fn partial(&self) -> String {
-        let raw = String::from_utf8_lossy(&self.bytes);
+        let raw = self.raw();
         match &self.diagnosis {
             Some(reason) => format!("[stopped: {reason}; effects may be partial]\n{raw}"),
-            None => raw.into_owned(),
+            None => raw,
         }
     }
 
@@ -91,6 +113,8 @@ impl Process {
         // A zero-length frame is a refusal, never an executable request.
         let size = name.len().saturating_add(args.len());
         let mut request = Vec::new();
+        let mut background = false;
+        let mut idle = None;
         let limit = if size > MAX_BYTES {
             None
         } else {
@@ -98,7 +122,16 @@ impl Process {
             request.extend_from_slice(name.as_bytes());
             request.extend_from_slice(args.as_bytes());
             match parse(name, args) {
-                Ok(Action::Shell { timeout, .. }) => Some(Duration::from_secs(timeout)),
+                Ok(Action::Shell {
+                    timeout,
+                    background: beside,
+                    ..
+                }) => {
+                    background = beside;
+                    // A server that waits for work is not stuck.
+                    idle = (!beside).then(Idle::default);
+                    time_limit(timeout, beside).map(Duration::from_secs)
+                }
                 _ => None,
             }
         };
@@ -187,6 +220,9 @@ impl Process {
             raw_len: 0,
             limit,
             deadline: None,
+            live: Output::default(),
+            background,
+            idle,
         })
     }
 
@@ -202,6 +238,7 @@ impl Process {
         let mut gate = self.child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
         gate.write_all(&std::mem::take(&mut self.request))?;
         self.deadline = self.limit.map(|duration| Instant::now() + duration);
+        self.live.start();
         Ok(())
     }
 
@@ -211,6 +248,10 @@ impl Process {
             Ok(0) => Ok(true),
             Ok(n) => {
                 self.taken += n;
+                self.live.push(&chunk[..n]);
+                if self.background {
+                    return Ok(false);
+                }
                 let keep = n.min(MAX_BYTES - self.bytes.len());
                 self.bytes.extend_from_slice(&chunk[..keep]);
                 self.exceeded |= keep < n;
@@ -267,8 +308,8 @@ impl Process {
             self.diagnosis = Some("cleanup unconfirmed".into());
             // Collect output already in the pipe without waiting for EOF.
             while !self.exceeded {
-                let before = self.bytes.len();
-                if self.drain()? || self.bytes.len() == before {
+                let before = self.taken;
+                if self.drain()? || self.taken == before {
                     break;
                 }
             }
@@ -282,8 +323,21 @@ impl Process {
         if let (Some(end), Some(limit)) = (self.deadline, self.limit)
             && Instant::now() >= end
         {
-            self.diagnosis = Some(format!("time limit of {} s", limit.as_secs()));
+            let quiet = self.live.quiet();
+            let why = if idle::notable(quiet, limit) {
+                format!("; {}", idle::reason(quiet))
+            } else {
+                String::new()
+            };
+            self.diagnosis = Some(format!("time limit of {} s{why}", limit.as_secs()));
             return self.interrupt("Time limit exceeded").map(Some);
+        }
+        let (pid, start) = (self.pid(), self.start);
+        if let Some(idle) = &mut self.idle
+            && idle.stuck(self.live.quiet(), || tree::activity(pid, start))
+        {
+            self.diagnosis = Some(idle::reason(self.live.quiet()));
+            return self.interrupt("No activity").map(Some);
         }
         let eof = self.drain()?;
         if self.exceeded {
@@ -352,9 +406,6 @@ impl Process {
         } else {
             reason
         };
-        Ok(format!(
-            "{}\n{reason}. Effects may be partial.",
-            String::from_utf8_lossy(&self.bytes)
-        ))
+        Ok(format!("{}\n{reason}. Effects may be partial.", self.raw()))
     }
 }

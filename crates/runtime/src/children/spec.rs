@@ -71,6 +71,13 @@ pub struct WorkerSpec {
         skip_serializing_if = "Option::is_none"
     )]
     pub resume: Option<String>,
+    /// The parent works on while the child does. Otherwise it waits.
+    #[serde(
+        default,
+        deserialize_with = "specified",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub background: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +125,7 @@ impl WorkerSpec {
             effort: None,
             kit: None,
             resume: None,
+            background: None,
         }
     }
 
@@ -230,7 +238,8 @@ pub fn delegate_tool() -> Tool {
                 "tools":{"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
                 "model":label("A model the person named for this work. An unavailable one falls back to yours."),
                 "effort":label("Thinking effort, such as low or high. Omit to keep yours."),
-                "resume":label("The session or name of a finished child of this conversation. It continues with its own history, folder, tools and model. The task is the next message to it.")
+                "resume":label("The session or name of a finished child of this conversation. It continues with its own history, folder, tools and model. The task is the next message to it."),
+                "background":{"type":"boolean","description":"Keep working meanwhile. The result arrives as a message."}
             }
         }).to_string()),
     }
@@ -258,6 +267,7 @@ mod tests {
             r#"{"name":"east","task":"inspect","role":"a\nb"}"#,
             r#"{"name":"east","task":"inspect","model":" "}"#,
             r#"{"name":"east","task":"inspect","resume":" "}"#,
+            r#"{"name":"east","task":"inspect","background":null}"#,
             r#"{"name":"east","task":"inspect","turns":50}"#,
             r#"{"name":"east","task":" "}"#,
         ] {

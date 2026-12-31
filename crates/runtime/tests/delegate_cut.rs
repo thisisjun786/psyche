@@ -168,15 +168,15 @@ async fn scene(format: Format, open: bool) {
             FileStore::open(root.join(&key.name)).map_err(|e| StoreError::Unsure(e.to_string()))
         },
     );
-    // 1,024 usable tokens, 512 retained. The opening alone trips the limit
+    // 1,240 usable tokens, 620 retained. The opening alone trips the limit
     // once the parent has an answer. The child has its own small request.
-    parts.context_window = Some(2048);
+    parts.context_window = Some(2480);
     let live = Icarus::new(parts)
         .open(key.clone(), settings, How::Create, None)
         .await
         .unwrap();
     let mut events = live.events();
-    let old = "old route notes ".repeat(280);
+    let old = "old route notes ".repeat(300);
     live.say(&old, Delivery::Immediate).await.unwrap();
     let first = sends.recv().await.unwrap();
     assert_eq!(first.messages.len(), 1);
@@ -197,7 +197,7 @@ async fn scene(format: Format, open: bool) {
     assert_eq!(child.messages.len(), 1);
     assert_eq!(child.first, "inspect");
     let mut child = Some(child);
-    let update = "check east ".repeat(190);
+    let update = "check east ".repeat(230);
     if open {
         // The update consumes the entire retained budget. Only an anchor
         // can bring the earlier delegate and its pending slot back.

@@ -9,7 +9,8 @@ use psys_outlets::BoxFuture;
 use psys_record::{
     Begun,
     tools::{
-        Effect, Gone, Identity, Launched, Pending, Release, Reopened, Running, Stopped, Tools,
+        Effect, Gone, Identity, Launched, Output, Pending, Release, Reopened, Running, Stopped,
+        Tools,
     },
 };
 use psys_types::{ActResult, Kind, SessionKey};
@@ -18,6 +19,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::Duration;
 use tokio::sync::oneshot;
 
 /// A trusted session binding. If the session folder holds the worker executable
@@ -46,6 +48,7 @@ pub struct Hands {
     access: Access,
     search: Option<String>,
     kept: Kept,
+    quiet: Duration,
 }
 
 impl Hands {
@@ -57,6 +60,7 @@ impl Hands {
             access: Access::Session,
             search: None,
             kept: Kept::default(),
+            quiet: crate::idle::LIMIT,
         }
     }
 
@@ -71,6 +75,13 @@ impl Hands {
     /// is refused where the system cannot enforce it.
     pub fn with_kept(mut self, kept: Kept) -> Self {
         self.kept = kept;
+        self
+    }
+
+    /// How long a shell command may neither print, compute nor wait for
+    /// something the system can name before it counts as stuck.
+    pub fn with_quiet_limit(mut self, limit: Duration) -> Self {
+        self.quiet = limit;
         self
     }
 
@@ -121,9 +132,19 @@ struct Handle {
     cancel: Arc<AtomicBool>,
     done: Option<oneshot::Receiver<(ActResult, usize)>>,
     gone: bool,
+    output: Option<Output>,
+    background: bool,
 }
 
 impl Running for Handle {
+    fn output(&self) -> Option<Output> {
+        self.output.clone()
+    }
+
+    fn background(&self) -> bool {
+        self.background
+    }
+
     fn finish(&mut self) -> BoxFuture<'_, ActResult> {
         Box::pin(async move {
             let Some(rx) = &mut self.done else {
@@ -232,6 +253,7 @@ impl Tools for Hands {
                 &self.kept,
             )
             .map_err(|e| format!("cannot launch worker: {e}"))?;
+            process.quiet_limit(self.quiet);
             let identity = Identity {
                 pid: process.pid(),
                 start_time: process.start,
@@ -253,6 +275,9 @@ impl Tools for Hands {
                 cancel: cancel.clone(),
                 done: Some(rx),
                 gone: false,
+                // Every other tool answers all at once.
+                output: (call.tool == "shell").then(|| process.live.clone()),
+                background: process.background,
             };
             std::thread::Builder::new()
                 .spawn(move || {
@@ -301,6 +326,8 @@ impl Tools for Hands {
                     cancel: Arc::default(),
                     done: None,
                     gone: false,
+                    output: None,
+                    background: false,
                 })),
                 _ => Reopened::CannotTell,
             }
@@ -354,6 +381,8 @@ mod tests {
             cancel: Arc::default(),
             done: Some(rx),
             gone: false,
+            output: None,
+            background: false,
         });
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
         assert_eq!(

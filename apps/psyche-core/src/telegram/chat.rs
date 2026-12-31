@@ -874,6 +874,7 @@ impl Worker {
             | Event::Debug { .. }
             | Event::Models { .. }
             | Event::Placed { .. }
+            | Event::ToolProgress { .. }
             // The progress message already names the `delegate` step.
             | Event::ChildStarted { .. }
             | Event::ChildActivity { .. }

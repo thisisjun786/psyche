@@ -161,7 +161,7 @@ async fn end(live: &psys_runtime::Live) -> String {
 
 async fn results(live: &psys_runtime::Live, path: &Path) -> Vec<(u64, String, usize)> {
     live.close().await.unwrap();
-    let store = FileStore::open(&path.join("chat")).unwrap();
+    let store = FileStore::open(path.join("chat")).unwrap();
     let gate = Gate::new(Box::new(Policy { ask: false }));
     let session = psys_record::Session::open(key(), RunId(9), &gate, store)
         .await

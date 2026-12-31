@@ -149,7 +149,11 @@ impl Workers {
         let task = tokio::spawn(async move {
             tokio::select! {
                 biased;
-                _ = cancelled => worker.stop().await.into_result(),
+                _ = cancelled => {
+                    let handed_over = worker.handed_over();
+                    let stopped = worker.stop().await;
+                    if handed_over { ActResult::Unknown } else { stopped.into_result() }
+                }
                 result = worker.finish() => result,
             }
         });

@@ -157,7 +157,8 @@ come before each call.
   refused because its session expired is sent again, in a new session.
 - Stopping a call, or reaching its time limit, tells the server and then ends the
   program with everything it started. It starts again when next needed, without
-  what it held in memory. A remote server is told, and may still finish.
+  what it held in memory. A remote server is told, and may still finish. In
+  both cases the outcome of a call that was already sent stays unknown.
 - Dropping `Servers` ends every program. A program that leaves its session and
   whose parent has ended can escape this, as for the shell below.
 - A tool is called `server__tool`. A name that some provider would refuse is

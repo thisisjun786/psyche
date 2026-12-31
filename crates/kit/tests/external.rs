@@ -17,8 +17,9 @@ use psys_runtime::{Decision, EventKind, Events, How as Open, Icarus, Live, Parts
 use psys_types::*;
 use serde_json::{Value, json};
 use std::{
+    io::{BufRead, BufReader},
     path::Path,
-    process::Command,
+    process::{Command, Stdio},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -184,6 +185,27 @@ impl Scene {
         asked
     }
 
+    /// Let the model call `wait`. Returns the server's process and the one it started.
+    async fn start_waiting(&mut self) -> [u64; 2] {
+        let said = self.live.say("go", Delivery::Immediate);
+        said.await.unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let messages = self.messages();
+            let find = |field: &str| messages.iter().find_map(|m| m[field].as_u64());
+            if let (Some(server), Some(child)) = (find("started"), find("waiting")) {
+                break [server, child];
+            }
+            assert!(Instant::now() < deadline, "the call never started");
+            let next = tokio::time::timeout(Duration::from_millis(10), self.events.recv());
+            if let Ok(Some(event)) = next.await
+                && let EventKind::Question { id, .. } = event.kind
+            {
+                self.live.answer(id, Decision::Yes).await.unwrap();
+            }
+        }
+    }
+
     fn messages(&self) -> Vec<Value> {
         let text = std::fs::read_to_string(self.dir.path().join("log")).unwrap_or_default();
         let lines = text.lines().map(|line| serde_json::from_str(line).unwrap());
@@ -337,31 +359,14 @@ async fn stopping_a_long_call_leaves_no_process_and_an_open_outcome() {
         done(),
     ];
     let mut scene = Scene::open(replies, |_| {}).await;
-    let said = scene.live.say("go", Delivery::Immediate);
-    said.await.unwrap();
-    let deadline = Instant::now() + Duration::from_secs(20);
-    let pids = loop {
-        let messages = scene.messages();
-        let find = |field: &str| messages.iter().find_map(|m| m[field].as_u64());
-        if let (Some(server), Some(child)) = (find("started"), find("waiting")) {
-            break [server, child];
-        }
-        assert!(Instant::now() < deadline, "the call never started");
-        let next = tokio::time::timeout(Duration::from_millis(10), scene.events.recv());
-        if let Ok(Some(event)) = next.await
-            && let EventKind::Question { id, .. } = event.kind
-        {
-            scene.live.answer(id, Decision::Yes).await.unwrap();
-        }
-    };
+    let pids = scene.start_waiting().await;
     assert!(pids.into_iter().all(running));
     let stopped = scene.live.stop().await.unwrap();
     assert_eq!(stopped, psys_runtime::Stopped::Stopped);
     assert!(!pids.into_iter().any(running));
-    // Cut off means the effect is open, as for a command that was stopped.
-    let (how, text) = scene.ends().remove(0);
-    assert_eq!(how, How::Cut);
-    assert!(text.contains("may have taken effect"), "{text}");
+    // The server had the call, so its end does not tell what the call did.
+    let (how, _) = scene.ends().remove(0);
+    assert_eq!(how, How::Unknown);
 
     // The conversation goes on, with a new server.
     while !matches!(
@@ -371,6 +376,54 @@ async fn stopping_a_long_call_leaves_no_process_and_an_open_outcome() {
     scene.say(Decision::Yes).await;
     assert_eq!(scene.reached(), ["wait", "paint_boat"]);
     scene.live.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_remote_call_stays_unknown_and_does_not_hold_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut remote = Command::new("python3")
+        .arg(FIXTURE)
+        .arg(dir.path().join("log"))
+        .arg("--http")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut port = String::new();
+    let output = remote.stdout.take().unwrap();
+    BufReader::new(output).read_line(&mut port).unwrap();
+    let link = Link::Http {
+        url: format!("http://127.0.0.1:{}/mcp", port.trim()),
+        token_env: None,
+    };
+
+    let replies = vec![
+        through("pier__wait", json!({})),
+        through("pier__paint_boat", json!({"color":"green"})),
+        done(),
+    ];
+    let mut scene = Scene::open_in(dir, replies, |server| server.link = link.clone()).await;
+    let [server, child] = scene.start_waiting().await;
+    let stopped = scene.live.stop().await.unwrap();
+    assert_eq!(stopped, psys_runtime::Stopped::Stopped);
+    // The server was told, but nothing shows that it gave the work up.
+    assert!(running(server));
+    let told = |m: &Value| m["method"] == "notifications/cancelled";
+    assert!(scene.messages().iter().any(told));
+    let (how, _) = scene.ends().remove(0);
+    assert_eq!(how, How::Unknown);
+
+    while !matches!(
+        scene.events.recv().await.unwrap().kind,
+        EventKind::Ended { .. }
+    ) {}
+    scene.say(Decision::Yes).await;
+    assert_eq!(scene.reached(), ["wait", "paint_boat"]);
+    scene.live.close().await.unwrap();
+    let ended = Command::new("kill").arg(child.to_string()).status();
+    assert!(ended.unwrap().success());
+    remote.kill().unwrap();
+    remote.wait().unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

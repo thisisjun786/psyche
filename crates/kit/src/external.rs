@@ -210,16 +210,15 @@ impl Running for Request {
         })
     }
 
+    fn handed_over(&self) -> bool {
+        self.flight.sent()
+    }
+
     fn stop(self: Box<Self>) -> BoxFuture<'static, Stopped> {
         Box::pin(async move {
-            let text = if self.flight.sent() {
-                "The server had the call when it was stopped, so it may have taken effect."
-            } else {
-                ""
-            };
             Stopped {
                 gone: self.servers.abort(&self.flight).await,
-                text: text.into(),
+                text: String::new(),
             }
         })
     }

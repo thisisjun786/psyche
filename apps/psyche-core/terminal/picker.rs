@@ -187,6 +187,8 @@ pub struct Picker {
     /// Why nothing was applied.
     pub note: Option<&'static str>,
     hits: Vec<(usize, Hit)>,
+    /// How many rows the sheet covers.
+    height: usize,
     origin: (usize, usize),
 }
 
@@ -251,11 +253,13 @@ impl Picker {
             page: 1,
             note: None,
             hits: Vec::new(),
+            height: 0,
             origin: (0, 0),
         }
     }
 
-    pub fn place(&mut self, x: usize, y: usize) {
+    pub fn place(&mut self, x: usize, y: usize, height: usize) {
+        self.height = height;
         self.origin = (x, y);
     }
 
@@ -299,6 +303,17 @@ impl Picker {
             ));
             return self.with_typed(entries);
         };
+        // A list from before the last change may lack the model in use. Without
+        // it, a new effort would also move to the first model of the list.
+        let listed = |id: &str| {
+            let active = routes.iter().filter(|route| route.active);
+            active.flat_map(|route| &route.models).any(|m| m.id == id)
+        };
+        let current = source.model.filter(|id| !listed(id) && self.matches(&[id]));
+        if let Some(id) = current {
+            entries.push(Entry::Item(item(id, None)));
+            entries.push(Entry::Gap);
+        }
         let mut elsewhere = Vec::new();
         for route in routes {
             let mut name = Line::new(Ink::Text, &route.name);
@@ -600,6 +615,10 @@ impl Picker {
         let x = column.checked_sub(self.origin.0)?;
         let (_, hit) = self.hits.iter().find(|(at, _)| *at == y)?;
         Some((x, hit))
+    }
+
+    pub fn covers(&self, row: usize) -> bool {
+        (self.origin.1..self.origin.1 + self.height).contains(&row)
     }
 
     /// The wheel turns the dial under the pointer, and moves the list elsewhere.

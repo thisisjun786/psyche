@@ -173,7 +173,7 @@ pub fn find(name: &str) -> Option<&'static Command> {
 /// Whether the bare command opens a sheet to choose from.
 pub fn opens_sheet(name: &str) -> bool {
     const SHEETS: [&str; 4] = ["/model", "/effort", "/resume", "/skill"];
-    find(name).is_some_and(|command| SHEETS.contains(&command.name))
+    SHEETS.contains(&name)
 }
 
 pub fn help() -> Vec<Entry> {

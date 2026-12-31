@@ -481,11 +481,8 @@ impl Screen {
         let Regions {
             rows, split, board, ..
         } = self.regions;
-        if self.picker.is_some()
-            && self.session.question().is_none()
-            && column < split
-            && row >= rows
-        {
+        let sheet = self.picker.as_ref().is_some_and(|p| p.covers(row));
+        if sheet && self.session.question().is_none() && column < split {
             self.with_picker(|picker, source| picker.wheel(column, row, up, source));
             return;
         }
@@ -669,7 +666,7 @@ impl Screen {
             }
         }
         if let Some(picker) = &mut self.picker {
-            picker.place(x, start);
+            picker.place(x, start, menu.len());
         }
         for (row, line) in frame.rows[start..].iter_mut().zip(menu) {
             row.left = line;
@@ -2532,6 +2529,42 @@ mod tests {
         screen.paste("plum-9\nsecond line");
         assert!(matches!(press(&mut screen, KeyCode::Enter),
             Some(Request::ChangeModel { model: Some(m), .. }) if m == "plum-9"));
+    }
+
+    #[test]
+    fn a_new_effort_keeps_a_model_that_the_last_list_lacks() {
+        let mut screen = choosing();
+        press(&mut screen, KeyCode::Esc);
+        // As after `/model team/plum`. The list on hand is older.
+        screen.session.model = Some("team/plum".into());
+        enter(&mut screen, "/model");
+        let page = shown(&mut screen, 100, 24);
+        assert!(page.contains("\u{25cf} team/plum") && page.contains("\u{2713} current"));
+        press(&mut screen, KeyCode::Right);
+        assert!(matches!(press(&mut screen, KeyCode::Enter),
+            Some(Request::ChangeModel { model, .. }) if model.as_deref().is_none_or(|m| m == "team/plum")));
+    }
+
+    #[test]
+    fn the_menu_leaves_room_for_the_name_of_a_new_session() {
+        let mut screen = ready();
+        typed(&mut screen, "/ope");
+        assert!(press(&mut screen, KeyCode::Enter).is_none());
+        assert_eq!(screen.editor.text(), "/open ");
+        assert!(screen.picker.is_none());
+    }
+
+    #[test]
+    fn the_wheel_moves_the_sheet_only_while_the_pointer_is_on_it() {
+        let mut screen = choosing();
+        let page = shown(&mut screen, 100, 24);
+        let row = |text: &str| page.lines().position(|line| line.contains(text)).unwrap();
+        for away in [row("Send a message"), 23, row("Hello")] {
+            screen.wheel(5, away, false);
+            assert!(shown(&mut screen, 100, 24).contains("\u{25cf} plum-2"));
+        }
+        screen.wheel(5, row("plum-3"), false);
+        assert!(shown(&mut screen, 100, 24).contains("\u{25cf} plum-mini"));
     }
 
     #[test]

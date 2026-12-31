@@ -189,6 +189,9 @@ pub struct Parts {
     pub child_model: Option<Arc<crate::children::ChildModel>>,
     /// A separately assembled worker opening, never the parent's transcript.
     pub worker: Option<crate::children::worker::Worker>,
+    /// Openings that a delegation can choose with `kit`, in place of `worker`.
+    /// Supply a tool list for each. A call can narrow it further.
+    pub kit_workers: std::collections::BTreeMap<String, crate::children::worker::Worker>,
     /// Asked once a delegation is approved. The answer is recorded with the child and comes back unread in
     /// `ChildIn::carry`.
     pub child_carry: Option<Arc<ChildCarry>>,
@@ -235,6 +238,7 @@ impl Parts {
             child_tools: |_| true,
             child_model: None,
             worker: None,
+            kit_workers: Default::default(),
             child_carry: None,
             plugs: Dispatcher::new(Default::default()).expect("empty assembly"),
             seat: None,
@@ -265,6 +269,8 @@ pub struct Icarus {
     health: RunHealth,
     private: Arc<PrivateHost>,
     child: bool,
+    /// A child whose instructions are a worker's and not its parent's.
+    dedicated: bool,
     task_sources: Vec<psys_types::SourceRef>,
     hands: Option<Arc<dyn Tools>>,
 }
@@ -283,6 +289,7 @@ impl Icarus {
         Self {
             health,
             child: false,
+            dedicated: false,
             task_sources: Vec::new(),
             hands: parts.hands.clone(),
             parts: Arc::new(parts),

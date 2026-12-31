@@ -44,6 +44,18 @@ need no files on disk. `Library::offered` lists all of them for a person.
 A user or team skill replaces a bundled skill of its name.
 Append the requested revision to the turn history after the opening.
 
+## Several kinds of work in one agent
+
+[`compose::Kits`](src/compose.rs) reads the kits an agent declares, bundled or its own, and refuses an unknown one by name. There is no separate profile: a kit's [`context`](kits/README.md#the-manifest) holds its description, opening, tools and tiers.
+
+| Where the work happens | What it gets |
+| --- | --- |
+| The opening | `contents`, one line for each kit. An agent with a single kind of work gets none |
+| The running conversation | `WorkKit::guidance`, added at the end when the model opens the kit. It covers the current task only |
+| A dedicated run | `WorkKit::run`, every page, with the kit's tools and effort hint |
+
+The model chooses. No call sorts a message before the answer, and no tool depends on an open kit.
+
 ## Design map
 
 [`design_map`](src/design_map/mod.rs) reads the `.design-map/` folder of any repository: cards with acceptance criteria, a decision feed and evidence. The host implements `Checkout` to choose which files it may read. `DesignMap::load` returns only a map that passes every check, and each edit returns a new checked map for the host to review and write.

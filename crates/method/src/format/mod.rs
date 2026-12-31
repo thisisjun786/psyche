@@ -1,6 +1,7 @@
 //! Strict readers for host-supplied YAML. Reading grants no permissions and performs no I/O.
 mod manifest;
 mod scenario;
+pub(crate) use manifest::about;
 pub use manifest::*;
 pub use scenario::*;
 
@@ -73,7 +74,7 @@ fn positive(v: &Value) -> Parsed<u64> {
         n => Ok(n),
     }
 }
-fn named(s: &str) -> bool {
+pub(crate) fn named(s: &str) -> bool {
     s.len() <= 64
         && s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
         && s.bytes()

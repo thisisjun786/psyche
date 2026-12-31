@@ -92,10 +92,10 @@ impl EngineTools {
 // An old driver may still be draining its handles when a new adapter opens.
 static ACTIVE: Mutex<BTreeSet<[u8; 16]>> = Mutex::new(BTreeSet::new());
 
-struct Local([u8; 16]);
+pub(crate) struct Local([u8; 16]);
 
 impl Local {
-    fn reserve() -> Result<Self, String> {
+    pub(crate) fn reserve() -> Result<Self, String> {
         let mut id = [0; 16];
         File::open("/dev/urandom")
             .and_then(|mut f| f.read_exact(&mut id))
@@ -110,7 +110,7 @@ impl Local {
         Ok(Self(id))
     }
 
-    fn identity(&self) -> Identity {
+    pub(crate) fn identity(&self) -> Identity {
         Identity {
             pid: 0,
             start_time: 0,
@@ -124,6 +124,19 @@ impl Drop for Local {
         if let Ok(mut active) = ACTIVE.lock() {
             active.remove(&self.0);
         }
+    }
+}
+
+/// Whether a launch without a process has ended.
+pub(crate) fn gone(identity: &Identity) -> Reopened {
+    if identity.start_time == 0
+        && ACTIVE
+            .lock()
+            .is_ok_and(|ids| !ids.contains(&identity.launch_id))
+    {
+        Reopened::Gone
+    } else {
+        Reopened::CannotTell
     }
 }
 
@@ -167,17 +180,7 @@ impl Tools for EngineTools {
         if identity.pid != 0 {
             return self.worker.reopen(identity);
         }
-        Box::pin(async move {
-            if identity.start_time == 0
-                && ACTIVE
-                    .lock()
-                    .is_ok_and(|ids| !ids.contains(&identity.launch_id))
-            {
-                Reopened::Gone
-            } else {
-                Reopened::CannotTell
-            }
-        })
+        Box::pin(async move { gone(identity) })
     }
 
     fn survivors<'a>(

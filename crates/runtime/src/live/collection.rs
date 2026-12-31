@@ -49,7 +49,13 @@ impl Driver {
         let mut opening = opening::current(settings(items)?, items);
         // A dedicated kit replaces the shared caller prefix. Parent plug
         // contributions and the parent's session tail never cross this boundary.
-        opening.fixed = match &self.app.parts.worker {
+        // A kit that the product no longer has leaves the recorded opening, which
+        // the child keeps when it opens again.
+        let kit = task.kit.as_ref();
+        let worker = kit
+            .and_then(|kit| self.app.parts.kit_workers.get(kit))
+            .or(self.app.parts.worker.as_ref());
+        opening.fixed = match worker {
             Some(worker) => worker.fixed.clone(),
             None => opening
                 .fixed
@@ -65,7 +71,7 @@ impl Driver {
             .tools
             .retain(|t| opening.grant.tools.contains(&t.name) && t.name != NAME);
         opening.shape = None;
-        if (task.model.is_some() || task.effort.is_some())
+        if (task.model.is_some() || task.effort.is_some() || kit.is_some())
             && let Some(choose) = &self.app.parts.child_model
             && let Some(chosen) = choose(&opening, &task)
         {
@@ -81,6 +87,8 @@ impl Driver {
             act,
             start: start.clone(),
             opening,
+            dedicated: worker.is_some(),
+            kit: kit.is_some(),
             task: task.prompt(),
             sources,
             parent_filter: self.session.withdrawal_filter(),

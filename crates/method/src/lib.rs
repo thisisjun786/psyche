@@ -24,6 +24,7 @@
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::sync::Arc;
 
+pub mod compose;
 pub mod design_map;
 pub mod format;
 mod harness;
@@ -43,6 +44,9 @@ pub enum Error {
     /// A name in a registration that no reviewed part carries.
     #[error("unknown {0} {1:?}")]
     Unknown(&'static str, String),
+    /// A kit that an agent declares cannot be used as written.
+    #[error("kit {0:?} {1}")]
+    Kit(String, &'static str),
     #[error("no such skill or resource")]
     Missing,
     #[error("a skill with this name already exists in this layer")]

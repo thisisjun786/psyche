@@ -347,3 +347,28 @@ fn documented_sample_and_optional_machine_needs() {
     let text = IMAGE.replace("machine: {}", "machine: {os: linux, memory: 2048, steady: true, fast_link: false, permissions: [desktop]}");
     assert!(Manifest::parse("image", &text).unwrap().machine.steady);
 }
+
+#[test]
+fn a_kit_context_is_optional_and_exact() {
+    const RESEARCH: &str = include_str!("../../kits/research/manifest.yaml");
+    assert!(Manifest::parse("image", IMAGE).unwrap().context.is_none());
+    let context = Manifest::parse("research", RESEARCH)
+        .unwrap()
+        .context
+        .unwrap();
+    assert_eq!(context.needs, ["read", "web_search"]);
+    assert_eq!(context.tiers.background, Some(Tier::Low));
+    let long = format!("about: {}", "x".repeat(81));
+    for (from, to) in [
+        ("about: Look", long.as_str()),
+        ("run: medium", "run: strong"),
+        ("tiers: {", "tiers: {extra: low, "),
+        ("budget: 400", "budget: 0"),
+        ("include: [working.md]", "include: []"),
+        ("needs: [read,", "needs: [grep,"),
+        ("  run: [working.md]\n", ""),
+    ] {
+        let text = changed(RESEARCH, from, to);
+        assert!(Manifest::parse("research", &text).is_err(), "{to}");
+    }
+}

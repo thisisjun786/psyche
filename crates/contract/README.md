@@ -12,7 +12,7 @@ when the product reads the folder again. The host applies those changes.
 | File | Contents |
 | --- | --- |
 | `product.yaml` | `format` (`unstable-1`), `name`, `made_for` and optional `features` (`feelings`, `world`) and `schemas` |
-| `agents/<id>.yaml` | One `AgentEntry` with optional `name`, `specialty`, `voice`, `conduct`, `model`, `effort`, `timezone`, `color`, `domains` and the procedure fields below |
+| `agents/<id>.yaml` | One `AgentEntry` with optional `name`, `specialty`, `voice`, `conduct`, `model`, `effort`, `timezone`, `color`, `domains`, `kits` and the procedure fields below |
 | `world.yaml` | A `Setting` with `setting` and optional `places` |
 | [texts/every-agent.md](example/texts/every-agent.md) | Instructions for every agent of the product |
 | [texts/app-words.md](example/texts/app-words.md) | One line of names the product uses on screen |
@@ -60,6 +60,29 @@ For example, a code procedure requires `coding`, `read`, `edit` and `shell`.
 A product may add `instructions` to a workflow or define a worker kit with
 its own kind and instructions. A worker receives only its kit's tools.
 If the kit cannot run, delegation stops.
+
+## Kits for an agent that does several things
+
+```yaml
+name: Mara
+conduct: conversation
+kits:
+  - code
+  - research
+  - kind: menu
+    about: Plan the week's meals
+    tools: [read]
+    instructions: Ask about allergies first.
+    effort: low
+```
+
+A name stands for a [bundled kit](../method/kits/README.md). A mapping describes
+a kit of the product's own and needs `kind`, `about` and `instructions`. Its
+`effort` is `low`, `medium` or `high`. Psyche Core shows the model one line for
+each kit and adds a kit's text only when a task calls for it. An agent with
+`conduct: work`, no `conversation` procedure and one kit opens with that kit's
+text instead. A kit whose tools the session lacks is not offered. An unknown
+kit, tool or effort stops the start and is named.
 
 ## Product schemas
 

@@ -15,7 +15,7 @@ Review kit changes through a pull request. Keep shared kits immutable at runtime
 
 ## The manifest
 
-A host parses a manifest from the text its build holds. Every key is required except `writes` and `unavailable`, and an unknown key is refused, so a kit states what it does not use with an empty value.
+A host parses a manifest from the text its build holds. Every key is required except `writes`, `unavailable` and `context`, and an unknown key is refused, so a kit states what it does not use with an empty value.
 
 ```yaml
 kind: sample
@@ -60,6 +60,18 @@ origin: {approval: merge, sandbox: true}
 | `checks.judged` | Checks a model judges, by name. |
 | `result.artifacts` | What a finished run names under `artifacts` in `RESULT.md`. |
 | `origin` | Where the kit comes from. Bundled kits use only `approval: merge` and `sandbox: true`. A plugin requires a public HTTPS `source`, a 40-digit hexadecimal `commit`, `approval: owner` and `sandbox: true`. The host verifies provenance independently. |
+| `context` | Optional. How an agent works with the kit in a conversation, described below. |
+
+```yaml
+context:
+  about: Look into a question and write up the findings
+  tools: {needs: [read, web_search], also: [web_fetch, write]}
+  opening: {budget: 400, include: [working.md]}
+  run: [working.md]
+  tiers: {run: medium, background: low}
+```
+
+`about` is the kit's line in an agent's table of contents, at most 80 characters. `tools` uses the core's tool names, unlike the top-level `tools`. A session without one of `needs` does not offer the kit. `opening` names the pages that join a conversation, up to `budget` characters. `run` names the pages of a dedicated run. `tiers` holds optional hints of `low`, `medium` or `high`. Psyche Core raises the effort of a dedicated run to `run` and does not use `background` yet. A new bundled context also needs a line in [`compose.rs`](../src/compose.rs).
 
 The reader enforces these rules.
 

@@ -443,3 +443,34 @@ fn an_agent_can_declare_its_conduct_and_lists_every_tool_it_names() {
         ]
     );
 }
+
+#[test]
+fn an_agent_lists_kits_by_name_or_describes_its_own() {
+    let read = |kits: &str| {
+        let agent = format!("name: Mara\nkits: {kits}\n");
+        let folder = Folder::new(&[("product.yaml", PRODUCT), ("agents/mara.yaml", &agent)]);
+        folder.read()
+    };
+    let contract = read(
+        "[code, {kind: menu, about: Plan meals, tools: [read], instructions: Ask first., effort: low}]",
+    )
+    .unwrap();
+    let [code, menu] = &contract.agents[0].kits[..] else {
+        panic!("two kits")
+    };
+    assert_eq!((code.kind.as_str(), code.about.as_str()), ("code", ""));
+    assert_eq!(menu.effort.as_deref(), Some("low"));
+    let named: Vec<_> = contract.agents[0].declared_tools().collect();
+    assert_eq!(named, [("kits.tools", "read")]);
+    for (kits, why) in [
+        (
+            "[{kind: menu, about: Meals}]",
+            "missing field `instructions`",
+        ),
+        ("[{kind: menu, colour: red}]", "unknown field `colour`"),
+        ("[3]", "the name of a kit"),
+    ] {
+        let text = read(kits).unwrap_err().to_string();
+        assert!(text.contains(why), "{text}");
+    }
+}

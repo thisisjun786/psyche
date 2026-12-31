@@ -325,7 +325,7 @@ impl Driver {
         if opened > 0 {
             d.record_withdrawals().await?;
         }
-        let dedicated_worker = opened == 0 && d.app.child && d.app.parts.worker.is_some();
+        let dedicated_worker = opened == 0 && d.app.child && d.app.dedicated;
         d.journal
             .commit_open(opened, caller_bytes, dedicated_worker)
             .await?;

@@ -186,6 +186,16 @@ A saved conversation keeps its opening instructions. Start a fresh one to
 apply a new voice or setting. `PSYCHE_WORLD=off` also stops the optional
 Cradle simulation on resume.
 
+An agent that does several kinds of work lists them under
+[`kits`](../../crates/contract/README.md#kits-for-an-agent-that-does-several-things).
+The companion has `code` and `research`. It answers ordinary talk directly and
+opens a kit with `use_kit` when a task calls for one. The kit's text joins the
+end of the conversation, so the instructions and tools stay as they were and the
+provider's cache still fits. Every tool works with or without a kit. For large
+work the model can pass `kit` to `delegate`, which gives the child the whole
+kit. The coding agent has one kind of work and gets none of this. Only
+conversations started after the change have it.
+
 ## First conversation with the live runtime
 
 Use the Rust toolchain pinned by the repository. Supply `ICARUS_BASE_URL`

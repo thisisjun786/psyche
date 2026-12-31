@@ -509,7 +509,7 @@ impl App {
 
     fn product(&self) -> Result<&Product, Failure> {
         self.product
-            .get_or_init(Product::load)
+            .get_or_init(crate::contexts::product)
             .as_ref()
             .map_err(|e| Failure::new(e.0, &e.1))
     }
@@ -1134,6 +1134,7 @@ impl Backend for App {
             Approvals::Workspace => Reach::Workspace,
             Approvals::Every => Reach::Confined,
         };
+        let contexts = crate::contexts::Contexts::new(&product.agent)?;
         let prepare = |items: &[Item], addition_bytes| {
             let reach = reach(product.approvals_for(items));
             let mut tools = reach.tools();
@@ -1180,7 +1181,18 @@ impl Backend for App {
             } else {
                 None
             };
-            Ok::<_, Failure>((opening, plan, behavior, worker))
+            // A client that fixes its own tools also fixes what its agent does.
+            let kits = if self.bridge_scope.is_none() {
+                contexts.workers(&opening.tools, pieria)?
+            } else {
+                Default::default()
+            };
+            let mut kit = None;
+            if items.is_empty() && self.bridge_scope.is_none() {
+                let goal = matches!(start, Start::Run(_));
+                kit = contexts.open(&product.agent, &mut opening, &kits, goal);
+            }
+            Ok::<_, Failure>((opening, plan, behavior, worker, (kits, kit)))
         };
         let mut fresh = None;
         let store = match db.resume(&key) {
@@ -1233,7 +1245,7 @@ impl Backend for App {
         });
         drop(journal);
         let resumed = !items.is_empty();
-        let (opening, routes, behavior, worker_opening) = match fresh {
+        let (opening, routes, behavior, worker_opening, (kit_workers, kit)) = match fresh {
             Some(fresh) => fresh,
             None => prepare(&items, addition_bytes)?,
         };
@@ -1265,7 +1277,7 @@ impl Backend for App {
         });
         let plan = mode == Some(WorkMode::Plan);
         let planning = psys_kit::hands::PlanMode::new(plan);
-        let allowed = product.agent.tools.clone();
+        let allowed = contexts.allowed(&product.agent);
         let unattended_shell = !plan
             && matches!(start, Start::Run(_))
             && (reach == Reach::Workspace
@@ -1366,7 +1378,7 @@ impl Backend for App {
         parts.child_hands = Some(hands::children(&opening.grant, dir, reach)?);
         parts.child_tools = hands::worker_tool;
         parts.classify = hands::classify;
-        parts.child_model = Some(tiers.worker_model());
+        parts.child_model = Some(contexts.efforts(tiers.worker_model()));
         if self.bridge_scope.is_none() {
             parts.guards = Some(psys_runtime::WorkGuards {
                 edits: |tool| matches!(tool, "write" | "edit"),
@@ -1376,7 +1388,7 @@ impl Backend for App {
         }
         let mut plugs = psys_outlets::outlets::Plugs::default();
         parts.seat = Some(seat.clone());
-        parts.hands = Some(psys_kit::actions::wrap(
+        parts.hands = Some(contexts.wrap(psys_kit::actions::wrap(
             worker,
             db.clone(),
             key.clone(),
@@ -1384,7 +1396,7 @@ impl Backend for App {
                 seat: seat.clone(),
                 enabled: moirai,
             }),
-        ));
+        )));
         let pieria_error = |cause: &str| Failure::new(Exit::Session, cause);
         let judge = Arc::new(judgments::judge(
             judgments.clone(),
@@ -1620,8 +1632,12 @@ impl Backend for App {
             plugs.ended.push(Box::new(project));
         }
         parts.worker = worker_opening;
+        parts.kit_workers = kit_workers;
         if let Some(behavior) = behavior {
             crate::pieria::register(&mut plugs, behavior, &mut folder.instructions);
+            if let Some(kit) = kit {
+                plugs.instructing.push(Box::new(kit));
+            }
         }
         if active && matches!(start, Start::Run(_)) && update.is_some() {
             let pending = std::sync::Mutex::new(update.take());

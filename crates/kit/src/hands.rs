@@ -49,7 +49,7 @@ pub fn workspace_tools() -> Vec<psys_types::Tool> {
 pub fn classify(name: &str) -> Kind {
     if name == "delegate" {
         Kind::Child
-    } else if catalog::is_read(name) {
+    } else if catalog::is_read(name) || name == crate::contexts::OPEN {
         Kind::Read
     } else {
         Kind::Outward

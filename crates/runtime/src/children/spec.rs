@@ -55,6 +55,13 @@ pub struct WorkerSpec {
         skip_serializing_if = "Option::is_none"
     )]
     pub effort: Option<String>,
+    /// A kit the host offers in `Parts::kit_workers`. Any other is refused.
+    #[serde(
+        default,
+        deserialize_with = "specified",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub kit: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +107,7 @@ impl WorkerSpec {
             tools: None,
             model: None,
             effort: None,
+            kit: None,
         }
     }
 
@@ -110,6 +118,7 @@ impl WorkerSpec {
             && spec.name.chars().count() <= MAX_LABEL
             && !spec.task.trim().is_empty()
             && spec.role.as_deref().is_none_or(label)
+            && spec.kit.as_deref().is_none_or(label)
             && hint(&spec.model)
             && hint(&spec.effort))
         .then_some(spec)

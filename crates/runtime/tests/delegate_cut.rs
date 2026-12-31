@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod common;
+#[path = "common/session.rs"]
+mod session;
 
 use psys_outlets::{
     BoxFuture,
@@ -63,7 +65,10 @@ impl SendPoint {
                 assert_eq!(call["id"], "survey");
                 assert_eq!(result["type"], "tool_result");
                 assert_eq!(result["tool_use_id"], "survey");
-                assert_eq!(result["content"], expected);
+                assert_eq!(
+                    session::without_session(result["content"].as_str().unwrap()),
+                    expected
+                );
                 assert_eq!(result["is_error"], false);
             }
             Format::Responses => {
@@ -72,7 +77,10 @@ impl SendPoint {
                 assert_eq!(call["call_id"], "survey");
                 assert_eq!(result["type"], "function_call_output");
                 assert_eq!(result["call_id"], "survey");
-                assert_eq!(result["output"], expected);
+                assert_eq!(
+                    session::without_session(result["output"].as_str().unwrap()),
+                    expected
+                );
             }
         }
     }
@@ -246,7 +254,11 @@ async fn scene(format: Format, open: bool) {
         assert_eq!(final_send.messages[4]["role"], "assistant");
         assert_eq!(final_send.messages[5]["role"], "user");
         assert_eq!(
-            final_send.messages[5]["content"][0]["text"],
+            session::without_session(
+                final_send.messages[5]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+            ),
             format!("delegate (survey) Done\n{RESULT}")
         );
         final_send.answer("finished");

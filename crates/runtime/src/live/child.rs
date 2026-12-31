@@ -19,7 +19,8 @@ pub(super) struct Job {
     /// The call chose a kit, so the product's worker kit does not apply.
     pub kit: bool,
     pub task: String,
-    pub sources: Vec<psys_types::SourceRef>,
+    /// See `Icarus::task_sources`.
+    pub sources: Vec<Vec<psys_types::SourceRef>>,
     pub parent_filter: psys_record::WithdrawalFilter,
     pub expires: u64,
     pub book: Children,
@@ -213,8 +214,8 @@ impl Job {
             .is_some_and(|line| line["dedicated_worker"] == true);
         let inherited = items.iter().any(|item| match &item.event {
             Entry::Opened(o) => !o.tail.is_empty() || (o.fixed != self.opening.fixed && !dedicated),
-            Entry::Note(..) => true,
-            Entry::Shortened(s) => !s.notes.is_empty(),
+            Entry::Note(name, _) => !dedicated && !guards::own(name),
+            Entry::Shortened(s) => !dedicated && !s.notes.is_empty(),
             _ => false,
         });
         let incompatible = !self.kit

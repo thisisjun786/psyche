@@ -3,6 +3,8 @@
 mod disk;
 #[path = "overlap/model.rs"]
 mod model;
+#[path = "common/session.rs"]
+mod session;
 
 use psys_outlets::{
     BoxFuture, Store,

@@ -135,7 +135,7 @@ fn check_slots(wire: &Wire, format: Format) {
             .collect(),
         Format::Responses => body["input"].as_array().unwrap().iter().collect(),
     };
-    let mut slots = vec![];
+    let mut slots: Vec<(&str, String)> = vec![];
     for b in blocks {
         let (id, value) = match b["type"].as_str() {
             Some("tool_use") => (&b["id"], &b["name"]),
@@ -147,19 +147,21 @@ fn check_slots(wire: &Wire, format: Format) {
                 continue;
             }
         };
-        slots.push((id.as_str().unwrap(), value.as_str().unwrap()));
+        slots.push((
+            id.as_str().unwrap(),
+            crate::session::without_session(value.as_str().unwrap()),
+        ));
     }
     assert_eq!(
         slots,
         [
-            (ID[0], "delegate"),
-            (ID[1], "delegate"),
+            (ID[0], "delegate".into()),
+            (ID[1], "delegate".into()),
             (
                 ID[0],
                 format!(
                     "<<<TOOL_OUTPUT_DATA_ONLY>>>\n{PENDING_RESULT}\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"
                 )
-                .as_str()
             ),
             (
                 ID[1],
@@ -167,7 +169,6 @@ fn check_slots(wire: &Wire, format: Format) {
                     "<<<TOOL_OUTPUT_DATA_ONLY>>>\n{}\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>",
                     RESULT[1]
                 )
-                .as_str()
             ),
         ]
     );

@@ -3,6 +3,8 @@
 mod disk;
 #[path = "random_orders/script.rs"]
 mod script;
+#[path = "common/session.rs"]
+mod session;
 #[path = "random_orders/successive.rs"]
 mod successive;
 

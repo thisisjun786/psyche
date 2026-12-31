@@ -61,7 +61,12 @@ impl WorkerUsage {
 }
 
 fn called<'a>(items: &'a [Item], id: &str) -> Option<(&'a str, &'a str)> {
-    items.iter().rev().find_map(|item| {
+    proposal(items, id).map(|(_, tool, args)| (tool, args))
+}
+
+/// The newest call with this ID: where it was proposed, its tool and arguments.
+fn proposal<'a>(items: &'a [Item], id: &str) -> Option<(usize, &'a str, &'a str)> {
+    items.iter().enumerate().rev().find_map(|(index, item)| {
         let Entry::Answer { answer, .. } = &item.event else {
             return None;
         };
@@ -71,14 +76,73 @@ fn called<'a>(items: &'a [Item], id: &str) -> Option<(&'a str, &'a str)> {
                 tool,
                 args,
                 ..
-            } if call == id => Some((tool.as_str(), args.0.as_str())),
+            } if call == id => Some((index, tool.as_str(), args.0.as_str())),
             _ => None,
         })
     })
 }
 
+/// One call that a child served, as the parent recorded it.
+pub(crate) struct Served<'a> {
+    pub start: &'a ChildStarted,
+    /// The sequence of the start.
+    pub seq: u64,
+    /// `None` if the call was withdrawn.
+    pub spec: Option<WorkerSpec>,
+    /// What the parent had on record when it proposed the call.
+    pub context: &'a [Item],
+    /// `None` while the child works on it.
+    pub how: Option<ChildHow>,
+}
+
+/// Every call that started or continued a child, in start order.
+pub(crate) fn served(parent: &[Item]) -> Vec<Served<'_>> {
+    let mut all: Vec<Served<'_>> = Vec::new();
+    for (at, item) in parent.iter().enumerate() {
+        match &item.event {
+            Entry::ChildStarted(start) => {
+                let call = proposal(&parent[..at], &start.call_id);
+                all.push(Served {
+                    start,
+                    seq: item.seq,
+                    spec: call.and_then(|(_, _, args)| WorkerSpec::parse(args)),
+                    context: &parent[..call.map_or(at, |(index, ..)| index)],
+                    how: None,
+                });
+            }
+            // Only the newest start can own a reused call ID.
+            Entry::ChildSettled(end) => {
+                if let Some(call) = all.iter_mut().rfind(|c| c.start.call_id == end.call_id) {
+                    call.how = Some(end.how);
+                }
+            }
+            _ => {}
+        }
+    }
+    all
+}
+
+/// The calls of the child that `who` names, by its session or by the newest
+/// name a call gave it.
+pub(crate) fn find<'a>(parent: &'a [Item], who: &str) -> Vec<Served<'a>> {
+    let mut all = served(parent);
+    let named = |call: &Served<'_>| call.spec.as_ref().is_some_and(|spec| spec.name == who);
+    let child = all
+        .iter()
+        .find(|call| call.start.child.name == who)
+        .or_else(|| all.iter().rfind(|call| named(call)))
+        .map(|call| &call.start.child);
+    if let Some(child) = child {
+        all.retain(|call| call.start.child == *child);
+        all
+    } else {
+        Vec::new()
+    }
+}
+
 impl WorkerReceipt {
-    /// The workers this session started, in start order.
+    /// The workers this session started, in start order. A continued worker
+    /// appears once for each call.
     pub fn started(parent: &[Item]) -> impl Iterator<Item = &ChildStarted> {
         parent.iter().filter_map(|item| match &item.event {
             Entry::ChildStarted(start) => Some(start),
@@ -108,7 +172,15 @@ impl WorkerReceipt {
         let mut usage = WorkerUsage::default();
         let mut evidence = Vec::new();
         let mut model = None;
+        // A continued child records each call in the next run.
+        let round = Self::started(before)
+            .filter(|earlier| earlier.child == start.child)
+            .count() as u64;
+        let run = worker.first().map(|item| item.run.0 + round);
         for (index, item) in worker.iter().enumerate() {
+            if index > 0 && Some(item.run.0) != run {
+                continue;
+            }
             match &item.event {
                 Entry::Opened(opening) => model = Some(opening.model.clone()),
                 Entry::Used(receipt) => usage.add(receipt),

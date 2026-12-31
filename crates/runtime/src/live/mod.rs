@@ -271,7 +271,9 @@ pub struct Icarus {
     child: bool,
     /// A child whose instructions are a worker's and not its parent's.
     dedicated: bool,
-    task_sources: Vec<psys_types::SourceRef>,
+    /// Sources of each task that a child received, in the order of its runs.
+    /// The last one is the task it now works on.
+    task_sources: Vec<Vec<psys_types::SourceRef>>,
     hands: Option<Arc<dyn Tools>>,
 }
 impl Icarus {

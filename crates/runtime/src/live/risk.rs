@@ -1,14 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psys_types::{Block, Call, ChildHow, ChildSettled, Entry, How, Item, QuestionWhy, RunId, Stop};
+use psys_types::{
+    Block, Call, ChildHow, ChildSettled, Entry, How, Item, QuestionWhy, RunId, SessionKey, Stop,
+};
 use std::collections::HashMap;
 
 // A new provider id does not make an uncertain outward operation safe to repeat.
 // Match arguments structurally so whitespace and object order cannot hide a retry.
-pub(super) fn uncertain(items: &[Item], run: RunId, call: &Call) -> bool {
+// `resumed` names the child a call continues. Its own journal shows how that
+// work ended, so an interrupted one can go on without a question.
+pub(super) fn uncertain(
+    items: &[Item],
+    run: RunId,
+    call: &Call,
+    resumed: Option<&SessionKey>,
+) -> bool {
     if local_check(call) {
         return false;
     }
     let mut proposals = HashMap::new();
+    let mut children = HashMap::new();
     let mut outstanding = false;
     let mut question = None;
     let args = serde_json::from_str::<serde_json::Value>(&call.args).ok();
@@ -21,6 +31,11 @@ pub(super) fn uncertain(items: &[Item], run: RunId, call: &Call) -> bool {
                     }
                 }
             }
+            Entry::ChildStarted(start) => {
+                children.insert((item.run, &start.call_id), &start.child);
+            }
+            Entry::ChildSettled(ChildSettled { call_id: id, .. })
+                if resumed.is_some() && children.get(&(item.run, id)).copied() == resumed => {}
             Entry::ChildSettled(ChildSettled {
                 call_id: id,
                 how: ChildHow::Unknown | ChildHow::Cut,
@@ -286,6 +301,6 @@ fn an_unknown_outcome_holds_back_a_push_but_not_a_test() {
     };
     for (command, held) in [("cargo test", false), ("git push", true)] {
         let call = shell(command);
-        assert_eq!(uncertain(&interrupted(&call), RunId(2), &call), held);
+        assert_eq!(uncertain(&interrupted(&call), RunId(2), &call, None), held);
     }
 }

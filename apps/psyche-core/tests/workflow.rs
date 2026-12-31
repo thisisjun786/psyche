@@ -308,6 +308,61 @@ fn a_door_loads_its_skill_sets_the_mode_and_sends_the_message() {
 }
 
 #[test]
+fn a_fact_check_only_reads() {
+    let root = work();
+    let gateway = Gateway::new(vec![write("first"), answer()]);
+    let mut rpc = Rpc::open(root.path(), &gateway, Format::Responses);
+    rpc.send(json!({"type":"use_skill","id":1,"skill":"fc","text":"Check it."}));
+    assert_eq!(rpc.until("skill_added")["skill"], "fc");
+    assert_eq!(
+        rpc.until("mode"),
+        json!({"type":"mode","id":1,"mode":"plan"})
+    );
+    rpc.until("accepted");
+    rpc.until("done");
+    rpc.finish(0);
+    assert!(!root.path().join("work/first.txt").exists());
+}
+
+#[test]
+fn a_doors_ending_adds_its_skill_and_keeps_the_doors_mode() {
+    let root = work();
+    let names = [
+        ("fwsw", "plan"),
+        ("fgsw", "default"),
+        ("fcvs", "plan"),
+        ("fgvs", "default"),
+        ("fusw", "plan"),
+    ];
+    let gateway = Gateway::new(names.iter().map(|_| answer()).collect());
+    let mut rpc = Rpc::open(root.path(), &gateway, Format::Responses);
+    for (id, (name, mode)) in (1..).zip(names) {
+        rpc.send(json!({"type":"use_skill","id":id,"skill":name,"text":"Go."}));
+        assert_eq!(
+            rpc.until("skill_added"),
+            json!({"type":"skill_added","id":id,"skill":name})
+        );
+        assert_eq!(rpc.until("mode")["mode"], mode, "{name}");
+        rpc.until("accepted");
+        rpc.until("done");
+    }
+    for (id, name) in [(8, "fwswvs"), (9, "sw"), (10, "fwsw/bug-fix")] {
+        rpc.send(json!({"type":"use_skill","id":id,"skill":name}));
+        assert!(rpc.until("error")["cause"].to_string().contains("/skills"));
+    }
+    rpc.finish(0);
+    let requests = gateway.requests();
+    let first = requests[0]["input"].to_string();
+    let at = |text: &str| first.find(text).expect(text);
+    assert!(at("Larnax skill fw (Official, ") < at("Larnax skill swarm (Official, "));
+    assert!(at("Larnax skill swarm (Official, ") < at("Go."));
+    assert!(!first.contains("Larnax skill arena"));
+    let third = requests[2]["input"].to_string();
+    assert!(third.contains("Larnax skill fc (Official, "));
+    assert!(third.contains("Larnax skill arena (Official, "));
+}
+
+#[test]
 fn a_projects_door_can_restrict_the_mode_but_not_lift_it() {
     let root = work();
     skill(root.path(), "fu", "Ours.");
@@ -321,6 +376,17 @@ fn a_projects_door_can_restrict_the_mode_but_not_lift_it() {
     assert_eq!(rpc.until("skill_added")["project"], true);
     rpc.until("accepted");
     rpc.until("done");
+    // The bundled ending does not make it the bundled door.
+    rpc.send(json!({"type":"use_skill","id":3,"skill":"fgsw"}));
+    assert_eq!(
+        rpc.until("skill_added"),
+        json!({"type":"skill_added","id":3,"skill":"fgsw","project":true})
+    );
+    rpc.send(json!({"type":"set_mode","id":4,"mode":"plan"}));
+    assert_eq!(
+        rpc.until("mode"),
+        json!({"type":"mode","id":4,"mode":"plan"})
+    );
     rpc.finish(0);
     assert!(!root.path().join("work/first.txt").exists());
 }

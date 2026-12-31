@@ -49,6 +49,20 @@ static PASSED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(r"^\s*(?:{rust}|{others})\s*$")).expect("a fixed expression")
 });
 
+/// A test that passed or one more package that a build got to. This is stricter
+/// than [`PASSED`], because it hides lines next to a failure.
+static ROUTINE: LazyLock<Regex> = LazyLock::new(|| {
+    let rust = r"test \S.* \.\.\. ok";
+    let others = r"(?:PASS|✓|✔) .*|ok\s+(?:\d+\b.*|\S+\s+(?:[\d.]+s|\(cached\)))";
+    let steps = "Compiling|Checking|Downloading|Downloaded|Documenting|Installing|Fresh";
+    let cargo = format!(r"(?:{steps}) \S+ v\d\S*(?: \([^()]*\))?");
+    Regex::new(&format!(r"^\s*(?:{rust}|{others}|{cargo})\s*$")).expect("a fixed expression")
+});
+
+fn is_routine(line: &str) -> bool {
+    ROUTINE.is_match(line) && !is_error(line)
+}
+
 /// Whether a line of a log can say what went wrong or warns of it. The name of
 /// a test that passed may speak of errors all it likes.
 #[must_use]
@@ -68,6 +82,18 @@ static FAILED: LazyLock<Regex> = LazyLock::new(|| {
 pub(crate) fn failed(log: &str) -> bool {
     log.lines()
         .any(|line| FAILED.is_match(line) && !PASSED.is_match(line))
+}
+
+/// The parts of a failed log that cannot explain the failure: tests that passed
+/// and packages that were built. Every other line stays, whatever it says.
+pub(crate) fn fold_failed(log: &str) -> Vec<Range<usize>> {
+    let lines = lines(log);
+    let mut shown = ends(lines.len());
+    for (shown, line) in shown.iter_mut().zip(&lines) {
+        let line = &log[line.clone()];
+        *shown |= !is_routine(line);
+    }
+    gaps(log, &lines, shown)
 }
 
 /// A rough count that is too high for prose rather than too low.

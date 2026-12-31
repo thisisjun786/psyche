@@ -10,6 +10,10 @@ use std::time::Duration;
 /// The ordinary search still has to follow.
 const TIMEOUT: Duration = Duration::from_secs(12);
 
+/// Letters of all excerpts together. The service then picks the passages that
+/// say most, where this program could only cut each one after its start.
+const MOST: usize = 8_000;
+
 /// The hits, or how long to leave the service alone.
 pub fn search(query: &str, url: &str, key: &str) -> Result<Vec<Hit>, Option<Duration>> {
     let nothing = || pause_after(None, |_| None);
@@ -27,7 +31,7 @@ pub fn search(query: &str, url: &str, key: &str) -> Result<Vec<Hit>, Option<Dura
         .build()
         .new_agent();
     let body = json!({
-        "objective":query,"search_queries":[query],"mode":"fast","max_chars_total":100_000,
+        "objective":query,"search_queries":[query],"mode":"fast","max_chars_total":MOST,
     });
     let mut response = agent
         .post(url)

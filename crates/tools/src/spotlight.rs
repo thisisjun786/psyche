@@ -8,11 +8,14 @@
 mod command;
 
 use crate::{
-    excerpt::choose,
+    excerpt::{ROOM, choose},
     output::{self, Kind, ends, gaps, lines, show_errors, tokens},
 };
 use psys_outlets::{Cancel, Focus, Relevance, RelevanceRequest};
-use std::{ops::Range, time::Duration};
+use std::{
+    ops::{Range, RangeInclusive},
+    time::Duration,
+};
 
 /// Shorter output is quickly read.
 pub const SHORT: usize = 8 * 1024;
@@ -22,6 +25,10 @@ pub const MOST: usize = 256 * 1024;
 pub const WAIT: Duration = Duration::from_secs(5);
 /// A shorter list of paths is read as it is.
 pub const PATHS: usize = 50;
+/// A longer line, such as JSON without line ends, is judged in pieces.
+const LONG: usize = 1024;
+/// About the length of such a piece.
+const PIECE: usize = 200;
 /// What the line in place of a gap costs. It says how to read the gap.
 const MARK: usize = 28;
 
@@ -60,8 +67,11 @@ pub async fn fold(
     let kind = source(tool, args);
     let first = match kind {
         Source::File => return Vec::new(),
-        // The explanation of a failure can be long, so all of it stays.
-        Source::Known(Kind::Log) if output::failed(text) => return Vec::new(),
+        // The explanation of a failure can be long, so all of it stays, and no
+        // score is asked for that could hide a part of it.
+        Source::Known(Kind::Log) if output::failed(text) => {
+            return worth(text, output::fold_failed(text));
+        }
         Source::Known(kind) => worth(text, output::fold(kind, false, text)),
         Source::Other => Vec::new(),
     };
@@ -79,12 +89,13 @@ pub async fn fold(
             probe: "Does the reader need this line of the output for the task?".into(),
         };
         if let Some(scores) = scores(scorer, &request, cancel).await {
-            return asked.fold(text, &scores);
+            return asked.fold(text, &scores, ROOM..=2 * ROOM, kind != Source::Other);
         }
     }
     // A request cannot carry all of it anyway. Both ends say more than one.
     if left > psys_types::output::VIEW {
-        return asked.fold(text, &by_place(asked.items.len()));
+        let room = (asked.size / 5).clamp(SHORT / 2, psys_types::output::VIEW * 2 / 3);
+        return asked.fold(text, &by_place(asked.items.len()), room..=room, true);
     }
     first
 }
@@ -113,7 +124,7 @@ pub async fn order(
         focus: focus.clone(),
         source: format!("find {}", clip(args, 400)),
         items: paths.iter().map(|path| (*path).to_owned()).collect(),
-        probe: "Is this file likely to matter for the task?".into(),
+        probe: "The source file that implements this is: `".into(),
     };
     let scores = scores(scorer, &request, cancel).await?;
     let mut order: Vec<usize> = (0..paths.len()).collect();
@@ -144,6 +155,30 @@ fn by_place(count: usize) -> Vec<f32> {
     (0..count).map(score).collect()
 }
 
+/// Whole lines, and the pieces of a line that is too long to choose or drop.
+fn pieces(text: &str) -> Vec<Range<usize>> {
+    let mut all = Vec::new();
+    for line in lines(text) {
+        if line.len() <= LONG {
+            all.push(line);
+            continue;
+        }
+        let mut from = line.start;
+        for (at, c) in text[line.clone()].char_indices() {
+            let end = line.start + at + c.len_utf8();
+            let ends = matches!(c, ',' | ';' | '}' | ' ') && end - from >= PIECE;
+            if ends || end - from >= 2 * PIECE {
+                all.push(from..end);
+                from = end;
+            }
+        }
+        if from < line.end {
+            all.push(from..line.end);
+        }
+    }
+    all
+}
+
 /// The lines of a text that are worth a score.
 struct Asked {
     lines: Vec<Range<usize>>,
@@ -156,7 +191,7 @@ struct Asked {
 
 impl Asked {
     fn of(text: &str, left_out: &[Range<usize>]) -> Self {
-        let lines = lines(text);
+        let lines = pieces(text);
         let gone = |line: &Range<usize>| {
             let next = left_out.partition_point(|gap| gap.end <= line.start);
             left_out
@@ -181,18 +216,31 @@ impl Asked {
         self.items.iter().map(line).collect()
     }
 
-    /// Leave out the lines with the lowest scores. Both ends and every error
-    /// stay, whatever their score is.
-    fn fold(&self, text: &str, scores: &[f32]) -> Vec<Range<usize>> {
-        let room = (self.size / 5).clamp(SHORT / 2, psys_types::output::VIEW * 2 / 3);
-        let mut shown = choose(text, &self.lines, &self.items, scores, room);
+    /// Leave out the lines with the lowest scores. Both ends stay, and so does
+    /// every error of a log. In other output the word can stand on any line, so
+    /// there errors stay only while they fit in the same room once more.
+    fn fold(
+        &self,
+        text: &str,
+        scores: &[f32],
+        room: RangeInclusive<usize>,
+        log: bool,
+    ) -> Vec<Range<usize>> {
+        let mut shown = choose(text, &self.lines, &self.items, scores, room.clone());
         for (shown, out) in shown.iter_mut().zip(&self.out) {
             *shown &= !out;
         }
         for (shown, end) in shown.iter_mut().zip(ends(self.lines.len())) {
             *shown |= end;
         }
-        show_errors(text, &self.lines, &mut shown);
+        let mut errors = vec![false; self.lines.len()];
+        show_errors(text, &self.lines, &mut errors);
+        let marked = self.lines.iter().zip(&errors).filter(|(_, error)| **error);
+        if log || marked.map(|(line, _)| line.len()).sum::<usize>() <= *room.start() {
+            for (shown, error) in shown.iter_mut().zip(errors) {
+                *shown |= error;
+            }
+        }
         worth(text, gaps(text, &self.lines, shown))
     }
 }

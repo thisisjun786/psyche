@@ -192,15 +192,15 @@ fn any_text_and_any_scores_leave_whole_lines_and_both_ends() {
             .filter(|at| !text[lines[*at].clone()].trim_end().is_empty())
             .collect();
         let scores: Vec<_> = asked.iter().map(|_| roll(100) as f32 / 100.0).collect();
-        let room = roll(8000);
-        let shown = choose(&text, &lines, &asked, &scores, room);
+        let (room, more) = (roll(8000), roll(8000));
+        let shown = choose(&text, &lines, &asked, &scores, room..=room + more);
         let must = ends(lines.len());
         assert!(must.iter().zip(&shown).all(|(must, shown)| !must || *shown));
         let extra: usize = (shown.iter().zip(&must).zip(&lines))
             .filter(|((shown, must), _)| **shown && !**must)
             .map(|(_, line)| line.len())
             .sum();
-        assert!(extra <= room);
+        assert!(extra <= room + more);
         let gaps = gaps(&text, &lines, shown);
         let short = without(&text, &gaps, |_| "…".into());
         let whole: std::collections::BTreeSet<_> = text.split_inclusive('\n').collect();
@@ -210,4 +210,30 @@ fn any_text_and_any_scores_leave_whole_lines_and_both_ends() {
                 .all(|l| l == "…\n" || whole.contains(l))
         );
     }
+}
+
+#[test]
+fn the_answer_wins_over_shorter_lines_and_many_answers_get_more_room() {
+    // Lines that are a little worse and much shorter than a paragraph.
+    let paragraph = format!("{}the answer\n", "words ".repeat(120));
+    let text = "short line\n".repeat(400) + &paragraph + &"short line\n".repeat(400);
+    let lines = lines(&text);
+    let asked: Vec<_> = (0..lines.len()).collect();
+    let mut scores: Vec<_> = asked.iter().map(|at| 0.1 + *at as f32 / 1e5).collect();
+    scores[400] = 1.0;
+    let chosen = |scores: &[f32]| {
+        let shown = choose(&text, &lines, &asked, scores, 1000..=4000);
+        let size = |(line, _): (&Range<usize>, bool)| line.len();
+        let shown_bytes: usize = lines
+            .iter()
+            .zip(shown.clone())
+            .filter(|l| l.1)
+            .map(size)
+            .sum();
+        (shown, shown_bytes)
+    };
+    let (shown, bytes) = chosen(&scores);
+    assert!(shown[400] && bytes < 1100, "{bytes}");
+    scores.fill(0.6);
+    assert!((3900..4100).contains(&chosen(&scores).1));
 }

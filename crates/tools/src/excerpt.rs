@@ -5,7 +5,7 @@
 use crate::output::{ends, gaps, lines, without};
 use psys_outlets::{Cancel, Focus, Relevance, RelevanceRequest};
 use std::{
-    ops::Range,
+    ops::{Range, RangeInclusive},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -24,6 +24,11 @@ pub const LONG: &str = "PSYCHE_WEB_LONG";
 pub const MOST: usize = 256 * 1024;
 /// Shorter text is quickly read.
 const SHORT: usize = 8 * 1024;
+/// Text that a scorer chose. In the measured pages and listings the answer was
+/// among the best three lines, so this holds it with room for a second one.
+pub(crate) const ROOM: usize = 6 * 1024;
+/// A line with this score is part of the answer more often than not.
+const HOT: f32 = 0.2;
 /// Reading the page in order is better than waiting longer for advice.
 const WAIT: Duration = Duration::from_secs(6);
 /// Look this often whether the call was stopped.
@@ -131,9 +136,7 @@ impl Reader {
         if scores.len() != asked.len() {
             return None;
         }
-        // A fifth of a long page answers most questions about it.
-        let room = (text.len() / 5).clamp(SHORT / 2, PAGE * 4 / 5);
-        let shown = choose(text, &lines, &asked, &scores, room);
+        let shown = choose(text, &lines, &asked, &scores, ROOM..=ROOM);
         let gaps = gaps(text, &lines, shown);
         if gaps.is_empty() {
             return None;
@@ -193,25 +196,25 @@ impl Reader {
     }
 }
 
-/// Mark the lines to show in about `room` bytes. A line counts by its place
-/// among all scores, and a long one has to earn its room. This is the measure
-/// that oh-my-pi uses for tool output.
+/// Mark the lines to show in about `room` bytes, the best scores first. The
+/// score itself counts and not its place among all scores, because the answer
+/// often stands far above the next line. A long line needs a slightly better
+/// score, never so much that a paragraph with the answer loses to short lines.
+///
+/// `room` starts with what the best lines get. Beyond it only lines that score
+/// [`HOT`] are added, up to its end: a question for every such line has many.
 pub(crate) fn choose(
     text: &str,
     lines: &[Range<usize>],
     asked: &[usize],
     scores: &[f32],
-    room: usize,
+    room: RangeInclusive<usize>,
 ) -> Vec<bool> {
     let mut shown = ends(lines.len());
-    let last = asked.len().saturating_sub(1).max(1) as f32;
-    let mut order: Vec<usize> = (0..asked.len()).collect();
-    order.sort_by(|a, b| scores[*a].total_cmp(&scores[*b]));
-    let mut worth: Vec<(f32, usize)> = (order.iter().enumerate())
-        .map(|(place, &item)| {
-            let at = asked[item];
+    let mut worth: Vec<(f32, f32, usize)> = (asked.iter().zip(scores))
+        .map(|(&at, score)| {
             let length = text[lines[at].clone()].trim_end().chars().count();
-            (place as f32 / last / (length as f32 + 1.0).powf(0.25), at)
+            (score / (length as f32 + 1.0).powf(0.1), *score, at)
         })
         .collect();
     worth.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -224,8 +227,13 @@ pub(crate) fn choose(
             heading
         })
         .collect();
-    let mut left = room;
-    for (_, at) in worth {
+    let mut used = 0;
+    for (_, score, at) in worth {
+        let room = if score >= HOT {
+            room.end()
+        } else {
+            room.start()
+        };
         // Its neighbours say what it belongs to, and its heading where it is.
         let near = at.saturating_sub(1)..=(at + 1).min(lines.len() - 1);
         let heading = headings[at].filter(|heading| !near.contains(heading));
@@ -233,8 +241,8 @@ pub(crate) fn choose(
         for unit in [&around[..], &[at]] {
             let new = unit.iter().filter(|line| !shown[**line]);
             let cost: usize = new.map(|line| lines[*line].len()).sum();
-            if let Some(rest) = left.checked_sub(cost) {
-                left = rest;
+            if used + cost <= *room {
+                used += cost;
                 unit.iter().for_each(|line| shown[*line] = true);
                 break;
             }

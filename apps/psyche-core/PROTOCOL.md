@@ -400,6 +400,9 @@ message `before`. `done` carries only the last answer.
 
 `done`, `stopped` or an error with a `run` ends that run exactly once.
 An error without a run rejects a request. `id` is null when unreadable.
+The code `model_unavailable` ends the run because the model cannot answer, for
+example at the limit of a subscription. The session stays open for another
+message, `change_model` or `close`. After `module_unavailable` the process ends.
 On EOF let accepted work finish. A pending question stays unanswered.
 
 A `usage` event with `session` and `parent` belongs to a call of the delegated

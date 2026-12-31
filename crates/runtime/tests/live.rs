@@ -1909,6 +1909,68 @@ async fn a_lost_gateway_or_crashed_model_worker_stops_until_the_original_request
 }
 
 #[tokio::test]
+async fn a_session_that_outlives_an_outage_ends_the_run_and_takes_the_next_message() {
+    let limit = Diagnostic {
+        text: "The sample account is full.",
+        resumes: Some(At(7)),
+    };
+    let full: Responses = |turn| match turn {
+        1 => vec![Err(ModelError::Fatal("private diagnostic".into()))],
+        _ => reply(turn),
+    };
+    let busy: Responses = |turn| match turn {
+        1 | 2 => vec![Err(ModelError::Later { after_ms: Some(1) })],
+        _ => reply(turn),
+    };
+    let retries = "The model retry limit was reached.";
+    for (responses, text, resumes) in [(full, limit.text, limit.resumes), (busy, retries, None)] {
+        let dir = tempfile::tempdir().unwrap();
+        let model = Arc::new(Script {
+            responses: Some(responses),
+            known: Some(limit),
+            ..Script::default()
+        });
+        let mut parts = parts(&dir, model.clone());
+        parts.outlive_outage = true;
+        let first = Some(("original".into(), Delivery::Immediate));
+        let live = Icarus::new(parts)
+            .open(key(), opening(), How::Create, first)
+            .await
+            .unwrap();
+        let mut events = live.events();
+        let mut seen = Vec::new();
+        while !matches!(seen.last(), Some(EventKind::Ended { .. })) {
+            seen.push(events.recv().await.unwrap().kind);
+        }
+        assert!(!format!("{seen:?}").contains("private diagnostic"));
+        assert!(
+            seen.iter().any(|kind| matches!(kind,
+                EventKind::ModelUnavailable { reason, resumes: at }
+                    if *reason == Some(text) && *at == resumes)),
+            "{seen:?}"
+        );
+        assert!(
+            matches!(seen.last(), Some(EventKind::Ended { why, answer: None }) if why == "ModelFailed")
+        );
+        assert_eq!(live.health().cause(), None);
+
+        live.say("again", Delivery::Immediate).await.unwrap();
+        let end = through_end(&mut events).await.pop().unwrap();
+        assert!(matches!(
+            end.kind,
+            EventKind::Ended {
+                answer: Some(_),
+                ..
+            }
+        ));
+        live.close().await.unwrap();
+        let sent = model.sent.lock().unwrap();
+        let last = String::from_utf8_lossy(&sent.last().unwrap().bytes).into_owned();
+        assert!(last.contains("original") && last.contains("again"));
+    }
+}
+
+#[tokio::test]
 async fn an_exhausted_gateway_gets_only_one_repair_probe_after_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let model = automatic(|_| vec![Err(ModelError::Later { after_ms: Some(1) })]);

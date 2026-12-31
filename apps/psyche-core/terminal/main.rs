@@ -40,7 +40,7 @@ use std::{
     fs::File,
     io::{self, BufRead, BufReader, IsTerminal, Read, Seek, Write},
     path::Path,
-    process::{ChildStdin, Command, Stdio},
+    process::{Child, ChildStdin, Command, ExitCode, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -259,9 +259,7 @@ fn drive(
                 Ok(event) => event?,
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
-                    return Err(io::Error::other(
-                        "Psyche Core disconnected. Check the installation and gateway settings.",
-                    ));
+                    return Err(io::ErrorKind::BrokenPipe.into());
                 }
             };
             if let Some(request) = app.session.receive(event)? {
@@ -451,7 +449,48 @@ fn failure(mut stderr: File) -> String {
     }
 }
 
-fn main() -> io::Result<()> {
+/// Why a core that had greeted us is gone: what it last reported, then the end
+/// of its stderr. A crash can take several lines to explain itself.
+fn lost(child: &mut Child, mut stderr: File, reported: Option<String>) -> String {
+    const LINES: usize = 6;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut ended = child.try_wait();
+    while matches!(ended, Ok(None)) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+        ended = child.try_wait();
+    }
+    let mut text = Vec::new();
+    let _ = stderr.rewind().and_then(|()| stderr.read_to_end(&mut text));
+    let text = String::from_utf8_lossy(&text);
+    let lines: Vec<_> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    let last = lines[lines.len().saturating_sub(LINES)..].join("\n");
+    let parts: Vec<_> = reported
+        .into_iter()
+        .chain((!last.is_empty()).then_some(last))
+        .collect();
+    let status = match ended {
+        Ok(Some(status)) => format!(" ({status})"),
+        _ => String::new(),
+    };
+    if parts.is_empty() {
+        return format!(
+            "Psyche Core stopped{status} and gave no reason. Check the installation and gateway settings."
+        );
+    }
+    format!("Psyche Core stopped{status}.\n{}", parts.join("\n"))
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            let _ = writeln!(io::stderr(), "{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> io::Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let mut session = match args.as_slice() {
         [] => None,
@@ -517,6 +556,7 @@ fn main() -> io::Result<()> {
         debug = app.debug;
         sidebar = app.sidebar;
         let name = app.session.name;
+        let fatal = app.session.fatal;
         let next = match result {
             Ok(next) => next,
             Err(error) if name.is_empty() && error.kind() != io::ErrorKind::Interrupted => {
@@ -529,6 +569,9 @@ fn main() -> io::Result<()> {
                 news = Some(Err(format!("Cannot open {id}: {cause}")));
                 switched = false;
                 continue;
+            }
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
+                return Err(io::Error::other(lost(&mut child, stderr, fatal)));
             }
             Err(error) => return Err(error),
         };
@@ -557,4 +600,32 @@ fn main() -> io::Result<()> {
         println!("Continue this conversation with: psyche resume {id}");
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn after(script: &str, reported: Option<&str>) -> String {
+        let stderr = tempfile::tempfile().unwrap();
+        let mut child = Command::new("sh")
+            .args(["-c", script])
+            .stderr(stderr.try_clone().unwrap())
+            .spawn()
+            .unwrap();
+        lost(&mut child, stderr, reported.map(Into::into))
+    }
+
+    #[test]
+    fn a_lost_core_is_explained_by_its_report_and_its_stderr() {
+        let crash = after(
+            "echo 'thread main panicked at plum.rs:7' >&2; echo 'out of plums' >&2; exit 101",
+            None,
+        );
+        assert!(crash.contains("101") && crash.contains("plum.rs:7"));
+        assert!(crash.ends_with("out of plums"), "{crash}");
+        let told = after("exit 1", Some("Run stopped. Moirai is unavailable."));
+        assert!(told.ends_with("Moirai is unavailable."), "{told}");
+        assert!(after("exit 1", None).contains("gave no reason"));
+    }
 }

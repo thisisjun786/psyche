@@ -73,6 +73,7 @@ async fn a_busy_client_that_never_answers_ends_at_the_deadline() {
         program: None,
         state: None,
         oauth: None,
+        cutoff: Default::default(),
     };
     let lane = Lane {
         provider: Provider::Claude,

@@ -120,7 +120,7 @@ pub(super) async fn load(
             extra.lines.insert(line.source.clone(), line);
         }
     }
-    if extra.exclude(query.given).is_err() {
+    if extra.exclude(query).is_err() {
         return vec![];
     }
     evidence.lines.append(&mut extra.lines);

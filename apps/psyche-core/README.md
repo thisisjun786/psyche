@@ -306,8 +306,10 @@ word for word beside the summary, within a fixed size.
 With a known size, a long conversation also lowers the output limit when the
 remaining window cannot hold it. See [Output limit](#output-limit).
 
-Memory adds at most 32,000 characters to a message, about 8,000 tokens. Set
-`PSYCHE_RECALL_CHARS` to a smaller number for a model with a small context.
+Memory adds at most 12,000 characters to a message, about 3,000 tokens. Set
+`PSYCHE_RECALL_CHARS` to another number, up to 32,000. A conversation gets each
+memory once, and again after it was shortened. What a tool printed in an earlier
+conversation is not repeated, only what was said and learned there.
 
 After a conversation, a background model extracts memories from it. Set
 `PSYCHE_EXTRACT_SOURCE_FILTER` to choose what that model reads. The default is

@@ -1549,6 +1549,7 @@ impl Backend for App {
                     engine = engine.with_usage(upkeep.clone());
                     hygiene = Some(upkeep);
                 }
+                engine = engine.with_heard_chars(recall_chars.unwrap_or(config::HEARD_CHARS));
                 if let Some(chars) = recall_chars {
                     engine = engine.with_recall_limits(chars, Default::default());
                 }

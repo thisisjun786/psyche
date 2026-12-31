@@ -308,3 +308,26 @@ fn a_recorded_name_never_leads_to_another_address() {
     route.connection = Some(both[1].clone());
     assert_eq!(connect(&route), None);
 }
+
+#[test]
+fn an_effort_that_the_client_refuses_never_reaches_it() {
+    let home = tempfile::tempdir().unwrap();
+    let claude = sign_in(home.path(), ".claude", ".credentials.json", CLAUDE);
+    let grok = sign_in(home.path(), ".grok", "auth.json", "{}");
+    let lookup = lookup(
+        home.path(),
+        &[("PSYCHE_CLAUDE_CLI", claude), ("PSYCHE_GROK_CLI", grok)],
+    );
+    let plan = plan(&*lookup);
+    let routes = routes(lookup);
+    for (inherited, model) in [("minimal", "claude-opus-5-6"), ("none", "grok-4.6")] {
+        let mut parent = opening();
+        parent.effort = inherited.into();
+        let chosen = routes.choose(&plan, &parent, &hint(Some(model), None));
+        // The parent's own setting gives way to the provider's default.
+        assert_eq!(chosen.unwrap().effort, "", "{model}");
+    }
+    let asked = hint(Some("claude-opus-5-6"), Some("minimal"));
+    let refused = routes.choose(&plan, &opening(), &asked);
+    assert_eq!(refused.unwrap_err(), BAD_EFFORT);
+}

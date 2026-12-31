@@ -160,16 +160,22 @@ impl Plan {
         effort: &str,
         thinking: Option<&Json>,
     ) -> bool {
-        // Its client offers these levels and refuses to turn thinking off.
-        if let Some(Endpoint::Subscription(s)) = endpoint
-            && s.provider == Provider::Antigravity
-        {
-            let highest = model.starts_with("gemini-") && model != "gemini-4-carbon";
-            return thinking.is_none()
-                && (matches!(effort, "" | "low" | "medium" | "high")
-                    || (effort == "xhigh" && highest));
-        }
-        check_model(endpoint.as_ref(), self.shared, model, (effort, thinking)).is_ok()
+        // Each official client refuses some settings before it sends anything.
+        let client = match endpoint {
+            Some(Endpoint::Subscription(s)) => match s.provider {
+                Provider::Claude => effort != "minimal",
+                Provider::Codex => psys_model::chatgpt::check_effort(model, effort).is_ok(),
+                Provider::Grok => effort != "none" && thinking.is_none(),
+                Provider::Antigravity => {
+                    let highest = model.starts_with("gemini-") && model != "gemini-4-carbon";
+                    let known = matches!(effort, "" | "low" | "medium" | "high");
+                    thinking.is_none() && (known || (effort == "xhigh" && highest))
+                }
+                Provider::ChatGpt | Provider::GrokDirect => true,
+            },
+            _ => true,
+        };
+        client && check_model(endpoint.as_ref(), self.shared, model, (effort, thinking)).is_ok()
     }
 }
 

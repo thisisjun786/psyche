@@ -223,6 +223,10 @@ only in politeness or framing share one rule, which shows the latest wording. A
 judge can later join two others that ask for the same thing. A proposed rule can carry `advice` from a judge: `supported`, `conflict` or
 `hold`. Show it beside the proposal. It changes no state.
 
+If the next message after a `use_kit` call says that it was the wrong kind of work, a
+judge notices it after the turn and later messages in the same case carry a hint. It
+is no rule, so it sends no event and `rules` leaves it out.
+
 ### Open decisions
 
 These requests need `PSYCHE_DECISIONS=on`. `Undecided` marks the message `seq` as

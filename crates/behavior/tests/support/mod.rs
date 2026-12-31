@@ -2,7 +2,7 @@
 //! A core in memory for Pieria's stateful parts: a seat, a clock, a
 //! conversation and a scripted judge. No runtime and no product is involved.
 #![allow(dead_code)]
-use psys_behavior::host::{Conversation, Host, Judges, Moment, Store};
+use psys_behavior::host::{Conversation, Host, Judges, Moment, Store, Switched};
 use psys_outlets::{
     At, BoxFuture, Cancel, Json, Owner, commit::*, judgment::*, outlets::SourceRef,
     seat::SessionSeat,
@@ -264,6 +264,7 @@ pub struct Talk {
     pub parent: Option<String>,
     pub moment: Mutex<Moment>,
     pub notes: Mutex<Vec<(String, Note)>>,
+    pub switches: Mutex<Vec<Switched>>,
 }
 
 impl Talk {
@@ -287,6 +288,17 @@ impl Conversation for Talk {
 
     fn notes(&self) -> Result<Vec<(String, Note)>, String> {
         Ok(self.notes.lock().unwrap().clone())
+    }
+
+    fn switches(&self, since: Option<&str>) -> Result<Vec<Switched>, String> {
+        let sources = self.moment.lock().unwrap().sources.clone();
+        let at = |id: &str| sources.iter().position(|s| s.id == id);
+        let mut switches = self.switches.lock().unwrap().clone();
+        if let Some(since) = since {
+            switches
+                .retain(|s| at(since).is_some_and(|since| at(&s.before.source.id) > Some(since)));
+        }
+        Ok(switches)
     }
 
     fn moment(&self) -> Result<Moment, &'static str> {

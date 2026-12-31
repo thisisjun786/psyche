@@ -4,7 +4,7 @@ mod support;
 use psys_behavior::{
     adaptation::{Kind, Origin, Verdict},
     habits::{Corrections, Decision, Habits, Hint, Learner, Lesson, State},
-    host::Judges,
+    host::{Judges, Said, Switched},
 };
 use psys_outlets::{
     At, BoxFuture, Cancel,
@@ -570,5 +570,183 @@ fn a_learner_works_after_the_turn_and_only_prepares_the_next_one() {
         stopped.cancel();
         here.habits.after_turn(&stopped).await.unwrap();
         assert_eq!(seen.lock().unwrap().len(), learned);
+    });
+}
+
+fn switched(to: &str, before: (&str, &str), after: (&str, &str)) -> Switched {
+    let said = |(id, text): (&str, &str)| Said {
+        source: line(id),
+        text: text.into(),
+    };
+    Switched {
+        to: to.into(),
+        before: said(before),
+        after: said(after),
+    }
+}
+
+#[test]
+fn a_switch_the_person_called_wrong_steers_later_messages_of_its_case() {
+    block(async {
+        let desk = Desk::new();
+        let judge = Script::new(|q| {
+            let yes = if q.prompt.contains("kind \"code\"") {
+                0.95
+            } else {
+                0.05
+            };
+            Ok(Judgment::Noul { yes })
+        });
+        let here = Person::at(&desk, "one", &judge).await;
+        here.say("Draft a note about main.py").await;
+        assert!(
+            here.say("Treat this as writing, not coding")
+                .await
+                .is_empty()
+        );
+        here.say("Now fix main.py").await;
+        *here.talk.switches.lock().unwrap() = vec![
+            switched(
+                "code",
+                ("one/0", "Draft a note about main.py"),
+                ("one/1", "Treat this as writing, not coding"),
+            ),
+            // It goes on, so nothing was wrong.
+            switched(
+                "research",
+                ("one/1", "Treat this as writing, not coding"),
+                ("one/2", "Now fix main.py"),
+            ),
+        ];
+        // Reading a message asks nobody. The judge is asked once, afterwards.
+        assert_eq!(judge.calls(), 0);
+        here.habits.after_turn(&Cancel::default()).await.unwrap();
+        here.habits.after_turn(&Cancel::default()).await.unwrap();
+        assert_eq!(judge.calls(), 2);
+
+        let notes = here.say("Write another one").await;
+        let [note] = notes.as_slice() else {
+            panic!("{notes:?}")
+        };
+        for part in [
+            "Draft a note about main.py",
+            "the kind code",
+            "Treat this as writing, not coding",
+        ] {
+            assert!(note.text.contains(part), "{}", note.text);
+        }
+        assert!(note.text.chars().count() < 400, "{}", note.text);
+        assert!(
+            ["one/0", "one/1", "one/3"]
+                .map(line)
+                .iter()
+                .all(|s| note.from.contains(s))
+        );
+        assert_eq!(note.seen, psys_types::Seen::ModelOnly);
+        // It is a hint and no rule.
+        assert!(here.habits.list().await.unwrap().rules.is_empty());
+
+        // A new process still has it, and no other case does.
+        let again = Person::at(&desk, "one", &Script::away()).await;
+        assert_eq!(again.notes("Go on").await.len(), 1);
+        let other = Person::at(&desk, "two", &Script::away()).await;
+        assert!(other.say("Go on").await.is_empty());
+
+        // It leaves with either message.
+        desk.seat.withdraw_source("one/0").await.unwrap();
+        assert!(again.notes("Go on").await.is_empty());
+    });
+}
+
+#[test]
+fn a_switch_is_asked_about_again_only_while_nobody_answered() {
+    block(async {
+        let desk = Desk::new();
+        let said = ("one/1", "No, treat this as writing");
+        let wrong = switched("code", ("one/0", "Draft a note"), said);
+        let away = Script::away();
+        let here = Person::at(&desk, "one", &away).await;
+        *here.talk.switches.lock().unwrap() = vec![wrong.clone()];
+        for calls in [1, 2] {
+            here.habits.after_turn(&Cancel::default()).await.unwrap();
+            assert_eq!(away.calls(), calls);
+        }
+        assert!(here.notes("Go on").await.is_empty());
+
+        // One that lasts is kept as a correction. One for this time only, or
+        // with excluded words, is not kept at all.
+        let sure = Script::always(1.0);
+        let here = Person::at(&desk, "two", &sure).await;
+        desk.clock.excluded.lock().unwrap().push("Osprey".into());
+        *here.talk.switches.lock().unwrap() = [
+            "From now on, treat drafts as writing",
+            "Just this once, treat it as writing",
+            "Osprey is writing, not coding",
+            "> Treat this as writing",
+        ]
+        .map(|text| switched("code", ("two/0", "Draft a note"), ("two/1", text)))
+        .into();
+        here.habits.after_turn(&Cancel::default()).await.unwrap();
+        assert_eq!(*sure.asked.lock().unwrap(), [""; 0]);
+        assert!(here.notes("Go on").await.is_empty());
+    });
+}
+
+#[test]
+fn a_switch_judged_late_never_reaches_a_case_chosen_since() {
+    block(async {
+        let desk = Desk::new();
+        let away = Person::at(&desk, "one", &Script::away()).await;
+        away.say("Draft a note").await;
+        away.say("Treat this as writing, not coding").await;
+        let wrong = || {
+            let after = ("one/1", "Treat this as writing, not coding");
+            switched("code", ("one/0", "Draft a note"), after)
+        };
+        *away.talk.switches.lock().unwrap() = vec![wrong()];
+        away.habits.after_turn(&Cancel::default()).await.unwrap();
+        away.habits
+            .set_case("letters", "bo", Some("Bo"))
+            .await
+            .unwrap();
+        away.say("Draft a letter").await;
+        away.say("This is no code either").await;
+
+        // The judge is back in a new process that reads the same conversation.
+        let sure = Script::always(1.0);
+        let here = Person::at(&desk, "one", &sure).await;
+        *here.talk.moment.lock().unwrap() = away.talk.moment.lock().unwrap().clone();
+        let after = ("one/3", "This is no code either");
+        let later = switched("code", ("one/2", "Draft a letter"), after);
+        *here.talk.switches.lock().unwrap() = vec![wrong(), later];
+        here.habits.after_turn(&Cancel::default()).await.unwrap();
+        assert_eq!(sure.calls(), 1);
+        let notes = here.notes("Go on").await;
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].text.contains("Draft a letter"), "{notes:?}");
+    });
+}
+
+#[test]
+fn the_judge_reads_a_whole_message_and_the_hint_quotes_its_start() {
+    block(async {
+        let desk = Desk::new();
+        let judge = Script::new(|q| {
+            let yes = f32::from(u8::from(q.prompt.contains("not coding")));
+            Ok(Judgment::Noul { yes })
+        });
+        let here = Person::at(&desk, "one", &judge).await;
+        let long = format!(
+            "{}Treat this as writing, not coding.",
+            "Thank you. ".repeat(400)
+        );
+        let after = ("one/1", long.as_str());
+        *here.talk.switches.lock().unwrap() =
+            vec![switched("code", ("one/0", "Draft a note"), after)];
+        here.habits.after_turn(&Cancel::default()).await.unwrap();
+        assert!(judge.asked.lock().unwrap()[0].chars().count() < 2_500);
+        let notes = here.notes("Go on").await;
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].text.chars().count() < 400, "{notes:?}");
     });
 }

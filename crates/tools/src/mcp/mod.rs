@@ -314,9 +314,13 @@ impl Flight {
         slot.is_some()
     }
 
-    fn set(&self, sent: Option<(Arc<Open>, u64)>) -> Option<(Arc<Open>, u64)> {
-        let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        std::mem::replace(&mut slot, sent)
+    fn get(&self) -> Option<(Arc<Open>, u64)> {
+        let slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        slot.clone()
+    }
+
+    fn set(&self, sent: Option<(Arc<Open>, u64)>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = sent;
     }
 }
 
@@ -557,21 +561,22 @@ impl Servers {
     /// Give up on a call that is still out. A program ends with everything it
     /// started, and starts again when it is next needed. A remote server is
     /// told, and may still finish. False if a process could not be ended.
+    ///
+    /// The call counts as sent until this returns, so a stop that interrupts it
+    /// still knows that the outcome is open.
     pub async fn abort(&self, flight: &Flight) -> bool {
-        let Some((open, id)) = flight.set(None) else {
+        let Some((open, id)) = flight.get() else {
             return true;
         };
         let params = json!({"requestId":id,"reason":"The caller stopped waiting."});
         open.wire.notify("notifications/cancelled", params).await;
-        if !matches!(open.wire, Wire::Stdio(_)) {
-            return true;
-        }
-        let ending = open.clone();
-        let ended = tokio::task::spawn_blocking(move || match &ending.wire {
+        let ended = tokio::task::spawn_blocking(move || match &open.wire {
             Wire::Stdio(link) => link.close(),
             Wire::Http(_) => true,
         });
-        ended.await.unwrap_or(false)
+        let ended = ended.await.unwrap_or(false);
+        flight.set(None);
+        ended
     }
 }
 

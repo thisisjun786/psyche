@@ -4,6 +4,7 @@
 
     mcp_server.py LOG                  one JSON message per line on stdin and stdout
     mcp_server.py LOG --http [--sse]   Streamable HTTP on a loopback port, printed first
+                      [--slow-cancel]  takes a second to accept a cancellation
 
 Every message it receives is appended to LOG, so a test can tell what reached it.
 `FIXTURE_TOOLS` adds that many more tools. A server that starts also logs its process.
@@ -106,6 +107,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.finish_with(401)
         if message.get("method") != "initialize" and self.headers.get("Mcp-Session-Id") != state["session"]:
             return self.finish_with(404)
+        if message.get("method") == "notifications/cancelled" and "--slow-cancel" in sys.argv:
+            time.sleep(1)
         params = message.get("params", {})
         if params.get("name") == "tide.lookup" and params["arguments"].get("pier") == "expired" and not state["expired"]:
             state.update(expired=True, session="s-2")

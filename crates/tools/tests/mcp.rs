@@ -278,6 +278,28 @@ async fn stopping_or_timing_out_ends_the_program_and_what_it_started() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_stop_while_a_late_call_is_given_up_still_knows_it_was_sent() {
+    let mut scene = Scene::new();
+    let mut server = Server::new("pier", scene.http(&["--slow-cancel"], None));
+    server.timeout = Duration::from_millis(300);
+    let servers = scene.servers(server);
+    let flight = Arc::new(Flight::default());
+    let waiting = tokio::spawn({
+        let (servers, flight) = (servers.clone(), flight.clone());
+        async move { servers.call("pier__wait", "{}", &flight).await }
+    });
+    until("giving up", || scene.count("notifications/cancelled") == 1).await;
+    waiting.abort();
+    assert!(waiting.await.unwrap_err().is_cancelled());
+    assert!(flight.sent());
+    assert!(servers.abort(&flight).await);
+    assert!(!flight.sent());
+    let child = scene.number("waiting").unwrap().to_string();
+    let ended = Command::new("kill").arg(child).status();
+    assert!(ended.unwrap().success());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_program_gets_only_the_variables_it_was_promised() {
     let scene = Scene::new();
     let servers = scene.servers(Server::new("pier", scene.stdio()));

@@ -361,10 +361,10 @@ impl Memories for Snapshot {
                 Recall::Failed => Err(WorkerError("offline".into())),
                 Recall::Pending => std::future::pending().await,
                 Recall::Ready | Recall::Removed => Ok(Some(Memory {
-                    source: SourceRef {
+                    sources: vec![SourceRef {
                         id: who.agent().into(),
                         revision: 1,
-                    },
+                    }],
                     detail: format!("private-{}", who.agent()),
                 })),
             }

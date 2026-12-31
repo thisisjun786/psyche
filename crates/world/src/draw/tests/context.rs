@@ -275,7 +275,7 @@ impl Memories for Recall {
                 std::future::pending().await
             } else {
                 Ok(Some(Memory {
-                    source: src("remembered"),
+                    sources: vec![src("remembered")],
                     detail: r"An invented brass compass \ north".into(),
                 }))
             }

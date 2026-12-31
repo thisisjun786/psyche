@@ -109,7 +109,14 @@ last impression of the other participant to the next meeting. Prose follows
 the language of the character material.
 
 `Memories` supplies an optional prepared snapshot per participant. Empty, failed
-or pending snapshots leave the step usable. Memory references are checked at
+or pending snapshots leave the step usable. A snapshot holds at most 512 bytes
+and names every source it rests on. If one of them is withdrawn, the whole
+snapshot stays out of the step. Build it with `Memory::gather`, which takes
+whole statements in your order while they fit. It leaves out those that say
+they are secret and those with a credential, an address, a long number or a
+code, because the check below finds copied passages and not single words.
+In `life` only the character's own requests contain it, and they are told to
+act on it without repeating it. Memory references are checked at
 claim and commit. The same applies to outside plans and observations. A lost
 observation is omitted, a lost plan skips the step, and a completed event
 depends only on World records.
@@ -143,6 +150,15 @@ the attempt count.
 
 `changed_hint` offers a short model-only atmosphere note for the caller to
 append when it changes. Supply the last recorded note after a restart.
+
+## A stronger model for meetings
+
+`with_meetings` on `Living` or `World` asks for held meetings with a profile
+of their own, marked `CallKind::WorldMeeting` so that a host can also route
+them to another connection. In `life` these are the turns of a meeting and the
+accounts of how it ended. Days, nights and passing exchanges stay on the
+ordinary profile and `CallKind::World`. Without `with_meetings` everything
+does. The choice changes neither the instructions nor the input.
 
 ## What remains open
 

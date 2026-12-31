@@ -115,6 +115,59 @@ fn each_field_falls_back_from_the_kind_to_the_background_to_the_default() {
 }
 
 #[test]
+fn a_meeting_follows_the_world_wherever_it_sets_nothing_of_its_own() {
+    let one = || at("https://one.invalid", "openai-chat", "PSYCHE_KEY_ONE");
+    let two = || at("https://two.invalid", "openai-responses", "PSYCHE_KEY_TWO");
+    let world = json!({"model":"light", "thinking":"off", "max_output_tokens":2000,
+        "attempt_seconds":90, "endpoint":one()});
+    let background = json!({"model":"shared", "thinking":"high"});
+    let routes = |table: Value| {
+        let plan = plan(table).unwrap();
+        [CallKind::World, CallKind::WorldMeeting].map(|call| {
+            let route = plan.route(call);
+            let url = route
+                .endpoint
+                .as_ref()
+                .map(|e| e.http().unwrap().url.clone());
+            (route.profile.clone(), url)
+        })
+    };
+    // Whoever set only the world, or nothing, keeps one model for all of it.
+    for table in [
+        json!({}),
+        json!({"background":background}),
+        json!({"background":background, "world":world}),
+    ] {
+        let [day, meeting] = routes(table);
+        assert_eq!(day, meeting);
+    }
+
+    let [day, meeting] = routes(json!({"background":background, "world":world,
+        "world_meeting":{"model":"strong", "thinking":"medium", "endpoint":two()}}));
+    assert_eq!(
+        (day.0.model.as_str(), day.0.effort.as_str()),
+        ("light", "none")
+    );
+    assert_eq!(day.1.as_deref(), Some("https://one.invalid"));
+    let (profile, url) = meeting;
+    assert_eq!(
+        (profile.model.as_str(), profile.effort.as_str()),
+        ("strong", "medium")
+    );
+    assert_eq!(
+        (profile.max_output, profile.attempt_ms),
+        (Some(2000), Some(90_000))
+    );
+    assert_eq!(url.as_deref(), Some("https://two.invalid"));
+
+    // Without an entry for the world, a meeting alone can still have its own.
+    let [day, meeting] = routes(json!({"world_meeting":{"model":"strong", "total_seconds":900}}));
+    assert_eq!(day.0, CallProfile::new("deepseek-flash-latest", "low"));
+    assert_eq!(meeting.0.model, "strong");
+    assert_eq!(meeting.0.total_ms, Some(900_000));
+}
+
+#[test]
 fn the_table_overrides_the_background_model_variable() {
     let calls = read(
         Some(json!({"background":{"model":"table"}})),

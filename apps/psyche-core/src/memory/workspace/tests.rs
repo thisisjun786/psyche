@@ -20,6 +20,8 @@ use psys_types::{At, Delivery, Entry, Message, MessageId, RunId, SourceRef};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
+mod village;
+
 const HABIT: &str = "I prefer commit messages in the imperative mood.";
 const FACT: &str = "The billing service commit queue listens on port 4711.";
 const QUESTION: &str = "What about commit messages and the billing service queue?";
@@ -184,7 +186,8 @@ fn extracted(input: &str) -> Json {
         .map(|line| {
             let mut claim = json!({"line":line["line"],"text":line["text"],
                 "holder":line["speaker"],"kind":"fact"});
-            if line["text"] == HABIT {
+            let own = line["text"].as_str().unwrap().starts_with("I ");
+            if own {
                 claim["kind"] = json!("opinion");
                 claim["personal"] = json!(true);
             }

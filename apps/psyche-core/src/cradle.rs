@@ -22,6 +22,8 @@ use std::{fs, io::ErrorKind, path::Path, sync::Arc};
 
 mod note;
 pub(crate) mod project;
+mod remembered;
+pub(crate) use remembered::{Mindful, Recollection};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -170,6 +172,28 @@ impl Village {
 pub(crate) enum Engine {
     Planned(Box<World>),
     Living(Box<Living>),
+}
+
+impl Engine {
+    /// Meetings that are held go to a model of their own. Days and passing exchanges stay
+    /// with the one the engine was opened with.
+    pub(crate) fn with_meetings(self, profile: CallProfile) -> Self {
+        match self {
+            Self::Planned(world) => Self::Planned(Box::new(world.with_meetings(profile))),
+            Self::Living(living) => Self::Living(Box::new(living.with_meetings(profile))),
+        }
+    }
+
+    /// A planned world tells both sides of a meeting in one request, so only characters who
+    /// live their own days, each asked alone, bring along what the person told them.
+    pub(crate) fn with_memories(self, memories: Option<Arc<Recollection>>) -> Self {
+        match (self, memories) {
+            (Self::Living(living), Some(memories)) => {
+                Self::Living(Box::new(living.with_memories(memories)))
+            }
+            (engine, _) => engine,
+        }
+    }
 }
 
 pub(crate) fn owner(person: &Owner) -> Owner {

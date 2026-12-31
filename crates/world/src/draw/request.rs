@@ -172,11 +172,11 @@ pub(crate) async fn input(
 }
 
 pub(crate) fn ask(
-    step: Step,
+    step: &Step,
     slot: &Slot,
     profile: &CallProfile,
     input: Value,
-) -> Result<Todo, WorkerError> {
+) -> Result<Private, WorkerError> {
     let (name, instructions, shape) = route(slot.phase)?;
     let run = Private {
         attempt_ms: None,
@@ -201,8 +201,7 @@ pub(crate) fn ask(
             ms: 0,
         },
     };
-    let run = crate::patience::wait(run, profile);
-    Ok(Todo::Ask(step, Runs::one(run)))
+    Ok(crate::patience::wait(run, profile))
 }
 
 #[test]

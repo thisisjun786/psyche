@@ -97,7 +97,8 @@ struct Entry {
     endpoint: Option<Endpoint>,
     thinking: Option<Thinking>,
     max_output: Option<u32>,
-    /// Milliseconds for one send and for a request with its retries. Only `world`.
+    /// Milliseconds for one send and for a request with its retries. Only `world` and
+    /// `world_meeting`.
     attempt_ms: Option<u64>,
     total_ms: Option<u64>,
 }
@@ -175,7 +176,7 @@ fn built_in(call: CallKind, chat: u32) -> (Thinking, u32) {
         CallKind::Extract => (Thinking::Off, MEMORY),
         CallKind::Organize => (effort("low"), MEMORY),
         CallKind::Dreamer | CallKind::Reaction => (effort("high"), MEMORY),
-        CallKind::World => (effort("low"), WORLD),
+        CallKind::World | CallKind::WorldMeeting => (effort("low"), WORLD),
     }
 }
 
@@ -422,7 +423,13 @@ impl Calls {
             if call == CallKind::Chat {
                 continue;
             }
-            let entry = self.kinds.get(&call).cloned().unwrap_or_default();
+            let mut entry = self.kinds.get(&call).cloned().unwrap_or_default();
+            // Meetings follow the rest of the world wherever they set nothing.
+            if call == CallKind::WorldMeeting
+                && let Some(world) = self.kinds.get(&CallKind::World)
+            {
+                entry = entry.or(world);
+            }
             let route = resolve(call.name(), &entry, built_in(call, max_output))?;
             kinds.insert(call, route);
         }
@@ -446,6 +453,19 @@ impl Calls {
 }
 
 impl Entry {
+    /// Each unset field from `other`.
+    fn or(self, other: &Self) -> Self {
+        let other = other.clone();
+        Self {
+            model: self.model.or(other.model),
+            endpoint: self.endpoint.or(other.endpoint),
+            thinking: self.thinking.or(other.thinking),
+            max_output: self.max_output.or(other.max_output),
+            attempt_ms: self.attempt_ms.or(other.attempt_ms),
+            total_ms: self.total_ms.or(other.total_ms),
+        }
+    }
+
     fn read(
         name: &str,
         value: Value,
@@ -476,7 +496,11 @@ impl Entry {
                     Some(limit) if limit > 0 => entry.max_output = Some(limit),
                     _ => return refuse(".max_output_tokens must be a positive integer".into()),
                 },
-                "attempt_seconds" | "total_seconds" if name == CallKind::World.name() => {
+                "attempt_seconds" | "total_seconds"
+                    if [CallKind::World, CallKind::WorldMeeting]
+                        .iter()
+                        .any(|call| call.name() == name) =>
+                {
                     let seconds = tokens(&value).filter(|s| (1..=MAX_WAIT).contains(s));
                     let Some(seconds) = seconds else {
                         return refuse(format!(
@@ -491,7 +515,7 @@ impl Entry {
                     *limit = Some(u64::from(seconds) * 1000);
                 }
                 "attempt_seconds" | "total_seconds" => {
-                    return refuse(format!(".{field} applies only to world"));
+                    return refuse(format!(".{field} applies only to world and world_meeting"));
                 }
                 _ => {
                     return refuse(

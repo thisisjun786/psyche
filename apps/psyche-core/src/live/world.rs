@@ -9,7 +9,7 @@ use super::{
 use crate::{
     cli::{self, Exit},
     config,
-    cradle::{Engine, Shift, worker},
+    cradle::{Engine, Recollection, Shift, worker},
     index,
     pieria::Product,
     program::Failure,
@@ -144,6 +144,7 @@ struct Village {
     owner: Owner,
     seat: Arc<dyn DriverSeat>,
     host: Arc<PrivateHost>,
+    memories: Option<Arc<Recollection>>,
     cancel: Cancel,
     /// The world's time.
     clock: u64,
@@ -181,6 +182,9 @@ impl Village {
     async fn advance(&mut self, reach: bool) -> Result<Moved, Failure> {
         let mut failures = 0_u32;
         loop {
+            if let Some(memories) = &self.memories {
+                memories.refresh(&self.cancel).await;
+            }
             let now = At(Wall.now().0.max(self.leased));
             let driver = Driver {
                 seat: self.seat.clone(),
@@ -546,6 +550,12 @@ fn settle_abandoned(ledger: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
+/// Whether the characters bring along what Moirai remembers, as in a conversation.
+fn remembers() -> Result<bool, Failure> {
+    let engines = config::engines(None).map_err(|e| Failure::new(Exit::Config, e))?;
+    Ok(engines.iter().any(|name| name == "moirai") && super::switch_or("PSYCHE_MIND", true)?)
+}
+
 /// # Errors
 /// Returns the reason the world cannot open or go on.
 pub fn execute(
@@ -599,6 +609,17 @@ pub fn execute(
     let tiers = Tiers::open(&dir, &key, plan, "world")?;
     let wall = Wall.now();
     let at = request.at.map_or(wall, At);
+    let shift = Shift::to(at, wall);
+    let memories = remembers()?.then(|| {
+        let mind = super::memory_engine(
+            seat.clone(),
+            Arc::new(Sessions::at(&dir)),
+            Arc::new(psys_cognition::mind::recall::MemoryView::default()),
+            // It only reads and never asks a model.
+            String::new(),
+        );
+        Arc::new(Recollection::new(mind, product.owner.clone(), shift))
+    });
     let talks = JournalTalks {
         db: Sessions::at(&dir),
         key,
@@ -612,9 +633,13 @@ pub fn execute(
         seat.clone(),
         &tiers.profile(CallKind::World),
         Some(Arc::new(talks)),
-        Shift::to(at, wall),
+        shift,
     )
     .map_err(|e| Failure::new(Exit::Config, e))?;
+    let engine = engine.map(|(owner, engine)| {
+        let engine = engine.with_meetings(tiers.profile(CallKind::WorldMeeting));
+        (owner, engine.with_memories(memories.clone()))
+    });
     let Some((owner, Engine::Living(living))) = engine else {
         return Err(Failure::new(
             Exit::Config,
@@ -628,6 +653,7 @@ pub fn execute(
         owner,
         seat,
         host: tiers.world(),
+        memories,
         cancel: Cancel::default(),
         clock: 0,
         leased: 0,
@@ -645,6 +671,10 @@ pub fn execute(
             seat.resume("world", &village.owner)
                 .await
                 .map_err(storage)?;
+        }
+        if let Some(memories) = &village.memories {
+            // Nothing is indexed yet, so the first look takes longest.
+            memories.open(&village.cancel).await;
         }
         let life = village.life().await?;
         if at.0 < life.now {

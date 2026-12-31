@@ -8,7 +8,7 @@ use psys_outlets::{
     At, BoxFuture, Json, Owner,
     commit::{Commit, Proposal, Step, StepKey},
     outlets::{Note, SourceRef},
-    run::{Asked, Private, Todo, Worker, WorkerError},
+    run::{Asked, CallProfile, Private, Todo, Worker, WorkerError},
 };
 use serde_json::{Value, json};
 use std::{
@@ -46,6 +46,7 @@ pub struct Living {
     news: Option<Arc<dyn News>>,
     memories: Option<Arc<dyn Memories>>,
     guest: Option<Arc<dyn Guest>>,
+    meetings: Option<CallProfile>,
     // Taken out while reading. A cancelled read drops it, and the next one starts over.
     book: Mutex<Option<Book>>,
     chosen: Mutex<Option<Chosen>>,
@@ -66,6 +67,7 @@ impl Living {
             news: None,
             memories: None,
             guest: None,
+            meetings: None,
             book: Mutex::new(None),
             chosen: Mutex::new(None),
         })
@@ -80,6 +82,14 @@ impl Living {
     #[must_use]
     pub fn with_memories(mut self, memories: Arc<dyn Memories>) -> Self {
         self.memories = Some(memories);
+        self
+    }
+
+    /// Asks for held meetings, their turns and how they ended, with these settings as
+    /// [`CallKind::WorldMeeting`]. Days and passing exchanges keep the setting's own.
+    #[must_use]
+    pub fn with_meetings(mut self, profile: CallProfile) -> Self {
+        self.meetings = Some(profile);
         self
     }
 
@@ -219,12 +229,12 @@ impl Living {
             };
             let fallen = self
                 .seat
-                .fallen(std::slice::from_ref(&note.source))
+                .fallen(&note.sources)
                 .await
                 .map_err(|e| WorkerError(e.0))?;
-            if fallen.is_empty() && !note.detail.trim().is_empty() && note.detail.len() <= 512 {
+            if fallen.is_empty() && note.fits() {
                 remembered.push((agent.clone(), note.detail));
-                basis.push(note.source);
+                basis.extend(note.sources);
             }
         }
         Ok(remembered)
@@ -369,12 +379,20 @@ impl Living {
         let remembered = self.remember(&minds, at, &mut step.basis).await?;
         step.basis.sort();
         step.basis.dedup();
-        let runs = match &due {
+        let mut runs = match &due {
             Due::Wake { .. } | Due::Rethink { .. } | Due::Sleep { .. } => {
                 day::ask(&self.setting, &life, &due, &remembered)?
             }
             _ => meet::ask(&self.setting, &life, &due, &remembered)?,
         };
+        if let Some(profile) = &self.meetings
+            && matches!(due, Due::Turn { .. } | Due::Close { .. })
+        {
+            crate::patience::meeting(&mut runs.first, profile);
+            for run in &mut runs.others {
+                crate::patience::meeting(run, profile);
+            }
+        }
         *self.chosen.lock().map_err(lost)? = Some(Chosen {
             step: step.clone(),
             life,
@@ -410,7 +428,10 @@ impl Living {
         // Check the prose together so a quote split over two sources also counts.
         // A fallback has no new prose and must be able to finish the step.
         if asked.is_some() {
-            let mut notes: Vec<_> = remembered.iter().map(|(_, text)| text.as_str()).collect();
+            let mut notes: Vec<_> = remembered
+                .iter()
+                .flat_map(|(_, text)| text.lines())
+                .collect();
             notes.extend(outside_words(life, due, &minds(&self.setting, life, due)).into_values());
             if !notes.is_empty() {
                 let mut written =
@@ -679,3 +700,6 @@ mod tests;
 
 #[cfg(test)]
 mod arrival;
+
+#[cfg(test)]
+mod bridge;

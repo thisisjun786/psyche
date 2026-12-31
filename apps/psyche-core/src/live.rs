@@ -120,7 +120,7 @@ impl PeerPolicy {
             let source = psys_kit::evidence::source(&origin, item, &[]);
             if let Some(seq) = witness.world_record {
                 use psys_world::life::ledger::{Body, VERSION};
-                let world = crate::cradle::owner(owner);
+                let world = crate::clotho::owner(owner);
                 let rows = seat
                     .read("world", &world, seq.saturating_sub(1), 1)
                     .await
@@ -374,6 +374,8 @@ fn recorded_addition_bytes(lines: &[Json]) -> Result<Option<usize>, Failure> {
 #[cfg(test)]
 pub(crate) mod talks;
 
+pub mod advise;
+mod steps;
 pub mod world;
 
 struct JournalTalks {
@@ -382,12 +384,12 @@ struct JournalTalks {
     writer: std::sync::Weak<FileStore>,
 }
 
-impl crate::cradle::Talks for JournalTalks {
+impl crate::clotho::Talks for JournalTalks {
     fn told(&self) -> Result<Vec<Note>, String> {
         self.db
             .delivered_notes(
                 &self.key.owner,
-                &[crate::cradle::TODAY, crate::cradle::HEARD],
+                &[crate::clotho::TODAY, crate::clotho::HEARD],
             )
             .map_err(|e| format!("cannot read delivered notes: {e:?}"))
     }
@@ -406,11 +408,11 @@ impl crate::cradle::Talks for JournalTalks {
                 _ => None,
             });
         // Earlier versions brought the day along with the summary.
-        if last.is_some_and(|last| last.notes.iter().any(crate::cradle::ours)) {
+        if last.is_some_and(|last| last.notes.iter().any(crate::note::ours)) {
             return Ok(true);
         }
         let cut = last.map_or(0, |last| last.cut);
-        let names = [crate::cradle::TODAY, crate::cradle::HEARD];
+        let names = [crate::clotho::TODAY, crate::clotho::HEARD];
         Ok(entries.items.iter().any(|item| {
             item.seq > cut
                 && matches!(&item.event, Entry::Note(name, _) if names.contains(&name.as_str()))
@@ -445,18 +447,18 @@ impl crate::cradle::Talks for JournalTalks {
 }
 
 #[derive(Default)]
-struct Cradle {
-    worker: Option<(psys_types::Owner, crate::cradle::Engine)>,
-    talk: Option<crate::cradle::Talk>,
+struct Village {
+    worker: Option<(psys_types::Owner, crate::clotho::Engine)>,
+    talk: Option<crate::clotho::Talk>,
 }
 
-fn load_cradle(
+fn load_village(
     talks: JournalTalks,
     seat: Arc<dyn Commit>,
     profile: psys_types::CallProfile,
-    shift: crate::cradle::Shift,
-) -> Result<Cradle, Failure> {
-    use crate::cradle::{Engine, Talk, worker};
+    shift: crate::clotho::Shift,
+) -> Result<Village, Failure> {
+    use crate::clotho::{Engine, Talk, worker};
     use psys_outlets::outlets::{Opening, Outlet};
     // Dispatch bounds the note calls, but reading the configuration happens
     // before dispatch. A stalled read must not hold up startup or shutdown.
@@ -478,7 +480,7 @@ fn load_cradle(
         } else {
             None
         };
-        Ok::<_, &'static str>(Cradle {
+        Ok::<_, &'static str>(Village {
             worker: engine,
             talk,
         })
@@ -772,7 +774,7 @@ impl Backend for App {
         let files = psys_runtime::drive::receipts::FileReceipts::at(dir);
         let owner = &self.product()?.owner;
         let mut report = files.read(owner)?;
-        let world_owner = crate::cradle::owner(owner);
+        let world_owner = crate::clotho::owner(owner);
         if &world_owner != owner {
             let world = files.read(&world_owner)?;
             report.attempts.extend(world.attempts);
@@ -899,13 +901,10 @@ impl Backend for App {
         let product = self.product()?;
         let engines = config::engines(options.engines.as_deref())
             .map_err(|e| Failure::new(Exit::Config, e))?;
-        let selected = options.engines.is_some() || std::env::var_os("PSYCHE_ENGINES").is_some();
-        let checks = crate::cradle::project::wanted(
-            switch_set("PSYCHE_PROJECT_CHECK")?,
-            product.owner.product(),
-            &engines,
-            selected,
-        );
+        // A village that is off leaves no word in anything the model or the person is shown.
+        let village_on = product.world && engines.iter().any(|name| name == "clotho");
+        let checks =
+            crate::project::wanted(switch_set("PSYCHE_PROJECT_CHECK")?, product.owner.product());
         let credentials = config::gateway().map_err(|e| Failure::new(Exit::Config, e))?;
         let calls = Calls::from_env().map_err(|e| Failure::new(Exit::Config, e))?;
         calls.probe().map_err(|e| Failure::new(Exit::Config, e))?;
@@ -1059,7 +1058,8 @@ impl Backend for App {
                 )
                 .map_err(|e| Failure::new(Exit::Config, e))?;
             let behavior = if items.is_empty() && pieria && options.instructions.is_none() {
-                Some(product.behavior(&opening.tools, matches!(start, Start::Run(_)))?)
+                let goal = matches!(start, Start::Run(_));
+                Some(product.behavior(&opening.tools, goal, village_on)?)
             } else {
                 None
             };
@@ -1254,10 +1254,10 @@ impl Backend for App {
         let model = psys_runtime::Routes::model(connections.as_ref(), &key);
         let shift = options
             .world_at
-            .map(|at| crate::cradle::Shift::to(At(at), Wall.now()))
+            .map(|at| crate::clotho::Shift::to(At(at), Wall.now()))
             .unwrap_or_default();
-        let cradle = if product.world && engines.iter().any(|name| name == "cradle") {
-            load_cradle(
+        let village = if village_on {
+            load_village(
                 JournalTalks {
                     db: db.clone(),
                     key: key.clone(),
@@ -1268,7 +1268,7 @@ impl Backend for App {
                 shift,
             )?
         } else {
-            Cradle::default()
+            Village::default()
         };
         let routes = connections.clone();
         let mut parts = Parts::new(model, gate, move |requested| {
@@ -1295,6 +1295,8 @@ impl Backend for App {
         // One command ends with its answer. Anyone else stays to choose again.
         let outlive_outage = !matches!(start, Start::Run(_));
         parts.outlive_outage = outlive_outage;
+        // It also has no later request that a prepared summary could serve.
+        parts.early_summary = outlive_outage;
         parts.private_model = Some(tiers.periodic());
         if pieria {
             parts.selector = Some(Arc::new(crate::pieria::evidence::Selection {
@@ -1589,7 +1591,7 @@ impl Backend for App {
         if moirai {
             psys_cognition::moirai::require(&mut plugs);
         }
-        if let Some(talk) = cradle.talk {
+        if let Some(talk) = village.talk {
             // Neither the day nor news from the village is raised while the
             // person works. A casual message brings what is missing.
             plugs.heard.push(Box::new(psys_behavior::space::Offstage {
@@ -1598,22 +1600,20 @@ impl Backend for App {
                     plug: talk,
                 },
             }));
-            crate::cradle::require(&mut plugs);
+            crate::clotho::require(&mut plugs);
         }
-        parts.world = cradle.worker.is_some();
-        // Cradle has one surrounding at a time: a world, or else the project.
+        parts.world = village.worker.is_some();
         // The check may show no more than the agent could read for itself.
         if checks
-            && cradle.worker.is_none()
             && self.bridge_scope.is_none()
             && opening.grant.tools.iter().any(|tool| tool == "read")
         {
-            use crate::cradle::project::{HEARD, Project};
-            let told = items.iter().rev().find_map(|item| match &item.event {
-                Entry::Note(name, note) if name == HEARD => Some(note.text.clone()),
+            use crate::project::{Project, told};
+            let last = items.iter().rev().find_map(|item| match &item.event {
+                Entry::Note(name, note) if told(name) => Some(note.text.clone()),
                 _ => None,
             });
-            let project = Project::new(key.clone(), Path::new(&opening.grant.folder), told);
+            let project = Project::new(key.clone(), Path::new(&opening.grant.folder), last);
             plugs.heard.push(Box::new(project.clone()));
             plugs.ended.push(Box::new(project));
         }
@@ -1726,7 +1726,7 @@ impl Backend for App {
         let app = Icarus::new(parts);
         let models = crate::debug::Models {
             moirai: moirai.then(|| tiers.profile(CallKind::Extract).model),
-            cradle: (cradle.worker.is_some()).then(|| tiers.profile(CallKind::World).model),
+            clotho: (village.worker.is_some()).then(|| tiers.profile(CallKind::World).model),
             pieria,
         };
         let mut background = psys_kit::background::Background::new(
@@ -1807,7 +1807,7 @@ impl Backend for App {
         };
         let memories = mind.as_ref().map(|(engine, _)| {
             let owner = key.owner.clone();
-            Arc::new(crate::cradle::Recollection::new(
+            Arc::new(crate::clotho::Recollection::new(
                 engine.clone(),
                 owner,
                 shift,
@@ -1832,23 +1832,26 @@ impl Backend for App {
                     .with_past(Arc::new(db.clone()));
             background.start(&rt, tiers.memory(), seat.clone(), key.owner.clone(), memory);
         }
-        if let Some((owner, engine)) = cradle.worker {
-            use crate::cradle::{Engine, Mindful};
-            let host = tiers.world();
+        let mut kernel = psys_world::space::Kernel::default();
+        if let Some((owner, engine)) = village.worker {
+            use crate::clotho::{Engine, Shifted, space};
             let engine = engine
                 .with_meetings(tiers.profile(CallKind::WorldMeeting))
-                .with_memories(memories.clone());
-            match engine {
+                .with_memories(memories);
+            // Its events are fiction, whatever a plan or a resident says.
+            let attached = match engine {
                 Engine::Planned(world) => {
-                    let world = crate::cradle::Shifted(*world, shift);
-                    background.start(&rt, host, seat, owner, world);
+                    kernel.attach(space(), village_on, owner, Shifted(*world, shift))
                 }
                 Engine::Living(world) => {
-                    let world = crate::cradle::Shifted(*world, shift);
-                    let world = Mindful::new(world, memories);
-                    background.start(&rt, host, seat, owner, world);
+                    kernel.attach(space(), village_on, owner, Shifted(*world, shift))
                 }
-            }
+            };
+            attached.map_err(|_| Failure::new(Exit::Session, Module::CRADLE.cause()))?;
+        }
+        for space in kernel.running() {
+            let owner = space.owner().clone();
+            background.start(&rt, tiers.world(), seat.clone(), owner, space);
         }
         // A resumed run can be waiting for a worker to confirm recovery.
         if !active && let Some(note) = update.take() {

@@ -91,6 +91,7 @@ async fn ran(s: &mut Journal, id: &str, tool: &str, how: How, result: ActResult)
         text,
         how,
         from,
+        gaps: Vec::new(),
     };
     s.record(result).await.unwrap().seq
 }
@@ -451,4 +452,55 @@ async fn a_withdrawal_empties_every_result_that_repeated_the_line_here_and_in_fo
         let left = raw.lines().find(|line| line.contains("saffron"));
         assert_eq!(left, None, "{}", path.display());
     }
+}
+
+/// A request names the offset of each part it leaves out of the middle.
+#[tokio::test]
+async fn a_part_left_out_of_a_recent_result_can_be_searched_and_read_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Sessions::at(dir.path());
+    let mut s = open(&db, "work").await;
+    let call = Block::Call {
+        id: "build".into(),
+        item_id: None,
+        tool: "shell".into(),
+        args: Json("{}".into()),
+    };
+    s.record(answer_of(vec![call], Stop::Calls)).await.unwrap();
+    let log = "compiling\nwarning: 사과 unused\ntests ran\nwarning: pear unused\nfinished";
+    let gap = |part: &str| {
+        let start = log.find(part).unwrap();
+        start..start + part.len()
+    };
+    let gaps = vec![gap("warning: 사과 unused"), gap("warning: pear unused")];
+    let result = Entry::ToolResult {
+        id: "build".into(),
+        view: 0..usize::MAX,
+        text: log.into(),
+        how: How::Done,
+        from: vec![],
+        gaps: gaps.clone(),
+    };
+    let item = s.record(result).await.unwrap();
+    // The marker in the request leads to exactly the bytes of its gap.
+    let items = s.items().unwrap();
+    let Entry::Opened(opening) = &items[0].event else {
+        panic!()
+    };
+    let shown = psys_types::output::Display::new(Some(opening), None)
+        .result(&item)
+        .unwrap()
+        .into_owned();
+    for gap in &gaps {
+        assert!(!shown.contains(&log[gap.clone()]));
+        assert!(shown.contains(&format!("seq {} and offset {}", item.seq, gap.start)));
+        let args = json!({"seq":item.seq,"offset":gap.start,"limit":gap.len()});
+        let read = text(&db, "work", args);
+        assert!(
+            read.ends_with(&format!("]\n{}", &log[gap.clone()])),
+            "{read}"
+        );
+    }
+    // Nothing was summarized, yet the hidden part is found.
+    assert!(text(&db, "work", json!({"query":"사과"})).contains(&format!("seq {}", item.seq)));
 }

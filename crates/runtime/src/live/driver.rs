@@ -43,6 +43,10 @@ pub(super) struct Driver {
     // Keep Stop before Used and Gone even if the report wins select.
     pub(super) cut_receipt: Option<psys_types::Receipt>,
     pub(super) summary: Option<compact::Summary>,
+    /// The next summary, prepared while the conversation goes on.
+    pub(super) early: Option<compact::Early>,
+    /// A request that has no room left and waits for `early`.
+    pub(super) waiting: Option<u64>,
     /// The person asked for a summary before the next answer, with this focus.
     pub(super) compact: Option<String>,
     pub(super) wake: Option<(Instant, u64)>,
@@ -246,6 +250,7 @@ impl Driver {
     }
     pub(super) async fn cut(&mut self) -> Result<bool, Error> {
         self.summary = None;
+        self.waiting = None;
         self.cancel.cancel();
         let sure = match &mut self.workers {
             Some(w) => w.cut().await,
@@ -593,6 +598,8 @@ impl Driver {
             if let Some(task) = self.flight.take() {
                 task.abort();
             }
+            // Dropping it cancels the call.
+            self.early = None;
             self.tasks.abandon().await;
         } else {
             if !self.app.child
@@ -601,6 +608,7 @@ impl Driver {
                 self.worker_progress(worker, false).await?;
             }
             self.stop_tasks().await?;
+            self.end_early().await?;
             if self.cut().await? && self.active && self.deferred.is_none() {
                 self.session.note("parked").await?;
             }
@@ -633,6 +641,7 @@ impl Driver {
                 return Err(error);
             }
             if self.closing || self.app.child && !self.active {
+                self.end_early().await?;
                 return Ok(());
             }
             // Drain up to the queued Stop in FIFO order. Its normal cut owns
@@ -653,6 +662,7 @@ impl Driver {
                         return Err(error);
                     }
                 },
+                report=async{match &mut self.early{Some(early)=>early.finished().await,None=>pending().await}}=>self.prepared(report).await?,
                 (index,result)=self.tasks.next()=>{self.task_ended(index,result).await?;}
                 (act,result)=async{match &mut self.workers{Some(w)=>w.finished().await,None=>pending::<(Act,ActResult)>().await}}=>self.finished(act,result).await?,
                 attempt=async{match self.wake{Some((at,n))=>{sleep_until(at).await;n},None=>pending().await}}=>{

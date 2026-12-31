@@ -329,6 +329,7 @@ impl Driver {
                     text: text.into(),
                     view: 0..usize::MAX,
                     from: vec![],
+                    gaps: Vec::new(),
                 });
                 continue;
             }
@@ -385,6 +386,7 @@ impl Driver {
                     },
                     view: 0..usize::MAX,
                     from: vec![],
+                    gaps: Vec::new(),
                 });
             }
         }

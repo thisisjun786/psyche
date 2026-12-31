@@ -2,7 +2,7 @@
 //! What the background engines are doing, for a screen that asks every few
 //! seconds. It only reads, and it answers from the last view rather than wait.
 use crate::protocol::{
-    CradleView, EngineCall, EngineState, Event, MoiraiView, PieriaView, RuleState,
+    ClothoView, EngineCall, EngineState, Event, MoiraiView, PieriaView, RuleState,
 };
 use psys_kit::background::{Activities, Activity, Doing};
 use psys_outlets::seat::DriverSeat;
@@ -17,7 +17,7 @@ use std::{
 /// The names the engines have in the seat and in their receipts.
 const MOIRAI: &str = "moirai";
 const PIERIA: &str = "pieria";
-const CRADLE: &str = "world";
+const CLOTHO: &str = "world";
 
 /// How much of the end of a receipt file one view reads.
 const TAIL: u64 = 256 * 1024;
@@ -30,7 +30,7 @@ const FAILURES: u32 = 2;
 /// The model of each engine that runs in this process.
 pub(crate) struct Models {
     pub moirai: Option<String>,
-    pub cradle: Option<String>,
+    pub clotho: Option<String>,
     pub pieria: bool,
 }
 
@@ -96,16 +96,16 @@ impl Watch {
                 latest: latest(&mine, MOIRAI),
             })
         });
-        let cradle = self.models.cradle.as_ref().map(|model| {
-            let now = self.activities.of(CRADLE).unwrap_or_default();
+        let cradle = self.models.clotho.as_ref().map(|model| {
+            let now = self.activities.of(CLOTHO).unwrap_or_default();
             let (state, reason) = state(now);
-            let world = crate::cradle::owner(&self.owner);
-            Box::new(CradleView {
+            let world = crate::clotho::owner(&self.owner);
+            Box::new(ClothoView {
                 state,
                 reason,
                 model: model.clone(),
                 done: now.steps,
-                latest: latest(&read(&world), CRADLE),
+                latest: latest(&read(&world), CLOTHO),
             })
         });
         let pieria = if self.models.pieria {
@@ -126,11 +126,11 @@ impl Watch {
 
     /// One line about the engines that keep failing. `None` while all is well.
     pub async fn advisory(&self) -> Option<String> {
-        let world = crate::cradle::owner(&self.owner);
+        let world = crate::clotho::owner(&self.owner);
         let mut lines = Vec::new();
         for (name, engine, owner, runs) in [
             ("Atropos", MOIRAI, &self.owner, self.models.moirai.is_some()),
-            ("Clotho", CRADLE, &world, self.models.cradle.is_some()),
+            ("Clotho", CLOTHO, &world, self.models.clotho.is_some()),
         ] {
             if runs {
                 let now = self.activities.of(engine).unwrap_or_default();

@@ -7,7 +7,7 @@ use crate::{
     style::{Ink, Line},
 };
 use psys::protocol::{
-    ContactPreference, CradleView, EngineCall, EngineState, MoiraiView, PieriaView, Tally,
+    ClothoView, ContactPreference, EngineCall, EngineState, MoiraiView, PieriaView, Tally,
 };
 use std::time::Duration;
 
@@ -231,10 +231,7 @@ fn pieria(view: Option<&PieriaView>) -> Vec<Line> {
     rows
 }
 
-fn cradle(view: Option<&CradleView>, now: Duration) -> Vec<Line> {
-    let Some(view) = view else {
-        return off();
-    };
+fn clotho(view: &ClothoView, now: Duration) -> Vec<Line> {
     let step = match &view.latest {
         Some(latest) => Line::new(Ink::Text, &latest.step),
         None => Line::new(Ink::Muted, format!("{} steps", view.done)),
@@ -246,12 +243,15 @@ fn cradle(view: Option<&CradleView>, now: Duration) -> Vec<Line> {
     ]
 }
 
-fn engines(view: &Engines, now: Duration) -> [(&'static str, Vec<Line>); 3] {
-    [
+/// A village that is off leaves no trace, not even its name.
+fn engines(view: &Engines, now: Duration) -> Vec<(&'static str, Vec<Line>)> {
+    let mut rows = vec![
         ("Atropos", moirai(view.moirai.as_deref(), now)),
         ("Lachesis", pieria(view.pieria.as_deref())),
-        ("Clotho", cradle(view.cradle.as_deref(), now)),
-    ]
+    ];
+    let village = view.cradle.as_deref();
+    rows.extend(village.map(|view| ("Clotho", clotho(view, now))));
+    rows
 }
 
 /// Every section of the board, a blank row between them.
@@ -304,13 +304,30 @@ pub fn brief(s: &Session, cols: usize) -> Vec<Line> {
         return vec![];
     };
     let rows = engines(view, s.now)
+        .into_iter()
         .map(|(name, details)| pair(name, &Line::joined(&details, " \u{b7} "), cols));
-    rows.into()
+    rows.collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_summary_beside_the_conversation_costs_tokens_and_leaves_its_size() {
+        let mut tally = Tally::default();
+        for (seq, request, read) in [(1, 1, 900), (2, 0, 700)] {
+            let usage = serde_json::json!({
+                "type": "usage", "seq": seq, "run": "r1", "request": request, "attempt": 1,
+                "rejected": false, "model": "m", "used": null, "format": "openai-responses",
+                "account": null, "sent_ms": 1, "first_ms": 2, "ended_ms": 3, "front_length": 1,
+                "front": "a", "reset": null, "plain": 10, "read": read, "written": 0,
+                "output": 5, "miss": null,
+            });
+            tally.add(&serde_json::from_value(usage).unwrap());
+        }
+        assert_eq!((tally.context, tally.read, tally.output), (915, 1600, 10));
+    }
 
     #[test]
     fn shares_and_counts_stay_short_and_say_nothing_before_the_first_call() {

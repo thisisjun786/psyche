@@ -1,25 +1,77 @@
 # World engine (Clotho)
 
-> Clotho was called `Cradle`. Commands, settings and records keep the old name until the [v1.1 rename](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names) lands.
+> Clotho was called `Cradle`. Stored records and the file `cradle.json` keep that name, so existing data stays readable.
 
-`psys-world` proposes fictional encounters and daily entries. It needs a clock
-from its caller, a schedule and a view of the commit seat. It opens no conversation,
-performs no external action and grants no permission. Run its offline tests with
-`cargo test --locked -p psys-world`.
+`psys-world` runs small spaces where agents live their days, meet or weigh evidence.
+It needs a clock from its caller, a schedule or an agenda, and a view of the commit seat.
+It opens no conversation, performs no external action and grants no permission. Run its
+offline tests with `cargo test --locked -p psys-world`.
 
 Clotho is [AGPL-3.0-only](../../LICENSE).
+
+## Spaces
+
+A core declares each `space::Space` it needs and attaches it to one `Kernel`
+together with the worker that moves it: a village (`Living` or `World`), a `Room`
+or an `Observer`. Every space has
+
+- a `reality`, `real` or `fiction`, settled when it is made. Every record of a
+  room or an observer carries it. A village is always fiction.
+- its own switch. `Kernel::running` leaves out what is off, and the rest runs on
+  its own stream in the seat with its own lease and failures.
+- its own withdrawal. In a real space whatever was made from a deleted source
+  goes with it. A fictional space keeps its events, names their influences as
+  `basis` only and quotes none of them, not even the question or what was observed. A fictional space for drafts can ask for
+  `Withdrawal::RemoveDerived`. A real one cannot ask for the opposite.
+- its own answer to missed time: catch up, take only the latest, or skip.
+
+| Protocol | What happens |
+| --- | --- |
+| `Observe` | Notices that the surroundings changed. It has no way to ask a model |
+| `BlindRound` | Everyone answers alone from their own evidence, then the evidence is compared |
+| `Turns` | One speaks after another, up to a limit |
+| `DraftCritiqueRevise` | Everyone drafts alone, hears notes on the draft and revises it alone |
+
+A room asks no model unless a matter is due. It declines a blind round in which
+nobody knows anything that another does not, because roles alone do not make a
+second opinion. Nobody votes. Each `Point` of an `Advice` cites evidence, code
+looks up its quote, and `grounded` says whether it was found. Open
+disagreements stay in `disputes`.
+
+What a space concludes is a proposal. Running tools belongs to Icarus, fixed
+procedures to Larnax, times to the core's scheduler, and goals, permission and
+the final word to the core. `Advice::of` reads nothing from a fictional space.
+
+`space::alone` asks one model with all of the evidence, so that a core can
+compare a room with it at the same cost. `psyche advise pair` does. No further
+real room is added until this one wins that comparison
+([0012](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md)).
+
+## Who the people are
+
+Clotho keeps no persona. `Voices` is the port through which a core connects
+Lachesis and Atropos. `read` is called once before the first line of a scene and
+gives each agent a `perspective`, a `tone` and where they stand with the others.
+`ended` is called once after the end was committed and reports what happened and
+how each spoke to the other. A restart in the middle reads again, and the last
+scene may be told again under the same `scene.id`. A `Voice` names in `sources` what it
+rests on. Once one of these is withdrawn, the voice is read again before the next request. A real space is given the
+`perspective` only. Without `with_voices` people have only their names.
+
+How two spoke is a report, not a change. Whoever keeps the voices decides what
+becomes of it. `Ended::of` reads it back from a stored record.
 
 ## Driving a world
 
 1. Give `Schedule::new` the product and person with agent `world`. Supply the same
    slots on restart and append future slots in order. Times are epoch milliseconds.
-   The caller supplies the participants' character, place, availability and prior stance.
+   The caller supplies where the participants are and whether they are free.
 2. Start the seat once. Pass `World::new(schedule, seat, model)` to the runtime
    driver on each wake. The driver claims one step, runs it at idle priority and
    commits the proposal. When interrupted it releases the claim. `done` includes
    withdrawn keys and `seen` rejects competing writes to the same place.
 3. A meeting opens without a model, records two developments and closes with
-   both views and directional impressions. Absence ends it at opening. The
+   both views. Absence ends it at opening. The
    caller chooses the day slots and close. An open meeting finishes before new
    work. Each character keeps up to three distinct waiting times less than a
    day old. A single `gap/<character>/<from>/<to>` closes that character's
@@ -83,7 +135,7 @@ answer. Before the first talk,
 a want that repeats a secret is left out of the request. Put goals and ordinary
 circumstances in `wants`, and what must stay hidden in `secrets`.
 
-`Tie.stance` shapes how warmly a character speaks and how far they go to work
+`Toward.closeness` shapes how warmly a character speaks and how far they go to work
 things out. A first refusal does not end a talk, nor does a plan to talk later.
 Characters settle on the spot what they can, and leave after both have said
 goodbye. They may still walk out on someone hostile. `Rules.turns` ends a talk
@@ -106,13 +158,13 @@ that is settled, up to 16 meetings.
 Each optional timeline post belongs to its event and shares its commit. It has
 an author and text. The worker assigns the event time as posting time. The product decides
 whether to show it. A day draws on at most eight recent observations, including
-unposted events. Each participant brings their own recent entries, views and
-last impression of the other participant to the next meeting. Prose follows
+unposted events. Each participant brings their own recent entries and views
+to the next meeting. Prose follows
 the language of the character material.
 
 `Memories` supplies an optional prepared snapshot per participant. Empty, failed
 or pending snapshots leave the step usable. A snapshot holds at most 512 bytes
-and names every source it rests on. If one of them is withdrawn, the whole
+and names every source it rests on. It is recalled once for a scene, after `Memories::prepare`, which may wait for a store. If one of them is withdrawn, the whole
 snapshot stays out of the step. Build it with `Memory::gather`, which takes
 whole statements in your order while they fit. It leaves out those that say
 they are secret and those with a credential, an address, a long number or a
@@ -138,9 +190,8 @@ characters. This lets a diary mention a name such as 리드. It also means
 that a short unspaced sentence such as 下雨了 can pass even when copied.
 A two-word memory such as 비가 왔다 still blocks 아침부터 비가 왔다.
 
-In a meeting the same check protects each participant's earlier views, day
-entries and last note about the other participant. Only the writer's own
-view, note and post may repeat those passages. When both histories contain
+In a meeting the same check protects each participant's earlier views and day
+entries. Only the writer's own view and post may repeat those passages. When both histories contain
 one passage, either writer may reuse it in their own prose. Shared fields
 still reject it unless it appears in the meeting's place, topic or observed
 events. When a request is shortened, the worker
@@ -149,9 +200,6 @@ keeps one original meeting history and its observations locally for this check.
 On the same worker, a retry of that step gets a brief explanation without
 quoting the private text. Restarting loses the hint while the seat retains
 the attempt count.
-
-`changed_hint` offers a short model-only atmosphere note for the caller to
-append when it changes. Supply the last recorded note after a restart.
 
 ## A stronger model for meetings
 
@@ -170,7 +218,7 @@ and its material into a checked proposal. Today it uses one tool-free private
 run with a stable lane and fixed instructions. Only input varies. A test
 substitutes two scripted calls under the same recovery scenarios.
 
-Agent identity and assignments stay with the core. The [source table](SOURCES.md)
+Assignments stay with the core. The [source table](SOURCES.md)
 describes which inherited decisions were modified for this worker.
 
 [How the engines share responsibility](../../docs/decisions/0005-psyche-proposes-core-commits.md)

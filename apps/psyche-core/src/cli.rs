@@ -145,6 +145,17 @@ Move the world without a conversation (needs people in cradle.json):
                                Speak for VISITOR, a character marked outside, one
                                JSON line per turn over stdin and stdout
 
+Ask the advisory room about real work. It proposes and decides nothing:
+  psyche advise FILE [--sessions DIR]
+                               Two or more members answer FILE alone, each from
+                               their own evidence, and the evidence is compared.
+                               PSYCHE_ADVISORY=off switches the room off
+  psyche advise forget MATTER [--sessions DIR]
+                               Withdraw a question and all advice made from it
+  psyche advise pair FILE [--max-calls N]
+                               Compare the room with one model at the same cost.
+                               Prints one JSON line per case and then the totals
+
 Look for open decisions that have waited too long:
   psyche doctor [--sessions DIR]
                                Warns after 183 days about decisions of this folder.
@@ -322,10 +333,10 @@ fn session_name(s: String) -> Result<String, &'static str> {
     Ok(s)
 }
 
-const COMMANDS: [&str; 28] = [
+const COMMANDS: [&str; 29] = [
     "chat", "run", "rpc", "t3", "telegram", "sessions", "resume", "fork", "cache", "login",
     "logout", "accounts", "key", "hub", "models", "start", "stop", "status", "migrate", "backup",
-    "verify", "restore", "update", "rollback", "world", "doctor", "fleet", "worker",
+    "verify", "restore", "update", "rollback", "world", "advise", "doctor", "fleet", "worker",
 ];
 
 /// The help for a command line that asks for it. A person asks before anything
@@ -346,6 +357,7 @@ pub fn help(args: &[String]) -> Option<&'static str> {
     }
     let grouped = [
         "t3", "login", "logout", "accounts", "key", "models", "backup", "restore", "world",
+        "advise",
     ];
     let asked = match rest {
         [flag] => asks(flag),

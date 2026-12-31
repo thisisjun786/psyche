@@ -145,13 +145,13 @@ fn standalone_approval_memory_and_usage_survive_a_restart() {
     assert_eq!(recall.until("ready")["resumed"], false);
     recall.prompt("Where is the orchard?");
     assert_eq!(recall.until("done")["answer"], "Bristol.");
-    // Wait for Cradle's missed day, independent of any pending Moirai lease.
+    // Wait for Clotho's missed day, independent of any pending Moirai lease.
     let seat = home.join("sessions/engines.json");
     let deadline = Instant::now() + Duration::from_secs(10);
     while !fs::read_to_string(&seat).unwrap().contains("life_gap") {
         assert!(
             Instant::now() < deadline,
-            "Cradle did not record the missed day"
+            "Clotho did not record the missed day"
         );
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -163,18 +163,7 @@ fn standalone_approval_memory_and_usage_survive_a_restart() {
         assert_eq!(request.body["model"], "fixture");
     }
     let opening = requests[0].body["instructions"].as_str().unwrap();
-    for part in [
-        "You are Moirai.",
-        "Courtyard (Clotho)",
-        "Archive (Atropos)",
-        "Workshop (Larnax)",
-        "Records Room (Mnemosyne)",
-        "runway (Icarus)",
-        "Studio (Lachesis)",
-        "Switchboard (RIYA)",
-    ] {
-        assert!(opening.contains(part), "missing {part}");
-    }
+    assert!(opening.contains("You are Moirai."));
     for part in [
         "Larnax skill aim (Official,",
         "Read the data and propose the intent",

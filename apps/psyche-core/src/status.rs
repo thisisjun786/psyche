@@ -22,10 +22,11 @@ const RECENT: usize = 5;
 pub(crate) fn tool() -> Tool {
     Tool {
         name: STATUS.into(),
-        // The names of the engines mean nothing to a session that never asks.
+        // The names of the engines mean nothing to a session that never asks. Nor does it name a
+        // village, so the words are the same whether one is on or off.
         about: "Read the state of your own engines: this session and its workers, memory, \
-                corrections, check-ins and world. Use it only when asked about them or when \
-                one seems to fail."
+                corrections and check-ins. Use it only when asked about them or when one \
+                seems to fail."
             .into(),
         schema: Json(
             json!({"type":"object","additionalProperties":false,"properties":{}}).to_string(),
@@ -105,15 +106,13 @@ impl Sources {
                 }))
             }),
         );
-        all.insert(
-            "cradle".into(),
-            cradle.map_or_else(off, |view| {
-                filled(json!({
-                    "state": word(view.state), "waiting_for": view.reason, "model": view.model,
-                    "steps_done": view.done, "last_call": view.latest.as_ref().map(call),
-                }))
-            }),
-        );
+        if let Some(view) = cradle {
+            let state = json!({
+                "state": word(view.state), "waiting_for": view.reason, "model": view.model,
+                "steps_done": view.done, "last_call": view.latest.as_ref().map(call),
+            });
+            all.insert("clotho".into(), filled(state));
+        }
         Value::Object(all).to_string()
     }
 

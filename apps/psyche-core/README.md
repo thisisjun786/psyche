@@ -242,12 +242,14 @@ decision. In a folder without a map, nothing is added.
 
 The default is a [coding agent](coding/). `PSYCHE_PRESET=companion` starts the
 other [bundled product](preset/) with Moirai, one partner who weighs the
-past, decides what matters now and looks ahead. Ask Moirai for a tour of the
-Courtyard to explore the engines. That product's setting and its agent's
-expression of feelings are independent options in the opening instructions.
+past, decides what matters now and looks ahead. With Clotho selected, ask Moirai
+for a tour of the Courtyard to explore the engines. Without it, or with
+`PSYCHE_WORLD=off`, no word of the setting reaches the instructions or notes of a new
+conversation, nor the screen. The setting and the agent's expression of feelings are independent
+options in the opening instructions.
 
 ```sh
-PSYCHE_PRESET=companion psyche chat --session tour "Show me the Courtyard."
+PSYCHE_PRESET=companion psyche chat --engines pieria,moirai,clotho --session tour "Show me the Courtyard."
 PSYCHE_PRESET=companion PSYCHE_WORLD=off psyche run "Read the meeting notes."
 PSYCHE_PRODUCT=crates/contract/example PSYCHE_AGENT=mara psyche run "Who are you?"
 ```
@@ -266,8 +268,8 @@ Choose different names or session directories for unrelated products.
 Both bundled products keep the original local storage IDs, including `core`,
 so they share conversations and memories. The village of `psyche world` belongs
 to the companion.
-A saved conversation keeps its opening instructions. Start a fresh one to
-apply a new voice or setting. `PSYCHE_WORLD=off` also stops the optional
+A saved conversation keeps its opening instructions and the notes it was given. Start
+a fresh one to apply a new voice or setting, or to leave the village behind. `PSYCHE_WORLD=off` also stops the optional
 Clotho simulation on resume.
 
 An agent that does several kinds of work lists them under
@@ -1013,8 +1015,8 @@ outward action must be checked before it can run again.
 
 ### Checking the project between turns
 
-In a coding session Clotho adapts to the project instead of simulating a
-world. When a turn ends and again when your next words arrive, it takes one
+In a coding session Psyche Core looks after the project folder. This belongs to no
+engine and does not depend on the village. When a turn ends and again when your next words arrive, it takes one
 short look at the working folder. If something changed in between, the model
 gets a brief private note: the branch, an unfinished merge or rebase, conflicts,
 staged, unstaged and untracked files, and what changed since its last turn. A
@@ -1031,10 +1033,9 @@ other programs, so filters and hooks of the repository do not run. The check
 is skipped for root, where that restriction does not hold, in a home
 directory and in a plain folder with more than 5,000 entries.
 
-The bundled products check the project by default. An engine selection
-without `cradle` leaves it out, and so does `PSYCHE_PROJECT_CHECK=off`. A product loaded
-through `PSYCHE_PRODUCT` gets it only with `PSYCHE_PROJECT_CHECK=on`. A
-session with an active world never has it.
+The bundled products check the project by default, whichever engines are
+selected and with or without a village. `PSYCHE_PROJECT_CHECK=off` leaves it out. A product
+loaded through `PSYCHE_PRODUCT` gets it only with `PSYCHE_PROJECT_CHECK=on`.
 
 ### Simulating a world
 
@@ -1069,6 +1070,10 @@ be strictly earlier than `close`. All times are Unix milliseconds.
    "agent":{"agent_id":"a","character":"Gardener","place":"garden","free":true,"stance":"curious"}}
 ]
 ```
+
+`character`, `voice` and `stance` in this file are how people start out. The core
+hands them to Clotho through its `Voices` port, together with how two people
+have come to speak to each other since. Clotho itself keeps no persona.
 
 A missing or repeated day name stops startup when Clotho is enabled.
 Correct the plan before resuming.
@@ -1149,6 +1154,55 @@ enabled, a trusted launcher can pair an original reaction with a meeting
 the agent witnessed. Only the shared account goes to Atropos for private
 interpretation. This still works with Clotho off. It never changes the
 meeting or grants permission to act.
+
+### Asking the advisory room
+
+`psyche advise` puts one real question before several members who hold different
+evidence. Each answers alone. Then the evidence is compared, and the result is
+printed as one JSON line. It is a proposal: it changes nothing, approves nothing
+and needs neither the village nor `--engines`. The decision stays with you.
+
+```json
+{
+  "id":"server-move","question":"Should we cancel the old contract this month?",
+  "members":[{"id":"cost","perspective":"Reads contracts."},{"id":"operations"}],
+  "evidence":[
+    {"id":"contract","text":"30 days written notice.","to":["cost"]},
+    {"id":"backup","text":"The restore was never tested.","to":["operations"]}
+  ]
+}
+```
+
+```sh
+psyche advise question.json
+psyche advise forget server-move-1a2b3c4d
+psyche advise pair apps/psyche-core/evaluation/advisory/cases.json --max-calls 100
+```
+
+`-` reads the question from standard input. `by` names a deadline in Unix
+milliseconds, which the members are told. Without `members` there are two. If no
+evidence has a `to`, it is dealt out among them. If everyone would see the same,
+the room declines and suggests one model instead. Each point cites its evidence, and
+`grounded` says whether the quote really stands there.
+
+Asking the same question again prints the earlier advice without another call. A run
+that was stopped goes on from its last record. `forget` takes the `matter` of the
+printed line and withdraws the question with everything made from it, also while the
+room is switched off. Village events stay as they are. The room uses the `chat` model and the background budget.
+`PSYCHE_ADVISORY=off` switches it off and nothing else.
+
+`pair` takes a list of questions, each with an `expect` list of conditions that an
+answer has to mention. Every question goes through the room and then to the same
+model at the same effort by itself, which sees all of the evidence and improves its
+answer for as long as another call brings it closer to the cost of the room. Cost is money
+where the provider reports it and tokens otherwise. Each line shows for both sides the
+missed conditions, the points without a found quote and what was spent.
+`alone_cost_share` is the cost of the single model as a share of the room's. From 0.8
+to 1.25 the case is `comparable`. The last line adds up the results and costs of those cases
+only, with the cost of the whole run in `spent`. `--max-calls` counts every call that is sent, retries included,
+and no new day renews it. The three
+bundled [cases](evaluation/advisory/cases.json) are a pilot for the runner and no
+basis for a verdict. Nothing of a comparison is kept.
 
 ### Moving the world without a conversation
 

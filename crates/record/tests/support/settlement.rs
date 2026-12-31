@@ -96,6 +96,7 @@ async fn settling_a_doubtful_tail_is_one_batch() {
         view: 0..7,
         how: How::Unknown,
         from: vec![],
+        gaps: Vec::new(),
     };
     assert!(
         s.settle_doubtful_tail(vec![unknown.clone(), unknown.clone()])

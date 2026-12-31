@@ -459,6 +459,7 @@ impl Tally {
         let Event::Usage {
             delegated: None,
             seq,
+            request,
             rejected: false,
             plain,
             read,
@@ -485,7 +486,8 @@ impl Tally {
             call += part;
         }
         // A provider that reports nothing says nothing about the size either.
-        if call > 0 {
+        // Neither does a summary made beside the conversation.
+        if call > 0 && *request != psys_types::Receipt::BESIDE {
             self.context = call;
         }
     }
@@ -635,7 +637,7 @@ pub struct PieriaView {
 /// The world the agent lives in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CradleView {
+pub struct ClothoView {
     pub state: EngineState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -856,7 +858,7 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pieria: Option<Box<PieriaView>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        cradle: Option<Box<CradleView>>,
+        cradle: Option<Box<ClothoView>>,
     },
     History {
         id: u64,

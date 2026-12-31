@@ -12,7 +12,7 @@ fn pair_exchange_parser_accepts_strict_json_and_rejects_transcripts_scores_and_a
     let allowed = ["alpha", "beta"];
     let ok = Exchange::checked(
             r#"```json
-{"summary":"Compared field-guide sketches over tea.","agreement":null,"mood_shift":"calm","tags":["sketching"],"participant_views":{"alpha":"Warm talk about botanical ink.","beta":"Brief polite catch-up."},"peer_updates":[{"agent_id":"alpha","peer_agent_id":"beta","effect":"closer","note":"Easy conversation."}]}
+{"summary":"Compared field-guide sketches over tea.","agreement":null,"tags":["sketching"],"participant_views":{"alpha":"Warm talk about botanical ink.","beta":"Brief polite catch-up."},"peer_updates":[{"agent_id":"alpha","peer_agent_id":"beta","effect":"closer","note":"Easy conversation."}]}
 ```"#,
             allowed,
         )

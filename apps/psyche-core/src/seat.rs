@@ -58,6 +58,8 @@ pub(crate) fn engines() -> Engines {
             Module::CRADLE,
             &[Prefix("world_"), Prefix("life_")],
         ),
+        // A room only proposes, so it has nothing but records of its own.
+        engine("space/advisory", Module::CRADLE, &[Prefix("space_")]),
         engine(
             "moirai",
             Module::MOIRAI,

@@ -28,7 +28,7 @@ mod script;
 mod store;
 mod stream;
 mod tasks;
-pub(crate) use stream::visible;
+pub(crate) use stream::{said, visible};
 pub use tasks::{OUTPUT as TASK_OUTPUT, STOP as TASK_STOP, task_tools};
 mod workers;
 use crate::host::{dispatch::Dispatcher, private::PrivateHost};
@@ -201,6 +201,13 @@ pub struct Parts {
     /// Total context tokens of a model by name, asked again after a change of
     /// model. None waits for a length refusal. A `summary_model` has its own.
     pub known_window: Option<Arc<KnownWindow>>,
+    /// Prepare the next summary beside the conversation once it nears the
+    /// limit, so that nobody waits for it there (default true). Without it, or
+    /// if none is ready in time, the conversation waits for the summary.
+    pub early_summary: bool,
+    /// Exact words to keep beside each summary, within an eighth of the window
+    /// that all such notes share. None keeps none.
+    pub excerpts: Option<Arc<crate::compact::Excerpts>>,
     pub gate: Gate,
     pub hands: Option<Arc<dyn Tools>>,
     /// Create a fresh adapter bound to this child's key and restricted root.
@@ -273,6 +280,8 @@ impl Parts {
             selector: None,
             context_window: None,
             known_window: None,
+            early_summary: true,
+            excerpts: None,
             gate,
             hands: None,
             child_hands: None,

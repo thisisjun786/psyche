@@ -7,6 +7,7 @@ mod schema;
 mod tests;
 
 use super::{Entry, clock, ledger::*};
+use crate::voices::Minds;
 use psys_outlets::run::{Asked, Runs, WorkerError};
 
 const TURN_MS: Ms = 30_000;
@@ -45,6 +46,13 @@ pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>) {
                 && pending(life, c.at, &c.encounter, &c.meeting) =>
         {
             life.waiting.remove(0);
+            life.ended = Some(Finished {
+                meeting: c.meeting.clone(),
+                agents: c.encounter.agents.clone(),
+                record: entry.seq,
+                what: c.what.clone(),
+                spoke: vec![],
+            });
         }
         Body::Turn(t) => {
             if let Some(Due::Turn { meeting, n, agent }) = due(setting, life)
@@ -58,12 +66,18 @@ pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>) {
             }
         }
         Body::Close(c) => {
-            if life
+            let running = life
                 .meeting
-                .as_ref()
-                .is_some_and(|r| r.open.meeting == c.meeting && r.open.at == c.at)
-            {
-                life.meeting = None;
+                .take_if(|r| r.open.meeting == c.meeting && r.open.at == c.at);
+            if let Some(running) = running {
+                let spoke = |side: &Side| Some((side.agent.clone(), side.spoke.clone()?));
+                life.ended = Some(Finished {
+                    meeting: c.meeting.clone(),
+                    agents: running.open.encounter.agents,
+                    record: entry.seq,
+                    what: c.what.clone(),
+                    spoke: c.sides.iter().filter_map(spoke).collect(),
+                });
             }
         }
         Body::Open(_)
@@ -160,9 +174,9 @@ pub(super) fn ask(
     setting: &Setting,
     life: &Life,
     step: &Due,
-    remembered: &[(AgentId, String)],
+    minds: &Minds,
 ) -> Result<Runs, WorkerError> {
-    requests::runs(setting, life, step, remembered)
+    requests::runs(setting, life, step, minds)
 }
 
 /// What the two leave with, at the times it can happen.

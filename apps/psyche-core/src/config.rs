@@ -185,7 +185,7 @@ pub(crate) fn extract_sources(value: Option<&OsStr>) -> Result<ExtractSourceFilt
     })
 }
 
-const ENGINES: [&str; 3] = ["pieria", "moirai", "cradle"];
+const ENGINES: [&str; 3] = ["pieria", "moirai", "clotho"];
 
 pub(crate) fn engine_names(
     selection: &str,
@@ -195,11 +195,11 @@ pub(crate) fn engine_names(
         return Ok(enabled);
     }
     for name in selection.split(',') {
-        // Records and plugs keep the names the engines had before Brand v1.1.
+        // Two engines keep their names from before Brand v1.1 in code.
         let selected = match name {
             "lachesis" => "pieria",
             "atropos" => "moirai",
-            "clotho" => "cradle",
+            "cradle" => "clotho",
             name => name,
         };
         let (engine, slot) = ENGINES
@@ -290,9 +290,10 @@ mod tests {
             (Some("pieria"), Some("none"), vec!["pieria"]),
             (Some("none"), Some("invalid"), vec![]),
             (Some("moirai,pieria"), None, vec!["pieria", "moirai"]),
-            (None, Some("cradle"), vec!["cradle"]),
-            (Some("cradle,pieria"), None, vec!["pieria", "cradle"]),
-            (Some("clotho,lachesis"), None, vec!["pieria", "cradle"]),
+            (None, Some("clotho"), vec!["clotho"]),
+            (None, Some("cradle"), vec!["clotho"]),
+            (Some("cradle,pieria"), None, vec!["pieria", "clotho"]),
+            (Some("clotho,lachesis"), None, vec!["pieria", "clotho"]),
             (Some("atropos,pieria"), None, vec!["pieria", "moirai"]),
         ] {
             let result = engines_from(option, configured.map(std::ffi::OsStr::new));

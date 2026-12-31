@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{JournalTalks, Locked};
-use crate::{cradle::Talks, hands, index};
+use crate::{clotho::Talks, hands, index};
 use psys_outlets::commit::RecordReader;
 use psys_outlets::{past::Past, store::Arrival};
 use psys_record::{Session, Sessions};
@@ -209,7 +209,7 @@ async fn original_exchanges_and_notes_survive_forks_and_damaged_neighbors() {
 }
 
 async fn record_talks(home: &std::path::Path, talks: JournalTalks) -> Vec<String> {
-    use crate::cradle::{Engine, worker};
+    use crate::clotho::{Engine, worker};
     use psys_outlets::{
         commit::{Claimed, Commit, Committed},
         run::{Todo, Worker},
@@ -231,7 +231,7 @@ async fn record_talks(home: &std::path::Path, talks: JournalTalks) -> Vec<String
         seat.clone(),
         &psys_types::CallProfile::new("model", "low"),
         Some(Arc::new(talks)),
-        crate::cradle::Shift::default(),
+        crate::clotho::Shift::default(),
     )
     .unwrap() else {
         panic!("expected a village");
@@ -359,6 +359,7 @@ async fn first_end_is_stable_after_late_result_withdrawal_and_reopen() {
         view: 0..4,
         how: How::Done,
         from: vec![],
+        gaps: Vec::new(),
     })
     .await
     .unwrap();

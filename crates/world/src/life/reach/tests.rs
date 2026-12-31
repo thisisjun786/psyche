@@ -697,7 +697,7 @@ fn agreed_plan(hour: u64, what: &str, plan: Option<&str>, next: Option<Next>) ->
     let time = at(0, hour, 0);
     let sides = ["kite", "reed"].map(|id| Side {
         agent: id.into(),
-        manner: None,
+        spoke: None,
         heard: vec![],
         told: vec![],
         matters: vec![],

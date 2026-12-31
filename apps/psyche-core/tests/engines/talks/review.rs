@@ -124,7 +124,7 @@ async fn an_interrupted_run_still_requires_cradle_in_a_fork() {
         for name in ["source", "branch"] {
             assert_eq!(db.unfinished_world_exchange(&key(name)).unwrap(), resident);
             let stopped = command("off", &["resume", name]);
-            assert!(!stopped.status.success(), "{name} resumed without Cradle");
+            assert!(!stopped.status.success(), "{name} resumed without Clotho");
             assert!(String::from_utf8_lossy(&stopped.stderr).contains("Clotho"));
         }
         assert!(gateway.requests().is_empty());

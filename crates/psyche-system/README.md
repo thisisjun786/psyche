@@ -19,13 +19,13 @@ psyche-system = "=0.0.1-alpha.1"
 | `record` | `psys-record` | The session journal that Icarus writes |
 | `pieria` | `psys-behavior` | **Lachesis** turns an agent's definition into instructions |
 | `moirai` | `psys-cognition` | **Atropos** records and recalls memories |
-| `cradle` | `psys-world` | **Clotho** simulates daily life |
+| `clotho` | `psys-world` | **Clotho** runs spaces: a simulated village and rooms for advice |
 | `mnemosyne` | `psys-storage` | **Mnemosyne** keeps the database schemas, backups and large files |
 | `larnax` | `psys-method` | **Larnax** selects reviewed methods and pins their versions |
 | `riya` | `psys-model` | **RIYA** carries model calls to the provider and account the core chose |
 
-The modules `pieria`, `moirai` and `cradle` keep the old names of Lachesis, Atropos
-and Clotho until the [v1.1 rename](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names) lands.
+The modules `pieria` and `moirai` keep the old names of Lachesis and Atropos, and
+`cradle` stays as an alias of `clotho` until the [v1.1 rename](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names) lands.
 
 Each module is the whole package under a shorter name, so its own guide applies.
 Depend on a single `psys-*` package instead when you need only that part. Worker

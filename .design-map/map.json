@@ -1720,7 +1720,7 @@
       "adrs": [
         "0005"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "며칠 만에 긴 대화로 돌아왔다. 중요한 사실은 압축 뒤에도 남고, 새로 생긴 일만 대화 끝에 짧게 덧붙는다.",
       "must_keep": [
@@ -1735,7 +1735,7 @@
         "모델 단가만 비교하고 캐시 재사용과 요약 품질을 빼놓는 비교",
         "미리 만든 요약이 그 뒤의 새 대화나 철회를 빠뜨린 채 적용되는 구성"
       ],
-      "current_gap": "H-K1·H-K2는 #534로, 끝나지 않은 일의 연결은 #554로 들어갔다. 요약 모델 비교(B2)와 배경에서 미리 요약하기(H-K4, O-3)는 아직 측정·구현하지 않았다.",
+      "current_gap": "실제 모델로 B2와 H-K4의 비용·지연·품질을 잰 값은 아직 없다. 비교 기록기는 정해진 답을 하는 모델로만 검증했다. H-K3은 만들지 않았다.",
       "evidence": [
         "dialogue-hypothesis-code-check",
         "omo-missing-mechanisms"
@@ -1767,7 +1767,7 @@
         },
         {
           "name": "H-K4 후보 O-3 · 압축 요약 미리 만들기",
-          "line": "동기 압축 전, 문맥의 45~80% 구간에서 요약을 배경에서 만든다. 대기 시간은 줄 수 있지만 요약으로 바꾼 뒤의 캐시 손실은 남을 수 있어 B2와 함께 잰다."
+          "line": "동기 압축 기준의 4분의 3을 넘으면 요약을 배경에서 만들고, 기준에 닿을 때 적용한다. 그 뒤의 말은 그대로 이어지고, 철회·새 압축·모델 변경이 있으면 버린다."
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -1786,7 +1786,14 @@
         "H-K4는 멈춘 시간, 버린 요약의 비용, 적용 뒤 캐시 읽기를 동기 압축과 같은 대화에서 비교한다 (test)",
         "끝나지 않은 일은 압축 뒤에도 출처와 함께 남고, 끝내거나 철회하면 빠진다 (test)"
       ],
-      "issues": []
+      "issues": [
+        605
+      ],
+      "proof": {
+        "commit": "7b31cd975e6d91832d13e429c1da92aea305612a",
+        "checked_at": "2027-01-01",
+        "evidence": "early_summary.rs (9): order, withdrawal, stop, close, newer cut, full window, B2, H-K4. replay.rs prefix bytes. compaction.rs facts once. work_list.rs open work. Scripted model only."
+      }
     },
     {
       "id": "icarus/progress-completion-loop",
@@ -3096,7 +3103,7 @@
         "crates/recall-pg/",
         "crates/mind-cli/",
         "apps/psyche-core/tests/background.rs",
-        "apps/psyche-core/tests/engines/cradle_memory.rs",
+        "apps/psyche-core/tests/engines/clotho_memory.rs",
         "apps/psyche-core/evaluation/stage1/store.rs",
         "tests/moirai-kit/"
       ],
@@ -3515,7 +3522,7 @@
       "live_paths": [
         "crates/world/src/life/",
         "crates/world/src/draw/",
-        "apps/psyche-core/src/cradle.rs"
+        "apps/psyche-core/src/clotho.rs"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -3546,7 +3553,7 @@
         "0006",
         "0012"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "가상 마을을 꺼도 업무 자문방은 계속 돈다. 자문방에서는 서로 다른 근거를 본 에이전트들이 따로 의견을 내고 담당자가 결정한다.",
       "must_keep": [
@@ -3562,7 +3569,7 @@
         "자문방 하나를 같은 비용의 강한 모델과 비교하지 않고 커널부터 일반화하는 구현",
         "도구 실행, 고정 검증 절차, 시각 예약을 클로토 안에 다시 만드는 구현"
       ],
-      "current_gap": "구조(0층~E층)와 v1.1 이름이 확정됐다. 경계 정리와 이름 변경은 한 번에 한다(A안). 지금은 세계나 프로젝트 중 하나만 켜지고 만남은 두 명으로 고정돼 있다.",
+      "current_gap": "커널·`Voices`·첫 자문방(`psyche advise`)은 테스트로 증명했다. 남은 것: 같은 비용의 단일 모델과 실제 비교(도구 `psyche advise pair`만 있음), D-1 흐름, 라케시스의 말투 직접 관리.",
       "evidence": [
         "review-concordia",
         "review-generative-agents",
@@ -3605,8 +3612,10 @@
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
         "crates/world/",
-        "apps/psyche-core/src/cradle.rs",
-        "apps/psyche-core/src/cradle/"
+        "apps/psyche-core/src/clotho.rs",
+        "apps/psyche-core/src/clotho/",
+        "apps/psyche-core/src/live/advise.rs",
+        "apps/psyche-core/src/project.rs"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -3619,7 +3628,9 @@
         "현실의 기분·일상은 마을 장면에 이어지고 업무 상세와 민감한 정보가 넘어가는 일은 0건이다 (test)",
         "마을 일이 업무 대화에 나오거나 먼저 보내는 알림의 이유가 되는 일은 0건이다 (test)"
       ],
-      "issues": []
+      "issues": [
+        602
+      ]
     },
     {
       "id": "mnemosyne/pg-single-backup",

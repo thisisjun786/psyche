@@ -31,7 +31,7 @@ def run(repo: Path, files: dict[str, str]) -> tuple[int, str]:
         ("apps/psyche-core/src/hygiene.rs", 'const Q: &str = "SELECT value FROM psyche_clotho.entries";'),
         ("crates/behavior/src/a.rs", 'const Q: &str = r#"SELECT 1 FROM psyche_recall.docs"#;'),
         ("crates/world/src/a.rs", 'const Q: &str = "SELECT 1 FROM psyche_atropos.docs";'),
-        ("apps/psyche-core/src/cradle/a.rs", 'const Q: &str = "SELECT 1 FROM psyche_lachesis.entries";'),
+        ("apps/psyche-core/src/clotho/a.rs", 'const Q: &str = "SELECT 1 FROM psyche_lachesis.entries";'),
         ("crates/storage/migrations/clotho/002.sql", "CREATE VIEW v AS SELECT 1 FROM psyche_atropos.docs"),
         ("crates/storage/migrations/seat/008.sql", "SELECT 1 FROM psyche_atropos.docs"),
         ("apps/psyche-core/src/live.rs", 'const Q: &str = "SELECT 1 FROM psyche_atropos.docs, psyche_clotho.entries";'),

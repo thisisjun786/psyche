@@ -40,7 +40,14 @@ async fn morning(root: &Path) -> Value {
             profile: psys_types::CallProfile::new("fixture", "low"),
             begin,
             utc_offset_min: offset,
-            cast: serde_json::from_value(file["cast"].clone()).unwrap(),
+            cast: {
+                let mut cast = file["cast"].clone();
+                // Who someone is stays with the core.
+                for part in ["character", "voice"] {
+                    cast[0].as_object_mut().unwrap().remove(part);
+                }
+                serde_json::from_value(cast).unwrap()
+            },
             places: serde_json::from_value(file["places"].clone()).unwrap(),
             seeds: serde_json::from_value(file["seeds"].clone()).unwrap(),
             travel_min: vec![],

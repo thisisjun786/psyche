@@ -45,14 +45,14 @@ fn marked(text: &str) -> String {
 
 /// Mark once, before the note is recorded. Replay then needs no special case,
 /// and notes from other engines and folder guides stay as they were written.
-pub(super) fn background(note: Note) -> Note {
+pub(crate) fn background(note: Note) -> Note {
     Note {
         text: marked(&note.text),
         ..note
     }
 }
 
-/// A note that [`background`] marked. Nothing else carries the marker.
+/// A note that [`background`] marked. In a summary only the village has any.
 pub(crate) fn ours(note: &Note) -> bool {
     note.text.starts_with(START)
 }

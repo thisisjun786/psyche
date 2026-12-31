@@ -264,6 +264,7 @@ mod tests {
                 how,
                 view: 0..0,
                 from: vec![],
+                gaps: Vec::new(),
             },
         ]
     }

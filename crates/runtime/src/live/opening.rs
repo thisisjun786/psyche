@@ -295,6 +295,8 @@ impl Driver {
             unstarted: Default::default(),
             cut_receipt: None,
             summary: None,
+            early: None,
+            waiting: None,
             compact: None,
             wake: None,
             answer: items.iter().rev().find_map(|i| match &i.event {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The installed command with Cradle's project check, from the first words on.
+//! The installed command with its project check, from the first words on.
 use super::*;
 use std::{
     fs,
@@ -96,7 +96,7 @@ fn a_coding_session_hears_of_the_project_only_when_it_changed() {
 }
 
 #[test]
-fn a_selection_without_cradle_a_switch_and_a_world_each_leave_the_check_out() {
+fn the_check_belongs_to_no_engine_and_only_its_own_switch_turns_it_off() {
     if root_user() {
         return;
     }
@@ -104,41 +104,33 @@ fn a_selection_without_cradle_a_switch_and_a_world_each_leave_the_check_out() {
     let root = dir.path();
     let work = project(root);
     fs::write(work.join("notes.rs"), "pending").unwrap();
-    let told = |session: &str, set: &dyn Fn(&mut Command)| sent(root, session, set).contains(MARK);
-
     // A look that takes too long is dropped, so a loaded machine may need another.
-    let default = (0..3)
-        .map(|n| format!("default-{n}"))
-        .find(|session| told(session, &|_| {}))
-        .expect("no check by default");
-    assert!((0..3).any(|n| {
-        told(&format!("named-{n}"), &|run| {
-            run.args(["--engines", "cradle"]);
-        })
-    }));
-    assert!(!told("without", &|run| {
-        run.args(["--engines", "pieria,moirai"]);
-    }));
-    assert!(!told("none", &|run| {
-        run.env("PSYCHE_ENGINES", "none");
-    }));
-    assert!(!told("off", &|run| {
+    let told = |name: &str, set: &dyn Fn(&mut Command)| {
+        let mut sessions = (0..3).map(|n| format!("{name}-{n}"));
+        sessions.find(|session| sent(root, session, set).contains(MARK))
+    };
+
+    let default = told("default", &|_| {}).expect("no check by default");
+    for engines in ["clotho", "cradle", "pieria,moirai", "none"] {
+        let selected = |run: &mut Command| {
+            run.env("PSYCHE_ENGINES", engines);
+        };
+        assert!(
+            told(&engines.replace(',', "-"), &selected).is_some(),
+            "{engines}"
+        );
+    }
+    let off = |run: &mut Command| {
         run.env("PSYCHE_PROJECT_CHECK", "off");
-    }));
+    };
+    assert_eq!(told("off", &off), None);
     // The same state is not told twice, not even after a restart.
     assert_eq!(sent(root, &default, |_| {}).matches(MARK).count(), 1);
 
-    fs::write(
-        root.join("cradle.json"),
-        json!({"begin":0,"utc_offset_min":0,
-            "cast":[{"id":"a","name":"Ari","character":"Gardener","voice":"plain",
-                "home":"here","wakes":420,"sleeps":1380}],
-            "places":[{"id":"here","name":"Garden"}]})
-        .to_string(),
-    )
-    .unwrap();
-    assert!(!told("world", &|run| {
-        run.args(["--engines", "cradle"])
-            .env("PSYCHE_PROJECT_CHECK", "on");
-    }));
+    // A village beside it changes nothing. Real work and fiction do not share a place.
+    fs::write(root.join("cradle.json"), village().to_string()).unwrap();
+    let lived = |run: &mut Command| {
+        run.args(["--engines", "clotho"]);
+    };
+    assert!(told("village", &lived).is_some());
 }

@@ -18,6 +18,8 @@ pub use psys_method as larnax;
 pub use psys_model as riya;
 pub use psys_runtime as icarus;
 pub use psys_storage as mnemosyne;
+pub use psys_world as clotho;
+/// The name of [`clotho`] before Brand v1.1.
 pub use psys_world as cradle;
 
 // Icarus keeps its journal through these stores.

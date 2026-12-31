@@ -754,6 +754,7 @@ impl Connection for Live {
                 how: How::Unknown,
                 view: 0..7,
                 from: vec![],
+                gaps: Vec::new(),
             });
             self.emit(Event::ToolEnded {
                 seq: result.seq,

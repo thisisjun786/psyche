@@ -494,10 +494,6 @@ impl Subject for JudgmentGateway {
             }
         })
     }
-
-    fn reveals(&self, text: &str) -> bool {
-        self.hidden().is_some_and(|key| text.contains(key))
-    }
 }
 
 #[cfg(test)]

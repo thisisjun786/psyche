@@ -192,8 +192,4 @@ impl Subject for RemoteRerank {
             Ok(Output::Ranking(scores.collect()))
         })
     }
-
-    fn reveals(&self, text: &str) -> bool {
-        self.route.reveals(text)
-    }
 }

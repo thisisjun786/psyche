@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#[cfg(target_os = "linux")]
+#[path = "support/process.rs"]
+mod process;
 mod support;
 
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 use std::{fs, path::Path};
@@ -51,10 +54,20 @@ impl Client {
         capabilities: Value,
         key: &'static str,
     ) -> Self {
+        Self::launch(support::binary(), root, gateway, mode, capabilities, key)
+    }
+    fn launch(
+        mut program: Command,
+        root: &Path,
+        gateway: &Gateway,
+        mode: &str,
+        capabilities: Value,
+        key: &str,
+    ) -> Self {
         let work = root.join("work");
         fs::create_dir_all(&work).unwrap();
         fs::write(work.join("AGENTS.md"), PRIVATE).unwrap();
-        let mut child = support::binary()
+        let mut child = program
             .current_dir(&work)
             .env("PSYCHE_HOME", root.join("home"))
             .env("PSYCHE_ENGINES", "moirai,cradle")
@@ -753,4 +766,215 @@ fn a_working_folder_may_hold_the_home_whose_records_stay_out_of_reach() {
         assert!(!root.path().join("work/.psyche/t3/forged").exists());
         assert!(root.path().join("work/agreed").exists());
     }
+}
+
+/// A real `psyche` whose tool worker starts a process of its own and stays, so
+/// that a test can end the turn while the tool runs.
+#[cfg(target_os = "linux")]
+mod held {
+    use super::*;
+    use std::{os::unix::fs::PermissionsExt, path::PathBuf, time::Instant};
+
+    pub struct Held {
+        pub client: Client,
+        pub session: Value,
+        tree: Vec<u32>,
+    }
+
+    fn program(root: &Path, nohup: bool) -> Command {
+        let bin = root.join("bin");
+        let built = support::binary().get_program().to_owned();
+        if !bin.exists() {
+            fs::create_dir(&bin).unwrap();
+            fs::copy(&built, bin.join("psyche")).unwrap();
+            let worker = concat!(
+                "#!/bin/sh\nprintf 'psyche-worker/2 %s\\n' ",
+                env!("CARGO_PKG_VERSION"),
+                " >&2\nsleep 60 &\necho $$ $! > pids.new\nmv pids.new pids\nwait\n"
+            );
+            fs::write(bin.join("psyche-worker"), worker).unwrap();
+            let mode = fs::Permissions::from_mode(0o755);
+            fs::set_permissions(bin.join("psyche-worker"), mode).unwrap();
+        }
+        let mut command = Command::new(if nohup {
+            PathBuf::from("/usr/bin/nohup")
+        } else {
+            bin.join("psyche")
+        });
+        command.env_clear().env("PSYCHE_PRESET", "companion");
+        if nohup {
+            command.arg(bin.join("psyche"));
+        }
+        command
+    }
+
+    impl Held {
+        pub fn start(root: &Path, server: &Gateway, mode: &str, nohup: bool) -> Self {
+            let asked = json!({"elicitation":{}});
+            let program = program(root, nohup);
+            let mut client = Client::launch(program, root, server, mode, asked, KEY);
+            let session = client.open(3, root);
+            client.prompt(4, &session, "write it");
+            let question = client.question("held");
+            client.decide(&question, true);
+            let file = root.join("work/pids");
+            let deadline = Instant::now() + Duration::from_secs(15);
+            let pids = loop {
+                if let Ok(pids) = fs::read_to_string(&file) {
+                    break pids;
+                }
+                assert!(Instant::now() < deadline, "the worker did not start");
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            let tree: Vec<_> = pids
+                .split_whitespace()
+                .map(|p| p.parse().unwrap())
+                .collect();
+            let held = Self {
+                client,
+                session,
+                tree,
+            };
+            assert_eq!(held.running().len(), 2);
+            held
+        }
+
+        pub fn running(&self) -> Vec<u32> {
+            let alive = |pid: &&u32| process::parent(**pid).is_some();
+            self.tree.iter().filter(alive).copied().collect()
+        }
+
+        pub fn signal(&self, name: &str) {
+            let id = self.client.child.id().to_string();
+            assert!(
+                Command::new("kill")
+                    .args([name, &id])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+
+        /// How the bridge ended by itself.
+        pub fn ended(&mut self) -> Option<i32> {
+            let deadline = Instant::now() + Duration::from_secs(15);
+            let status = loop {
+                if let Some(status) = self.client.child.try_wait().unwrap() {
+                    break status;
+                }
+                assert!(Instant::now() < deadline, "the bridge did not end");
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            self.client.child.stdin.take();
+            status.code()
+        }
+    }
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            for pid in self.running() {
+                let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn cancelling_a_running_tool_ends_its_processes_and_keeps_the_session() {
+    for mode in ["acp", "mcp"] {
+        let root = tempfile::tempdir().unwrap();
+        let server = Gateway::new(vec![write("held"), text("ready")]);
+        let mut held = held::Held::start(root.path(), &server, mode, false);
+        let session = held.session.clone();
+        let c = &mut held.client;
+        if c.acp {
+            let params = json!({"sessionId":session});
+            c.send(json!({"jsonrpc":"2.0","method":"session/cancel","params":params}));
+            assert_eq!(c.result(4)["stopReason"], "cancelled");
+            c.prompt(5, &session, "next");
+        } else {
+            let params = json!({"requestId":4});
+            c.send(json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":params}));
+            // A cancelled MCP call has no answer. The session is busy until
+            // the tool is gone.
+            let deadline = std::time::Instant::now() + Duration::from_secs(15);
+            while !held.running().is_empty() {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            loop {
+                held.client.prompt(5, &session, "next");
+                let packet = held.client.next();
+                if packet["method"] == "notifications/progress" {
+                    assert_eq!(packet["params"]["message"], "ready");
+                    break;
+                }
+                assert_eq!(packet["error"]["message"], "Session is busy", "{packet}");
+                assert!(std::time::Instant::now() < deadline);
+            }
+            held.client.result(5);
+            assert!(!root.path().join("work/held").exists());
+            continue;
+        }
+        assert!(held.running().is_empty());
+        held.client.finished(5, "ready");
+        assert!(!root.path().join("work/held").exists());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_bridge_that_ends_takes_its_tools_along_and_the_session_reopens() {
+    for (mode, signal, code) in [
+        ("acp", None, 0),
+        ("mcp", None, 0),
+        ("acp", Some("-TERM"), 143),
+        ("mcp", Some("-INT"), 130),
+        ("acp", Some("-HUP"), 143),
+        ("mcp", Some("-HUP"), 143),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let server = Gateway::new(vec![write("held"), text("resumed")]);
+        let mut held = held::Held::start(root.path(), &server, mode, false);
+        match signal {
+            Some(name) => held.signal(name),
+            None => drop(held.client.child.stdin.take()),
+        }
+        assert_eq!(held.ended(), Some(code), "{mode} {signal:?}");
+        assert!(held.running().is_empty(), "{mode} {signal:?}");
+
+        // The stopped turn does not continue by itself.
+        let session = held.session.clone();
+        let mut c = Client::start(root.path(), &server, mode);
+        if c.acp {
+            let work = root.path().join("work");
+            let params = json!({"sessionId":session,"cwd":work,"mcpServers":[]});
+            c.call(3, "session/load", params);
+            assert!(c.next().to_string().contains("write it"));
+        } else {
+            let params = json!({"name":"psyche_open","arguments":{"sessionId":session}});
+            c.call(3, "tools/call", params);
+        }
+        c.result(3);
+        assert_eq!(server.requests().len(), 1);
+        c.prompt(4, &session, "go on");
+        c.finished(4, "resumed");
+        assert!(server.requests()[1].to_string().contains("write it"));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_bridge_under_nohup_outlives_its_terminal() {
+    let root = tempfile::tempdir().unwrap();
+    let server = Gateway::new(vec![write("held")]);
+    let mut held = held::Held::start(root.path(), &server, "acp", true);
+    held.signal("-HUP");
+    held.client.call(5, "ping", json!({}));
+    held.client.result(5);
+    assert_eq!(held.running().len(), 2);
+    held.client.child.stdin.take();
+    assert_eq!(held.ended(), Some(0));
+    assert!(held.running().is_empty());
 }

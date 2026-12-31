@@ -603,11 +603,6 @@ pub trait Subject: Send + Sync {
         trial: &'a Trial,
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<Output, Trouble>>;
-
-    /// Whether a text about to be stored contains this connection's key.
-    fn reveals(&self, _text: &str) -> bool {
-        false
-    }
 }
 
 /// Lets a registry try an embedding model that runs in this process.

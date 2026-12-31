@@ -22,6 +22,18 @@ pub const TOOL_FAILED: u8 = 2;
 /// Worker stderr notification. The launch remains live until cleanup finishes.
 pub const CLEANUP_UNCONFIRMED: &str = "\n[psyche: cleanup unconfirmed]\n";
 
+/// Whether this process ignores a closed terminal, as under `nohup`. Ask before
+/// installing a handler, because a handler replaces that choice.
+pub fn ignores_hangup() -> bool {
+    // SAFETY: sigaction is plain data, for which zero is valid. A null new
+    // action only reads the current one.
+    unsafe {
+        let mut current: libc::sigaction = std::mem::zeroed();
+        libc::sigaction(libc::SIGHUP, std::ptr::null(), &raw mut current) == 0
+            && current.sa_sigaction == libc::SIG_IGN
+    }
+}
+
 /// End background jobs of the calling worker only. With `keep`, leave the
 /// detached ones running.
 #[doc(hidden)]

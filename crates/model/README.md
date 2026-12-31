@@ -207,7 +207,8 @@ but trials until a record is bound.
 A record holds the lane, route kind, protocol, client version, model, your name
 for it and the verdicts. An endpoint and the metadata appear only as SHA-256
 digests. Someone who guesses an address can confirm it by its digest. Keys and
-accounts are never stored, and a name that contains the key is refused.
+accounts are not stored. A name and its options are stored as the host wrote them,
+so a local server's placeholder key such as `none` can also be a name or an effort.
 
 ## Show accounts and models
 
@@ -239,9 +240,9 @@ adapter.connect("example", registration, Arc::new(gateway))?;
   sends nothing.
 - After a client update, call `connect` again with the new `route_key`. The entry
   then shows the change as stale.
-- No value or error holds a key, token, folder or readable address. A name that
-  contains its own key is refused or shown as `[hidden 1]`. An account label is
-  shown as the host wrote it.
+- No value or error adds a key, token, folder or readable address. Model names and
+  options stay as the host wrote them. `accounts` shows the label of a key as
+  `[hidden 1]` if it contains that key.
 
 ## Gateway security
 

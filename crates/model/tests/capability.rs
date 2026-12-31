@@ -578,19 +578,6 @@ async fn a_capable_provider_passes_and_a_refused_option_fails() {
             assert!(!text.contains(private));
         }
     }
-    let route = gateway.route_key(MODEL).await.unwrap();
-    assert!(gateway.route_key(KEY).await.is_err());
-    let mut leaking = registration(route, vec![]);
-    leaking.name = format!("main-{KEY}");
-    let before = std::fs::read_dir(folder.path()).unwrap().count();
-    assert!(matches!(
-        registry(folder.path())
-            .0
-            .register(&leaking, &gateway, &Cancel::default())
-            .await,
-        Err(RegistryError::Secret)
-    ));
-    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), before);
 }
 
 #[tokio::test]

@@ -8,8 +8,23 @@ use std::sync::mpsc::SyncSender;
 use std::time::Duration;
 use tokio::{
     runtime::Runtime,
-    signal::unix::{SignalKind, signal},
+    signal::unix::{Signal, SignalKind, signal},
 };
+
+/// Hear about a closed terminal, unless the person chose `nohup`.
+pub(crate) fn hangup() -> io::Result<Option<Signal>> {
+    (!psys_tools::ignores_hangup())
+        .then(|| signal(SignalKind::hangup()))
+        .transpose()
+}
+
+/// Wait forever if hangups are ignored.
+pub(crate) async fn heard(hangup: &mut Option<Signal>) -> Option<()> {
+    match hangup {
+        Some(hangup) => hangup.recv().await,
+        None => std::future::pending().await,
+    }
+}
 
 fn warn() {
     let _ = writeln!(io::stderr(), "psyche: a tool may still be running");
@@ -19,6 +34,7 @@ pub(crate) fn listen(rt: &Runtime, events: SyncSender<Input>) -> io::Result<Canc
     let _entered = rt.enter();
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
+    let mut hangup = hangup()?;
     let stop = Cancel::default();
     let pending = stop.clone();
     rt.spawn(async move {
@@ -26,6 +42,14 @@ pub(crate) fn listen(rt: &Runtime, events: SyncSender<Input>) -> io::Result<Canc
             let exit = tokio::select! {
                 Some(()) = interrupt.recv() => Exit::Stopped,
                 Some(()) = terminate.recv() => Exit::Terminated,
+                // The system and the shell can both report one closed terminal,
+                // so a repeat must not cut the stop short.
+                Some(()) = heard(&mut hangup) => {
+                    if pending.is_cancelled() {
+                        continue;
+                    }
+                    Exit::Terminated
+                }
                 else => return,
             };
             if pending.is_cancelled() {

@@ -53,6 +53,10 @@ pub(crate) fn wrap(s: &str, columns: usize) -> Vec<String> {
 /// The rows of one line broken at spaces, which are left out where a row ends.
 /// Only a word wider than a whole row is broken inside.
 pub(crate) fn wrap_words(s: &str, columns: usize) -> Vec<Range<usize>> {
+    // A row that fits keeps the spaces around it, as code may have.
+    if width(s) <= columns {
+        return std::iter::once(0..s.len()).collect();
+    }
     let mut rows = Vec::new();
     let mut row = 0..0;
     let mut next = 0;

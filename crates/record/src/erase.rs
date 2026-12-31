@@ -28,13 +28,13 @@ pub const WITHDRAWN: &str = psys_types::output::WITHDRAWN;
 /// comparison token, so nothing of the text can stay. Only the sources that
 /// are gone are kept, for the readers that check them.
 pub(crate) fn drop_quote(
-    text: &mut String,
-    view: &mut Range<usize>,
+    (text, view, gaps): (&mut String, &mut Range<usize>, &mut Vec<Range<usize>>),
     from: &mut Vec<SourceRef>,
     gone: impl Fn(&SourceRef) -> bool,
 ) {
     *text = WITHDRAWN.into();
     *view = 0..text.len();
+    gaps.clear();
     from.retain(gone);
 }
 
@@ -551,11 +551,20 @@ impl Copies {
             Entry::ChildSettled(c) => {
                 self.redact_reply(&mut c.result);
             }
-            Entry::ToolResult { text, view, .. } | Entry::LateTool { text, view, .. } => {
+            Entry::ToolResult {
+                text, view, gaps, ..
+            }
+            | Entry::LateTool {
+                text, view, gaps, ..
+            } => {
                 let spans = self.result_spans(text);
                 if !spans.is_empty() {
-                    Self::remap(view, &spans);
+                    for range in std::iter::once(&mut *view).chain(gaps.iter_mut()) {
+                        Self::remap(range, &spans);
+                    }
                     self.replace(text, &spans);
+                    // A gap inside a removed span is empty now.
+                    output::fit_gaps(text, view, gaps);
                 }
             }
             Entry::Shortened(s) => {

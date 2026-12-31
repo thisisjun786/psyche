@@ -61,6 +61,7 @@ fn oversized_tool_group_after_checkpoint_restart() {
                 view: 4..text.len(),
                 text: text.clone(),
                 from: vec![],
+                gaps: Vec::new(),
             },
         ),
         line(5, Entry::Note("next".into(), note("b"))),
@@ -208,6 +209,7 @@ fn protected_batch_survives_overflow_then_withdrawal() {
                 text: text.clone(),
                 how: How::Unknown,
                 from: vec![],
+                gaps: Vec::new(),
             },
         ),
         line(6, Entry::Note("after".into(), note("safe"))),
@@ -273,6 +275,7 @@ fn protected_batch_survives_overflow_then_withdrawal() {
             text: "n".repeat(6007),
             how: How::Done,
             from: vec![],
+            gaps: Vec::new(),
         },
     ));
     let rebuilt = Fold::new(&reused, &[], |_| 1).unwrap();

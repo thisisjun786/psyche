@@ -92,6 +92,7 @@ fn batch(items: &mut Vec<Item>, calls: &[(&str, &str, How, String)]) -> Vec<u64>
             text: text.clone(),
             how: *how,
             from: vec![],
+            gaps: Vec::new(),
         };
         push(items, result)
     });
@@ -252,6 +253,7 @@ fn each_handoff_states_what_is_open_now_and_repeats_no_notice() {
                 view: 0..4,
                 how: How::Done,
                 from: vec![],
+                gaps: Vec::new(),
             },
         );
         say(&mut items, 3);
@@ -326,6 +328,7 @@ fn a_result_that_came_after_the_accepted_request_is_not_called_open() {
         view: 0..4,
         how: How::Done,
         from: vec![],
+        gaps: Vec::new(),
     };
     push(&mut items, late);
     say(&mut items, 2);
@@ -367,4 +370,31 @@ fn a_handoff_keeps_its_own_words_when_a_later_cut_carries_it() {
     let added =
         "\nContext limit reached. Details are missing here.\nTool results may be shortened.";
     assert_eq!(next.summary, format!("{WORDS}{added}"));
+}
+
+/// The parts around a gap are what an earlier step chose to keep. A cut must
+/// not drop them for bytes that no request carries.
+#[test]
+fn a_cut_counts_only_what_the_gaps_of_a_result_leave() {
+    let long = "0123456789".repeat(4_000);
+    let mut items = vec![];
+    push(&mut items, opened(false));
+    say(&mut items, 1);
+    let calls = [("wide", "read", How::Done, long.clone())];
+    let seq = batch(&mut items, &calls)[0];
+    say(&mut items, 2);
+    let Entry::ToolResult { gaps, .. } = &mut items[seq as usize - 1].event else {
+        panic!()
+    };
+    *gaps = vec![500..39_500];
+    assert_eq!(views(&items, 1, &Anchors::default(), true).unwrap(), []);
+    // Without the gap it is far too long.
+    let Entry::ToolResult { gaps, .. } = &mut items[seq as usize - 1].event else {
+        panic!()
+    };
+    gaps.clear();
+    assert_eq!(
+        views(&items, 1, &Anchors::default(), true).unwrap().len(),
+        1
+    );
 }

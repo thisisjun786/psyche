@@ -1530,6 +1530,7 @@ async fn compaction_preserves_original_outcomes_and_sourced_notes_without_plugs(
             view: 0..text.len(),
             text,
             from: vec![],
+            gaps: Vec::new(),
         });
     }
     let sources = vec![

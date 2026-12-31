@@ -63,6 +63,8 @@ pub enum Entry {
         view: core::ops::Range<usize>,
         /// As in `ToolResult`.
         from: Vec<crate::SourceRef>,
+        /// As in `ToolResult`.
+        gaps: Vec<core::ops::Range<usize>>,
     },
     Note(String, Note),
     Answer {
@@ -81,6 +83,9 @@ pub enum Entry {
         /// Recorded lines that this result repeats. It falls with any of them.
         /// Empty for a result that comes from outside the record.
         from: Vec<crate::SourceRef>,
+        /// Parts of `view` that a request leaves out, in order and apart from
+        /// each other. The text keeps them. The writer clips them to `view`.
+        gaps: Vec<core::ops::Range<usize>>,
     },
     Question {
         why: QuestionWhy,
@@ -158,6 +163,7 @@ impl crate::ActResult {
             how,
             view: 0..usize::MAX,
             from,
+            gaps: Vec::new(),
         }
     }
 }

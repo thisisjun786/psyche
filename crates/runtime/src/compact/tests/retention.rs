@@ -65,6 +65,7 @@ fn history() -> Vec<Item> {
                 text: "ok".into(),
                 view: 0..2,
                 from: vec![],
+                gaps: Vec::new(),
             },
         ),
         note(5),

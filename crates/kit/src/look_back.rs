@@ -13,7 +13,7 @@ use psys_record::{
 };
 use psys_types::{
     ActResult, Block, Entry, How, Item, Json, Seen, SessionKey, SourceRef, Tool,
-    output::{LOOK_BACK as NAME, WITHDRAWN},
+    output::{LOOK_BACK as NAME, WITHDRAWN, kept},
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -162,9 +162,12 @@ impl Record {
                 continue;
             };
             let whole = match &item.event {
-                Entry::ToolResult { text, view, .. } | Entry::LateTool { text, view, .. } => {
-                    views.get(&item.seq).unwrap_or(view).len() >= text.len()
+                Entry::ToolResult {
+                    text, view, gaps, ..
                 }
+                | Entry::LateTool {
+                    text, view, gaps, ..
+                } => kept(views.get(&item.seq).unwrap_or(view), gaps) >= text.len(),
                 _ => true,
             };
             all.push(Original {

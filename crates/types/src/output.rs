@@ -2,7 +2,7 @@
 //! Bounds on the part of a tool result that a model sees. The journal keeps
 //! the whole masked text, so a boundary here never loses or splits a secret.
 use crate::{Entry, How, Item, Opening, Shortened};
-use alloc::{borrow::Cow, collections::BTreeMap, format, string::String};
+use alloc::{borrow::Cow, collections::BTreeMap, format, string::String, vec::Vec};
 use core::ops::Range;
 
 /// The most bytes of one result that a request carries.
@@ -60,6 +60,58 @@ pub fn narrow(
     })
 }
 
+/// Bring `gaps` into the form a journal holds: whole characters inside `view`,
+/// in order, none empty and none touching the next. A boundary inside a
+/// character moves outward, so nothing that was left out comes back.
+pub fn fit_gaps(text: &str, view: &Range<usize>, gaps: &mut Vec<Range<usize>>) {
+    for gap in gaps.iter_mut() {
+        gap.start = text.floor_char_boundary(gap.start).max(view.start);
+        gap.end = text.ceil_char_boundary(gap.end).min(view.end);
+    }
+    gaps.retain(|gap| gap.start < gap.end);
+    gaps.sort_by_key(|gap| gap.start);
+    gaps.dedup_by(|next, gap| {
+        let joined = next.start <= gap.end;
+        if joined {
+            gap.end = gap.end.max(next.end);
+        }
+        joined
+    });
+}
+
+/// Whether [`fit_gaps`] would leave `gaps` as they are.
+pub fn valid_gaps(text: &str, view: &Range<usize>, gaps: &[Range<usize>]) -> bool {
+    let apart = |pair: &[Range<usize>]| pair[0].end < pair[1].start;
+    gaps.windows(2).all(apart)
+        && gaps.iter().all(|gap| {
+            view.start <= gap.start
+                && gap.start < gap.end
+                && gap.end <= view.end
+                && text.get(gap.clone()).is_some()
+        })
+}
+
+/// The parts of `range` that `gaps` leave, in order.
+pub fn parts(range: &Range<usize>, gaps: &[Range<usize>]) -> Vec<Range<usize>> {
+    let mut parts = Vec::new();
+    let mut from = range.start;
+    for gap in gaps {
+        if from < gap.start.min(range.end) {
+            parts.push(from..gap.start.min(range.end));
+        }
+        from = from.max(gap.end);
+    }
+    if from < range.end {
+        parts.push(from..range.end);
+    }
+    parts
+}
+
+/// How many bytes of `range` remain without `gaps`.
+pub fn kept(range: &Range<usize>, gaps: &[Range<usize>]) -> usize {
+    parts(range, gaps).iter().map(Range::len).sum()
+}
+
 /// How the requests of one session show its tool results.
 #[derive(Default)]
 pub struct Display<'a> {
@@ -92,25 +144,37 @@ impl<'a> Display<'a> {
     /// a result or with a view outside its text.
     pub fn result(&self, item: &'a Item) -> Option<Cow<'a, str>> {
         let (Entry::ToolResult {
-            text, view, from, ..
+            text,
+            view,
+            from,
+            gaps,
+            ..
         }
         | Entry::LateTool {
-            text, view, from, ..
+            text,
+            view,
+            from,
+            gaps,
+            ..
         }) = &item.event
         else {
             return None;
         };
         let narrowed = self.views.get(&item.seq).copied();
         let range = narrowed.unwrap_or(view);
-        // Sessions of earlier versions repeat the exact bytes they have sent.
-        // A caller's own view of a small result is sent as chosen.
-        if !(self.marked && narrowed.is_some() || self.look_back && text.len() > VIEW) {
-            return shown(text, view, range);
-        }
         let part = text.get(range.clone())?;
-        let (before, after) = (range.start, text.len() - range.end);
-        if before == 0 && after == 0 {
-            return Some(Cow::Borrowed(part));
+        let mut parts = parts(range, gaps);
+        let gapped = !range.is_empty() && parts != [range.clone()];
+        if !gapped {
+            // Sessions of earlier versions repeat the exact bytes they have sent.
+            // A caller's own view of a small result is sent as chosen.
+            if !(self.marked && narrowed.is_some() || self.look_back && text.len() > VIEW) {
+                return shown(text, view, range);
+            }
+            if part.len() == text.len() {
+                return Some(Cow::Borrowed(part));
+            }
+            parts = [range.clone()].into();
         }
         // A repeated line is read again at its source.
         let read = |offset| match (self.look_back, from.is_empty()) {
@@ -121,15 +185,30 @@ impl<'a> Display<'a> {
             (true, false) => format!(" Call {LOOK_BACK} again to read them."),
             (false, _) => String::new(),
         };
+        let (Some(first), Some(last)) = (parts.first(), parts.last()) else {
+            let all = text.len();
+            return Some(format!("[{all} bytes of output omitted.{}]", read(0)).into());
+        };
+        let (before, after) = (first.start, text.len() - last.end);
         let mut out = String::new();
         if before > 0 {
             out = format!("[{before} earlier bytes of output omitted.{}]\n", read(0));
         }
-        out.push_str(part);
+        for (index, part) in parts.iter().enumerate() {
+            if index > 0 {
+                let from = parts[index - 1].end;
+                out.push_str(&format!(
+                    "\n[{} bytes of output omitted here.{}]\n",
+                    part.start - from,
+                    read(from)
+                ));
+            }
+            out.push_str(text.get(part.clone())?);
+        }
         if after > 0 {
             out.push_str(&format!(
                 "\n[{after} more bytes of output omitted.{}]",
-                read(range.end)
+                read(last.end)
             ));
         }
         Some(Cow::Owned(out))
@@ -242,6 +321,7 @@ mod tests {
                         revision: 1,
                     })
                     .collect(),
+                gaps: Vec::new(),
             },
         }
     }
@@ -297,5 +377,100 @@ mod tests {
         let mut item = result(&long, 9..10, &[]);
         item.seq = u64::MAX;
         assert!(shown(true, None, &item).len() <= 1 + MARK);
+    }
+
+    #[test]
+    fn gaps_are_clipped_joined_and_rounded_outward() {
+        let text = "가나다라마바사";
+        let whole = 0..text.len();
+        for (view, given, fitted) in [
+            (
+                whole.clone(),
+                alloc::vec![9..12, 3..6],
+                alloc::vec![3..6, 9..12],
+            ),
+            // Touching and overlapping gaps are one.
+            (
+                whole.clone(),
+                alloc::vec![3..6, 6..9, 8..12],
+                alloc::vec![3..12],
+            ),
+            // A boundary inside a character leaves out all of it.
+            (whole.clone(), alloc::vec![4..5], alloc::vec![3..6]),
+            (3..9, alloc::vec![0..6, 8..99], alloc::vec![3..9]),
+            (
+                whole.clone(),
+                alloc::vec![usize::MAX..usize::MAX, 3..3],
+                alloc::vec![],
+            ),
+        ] {
+            let mut gaps = given.clone();
+            fit_gaps(text, &view, &mut gaps);
+            assert_eq!(gaps, fitted, "{given:?}");
+            assert!(valid_gaps(text, &view, &gaps));
+        }
+        for bad in [
+            alloc::vec![4..6],
+            alloc::vec![3..3],
+            alloc::vec![6..9, 3..6],
+            alloc::vec![3..6, 6..9],
+            alloc::vec![3..99],
+        ] {
+            assert!(!valid_gaps(text, &whole, &bad), "{bad:?}");
+        }
+        assert!(!valid_gaps(text, &(3..9), &[0..6]));
+        assert_eq!(parts(&(3..15), &[0..6, 9..12]), [6..9, 12..15]);
+        assert_eq!(kept(&(3..15), &[0..6, 9..12]), 6);
+        assert_eq!(parts(&(3..9), &[0..12]), []);
+    }
+
+    #[test]
+    fn every_gap_says_what_it_leaves_out_and_where_to_read_it() {
+        let with = |gaps: &[Range<usize>], view| {
+            let mut item = result("abcdefghij", view, &[]);
+            if let Entry::ToolResult { gaps: own, .. } = &mut item.event {
+                *own = gaps.to_vec();
+            }
+            item
+        };
+        let shown = |look_back, summary: Option<&Shortened>, item: &Item| {
+            let mut display = Display::new(None, summary);
+            display.look_back = look_back;
+            display.result(item).unwrap().into_owned()
+        };
+        let item = with(&[2..5, 7..8], 0..10);
+        assert_eq!(
+            shown(false, None, &item),
+            "ab\n[3 bytes of output omitted here.]\nfg\n[1 bytes of output omitted here.]\nij"
+        );
+        assert!(shown(true, None, &item).starts_with(
+            "ab\n[3 bytes of output omitted here. Use look_back with seq 7 and offset 2 to read them.]\nfg"
+        ));
+        // Gaps at the edges join what the view leaves out.
+        assert_eq!(
+            shown(false, None, &with(&[1..3, 6..8], 1..8)),
+            "[3 earlier bytes of output omitted.]\ndef\n[4 more bytes of output omitted.]"
+        );
+        assert_eq!(
+            shown(true, None, &with(&[0..10], 0..10)),
+            "[10 bytes of output omitted. Use look_back with seq 7 and offset 0 to read them.]"
+        );
+        // A later cut narrows the range. The gaps inside it stay.
+        let mut cut = Shortened {
+            cut: 9,
+            summary: String::new(),
+            from: Default::default(),
+            notes: Default::default(),
+            anchors: Default::default(),
+            reason: String::new(),
+            views: [(7, 0..6)].into(),
+            marked: true,
+        };
+        let narrowed =
+            "ab\n[3 bytes of output omitted here.]\nf\n[4 more bytes of output omitted.]";
+        assert_eq!(shown(false, Some(&cut), &item), narrowed);
+        // A gap is always marked, whatever the cut recorded.
+        cut.marked = false;
+        assert_eq!(shown(false, Some(&cut), &item), narrowed);
     }
 }

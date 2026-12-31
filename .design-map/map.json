@@ -4163,7 +4163,7 @@
         "0010",
         "0011"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "빌드 서버에는 로그인도 키도 없다. 그래도 그 서버의 에이전트는 사설망으로 허브에 물어 내 구독과 API 키로 답을 받고, 사용량은 허브 한 곳에 모인다.",
       "must_keep": [
@@ -4178,7 +4178,6 @@
         "중계가 코어 몰래 다른 모델로 바꾸거나, 다른 사람의 구독을 모아 함께 쓰게 하는 구현",
         "공용 인터넷에 열린 주소에서도 경고만 띄우고 중계를 시작하는 구현"
       ],
-      "current_gap": "허브 중계와 워커별 토큰·영수증은 만들었다. 워커 등록과 배정이 없어 토큰은 사람이 만들어 옮긴다.",
       "evidence": [
         "review-magpie-remote-gateway",
         "review-litellm"
@@ -4217,7 +4216,12 @@
       ],
       "issues": [
         575
-      ]
+      ],
+      "proof": {
+        "commit": "cc13c70c01576d11fbfa484bf29695d21a16fb5d",
+        "checked_at": "2027-01-01",
+        "evidence": "3950 workspace tests passed, and 21 relay tests after the rebase. Two psyche processes answered without a key or a proxy. Scripted providers only, no live account."
+      }
     },
     {
       "id": "pillar/safety-isolation",

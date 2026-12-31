@@ -3,13 +3,13 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 61 items — 대담 필요 0 · 겉핥기 0 · 구현 중 20 · 구현 전 1 · 검증됨 40
+- **Totals:** 62 items — 대담 필요 0 · 겉핥기 0 · 구현 중 21 · 구현 전 1 · 검증됨 40
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 0 | 7 | 0 | 14 | 21 |
+| P0 | 0 | 8 | 0 | 14 | 22 |
 | P1 | 0 | 11 | 0 | 26 | 37 |
 | P2 | 0 | 2 | 1 | 0 | 3 |
 
@@ -17,7 +17,7 @@
 
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
-| 0.0.1 · First release | 40 / 58 | 18 | 프시케가 단독으로 실행되는 첫 버전 |
+| 0.0.1 · First release | 40 / 59 | 19 | 프시케가 단독으로 실행되는 첫 버전 |
 | 0.1.0 · Next | 0 / 0 | 0 | 0.0.1 다음에 나오는 버전 |
 | Later | 0 / 3 | 3 | 하고 싶지만 아직 버전을 정하지 않은 일 |
 | Rolling | 0 / 0 | 0 | 끝나는 시점 없이 계속하는 유지 관리 |
@@ -69,6 +69,7 @@
 | `icarus/judgment-budget-slot` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 배경 작업에 밀리지 않는 판정 전용 자리 | 모이라이가 긴 기억 정리를 하는 동안에도 회상 근거 검사는 기다리지 않고 바로 실행된다. |
 | `icarus/kv-context-injection` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | KV 캐시를 지키는 배경 주입과 압축 모델 선택 | 며칠 만에 긴 대화로 돌아왔다. 중요한 사실은 압축 뒤에도 남고, 새로 생긴 일만 대화 끝에 짧게 덧붙는다. |
 | `icarus/progress-completion-loop` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 이카루스 진행 판단과 완료 근거 유지 | 테스트를 고치며 여러 번 실패하는 것은 정상이다. 같은 자리에서 맴돌 때만 방향을 바꾸라고 알리고, 요구사항마다 확인한 근거를 끝까지 남긴다. |
+| `icarus/native-code-mode-and-mcp` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 이카루스 네이티브 코드모드와 공용 외부 MCP 도구 연결 | LINA나 프시케 코어에 외부 MCP와 수십 개 도구가 붙어도 모든 AI가 짧은 코드 한 번으로 여러 도구를 묶어 안전하게 실행한다. |
 
 ### 피에리아 (Behavior) — `module`
 

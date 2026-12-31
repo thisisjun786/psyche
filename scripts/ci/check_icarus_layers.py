@@ -22,6 +22,7 @@ ALLOWED = {
     "psys-outlets": {"psys-types"},
     "psys-permission": {"psys-types", "psys-outlets"},
     "psys-model": {"psys-types", "psys-outlets"},
+    "psys-model-relay": {"psys-types", "psys-outlets", "psys-model"},
     "psys-cognition": {"psys-types", "psys-outlets"},
     "psys-world": {"psys-types", "psys-outlets"},
     "psys-behavior": {"psys-types", "psys-outlets"},
@@ -39,7 +40,7 @@ ALLOWED = {
     "psys-kit": {"psys-types", "psys-outlets", "psys-permission", "psys-record", "psys-runtime", "psys-tools"},
     "psys-second-core": {"psys-types", "psys-outlets", "psys-record", "psys-runtime", "psys-kit"},
     "psyche-system": {"psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-kit", "psys-record", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-model"},
-    "psys": {"psys-kit", "psys-types", "psys-outlets", "psys-model", "psys-record", "psys-permission", "psys-runtime", "psys-seat-pg", "psys-tools", "psys-cognition", "psys-behavior", "psys-world", "psys-contract", "psys-method", "psys-storage", "psys-embed", "psys-recall-pg"},
+    "psys": {"psys-kit", "psys-types", "psys-outlets", "psys-model", "psys-model-relay", "psys-record", "psys-permission", "psys-runtime", "psys-seat-pg", "psys-tools", "psys-cognition", "psys-behavior", "psys-world", "psys-contract", "psys-method", "psys-storage", "psys-embed", "psys-recall-pg"},
 }
 REQUIRED = {"psys-types", "psys-loop", "psys-outlets", "psys-permission", "psys-model", "psys-record"}
 # These never see one another. Adding such an edge to ALLOWED is an error too.

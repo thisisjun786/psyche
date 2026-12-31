@@ -317,6 +317,10 @@ it. A copied folder shares the same memory. Use only one copy.
 
 ### Model settings
 
+A worker computer without keys can use the accounts of another one. Run
+`psyche hub serve` there and set `PSYCHE_GATEWAY=hub` here. See
+[Lend accounts to worker computers](../../model-gateway/README.md#lend-accounts-to-worker-computers).
+
 To use a Claude subscription in place of a gateway address and key, set
 `PSYCHE_GATEWAY=claude-subscription`. See
 [Use a subscription](../../model-gateway/README.md#use-a-subscription).

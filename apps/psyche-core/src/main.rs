@@ -124,6 +124,9 @@ fn start() -> Result<Exit, Failure> {
     if args.first().is_some_and(|first| first == "key") {
         return psys::key::execute(&args, &mut io::stdout().lock());
     }
+    if args.first().is_some_and(|first| first == "hub") {
+        return psys::hub::execute(&args, &mut io::stdout().lock());
+    }
     if args.first().is_some_and(|first| first == "models") {
         return psys::models::execute(&args, &mut io::stdout().lock());
     }

@@ -170,13 +170,22 @@ impl Sessions {
                 Entry::Words(m) if lost(0) => m.text.clear(),
                 Entry::Note(_, n) if lost(0) || depends(&n.from) => n.text.clear(),
                 Entry::ToolResult {
-                    text, view, from, ..
+                    text,
+                    view,
+                    from,
+                    gaps,
+                    ..
                 }
                 | Entry::LateTool {
-                    text, view, from, ..
+                    text,
+                    view,
+                    from,
+                    gaps,
+                    ..
                 } if lost(0) || depends(from) => {
                     text.clear();
                     *view = 0..0;
+                    gaps.clear();
                 }
                 Entry::ChildSettled(c) if lost(0) => c.result.clear(),
                 Entry::Answer { answer, .. } if missing => {

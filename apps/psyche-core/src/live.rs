@@ -1466,6 +1466,8 @@ impl Backend for App {
         // One command ends with its answer. Anyone else stays to choose again.
         let outlive_outage = !matches!(start, Start::Run(_));
         parts.outlive_outage = outlive_outage;
+        // It also has no later request that a prepared summary could serve.
+        parts.early_summary = outlive_outage;
         parts.private_model = Some(tiers.periodic());
         if pieria {
             parts.selector = Some(Arc::new(crate::pieria::evidence::Selection {

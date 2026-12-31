@@ -126,6 +126,7 @@ fn shell(text: &str) -> [Entry; 2] {
             how: How::Done,
             from: vec![],
             view: 0..text.len(),
+            gaps: Vec::new(),
         },
     ]
 }

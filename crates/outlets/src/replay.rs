@@ -42,7 +42,9 @@ pub fn private_request(run: &Private, max_output: u32) -> Request {
 /// current request must never become their own previous breakpoint.
 pub fn previous(items: &[Item], run: RunId, request: u64) -> Option<&Receipt> {
     for item in items.iter().rev() {
-        if let Entry::Used(receipt) = &item.event {
+        if let Entry::Used(receipt) = &item.event
+            && !receipt.beside()
+        {
             if item.run == run && receipt.request == request {
                 if receipt.reset.is_some() {
                     return None;
@@ -488,6 +490,8 @@ fn conversation(
                 }
             }
             Entry::Note(_, note) if include => c.note(note, fallen),
+            // One beside the conversation can come between two tool results.
+            Entry::Used(receipt) if receipt.beside() => {}
             Entry::Used(_) | Entry::Ended { .. } => c.flush(),
             _ => {}
         }
@@ -552,7 +556,7 @@ pub fn replay(
         previous = item.seq;
         match &item.event {
             Entry::Opened(_) => return Err(invalid("duplicate opening")),
-            Entry::Used(_) => reset = None,
+            Entry::Used(receipt) if !receipt.beside() => reset = None,
             Entry::ModelChanged {
                 model,
                 format: new_format,

@@ -1720,7 +1720,7 @@
       "adrs": [
         "0005"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "며칠 만에 긴 대화로 돌아왔다. 중요한 사실은 압축 뒤에도 남고, 새로 생긴 일만 대화 끝에 짧게 덧붙는다.",
       "must_keep": [
@@ -1735,7 +1735,7 @@
         "모델 단가만 비교하고 캐시 재사용과 요약 품질을 빼놓는 비교",
         "미리 만든 요약이 그 뒤의 새 대화나 철회를 빠뜨린 채 적용되는 구성"
       ],
-      "current_gap": "H-K1·H-K2는 #534로, 끝나지 않은 일의 연결은 #554로 들어갔다. 요약 모델 비교(B2)와 배경에서 미리 요약하기(H-K4, O-3)는 아직 측정·구현하지 않았다.",
+      "current_gap": "실제 모델로 B2와 H-K4의 비용·지연·품질을 잰 값은 아직 없다. 비교 기록기는 정해진 답을 하는 모델로만 검증했다. H-K3은 만들지 않았다.",
       "evidence": [
         "dialogue-hypothesis-code-check",
         "omo-missing-mechanisms"
@@ -1767,7 +1767,7 @@
         },
         {
           "name": "H-K4 후보 O-3 · 압축 요약 미리 만들기",
-          "line": "동기 압축 전, 문맥의 45~80% 구간에서 요약을 배경에서 만든다. 대기 시간은 줄 수 있지만 요약으로 바꾼 뒤의 캐시 손실은 남을 수 있어 B2와 함께 잰다."
+          "line": "동기 압축 기준의 4분의 3을 넘으면 요약을 배경에서 만들고, 기준에 닿을 때 적용한다. 그 뒤의 말은 그대로 이어지고, 철회·새 압축·모델 변경이 있으면 버린다."
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -1786,7 +1786,14 @@
         "H-K4는 멈춘 시간, 버린 요약의 비용, 적용 뒤 캐시 읽기를 동기 압축과 같은 대화에서 비교한다 (test)",
         "끝나지 않은 일은 압축 뒤에도 출처와 함께 남고, 끝내거나 철회하면 빠진다 (test)"
       ],
-      "issues": []
+      "issues": [
+        605
+      ],
+      "proof": {
+        "commit": "7b31cd975e6d91832d13e429c1da92aea305612a",
+        "checked_at": "2027-01-01",
+        "evidence": "early_summary.rs (9): order, withdrawal, stop, close, newer cut, full window, B2, H-K4. replay.rs prefix bytes. compaction.rs facts once. work_list.rs open work. Scripted model only."
+      }
     },
     {
       "id": "icarus/progress-completion-loop",

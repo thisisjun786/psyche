@@ -274,14 +274,22 @@ fn open_items_stand_once_beside_every_summary_until_they_are_done() {
 #[test]
 fn a_reopened_screen_shows_the_list_that_the_model_still_has() {
     let root = scene();
-    let gateway = Gateway::new(vec![
+    let mut replies = [
         list(false),
         text("Which table is right?"),
-        text("handoff"),
         text("Noted."),
         list(true),
         text("Both."),
-    ]);
+    ]
+    .into_iter();
+    // A summary can also be prepared beside any of these requests.
+    const HANDOFF: &str = "Write only a concise handoff";
+    let gateway = Gateway::routed(usize::MAX, move |bytes| {
+        if String::from_utf8_lossy(bytes).contains(HANDOFF) {
+            return Some(text("handoff"));
+        }
+        replies.next()
+    });
     // Every process is a restart, and the small window forces a summary.
     let open = || {
         let mut command = command(root.path(), &gateway);
@@ -339,7 +347,9 @@ fn a_reopened_screen_shows_the_list_that_the_model_still_has() {
         })
         .collect();
     assert_eq!(kept, open_parts);
-    let request = gateway.requests()[3]["input"].to_string();
+    let requests = gateway.requests().into_iter();
+    let mut requests = requests.map(|request| request["input"].to_string());
+    let request = requests.rfind(|input| !input.contains(HANDOFF)).unwrap();
     for text in &open_parts {
         let quoted = Value::from(text.as_str()).to_string();
         assert!(request.contains(quoted.trim_matches('"')), "{request}");

@@ -262,13 +262,17 @@ impl Piece<'_> {
             let mut total = 0u64;
             let mut ranges = vec![];
             for item in &mut inputs {
-                if let Entry::ToolResult { text, view, .. } | Entry::LateTool { text, view, .. } =
-                    &mut item.event
+                if let Entry::ToolResult {
+                    text, view, gaps, ..
+                }
+                | Entry::LateTool {
+                    text, view, gaps, ..
+                } = &mut item.event
                 {
                     let end = self.fold.ends.contains(&item.seq);
-                    *view = psys_types::output::narrow(text, view, view, end, cap)
+                    *view = psys_types::output::narrow(text, view, view, gaps, end, cap)
                         .ok_or(FoldError::Policy(Error::InvalidHistory))?;
-                    largest = largest.max(view.len());
+                    largest = largest.max(psys_types::output::kept(view, gaps));
                     ranges.push((item.seq, view.clone()));
                 }
                 total = total

@@ -131,6 +131,7 @@ fn late_refusal_closes_the_call_without_starting_a_child() {
             how: How::Blocked,
             view: 0..6,
             from: vec![],
+            gaps: Vec::new(),
         },
     );
     pending(&items, &[]);
@@ -250,6 +251,7 @@ fn only_unfilled_slots_block_the_next_answer() {
             text: String::new(),
             view: 0..0,
             from: vec![],
+            gaps: Vec::new(),
         },
     );
     push(&mut items, settled("a"));

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The shared clock, delivery ledger and approval relay in a product that is
 //! not Psyche Core, and beside it in one with other routines and messengers.
+mod routine;
+
 use psys_backend::{
     Error,
     approval::{Decision, Ending, Event, Question, Relay, SurfaceKeys, Vote},
@@ -11,9 +13,10 @@ use psys_backend::{
 };
 use psys_kit::hands;
 use psys_outlets::BoxFuture;
-use psys_second_core::signals::{declare, tick};
 use psys_types::{Act, At, Call, Kind, Owner, RunId, SessionKey};
 use std::sync::{Arc, Mutex};
+
+use routine::{declare, tick};
 
 const HOUR: u64 = 3_600_000;
 /// 2027-03-13T00:00:00Z. The report is due at 05:00 UTC.
@@ -24,6 +27,8 @@ struct Provider {
     name: &'static str,
     arrived: Mutex<Vec<(String, String)>>,
     lose_reply: Mutex<bool>,
+    /// The program ends while the provider answers.
+    hang: Mutex<bool>,
 }
 
 impl Provider {
@@ -32,6 +37,7 @@ impl Provider {
             name,
             arrived: Mutex::default(),
             lose_reply: Mutex::new(false),
+            hang: Mutex::new(false),
         })
     }
     fn receipt(id: &str) -> Receipt {
@@ -50,6 +56,9 @@ impl Sends for Provider {
         Box::pin(async move {
             let item = (id.to_owned(), message.text.clone());
             self.arrived.lock().unwrap().push(item);
+            if std::mem::take(&mut *self.hang.lock().unwrap()) {
+                std::future::pending::<()>().await;
+            }
             if std::mem::take(&mut *self.lose_reply.lock().unwrap()) {
                 return Sent::Unknown {
                     reason: "cut".into(),
@@ -102,12 +111,23 @@ async fn the_morning_report_arrives_once_through_crashes_and_a_lost_reply() {
         let sent = tick(&store, &channels, &keeper, write, At(due + minute));
         arrived.extend(sent.await.unwrap());
     }
-    let id = format!("tide-report@{due}");
-    assert_eq!(arrived, std::slice::from_ref(&id));
-    assert_eq!(
-        *radio.arrived.lock().unwrap(),
-        [(id, format!("Tide at {due}"))]
-    );
+    // The next morning the program ends in the middle of sending.
+    let next = due + 24 * HOUR;
+    *radio.hang.lock().unwrap() = true;
+    for minute in 0..3 {
+        let store = FileStore::open(dir.path()).unwrap();
+        declare(&store, At(next + minute)).await.unwrap();
+        let sent = tick(&store, &channels, &keeper, write, At(next + minute));
+        let cut = std::time::Duration::from_millis(50);
+        if let Ok(sent) = tokio::time::timeout(cut, sent).await {
+            arrived.extend(sent.unwrap());
+        }
+    }
+    let ids = [due, next].map(|slot| format!("tide-report@{slot}"));
+    assert_eq!(arrived, ids);
+    let texts = [due, next].map(|slot| format!("Tide at {slot}"));
+    let wanted: Vec<_> = ids.into_iter().zip(texts).collect();
+    assert_eq!(*radio.arrived.lock().unwrap(), wanted);
 }
 
 #[tokio::test]

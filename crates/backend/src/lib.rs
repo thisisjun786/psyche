@@ -31,6 +31,10 @@ pub enum Error {
     ReusedId,
     #[error("the last attempt may have arrived: look for it before sending again")]
     CheckFirst,
+    /// The record of an attempt could vanish in a crash, and the message with it
+    /// would be sent again.
+    #[error("commit the open transaction before sending")]
+    NotDurable,
     #[error("an attempt is under way")]
     InFlight,
     #[error("this delivery has ended")]

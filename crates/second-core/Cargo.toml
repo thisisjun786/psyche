@@ -10,7 +10,6 @@ homepage.workspace = true
 publish = false
 
 [dependencies]
-psys-backend.workspace = true
 psys-kit.workspace = true
 psys-outlets = { workspace = true, features = ["requests"] }
 psys-record.workspace = true
@@ -21,4 +20,6 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 
 [dev-dependencies]
+psys-backend.workspace = true
 tempfile = "3"
+tokio = { version = "1", features = ["macros"] }

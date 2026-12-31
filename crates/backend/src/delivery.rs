@@ -11,10 +11,11 @@
 //!
 //! - **One transaction.** Implement [`Store`] over the product's open database
 //!   transaction and give it to [`Deliveries::new`]. The ledger and the journal
-//!   then commit together.
+//!   then commit together. Send after that commit: an attempt has to be on
+//!   disk first, so [`Deliveries::claim`] refuses an open transaction.
 //! - **An inbox of receipts.** Choose the delivery ID in the journal first and
 //!   [`Deliveries::enqueue`] it as often as needed. The end of a delivery is saved
-//!   together with a notice in [`Deliveries::notices`]. Write the notice's ID into
+//!   together with a notice in [`Deliveries::notices`]. Write the notice's key into
 //!   the journal under a unique key, and only then call [`Deliveries::noted`].
 //!   After a crash the same notice comes again, and the unique key drops it.
 use crate::{
@@ -113,8 +114,11 @@ pub struct Attempt {
 /// How a delivery ended, for the product's journal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notice {
+    /// Unique for each end. If proof arrives after a delivery was given up, the
+    /// correction has another key than the failure.
+    pub key: String,
     /// The delivery's ID.
-    pub id: String,
+    pub delivery: String,
     /// The receipt, or why the message will not arrive.
     pub end: Result<Receipt, String>,
 }
@@ -227,8 +231,13 @@ impl<'a> Deliveries<'a> {
                 }
                 let notice = format!("{NOTICES}{id}");
                 let old = self.store.get(&notice).await?.map_or(0, |row| row.version);
-                let id = id.to_owned();
-                changes.push(Change::put(notice, old, &Notice { id, end })?);
+                let ended = if end.is_ok() { "confirmed" } else { "failed" };
+                let told = Notice {
+                    key: format!("{id}#{ended}"),
+                    delivery: id.to_owned(),
+                    end,
+                };
+                changes.push(Change::put(notice, old, &told)?);
             }
             changes.push(Change::put(key.clone(), version, &delivery)?);
             self.store.commit(changes).await?;
@@ -240,8 +249,12 @@ impl<'a> Deliveries<'a> {
     /// Take the right to send once. Only one caller gets it.
     ///
     /// # Errors
-    /// [`Error::CheckFirst`] if an earlier attempt may have arrived.
+    /// [`Error::CheckFirst`] if an earlier attempt may have arrived, and
+    /// [`Error::NotDurable`] inside a transaction that is still open.
     pub async fn claim(&self, id: &str, now: At) -> Result<Attempt, Error> {
+        if !self.store.durable() {
+            return Err(Error::NotDurable);
+        }
         let delivery = self.change(id, now, |delivery| match &delivery.state {
             State::Pending => Ok(Some(State::InFlight)),
             State::Failed {
@@ -397,7 +410,7 @@ impl<'a> Deliveries<'a> {
     /// # Errors
     /// Fails if the store does.
     pub async fn noted(&self, notice: &Notice) -> Result<(), Error> {
-        let key = format!("{NOTICES}{}", notice.id);
+        let key = format!("{NOTICES}{}", notice.delivery);
         let once = async || match read::<Notice>(self.store, &key).await? {
             Some((version, saved)) if saved == *notice => {
                 self.store

@@ -224,6 +224,9 @@ async fn nobody_can_tell_so_a_person_decides() {
     ledger.noted(&failed).await.unwrap();
     let notices = ledger.notices().await.unwrap();
     assert_eq!(notices[0].end, Ok(receipt("a")));
+    // A journal with a unique key takes both, the failure and its correction.
+    assert_ne!(notices[0].key, failed.key);
+    assert_eq!(notices[0].delivery, failed.delivery);
 }
 
 #[tokio::test]
@@ -477,6 +480,9 @@ impl Store for Product {
             db.execute_batch("RELEASE part").map_err(lost)
         })
     }
+    fn durable(&self) -> bool {
+        self.0.lock().unwrap().is_autocommit()
+    }
 }
 
 #[tokio::test]
@@ -506,12 +512,18 @@ async fn the_ledger_joins_the_products_own_transaction() {
     let post = Post::new(Line::Good, true);
     let channels = channels(&post);
     let product = Product::open(&path);
+    // A crash would take back an attempt recorded in an open transaction.
+    product.run("BEGIN IMMEDIATE");
+    let early = channels.deliver(&product, "goal-7", NOW).await;
+    assert_eq!(early, Err(Error::NotDurable));
+    assert_eq!(post.count(), 0);
+    product.run("ROLLBACK");
     channels.deliver(&product, "goal-7", NOW).await.unwrap();
     for end in ["ROLLBACK", "COMMIT"] {
         product.run("BEGIN IMMEDIATE");
         let ledger = Deliveries::new(&product);
         for notice in ledger.notices().await.unwrap() {
-            product.journal(&format!("arrived: {}", notice.id));
+            product.journal(&format!("arrived: {}", notice.delivery));
             ledger.noted(&notice).await.unwrap();
         }
         product.run(end);
@@ -562,7 +574,7 @@ async fn an_inbox_of_receipts_survives_a_crash_after_every_step() {
                              (SELECT 1 FROM receipts WHERE id='{0}');
                          INSERT OR IGNORE INTO receipts VALUES ('{0}');
                          COMMIT;",
-                        notice.id
+                        notice.key
                     ));
                     step().then_some(())?;
                     ledger.noted(&notice).await.unwrap();

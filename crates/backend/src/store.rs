@@ -58,6 +58,10 @@ pub trait Store: Send + Sync {
     /// Save all changes or none. Return [`Error::Conflict`] if any row has another
     /// version than expected, and [`Error::Unsure`] if the result is unknown.
     fn commit(&self, changes: Vec<Change>) -> BoxFuture<'_, Result<(), Error>>;
+    /// Whether a commit that returned survives a crash. Answer `false` while an
+    /// outer transaction is open, because a crash then takes the commit back.
+    /// Nothing is sent outward through such a store.
+    fn durable(&self) -> bool;
 }
 
 pub(crate) fn parse<T: DeserializeOwned>(key: &str, row: &Row) -> Result<T, Error> {
@@ -251,6 +255,10 @@ impl Store for FileStore {
 
     fn commit(&self, changes: Vec<Change>) -> BoxFuture<'_, Result<(), Error>> {
         Box::pin(async move { self.with(|log| log.commit(changes)) })
+    }
+
+    fn durable(&self) -> bool {
+        true
     }
 }
 

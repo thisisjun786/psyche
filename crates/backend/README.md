@@ -11,7 +11,7 @@ uses them unchanged ([0011](../../docs/decisions/0011-one-hub-many-workers.md)).
 | [`approval`](src/approval.rs) | Carries one exact act to a person's screens and one answer back | Draws the card, signs people in and pushes |
 
 All three keep their records in a [`Store`](src/store.rs). `FileStore` is a folder
-for one program on one computer. A product with a database implements the three
+for one program on one computer. A product with a database implements the
 methods of the trait over it.
 
 ## Clock
@@ -70,8 +70,9 @@ Pending ──claim──▶ InFlight ──▶ Confirmed { receipt }
 
 A product's journal and the ledger never tell two stories. Either give
 `Deliveries` a `Store` over the product's open database transaction, so that both
-commit together, or take each end from `notices`, write its ID under a unique key
-and then call `noted`. [The tests](tests/delivery.rs) stop the program after every
+commit together, or take each end from `notices`, write its `key` under a unique
+index and then call `noted`. Sending itself happens outside a transaction, and
+the ledger refuses it inside one. [The tests](tests/delivery.rs) stop the program after every
 step of both.
 
 ## Approvals

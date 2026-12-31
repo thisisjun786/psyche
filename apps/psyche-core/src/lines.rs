@@ -398,6 +398,12 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
             writeln!(out, "{}", Safe(&model_line(model, effort.as_deref())))?;
         }
         Event::CompactPlanned { .. } => writeln!(out, "{COMPACT_LINE}")?,
+        // A line-by-line view already shows the message and the `delegate` call.
+        Event::Placed { .. }
+        | Event::ChildStarted { .. }
+        | Event::ChildActivity { .. }
+        | Event::ChildEnded { .. }
+        | Event::Debug { .. } => {}
         Event::Text { text, .. } => write_answer(out, text)?,
         Event::ToolStarted { call, tool, .. } => {
             writeln!(out, "[{}] Started {}", Safe(call), Safe(tool))?;
@@ -835,6 +841,8 @@ mod tests {
             run: None,
             model: Some("plum-2".into()),
             effort: None,
+            window: None,
+            tally: None,
         };
         display(&status, &mut out).unwrap();
         assert_eq!(out, b"Idle\nModel: plum-2. Effort: default.\n");

@@ -130,7 +130,10 @@ async fn boundary_after_ask_before_question_preserves_the_proposal() {
             .await
             .unwrap();
         let mut events = resumed.events();
-        let recovered = events.recv().await.unwrap();
+        let mut recovered = events.recv().await.unwrap();
+        while matches!(recovered.kind, EventKind::Placed { .. }) {
+            recovered = events.recv().await.unwrap();
+        }
         let id = QuestionId(recovered.seq.unwrap());
         assert!(id.0 > resumed.opened_at());
         assert_ne!(id, *original);

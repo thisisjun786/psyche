@@ -224,7 +224,10 @@ can always replay. A preview is released once all current readers have passed
 it. At most 1,024 unread previews are held, and a reader further behind loses
 the oldest of them. With no reader, a run's end also releases the previews of
 earlier runs. Child sessions publish no events of their own, but
-each of their model calls reaches the parent's readers as `ChildUsed`.
+each of their model calls reaches the parent's readers as `ChildUsed`, and each
+tool that starts or returns as `ChildActivity` with the tool's name alone.
+`Placed` says that the next model request carries a message that arrived during
+the run.
 
 Set `parts.context_window = Some(tokens)` before assembly to shorten long
 conversations before sending. Without it, `parts.known_window` can name the size

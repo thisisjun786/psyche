@@ -1280,7 +1280,7 @@ async fn reconnecting_after_pruning_repeats_and_skips_nothing() {
 #[tokio::test]
 async fn a_child_feed_keeps_nothing_and_tells_its_parent_nothing() {
     let parent = Feed::new();
-    let feed = parent.child(RunId(1), key("child"));
+    let feed = parent.child(RunId(1), "call".into(), key("child"));
     for n in 0..5000 {
         feed.push(text(1, n));
     }

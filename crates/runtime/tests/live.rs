@@ -1632,13 +1632,18 @@ async fn interrupted_prompt(delivery: Delivery) {
         events.recv().await.unwrap().kind,
         EventKind::Text(_)
     ));
-    live.say("newer", Delivery::Immediate).await.unwrap();
+    let newer = live.say("newer", Delivery::Immediate).await.unwrap();
     loop {
         if let EventKind::Used(_) = events.recv().await.unwrap().kind {
             break;
         }
     }
     assert_eq!(live.take_back(old).await.unwrap(), Status::Late);
+    // Only the message that arrived during the run is announced, before its answer begins.
+    assert_eq!(
+        events.recv().await.unwrap().kind,
+        EventKind::Placed { id: newer }
+    );
     for _ in 0..2 {
         model.reader.notify_one();
         assert!(matches!(

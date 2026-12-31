@@ -101,6 +101,25 @@ impl FileReceipts {
         Ok(report)
     }
 
+    /// The newest attempts, for a view that asks often. It reads at most
+    /// `bytes` from the end, so a long history costs no more than a short one.
+    pub fn recent(&self, owner: &Owner, bytes: u64) -> io::Result<Vec<Attempt>> {
+        let mut file = match self.open(owner, false) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        let start = file.metadata()?.len().saturating_sub(bytes);
+        file.seek(SeekFrom::Start(start))?;
+        let mut tail = Vec::new();
+        file.take(bytes).read_to_end(&mut tail)?;
+        // A read that starts inside the file starts inside a line, which does not parse.
+        Ok(tail
+            .split(|byte| *byte == b'\n')
+            .filter_map(|line| serde_json::from_slice(line).ok())
+            .collect())
+    }
+
     fn write(&self, owner: &Owner, attempt: &Attempt) -> io::Result<()> {
         let mut line = serde_json::to_vec(attempt)?;
         line.push(b'\n');

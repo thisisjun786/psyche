@@ -27,6 +27,21 @@ struct Change {
     diff: Option<Diff>,
 }
 
+impl Change {
+    /// The name after `line`, with the counts at the end while there is room.
+    fn row(&self, mut line: Line, ink: Ink, columns: usize) -> Line {
+        line.push(ink, &self.label);
+        let diff = self.diff.as_ref();
+        let counts = diff.map_or_else(Line::default, |d| Diff::counts(d.added, d.removed));
+        // The counts go first when there is no room for a useful name.
+        if columns >= counts.width() + 20 {
+            line = line.clip(columns - counts.width());
+            line.append(&counts);
+        }
+        line.clip(columns)
+    }
+}
+
 #[derive(Default)]
 struct Diff {
     added: usize,
@@ -110,18 +125,40 @@ impl Files {
         self.root.is_some()
     }
 
-    pub fn summary(&self) -> Line {
-        if !self.available() {
-            return Line::new(Ink::Muted, "Git unavailable");
+    /// The branch, only where Git could list the changes.
+    pub fn branch(&self) -> Option<&str> {
+        self.root.as_ref().map(|_| self.branch.as_str())
+    }
+
+    /// The changed files as a section of the board.
+    pub fn section(&self, columns: usize) -> Vec<Line> {
+        const SHOWN: usize = 12;
+        let muted = |text: String| Line::new(Ink::Muted, text).clip(columns);
+        let mut title = Line::new(Ink::Mark, "Changes");
+        if self.changes.is_empty() {
+            return vec![title, muted("No changed files".into())];
         }
-        let changed = format!("  {} changed", self.changes.len());
-        let mut line = Line::new(Ink::Text, &self.branch).with(Ink::Muted, changed);
+        let unit = if self.changes.len() == 1 {
+            "file"
+        } else {
+            "files"
+        };
+        title.push(Ink::Muted, &format!("  {} {unit}", self.changes.len()));
         let diffs = || self.changes.iter().filter_map(|c| c.diff.as_ref());
-        line.append(&Diff::counts(
+        title.append(&Diff::counts(
             diffs().map(|d| d.added).sum(),
             diffs().map(|d| d.removed).sum(),
         ));
-        line
+        let mut rows = vec![title.clip(columns)];
+        rows.extend(self.changes.iter().take(SHOWN).map(|change| {
+            let line = Line::new(Ink::Muted, format!("{} ", change.status));
+            change.row(line, Ink::Text, columns)
+        }));
+        if let Some(more @ 1..) = self.changes.len().checked_sub(SHOWN) {
+            rows.push(muted(format!("   {more} more")));
+        }
+        rows.push(keys(&[("tab", "review")], columns));
+        rows
     }
 
     pub fn select(&mut self, delta: isize) {
@@ -178,11 +215,7 @@ impl Files {
         }
         let muted = |text: &str| Line::new(Ink::Muted, text).clip(columns);
         let Some(selected) = self.changes.get(self.selected) else {
-            return vec![muted(if self.available() {
-                "No changed files"
-            } else {
-                "Git unavailable"
-            })];
+            return vec![muted("No changed files")];
         };
         let mut rows = Vec::new();
         if height >= 4 {
@@ -198,15 +231,8 @@ impl Files {
             if columns >= 10 {
                 line.push(Ink::Muted, &format!("{} ", change.status));
             }
-            line.push(if chosen { Ink::Text } else { Ink::Muted }, &change.label);
-            let diff = change.diff.as_ref();
-            let counts = diff.map_or_else(Line::default, |d| Diff::counts(d.added, d.removed));
-            // The counts go first when there is no room for a useful name.
-            if columns >= counts.width() + 20 {
-                line = line.clip(columns - counts.width());
-                line.append(&counts);
-            }
-            rows.push(line.clip(columns));
+            let ink = if chosen { Ink::Text } else { Ink::Muted };
+            rows.push(change.row(line, ink, columns));
         }
         if rows.len() == height {
             return rows;
@@ -470,6 +496,12 @@ mod tests {
         );
     }
 
+    /// The branch and the first row of the board's section.
+    fn summary(files: &Files) -> String {
+        let section = files.section(60);
+        format!("{}  {}", files.branch().unwrap(), section[0].text())
+    }
+
     fn repo() -> TempDir {
         let dir = tempdir().unwrap();
         git(dir.path(), &["init", "-q", "-b", "main"]);
@@ -486,11 +518,11 @@ mod tests {
         let root = dir.path();
         let sub = root.join("src");
         fs::create_dir(&sub).unwrap();
-        assert_eq!(Files::scan(root).summary(), "main  0 changed");
+        assert_eq!(summary(&Files::scan(root)), "main  Changes");
         fs::write(root.join("a.txt"), "first body").unwrap();
         fs::write(sub.join("b file"), "one\ntwo\nthree").unwrap();
         let mut files = Files::scan(&sub);
-        assert_eq!(files.summary(), "main  2 changed");
+        assert_eq!(summary(&files), "main  Changes  2 files");
         let rows = panel(&files);
         assert!(rows.contains("enter") && rows.contains("\u{276f} ?? a.txt"));
         assert!(!rows.contains("first body"));
@@ -522,7 +554,7 @@ mod tests {
         git(root, &["commit", "-qm", "Initial"]);
         git(root, &["mv", "old", "new\n\x1b[2J-\u{754c}.txt"]);
         let mut files = Files::scan(root);
-        assert_eq!(files.summary(), "main  1 changed");
+        assert_eq!(summary(&files), "main  Changes  1 file");
         files.open();
         let rows = panel(&files);
         assert!(rows.contains("new") && rows.contains("code"));
@@ -547,7 +579,7 @@ mod tests {
         fs::create_dir(root.join("b")).unwrap();
         fs::write(root.join("b/file"), "inside body").unwrap();
         let mut files = Files::scan(root);
-        assert_eq!(files.summary(), "main  2 changed");
+        assert_eq!(summary(&files), "main  Changes  2 files");
         files.open();
         assert!(panel(&files).contains("unavailable"));
         files.select(1);
@@ -603,7 +635,7 @@ mod tests {
             &["config", "diff.local.textconv", "echo textconv > ran"],
         );
         let index = fs::read(root.join(".git/index")).unwrap();
-        assert_eq!(Files::scan(root).summary(), "main  1 changed  +1 -1");
+        assert_eq!(summary(&Files::scan(root)), "main  Changes  1 file  +1 -1");
         git(root, &["config", "filter.local.clean", "echo filter > ran"]);
         Files::scan(root);
         assert!(!root.join("ran").exists());
@@ -653,7 +685,7 @@ mod tests {
         fs::write(root.join("untracked"), "x\n").unwrap();
 
         let mut files = Files::scan(root);
-        assert_eq!(files.summary(), "main  4 changed  +4 -2");
+        assert_eq!(summary(&files), "main  Changes  4 files  +4 -2");
         let rows = files.rows(60, 40);
         let names = [
             "\u{276f}  M a  +3 -2",

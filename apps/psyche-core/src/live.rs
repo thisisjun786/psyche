@@ -1758,6 +1758,11 @@ impl Backend for App {
         parts.opening_waits = Some(Arc::new(|| eprintln!("{}", crate::seat::WAITING)));
         let work_folder = opening.grant.folder.clone();
         let app = Icarus::new(parts);
+        let models = crate::debug::Models {
+            moirai: moirai.then(|| tiers.profile(CallKind::Extract).model),
+            cradle: (cradle.worker.is_some()).then(|| tiers.profile(CallKind::World).model),
+            pieria,
+        };
         let mut background = psys_kit::background::Background::new(
             options.wait_engines,
             crate::seat::engines(),
@@ -1885,6 +1890,8 @@ impl Backend for App {
                 plan: planning,
                 folder: work_folder.into(),
             });
+        let watch =
+            crate::debug::Watch::new(background.activities(), dir, key.owner.clone(), models);
         let erase = durable.map(|index| (index, erasing));
         Bridge::new(
             rt,
@@ -1906,6 +1913,8 @@ impl Backend for App {
                 questions,
                 off,
                 workflow,
+                windows,
+                watch,
             },
             interrupted,
         )

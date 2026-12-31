@@ -11,6 +11,7 @@ mod contexts;
 pub mod controller;
 mod cradle;
 pub mod database;
+mod debug;
 pub mod doctor;
 mod forget;
 pub mod guides;

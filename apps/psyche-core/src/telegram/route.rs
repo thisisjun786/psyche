@@ -17,8 +17,8 @@ pub const MENU: &[(&str, &str)] = &[
     ("plan", "Only read and look things up. /plan off ends it"),
     ("skills", "List the skills you can ask for"),
     ("skill", "Give one skill to the model: /skill NAME"),
-    ("interrupt", "Redirect the current work: /interrupt TEXT"),
     ("follow", "Add work for afterwards: /follow TEXT"),
+    ("interrupt", "Same as a plain message: /interrupt TEXT"),
     ("help", "Show the commands"),
 ];
 
@@ -128,9 +128,10 @@ pub enum Command {
     Resume(String),
     Status,
     Help,
-    Interrupt(String),
-    /// A message, now or after the current work.
+    /// A message. It redirects work that is going on.
     Say(String),
+    /// A message for after the current work.
+    Follow(String),
     /// A line that the terminal also understands.
     Line(String),
     Unknown,
@@ -151,8 +152,8 @@ impl Command {
             "status" => Self::Status,
             // Telegram sends /start when someone opens the bot.
             "help" | "start" => Self::Help,
-            "interrupt" if !rest.is_empty() => Self::Interrupt(rest.into()),
-            "follow" if !rest.is_empty() => Self::Say(rest.into()),
+            "interrupt" if !rest.is_empty() => Self::Say(rest.into()),
+            "follow" if !rest.is_empty() => Self::Follow(rest.into()),
             // Buttons answer questions, and the gateway closes sessions itself.
             "yes" | "no" | "close" | "exit" | "quit" => Self::Unknown,
             _ => Self::Line(format!("/{name} {rest}").trim_end().into()),
@@ -161,7 +162,9 @@ impl Command {
 }
 
 pub fn help() -> String {
-    let mut text = String::from("Send a message to start work. While work runs, messages wait.\n");
+    let mut text = String::from(
+        "Send a message to start work. While work runs, a message redirects it at once.\n",
+    );
     for (name, about) in MENU {
         text += &format!("\n/{name} - {about}");
     }
@@ -243,8 +246,8 @@ mod tests {
             ("/STOP", Command::Stop),
             ("/resume  a-1 ", Command::Resume("a-1".into())),
             ("/start", Command::Help),
-            ("/interrupt a\nb", Command::Interrupt("a\nb".into())),
-            ("/follow then b", Command::Say("then b".into())),
+            ("/interrupt a\nb", Command::Say("a\nb".into())),
+            ("/follow then b", Command::Follow("then b".into())),
             ("/compact names", Command::Line("/compact names".into())),
             ("/fw why?\nslow", Command::Line("/fw why?\nslow".into())),
             ("/yes 1 2 3 4", Command::Unknown),

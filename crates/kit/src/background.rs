@@ -20,12 +20,15 @@ use tokio::{
     time::{Instant, sleep_until},
 };
 
+mod activity;
 #[cfg(test)]
 mod schedule;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod world;
+
+pub use activity::{Activities, Activity, Doing};
 
 /// The host's wall clock. A test can hold or move it.
 pub type Clock = dyn Fn() -> At + Send + Sync;
@@ -69,9 +72,15 @@ struct WorkerRun {
     live: Option<Live>,
     cancel: Cancel,
     module: Module,
+    name: String,
+    activities: Activities,
 }
 
 impl WorkerRun {
+    fn doing(&self, doing: Doing) {
+        self.activities.update(&self.name, |now| now.doing = doing);
+    }
+
     fn stop(&self, cause: Module) {
         if let Some(live) = &self.live {
             live.health().stop(cause);
@@ -86,6 +95,7 @@ impl Drop for WorkerRun {
         if std::thread::panicking() {
             self.stop(self.module.clone());
         }
+        self.doing(Doing::Stopped);
     }
 }
 
@@ -100,6 +110,7 @@ pub struct Background {
     engines: Engines,
     report: Report,
     jobs: Vec<JoinHandle<()>>,
+    activities: Activities,
 }
 
 impl Background {
@@ -113,7 +124,13 @@ impl Background {
             engines,
             report,
             jobs: Vec::new(),
+            activities: Activities::default(),
         }
+    }
+
+    /// What the workers are doing, for a status view.
+    pub fn activities(&self) -> Activities {
+        self.activities.clone()
     }
 
     pub fn start(
@@ -157,7 +174,11 @@ impl Background {
             live: self.live.clone(),
             cancel: self.cancel.clone(),
             module: Module::Icarus,
+            name: worker.name().into(),
+            activities: self.activities.clone(),
         };
+        // Known from here on, even before the runtime first polls the job.
+        run.doing(Doing::Idle);
         let job = async move {
             run.module = engines.module(worker.name());
             let module = run.module.clone();
@@ -204,6 +225,7 @@ impl Background {
                     {
                         now = now.max(until);
                     }
+                    run.doing(Doing::Working);
                     let result = driver.work(&worker, now, cancel).await;
                     if result.lost_receipts != 0 {
                         report(&format!(
@@ -223,6 +245,7 @@ impl Background {
                     let (reason, stop_on_close) = match result.outcome {
                         Outcome::Committed(Committed::Written(_) | Committed::Already(_))
                         | Outcome::Already => {
+                            run.activities.update(&run.name, |a| a.steps += 1);
                             if (first || failures > 0)
                                 && let Some(live) = live
                                 && live.worker_progress(module.clone(), Ok(())).await.is_err()
@@ -251,6 +274,10 @@ impl Background {
                                 result = worker.wake_at(&owner, now) => result,
                             };
                             if let Ok(at) = schedule {
+                                run.activities.update(&run.name, |a| {
+                                    a.doing = Doing::Idle;
+                                    a.caught_up = Some(now);
+                                });
                                 // An idle scan confirms progress only after the schedule
                                 // lookup succeeds. A wake by itself leaves the streak intact.
                                 if (first || failures > 0)
@@ -280,7 +307,10 @@ impl Background {
                         {
                             return run.stop(module);
                         }
-                        Outcome::Yielded => break,
+                        Outcome::Yielded => {
+                            run.doing(Doing::Idle);
+                            break;
+                        }
                         Outcome::Held(until) => {
                             // Another holder can take over during retry backoff.
                             refused_until = prior_refusal.filter(|&expiry| expiry == until);
@@ -297,6 +327,11 @@ impl Background {
                                 ));
                             }
                             held = Some((until, deadline));
+                            run.doing(Doing::Waiting(if refused_until.is_some() {
+                                MODEL_REFUSED
+                            } else {
+                                "another process holds the step"
+                            }));
                             // Drain ordinary leases even after the sender closes.
                             // A refused request stays pending instead.
                             tokio::select! {
@@ -349,6 +384,7 @@ impl Background {
                             else {
                                 return;
                             };
+                            run.doing(Doing::Waiting("background budget used up"));
                             let width = seconds.get().saturating_mul(1000);
                             let delay = width - clock().0 % width;
                             tokio::select! {
@@ -364,6 +400,7 @@ impl Background {
                                 "{} stopped by local policy (local_policy_block). Leaving work pending.",
                                 worker.name()
                             ));
+                            run.doing(Doing::Waiting("blocked by local policy"));
                             break;
                         }
                         Outcome::ModelFailed(_) => ("model unavailable", false),
@@ -385,6 +422,7 @@ impl Background {
                             | Refusal::Invalid => ("step refused", false),
                         },
                     };
+                    run.doing(Doing::Waiting(reason));
                     // A failed probe leaves the exhausted streak intact, even for
                     // failures that would normally count only against a seat claim.
                     if repair {

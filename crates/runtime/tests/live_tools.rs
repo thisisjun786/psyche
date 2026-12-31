@@ -584,7 +584,10 @@ async fn run(path: &Path, tool: &'static str, ask: bool, how: How) -> Arc<Counts
 async fn next_action(events: &mut Events) -> EventKind {
     loop {
         match events.recv().await.expect("event stream closed").kind {
-            EventKind::Used(_) | EventKind::Text(_) | EventKind::ToolOutput { .. } => {}
+            EventKind::Used(_)
+            | EventKind::Text(_)
+            | EventKind::Placed { .. }
+            | EventKind::ToolOutput { .. } => {}
             action => return action,
         }
     }

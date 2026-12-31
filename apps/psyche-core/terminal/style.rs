@@ -119,6 +119,18 @@ impl Line {
         }
     }
 
+    /// One row from several parts, a muted `mark` between them.
+    pub fn joined(parts: &[Line], mark: &str) -> Self {
+        let mut line = Self::default();
+        for part in parts.iter().filter(|part| !part.is_empty()) {
+            if !line.is_empty() {
+                line.push(Ink::Muted, mark);
+            }
+            line.append(part);
+        }
+        line
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }

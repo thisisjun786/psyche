@@ -26,6 +26,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The end of the status line once the core takes a new message. During a turn
+/// it says how to stop instead.
+const IDLE: &str = "/ commands";
+
 fn reply(item: serde_json::Value) -> String {
     let event = json!({"type":"response.completed", "response":{"output":[item]}});
     format!("data: {event}\n\n")
@@ -38,7 +42,7 @@ fn answer(text: &str) -> String {
 
 /// Install the terminal beside a core that streams without pause until `typed`
 /// is set, so the pipe stays full. Psyche Core holds text back until the answer
-/// is recorded and cannot supply this load. Returns the queued follow-up.
+/// is recorded and cannot supply this load. Returns the words sent meanwhile.
 fn flooding_core(
     root: &Path,
     typed: Arc<AtomicBool>,
@@ -65,10 +69,15 @@ fn flooding_core(
     let script = thread::spawn(move || {
         let mut requests = BufReader::new(File::open(&pipes[0]).unwrap()).lines();
         let mut next = |kind: &str| {
-            let request: serde_json::Value =
-                serde_json::from_str(&requests.next().unwrap().unwrap()).unwrap();
-            assert_eq!(request["type"], kind, "{request}");
-            request
+            loop {
+                let line = requests.next().unwrap().unwrap();
+                let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+                // The screen asks these by itself and can do without an answer.
+                if request["type"] != "status" && request["type"] != "debug" {
+                    assert_eq!(request["type"], kind, "{request}");
+                    return request;
+                }
+            }
         };
         let mut events = File::options().write(true).open(&pipes[1]).unwrap();
         let mut send =
@@ -231,7 +240,7 @@ fn losing_the_terminal_exits_even_without_a_hangup_signal() {
     let root = tempfile::tempdir().unwrap();
     let gateway = support::Gateway::new(vec![]);
     let (master, _slave, _, mut child) = launch(root.path(), &gateway);
-    reader(master)("terminal-test"); // Dropping the only master disconnects the terminal.
+    reader(master)(IDLE); // Dropping the only master disconnects the terminal.
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(status) = child.try_wait().unwrap() {
@@ -266,7 +275,7 @@ fn only_a_deliberate_choice_reaches_the_real_core_and_the_terminal_is_restored()
 
     let (mut master, slave, before, mut child) = launch(root.path(), &gateway);
     let mut until = reader(master.try_clone().unwrap());
-    until("terminal-test");
+    until(IDLE);
     master.write_all(b"First\r\t\r").unwrap();
     until("Permission for one irreversible action");
     until("Irreversible. Core knows no undo.");
@@ -276,14 +285,14 @@ fn only_a_deliberate_choice_reaches_the_real_core_and_the_terminal_is_restored()
     until("tab choose");
     master.write_all(b"\r").unwrap();
     until("First result");
-    until("terminal-test");
+    until(IDLE);
     assert!(!work.join("first.txt").exists());
     master.write_all(b"Second\r").unwrap();
     until("second.txt");
     until("tab choose");
     master.write_all(b"\t\r").unwrap();
     until("Second result");
-    until("terminal-test");
+    until(IDLE);
     assert_eq!(
         fs::read_to_string(work.join("second.txt")).unwrap(),
         "approved"
@@ -297,7 +306,7 @@ fn only_a_deliberate_choice_reaches_the_real_core_and_the_terminal_is_restored()
     master.write_all(b"private review pending\r").unwrap();
     until("Refusal reason received.");
     until("Third result");
-    until("terminal-test");
+    until(IDLE);
     assert!(!work.join("third.txt").exists());
     let requests = gateway.requests();
     assert_eq!(requests.len(), 6);
@@ -309,9 +318,6 @@ fn only_a_deliberate_choice_reaches_the_real_core_and_the_terminal_is_restored()
     assert!(child.wait().unwrap().success());
     assert_eq!(tcgetattr(&slave).unwrap().local_modes, before);
 }
-
-// The start screen of a new conversation, whose ID begins with its time.
-const FRESH: &str = "-- tokens   s1";
 
 /// `psyche` in `folder` with only the settings of the scripted gateway.
 fn start(
@@ -350,13 +356,13 @@ fn psyche_alone_starts_afresh_and_an_earlier_conversation_is_one_step_away() {
     let open = |args: &[&str]| start(root.path(), &work, &gateway, args);
 
     let (mut master, mut child, mut until) = open(&[]);
-    until(FRESH);
+    until(IDLE);
     master.write_all(b"Write a plum note\r").unwrap();
     // The write ran without a question on the way.
     until("Saved the plum note");
     assert_eq!(fs::read_to_string(work.join("plum.txt")).unwrap(), "ripe");
-    // The name returns once the turn has ended. Until then the command is refused.
-    until("tokens   s1");
+    // The hint returns once the turn has ended. Until then the command is refused.
+    until(IDLE);
     master.write_all(b"/exit\r").unwrap();
     until("\x1b[?1049l");
     until("Continue this conversation with: psyche resume s1");
@@ -366,22 +372,22 @@ fn psyche_alone_starts_afresh_and_an_earlier_conversation_is_one_step_away() {
     let (mut master, mut child, mut until) = open(&[]);
     until("P   S   Y   C   H   E");
     until("Write a plum note");
-    until(FRESH);
+    until(IDLE);
     master.write_all(b"Hello\r").unwrap();
     until("A quiet orchard");
-    until("tokens   s1");
+    until(IDLE);
     master.write_all(b"/new\r").unwrap();
     // Still the same process and the same screen.
     until("P   S   Y   C   H   E");
-    until(FRESH);
+    until(IDLE);
     assert!(child.try_wait().unwrap().is_none());
     // F2 is the older one of the two.
     master.write_all(b"\x1b[12~").unwrap();
     until("Saved the plum note");
-    until("tokens   s1");
+    until(IDLE);
     master.write_all(b"What does it say?\r").unwrap();
     until("The note says ripe");
-    until("tokens   s1");
+    until(IDLE);
     master.write_all(b"\x04").unwrap();
     until("\x1b[?1049l");
     assert!(child.wait().unwrap().success());
@@ -389,10 +395,10 @@ fn psyche_alone_starts_afresh_and_an_earlier_conversation_is_one_step_away() {
     // `resume` without a name continues the latest one in the full screen.
     let (mut master, mut child, mut until) = open(&["resume"]);
     until("The note says ripe");
-    until("tokens   s1");
+    until(IDLE);
     master.write_all(b"And now?\r").unwrap();
     until("Still ripe");
-    until("tokens   s1");
+    until(IDLE);
     master.write_all(b"\x04").unwrap();
     until("\x1b[?1049l");
     assert!(child.wait().unwrap().success());
@@ -418,26 +424,26 @@ fn a_copy_opens_and_a_busy_conversation_leaves_the_screen_usable() {
 
     let (mut first, mut holder, mut seen) = open(&["resume", "jam"]);
     seen("Seven plums");
-    seen("tokens   jam");
+    seen(IDLE);
     let (mut master, mut child, mut until) = open(&[]);
-    until(FRESH);
+    until(IDLE);
     master.write_all(b"/resume jam\r").unwrap();
     until("Cannot open jam: session is already open");
-    until(FRESH);
+    until(IDLE);
 
     first.write_all(b"/fork\r").unwrap();
     seen("This is a copy of jam");
-    seen("tokens   jam-fork");
+    seen(IDLE);
     first.write_all(b"One more\r").unwrap();
     seen("Eight plums");
-    seen("tokens   jam-fork");
+    seen(IDLE);
     first.write_all(b"\x04").unwrap();
     seen("\x1b[?1049l");
     assert!(holder.wait().unwrap().success());
     // The original is free now and never saw the message to its copy.
     master.write_all(b"/resume jam\r").unwrap();
     until("Seven plums");
-    until("tokens   jam");
+    until(IDLE);
     master.write_all(b"/history\r").unwrap();
     until("Messages");
     master.write_all(b"\x04").unwrap();
@@ -474,10 +480,10 @@ fn an_earlier_conversation_resumes_with_its_own_model_when_there_is_no_default()
         attach(command, &work, root.path(), &gateway.base_url());
     let mut until = reader(master.try_clone().unwrap());
     until("Seven plums");
-    until("tokens   jam");
+    until(IDLE);
     master.write_all(b"One more\r").unwrap();
     until("Eight plums");
-    until("tokens   jam");
+    until(IDLE);
     master.write_all(b"\x04").unwrap();
     until("\x1b[?1049l");
     assert!(child.wait().unwrap().success());
@@ -505,7 +511,7 @@ fn undo_by_exact_edit_preserves_surrounding_text_and_requires_approval() {
     ]);
     let (mut master, slave, before, mut child) = launch(root.path(), &gateway);
     let mut until = reader(master.try_clone().unwrap());
-    until("terminal-test");
+    until(IDLE);
     let path = root.path().join("work/notes.txt");
     let edited = "Title\nStatus: draft\nKeep this line.\n";
     let newer = "Title\nStatus: revised\nKeep this line.\n";
@@ -531,7 +537,7 @@ fn undo_by_exact_edit_preserves_surrounding_text_and_requires_approval() {
         }
         master.write_all(keys.as_bytes()).unwrap();
         until(result);
-        until("terminal-test");
+        until(IDLE);
         assert_eq!(fs::read_to_string(&path).unwrap(), expected);
     }
     assert!(
@@ -552,7 +558,7 @@ fn typing_stays_quick_and_loses_nothing_while_a_long_answer_streams() {
     let (program, core) = flooding_core(root.path(), typed.clone());
     let (mut master, _slave, _, mut child) = open_terminal(&program, root.path(), "");
     let mut until = reader(master.try_clone().unwrap());
-    until("flood-test");
+    until(IDLE);
     master.write_all(b"Start\r").unwrap();
     until("flood ");
 
@@ -579,13 +585,13 @@ fn typing_stays_quick_and_loses_nothing_while_a_long_answer_streams() {
     until("Waiting..."); // Enter also went through before the stream ended.
     typed.store(true, Ordering::Relaxed);
     until("Stream over");
-    until("flood-test");
+    until(IDLE);
     master.write_all(b"\x04").unwrap();
     until("\x1b[?1049l");
     assert!(child.wait().unwrap().success());
     let sent = core.join().unwrap();
     assert_eq!(sent["text"], format!("{words}{burst}"));
-    assert_eq!(sent["when"], "follow");
+    assert_eq!(sent["when"], "interrupt");
 }
 
 #[test]
@@ -611,7 +617,7 @@ fn colors_are_on_by_default_and_no_color_turns_every_style_off() {
                 Ok(n) => output.extend_from_slice(&buffer[..n]),
                 Err(_) => thread::sleep(Duration::from_millis(5)),
             }
-            if !left && output.windows(13).any(|w| w == b"terminal-test") {
+            if !left && output.windows(8).any(|w| w == b"commands") {
                 master.write_all(b"\x04").unwrap();
                 left = true;
             }
@@ -624,6 +630,10 @@ fn colors_are_on_by_default_and_no_color_turns_every_style_off() {
         let bracket = "\x1b[48;2;32;38;47m\x1b[38;2;143;176;220m( ";
         let output = String::from_utf8(output).unwrap();
         assert_eq!(output.contains(bracket), !no_color);
+        // The shell must not get the mouse back in a captured state.
+        let last = |text: &str| output.rfind(text).unwrap();
+        assert!(last("\x1b[?1000h") < last("\x1b[?1000l"));
+        assert!(last("\x1b[?1000l") < last("\x1b[?1049l"));
     }
 }
 
@@ -638,10 +648,10 @@ fn every_resize_repaints_the_whole_screen_and_keeps_unsent_text() {
     assert!(git.unwrap().success());
     let (mut master, slave, _, mut child) = launch(root.path(), &gateway);
     let mut until = reader(master.try_clone().unwrap());
-    until("terminal-test");
+    until(IDLE);
     master.write_all(b"Start\r").unwrap();
     until("Only result");
-    until("terminal-test");
+    until(IDLE);
     // Decomposed Hangul must come back as the same two syllables.
     let draft = "\u{1112}\u{1161}\u{11ab}\u{ae00}";
     master.write_all(draft.as_bytes()).unwrap();
@@ -655,12 +665,12 @@ fn every_resize_repaints_the_whole_screen_and_keeps_unsent_text() {
         )
         .unwrap();
         until("\x1b[2J");
-        if columns >= 160 {
-            until("\u{2502}  Changed files"); // The side panel starts on the first row.
+        if columns >= 140 {
+            until("\u{2502}  Session"); // The board starts on the first row.
         }
         until("Only result");
         until(&format!("( {draft}"));
-        until("terminal-test");
+        until(IDLE);
     }
     // Two backspaces remove both syllables and leave an empty field.
     master.write_all(b"\x7f\x7f").unwrap();

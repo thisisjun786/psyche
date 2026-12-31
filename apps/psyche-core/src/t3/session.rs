@@ -411,6 +411,8 @@ mod tests {
                 run: Some("1".into()),
                 model: None,
                 effort: None,
+                window: None,
+                tally: None,
             });
             s.turn = Some(Turn {
                 id: json!(7),

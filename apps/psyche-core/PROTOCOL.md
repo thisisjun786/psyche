@@ -89,6 +89,7 @@ each request. The runtime supplies `run`, `message` and `permission` identifiers
 {"type":"map","id":29,"action":"check"}
 {"type":"map","id":30,"action":{"brief":{"card":"berths/waiting-list"}}}
 {"type":"map","id":31,"action":{"record":{"entry":"decision.json","aligned":true}}}
+{"type":"debug","id":34}
 ```
 
 `Prompt` starts work while idle. `TakeBack` retracts only unsent input.
@@ -168,6 +169,21 @@ model. With `effort` alone it keeps the model. `default` returns the choice to
 the model. Core refuses a setting that the connection is known not to accept.
 `status` and `model_changed` name the model and effort of the next request, and
 leave `effort` out while the model decides. A fork retains account affinity.
+
+`window` is the number of tokens that model can hold, and is absent when Core does
+not know it. The `tally` in `status` totals this session's own calls up to the
+`usage` with the sequence `through`. Add later `usage` events that have no
+`parent` and are not `rejected`. `context` is the size of the conversation after
+the latest call. The share of input that came from the cache is
+`read / (read + plain)`.
+
+`Debug` returns what the background engines are doing, without reading the
+conversation. An engine that is off is absent. `state` is `running`, `idle`,
+`waiting` when the engine will try again, or `stopped` when it starts no more
+work in this process. `reason` says why it waits or stopped. `done` counts finished
+steps since the process opened. `pending` counts turns that Moirai has not
+caught up with. `latest` is the engine's latest model call. `Status` and `Debug`
+leave an open `forget_question` standing.
 
 `Shorten` replaces the conversation with the given `words`. `Compact` has the
 model write that summary instead, with `focus` as a hint. It takes effect when
@@ -251,6 +267,11 @@ endings. `Prompt` and `Words` get `accepted` with the request `id`. Multiple
 requests can refer to one run. Join text chunks without adding spaces.
 Match concurrent tool starts and ends by `call`. Each `tool_ended` names
 the `tool` even when policy blocks it before `tool_started`.
+`placed` names a message that arrived during the run and that the next model
+request now carries. Until then it waits. `child_started` and `child_ended`
+frame each delegated worker, matched by `call` with the tool call that asked for
+it. `child_activity` names the tool the worker is using, or none while it
+thinks. It is not stored, so `Replay` leaves it out.
 The stream never shows raw tool progress. The journal stores
 the full final result unchanged with
 the bounds of the view sent to the model. The model gets at most 48 KiB of one
@@ -297,6 +318,13 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"tool_ended","seq":24,"run":"r1","call":"c2","tool":"write","outcome":"blocked"}
 {"type":"retrying","run":"r1","after_ms":500,"reason":"unavailable"}
 {"type":"status","id":7,"run":"r1","model":"example","effort":"high"}
+{"type":"status","id":7,"run":null,"model":"example","window":200000,"tally":{"through":26,"context":16100,"plain":2300,"read":13700,"written":0,"output":410}}
+{"type":"placed","seq":28,"run":"r1","message":"m2"}
+{"type":"child_started","seq":29,"run":"r1","call":"c5","name":"counter","task":"Count the jars"}
+{"type":"child_activity","run":"r1","call":"c5","tool":"read"}
+{"type":"child_activity","run":"r1","call":"c5"}
+{"type":"child_ended","seq":33,"run":"r1","call":"c5","name":"counter","outcome":"done"}
+{"type":"debug","id":34,"moirai":{"state":"running","model":"example","done":3,"pending":1,"latest":{"model":"example","step":"Reading a turn for memories","ended_ms":1700000000400,"input":900,"output":40}},"pieria":{"rules":2,"proposed":1},"cradle":{"state":"waiting","reason":"The model is unavailable.","model":"example","done":0}}
 {"type":"history","id":8,"messages":[{"seq":2,"role":"user","text":"Read the guide."}]}
 {"type":"forget_question","id":12,"matches":[2,8],"proposed":8}
 {"type":"forget_cancelled","id":13}
@@ -305,7 +333,7 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"still_running","id":5,"run":"r1","calls":["c3"]}
 {"type":"replayed","id":11}
 {"type":"model_changed","id":12,"model":"example"}
-{"type":"model_changed","id":32,"model":"example","effort":"high"}
+{"type":"model_changed","id":32,"model":"example","effort":"high","window":200000}
 {"type":"compact_planned","id":33}
 {"type":"closed","id":10}
 {"type":"mode","id":24,"mode":"plan"}

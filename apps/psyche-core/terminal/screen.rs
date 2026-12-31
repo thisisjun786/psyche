@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::{
+    activity::pulse,
     commands::{self, Choices, Known},
     editor::Editor,
     files::Files,
     menu::Menu,
+    panel,
     session::{Next, Reply, Session},
     sessions::{self, Recent},
     style::{Ink, Line, Theme, keys},
@@ -15,12 +17,18 @@ use crossterm::{
     queue,
     terminal::{Clear, ClearType},
 };
-use psys::protocol::Request;
+use psys::protocol::{Request, When};
 use std::io::{self, Write};
 
-const WIDE: usize = 160;
-/// The conversation's share of a window wide enough for the side panel.
+/// From this width the board stands beside the conversation.
+const WIDE: usize = 140;
+/// The most the conversation takes beside the board, and the least the board needs.
 const CONVERSATION: usize = 108;
+const BOARD: usize = 42;
+/// Rows that one notch of the mouse wheel moves.
+const NOTCH: usize = 3;
+/// Waiting messages shown above the composer.
+const TRAY: usize = 3;
 const LARGE: &[&str] = &[
     "⠀⠀⢀⣤⣶⣾⣿⣿⠿⠷⠶⢄⡀⠀⠀⠀⠀⢀⡠⠶⠾⠿⣿⣿⣷⣶⣤⡀⠀⠀",
     "⠀⣴⣿⣿⡿⠛⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠛⢿⣿⣿⣦⠀",
@@ -56,6 +64,11 @@ pub struct Screen {
     pub folder: String,
     pub recent: Vec<Recent>,
     pub in_files: bool,
+    /// Show what the background engines do.
+    pub debug: bool,
+    /// Rows of the board above its first visible one.
+    pub board_scroll: usize,
+    pub regions: Regions,
     pub menu: Menu,
     /// Work for the core's offline commands, taken by the main loop.
     pub job: Option<Job>,
@@ -78,6 +91,16 @@ pub enum Job {
 pub enum Finished {
     Sessions(Result<Vec<Recent>, String>, bool),
     Cache(Result<Vec<Entry>, String>),
+}
+
+/// Where the last frame put what the wheel can move.
+#[derive(Clone, Copy, Default)]
+pub struct Regions {
+    /// The conversation: this many rows from the top, this many columns wide.
+    rows: usize,
+    split: usize,
+    /// The board has the columns after `split` in this many rows.
+    board: usize,
 }
 
 /// What became of a line.
@@ -162,68 +185,83 @@ impl Screen {
         self.session.log.empty() && self.session.run.is_none()
     }
 
-    /// Whether the changed files stand beside the conversation. Without Git there
-    /// is nothing to list, so the conversation keeps the whole window.
-    fn panel(&self, cols: usize) -> bool {
-        cols >= WIDE && !self.opening() && self.files.available()
+    /// Whether the board stands beside the conversation.
+    fn wide(&self, cols: usize) -> bool {
+        cols >= WIDE && !self.opening()
+    }
+
+    /// The model with its settings and use, each part after a dot.
+    fn facts(&self) -> Vec<Line> {
+        let s = &self.session;
+        let muted = |text: String| Line::new(Ink::Muted, text);
+        let mut facts = Vec::new();
+        if let Some(model) = &s.model {
+            let effort = s.effort.as_deref().filter(|effort| *effort != "default");
+            facts.push(muted(match effort {
+                Some(effort) => format!("{model} {effort}"),
+                None => model.clone(),
+            }));
+        }
+        facts.extend(panel::context(&s.tally, s.window).map(muted));
+        facts.extend(panel::cache(&s.tally).map(muted));
+        facts
     }
 
     fn status(&self, cols: usize) -> Line {
         let s = &self.session;
-        let mut state = Line::default();
+        let agents = s.workers.iter().filter(|worker| worker.running()).count();
+        let mut badges = Vec::new();
         if s.planning {
-            state.push(Ink::Mark, "PLAN  ");
+            badges.push(Line::new(Ink::Mark, "PLAN"));
         }
-        if s.stopping.is_some() {
-            state.push(Ink::Waiting, "Stopping...");
+        if agents > 0 {
+            badges.push(Line::new(Ink::Accent, format!("agents {agents}")));
+        }
+        // What the person can do now stands at the end.
+        let hint = if s.stopping.is_some() {
+            Line::new(Ink::Waiting, "Stopping...")
         } else if s.waiting() {
-            state.push(Ink::Waiting, "Waiting...");
+            Line::new(Ink::Waiting, "Waiting...")
         } else if s.run.is_some() {
-            state.push(Ink::Accent, "Working  ");
-            state.append(&keys(&[("ctrl+c", "stop")], usize::MAX));
+            keys(&[("ctrl+c", "stop")], usize::MAX)
         } else {
-            state.append(&Line::new(Ink::Muted, &s.name).clip(cols / 2));
+            keys(&[("/", "commands")], usize::MAX)
+        };
+        let join = |parts: &[Line]| Line::joined(parts, " \u{b7} ");
+        let room = cols.saturating_sub(hint.width() + 4);
+        let mut path = Line::new(Ink::Muted, &self.folder);
+        if let Some(branch) = self.files.branch() {
+            path.push(Ink::Muted, &format!(" ({branch})"));
         }
-        let usage = if s.usage.is_empty() {
-            "model pending  -- tokens"
-        } else {
-            &s.usage
-        };
-        let join = |a: &Line, b: &Line| {
-            let mut line = a.clone();
-            line.push(Ink::Muted, "   ");
-            line.append(b);
-            line
-        };
-        // The state and stop hint matter most. In a narrow window the command
-        // hint goes first, then the path shrinks, then Git and usage give way.
-        let mut info = state;
-        let fits = |part: &Line, info: &Line| part.width() + info.width() + 3 <= cols;
-        for part in [
-            Line::new(Ink::Muted, usage),
-            self.files.summary().clip(cols / 3),
-        ] {
-            if fits(&part, &info) {
-                info = join(&part, &info);
+        // In a narrow window the numbers go first, then the path shrinks. A few
+        // cells of a path say nothing.
+        let mut facts = self.facts();
+        let info = loop {
+            let rest = join(&[&facts[..], &badges[..]].concat());
+            if path.is_empty() && rest.width() <= room {
+                break rest;
             }
+            let least = path.width().min(if facts.is_empty() { 12 } else { 24 });
+            let free = room.saturating_sub(rest.width() + if rest.is_empty() { 0 } else { 3 });
+            if !path.is_empty() && free >= least {
+                break join(&[path.clip(free), rest]);
+            }
+            if facts.pop().is_none() {
+                break rest;
+            }
+        };
+        let mut line = info.clip(room);
+        if !line.is_empty() {
+            line.push(Ink::Muted, "    ");
         }
-        let room = cols.saturating_sub(info.width() + 3);
-        let path = Line::new(Ink::Muted, &self.folder);
-        // A few cells of a path say nothing.
-        if !path.is_empty() && room >= path.width().min(12) {
-            info = join(&path.clip(room), &info);
-        }
-        let commands = keys(&[("/", "commands")], usize::MAX);
-        if s.run.is_none() && fits(&commands, &info) {
-            info = join(&info, &commands);
-        }
-        info.clip(cols)
+        line.append(&hint);
+        line.clip(cols)
     }
 
     /// Shown while the composer is empty.
     fn placeholder(&self) -> &'static str {
         if self.session.run.is_some() {
-            "Add a follow-up"
+            "Enter to steer \u{b7} /follow to queue"
         } else if self.opening() {
             "What should we work on?"
         } else {
@@ -231,10 +269,75 @@ impl Screen {
         }
     }
 
+    /// One line about the work that goes on. It is gone once the answer is there.
+    fn live(&self, cols: usize) -> Option<Line> {
+        let s = &self.session;
+        let work = s.work.as_ref()?;
+        let agents = s.workers.iter().filter(|worker| worker.running()).count();
+        let doing = match agents {
+            0 => work.phrase(s.now),
+            1 => "Working with 1 agent".into(),
+            n => format!("Working with {n} agents"),
+        };
+        let mut line = pulse(s.now);
+        line.push(Ink::Text, &doing);
+        line.push(Ink::Muted, &format!(" \u{b7} {}", work.elapsed(s.now)));
+        Some(line.clip(cols))
+    }
+
+    /// Messages that wait for the end of the work, the next one first.
+    fn tray(&self, cols: usize) -> Vec<Line> {
+        const LABEL: &str = "Queued: ";
+        let queued = &self.session.queued;
+        let mut rows: Vec<_> = queued
+            .iter()
+            .take(TRAY)
+            .enumerate()
+            .map(|(n, queued)| {
+                let label = if n == 0 { LABEL } else { "        " };
+                let text = queued.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                Line::new(Ink::Muted, label).with(Ink::Text, text)
+            })
+            .collect();
+        if let (Some(last), Some(more @ 1..)) = (rows.last_mut(), queued.len().checked_sub(TRAY)) {
+            *last = last.clip(cols.saturating_sub(12));
+            last.push(Ink::Muted, &format!("  +{more} more"));
+        }
+        rows.iter().map(|row| row.clip(cols)).collect()
+    }
+
+    /// What stands between the conversation and the composer, in at most `room`
+    /// rows. The engines give way first, then the workers.
+    fn above_composer(&self, cols: usize, room: usize, wide: bool) -> Vec<Line> {
+        let mut rows = Vec::new();
+        rows.extend(self.live(cols));
+        let tray = self.tray(cols);
+        if !wide {
+            let mut free = room.saturating_sub(rows.len() + tray.len());
+            if let Some(workers) = panel::workers(&self.session, cols).filter(|_| free > 0) {
+                rows.push(workers);
+                free -= 1;
+            }
+            let engines = if self.debug {
+                panel::brief(&self.session, cols)
+            } else {
+                vec![]
+            };
+            if engines.len() <= free {
+                rows.extend(engines);
+            }
+        }
+        rows.extend(tray);
+        // The newest rows stand closest to the composer.
+        rows.drain(..rows.len().saturating_sub(room));
+        rows
+    }
+
     /// Put the conversation in the rows above `bottom`.
     fn conversation(&mut self, frame: &mut Frame, bottom: usize) {
         let room = frame.split.saturating_sub(MARGIN * 2);
         let view = self.session.log.view(room, bottom);
+        self.regions.rows = bottom;
         for (row, line) in frame.rows.iter_mut().zip(view) {
             if line.tint {
                 row.left = line.band(frame.split);
@@ -245,16 +348,56 @@ impl Screen {
         }
     }
 
-    /// Put the changed files beside the conversation in the rows above `bottom`.
-    fn side_panel(&self, frame: &mut Frame, cols: usize, bottom: usize) {
+    /// Put the board, or the files it lists, beside the conversation in the rows
+    /// above `bottom`.
+    fn side_panel(&mut self, frame: &mut Frame, cols: usize, bottom: usize) {
         let rail = Line::new(Ink::Muted, "\u{2502}  ");
         let focus = Line::new(Ink::Accent, "\u{276f}  ");
-        let room = cols - frame.split - rail.width();
-        let mut side = self.files.rows(room, bottom).into_iter();
+        let room = cols.saturating_sub(frame.split + rail.width());
+        let side = if self.in_files {
+            self.files.rows(room, bottom)
+        } else {
+            let mut board =
+                panel::board(&self.session, &self.folder, &self.files, self.debug, room);
+            self.board_scroll = self.board_scroll.min(board.len().saturating_sub(bottom));
+            board.drain(..self.board_scroll);
+            board
+        };
+        let mut side = side.into_iter();
         for (n, row) in frame.rows.iter_mut().take(bottom).enumerate() {
             let focused = self.in_files && n == 0;
             row.right = if focused { &focus } else { &rail }.clone();
             row.right.append(&side.next().unwrap_or_default());
+        }
+        self.regions.board = bottom;
+    }
+
+    /// Move only what is under the pointer.
+    pub fn wheel(&mut self, column: usize, row: usize, up: bool) {
+        let Regions { rows, split, board } = self.regions;
+        let by = |at: usize, back: bool| {
+            if back {
+                at.saturating_sub(NOTCH)
+            } else {
+                at.saturating_add(NOTCH)
+            }
+        };
+        if column >= split {
+            if row >= board {
+            } else if self.in_files {
+                let rows = NOTCH as isize;
+                self.files.scroll(if up { -rows } else { rows });
+            } else {
+                self.board_scroll = by(self.board_scroll, up);
+            }
+        } else if row < rows {
+            self.session.log.scroll = by(self.session.log.scroll, !up);
+        } else if self.session.question().is_some() {
+            // Reading the whole question comes before any answer.
+            let key = if up { KeyCode::Up } else { KeyCode::Down };
+            for _ in 0..NOTCH {
+                self.session.answer(key);
+            }
         }
     }
 
@@ -265,7 +408,11 @@ impl Screen {
         };
         frame.rows.resize_with(height, Row::default);
         let opening = self.opening();
-        let panel = self.panel(cols);
+        let wide = self.wide(cols);
+        self.regions = Regions {
+            split: cols,
+            ..Regions::default()
+        };
         if let Some(question) = self.session.question() {
             let asked = question.rows(cols, height);
             let bottom = height.saturating_sub(asked.len());
@@ -274,8 +421,9 @@ impl Screen {
                 row.left = line;
             }
             // The rows above keep their width, so nothing rewraps after the answer.
-            if panel {
-                frame.split = CONVERSATION;
+            if wide {
+                frame.split = CONVERSATION.min(cols - BOARD);
+                self.regions.split = frame.split;
                 self.side_panel(&mut frame, cols, bottom);
             }
             self.conversation(&mut frame, bottom);
@@ -287,10 +435,13 @@ impl Screen {
             }
             return frame;
         }
-        if !panel {
+        if !wide || !self.files.available() {
             self.in_files = false;
         }
-        frame.split = if panel { CONVERSATION } else { cols };
+        if wide {
+            frame.split = CONVERSATION.min(cols - BOARD);
+        }
+        self.regions.split = frame.split;
         let area = if opening { cols.min(100) } else { frame.split };
         let x = (frame.split - area) / 2;
         let (rows, cursor, column) = self.editor.layout(area - 4);
@@ -346,9 +497,17 @@ impl Screen {
         };
         let start = if under { bottom } else { above - menu.len() };
         if !opening {
-            // One free row keeps the menu apart from the text.
-            let gap = usize::from(!menu.is_empty() && start > 0);
-            self.conversation(&mut frame, start - gap);
+            // The conversation keeps at least half of what is left.
+            let room = frame.split.saturating_sub(MARGIN * 2);
+            let extras = self.above_composer(room, start / 2, wide);
+            // One free row keeps them, or the menu, apart from the text.
+            let gap = usize::from(!(menu.is_empty() && extras.is_empty()) && start > extras.len());
+            let end = start - extras.len();
+            for (row, line) in frame.rows[end..].iter_mut().zip(extras) {
+                row.x = MARGIN;
+                row.left = line;
+            }
+            self.conversation(&mut frame, end - gap);
         } else if !menu.is_empty() {
             // Never show half a logo or half a list of sessions beside it.
             let covered = if under { bottom..height - 1 } else { 0..above };
@@ -377,7 +536,7 @@ impl Screen {
         if !self.in_files {
             frame.cursor = Some((x + 2 + column, bottom - count + cursor - first));
         }
-        if panel {
+        if wide {
             self.side_panel(&mut frame, cols, height);
         }
         frame
@@ -544,7 +703,7 @@ impl Screen {
     /// as a message, so the next Enter sends it.
     fn doubt(&mut self, text: &str, why: String) -> Outcome {
         if self.unsure.take().as_deref() == Some(text) {
-            return self.session.submit(text, false).into();
+            return self.session.submit(text, When::Interrupt).into();
         }
         self.unsure = Some(text.into());
         self.notice(format!("{why} Press Enter again to send it as a message."))
@@ -571,13 +730,13 @@ impl Screen {
                 format!("Unknown command {word}. Type / to choose one, or /help to list them."),
             ),
             // A path or a sentence that happens to start with a slash.
-            _ => self.session.submit(text, false).into(),
+            _ => self.session.submit(text, When::Interrupt).into(),
         }
     }
 
     fn line(&mut self, text: &str) -> Outcome {
         if !text.starts_with('/') {
-            return self.session.submit(text, false).into();
+            return self.session.submit(text, When::Interrupt).into();
         }
         let (word, args) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
         let args = args.trim();
@@ -626,8 +785,18 @@ impl Screen {
                 self.session.log.sheet(commands::help());
                 Outcome::Done
             }
-            "/interrupt" => self.session.submit(args, true).into(),
-            "/follow" => self.session.submit(args, false).into(),
+            "/debug" => {
+                self.debug = match args {
+                    "" => !self.debug,
+                    "on" => true,
+                    "off" => false,
+                    _ => return self.notice("Use /debug, /debug on or /debug off."),
+                };
+                self.board_scroll = 0;
+                Outcome::Done
+            }
+            "/interrupt" => self.session.submit(args, When::Interrupt).into(),
+            "/follow" => self.session.submit(args, When::Follow).into(),
             name => {
                 let show = match name {
                     "/status" => Some(Reply::Status),
@@ -679,7 +848,10 @@ impl Screen {
             return request;
         }
         let page = height.saturating_sub(3).max(1);
-        if self.panel(cols) && (self.in_files || matches!(key.code, Up | Down | Tab)) {
+        if self.wide(cols)
+            && self.files.available()
+            && (self.in_files || matches!(key.code, Up | Down | Tab))
+        {
             match key.code {
                 Tab | Esc if self.in_files => self.in_files = false,
                 Up | Down | Tab => {
@@ -791,7 +963,7 @@ mod tests {
         assert!(!screen.status(120).text().contains("PLAN"));
         let mode = |mode| Event::Mode { id: 1, mode };
         screen.session.receive(mode(WorkMode::Plan)).unwrap();
-        assert!(screen.status(120).text().contains("PLAN  current"));
+        assert!(screen.status(120).text().contains("PLAN    / commands"));
         assert!(matches!(
             enter(&mut screen, "/plan off"),
             Some(Request::SetMode {
@@ -870,7 +1042,7 @@ mod tests {
             assert!(frame.rows.iter().any(|line| line.left == text));
         }
         // The status keeps the last row, away from the centered block.
-        assert!(frame.rows[35].left.text().contains("model pending"));
+        assert!(frame.rows[35].left.text().contains("Waiting..."));
         assert_eq!(
             frame
                 .rows
@@ -883,8 +1055,8 @@ mod tests {
         for cols in 120..=165 {
             let frame = screen.frame(cols, 14);
             assert_eq!(frame.rows[0].left, "First");
-            assert_eq!(frame.split, if cols >= 160 { 108 } else { cols });
-            assert_eq!(frame.rows[0].right.is_empty(), cols < 160);
+            assert_eq!(frame.split, split_at(cols));
+            assert_eq!(frame.rows[0].right.is_empty(), cols < 140);
             assert!(frame.rows[12].left.tint);
             assert_eq!(frame.cursor, Some((2, 12)));
         }
@@ -1056,6 +1228,14 @@ mod tests {
         }
     }
 
+    fn split_at(cols: usize) -> usize {
+        if cols >= 140 {
+            108.min(cols - 42)
+        } else {
+            cols
+        }
+    }
+
     const WIDTHS: [usize; 7] = [80, 120, 121, 140, 159, 160, 200];
 
     /// The cells a terminal would show, so a misplaced wide character fails here.
@@ -1096,11 +1276,12 @@ mod tests {
                 ..Screen::default()
             };
             screen.session.name = "job".into();
-            screen.session.usage = "model  42 tokens".into();
+            screen.session.model = Some("model".into());
+            screen.session.tally.context = 42;
             screen.session.log.notice("\u{d55c}\u{ae00} e\u{301} 👩🏽‍💻");
             screen.editor.insert("\u{d55c}a");
-            let panel = cols >= 160;
-            let split = if panel { 108 } else { cols };
+            let panel = cols >= 140;
+            let split = split_at(cols);
             let pad = |text: &str| format!("{text}{}", " ".repeat(split - width(text)));
             let field = " ".repeat(split - 7);
             let mut expected = [
@@ -1109,7 +1290,7 @@ mod tests {
                 pad(""),
                 pad(""),
                 format!("( \u{d55c}a{field} )"),
-                pad("  /work   main  2 changed   model  42 tokens   job   / commands"),
+                pad("  /work (main) \u{b7} model \u{b7} ctx 42    / commands"),
             ];
             if panel {
                 let side = [
@@ -1144,31 +1325,274 @@ mod tests {
     }
 
     #[test]
-    fn a_wide_window_without_git_belongs_to_the_conversation() {
+    fn the_board_stands_beside_every_conversation_and_lists_files_only_with_git() {
         let dir = tempfile::tempdir().unwrap();
         let mut screen = Screen {
             files: Files::scan(dir.path()),
-            ..Screen::default()
+            folder: "~".into(),
+            ..ready()
         };
         screen.session.log.notice("word ".repeat(60));
         for key in [KeyCode::Tab, KeyCode::Down] {
-            assert!(screen.key(key.into(), 200, 8).is_none());
+            assert!(screen.key(key.into(), 200, 30).is_none());
+            screen.frame(200, 30);
             assert!(!screen.in_files);
         }
-        let frame = screen.frame(200, 8);
-        assert_eq!(frame.split, 200);
-        assert!(frame.rows.iter().all(|row| row.right.is_empty()));
-        assert!(frame.rows.iter().any(|row| row.left.width() > 180));
-        assert!(frame.cursor.is_some());
-        // The panel comes with a repository, and focus leaves with it.
+        let board = shown(&mut screen, 200, 30);
+        for text in ["Session", "Folder   ~", "Agents", "Main  idle"] {
+            assert!(board.contains(text), "{text}: {board}");
+        }
+        for text in ["Branch", "Changes", "Git", "tab"] {
+            assert!(!board.contains(text), "{text}: {board}");
+        }
+        assert!(!shown(&mut screen, 139, 30).contains("Agents"));
+        // The files come with a repository, and focus leaves with them.
         changed_files(dir.path());
         screen.files.refresh(Files::scan(dir.path()));
-        screen.key(KeyCode::Tab.into(), 200, 8);
+        let board = shown(&mut screen, 200, 30);
+        for text in ["Branch   main", "Changes  2 files", "?? a.rs", "tab review"] {
+            assert!(board.contains(text), "{text}: {board}");
+        }
+        screen.key(KeyCode::Tab.into(), 200, 30);
         assert!(screen.in_files);
-        assert_eq!(screen.frame(200, 8).split, 108);
+        assert!(shown(&mut screen, 200, 30).contains("Changed files"));
         screen.files.refresh(Files::default());
-        assert_eq!(screen.frame(200, 8).split, 200);
+        assert!(shown(&mut screen, 200, 30).contains("Agents"));
         assert!(!screen.in_files);
+    }
+
+    fn tell(screen: &mut Screen, event: serde_json::Value) {
+        let event = serde_json::from_value(event).unwrap();
+        screen.session.receive(event).unwrap();
+    }
+
+    /// A run with two workers, one of them done.
+    fn busy() -> Screen {
+        use serde_json::json;
+        let mut screen = ready();
+        let ask = enter(&mut screen, "Map the crates").unwrap();
+        for event in [
+            json!({"type":"accepted","id":ask.id(),"run":"r","message":"1"}),
+            json!({"type":"tool_started","seq":3,"run":"r","call":"a","tool":"delegate"}),
+            json!({"type":"child_started","seq":3,"run":"r","call":"a","name":"mapper","task":"Map storage"}),
+            json!({"type":"tool_started","seq":4,"run":"r","call":"b","tool":"delegate"}),
+            json!({"type":"child_started","seq":4,"run":"r","call":"b","name":"tester","task":"Run tests"}),
+            json!({"type":"child_activity","run":"r","call":"b","tool":"shell"}),
+        ] {
+            tell(&mut screen, event);
+        }
+        screen.session.now = std::time::Duration::from_secs(18);
+        screen
+    }
+
+    #[test]
+    fn one_line_tells_what_a_run_does_and_leaves_with_the_answer() {
+        use serde_json::json;
+        let mut screen = busy();
+        let wide = shown(&mut screen, 160, 40);
+        for text in [
+            "Working with 2 agents \u{b7} 18s",
+            "Main  Waiting for agents",
+            "mapper  Thinking",
+            "Map storage",
+            "tester  Running command",
+            "agents 2",
+            "ctrl+c stop",
+            "Enter to steer \u{b7} /follow to queue",
+        ] {
+            assert!(wide.contains(text), "{text}: {wide}");
+        }
+        let narrow = shown(&mut screen, 90, 28);
+        assert!(narrow.contains("mapper thinking   \u{25cf} tester running command"));
+        tell(
+            &mut screen,
+            json!({"type":"child_ended","seq":5,"run":"r","call":"b","name":"tester","outcome":"failed"}),
+        );
+        assert!(shown(&mut screen, 90, 28).contains("Working with 1 agent \u{b7}"));
+        assert!(shown(&mut screen, 160, 40).contains("\u{2715} tester  failed"));
+        // A tool that fails is the model's business. It is no news here.
+        tell(
+            &mut screen,
+            json!({"type":"tool_ended","seq":6,"run":"r","call":"c","tool":"shell","outcome":"failed"}),
+        );
+        assert!(!shown(&mut screen, 90, 28).contains("shell"));
+        tell(
+            &mut screen,
+            json!({"type":"done","seq":9,"run":"r","answer":"Mapped."}),
+        );
+        for (cols, height) in [(90, 28), (160, 40)] {
+            let done = shown(&mut screen, cols, height);
+            assert!(done.contains("Mapped.") && done.contains("/ commands"));
+            assert!(!done.contains("18s \u{b7}") && !done.contains("Working with"));
+        }
+        assert!(!shown(&mut screen, 90, 28).contains("mapper"));
+    }
+
+    #[test]
+    fn enter_steers_and_follow_waits_in_the_tray_until_its_turn() {
+        use serde_json::json;
+        let mut screen = busy();
+        let steer = enter(&mut screen, "Skip the tests").unwrap();
+        assert!(matches!(
+            &steer,
+            Request::Words {
+                when: When::Interrupt,
+                ..
+            }
+        ));
+        tell(
+            &mut screen,
+            json!({"type":"accepted","id":steer.id(),"run":"r","message":"7"}),
+        );
+        assert!(shown(&mut screen, 90, 28).contains("steer  Skip the tests   steering\u{2026}"));
+        for (n, text) in ["Then sum up", "Then push", "Then rest", "Then wake"]
+            .into_iter()
+            .enumerate()
+        {
+            let follow = enter(&mut screen, &format!("/follow {text}")).unwrap();
+            assert!(matches!(
+                &follow,
+                Request::Words {
+                    when: When::Follow,
+                    ..
+                }
+            ));
+            tell(
+                &mut screen,
+                json!({"type":"accepted","id":follow.id(),"run":"r","message":(8 + n).to_string()}),
+            );
+        }
+        let tray = shown(&mut screen, 90, 28);
+        assert!(tray.contains("Queued: Then sum up") && tray.contains("Then rest  +1 more"));
+        assert!(!tray.contains("( Then"));
+        tell(
+            &mut screen,
+            json!({"type":"placed","seq":20,"run":"r","message":"7"}),
+        );
+        tell(
+            &mut screen,
+            json!({"type":"text","run":"r","text":"First answer"}),
+        );
+        tell(
+            &mut screen,
+            json!({"type":"placed","seq":30,"run":"r","message":"8"}),
+        );
+        tell(
+            &mut screen,
+            json!({"type":"text","run":"r","text":"Second"}),
+        );
+        let after = shown(&mut screen, 90, 28);
+        assert!(!after.contains("steering"));
+        let at = |text: &str| {
+            after
+                .find(text)
+                .unwrap_or_else(|| panic!("{text}: {after}"))
+        };
+        assert!(at("Skip the tests") < at("First answer"));
+        assert!(at("First answer") < at("( Then sum up"));
+        assert!(at("( Then sum up") < at("Second"));
+        assert!(at("Second") < at("Queued: Then push"));
+        // What the run never read is said, not lost.
+        tell(&mut screen, json!({"type":"stopped","seq":40,"run":"r"}));
+        let stopped = shown(&mut screen, 90, 28);
+        assert!(stopped.contains("Not sent, the work ended first: Then push"));
+        assert!(!stopped.contains("Queued:"));
+    }
+
+    #[test]
+    fn debug_shows_three_engines_and_gives_way_in_a_short_window() {
+        use serde_json::json;
+        let mut screen = busy();
+        for text in ["/debug on", "/debug"] {
+            assert!(enter(&mut screen, text).is_none());
+        }
+        assert!(!screen.debug);
+        assert!(screen.session.upkeep(false).is_none());
+        enter(&mut screen, "/debug");
+        let look = screen.session.upkeep(true).unwrap();
+        assert!(matches!(look, Request::Debug { .. }));
+        // One look at a time, and only every few seconds.
+        assert!(screen.session.upkeep(true).is_none());
+        tell(
+            &mut screen,
+            json!({"type":"debug","id":look.id(),
+                "moirai":{"state":"running","model":"plum-mini","done":3,"pending":1,
+                    "latest":{"model":"plum-mini","step":"form","ended_ms":5,"input":12345,"output":340}},
+                "pieria":{"rules":2,"proposed":1,"correction":"Use commas","initiative":"open"}}),
+        );
+        assert!(screen.session.upkeep(true).is_none());
+        let wide = shown(&mut screen, 160, 40);
+        for text in [
+            "Engines",
+            "running",
+            "3 done, 1 pending",
+            "form, 12.3k in, 340 out",
+            "2 rules apply  1 to approve",
+            "last  Use commas",
+            "Cradle   off",
+        ] {
+            assert!(wide.contains(text), "{text}: {wide}");
+        }
+        for name in ["Icarus", "Larnax", "RIYA"] {
+            assert!(!wide.contains(name));
+        }
+        assert!(shown(&mut screen, 90, 28).contains("Moirai   \u{25cf} running \u{b7} 3 done"));
+        let short = shown(&mut screen, 90, 8);
+        assert!(short.contains("Working with 2 agents") && !short.contains("Moirai"));
+        enter(&mut screen, "/debug off");
+        assert!(!shown(&mut screen, 160, 40).contains("Moirai"));
+        assert!(!shown(&mut screen, 90, 28).contains("Moirai"));
+        // A core that cannot answer is asked again later, without a message.
+        screen.session.now += std::time::Duration::from_secs(3);
+        let look = screen.session.upkeep(true).unwrap();
+        tell(
+            &mut screen,
+            json!({"type":"error","id":look.id(),"run":null,"code":"invalid","cause":"Unknown"}),
+        );
+        assert!(!shown(&mut screen, 90, 28).contains("Unknown"));
+        screen.session.now += std::time::Duration::from_secs(3);
+        assert!(screen.session.upkeep(true).is_some());
+    }
+
+    #[test]
+    fn the_wheel_moves_only_what_is_under_the_pointer() {
+        let mut screen = busy();
+        for n in 0..60 {
+            screen.session.log.notice(format!("line {n}"));
+        }
+        let height = 12;
+        screen.frame(160, height);
+        screen.wheel(5, 2, true);
+        assert_eq!((screen.session.log.scroll, screen.board_scroll), (3, 0));
+        screen.wheel(130, 2, false);
+        assert_eq!((screen.session.log.scroll, screen.board_scroll), (3, 3));
+        // The end of the board is the end.
+        for _ in 0..20 {
+            screen.wheel(130, 11, false);
+            screen.frame(160, height);
+        }
+        assert!(screen.board_scroll < 10);
+        assert!(shown(&mut screen, 160, height).contains("Run tests"));
+        // The composer and the status have nothing to scroll.
+        for row in [10, 11] {
+            screen.wheel(5, row, true);
+        }
+        assert_eq!(screen.session.log.scroll, 3);
+        screen.wheel(5, 2, false);
+        screen.wheel(5, 2, false);
+        assert_eq!(screen.session.log.scroll, 0);
+    }
+
+    #[test]
+    fn the_wheel_reads_a_question_without_answering_it() {
+        let mut screen = reviewing();
+        let shown_at = |screen: &mut Screen| painted(&screen.frame(60, 12), 60);
+        shown_at(&mut screen);
+        for up in [false, false, true] {
+            screen.wheel(5, 11, up);
+            shown_at(&mut screen);
+        }
+        assert!(screen.session.question().is_some());
     }
 
     #[test]
@@ -1196,7 +1620,7 @@ mod tests {
                 let text = rows.join("\n").to_lowercase();
                 assert!(!text.contains("localix"));
                 assert!(!text.replace('\n', "").contains(char::is_control));
-                assert_eq!(frame.split, if cols >= 160 { 108 } else { cols });
+                assert_eq!(frame.split, split_at(cols));
                 let (x, y) = frame.cursor.unwrap();
                 assert!(frame.rows[y].left.tint && x < frame.split - 2);
                 for line in frame.rows.iter().filter(|line| line.left.tint) {
@@ -1207,33 +1631,45 @@ mod tests {
     }
 
     #[test]
-    fn the_status_keeps_the_state_and_stop_hint_when_space_is_short() {
+    fn the_status_keeps_its_hint_and_badges_when_space_is_short() {
         let mut screen = Screen {
             folder: "/a/long/project/path".repeat(4),
-            ..Screen::default()
+            ..ready()
         };
-        screen.session.name = "job".into();
-        screen.session.usage = "provider/a-long-model-name  1234567 tokens".into();
-        for cols in 20..=200 {
+        screen.session.planning = true;
+        screen.session.model = Some("provider/a-long-model-name".into());
+        screen.session.effort = Some("high".into());
+        screen.session.window = Some(200_000);
+        screen.session.tally.context = 16_000;
+        screen.session.tally.read = 86;
+        screen.session.tally.plain = 14;
+        for cols in 24..=200 {
+            let idle = screen.status(cols);
+            assert!(
+                idle.text().ends_with("PLAN    / commands"),
+                "{cols}: {idle:?}"
+            );
+            assert!(idle.width() <= cols);
             screen.session.run = Some("r".into());
-            let working = screen.status(cols);
-            assert!(
-                working.text().ends_with("Working  ctrl+c stop"),
-                "{cols}: {working:?}"
-            );
+            assert!(screen.status(cols).text().ends_with("PLAN    ctrl+c stop"));
             screen.session.stopping = Some(1);
-            assert!(
-                screen.status(cols).text().ends_with("Stopping..."),
-                "{cols}"
-            );
+            assert!(screen.status(cols).text().ends_with("Stopping..."));
             screen.session.run = None;
             screen.session.stopping = None;
-            let idle = screen.status(cols);
-            let state = idle.text().trim_end_matches("   / commands");
-            assert!(state.ends_with("job"), "{cols}");
         }
-        assert!(screen.status(80).text().contains("1234567 tokens"));
-        assert!(screen.status(120).text().contains("Git unavailable"));
+        screen.session.planning = false;
+        screen.folder = "~/dev/psyche".into();
+        assert_eq!(
+            screen.status(120).text(),
+            "~/dev/psyche \u{b7} provider/a-long-model-name high \u{b7} ctx 8% \u{b7} cache 86%    / commands"
+        );
+        let narrow = screen.status(60);
+        assert!(
+            narrow
+                .text()
+                .contains("~/dev/psyche \u{b7} provider/a-long")
+        );
+        assert!(!narrow.text().contains("cache"));
     }
 
     /// A screen whose core has greeted it.
@@ -1589,6 +2025,8 @@ mod tests {
             run: None,
             model: Some("plum-1".into()),
             effort: None,
+            window: Some(1000),
+            tally: None,
         };
         screen.session.receive(status(ask.id())).unwrap();
         let page = shown(&mut screen, 80, 24);
@@ -1613,6 +2051,7 @@ mod tests {
             id: 9,
             model: "plum-2".into(),
             effort: Some("high".into()),
+            window: None,
         };
         screen.session.receive(changed).unwrap();
         assert!(screen.status(100).text().contains("plum-2"));

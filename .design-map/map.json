@@ -2366,7 +2366,7 @@
         "철회·충돌한 원칙이 압축 요약이나 재개한 세션을 통해 다시 적용되는 구현",
         "기분에 따라 약속을 미루거나 워커마다 독립 인격을 만들고 담당의 사적 자료를 복제하는 구현"
       ],
-      "current_gap": "정정은 기본으로 켜져 있고 말투는 에이전트, 업무는 프로젝트, 모호하면 그 프로젝트의 그 에이전트에만 적용된다. 실제 모델 짝비교와 반복 횟수 보정이 남아 있다.",
+      "current_gap": "적용 범위와 기분 짝비교 도구는 있다. 실제 모델 4쌍 중 1쌍에서 지친 쪽 업무 답이 틀렸다. 반복 측정으로 원인을 가리는 일과 반복 횟수 보정이 남아 있다.",
       "evidence": [
         "atlas-honcho-perspective",
         "atlas-honcho-dream",
@@ -2375,7 +2375,8 @@
         "review-principled-personas",
         "pieria-phase-two",
         "mnemosyne-three-module-audit",
-        "lachesis-atropos-split"
+        "lachesis-atropos-split",
+        "lachesis-fair-pilot"
       ],
       "decision_lines": [
         {
@@ -2408,7 +2409,8 @@
         "crates/behavior/",
         "crates/outlets/",
         "crates/runtime/",
-        "apps/psyche-core/"
+        "apps/psyche-core/",
+        "tests/icarus-kit/"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -2521,13 +2523,14 @@
         "라케시스의 제안을 권한이나 확정으로 취급하거나 모듈 제거를 결론으로 삼는 구성",
         "습관·연락 상태를 프시케 코어 앱에 두어 LINA 같은 다른 코어가 다시 만들어야 하는 구성"
       ],
-      "current_gap": "습관·연락·기분이 `crates/behavior`에 있어 다른 코어도 쓰고, 아트로포스와 겹치던 부분과 습관 결함 4개를 없앴다. 이카루스 단독과의 비교(H-PR1~4)는 측정하지 않았다.",
+      "current_gap": "이카루스 단독과 견주는 비교기가 있다. 8사례 시험에서 개입과 습관이 이겼고 코딩 회귀는 0건이다. 사례마다 한 번만 쟀고 H-PR3·4는 재지 않았다.",
       "evidence": [
         "dialogue-hypothesis-code-check",
         "omo-missing-mechanisms",
         "pieria-independence-code-check",
         "mnemosyne-three-module-audit",
-        "lachesis-atropos-split"
+        "lachesis-atropos-split",
+        "lachesis-fair-pilot"
       ],
       "decision_lines": [
         {
@@ -2585,7 +2588,8 @@
         "apps/psyche-core/src/pieria/",
         "apps/psyche-core/src/pieria.rs",
         "apps/psyche-core/src/initiative.rs",
-        "crates/cognition/src/mind/"
+        "crates/cognition/src/mind/",
+        "tests/icarus-kit/"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -2598,7 +2602,9 @@
         "뜻이 같은 정정은 합치고 \"앞으로\" 지시는 다음 세션에도 남으며, 일회성 부탁은 습관이 되지 않는다 (test)",
         "약속·마감·분명한 실수 외에는 기본으로 침묵하고, 조절값을 바꾸면 먼저 말 거는 정도가 달라진다 (test)"
       ],
-      "issues": []
+      "issues": [
+        630
+      ]
     },
     {
       "id": "pieria/persona-affect-and-voice",

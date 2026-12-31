@@ -169,6 +169,35 @@ fn korean_words_that_are_not_a_request_about_this_person() {
 }
 
 #[test]
+fn english_requests_against_unasked_or_frequent_contact() {
+    all(
+        Intent::Stop,
+        &[
+            "Please stop messaging me on your own.",
+            "Don't text me out of the blue",
+            "Stop contacting me unprompted",
+            "Don't check in without being asked",
+            "Please don't message me by yourself anymore",
+            "Stop pinging me all the time",
+            "Don't message me every morning",
+            "Don't text me at night",
+            "Do not contact me after 8 pm",
+        ],
+    );
+    all(Intent::Quiet, &["Stop interrupting me every ten minutes"]);
+    // A matter, a third person or a thing is no request for silence.
+    all(
+        Intent::Unclear,
+        &[
+            "Don't message me the password",
+            "Don't contact the customer on your own",
+            "Stop the notifications service every night",
+            "Don't message me about the invoice",
+        ],
+    );
+}
+
+#[test]
 fn english_requests() {
     all(
         Intent::Stop,

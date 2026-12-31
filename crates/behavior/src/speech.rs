@@ -591,7 +591,7 @@ mod english {
         "from now on ",
     ];
     /// What can follow a finished request.
-    const TAIL: [&str; 27] = [
+    const TAIL: [&str; 45] = [
         "again",
         "anymore",
         "any more",
@@ -619,6 +619,26 @@ mod english {
         "because ",
         "thanks",
         "i'm ",
+        // Contact that nobody asked for.
+        "on your own",
+        "by yourself",
+        "yourself",
+        "unprompted",
+        "unasked",
+        "uninvited",
+        "out of the blue",
+        "out of nowhere",
+        "without being asked",
+        "without asking",
+        "without me asking",
+        // How often and when.
+        "all the time",
+        "constantly",
+        "every ",
+        "at night",
+        "at work",
+        "on weekends",
+        "after ",
     ];
 
     /// "Call me Sam", "please don't call me boss" and "you can be casual".

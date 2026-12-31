@@ -56,6 +56,7 @@ struct Product {
     made_for: Version,
     #[serde(default)]
     features: BTreeSet<Feature>,
+    core: Option<super::core::CoreDeclaration>,
     #[serde(default, deserialize_with = "read_names")]
     schemas: BTreeMap<String, Vec<String>>,
     #[serde(default, deserialize_with = "read_names")]
@@ -151,6 +152,7 @@ impl Reader<'_> {
             name: product.name,
             made_for: product.made_for,
             features: product.features,
+            core: product.core,
             schemas: product.schemas,
             mcp_servers: product.mcp_servers,
             agents,
@@ -168,6 +170,9 @@ impl Reader<'_> {
         }
         self.line(PRODUCT, "name", &product.name);
         self.check_version(&product.made_for)?;
+        for problem in product.core.iter().flat_map(|core| core.problems()) {
+            self.fault(PRODUCT, format!("core: {problem}"));
+        }
         for (name, migrations) in &product.schemas {
             if !is_schema_name(name) {
                 self.fault(PRODUCT, format!("invalid product schema name {name:?}"));
@@ -225,6 +230,10 @@ impl Reader<'_> {
             };
             id.clone_into(&mut agent.id);
             self.line(&file, "name", &agent.name);
+            for (topic, text) in &agent.preferences {
+                self.filled(&file, "a preference's topic", topic);
+                self.filled(&file, &format!("the preference {topic:?}"), text);
+            }
             if agent.color.as_deref().is_some_and(|color| !is_color(color)) {
                 self.fault(
                     &file,
@@ -449,8 +458,8 @@ impl Reader<'_> {
                 self.fault(file, format!("{field} has no value{hint}"));
             }
             Value::String(text) => match field {
-                "name" | "setting" | "places" | "specialty" | "voice" | "model" | "effort"
-                | "timezone" => self.filled(file, field, text),
+                "name" | "setting" | "places" | "specialty" | "voice" | "personality" | "model"
+                | "effort" | "timezone" => self.filled(file, field, text),
                 "domains.area" => self.filled(file, "area", text),
                 "domains.label" => self.filled(file, "label", text),
                 _ => {}
@@ -556,7 +565,7 @@ fn misfit(made_for: &Version, running: &Version) -> Option<String> {
     }
 }
 
-fn is_id(id: &str) -> bool {
+pub(crate) fn is_id(id: &str) -> bool {
     !id.is_empty()
         && id
             .bytes()

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
+use psys_outlets::{canon, stream::EngineId};
+use std::collections::HashMap;
 
 impl PostgresSeat {
     async fn publish(
@@ -65,6 +67,9 @@ impl PostgresSeat {
         if !allowed {
             return Ok(Committed::Refused(Refusal::NotAllowed));
         }
+        if let Err(reason) = self.admit(&tx, step, &proposals).await? {
+            return Ok(Committed::Refused(reason));
+        }
         if halted {
             return Ok(Committed::Refused(Refusal::Stopped));
         }
@@ -104,6 +109,46 @@ impl PostgresSeat {
         Ok(Committed::Written(
             receipt.into_iter().map(number).collect(),
         ))
+    }
+
+    async fn admit(
+        &self,
+        tx: &Transaction<'_>,
+        step: &Step,
+        proposals: &[Proposal],
+    ) -> Result<std::result::Result<(), Refusal>> {
+        let mut engines = HashMap::new();
+        if EngineId::of(&step.engine).is_some() {
+            let numbers: Vec<i64> = proposals
+                .iter()
+                .flat_map(|p| canon::record_numbers(&p.made_from))
+                .map(bits)
+                .collect();
+            if !numbers.is_empty() {
+                let sql =
+                    "SELECT seq,engine FROM psyche_seat.records WHERE seat=$1 AND seq=ANY($2)";
+                let rows = tx.query(sql, &[&self.id, &numbers]).await.map_err(db)?;
+                engines.extend(rows.iter().map(|r| (number(r.get(0)), r.get(1))));
+            }
+        }
+        let mut opened = None;
+        if proposals.iter().any(|p| p.kind.starts_with(canon::SPACE)) {
+            let sql = "SELECT body FROM psyche_seat.records
+                 WHERE seat=$1 AND engine=$2 AND owner=$3 AND kind=$4
+                   AND hashtext(engine)=hashtext($2)
+                   AND hashtext(owner[1])=hashtext(($3::text[])[1])
+                   AND hashtext(owner[2])=hashtext(($3::text[])[2])
+                   AND hashtext(owner[3])=hashtext(($3::text[])[3])
+                 ORDER BY body='', seq DESC LIMIT 1";
+            let who = owner(&step.owner);
+            let row = tx
+                .query_opt(sql, &[&self.id, &step.engine, &&who[..], &canon::OPENED])
+                .await
+                .map_err(db)?;
+            opened = row.map(|row| row.get::<_, String>(0));
+        }
+        let engine_of = |seq| engines.get(&seq).cloned();
+        Ok(canon::admit(step, proposals, engine_of, opened.as_deref()))
     }
 
     async fn insert(

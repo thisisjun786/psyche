@@ -24,7 +24,7 @@ impl PgView {
         let sql = format!(
             "SELECT coalesce(m.record,0),coalesce(m.withdrawal,0),q.*
             FROM (VALUES ($1::text)) account(name)
-            LEFT JOIN psyche_recall.marks m ON m.owner=account.name
+            LEFT JOIN psyche_atropos.marks m ON m.owner=account.name
             LEFT JOIN (SELECT row_number() OVER () AS pos,answer.* FROM ({query}) answer) q ON true
             ORDER BY q.pos"
         );

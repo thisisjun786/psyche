@@ -16,7 +16,7 @@ async fn earlier_documents_are_traversable_without_replay() {
         .parse()
         .unwrap();
     let pool = Pool::builder(Manager::new(config, NoTls))
-        .max_size(1)
+        .max_size(2)
         .build()
         .unwrap();
     let db = pool.get().await.unwrap();
@@ -34,16 +34,57 @@ async fn earlier_documents_are_traversable_without_replay() {
         include_str!("../../storage/migrations/recall/009.sql"),
         include_str!("../../storage/migrations/recall/010_lineage_visibility.sql"),
         include_str!("../../storage/migrations/recall/011_authority_hypothesis.sql"),
+        include_str!("../../storage/migrations/recall/012_peer_entries.sql"),
     ];
     for version in 1..=migrations.len() {
         upgrade(&pool, &migrations[..version]).await;
-        pool.get()
+        // A program from before the rename can open the database once more.
+        let db = pool.get().await.unwrap();
+        db.batch_execute(&migrations[0].replace("@vector@", "public"))
             .await
-            .unwrap()
-            .batch_execute("DROP SCHEMA psyche_recall CASCADE")
+            .unwrap();
+        drop(db);
+        PgView::new(pool.clone(), 2).await.unwrap();
+        let db = pool.get().await.unwrap();
+        let left = "SELECT to_regnamespace('psyche_recall') IS NULL
+                    AND (SELECT count(*) = 4 FROM psyche_atropos.docs WHERE owner LIKE '%older%')";
+        let only_the_new_view: bool = db.query_one(left, &[]).await.unwrap().get(0);
+        assert!(only_the_new_view, "version {version}");
+        db.batch_execute("DROP SCHEMA psyche_atropos CASCADE")
             .await
             .unwrap();
     }
+    asking_during_the_rename_finds_the_view(&pool, &migrations).await;
+}
+
+/// A caller that asks during the rename learns of the view. `None` would tell it
+/// that there are no words to erase.
+async fn asking_during_the_rename_finds_the_view(pool: &Pool, migrations: &[&str]) {
+    let rename = include_str!("../../storage/migrations/recall/013_atropos.sql");
+    let mut db = pool.get().await.unwrap();
+    for sql in migrations {
+        db.batch_execute(&sql.replace("@vector@", "public"))
+            .await
+            .unwrap();
+    }
+    db.batch_execute("INSERT INTO psyche_recall.config(dims) VALUES(2)")
+        .await
+        .unwrap();
+    let install = db.transaction().await.unwrap();
+    install
+        .batch_execute("SELECT pg_advisory_xact_lock(733621904)")
+        .await
+        .unwrap();
+    install.batch_execute(rename).await.unwrap();
+    let other = pool.clone();
+    let asked = tokio::spawn(async move { PgView::installed(&other).await });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!asked.is_finished());
+    install.commit().await.unwrap();
+    assert_eq!(asked.await.unwrap().unwrap(), Some(2));
+    db.batch_execute("DROP SCHEMA psyche_atropos CASCADE")
+        .await
+        .unwrap();
 }
 
 async fn upgrade(pool: &Pool, migrations: &[&str]) {

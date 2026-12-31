@@ -9,19 +9,44 @@ Use the same gateway settings and working folder rules as for `psyche chat`.
 
 | Key | Action |
 | --- | --- |
-| Enter | Send a message. During work, queue a follow-up. |
+| Enter | Send a message. During work, steer it: the agent stops the current step and reads your words next. |
 | Ctrl+J | Insert a line break. Bracketed paste keeps multiple lines together. |
 | Ctrl+C | Request a stop. When idle, close the session. |
-| Ctrl+O | Expand or fold finished steps. Failures stay visible. |
+| Ctrl+O | Show or hide every step the agent took. |
 | `/` | Open the menu of commands. |
 | Page Up / Page Down | Scroll the conversation or the focused view. |
+| Mouse wheel | Scroll what the pointer is over, the conversation or the sidebar. Hold Shift to select text as usual. |
 | F1 / F2 / F3 | Open a recent session from the start screen, those of this folder first. |
-| Tab or an arrow at 160 columns or wider | Focus changed files. Use Up and Down to select, Enter to read, and Esc or Tab to return. |
+| Tab or an arrow at 140 columns or wider | Focus changed files. Use Up and Down to select, Enter to read, and Esc or Tab to return. |
 
-The panel takes what is left beside a 108-column conversation. Narrower
-windows show only the conversation. A scrolled view stays in place while new
-text arrives. When space is short, the status line keeps the work state and
-drops the command hint, path, Git status and usage first.
+While the agent works, one line above the input bar says what it is doing now.
+It goes away with the answer. An error, a permission question and a step whose
+outcome is unknown stay in the conversation.
+
+Your words during work show `↪ steer`, with `steering…` until the agent reads
+them. To let the work finish first, use `/follow TEXT`. The message waits in the
+`Queued:` tray above the input bar and joins the conversation when its turn
+comes. A steered command may already have changed files or sent data.
+
+The status line shows the folder and branch, the model, how full the context is
+and how much input came from the cache. Another effort than the default, plan
+mode and running workers add a badge. When space is short, less important parts
+go first.
+
+## Sidebar
+
+From 140 columns a sidebar stands to the right of the conversation.
+
+| Section | Content |
+| --- | --- |
+| Session | Folder, branch, model, effort, session ID and tokens |
+| Agents | What the main agent does now, and one card for each parallel worker with its task, time and outcome |
+| Engines | What Moirai, Pieria and Cradle are doing, while `/debug` is on |
+| Changes | Changed files. Only in a Git repository |
+
+`/debug`, `/debug on` and `/debug off` show or hide the engines. They start
+shown. In a narrower window, running workers and the engines each take one line
+above the input bar.
 
 ## Commands
 
@@ -40,7 +65,8 @@ keeps what you typed. `/resume`, `/skill`, `/effort`, `/plan`, `/map` and
 | `/fork [NEW_ID]` | Continue in a copy. The original stays as it was. |
 | `/exit`, `/quit`, `/close` | Leave. |
 | `/status`, `/history`, `/cache` | Show the session and model, the numbered messages, or cache use. |
-| `/stop`, `/interrupt TEXT`, `/follow TEXT` | Stop work, redirect it now, or queue a message. |
+| `/stop`, `/interrupt TEXT`, `/follow TEXT` | Stop work, redirect it now as Enter does, or queue a message. |
+| `/debug [on\|off]` | Show or hide the background engines. |
 | `/forget SEQ` | Withdraw a message by its number in `/history`. |
 | `/compact [NOTE]` | Have the model summarize the earlier messages before it answers the next one. |
 | `/shorten TEXT` | Replace the earlier messages with your own summary. |
@@ -83,7 +109,7 @@ since the file may hold the same text elsewhere. Anything else, or a missing
 status, is irreversible. Both kinds start on **Refuse**.
 Core returns an accepted refusal reason in its receipt. It stays out of the
 journal, history and model input.
-The file panel reads local Git status and previews regular UTF-8 files up to
+The list of changes reads local Git status and previews regular UTF-8 files up to
 64 KiB. For a tracked file it shows the lines changed since the last commit.
 The `+` and `-` counts leave out untracked files. Past 256 KiB of changes the
 panel shows whole files without counts. Repositories with external clean

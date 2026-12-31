@@ -63,6 +63,12 @@ pub enum EventKind {
         delivery: psys_types::Delivery,
         placed: bool,
     },
+    /// The next model request carries this message, which arrived while the run
+    /// was going. The message that opened the run is carried from the start and
+    /// has no such event.
+    Placed {
+        id: psys_types::MessageId,
+    },
     ToolStarted {
         call_id: String,
         call: Call,
@@ -103,6 +109,15 @@ pub enum EventKind {
         seq: u64,
         receipt: Box<Receipt>,
     },
+    /// A delegated session started or finished a tool. It carries the tool's
+    /// name alone and, like `ChildUsed`, has no `seq`.
+    ChildActivity {
+        child: psys_types::SessionKey,
+        /// The parent's call that started the session.
+        call_id: String,
+        /// The tool that started, or none once a tool returned.
+        tool: Option<String>,
+    },
     Ended {
         why: String,
         answer: Option<String>,
@@ -122,6 +137,7 @@ struct RunState {
     unread: Vec<(psys_types::MessageId, psys_types::Delivery)>,
     placed: std::collections::HashSet<psys_types::MessageId>,
     publication: Option<super::Publication>,
+    opener: Option<psys_types::MessageId>,
 }
 
 impl RunState {
@@ -255,11 +271,16 @@ impl Projector {
                         }
                     }
                 }
-                Entry::Words(m) if !self.withdrawn.contains(&(item.run.0, m.id.0)) => {
-                    run.unread.push((m.id, m.delivery))
+                Entry::Words(m) => {
+                    run.opener.get_or_insert(m.id);
+                    if !self.withdrawn.contains(&(item.run.0, m.id.0)) {
+                        run.unread.push((m.id, m.delivery))
+                    }
                 }
                 Entry::Placed(id) => {
-                    run.placed.insert(*id);
+                    if run.placed.insert(*id) && run.opener != Some(*id) {
+                        emit(EventKind::Placed { id: *id });
+                    }
                 }
                 Entry::Loop(e @ (Input::Called { .. } | Input::Answered { .. })) => {
                     run.unread.retain(|(id, _)| !run.placed.contains(id));

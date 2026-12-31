@@ -119,6 +119,18 @@ impl Line {
         }
     }
 
+    /// One row from several parts, a muted `mark` between them.
+    pub fn joined(parts: &[Line], mark: &str) -> Self {
+        let mut line = Self::default();
+        for part in parts.iter().filter(|part| !part.is_empty()) {
+            if !line.is_empty() {
+                line.push(Ink::Muted, mark);
+            }
+            line.append(part);
+        }
+        line
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -172,6 +184,17 @@ impl Line {
             tint: self.tint,
             ..line.slice(0..end)
         }
+    }
+
+    /// Fit one row, with an ellipsis where the rest is cut.
+    pub fn shorten(&self, columns: usize) -> Self {
+        let whole = self.clip(usize::MAX);
+        if whole.width() <= columns {
+            return whole;
+        }
+        let mut line = whole.clip(columns.saturating_sub(1));
+        line.push(Ink::Muted, "\u{2026}");
+        line
     }
 
     pub fn wrap(&self, columns: usize) -> Vec<Self> {

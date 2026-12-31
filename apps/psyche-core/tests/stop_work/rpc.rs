@@ -102,7 +102,17 @@ impl Rpc {
             assert!(
                 matches!(
                     event["type"].as_str(),
-                    Some("usage" | "text" | "permission_closed" | "tool_started" | "tool_ended")
+                    Some(
+                        "usage"
+                            | "text"
+                            | "placed"
+                            | "permission_closed"
+                            | "tool_started"
+                            | "tool_ended"
+                            | "child_started"
+                            | "child_activity"
+                            | "child_ended"
+                    )
                 ),
                 "waiting for {kind}, got {event}"
             );

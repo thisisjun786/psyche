@@ -443,11 +443,14 @@ struct Feed {
     changed: watch::Sender<()>,
     parent: Option<Arc<Parent>>,
 }
-/// Where a child reports its model calls. The parent's readers see nothing else of it.
+/// Where a child reports its model calls and the names of its tools. The
+/// parent's readers see nothing else of it.
 struct Parent {
     feed: Feed,
     /// The parent's run that waits for this child.
     run: RunId,
+    /// The parent's call that started this child.
+    call_id: String,
     child: SessionKey,
 }
 impl Feed {
@@ -459,11 +462,12 @@ impl Feed {
         }
     }
     /// For a child session, whose own events nobody can subscribe to.
-    fn child(&self, run: RunId, child: SessionKey) -> Self {
+    fn child(&self, run: RunId, call_id: String, child: SessionKey) -> Self {
         Self {
             parent: Some(Arc::new(Parent {
                 feed: self.clone(),
                 run,
+                call_id,
                 child,
             })),
             ..Self::new()

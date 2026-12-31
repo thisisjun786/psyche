@@ -481,7 +481,7 @@ fn a_new_session_leaves_the_old_run_and_its_late_answer_behind() {
     asked.pass();
     let old = routes(root.path())["dm:5"]["session"].clone();
     // Another message waits instead of getting lost, and the poll goes on.
-    telegram.write(OWNER, &private(), "then this");
+    telegram.write(OWNER, &private(), "/follow then this");
     let (after, _) = telegram.text(after, "Queued.");
     telegram.write(OWNER, &private(), "/new");
     let (after, call) = telegram.text(after, "Stopped the earlier work. New session");

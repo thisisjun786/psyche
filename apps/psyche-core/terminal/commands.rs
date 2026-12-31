@@ -84,13 +84,14 @@ pub const GROUPS: &[(&str, &[Command])] = &[
             command("/help", "", "Show every command and key", Always),
             command("/status", "", "Show the session, model and state", Always),
             command("/stop", "", "Stop the work", Running),
-            command("/interrupt", "TEXT", "Redirect the work now", Running),
+            command("/interrupt", "TEXT", "Redirect it now, like Enter", Running),
             command("/follow", "TEXT", "Queue a message for afterwards", Running),
             command("/history", "", "List the messages with numbers", Always),
             command("/forget", "SEQ", "Withdraw a message by number", Always),
             command("/compact", "[NOTE]", "Summarize the earlier messages", Idle),
             command("/shorten", "TEXT", "Replace them with your summary", Idle),
             command("/cache", "", "Show how much input was cached", Always),
+            command("/debug", "[off]", "Show the background engines", Always),
         ],
     ),
     (
@@ -123,19 +124,21 @@ pub const GROUPS: &[(&str, &[Command])] = &[
 ];
 
 const KEYS: &[(&str, &str)] = &[
-    ("Enter", "Send, or queue a follow-up during work"),
+    ("Enter", "Send, or redirect the work that is going on"),
     ("Ctrl+J", "New line"),
     (
         "Ctrl+C",
         "Stop the work, or close Psyche when nothing is running",
     ),
     ("Ctrl+D", "Close Psyche when nothing is running"),
-    ("Ctrl+O", "Expand or fold finished steps"),
+    ("Ctrl+O", "Show or hide the steps of the work"),
     ("Page Up / Page Down", "Scroll"),
+    ("Mouse wheel", "Scroll what is under the pointer"),
+    ("Shift+drag", "Select text, in most terminals"),
     ("F1 F2 F3", "Open a recent conversation on the start screen"),
     (
         "Tab",
-        "Focus the changed files in a Git folder, from 160 columns",
+        "Focus the changed files in a Git folder, from 140 columns",
     ),
 ];
 
@@ -308,6 +311,10 @@ fn arguments(name: &str, typed: &str, known: &Known) -> Choices {
             skills.filter(starts).collect()
         }
         "/plan" => vec![word("off", "Return to ordinary permissions")],
+        "/debug" => vec![
+            word("on", "Show the background engines"),
+            word("off", "Hide the background engines"),
+        ],
         "/effort" => [
             ("low", "Quick answers"),
             ("medium", "Balanced"),

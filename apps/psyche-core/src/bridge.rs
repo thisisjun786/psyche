@@ -3,7 +3,7 @@
 use crate::guides::Snapshot;
 use crate::pieria::questions;
 use crate::program::{Connection, Failure};
-use crate::protocol::{self, Event, Request, Role, VisibleMessage, WorkMode};
+use crate::protocol::{self, Event, Outcome, Request, Role, Tally, VisibleMessage, WorkMode};
 use crate::session::Input;
 use psys_kit::forget::user_source;
 use psys_model::budget::{Budget, Totals};
@@ -14,8 +14,8 @@ use psys_runtime::{Decision, Error, EventKind, Live, Module, RunHealth, Status, 
 use psys_types::{At, Block, Delivery, Entry, Item, MessageId, QuestionId, RunId, SessionKey};
 use std::collections::HashMap;
 use std::io;
-use std::sync::Arc;
 use std::sync::mpsc::{SyncSender, TrySendError};
+use std::sync::{Arc, Mutex};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
@@ -55,6 +55,9 @@ pub struct Bridge {
     off: crate::pieria::Off,
     /// Absent where a client fixes the mode and tools itself.
     workflow: Option<crate::workflow::Workflow>,
+    windows: crate::windows::Windows,
+    tally: Arc<Mutex<Tally>>,
+    watch: crate::debug::Watch,
     /// Presents due reports and check-ins while the conversation is open.
     presenter: Option<JoinHandle<()>>,
     rt: Runtime,
@@ -77,6 +80,8 @@ pub(crate) struct Opened {
     pub questions: Option<Arc<questions::Questions>>,
     pub off: crate::pieria::Off,
     pub workflow: Option<crate::workflow::Workflow>,
+    pub windows: crate::windows::Windows,
+    pub watch: crate::debug::Watch,
 }
 
 #[derive(Clone)]
@@ -129,17 +134,45 @@ impl Journal {
         psys_model::recorded_diagnostic(answer.native_stop.as_deref()?)
     }
 
-    fn tool(&self, event: &psys_runtime::Event, call: &str) -> Result<String, Error> {
+    /// Finished answers of a run that a later message followed, each with that
+    /// message. Only a released run may ask.
+    fn answered(&self, run: RunId) -> Result<Vec<(MessageId, String)>, Error> {
+        let entries = self.db.entries(&self.key)?;
+        let mut texts: HashMap<_, _> = self
+            .history()?
+            .into_iter()
+            .filter(|item| item.run == run && !entries.withdrawn.contains(&item.seq))
+            .filter(|item| matches!(item.event, Entry::Answer { .. }))
+            .map(|item| (item.seq, item))
+            .collect();
+        let mut answered = Vec::new();
+        let mut last = None;
+        for item in entries.items.iter().filter(|item| item.run == run) {
+            match item.event {
+                Entry::Answer { .. } => {
+                    last = texts.remove(&item.seq).and_then(visible).or(last);
+                }
+                Entry::Placed(id) => {
+                    answered.extend(last.take().map(|m: VisibleMessage| (id, m.text)));
+                }
+                _ => (),
+            }
+        }
+        Ok(answered)
+    }
+
+    /// The tool and arguments the model proposed.
+    fn tool(&self, event: &psys_runtime::Event, call: &str) -> Result<(String, String), Error> {
         for item in self.history()?.into_iter().rev() {
             if item.run == event.run
                 && Some(item.seq) < event.seq
                 && let Entry::Answer { answer, .. } = item.event
             {
                 for block in answer.blocks {
-                    if let Block::Call { id, tool, .. } = block
+                    if let Block::Call { id, tool, args, .. } = block
                         && id == call
                     {
-                        return Ok(tool);
+                        return Ok((tool, args.0));
                     }
                 }
             }
@@ -148,29 +181,119 @@ impl Journal {
     }
 }
 
+/// The name of a worker and the start of its task, on one line each.
+fn worker(tool: &str, arguments: &str) -> Option<(String, String)> {
+    /// A screen shows one row of it. The whole task is in the journal.
+    const SHOWN: usize = 160;
+    if tool != "delegate" {
+        return None;
+    }
+    let spec = psys_runtime::WorkerSpec::parse(arguments)?;
+    let task = spec.task.split_whitespace().collect::<Vec<_>>().join(" ");
+    let short = match task.char_indices().nth(SHOWN) {
+        Some((end, _)) => format!("{}\u{2026}", &task[..end]),
+        None => task,
+    };
+    Some((spec.name, short))
+}
+
 struct Projection {
     journal: Journal,
     questions: HashMap<(RunId, QuestionId), (u64, u64)>,
+    /// Runs that read a message on the way.
+    joined: std::collections::HashSet<RunId>,
 }
 
 impl Projection {
-    fn project(&mut self, event: psys_runtime::Event) -> Result<Option<Event>, Error> {
+    fn new(journal: Journal) -> Self {
+        Self {
+            journal,
+            questions: HashMap::new(),
+            joined: Default::default(),
+        }
+    }
+
+    /// The public events of one runtime event, in order.
+    fn project(&mut self, event: psys_runtime::Event) -> Result<Vec<Event>, Error> {
+        let run = event.run.0.to_string();
+        let seq = event.seq.unwrap_or_default();
+        match event.kind {
+            EventKind::ToolStarted { call_id, call, .. } => {
+                let child = worker(&call.tool, &call.args);
+                let started = Event::ToolStarted {
+                    seq,
+                    run: run.clone(),
+                    call: call_id.clone(),
+                    tool: call.tool,
+                };
+                let child = child.map(|(name, task)| Event::ChildStarted {
+                    seq,
+                    run,
+                    call: call_id,
+                    name,
+                    task,
+                });
+                Ok(std::iter::once(started).chain(child).collect())
+            }
+            EventKind::ToolEnded { ref call_id, how } => {
+                let (tool, arguments) = self.journal.tool(&event, call_id)?;
+                // A blocked call never had a worker.
+                let child = worker(&tool, &arguments).filter(|_| how != Outcome::Blocked);
+                let child = child.map(|(name, _)| Event::ChildEnded {
+                    seq,
+                    run: run.clone(),
+                    call: call_id.clone(),
+                    name,
+                    outcome: how,
+                });
+                let ended = Event::ToolEnded {
+                    seq,
+                    run,
+                    tool,
+                    call: call_id.clone(),
+                    outcome: how,
+                };
+                Ok(child.into_iter().chain([ended]).collect())
+            }
+            EventKind::Placed { .. } => {
+                self.joined.insert(event.run);
+                Ok(self.single(event)?.into_iter().collect())
+            }
+            // The feed shows the last answer only. The others are safe to show now.
+            EventKind::Ended { ref why, .. }
+                if why.as_str() == "Answer" && self.joined.remove(&event.run) =>
+            {
+                let mut events: Vec<_> = self
+                    .journal
+                    .answered(event.run)?
+                    .into_iter()
+                    .map(|(before, text)| Event::Answered {
+                        run: run.clone(),
+                        before: before.0.to_string(),
+                        text,
+                    })
+                    .collect();
+                events.extend(self.single(event)?);
+                Ok(events)
+            }
+            _ => Ok(self.single(event)?.into_iter().collect()),
+        }
+    }
+
+    fn single(&mut self, event: psys_runtime::Event) -> Result<Option<Event>, Error> {
         let run = event.run.0.to_string();
         let seq = event.seq.unwrap_or_default();
         Ok(Some(match event.kind {
             EventKind::Text(text) => Event::Text { run, text },
-            EventKind::ToolStarted { call_id, call, .. } => Event::ToolStarted {
+            EventKind::Placed { id } => Event::Placed {
                 seq,
+                run,
+                message: id.0.to_string(),
+            },
+            EventKind::ChildActivity { call_id, tool, .. } => Event::ChildActivity {
                 run,
                 call: call_id,
-                tool: call.tool,
-            },
-            EventKind::ToolEnded { ref call_id, how } => Event::ToolEnded {
-                seq,
-                run,
-                tool: self.journal.tool(&event, call_id)?,
-                call: call_id.clone(),
-                outcome: how,
+                tool,
             },
             EventKind::Question {
                 id,
@@ -287,9 +410,11 @@ impl Projection {
                 },
             },
             // Failure can precede a retry. Only Ended confirms a terminal outcome.
-            EventKind::Failure(_) | EventKind::Unread { .. } | EventKind::ToolOutput { .. } => {
-                return Ok(None);
-            }
+            EventKind::Failure(_)
+            | EventKind::Unread { .. }
+            | EventKind::ToolOutput { .. }
+            | EventKind::ToolStarted { .. }
+            | EventKind::ToolEnded { .. } => return Ok(None),
         }))
     }
 }
@@ -360,6 +485,8 @@ impl Bridge {
             questions,
             off,
             workflow,
+            windows,
+            watch,
         } = opened;
         let journal = Journal { db, key };
         let announce = |event| {
@@ -412,6 +539,8 @@ impl Bridge {
                     run: Some(run),
                     model: None,
                     effort: None,
+                    window: None,
+                    tally: None,
                 })?;
             }
             Ok(None)
@@ -426,10 +555,8 @@ impl Bridge {
         if first {
             rt.block_on(hear(adaptation.as_ref(), &journal));
         }
-        let mut projection = Projection {
-            journal: journal.clone(),
-            questions: HashMap::new(),
-        };
+        let mut projection = Projection::new(journal.clone());
+        let mut spent = Tally::default();
         // Recovery can close a question while finishing Stop. The live feed
         // starts at the old journal boundary, so only the close is ahead of
         // the cursor. Restore pending identities without asking again.
@@ -439,6 +566,11 @@ impl Bridge {
             {
                 let run = event.run;
                 match event.kind {
+                    EventKind::Used(_) => {
+                        for event in projection.project(event).unwrap_or_default() {
+                            spent.add(&event);
+                        }
+                    }
                     EventKind::Question { id, call, .. } => {
                         projection
                             .questions
@@ -446,6 +578,12 @@ impl Bridge {
                     }
                     EventKind::QuestionClosed { id, .. } => {
                         projection.questions.remove(&(run, id));
+                    }
+                    EventKind::Placed { .. } => {
+                        projection.joined.insert(run);
+                    }
+                    EventKind::Ended { .. } => {
+                        projection.joined.remove(&run);
                     }
                     _ => {}
                 }
@@ -466,14 +604,17 @@ impl Bridge {
         let stop_at_end = first && !background.wait;
         let health = live.health();
         let learner = adaptation.clone();
+        let tally = Arc::new(Mutex::new(spent));
+        let (spent, turns) = (tally.clone(), watch.turns());
         let pump = rt.spawn(async move {
             loop {
-                let mut input = if let Some(event) = stream.recv().await {
+                let inputs = if let Some(event) = stream.recv().await {
                     // Revival may also have settled a stop from a previous run.
                     if accepted.is_some_and(|run| run != event.run) {
                         continue;
                     }
                     if matches!(event.kind, EventKind::Ended { .. }) {
+                        turns.ended();
                         if stop_at_end {
                             cancel.cancel();
                         } else {
@@ -487,39 +628,46 @@ impl Bridge {
                         && let Some(module) = health.cause()
                     {
                         cancel.cancel();
-                        Ok(Some(Event::Error {
+                        Ok(vec![Event::Error {
                             id: None,
                             run: Some(event.run.0.to_string()),
                             code: "module_unavailable".into(),
                             cause: module_cause(module, &health),
-                        }))
-                    } else if matches!(event.kind, EventKind::ToolEnded { .. })
-                        || matches!(&event.kind, EventKind::Ended { why, .. } if why == "MalformedStream")
-                    {
+                        }])
+                    } else if matches!(
+                        event.kind,
+                        EventKind::ToolEnded { .. } | EventKind::Ended { .. }
+                    ) {
                         tokio::task::block_in_place(|| projection.project(event))
                     } else {
                         projection.project(event)
                     };
                     match projected {
-                        Ok(Some(event)) => Input::live(event),
-                        Ok(None) => continue,
-                        Err(_) => Input::Disconnected,
+                        Ok(public) => {
+                            if let Ok(mut spent) = spent.lock() {
+                                public.iter().for_each(|event| spent.add(event));
+                            }
+                            public.into_iter().map(Input::live).collect()
+                        }
+                        Err(_) => vec![Input::Disconnected],
                     }
                 } else {
-                    Input::Disconnected
+                    vec![Input::Disconnected]
                 };
-                let last = matches!(input, Input::Disconnected);
-                // Keep backpressure cancellable even if the consumer stops reading.
-                loop {
-                    match events.try_send(input) {
-                        Ok(()) => break,
-                        Err(TrySendError::Disconnected(_)) => return,
-                        Err(TrySendError::Full(pending)) => input = pending,
+                for mut input in inputs {
+                    let last = matches!(input, Input::Disconnected);
+                    // Keep backpressure cancellable even if the consumer stops reading.
+                    loop {
+                        match events.try_send(input) {
+                            Ok(()) => break,
+                            Err(TrySendError::Disconnected(_)) => return,
+                            Err(TrySendError::Full(pending)) => input = pending,
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
                     }
-                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
-                }
-                if last {
-                    return;
+                    if last {
+                        return;
+                    }
                 }
             }
         });
@@ -540,6 +688,9 @@ impl Bridge {
             questions,
             off,
             workflow,
+            windows,
+            tally,
+            watch,
             presenter,
         })
     }
@@ -606,9 +757,15 @@ impl Bridge {
                 Event::Status {
                     id,
                     run: self.journal.active(&self.live, u64::MAX)?,
+                    window: self.windows.of(&now.model),
                     model: Some(now.model),
                     effort: chosen(now.effort),
+                    tally: self.tally.lock().ok().map(|tally| tally.clone()),
                 }
+            }
+            Request::Debug { .. } => {
+                let room = self.contacts.as_ref().map(|contacts| &*contacts.room);
+                self.watch.look(id, self.adaptation.as_deref(), room).await
             }
             Request::History { .. } => {
                 // Entries includes private records. Use it only to exclude unavailable lines.
@@ -651,18 +808,17 @@ impl Bridge {
                 return Ok(Vec::new());
             }
             Request::Replay { after, .. } => {
-                let mut projection = Projection {
-                    journal: self.journal.clone(),
-                    questions: HashMap::new(),
-                };
+                let mut projection = Projection::new(self.journal.clone());
                 let mut events = Vec::new();
                 for event in snapshot(&self.live) {
                     let Some(seq) = event.seq else { continue };
-                    if (seq > after || matches!(event.kind, EventKind::Question { .. }))
-                        && let Some(public) = projection.project(event)?
-                        && seq > after
-                    {
-                        events.push(public);
+                    let earlier = matches!(
+                        event.kind,
+                        EventKind::Question { .. } | EventKind::Placed { .. }
+                    );
+                    if seq > after || earlier {
+                        let public = projection.project(event)?;
+                        events.extend(public.into_iter().filter(|_| seq > after));
                     }
                 }
                 events.push(Event::Replayed { id });
@@ -711,6 +867,7 @@ impl Bridge {
                     .await?;
                 Event::ModelChanged {
                     id,
+                    window: self.windows.of(&model),
                     model,
                     effort: chosen(effort),
                 }
@@ -1117,6 +1274,8 @@ impl Connection for Bridge {
                 self.forget
                     .resolve(text, key, || Ok(self.journal.db.entries(key)?))
             }
+            // A screen asks for these by itself. The question on it still stands.
+            Request::Status { .. } | Request::Debug { .. } => Ok(Resolution::Ordinary),
             _ => {
                 self.forget.clear();
                 Ok(Resolution::Ordinary)

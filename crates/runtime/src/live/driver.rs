@@ -115,6 +115,24 @@ impl Driver {
                     );
                 }
             }
+            for event in self.projector.advance(items, self.session.read()) {
+                if event.seq.is_some_and(|n| n > self.published)
+                    && let Some(tool) = match event.kind {
+                        EventKind::ToolStarted { call, .. } => Some(Some(call.tool)),
+                        EventKind::ToolEnded { .. } => Some(None),
+                        _ => None,
+                    }
+                {
+                    parent.feed.transient(
+                        parent.run,
+                        EventKind::ChildActivity {
+                            child: parent.child.clone(),
+                            call_id: parent.call_id.clone(),
+                            tool,
+                        },
+                    );
+                }
+            }
             // Stays at the maximum until opening is finished.
             self.published = self.published.max(latest);
         } else if latest > self.published {

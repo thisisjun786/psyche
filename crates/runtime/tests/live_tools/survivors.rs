@@ -563,7 +563,7 @@ async fn received(events: &mut Stream<'_>) -> RunId {
     loop {
         let event = events.recv().await;
         match event.kind {
-            EventKind::Used(_) | EventKind::Text(_) => {}
+            EventKind::Used(_) | EventKind::Text(_) | EventKind::Placed { .. } => {}
             EventKind::Ended {
                 answer: Some(s), ..
             } if s == "received" => return event.run,

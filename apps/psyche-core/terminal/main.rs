@@ -2,6 +2,7 @@
 //! Full-screen client for the sibling Psyche Core executable.
 #![forbid(unsafe_code)]
 
+mod activity;
 mod answer;
 mod approval;
 mod commands;
@@ -9,6 +10,7 @@ mod editor;
 mod files;
 mod markdown;
 mod menu;
+mod panel;
 mod screen;
 mod session;
 mod sessions;
@@ -18,7 +20,10 @@ mod transcript;
 use approval::ReviewKeys;
 use crossterm::{
     cursor::Show,
-    event::{self, DisableBracketedPaste, EnableBracketedPaste, Event as Input, KeyEventKind},
+    event::{
+        self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+        Event as Input, KeyEventKind, MouseEventKind,
+    },
     execute,
     style::ResetColor,
     terminal::{self, DisableLineWrap, EnableLineWrap, EnterAlternateScreen, LeaveAlternateScreen},
@@ -43,11 +48,17 @@ use std::{
 };
 use style::Theme;
 
+/// Whether the board shows the background engines before anybody asks. Turn it
+/// off for a release. `/debug` changes it while the program runs.
+const DEFAULT_DEBUG: bool = true;
+
 const HELP: &str = "Usage: psyche-terminal [--session ID]
 Starts a new conversation, or opens the one with this ID.
 Keep psyche and psyche-worker next to this executable.
-Enter sends a message or queues a follow-up. Ctrl+J inserts a line.
-Ctrl+C stops work, or closes an idle session. Ctrl+O expands work.
+Enter sends a message, or redirects the work that is going on. /follow TEXT
+queues one for afterwards. Ctrl+J inserts a line.
+Ctrl+C stops work, or closes an idle session. Ctrl+O shows its steps.
+The mouse wheel scrolls what is under the pointer. Shift+drag selects text.
 Type / to choose a command, or /help to list every command and key.
 /new starts over, /resume opens an earlier conversation and /exit leaves.
 During review, Enter refuses. Press r to add a refusal reason.
@@ -63,7 +74,8 @@ impl Terminal {
             io::stdout(),
             EnterAlternateScreen,
             DisableLineWrap,
-            EnableBracketedPaste
+            EnableBracketedPaste,
+            EnableMouseCapture
         )?;
         Ok(guard)
     }
@@ -77,11 +89,22 @@ impl Drop for Terminal {
         }
         let _ = execute!(
             io::stdout(),
+            DisableMouseCapture,
             DisableBracketedPaste,
             EnableLineWrap,
             Show,
             LeaveAlternateScreen
         );
+    }
+}
+
+/// The folder as a person writes it, with `~` for the home folder.
+fn short_path(path: &Path, home: Option<&Path>) -> String {
+    let home = home.filter(|home| home.parent().is_some());
+    match home.and_then(|home| path.strip_prefix(home).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".into(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
     }
 }
 
@@ -119,14 +142,30 @@ enum Keyboard {
     Idle(Instant),
 }
 
+/// Whether the wheel turned, and then whether it turned up.
+fn notch(kind: MouseEventKind) -> Option<bool> {
+    match kind {
+        MouseEventKind::ScrollUp => Some(true),
+        MouseEventKind::ScrollDown => Some(false),
+        _ => None,
+    }
+}
+
 fn read_keyboard() -> io::Result<Keyboard> {
     // A slow screen must drain earlier keys before it can observe a quiet interval.
+    const QUIET: Duration = Duration::from_millis(12);
     let start = Instant::now();
-    if event::poll(Duration::from_millis(12))? {
-        Ok(Keyboard::Input(event::read()?, Instant::now()))
-    } else {
-        Ok(Keyboard::Idle(start))
+    while event::poll(QUIET.saturating_sub(start.elapsed()))? {
+        let input = event::read()?;
+        // A moving pointer is no input. It must not make a held key look active.
+        if !matches!(&input, Input::Mouse(mouse) if notch(mouse.kind).is_none()) {
+            return Ok(Keyboard::Input(input, Instant::now()));
+        }
+        if start.elapsed() >= QUIET {
+            break;
+        }
     }
+    Ok(Keyboard::Idle(start))
 }
 
 // The terminal reader can stay inside read() after a PTY disconnects.
@@ -188,7 +227,16 @@ fn drive(
     let mut review_keys = ReviewKeys::Repainting;
     let (w, h) = terminal::size()?;
     let (mut cols, mut height) = (usize::from(w), usize::from(h));
+    let opened = Instant::now();
+    let mut beat = 0;
     loop {
+        app.session.now = opened.elapsed();
+        let next = app.session.now.as_millis() / activity::BEAT.as_millis();
+        // Only the clocks and dots of running work change by themselves.
+        if beat != next && app.session.work.is_some() && app.session.question().is_none() {
+            dirty = true;
+        }
+        beat = next;
         // Bound each batch so a continuously streaming core never starves input.
         for _ in 0..256 {
             let event = match rx.try_recv() {
@@ -227,6 +275,9 @@ fn drive(
                 send(input, request)?;
             }
             dirty = true;
+        }
+        if let Some(request) = app.session.upkeep(app.debug) {
+            send(input, request)?;
         }
         if let Some(job) = app.job.take() {
             start(job, core, &app.session.name, done.clone());
@@ -296,6 +347,11 @@ fn drive(
                     break;
                 }
                 _ if asking && !review_keys.accepts(read_at) => (),
+                Input::Mouse(mouse) => {
+                    if let Some(up) = notch(mouse.kind) {
+                        app.wheel(usize::from(mouse.column), usize::from(mouse.row), up);
+                    }
+                }
                 Input::Paste(text) => app.paste(&text),
                 Input::Key(key)
                     if key.kind == KeyEventKind::Press
@@ -368,9 +424,11 @@ fn main() -> io::Result<()> {
     let mut screen = None;
     let mut news: Option<Result<String, String>> = None;
     let mut switched = false;
+    let mut debug = DEFAULT_DEBUG;
     let last = loop {
         let mut app = Screen {
-            folder: env::current_dir()?.display().to_string(),
+            folder: short_path(&env::current_dir()?, env::home_dir().as_deref()),
+            debug,
             recent: sessions::load(&core, Path::new(".")).unwrap_or_default(),
             ..Screen::default()
         };
@@ -397,6 +455,7 @@ fn main() -> io::Result<()> {
         }
         let result = drive(&mut app, &mut input, rx, &keys, &quit, &core);
         drop(input);
+        debug = app.debug;
         let name = app.session.name;
         let next = match result {
             Ok(next) => next,

@@ -35,16 +35,17 @@ impl Step {
     }
 }
 
+/// Steps stay out of the conversation until somebody asks for them. Only one that
+/// may have happened without a confirmation is worth a look by itself.
 fn work(steps: &[Step], folded: bool, expanded: bool, cols: usize) -> Vec<Line> {
     let mut rows = Vec::new();
-    if folded {
+    if folded && expanded {
         let unit = if steps.len() == 1 { "step" } else { "steps" };
         let mut line = Line::new(Ink::Muted, format!("\u{25e6} {} {unit}   ", steps.len()));
-        let hint = if expanded { "fold" } else { "expand" };
-        line.append(&keys(&[("ctrl+o", hint)], usize::MAX));
+        line.append(&keys(&[("ctrl+o", "fold")], usize::MAX));
         rows.extend(line.wrap(cols));
     }
-    let shown = |step: &&Step| !folded || expanded || step.outcome != Some(Outcome::Done);
+    let shown = |step: &&Step| expanded || step.outcome == Some(Outcome::Unknown);
     for (n, step) in steps.iter().filter(shown).enumerate() {
         let mut rail = if n == 0 { "\u{256d} " } else { "\u{251c} " };
         for part in step.row(!folded).wrap(cols.saturating_sub(width(rail))) {
@@ -109,11 +110,56 @@ fn sheet(entries: &[Entry], cols: usize) -> Vec<Line> {
     rows
 }
 
+/// How far a message sent during a run has come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Steer {
+    /// The current step still has to stop.
+    Pending,
+    Read,
+    /// The run ended first.
+    Unsent,
+}
+
+fn steer(text: &str, state: Steer, cols: usize) -> Vec<Line> {
+    let state = match state {
+        Steer::Pending => "   steering\u{2026}",
+        Steer::Read => "",
+        Steer::Unsent => "   not sent, the work ended first",
+    };
+    let line = Line::new(Ink::Accent, "steer  ")
+        .with(Ink::Mark, printable(text))
+        .with(Ink::Muted, state);
+    banded(line.wrap(cols), "\u{21aa} ")
+}
+
+/// Rows on the highlight band, with the mark of the speaker before the first.
+fn banded(rows: Vec<Line>, mark: &str) -> Vec<Line> {
+    let rows = rows.into_iter().enumerate().map(|(n, text)| {
+        let mut line = Line::new(Ink::Accent, if n == 0 { mark } else { "  " });
+        line.append(&text);
+        line.tint = true;
+        line
+    });
+    spaced(rows.collect())
+}
+
 enum Content {
     Sheet(Vec<Entry>),
     Message(Role, String),
     Notice(String),
     Failure(String),
+    /// Words that redirect a run while it goes on.
+    Steer {
+        run: String,
+        message: String,
+        text: String,
+        state: Steer,
+    },
+    /// Words that waited for their turn in a run.
+    Queued {
+        message: String,
+        text: String,
+    },
     Work {
         run: String,
         steps: Vec<Step>,
@@ -135,7 +181,9 @@ struct Block {
 
 /// A blank row before a block keeps it apart from what came before.
 fn spaced(mut rows: Vec<Line>) -> Vec<Line> {
-    rows.insert(0, Line::default());
+    if !rows.is_empty() {
+        rows.insert(0, Line::default());
+    }
     rows
 }
 
@@ -163,16 +211,10 @@ impl Block {
         } else if fresh {
             self.rows = match content {
                 Content::Message(Role::Assistant, text) => spaced(answer::render(text, cols)),
-                Content::Message(Role::User, text) => {
-                    let text = Line::new(Ink::Mark, printable(text)).wrap(cols);
-                    let rows = text.iter().enumerate().map(|(n, text)| {
-                        let mut line = Line::new(Ink::Accent, if n == 0 { "( " } else { "  " });
-                        line.append(text);
-                        line.tint = true;
-                        line
-                    });
-                    spaced(rows.collect())
+                Content::Message(Role::User, text) | Content::Queued { text, .. } => {
+                    banded(Line::new(Ink::Mark, printable(text)).wrap(cols), "( ")
                 }
+                Content::Steer { text, state, .. } => steer(text, *state, cols),
                 Content::Notice(text) => Line::new(Ink::Muted, printable(text)).wrap(cols),
                 Content::Sheet(entries) => sheet(entries, cols),
                 Content::Failure(cause) => {
@@ -216,6 +258,35 @@ impl Transcript {
         self.push(Content::Message(role, text));
     }
 
+    pub fn queued(&mut self, message: String, text: String) {
+        self.push(Content::Queued { message, text });
+    }
+
+    /// Show an answer where it belongs, above the message that followed it.
+    pub fn answered(&mut self, before: &str, text: String) {
+        let at = self.blocks.iter().position(|(content, _)| {
+            matches!(content, Content::Steer { message, .. } | Content::Queued { message, .. }
+                if message == before)
+        });
+        let answer = (Content::Message(Role::Assistant, text), Block::default());
+        let Some(at) = at else {
+            self.blocks.push(answer);
+            return;
+        };
+        // The recorded answer replaces what was streamed since the last message.
+        for before in (0..at).rev() {
+            match self.blocks[before].0 {
+                Content::Message(Role::Assistant, _) => {
+                    self.blocks[before] = answer;
+                    return;
+                }
+                Content::Message(..) | Content::Steer { .. } | Content::Queued { .. } => break,
+                _ => (),
+            }
+        }
+        self.blocks.insert(at, answer);
+    }
+
     pub fn notice(&mut self, text: impl Into<String>) {
         self.push(Content::Notice(text.into()));
     }
@@ -229,6 +300,52 @@ impl Transcript {
 
     pub fn failure(&mut self, cause: impl Into<String>) {
         self.push(Content::Failure(cause.into()));
+    }
+
+    /// Words that redirect the run. They wait until [`Self::settle`] says it reads them.
+    pub fn steer(&mut self, run: &str, message: String, text: String) {
+        self.push(Content::Steer {
+            run: run.into(),
+            message,
+            text,
+            state: Steer::Pending,
+        });
+    }
+
+    /// The run reads a message now. What it says next belongs below that message,
+    /// so everything it said before becomes a part of its own.
+    pub fn settle(&mut self, run: &str, message: &str) {
+        for (content, block) in &mut self.blocks {
+            match content {
+                Content::Steer {
+                    message: held,
+                    state,
+                    ..
+                } if held == message => {
+                    *state = Steer::Read;
+                    block.width = None;
+                }
+                Content::Work {
+                    run: current,
+                    folded,
+                    ..
+                } if current == run => {
+                    *folded = true;
+                    block.width = None;
+                }
+                Content::Stream {
+                    run: current,
+                    text,
+                    pending,
+                } if current == run => {
+                    text.push_str(pending);
+                    let text = std::mem::take(text);
+                    *content = Content::Message(Role::Assistant, text);
+                    block.width = None;
+                }
+                _ => (),
+            }
+        }
     }
 
     pub fn chunk(&mut self, run: &str, text: &str) {
@@ -253,6 +370,23 @@ impl Transcript {
     }
 
     pub fn tool(&mut self, run: &str, call: &str, tool: &str, outcome: Option<Outcome>) {
+        // A worker outlives the words that redirect the run it belongs to.
+        for (content, block) in self.blocks.iter_mut().rev() {
+            if let Content::Work {
+                run: current,
+                steps,
+                folded: true,
+            } = content
+                && current == run
+                && let Some(step) = steps
+                    .iter_mut()
+                    .find(|s| s.call == call && s.outcome.is_none())
+            {
+                step.outcome = outcome;
+                block.width = None;
+                return;
+            }
+        }
         for (content, block) in self.blocks.iter_mut().rev() {
             if let Content::Work {
                 run: current,
@@ -314,6 +448,14 @@ impl Transcript {
                     *folded = true;
                     block.width = None;
                 }
+                Content::Steer {
+                    run: current,
+                    state: state @ Steer::Pending,
+                    ..
+                } if current == run => {
+                    *state = Steer::Unsent;
+                    block.width = None;
+                }
                 _ => (),
             }
             true
@@ -339,7 +481,8 @@ impl Transcript {
         let mut below = self.shown;
         for (content, block) in self.blocks.iter_mut().rev() {
             let old = block.rows.len();
-            if below == 0 && old == 0 {
+            // Hidden steps have no rows either way.
+            if below == 0 && old == 0 && !matches!(content, Content::Work { .. }) {
                 break; // Older text that was never shown, not new text.
             }
             let resized = block.width.is_some_and(|width| width != cols);
@@ -403,18 +546,93 @@ mod tests {
     use crate::style::plain;
 
     #[test]
-    fn failed_and_blocked_steps_remain_after_folding() {
+    fn steps_stay_hidden_until_asked_for_unless_their_outcome_is_unknown() {
         let mut log = Transcript::default();
         log.tool("r", "1", "read", None);
         log.tool("r", "2", "write", Some(Outcome::Blocked));
         log.tool("r", "1", "read", Some(Outcome::Done));
-        log.tool("r", "3", "exec", Some(Outcome::Failed));
+        log.tool("r", "3", "shell", Some(Outcome::Failed));
+        assert!(log.view(90, 12).is_empty());
         log.finish("r", Some("answer".into()));
-        let view = plain(&log.view(90, 12)).join(" ");
-        assert!(view.contains("write") && view.contains("exec"));
-        assert!(!view.contains("read"));
+        assert_eq!(plain(&log.view(90, 12)), ["", "answer"]);
         log.toggle();
-        assert!(plain(&log.view(90, 12)).join(" ").contains("read"));
+        let view = plain(&log.view(90, 12)).join(" ");
+        for tool in [
+            "read   done",
+            "write   blocked",
+            "shell   failed",
+            "3 steps",
+        ] {
+            assert!(view.contains(tool), "{view}");
+        }
+        log.toggle();
+        assert_eq!(plain(&log.view(90, 12)), ["", "answer"]);
+        log.tool("s", "4", "send", Some(Outcome::Unknown));
+        log.finish("s", None);
+        let view = plain(&log.view(90, 12)).join(" ");
+        assert!(view.contains("send   unknown"), "{view}");
+        assert!(!view.contains("shell"));
+    }
+
+    #[test]
+    fn a_steer_waits_then_settles_above_what_the_run_says_next() {
+        let mut log = Transcript::default();
+        log.chunk("r", "First plan.");
+        log.tool("r", "w", "delegate", None);
+        log.steer("r", "7".into(), "Skip the tests".into());
+        // The cut answer can still deliver a last piece.
+        log.chunk("r", " More.");
+        assert_eq!(
+            plain(&log.view(60, 9)),
+            [
+                "",
+                "First plan. More.",
+                "",
+                "\u{21aa} steer  Skip the tests   steering\u{2026}",
+            ]
+        );
+        log.settle("r", "7");
+        log.chunk("r", "New plan.");
+        // The worker started before the words and returns after them.
+        log.tool("r", "w", "delegate", Some(Outcome::Done));
+        log.finish("r", Some("New plan. Done.".into()));
+        let settled = [
+            "",
+            "First plan. More.",
+            "",
+            "\u{21aa} steer  Skip the tests",
+            "",
+            "New plan. Done.",
+        ];
+        assert_eq!(plain(&log.view(60, 9)), settled);
+        log.toggle();
+        let steps = plain(&log.view(60, 20)).join("\n");
+        assert_eq!(steps.matches("delegate").count(), 1, "{steps}");
+        assert!(steps.contains("delegate   done"));
+    }
+
+    #[test]
+    fn an_earlier_answer_lands_above_the_message_that_followed_it() {
+        let mut log = Transcript::default();
+        log.message(Role::User, "First".into());
+        log.queued("7".into(), "Then this".into());
+        log.answered("7", "Streamed".into());
+        log.answered("7", "One".into());
+        log.finish("1", Some("Two".into()));
+        let rows = log.view(40, 20);
+        let rows: Vec<_> = rows.iter().map(|l| l.text().trim()).collect();
+        let words: Vec<_> = rows.into_iter().filter(|r| !r.is_empty()).collect();
+        assert_eq!(words, ["( First", "One", "( Then this", "Two"]);
+    }
+
+    #[test]
+    fn a_steer_the_run_never_read_says_so() {
+        let mut log = Transcript::default();
+        log.steer("r", "7".into(), "Too late".into());
+        log.finish("other", None);
+        assert!(log.view(60, 9)[1].text().contains("steering"));
+        log.finish("r", None);
+        assert!(log.view(60, 9)[1].text().contains("not sent"));
     }
 
     #[test]

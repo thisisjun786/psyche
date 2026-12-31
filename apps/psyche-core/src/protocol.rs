@@ -15,7 +15,7 @@ use std::io::{self, BufRead, Read, Write};
 
 const MAX_LINE: u64 = 1024 * 1024;
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum When {
     Interrupt,
@@ -181,6 +181,10 @@ pub enum Request {
         decision: String,
         choice: DecisionChoice,
     },
+    /// What the background engines are doing. For a status view that asks often.
+    Debug {
+        id: u64,
+    },
     /// Show a temporary draft of one edit. Nothing is written or kept.
     Offer {
         id: u64,
@@ -270,6 +274,7 @@ impl Request {
             | Self::Decision { id, .. }
             | Self::Stop { id, .. }
             | Self::Status { id }
+            | Self::Debug { id }
             | Self::History { id }
             | Self::Forget { id, .. }
             | Self::Shorten { id, .. }
@@ -365,6 +370,7 @@ impl Request {
                 | Self::Skills { .. }
                 | Self::Contacts { .. }
                 | Self::Status { .. }
+                | Self::Debug { .. }
                 | Self::History { .. }
                 | Self::Shorten { .. }
                 | Self::Compact { .. }
@@ -417,6 +423,132 @@ pub struct Delegated {
     pub parent: String,
 }
 
+/// The tokens of this session's own calls so far. Delegated sessions keep their own.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tally {
+    /// The last `usage` these totals include. Add only later ones.
+    pub through: u64,
+    /// The size of the conversation as the latest call left it.
+    pub context: u64,
+    pub plain: u64,
+    pub read: u64,
+    pub written: u64,
+    pub output: u64,
+}
+
+impl Tally {
+    /// Add one `usage`. Refused calls and those of delegated sessions change nothing.
+    pub fn add(&mut self, event: &Event) {
+        let Event::Usage {
+            delegated: None,
+            seq,
+            rejected: false,
+            plain,
+            read,
+            written,
+            output,
+            ..
+        } = event
+        else {
+            return;
+        };
+        if *seq <= self.through {
+            return;
+        }
+        self.through = *seq;
+        let mut call = 0;
+        for (total, part) in [
+            (&mut self.plain, plain),
+            (&mut self.read, read),
+            (&mut self.written, written),
+            (&mut self.output, output),
+        ] {
+            let part = part.unwrap_or_default();
+            *total = total.saturating_add(part);
+            call += part;
+        }
+        // A provider that reports nothing says nothing about the size either.
+        if call > 0 {
+            self.context = call;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EngineState {
+    Running,
+    Idle,
+    /// Work is left and the engine will ask again.
+    Waiting,
+    /// It starts no more work in this process.
+    Stopped,
+}
+
+/// The latest model call an engine paid for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EngineCall {
+    pub model: String,
+    pub step: String,
+    pub ended_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<u64>,
+}
+
+/// Memory extraction, comparison and recall.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoiraiView {
+    pub state: EngineState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The model that extracts memories.
+    pub model: String,
+    /// Steps finished since this process opened.
+    pub done: u64,
+    /// Finished turns of this session that it has not caught up with yet.
+    pub pending: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<EngineCall>,
+}
+
+/// Corrections and initiative. A part that is switched off is absent.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PieriaView {
+    /// Rules that apply to the current case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<u64>,
+    /// Rules that wait for the person's decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposed: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correction: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initiative: Option<ContactPreference>,
+    /// The latest call of the judge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<EngineCall>,
+}
+
+/// The world the agent lives in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CradleView {
+    pub state: EngineState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub model: String,
+    /// Steps finished since this process opened.
+    pub done: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<EngineCall>,
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
@@ -427,6 +559,12 @@ pub enum Event {
     },
     Accepted {
         id: u64,
+        run: String,
+        message: String,
+    },
+    /// The next model request carries this message, which arrived during the run.
+    Placed {
+        seq: u64,
         run: String,
         message: String,
     },
@@ -461,6 +599,9 @@ pub enum Event {
         /// Absent while the model decides.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
+        /// The tokens the model can hold, if known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        window: Option<u64>,
     },
     /// The next message starts with a summary of the earlier ones.
     CompactPlanned {
@@ -481,6 +622,31 @@ pub enum Event {
         run: String,
         call: String,
         tool: String,
+        #[serde(with = "OutcomeJson")]
+        outcome: Outcome,
+    },
+    /// The `delegate` call `call` started a worker. It follows `tool_started`.
+    ChildStarted {
+        seq: u64,
+        run: String,
+        call: String,
+        name: String,
+        /// The start of its task, on one line.
+        task: String,
+    },
+    /// The worker began to use a tool, or returned to thinking without one.
+    ChildActivity {
+        run: String,
+        call: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<String>,
+    },
+    /// The worker is gone. It precedes `tool_ended`.
+    ChildEnded {
+        seq: u64,
+        run: String,
+        call: String,
+        name: String,
         #[serde(with = "OutcomeJson")]
         outcome: Outcome,
     },
@@ -528,6 +694,21 @@ pub enum Event {
         /// Absent while the model decides.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
+        /// The tokens the model can hold, if known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        window: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tally: Option<Tally>,
+    },
+    /// An engine that does not run here is absent.
+    Debug {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        moirai: Option<Box<MoiraiView>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pieria: Option<Box<PieriaView>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cradle: Option<Box<CradleView>>,
     },
     History {
         id: u64,
@@ -574,6 +755,13 @@ pub enum Event {
         written: Option<u64>,
         output: Option<u64>,
         miss: Option<String>,
+    },
+    /// An answer the run gave before it read the message `before`. It precedes
+    /// `done`, which carries only the last answer.
+    Answered {
+        run: String,
+        before: String,
+        text: String,
     },
     Done {
         seq: u64,

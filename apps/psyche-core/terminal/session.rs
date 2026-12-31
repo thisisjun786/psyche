@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One RPC process serves one session. Only the core can accept messages or decisions.
 use crate::{
+    activity::{Work, Worker},
     approval::Question,
     transcript::{Entry, Transcript},
 };
 use crossterm::event::KeyCode;
 use psys::lines::{COMPACT_LINE, display, mode_line, model_line, skill_added, skill_lines};
-use psys::protocol::{Event, Request, Role, SkillView, VisibleMessage, When, WorkMode};
-use std::{collections::VecDeque, io};
+use psys::protocol::{
+    CradleView, Event, MoiraiView, Outcome, PieriaView, Request, Role, SkillView, Tally,
+    VisibleMessage, When, WorkMode,
+};
+use std::{collections::VecDeque, io, time::Duration};
 
 struct Pending {
     run: String,
@@ -49,13 +53,58 @@ pub enum Reply {
     Whole,
     /// Keep the list of skills for the menu and print nothing.
     Skills,
+    /// The screen asked by itself. Even a refusal is nobody's business.
+    Quiet,
 }
+
+/// The last view of the background engines. An absent one does not run here.
+pub struct Engines {
+    pub moirai: Option<Box<MoiraiView>>,
+    pub pieria: Option<Box<PieriaView>>,
+    pub cradle: Option<Box<CradleView>>,
+}
+
+/// A message that waits for the end of the work before it.
+pub struct Queued {
+    run: String,
+    message: String,
+    pub text: String,
+}
+
+/// A message on its way to the core.
+struct Sending {
+    id: u64,
+    text: String,
+    /// Only for a message sent to a run.
+    when: Option<When>,
+}
+
+/// How often the engines are looked at while a run goes on, and between runs.
+const LOOK_BUSY: Duration = Duration::from_secs(2);
+const LOOK_IDLE: Duration = Duration::from_secs(8);
 
 #[derive(Default)]
 pub struct Session {
     pub log: Transcript,
     pub name: String,
-    pub usage: String,
+    /// The settings of the next request.
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub window: Option<u64>,
+    pub tally: Tally,
+    /// The time since the screen opened. The main loop moves it.
+    pub now: Duration,
+    /// What the active run is doing.
+    pub work: Option<Work>,
+    /// The workers of the active run, or of the last one.
+    pub workers: Vec<Worker>,
+    pub queued: Vec<Queued>,
+    pub engines: Option<Engines>,
+    /// A look at the engines is on its way.
+    looking: bool,
+    looked: Option<Duration>,
+    /// The settings still have to be asked for.
+    unsettled: bool,
     pub run: Option<String>,
     pub stopping: Option<u64>,
     pub close: Close,
@@ -68,7 +117,7 @@ pub struct Session {
     pub spoken: bool,
     asked: Vec<(u64, Reply)>,
     history: Option<u64>,
-    sending: Option<(u64, String)>,
+    sending: Option<Sending>,
     next: u64,
     queue: VecDeque<Pending>,
 }
@@ -131,6 +180,46 @@ impl Session {
         Some(Request::Skills { id })
     }
 
+    /// What the screen asks for by itself: the settings once, and the engines
+    /// every few seconds while somebody looks at them.
+    pub fn upkeep(&mut self, debug: bool) -> Option<Request> {
+        if self.name.is_empty() || !matches!(self.close, Close::Idle) {
+            return None;
+        }
+        if std::mem::take(&mut self.unsettled) {
+            let id = self.id();
+            self.asked.push((id, Reply::Quiet));
+            return Some(Request::Status { id });
+        }
+        let every = if self.run.is_some() {
+            LOOK_BUSY
+        } else {
+            LOOK_IDLE
+        };
+        let due = self.looked.is_none_or(|at| self.now >= at + every);
+        if !debug || self.looking || !due {
+            return None;
+        }
+        self.looking = true;
+        self.looked = Some(self.now);
+        let id = self.id();
+        self.asked.push((id, Reply::Quiet));
+        Some(Request::Debug { id })
+    }
+
+    fn begin(&mut self, run: String) {
+        self.run = Some(run);
+        self.work = Some(Work::new(self.now));
+        self.workers.clear();
+    }
+
+    /// The active work, if the event belongs to it.
+    fn doing(&mut self, run: &str) -> Option<&mut Work> {
+        self.work
+            .as_mut()
+            .filter(|_| self.run.as_deref() == Some(run))
+    }
+
     /// Remember how to show the answer to a request that was just made.
     pub fn show(&mut self, request: &Request, show: Reply) {
         self.asked.push((request.id(), show));
@@ -170,7 +259,11 @@ impl Session {
             text: Some(text), ..
         } = &request
         {
-            self.sending = Some((id, text.clone()));
+            self.sending = Some(Sending {
+                id,
+                text: text.clone(),
+                when: None,
+            });
             self.log.scroll = 0;
         }
         Some(request)
@@ -201,7 +294,8 @@ impl Session {
         Some(Request::Stop { id, run })
     }
 
-    pub fn submit(&mut self, text: &str, interrupt: bool) -> Option<Request> {
+    /// `when` matters only while a run goes on.
+    pub fn submit(&mut self, text: &str, when: When) -> Option<Request> {
         if self.waiting()
             || self.stopping.is_some()
             || !self.queue.is_empty()
@@ -219,11 +313,7 @@ impl Session {
                 id,
                 run: run.clone(),
                 text: text.into(),
-                when: if interrupt {
-                    When::Interrupt
-                } else {
-                    When::Follow
-                },
+                when,
             },
         };
         if !request.fits_line() {
@@ -231,7 +321,11 @@ impl Session {
                 .notice("Message too large. Shorten it and try again.");
             return None;
         }
-        self.sending = Some((id, text.into()));
+        self.sending = Some(Sending {
+            id,
+            text: text.into(),
+            when: self.run.is_some().then_some(when),
+        });
         self.log.scroll = 0;
         Some(request)
     }
@@ -242,6 +336,14 @@ impl Session {
         if self.run.as_deref() == Some(run) {
             self.run = None;
             self.stopping = None;
+            self.work = None;
+            for worker in &mut self.workers {
+                worker.end(Outcome::Cut, self.now);
+            }
+        }
+        for unsent in self.queued.extract_if(.., |q| q.run == run) {
+            self.log
+                .notice(format!("Not sent, the work ended first: {}", unsent.text));
         }
         self.refresh = true;
     }
@@ -280,6 +382,7 @@ impl Session {
                     return Err(io::Error::other("Invalid session greeting."));
                 }
                 self.name = session;
+                self.unsettled = true;
                 if resumed {
                     let id = self.id();
                     self.history = Some(id);
@@ -290,8 +393,18 @@ impl Session {
                 self.history = None;
                 self.spoken |= !messages.is_empty();
                 let mut history = Transcript::default();
-                for message in messages {
-                    history.message(message.role, message.text);
+                // What still waits is shown as waiting.
+                let waits = |seq: Option<u64>| {
+                    seq.is_some_and(|seq| {
+                        let seq = seq.to_string();
+                        self.queued.iter().any(|q| q.message == seq)
+                    })
+                };
+                for message in messages.into_iter().filter(|m| !waits(m.seq)) {
+                    match message.seq.filter(|_| message.role == Role::User) {
+                        Some(seq) => history.queued(seq.to_string(), message.text),
+                        None => history.message(message.role, message.text),
+                    }
                 }
                 self.log.prepend(history);
             }
@@ -305,13 +418,25 @@ impl Session {
                 run,
                 model,
                 effort,
+                window,
+                tally,
             } => {
-                if let Some(run) = run {
-                    self.run.get_or_insert(run);
+                if let Some(run) = run.filter(|_| self.run.is_none()) {
+                    self.begin(run);
+                }
+                if model.is_some() {
+                    self.model.clone_from(&model);
+                    self.effort.clone_from(&effort);
+                    self.window = window;
+                }
+                // Usage can overtake the answer to `status`.
+                if let Some(tally) = tally.filter(|t| t.through >= self.tally.through) {
+                    self.tally = tally;
                 }
                 let model = model.unwrap_or_else(|| "unknown".into());
                 match self.shown(id) {
                     Some(Reply::Status) => self.status(model, effort),
+                    Some(Reply::Quiet) => (),
                     Some(_) => self.log.notice(format!(
                         "{} Change them with /model NAME and /effort LEVEL.",
                         model_line(&model, effort.as_deref())
@@ -319,15 +444,36 @@ impl Session {
                     None => (),
                 }
             }
-            Event::ModelChanged { model, effort, .. } => {
+            Event::ModelChanged {
+                model,
+                effort,
+                window,
+                ..
+            } => {
                 self.log.notice(model_line(&model, effort.as_deref()));
-                self.usage = format!("{model}  -- tokens");
+                self.model = Some(model);
+                self.effort = effort;
+                self.window = window;
+            }
+            Event::Debug {
+                id,
+                moirai,
+                pieria,
+                cradle,
+            } => {
+                self.shown(id);
+                self.looking = false;
+                self.engines = Some(Engines {
+                    moirai,
+                    pieria,
+                    cradle,
+                });
             }
             Event::CompactPlanned { .. } => self.log.notice(COMPACT_LINE),
             Event::Shortened { .. } => self.log.notice("Earlier messages summarized."),
             Event::PrivacyNotice { id, scope } => {
                 // The composer contains the raw input. Never echo it into the transcript.
-                self.sending.take_if(|(n, _)| *n == id);
+                self.sending.take_if(|sent| sent.id == id);
                 self.log.notice(scope);
             }
             Event::ForgetQuestion {
@@ -335,7 +481,7 @@ impl Session {
                 matches,
                 proposed,
             } => {
-                self.sending.take_if(|(n, _)| *n == id);
+                self.sending.take_if(|sent| sent.id == id);
                 if let Some(seq) = proposed {
                     self.log.notice(format!(
                         "Matching messages {matches:?}. Forget the entire message {seq}, including attachments? Reply yes or no, or type 'Forget message NUMBER'."
@@ -346,11 +492,13 @@ impl Session {
                 }
             }
             Event::ForgetCancelled { id } => {
-                self.sending.take_if(|(n, _)| *n == id);
+                self.sending.take_if(|sent| sent.id == id);
                 self.log.notice("Cancelled. Nothing was removed.");
             }
             Event::Forgotten { id, seq, scope } => {
-                self.sending.take_if(|(n, _)| *n == id);
+                self.sending.take_if(|sent| sent.id == id);
+                let gone = seq.to_string();
+                self.queued.retain(|q| q.message != gone);
                 // Even a previous answer on screen can contain a quote.
                 self.log = Transcript::default();
                 self.log.notice(format!("Forgot message {seq}. {scope}"));
@@ -358,28 +506,92 @@ impl Session {
                 self.history = Some(id);
                 return Ok(Some(Request::History { id }));
             }
-            Event::Accepted { id, run, .. } => {
+            Event::Accepted { id, run, message } => {
                 self.spoken = true;
-                if let Some((_, text)) = self.sending.take_if(|(n, _)| *n == id) {
-                    self.log.message(Role::User, text);
+                let sent = self.sending.take_if(|sent| sent.id == id);
+                // The run can end while the message is on its way. Then it opens another.
+                let joined = self.run.as_ref() == Some(&run);
+                if let Some(Sending { text, when, .. }) = sent {
+                    match when.filter(|_| joined) {
+                        Some(When::Interrupt) => self.log.steer(&run, message, text),
+                        Some(When::Follow) => self.queued.push(Queued {
+                            run: run.clone(),
+                            message,
+                            text,
+                        }),
+                        None => self.log.message(Role::User, text),
+                    }
                 }
-                if self.run.as_ref() != Some(&run) {
+                if !joined {
                     self.queue.clear();
                     self.stopping = None;
-                    self.run = Some(run);
+                    self.begin(run);
                 }
             }
-            Event::Text { run, text } => self.log.chunk(&run, &text),
+            Event::Placed { run, message, .. } => {
+                self.log.settle(&run, &message);
+                if let Some(at) = self.queued.iter().position(|q| q.message == message) {
+                    let text = self.queued.remove(at).text;
+                    self.log.queued(message, text);
+                }
+                if let Some(work) = self.doing(&run) {
+                    work.redirected();
+                }
+            }
+            Event::Text { run, text } => {
+                self.log.chunk(&run, &text);
+                if let Some(work) = self.doing(&run) {
+                    work.wrote();
+                }
+            }
             Event::ToolStarted {
                 run, call, tool, ..
-            } => self.log.tool(&run, &call, &tool, None),
+            } => {
+                self.log.tool(&run, &call, &tool, None);
+                if let Some(work) = self.doing(&run) {
+                    work.started(&call, &tool);
+                }
+            }
             Event::ToolEnded {
                 run,
                 call,
                 tool,
                 outcome,
                 ..
-            } => self.log.tool(&run, &call, &tool, Some(outcome)),
+            } => {
+                self.log.tool(&run, &call, &tool, Some(outcome));
+                let now = self.now;
+                if let Some(work) = self.doing(&run) {
+                    work.ended(&call, now);
+                }
+            }
+            Event::ChildStarted {
+                run,
+                call,
+                name,
+                task,
+                ..
+            } => {
+                if self.doing(&run).is_some() {
+                    self.workers.push(Worker::new(call, name, task, self.now));
+                }
+            }
+            Event::ChildActivity { run, call, tool } => {
+                if self.doing(&run).is_some()
+                    && let Some(worker) = self.workers.iter_mut().find(|w| w.call == call)
+                {
+                    worker.uses(tool);
+                }
+            }
+            Event::ChildEnded {
+                run, call, outcome, ..
+            } => {
+                if self.doing(&run).is_some()
+                    && let Some(worker) = self.workers.iter_mut().find(|w| w.call == call)
+                {
+                    worker.end(outcome, self.now);
+                }
+            }
             Event::Permission {
                 run,
                 act,
@@ -391,7 +603,10 @@ impl Session {
                 reversible,
                 ..
             } => {
-                if self.run.get_or_insert_with(|| run.clone()) == &run {
+                if self.run.is_none() {
+                    self.begin(run.clone());
+                }
+                if self.run.as_ref() == Some(&run) {
                     let pending = Pending {
                         run,
                         act,
@@ -440,32 +655,14 @@ impl Session {
             } => self
                 .log
                 .notice(format!("Retry in {after_ms} ms ({reason})")),
-            Event::Usage {
-                model,
-                used,
-                plain,
-                read,
-                written,
-                output,
-                rejected,
-                ..
-            } if !rejected => {
-                let tokens = [plain, read, written, output]
-                    .into_iter()
-                    .flatten()
-                    .reduce(u64::saturating_add);
-                self.usage = format!(
-                    "{}  {} tokens",
-                    used.unwrap_or(model),
-                    tokens.map_or_else(|| "?".into(), |n| n.to_string())
-                );
-            }
+            Event::Usage { .. } => self.tally.add(&event),
             Event::StillRunning { run, .. } => {
                 if self.run.as_ref() == Some(&run) {
                     self.log
                         .notice("Stop unconfirmed. Tools may still be running.");
                 }
             }
+            Event::Answered { before, text, .. } => self.log.answered(&before, text),
             Event::Done { run, answer, .. } => self.finish(&run, Some(answer)),
             Event::Stopped { run, .. } => {
                 self.finish(&run, None);
@@ -482,12 +679,19 @@ impl Session {
                     if self.stopping == Some(id) {
                         self.stopping = None;
                     }
-                    if self.shown(id) == Some(Reply::Skills) {
-                        // The menu asks again. `/skills` shows why it fails.
-                        self.skills = None;
-                        return Ok(None);
+                    match self.shown(id) {
+                        Some(Reply::Skills) => {
+                            // The menu asks again. `/skills` shows why it fails.
+                            self.skills = None;
+                            return Ok(None);
+                        }
+                        Some(Reply::Quiet) => {
+                            self.looking = false;
+                            return Ok(None);
+                        }
+                        _ => (),
                     }
-                    self.sending.take_if(|(n, _)| *n == id);
+                    self.sending.take_if(|sent| sent.id == id);
                     self.queue.retain(|q| q.sent != Some(id));
                     if matches!(self.close, Close::Pending { id: pending, .. } if pending == id) {
                         self.close = Close::Idle;
@@ -587,13 +791,13 @@ mod tests {
 
     fn started() -> Session {
         let mut s = Session::default();
-        assert!(s.submit("hello", false).is_none());
+        assert!(s.submit("hello", When::Follow).is_none());
         receive(
             &mut s,
             json!({"type":"ready", "version":1, "session":"s", "resumed":false}),
         );
         assert!(matches!(
-            s.submit("hello", false),
+            s.submit("hello", When::Follow),
             Some(Request::Prompt { id: 1, .. })
         ));
         receive(
@@ -839,7 +1043,7 @@ mod tests {
             &mut s,
             json!({"type":"done","run":"other","seq":4,"answer":"late"}),
         );
-        assert!(s.submit("new", false).is_none());
+        assert!(s.submit("new", When::Follow).is_none());
         assert_eq!(s.run.as_deref(), Some("r"));
         receive(&mut s, json!({"type":"stopped","run":"r","seq":5}));
         assert!(matches!(s.stop_or_close(), Some(Request::Close { id: 3 })));
@@ -848,7 +1052,11 @@ mod tests {
     #[test]
     fn a_forget_question_releases_input_and_success_replaces_the_cached_transcript() {
         let mut session = started();
-        assert!(session.submit("Forget the greeting", false).is_some());
+        assert!(
+            session
+                .submit("Forget the greeting", When::Follow)
+                .is_some()
+        );
         receive(
             &mut session,
             json!({"type":"forget_question","id":2,"matches":[2,4],"proposed":4}),
@@ -858,7 +1066,7 @@ mod tests {
                 .join(" ")
                 .contains("[2, 4]")
         );
-        assert!(session.submit("yes", false).is_some());
+        assert!(session.submit("yes", When::Follow).is_some());
         let request = receive(
             &mut session,
             json!({"type":"forgotten","id":3,"seq":4,"scope":"Linked records withdrawn."}),
@@ -871,7 +1079,7 @@ mod tests {
         let shown = plain(&session.log.view(100, 6)).join(" ");
         assert!(shown.contains("kept") && shown.contains("Forgot message 4"));
         assert!(!shown.contains("hello"));
-        assert!(session.submit("Continue", false).is_some());
+        assert!(session.submit("Continue", When::Follow).is_some());
     }
 
     #[test]
@@ -890,7 +1098,7 @@ mod tests {
         );
         assert_eq!(s.log.view(40, 5), ["", "( old", "", "new"]);
         assert_eq!(
-            s.submit("next", true),
+            s.submit("next", When::Interrupt),
             Some(Request::Words {
                 id: 2,
                 run: "r".into(),
@@ -903,9 +1111,9 @@ mod tests {
     #[test]
     fn escaped_json_size_includes_the_request_envelope() {
         let mut s = started();
-        assert!(s.submit(&"\"".repeat(524288), false).is_none());
+        assert!(s.submit(&"\"".repeat(524288), When::Follow).is_none());
         assert!(matches!(
-            s.submit("more", false),
+            s.submit("more", When::Follow),
             Some(Request::Words {
                 when: When::Follow,
                 ..

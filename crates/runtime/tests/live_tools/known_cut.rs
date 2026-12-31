@@ -188,6 +188,7 @@ async fn run_cut(
             }
             EventKind::ToolStarted { .. }
             | EventKind::Unread { .. }
+            | EventKind::Placed { .. }
             | EventKind::Text(_)
             | EventKind::Used(_) => {}
             other => panic!("unexpected event at {path:?}: {other:?}"),

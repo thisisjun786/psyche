@@ -347,10 +347,7 @@ impl Worker {
                 (Job::Say(text, when), Some(run)) => Ok(Request::Words {
                     id,
                     run: run.clone(),
-                    when: match when {
-                        When::Interrupt => When::Interrupt,
-                        When::Follow => When::Follow,
-                    },
+                    when: *when,
                     text: text.clone(),
                 }),
                 (Job::Line(line), run) => match lines::door(line, id) {
@@ -383,14 +380,16 @@ impl Worker {
                 Command::Status => self.status(),
                 Command::Help => self.note(help()),
                 Command::Unknown => self.note("Unknown command. See /help."),
-                Command::Interrupt(text) => self.jobs.push_back(Job::Say(text, When::Interrupt)),
-                Command::Say(text) => {
-                    self.jobs.push_back(Job::Say(text, When::Follow));
-                    self.post(Out::Typing(self.live.asks.is_empty()));
-                }
+                Command::Say(text) => self.queue(text, When::Interrupt),
+                Command::Follow(text) => self.queue(text, When::Follow),
                 Command::Line(line) => self.jobs.push_back(Job::Line(line)),
             },
         }
+    }
+
+    fn queue(&mut self, text: String, when: When) {
+        self.jobs.push_back(Job::Say(text, when));
+        self.post(Out::Typing(self.live.asks.is_empty()));
     }
 
     fn new_session(&mut self) {
@@ -786,6 +785,7 @@ impl Worker {
                     },
                 );
             }
+            Event::Answered { text, .. } => self.say(text),
             Event::Done { run, answer, .. } => {
                 self.say(if answer.trim().is_empty() {
                     "Finished without a text answer.".into()
@@ -818,7 +818,15 @@ impl Worker {
                 self.note(lines::model_line(&model, effort.as_deref()));
                 self.model = Some((model, effort));
             }
-            Event::Usage { .. } | Event::Closed { .. } | Event::Replayed { .. } => {}
+            Event::Usage { .. }
+            | Event::Closed { .. }
+            | Event::Replayed { .. }
+            | Event::Debug { .. }
+            | Event::Placed { .. }
+            // The progress message already names the `delegate` step.
+            | Event::ChildStarted { .. }
+            | Event::ChildActivity { .. }
+            | Event::ChildEnded { .. } => {}
             // The rest reads as in the line client.
             event => {
                 let mut shown = Vec::new();

@@ -104,8 +104,8 @@ ordinary ones: `psyche resume ID` continues them on the computer. `/resume ID` d
 the reverse and keeps the session's own folder. Only one program can hold a session.
 The gateway lets go of it after 10 quiet minutes, or as `--idle-minutes N` says.
 
-Send `/help` for the commands. A message sent during work waits until the work is
-done, `/interrupt TEXT` redirects it and `/stop` ends it. Permission questions have
+Send `/help` for the commands. A message sent during work redirects it at once,
+`/follow TEXT` waits until the work is done and `/stop` ends it. Permission questions have
 buttons. A long action arrives as a file, so read it before you allow it. The
 gateway reads text only, not pictures or voice messages.
 

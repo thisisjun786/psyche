@@ -439,6 +439,7 @@ mod tests {
                         text: "masked".into(),
                         how: How::Cut,
                         view: 0..1,
+                        from: vec![],
                     },
                 ),
             ],

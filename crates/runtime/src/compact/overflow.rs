@@ -5,8 +5,53 @@ use psys_types::*;
 use std::collections::BTreeSet;
 
 pub(crate) type Views = Vec<(u64, std::ops::Range<usize>)>;
-pub(crate) const NOTICE: &str =
-    "\nTool results may be shortened. The full masked originals remain in the journal.";
+const SHORTENED: &str = "\nTool results may be shortened.";
+const LIMIT: &str = "\nContext limit reached. Details are missing here.";
+const WAITING: &str = "Awaiting a later result for call ";
+const LOOK_BACK: &str = "\nEarlier messages and tool results are only summarized or shortened here. Use look_back to find and read their exact text.";
+/// The most tool output that a cut keeps, together and for each result.
+const ROOM: usize = 16 * 1024;
+const MOST: usize = 4 * 1024;
+
+/// A handoff without the lines added at the end of its cut. Every cut states its
+/// own, so a call that has settled since is not called open. The same words
+/// further up belong to the handoff.
+fn words(summary: &str) -> String {
+    let mut kept = summary;
+    while let Some(at) = kept.rfind('\n') {
+        let line = &kept[at..];
+        let waiting = line[1..]
+            .strip_prefix(WAITING)
+            .is_some_and(|id| id.starts_with('"') && id.ends_with('"'));
+        if !waiting && ![LIMIT, SHORTENED, LOOK_BACK].contains(&line) {
+            break;
+        }
+        kept = &kept[..at];
+    }
+    kept.into()
+}
+
+/// The calls open at a cut whose result has not come since. One that arrived
+/// follows the handoff.
+pub(crate) fn waiting(items: &[Item], anchors: &Anchors) -> String {
+    let now = outstanding(items).open_calls;
+    let open = anchors.open_calls.iter().filter(|id| now.contains(id));
+    open.map(|id| format!("\n{WAITING}{id:?}")).collect()
+}
+
+fn looks_back(items: &[Item]) -> bool {
+    matches!(items.first().map(|item| &item.event), Some(Entry::Opened(o)) if output::looks_back(o))
+}
+
+/// What a handoff says about the text it leaves out. Name the tool only in a
+/// session that has it.
+pub(crate) fn notice(items: &[Item], views: &[(u64, std::ops::Range<usize>)]) -> &'static str {
+    match (looks_back(items), views.is_empty()) {
+        (true, _) => LOOK_BACK,
+        (false, false) => SHORTENED,
+        (false, true) => "",
+    }
+}
 
 /// Pass the actual replay of the last accepted request and its last sequence.
 /// `room` excludes its input and the reserved output tokens.
@@ -20,6 +65,8 @@ pub struct Recovery {
     pub through: u64,
     request: Option<Request>,
     replacement: Shortened,
+    waiting: String,
+    notice: &'static str,
 }
 
 impl Recovery {
@@ -40,19 +87,14 @@ impl Recovery {
     ) -> Result<Shortened, ModelError> {
         match reply {
             Ok(text) if self.request.is_some() && !text.trim().is_empty() => {
-                self.replacement.summary = text;
-                for id in &self.replacement.anchors.open_calls {
-                    self.replacement
-                        .summary
-                        .push_str(&format!("\nAwaiting a later result for call {id:?}"));
-                }
+                self.replacement.summary = text + &self.waiting;
             }
             Ok(_) => return Err(ModelError::Later { after_ms: None }),
             Err(ModelError::TooLong) => {}
             Err(e) => return Err(e),
         }
-        if !self.replacement.views.is_empty() {
-            self.replacement.summary.push_str(NOTICE);
+        if !self.replacement.summary.ends_with(self.notice) {
+            self.replacement.summary.push_str(self.notice);
         }
         self.replacement.notes = notes;
         Ok(self.replacement)
@@ -97,7 +139,7 @@ pub fn recover(
     let mut summary = String::new();
     let mut cut = items.first().ok_or(Error::NoProgress)?.seq;
     if let Some((_, s)) = prior {
-        summary.clone_from(&s.summary);
+        summary = words(&s.summary);
         from.extend(s.from.iter().cloned());
         cut = s.cut;
     }
@@ -150,14 +192,13 @@ pub fn recover(
     }
     let upto = items.partition_point(|i| i.seq <= cut);
     let anchors = outstanding(&items[..upto]);
-    summary.push_str(
-        "\nContext limit reached. Check the original record before relying on omitted details.",
-    );
-    for id in &anchors.open_calls {
-        summary.push_str(&format!("\nAwaiting a later result for call {id:?}"));
-    }
+    let waiting = waiting(items, &anchors);
+    summary.push_str(LIMIT);
+    summary.push_str(&waiting);
     let views = views(items, cut, &anchors, true)?;
     Ok(Recovery {
+        notice: notice(items, &views),
+        waiting,
         through,
         request,
         replacement: Shortened {
@@ -168,6 +209,7 @@ pub fn recover(
             anchors,
             reason: "request too long".into(),
             views,
+            marked: true,
         },
     })
 }
@@ -219,25 +261,76 @@ pub(crate) fn views(
         .into_iter()
         .flatten()
         .collect();
+    let ends = ends(items);
     for item in items {
         if let Entry::ToolResult { id, text, view, .. } | Entry::LateTool { id, text, view, .. } =
             &item.event
             && (item.seq > cut || protected.contains(id))
         {
-            outputs.push((item.seq, text, view));
+            let shown = prior.get(&item.seq).copied().unwrap_or(view);
+            if text.get(shown.clone()).is_none() {
+                return Err(Error::InvalidHistory);
+            }
+            outputs.push((item.seq, text, view, shown));
         }
     }
-    let cap = 4096.min(16_384 / outputs.len().max(1));
+    let cap = share(outputs.iter().map(|(.., shown)| shown.len()).collect());
+    // Leave out so little only if there is no room for it. The mark in its
+    // place is about as long.
+    let whole = cap + output::MARK;
+    let sizes = outputs.iter().map(|(.., shown)| shown.len());
+    let all: usize = sizes
+        .map(|size| if size > whole { cap } else { size })
+        .sum();
+    let most = if all > ROOM { cap } else { whole };
     let mut ranges = vec![];
-    for (seq, text, original) in outputs {
-        let mut range = prior.get(&seq).copied().unwrap_or(original).clone();
-        let shown = text.get(range.clone()).ok_or(Error::InvalidHistory)?;
-        if shrink && shown.len() > cap {
-            range.end = range.start + shown.floor_char_boundary(cap);
+    for (seq, text, original, shown) in outputs {
+        let mut range = shown.clone();
+        if shrink && shown.len() > most {
+            range = output::narrow(text, original, shown, ends.contains(&seq), cap)
+                .ok_or(Error::InvalidHistory)?;
         }
         if range != *original {
             ranges.push((seq, range));
         }
     }
     Ok(ranges)
+}
+
+/// Results whose last part matters most, by sequence.
+pub(crate) fn ends(items: &[Item]) -> BTreeSet<u64> {
+    let mut calls = std::collections::HashMap::new();
+    let mut ends = BTreeSet::new();
+    for item in items {
+        match &item.event {
+            Entry::Answer { answer, .. } => {
+                for block in &answer.blocks {
+                    if let Block::Call { id, tool, .. } = block {
+                        calls.insert(id.as_str(), tool.as_str());
+                    }
+                }
+            }
+            Entry::ToolResult { id, how, .. } | Entry::LateTool { id, how, .. }
+                if output::keeps_end(calls.get(id.as_str()).copied(), *how) =>
+            {
+                ends.insert(item.seq);
+            }
+            _ => {}
+        }
+    }
+    ends
+}
+
+/// What one result may keep. Short results leave their part to the long ones.
+fn share(mut sizes: Vec<usize>) -> usize {
+    sizes.sort_unstable();
+    let mut room = ROOM;
+    for (index, size) in sizes.iter().enumerate() {
+        let part = room / (sizes.len() - index);
+        if *size > part {
+            return part.min(MOST);
+        }
+        room -= size;
+    }
+    MOST
 }

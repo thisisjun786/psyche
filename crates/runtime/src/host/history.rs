@@ -28,7 +28,7 @@ impl From<ModelError> for Error {
 
 pub(crate) type Gone = BTreeSet<SourceRef>;
 
-const WITHDRAWN: &str = "[withdrawn by the user]";
+const WITHDRAWN: &str = psys_types::output::WITHDRAWN;
 
 pub(crate) fn word_sources<S: Store>(
     session: &Session<S>,
@@ -75,6 +75,7 @@ impl Withdrawals {
             .find(|item| matches!(&item.event, Entry::Used(r) if r.reset == Some(Reset::Withdrawn)))
             .map_or(0, |receipt| session.request_through(receipt));
         let mut arrivals = std::collections::BTreeMap::new();
+        let mut emptied = BTreeSet::new();
         for item in items {
             if matches!(item.event, Entry::Words(_)) {
                 let source = session.line_source(item, 0);
@@ -86,6 +87,23 @@ impl Withdrawals {
                         .words
                         .push(std::mem::replace(&mut m.text, WITHDRAWN.into()));
                 }
+            }
+            // A result that repeats a lost line can hold any slice of it.
+            if let Entry::ToolResult {
+                text, view, from, ..
+            }
+            | Entry::LateTool {
+                text, view, from, ..
+            } = &mut item.event
+                && !survives(from, &gone)
+            {
+                *text = WITHDRAWN.into();
+                *view = 0..text.len();
+                emptied.insert(item.seq);
+            }
+            // A cut can have recorded a range of the text that was there.
+            if let Entry::Shortened(s) = &mut item.event {
+                s.views.retain(|(seq, _)| !emptied.contains(seq));
             }
             match &item.event {
                 Entry::Withdrawn { source } if let Some(arrival) = arrivals.remove(source) => {
@@ -322,7 +340,13 @@ pub async fn prepare<S: Store, F: Future<Output = Result<String, ModelError>>>(
         if check(seat, &refs).await? != fresh {
             return Err(Error::Changed);
         }
+        // The cut and its kept results are the same, and so is what they lack.
+        let notice = crate::compact::notice(&items, &replacement.views);
+        if !replacement.summary.ends_with(notice) {
+            replacement.summary.push_str(notice);
+        }
         replacement.reason = "withdrawal".into();
+        replacement.marked = true;
         replacement.notes.retain(|n| survives(&n.from, &gone));
         withdrawn.redact(&mut replacement.summary);
         batch.push(Entry::Shortened(replacement));

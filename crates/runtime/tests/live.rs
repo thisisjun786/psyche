@@ -1529,6 +1529,7 @@ async fn compaction_preserves_original_outcomes_and_sourced_notes_without_plugs(
             how,
             view: 0..text.len(),
             text,
+            from: vec![],
         });
     }
     let sources = vec![
@@ -1602,6 +1603,7 @@ async fn compaction_preserves_original_outcomes_and_sourced_notes_without_plugs(
                         unknown_outcomes: vec!["d".into()],
                         ..Anchors::default()
                     },
+                    marked: false,
                     reason: "limit".into(),
                 }))
                 .await

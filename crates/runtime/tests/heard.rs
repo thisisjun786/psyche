@@ -122,6 +122,7 @@ async fn run(inputs: &[&str]) -> Vec<String> {
                 notes: vec![],
                 anchors: Anchors::default(),
                 reason: "manual".into(),
+                marked: false,
             }))
             .await
             .unwrap();

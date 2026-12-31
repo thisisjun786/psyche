@@ -9,8 +9,8 @@ pub use cost::estimate;
 use psys_loop::{Do, Event as Input};
 use psys_outlets::replay::replay;
 use psys_types::{
-    Anchors, Block, ChildHow, ConversationItem, Entry, Format, How, Item, ModelError, Receipt,
-    Request, Reset, Role, Shortened, SourceRef, Stop,
+    Block, ConversationItem, Entry, Format, Item, ModelError, Receipt, Request, Reset, Role,
+    Shortened, SourceRef, Stop,
 };
 use std::{borrow::Cow, collections::BTreeSet};
 
@@ -32,9 +32,15 @@ fn extract(messages: &[ConversationItem]) -> String {
             if text.trim().is_empty() {
                 continue;
             }
-            let end = text.floor_char_boundary(remaining.min(256));
-            excerpts.push(format!("{label}: {}", &text[..end]));
-            remaining = remaining.saturating_sub(end + label.len() + 3);
+            let most = remaining.min(256);
+            // A failed call names its cause last.
+            let part = if matches!(block, Block::Result { error: true, .. }) {
+                &text[text.ceil_char_boundary(text.len().saturating_sub(most))..]
+            } else {
+                &text[..text.floor_char_boundary(most)]
+            };
+            excerpts.push(format!("{label}: {part}"));
+            remaining = remaining.saturating_sub(part.len() + label.len() + 3);
             if remaining < 16 {
                 break 'history;
             }
@@ -45,37 +51,6 @@ fn extract(messages: &[ConversationItem]) -> String {
     }
     excerpts.reverse();
     excerpts.join("\n")
-}
-
-fn anchors(prefix: &[Item]) -> Anchors {
-    let mut anchors = Anchors::default();
-    for item in prefix {
-        match &item.event {
-            Entry::Answer { answer, .. } if answer.end == Some(Stop::Calls) => {
-                for block in &answer.blocks {
-                    if let Block::Call { id, .. } = block {
-                        anchors.open_calls.push(id.clone());
-                    }
-                }
-            }
-            Entry::ToolResult { id, how, .. } | Entry::LateTool { id, how, .. } => {
-                anchors.open_calls.retain(|call| call != id);
-                if *how == How::Unknown {
-                    anchors.unknown_outcomes.push(id.clone());
-                }
-            }
-            Entry::ChildSettled(child) => {
-                anchors.open_calls.retain(|call| call != &child.call_id);
-                if child.how == ChildHow::Unknown {
-                    anchors.unknown_outcomes.push(child.call_id.clone());
-                }
-            }
-            Entry::Question { id, .. } => anchors.unanswered_questions.push(id.0),
-            Entry::QuestionClosed { id, .. } => anchors.unanswered_questions.retain(|q| *q != id.0),
-            _ => {}
-        }
-    }
-    anchors
 }
 
 fn sources(prefix: &[Item]) -> Vec<SourceRef> {
@@ -128,14 +103,20 @@ impl Driver {
             return Err(Error::Busy);
         }
         let items = self.session.items()?;
+        let cut = items.last().ok_or(Error::Missing)?.seq;
+        let anchors = crate::compact::outstanding(items);
+        // A result that stays for unfinished work stays as short as it was.
+        let views = crate::compact::views(items, cut, &anchors, false)
+            .map_err(|e| Error::Failure(format!("cannot shorten: {e:?}")))?;
         let mut summary = Shortened {
-            views: vec![],
-            cut: items.last().ok_or(Error::Missing)?.seq,
-            summary: words,
+            summary: words + crate::compact::notice(items, &views),
+            views,
+            cut,
             from: sources(items),
             notes: vec![],
-            anchors: anchors(items),
+            anchors,
             reason: "requested".into(),
+            marked: true,
         };
         let chars = self.beside_summary(false)?;
         self.preserve_work(&mut summary, chars / 2)?;
@@ -392,7 +373,8 @@ impl Driver {
         let local = text.is_none();
         let mut shortened = match summary {
             Summary::Automatic(r) => {
-                const NOTICE: &str = "Summary exceeded the context limit. Check the original journal for omitted details.";
+                const NOTICE: &str =
+                    "Summary exceeded the context limit. Details are missing here.";
                 let summary = text.unwrap_or_else(|| NOTICE.into());
                 r.finish(Some(summary), vec![])
                     .map_err(|_| Error::Invalid("empty summary"))?

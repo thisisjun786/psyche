@@ -77,3 +77,131 @@ fn shortening_leaves_room_for_the_full_output_only_in_a_large_window() {
         assert_eq!(budget(window, &request(max_output, None)).reserve, reserve);
     }
 }
+
+/// A cut is planned from these estimates, so they count what replay sends.
+#[test]
+fn the_estimate_of_a_result_counts_the_text_that_a_request_carries() {
+    use psys_types::{
+        Answer, At, ChildGrant, How, Limits, Opening, Owner, RunId, SessionKey, Tool,
+    };
+    let key = SessionKey {
+        owner: Owner::new("p", "u", "a").unwrap(),
+        name: "work".into(),
+    };
+    let long = "0123456789".repeat(9_000);
+    for (look_back, marked, view, narrowed) in [
+        (false, false, 0..long.len(), Some(0..4_000)),
+        (false, false, 40_000..long.len(), None),
+        (false, true, 0..long.len(), Some(80_000..84_000)),
+        (true, true, 0..long.len(), Some(80_000..84_000)),
+        (true, false, 0..48_000, None),
+    ] {
+        let name = if look_back { "look_back" } else { "read" };
+        let opening = Opening {
+            affinity: key.clone(),
+            format: Format::Messages,
+            model: "m".into(),
+            effort: String::new(),
+            thinking: None,
+            max_output: 1,
+            lane: Lane("chat".into()),
+            fixed: String::new(),
+            tail: String::new(),
+            tools: vec![Tool {
+                name: name.into(),
+                about: String::new(),
+                schema: Json("{}".into()),
+            }],
+            shape: None,
+            grant: ChildGrant {
+                folder: ".".into(),
+                tools: vec![name.into()],
+                limits: Limits {
+                    turns: 1,
+                    retries: 1,
+                    deaths: 1,
+                    all_deaths: 1,
+                    ms: 1,
+                },
+            },
+            parent: None,
+        };
+        let mut events = vec![
+            Entry::Opened(Box::new(opening)),
+            Entry::Answer {
+                request: 1,
+                attempt: 1,
+                answer: Answer {
+                    blocks: vec![Block::Call {
+                        id: "call".into(),
+                        item_id: None,
+                        tool: "read".into(),
+                        args: Json("{}".into()),
+                    }],
+                    end: Some(Stop::Calls),
+                    native_stop: None,
+                },
+            },
+            Entry::ToolResult {
+                id: "call".into(),
+                text: long.clone(),
+                how: How::Unknown,
+                view,
+                from: vec![],
+            },
+        ];
+        if let Some(range) = narrowed {
+            events.push(Entry::Shortened(Shortened {
+                cut: 1,
+                summary: "s".into(),
+                from: vec![],
+                notes: vec![],
+                anchors: Default::default(),
+                reason: String::new(),
+                views: vec![(3, range)],
+                marked,
+            }));
+        }
+        let items: Vec<_> = (1..)
+            .zip(events)
+            .map(|(seq, event)| Item {
+                seq,
+                revision: 1,
+                at: At(0),
+                run: RunId(1),
+                event,
+            })
+            .collect();
+        let (_, request, _) = replay(&key, &items).unwrap();
+        let sent = request
+            .messages
+            .iter()
+            .flat_map(|m| &m.blocks)
+            .find_map(|block| match block {
+                Block::Result { text, .. } => Some(text.len() as u64),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(Costs::new(&items).item(&items[2]), sent.div_ceil(4) + 8);
+    }
+}
+
+#[test]
+fn a_local_excerpt_keeps_the_cause_that_a_failed_call_names_last() {
+    let result = |text: String, error| ConversationItem {
+        role: Role::User,
+        blocks: vec![Block::Result {
+            id: "call".into(),
+            text,
+            error,
+        }],
+    };
+    let long = "한".repeat(900);
+    let failed = extract(&[result(format!("first {long} last cause"), true)]);
+    assert!(
+        failed.ends_with("last cause") && !failed.contains("first"),
+        "{failed}"
+    );
+    let done = extract(&[result(format!("first {long} last"), false)]);
+    assert!(done.contains("first") && !done.contains("last"), "{done}");
+}

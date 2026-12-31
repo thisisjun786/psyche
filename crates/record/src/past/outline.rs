@@ -65,6 +65,7 @@ impl Journal {
                         notes: vec![],
                         anchors: Anchors::default(),
                         reason: String::new(),
+                        marked: false,
                     };
                 }
                 Entry::Answer { answer, .. } => {

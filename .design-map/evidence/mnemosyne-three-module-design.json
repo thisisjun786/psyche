@@ -1,0 +1,11 @@
+{
+  "ref": "mnemosyne-three-module-design",
+  "kind": "코드 대조 설계 연구 (Opus)",
+  "date": "2027-01-01",
+  "finding": "`534e5a754`에서 읽었다. 피에리아와 크래들의 기록은 이미 `psyche_seat`에 있지만 다시 만들 투영이 없다. 피에리아는 읽을 때마다 전체 기록을 되짚는다. 철회 연쇄는 `made_from`만 만들고 `basis`는 만들지 않는다. 백업 검사는 `psyche_recall`만 이름으로 제외하므로 새 스키마를 더하면 \"unregistered table\" 오류가 난다. 모이라이의 `peer_entries`에는 상대 지식과 에이전트의 감정·관계가 섞여 있다.",
+  "takeaway": "모델 호출이나 결정이 필요한 것은 정본에 두고, 접어서 계산할 수 있는 것은 투영에 둔다.",
+  "avoid": "엔진 전용 정본 표를 더 만들거나 세 스키마를 SQL로 조인하지 않는다.",
+  "question": "투영을 지우고 다시 만들어도 같은 규칙, 기분, 세계가 나오는가?",
+  "limit": "코드와 문서만 읽었다. 실행이나 측정은 없다. 이 연구는 한 방향 참조를 권했지만 소유자는 읽기는 서로 자유롭게, 판단과 저장은 자기 영역 우선으로 정했다.",
+  "url": "https://martendb.io/events/projections/async-daemon"
+}

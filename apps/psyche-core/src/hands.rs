@@ -125,6 +125,15 @@ pub(crate) fn hands(
     .map_err(unbound)
 }
 
+/// Run the model's programs, unless the person turned them off since.
+pub(crate) fn code_mode(parts: &mut psys_runtime::Parts) -> Result<(), Failure> {
+    use psys_kit::code_mode;
+    if code_mode::wanted(true).map_err(|cause| Failure::new(Exit::Config, cause))? {
+        code_mode::enable(parts, &worker()?).map_err(unbound)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn children(
     parent: &ChildGrant,
     dir: &Path,

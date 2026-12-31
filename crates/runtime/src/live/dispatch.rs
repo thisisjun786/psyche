@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
+use crate::children::script::{self, CODE_TOOL};
 use psys_loop::Found;
 use psys_outlets::outlets::Narrow;
 use psys_permission::{Answer, Decision as Judgment};
@@ -169,6 +170,12 @@ impl Driver {
                 let withheld = call.args == psys_record::MASKED_ARGUMENTS;
                 let refusal = if withheld {
                     Some(self.refusal_reason(a))
+                } else if call.tool == CODE_TOOL
+                    && self.app.parts.scripts.is_some()
+                    && !self.app.child
+                    && let Err(reason) = script::parse(&call.args)
+                {
+                    Some(reason)
                 } else if a.kind == Kind::Outward
                     && let Some(workers) = &mut self.workers
                 {
@@ -268,11 +275,9 @@ impl Driver {
                     }
                     Judgment::Allowed(grant) => {
                         if let Ok(child) = child {
-                            let carry = self
-                                .app
-                                .parts
-                                .child_carry
-                                .as_ref()
+                            // A program is no worker of the product.
+                            let carry = (self.app.parts.child_carry.as_ref())
+                                .filter(|_| grant.call().tool == delegation::NAME)
                                 .and_then(|ask| ask(self.session.key(), grant.call()));
                             return self.authorize_child(grant, child, carry).await;
                         }
@@ -329,7 +334,7 @@ impl Driver {
                 }
                 self.settled().await?;
             }
-            Do::Spawn(a) if self.call(a)?.1.tool == delegation::NAME => {
+            Do::Spawn(a) if delegation::opens_session(&self.call(a)?.1.tool) => {
                 if let Some(mut job) = self.child_job(a)? {
                     // Reconcile an old launch before accepting another prompt.
                     // A live child signals readiness and keeps running in parallel.

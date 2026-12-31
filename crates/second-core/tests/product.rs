@@ -137,6 +137,7 @@ fn open(dir: &Path, name: &str, provider: &Arc<Provider>) -> Result<Core, Failur
         report: Arc::new(|line| eprintln!("{line}")),
         servers: vec![],
         approve: Arc::new(|_| false),
+        desk: None,
     };
     Core::open(dir, name, provider.clone(), settings)
 }

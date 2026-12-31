@@ -11,6 +11,7 @@ use notebook::Notebook;
 use psys_kit::{
     Report, assembly,
     background::Background,
+    code_mode,
     engines::{Engine, Engines, Kinds},
     exclusions::Exclusions,
     external::External,
@@ -22,7 +23,7 @@ use psys_outlets::{
     outlets::{Plugs, Required},
     store::StoreError,
 };
-use psys_record::{Entries, Sessions};
+use psys_record::{Entries, Sessions, tools::Tools};
 use psys_runtime::{
     Decision, EventKind, How, Icarus, Live, Module, Parts,
     drive::seat::FileSeat,
@@ -32,7 +33,10 @@ use psys_types::{
     Call, ChildGrant, Delivery, Entry, Format, Lane, Limits, MessageId, Opening, Owner, RunId,
     SessionKey,
 };
-use std::{path::Path, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use tide::Tide;
 
 /// What this product says to the person when something goes wrong.
@@ -65,10 +69,22 @@ pub struct Settings {
     /// When the harbour turns, in Unix milliseconds.
     pub turns: Vec<u64>,
     pub report: Report,
-    /// Tool servers of the harbour office. Without one the log has no tools.
+    /// Tool servers of the harbour office. Without one the model gets no such tool.
     pub servers: Vec<psys_kit::external::Server>,
     /// Ask the keeper about one call. Nothing outward runs without a yes.
     pub approve: Arc<dyn Fn(&Call) -> bool + Send + Sync>,
+    /// Files the keeper can work with.
+    pub desk: Option<Desk>,
+}
+
+/// The harbour's files, which the model reaches one call or one program at a time.
+#[derive(Clone)]
+pub struct Desk {
+    /// Runs `read` and `write` once they are allowed.
+    pub hands: Arc<dyn Tools>,
+    /// This product's own program that runs what the model writes, unless the
+    /// person turned that off.
+    pub worker: PathBuf,
 }
 
 /// Which engine may write what, and which part of a run stops with it.
@@ -167,9 +183,32 @@ impl Core {
         parts.plugs = Dispatcher::new(plugs(&notebook, &tide))
             .map_err(|_| Failure("invalid plug registration".into()))?;
 
+        let mut opening = opening(&key, dir, settings.model);
         let external = External::new(settings.servers, dir).map_err(Failure)?;
-        parts.hands = Some(external.alone(key.clone()));
+        let worker = settings.desk.as_ref().map(|desk| desk.worker.clone());
+        parts.hands = Some(match settings.desk {
+            Some(desk) => {
+                offer(&mut parts, &mut opening, &desk);
+                external.wrap(desk.hands, key.clone())
+            }
+            None => external.alone(key.clone()),
+        });
         parts.classify = hands::classify;
+        let items = recorded.as_ref().map_or(&[][..], |saved| &saved.items);
+        for absent in rt.block_on(external.offer(&mut opening, items)) {
+            (settings.report)(&absent);
+        }
+        if let Some(worker) = worker {
+            let programs = code_mode::wanted(true).map_err(Failure)?;
+            // A saved conversation keeps the tools it opened with.
+            if programs && items.is_empty() {
+                code_mode::offer(&mut opening, usable);
+            }
+            if programs && code_mode::offered(&opening) {
+                code_mode::enable(&mut parts, &worker)
+                    .map_err(|cause| Failure(format!("{cause:?}")))?;
+            }
+        }
 
         let app = Icarus::new(parts);
         let how = if recorded.is_some() {
@@ -177,11 +216,6 @@ impl Core {
         } else {
             How::Create
         };
-        let mut opening = opening(&key, dir, settings.model);
-        let items = recorded.as_ref().map_or(&[][..], |saved| &saved.items);
-        for absent in rt.block_on(external.offer(&mut opening, items)) {
-            (settings.report)(&absent);
-        }
         let live = rt
             .block_on(app.open(key.clone(), opening, how, None))
             .map_err(failure)?;
@@ -355,6 +389,21 @@ fn plugs(notebook: &Notebook, tide: &Tide) -> Plugs {
         session: String::new(),
     };
     assembly::assemble(plugs, instructions, Vec::new())
+}
+
+fn usable(tool: &str) -> bool {
+    matches!(tool, "read" | "write")
+}
+
+/// Give the session its files.
+fn offer(parts: &mut Parts, opening: &mut Opening, desk: &Desk) {
+    opening.tools = hands::tools(hands::access(false));
+    opening.tools.retain(|tool| usable(&tool.name));
+    opening.grant.tools = opening.tools.iter().map(|t| t.name.clone()).collect();
+    opening.grant.limits.turns = 8;
+    let children = desk.hands.clone();
+    parts.child_hands = Some(Arc::new(move |_, _| Ok(children.clone())));
+    parts.child_tools = usable;
 }
 
 fn opening(key: &SessionKey, dir: &Path, model: String) -> Opening {

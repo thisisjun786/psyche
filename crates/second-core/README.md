@@ -15,6 +15,7 @@ gateway in this repository. The caller supplies a `Model`.
 | Assembly, one turn, withdrawal, closing | [`Core`](src/lib.rs) |
 | Rights of each engine | `engines` in [`lib.rs`](src/lib.rs) |
 | An engine with a worker and a Plug | [`notebook.rs`](src/notebook.rs) |
+| Programs over the keeper's files, run in [its own worker](src/bin/harbour-worker.rs) | `Desk` in [`lib.rs`](src/lib.rs) |
 | An engine that follows a schedule | [`tide.rs`](src/tide.rs) |
 
 ## What the tests hold
@@ -26,6 +27,7 @@ gateway in this repository. The caller supplies a `Model`.
 - A required engine that fails stops the turn under its own name.
 - An external tool server from the kit is searched and used, but only after the
   keeper said yes to the call. The fixed part of each request stays the same.
+- A model's program filters the files with the kit alone and cannot write unasked.
 - The source stays within 1,000 lines and names no part of Psyche Core.
 
 The tests script the model provider and read the exact bytes it would receive.

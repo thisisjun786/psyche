@@ -254,3 +254,28 @@ fn only_unfilled_slots_block_the_next_answer() {
     push(&mut items, calls(&["a"]));
     pending(&items, &[]);
 }
+
+#[test]
+fn a_program_is_no_worker_and_cannot_be_continued() {
+    use crate::children::receipt::{WorkerReceipt, find};
+    let root = Sandbox::new();
+    for (tool, workers) in [("delegate", 1), (crate::CODE_TOOL, 0)] {
+        let mut items = vec![];
+        push(&mut items, opening("p", grant(&root.0), None));
+        let mut answer = calls(&["a"]);
+        let Entry::Answer { answer: said, .. } = &mut answer else {
+            unreachable!()
+        };
+        let Some(Block::Call { tool: called, .. }) = said.blocks.first_mut() else {
+            unreachable!()
+        };
+        *called = tool.into();
+        push(&mut items, answer);
+        let start = start("a", grant(&root.0));
+        let session = start.child.name.clone();
+        push(&mut items, Entry::ChildStarted(start));
+        push(&mut items, settled("a"));
+        assert_eq!(WorkerReceipt::started(&items).count(), workers);
+        assert_eq!(find(&items, &session).len(), workers);
+    }
+}

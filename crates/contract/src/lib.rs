@@ -44,6 +44,8 @@ pub enum Feature {
     Feelings,
     /// Agents live in a simulated world.
     World,
+    /// Agents can call their tools from a short program.
+    CodeMode,
 }
 
 /// A server that offers tools over the Model Context Protocol. It has either a

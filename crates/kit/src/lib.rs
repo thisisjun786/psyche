@@ -7,6 +7,7 @@ pub mod assembly;
 pub mod background;
 pub mod boundary;
 pub mod children;
+pub mod code_mode;
 pub mod contexts;
 pub mod engines;
 pub mod evidence;

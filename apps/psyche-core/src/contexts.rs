@@ -204,6 +204,8 @@ impl Contexts {
     /// The tools the launcher's gate lets through, with the one added here.
     pub fn allowed(&self, agent: &AgentEntry) -> Option<std::collections::BTreeSet<String>> {
         let mut tools = agent.tools.clone()?;
+        // A program reaches nothing beyond these tools.
+        tools.insert(psys_runtime::CODE_TOOL.into());
         if !self.kits.is_empty() {
             tools.insert(contexts::OPEN.into());
         }

@@ -85,6 +85,7 @@ fn open(dir: &Path, model: &Arc<Keeper>, yes: bool, asked: &Arc<Mutex<Vec<Call>>
         hidden: vec![],
         turns: vec![],
         report: Arc::new(|line| panic!("{line}")),
+        desk: None,
         servers: vec![Server::new("pier", link)],
         approve: Arc::new(move |call| {
             asked.lock().unwrap().push(call.clone());

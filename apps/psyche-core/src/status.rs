@@ -8,10 +8,13 @@ use crate::{
 };
 use psys_kit::status::STATUS;
 use psys_record::{Sessions, tools::Tools};
-use psys_runtime::WorkerSpec;
+use psys_runtime::{WorkerReceipt, WorkerSpec};
 use psys_types::{ActResult, Block, ChildHow, Entry, Item, Json, SessionKey, Tool};
 use serde_json::{Map, Value, json};
-use std::sync::{Arc, OnceLock};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, OnceLock},
+};
 
 /// Finished workers in one answer, the latest first.
 const RECENT: usize = 5;
@@ -143,10 +146,15 @@ impl Sources {
 /// The workers that run now, and the latest that ended.
 fn workers(items: &[Item]) -> (Vec<Value>, Vec<Value>) {
     let (mut running, mut recent) = (Vec::new(), Vec::new());
+    // A program that calls tools also has a session, but is no worker.
+    let delegated: BTreeSet<_> = WorkerReceipt::started(items).map(|(seq, _)| seq).collect();
     for (at, item) in items.iter().enumerate().rev() {
         let Entry::ChildStarted(start) = &item.event else {
             continue;
         };
+        if !delegated.contains(&item.seq) {
+            continue;
+        }
         let end = items[at..].iter().find_map(|later| match &later.event {
             Entry::ChildSettled(end) if end.call_id == start.call_id => Some((end.how, later.at)),
             _ => None,

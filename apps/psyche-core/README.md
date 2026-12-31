@@ -172,8 +172,9 @@ out of it and a file over 64 KiB are skipped.
 The host records the name, layer, revision hash and body of each requested
 skill after the fixed instructions and tools. Only an explicit request loads
 a skill. Finish an interrupted turn before adding a
-skill or changing mode. Planning persists across restarts and blocks writes
-and delegation even with `--allow all`. Returning to default restores ordinary
+skill or changing mode. Planning persists across restarts and blocks writes,
+commands and `edit` children even with `--allow all`. A child that only reads
+can still help. Returning to default restores ordinary
 permission checks. Skills grant no permissions.
 
 A new `run` selects the product's goal workflow. A new `chat` or `rpc`
@@ -238,6 +239,30 @@ provider's cache still fits. Every tool works with or without a kit. For large
 work the model can pass `kit` to `delegate`, which gives the child the whole
 kit. The coding agent has one kind of work and gets none of this. Only
 conversations started after the change have it.
+
+## External tool servers
+
+List servers that speak the Model Context Protocol in `mcp.json` in `PSYCHE_HOME`,
+or name another file with `PSYCHE_MCP_SERVERS`:
+
+```json
+{"servers": {
+  "github": {"url": "https://api.githubcopilot.com/mcp/", "token_env": "GITHUB_TOKEN", "about": "Issues and pull requests"},
+  "browser": {"command": "npx", "args": ["-y", "@playwright/mcp"], "about": "A web browser"}
+}}
+```
+
+The fields are those of a [contract](../../crates/contract/README.md#external-tool-servers).
+A server here replaces one of the same name in the product. A program runs with
+your account's rights and outside the shell sandbox, so list only ones you trust.
+
+The model finds these tools with `find_tools`, which starts or contacts the
+servers without a question. It uses them through `call_tool`, and Psyche asks
+before each call, also when coding work runs freely. For one command, allow a
+tool ahead with `--allow github__get_issue`. If a server is missing, the
+conversation goes on without it. Child sessions, plan mode and the T3 bridge do not
+call these tools. A saved conversation keeps the tools it opened with, so start a
+fresh one after adding the first server.
 
 ## First conversation with the live runtime
 
@@ -751,6 +776,13 @@ Each result names the child's session. The model can pass that name as
 `resume` in a later `delegate` call, and the same child goes on with everything
 it has read. It keeps its folder, tools and model. A child that still works, or
 that belongs to another conversation, cannot be continued.
+
+The model can also let a child or a command work in the background and go on
+meanwhile. It reads such work with `task_output` and ends it with `task_stop`.
+Both need no approval. Starting it needs the same approval as any other
+delegation or command. A background command outlives the answer. It ends with a
+stop, in plan mode and with the session, also when Psyche is killed. A line
+tells you when it ends, and the model reads that with your next message.
 
 With `PSYCHE_APPROVALS=every`, approve the delegation in chat or use
 `--allow delegate` for one `run`. In `chat` and `rpc`, a child can then only

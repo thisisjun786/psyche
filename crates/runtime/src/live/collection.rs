@@ -12,6 +12,12 @@ use psys_types::{ChildHow, ChildSettled, Entry, Item};
 use std::io;
 
 impl Driver {
+    pub(super) fn launch_child(&mut self, job: child::Job) {
+        let mut app = self.app.clone();
+        app.above = self.workers.as_ref().map(workers::Workers::left);
+        self.children.launch(app, job);
+    }
+
     // Resolve an act against its own proposal. Providers may reuse an ID
     // after a previous answer has been settled.
     pub(super) fn child_job(&self, act: Act) -> Result<Option<Job>, Error> {
@@ -165,14 +171,14 @@ impl Driver {
     // dedicated session, including workers left behind by a dead driver.
     pub(super) async fn stop_children(&mut self) -> Result<(), Error> {
         self.children.signal();
-        for &(act, _) in &self.run.acts {
+        for (act, _) in self.run.acts.clone() {
             if act.kind == Kind::Child
                 && !self.children.unconfirmed.contains(&act)
                 && opens_session(&self.call(act)?.1.tool)
                 && self.was_started(act)?
                 && let Some(job) = self.child_job(act)?
             {
-                self.children.launch(self.app.clone(), job);
+                self.launch_child(job);
             }
         }
         for done in self.children.stop().await? {

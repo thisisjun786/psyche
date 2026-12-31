@@ -16,6 +16,8 @@ pub struct Work {
     since: Duration,
     /// Tools that are running.
     tools: Vec<Use>,
+    /// What one of them shows for the moment, by call.
+    shown: Option<(String, Shown)>,
     /// The tool that returned last, and when.
     last: Option<(Use, Duration)>,
     /// The last thing that was done, in the past tense.
@@ -25,6 +27,12 @@ pub struct Work {
     /// Tool calls so far.
     steps: usize,
     writing: bool,
+}
+
+struct Shown {
+    line: Option<String>,
+    /// Since when it has been silent, once that is worth telling.
+    silent: Option<Duration>,
 }
 
 /// One use of a tool.
@@ -66,6 +74,10 @@ fn phrase(tool: &str, about: Option<&str>) -> String {
         ("delegate", _) => "Starting an agent".into(),
         ("engine_status", _) => "Checking the engines".into(),
         ("work_list", _) => "Tracking the work".into(),
+        ("task_output", _) => "Checking background work".into(),
+        ("task_stop", _) => "Stopping background work".into(),
+        ("find_tools", _) => "Looking for a tool".into(),
+        ("call_tool", _) => "Using a connected tool".into(),
         ("look_back", _) => "Looking back".into(),
         ("provider_auth", _) => "Looking after sign-ins".into(),
         _ => format!("Using {tool}"),
@@ -115,6 +127,7 @@ impl Work {
         Self {
             since: now,
             tools: Vec::new(),
+            shown: None,
             last: None,
             milestone: None,
             plan: None,
@@ -133,7 +146,29 @@ impl Work {
         });
     }
 
+    /// `quiet` counts whole seconds without output.
+    pub fn printed(&mut self, call: &str, lines: Vec<String>, quiet: Option<u64>, now: Duration) {
+        if self.tools.iter().any(|used| used.call == call) {
+            let silent = quiet.map(|s| now.saturating_sub(Duration::from_secs(s)));
+            let line = lines.into_iter().next_back();
+            self.shown = Some((call.into(), Shown { line, silent }));
+        }
+    }
+
+    /// The last line of a running command, or how long it has been silent.
+    pub fn detail(&self, now: Duration) -> Option<(Ink, String)> {
+        let (_, shown) = self.shown.as_ref()?;
+        match shown.silent {
+            Some(since) => Some((
+                Ink::Waiting,
+                format!("no output for {}", elapsed(now.saturating_sub(since))),
+            )),
+            None => Some((Ink::Muted, shown.line.clone()?)),
+        }
+    }
+
     pub fn ended(&mut self, call: &str, outcome: Outcome, now: Duration) {
+        self.shown.take_if(|(own, _)| own == call);
         let Some(at) = self.tools.iter().position(|u| u.call == call) else {
             return;
         };
@@ -170,6 +205,7 @@ impl Work {
     /// A message was withdrawn. A label can quote it, so only the names of the
     /// tools and the count stay.
     pub fn forgot(&mut self) {
+        self.shown = None;
         self.milestone = None;
         self.plan = None;
         let last = self.last.iter_mut().map(|(used, _)| used);
@@ -304,6 +340,22 @@ mod tests {
         work.started("4", "send_mail", None);
         assert_eq!(work.phrase(at(3300)), "Using send_mail");
         assert_eq!(work.elapsed(at(66_000)), "1m 05s");
+    }
+
+    #[test]
+    fn a_running_command_shows_its_last_line_or_its_silence() {
+        let mut work = Work::new(at(0));
+        let lines = || vec!["one".into(), "two".into()];
+        work.printed("1", lines(), None, at(0));
+        assert_eq!(work.detail(at(0)), None);
+        work.started("1", "shell", None);
+        work.printed("1", lines(), None, at(500));
+        assert_eq!(work.detail(at(500)), Some((Ink::Muted, "two".into())));
+        work.printed("1", lines(), Some(30), at(31_000));
+        let silent = work.detail(at(41_000));
+        assert_eq!(silent, Some((Ink::Waiting, "no output for 40s".into())));
+        work.ended("1", Outcome::Done, at(42_000));
+        assert_eq!(work.detail(at(42_000)), None);
     }
 
     #[test]

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
+#[path = "../src/idle.rs"]
+#[allow(dead_code)]
+mod idle;
 #[path = "../src/process.rs"]
 #[allow(dead_code)] // Each test uses part of this module.
 mod process;
@@ -1132,4 +1135,114 @@ fn an_offline_lookup_fails_clearly_and_reaches_no_private_address() {
     assert!(failed, "{text}");
     assert!(text.contains("cannot be reached") && text.contains("continue without the web"));
     assert!(!text.contains("host-key"));
+}
+
+/// Run a shell command that may be silent for at most this long.
+fn quiet(session: &Session, command: &str, limit: u64) -> (String, bool) {
+    let mut worker = session.gate("shell", json!({"command": command, "timeout": 4}));
+    worker.quiet_limit(Duration::from_millis(limit));
+    worker.release().unwrap();
+    finish(&mut worker);
+    (worker.partial(), worker.interrupted)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_command_without_any_sign_of_life_ends_with_a_reason() {
+    let session = Session::new();
+    // Only the reader itself could write to this pipe.
+    let command = "echo begin; python3 -c 'import os; r, w = os.pipe(); os.read(r, 1)'";
+    let (text, cut) = quiet(&session, command, 400);
+    assert!(cut, "{text}");
+    assert!(
+        text.contains("command produced no output for 0 s and may be waiting for input"),
+        "{text}"
+    );
+    assert!(text.ends_with("begin\n"), "{text}");
+}
+
+#[test]
+fn quiet_work_is_not_a_stuck_command() {
+    let commands = [
+        // Another build tells through a named pipe that it is ready.
+        "cat ready",
+        "python3 -c 'import os, signal\nsignal.signal(signal.SIGALRM, lambda *_: exit(print(\"end\")))\nr, w = os.pipe(); signal.setitimer(signal.ITIMER_REAL, 1.5); os.read(r, 1)'",
+        "sleep 1.5; echo end",
+        "python3 -c 'import time; time.sleep(1.5)'; echo end",
+        "python3 -c 'import threading, time\nt = threading.Thread(target=time.sleep, args=(1.5,)); t.start(); t.join()'; echo end",
+        "python3 -c 'import threading; threading.Event().wait(1.5)'; echo end",
+        // Following a file until another program writes to it.
+        "tail -n0 -f log | head -n1",
+        // A busy compiler prints nothing.
+        "python3 -c 'import time\nend = time.time() + 1.5\nwhile time.time() < end: pass'; echo end",
+        // Another program holds the lock for now.
+        "python3 -c 'import fcntl\nfcntl.flock(open(\"held\"), fcntl.LOCK_EX)'; echo end",
+        // A slow server answers in the end.
+        "python3 -c 'import socket, threading, time\na, b = socket.socketpair()\nthreading.Timer(1.5, lambda: a.send(b\"x\")).start()\nb.recv(1)'; echo end",
+    ];
+    std::thread::scope(|scope| {
+        for command in commands {
+            scope.spawn(move || quiet_work(command));
+        }
+    });
+}
+
+/// Run it while the rest of the world moves on after a second and a half.
+fn quiet_work(command: &str) {
+    let session = Session::new();
+    let place = |name: &str| session.0.join(name);
+    fs::write(place("held"), "").unwrap();
+    fs::write(place("log"), "").unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(place("ready"))
+        .status();
+    assert!(made.unwrap().success());
+    let held = fs::File::open(place("held")).unwrap();
+    held.lock().unwrap();
+    let options = |write: &mut fs::OpenOptions, name| write.open(place(name)).unwrap();
+    // Opened for both, the pipe never waits for its reader.
+    let mut ready = options(fs::File::options().read(true).write(true), "ready");
+    let mut log = options(fs::File::options().append(true), "log");
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(1500));
+            held.unlock().unwrap();
+            writeln!(ready, "end").unwrap();
+            // A follower only notices that nobody reads it when it writes again.
+            // This also keeps the pipe until its reader has had the line.
+            for _ in 0..10 {
+                writeln!(log, "end").unwrap();
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        let (text, cut) = quiet(&session, command, 400);
+        assert!(!cut && text == "end\n", "{command}: {text}");
+    });
+}
+
+#[test]
+fn background_output_keeps_its_end_and_leaves_the_folder_free() {
+    let session = Session::new();
+    // More than a foreground call may print.
+    let flood = "head -c 20000000 /dev/zero | tr '\\0' x; echo; echo end; cat gate";
+    let _ = std::process::Command::new("mkfifo")
+        .arg(session.0.join("gate"))
+        .status()
+        .unwrap();
+    let mut worker = session.gate("shell", json!({"command": flood, "background": true}));
+    worker.release().unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    while !worker.live.text(8).ends_with("\nend\n") {
+        assert!(worker.poll().unwrap().is_none());
+        assert!(Instant::now() < until);
+    }
+    assert!(worker.live.total() > 20_000_000);
+    // Another call can change files meanwhile.
+    let mut write = session.gate("write", json!({"path":"a","content":"b"}));
+    write.release().unwrap();
+    finish(&mut write);
+    fs::write(session.0.join("gate"), "").unwrap();
+    let text = finish(&mut worker);
+    assert!(text.ends_with("x\nend\n\n[exit status: 0]"));
+    assert!(text.len() < 70_000 && !worker.interrupted);
 }

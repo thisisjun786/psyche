@@ -318,6 +318,10 @@ impl Screen {
         // A long command gives way to the time.
         let mut line = line.shorten(cols.saturating_sub(crate::editor::width(&time)));
         line.push(Ink::Muted, &time);
+        if let Some((ink, detail)) = work.detail(s.now) {
+            line.push(Ink::Muted, " \u{b7} ");
+            line.push(ink, &detail);
+        }
         Some(line.clip(cols))
     }
 

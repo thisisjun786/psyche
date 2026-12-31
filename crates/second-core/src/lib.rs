@@ -14,6 +14,7 @@ use psys_kit::{
     code_mode,
     engines::{Engine, Engines, Kinds},
     exclusions::Exclusions,
+    external::External,
     forget, hands, look_back,
     seat::CoreSeat,
 };
@@ -24,12 +25,13 @@ use psys_outlets::{
 };
 use psys_record::{Entries, Sessions, tools::Tools};
 use psys_runtime::{
-    EventKind, How, Icarus, Live, Module, Parts,
+    Decision, EventKind, How, Icarus, Live, Module, Parts,
     drive::seat::FileSeat,
     host::{dispatch::Dispatcher, private::PrivateHost},
 };
 use psys_types::{
-    ChildGrant, Delivery, Entry, Format, Lane, Limits, MessageId, Opening, Owner, RunId, SessionKey,
+    Call, ChildGrant, Delivery, Entry, Format, Lane, Limits, MessageId, Opening, Owner, RunId,
+    SessionKey,
 };
 use std::{
     path::{Path, PathBuf},
@@ -67,7 +69,11 @@ pub struct Settings {
     /// When the harbour turns, in Unix milliseconds.
     pub turns: Vec<u64>,
     pub report: Report,
-    /// Files the keeper can work with. Without them the model can only look back.
+    /// Tool servers of the harbour office. Without one the model gets no such tool.
+    pub servers: Vec<psys_kit::external::Server>,
+    /// Ask the keeper about one call. Nothing outward runs without a yes.
+    pub approve: Arc<dyn Fn(&Call) -> bool + Send + Sync>,
+    /// Files the keeper can work with.
     pub desk: Option<Desk>,
 }
 
@@ -113,6 +119,7 @@ pub struct Core {
     sessions: Sessions,
     notebook: Notebook,
     key: SessionKey,
+    approve: Arc<dyn Fn(&Call) -> bool + Send + Sync>,
 }
 
 impl Core {
@@ -181,9 +188,16 @@ impl Core {
             Some(Entry::Opened(saved)) => Some(saved),
             _ => None,
         };
+        let external = External::new(settings.servers, dir).map_err(Failure)?;
+        if let Some(desk) = &settings.desk {
+            offer(&mut parts, &mut opening, desk);
+        }
+        let items = recorded.as_ref().map_or(&[][..], |saved| &saved.items);
+        for absent in rt.block_on(external.offer(&mut opening, items)) {
+            (settings.report)(&absent);
+        }
         if let Some(desk) = settings.desk {
             let programs = code_mode::wanted(true).map_err(Failure)?;
-            offer(&mut parts, &mut opening, &desk);
             if programs && saved.is_none_or(|saved| code_mode::offered(saved)) {
                 code_mode::offer(&mut opening, usable);
                 code_mode::enable(&mut parts, &desk.worker)
@@ -196,10 +210,11 @@ impl Core {
             opening.grant.tools.clone_from(&saved.grant.tools);
             opening.grant.limits.clone_from(&saved.grant.limits);
         }
-        parts.hands = Some(match parts.hands.take() {
+        let hands = match parts.hands.take() {
             Some(hands) => look_back::wrap(hands, sessions.clone(), key.clone()),
             None => look_back::alone(sessions.clone(), key.clone()),
-        });
+        };
+        parts.hands = Some(external.wrap(hands, key.clone()));
         parts.classify = hands::classify;
 
         let app = Icarus::new(parts);
@@ -230,6 +245,7 @@ impl Core {
             sessions,
             notebook,
             key,
+            approve: settings.approve,
         })
     }
 
@@ -273,6 +289,12 @@ impl Core {
                     // An ended run is what the notebook reads next.
                     let _ = self.background.wake.send(());
                     return answer.ok_or(Failure(why));
+                }
+                EventKind::Question { id, call, .. } => {
+                    let yes = (self.approve)(&call);
+                    let decision = if yes { Decision::Yes } else { Decision::No };
+                    let answered = self.rt.block_on(self.live.answer(id, decision));
+                    answered.map_err(|error| self.stopped(error))?;
                 }
                 EventKind::Failure(cause) => return Err(self.stopped(cause)),
                 _ => {}

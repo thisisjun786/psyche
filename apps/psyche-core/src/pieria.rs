@@ -135,6 +135,8 @@ pub(crate) struct Product {
     name: String,
     rules: String,
     setting: Option<Setting>,
+    /// External tool servers the product declares.
+    pub mcp_servers: std::collections::BTreeMap<String, psys_contract::ToolServer>,
 }
 
 const DELIVERY: &str = "Distinguish preparing a result from confirming its delivery.";
@@ -245,14 +247,15 @@ impl Product {
         let contract =
             Contract::for_startup(folder, &version).map_err(|error| config(&error.to_string()))?;
         for agent in &contract.agents {
-            check_names(agent)?;
+            check_names(agent, &contract.mcp_servers)?;
         }
         let selected = env::var_os("PSYCHE_AGENT");
-        let agent = contract
+        let mut agent = contract
             .agents
             .into_iter()
             .find(|a| selected.as_ref().is_none_or(|id| id == a.id.as_str()))
             .ok_or_else(|| config("no agent in product or unknown PSYCHE_AGENT"))?;
+        crate::external::spell(&mut agent);
         // Preserve the original local journal namespace. External product
         // names cannot contain ':' in a Pieria definition.
         let product = match external {
@@ -279,6 +282,7 @@ impl Product {
             name: contract.name,
             rules: contract.texts.every_agent.unwrap_or_default(),
             setting: contract.world,
+            mcp_servers: contract.mcp_servers,
         };
         // Offline commands and work records share the same owner. Validate
         // the selection even when no session plug will be installed.
@@ -296,14 +300,17 @@ impl Product {
     /// Whether this product's agent opened the conversation. Both presets
     /// share one owner. Without instructions only the tools tell them apart.
     pub fn opened(&self, opening: &psys_types::Opening) -> bool {
+        // A release may describe a tool in other words or add an argument.
+        // The first sentence says which shell it is.
+        fn shell(tools: &[Tool]) -> Option<&str> {
+            let shell = tools.iter().find(|tool| tool.name == "shell")?;
+            shell.about.split(". ").next()
+        }
         let workspace = crate::hands::Reach::Workspace.tools();
         self.introduced(&opening.fixed)
             || (self.coding
                 && !opening.fixed.contains("You are ")
-                && opening
-                    .tools
-                    .iter()
-                    .any(|tool| tool.name == "shell" && workspace.contains(tool)))
+                && shell(&opening.tools).is_some_and(|own| shell(&workspace) == Some(own)))
     }
 
     /// Whether the instructions name this product's agent.
@@ -522,17 +529,19 @@ fn refused(agent: &str, error: &MethodError) -> Failure {
 
 /// Refuse a tool, method or kit that does not exist. One that exists and is
 /// missing in this session only turns its procedure off.
-fn check_names(agent: &AgentEntry) -> Result<(), Failure> {
+fn check_names(
+    agent: &AgentEntry,
+    servers: &std::collections::BTreeMap<String, psys_contract::ToolServer>,
+) -> Result<(), Failure> {
     let tools = crate::hands::tools(psys_tools::Access::Full);
     let known: Vec<_> = names(&tools)
         .into_iter()
         .chain(crate::memory::TOOLS)
         .chain([psys_kit::status::STATUS])
         .collect();
-    if let Some((field, name)) = agent
-        .declared_tools()
-        .find(|(_, name)| !name.trim().is_empty() && !known.contains(name))
-    {
+    if let Some((field, name)) = agent.declared_tools().find(|(_, name)| {
+        !name.trim().is_empty() && !known.contains(name) && !crate::external::known(name, servers)
+    }) {
         return Err(config(&format!(
             "agent {}: unknown tool {name:?} in {field}, use {}",
             agent.id,
@@ -764,13 +773,45 @@ mod tests {
     }
 
     #[test]
+    fn a_coding_conversation_keeps_its_approvals_after_a_tool_changed() {
+        let product = Product::from(None, Preset::Coding).unwrap();
+        let key = psys_types::SessionKey {
+            owner: psys_types::Owner::new("a", "b", "c").unwrap(),
+            name: "old".into(),
+        };
+        let psys_types::Entry::Opened(mut opening) = crate::live::talks::opening(&key) else {
+            panic!("expected an opening");
+        };
+        opening.fixed = "Work on this.".into();
+        for (reach, own) in [
+            (hands::Reach::Workspace, true),
+            (hands::Reach::Confined, false),
+            (hands::Reach::Full, false),
+        ] {
+            opening.tools = reach.tools();
+            assert_eq!(product.opened(&opening), own, "{reach:?}");
+            // An older release described the same shell without this argument.
+            for tool in opening.tools.iter_mut().filter(|t| t.name == "shell") {
+                let mut schema: serde_json::Value = serde_json::from_str(&tool.schema.0).unwrap();
+                let properties = schema["properties"].as_object_mut().unwrap();
+                properties.remove("background").unwrap();
+                tool.schema = psys_types::Json(schema.to_string());
+                tool.about = tool
+                    .about
+                    .replace(" Input is empty, so pass flags that answer prompts.", "");
+            }
+            assert_eq!(product.opened(&opening), own, "{reach:?}");
+        }
+    }
+
+    #[test]
     fn unknown_tools_and_methods_are_named_and_known_ones_pass() {
         let agent = companion().agent;
-        check_names(&agent).unwrap();
+        check_names(&agent, &Default::default()).unwrap();
         let refused = |change: fn(&mut AgentEntry)| {
             let mut agent = agent.clone();
             change(&mut agent);
-            check_names(&agent).unwrap_err().1
+            check_names(&agent, &Default::default()).unwrap_err().1
         };
         let tool = refused(|a| a.tools = Some(["read", "shel"].map(Into::into).into()));
         assert!(
@@ -787,7 +828,7 @@ mod tests {
                 .map(Into::into)
                 .into(),
         );
-        check_names(&agent).unwrap();
+        check_names(&agent, &Default::default()).unwrap();
     }
 
     #[test]

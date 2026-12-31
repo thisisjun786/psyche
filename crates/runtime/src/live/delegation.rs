@@ -50,6 +50,13 @@ pub(super) fn settings(items: &[Item]) -> Result<&Opening, Error> {
     }
 }
 
+/// Whether this starts a session that can do more than look.
+pub(super) fn may_act(call: &Call) -> bool {
+    call.act.kind == Kind::Child
+        && WorkerSpec::parse(&call.args)
+            .is_none_or(|spec| spec.mode != Some(crate::WorkerMode::ReadOnly))
+}
+
 impl Driver {
     pub(super) async fn refuse_question(&mut self, act: Act) -> Result<(), Error> {
         let id = self
@@ -190,13 +197,12 @@ impl Driver {
     ) -> Result<(), Error> {
         let act = allowed.call().act;
         let (call_id, call) = self.call(act)?;
-        let name = if call.tool == CODE_TOOL {
+        let (name, background) = if call.tool == CODE_TOOL {
             script::parse(&call.args).map_err(|_| Error::Invalid("missing program"))?;
-            CODE_TOOL.into()
+            (CODE_TOOL.into(), false)
         } else {
-            WorkerSpec::parse(&call.args)
-                .ok_or(Error::Invalid("missing child task"))?
-                .name
+            let task = WorkerSpec::parse(&call.args).ok_or(Error::Invalid("missing child task"))?;
+            (task.name, task.background == Some(true))
         };
         let start = ChildStarted {
             call_id,
@@ -223,10 +229,12 @@ impl Driver {
         }
         // The queued Spawn cannot run until both the start and reducer input
         // have synced. Verify the actual receipt against the pre-write book.
+        let (id, rev) = (act.id, act.rev);
         self.transition(
-            Input::Allowed {
-                id: act.id,
-                rev: act.rev,
+            if background {
+                Input::Background { id, rev }
+            } else {
+                Input::Allowed { id, rev }
             },
             vec![Entry::ChildStarted(start.clone())],
         )

@@ -1,5 +1,8 @@
 #![cfg(target_os = "linux")]
 
+#[path = "../src/idle.rs"]
+#[allow(dead_code)]
+mod idle;
 #[path = "../src/process.rs"]
 #[allow(dead_code)] // Each test uses part of this module.
 mod process;

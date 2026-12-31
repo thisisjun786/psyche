@@ -5,7 +5,7 @@ use psys_outlets::BoxFuture;
 use psys_permission::{Gate, Rules};
 use psys_record::Begun;
 use psys_record::tools::{Effect, Gone, Identity, Pending, Reopened, Survivors, Tools};
-use psys_runtime::Reason;
+use psys_runtime::{Reason, WorkerMode, WorkerSpec};
 use psys_tools::{Access, Hands, Kept, catalog};
 use psys_types::{Call, Kind, SessionKey};
 use std::collections::BTreeSet;
@@ -25,6 +25,7 @@ pub fn access(full: bool) -> Access {
 pub fn tools(access: Access) -> Vec<psys_types::Tool> {
     let mut tools = psys_tools::tools_for(access);
     tools.push(psys_runtime::delegate_tool());
+    tools.extend(psys_runtime::task_tools());
     tools
 }
 
@@ -44,7 +45,8 @@ pub fn workspace_tools() -> Vec<psys_types::Tool> {
     tools
 }
 
-/// Use the same read set as the worker when recording model proposals.
+/// Use the same read set as the worker when recording model proposals. Ending
+/// the session's own background work counts as a read, so plan mode allows it.
 #[must_use]
 pub fn classify(name: &str) -> Kind {
     if name == "delegate" || name == psys_runtime::CODE_TOOL {
@@ -53,9 +55,12 @@ pub fn classify(name: &str) -> Kind {
         || matches!(
             name,
             crate::contexts::OPEN
+                | crate::external::FIND
                 | crate::look_back::LOOK_BACK
                 | crate::status::STATUS
                 | crate::work_list::LIST
+                | psys_runtime::TASK_OUTPUT
+                | psys_runtime::TASK_STOP
         )
     {
         Kind::Read
@@ -101,7 +106,8 @@ pub fn reversible(call: &Call, reason: Reason) -> bool {
 
 /// Whether the session only plans. The host keeps a clone and may switch it
 /// between runs. While it is on, the gate allows nothing but reads, also in
-/// child sessions and for tools that `allow` names.
+/// child sessions and for tools that `allow` names. A child that asks for no
+/// change may start, since its own calls meet the same gate.
 #[derive(Clone, Default)]
 pub struct PlanMode(Arc<AtomicBool>);
 
@@ -121,6 +127,16 @@ impl PlanMode {
     }
 }
 
+/// Whether a delegation leaves everything as it is. An omitted mode inherits
+/// the session's plan mode, which allows the child nothing but reads.
+fn only_looks(call: &Call) -> bool {
+    call.act.kind == Kind::Child
+        && WorkerSpec::parse(&call.args).is_some_and(|spec| {
+            spec.mode != Some(WorkerMode::Edit)
+                && (spec.tools.iter().flatten()).all(|tool| classify(tool) == Kind::Read)
+        })
+}
+
 struct Policy {
     parent: Option<SessionKey>,
     allow: Vec<String>,
@@ -131,6 +147,13 @@ struct Policy {
 }
 
 impl Policy {
+    /// Whether the launcher allowed this tool ahead of time. An external tool
+    /// goes by its own name, however it is called.
+    fn listed(&self, call: &Call) -> bool {
+        let named = crate::external::named(&call.tool, &call.args);
+        (self.allow.iter()).any(|name| name == "all" || *name == call.tool || *name == named)
+    }
+
     fn stays(&self, call: &Call) -> bool {
         self.workspace
             .as_ref()
@@ -156,8 +179,7 @@ impl Rules for Policy {
                     && (key == parent || worker_tool(&call.tool))
                     && classify(&call.tool) == Kind::Outward
                     && call.act.kind == Kind::Outward
-                    && (self.allow.iter().any(|s| s == "all" || s == &call.tool)
-                        || self.stays(call))
+                    && (self.listed(call) || self.stays(call))
             })
     }
 
@@ -169,7 +191,7 @@ impl Rules for Policy {
             .as_ref()
             .is_some_and(|tools| !tools.contains(&call.tool))
             || call.act.kind != classify_call(&call.tool, &call.args)
-            || (self.plan.on() && call.act.kind != Kind::Read && !program)
+            || (self.plan.on() && call.act.kind != Kind::Read && !program && !only_looks(call))
         {
             return Some(false);
         }
@@ -179,7 +201,7 @@ impl Rules for Policy {
             if key.owner != parent.owner || !worker_tool(&call.tool) {
                 return Some(false);
             }
-            if self.allow.iter().any(|s| s == "all" || s == &call.tool) {
+            if self.listed(call) {
                 return Some(true);
             }
         }
@@ -438,9 +460,9 @@ mod tests {
             // Without a workspace only reads run without an answer.
             let asked = matches!(decide(&gate(false, false), &call, None), Decision::Ask);
             assert_eq!(asked, tool != "read", "{tool}");
-            // Planning stays read-only.
+            // Planning stays read-only. A child may start and is held to it.
             let denied = matches!(decide(&gate(true, true), &call, None), Decision::Denied);
-            assert_eq!(denied, tool != "read", "{tool}");
+            assert_eq!(denied, !matches!(tool, "read" | "delegate"), "{tool}");
         }
         for (tool, args) in CROSSING {
             let mut call = call(tool, args);
@@ -457,6 +479,50 @@ mod tests {
             call.act.rev -= 1;
             call.args.push(' ');
             assert!(matches!(decide(&open, &call, Some(&answer)), Decision::Ask));
+        }
+    }
+
+    #[test]
+    fn planning_starts_children_that_only_look_and_holds_them_to_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let (parent, child) = (crate::fixture::key("parent"), crate::fixture::key("child"));
+        let run = RunId(1);
+        for allow in [vec![], vec!["all".to_owned()]] {
+            let workspace = Workspace::at(temp.path()).unwrap();
+            let gate = live_gate(
+                parent.clone(),
+                allow,
+                PlanMode::new(true),
+                None,
+                Some(workspace),
+            );
+            for (rest, starts) in [
+                ("", true),
+                (r#","mode":"read_only""#, true),
+                (r#","tools":["read","grep"]"#, true),
+                (r#","mode":"edit""#, false),
+                (r#","tools":["read","shell"]"#, false),
+                (r#","mode":"read_only","surprise":1"#, false),
+            ] {
+                let args = format!(r#"{{"name":"scout","task":"look"{rest}}}"#);
+                let judged = gate.decide(&parent, run, call("delegate", &args), None);
+                assert_eq!(matches!(judged, Decision::Allowed(_)), starts, "{args}");
+                // A child still cannot delegate.
+                let nested = gate.decide_child(&parent, &child, run, call("delegate", &args));
+                assert!(matches!(nested, Decision::Denied), "{args}");
+            }
+            for (tool, args) in &FREE[..8] {
+                let judged = gate.decide_child(&parent, &child, run, call(tool, args));
+                assert_eq!(
+                    matches!(judged, Decision::Allowed(_)),
+                    *tool == "read",
+                    "{tool}"
+                );
+            }
+            for tool in ["ls", "grep", "find"] {
+                let judged = gate.decide_child(&parent, &child, run, call(tool, "{}"));
+                assert!(matches!(judged, Decision::Allowed(_)), "{tool}");
+            }
         }
     }
 

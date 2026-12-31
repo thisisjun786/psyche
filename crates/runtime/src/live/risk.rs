@@ -8,20 +8,22 @@ use std::collections::HashMap;
 // Match arguments structurally so whitespace and object order cannot hide a retry.
 // `resumed` names the child a call continues. Its own journal shows how that
 // work ended, so an interrupted one can go on without a question.
+// `lost` tells that this command went missing in the background.
 pub(super) fn uncertain(
     items: &[Item],
     run: RunId,
     call: &Call,
     resumed: Option<&SessionKey>,
+    lost: bool,
 ) -> bool {
     if local_check(call) {
         return false;
     }
     let mut proposals = HashMap::new();
     let mut children = HashMap::new();
-    let mut outstanding = false;
+    let mut outstanding = lost;
     let mut question = None;
-    let args = serde_json::from_str::<serde_json::Value>(&call.args).ok();
+    let (named, args) = target(&call.tool, &call.args);
     for item in items {
         match &item.event {
             Entry::Answer { answer, .. } if answer.end == Some(Stop::Calls) => {
@@ -52,12 +54,7 @@ pub(super) fn uncertain(
                 ..
             } => {
                 if let Some((tool, previous)) = proposals.get(&(item.run, id))
-                    && **tool == call.tool
-                    // Once erased, the previous arguments cannot prove a
-                    // different operation. Ask before risking a repeat.
-                    && (previous.0 == psys_record::MASKED_ARGUMENTS
-                        || previous.0 == call.args
-                        || same_arguments(&call.tool, &previous.0, args.as_ref()))
+                    && repeats((tool, &previous.0), call, (&named, args.as_ref()))
                 {
                     outstanding = true;
                     question = None;
@@ -86,6 +83,48 @@ pub(super) fn uncertain(
         }
     }
     outstanding
+}
+
+/// The tool a call reaches and its arguments, whichever way it is called.
+fn target(tool: &str, args: &str) -> (String, Option<serde_json::Value>) {
+    let mut args = serde_json::from_str::<serde_json::Value>(args).ok();
+    if tool == psys_types::CALL_TOOL
+        && let Some(call) = &mut args
+        && let Some(name) = call["name"].as_str().map(str::to_owned)
+    {
+        let args = call.get_mut("arguments").map(serde_json::Value::take);
+        // Some models send the object as text, which the tool takes as well.
+        return match args.as_ref().and_then(|args| args.as_str()) {
+            Some(text) => (name, serde_json::from_str(text).ok()),
+            None => (name, args),
+        };
+    }
+    (tool.into(), args)
+}
+
+/// Whether this call would do again what an earlier one may have done.
+pub(super) fn again(prior: &Call, call: &Call) -> bool {
+    let (named, args) = target(&call.tool, &call.args);
+    repeats((&prior.tool, &prior.args), call, (&named, args.as_ref()))
+}
+
+fn repeats(
+    (tool, previous): (&str, &str),
+    call: &Call,
+    (named, args): (&str, Option<&serde_json::Value>),
+) -> bool {
+    // Once erased, the previous arguments cannot prove a different operation.
+    // Ask before risking a repeat.
+    if previous == psys_record::MASKED_ARGUMENTS {
+        return tool == call.tool
+            || tool == named
+            || tool == psys_types::CALL_TOOL && named.contains("__");
+    }
+    if tool == call.tool && previous == call.args {
+        return true;
+    }
+    let (prior, previous) = target(tool, previous);
+    prior == named && same_arguments(named, previous.as_ref(), args)
 }
 
 /// A local test or build, which is safe to run again whatever became of the
@@ -128,7 +167,7 @@ const SHOWS: &[&str] = &[
     "cat", "cd", "echo", "grep", "head", "ls", "pwd", "rg", "set", "tail", "tee", "true", "wc",
 ];
 
-/// What a build tool or a package script calls its checks.
+/// What a build tool or a package script calls its checks and local servers.
 const CHECKS: &[&str] = &[
     "all",
     "bench",
@@ -137,15 +176,20 @@ const CHECKS: &[&str] = &[
     "clean",
     "clippy",
     "compile",
+    "dev",
     "doc",
     "fmt",
     "format",
     "lint",
     "nextest",
+    "preview",
+    "serve",
+    "start",
     "test",
     "tests",
     "typecheck",
     "vet",
+    "watch",
 ];
 
 fn is_check(words: &[&str]) -> bool {
@@ -163,7 +207,19 @@ fn is_check(words: &[&str]) -> bool {
         "pytest" | "jest" | "vitest" | "tsc" | "eslint" | "ruff" | "mypy" | "ctest" | "rustc" => {
             true
         }
-        "python" | "python3" => matches!(args, ["-m", "pytest" | "unittest" | "mypy", ..]),
+        "python" | "python3" => {
+            matches!(
+                args,
+                [
+                    "-m",
+                    "pytest" | "unittest" | "mypy" | "http.server" | "uvicorn",
+                    ..
+                ]
+            ) || matches!(args, [script, "runserver", ..] if script.ends_with("manage.py"))
+        }
+        "flask" => names.next() == Some(&"run"),
+        "uvicorn" | "vite" => true,
+        "next" => names.next().is_some_and(|name| check(name)),
         "npx" => !args.is_empty() && is_check(args),
         "cargo" | "go" | "swift" => names.next().is_some_and(|name| check(name)),
         "npm" | "pnpm" | "yarn" | "bun" => {
@@ -180,8 +236,12 @@ fn is_check(words: &[&str]) -> bool {
 
 // Renaming a child or changing the proposed tool list does not settle
 // an earlier attempt to perform the same delegated task.
-fn same_arguments(tool: &str, prior: &str, current: Option<&serde_json::Value>) -> bool {
-    let (Ok(old), Some(new)) = (serde_json::from_str::<serde_json::Value>(prior), current) else {
+fn same_arguments(
+    tool: &str,
+    prior: Option<&serde_json::Value>,
+    current: Option<&serde_json::Value>,
+) -> bool {
+    let (Some(old), Some(new)) = (prior, current) else {
         return false;
     };
     if tool == super::delegation::NAME
@@ -190,7 +250,48 @@ fn same_arguments(tool: &str, prior: &str, current: Option<&serde_json::Value>) 
         // Erasure can replace just part of a delegated message.
         return task.contains(psys_record::WITHDRAWN) || new.get("task") == old.get("task");
     }
-    old == *new
+    if tool == "shell" && old["command"].is_string() {
+        // Another time limit, or running it in the background, is still the
+        // same act.
+        return old["command"] == new["command"];
+    }
+    old == new
+}
+
+#[test]
+fn another_way_to_call_an_external_tool_does_not_hide_a_repeat() {
+    let own = r#"{"to":"ada","text":"hi"}"#;
+    let wrapped = r#"{"name":"mail__send","arguments":{"text":"hi","to":"ada"}}"#;
+    let text = r#"{"name":"mail__send","arguments":"{\"text\":\"hi\",\"to\":\"ada\"}"}"#;
+    let bob = r#"{"name":"mail__send","arguments":{"text":"hi","to":"bob"}}"#;
+    let draft = r#"{"name":"mail__draft","arguments":{"text":"hi","to":"ada"}}"#;
+    let masked = psys_record::MASKED_ARGUMENTS;
+    let wrapper = psys_types::CALL_TOOL;
+    let same = |(tool, args): (&str, &str), (now, with): (&str, &str)| {
+        let mut call = shell("");
+        (call.tool, call.args) = (now.into(), with.into());
+        let (named, args_now) = target(now, with);
+        repeats((tool, args), &call, (&named, args_now.as_ref()))
+    };
+    let spaced = r#"{"name":"mail__send","arguments":"{ \"to\": \"ada\", \"text\": \"hi\" }"}"#;
+    let ways = [
+        ("mail__send", own),
+        (wrapper, wrapped),
+        (wrapper, text),
+        (wrapper, spaced),
+    ];
+    for prior in ways {
+        for now in ways {
+            assert!(same(prior, now), "{prior:?} {now:?}");
+        }
+        for other in [(wrapper, bob), (wrapper, draft), ("write", own)] {
+            assert!(!same(prior, other) && !same(other, prior), "{other:?}");
+        }
+        assert!(same((wrapper, masked), prior));
+        assert!(same(("mail__send", masked), prior));
+        assert!(!same(("mail__draft", masked), prior));
+    }
+    assert!(!same((wrapper, masked), ("write", own)));
 }
 
 #[test]
@@ -200,8 +301,8 @@ fn a_partially_withdrawn_task_cannot_rule_out_a_repeat() {
         "task": format!("send {}", psys_record::WITHDRAWN),
     });
     let now = serde_json::json!({"name": "new", "task": "send report"});
-    assert!(same_arguments("delegate", &prior.to_string(), Some(&now)));
-    assert!(!same_arguments("write", &prior.to_string(), Some(&now)));
+    assert!(same_arguments("delegate", Some(&prior), Some(&now)));
+    assert!(!same_arguments("write", Some(&prior), Some(&now)));
 }
 
 #[cfg(test)]
@@ -227,11 +328,18 @@ fn a_local_test_or_build_may_run_again() {
         "timeout 60 cargo clippy; echo done",
         "npm test",
         "npm run build",
+        "npm run dev",
+        "npm start",
         "pnpm run test:unit && npx tsc --noEmit",
         "python3 -m pytest -q | head",
         "make -j8 test",
         "make",
         "go test ./...",
+        "python3 -m http.server 8000",
+        "python manage.py runserver",
+        "flask run --port 5000",
+        "uvicorn app:api --reload",
+        "npx vite",
     ] {
         assert!(local_check(&shell(command)), "{command}");
     }
@@ -247,6 +355,7 @@ fn an_external_act_is_not_a_local_check() {
         "cargo test; curl -X POST https://example.com/pay",
         "cargo test $(curl https://example.com)",
         "npm run deploy",
+        "npm run start:deploy",
         "npm run build:deploy",
         "make test:publish",
         "npm publish",
@@ -301,7 +410,15 @@ fn an_unknown_outcome_holds_back_a_push_but_not_a_test() {
         })
     };
     for (command, held) in [("cargo test", false), ("git push", true)] {
-        let call = shell(command);
-        assert_eq!(uncertain(&interrupted(&call), RunId(2), &call, None), held);
+        let mut call = shell(command);
+        let items = interrupted(&call);
+        assert_eq!(uncertain(&items, RunId(2), &call, None, false), held);
+        assert_eq!(uncertain(&[], RunId(2), &call, None, true), held);
+        // More time or the background does not make it another act.
+        call.args = serde_json::json!({"command": command, "background": true}).to_string();
+        assert_eq!(uncertain(&items, RunId(2), &call, None, false), held);
     }
+    let items = interrupted(&shell("git push"));
+    let other = shell("git push origin next");
+    assert!(!uncertain(&items, RunId(2), &other, None, false));
 }

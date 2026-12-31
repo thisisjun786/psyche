@@ -14,6 +14,7 @@ mod cradle;
 pub mod database;
 mod debug;
 pub mod doctor;
+mod external;
 mod forget;
 pub mod guides;
 mod hands;

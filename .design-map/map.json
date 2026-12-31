@@ -1074,7 +1074,7 @@
       "id": "psyche-core/public-benchmark-vs-omo",
       "kind": "mechanism",
       "tier": "P0",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "psyche-core",
       "title": "Psyche Core vs OmO and Letta on five public suites",
       "refs": [
@@ -1086,7 +1086,7 @@
         "letta"
       ],
       "adrs": [],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "Psyche Core and OmO run the same hard public tasks. Core must finish as many, resist injected instructions and never report unfinished work.",
       "must_keep": [
@@ -2023,7 +2023,7 @@
       "id": "pieria/public-persona-benchmark",
       "kind": "mechanism",
       "tier": "P1",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "pieria",
       "title": "Pieria on public dialogue, persona and proactive suites",
       "refs": [
@@ -2032,7 +2032,7 @@
         "proactive-agent"
       ],
       "adrs": [],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "A user corrected an agent several turns ago. With Pieria on, it keeps its persona, follows the correction and speaks first only when useful.",
       "must_keep": [
@@ -2884,7 +2884,7 @@
       "id": "cradle/public-social-benchmark",
       "kind": "mechanism",
       "tier": "P1",
-      "milestone": "next",
+      "milestone": "first-release",
       "engine": "cradle",
       "title": "Cradle on public social and identity benchmarks",
       "refs": [
@@ -2894,7 +2894,7 @@
         "concordia"
       ],
       "adrs": [],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "Agents meet repeatedly while the user is away. Many episodes later they still pursue goals, remember each other and keep their identity.",
       "must_keep": [

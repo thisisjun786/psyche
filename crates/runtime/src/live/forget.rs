@@ -2,7 +2,7 @@
 use super::{driver::Driver, *};
 use crate::drive::seat::FileSeat;
 use psys_record::Session;
-use psys_types::{Cancel, Entry, SourceRef, Unsure};
+use psys_types::{Block, Cancel, Entry, SourceRef, Unsure};
 
 mod waiting;
 pub(super) use waiting::stopped;
@@ -120,10 +120,48 @@ impl Driver {
         self.purged = self.withdrawn()?;
         // Keep subscriber positions and approval decisions intact. Discard
         // transient previews, which can split a quote between deltas.
+        // A result that repeated a withdrawn line is gone as a whole, and so
+        // are the words that the model searched for.
+        let mut quoted = std::collections::HashSet::new();
+        let mut searched = std::collections::HashSet::new();
+        // A provider can use a call ID again, so tell results apart by their item.
+        for item in self.session.items()? {
+            match &item.event {
+                Entry::ToolResult { text, .. } | Entry::LateTool { text, .. }
+                    if text == psys_record::WITHDRAWN =>
+                {
+                    quoted.insert(item.seq);
+                }
+                Entry::Answer { answer, .. } => {
+                    for block in &answer.blocks {
+                        if let Block::Call { id, args, .. } = block
+                            && args.0 == psys_record::MASKED_ARGUMENTS
+                        {
+                            searched.insert((item.seq, id.as_str()));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         let mut log = self.feed.log.lock().expect("event log");
         log.previews.clear();
         for (_, event) in &mut log.kept {
             match &mut event.kind {
+                EventKind::ToolOutput { text, .. }
+                    if event.seq.is_some_and(|seq| quoted.contains(&seq)) =>
+                {
+                    *text = psys_record::WITHDRAWN.into();
+                }
+                EventKind::ToolStarted {
+                    call_id,
+                    call,
+                    proposed,
+                } if call.tool == psys_types::output::LOOK_BACK
+                    && searched.contains(&(*proposed, call_id.as_str())) =>
+                {
+                    call.args = psys_record::MASKED_ARGUMENTS.into();
+                }
                 EventKind::ToolOutput { text, .. }
                 | EventKind::Progress { text }
                 | EventKind::Ended {

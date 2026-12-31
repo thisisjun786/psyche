@@ -96,6 +96,8 @@ pub struct Session<S> {
     items: Vec<psys_types::Item>,
     origins: Vec<(u64, String)>,
     request_through: Option<u64>,
+    /// The last item when a withdrawal last changed recorded text here.
+    swept: u64,
     offset_at: fn(At) -> Option<i32>,
     arrival: psys_outlets::store::Arrival,
     torn: bool,
@@ -196,6 +198,7 @@ impl<S: Store> Session<S> {
             items,
             origins,
             request_through: None,
+            swept: 0,
             offset_at: utc_offset_min,
             arrival: Default::default(),
             torn,

@@ -95,6 +95,7 @@ async fn words_return_only_once_the_conversation_no_longer_holds_them() {
             views: vec![],
             anchors: Anchors::default(),
             reason: "budget".into(),
+            marked: false,
         }))
         .await
         .unwrap();
@@ -123,6 +124,7 @@ fn shell(text: &str) -> [Entry; 2] {
             id: "ls".into(),
             text: text.into(),
             how: How::Done,
+            from: vec![],
             view: 0..text.len(),
         },
     ]
@@ -179,6 +181,7 @@ async fn an_earlier_conversation_is_told_once_and_without_its_tool_output() {
     let cut = session.items().unwrap().last().unwrap().seq;
     session
         .record(Entry::Shortened(Shortened {
+            marked: false,
             cut,
             summary: "They talked about the garden.".into(),
             from: vec![],

@@ -15,7 +15,7 @@ use psys_kit::{
     engines::{Engine, Engines, Kinds},
     exclusions::Exclusions,
     external::External,
-    forget, hands,
+    forget, hands, look_back,
     seat::CoreSeat,
 };
 use psys_outlets::{
@@ -193,33 +193,40 @@ impl Core {
             .map_err(|_| Failure("invalid plug registration".into()))?;
 
         let mut opening = opening(&key, dir, settings.model);
-        let worker = settings.desk.as_ref().map(|desk| desk.worker.clone());
-        parts.hands = Some(match settings.desk {
-            Some(desk) => {
-                offer(&mut parts, &mut opening, &desk);
-                external.wrap(desk.hands, key.clone())
-            }
-            None => external.alone(key.clone()),
-        });
-        parts.classify = hands::classify;
-        let read_only = external.read_only();
-        parts.classify_call = Some(Arc::new(move |tool, args| read_only.kind(tool, args)));
+        let saved = match first(recorded.as_ref()) {
+            Some(Entry::Opened(saved)) => Some(saved),
+            _ => None,
+        };
+        if let Some(desk) = &settings.desk {
+            offer(&mut parts, &mut opening, desk);
+        }
         external.serve_programs(&mut parts);
         let items = recorded.as_ref().map_or(&[][..], |saved| &saved.items);
         for absent in rt.block_on(external.offer(&mut opening, items)) {
             (settings.report)(&absent);
         }
-        if let Some(worker) = worker {
+        if let Some(desk) = settings.desk {
             let programs = code_mode::wanted(true).map_err(Failure)?;
-            // A saved conversation keeps the tools it opened with.
-            if programs && items.is_empty() {
-                code_mode::offer(&mut opening, code_mode::program_tool);
-            }
-            if programs && code_mode::offered(&opening) {
-                code_mode::enable(&mut parts, &worker)
+            if programs && saved.is_none_or(|saved| code_mode::offered(saved)) {
+                code_mode::offer(&mut opening, in_programs);
+                code_mode::enable(&mut parts, &desk.worker)
                     .map_err(|cause| Failure(format!("{cause:?}")))?;
             }
         }
+        // A saved conversation keeps the tools it opened with.
+        if let Some(saved) = saved {
+            opening.tools.clone_from(&saved.tools);
+            opening.grant.tools.clone_from(&saved.grant.tools);
+            opening.grant.limits.clone_from(&saved.grant.limits);
+        }
+        let hands = match parts.hands.take() {
+            Some(hands) => look_back::wrap(hands, sessions.clone(), key.clone()),
+            None => look_back::alone(sessions.clone(), key.clone()),
+        };
+        parts.hands = Some(external.wrap(hands, key.clone()));
+        parts.classify = hands::classify;
+        let read_only = external.read_only();
+        parts.classify_call = Some(Arc::new(move |tool, args| read_only.kind(tool, args)));
 
         let app = Icarus::new(parts);
         let how = if recorded.is_some() {
@@ -343,6 +350,20 @@ impl Core {
         Ok(said.collect())
     }
 
+    /// Go on from `words` in place of everything said so far. The model can
+    /// still look up what was said. The words last, so what the person excluded
+    /// is left out of them.
+    ///
+    /// # Errors
+    /// Fails if the exclusions cannot be read or the journal cannot take the
+    /// handoff.
+    pub fn hand_over(&self, words: &str) -> Result<(), Failure> {
+        let words = self.exclusions.summary(words.into()).map_err(failure)?;
+        self.rt
+            .block_on(self.live.shorten(words))
+            .map_err(|error| self.stopped(error))
+    }
+
     /// Every fact the notebook holds now, whichever session it came from.
     ///
     /// # Errors
@@ -386,6 +407,10 @@ fn stopped(live: &Live, cause: impl std::fmt::Display) -> Failure {
     }
 }
 
+fn first(recorded: Option<&Entries>) -> Option<&Entry> {
+    recorded?.items.first().map(|item| &item.event)
+}
+
 fn plugs(notebook: &Notebook, tide: &Tide) -> Plugs {
     let mut plugs = Plugs::default();
     plugs.heard.push(Box::new(tide.clone()));
@@ -406,13 +431,19 @@ fn usable(tool: &str) -> bool {
     matches!(tool, "read" | "write")
 }
 
+/// A program of the model may also use what the harbour's servers offer.
+fn in_programs(tool: &str) -> bool {
+    usable(tool) || psys_kit::external::is(tool)
+}
+
 /// Give the session its files.
 fn offer(parts: &mut Parts, opening: &mut Opening, desk: &Desk) {
-    opening.tools = hands::tools(hands::access(false));
-    opening.tools.retain(|tool| usable(&tool.name));
+    let files = hands::tools(hands::access(false));
+    let files = files.into_iter().filter(|tool| usable(&tool.name));
+    opening.tools.extend(files);
     opening.grant.tools = opening.tools.iter().map(|t| t.name.clone()).collect();
-    opening.grant.limits.turns = 8;
     let children = desk.hands.clone();
+    parts.hands = Some(desk.hands.clone());
     parts.child_hands = Some(Arc::new(move |_, _| Ok(children.clone())));
     parts.child_tools = usable;
 }
@@ -428,13 +459,13 @@ fn opening(key: &SessionKey, dir: &Path, model: String) -> Opening {
         lane: Lane("chat".into()),
         fixed: String::new(),
         tail: String::new(),
-        tools: vec![],
+        tools: vec![look_back::tool()],
         shape: None,
         grant: ChildGrant {
             folder: dir.display().to_string(),
-            tools: vec![],
+            tools: vec![look_back::LOOK_BACK.into()],
             limits: Limits {
-                turns: 16,
+                turns: 8,
                 retries: 1,
                 deaths: 1,
                 all_deaths: 1,

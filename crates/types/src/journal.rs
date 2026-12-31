@@ -61,6 +61,8 @@ pub enum Entry {
         text: String,
         how: How,
         view: core::ops::Range<usize>,
+        /// As in `ToolResult`.
+        from: Vec<crate::SourceRef>,
     },
     Note(String, Note),
     Answer {
@@ -76,6 +78,9 @@ pub enum Entry {
         /// Half-open UTF-8 byte range within the full masked text. The writer
         /// replaces `0..usize::MAX` with [`crate::output::view`].
         view: core::ops::Range<usize>,
+        /// Recorded lines that this result repeats. It falls with any of them.
+        /// Empty for a result that comes from outside the record.
+        from: Vec<crate::SourceRef>,
     },
     Question {
         why: QuestionWhy,
@@ -134,7 +139,12 @@ pub enum How {
 impl crate::ActResult {
     /// Record the complete output. The journal masks it before applying bounds.
     pub fn into_entry(self, id: String) -> Entry {
+        let mut from = Vec::new();
         let (how, text) = match self {
+            Self::Quoted { text, from: lines } => {
+                from = lines;
+                (How::Done, text)
+            }
             Self::Blocked => (How::Blocked, "Permission denied.".into()),
             Self::Completed(text) => (How::Done, text),
             Self::Failed(text) => (How::Failed, text),
@@ -147,6 +157,7 @@ impl crate::ActResult {
             text,
             how,
             view: 0..usize::MAX,
+            from,
         }
     }
 }

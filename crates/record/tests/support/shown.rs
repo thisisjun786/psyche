@@ -96,6 +96,7 @@ async fn only_lines_the_next_request_still_holds_are_shown() {
             views: vec![],
             anchors: Anchors::default(),
             reason: "budget".into(),
+            marked: false,
         }),
         Entry::Placed(MessageId(3)),
         Entry::Ended {

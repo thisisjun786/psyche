@@ -719,6 +719,19 @@ shortened conversation. Without a list, as in ordinary talk or a single step,
 nothing is held. A product that names its own `tools` has the list only if it
 includes `work_list`.
 
+### Looking back
+
+A long conversation is shortened to a summary, and large tool results are shown
+in part. The journal keeps every original. With `look_back` the model can search
+the parts that are no longer shown and read any of them exactly, page by page.
+It needs no approval, reads only the conversation it runs in, and never returns
+private notes or hidden reasoning. What it returns enters neither memory nor
+another search. If you withdraw a message, every result that repeated it is
+emptied as a whole, and so are the words the model searched for.
+
+A conversation opened before this tool existed keeps the tools it has. A product
+that names its own `tools` has it only if it includes `look_back`.
+
 ### Programs that call tools
 
 With `PSYCHE_CODE_MODE=on` a new session also has `run_code`. The model writes a

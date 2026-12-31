@@ -456,6 +456,7 @@ impl Driver {
                         how,
                         text,
                         view: 0..usize::MAX,
+                        from: vec![],
                     };
                     return self
                         .transition(Input::Checked { id: a.id, found }, vec![entry])
@@ -477,6 +478,7 @@ impl Driver {
                             how: Outcome::Unknown,
                             text: "The outcome is unknown. Do not repeat this action.".into(),
                             view: 0..usize::MAX,
+                            from: vec![],
                         }],
                     ),
                 };

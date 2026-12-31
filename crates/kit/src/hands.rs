@@ -391,7 +391,9 @@ impl Tools for Coding {
 
 /// Give the tools exactly this access.
 pub fn bound(hands: Hands, access: Access) -> Hands {
-    let hands = hands.with_search(std::env::var(psys_tools::SEARCH_URL).ok());
+    let hands = hands
+        .with_search(std::env::var(psys_tools::SEARCH_URL).ok())
+        .with_stencil(psys_tools::StencilSearch::from_env());
     match access {
         Access::Confined => hands.with_confinement(true),
         Access::Session => hands.with_confinement(false),

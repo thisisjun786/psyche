@@ -85,7 +85,7 @@ impl Driver {
         if !parts.early_summary || self.early.is_some() {
             return Ok(None);
         }
-        let Some(window) = parts.window(&request.model) else {
+        let Some(window) = parts.window(self.session.key(), &request.model) else {
             return Ok(None);
         };
         let items = self.session.items()?;
@@ -228,7 +228,12 @@ impl Driver {
                     Entry::Withdrawn { .. } | Entry::Shortened(_) | Entry::ModelChanged { .. }
                 )
             });
-        let Some(window) = self.app.parts.window(&request.model).filter(|_| !changed) else {
+        let Some(window) = self
+            .app
+            .parts
+            .window(self.session.key(), &request.model)
+            .filter(|_| !changed)
+        else {
             self.discard_early();
             return Ok(Step::None);
         };
@@ -274,7 +279,11 @@ impl Driver {
         let opened = crate::live::delegation::settings(items)?;
         let model = crate::live::opening::current(opened, items).model;
         // Like a cut planned now, shorten results only if the tail is long.
-        let window = self.app.parts.window(&model).unwrap_or(u64::MAX);
+        let window = self
+            .app
+            .parts
+            .window(self.session.key(), &model)
+            .unwrap_or(u64::MAX);
         let shrink = self.after(reduction.cut())? > window / 2;
         let summary = reduction
             .renew(items, shrink)

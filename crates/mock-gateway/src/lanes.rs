@@ -254,3 +254,77 @@ pub fn flux(questions: usize, file: Vec<u8>) -> impl FnMut(&Request) -> Reply + 
         Reply::File("image/png".into(), file.clone())
     }
 }
+
+/// Stencil Cloud under every path that Psyche uses, with the refusals that a
+/// client has to avoid. `shares` works as in [`decisions`] and `score` rates one
+/// item for `/v1/spotlight`. Chat Completions streams the name of the model.
+pub fn stencil(
+    request: &Request,
+    shares: impl Fn(&str, usize) -> Option<Vec<f64>>,
+    score: impl Fn(&str) -> f64,
+) -> Reply {
+    let refuse = |status, kind: &str| {
+        let error = json!({"error":{"type":kind,"message":"refused by the mock"}});
+        Reply::Status(status, error.to_string())
+    };
+    let header = |name: &str| request.headers.get(name).map_or("", String::as_str);
+    if header("user-agent").is_empty() {
+        return Reply::Status(403, "error code: 1010".into());
+    }
+    if !header("authorization").starts_with("Bearer ") {
+        return refuse(401, "authentication_error");
+    }
+    if !header("accept").contains("application/json") || header("x-stencil-client").is_empty() {
+        return refuse(400, "invalid_request");
+    }
+    let body = &request.body;
+    let model = body["model"].as_str().unwrap_or_default();
+    match request.path.as_str() {
+        "/v1/systemone" => {
+            if request.headers.contains_key("typesafe-danger-zone-images") {
+                return refuse(422, "unsupported_header");
+            }
+            let formats: &[&str] = match model {
+                "jev-1.16.0" => &["png", "jpeg", "jpg"],
+                "gemini-decision-2" => &["png", "jpeg", "jpg", "webp", "gif"],
+                _ => return refuse(404, "model_not_found"),
+            };
+            let assets = body["assets"].as_object().into_iter().flatten();
+            let mut kinds = assets.filter_map(|(_, asset)| asset["format"].as_str());
+            let many = body["questions"].as_object().map_or(0, Map::len);
+            if !kinds.all(|kind| formats.contains(&kind)) || model == "jev-1.16.0" && many > 32 {
+                return refuse(422, "invalid_request");
+            }
+            decisions(request, model, shares)
+        }
+        "/v1/spotlight" => {
+            let probe = body["questions"]["line"]["probe"].as_str();
+            let model = match model {
+                "whiskers-1.0.0" | "whiskers-latest" => "whiskers-1.0.0",
+                _ => return refuse(404, "model_not_found"),
+            };
+            if probe.is_none_or(|probe| probe.is_empty() || probe != probe.trim_end()) {
+                return refuse(422, "invalid_request");
+            }
+            let scores: Vec<_> = texts(&body["items"]).into_iter().map(score).collect();
+            ok(&json!({
+                "model":model,"answers":{"line":{"scores":scores}},"usage":{"input_tokens":31},
+            }))
+        }
+        "/v1/search" => {
+            let Some(objective) = body["objective"].as_str() else {
+                return refuse(422, "invalid_request");
+            };
+            ok(&json!({"search_id":"search-mock","results":[{
+                "url":"https://docs.example/page","title":"A page","publish_date":null,
+                "excerpts":[format!("About **{objective}**.")],
+            }]}))
+        }
+        "/v1/chat/completions" => Reply::Named(
+            model.into(),
+            vec![crate::Part::Text("Hello.".into())],
+            Some(json!({"prompt_tokens":12,"completion_tokens":3})),
+        ),
+        _ => refuse(404, "not_found"),
+    }
+}

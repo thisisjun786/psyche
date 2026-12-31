@@ -2,17 +2,22 @@
 //! Dedicated, product-selected judgment gateway. Each send makes one bounded
 //! HTTP attempt. Share a gateway across sessions to retain outage history.
 mod channel;
+mod failover;
 mod wire;
 
 pub use channel::ModelJudge;
+pub use failover::FailoverJudge;
 pub use wire::DecisionProtocol;
+pub(crate) use wire::same_model;
 
 use crate::{
-    lanes::{Attempt, address, key_header, same_record, secret},
+    lanes::{Attempt, address, key_header, refused_unbilled, same_record, secret},
     live::{Clock, http_client},
+    stencil,
 };
 use psys_outlets::{
     At, BoxFuture, Cancel, Owner,
+    budget::{Allowance, Task},
     capability::{
         Capability, InvalidRoute, Lane, Output, Record, RouteKey, RouteKind, Subject, Trial,
         Trouble, public_name,
@@ -43,6 +48,7 @@ const WAIT: Duration = Duration::from_millis(400);
 const LONGEST_WAIT: u64 = 60_000;
 const TRIAL_WAIT: Duration = Duration::from_secs(30);
 const OUTAGE: u8 = 3;
+const PICTURES: [&str; 3] = ["png", "jpeg", "jpg"];
 
 #[derive(Clone)]
 pub struct JudgmentGateway {
@@ -55,9 +61,33 @@ pub struct JudgmentGateway {
     cap: NonZeroUsize,
     vision: bool,
     wait: Duration,
+    /// The picture formats that this model reads.
+    pictures: &'static [&'static str],
+    /// Whether Stencil Cloud serves this route.
+    stencil: bool,
+    budget: Option<Arc<dyn Allowance>>,
     record: Option<Arc<Record>>,
     ledger: Option<Ledger>,
     failures: Arc<AtomicU8>,
+}
+
+/// What one attempt showed about the route.
+#[derive(Default)]
+struct Seen {
+    sent: bool,
+    /// The provider certainly did no work.
+    free: bool,
+    late: bool,
+    status: Option<u16>,
+    wait: Option<Duration>,
+}
+
+/// For a send that nobody asked to report.
+struct Untimed;
+impl Clock for Untimed {
+    fn now(&self) -> At {
+        At(0)
+    }
 }
 
 #[derive(Clone)]
@@ -114,6 +144,9 @@ impl JudgmentGateway {
             cap: batch_cap,
             vision: supports_box,
             wait: WAIT,
+            pictures: &PICTURES,
+            stencil: false,
+            budget: None,
             record: None,
             ledger: None,
             failures: Arc::default(),
@@ -146,6 +179,16 @@ impl JudgmentGateway {
         self
     }
 
+    /// Admit every send to this budget before it leaves. The runner's budget
+    /// admits a batch once, so use this for the judge behind a
+    /// [`FailoverJudge`] and leave the runner's unset.
+    #[must_use]
+    pub fn metered(mut self, budget: Arc<dyn Allowance>) -> Self {
+        budget.reserve_judgments();
+        self.budget = Some(budget);
+        self
+    }
+
     /// The key itself, for a host that has to mask it in everything it shows
     /// or stores. The setting may only hold a reference to it.
     #[must_use]
@@ -168,6 +211,14 @@ impl JudgmentGateway {
         };
         route.check()?;
         Ok(route)
+    }
+
+    /// Serve this route from Stencil Cloud. It wants to know its client and
+    /// refuses the header that other hosts need for a picture.
+    fn on_stencil(mut self, pictures: &'static [&'static str]) -> Self {
+        self.stencil = true;
+        self.pictures = pictures;
+        self
     }
 
     fn permits(&self, questions: &[JudgmentQuestion]) -> bool {
@@ -244,6 +295,7 @@ impl JudgmentGateway {
         encoded: wire::Encoded,
         questions: &[JudgmentQuestion],
         attempt: &mut Option<Attempt>,
+        seen: &mut Seen,
     ) -> Option<JudgmentResponse> {
         let mut request = self
             .client
@@ -252,7 +304,9 @@ impl JudgmentGateway {
         if let Some((_, header)) = &self.key {
             request = request.header(AUTHORIZATION, header.clone());
         }
-        if encoded.picture {
+        if self.stencil {
+            request = request.headers(stencil::headers("application/json"));
+        } else if encoded.picture {
             request = request.header("TypeSafe-Danger-Zone-Images", "true");
         }
         let failed = |attempt: &mut Option<Attempt>, outcome| {
@@ -261,8 +315,25 @@ impl JudgmentGateway {
             }
         };
         failed(attempt, Outcome::Unknown);
-        let mut response = request.body(encoded.body).send().await.ok()?;
+        seen.sent = true;
+        let mut response = match request.body(encoded.body).send().await {
+            Ok(response) => response,
+            Err(error) => {
+                seen.free = error.is_connect() || error.is_builder();
+                if let Some(attempt) = attempt.as_mut().filter(|_| seen.free) {
+                    attempt.unsent();
+                }
+                return None;
+            }
+        };
         failed(attempt, Outcome::Failed);
+        let status = response.status().as_u16();
+        seen.status = Some(status);
+        seen.wait = stencil::wait(response.headers());
+        seen.free = refused_unbilled(status);
+        if let Some(attempt) = attempt.as_mut().filter(|_| seen.free) {
+            attempt.rejected();
+        }
         if let Some(attempt) = attempt {
             let id = response.headers().get("x-request-id");
             let id = id.and_then(|id| id.to_str().ok());
@@ -277,6 +348,9 @@ impl JudgmentGateway {
         let mut body = wire::Body::new(wire::MAX_BYTES);
         while let Some(chunk) = response.chunk().await.ok()? {
             body.write_all(&chunk).ok()?;
+        }
+        if self.stencil {
+            seen.status = Some(stencil::meaning(status, &body.bytes));
         }
         let decoded = wire::decode(
             self.protocol,
@@ -308,6 +382,15 @@ impl JudgmentGateway {
     }
 
     async fn attempt(&self, questions: &[JudgmentQuestion], cancel: &Cancel) -> JudgmentResponse {
+        self.observed(questions, cancel, &mut Seen::default()).await
+    }
+
+    async fn observed(
+        &self,
+        questions: &[JudgmentQuestion],
+        cancel: &Cancel,
+        seen: &mut Seen,
+    ) -> JudgmentResponse {
         let failed = |error| JudgmentResponse {
             answers: Err(error),
             usage: None,
@@ -332,7 +415,7 @@ impl JudgmentGateway {
         if until <= Instant::now() {
             return transient();
         }
-        let encoded = match wire::encode(self.protocol, &self.model, questions) {
+        let encoded = match wire::encode(self.protocol, &self.model, questions, self.pictures) {
             Ok(encoded) => encoded,
             Err(wire::Unsent::Invalid) => return transient(),
             Err(wire::Unsent::Unsupported) => return failed(ProviderError::Unsupported),
@@ -348,12 +431,24 @@ impl JudgmentGateway {
         {
             return failed(ProviderError::GatewayOutage);
         }
+        let permit = match self.budget.clone().map(|b| b.admit(Task::Judgment)) {
+            Some(Err(stop)) => return failed(ProviderError::BudgetDeferred(stop)),
+            Some(Ok(permit)) => Some(permit),
+            None => None,
+        };
         let mut guard = InFlight {
             failures: &self.failures,
             cancel,
             finished: remaining < self.wait,
         };
-        let mut attempt = self.ledger.clone().map(|ledger| {
+        let ledger = self.ledger.clone().or_else(|| {
+            permit.as_ref().map(|_| Ledger {
+                account: String::new(),
+                clock: Arc::new(Untimed),
+                receipts: Arc::new(|_| {}),
+            })
+        });
+        let mut attempt = ledger.map(|ledger| {
             Attempt::new(
                 Lane::Decision,
                 self.model.clone(),
@@ -361,10 +456,11 @@ impl JudgmentGateway {
                 ledger.clock,
                 ledger.receipts,
             )
+            .admitted(permit)
         });
         let mut response = tokio::select! {
             biased;
-            result = self.post(encoded, questions, &mut attempt) => result.unwrap_or_else(transient),
+            result = self.post(encoded, questions, &mut attempt, seen) => result.unwrap_or_else(transient),
             _ = cancel.cancelled() => {
                 if let Some(attempt) = &mut attempt {
                     attempt.receipt.outcome = Outcome::Cancelled;
@@ -372,6 +468,7 @@ impl JudgmentGateway {
                 return transient();
             }
             _ = tokio::time::sleep_until(until) => {
+                seen.late = true;
                 // The caller left too little time to judge the gateway's health.
                 if remaining < self.wait {
                     return transient();

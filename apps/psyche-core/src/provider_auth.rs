@@ -25,6 +25,8 @@ const PATIENCE: Duration = Duration::from_secs(16 * 60);
 const AT_ONCE: Duration = Duration::from_secs(1);
 
 type Read = Arc<dyn Fn(&str) -> Result<Option<String>, String> + Send + Sync>;
+/// The provider that answers this conversation.
+type Active = Arc<dyn Fn() -> Option<Provider> + Send + Sync>;
 type Waiting = Arc<Mutex<BTreeMap<(Provider, String), Pending>>>;
 
 /// A sign-in that has started. Dropping it ends the client it runs.
@@ -45,17 +47,22 @@ fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 
 pub(crate) struct Accounts {
     lookup: Read,
+    active: Active,
     waiting: Waiting,
 }
 
 impl Accounts {
-    pub fn new() -> Self {
-        Self::reading(Arc::new(subscription::variable))
+    pub fn new(active: Active) -> Self {
+        Self {
+            active,
+            ..Self::reading(Arc::new(subscription::variable))
+        }
     }
 
     fn reading(lookup: Read) -> Self {
         Self {
             lookup,
+            active: Arc::new(|| None),
             waiting: Waiting::default(),
         }
     }
@@ -77,7 +84,9 @@ impl Accounts {
         }
         let lookup = self.lookup.clone();
         // The keychain can wait for a person.
-        let rows = tokio::task::spawn_blocking(move || subscription::rows(true, &*lookup)).await;
+        let active = (self.active)();
+        let rows = move || subscription::rows(true, active, &*lookup);
+        let rows = tokio::task::spawn_blocking(rows).await;
         let rows = rows
             .map_err(|_| "the sign-ins cannot be read")?
             .map_err(|Failure(_, why)| why)?;

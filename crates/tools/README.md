@@ -124,13 +124,26 @@ becomes plain text, other text types stay as they are and binary types are
 refused. One call returns at most 40 KiB of whole lines and names the next
 offset. A single longer line is cut.
 
-`web_search` returns up to eight titles, addresses and excerpts. By default
-it reads DuckDuckGo's page for browsers without scripts, which can refuse
-automated searches. Pass `Hands::with_search` the address of a service that
-answers like SearXNG's JSON API to use that instead. The Psyche assembly
-reads it from `PSYCHE_WEB_SEARCH_URL`. It may be on this computer and may
-hold a key. Only the worker of a web lookup receives it, and no result or
-error repeats it.
+`web_search` returns up to eight titles, addresses and excerpts from the first
+of these that applies.
+
+1. The host's own service. Pass `Hands::with_search` the address of one that
+   answers like SearXNG's JSON API. The Psyche assembly reads it from
+   `PSYCHE_WEB_SEARCH_URL`. It may be on this computer and may hold a key.
+   Nothing else is asked if it fails.
+2. Stencil Cloud, if `STENCIL_API_KEY` is set or the host passes a
+   `StencilSearch` to `Hands::with_stencil`. If it fails or takes longer than 12
+   seconds, the same call goes on to DuckDuckGo. After a refusal, later
+   searches skip it for as long as it asks, for ten minutes without such a time
+   and for six hours if the key is refused.
+3. DuckDuckGo's page for browsers without scripts, which can refuse automated
+   searches.
+
+The search needs the key itself, not a `RIYA_FILE:` or `RIYA_KEYCHAIN:`
+reference. `STENCIL_SEARCH_URL` names another address for the second one, and `off` leaves
+the key to other uses. The address and key of a search service reach only the
+worker of `web_search`. `web_fetch` never receives them, other tool processes
+start without any `STENCIL_` variable, and no result or error repeats them.
 
 A request ends after 25 seconds. Without a network, or after a refusal, the
 call fails with its reason and the session goes on.

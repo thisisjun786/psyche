@@ -160,6 +160,18 @@ impl SummaryModel {
     }
 }
 
+/// Chooses the connection of each request, for a host that can move a session
+/// to another provider between runs. A child session can stay on another
+/// connection than its parent, so every question names the session.
+pub trait Routes: Send + Sync {
+    /// The connection that answers this session.
+    fn model(&self, session: &SessionKey) -> Arc<dyn Model>;
+    /// The route for summaries of this session.
+    fn summary(&self, session: &SessionKey) -> SummaryModel;
+    /// Total context tokens of a model on this session's connection.
+    fn window(&self, session: &SessionKey, model: &str) -> Option<u64>;
+}
+
 /// The kind of a call by its tool and arguments.
 pub type ClassifyCall = dyn Fn(&str, &str) -> Kind + Send + Sync;
 
@@ -179,6 +191,9 @@ pub struct Parts {
     pub model: Arc<dyn Model>,
     /// A core-selected, separately metered route for both kinds of summary.
     pub summary_model: Option<SummaryModel>,
+    /// Asked before every request. It takes the place of `model`,
+    /// `summary_model` and `known_window`.
+    pub routes: Option<Arc<dyn Routes>>,
     /// Direct private checks use the core's background route when provided.
     pub private_model: Option<Arc<dyn Model>>,
     /// Total context tokens, whatever the model. None asks `known_window`.
@@ -257,6 +272,7 @@ impl Parts {
         Self {
             model,
             summary_model: None,
+            routes: None,
             private_model: None,
             unfinished: None,
             turn_observer: None,
@@ -297,9 +313,27 @@ impl Parts {
             .as_ref()
             .map_or_else(|| (self.classify)(tool), |kind| kind(tool, args))
     }
-    fn window(&self, model: &str) -> Option<u64> {
+    fn model_for(&self, session: &SessionKey) -> Arc<dyn Model> {
+        self.routes
+            .as_ref()
+            .map_or_else(|| self.model.clone(), |routes| routes.model(session))
+    }
+    fn summary_for(&self, session: &SessionKey) -> Option<SummaryModel> {
+        self.routes.as_ref().map_or_else(
+            || self.summary_model.clone(),
+            |routes| Some(routes.summary(session)),
+        )
+    }
+    /// Whether summaries have a route of their own.
+    fn summarizes(&self) -> bool {
+        self.routes.is_some() || self.summary_model.is_some()
+    }
+    fn window(&self, session: &SessionKey, model: &str) -> Option<u64> {
         self.context_window
-            .or_else(|| self.known_window.as_ref()?(model))
+            .or_else(|| match &self.routes {
+                Some(routes) => routes.window(session, model),
+                None => self.known_window.as_ref()?(model),
+            })
             .filter(|n| *n > 0)
     }
 }

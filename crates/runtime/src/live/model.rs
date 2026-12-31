@@ -206,8 +206,13 @@ impl Driver {
         }
         let items = self.session.items()?;
         let asked = self.compact.as_deref();
-        let (request, planned) =
-            compact::plan_summary(&self.app, self.run.compacted, items, request, asked)?;
+        let (request, planned) = compact::plan_summary(
+            (&self.app, self.session.key()),
+            self.run.compacted,
+            items,
+            request,
+            asked,
+        )?;
         if planned.is_none() {
             self.compact = None;
         }
@@ -242,22 +247,23 @@ impl Driver {
             number,
             attempt,
         } = call;
-        let (model, window) = if summary && let Some(route) = &self.app.parts.summary_model {
-            let profile = &route.profile;
-            request.model.clone_from(&profile.model);
-            request.effort.clone_from(&profile.effort);
-            request.thinking.clone_from(&profile.thinking);
-            request.max_output = profile.max_output.unwrap_or(request.max_output);
-            if let Some(separate) = route.separate {
-                format = separate;
-                unbind(&mut request.messages);
-            }
-            let window = self.app.parts.context_window.or(route.window);
-            (route.model.clone(), window)
-        } else {
-            let window = self.app.parts.window(&request.model);
-            (self.app.parts.model.clone(), window)
-        };
+        let (model, window) =
+            if summary && let Some(route) = self.app.parts.summary_for(self.session.key()) {
+                let profile = &route.profile;
+                request.model.clone_from(&profile.model);
+                request.effort.clone_from(&profile.effort);
+                request.thinking.clone_from(&profile.thinking);
+                request.max_output = profile.max_output.unwrap_or(request.max_output);
+                if let Some(separate) = route.separate {
+                    format = separate;
+                    unbind(&mut request.messages);
+                }
+                let window = self.app.parts.context_window.or(route.window);
+                (route.model, window)
+            } else {
+                let window = self.app.parts.window(self.session.key(), &request.model);
+                (self.app.parts.model_for(self.session.key()), window)
+            };
         compact::fit_output(window, used, &mut request);
         Attempt {
             health: self.app.health.clone(),
@@ -404,7 +410,7 @@ impl Driver {
         }
         // Only a provider outage on a separate summary route can be deferred.
         // Failed local protection must never trigger a foreground retry.
-        let summary_outage = self.summary.is_some() && self.app.parts.summary_model.is_some();
+        let summary_outage = self.summary.is_some() && self.app.parts.summarizes();
         if (matches!(report.error, Some(ModelError::Fatal(_))) && !summary_outage)
             || (matches!(report.error, Some(ModelError::Later { .. }))
                 && report.answer.end.is_none()

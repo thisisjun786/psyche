@@ -373,10 +373,19 @@ stay in that journal. The parent gets what the program printed and returned.
 - A program has the tools of the session that wrote it, except `delegate` and
   `run_code`. A worker cannot run programs. A call that needs the person's
   answer is refused.
+- `Parts::program_tools` and `program_hands` add tools for programs alone. A
+  delegated child never gets them. The gate judges them with
+  `Rules::may_program`.
 - It can make 128 calls, 16 of them to any one tool that changes something. A
   call over the limit is refused and the program goes on.
 - If the outcome of a change is unknown, the result names that call even when the
   program hides it, and the call to `run_code` counts as unknown.
+- A tool behind `call_tool` counts under its own name. `Parts::classify_call` can
+  say which of its calls only read.
+- What a program puts in `store` stays in memory while the session is open, never
+  in a file. Each value remembers the messages and notes the conversation held when
+  it was made, and those of the values it was made from. Withdrawing any of them
+  removes it, and so does a summary that replaces the call.
 - A program that fails, also because the process restarted, does not run again.
   Its result lists the changes already made and the failed calls that may have
   changed something first.

@@ -135,6 +135,46 @@ fn one_command_can_allow_one_connected_tool_by_its_name() {
     }
 }
 
+/// A program cannot ask the person, so only what they allowed or listed as
+/// read-only runs. The rest never reaches the server.
+#[test]
+fn a_program_joins_connected_tools_without_new_permission() {
+    let root = scene();
+    let args = [
+        FIXTURE.into(),
+        root.path().join("log").display().to_string(),
+    ];
+    let pier = json!({"command":"python3","args":args,"read_only":["boats"]});
+    let file = json!({"servers":{"pier":pier}}).to_string();
+    fs::write(root.path().join("home/mcp.json"), file).unwrap();
+    let code = r#"
+        const external = (name, args) => tools.call("call_tool", {name, arguments: args});
+        const found = await tools.call("find_tools", {names: ["pier__boats"]});
+        const [boats, paint, refuse] = await Promise.all([
+            external("pier__boats", {}),
+            external("pier__paint_boat", {color: "red"}),
+            external("pier__refuse", {}),
+        ]);
+        return [found.data.tools.length, boats.data.items[1].id, paint.text, refuse.code].join(" / ");
+    "#;
+    let gateway = Gateway::new(vec![
+        call("program", "run_code", json!({ "code": code })),
+        answer(),
+    ]);
+    let output = command(root.path(), &gateway)
+        .env("PSYCHE_CODE_MODE", "on")
+        .args(["run", "--model", "fixture"])
+        .args(["--allow", "pier__paint_boat", "Look at the boats."])
+        .output()
+        .unwrap();
+    let shown = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{shown}");
+    let sent = gateway.requests()[1].to_string();
+    let result = "1 / tern / Painted it red. / needs_approval";
+    assert!(sent.contains(result), "{sent}");
+    assert_eq!(painted(root.path()), 2);
+}
+
 #[test]
 fn without_a_server_the_opening_has_no_extra_tool() {
     let root = scene();

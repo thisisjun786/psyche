@@ -8,7 +8,10 @@ mod common;
 use psys_outlets::{
     BoxFuture,
     model::{Answering, Model},
-    script::{MAX_BATCH, MAX_CHANGES, RunningScript, ScriptCall, ScriptReply, ScriptStep, Scripts},
+    script::{
+        MAX_BATCH, MAX_CHANGES, RunningScript, ScriptCall, ScriptReply, ScriptStep, Scripts,
+        StoreChanges, Stored,
+    },
     store::StoreError,
 };
 use psys_permission::{Gate, Rules};
@@ -150,7 +153,7 @@ impl Program {
 }
 
 impl Scripts for Program {
-    fn start(&self, code: &str) -> Result<Box<dyn RunningScript>, String> {
+    fn start(&self, code: &str, _: Stored) -> Result<Box<dyn RunningScript>, String> {
         assert_eq!(code, CODE);
         Ok(Box::new(Run(self.clone(), 0)))
     }
@@ -231,7 +234,7 @@ fn opening(dir: &Path) -> Opening {
         })
         .into();
     tools.push(psys_runtime::delegate_tool());
-    tools.push(psys_runtime::code_tool());
+    tools.push(psys_runtime::code_tool(false));
     Opening {
         affinity: parent(),
         format: Format::Messages,
@@ -355,6 +358,7 @@ fn summary(replies: &[ScriptReply]) -> ScriptStep {
     let good = replies.iter().filter(|r| r.ok).count();
     ScriptStep::Done {
         output: format!("{good} good"),
+        store: StoreChanges::default(),
     }
 }
 
@@ -402,12 +406,32 @@ async fn a_program_has_no_more_authority_than_its_author() {
         4,
         "can use these tools: look, wait, stow, lose, spill, sail, sink.",
     );
+    let fault = |at: usize| seen[at].fault.as_ref().unwrap();
+    for at in 0..5 {
+        assert_eq!(fault(at).effect_started, Some(false), "{at}");
+    }
+    assert_eq!(fault(1).code, "needs_approval");
+    assert!(fault(1).next_step.contains("directly"), "{:?}", fault(1));
+    assert!(!fault(4).retryable && !fault(4).next_step.is_empty());
+}
+
+#[tokio::test]
+async fn a_program_learns_to_run_a_command_in_the_foreground() {
+    let mut program = Program::new(&[&["shell"]], summary);
+    program.batches[0][0].args = Json(r#"{"command":"make","background":true}"#.into());
+    let (scene, _) = Scene::run(program).await;
+    let seen = scene.program.seen();
+    assert!(seen[0].text.contains("without background"), "{seen:?}");
+    let fault = seen[0].fault.as_ref().unwrap();
+    assert_eq!(fault.next_step, "Call it again without background.");
+    assert!(scene.launched().is_empty());
 }
 
 #[tokio::test]
 async fn an_uncertain_change_is_named_even_if_the_program_hides_it() {
     let program = Program::new(&[&["lose"], &["stow"]], |_| ScriptStep::Done {
         output: "all fine".into(),
+        store: StoreChanges::default(),
     });
     let (scene, end) = Scene::run(program).await;
     assert_eq!(end.how, ChildHow::Unknown);
@@ -444,7 +468,9 @@ async fn calls_over_a_limit_never_run() {
     let launched = scene.launched();
     let stowed = launched.iter().filter(|tool| *tool == "stow").count();
     assert_eq!((stowed, launched.len()), (MAX_CHANGES, MAX_CHANGES + 1));
-    assert!(scene.program.seen()[MAX_BATCH].text.contains("limit"));
+    let over = &scene.program.seen()[MAX_BATCH];
+    assert!(over.text.contains("limit"));
+    assert_eq!(over.fault.as_ref().unwrap().code, "limit_reached");
 
     // 9 batches of 16 reads are 144 calls, and 128 of them run.
     let (scene, _) = Scene::run(Program::new(&[&["look"; MAX_BATCH][..]; 9], summary)).await;

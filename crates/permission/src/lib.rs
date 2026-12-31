@@ -11,6 +11,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub trait Rules: Send + Sync {
     fn may(&self, who: &SessionKey, call: &Call, said_yes: bool) -> Option<bool>;
 
+    /// Judge one call of a program that the model of its parent session wrote.
+    /// The program has no authority of its own: the parent's rules decide about
+    /// the call as well. By default it may do what a delegated child may.
+    fn may_program(&self, who: &SessionKey, call: &Call) -> Option<bool> {
+        self.may(who, call, false)
+    }
+
     /// The host identifies acts in the person's name from its trusted tool
     /// contract. Only the person's answer to this final draft can allow one.
     fn in_persons_name(&self, _who: &SessionKey, _call: &Call) -> bool {
@@ -80,6 +87,8 @@ enum Consent {
 pub struct Allowed {
     gate: u64,
     consent: Consent,
+    /// A program proposed the call.
+    program: bool,
     session: SessionKey,
     run: RunId,
     call: Call,
@@ -167,7 +176,7 @@ impl Gate {
         let same_gate = self.id == token.gate;
         let who = token.session.clone();
         let call = token.call.clone();
-        let consent = token.consent;
+        let (consent, program) = (token.consent, token.program);
         let parent = parent.cloned();
         move |prepared| {
             let exact = match prepared {
@@ -177,7 +186,7 @@ impl Gate {
             same_gate
                 && exact
                 && match &parent {
-                    Some(parent) => gate.child_policy(parent, &who, &call, consent),
+                    Some(parent) => gate.child_policy(parent, &who, &call, consent, program),
                     None => gate.policy(&who, &call, consent),
                 } == Some(true)
         }
@@ -190,14 +199,19 @@ impl Gate {
         child: &SessionKey,
         call: &Call,
         consent: Consent,
+        program: bool,
     ) -> Option<bool> {
+        let own = || match program {
+            true => self.rules.may_program(child, call),
+            false => self.rules.may(child, call, false),
+        };
         if parent == child
             || parent.owner != child.owner
             || call.act.kind == Kind::Child
             || self.rules.in_persons_name(parent, call)
             || self.rules.in_persons_name(child, call)
             || (consent == Consent::Renewed && !self.may_resume(child, call))
-            || !self.rules.may(child, call, false)?
+            || !own()?
         {
             return Some(false);
         }
@@ -216,7 +230,7 @@ impl Gate {
         run: RunId,
         call: Call,
     ) -> Decision {
-        let decision = self.child_policy(parent, child, &call, Consent::Renewed);
+        let decision = self.child_policy(parent, child, &call, Consent::Renewed, false);
         self.verdict(child, run, call, Consent::Renewed, decision)
     }
 
@@ -227,8 +241,27 @@ impl Gate {
         run: RunId,
         call: Call,
     ) -> Decision {
-        let decision = self.child_policy(parent, child, &call, Consent::Policy);
+        let decision = self.child_policy(parent, child, &call, Consent::Policy, false);
         self.verdict(child, run, call, Consent::Policy, decision)
+    }
+
+    /// Judge a call of a program. The caller knows that `child` runs one, which
+    /// no name or call can claim.
+    pub fn decide_program(
+        &self,
+        parent: &SessionKey,
+        child: &SessionKey,
+        run: RunId,
+        call: Call,
+    ) -> Decision {
+        let decision = self.child_policy(parent, child, &call, Consent::Policy, true);
+        match self.verdict(child, run, call, Consent::Policy, decision) {
+            Decision::Allowed(token) => Decision::Allowed(Allowed {
+                program: true,
+                ..token
+            }),
+            other => other,
+        }
     }
 
     pub fn decide(
@@ -270,6 +303,7 @@ impl Gate {
             Some(true) => Decision::Allowed(Allowed {
                 gate: self.id,
                 consent,
+                program: false,
                 session: who.clone(),
                 run,
                 call,

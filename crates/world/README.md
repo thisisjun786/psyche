@@ -1,11 +1,13 @@
-# World engine (Cradle)
+# World engine (Clotho)
+
+> Clotho was called `Cradle`. Commands, settings and records keep the old name until the [v1.1 rename](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names) lands.
 
 `psys-world` proposes fictional encounters and daily entries. It needs a clock
 from its caller, a schedule and a view of the commit seat. It opens no conversation,
 performs no external action and grants no permission. Run its offline tests with
 `cargo test --locked -p psys-world`.
 
-Cradle is [AGPL-3.0-only](../../LICENSE).
+Clotho is [AGPL-3.0-only](../../LICENSE).
 
 ## Driving a world
 
@@ -40,7 +42,7 @@ Keep the name and slot instants unchanged on restart. Entry keys are
 
 Older `day/<agent>/<UTC-day>/<ms-within-day>` and corresponding `/close`
 records stay readable as history. They cannot complete a named step, even
-when its name is numeric. Cradle does not rewrite old keys. To avoid replaying
+when its name is numeric. Clotho does not rewrite old keys. To avoid replaying
 work during an upgrade, finish any open day with the old worker and start
 the named schedule with the next waking period.
 

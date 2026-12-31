@@ -86,7 +86,7 @@ pub(super) fn uncertain(
 }
 
 /// The tool a call reaches and its arguments, whichever way it is called.
-fn target(tool: &str, args: &str) -> (String, Option<serde_json::Value>) {
+pub(super) fn target(tool: &str, args: &str) -> (String, Option<serde_json::Value>) {
     let mut args = serde_json::from_str::<serde_json::Value>(args).ok();
     if tool == psys_types::CALL_TOOL
         && let Some(call) = &mut args

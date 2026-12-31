@@ -1,8 +1,10 @@
-# Cognition engine (Moirai)
+# Cognition engine (Atropos)
+
+> Atropos was called `Moirai`. Modules, commands and settings keep the old name until the [v1.1 rename](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names) lands.
 
 > [Record ownership](../../docs/development/modules.md#record-ownership)
 
-`psys-cognition` implements Moirai. It uses the shared types and Outlets and runs independently of Psyche Core, Mnemosyne, Pieria and Cradle.
+`psys-cognition` implements Atropos. It uses the shared types and Outlets and runs independently of Psyche Core, Mnemosyne, Lachesis and Clotho.
 
 ## Contents
 
@@ -159,7 +161,7 @@ still refuses a note that rests on it.
 
 ## License
 
-Moirai is [AGPL-3.0-only](../../LICENSE).
+Atropos is [AGPL-3.0-only](../../LICENSE).
 
 ## Verification
 

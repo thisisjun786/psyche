@@ -11,7 +11,7 @@ When a missing check starts running, update this page and its workflow in the sa
 | Live rollback rehearsal | [The protected trial](https://github.com/thisisjun786/psyche/actions/runs/51929272411) covered three checks. The current four-check recovery path runs against local merge histories and recorded Actions responses | Rehearse the four checks on a protected trial branch |
 | Dependabot | No update configuration is installed. Rust workspace already checks dependency licenses with `cargo deny check` | Configure updates for Psyche's own manifests |
 
-## Cradle
+## Clotho
 
 The `psys-world` crate builds and its tests run in CI.
 
@@ -27,7 +27,7 @@ The archive runs on macOS and ARM64 Linux only when [its workflow](../../.github
 
 The workspace runs the method library, `crates/method/tests/layers.rs` and `crates/method/tests/shipped.rs`. No test here parses every field of a kit manifest or scenario ([#353](https://github.com/thisisjun786/psyche/issues/353)).
 
-## Moirai
+## Atropos
 
 The offline model test in `crates/embed/tests/offline.rs` and the ignored test in `apps/psyche-core/tests/recall_models.rs` require both default models in `PSYCHE_EMBED_CACHE`. CI does not download them.
 

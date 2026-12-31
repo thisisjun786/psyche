@@ -135,7 +135,9 @@ and `-`. Without `timeout_seconds` a call may take two minutes.
 The model looks up these tools with `find_tools` when it needs one, so many of
 them do not enlarge the opening. Set `eager: true` for a few that nearly every
 conversation uses. The core runs the command with the rights of the person's
-account and asks the person before each call, as for any outward action.
+account and asks the person before each call, as for any outward action. List tools
+that change nothing in `read_only`, such as `read_only: [depth]`, by the names the
+server gives them. They run without a question, also in plan mode and programs.
 
 An agent whose `tools` limits the inventory has to name `find_tools` and
 `call_tool`, or an eager tool as `charts__depth`.

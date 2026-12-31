@@ -6,7 +6,7 @@ mod engine;
 mod wire;
 
 use psys_outlets::BoxFuture;
-use psys_outlets::script::{MAX_TIME, RunningScript, ScriptReply, ScriptStep, Scripts};
+use psys_outlets::script::{MAX_TIME, RunningScript, ScriptReply, ScriptStep, Scripts, Stored};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
@@ -51,7 +51,7 @@ impl CodeMode {
 }
 
 impl Scripts for CodeMode {
-    fn start(&self, code: &str) -> Result<Box<dyn RunningScript>, String> {
+    fn start(&self, code: &str, stored: Stored) -> Result<Box<dyn RunningScript>, String> {
         if !self.worker.is_absolute() {
             return Err("the worker path is not absolute".into());
         }
@@ -94,6 +94,7 @@ impl Scripts for CodeMode {
             start: Some(wire::Start {
                 code: code.into(),
                 ms: self.time.as_millis() as u64,
+                stored,
             }),
             left: self.time,
         }))

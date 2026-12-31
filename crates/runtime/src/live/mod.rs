@@ -25,6 +25,7 @@ mod replay;
 mod rest;
 mod risk;
 mod script;
+mod store;
 mod stream;
 mod tasks;
 pub(crate) use stream::visible;
@@ -159,6 +160,9 @@ impl SummaryModel {
     }
 }
 
+/// The kind of a call by its tool and arguments.
+pub type ClassifyCall = dyn Fn(&str, &str) -> Kind + Send + Sync;
+
 type KnownWindow = dyn Fn(&str) -> Option<u64> + Send + Sync;
 type Sessions = dyn Fn(&SessionKey) -> Result<Journal, StoreError> + Send + Sync;
 pub struct Parts {
@@ -189,6 +193,12 @@ pub struct Parts {
     /// Tools a child may be given at all. The runtime still removes delegate
     /// and narrows by the parent's grant and the call.
     pub child_tools: fn(&str) -> bool,
+    /// Tools that only a program of the [`code_tool`](crate::code_tool) gets
+    /// besides `child_tools`. The gate judges each of its calls by
+    /// `Rules::may_program`.
+    pub program_tools: fn(&str) -> bool,
+    /// Bind the tools of a program, in place of `child_hands`.
+    pub program_hands: Option<Arc<ChildHands>>,
     /// Resolves the model and effort a delegation hints at. None ignores hints.
     pub child_model: Option<Arc<crate::children::ChildModel>>,
     /// A separately assembled worker opening, never the parent's transcript.
@@ -222,7 +232,7 @@ pub struct Parts {
     pub classify: fn(&str) -> Kind,
     /// The kind of one call, for a tool whose arguments decide whether it only
     /// reads. Without it, `classify` judges by the name alone.
-    pub classify_call: Option<fn(&str, &str) -> Kind>,
+    pub classify_call: Option<Arc<ClassifyCall>>,
     /// Reminders for repeated failures and unchecked work. The default only
     /// suggests another approach after three failures. None turns both off.
     pub guards: Option<WorkGuards>,
@@ -251,6 +261,8 @@ impl Parts {
             hands: None,
             child_hands: None,
             child_tools: |_| true,
+            program_tools: |_| false,
+            program_hands: None,
             child_model: None,
             worker: None,
             kit_workers: Default::default(),
@@ -273,6 +285,7 @@ impl Parts {
     }
     fn kind(&self, tool: &str, args: &str) -> Kind {
         self.classify_call
+            .as_ref()
             .map_or_else(|| (self.classify)(tool), |kind| kind(tool, args))
     }
     fn window(&self, model: &str) -> Option<u64> {
@@ -295,6 +308,10 @@ pub struct Icarus {
     dedicated: bool,
     /// The program that this child session runs in place of a model.
     script: Option<Arc<str>>,
+    /// What programs keep for later ones, shared by a session and its programs.
+    shelf: Arc<Mutex<store::Shelf>>,
+    /// What the program of this child session was made from.
+    origin: store::Origin,
     /// Sources of each task that a child received, in the order of its runs.
     /// The last one is the task it now works on.
     task_sources: Vec<Vec<psys_types::SourceRef>>,
@@ -320,6 +337,8 @@ impl Icarus {
             dedicated: false,
             above: None,
             script: None,
+            shelf: Arc::default(),
+            origin: Default::default(),
             task_sources: Vec::new(),
             hands: parts.hands.clone(),
             parts: Arc::new(parts),
@@ -369,6 +388,7 @@ impl Icarus {
         bind(health.clone());
         let app = Self {
             health: health.clone(),
+            shelf: Arc::default(),
             ..self.clone()
         };
         let mut driver = driver::Driver::open(

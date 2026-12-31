@@ -54,9 +54,8 @@ RULES = [
     Rule("settings key", re.compile(r"devices\??\.workers\b"), "the settings key is devices.nodes"),
     Rule("module", re.compile(r"\bcrate::(work|brain|refine|policy|ask|keep|roster)\b"),
          "the module is under its domain: talk, goals, memory, world or permissions"),
-    # See docs/development/modules.md for the seven engine names.
-    Rule("engine", re.compile(r"(?i)\b(context|memory|brain|refine|refiner|goal|work|policy|dream) engine\b"
-                              r"|(?i:\b(lachesis|clotho|atropos)\b)"),
+    # See docs/development/modules.md for the engine names.
+    Rule("engine", re.compile(r"(?i)\b(context|memory|brain|refine|refiner|goal|work|policy|dream) engine\b"),
          "name the domain or the module"),
     Rule("placeholder", re.compile(r"HERMES_SKILL_DIR|HERMES_SESSION_ID"),
          "use the skill directory and session ID supplied by the host"),
@@ -266,17 +265,19 @@ def channel_misuses(path: str, text: str) -> list[tuple[int, str]]:
 
 MODULES = "docs/development/modules.md"
 TERMS = ("Icarus", "Pieria", "Moirai", "Cradle", "Mnemosyne", "Larnax", "RIYA", "Core Slot", "Outlet", "Plug")
+# Brand v1.1 (docs/decisions/0012). TERMS keeps the names the code still uses.
+BRAND = ("Gaia", "Clotho", "Lachesis", "Atropos")
 GUIDES = {
-    "README.md": TERMS,
-    MODULES: TERMS,
+    "README.md": TERMS + BRAND,
+    MODULES: TERMS + BRAND,
     "apps/psyche-core/src/cli.rs": TERMS,
-    "apps/psyche-core/README.md": TERMS,
+    "apps/psyche-core/README.md": TERMS + BRAND[1:],
     "model-gateway/README.md": ("RIYA",),
     "crates/model/README.md": ("RIYA", "Outlet"),
     "crates/runtime/README.md": ("Icarus",),
-    "crates/behavior/README.md": ("Pieria", "Outlet", "Plug"),
-    "crates/cognition/README.md": ("Moirai",),
-    "crates/world/README.md": ("Cradle",),
+    "crates/behavior/README.md": ("Lachesis", "Pieria", "Outlet", "Plug"),
+    "crates/cognition/README.md": ("Atropos", "Moirai"),
+    "crates/world/README.md": ("Clotho", "Cradle"),
     "crates/storage/README.md": ("Mnemosyne",),
     "crates/method/README.md": ("Larnax",),
     "crates/mock-gateway/README.md": ("RIYA",),
@@ -296,7 +297,8 @@ def package_errors(root: Path, text: str) -> list[str]:
     """Check the module map against Cargo, engine ownership and the project licence."""
     workspace = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
     engines = json.loads((root / ".design-map/map.json").read_text(encoding="utf-8"))["engines"]
-    labels = {"core-slot": "Core Slot", "psyche-core": "Psyche Core", "riya": "RIYA"}
+    labels = {"core-slot": "Core Slot", "psyche-core": "Psyche Core", "riya": "RIYA",
+              "cradle": "Clotho", "pieria": "Lachesis", "moirai": "Atropos"}
     expected = Counter()
     errors = []
     for folder in workspace["members"]:

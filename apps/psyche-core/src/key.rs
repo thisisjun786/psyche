@@ -22,11 +22,15 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
     match action.as_str() {
         "set" => {
             entry.set(&typed()?).map_err(failed)?;
-            writeln!(
-                out,
-                "stored\nWith PSYCHE_GATEWAY=RIYA, set ICARUS_API_KEY={}",
-                entry.reference()
-            )?;
+            if name == crate::telegram::ACCOUNT {
+                writeln!(out, "stored\nStart the bot with psyche telegram")?;
+            } else {
+                writeln!(
+                    out,
+                    "stored\nWith PSYCHE_GATEWAY=RIYA, set ICARUS_API_KEY={}",
+                    entry.reference()
+                )?;
+            }
         }
         "check" => {
             entry.key().map_err(failed)?;

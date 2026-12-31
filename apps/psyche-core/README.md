@@ -78,6 +78,40 @@ recovery examples](PROTOCOL.md#t3-code). For the other direction, use the
 [Linux worker API](T3-WORKER.md) to request a checked review or patch from
 a compatible T3 Code process. The two interfaces run independently.
 
+## Work from Telegram
+
+`psyche telegram` lets you work on the current folder from your phone.
+
+1. Create a bot with [@BotFather](https://core.telegram.org/bots/features#botfather)
+   and store its token with `psyche key set telegram`. If the computer has no
+   keychain, set `PSYCHE_TELEGRAM_TOKEN` instead.
+2. Find your numeric Telegram user ID, for example with a bot such as @userinfobot.
+3. Start the gateway in a project folder and write to your bot:
+
+```sh
+psyche telegram --allow-user 123456789
+```
+
+The gateway does not start without an allowed user. `PSYCHE_TELEGRAM_ALLOW` works
+in place of the option, and commas separate several IDs. An allowed user can do
+what you can do in `psyche chat`. Everyone else gets no reaction, but members of a
+group can read the answers there. Telegram stores the messages of a bot on its
+servers, and they are not end-to-end encrypted.
+
+Every private chat, group and forum topic has its own session. In a group outside a
+topic, mention the bot, reply to it or write `/command@your_bot`. The sessions are
+ordinary ones: `psyche resume ID` continues them on the computer. `/resume ID` does
+the reverse and keeps the session's own folder. Only one program can hold a session.
+The gateway lets go of it after 10 quiet minutes, or as `--idle-minutes N` says.
+
+Send `/help` for the commands. A message sent during work waits until the work is
+done, `/interrupt TEXT` redirects it and `/stop` ends it. Permission questions have
+buttons. A long action arrives as a file, so read it before you allow it. The
+gateway reads text only, not pictures or voice messages.
+
+Ctrl+C stops the gateway and the work in progress. `--base-url` selects your own
+[Bot API server](https://core.telegram.org/bots/api#using-a-local-bot-api-server).
+
 ## Use a reviewed skill
 
 Request a skill when you need it. For example, start in read-only planning

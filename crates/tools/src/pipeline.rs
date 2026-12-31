@@ -17,7 +17,7 @@ enum Stage {
     Answers,
     /// It only looks something up. Show the status without failing the command.
     Looks,
-    /// Several commands, whose 1 may be an answer.
+    /// Several commands or an unknown one, whose 1 may be an answer.
     Group,
 }
 
@@ -48,7 +48,11 @@ pub(crate) fn checked(command: &str) -> Option<String> {
     for (index, stage) in writers.iter().enumerate() {
         // A reader that stops early can make a writer fail in its own way.
         let cut = stages[index + 1..].iter().any(|later| stops_early(later));
-        let kind = kind(stage);
+        let kind = match kind(stage) {
+            // It could be a function that this command defines.
+            Stage::Work if command.contains("()") => Stage::Group,
+            kind => kind,
+        };
         let at = index + 1;
         let fail = if cut || kind == Stage::Looks {
             String::new()
@@ -243,7 +247,8 @@ fn kind(stage: &[String]) -> Stage {
         "done" | "fi" | "esac" | "}" | "{" | "for" | "while" | "until" | "if" | "case" => {
             Stage::Group
         }
-        _ if name.starts_with('(') => Stage::Group,
+        // A name that only the shell knows, as in `$GREP x`.
+        _ if name.starts_with('(') || name.contains(['$', ' ']) => Stage::Group,
         _ => Stage::Work,
     }
 }
@@ -342,6 +347,7 @@ mod tests {
             ("cd / && sh -c 'exit 7' |& tail -n 3 # the end", 7),
             ("sh -c 'exit 3' | cat | cat;\n", 3),
             ("2>/dev/null sh -c 'exit 3' | cat", 3),
+            ("S=sh; $S -c 'exit 101' | cat", 101),
             ("true || echo no; sh -c 'exit 4' |\n  sort", 4),
             ("set -eu; IFS=x; sh -c 'exit 5' | cat", 5),
             ("(exit 6) | cat", 6),
@@ -449,6 +455,10 @@ mod tests {
             "sh -c 'exit 101' | head -5",
             "ls /absent 2>/dev/null | cat",
             "for f in a; do echo a | grep b; done | cat",
+            "G=grep; echo a | $G b | cat",
+            "echo a | \"${G:-grep}\" b | cat",
+            "echo a | `echo grep` b | cat",
+            "find_b() { grep b; }; echo a | find_b | cat",
         ] {
             let Some((status, text)) = run(command) else {
                 return;

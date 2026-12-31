@@ -254,6 +254,38 @@ async fn ending_the_session_or_signing_out_ends_a_waiting_client() {
 }
 
 #[tokio::test]
+async fn stopping_the_call_ends_a_client_that_has_shown_nothing_yet() {
+    let home = Home::new();
+    let id = home.path().join("id");
+    home.client("codex", &format!("echo $$ > '{}'\nsleep 600", id.display()));
+    let accounts = home.accounts();
+    let request = login("codex", None);
+    let call = accounts.act(&request);
+    let started = async {
+        while fs::read_to_string(&id)
+            .unwrap_or_default()
+            .trim()
+            .is_empty()
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::select! {
+        _ = call => panic!("nothing was shown"),
+        () = started => (),
+    }
+    for _ in 0..200 {
+        if !runs(&id) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(!runs(&id));
+    let status = accounts.act(&Request::Status).await.unwrap();
+    assert!(!status.contains("Sign-in to"));
+}
+
+#[tokio::test]
 async fn a_failed_client_and_a_key_provider_say_what_to_do_without_a_secret() {
     let home = Home::new();
     home.client(

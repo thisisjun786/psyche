@@ -112,8 +112,8 @@ impl Accounts {
                 });
             }
         });
+        // Until the call returns, a stop drops this and ends the client.
         let pending = Pending { task, state };
-        held(&self.waiting).insert((provider, account.clone()), pending);
         // The task always says something before it ends.
         let first = heard.recv().await.ok_or("the sign-in was stopped")?;
         let last = match tokio::time::timeout(AT_ONCE, heard.recv()).await {
@@ -123,17 +123,14 @@ impl Accounts {
             Err(_) => None,
         };
         match last {
-            Some(done) => {
-                held(&self.waiting).remove(&(provider, account));
-                if done.starts_with("The sign-in failed") {
-                    Err(done)
-                } else {
-                    Ok(done)
-                }
+            Some(done) if done.starts_with("The sign-in failed") => Err(done),
+            Some(done) => Ok(done),
+            None => {
+                held(&self.waiting).insert((provider, account), pending);
+                Ok(format!(
+                    "{first} The sign-in waits in the background for up to 15 minutes, while this session is open. Use status to see whether it finished."
+                ))
             }
-            None => Ok(format!(
-                "{first} The sign-in waits in the background for up to 15 minutes, while this session is open. Use status to see whether it finished."
-            )),
         }
     }
 

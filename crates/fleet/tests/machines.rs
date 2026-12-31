@@ -1,0 +1,621 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! A hub on a real socket and workers that reach it through a cable that the
+//! test can cut. The jobs are real programs.
+use psys_fleet::{
+    BoxFuture, Refusal,
+    http::{HttpLink, serve},
+    hub::Hub,
+    key::Secret,
+    process::{Processes, Program},
+    records::*,
+    spool::{Left, Spool},
+    sqlite::SqliteLedger,
+    worker::{Ended, Pace, Quit, Runner, Task, Worker, join},
+};
+use serde_json::{Value, json};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::watch,
+    task::JoinHandle,
+    time::{sleep, timeout},
+};
+
+const LONG: Duration = Duration::from_secs(20);
+
+fn policy() -> Policy {
+    Policy {
+        lease: 1_500,
+        grace: 500,
+        key_grace: 60_000,
+        offline: 1_000,
+        ..Policy::default()
+    }
+}
+
+fn pace() -> Pace {
+    Pace {
+        poll: Duration::from_millis(300),
+        pause: Duration::from_millis(30),
+        patience: Duration::from_millis(200),
+    }
+}
+
+async fn until<F: Future<Output = bool>>(what: &str, mut holds: impl FnMut() -> F) {
+    let waited = timeout(LONG, async {
+        while !holds().await {
+            sleep(Duration::from_millis(20)).await;
+        }
+    });
+    waited.await.unwrap_or_else(|_| panic!("never: {what}"));
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Cable {
+    Whole,
+    /// Nothing gets through.
+    Cut,
+    /// Requests arrive and every answer gets lost.
+    Deaf,
+}
+
+struct Site {
+    hub: Arc<Hub>,
+    address: String,
+    dir: tempfile::TempDir,
+}
+
+impl Site {
+    async fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = SqliteLedger::open(&dir.path().join("hub.db")).unwrap();
+        let hub = Arc::new(Hub::new(Arc::new(ledger), policy()));
+        hub.wake().await.unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        tokio::spawn(serve(listener, hub.clone(), std::future::pending()));
+        let tending = hub.clone();
+        tokio::spawn(async move { tending.tend().await });
+        Self { hub, address, dir }
+    }
+
+    /// A machine that joins over its own cable and starts to work.
+    async fn machine(&self, name: &str, runner: Arc<dyn Runner>) -> Machine {
+        let (cable, state) = watch::channel(Cable::Whole);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let hub = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(lay(listener, self.address.clone(), state));
+        let folder = self.dir.path().join(name);
+        let spool = Spool::open(&folder).unwrap();
+        let link = HttpLink::new(&hub).unwrap();
+        let token = self.hub.invite(None, Labels::new(), 10).await.unwrap();
+        let who = join(&spool, &link, &hub, &token, name).await.unwrap();
+        let (quit, asked) = watch::channel(false);
+        let worker = Worker::new(spool, Arc::new(link), runner, 2, pace());
+        Machine {
+            node: who.node,
+            cable,
+            quit,
+            folder,
+            work: tokio::spawn(async move { worker.work(asked).await.unwrap() }),
+        }
+    }
+
+    async fn shown(&self, job: &str) -> Shown {
+        self.hub.job(job).await.unwrap().shown(self.hub.policy())
+    }
+
+    async fn wait_for(&self, job: &str, shown: Shown) -> Job {
+        until(&format!("{job} is {shown:?}"), || async {
+            self.shown(job).await == shown
+        })
+        .await;
+        self.hub.job(job).await.unwrap()
+    }
+
+    async fn run(&self, id: &str, script: &str, node: Option<&Machine>) {
+        self.hub.assign(shell(id, script, node)).await.unwrap();
+    }
+
+    async fn receipts(&self) -> Vec<Event> {
+        let command = Command::Receipts { limit: 10_000 };
+        match self.hub.command(command).await.unwrap() {
+            Reply::Receipts(receipts) => receipts.into_iter().map(|r| r.event).collect(),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+struct Machine {
+    node: String,
+    cable: watch::Sender<Cable>,
+    quit: watch::Sender<bool>,
+    folder: std::path::PathBuf,
+    work: JoinHandle<Quit>,
+}
+
+impl Machine {
+    async fn leave(self) {
+        self.cable.send_replace(Cable::Whole);
+        self.quit.send_replace(true);
+        let quit = timeout(LONG, self.work).await.unwrap().unwrap();
+        assert_eq!(quit, Quit::Asked);
+    }
+}
+
+/// A cable from a worker to the hub.
+async fn lay(listener: TcpListener, hub: String, state: watch::Receiver<Cable>) {
+    while let Ok((near, _)) = listener.accept().await {
+        let (hub, mut state) = (hub.clone(), state.clone());
+        tokio::spawn(async move {
+            let now = *state.borrow_and_update();
+            if now == Cable::Cut {
+                return;
+            }
+            let far = TcpStream::connect(hub).await.unwrap();
+            let (mut near_in, mut near_out) = near.into_split();
+            let (mut far_in, mut far_out) = far.into_split();
+            let answers = async {
+                let mut bytes = vec![0; 64 << 10];
+                while let Ok(n @ 1..) = far_in.read(&mut bytes).await {
+                    if now == Cable::Deaf || near_out.write_all(&bytes[..n]).await.is_err() {
+                        return;
+                    }
+                }
+            };
+            tokio::select! {
+                _ = tokio::io::copy(&mut near_in, &mut far_out) => {}
+                () = answers => {}
+                _ = state.changed() => {}
+            }
+        });
+    }
+}
+
+fn shell(id: &str, script: &str, node: Option<&Machine>) -> NewJob {
+    let program = Program {
+        argv: ["sh", "-c", script].map(Into::into).into(),
+        dir: None,
+        env: Default::default(),
+    };
+    NewJob {
+        id: id.into(),
+        payload: program.into(),
+        needs: Labels::new(),
+        node: node.map(|machine| machine.node.clone()),
+        outward: false,
+    }
+}
+
+fn alive(pid: &str) -> bool {
+    let state = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", pid.trim()])
+        .output()
+        .unwrap();
+    let state = String::from_utf8(state.stdout).unwrap();
+    !state.trim().is_empty() && !state.trim().starts_with('Z')
+}
+
+async fn written(path: &Path) -> String {
+    until(&format!("{} exists", path.display()), || async {
+        std::fs::read_to_string(path).is_ok_and(|text| text.ends_with('\n'))
+    })
+    .await;
+    std::fs::read_to_string(path).unwrap()
+}
+
+fn lines(path: &Path) -> usize {
+    std::fs::read_to_string(path).map_or(0, |text| text.lines().count())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_joins_changes_its_key_while_working_and_is_removed() {
+    let site = Site::new().await;
+    let machine = site.machine("box", Arc::new(Processes::default())).await;
+    let key = || async { site.hub.nodes().await.unwrap()[0].key.clone() };
+    let first = key().await;
+    site.run("long", "sleep 2; echo ok", None).await;
+    site.wait_for("long", Shown::Running).await;
+    site.hub
+        .change(&machine.node, NodeChange::Rotate)
+        .await
+        .unwrap();
+    until("the key changes", || async { key().await != first }).await;
+    // The first use of the new key ends the old one, and no work is lost.
+    until("the old key ends", || async {
+        site.hub.nodes().await.unwrap()[0].previous.is_none()
+    })
+    .await;
+    let job = site.wait_for("long", Shown::Succeeded).await;
+    assert_eq!(job.epoch, 1);
+    assert_eq!(job.result.unwrap()["stdout"], "ok\n");
+
+    let pid = site.dir.path().join("pid");
+    let script = format!("echo $$ > {}; sleep 600", pid.display());
+    site.run("left", &script, None).await;
+    let pid = written(&pid).await;
+    site.hub
+        .change(&machine.node, NodeChange::Revoke)
+        .await
+        .unwrap();
+    let quit = timeout(LONG, machine.work).await.unwrap().unwrap();
+    assert_eq!(quit, Quit::Removed(Refusal::Revoked));
+    // A removed machine cannot report, but it does not leave work running.
+    assert!(!alive(&pid));
+    assert_eq!(site.shown("left").await, Shown::Moving);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_finished_without_a_hub_is_kept_and_delivered_once() {
+    let site = Site::new().await;
+    let machine = site.machine("box", Arc::new(Processes::default())).await;
+    let count = site.dir.path().join("count");
+    let started = site.dir.path().join("started");
+    let script = format!(
+        "echo > {}; sleep 0.5; echo ran >> {}; echo done",
+        started.display(),
+        count.display()
+    );
+    site.run("build", &script, None).await;
+    written(&started).await;
+    machine.cable.send_replace(Cable::Cut);
+    written(&count).await;
+    sleep(Duration::from_millis(300)).await;
+    // The hub cannot know, and does not claim to.
+    let shown = site.shown("build").await;
+    assert!(matches!(shown, Shown::Running | Shown::Moving), "{shown:?}");
+
+    // Now the hub hears the worker, and the worker hears nothing back.
+    machine.cable.send_replace(Cable::Deaf);
+    let job = site.wait_for("build", Shown::Succeeded).await;
+    assert_eq!(job.result.unwrap()["stdout"], "done\n");
+    sleep(Duration::from_millis(500)).await;
+    let spooled = rusqlite::Connection::open(machine.folder.join("worker.db")).unwrap();
+    let waiting = || {
+        let count = "SELECT count(*) FROM outbox";
+        spooled
+            .query_row(count, [], |row| row.get::<_, i64>(0))
+            .unwrap()
+    };
+    assert!(waiting() > 0, "the worker dropped what nobody confirmed");
+    machine.cable.send_replace(Cable::Whole);
+    until("the spool is empty", || async { waiting() == 0 }).await;
+
+    let events = site.receipts().await;
+    let finished = events
+        .iter()
+        .filter(|e| matches!(e, Event::Finished { .. }));
+    assert_eq!(finished.count(), 1);
+    assert_eq!(lines(&count), 1);
+    machine.leave().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cut_off_machine_loses_the_job_and_its_late_result() {
+    let site = Site::new().await;
+    let gate = site.dir.path().join("gate");
+    let a = site.machine("a", Arc::new(Processes::default())).await;
+    // Only the first run waits for the gate.
+    let started = site.dir.path().join("started");
+    let script = format!(
+        "if mkdir {started}; then while [ ! -e {gate} ]; do sleep 0.05; done; echo old; \
+         else echo new; fi",
+        started = started.display(),
+        gate = gate.display(),
+    );
+    site.run("build", &script, None).await;
+    until("the first run starts", || async { started.exists() }).await;
+    a.cable.send_replace(Cable::Cut);
+    let b = site.machine("b", Arc::new(Processes::default())).await;
+    let job = site.wait_for("build", Shown::Succeeded).await;
+    assert_eq!(
+        (job.epoch, job.runs[&2].node.as_str()),
+        (2, b.node.as_str())
+    );
+    assert_eq!(job.result.as_ref().unwrap()["stdout"], "new\n");
+
+    // The first machine finishes alone and delivers when it is back.
+    std::fs::write(&gate, "").unwrap();
+    sleep(Duration::from_millis(400)).await;
+    a.cable.send_replace(Cable::Whole);
+    until("the late result arrives", || async {
+        !site.hub.job("build").await.unwrap().late.is_empty()
+    })
+    .await;
+    let after = site.hub.job("build").await.unwrap();
+    assert_eq!(after.result, job.result);
+    assert_eq!(after.late[0].epoch, 1);
+    assert_eq!(after.late[0].result["stdout"], "old\n");
+    a.leave().await;
+    b.leave().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_shows_as_stopped_only_after_the_last_process_is_gone() {
+    let site = Site::new().await;
+    let machine = site.machine("box", Arc::new(Processes::default())).await;
+    let [shell_pid, hidden] = ["shell", "hidden"].map(|n| site.dir.path().join(n));
+    // One child leaves the group and its parent. Both ignore the polite stop.
+    let detach = if cfg!(target_os = "linux") {
+        "setsid"
+    } else {
+        ""
+    };
+    let script = format!(
+        "trap '' TERM; ({detach} sh -c 'trap \"\" TERM; echo $$ > {}; sleep 600; true' &) ; \
+         echo $$ > {}; sleep 600; sleep 600",
+        hidden.display(),
+        shell_pid.display(),
+    );
+    site.run("server", &script, None).await;
+    let pids = [written(&shell_pid).await, written(&hidden).await];
+    assert!(pids.iter().all(|pid| alive(pid)));
+
+    // While nobody can reach the machine, nobody says that it has stopped.
+    machine.cable.send_replace(Cable::Cut);
+    site.hub.stop("server").await.unwrap();
+    sleep(Duration::from_millis(2_500)).await;
+    assert_eq!(site.shown("server").await, Shown::Stopping);
+    assert!(pids.iter().all(|pid| alive(pid)));
+
+    machine.cable.send_replace(Cable::Whole);
+    until("it has stopped", || async {
+        let shown = site.shown("server").await;
+        if shown == Shown::Stopped {
+            assert!(pids.iter().all(|pid| !alive(pid)), "stopped too early");
+        }
+        shown == Shown::Stopped
+    })
+    .await;
+    machine.leave().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_finished_program_left_behind_ends_with_it() {
+    let site = Site::new().await;
+    let machine = site.machine("box", Arc::new(Processes::default())).await;
+    let pid = site.dir.path().join("pid");
+    let script = format!("sleep 600 & echo $! > {}; exit 3", pid.display());
+    site.run("leaky", &script, None).await;
+    let job = site.wait_for("leaky", Shown::Failed).await;
+    assert_eq!(job.result.unwrap()["exit"]["code"], 3);
+    assert!(!alive(&written(&pid).await));
+    machine.leave().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn output_arrives_whole_and_in_order() {
+    let site = Site::new().await;
+    let machine = site.machine("box", Arc::new(Processes::default())).await;
+    let script = "i=0; while [ $i -lt 30000 ]; do echo \"줄 $i\"; i=$((i+1)); done";
+    site.run("loud", script, None).await;
+    site.wait_for("loud", Shown::Succeeded).await;
+    let told: String = site
+        .receipts()
+        .await
+        .iter()
+        .filter_map(|event| match event {
+            Event::Progress { body, .. } => body["text"].as_str(),
+            _ => None,
+        })
+        .collect();
+    let expected: String = (0..30_000).map(|i| format!("줄 {i}\n")).collect();
+    assert!(
+        told == expected,
+        "{} of {} bytes",
+        told.len(),
+        expected.len()
+    );
+    machine.leave().await;
+}
+
+/// Sends a letter: an act outside that this machine cannot take back.
+#[derive(Clone)]
+struct Courier {
+    sent: Arc<Mutex<Vec<String>>>,
+    ready: watch::Receiver<bool>,
+}
+
+impl Runner for Courier {
+    fn run(&self, task: Task) -> BoxFuture<'static, Ended> {
+        let this = self.clone();
+        Box::pin(async move {
+            let _ = this.ready.clone().wait_for(|ready| *ready).await;
+            if let Err(refusal) = task.begin("send").await {
+                return Ended::Terminated(Exit::note(refusal.to_string()));
+            }
+            this.sent.lock().unwrap().push(task.job.clone());
+            // Nobody ever hears what became of it.
+            task.stopping().await;
+            Ended::Terminated(Exit::note("interrupted"))
+        })
+    }
+
+    fn recover(&self, _: Left) -> BoxFuture<'static, Ended> {
+        Box::pin(async { Ended::Terminated(Exit::default()) })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_act_outside_waits_for_the_hub_and_is_not_repeated_elsewhere() {
+    let site = Site::new().await;
+    let (go, ready) = watch::channel(false);
+    let courier = Courier {
+        sent: Arc::default(),
+        ready,
+    };
+    let sent = || courier.sent.lock().unwrap().len();
+    let a = site.machine("a", Arc::new(courier.clone())).await;
+    let mut letter = shell("letter", "", None);
+    letter.payload = Value::Null;
+    site.hub.assign(letter).await.unwrap();
+    site.wait_for("letter", Shown::Running).await;
+    a.cable.send_replace(Cable::Cut);
+    go.send_replace(true);
+    sleep(Duration::from_millis(500)).await;
+    assert_eq!(sent(), 0, "acted without the hub");
+    a.cable.send_replace(Cable::Whole);
+    until("it is sent", || async { sent() == 1 }).await;
+
+    a.cable.send_replace(Cable::Cut);
+    let b = site.machine("b", Arc::new(courier.clone())).await;
+    site.wait_for("letter", Shown::NeedsDecision).await;
+    sleep(Duration::from_millis(500)).await;
+    assert_eq!(sent(), 1);
+    a.leave().await;
+    b.leave().await;
+    assert_eq!(sent(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_computer_is_hub_and_worker_without_a_network() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = SqliteLedger::open(&dir.path().join("hub.db")).unwrap();
+    let hub = Arc::new(Hub::new(Arc::new(ledger), policy()));
+    let spool = Spool::open(&dir.path().join("local")).unwrap();
+    let who = hub.join_here(&spool).await.unwrap();
+    assert!(Spool::open(&dir.path().join("local")).is_err());
+    let (quit, asked) = watch::channel(false);
+    let worker = Worker::new(
+        spool,
+        hub.clone(),
+        Arc::new(Processes::default()),
+        1,
+        pace(),
+    );
+    let work = tokio::spawn(worker.work(asked));
+    hub.assign(shell("test", "echo fine", None)).await.unwrap();
+    until("it succeeds", || async {
+        hub.job("test").await.unwrap().phase == Phase::Succeeded
+    })
+    .await;
+    assert_eq!(hub.job("test").await.unwrap().runs[&1].node, who.id);
+    quit.send_replace(true);
+    assert_eq!(work.await.unwrap().unwrap(), Quit::Asked);
+}
+
+/// The body of a worker process that the next test starts and kills.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_killed_worker_process_ends_what_it_left_and_the_job_starts_over() {
+    const FOLDER: &str = "PSYCHE_FLEET_TEST_WORKER";
+    if let Some(folder) = std::env::var_os(FOLDER) {
+        let spool = Spool::open(Path::new(&folder)).unwrap();
+        let hub = spool.identity().unwrap().unwrap().hub;
+        let link = Arc::new(HttpLink::new(&hub).unwrap());
+        let (_quit, asked) = watch::channel(false);
+        let worker = Worker::new(spool, link, Arc::new(Processes::default()), 1, pace());
+        worker.work(asked).await.unwrap();
+        return;
+    }
+    let site = Site::new().await;
+    let machine = site.machine("box", Arc::new(Processes::default())).await;
+    let folder = machine.folder.clone();
+    // The next process uses the same cable.
+    let _cable = machine.cable.clone();
+    machine.leave().await;
+    let start = || {
+        let test = "a_killed_worker_process_ends_what_it_left_and_the_job_starts_over";
+        tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test])
+            .env(FOLDER, &folder)
+            .stdout(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap()
+    };
+    let pids = site.dir.path().join("pids");
+    let script = format!("echo $$ >> {}; sleep 600", pids.display());
+    site.run("server", &script, None).await;
+    let mut worker = start();
+    let first = written(&pids).await;
+    #[cfg(target_os = "linux")]
+    assert_eq!(listening(worker.id().unwrap()), 0);
+    worker.kill().await.unwrap();
+    assert!(alive(&first), "the test needs a survivor");
+
+    let mut worker = start();
+    if cfg!(target_os = "linux") {
+        until("the job starts over", || async { lines(&pids) == 2 }).await;
+        assert!(!alive(&first), "two copies at once");
+        assert_eq!(site.hub.job("server").await.unwrap().epoch, 2);
+    } else {
+        // Nobody can prove there that the group is still the same one.
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(lines(&pids), 1);
+    }
+    site.hub.stop("server").await.unwrap();
+    if cfg!(target_os = "linux") {
+        site.wait_for("server", Shown::Stopped).await;
+    }
+    worker.kill().await.unwrap();
+}
+
+/// How many sockets of this process wait for somebody to connect.
+#[cfg(target_os = "linux")]
+fn listening(pid: u32) -> usize {
+    let mut own = std::collections::HashSet::new();
+    for fd in std::fs::read_dir(format!("/proc/{pid}/fd")).unwrap() {
+        let target = std::fs::read_link(fd.unwrap().path()).unwrap_or_default();
+        let target = target.to_string_lossy().into_owned();
+        if let Some(inode) = target.strip_prefix("socket:[") {
+            own.insert(inode.trim_end_matches(']').to_owned());
+        }
+    }
+    assert!(!own.is_empty(), "the worker has no connection at all");
+    ["tcp", "tcp6"]
+        .iter()
+        .flat_map(|table| {
+            let table = std::fs::read_to_string(format!("/proc/{pid}/net/{table}"));
+            let table = table.unwrap_or_default();
+            let rows: Vec<Vec<String>> = table
+                .lines()
+                .skip(1)
+                .map(|line| line.split_whitespace().map(str::to_owned).collect())
+                .collect();
+            rows
+        })
+        .filter(|row| row[3] == "0A" && own.contains(&row[9]))
+        .count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn joining_again_after_a_lost_answer_gives_the_same_node() {
+    let site = Site::new().await;
+    let (cable, state) = watch::channel(Cable::Deaf);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hub = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(lay(listener, site.address.clone(), state));
+    let spool = Spool::open(&site.dir.path().join("box")).unwrap();
+    let link = HttpLink::new(&hub).unwrap();
+    let token = site.hub.invite(None, Labels::new(), 10).await.unwrap();
+    join(&spool, &link, &hub, &token, "box").await.unwrap_err();
+    cable.send_replace(Cable::Whole);
+    let who = join(&spool, &link, &hub, &token, "box").await.unwrap();
+    let nodes = site.hub.nodes().await.unwrap();
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0].id, who.node);
+
+    // A forged key finds no way in, and learns nothing.
+    let mut forged = who.clone();
+    forged.key = Secret::fresh().unwrap();
+    let other = Spool::open(&site.dir.path().join("other")).unwrap();
+    other.identify(&forged).unwrap();
+    let (_quit, asked) = watch::channel(false);
+    let worker = Worker::new(
+        other,
+        Arc::new(link),
+        Arc::new(Processes::default()),
+        1,
+        pace(),
+    );
+    assert_eq!(worker.work(asked).await, Ok(Quit::Removed(Refusal::Key)));
+    assert_eq!(
+        json!(site.hub.nodes().await.unwrap()[0].id),
+        json!(who.node)
+    );
+}

@@ -17,6 +17,7 @@ gateway in this repository. The caller supplies a `Model`.
 | An engine with a worker and a Plug | [`notebook.rs`](src/notebook.rs) |
 | Programs over the keeper's files, run in [its own worker](src/bin/harbour-worker.rs) | `Desk` in [`lib.rs`](src/lib.rs) |
 | An engine that follows a schedule | [`tide.rs`](src/tide.rs) |
+| Boats that work as [workers](../fleet/README.md) on other computers | [`outpost.rs`](src/outpost.rs) |
 
 ## What the tests hold
 
@@ -26,6 +27,7 @@ gateway in this repository. The caller supplies a `Model`.
 - Withdrawing a message removes the memory made from it.
 - A required engine that fails stops the turn under its own name.
 - A model's program filters the files with the kit alone and cannot write unasked.
+- A boat joins with a token, finishes a job and is called back, with the shared parts alone.
 - The source stays within 1,000 lines and names no part of Psyche Core.
 
 The tests script the model provider and read the exact bytes it would receive.

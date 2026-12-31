@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "psys-fleet"
+description = "One hub and its outbound workers: enrollment, fenced leases, redelivery and confirmed stops for any core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "worker", "lease", "fencing", "distributed"]
+categories = ["asynchronous", "network-programming"]
+publish = true
+
+[features]
+default = ["full"]
+# The hub, its HTTP server and client, the worker with its spool, and the SQLite
+# ledger. Without it only the records, the rules and the storage traits remain.
+full = [
+    "dep:axum",
+    "dep:reqwest",
+    "dep:rusqlite",
+    "dep:rustix",
+    "dep:rustls",
+    "dep:tokio",
+    "dep:webpki-roots",
+]
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"], optional = true }
+base16ct = { version = "1", features = ["alloc"] }
+getrandom = "0.4.3"
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls-webpki-roots-no-provider"], optional = true }
+rusqlite = { version = "0.44", features = ["bundled"], optional = true }
+rustix = { version = "1", features = ["process"], optional = true }
+rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs", "std", "tls12"], optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+thiserror = "2"
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"], optional = true }
+webpki-roots = { version = "1", optional = true }
+
+[dev-dependencies]
+rusqlite = "0.44"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }

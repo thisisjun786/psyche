@@ -130,6 +130,12 @@ fn start() -> Result<Exit, Failure> {
     if args.first().is_some_and(|first| first == "doctor") {
         return psys::doctor::execute(&args, &mut io::stdout().lock());
     }
+    if args
+        .first()
+        .is_some_and(|first| first == "hub" || first == "worker")
+    {
+        return psys::fleet::execute(&args, &mut io::stdout().lock());
+    }
     with_sign_in(&args)?;
     if args.first().is_some_and(|first| first == "world") {
         connected()?;

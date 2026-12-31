@@ -38,10 +38,11 @@ The packages carry their public names and version `0.0.1-alpha.1`. Nothing is on
 | --- | --- | --- |
 | Contracts | `psys-types`, `psys-outlets` | Only a lower contract |
 | Engines | `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`, `psys-storage`, `psys-method` | Contracts, never another engine or the runtime |
-| Runtime and adapters | `psys-runtime` with its helper crates, `psys-seat-pg`, `psys-recall-pg`, `psys-embed` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage |
+| Runtime and adapters | `psys-runtime` with its helper crates, `psys-seat-pg`, `psys-recall-pg`, `psys-embed` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage. `psys-seat-pg` also keeps the hub's ledger for `psys-fleet` |
+| Several computers | `psys-fleet` | No other Psyche package |
 | Assembly | `psys-kit` | Contracts, the runtime and its helper crates. It names no engine |
 | Applications | `psys`, `psys-second-core`, `psys-mind-cli` | Everything they assemble |
-| Umbrella | `psyche-system` | Contracts, the assembly kit, the runtime and every engine. It only re-exports them, and no other package uses it |
+| Umbrella | `psyche-system` | Contracts, the assembly kit, `psys-fleet`, the runtime and every engine. It only re-exports them, and no other package uses it |
 
 [The layer check](ci.md#the-crates) lists the exact edges of every package.
 
@@ -53,6 +54,7 @@ The **Core Slot** is the contract a product core implements to connect the engin
 | --- | --- | --- | --- | --- |
 | `psys` | [`apps/psyche-core/`](../../apps/psyche-core/README.md) | Psyche Core | AGPL-3.0-only | Built-in Psyche Core, which assembles the engines and provides `psyche`, its short name `psys` and `psyche-terminal` |
 | `psys-kit` | [`crates/kit/`](../../crates/kit/README.md) | Core Slot | AGPL-3.0-only | Assembly any core can use: privacy exclusions, background supervision, engine rights, withdrawal, memory actions and tool binding |
+| `psys-fleet` | [`crates/fleet/`](../../crates/fleet/README.md) | Core Slot | AGPL-3.0-only | Hub, roster and workers on other computers: invitations, keys, leases, late results and confirmed stops |
 | `psys-second-core` | [`crates/second-core/`](../../crates/second-core/README.md) | Core Slot | AGPL-3.0-only | A small product with its own memory and world. CI runs it without Psyche Core on disk |
 | `psyche-system` | [`crates/psyche-system/`](../../crates/psyche-system/README.md) | Core Slot | AGPL-3.0-only | One dependency for the core slot and all seven engines |
 | `psys-contract` | [`crates/contract/`](../../crates/contract/README.md) | Core Slot | AGPL-3.0-only | Product declarations including `made_for`, features, agents, world, texts and methods |

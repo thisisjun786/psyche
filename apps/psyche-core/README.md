@@ -178,6 +178,40 @@ A new `run` selects the product's goal workflow. A new `chat` or `rpc`
 selects its conversation workflow. Reopening a session keeps its original
 choice and fixed additions, even when the product folder changes.
 
+## Work on several computers
+
+Psyche works on one computer without any setup. To use another one, say a build
+server, start the hub on the first and invite the second. The hub's address has
+to be on a private network, such as a LAN or Tailscale.
+
+```sh
+# On the first computer
+psyche hub serve --listen 192.168.1.10:7433
+psyche hub invite --name builder --label role=build   # prints a token
+
+# On the build server. It asks for the token.
+psyche worker join http://192.168.1.10:7433
+psyche worker run
+
+# On the first computer again
+psyche hub assign --id build-1 --label role=build -- make all
+psyche hub jobs
+```
+
+The worker connects to the hub and opens no port. The hub's own computer takes
+jobs too, unless you start it with `--no-local`. A program gets the environment of the
+worker without the variables that start with `PSYCHE_`, `ICARUS_` or `RIYA_`.
+
+If a computer falls silent for 90 seconds, its job starts again on another
+one. Mark a program that acts outside, such as a deploy, with `--outward`. It then
+waits until you decide with `retry`, `abandon` or `ended`. `psyche hub stop` shows
+`stopping` until every process of the job is confirmed to be gone. `psyche hub --help` lists
+the other commands, including `rotate` and `revoke`.
+
+Conversations, memory and model calls stay on the computer where you started them.
+Agents cannot hand work to other computers yet. The [guide of the shared
+package](../../crates/fleet/README.md) explains the rules and their limits.
+
 ## Work from a design map
 
 A folder with a [design map](../../crates/method/README.md#design-map) in

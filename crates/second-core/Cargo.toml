@@ -10,6 +10,7 @@ homepage.workspace = true
 publish = false
 
 [dependencies]
+psys-fleet = { workspace = true, features = ["full"] }
 psys-kit.workspace = true
 psys-outlets = { workspace = true, features = ["requests"] }
 psys-record.workspace = true

@@ -6,7 +6,7 @@ The storage engine owns every PostgreSQL table of an installation: its migration
 
 ## Contents
 
-- `migrations/`: the tables of the [seat](migrations/seat) and of [recall](migrations/recall), the withdrawal walk (`withdraw.sql`) and the search terms of a memory (`memory_terms.sql`).
+- `migrations/`: the tables of the [seat](migrations/seat), of [recall](migrations/recall) and of the [hub's ledger](migrations/fleet), the withdrawal walk (`withdraw.sql`) and the search terms of a memory (`memory_terms.sql`).
 - `src/schema.rs`: the one place that installs those tables, on a new database or from any earlier version. `PostgresSeat` and `PgView` call it when they open.
 - `src/products.rs`: [tables that a product registers](#product-owned-postgresql-schemas).
 - `src/recovery/`: [backup, restore and upgrade rehearsal](#recovering-a-postgresql-installation).
@@ -113,6 +113,8 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
    canonical tables. Rebuild disposable recall projections from the restored
    records. Never reuse a projection from the previous database.
    A backup ignores the `psyche_recall` schema, and clearing a copy drops it.
+   It ignores `psyche_fleet` too. The hub starts empty after a restore, and its
+   computers join again.
    Install the complete plan with `plan.protect_copies(&mut db).await?`
    after product migration and again after restoring a fresh target, before
    admitting writers. It checks existing copies and installs triggers to

@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! This product attaches a worker with the shared parts alone. Nothing here
+//! comes from the first core.
+use psys_fleet::{
+    http::{HttpLink, serve},
+    hub::Hub,
+    records::*,
+    spool::Spool,
+    sqlite::SqliteLedger,
+    worker::{Pace, Quit, Worker, join},
+};
+use psys_second_core::outpost::Boat;
+use serde_json::json;
+use std::{sync::Arc, time::Duration};
+use tokio::{net::TcpListener, sync::watch};
+
+fn berth(name: &str) -> NewJob {
+    NewJob {
+        id: name.into(),
+        payload: json!(name),
+        needs: [("boat".to_owned(), "yes".to_owned())].into(),
+        node: None,
+        outward: false,
+    }
+}
+
+async fn wait_for(hub: &Hub, job: &str, shown: Shown) -> Job {
+    let mut changes = hub.changes();
+    let waited = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            changes.borrow_and_update();
+            let job = hub.job(job).await.unwrap();
+            if job.shown(hub.policy()) == shown {
+                return job;
+            }
+            changes.changed().await.unwrap();
+        }
+    });
+    waited.await.unwrap_or_else(|_| panic!("{job}: {shown:?}"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_boat_joins_measures_and_can_be_called_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = SqliteLedger::open(&dir.path().join("harbour.db")).unwrap();
+    let hub = Arc::new(Hub::new(Arc::new(ledger), Policy::default()));
+    hub.wake().await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(serve(listener, hub.clone(), std::future::pending()));
+
+    let labels = berth("").needs;
+    let token = hub.invite(None, labels, 5).await.unwrap();
+    let spool = Spool::open(&dir.path().join("boat")).unwrap();
+    let link = HttpLink::new(&address).unwrap();
+    let who = join(&spool, &link, &address, &token, "Heron")
+        .await
+        .unwrap();
+    let boat = Boat(Arc::new([("north".to_owned(), 420)].into()));
+    let (quit, asked) = watch::channel(false);
+    let worker = Worker::new(spool, Arc::new(link), Arc::new(boat), 2, Pace::default());
+    let work = tokio::spawn(worker.work(asked));
+
+    hub.assign(berth("north")).await.unwrap();
+    hub.assign(berth("dry")).await.unwrap();
+    let north = wait_for(&hub, "north", Shown::Succeeded).await;
+    assert_eq!(north.runs[&1].node, who.node);
+    assert_eq!(north.result, Some(json!({"centimetres": 420})));
+
+    wait_for(&hub, "dry", Shown::Running).await;
+    let asked = hub.stop("dry").await.unwrap();
+    assert_eq!(asked.shown(hub.policy()), Shown::Stopping);
+    wait_for(&hub, "dry", Shown::Stopped).await;
+    quit.send_replace(true);
+    assert_eq!(work.await.unwrap(), Ok(Quit::Asked));
+}

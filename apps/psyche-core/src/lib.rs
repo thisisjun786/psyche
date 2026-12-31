@@ -13,6 +13,7 @@ mod cradle;
 pub mod database;
 mod debug;
 pub mod doctor;
+pub mod fleet;
 mod forget;
 pub mod guides;
 mod hands;

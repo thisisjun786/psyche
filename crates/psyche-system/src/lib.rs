@@ -4,6 +4,7 @@
 
 // The core slot.
 pub use psys_contract as contract;
+pub use psys_fleet as fleet;
 pub use psys_kit as kit;
 pub use psys_outlets as outlets;
 pub use psys_permission as permission;

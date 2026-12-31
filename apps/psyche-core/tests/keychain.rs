@@ -216,8 +216,19 @@ fn a_keychain_key_reaches_the_provider_and_nothing_else() {
     let home = everything(&fixture.root.path().join("home"));
     assert_absent(&home, "the Psyche home");
 
-    let deleted = fixture.key("delete", "");
-    assert_eq!(deleted.stdout, b"deleted\n");
+    // The list names the entry that the settings use, never the key.
+    let list = fixture.riya("http://127.0.0.1:9", &["accounts"]).output();
+    let list = shown(&list.unwrap());
+    let row = format!("key  {}  ready, in the system keychain", fixture.account);
+    assert!(list.contains(&row), "{list}");
+    assert_absent(&list, "the list of accounts");
+    let logout = format!("key:{}", fixture.account);
+    let deleted = fixture.psyche(&["logout", &logout]).output().unwrap();
+    assert!(
+        shown(&deleted).starts_with("Deleted the stored key"),
+        "{}",
+        shown(&deleted)
+    );
     assert_eq!(fixture.key("delete", "").status.code(), Some(1));
     let refused = fixture
         .riya(

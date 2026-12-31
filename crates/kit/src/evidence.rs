@@ -15,9 +15,44 @@ pub fn resolve(
     run: RunId,
     act: &Act,
 ) -> Result<(Call, Line), &'static str> {
+    let (index, tool, args) =
+        proposal(items, run, act).ok_or("missing permission for memory act")?;
+    if !matches!(tool, "remember" | "correct") || withdrawn.contains(&items[index].seq) {
+        return Err("invalid memory proposal");
+    }
+    let value: serde_json::Value =
+        serde_json::from_str(args).map_err(|_| "invalid memory arguments")?;
+    let quote = value["quote"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or("missing quote")?;
+    let line = supporting_line(
+        &items[..index],
+        offsets,
+        origins,
+        withdrawn,
+        key,
+        run,
+        quote,
+    )?;
+    let call = Call {
+        act: *act,
+        tool: tool.into(),
+        args: args.into(),
+    };
+    Ok((call, line))
+}
+
+/// The recorded call behind an act that was allowed: where its answer stands,
+/// its tool and its arguments.
+pub(crate) fn proposal<'a>(
+    items: &'a [Item],
+    run: RunId,
+    act: &Act,
+) -> Option<(usize, &'a str, &'a str)> {
     // As in runtime's ToolStarted projection, every call counts, including
     // other tools. A new permission revision keeps the same proposal slot.
-    let slot = usize::try_from(act.id).map_err(|_| "invalid act number")?;
+    let slot = usize::try_from(act.id).ok()?;
     let mut calls = Vec::new();
     let mut kinds = Vec::new();
     for (index, item) in items.iter().enumerate().filter(|(_, i)| i.run == run) {
@@ -25,45 +60,21 @@ pub fn resolve(
             Entry::Answer { answer, .. } if answer.end == Some(Stop::Calls) => {
                 for block in &answer.blocks {
                     if let Block::Call { tool, args, .. } = block {
-                        calls.push((index, tool, args));
+                        calls.push((index, tool.as_str(), args.0.as_str()));
                     }
                 }
             }
             Entry::Loop(Event::Called { kinds: batch, .. }) => kinds.extend_from_slice(batch),
             Entry::Loop(Event::Allowed { id, rev }) if (*id, *rev) == (act.id, act.rev) => {
-                let &(index, tool, args) = calls.get(slot).ok_or("missing proposal")?;
-                if kinds.get(slot) != Some(&act.kind)
-                    || !matches!(tool.as_str(), "remember" | "correct")
-                    || withdrawn.contains(&items[index].seq)
-                {
-                    return Err("invalid memory proposal");
-                }
-                let value: serde_json::Value =
-                    serde_json::from_str(&args.0).map_err(|_| "invalid memory arguments")?;
-                let quote = value["quote"]
-                    .as_str()
-                    .filter(|s| !s.trim().is_empty())
-                    .ok_or("missing quote")?;
-                let line = supporting_line(
-                    &items[..index],
-                    offsets,
-                    origins,
-                    withdrawn,
-                    key,
-                    run,
-                    quote,
-                )?;
-                let call = Call {
-                    act: *act,
-                    tool: tool.clone(),
-                    args: args.0.clone(),
-                };
-                return Ok((call, line));
+                return calls
+                    .get(slot)
+                    .copied()
+                    .filter(|_| kinds.get(slot) == Some(&act.kind));
             }
             _ => {}
         }
     }
-    Err("missing permission for memory act")
+    None
 }
 
 fn supporting_line(

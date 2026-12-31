@@ -144,6 +144,12 @@ impl Harness for Claude {
         command
     }
 
+    fn logout(&self, program: &Path, directory: Option<&Path>) -> Command {
+        let mut command = command(program, directory);
+        command.args(["auth", "logout"]);
+        command
+    }
+
     fn measure<'a>(&'a self, program: &'a Path, slot: &'a Arc<Slot>) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let _ = tokio::time::timeout(MEASURE, measure(program, slot)).await;

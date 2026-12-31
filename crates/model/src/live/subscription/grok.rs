@@ -169,6 +169,15 @@ impl Harness for Grok {
         command
     }
 
+    fn logout(&self, program: &Path, directory: Option<&Path>) -> Command {
+        let mut command = process::command(program);
+        if let Some(directory) = directory {
+            command.env("GROK_HOME", directory);
+        }
+        command.arg("logout");
+        command
+    }
+
     fn measure<'a>(&'a self, program: &'a Path, slot: &'a Arc<Slot>) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let _ = acp::clear(program, slot).await;

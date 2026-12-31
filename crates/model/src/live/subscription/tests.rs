@@ -15,6 +15,9 @@ impl Harness for Busy {
     fn login(&self, program: &std::path::Path, _: Option<&std::path::Path>) -> Command {
         Command::new(program)
     }
+    fn logout(&self, program: &std::path::Path, _: Option<&std::path::Path>) -> Command {
+        Command::new(program)
+    }
     fn measure<'a>(&'a self, _: &'a std::path::Path, _: &'a Arc<Slot>) -> BoxFuture<'a, ()> {
         Box::pin(async {})
     }

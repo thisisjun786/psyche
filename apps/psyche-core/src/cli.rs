@@ -36,7 +36,14 @@ Usage:
                                        Sign in with a browser here, or a code anywhere
   psyche login grok-direct [ACCOUNT] [--device]
                                        The same for Grok, with your own xAI client ID
-  psyche accounts                       Show the limits known for each subscription sign-in
+  psyche logout PROVIDER [ACCOUNT]      Sign out of one subscription. key:NAME deletes a stored key
+  psyche logout [PROVIDER] --all        Sign out of everything that Psyche keeps itself. The
+                                       official clients keep their own sign-ins
+  psyche accounts                       Show each subscription sign-in and its known limits
+  psyche accounts pin PROVIDER ACCOUNT  Start new conversations on this account. unpin PROVIDER
+                                       ends that
+  psyche accounts order PROVIDER [ACCOUNT...]
+                                       Choose which accounts come first, or none
   psyche key set|check|delete NAME      Keep a provider key in the system keychain. set reads
                                        it from the terminal or stdin. Nothing shows it
   psyche models fetch                   Download the local models that search memory by meaning
@@ -62,7 +69,8 @@ the key from the keychain entry named by RIYA_ACCOUNT if ICARUS_API_KEY is unset
 PSYCHE_GATEWAY=claude-subscription, chatgpt-subscription, codex-subscription
 (ChatGPT through the official client), grok-subscription, grok-direct-subscription
 or antigravity-subscription (the official agy client) for a subscription signed in here.
-PSYCHE_SUBSCRIPTIONS lists more than one sign-in and which to use first.
+Signing in with a new ACCOUNT label adds it to the accounts Psyche remembers and
+switches between. PSYCHE_SUBSCRIPTIONS replaces that list while it is set.
 
 Run and inspect a session:
   psyche run --model M --effort E --sessions DIR [--session NAME] TEXT
@@ -136,6 +144,7 @@ Run only:
   --allow all                  Allow all tools this invocation and lift the sandbox.
                                Commands act with your full account access
 Grants cover new acts and previously approved acts confirmed never started.
+A change to a sign-in is never granted here. Use psyche login or logout.
 Reading tools need no permission. Policy and plug restrictions still apply.
 Run never prompts. It refuses acts that lack permission.
 
@@ -300,10 +309,10 @@ fn session_name(s: String) -> Result<String, &'static str> {
     Ok(s)
 }
 
-const COMMANDS: [&str; 24] = [
+const COMMANDS: [&str; 25] = [
     "chat", "run", "rpc", "t3", "telegram", "sessions", "resume", "fork", "cache", "login",
-    "accounts", "key", "models", "start", "stop", "status", "migrate", "backup", "verify",
-    "restore", "update", "rollback", "world", "doctor",
+    "logout", "accounts", "key", "models", "start", "stop", "status", "migrate", "backup",
+    "verify", "restore", "update", "rollback", "world", "doctor",
 ];
 
 /// The help for a command line that asks for it. A person asks before anything
@@ -314,7 +323,9 @@ pub fn help(args: &[String]) -> Option<&'static str> {
     if command == "telegram" {
         return rest.iter().any(asks).then_some(crate::telegram::HELP);
     }
-    let grouped = ["t3", "login", "key", "models", "backup", "restore", "world"];
+    let grouped = [
+        "t3", "login", "logout", "accounts", "key", "models", "backup", "restore", "world",
+    ];
     let asked = match rest {
         [flag] => asks(flag),
         [action, flag] => {

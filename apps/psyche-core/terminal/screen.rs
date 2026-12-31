@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::{
+    accounts::{self, Step},
     activity::pulse,
     commands::{self, Choices, Known},
     editor::Editor,
@@ -18,6 +19,7 @@ use crossterm::{
     terminal::{Clear, ClearType},
 };
 use psys::protocol::{Request, When};
+use psys_model::Provider;
 use std::io::{self, Write};
 
 /// From this width the board stands beside the conversation.
@@ -85,18 +87,27 @@ pub struct Screen {
     pub lookup: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Job {
     /// Refresh the list for the menu, and print it if asked to.
     Sessions {
         print: bool,
     },
     Cache,
+    /// Show the sign-ins and the stored keys.
+    Accounts,
+    /// Sign out, or choose which account comes first, with the core's own words.
+    Account(Vec<String>),
+    Login {
+        provider: Provider,
+        account: Option<String>,
+    },
 }
 
 pub enum Finished {
     Sessions(Result<Vec<Recent>, String>, bool),
-    Cache(Result<Vec<Entry>, String>),
+    Sheet(Result<Vec<Entry>, String>),
+    Said(Result<String, String>),
 }
 
 /// Where the last frame put what the wheel can move.
@@ -680,8 +691,9 @@ impl Screen {
                 }
                 self.recent = sessions;
             }
-            Finished::Cache(Ok(rows)) => log.sheet(rows),
-            Finished::Cache(Err(cause)) => log.failure(cause),
+            Finished::Sheet(Ok(rows)) => log.sheet(rows),
+            Finished::Said(Ok(text)) => log.notice(text),
+            Finished::Sheet(Err(cause)) | Finished::Said(Err(cause)) => log.failure(cause),
             Finished::Sessions(Err(cause), print) => {
                 if print || asked {
                     log.failure(cause);
@@ -843,6 +855,25 @@ impl Screen {
                 self.job = Some(Job::Cache);
                 Outcome::Done
             }
+            "/accounts" if args.is_empty() => {
+                self.job = Some(Job::Accounts);
+                Outcome::Done
+            }
+            "/accounts" => {
+                let words = args.split_whitespace().map(Into::into);
+                self.job = Some(Job::Account(
+                    std::iter::once("accounts".into()).chain(words).collect(),
+                ));
+                Outcome::Done
+            }
+            "/login" => self.sign_in(args),
+            "/logout" => {
+                let words = accounts::named(args);
+                self.job = Some(Job::Account(
+                    std::iter::once("logout".into()).chain(words).collect(),
+                ));
+                Outcome::Done
+            }
             "/help" => {
                 self.session.log.sheet(commands::help());
                 Outcome::Done
@@ -874,6 +905,40 @@ impl Screen {
                 }
                 request.into()
             }
+        }
+    }
+
+    fn sign_in(&mut self, args: &str) -> Outcome {
+        let mut words = accounts::named(args).into_iter();
+        let provider = words.next().and_then(|name| Provider::parse(&name));
+        let Some(provider) = provider else {
+            // It could be a key, so it is neither repeated nor sent.
+            return self.notice(format!(
+                "Choose {}. For an API key, run psyche key set NAME in another terminal.",
+                Provider::ALL.map(Provider::name).join(", ")
+            ));
+        };
+        let account = words.next();
+        self.session.log.notice(match provider {
+            Provider::Claude => format!(
+                "Its page opens in a browser on this computer. Without one, run psyche login claude{} in another terminal.",
+                account.iter().map(|a| format!(" {a}")).collect::<String>()
+            ),
+            provider => format!("Signing in to {}.", provider.name()),
+        });
+        self.job = Some(Job::Login { provider, account });
+        Outcome::Done
+    }
+
+    /// Show what a sign-in says. Returns the last words once it ended.
+    pub fn login(&mut self, step: Step) -> Option<&'static str> {
+        match step {
+            Step::Says(line) => {
+                self.session.log.notice(line);
+                None
+            }
+            Step::Ended(true) => Some("The sign-in is complete. /accounts shows it."),
+            Step::Ended(false) => Some("The sign-in did not finish."),
         }
     }
 

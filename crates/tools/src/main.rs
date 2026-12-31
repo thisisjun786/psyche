@@ -87,7 +87,8 @@ fn mode(flag: &str) -> bool {
 fn abandoned() -> bool {
     let mut host = libc::pollfd {
         fd: libc::STDERR_FILENO,
-        events: 0,
+        // macOS tells nothing about a closed pipe unless something is asked.
+        events: libc::POLLHUP,
         revents: 0,
     };
     // SAFETY: one live entry that the call only writes to.

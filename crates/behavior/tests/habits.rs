@@ -15,7 +15,10 @@ use psys_outlets::{
     seat_test::block,
 };
 use psys_types::Note;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use support::*;
 
 struct Person {
@@ -234,13 +237,24 @@ fn a_judge_joins_a_paraphrase_only_if_it_agrees_and_nobody_has_decided() {
                 assert_eq!(two.say("Sum this").await.len(), 1);
             }
         }
-        // Without a judge both simply stay.
+        // Without a judge both stay, and a judge who is back is asked again.
         let desk = Desk::new();
-        let two = Person::at(&desk, "two", &Script::away()).await;
+        let back = Arc::new(AtomicBool::new(false));
+        let judge = Script::new({
+            let back = back.clone();
+            move |_| match back.load(Ordering::SeqCst) {
+                true => Ok(Judgment::Noul { yes: 1.0 }),
+                false => Err(FallbackReason::Unconfigured),
+            }
+        });
+        let two = Person::at(&desk, "two", &judge).await;
         two.correct("Use commas in totals").await;
         two.correct("Put commas in every total.").await;
         two.habits.after_turn(&Cancel::default()).await.unwrap();
         assert_eq!(two.habits.list().await.unwrap().rules.len(), 2);
+        back.store(true, Ordering::SeqCst);
+        two.habits.after_turn(&Cancel::default()).await.unwrap();
+        assert_eq!(two.habits.list().await.unwrap().rules.len(), 1);
     });
 }
 
@@ -453,6 +467,18 @@ fn a_learner_works_after_the_turn_and_only_prepares_the_next_one() {
         assert!(hint.from.contains(&line("one/0")) && hint.from.contains(&line("one/1")));
         // The person's own words come last, where they weigh most.
         assert!(next[1].text.contains("use commas"));
+
+        // It was prepared for this task and recipient, whatever the case.
+        for (task, case, to, hinted) in [
+            ("conversation", "bo", Some("Bo"), false),
+            ("invoices", "one", None, false),
+            ("conversation", "later", None, true),
+        ] {
+            here.habits.set_case(task, case, to).await.unwrap();
+            let notes = here.notes("Sum this").await;
+            let found = notes.iter().any(|n| n.text.contains("summary before"));
+            assert_eq!(found, hinted, "{task} {case}");
+        }
 
         // A hint leaves with the correction it was made from.
         desk.seat.withdraw_source("one/0").await.unwrap();

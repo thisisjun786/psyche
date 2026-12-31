@@ -341,7 +341,8 @@ pub struct Generalization<'a> {
 
 /// Which of the other corrections, if any, asks for exactly the same thing in
 /// other words. The first clear yes wins and doubt keeps them apart. Merging
-/// only counts their cases together. It approves nothing.
+/// only counts their cases together. It approves nothing. The flag is false if
+/// a question went unanswered, so ask again later.
 ///
 /// # Errors
 /// Stops on cancellation, a stale scope, an outage or an invalid request.
@@ -352,10 +353,10 @@ pub async fn restated(
     others: &[&str],
     min_confidence: f32,
     cancel: &Cancel,
-) -> Result<Option<usize>, JudgmentError> {
+) -> Result<(Option<usize>, bool), JudgmentError> {
     let others = &others[..others.len().min(CANDIDATE_LIMIT)];
     if others.is_empty() {
-        return Ok(None);
+        return Ok((None, true));
     }
     let checks = others.iter().map(|other| {
         (
@@ -373,6 +374,6 @@ pub async fn restated(
         min_confidence,
         cancel,
     };
-    let (answers, _) = stage.ask(checks.collect()).await?;
-    Ok(answers.iter().position(agreed))
+    let (answers, missing) = stage.ask(checks.collect()).await?;
+    Ok((answers.iter().position(agreed), missing.is_none()))
 }

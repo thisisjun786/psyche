@@ -242,7 +242,8 @@ pub struct Habits {
     judges: Arc<dyn Judges>,
     learners: Vec<Box<dyn Learner>>,
     /// What the learners prepared for the next message.
-    hints: Mutex<Vec<Hint>>,
+    /// With the place they were prepared for.
+    hints: Mutex<Option<(Place, Vec<Hint>)>>,
     review: Review,
     /// Pairs a judge has compared in this process.
     compared: Mutex<BTreeSet<(String, String)>>,
@@ -646,8 +647,12 @@ impl Habits {
                 cancel,
             )
             .await;
-            let Ok(found) = found else { continue };
-            lock(&self.compared).extend(others.iter().map(|old| pair(old)));
+            let Ok((found, answered)) = found else {
+                continue;
+            };
+            if answered {
+                lock(&self.compared).extend(others.iter().map(|old| pair(old)));
+            }
             if let Some(old) = found.map(|i| others[i]) {
                 self.join(&rule.rule, &old.rule).await?;
                 // The snapshot is out of date. The next pass sees the rest.
@@ -785,7 +790,7 @@ impl Habits {
                 && hint.from.iter().all(known)
         });
         hints.truncate(HINTS);
-        *lock(&self.hints) = hints;
+        *lock(&self.hints) = book.case.map(|(_, place)| (place, hints));
         Ok(())
     }
 
@@ -985,8 +990,13 @@ impl Habits {
                 seen: Seen::ModelOnly,
             });
         }
-        // Prepared after an earlier turn. Nothing is asked now.
-        for hint in lock(&self.hints).iter() {
+        // Prepared after an earlier turn, for the same task and recipient.
+        // Nothing is asked now.
+        let prepared = lock(&self.hints).clone();
+        let here = prepared
+            .into_iter()
+            .filter(|(at, _)| at.task == place.task && at.recipient == place.recipient);
+        for hint in here.flat_map(|(_, hints)| hints) {
             let current = |source| book.corrections.iter().any(|(_, _, from)| from == source);
             if hint.from.iter().all(current) {
                 let mut from = hint.from.clone();

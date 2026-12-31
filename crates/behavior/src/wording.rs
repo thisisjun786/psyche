@@ -9,7 +9,10 @@ use std::collections::BTreeSet;
 /// numbers, negation and inner capitals stay, because each can reverse it.
 pub(crate) fn key(change: &str) -> String {
     let text = change.trim().replace(['\u{2019}', '\u{2018}'], "'");
-    let mut words: Vec<String> = text.split_whitespace().filter_map(word).collect();
+    let mut words: Vec<String> = after_no(&text)
+        .split_whitespace()
+        .filter_map(word)
+        .collect();
     if let Some(first) = words.first_mut() {
         *first = first.to_lowercase();
     }
@@ -51,6 +54,19 @@ fn word(raw: &str) -> Option<String> {
     (!word.is_empty()).then(|| word.to_owned())
 }
 
+/// What follows a "No," that only answers the assistant. In "No emoji" the
+/// word belongs to the request, so it stays.
+fn after_no(text: &str) -> &str {
+    let text = text.trim_start();
+    let Some((first, rest)) = text.split_once(char::is_whitespace) else {
+        return text;
+    };
+    let answers = first
+        .strip_suffix([',', '.', '!', ';'])
+        .is_some_and(|word| word.eq_ignore_ascii_case("no"));
+    if answers { rest } else { text }
+}
+
 /// Drop what only says that it lasts or asks nicely.
 fn frame(words: &mut Vec<String>) {
     const LASTING: [&[&str]; 16] = [
@@ -71,7 +87,7 @@ fn frame(words: &mut Vec<String>) {
         &["지금부터는"],
         &["다음부턴"],
     ];
-    const LEADING: [&str; 7] = ["no", "아니", "always", "항상", "언제나", "매번", "늘"];
+    const LEADING: [&str; 6] = ["아니", "always", "항상", "언제나", "매번", "늘"];
     const ANYWHERE: [&str; 5] = ["please", "제발", "좀", "꼭", "부디"];
     words.retain(|w| !ANYWHERE.contains(&w.to_lowercase().as_str()));
     loop {
@@ -186,8 +202,8 @@ fn parts(change: &str) -> (BTreeSet<String>, bool) {
     ];
     /// Korean says "do not" and "without" inside the last words.
     const DENIED: [&str; 7] = ["지마", "지말", "않", "없이", "빼", "말고", "금지"];
-    let mut words: Vec<String> = change
-        .replace('\u{2019}', "'")
+    let text = change.replace('\u{2019}', "'");
+    let mut words: Vec<String> = after_no(&text)
         .split_whitespace()
         .filter_map(word)
         .collect();
@@ -227,6 +243,7 @@ mod tests {
                 "Put the total first",
                 "put total first.",
                 "Always put the total first",
+                "No, put the total first",
             ],
             &[
                 "앞으로 이모지는 쓰지 마",
@@ -251,6 +268,9 @@ mod tests {
         for (a, b) in [
             ("Write totals with commas", "Write totals without commas"),
             ("Use emoji", "Don't use emoji"),
+            ("No emoji", "Emoji"),
+            ("No more tables", "More tables"),
+            ("From now on, no tables", "Tables"),
             ("Don't always use tables", "Don't use tables"),
             ("Put totals before notes", "Put notes before totals"),
             ("Write NASA, not Nasa", "Write Nasa, not NASA"),
@@ -273,6 +293,7 @@ mod tests {
         assert!(related("숫자에 쉼표를 넣어줘", "쉼표로 숫자를 끊어줘"));
         for (a, b) in [
             ("Write totals with commas", "Write totals without commas"),
+            ("No more tables", "More tables"),
             ("Use commas in totals", "Answer in Korean"),
             ("Round totals to 2 digits", "Round totals to 3 digits"),
             ("이모지 써줘", "이모지 쓰지 마"),

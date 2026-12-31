@@ -2,7 +2,7 @@
 
 [Psyche](../../README.md) · [Development](README.md)
 
-Psyche has seven engines. The [Rust workspace](../../Cargo.toml) contains libraries and tools under `crates/` and the built-in application under `apps/psyche-core/`. The package tables follow the current manifests and show which parts of Psyche share each package. Engines and the Core Slot never depend on Psyche Core. See [the licence and separation rules](../decisions/0009-agpl-dual-license-and-cla.md).
+Psyche has a host layer, Pieria, and two bundles of engines: Moirai for the agent engines and Gaia for the foundation engines. The [Rust workspace](../../Cargo.toml) contains libraries and tools under `crates/` and the built-in application under `apps/psyche-core/`. The package tables follow the current manifests and show which parts of Psyche share each package. Engines and the Core Slot never depend on Psyche Core. See [the licence and separation rules](../decisions/0009-agpl-dual-license-and-cla.md).
 
 ## First public release
 
@@ -22,15 +22,17 @@ The packages carry their public names and version `0.0.1-alpha.1`. Nothing is on
 
 ## Engines
 
-| Engine | What runs today |
-| --- | --- |
-| **Icarus** | Runs sessions, model calls, tools, compaction and child sessions. |
-| **Pieria** | Compiles product definitions into instructions and supplies context to Icarus. |
-| **Moirai** | Records and recalls memories, tracks sources and ranks evidence in `crates/cognition/src/mind/` and `crates/cognition/src/moirai/`. |
-| **Cradle** | Runs daily life and drawing through `crates/world/src/life/` and `crates/world/src/draw/`. |
-| **Mnemosyne** | Owns every database table and migration, including those of products, with backup, restore, withdrawal, the bundled PostgreSQL build and large files. |
-| **Larnax** | Selects reviewed methods and pins a version for each run. Hosts supply the tools and verify results. |
-| **RIYA** | The [built-in gateway](../../model-gateway/README.md) in `psys-model` calls OpenAI-compatible providers and signed-in subscriptions. `psys-model-relay` lends them to worker computers. The mock server supplies scripted replies for tests. |
+The names are those of [Brand v1.1](../decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names). Code, commands and settings still use the old name in the third column until the rename lands. The folders are current.
+
+| Part | Name | In code today | What runs today |
+| --- | --- | --- | --- |
+| Pieria, the host | **Icarus** | Icarus | Runs sessions, model calls, tools, compaction and child sessions. |
+| Moirai, the agent engines | **Lachesis** | Pieria | Compiles product definitions into instructions and supplies context to Icarus. |
+| Moirai, the agent engines | **Atropos** | Moirai | Records and recalls memories, tracks sources and ranks evidence in `crates/cognition/src/mind/` and `crates/cognition/src/moirai/`. |
+| Moirai, the agent engines | **Clotho** | Cradle | Runs daily life and drawing through `crates/world/src/life/` and `crates/world/src/draw/`. |
+| Gaia, the foundation engines | **Mnemosyne** | Mnemosyne | Owns every database table and migration, including those of products, with backup, restore, withdrawal, the bundled PostgreSQL build and large files. |
+| Gaia, the foundation engines | **Larnax** | Larnax | Selects reviewed methods and pins a version for each run. Hosts supply the tools and verify results. |
+| Gaia, the foundation engines | **RIYA** | RIYA | The [built-in gateway](../../model-gateway/README.md) in `psys-model` calls OpenAI-compatible providers and signed-in subscriptions. `psys-model-relay` lends them to worker computers. The mock server supplies scripted replies for tests. |
 
 ## Layers
 
@@ -81,12 +83,12 @@ Code that only the runtime uses is a module of `psys-runtime`. Two small package
 
 | Package | Folder | Owner | Licence | Purpose |
 | --- | --- | --- | --- | --- |
-| `psys-behavior` | [`crates/behavior/`](../../crates/behavior/README.md) | Pieria | AGPL-3.0-only | Pieria instruction and context Plugs |
-| `psys-cognition` | [`crates/cognition/`](../../crates/cognition/README.md) | Moirai | AGPL-3.0-only | Moirai memory ledger, worker, ontology and recall |
-| `psys-mind-cli` | [`crates/mind-cli/`](../../crates/mind-cli/README.md) | Moirai | AGPL-3.0-only | The `psyche-mind` command for working with a local memory ledger |
-| `psys-recall-pg` | [`crates/recall-pg/`](../../crates/recall-pg/README.md) | Mnemosyne, Moirai | AGPL-3.0-only | PostgreSQL and pgvector recall store for Moirai |
-| `psys-embed` | [`crates/embed/`](../../crates/embed/README.md) | Moirai | AGPL-3.0-only | Embedding client for recall indexing |
-| `psys-world` | [`crates/world/`](../../crates/world/README.md) | Cradle | AGPL-3.0-only | Cradle simulation and drawing worker |
+| `psys-behavior` | [`crates/behavior/`](../../crates/behavior/README.md) | Lachesis | AGPL-3.0-only | Lachesis instruction and context Plugs |
+| `psys-cognition` | [`crates/cognition/`](../../crates/cognition/README.md) | Atropos | AGPL-3.0-only | Atropos memory ledger, worker, ontology and recall |
+| `psys-mind-cli` | [`crates/mind-cli/`](../../crates/mind-cli/README.md) | Atropos | AGPL-3.0-only | The `psyche-mind` command for working with a local memory ledger |
+| `psys-recall-pg` | [`crates/recall-pg/`](../../crates/recall-pg/README.md) | Atropos, Mnemosyne | AGPL-3.0-only | PostgreSQL and pgvector recall store for Atropos |
+| `psys-embed` | [`crates/embed/`](../../crates/embed/README.md) | Atropos | AGPL-3.0-only | Embedding client for recall indexing |
+| `psys-world` | [`crates/world/`](../../crates/world/README.md) | Clotho | AGPL-3.0-only | Clotho simulation and drawing worker |
 | `psys-storage` | [`crates/storage/`](../../crates/storage/README.md) | Mnemosyne | AGPL-3.0-only | Mnemosyne storage and recovery |
 | `psys-seat-pg` | [`crates/seat-pg/`](../../crates/seat-pg/README.md) | Mnemosyne | AGPL-3.0-only | PostgreSQL session storage and commit Outlets |
 | `psys-method` | [`crates/method/`](../../crates/method/README.md) | Larnax | AGPL-3.0-only | Larnax method selection, package review, kit checks and the design map |
@@ -104,15 +106,15 @@ These parts predate the current engines. Each still reads stored data or serves 
 
 ## Record ownership
 
-The code today follows [0005](../decisions/0005-psyche-proposes-core-commits.md). A shared event belongs to the world engine (Cradle). The cognition engine (Moirai) interprets an agent's permitted observations and holds what they mean to it, including affection, friendship and tastes. The core checks access and provenance, commits each record and passes events on. Storage (Mnemosyne) preserves the resulting data. Stopping simulation leaves identity and work available.
+The code today follows [0005](../decisions/0005-psyche-proposes-core-commits.md). A shared event belongs to the world engine (Clotho). The cognition engine (Atropos) interprets an agent's permitted observations and holds what they mean to it, including affection, friendship and tastes. The core checks access and provenance, commits each record and passes events on. Storage (Mnemosyne) preserves the resulting data. Stopping simulation leaves identity and work available.
 
-[0012](../decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md) sets where these records go next. None of it is built yet. Implementation waits until the engine names are settled.
+[0012](../decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md) sets where these records go next. The names and boundaries are final. None of it is built yet.
 
 | Engine | Records it will own |
 | --- | --- |
-| **Moirai** | Facts, experience, other people's preferences, the factual history of a relationship, sources, corrections and what was forgotten |
-| **Pieria** | Approved rules, outreach, persona, an agent's own tastes, mood, closeness, forms of address and growth |
-| **Cradle** | Spaces, their initial setting and the events in them |
-| **Mnemosyne** | One canonical ledger, `psyche_seat`, and a rebuildable schema for each of the three engines |
+| **Atropos** | Facts, experience, other people's preferences, the factual history of a relationship, sources, corrections and what was forgotten |
+| **Lachesis** | Approved rules, outreach, persona, an agent's own tastes, mood, closeness, forms of address and growth |
+| **Clotho** | Spaces, their initial setting and the events in them |
+| **Mnemosyne** | One canonical ledger, `psyche_seat`, and a rebuildable schema for each of the three agent engines: `psyche_atropos`, `psyche_lachesis` and `psyche_clotho` |
 
 An engine may read another's conclusions through the core as hints. It writes only its own records.

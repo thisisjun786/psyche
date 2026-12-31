@@ -1,20 +1,48 @@
-# 0012. Moirai knows, Pieria acts, Cradle hosts spaces, and one ledger keeps all three
+# 0012. Atropos knows, Lachesis acts, Clotho hosts spaces, and one ledger keeps all three
 
-**Accepted, not built** · 2027-01-01 · [Decision index](README.md) · Partially supersedes [0005](0005-psyche-proposes-core-commits.md) and amends [0006](0006-lina-is-built-on-psyche.md)
+**Final and locked, not built** · 2027-01-01 · [Decision index](README.md) · Partially supersedes [0005](0005-psyche-proposes-core-commits.md) and amends [0006](0006-lina-is-built-on-psyche.md)
 
-The architecture is settled from the core contract up. Only the names of the engines and the core slot are [still open](#still-open). Code waits for them, so that names and structure change once, together.
+The architecture and the names are both settled. Code changes them together, once: the boundaries below and the names of Psyche System Brand v1.1. Work may start.
+
+## The names
+
+Psyche has three axes.
+
+| Axis | What it holds |
+| --- | --- |
+| **`PIERIA · HOST`** | The replaceable **`CORE SLOT`**, filled by Psyche Core unless a product brings its own, and the shared agent runtime **`ICARUS`**: session loop, tool execution and background workers. Also the contracts, the safety baseline, the hub for several servers, the scheduler clock and connections to messengers |
+| **`MOIRAI · AGENT ENGINES`** | **`CLOTHO`**, **`LACHESIS`** and **`ATROPOS`**, which run on the Icarus runtime |
+| **`GAIA · FOUNDATION ENGINES`** | **`MNEMOSYNE`** for storage, **`LARNAX`** for methods and **`RIYA`**, the model gateway |
+
+Three engines change their names, and two of the old names move up to an axis.
+
+| Old name | v1.1 name | What it is | Code today | Rebuildable schema |
+| --- | --- | --- | --- | --- |
+| Cradle | **Clotho** | World and multi-space engine | `crates/world/` | `psyche_clotho` |
+| Pieria | **Lachesis** | Behavior, judgment and persona engine | `crates/behavior/` | `psyche_lachesis` |
+| Moirai | **Atropos** | Memory and cognition engine | `crates/cognition/` | `psyche_atropos`, today `psyche_recall` |
+
+| Name | Until v1.1 | From v1.1 |
+| --- | --- | --- |
+| **Pieria** | The behavior engine | The host layer |
+| **Moirai** | The memory and cognition engine | The bundle of the three agent engines |
+| **Gaia** | Not used | The bundle of the three foundation engines |
+
+Icarus, Mnemosyne, Larnax, RIYA, Core Slot and Psyche Core keep their names. Package names such as `psys-behavior` describe a role, so this map leaves them alone.
+
+Until the code changes, an identifier `cradle`, `pieria` or `moirai` in a command, setting, module or stored record means the engine in the first table. Applied migrations never change, so they keep the old names for good. Records before this one also use the old names.
 
 ## The choice
 
 A person tells a companion that work has worn them out. The next day the companion should know why, sound a little gentler and still deliver the report on time. A coding agent on the same engines should learn "write commits in English", and may come to prefer small, tested changes. Which engine holds what?
 
-| Engine | The question it answers | What it owns |
+| Agent engine | The question it answers | What it owns |
 | --- | --- | --- |
-| Moirai | What do I know? | Facts, past experience and the exact words, what other people like, the factual history of a relationship, when something was true, its source, corrections and what was forgotten |
-| Pieria | How do I judge and act now? | Rules and habits, when to speak or stay silent, reporting and tone, persona, its own tastes and growth, mood, closeness and forms of address. A Core picks which of these it turns on |
-| Cradle | What happens around me? | Shared spaces where agents meet, consult or watch for change, and the events in them |
+| Atropos | What do I know? | Facts, past experience and the exact words, what other people like, the factual history of a relationship, when something was true, its source, corrections and what was forgotten |
+| Lachesis | How do I judge and act now? | Rules and habits, when to speak or stay silent, reporting and tone, persona, its own tastes and growth, mood, closeness and forms of address. A Core picks which of these it turns on |
+| Clotho | What happens around me? | Shared spaces where agents meet, consult or watch for change, and the events in them |
 
-Moirai holds no mood, closeness, taste of the agent itself or command about conduct. **Pieria is the only voice**: conversation, talk inside a space and notifications all pass through it. The Core still commits every record ([0005](0005-psyche-proposes-core-commits.md)).
+Atropos holds no mood, closeness, taste of the agent itself or command about conduct. **Lachesis is the only voice**: conversation, talk inside a space and notifications all pass through it. The Core still commits every record ([0005](0005-psyche-proposes-core-commits.md)).
 
 **Core** is the word for whatever attaches the engines, whether Psyche Core or a product's own.
 
@@ -29,27 +57,27 @@ Moirai holds no mood, closeness, taste of the agent itself or command about cond
 
    No kind of product decides this in advance. A coding agent may have preferences, a point of view and familiarity with its teammates.
 4. **The rhythm of reaching out first.** By default an engine speaks first only for a promise, a deadline or a clear mistake, and stays silent when unsure. Each Core sets its own check-ins and greetings.
-5. **Its spaces,** each with the settings [below](#cradle-hosts-many-spaces).
+5. **Its spaces,** each with the settings [below](#clotho-hosts-many-spaces).
 
 The Core also approves an outward act once, stops work at once, judges completion and carries what one engine reads from another.
 
 Two shared parts serve every Core:
 
-- **The scheduler only measures time.** A direct schedule or a spoken promise is delivered as it is. A tick for a space goes to Cradle. A tick for a greeting or check-in goes to Pieria, which judges whether to speak.
+- **The scheduler only measures time.** A direct schedule or a spoken promise is delivered as it is. A tick for a space goes to Clotho. A tick for a greeting or check-in goes to Lachesis, which judges whether to speak.
 - **Message delivery only transports,** and its receipts keep a message from going out twice. Psyche has no mute setting of its own. Silence belongs to the device or the messenger.
 
 ## Feeling never reaches work
 
-Mood and closeness show only in how an agent speaks, never as a number on a screen. They cannot change a judgment about work, a promise, a task rule, quality or a deadline, whichever parts a Core turns on. Pieria therefore returns two types, `Rules` and `Voice`, and whatever judges work never accepts `Voice`. An agent's own preferences and perspective are different: they may help its work.
+Mood and closeness show only in how an agent speaks, never as a number on a screen. They cannot change a judgment about work, a promise, a task rule, quality or a deadline, whichever parts a Core turns on. Lachesis therefore returns two types, `Rules` and `Voice`, and whatever judges work never accepts `Voice`. An agent's own preferences and perspective are different: they may help its work.
 
-## Cradle hosts many spaces
+## Clotho hosts many spaces
 
-Cradle becomes a thin kernel, and a Core attaches the spaces and rules it needs. A village is one theme. A room where agents advise on real work is another.
+Clotho becomes a thin kernel, and a Core attaches the spaces and rules it needs. A village is one theme. A room where agents advise on real work is another.
 
 - **Each space has its own settings:** `reality: real | fiction`, fixed when it is created, a protocol, its own switch, a withdrawal policy and a policy for missed time. Turning the village off leaves an advisory room running.
 - **Withdrawal follows the space.** An event in a fictional space stays and names its influences only as `basis`. In a work or creative room, a summary derived from a deleted source goes with it.
 - **Four protocols:** `observe` notices change without calling a model, `blind_round` collects independent opinions and compares their evidence, `turns` runs a dialogue, and `draft_critique_revise` lets each author revise a private draft after critique.
-- **Cradle has no persona of its own.** Its `character`, `voice`, `manner`, `stance` and `mood_shift` go away. A scene reads Pieria and Moirai once at its start and updates them once at its end.
+- **Clotho has no persona of its own.** Its `character`, `voice`, `manner`, `stance` and `mood_shift` go away. A scene reads Lachesis and Atropos once at its start and updates them once at its end.
 - **Agreement in a space is a proposal.** Icarus runs tools, Larnax holds fixed verification procedures, the shared scheduler keeps time, and the Core owns goals, permission and final approval.
 
 ### An agent's world is treated as real
@@ -60,16 +88,16 @@ A village event is never raised during focused work, is never a reason to notify
 
 ### One room first
 
-One advisory room comes first. The kernel is generalized only if that room beats a single strong model at equal cost.
+One real collaborative room, where agents advise on work, ships beside the village first. The kernel is generalized only if that room beats a single strong model at equal cost. If it loses, only the village and quiet observation stay.
 
 ## One ledger, three views
 
-`psyche_seat` stays the only canonical ledger. Each engine gets its own schema that can be dropped and rebuilt from it: `psyche_recall`, `psyche_pieria` and `psyche_cradle`.
+`psyche_seat` stays the only canonical ledger. Each engine gets its own schema that can be dropped and rebuilt from it: `psyche_atropos`, `psyche_lachesis` and `psyche_clotho`.
 
 - No SQL joins these three schemas. One `PROJECTIONS` list names them, so backup skips them and restore rebuilds them. A file-based seat keeps the same views in memory.
 - **Read freely, decide in your own domain.** Through the Core, an engine may read another's conclusions as hints when it judges. It writes only its own domain, and marks the hint as `basis`, never as `made_from`, so no cycle of derivation can form.
 - **An approved rule is its own record** with its text, scope and version. It does not vanish when the correction that prompted it is forgotten.
-- **Mood and closeness are stored as changes** with the version of the decay rule, and computed when read. Cradle's initial setting, `life_setting`, is in the ledger too.
+- **Mood and closeness are stored as changes** with the version of the decay rule, and computed when read. Clotho's initial setting, `life_setting`, is in the ledger too.
 - **An outward promise is delivered through `Ledger::dispatch`**, whose receipts survive a restore. An older backup cannot send it twice.
 
 Ownership has four scopes:
@@ -83,19 +111,19 @@ Ownership has four scopes:
 
 ## How rules behave
 
-1. A taste stays in Moirai. When it keeps coming back, Pieria asks once whether to make it a rule.
+1. A taste stays in Atropos. When it keeps coming back, Lachesis asks once whether to make it a rule.
 2. Conversation and tone rules hold in every project. Work rules hold in their project, and so does an unclear one.
 3. Tone, address and relationship rules belong to one agent. Agents in a project share its work rules. An unclear rule stays with one agent.
 4. The initial persona is a starting point and is never locked against growth. A clear request applies at once. Only an ambiguous conflict between rules is asked about, once.
 5. As an agent and a person grow close, warmth comes first. Before moving to casual speech or a closer form of address, the agent checks lightly in conversation. Nothing in the system locks this: an easygoing agent may shift by itself, and the person can correct it in plain words.
-6. A spoken promise with a clear time is scheduled by itself and is easy to cancel. Pieria never holds back a direct schedule or a promised report.
+6. A spoken promise with a clear time is scheduled by itself and is easy to cancel. Lachesis never holds back a direct schedule or a promised report.
 7. "Forget this" gets no cascade engine for mood and closeness. The model has plain tools for memory, mood and closeness, and tidies up with judgment. [0001](0001-forget-originals-keep-later-understanding.md) still removes the original and its direct copies.
 
 ## Alternatives
 
-**Leave mood and closeness in Moirai.** Nothing would move. But Moirai would mix what it knows with how the agent feels, and Pieria would be a thin shell.
+**Leave mood and closeness in Atropos.** Nothing would move. But Atropos would mix what it knows with how the agent feels, and Lachesis would be a thin shell.
 
-**Keep Cradle for fiction only.** It would stay simple. Every product that needs a room for advice or review would then build its own.
+**Keep Clotho for fiction only.** It would stay simple. Every product that needs a room for advice or review would then build its own.
 
 **Tie feelings to the kind of product.** A coding tool would have none and a companion all of them. But a preference can make a coding agent better at its work, so the choice belongs to each Core.
 
@@ -105,16 +133,14 @@ Ownership has four scopes:
 
 **Let engines read only the originals.** They would be independent, but each would interpret the same words again and they could disagree.
 
-## Still open
-
-Only the names of the engines and the core slot. Every current name stays until they are settled, and implementation starts after that.
-
-LINA's records about parts Psyche now owns, such as its 0033 and 0034, need to be retired together with LINA's maintainers.
+**Rename first and move the boundaries later, or the reverse.** Each change would be smaller. Every caller would then change twice, and for a while a name would point at the wrong owner.
 
 ## Consequences
 
-Two parts of 0005 no longer hold: that affection, friendship, moods and tastes are Moirai's, and that every World event is fiction. In 0006, agents who share a goal were wholly LINA's. Psyche now owns how a room runs, and the product still owns its purpose, who takes part and whether the result is accepted.
+LINA's records about parts Psyche now owns, such as its 0033 and 0034, need to be retired together with LINA's maintainers.
 
-Today's code still follows 0005. The [design map](../../.design-map/map.json) holds the mechanisms, tests and research, and its new cards stay closed to implementation until the names are settled.
+Two parts of 0005 no longer hold: that affection, friendship, moods and tastes are Atropos's, and that every World event is fiction. In 0006, agents who share a goal were wholly LINA's. Psyche now owns how a room runs, and the product still owns its purpose, who takes part and whether the result is accepted.
 
-A later change must not let mood reach work, must not give Cradle a voice of its own, must not decide a Core's behavior parts from the kind of product, must not let one space's switch or withdrawal policy govern another, and must not make a projection the only copy of anything.
+Today's code still follows 0005. The [design map](../../.design-map/map.json) holds the mechanisms, tests and research, and its cards for this record are open to implementation.
+
+A later change must not let mood reach work, must not give Clotho a voice of its own, must not decide a Core's behavior parts from the kind of product, must not let one space's switch or withdrawal policy govern another, and must not make a projection the only copy of anything.

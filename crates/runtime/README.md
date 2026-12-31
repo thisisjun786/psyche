@@ -96,7 +96,7 @@ whatever their names. Set `Parts::world` for a scheduled world without a
 resident. A failed lookup retries only its own slot after the declared waits,
 50 and 100 ms by default. The journal retains the count across restarts.
 Session creation resolves instructions before requesting notes. Required
-lookups follow their declared order. Moirai declares itself last because
+lookups follow their declared order. Atropos declares itself last because
 recall tracks a fact as delivered when it returns. Optional notes run
 together after the required lookups.
 The journal and the model still receive notes in registration order.
@@ -184,7 +184,7 @@ mixed questions by owner, visibility, reference time, revision, model path and
 deadline, then splits each group at the provider's cap.
 
 Set `Parts::selector` to choose which offered notes follow each message, for
-example with Pieria's `Assembler`. The live loop places the words through
+example with Lachesis's `Assembler`. The live loop places the words through
 `SessionOutlets::place_with` and rebuilds a summary that cites a withdrawn
 source first. It shortens history after placement, so a selector that finds the
 history too long returns the notes that must stand rather than refusing.

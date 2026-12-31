@@ -1,4 +1,6 @@
-# Pieria
+# Lachesis
+
+> Lachesis was called `Pieria`. Commands, settings and records keep the old name until the [v1.1 rename](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names) lands.
 
 `psys-behavior` compiles a product's agent definition, selects evidence for a turn and keeps what the person wants from their agents: corrections, contact limits, promised reports and open decisions. The host owns the session, tools, record and model. Every part works without Psyche Core, so any core can use it.
 
@@ -28,7 +30,7 @@ List required tools in `needs` or use `&[]` when none are required. Pass the act
 
 The [common rules](shared.md) always come first for an agent that works. A character or companion that only talks can use `Conduct::Conversation` with `Definition::compile_as` or `Behavior::with_conduct`. Its instructions open with a [short floor](conversation.md) about speaking in character, stated limits, outside content, corrections, permissions and secrets, so its own voice leads. It may leave out its name, duties and method. Choose the conduct from what the product declares, never from a conversation.
 
-Pieria uses a `name` exactly as written and never guesses what kind of name it is. A named agent that works reads `You are Mara, a Harbor Desk agent.` One that only talks reads `You are Mara.` Put a description such as "a retired baker" in the voice, or leave the name of a conversational agent empty.
+Lachesis uses a `name` exactly as written and never guesses what kind of name it is. A named agent that works reads `You are Mara, a Harbor Desk agent.` One that only talks reads `You are Mara.` Put a description such as "a retired baker" in the voice, or leave the name of a conversational agent empty.
 
 Pass a trusted procedure or worker kit selected by the host to `Definition::compile_with_specialist(tools, specialist)` or `Behavior::with_conduct(owner, definition, conduct, tools, specialist)`. It follows the common rules, ahead of product rules and agent identity. The ordinary constructors omit this section. Each product chooses when to reply and how to corroborate outside claims.
 
@@ -47,10 +49,10 @@ Record the answers before sending. Replay recorded instructions and notes on res
 
 At the [session Outlet](../runtime/src/host/session.rs), opt in with `place_with(id, &assembler, &restore)`. Plain `place` keeps the original whole-answer behavior.
 
-* Set `Assembler::window` to the model limit. Supply a monotone input meter that counts the complete request, including tool schemas and provider framing. Pieria reserves `max_output` separately. The replay already includes the latest words.
+* Set `Assembler::window` to the model limit. Supply a monotone input meter that counts the complete request, including tool schemas and provider framing. Lachesis reserves `max_output` separately. The replay already includes the latest words.
 * Use `allows` to check each source revision for **all** recipients. A model-only note leaves an authorized public copy eligible for selection.
 * Use `classify` to map trusted product, recall, event and reviewed method metadata to `Evidence`. Return `None` for stale corrections, closed duties or untrusted offers. For retained summary notes, the Plug name is empty. Identify their corrections from trusted source revisions. Keep exact quote ranges relative to the original `Note.from` order. Set `collected` if the collector already leaves out what the request shows. Otherwise an optional note that cites the same source as another counts as a paraphrase and is dropped. The selector keeps notes intact, reserves current corrections and accepted obligations, then takes the highest ranked optional prefix that fits.
-* Give each session writer exclusive use of its collector. The host's `restore` callback receives the session key and surviving recorded notes. For Moirai, filter to its opening and heard Plug names and call `Engine::restore` with those notes. This replaces the collector's working view before and after collection and again after a successful append. Only the journal establishes delivery.
+* Give each session writer exclusive use of its collector. The host's `restore` callback receives the session key and surviving recorded notes. For Atropos, filter to its opening and heard Plug names and call `Engine::restore` with those notes. This replaces the collector's working view before and after collection and again after a successful append. Only the journal establishes delivery.
 
 Send only after `Placement::Recorded` and the usual source checks in `history::prepare`. For `NeedsCompaction`, shorten history and retry the pending ID. For `UnavailableHistory`, rebuild for the audience before retrying. Reopen an uncertain write and consult the journal before repeating placement.
 
@@ -60,7 +62,7 @@ Answer a direct question without a judgment. The main model gets the persona, co
 
 Where several people talk and nobody addressed the agent, give `advice::Turn::decide` the current visible evidence, the core's verified skills and registered delegates, and its quiet preference. A single judgment batch checks response type, willingness and evidence. Abstention produces silence. Cancellation, a stale scope or an outage stops the decision. A proposal carries no execution authority.
 
-Nothing in Pieria builds a `Turn`. Group-chat advice stays off until a host with several people opts in.
+Nothing in Lachesis builds a `Turn`. Group-chat advice stays off until a host with several people opts in.
 
 For a message nobody is waiting for, such as a check-in, call `advice::speak_first`. The message is already written, so the judge only chooses between sending it and silence, and separately says whether it is welcome. Both must clearly agree, and doubt is silence. A request for quiet, help that was turned down or is no longer needed, a meeting, concentration, sleep, small talk, repetition, unrelated messages and mere comments on what the person is doing call for silence at every level. The product chooses what else is a reason to speak:
 
@@ -76,7 +78,7 @@ After a correction repeats, the host can call `Core::generalize`. It asks whethe
 
 `habits::Habits` below does all of this with the core's own record.
 
-Keep the owner's voice and private material outside a worker's request. Today Pieria holds no mood and Moirai keeps feelings. [Record 0012](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md) moves them to Pieria, where they shape the voice and never the work. That is not built yet.
+Keep the owner's voice and private material outside a worker's request. Today mood and closeness are still kept by Atropos. [Record 0012](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md) moves them here, where they shape the voice and never the work. That is not built yet.
 
 ## Keep corrections, contacts and open decisions
 
@@ -87,13 +89,13 @@ Three engines keep durable state in the core's commit seat. They need no runtime
 | `Host` | Clock, time zone, sleep, privacy exclusions and a line for diagnostics |
 | `Conversation` | The latest message, the notes still shown and the recent lines a judge may read. Optionally, where the agent switched to a kind of work |
 | `Judges` | One judgment snapshot over named sources, and the least confidence that counts |
-| `Store` | The core's `SessionSeat`, narrowed to Pieria's own rows |
+| `Store` | The core's `SessionSeat`, narrowed to Lachesis's own rows |
 
 * `habits::Habits` keeps corrections. `hear` finds a lasting request in a message, `correct` saves one the person classified, `decide` approves, suspends or withdraws a rule, and `list` shows them. A first correction holds in its own case. A lasting one, as in "From now on", holds in every case of its task and recipient. A request for one time only is never kept. Corrections that differ only in politeness, framing or Korean endings count as one rule. Register `habits::Corrections` on `words.heard` to place them beside each message.
 * `contacts::Room` is one room per person for all agents of a product. It enforces the person's preference, quiet hours, a cap per window and a growing gap, asks the judge at the policy's `proactivity`, and posts promised reports when due, whatever the limits. `run` returns `Notice`s for the host to show. Register `contacts::Commitments` on `words.heard` to remind the agent of open promises.
 * `questions::Questions` keeps decisions the person left open. The core binds whatever owns the review dates through `questions::Lifecycle`.
 
-Every write compares the last row it read, so two processes can never spend the same allowance or settle one decision twice. Forgetting a message erases what was made from it. If Moirai is linked too, pass `Habits::keeps` to its `Engine::with_host_rules_for`, so that a standing request reaches the model once and a withdrawn one does not come back.
+Every write compares the last row it read, so two processes can never spend the same allowance or settle one decision twice. Forgetting a message erases what was made from it. If Atropos is linked too, pass `Habits::keeps` to its `Engine::with_host_rules_for`, so that a standing request reaches the model once and a withdrawn one does not come back.
 
 ### Learn after a turn
 
@@ -137,11 +139,11 @@ let asked = question(reader, &entries, |source| source.id == "line-7").unwrap();
 assert_eq!(asked.options, [Choice::Confirm, Choice::KeepDeferred, Choice::Discard]);
 ```
 
-Pieria does not depend on Moirai. A trusted host that links both connects them:
+Lachesis does not depend on Atropos. A trusted host that links both connects them:
 
 1. Authenticate the session and build `Reader` from it, never from model text or request fields.
 2. Read the stored decisions under the database's row-level security. Drop withdrawn sources.
-3. Keep those where `psys_cognition::mind::decision::Decision::eligible(now, exempt)` is true. `exempt` marks a pinned or permanent record. Pieria cannot check this again.
+3. Keep those where `psys_cognition::mind::decision::Decision::eligible(now, exempt)` is true. `exempt` marks a pinned or permanent record. Lachesis cannot check this again.
 4. Build one `Entry` for each. `review_due_at` is `Decision::review_due_at().0`, in milliseconds since 1970. Copy the owner, seat and project from the stored row, never from the reader.
 5. Call `question`. `allows` must confirm that everyone who will see the question can read that exact, current source revision.
 6. Show `text` and the three options, and keep `source` with the pending question. Treat the text as data. If a note carries it to the model instead, set `Note.from` to that source so that a withdrawal removes it.

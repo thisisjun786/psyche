@@ -1,0 +1,10 @@
+{
+  "ref": "review-actions-runner-outbound",
+  "kind": "Documentation review",
+  "date": "2027-01-01",
+  "finding": "GitHub documents that a self-hosted runner opens the HTTP(S) connection itself and keeps a 50-second long poll to receive jobs, so the service never needs an inbound connection to the runner machine.",
+  "takeaway": "Let the worker open the connection, and send assignments and stops over it.",
+  "avoid": "Do not require an open inbound port on a worker.",
+  "limit": "Read in the Enterprise Server 3.13 documentation only. No runner was run, and its reassignment and stop behavior were not checked.",
+  "url": "https://docs.github.com/en/enterprise-server@3.13/actions/concepts/runners/communicating-with-self-hosted-runners"
+}

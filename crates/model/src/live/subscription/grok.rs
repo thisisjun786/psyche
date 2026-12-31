@@ -10,10 +10,12 @@ pub(in crate::live) mod direct;
 pub(super) mod oauth;
 
 use super::{
-    CLIENT, EXTRA_USAGE, Harness, Provider, Resident, UNMANAGED, clock, fatal,
+    CLIENT, EXTRA_USAGE, Harness, Provider, Resident, UNMANAGED, clock,
+    document::{self, Said},
+    fatal,
     process::{self, Process},
     slots::{Halt, Report, Slot},
-    turn::{Role, Thinking, Turn},
+    turn::{Thinking, Turn},
 };
 use crate::live::{
     MAX_CALLS, Thought,
@@ -22,7 +24,7 @@ use crate::live::{
 };
 use psys_outlets::BoxFuture;
 use psys_types::{Block, Json, ModelError, Piece, Stop, Usage};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json, value::RawValue};
 use std::{
     path::{Path, PathBuf},
@@ -219,52 +221,6 @@ struct Prepared {
     prompt: String,
 }
 
-/// Any recorded block. A tagged enum could not keep the arguments' own bytes.
-#[derive(Deserialize)]
-struct Part {
-    #[serde(rename = "type")]
-    kind: String,
-    text: Option<String>,
-    source: Option<Source>,
-    id: Option<String>,
-    name: Option<String>,
-    input: Option<Box<RawValue>>,
-    tool_use_id: Option<String>,
-    content: Option<String>,
-    #[serde(default)]
-    is_error: bool,
-}
-
-#[derive(Deserialize)]
-struct Source {
-    media_type: String,
-    data: String,
-}
-
-impl Part {
-    fn show(self, images: &mut Vec<Value>) -> Option<Shown> {
-        Some(match self.kind.as_str() {
-            "text" => Shown::Text(self.text?),
-            "image" => {
-                let Source { media_type, data } = self.source?;
-                images.push(json!({"type":"image", "data":data, "mimeType":media_type}));
-                Shown::Image(images.len())
-            }
-            "tool_use" => Shown::Call {
-                id: self.id?,
-                name: self.name?,
-                arguments: self.input?,
-            },
-            "tool_result" => Shown::Result {
-                id: self.tool_use_id?,
-                text: self.content?,
-                error: self.is_error,
-            },
-            _ => return None,
-        })
-    }
-}
-
 /// The conversation as data. JSON escaping keeps a message from posing as
 /// another turn.
 #[derive(Serialize)]
@@ -282,30 +238,6 @@ struct Offered<'a> {
     name: &'a str,
     description: &'a str,
     schema: &'a RawValue,
-}
-
-#[derive(Serialize)]
-struct Said {
-    role: Role,
-    content: Vec<Shown>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "snake_case")]
-enum Shown {
-    Text(String),
-    /// The number of an image that follows the document, counted from 1.
-    Image(usize),
-    Call {
-        id: String,
-        name: String,
-        arguments: Box<RawValue>,
-    },
-    Result {
-        id: String,
-        text: String,
-        error: bool,
-    },
 }
 
 impl Prepared {
@@ -326,20 +258,7 @@ impl Prepared {
         {
             return Err(refused("Invalid model input"));
         }
-        let mut images = Vec::new();
-        let mut conversation = Vec::new();
-        for message in &turn.messages {
-            let mut content = Vec::new();
-            for block in &message.blocks {
-                let part: Option<Part> = serde_json::from_str(block.get()).ok();
-                let shown = part.and_then(|part| part.show(&mut images));
-                content.push(shown.ok_or_else(failure::invalid_wire)?);
-            }
-            conversation.push(Said {
-                role: message.role,
-                content,
-            });
-        }
+        let (conversation, images) = document::conversation(&turn.messages)?;
         let offered: Vec<_> = turn.tools.iter().map(|tool| tool.name.clone()).collect();
         let document = serde_json::to_string(&Document {
             instructions: &turn.system,

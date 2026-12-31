@@ -273,7 +273,8 @@ impl Session {
             return None;
         }
         let id = self.id();
-        let request = psys::lines::door(text, id).map_or_else(
+        let slashless = || psys::lines::slashless(text, id).filter(|_| self.run.is_none());
+        let request = psys::lines::door(text, id).or_else(slashless).map_or_else(
             // A pasted decision may span lines, which mean nothing in JSON.
             || psys::lines::command(&text.replace('\n', " "), id, self.run.as_deref()),
             Ok,

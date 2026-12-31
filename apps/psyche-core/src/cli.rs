@@ -30,7 +30,7 @@ Usage:
                                        Copy a session to a fresh ID
   psyche cache [--sessions DIR] [[--session] ID] [--jsonl]
                                        Show cache use for one or all sessions
-  psyche login claude|codex|grok [ACCOUNT]
+  psyche login claude|codex|grok|antigravity [ACCOUNT]
                                        Sign in with the official client on this computer
   psyche login chatgpt [ACCOUNT] [--device]
                                        Sign in with a browser here, or a code anywhere
@@ -60,8 +60,8 @@ Live commands use a ChatGPT or Claude sign-in found on this computer. To choose
 another model service, set ICARUS_BASE_URL and ICARUS_API_KEY. PSYCHE_GATEWAY=RIYA takes
 the key from the keychain entry named by RIYA_ACCOUNT if ICARUS_API_KEY is unset. Or set
 PSYCHE_GATEWAY=claude-subscription, chatgpt-subscription, codex-subscription
-(ChatGPT through the official client), grok-subscription or
-grok-direct-subscription for a subscription signed in here.
+(ChatGPT through the official client), grok-subscription, grok-direct-subscription
+or antigravity-subscription (the official agy client) for a subscription signed in here.
 PSYCHE_SUBSCRIPTIONS lists more than one sign-in and which to use first.
 
 Run and inspect a session:

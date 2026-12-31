@@ -50,9 +50,27 @@ pub enum Inbound {
 enum Job {
     /// Goes to the model now, or after the current work.
     Say(String, When),
+    /// A message sent while nothing ran. It may open a door without a slash.
+    Fresh(String),
     Line(String),
     /// Ask a reopened session whether it still works on something.
     Refresh,
+}
+
+impl Job {
+    /// Whether it gives the model work, unlike a setting or a list.
+    fn works(&self) -> bool {
+        let door = match self {
+            Self::Say(..) => return true,
+            Self::Refresh => return false,
+            Self::Fresh(text) => match lines::slashless(text, 1) {
+                None => return true,
+                door => door,
+            },
+            Self::Line(line) => lines::door(line, 1),
+        };
+        matches!(door, Some(Request::UseSkill { text: Some(_), .. }))
+    }
 }
 
 /// A job that Core has not answered yet, with the run it was meant for.
@@ -255,6 +273,13 @@ impl Worker {
         self.live.run.is_some() || self.live.sent.is_some() || !self.jobs.is_empty()
     }
 
+    /// Whether the model works or is about to. A new message then belongs to
+    /// that work.
+    fn engaged(&self) -> bool {
+        let sent = self.live.sent.iter().map(|sent| &sent.job);
+        self.live.run.is_some() || sent.chain(&self.jobs).any(Job::works)
+    }
+
     fn idle(&self) -> bool {
         self.live.core.is_some() && self.live.ready && !self.working()
     }
@@ -340,7 +365,8 @@ impl Worker {
             let run = self.live.run.clone();
             let request = match (&job, &run) {
                 (Job::Refresh, _) => Ok(Request::Status { id }),
-                (Job::Say(text, _), None) => Ok(Request::Prompt {
+                (Job::Fresh(text), None) if let Some(door) = lines::slashless(text, id) => Ok(door),
+                (Job::Say(text, _) | Job::Fresh(text), None) => Ok(Request::Prompt {
                     id,
                     text: text.clone(),
                 }),
@@ -348,6 +374,12 @@ impl Worker {
                     id,
                     run: run.clone(),
                     when: *when,
+                    text: text.clone(),
+                }),
+                (Job::Fresh(text), Some(run)) => Ok(Request::Words {
+                    id,
+                    run: run.clone(),
+                    when: When::Interrupt,
                     text: text.clone(),
                 }),
                 (Job::Line(line), run) => match lines::door(line, id) {
@@ -380,15 +412,18 @@ impl Worker {
                 Command::Status => self.status(),
                 Command::Help => self.note(help()),
                 Command::Unknown => self.note("Unknown command. See /help."),
-                Command::Say(text) => self.queue(text, When::Interrupt),
-                Command::Follow(text) => self.queue(text, When::Follow),
+                Command::Say(text) if self.engaged() => {
+                    self.queue(Job::Say(text, When::Interrupt));
+                }
+                Command::Say(text) => self.queue(Job::Fresh(text)),
+                Command::Follow(text) => self.queue(Job::Say(text, When::Follow)),
                 Command::Line(line) => self.jobs.push_back(Job::Line(line)),
             },
         }
     }
 
-    fn queue(&mut self, text: String, when: When) {
-        self.jobs.push_back(Job::Say(text, when));
+    fn queue(&mut self, job: Job) {
+        self.jobs.push_back(job);
         self.post(Out::Typing(self.live.asks.is_empty()));
     }
 
@@ -661,15 +696,15 @@ impl Worker {
             }
             Event::Accepted { run, .. } => {
                 if let Some(Sent {
-                    job: Job::Say(_, when),
+                    job: job @ (Job::Say(..) | Job::Fresh(_)),
                     run: Some(earlier),
                     ..
                 }) = sent
                     && earlier == run
                 {
-                    self.note(match when {
-                        When::Interrupt => "Redirected.",
-                        When::Follow => "Queued. It follows the current work.",
+                    self.note(match job {
+                        Job::Say(_, When::Follow) => "Queued. It follows the current work.",
+                        _ => "Redirected.",
                     });
                 }
                 self.begin(run);
@@ -865,7 +900,7 @@ impl Worker {
         // The run ended or began while the message was on its way.
         if run.is_none()
             && let Some(Sent {
-                job: job @ Job::Say(..),
+                job: job @ (Job::Say(..) | Job::Fresh(_)),
                 run: meant,
                 ..
             }) = sent
@@ -935,6 +970,23 @@ mod tests {
             QuestionReason::Permission,
         );
         assert!(text.contains("\\u{202e}"));
+    }
+
+    #[test]
+    fn only_a_job_with_a_message_keeps_the_next_one_from_a_door() {
+        let line = |text: &str| Job::Line(text.into());
+        let fresh = |text: &str| Job::Fresh(text.into());
+        for job in [
+            Job::Say("a".into(), When::Follow),
+            fresh("count jars"),
+            fresh("fw why?"),
+            line("/fgsw build it"),
+        ] {
+            assert!(job.works());
+        }
+        for job in [Job::Refresh, fresh("fw"), line("/fw"), line("/skill tdd")] {
+            assert!(!job.works());
+        }
     }
 
     #[test]

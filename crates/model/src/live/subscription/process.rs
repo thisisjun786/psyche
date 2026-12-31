@@ -228,6 +228,11 @@ impl Process {
     pub async fn line(&mut self) -> Option<String> {
         self.lines.recv().await
     }
+
+    /// A line that has already arrived.
+    pub fn waiting(&mut self) -> Option<String> {
+        self.lines.try_recv().ok()
+    }
 }
 
 /// End the whole group and reap the child.

@@ -386,8 +386,10 @@ lists what the person can ask for. `project` marks a skill from the working
 folder, which replaces a bundled one of the same name. `skipped` counts folders
 there without a valid one. Send `use_skill` only for a name the person chose.
 With `text` it sends that message once the skill is in, and `accepted` follows
-as for a `prompt`. `fw` and `fu` also turn on plan mode and the bundled `fg`
-ends it. A `mode` event with the same `id` follows when it changed.
+as for a `prompt`. `fw`, `fu` and `fc` also turn on plan mode and the bundled
+`fg` ends it. Each of the four can end with `sw` or `vs`, such as `fwsw`, which
+also loads `swarm` or `arena`. `skill_added` then repeats that name, and
+`project` is true if either page came from the working folder. A `mode` event with the same `id` follows when it changed.
 
 `map` works on `.design-map/` in the working folder. `status` and `check` can
 run at any time. `brief` and `record` add to the conversation, so they need an

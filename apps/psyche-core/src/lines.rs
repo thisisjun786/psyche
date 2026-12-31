@@ -19,10 +19,10 @@ pub fn command(line: &str, id: u64, run: Option<&str>) -> Result<Request, &'stat
         if run.is_some() {
             return Err("use /interrupt TEXT or /follow TEXT while running");
         }
-        return Ok(Request::Prompt {
+        return Ok(slashless(line, id).unwrap_or_else(|| Request::Prompt {
             id,
             text: line.into(),
-        });
+        }));
     }
 
     if let Some(request) = door(input, id) {
@@ -229,21 +229,46 @@ pub fn command(line: &str, id: u64, run: Option<&str>) -> Result<Request, &'stat
     }
 }
 
+/// What a door can end with, and the skill that it adds.
+const MODIFIERS: [(&str, &str); 2] = [("sw", "swarm"), ("vs", "arena")];
+
+/// The door that a name such as `fw` or `fwsw` opens, and the skill its ending adds.
+pub(crate) fn door_skills(name: &str) -> Option<(&'static str, Option<&'static str>)> {
+    psys_method::DOORS.into_iter().find_map(|door| {
+        let ending = name.strip_prefix(door)?;
+        if ending.is_empty() {
+            return Some((door, None));
+        }
+        let (_, skill) = MODIFIERS.into_iter().find(|(end, _)| *end == ending)?;
+        Some((door, Some(skill)))
+    })
+}
+
 /// `/fw TEXT` loads the door and sends the text, which can span lines.
 /// `/fw` alone only loads it.
 pub fn door(input: &str, id: u64) -> Option<Request> {
     let input = input.trim();
     let (name, text) = input.split_once(char::is_whitespace).unwrap_or((input, ""));
-    let skill = name.strip_prefix('/')?;
-    psys_method::DOORS
-        .contains(&skill)
-        .then(|| Request::UseSkill {
-            id,
-            skill: skill.into(),
-            text: Some(text.trim())
-                .filter(|text| !text.is_empty())
-                .map(Into::into),
-        })
+    open_door(name.strip_prefix('/')?, text, id)
+}
+
+/// A message whose whole first word is a door, in any case: `fw TEXT` or `fw`.
+/// Only for an idle session. Words for active work go to that work unchanged.
+pub fn slashless(input: &str, id: u64) -> Option<Request> {
+    let input = input.trim();
+    let (name, text) = input.split_once([' ', '\t', '\n']).unwrap_or((input, ""));
+    open_door(&name.to_ascii_lowercase(), text, id)
+}
+
+fn open_door(name: &str, text: &str, id: u64) -> Option<Request> {
+    door_skills(name)?;
+    Some(Request::UseSkill {
+        id,
+        skill: name.into(),
+        text: Some(text.trim())
+            .filter(|text| !text.is_empty())
+            .map(Into::into),
+    })
 }
 
 fn map_action(args: &str) -> Option<MapAction> {
@@ -773,7 +798,16 @@ mod tests {
             door("fw", Some("one\ntwo")).ok()
         );
         assert!(ask("/fgx").is_err());
-        assert!(super::door("fw this", 2).is_none());
+        for name in [
+            "fwsw", "fusw", "fgsw", "fcsw", "fwvs", "fuvs", "fgvs", "fcvs",
+        ] {
+            assert_eq!(ask(&format!("/{name} Do it.")), door(name, Some("Do it.")));
+            assert_eq!(ask(&format!("{name} Do it.")), door(name, Some("Do it.")));
+            assert_eq!(ask(&name.to_uppercase()), door(name, None));
+        }
+        for name in ["/fwswvs", "/fwswarm", "/sw", "/vs", "/swfw"] {
+            assert!(ask(name).is_err(), "{name}");
+        }
         let map = |action| Ok(Request::Map { id: 2, action });
         let entry = r#"{"id": "a"}"#;
         let record = |aligned| MapAction::Record {
@@ -807,6 +841,51 @@ mod tests {
         );
         assert!(lines[0].starts_with("/fw  word") && lines[0].ends_with("word..."));
         assert!(lines[0].len() < 140);
+    }
+
+    #[test]
+    fn a_door_needs_no_slash_when_it_is_the_whole_first_word() {
+        for (line, name, text) in [
+            ("fw why?", "fw", Some("why?")),
+            ("fgsw build it", "fgsw", Some("build it")),
+            ("FC check this", "fc", Some("check this")),
+            (" fu\tone\n two ", "fu", Some("one\n two")),
+            ("fcvs\nboth", "fcvs", Some("both")),
+            ("Fg", "fg", None),
+        ] {
+            let expected = Request::UseSkill {
+                id: 2,
+                skill: name.into(),
+                text: text.map(Into::into),
+            };
+            assert_eq!(slashless(line, 2), Some(expected), "{line}");
+        }
+        for line in [
+            "further check",
+            "full send",
+            "/tmp/fw",
+            "fw/notes.md is odd",
+            "fw.example.com is down",
+            "https://fw.example.com",
+            "fwiw it works",
+            "fgs stop",
+            "fw: why?",
+            "fw, why?",
+            "fw\u{a0}why?",
+            "fwswarm it",
+            "why fw?",
+            "",
+        ] {
+            assert_eq!(slashless(line, 2), None, "{line}");
+        }
+        let text = "fwiw it works".to_owned();
+        assert_eq!(command(&text, 2, None), Ok(Request::Prompt { id: 2, text }));
+        // Work that is going on is never sent through a door.
+        assert!(command("fw why?", 2, Some("r")).is_err());
+        assert!(matches!(
+            command("/interrupt fw why?", 2, Some("r")),
+            Ok(Request::Words { text, .. }) if text == "fw why?"
+        ));
     }
 
     #[test]

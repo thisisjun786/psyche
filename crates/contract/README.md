@@ -11,7 +11,7 @@ when the product reads the folder again. The host applies those changes.
 
 | File | Contents |
 | --- | --- |
-| `product.yaml` | `format` (`unstable-1`), `name`, `made_for` and optional `features` (`feelings`, `world`) and `schemas` |
+| `product.yaml` | `format` (`unstable-1`), `name`, `made_for` and optional `features` (`feelings`, `world`, `code_mode`) and `schemas` |
 | `agents/<id>.yaml` | One `AgentEntry` with optional `name`, `specialty`, `voice`, `conduct`, `model`, `effort`, `timezone`, `color`, `domains`, `kits` and the procedure fields below |
 | `world.yaml` | A `Setting` with `setting` and optional `places` |
 | [texts/every-agent.md](example/texts/every-agent.md) | Instructions for every agent of the product |
@@ -143,9 +143,10 @@ with `accepts_report`. The host still controls permission and commits.
 ## Hand work to another app
 
 [`handoff`](src/handoff.rs) is the contract between two apps on the same
-computer. Connecting several computers stays with the host product. The
-module sends nothing, runs nothing and grants no permission. The host moves
-the frames and saves the ledgers.
+computer. It does not connect computers. That is the work of Psyche's
+[hub and workers](../../docs/decisions/0011-one-hub-many-workers.md), which
+are not built yet. The module sends nothing, runs nothing and grants no
+permission. The host moves the frames and saves the ledgers.
 
 ```text
 Docs (Outbox)                         Sheets (Inbox)

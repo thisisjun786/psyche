@@ -132,6 +132,19 @@ fn steer(text: &str, state: Steer, cols: usize) -> Vec<Line> {
     banded(line.wrap(cols), "\u{21aa} ")
 }
 
+/// A quiet note about the work, a mark before its first row.
+fn note(text: &str, cols: usize) -> Vec<Line> {
+    let room = cols.saturating_sub(2).max(1);
+    // Paths are common here, so break the rows at spaces.
+    let rows = answer::render(text, room.max(width(text)));
+    let rows = rows.iter().flat_map(|row| row.wrap_words(room));
+    let rows = rows.enumerate().map(|(n, row)| {
+        let mark = if n == 0 { "\u{203a} " } else { "  " };
+        Line::new(Ink::Muted, mark).with(Ink::Muted, row.text().trim_end())
+    });
+    spaced(rows.collect())
+}
+
 /// Rows on the highlight band, with the mark of the speaker before the first.
 fn banded(rows: Vec<Line>, mark: &str) -> Vec<Line> {
     let rows = rows.into_iter().enumerate().map(|(n, text)| {
@@ -160,6 +173,8 @@ enum Content {
         message: String,
         text: String,
     },
+    /// What the model said beside its tools. It stays apart from the answer.
+    Progress(String),
     Work {
         run: String,
         steps: Vec<Step>,
@@ -215,6 +230,7 @@ impl Block {
                     banded(Line::new(Ink::Mark, printable(text)).wrap(cols), "( ")
                 }
                 Content::Steer { text, state, .. } => steer(text, *state, cols),
+                Content::Progress(text) => note(text, cols),
                 Content::Notice(text) => Line::new(Ink::Muted, printable(text)).wrap(cols),
                 Content::Sheet(entries) => sheet(entries, cols),
                 Content::Failure(cause) => {
@@ -367,6 +383,35 @@ impl Transcript {
             text: String::new(),
             pending: piece,
         });
+    }
+
+    /// A note replaces what was streamed of it. The steps that follow belong
+    /// below it, unless an earlier one still runs.
+    pub fn progress(&mut self, run: &str, text: &str) {
+        for (content, block) in &mut self.blocks {
+            if let Content::Work {
+                run: current,
+                steps,
+                folded: folded @ false,
+            } = content
+                && current == run
+                && steps.iter().all(|step| step.outcome.is_some())
+            {
+                *folded = true;
+                block.width = None;
+            }
+        }
+        let note = Content::Progress(text.into());
+        let streamed = self.blocks.iter_mut().rev().find(
+            |(content, _)| matches!(content, Content::Stream { run: current, .. } if current == run),
+        );
+        match streamed {
+            Some((content, block)) => {
+                *content = note;
+                block.width = None;
+            }
+            None => self.push(note),
+        }
     }
 
     pub fn tool(&mut self, run: &str, call: &str, tool: &str, outcome: Option<Outcome>) {
@@ -572,6 +617,38 @@ mod tests {
         let view = plain(&log.view(90, 12)).join(" ");
         assert!(view.contains("send   unknown"), "{view}");
         assert!(!view.contains("shell"));
+    }
+
+    #[test]
+    fn notes_stand_apart_from_the_answer_and_above_their_steps() {
+        let mut log = Transcript::default();
+        // A core that streams shows the words once, as the note they became.
+        log.chunk("r", "Reading the ren");
+        log.progress("r", "Reading the `renderer` first.");
+        log.tool("r", "1", "read", None);
+        log.tool("r", "1", "read", Some(Outcome::Done));
+        log.progress("r", "Now the tests in `src/renderer_test.js`.");
+        log.tool("r", "2", "shell", None);
+        let notes = [
+            "",
+            "\u{203a} Reading the renderer first.",
+            "",
+            "\u{203a} Now the tests in",
+            "  src/renderer_test.js.",
+        ];
+        assert_eq!(plain(&log.view(30, 9)), notes);
+        for row in log.view(30, 9).iter().filter(|row| !row.is_empty()) {
+            assert_eq!(*row, Line::new(Ink::Muted, row.text()));
+        }
+        log.tool("r", "2", "shell", Some(Outcome::Done));
+        log.finish("r", Some("All tests pass.".into()));
+        let done = [&notes[..], &["", "All tests pass."]].concat();
+        assert_eq!(plain(&log.view(30, 9)), done);
+        log.toggle();
+        let rows = plain(&log.view(60, 20));
+        let at = |text: &str| rows.iter().position(|row| row.contains(text)).unwrap();
+        assert!(at("renderer") < at("read   done") && at("read   done") < at("Now the tests"));
+        assert!(at("Now the tests") < at("shell   done") && at("shell   done") < at("All tests"));
     }
 
     #[test]

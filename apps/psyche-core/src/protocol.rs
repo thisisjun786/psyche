@@ -657,11 +657,21 @@ pub enum Event {
         run: String,
         text: String,
     },
+    /// What the model said beside the tools it called. It is no part of the
+    /// answer.
+    Progress {
+        seq: u64,
+        run: String,
+        text: String,
+    },
     ToolStarted {
         seq: u64,
         run: String,
         call: String,
         tool: String,
+        /// Its file, command or task in a few words, without credentials.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<String>,
     },
     ToolEnded {
         seq: u64,

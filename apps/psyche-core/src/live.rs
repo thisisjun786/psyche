@@ -1189,6 +1189,9 @@ impl Backend for App {
             if items.is_empty() && self.bridge_scope.is_none() {
                 let goal = matches!(start, Start::Run(_));
                 kit = contexts.open(&product.agent, &mut opening, &kits, goal);
+                if product.code_mode {
+                    psys_kit::code_mode::offer(&mut opening, hands::worker_tool);
+                }
             }
             Ok::<_, Failure>((opening, plan, behavior, worker, (kits, kit)))
         };
@@ -1377,6 +1380,9 @@ impl Backend for App {
         let worker = hands::hands(key.clone(), &opening.grant.folder, dir, reach)?;
         parts.child_hands = Some(hands::children(&opening.grant, dir, reach)?);
         parts.child_tools = hands::worker_tool;
+        if psys_kit::code_mode::offered(&opening) {
+            hands::code_mode(&mut parts)?;
+        }
         parts.classify = hands::classify;
         parts.child_model = Some(contexts.efforts(tiers.worker_model()));
         if self.bridge_scope.is_none() {

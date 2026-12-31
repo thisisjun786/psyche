@@ -16,9 +16,12 @@ pub(super) struct Job {
     pub opening: Opening,
     /// Its instructions replace the parent's prefix.
     pub dedicated: bool,
-    /// The call chose a kit, so the product's worker kit does not apply.
+    /// The call chose a kit or runs a program, so the product's worker kit does
+    /// not apply.
     pub kit: bool,
     pub task: String,
+    /// Set for a program, which then takes the place of the model.
+    pub script: Option<Arc<str>>,
     /// See `Icarus::task_sources`.
     pub sources: Vec<Vec<psys_types::SourceRef>>,
     pub parent_filter: psys_record::WithdrawalFilter,
@@ -149,6 +152,7 @@ impl Job {
         let grant = &self.start.grant;
         app.child = true;
         app.dedicated = self.dedicated;
+        app.script = self.script.take();
         app.task_sources = std::mem::take(&mut self.sources);
         app.hands = if grant.tools.is_empty() {
             None

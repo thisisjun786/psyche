@@ -20,9 +20,12 @@ Use the same gateway settings and working folder rules as for `psyche chat`.
 | F1 / F2 / F3 | Open a recent session from the start screen, those of this folder first. |
 | Tab or an arrow at 140 columns or wider | Focus changed files. Use Up and Down to select, Enter to read, and Esc or Tab to return. |
 
-While the agent works, one line above the input bar says what it is doing now.
-It goes away with the answer. An error, a permission question and a step whose
-outcome is unknown stay in the conversation.
+While the agent works, one line above the input bar names the file, command or
+search it is on. While the model thinks, the line keeps the open item of its work
+list, or the number of steps and the last thing it did. It goes away with the
+answer. What the agent says between steps stays in the conversation as a quiet
+note marked `›`, above the answer. An error, a permission question and a step
+whose outcome is unknown stay there as well.
 
 Your words during work show `↪ steer`, with `steering…` until the agent reads
 them. To let the work finish first, use `/follow TEXT`. The message waits in the

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One model send. Only a matching terminal piece makes its blocks replayable.
 use psys_outlets::model::{Diagnostic, Model};
+use psys_outlets::script::ScriptStep;
 use psys_outlets::usage;
 use psys_types::{
     Answer, Block, Cancel, Format, ModelError, Piece, Receipt, Request, Reset, Stop, Usage,
@@ -38,18 +39,13 @@ pub(super) struct Report {
     pub error: Option<ModelError>,
     /// The fixed text the model gave for this error, if it knows one.
     pub diagnostic: Option<Diagnostic>,
+    /// The next step of a program that takes the place of the model.
+    pub script: Option<ScriptStep>,
 }
 
-pub(super) fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
-
-impl Attempt {
-    pub async fn send(mut self, cancel: Cancel, mut preview: impl FnMut(String) + Send) -> Report {
-        let mut report = Report {
+impl Report {
+    fn new() -> Self {
+        Self {
             refused: vec![],
             receipt: None,
             answer: Answer {
@@ -61,7 +57,28 @@ impl Attempt {
             shown: None,
             error: None,
             diagnostic: None,
-        };
+            script: None,
+        }
+    }
+
+    pub(super) fn of_script(step: ScriptStep) -> Self {
+        Self {
+            script: Some(step),
+            ..Self::new()
+        }
+    }
+}
+
+pub(super) fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+impl Attempt {
+    pub async fn send(mut self, cancel: Cancel, mut preview: impl FnMut(String) + Send) -> Report {
+        let mut report = Report::new();
         if cancel.is_cancelled() || self.stop.is_cancelled() {
             report.error = Some(ModelError::Cancelled);
             return report;
@@ -208,7 +225,7 @@ impl Attempt {
 }
 
 /// Count calls, not blocks. `blocked` holds block positions.
-fn refusals(blocks: &[Block], blocked: &[usize]) -> Vec<(usize, &'static str)> {
+pub(super) fn refusals(blocks: &[Block], blocked: &[usize]) -> Vec<(usize, &'static str)> {
     let calls = blocks.iter().enumerate().filter_map(|(at, block)| {
         let Block::Call { args, .. } = block else {
             return None;
@@ -232,37 +249,39 @@ fn refusals(blocks: &[Block], blocked: &[usize]) -> Vec<(usize, &'static str)> {
         .collect()
 }
 
-// Responses may carry the finished text inside a signed item. Preserve that
-// item verbatim and avoid sending a second copy of the preview on replay.
-pub(crate) fn visible(blocks: &mut Vec<Block>, deltas: String) -> String {
-    let mut text = String::new();
-    let mut finished = false;
-    for block in blocks.iter() {
+/// The finished text of each block a person may read. Reasoning has none.
+pub(crate) fn said(blocks: &[Block]) -> Vec<String> {
+    let mut texts = Vec::new();
+    for block in blocks {
         match block {
-            Block::Text(value) => {
-                finished = true;
-                text.push_str(value);
-            }
+            Block::Text(value) => texts.push(value.clone()),
             Block::Opaque { provider, raw, .. } if provider == Format::Responses.name() => {
                 if let Ok(item) = serde_json::from_str::<serde_json::Value>(&raw.0)
                     && item["type"] == "message"
                     && item["role"] == "assistant"
                 {
-                    for part in item["content"].as_array().into_iter().flatten() {
-                        if part["type"] == "output_text"
-                            && let Some(value) = part["text"].as_str()
-                        {
-                            finished = true;
-                            text.push_str(value);
-                        }
+                    let parts = item["content"].as_array().into_iter().flatten();
+                    let parts: Vec<_> = parts
+                        .filter(|part| part["type"] == "output_text")
+                        .filter_map(|part| part["text"].as_str())
+                        .collect();
+                    if !parts.is_empty() {
+                        texts.push(parts.concat());
                     }
                 }
             }
             _ => {}
         }
     }
-    if finished {
-        return text;
+    texts
+}
+
+// Responses may carry the finished text inside a signed item. Preserve that
+// item verbatim and avoid sending a second copy of the preview on replay.
+pub(crate) fn visible(blocks: &mut Vec<Block>, deltas: String) -> String {
+    let finished = said(blocks);
+    if !finished.is_empty() {
+        return finished.concat();
     }
     if !deltas.is_empty() {
         blocks.push(Block::Text(deltas.clone()));

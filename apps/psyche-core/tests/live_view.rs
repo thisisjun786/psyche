@@ -380,6 +380,56 @@ fn an_engine_that_keeps_giving_up_brings_one_line_and_nothing_else_does() {
 }
 
 #[test]
+fn progress_reaches_the_screen_while_the_run_goes_on() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("plum.txt"), "ripe").unwrap();
+    let (go, gate) = mpsc::channel::<()>();
+    let gateway = Gateway::routed(2, move |bytes| {
+        let sent = String::from_utf8_lossy(bytes);
+        Some(if sent.contains("function_call_output") {
+            gate.recv().unwrap();
+            reply(&[text("Ripe.")])
+        } else {
+            let mut note = text("Reading the plum file first.");
+            note["phase"] = json!("commentary");
+            reply(&[
+                json!({"type":"reasoning","id":"rs_1","encrypted_content":"x",
+                    "summary":[{"type":"summary_text","text":"private thought"}]}),
+                note,
+                call("c", "read", &json!({"path":"plum.txt"})),
+            ])
+        })
+    });
+    let mut core = Core::open(root.path(), &gateway, "none");
+    core.send(&json!({"type":"prompt","id":1,"text":"Is it ripe?"}));
+    // The gateway still holds the answer here.
+    let events = core.until(|event| event["type"] == "tool_ended");
+    let kinds: Vec<_> = events
+        .iter()
+        .filter_map(|e| e["type"].as_str())
+        .filter(|kind| *kind != "usage")
+        .collect();
+    assert_eq!(
+        kinds,
+        ["accepted", "progress", "tool_started", "tool_ended"],
+        "{events:?}"
+    );
+    assert_eq!(
+        of(&events, "progress")[0]["text"],
+        "Reading the plum file first."
+    );
+    assert_eq!(of(&events, "tool_started")[0]["about"], "plum.txt");
+    assert!(!format!("{events:?}").contains("private thought"));
+    go.send(()).unwrap();
+    let events = core.until(|event| event["type"] == "done");
+    assert_eq!(events.last().unwrap()["answer"], "Ripe.");
+    assert!(of(&events, "progress").is_empty());
+    let history = core.ask(&json!({"type":"history","id":2}));
+    assert!(!history.to_string().contains("Reading the plum"));
+    core.close();
+}
+
+#[test]
 fn debug_reports_the_engines_that_run_here_and_keeps_an_open_question() {
     let root = tempfile::tempdir().unwrap();
     let gateway = Gateway::new(vec![reply(&[text("Noted")]), reply(&[text("Noted")])]);

@@ -298,9 +298,15 @@ impl Screen {
             1 => "Working with 1 agent".into(),
             n => format!("Working with {n} agents"),
         };
+        let time = format!(" \u{b7} {}", work.elapsed(s.now));
         let mut line = pulse(s.now);
-        line.push(Ink::Text, &doing);
-        line.push(Ink::Muted, &format!(" \u{b7} {}", work.elapsed(s.now)));
+        // What stays from before is quieter than what happens now.
+        let (now, before) = doing.split_at(doing.find(" \u{b7} ").unwrap_or(doing.len()));
+        line.push(Ink::Text, now);
+        line.push(Ink::Muted, before);
+        // A long command gives way to the time.
+        let mut line = line.shorten(cols.saturating_sub(crate::editor::width(&time)));
+        line.push(Ink::Muted, &time);
         Some(line.clip(cols))
     }
 
@@ -1739,6 +1745,53 @@ mod tests {
         tell(&mut screen, json!({"type":"debug","id":91}));
         let well = shown(&mut screen, 160, 40);
         assert_eq!(well.matches("Moirai has failed").count(), 1, "{well}");
+    }
+
+    #[test]
+    fn the_status_line_names_the_work_and_keeps_its_place_while_the_model_thinks() {
+        use serde_json::json;
+        let mut screen = ready();
+        let ask = enter(&mut screen, "Fix the page").unwrap();
+        let command = "node --test --test-reporter=spec test/renderer/\u{2026}";
+        for event in [
+            json!({"type":"accepted","id":ask.id(),"run":"r","message":"1"}),
+            json!({"type":"progress","seq":3,"run":"r","text":"Running the tests first."}),
+            json!({"type":"tool_started","seq":3,"run":"r","call":"a","tool":"shell","about":command}),
+        ] {
+            tell(&mut screen, event);
+        }
+        screen.session.now = std::time::Duration::from_secs(252);
+        let running = format!("\u{25cf} Running: {command} \u{b7} 4m 12s");
+        let wide = shown(&mut screen, 100, 28);
+        assert!(wide.contains("\u{203a} Running the tests first."), "{wide}");
+        assert!(wide.contains(&running), "{wide}");
+        // The time stays when the command does not fit.
+        let live = screen.live(40).unwrap();
+        assert!(live.width() <= 40 && live.text().ends_with("\u{b7} 4m 12s"));
+        assert!(live.text().contains("Running: node --test"));
+        tell(
+            &mut screen,
+            json!({"type":"tool_ended","seq":4,"run":"r","call":"a","tool":"shell","outcome":"done"}),
+        );
+        screen.session.now += std::time::Duration::from_secs(18);
+        let live = screen.live(120).unwrap();
+        assert_eq!(
+            live.text(),
+            format!("\u{25cf} Thinking \u{b7} step 1 \u{b7} last: ran {command} \u{b7} 4m 30s")
+        );
+        for event in [
+            json!({"type":"tool_started","seq":5,"run":"r","call":"b","tool":"work_list","about":"2/4 Verifying in browser"}),
+            json!({"type":"tool_ended","seq":6,"run":"r","call":"b","tool":"work_list","outcome":"done"}),
+        ] {
+            tell(&mut screen, event);
+        }
+        screen.session.now += std::time::Duration::from_secs(10);
+        let shown = shown(&mut screen, 100, 28);
+        assert!(shown.contains("Thinking \u{b7} 2/4 Verifying in browser \u{b7} 4m 40s"));
+        assert!(
+            !shown.contains("shell") && !shown.contains("work_list"),
+            "{shown}"
+        );
     }
 
     #[test]

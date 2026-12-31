@@ -48,6 +48,14 @@ fn parse(args: &str) -> Result<Vec<Entered>, String> {
     Ok(items)
 }
 
+/// The place and text of the first open item in a call that replaces the list,
+/// such as `2/4 Check the page`. `None` if nothing is open.
+pub(crate) fn current(args: &str) -> Option<String> {
+    let items = parse(args).ok()?;
+    let at = items.iter().position(|item| !item.done)?;
+    Some(format!("{}/{} {}", at + 1, items.len(), items[at].text))
+}
+
 #[must_use]
 pub fn tool() -> Tool {
     Tool {

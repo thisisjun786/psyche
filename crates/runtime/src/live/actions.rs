@@ -237,8 +237,12 @@ impl Driver {
         // Calls come in the order in which they were proposed.
         for call in self.calls()? {
             let call = call?;
-            if self.run.acts[call.act.id as usize].1 == Mark::Handed
-                && call.tool == delegation::NAME
+            if self.run.acts[call.act.id as usize].1 != Mark::Handed {
+                continue;
+            }
+            if call.tool == crate::CODE_TOOL {
+                lines.push(format!("\n- {} (call {:?})", call.tool, call.id));
+            } else if call.tool == delegation::NAME
                 && let Some(task) = crate::children::WorkerSpec::parse(call.args)
             {
                 // Quoted, a name cannot add a line. The task itself stays out:

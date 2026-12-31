@@ -277,6 +277,7 @@ impl Driver {
             held,
             workers,
             children: Default::default(),
+            tasks: Default::default(),
             timeout: std::time::Duration::from_millis(limits.ms),
             cancel,
             stop,

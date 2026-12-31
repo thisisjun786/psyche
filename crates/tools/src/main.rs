@@ -20,9 +20,7 @@ use std::io::{self, Read, Write};
 use std::os::fd::AsFd;
 #[cfg(target_os = "linux")]
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-#[cfg(not(target_os = "macos"))]
-use std::process::ExitStatus;
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 
 fn or_else(text: String, empty: &str) -> String {
     if text.is_empty() { empty.into() } else { text }
@@ -52,7 +50,11 @@ fn execute(action: Action, reach: Reach) -> Result<(String, bool), String> {
             "No matching lines.",
         ),
         Action::Ls { path } => or_else(files::list_output(&path, reach)?, "Empty directory."),
-        Action::Shell { command, .. } => return supervise(&command),
+        Action::Shell {
+            command,
+            background,
+            ..
+        } => return supervise(&command, background),
         Action::WebFetch { url, offset } => return Ok(looked_up(web::fetch(&url, offset))),
         Action::WebSearch { query } => {
             let endpoint = std::env::var(psys_tools::SEARCH_URL).ok();
@@ -80,7 +82,35 @@ fn mode(flag: &str) -> bool {
     std::env::args_os().nth(1).as_deref() == Some(flag.as_ref())
 }
 
-fn supervise(command: &str) -> Result<(String, bool), String> {
+/// Whether the host has gone. It holds the other end of this pipe while it
+/// lives. This looks for up to a quarter of a second.
+fn abandoned() -> bool {
+    let mut host = libc::pollfd {
+        fd: libc::STDERR_FILENO,
+        events: 0,
+        revents: 0,
+    };
+    // SAFETY: one live entry that the call only writes to.
+    let changed = unsafe { libc::poll(&raw mut host, 1, 250) };
+    changed > 0 && host.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0
+}
+
+/// Wait for the shell. In the background nothing limits it, so it ends with a
+/// host that died before it could stop the command.
+fn wait(mut shell: Child, background: bool) -> io::Result<ExitStatus> {
+    if background {
+        while !abandoned() {
+            if let Some(status) = shell.try_wait()? {
+                return Ok(status);
+            }
+        }
+        // It may have ended by itself in between.
+        let _ = shell.kill();
+    }
+    shell.wait()
+}
+
+fn supervise(command: &str, background: bool) -> Result<(String, bool), String> {
     #[cfg(target_os = "linux")]
     // SAFETY: this worker has not started children or threads.
     if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
@@ -152,23 +182,22 @@ fn supervise(command: &str) -> Result<(String, bool), String> {
                 Ok(())
             });
         }
-        let mut child = shell
+        let child = shell
             .spawn()
             .map_err(|e| format!("cannot run shell: {e}"))?;
         drop(writer);
-        child
-            .wait()
-            .map_err(|e| format!("cannot wait for shell: {e}"))?
+        wait(child, background).map_err(|e| format!("cannot wait for shell: {e}"))?
     };
     #[cfg(not(target_os = "macos"))]
     let status = if required || !kept.is_empty() {
         if required {
             shell.env("PATH", "/usr/lib/klibc/bin:/usr/bin:/bin");
         }
-        confined(shell, required, &kept)?
+        confined(shell, required, &kept, background)?
     } else {
         shell
-            .status()
+            .spawn()
+            .and_then(|shell| wait(shell, background))
             .map_err(|e| format!("cannot run shell: {e}"))?
     };
     let cleanup = || {
@@ -211,15 +240,26 @@ fn supervise(command: &str) -> Result<(String, bool), String> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn confined(mut shell: Command, required: bool, kept: &Kept) -> Result<ExitStatus, String> {
+fn confined(
+    mut shell: Command,
+    required: bool,
+    kept: &Kept,
+    background: bool,
+) -> Result<ExitStatus, String> {
     if required {
         confine::restrict_shell(Some(kept))?;
     }
-    shell.status().map_err(|e| e.to_string())
+    let shell = shell.spawn().map_err(|e| e.to_string())?;
+    wait(shell, background).map_err(|e| e.to_string())
 }
 
 #[cfg(target_os = "linux")]
-fn confined(mut shell: Command, required: bool, kept: &Kept) -> Result<ExitStatus, String> {
+fn confined(
+    mut shell: Command,
+    required: bool,
+    kept: &Kept,
+    mut background: bool,
+) -> Result<ExitStatus, String> {
     // SAFETY: this standalone worker never creates threads. The child
     // inherits no runtime locks and immediately confines itself and execs.
     let pid = unsafe { libc::fork() };
@@ -233,9 +273,16 @@ fn confined(mut shell: Command, required: bool, kept: &Kept) -> Result<ExitStatu
     loop {
         let mut status = 0;
         // SAFETY: wait for the foreground child only, writing a live int.
-        let child = unsafe { libc::waitpid(pid, &mut status, 0) };
+        let options = if background { libc::WNOHANG } else { 0 };
+        let child = unsafe { libc::waitpid(pid, &mut status, options) };
         if child == pid {
             return Ok(ExitStatus::from_raw(status));
+        } else if child == 0 {
+            if abandoned() {
+                // SAFETY: this child has not been reaped, so the id is its own.
+                unsafe { libc::kill(pid, libc::SIGKILL) };
+                background = false;
+            }
         } else if child < 0 {
             let error = io::Error::last_os_error();
             if error.kind() == io::ErrorKind::Interrupted {
@@ -292,7 +339,16 @@ fn main() -> ExitCode {
     };
     let (text, success) = catalog::parse(name, arguments)
         .and_then(|action| {
-            let _lock = if catalog::is_read(name) {
+            // Background work can last as long as the session, so it must
+            // not keep every later edit waiting for the folder.
+            let free = matches!(
+                action,
+                Action::Shell {
+                    background: true,
+                    ..
+                }
+            );
+            let _lock = if free || catalog::is_read(name) {
                 None
             } else {
                 let folder = File::open(".").map_err(|e| e.to_string())?;

@@ -43,7 +43,7 @@ const PIVOT: &str = "work-pivot";
 const CHECK_TEXT: &str = "Files changed after the last successful check. Before finishing, run the real entry point or the relevant checks and confirm every requirement, including paths, formats, permissions and edge cases. Fix what fails, then give your complete final answer. If nothing can be run here, say so and finish.";
 /// Whether the runtime itself wrote this note about the session's own work.
 pub(super) fn own(name: &str) -> bool {
-    matches!(name, CHECK | PIVOT)
+    matches!(name, CHECK | PIVOT | super::tasks::NOTE)
 }
 
 const FAILURES: u32 = 3;
@@ -76,7 +76,7 @@ impl<'a> Progress<'a> {
                 }
                 Entry::ToolResult { id, how, text, .. } | Entry::LateTool { id, how, text, .. } => {
                     if let Some((tool, args, seq)) = calls.remove(id.as_str()) {
-                        state.settled(tool, args, *how, guards);
+                        state.settled((tool, args, text), *how, guards);
                         let call = Call {
                             tool,
                             args,
@@ -102,11 +102,20 @@ impl<'a> Progress<'a> {
         state
     }
 
-    fn settled(&mut self, tool: &str, args: &str, how: Outcome, guards: Option<&WorkGuards>) {
+    fn settled(
+        &mut self,
+        (tool, args, text): (&str, &str, &str),
+        how: Outcome,
+        guards: Option<&WorkGuards>,
+    ) {
         let Some(guards) = guards.filter(|_| how == Outcome::Done) else {
             return;
         };
-        if (guards.edits)(tool) {
+        if tool == super::tasks::OUTPUT && super::tasks::finished(text) {
+            // The check itself ran in the background.
+            self.unchecked = false;
+            self.reminded = false;
+        } else if (guards.edits)(tool) {
             self.unchecked = true;
         } else if (guards.runs)(tool) {
             match effect(args) {
@@ -114,6 +123,8 @@ impl<'a> Progress<'a> {
                 Effect::Change => self.unchecked = true,
                 // Only real evidence opens another cycle, so a model that
                 // keeps editing without a check hears this once.
+                // A command in the background has only started.
+                Effect::Run if super::tasks::detached(args) => {}
                 Effect::Run => {
                     self.unchecked = false;
                     self.reminded = false;
@@ -183,5 +194,46 @@ impl Driver {
         let progress = Progress::read(items, self.session.run(), Some(guards));
         Ok((progress.unchecked && !progress.reminded)
             .then(|| reminder(CHECK, CHECK_TEXT.to_owned())))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_check_in_the_background_counts_once_it_has_finished() {
+        let guards = WorkGuards {
+            edits: |tool| tool == "edit",
+            runs: |tool| tool == "shell",
+            verify: true,
+        };
+        let mut progress = Progress::default();
+        for (tool, args, text, unchecked) in [
+            ("edit", "{}", "", true),
+            (
+                "shell",
+                r#"{"command":"cargo test","background":true}"#,
+                "Started task-3 in the background.",
+                true,
+            ),
+            (
+                "task_output",
+                "{}",
+                "task-3 shell `cargo test` is running for 4 s.\ntask-1 has finished after lunch",
+                true,
+            ),
+            (
+                "task_output",
+                "{}",
+                "task-3 shell `cargo test` finished after 9 s.\nok",
+                false,
+            ),
+            ("edit", "{}", "", true),
+            ("shell", r#"{"command":"cargo test"}"#, "ok", false),
+        ] {
+            progress.settled((tool, args, text), Outcome::Done, Some(&guards));
+            assert_eq!(progress.unchecked, unchecked, "{tool} {text}");
+        }
     }
 }

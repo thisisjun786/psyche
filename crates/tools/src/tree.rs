@@ -46,6 +46,18 @@ pub(crate) fn stop(pid: u32, start: u64, nonce: &str) -> io::Result<bool> {
     platform::check(pid, start, nonce, true).map(|alive| !alive)
 }
 
+/// What the tree of a live leader does right now, for a guess about whether it
+/// is stuck. This never authorizes a signal.
+pub(crate) fn activity(pid: u32, start: u64) -> io::Result<crate::idle::Activity> {
+    #[cfg(target_os = "linux")]
+    return platform::activity(pid, start);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (pid, start);
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
 /// What cleanup found after a shell ended on its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Background {
@@ -556,6 +568,101 @@ mod platform {
             return Err(io::Error::other("worker still active"));
         }
         Ok(names)
+    }
+
+    pub(super) fn activity(pid: u32, start: u64) -> io::Result<crate::idle::Activity> {
+        let mut rows = HashMap::new();
+        for entry in fs::read_dir("/proc")? {
+            let Ok(id) = entry?.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            match fs::read(format!("/proc/{id}/stat")).and_then(|data| {
+                let task = parse(id, &data)?;
+                Ok((task, ticks(&data).ok_or_else(malformed)?))
+            }) {
+                Ok(row) => drop(rows.insert(id, row)),
+                Err(e) if vanished(&e) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        if rows.get(&pid).is_none_or(|(task, _)| task.start != start) {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        let mut tree = vec![pid];
+        let mut index = 0;
+        while let Some(&parent) = tree.get(index) {
+            let children = rows
+                .values()
+                .filter(|(task, _)| task.parent == parent && !tree.contains(&task.pid));
+            tree.extend(children.map(|(task, _)| task.pid).collect::<Vec<_>>());
+            index += 1;
+        }
+        tree.sort_unstable();
+        let locks = fs::read_to_string("/proc/locks")?;
+        let mut activity = crate::idle::Activity {
+            ticks: 0,
+            tasks: Vec::new(),
+            waits: false,
+        };
+        for id in tree {
+            let (task, (spent, state)) = &rows[&id];
+            activity.ticks += spent;
+            activity.tasks.push((id, task.start));
+            // The worker itself only waits for its shell.
+            if id != pid && !task.dead {
+                activity.waits |= !matches!(state, b'S' | b'T' | b't') || expects(id, &locks)?;
+            }
+        }
+        Ok(activity)
+    }
+
+    /// Processor time in clock ticks and the state letter of one `stat` row.
+    fn ticks(data: &[u8]) -> Option<(u64, u8)> {
+        let end = data.iter().rposition(|&b| b == b')')?;
+        let tail = std::str::from_utf8(&data[end + 1..]).ok()?;
+        let fields: Vec<_> = tail.split_ascii_whitespace().collect();
+        let spent = |at: usize| fields.get(at)?.parse::<u64>().ok();
+        Some((
+            spent(11)? + spent(12)?,
+            *fields.first()?.as_bytes().first()?,
+        ))
+    }
+
+    /// Whether a sleeping process waits for a timer, a peer, a file to change
+    /// or a lock.
+    fn expects(pid: u32, locks: &str) -> io::Result<bool> {
+        let blocked = locks.lines().any(|line| {
+            let mut words = line.split_ascii_whitespace().skip(1);
+            words.next() == Some("->") && words.nth(3) == Some(&pid.to_string())
+        });
+        if blocked {
+            return Ok(true);
+        }
+        for thread in fs::read_dir(format!("/proc/{pid}/task"))? {
+            // Some systems hide where a thread waits and show a zero.
+            let thread = thread?.path();
+            let place = fs::read_to_string(thread.join("wchan")).unwrap_or_default();
+            let name = fs::read_to_string(thread.join("comm")).unwrap_or_default();
+            if place.contains("nanosleep") || name.trim() == "sleep" {
+                return Ok(true);
+            }
+        }
+        for fd in fs::read_dir(format!("/proc/{pid}/fd"))? {
+            match fs::read_link(fd?.path()) {
+                Ok(target) => {
+                    let target = target.to_string_lossy();
+                    if ["socket:", "anon_inode:inotify", "anon_inode:[timerfd]"]
+                        .iter()
+                        .any(|peer| target.starts_with(peer))
+                    {
+                        return Ok(true);
+                    }
+                }
+                Err(e) if !vanished(&e) => return Err(e),
+                _ => {}
+            }
+        }
+        Ok(false)
     }
 
     // Only the single-threaded subreaper may consume these statuses. ECHILD

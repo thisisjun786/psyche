@@ -13,9 +13,17 @@ pub struct Work {
     since: Duration,
     /// Tools that are running, by call.
     tools: Vec<(String, String)>,
+    /// What one of them shows for the moment, by call.
+    shown: Option<(String, Shown)>,
     /// The tool that returned last, and when.
     last: Option<(String, Duration)>,
     writing: bool,
+}
+
+struct Shown {
+    line: Option<String>,
+    /// Since when it has been silent, once that is worth telling.
+    silent: Option<Duration>,
 }
 
 pub struct Worker {
@@ -41,6 +49,8 @@ fn phrase(tool: &str) -> String {
         "delegate" => "Starting an agent",
         "engine_status" => "Checking the engines",
         "work_list" => "Tracking the work",
+        "task_output" => "Checking background work",
+        "task_stop" => "Stopping background work",
         _ => return format!("Using {tool}"),
     }
     .into()
@@ -68,6 +78,7 @@ impl Work {
         Self {
             since: now,
             tools: Vec::new(),
+            shown: None,
             last: None,
             writing: false,
         }
@@ -78,7 +89,29 @@ impl Work {
         self.tools.push((call.into(), tool.into()));
     }
 
+    /// `quiet` counts whole seconds without output.
+    pub fn printed(&mut self, call: &str, lines: Vec<String>, quiet: Option<u64>, now: Duration) {
+        if self.tools.iter().any(|(own, _)| own == call) {
+            let silent = quiet.map(|s| now.saturating_sub(Duration::from_secs(s)));
+            let line = lines.into_iter().next_back();
+            self.shown = Some((call.into(), Shown { line, silent }));
+        }
+    }
+
+    /// The last line of a running command, or how long it has been silent.
+    pub fn detail(&self, now: Duration) -> Option<(Ink, String)> {
+        let (_, shown) = self.shown.as_ref()?;
+        match shown.silent {
+            Some(since) => Some((
+                Ink::Waiting,
+                format!("no output for {}", elapsed(now.saturating_sub(since))),
+            )),
+            None => Some((Ink::Muted, shown.line.clone()?)),
+        }
+    }
+
     pub fn ended(&mut self, call: &str, now: Duration) {
+        self.shown.take_if(|(own, _)| own == call);
         if let Some(at) = self.tools.iter().position(|(c, _)| c == call) {
             self.last = Some((self.tools.remove(at).1, now));
         }
@@ -205,6 +238,22 @@ mod tests {
         work.started("4", "send_mail");
         assert_eq!(work.phrase(at(3300)), "Using send_mail");
         assert_eq!(work.elapsed(at(66_000)), "1m 05s");
+    }
+
+    #[test]
+    fn a_running_command_shows_its_last_line_or_its_silence() {
+        let mut work = Work::new(at(0));
+        let lines = || vec!["one".into(), "two".into()];
+        work.printed("1", lines(), None, at(0));
+        assert_eq!(work.detail(at(0)), None);
+        work.started("1", "shell");
+        work.printed("1", lines(), None, at(500));
+        assert_eq!(work.detail(at(500)), Some((Ink::Muted, "two".into())));
+        work.printed("1", lines(), Some(30), at(31_000));
+        let silent = work.detail(at(41_000));
+        assert_eq!(silent, Some((Ink::Waiting, "no output for 40s".into())));
+        work.ended("1", at(42_000));
+        assert_eq!(work.detail(at(42_000)), None);
     }
 
     #[test]

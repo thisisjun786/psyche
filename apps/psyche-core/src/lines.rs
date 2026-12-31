@@ -286,6 +286,18 @@ fn spelled(value: &impl serde::Serialize) -> String {
 pub const COMPACT_LINE: &str =
     "The earlier conversation will be summarized when you send the next message.";
 
+/// What a person reads when a command in the background has ended.
+#[must_use]
+pub fn task_line(task: &str, outcome: Outcome) -> String {
+    let how = match outcome {
+        Outcome::Done => "finished",
+        Outcome::Failed => "failed",
+        Outcome::Cut | Outcome::Blocked => "was stopped",
+        Outcome::Unknown => "ended, and its outcome is unknown",
+    };
+    format!("Background {task} {how}.")
+}
+
 pub fn model_line(model: &str, effort: Option<&str>) -> String {
     format!("Model: {model}. Effort: {}.", effort.unwrap_or("default"))
 }
@@ -400,6 +412,7 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
         Event::CompactPlanned { .. } => writeln!(out, "{COMPACT_LINE}")?,
         // A line-by-line view already shows the message and the `delegate` call.
         Event::Placed { .. }
+        | Event::ToolProgress { .. }
         | Event::ChildStarted { .. }
         | Event::ChildActivity { .. }
         | Event::ChildEnded { .. }
@@ -417,6 +430,9 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
                 Outcome::Unknown => "unknown",
             };
             writeln!(out, "[{}] Tool {result}", Safe(call))?;
+        }
+        Event::TaskEnded { task, outcome } => {
+            writeln!(out, "{}", Safe(&task_line(task, *outcome)))?;
         }
         Event::Permission {
             reason,

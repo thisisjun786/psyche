@@ -846,12 +846,15 @@ fn delayed_cut_search() {
 
 #[test]
 fn bounded_search() {
-    for mut case in CASES {
-        case.acts = case.acts.min(2);
-        case.crashes = 1;
-        case.said = case.name == "failure";
-        explore(case).unwrap();
-    }
+    // The cases share nothing, so the slowest one sets the time.
+    std::thread::scope(|scope| {
+        for mut case in CASES {
+            case.acts = case.acts.min(2);
+            case.crashes = 1;
+            case.said = case.name == "failure";
+            scope.spawn(move || explore(case).unwrap());
+        }
+    });
 }
 
 #[test]

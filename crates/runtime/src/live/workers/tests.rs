@@ -383,7 +383,8 @@ async fn launch(gate: &Gate, session: &mut Session<Journal>, workers: &mut Worke
                 session,
                 begun,
                 &crate::RunHealth::new([]),
-                &Default::default()
+                &Default::default(),
+                None,
             )
             .await,
         Err(LaunchError::Unknown(_))

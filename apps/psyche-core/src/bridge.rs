@@ -311,6 +311,20 @@ impl Projection {
                 run,
                 message: id.0.to_string(),
             },
+            EventKind::ToolProgress {
+                call_id,
+                lines,
+                quiet,
+            } => Event::ToolProgress {
+                run,
+                call: call_id,
+                lines,
+                quiet,
+            },
+            EventKind::TaskEnded { id, how } => Event::TaskEnded {
+                task: id,
+                outcome: how,
+            },
             EventKind::ChildActivity { call_id, tool, .. } => Event::ChildActivity {
                 run,
                 call: call_id,

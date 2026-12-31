@@ -823,6 +823,7 @@ impl Worker {
             | Event::Replayed { .. }
             | Event::Debug { .. }
             | Event::Placed { .. }
+            | Event::ToolProgress { .. }
             // The progress message already names the `delegate` step.
             | Event::ChildStarted { .. }
             | Event::ChildActivity { .. }

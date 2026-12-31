@@ -118,6 +118,22 @@ pub enum EventKind {
         /// The tool that started, or none once a tool returned.
         tool: Option<String>,
     },
+    /// What a running command shows for the moment, without `seq`. It is a
+    /// preview: the finished output comes as `ToolOutput`.
+    ToolProgress {
+        call_id: String,
+        /// The last lines that say something, at most two and short.
+        lines: Vec<String>,
+        /// Whole seconds without output, once that is worth telling.
+        quiet: Option<u64>,
+    },
+    /// A command in the background has ended, without `seq`. The model reads it
+    /// with its next request.
+    TaskEnded {
+        /// What `task_output` calls it.
+        id: String,
+        how: How,
+    },
     Ended {
         why: String,
         answer: Option<String>,
@@ -288,7 +304,7 @@ impl Projector {
                         run.kinds.extend_from_slice(kinds)
                     }
                 }
-                Entry::Loop(Input::Allowed { id, rev }) => {
+                Entry::Loop(Input::Allowed { id, rev } | Input::Background { id, rev }) => {
                     if let Some(start) = run.started(items, *id, *rev) {
                         emit(start);
                     }

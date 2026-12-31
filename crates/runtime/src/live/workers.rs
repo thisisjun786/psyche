@@ -2,7 +2,7 @@
 use psys_outlets::store::StoreError;
 use psys_record::{
     Begun, Session, Store,
-    tools::{Effect, Identity, LaunchError, Launched, Reopened, Tools},
+    tools::{Effect, Identity, LaunchError, Launched, Reopened, Running, Tools},
 };
 use psys_types::{Act, ActResult, Entry, Item, Json, RunId, SessionKey, events::Event};
 use std::{
@@ -134,7 +134,8 @@ impl Workers {
         begun: Begun,
         health: &crate::RunHealth,
         stop: &psys_types::Cancel,
-    ) -> Result<(), LaunchError> {
+        preview: Option<super::progress::Preview>,
+    ) -> Result<Option<(Launched, Box<dyn Running>)>, LaunchError> {
         let act = begun.call().act;
         let launch = session
             .launch_with_stop(&Gated(&*self.tools, health), begun, stop)
@@ -143,14 +144,25 @@ impl Workers {
             self.uncertain.push(receipt.identity.clone());
         }
         let (receipt, mut worker) = launch?;
+        if worker.background() {
+            return Ok(Some((receipt, worker)));
+        }
         // Dropping the sender on a driver error also requests a stop. The
         // detached task still owns the handle and can finish the cleanup.
         let (stop, cancelled) = oneshot::channel();
+        let printed = worker.output();
         let task = tokio::spawn(async move {
+            let show = async {
+                match (preview, printed) {
+                    (Some(preview), Some(printed)) => preview.follow(printed).await,
+                    _ => pending().await,
+                }
+            };
             tokio::select! {
                 biased;
                 _ = cancelled => worker.stop().await.into_result(),
                 result = worker.finish() => result,
+                () = show => ActResult::Unknown,
             }
         });
         self.queue.push_back(Worker {
@@ -159,6 +171,42 @@ impl Workers {
             stop: Some(stop),
             task,
         });
+        Ok(None)
+    }
+
+    /// Answer a call that starts no worker, in its turn. A cut ends the wait.
+    pub(super) fn enqueue(
+        &mut self,
+        act: Act,
+        answer: impl Future<Output = ActResult> + Send + 'static,
+    ) {
+        let (stop, cancelled) = oneshot::channel::<()>();
+        let task = tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                result = answer => result,
+                _ = cancelled => ActResult::Interrupted,
+            }
+        });
+        self.queue.push_back(Worker {
+            act,
+            identity: None,
+            stop: Some(stop),
+            task,
+        });
+    }
+
+    /// A background command ended without proof. Look for what is left of it,
+    /// and hold back outward acts until it has gone.
+    pub(super) async fn account(
+        &mut self,
+        session: &mut Session<super::Journal>,
+        index: usize,
+        receipt: &Launched,
+    ) -> Result<(), super::Error> {
+        if !stop_survivor(&*self.tools, &receipt.identity).await {
+            self.watch(session, index, receipt.clone()).await?;
+        }
         Ok(())
     }
 
@@ -334,10 +382,13 @@ pub(super) async fn settle(
         .as_deref_mut()
         .map_or(&mut fresh, |workers| &mut workers.launches);
     let (open, watched) = launches.unconfirmed(session)?;
+    let background = launches.background.clone();
     for (index, receipt) in open {
         let after = |seq: &u64| *seq > index as u64;
         let tracked = watched.contains(&index);
+        let beside = background.contains(&index);
         if !tracked
+            && !beside
             && (gone.get(&receipt.run).is_some_and(after)
                 || finished.get(&(receipt.run, receipt.act)).is_some_and(after))
         {
@@ -348,6 +399,22 @@ pub(super) async fn settle(
             .ok_or(super::Error::Invalid("missing recovery adapter"))?;
         let tools = &*worker.tools;
         reconciled = true;
+        if beside {
+            // Its call was answered long ago, so nothing else will tell that
+            // the command did not outlive the previous host.
+            let (gone, text) = stop_with_output(tools, &receipt.identity).await;
+            if !gone && !tracked {
+                worker.watch(session, index, receipt.clone()).await?;
+            } else if !gone {
+                worker.descendants.push(receipt.clone());
+            }
+            let mark = super::tasks::end_mark(index, psys_types::How::Unknown, &text);
+            session.note(&mark).await?;
+            if !gone {
+                left.push(receipt);
+            }
+            continue;
+        }
         let interrupted = interrupting && receipt.run == session.run();
         if interrupted {
             let (gone, text) = stop_with_output(tools, &receipt.identity).await;
@@ -451,6 +518,8 @@ struct LaunchIndex {
     open: Vec<usize>,
     // Journal indexes of launches with a survivor mark.
     watched: HashSet<usize>,
+    // Journal indexes of commands answered with a handle that have no end yet.
+    background: HashSet<usize>,
     // An unreadable survivor mark damages recovery, but not a lookup by act.
     bad_mark: Option<u64>,
 }
@@ -550,18 +619,37 @@ impl LaunchIndex {
             Some("workers gone") => {
                 self.open.clear();
                 self.watched.clear();
+                self.background.clear();
             }
             Some("parked") => {
                 let Self {
-                    all, open, watched, ..
+                    all,
+                    open,
+                    watched,
+                    background,
+                    ..
                 } = self;
                 open.retain(|at| {
                     let (launch, receipt) = &all[*at];
-                    watched.contains(launch) || entry["run"] != receipt.run.0
+                    watched.contains(launch)
+                        || background.contains(launch)
+                        || entry["run"] != receipt.run.0
                 });
             }
             Some(note) => {
-                if let Some(launch) = note.strip_prefix("survivor ") {
+                if let Some(launch) = note.strip_prefix("background ") {
+                    // Older hosts let anybody write a note.
+                    if let Ok(launch) = launch.parse() {
+                        self.background.insert(launch);
+                    }
+                } else if let Some(end) = note.strip_prefix("background-end ") {
+                    let launch = end.split(' ').next().and_then(|n| n.parse().ok());
+                    if let Some(launch) = launch.filter(|n| self.background.remove(n))
+                        && !self.watched.contains(&launch)
+                    {
+                        self.open.retain(|at| self.all[*at].0 != launch);
+                    }
+                } else if let Some(launch) = note.strip_prefix("survivor ") {
                     match launch.parse() {
                         Ok(launch) => {
                             self.watched.insert(launch);

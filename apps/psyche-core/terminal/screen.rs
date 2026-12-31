@@ -296,6 +296,10 @@ impl Screen {
         let mut line = pulse(s.now);
         line.push(Ink::Text, &doing);
         line.push(Ink::Muted, &format!(" \u{b7} {}", work.elapsed(s.now)));
+        if let Some((ink, detail)) = work.detail(s.now) {
+            line.push(Ink::Muted, " \u{b7} ");
+            line.push(ink, &detail);
+        }
         Some(line.clip(cols))
     }
 

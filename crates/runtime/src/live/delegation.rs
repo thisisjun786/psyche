@@ -207,10 +207,12 @@ impl Driver {
         }
         // The queued Spawn cannot run until both the start and reducer input
         // have synced. Verify the actual receipt against the pre-write book.
+        let (id, rev) = (act.id, act.rev);
         self.transition(
-            Input::Allowed {
-                id: act.id,
-                rev: act.rev,
+            if task.background == Some(true) {
+                Input::Background { id, rev }
+            } else {
+                Input::Allowed { id, rev }
             },
             vec![Entry::ChildStarted(start.clone())],
         )

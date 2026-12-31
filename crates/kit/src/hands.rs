@@ -25,6 +25,7 @@ pub fn access(full: bool) -> Access {
 pub fn tools(access: Access) -> Vec<psys_types::Tool> {
     let mut tools = psys_tools::tools_for(access);
     tools.push(psys_runtime::delegate_tool());
+    tools.extend(psys_runtime::task_tools());
     tools
 }
 
@@ -44,7 +45,8 @@ pub fn workspace_tools() -> Vec<psys_types::Tool> {
     tools
 }
 
-/// Use the same read set as the worker when recording model proposals.
+/// Use the same read set as the worker when recording model proposals. Ending
+/// the session's own background work counts as a read, so plan mode allows it.
 #[must_use]
 pub fn classify(name: &str) -> Kind {
     if name == "delegate" {
@@ -52,7 +54,11 @@ pub fn classify(name: &str) -> Kind {
     } else if catalog::is_read(name)
         || matches!(
             name,
-            crate::contexts::OPEN | crate::status::STATUS | crate::work_list::LIST
+            crate::contexts::OPEN
+                | crate::status::STATUS
+                | crate::work_list::LIST
+                | psys_runtime::TASK_OUTPUT
+                | psys_runtime::TASK_STOP
         )
     {
         Kind::Read

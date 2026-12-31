@@ -1,6 +1,7 @@
 //! Session tools. Parsing arguments does not authorize execution.
 pub mod catalog;
 mod hands;
+mod idle;
 mod kept;
 pub mod output;
 mod process;

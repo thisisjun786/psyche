@@ -617,11 +617,30 @@ pub enum Event {
         call: String,
         tool: String,
     },
+    /// A look at a command that still runs. It is not stored.
+    ToolProgress {
+        run: String,
+        call: String,
+        /// The last lines it printed, at most two and short.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lines: Vec<String>,
+        /// Whole seconds without output, once that is worth telling.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        quiet: Option<u64>,
+    },
     ToolEnded {
         seq: u64,
         run: String,
         call: String,
         tool: String,
+        #[serde(with = "OutcomeJson")]
+        outcome: Outcome,
+    },
+    /// A command in the background has ended, also between runs. It is not
+    /// stored.
+    TaskEnded {
+        /// What the model calls it.
+        task: String,
         #[serde(with = "OutcomeJson")]
         outcome: Outcome,
     },

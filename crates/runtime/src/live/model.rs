@@ -148,6 +148,7 @@ impl Driver {
         if self.stop.token.is_cancelled() {
             return Ok(());
         }
+        entries.extend(self.task_notes()?);
         self.transition(Input::Ready { attempt }, entries).await
     }
     pub(super) async fn send(&mut self, attempt: u64) -> Result<(), Error> {

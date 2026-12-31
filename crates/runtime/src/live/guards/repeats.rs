@@ -166,7 +166,7 @@ impl Call<'_> {
 
     /// `sleep 60; gh pr checks` waits on purpose.
     fn waits(&self) -> bool {
-        words(self.args).any(|word| word == "sleep")
+        self.tool == crate::live::tasks::OUTPUT || words(self.args).any(|word| word == "sleep")
     }
 }
 
@@ -213,19 +213,25 @@ const ERRORS: &[&str] = &[
 /// it: numbers, identifiers and paths of temporary files. Other paths stay,
 /// since missing one file is not the same problem as missing another.
 fn signature(text: &str) -> BTreeSet<String> {
-    tail(text)
-        .lines()
-        .filter(|line| {
-            let line = line.to_lowercase();
-            // The worker adds this to every failed command.
-            !line.trim_start().starts_with("[exit status:")
-                && ERRORS.iter().any(|word| line.contains(word))
-        })
-        .map(|line| {
-            let words: Vec<_> = line.split_whitespace().map(stable).collect();
-            words.join(" ")
-        })
-        .collect()
+    let one = |line: &str| {
+        let words: Vec<_> = line.split_whitespace().map(stable).collect();
+        words.join(" ")
+    };
+    // The worker adds an exit status to every failed command.
+    let mut lines = tail(text).lines().filter(|line| {
+        let line = line.trim_start();
+        !line.is_empty() && !line.starts_with("[exit status:")
+    });
+    let named = |line: &&str| {
+        let line = line.to_lowercase();
+        ERRORS.iter().any(|word| line.contains(word))
+    };
+    let named: BTreeSet<_> = lines.clone().filter(named).map(one).collect();
+    if named.is_empty() {
+        // A crash often ends with words of its own.
+        return lines.next_back().map(one).into_iter().collect();
+    }
+    named
 }
 
 /// One word of an error without its volatile part.
@@ -447,6 +453,28 @@ mod tests {
             sh("c", Failed, "error: cannot open '/tmp/tmp.0zz/y.sock'"),
         ];
         assert_eq!(seen(&temp), Some(Repeat::SameError));
+    }
+
+    #[test]
+    fn a_crash_without_a_known_word_is_still_one_error() {
+        let calls = [
+            sh(
+                "a",
+                Failed,
+                "up in 7 ms\nSegmentation fault (core dumped)\n[exit status: 139]",
+            ),
+            sh(
+                "b",
+                Failed,
+                "up in 12 ms\nSegmentation fault (core dumped)\n[exit status: 139]",
+            ),
+            sh(
+                "c",
+                Failed,
+                "Segmentation fault (core dumped)\n[exit status: 139]",
+            ),
+        ];
+        assert_eq!(seen(&calls), Some(Repeat::SameError));
     }
 
     #[test]

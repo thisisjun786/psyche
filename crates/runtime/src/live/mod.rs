@@ -18,13 +18,16 @@ pub use forget::{SessionSeat, forget_message};
 use journal::Journal;
 mod model;
 mod opening;
+mod progress;
 mod publication;
 use psys_record::publication::Publication;
 mod replay;
 mod rest;
 mod risk;
 mod stream;
+mod tasks;
 pub(crate) use stream::visible;
+pub use tasks::{OUTPUT as TASK_OUTPUT, STOP as TASK_STOP, task_tools};
 mod workers;
 use crate::host::{dispatch::Dispatcher, private::PrivateHost};
 use crate::{Module, RunHealth};
@@ -398,7 +401,7 @@ const PREVIEWS: usize = 1024;
 #[derive(Default)]
 struct Log {
     next: u64,
-    /// Everything except text previews. Positions are stable.
+    /// Everything except previews. Positions are stable.
     kept: Vec<(u64, Event)>,
     previews: VecDeque<(u64, Event)>,
     readers_made: u64,
@@ -409,7 +412,14 @@ impl Log {
     fn push(&mut self, event: Event) {
         let id = self.next;
         self.next += 1;
-        if event.seq.is_none() && matches!(event.kind, EventKind::Text(_)) {
+        let passing = matches!(
+            event.kind,
+            EventKind::Text(_)
+                | EventKind::ToolProgress { .. }
+                | EventKind::ChildActivity { .. }
+                | EventKind::TaskEnded { .. }
+        );
+        if event.seq.is_none() && passing {
             if self.previews.len() == PREVIEWS {
                 self.previews.pop_front();
             }

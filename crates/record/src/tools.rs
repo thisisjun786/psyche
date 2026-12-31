@@ -7,6 +7,9 @@ use psys_outlets::{BoxFuture, store::StoreError};
 use psys_types::{ActResult, Cancel, Entry, RunId, SessionKey};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Identity {
@@ -87,7 +90,120 @@ impl Stopped {
     }
 }
 
+/// What a running call has printed so far. The adapter writes it while the
+/// host reads it. Only the end is kept, so a flood never grows it.
+#[derive(Clone, Debug)]
+pub struct Output(Arc<Mutex<Printed>>);
+
+#[derive(Debug)]
+struct Printed {
+    tail: VecDeque<u8>,
+    total: u64,
+    since: Instant,
+}
+
+impl Default for Output {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(Printed {
+            tail: VecDeque::new(),
+            total: 0,
+            since: Instant::now(),
+        })))
+    }
+}
+
+impl Output {
+    /// The most bytes kept.
+    pub const KEPT: usize = 64 * 1024;
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Printed> {
+        // Every update leaves the buffer whole, even after a panic elsewhere.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The command starts now. Time spent waiting for permission is not quiet.
+    pub fn start(&self) {
+        self.lock().since = Instant::now();
+    }
+
+    pub fn push(&self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        let mut printed = self.lock();
+        printed.total += bytes.len() as u64;
+        printed.since = Instant::now();
+        let new = &bytes[bytes.len().saturating_sub(Self::KEPT)..];
+        let excess = (printed.tail.len() + new.len()).saturating_sub(Self::KEPT);
+        printed.tail.drain(..excess);
+        printed.tail.extend(new);
+    }
+
+    /// Every byte printed, including those no longer kept.
+    #[must_use]
+    pub fn total(&self) -> u64 {
+        self.lock().total
+    }
+
+    /// How long nothing has been printed.
+    #[must_use]
+    pub fn quiet(&self) -> Duration {
+        self.lock().since.elapsed()
+    }
+
+    /// At most the last `limit` bytes as text. A character cut in half at
+    /// either end is left out.
+    #[must_use]
+    pub fn text(&self, limit: usize) -> String {
+        let (bytes, cut): (Vec<u8>, _) = {
+            let printed = self.lock();
+            let from = printed.tail.len().saturating_sub(limit);
+            let kept = printed.tail.len() - from;
+            let cut = kept as u64 != printed.total;
+            (printed.tail.range(from..).copied().collect(), cut)
+        };
+        let start = if cut {
+            let inside = |b: &&u8| **b & 0xc0 == 0x80;
+            bytes.iter().take(3).take_while(inside).count()
+        } else {
+            0
+        };
+        let mut bytes = &bytes[start..];
+        if let Err(error) = std::str::from_utf8(bytes)
+            && error.error_len().is_none()
+        {
+            bytes = &bytes[..error.valid_up_to()];
+        } else if let Some(at) = split_end(bytes) {
+            bytes = &bytes[..at];
+        }
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
+/// Where a character starts that the last bytes do not finish.
+fn split_end(bytes: &[u8]) -> Option<usize> {
+    (1..=bytes.len().min(3)).find_map(|back| {
+        let at = bytes.len() - back;
+        let width = match bytes[at] {
+            0xc2..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf4 => 4,
+            _ => return None,
+        };
+        (width > back).then_some(at)
+    })
+}
+
 pub trait Running: Send {
+    /// What the call prints while it runs, if the adapter can tell.
+    fn output(&self) -> Option<Output> {
+        None
+    }
+    /// Whether the call asked to continue beside the conversation. The host
+    /// then answers it at once with a handle.
+    fn background(&self) -> bool {
+        false
+    }
     /// Cancellation must leave the handle usable for stop. Report Unknown
     /// when the result for the model could not be established.
     fn finish(&mut self) -> BoxFuture<'_, ActResult>;
@@ -292,7 +408,33 @@ mod tests {
     use psys_outlets::store::{Opened, Writer};
     use psys_permission::{Decision, Gate, Rules};
     use psys_types::{Act, Call, Json, Kind, Owner};
-    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn output_keeps_a_bounded_end_and_whole_characters() {
+        let output = Output::default();
+        output.push("한글".as_bytes());
+        assert_eq!(output.text(usize::MAX), "한글");
+        // Four bytes back is the middle of the first character.
+        assert_eq!(output.text(4), "글");
+        output.push(&"é".as_bytes()[..1]);
+        assert_eq!(output.text(usize::MAX), "한글");
+        output.push(&"é".as_bytes()[1..]);
+        assert_eq!(output.text(usize::MAX), "한글é");
+        output.push(&[0xff, b'a']);
+        assert_eq!(output.text(2), "\u{fffd}a");
+        output.push(&[0xff, 0xe2, 0x82]);
+        assert!(output.text(usize::MAX).ends_with("a\u{fffd}"));
+
+        for _ in 0..40 {
+            output.push(&[b'x'; 5_000]);
+        }
+        output.push(&[b'y'; Output::KEPT * 2]);
+        assert_eq!(output.text(usize::MAX), "y".repeat(Output::KEPT));
+        assert_eq!(output.lock().tail.len(), Output::KEPT);
+        assert!(output.total() > 300_000);
+        output.push(b"");
+        assert_eq!(output.text(3), "yyy");
+    }
 
     const ID: Identity = Identity {
         pid: 42,

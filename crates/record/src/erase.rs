@@ -301,6 +301,7 @@ impl Copies {
                 })
             || [
                 "survivor ",
+                "background ",
                 "take-back ",
                 "world failures ",
                 "memory failures ",
@@ -313,16 +314,16 @@ impl Copies {
         {
             return;
         }
-        if let Some((id, output)) = note
-            .strip_prefix("cut-output ")
-            .and_then(|s| s.split_once(' '))
-            && id.parse::<u64>().is_ok()
-        {
-            let mut text = output.to_owned();
-            if self.redact(&mut text) {
-                *note = format!("cut-output {id} {text}");
+        for kind in ["cut-output ", "background-end "] {
+            if let Some((id, output)) = note.strip_prefix(kind).and_then(|s| s.split_once(' '))
+                && id.parse::<u64>().is_ok()
+            {
+                let mut text = output.to_owned();
+                if self.redact(&mut text) {
+                    *note = format!("{kind}{id} {text}");
+                }
+                return;
             }
-            return;
         }
         self.redact(note);
     }
@@ -666,6 +667,8 @@ mod tests {
             ("requires Acme", true),
             ("world failures 2", true),
             ("engine Acme failures 2", true),
+            ("background 7", true),
+            ("background noise", false),
             ("requires a second look", false),
             ("engine Acme failures were frequent", false),
         ] {

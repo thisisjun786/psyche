@@ -79,7 +79,12 @@ impl Gateway {
                         length = Some(v.trim().parse::<usize>().unwrap());
                     }
                 }
-                let mut bytes = vec![0; length.unwrap()];
+                // A connection that closes without a request, such as one meant
+                // for an earlier server on this port, is no request.
+                let Some(length) = length else {
+                    continue;
+                };
+                let mut bytes = vec![0; length];
                 input.read_exact(&mut bytes).unwrap();
                 let request: Value = serde_json::from_slice(&bytes).unwrap();
                 // A previous session's private Moirai job can race this conversation.

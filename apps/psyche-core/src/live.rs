@@ -157,7 +157,7 @@ impl PeerPolicy {
     }
 }
 
-/// Register a memory engine whose notes leave out the rules that the person
+/// Register Atropos so that its notes leave out the rules that the person
 /// withdrew, also in another process a moment ago.
 fn recalls<M, H>(
     plugs: &mut psys_outlets::outlets::Plugs,

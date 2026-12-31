@@ -805,7 +805,7 @@
         576
       ],
       "proof": {
-        "commit": "65b0d060425895a111350936283412e124f07be1",
+        "commit": "70e974b24b523731e97e603976ec7a00a0d1a897",
         "checked_at": "2027-01-01",
         "evidence": "Workspace: 4137 of 4137 passed. 39 fleet, 3 command, 5 PostgreSQL and 1 second-core tests cover every done_when line."
       }

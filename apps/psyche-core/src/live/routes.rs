@@ -7,10 +7,11 @@ use crate::{
     calls::{self, Endpoint, Plan},
     subscription, windows,
 };
-use psys_model::{Connection, Gateway, Provider};
+use psys_model::{Gateway, Provider};
 use psys_outlets::thinking::EFFORTS;
 use psys_runtime::{WorkerModel, WorkerSpec};
 use psys_types::{ChildRoute, Format, Opening};
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     sync::{Mutex, PoisonError},
@@ -58,20 +59,20 @@ impl Lane {
     }
 }
 
-/// The name of the key's variable tells connections apart without an address.
+/// Journals record this name, so it must never lead to another provider later.
+/// A key's own name can serve several addresses. A short code of the address
+/// tells them apart, also after a change of settings, and does not reveal it.
 fn label(endpoint: Option<&Endpoint>) -> String {
     match endpoint {
         None => "gateway".into(),
         Some(Endpoint::Subscription(subscription)) => subscription.provider.name().into(),
-        Some(Endpoint::Http(Connection { account, .. })) => {
+        Some(Endpoint::Http(connection)) => {
+            let account = &connection.account;
             let name = account.strip_prefix(calls::KEY_PREFIX).unwrap_or(account);
-            let name = name.to_lowercase();
-            // Children recorded a subscription under this name. A key added
-            // later must not take it over.
-            match Provider::parse(&name) {
-                Some(_) => name + "-key",
-                None => name,
-            }
+            let place = format!("{} {}", connection.protocol.name(), connection.url);
+            let code = &Sha256::digest(place.as_bytes())[..3];
+            let code: String = code.iter().map(|byte| format!("{byte:02x}")).collect();
+            format!("{}-{code}", name.to_lowercase())
         }
     }
 }
@@ -85,7 +86,7 @@ fn lanes(plan: &Plan, lookup: &Lookup) -> Vec<Lane> {
     let mut find = |endpoint: &Option<Endpoint>| {
         let known = lanes.iter().position(|lane| lane.endpoint == *endpoint);
         known.unwrap_or_else(|| {
-            // Two connections can carry the same label.
+            // Two keys with the same label can serve one address.
             let label = label(endpoint.as_ref());
             let taken = |name: &str| lanes.iter().any(|lane| lane.name == name);
             let name = std::iter::once(label.clone())

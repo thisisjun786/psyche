@@ -819,7 +819,8 @@ review to `claude-opus-5-6`. A new session lists its choices in the description
 of `delegate` and keeps that list. Psyche reads only settings and local
 sign-in files for it and asks no provider. `connection/model`, such as
 `claude/claude-opus-5-6`, picks one of several connections that have the same
-model. All children count in the usage of the conversation.
+model. The name of a key's connection ends in a short code for its address, so a
+child never goes on at another address. All children count in the usage of the conversation.
 
 If a model is unknown, signed out, at its limit or does not take the requested
 effort, the child runs on the parent's model. The result then says what was

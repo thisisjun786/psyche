@@ -42,6 +42,13 @@ fn about(request: &Value) -> String {
     delegate.unwrap()["description"].as_str().unwrap().into()
 }
 
+/// What the list calls the other connection.
+fn other(about: &str) -> &str {
+    let name = about.lines().last().unwrap().strip_suffix(": far").unwrap();
+    assert!(name.starts_with("other-"), "{name}");
+    name
+}
+
 fn events(output: &std::process::Output) -> Vec<Value> {
     let text = std::str::from_utf8(&output.stdout).unwrap();
     text.lines()
@@ -59,11 +66,15 @@ fn a_child_runs_and_goes_on_with_another_provider_on_the_same_budget() {
             asked += 1;
             let text = String::from_utf8_lossy(bytes);
             Some(match asked {
-                1 => call(
-                    mine,
-                    "delegate",
-                    json!({"name":"scout","task":"Look around","tools":["read"],"model":"other/far","effort":"high"}),
-                ),
+                1 => {
+                    let request: Value = serde_json::from_slice(bytes).unwrap();
+                    let model = format!("{}/far", other(&about(&request)));
+                    call(
+                        mine,
+                        "delegate",
+                        json!({"name":"scout","task":"Look around","tools":["read"],"model":model,"effort":"high"}),
+                    )
+                }
                 3 => {
                     let rest = text.split_once("[child session: ").unwrap().1;
                     let child = rest.split_once(']').unwrap().0;
@@ -107,10 +118,9 @@ fn a_child_runs_and_goes_on_with_another_provider_on_the_same_budget() {
 
     // The choices stand in the tool and never change within a session.
     let text = about(&parents[0]);
+    let list = "\nModels here: near. On other connections, as model or connection/model:\n";
     assert!(
-        text.ends_with(
-            "\nModels here: near. On other connections, as model or connection/model:\nother: far"
-        ),
+        text.ends_with(&format!("{list}{}: far", other(&text))),
         "{text}"
     );
     assert!(parents.iter().all(|request| about(request) == text));

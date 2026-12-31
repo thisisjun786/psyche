@@ -123,7 +123,7 @@ fn the_catalog_lists_only_what_works_and_always_reads_the_same() {
     let expected = "\nModels here: near, small. On other connections, as model or connection/model:\
         \nantigravity: claude-opus-5-5, claude-sonnet-5-5, gemini-4-carbon, gemini-4-hydrogen, gemini-4-neon, gemini-helium\
         \nclaude: claude-fable-5-2, claude-haiku-5-5, claude-opus-5-6, claude-sonnet-5-6\
-        \nfar: claude-opus-5-6, vendor/slash\
+        \nfar-e5707b: claude-opus-5-6, vendor/slash\
         \ngrok: grok-4.5, grok-4.6";
     for _ in 0..3 {
         assert_eq!(text(&*all), expected);
@@ -168,7 +168,7 @@ fn a_hint_reaches_one_connection_or_says_why_not() {
         // The configured connection comes before the subscription.
         (
             (Some("claude-opus-5-6"), Some("low")),
-            (Some("far"), "claude-opus-5-6", "low", far),
+            (Some("far-e5707b"), "claude-opus-5-6", "low", far),
         ),
         (
             (Some("claude/claude-opus-5-6"), Some("low")),
@@ -176,11 +176,11 @@ fn a_hint_reaches_one_connection_or_says_why_not() {
         ),
         (
             (Some("vendor/slash"), None),
-            (Some("far"), "vendor/slash", "none", far),
+            (Some("far-e5707b"), "vendor/slash", "none", far),
         ),
         (
-            (Some("far/vendor/slash"), None),
-            (Some("far"), "vendor/slash", "none", far),
+            (Some("far-e5707b/vendor/slash"), None),
+            (Some("far-e5707b"), "vendor/slash", "none", far),
         ),
         // An older model is not in the list and still works by name.
         (
@@ -198,8 +198,8 @@ fn a_hint_reaches_one_connection_or_says_why_not() {
         ),
         // Off is no setting of this model there, so the provider decides.
         (
-            (Some("far/claude-opus-5-6"), None),
-            (Some("far"), "claude-opus-5-6", "", far),
+            (Some("far-e5707b/claude-opus-5-6"), None),
+            (Some("far-e5707b"), "claude-opus-5-6", "", far),
         ),
     ] {
         let (name, model_name, level, format) = expected;
@@ -220,7 +220,7 @@ fn a_hint_reaches_one_connection_or_says_why_not() {
         (Some("grok-4.6"), None, "provider not signed in"),
         (Some("gpt-6.2-sol"), None, "provider not signed in"),
         (Some("claude-sonnet-5-6"), Some("ultra"), BAD_EFFORT),
-        (Some("far/claude-opus-5-6"), Some("none"), BAD_EFFORT),
+        (Some("far-e5707b/claude-opus-5-6"), Some("none"), BAD_EFFORT),
         (None, Some("ultra"), BAD_EFFORT),
         (Some("gemini-4-carbon"), Some("xhigh"), BAD_EFFORT),
     ] {
@@ -260,20 +260,51 @@ fn a_connection_opens_once_and_only_under_its_recorded_name() {
     assert_eq!(connect(&route), Some("provider not signed in"));
 }
 
+/// Two addresses that share one key.
+fn shared_key(home: &Path, kinds: &[(&str, &str)]) -> Box<Lookup> {
+    let endpoint = |url: &str| json!({"url":url,"wire_format":"anthropic-messages","api_key_env":"PSYCHE_KEY_CLAUDE"});
+    let table: HashMap<_, _> = kinds
+        .iter()
+        .map(|(kind, url)| (*kind, json!({"model":"far","endpoint":endpoint(url)})))
+        .collect();
+    let key = ("PSYCHE_KEY_CLAUDE", "far-key-marker".into());
+    lookup(
+        home,
+        &[("PSYCHE_CALL_KINDS", json!(table).to_string()), key],
+    )
+}
+
 #[test]
-fn a_key_never_takes_the_name_of_a_subscription() {
+fn a_recorded_name_never_leads_to_another_address() {
     let home = tempfile::tempdir().unwrap();
-    let endpoint = json!({"url":"https://far.invalid","wire_format":"anthropic-messages","api_key_env":"PSYCHE_KEY_CLAUDE"});
-    let table = json!({"extract":{"model":"far","endpoint":endpoint}});
-    let lookup = lookup(
-        home.path(),
-        &[
-            ("PSYCHE_CALL_KINDS", table.to_string()),
-            ("PSYCHE_KEY_CLAUDE", "far-key-marker".into()),
-        ],
-    );
-    let lanes = lanes(&plan(&*lookup), &*lookup);
-    let named = |name: &str| lanes.iter().find(|lane| lane.name == name).unwrap();
-    assert!(named("claude-key").models.contains("far"));
-    assert_eq!(named("claude").provider(), Some(Provider::Claude));
+    let (one, two) = ("https://one.invalid", "https://two.invalid");
+    let names = |kinds: &[(&str, &str)]| -> Vec<String> {
+        let lookup = shared_key(home.path(), kinds);
+        let lanes = lanes(&plan(&*lookup), &*lookup).into_iter();
+        let keyed = lanes.filter(|lane| matches!(lane.endpoint, Some(Endpoint::Http(_))));
+        keyed.map(|lane| lane.name).collect()
+    };
+    let both = names(&[("extract", one), ("organize", two)]);
+    assert_eq!(both.len(), 2);
+    assert_ne!(both[0], both[1]);
+    assert_eq!(names(&[("extract", one)]), both[..1]);
+    assert_eq!(names(&[("extract", two)]), both[1..]);
+    // A subscription keeps its own name, whatever a key is called.
+    assert!(both.iter().all(|name| Provider::parse(name).is_none()));
+
+    let lookup = shared_key(home.path(), &[("extract", two)]);
+    let plan = plan(&*lookup);
+    let mut route = ChildRoute {
+        format: Format::Messages,
+        model: "far".into(),
+        effort: String::new(),
+        thinking: None,
+        connection: Some(both[0].clone()),
+        fallback: None,
+    };
+    let routes = routes(lookup);
+    let connect = |route: &ChildRoute| routes.connect(&plan, &Connections::none(), route).err();
+    assert_eq!(connect(&route), Some(NO_CONNECTION));
+    route.connection = Some(both[1].clone());
+    assert_eq!(connect(&route), None);
 }

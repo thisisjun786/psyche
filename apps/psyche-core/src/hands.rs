@@ -36,9 +36,13 @@ pub(crate) fn tools(access: Access) -> Vec<Tool> {
     tools
 }
 
-/// The list of open work and the person's sign-ins.
-fn own() -> [Tool; 2] {
-    [psys_kit::work_list::tool(), psys_kit::provider_auth::tool()]
+/// The list of open work, the originals behind a summary and the person's sign-ins.
+fn own() -> [Tool; 3] {
+    [
+        psys_kit::work_list::tool(),
+        psys_kit::look_back::tool(),
+        psys_kit::provider_auth::tool(),
+    ]
 }
 
 impl Reach {

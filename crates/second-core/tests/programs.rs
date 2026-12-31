@@ -74,7 +74,9 @@ const PROGRAM: &str = r#"
     const pages = tools.parallel(logs.map(path => ({tool: "read", args: {path}})));
     const deep = pages.filter(page => page.ok && page.text.includes("deep")).map(page => page.text);
     const kept = tools.call("write", {path: "deep", content: deep.join()});
-    return "Found: " + deep.join() + (kept.ok ? "" : ". Not kept.");
+    // It reads a conversation, and this program has one of its own.
+    const back = tools.call("look_back", {query: "water"});
+    return "Found: " + deep.join() + (kept.ok ? "" : ". Not kept.") + (back.ok ? " Looked back." : "");
 "#;
 
 struct Reply(std::vec::IntoIter<Piece>);
@@ -166,6 +168,7 @@ fn a_program_filters_the_products_files_without_new_permission() {
     let offered = |chat: &str| chat.contains(r#""name":"run_code","description""#);
     for chat in chats.iter() {
         assert_eq!(offered(chat), on(), "{chat}");
+        assert!(chat.contains(r#""name":"look_back","description""#));
     }
     // Writing needs the person here, and a program cannot ask.
     let reads = if on() { 12 } else { 0 };
@@ -173,6 +176,8 @@ fn a_program_filters_the_products_files_without_new_permission() {
     let found = chats[1].contains("Found: log7 deep water. Not kept.");
     assert_eq!(found, on(), "{}", chats[1]);
     assert!(!chats[1].contains("shallow"), "{}", chats[1]);
+    // The arguments of the call hold the words once.
+    assert!(!chats[1].contains("Not kept. Looked back."), "{}", chats[1]);
 }
 
 /// The example is the first program a model imitates, so it has to work.

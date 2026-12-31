@@ -76,6 +76,7 @@ fn phrase(tool: &str, about: Option<&str>) -> String {
         ("work_list", _) => "Tracking the work".into(),
         ("task_output", _) => "Checking background work".into(),
         ("task_stop", _) => "Stopping background work".into(),
+        ("look_back", _) => "Looking back".into(),
         ("provider_auth", _) => "Looking after sign-ins".into(),
         _ => format!("Using {tool}"),
     };

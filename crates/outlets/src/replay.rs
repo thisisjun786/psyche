@@ -158,6 +158,35 @@ fn unsigned(blocks: &[Block]) -> Vec<Block> {
     kept.cloned().collect()
 }
 
+/// Where the words that this source names entered the conversation. A line of
+/// another session that a note cites can have the same number.
+fn placement(key: &SessionKey, before: &[Item], source: &SourceRef) -> Option<u64> {
+    let (line, _) = source.id.strip_prefix("line/")?.rsplit_once('/')?;
+    let (session, seq) = line.rsplit_once('/')?;
+    let at = before
+        .binary_search_by_key(&seq.parse().ok()?, |item| item.seq)
+        .ok()?;
+    let Entry::Words(words) = &before[at].event else {
+        return None;
+    };
+    // A fork names an earlier line by the session it was copied from. The caller
+    // has already replaced the words if they are the ones withdrawn.
+    let own = words.text == output::WITHDRAWN
+        || serde_json::from_str::<serde_json::Value>(session)
+            .is_ok_and(|session| session["name"] == key.name.as_str());
+    let cited = || {
+        before
+            .iter()
+            .any(|item| matches!(&item.event, Entry::Note(_, note) if note.from.contains(source)))
+    };
+    if !own && cited() {
+        return None;
+    }
+    before[at..].iter().find_map(|item| {
+        matches!(item.event, Entry::Placed(id) if id == words.id).then_some(item.seq)
+    })
+}
+
 fn complete(answer: &Answer) -> bool {
     matches!(answer.end, Some(Stop::Done | Stop::Calls))
 }
@@ -171,6 +200,10 @@ fn retained(items: &[Item], summary: &Shortened) -> Result<HashSet<u64>, ModelEr
     let mut unknown = Vec::new();
     let mut questions = Vec::new();
     let mut groups = Vec::new();
+    // A provider can use a call ID again once its result is in. The number of
+    // the last group that has an ID tells which of its calls is meant.
+    let mut latest = HashMap::new();
+    let mut required = Vec::new();
     for item in items.iter().take_while(|item| item.seq <= summary.cut) {
         match &item.event {
             Entry::Answer { answer, .. } if complete(answer) => {
@@ -183,14 +216,15 @@ fn retained(items: &[Item], summary: &Shortened) -> Result<HashSet<u64>, ModelEr
                     })
                     .collect();
                 if !ids.is_empty() {
-                    calls.extend(ids.iter().copied());
-                    groups.push((ids, vec![item.seq]));
+                    latest.extend(ids.iter().map(|id| (*id, groups.len())));
+                    calls.extend(ids);
+                    groups.push(vec![item.seq]);
                 }
             }
             // A placeholder fills a wire slot, but the work is still open.
             Entry::Pending { id } => {
                 deferred.insert(id);
-                if let Some((_, entries)) = groups.last_mut() {
+                if let Some(entries) = groups.last_mut() {
                     entries.push(item.seq);
                 }
             }
@@ -199,7 +233,7 @@ fn retained(items: &[Item], summary: &Shortened) -> Result<HashSet<u64>, ModelEr
             | Entry::ChildSettled(ChildSettled { call_id: id, .. }) => {
                 calls.retain(|call| *call != id);
                 let late = deferred.remove(id);
-                if !late && let Some((_, entries)) = groups.last_mut() {
+                if !late && let Some(entries) = groups.last_mut() {
                     entries.push(item.seq);
                 }
                 if matches!(
@@ -216,12 +250,15 @@ fn retained(items: &[Item], summary: &Shortened) -> Result<HashSet<u64>, ModelEr
                     })
                 ) {
                     unknown.push(id);
+                    required.push(latest.get(id).copied());
                     if late {
                         keep.insert(item.seq);
                     }
                 }
             }
-            Entry::Question { id, call_id, .. } => questions.push((*id, call_id)),
+            Entry::Question { id, call_id, .. } => {
+                questions.push((*id, latest.get(call_id).copied()));
+            }
             Entry::QuestionClosed { id, .. } => questions.retain(|(q, _)| q != id),
             _ => {}
         }
@@ -238,22 +275,11 @@ fn retained(items: &[Item], summary: &Shortened) -> Result<HashSet<u64>, ModelEr
             "summary anchors disagree with outstanding work at cut",
         ));
     }
-    let mut required: HashSet<_> = calls
-        .into_iter()
-        .chain(questions.into_iter().map(|(_, id)| id))
-        .chain(unknown)
-        .collect();
-    for (ids, entries) in groups {
-        let mut anchored = false;
-        for id in ids {
-            anchored |= required.remove(id);
-        }
-        if anchored {
-            keep.extend(entries);
-        }
-    }
-    if !required.is_empty() {
-        return Err(invalid("summary anchor has no recorded call"));
+    required.extend(calls.into_iter().map(|id| latest.get(id).copied()));
+    required.extend(questions.into_iter().map(|(_, group)| group));
+    for group in required {
+        let entries = group.ok_or_else(|| invalid("summary anchor has no recorded call"))?;
+        keep.extend(&groups[entries]);
     }
     Ok(keep)
 }
@@ -283,6 +309,7 @@ fn conversation(
     items: &[Item],
     tools: &[Tool],
     summary: Option<(&Shortened, usize)>,
+    display: &output::Display<'_>,
     fallen: &HashSet<&SourceRef>,
     changed: Option<u64>,
     edits: &[Edit],
@@ -295,12 +322,10 @@ fn conversation(
     let mut children = HashMap::new();
     let mut answering = false;
     let mut keep = HashSet::new();
-    let mut views = HashMap::new();
     if let Some((s, index)) = summary {
         if !s.valid_views(&items[..index], &[]) {
             return Err(invalid("invalid protected result view"));
         }
-        views.extend(s.views.iter().map(|(seq, range)| (*seq, range)));
         keep = retained(items, s)?;
         c.user.push(Block::Text(s.summary.clone()));
         for note in &s.notes {
@@ -308,6 +333,15 @@ fn conversation(
         }
         c.flush();
     }
+    // The sweep that empties a quoting result can come after this request.
+    let shown = |item, from: &[SourceRef]| {
+        if withdrawn(from, fallen) {
+            return Ok(output::WITHDRAWN.into());
+        }
+        display
+            .result(item)
+            .ok_or_else(|| invalid("invalid tool view"))
+    };
     for item in items {
         // Ready seals the input. A receipt may precede the answer, so it
         // cannot release outcomes that arrived while the model was working.
@@ -390,13 +424,8 @@ fn conversation(
                 let tool = deferred.remove(id).unwrap();
                 if include {
                     let message = match &item.event {
-                        Entry::LateTool {
-                            text, how, view, ..
-                        } => {
-                            let range = views.get(&item.seq).copied().unwrap_or(view);
-                            let shown = output::shown(text, view, range)
-                                .ok_or_else(|| invalid("invalid tool view"))?;
-                            format!("{tool} ({id}) {how:?}\n{shown}")
+                        Entry::LateTool { how, from, .. } => {
+                            format!("{tool} ({id}) {how:?}\n{}", shown(item, from)?)
                         }
                         Entry::ChildSettled(child) => {
                             let shown = settled(child, children.get(id.as_str()));
@@ -425,17 +454,9 @@ fn conversation(
                 if include {
                     let (text, error) = match &item.event {
                         Entry::Pending { .. } => (PENDING_RESULT.into(), false),
-                        Entry::ToolResult {
-                            text, how, view, ..
-                        } => (
-                            output::shown(
-                                text,
-                                view,
-                                views.get(&item.seq).copied().unwrap_or(view),
-                            )
-                            .ok_or_else(|| invalid("invalid tool view"))?,
-                            *how != How::Done,
-                        ),
+                        Entry::ToolResult { how, from, .. } => {
+                            (shown(item, from)?, *how != How::Done)
+                        }
                         Entry::ChildSettled(child) => {
                             let shown = settled(child, children.get(id.as_str()));
                             (shown.into(), child.how != ChildHow::Done)
@@ -581,10 +602,23 @@ pub fn replay(
                         .iter()
                         .find(|i| {
                             summary.is_none_or(|s| i.seq > s.cut)
-                                && matches!(&i.event, Entry::Note(_, n) if affected(&n.from))
+                                && match &i.event {
+                                    Entry::Note(_, n) => affected(&n.from),
+                                    Entry::ToolResult { from, .. }
+                                    | Entry::LateTool { from, .. } => affected(from),
+                                    _ => false,
+                                }
                         })
                         .map(|i| i.seq)
                 };
+                // The caller replaces the words themselves and reports that
+                // reset. Here only the signatures that covered them end.
+                if let Some(at) = placement(key, &rest[..index], source)
+                    && !front
+                    && summary.is_none_or(|s| at > s.cut)
+                {
+                    edits.push(Edit { at, by: item.seq });
+                }
                 if invalidated {
                     summary = None;
                 }
@@ -606,6 +640,7 @@ pub fn replay(
         rest,
         &open.tools,
         summary.map(|s| (s, summary_index)),
+        &output::Display::new(Some(open), summary),
         &fallen,
         changed,
         &edits,

@@ -60,6 +60,7 @@ fn oversized_tool_group_after_checkpoint_restart() {
                 how: How::Done,
                 view: 4..text.len(),
                 text: text.clone(),
+                from: vec![],
             },
         ),
         line(5, Entry::Note("next".into(), note("b"))),
@@ -73,6 +74,7 @@ fn oversized_tool_group_after_checkpoint_restart() {
                 notes: vec![],
                 anchors: Anchors::default(),
                 reason: "manual".into(),
+                marked: false,
             }),
         ),
         line(
@@ -205,6 +207,7 @@ fn protected_batch_survives_overflow_then_withdrawal() {
                 view: 0..text.len(),
                 text: text.clone(),
                 how: How::Unknown,
+                from: vec![],
             },
         ),
         line(6, Entry::Note("after".into(), note("safe"))),
@@ -217,14 +220,14 @@ fn protected_batch_survives_overflow_then_withdrawal() {
     .unwrap()
     .unwrap();
     let expected = plan.views().to_vec();
-    assert_eq!(expected, [(5, 0..4095)]);
+    // An unknown outcome keeps its end, at a whole character.
+    assert_eq!(expected, [(5, 145_905..150_000)]);
     let cut = plan.finish(Some("keep VIOLET-59".into()), vec![]).unwrap();
     assert_eq!(cut.views, expected);
     assert_eq!(cut.anchors.open_calls, ["a"]);
     assert_eq!(cut.anchors.unanswered_questions, [9]);
     assert_eq!(cut.anchors.unknown_outcomes, ["b"]);
     items.push(line(7, Entry::Shortened(cut.clone())));
-    assert_eq!(cut.views, [(5, 0..4095)]);
     assert!(
         matches!(&items[4].event,Entry::ToolResult{view,text:t,..} if t==&text && view.end==text.len())
     );
@@ -269,6 +272,7 @@ fn protected_batch_survives_overflow_then_withdrawal() {
             view: 7..6007,
             text: "n".repeat(6007),
             how: How::Done,
+            from: vec![],
         },
     ));
     let rebuilt = Fold::new(&reused, &[], |_| 1).unwrap();
@@ -276,13 +280,13 @@ fn protected_batch_survives_overflow_then_withdrawal() {
         panic!()
     };
     // Rebuilding keeps the existing range without transferring it to the new result.
-    assert_eq!(next.views, [(5, 0..4095)]);
+    assert_eq!(next.views, [(5, 145_905..150_000)]);
     drop(rebuilt);
     reused.push(line(11, Entry::Shortened(next)));
     let retry = recover(&reused, None, |_| 0).unwrap();
-    assert_eq!(retry.views(), [(5, 0..4095), (10, 7..4103)]);
+    assert_eq!(retry.views(), [(5, 145_905..150_000), (10, 7..4103)]);
     let replacement = retry.finish(Err(ModelError::TooLong), vec![]).unwrap();
-    assert_eq!(replacement.views, [(5, 0..4095), (10, 7..4103)]);
+    assert_eq!(replacement.views, [(5, 145_905..150_000), (10, 7..4103)]);
     assert!(clean.summary.contains("a"));
     drop(fold);
     items.push(line(9, Entry::Shortened(clean)));
@@ -323,6 +327,7 @@ fn originals() -> Vec<Item> {
             notes: vec![note("gone"), note("kept")],
             anchors: Anchors::default(),
             reason: "manual".into(),
+            marked: false,
         }),
     ));
     log.push(line(

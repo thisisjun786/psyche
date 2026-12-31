@@ -276,9 +276,22 @@ pub(crate) fn answered(
     name: &'static str,
     answer: impl Fn(&Call) -> ActResult + Send + Sync + 'static,
 ) -> Arc<dyn Tools> {
-    answered_later(tools, name, move |call| {
-        let result = answer(call);
-        Box::pin(async move { result })
+    answered_in(tools, name, move |_, call| answer(call))
+}
+
+/// The same for an answer that depends on the session that runs the call.
+pub(crate) fn answered_in(
+    tools: Arc<dyn Tools>,
+    name: &'static str,
+    answer: impl Fn(&SessionKey, &Call) -> ActResult + Send + Sync + 'static,
+) -> Arc<dyn Tools> {
+    Arc::new(AnsweredTools {
+        tools,
+        name,
+        answer: Box::new(move |session, call| {
+            let result = answer(session, call);
+            Box::pin(async move { result })
+        }),
     })
 }
 
@@ -291,11 +304,11 @@ pub(crate) fn answered_later(
     Arc::new(AnsweredTools {
         tools,
         name,
-        answer: Box::new(answer),
+        answer: Box::new(move |_, call| answer(call)),
     })
 }
 
-type Answer = dyn Fn(&Call) -> BoxFuture<'static, ActResult> + Send + Sync;
+type Answer = dyn Fn(&SessionKey, &Call) -> BoxFuture<'static, ActResult> + Send + Sync;
 
 struct AnsweredTools {
     tools: Arc<dyn Tools>,
@@ -315,7 +328,7 @@ impl Tools for AnsweredTools {
         if begun.call().tool != self.name {
             return self.tools.launch(begun);
         }
-        let answer = (self.answer)(begun.call());
+        let answer = (self.answer)(begun.session(), begun.call());
         Box::pin(async move {
             let result = answer.await;
             let local = Local::reserve()?;

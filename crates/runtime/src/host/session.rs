@@ -1007,6 +1007,7 @@ mod selection_tests {
                         }],
                         anchors: Default::default(),
                         reason: "limit".into(),
+                        marked: false,
                     })
                     .await
                     .unwrap();
@@ -1338,6 +1339,7 @@ mod selection_tests {
                 notes: vec![task.clone()],
                 anchors: Default::default(),
                 reason: "limit".into(),
+                marked: false,
             })
             .await
             .unwrap();
@@ -1384,6 +1386,7 @@ mod selection_tests {
             notes: vec![],
             anchors: Default::default(),
             reason: "limit".into(),
+            marked: false,
         })
         .await
         .unwrap();

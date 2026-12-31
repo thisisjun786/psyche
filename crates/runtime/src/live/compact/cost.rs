@@ -42,7 +42,7 @@ pub fn estimate(request: &Request) -> u64 {
 
 pub(super) struct Costs<'a> {
     words: HashMap<MessageId, u64>,
-    views: HashMap<u64, &'a std::ops::Range<usize>>,
+    display: output::Display<'a>,
 }
 
 impl<'a> Costs<'a> {
@@ -54,18 +54,21 @@ impl<'a> Costs<'a> {
                 _ => None,
             })
             .collect();
-        let views = items
-            .iter()
-            .rev()
-            .find_map(|i| match &i.event {
-                Entry::Shortened(s) => Some(s.views.iter().map(|(seq, v)| (*seq, v)).collect()),
-                _ => None,
-            })
-            .unwrap_or_default();
-        Self { words, views }
+        let opening = match items.first().map(|i| &i.event) {
+            Some(Entry::Opened(opening)) => Some(&**opening),
+            _ => None,
+        };
+        let summary = items.iter().rev().find_map(|i| match &i.event {
+            Entry::Shortened(s) => Some(s),
+            _ => None,
+        });
+        Self {
+            words,
+            display: output::Display::new(opening, summary),
+        }
     }
 
-    pub(super) fn item(&self, i: &Item) -> u64 {
+    pub(super) fn item(&self, i: &'a Item) -> u64 {
         match &i.event {
             Entry::Placed(id) => self.words.get(id).copied().unwrap_or_default(),
             Entry::Note(_, n) => tokens(&n.text) + 8,
@@ -75,9 +78,9 @@ impl<'a> Costs<'a> {
                 blocks(&answer.blocks) + 4
             }
             Entry::Pending { .. } => tokens(PENDING_RESULT) + 8,
-            Entry::ToolResult { text, view, .. } | Entry::LateTool { text, view, .. } => {
-                let range = self.views.get(&i.seq).copied().unwrap_or(view);
-                output::shown(text, view, range).map_or(tokens(text), |shown| tokens(&shown)) + 8
+            Entry::ToolResult { text, .. } | Entry::LateTool { text, .. } => {
+                let shown = self.display.result(i);
+                shown.map_or(tokens(text), |shown| tokens(&shown)) + 8
             }
             Entry::ChildSettled(c) => tokens(&c.result) + 8,
             _ => 0,

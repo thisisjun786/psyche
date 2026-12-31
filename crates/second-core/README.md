@@ -24,6 +24,8 @@ gateway in this repository. The caller supplies a `Model`.
 - An excluded detail reaches one answer. The journal, the memory, the world and
   later requests never hold it, also after a restart.
 - Withdrawing a message removes the memory made from it.
+- The model reads back what a handoff replaced, until that is withdrawn. A saved
+  conversation keeps the tools it opened with.
 - A required engine that fails stops the turn under its own name.
 - A model's program filters the files with the kit alone and cannot write unasked.
 - The source stays within 1,000 lines and names no part of Psyche Core.

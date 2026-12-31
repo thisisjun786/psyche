@@ -712,8 +712,10 @@ fn escape_literals(text: &str, options: Options) -> Option<(String, Vec<Range<us
         (at, format!("\n{}", &before[line..]))
     });
     // An escaped mark is text, and a letter before its backslash would undo the escape.
-    letters.retain(|at| !escapes.contains(at));
-    let letters = letters.into_iter().map(|at| (at, "x".to_owned()));
+    letters.retain(|(at, _)| !escapes.contains(at));
+    let letters = letters
+        .into_iter()
+        .map(|(at, added)| (at, added.to_owned()));
     let escapes = escapes.into_iter().map(|at| (at, "\\".to_owned()));
     let mut edits: Vec<_> = notes.chain(escapes).chain(joined).chain(letters).collect();
     if edits.is_empty() {
@@ -752,7 +754,8 @@ fn within_line(tag: &TagEnd) -> bool {
 /// CommonMark lets `**` close after punctuation only when a space or more punctuation
 /// follows. Korean puts a particle there, as in `**\u{201c}word\u{201d}**\u{c740}`, and may
 /// open bold right after a word. A letter between the punctuation and the mark allows both.
-fn joined_emphasis(text: &str, stars: &mut Vec<usize>) -> Vec<usize> {
+/// The dot beside it lets a `_` there still open or close its own emphasis.
+fn joined_emphasis(text: &str, stars: &mut Vec<usize>) -> Vec<(usize, &'static str)> {
     stars.sort_unstable();
     stars.dedup();
     let runs: Vec<Range<usize>> = stars
@@ -770,8 +773,8 @@ fn joined_emphasis(text: &str, stars: &mut Vec<usize>) -> Vec<usize> {
         let mark = |c: char| !c.is_alphanumeric() && !c.is_whitespace();
         let bold = run.len() > 1;
         // A lone `*` is often a glob or a product, so only quotes and brackets count there.
-        let ends = mark(before) && !"/\\*_~|".contains(before) && (bold || closes_quote(before));
-        let starts = mark(after) && !"/\\*_~|".contains(after) && bold;
+        let ends = mark(before) && !"/\\*|".contains(before) && (bold || closes_quote(before));
+        let starts = mark(after) && !"/\\*|".contains(after) && bold;
         let closes = !before.is_whitespace() && (!mark(before) || !after.is_alphanumeric());
         let opens = !after.is_whitespace() && (!mark(after) || !before.is_alphanumeric());
         let late_close = !closes && ends && is_cjk(after);
@@ -784,8 +787,8 @@ fn joined_emphasis(text: &str, stars: &mut Vec<usize>) -> Vec<usize> {
                 marks.retain(|(at, ..)| *at < start);
             }
             if sound {
-                letters.extend(letter);
-                letters.extend(late_close.then_some(run.start));
+                letters.extend(letter.map(|at| (at, "x.")));
+                letters.extend(late_close.then_some((run.start, ".x")));
             }
         } else if opens || late_open {
             let sound = before != '/' && (bold || !closes_quote(before));

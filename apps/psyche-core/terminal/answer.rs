@@ -345,6 +345,8 @@ mod tests {
 
     #[test]
     fn breaks_a_word_only_when_it_is_wider_than_its_column() {
+        // Spaces inside code stay when the cell fits.
+        shows("|a|\n|-:|\n|`  b  `|", &["|   a |", "+-----+", "|  b  |"]);
         assert_eq!(
             render("|a|\n|-|\n|to abcdefghij on Mac|", 10),
             [
@@ -591,6 +593,11 @@ mod tests {
             &["\u{201c}a\u{201d}\u{b294}"],
         );
         shows("**[a](u)**\u{b294}", &["a (u)\u{b294}"]);
+        for text in ["**_a_**\u{b294}", "\u{ae00}**_a_**\u{b294}"] {
+            let shown = render(text, 80).concat();
+            assert_eq!(shown, text.replace(['*', '_'], ""));
+        }
+        shows("**~~a~~**\u{b294}", &["~~a~~\u{b294}"]);
         shows("[1]**(a)**\u{b294}", &["[1](a)\u{b294}"]);
         shows(
             "|**(a)**\u{b294}|\n|-|\n|b|",

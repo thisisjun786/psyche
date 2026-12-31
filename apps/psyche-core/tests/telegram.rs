@@ -521,6 +521,8 @@ fn a_door_needs_no_slash_only_while_nothing_runs() {
         })
     };
     let psyche = Psyche::start(root.path(), &telegram, &model);
+    // A setting that is still on its way does not hold the door shut.
+    telegram.write(OWNER, &private(), "/skills");
     telegram.write(OWNER, &private(), "FWSW slow look");
     let (after, _) = telegram.text(0, "Skill added: fwsw");
     asked.pass();

@@ -94,6 +94,7 @@ fn a_connected_tool_is_found_and_asks_before_each_call() {
             json!({"type":"decision","id":id + 10,"run":asked["run"],"act":asked["act"],
             "revision":asked["revision"],"permission":asked["permission"],"allow":allow}),
         );
+        assert_eq!(rpc.until("decision")["taken"], true);
         rpc.until("done");
     }
     rpc.finish(0);

@@ -11,7 +11,7 @@ when the product reads the folder again. The host applies those changes.
 
 | File | Contents |
 | --- | --- |
-| `product.yaml` | `format` (`unstable-1`), `name`, `made_for` and optional `features` (`feelings`, `world`, `code_mode`) and `schemas` |
+| `product.yaml` | `format` (`unstable-1`), `name`, `made_for` and optional `features` (`feelings`, `world`, `code_mode`), `schemas` and [`mcp_servers`](#external-tool-servers) |
 | `agents/<id>.yaml` | One `AgentEntry` with optional `name`, `specialty`, `voice`, `conduct`, `model`, `effort`, `timezone`, `color`, `domains`, `kits` and the procedure fields below |
 | `world.yaml` | A `Setting` with `setting` and optional `places` |
 | [texts/every-agent.md](example/texts/every-agent.md) | Instructions for every agent of the product |
@@ -109,6 +109,36 @@ stable across upgrades. Core checks the full history even when the declaration
 is empty and creates the tables on `psyche migrate`,
 `psyche start` and restore. Storage
 validates the SQL and adds the `seat bigint` and `source text` columns.
+
+## External tool servers
+
+A product can name servers that offer tools over the Model Context Protocol:
+
+```yaml
+mcp_servers:
+  charts:
+    command: npx
+    args: [-y, "@harbor/charts"]
+    env: [CHARTS_KEY]
+    about: Sea charts and depths
+  mail:
+    url: https://mail.example/mcp
+    token_env: MAIL_TOKEN
+    timeout_seconds: 30
+```
+
+Give each either a `command`, which is a program in `PATH` or an absolute path, or
+the `url` of a Streamable HTTP endpoint. `env` and `token_env` name environment
+variables. Never write a secret here. A name has up to 32 small letters, digits
+and `-`. Without `timeout_seconds` a call may take two minutes.
+
+The model looks up these tools with `find_tools` when it needs one, so many of
+them do not enlarge the opening. Set `eager: true` for a few that nearly every
+conversation uses. The core runs the command with the rights of the person's
+account and asks the person before each call, as for any outward action.
+
+An agent whose `tools` limits the inventory has to name `find_tools` and
+`call_tool`, or an eager tool as `charts__depth`.
 
 ## Version compatibility
 

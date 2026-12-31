@@ -297,13 +297,9 @@ impl Tasks {
     /// Whether this same command last went on in the background and was
     /// interrupted there, so that nobody knows how far it came.
     pub(super) fn lost(&self, call: &Call) -> bool {
-        let args = serde_json::from_str::<serde_json::Value>(&call.args).ok();
         let same = self.list.iter().filter(|task| {
-            task.call.as_ref().is_some_and(|old| {
-                old.tool == call.tool
-                    && (old.args == psys_record::MASKED_ARGUMENTS
-                        || risk::same_arguments(&call.tool, &old.args, args.as_ref()))
-            })
+            let old = task.call.as_ref();
+            old.is_some_and(|old| risk::again(old, call))
         });
         same.max_by_key(|task| task.index).is_some_and(|task| {
             task.end.borrow().as_ref().is_some_and(|end| match end.how {

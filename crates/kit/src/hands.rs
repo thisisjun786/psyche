@@ -55,6 +55,7 @@ pub fn classify(name: &str) -> Kind {
         || matches!(
             name,
             crate::contexts::OPEN
+                | crate::external::FIND
                 | crate::look_back::LOOK_BACK
                 | crate::status::STATUS
                 | crate::work_list::LIST
@@ -146,6 +147,13 @@ struct Policy {
 }
 
 impl Policy {
+    /// Whether the launcher allowed this tool ahead of time. An external tool
+    /// goes by its own name, however it is called.
+    fn listed(&self, call: &Call) -> bool {
+        let named = crate::external::named(&call.tool, &call.args);
+        (self.allow.iter()).any(|name| name == "all" || *name == call.tool || *name == named)
+    }
+
     fn stays(&self, call: &Call) -> bool {
         self.workspace
             .as_ref()
@@ -171,8 +179,7 @@ impl Rules for Policy {
                     && (key == parent || worker_tool(&call.tool))
                     && classify(&call.tool) == Kind::Outward
                     && call.act.kind == Kind::Outward
-                    && (self.allow.iter().any(|s| s == "all" || s == &call.tool)
-                        || self.stays(call))
+                    && (self.listed(call) || self.stays(call))
             })
     }
 
@@ -194,7 +201,7 @@ impl Rules for Policy {
             if key.owner != parent.owner || !worker_tool(&call.tool) {
                 return Some(false);
             }
-            if self.allow.iter().any(|s| s == "all" || s == &call.tool) {
+            if self.listed(call) {
                 return Some(true);
             }
         }

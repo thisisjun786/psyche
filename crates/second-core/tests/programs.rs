@@ -136,6 +136,8 @@ fn open(dir: &Path, provider: &Arc<Provider>, shelf: &Shelf) -> Core {
         hidden: Vec::new(),
         turns: Vec::new(),
         report: Arc::new(|line| eprintln!("{line}")),
+        servers: vec![],
+        approve: Arc::new(|_| false),
         desk: Some(Desk {
             hands: Arc::new(shelf.clone()),
             worker: env!("CARGO_BIN_EXE_harbour-worker").into(),

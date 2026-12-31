@@ -207,6 +207,12 @@ pub trait Running: Send {
     /// Cancellation must leave the handle usable for stop. Report Unknown
     /// when the result for the model could not be established.
     fn finish(&mut self) -> BoxFuture<'_, ActResult>;
+    /// Whether something outside this worker may still carry out the act, such
+    /// as a remote server that has the request. Asked just before stop, whose
+    /// end then proves nothing about the act and is recorded as unknown.
+    fn handed_over(&self) -> bool {
+        false
+    }
     /// End the entire tree. Return its output even if a survivor remains.
     fn stop(self: Box<Self>) -> BoxFuture<'static, Stopped>;
 }

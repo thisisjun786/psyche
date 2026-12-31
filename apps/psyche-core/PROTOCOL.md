@@ -182,7 +182,9 @@ conversation. An engine that is off is absent. `state` is `running`, `idle`,
 `waiting` when the engine will try again, or `stopped` when it starts no more
 work in this process. `reason` says why it waits or stopped. `done` counts finished
 steps since the process opened. `pending` counts turns that Moirai has not
-caught up with. `latest` is the engine's latest model call. `Status` and `Debug`
+caught up with. `latest` is the engine's latest model call. `advisory` is one line
+about engines that failed several times in a row or gave up on their last steps. It
+is absent while there are none. `Status` and `Debug`
 leave an open `forget_question` standing.
 
 `Shorten` replaces the conversation with the given `words`. `Compact` has the
@@ -275,7 +277,8 @@ the `tool` even when policy blocks it before `tool_started`.
 request now carries. Until then it waits. `child_started` and `child_ended`
 frame each delegated worker, matched by `call` with the tool call that asked for
 it. `child_activity` names the tool the worker is using, or none while it
-thinks. It is not stored, so `Replay` leaves it out.
+thinks. It is not stored, so `Replay` leaves it out. `session` in `child_ended`
+names the child's own session. Several calls can continue the same one.
 The stream never shows raw tool progress. The journal stores
 the full final result unchanged with
 the bounds of the view sent to the model. The model gets at most 48 KiB of one
@@ -327,7 +330,7 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"child_started","seq":29,"run":"r1","call":"c5","name":"counter","task":"Count the jars"}
 {"type":"child_activity","run":"r1","call":"c5","tool":"read"}
 {"type":"child_activity","run":"r1","call":"c5"}
-{"type":"child_ended","seq":33,"run":"r1","call":"c5","name":"counter","outcome":"done"}
+{"type":"child_ended","seq":33,"run":"r1","call":"c5","name":"counter","session":"child-counter-0f3a91c2","outcome":"done"}
 {"type":"debug","id":34,"moirai":{"state":"running","model":"example","done":3,"pending":1,"latest":{"model":"example","step":"Reading a turn for memories","ended_ms":1700000000400,"input":900,"output":40}},"pieria":{"rules":2,"proposed":1},"cradle":{"state":"waiting","reason":"The model is unavailable.","model":"example","done":0}}
 {"type":"history","id":8,"messages":[{"seq":2,"role":"user","text":"Read the guide."}]}
 {"type":"forget_question","id":12,"matches":[2,8],"proposed":8}

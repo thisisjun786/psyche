@@ -1138,6 +1138,7 @@ impl Backend for App {
             if moirai {
                 tools.extend(crate::memory::tools());
             }
+            tools.push(crate::status::tool());
             let mut opening = settings(
                 (product, &calls),
                 &key,
@@ -1398,7 +1399,7 @@ impl Backend for App {
                 (room, work)
             })
         });
-        parts.hands = Some(contexts.wrap(list.wrap(psys_kit::actions::wrap(
+        let hands = list.wrap(psys_kit::actions::wrap(
             worker,
             db.clone(),
             key.clone(),
@@ -1406,7 +1407,10 @@ impl Backend for App {
                 seat: seat.clone(),
                 enabled: moirai,
             }),
-        ))));
+        ));
+        // The engines start later. The tool finds them once they have.
+        let status = Arc::new(crate::status::Status::default());
+        parts.hands = Some(contexts.wrap(crate::status::wrap(hands, status.clone())));
         let pieria_error = |cause: &str| Failure::new(Exit::Session, cause);
         let judge = judgments::judge(
             judgments.clone(),
@@ -1782,6 +1786,23 @@ impl Backend for App {
             crate::report(),
         );
         background.window_seconds = tiers.budget.window_seconds();
+        let watch = Arc::new(crate::debug::Watch {
+            activities: background.activities(),
+            receipts: psys_runtime::drive::receipts::FileReceipts::at(dir),
+            owner: key.owner.clone(),
+            models,
+            seat: seat.clone(),
+            rules: adaptation.clone(),
+            contacts: contacts.clone(),
+            turns: Default::default(),
+            last: Default::default(),
+        });
+        status.bind(crate::status::Sources {
+            watch: watch.clone(),
+            db: db.clone(),
+            key: key.clone(),
+            windows,
+        });
         let mut first = first;
         let mut notes = Vec::new();
         if let Some((name, text)) = mode_note {
@@ -1903,8 +1924,6 @@ impl Backend for App {
                 plan: planning,
                 folder: work_folder.into(),
             });
-        let watch =
-            crate::debug::Watch::new(background.activities(), dir, key.owner.clone(), models);
         let erase = durable.map(|index| (index, erasing));
         Bridge::new(
             rt,

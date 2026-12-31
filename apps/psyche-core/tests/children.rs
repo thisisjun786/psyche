@@ -5,6 +5,8 @@ mod support;
 mod files;
 #[path = "children/index.rs"]
 mod index;
+#[path = "children/resume.rs"]
+mod resume;
 #[cfg(target_os = "linux")]
 #[path = "children/shell.rs"]
 mod shell;

@@ -50,7 +50,10 @@ pub fn classify(name: &str) -> Kind {
     if name == "delegate" {
         Kind::Child
     } else if catalog::is_read(name)
-        || matches!(name, crate::contexts::OPEN | crate::work_list::LIST)
+        || matches!(
+            name,
+            crate::contexts::OPEN | crate::status::STATUS | crate::work_list::LIST
+        )
     {
         Kind::Read
     } else {

@@ -522,6 +522,7 @@ fn check_names(agent: &AgentEntry) -> Result<(), Failure> {
     let known: Vec<_> = names(&tools)
         .into_iter()
         .chain(crate::memory::TOOLS)
+        .chain([psys_kit::status::STATUS])
         .collect();
     if let Some((field, name)) = agent
         .declared_tools()

@@ -134,6 +134,7 @@ const KEYS: &[(&str, &str)] = &[
     ("Ctrl+O", "Show or hide the steps of the work"),
     ("Page Up / Page Down", "Scroll"),
     ("Mouse wheel", "Scroll what is under the pointer"),
+    ("Drag the divider", "Change the width of the board"),
     ("Shift+drag", "Select text, in most terminals"),
     ("F1 F2 F3", "Open a recent conversation on the start screen"),
     (

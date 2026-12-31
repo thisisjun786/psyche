@@ -92,6 +92,11 @@ impl Engine {
         };
         Some([a, b, c].map(|key| StepKey(key.clone())))
     }
+    fn give_ups(&self, owner: &Owner) -> u32 {
+        let streak = |s: &&Streak| s.owner == owner_parts(owner);
+        let keys = self.consecutive.iter().find(streak).map(|s| s.keys.len());
+        keys.unwrap_or_default().try_into().unwrap_or(u32::MAX)
+    }
     fn clear(&mut self, owner: &Owner) {
         self.consecutive.retain(|s| s.owner != owner_parts(owner));
     }

@@ -30,6 +30,18 @@ impl DriverSeat for FileSeat {
         })
     }
 
+    fn give_ups<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+    ) -> BoxFuture<'a, Result<u32, Unsure>> {
+        Box::pin(async move {
+            let state = self.file.read().await?;
+            let engine = state.engines.get(engine);
+            Ok(engine.map_or(0, |e| e.give_ups(owner)))
+        })
+    }
+
     fn resume<'a>(
         &'a self,
         engine: &'a str,

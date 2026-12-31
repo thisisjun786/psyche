@@ -57,7 +57,7 @@ pub struct Bridge {
     workflow: Option<crate::workflow::Workflow>,
     windows: crate::windows::Windows,
     tally: Arc<Mutex<Tally>>,
-    watch: crate::debug::Watch,
+    watch: Arc<crate::debug::Watch>,
     /// Presents due reports and check-ins while the conversation is open.
     presenter: Option<JoinHandle<()>>,
     rt: Runtime,
@@ -81,7 +81,7 @@ pub(crate) struct Opened {
     pub off: crate::pieria::Off,
     pub workflow: Option<crate::workflow::Workflow>,
     pub windows: crate::windows::Windows,
-    pub watch: crate::debug::Watch,
+    pub watch: Arc<crate::debug::Watch>,
 }
 
 #[derive(Clone)]
@@ -159,6 +159,26 @@ impl Journal {
             }
         }
         Ok(answered)
+    }
+
+    /// The session that served the `delegate` call this event ended. A later
+    /// call of the run may reuse the ID for another child.
+    fn child(&self, event: &psys_runtime::Event, call: &str) -> Option<String> {
+        let entries = self.db.entries(&self.key).ok()?;
+        entries
+            .items
+            .into_iter()
+            .rev()
+            .find_map(|item| match item.event {
+                Entry::ChildStarted(start)
+                    if item.run == event.run
+                        && Some(item.seq) < event.seq
+                        && start.call_id == call =>
+                {
+                    Some(start.child.name)
+                }
+                _ => None,
+            })
     }
 
     /// The tool and arguments the model proposed.
@@ -240,6 +260,7 @@ impl Projection {
                 // A blocked call never had a worker.
                 let child = worker(&tool, &arguments).filter(|_| how != Outcome::Blocked);
                 let child = child.map(|(name, _)| Event::ChildEnded {
+                    session: self.journal.child(&event, call_id),
                     seq,
                     run: run.clone(),
                     call: call_id.clone(),
@@ -605,7 +626,7 @@ impl Bridge {
         let health = live.health();
         let learner = adaptation.clone();
         let tally = Arc::new(Mutex::new(spent));
-        let (spent, turns) = (tally.clone(), watch.turns());
+        let (spent, turns) = (tally.clone(), watch.turns.clone());
         let pump = rt.spawn(async move {
             loop {
                 let inputs = if let Some(event) = stream.recv().await {
@@ -763,10 +784,7 @@ impl Bridge {
                     tally: self.tally.lock().ok().map(|tally| tally.clone()),
                 }
             }
-            Request::Debug { .. } => {
-                let room = self.contacts.as_ref().map(|contacts| &*contacts.room);
-                self.watch.look(id, self.adaptation.as_deref(), room).await
-            }
+            Request::Debug { .. } => self.watch.look(id).await,
             Request::History { .. } => {
                 // Entries includes private records. Use it only to exclude unavailable lines.
                 let history = self.journal.history()?;

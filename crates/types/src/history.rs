@@ -171,7 +171,8 @@ struct Delegation {
     settled: Option<ChildSettled>,
 }
 
-/// Child keys stay unique for the parent session. Only open calls reserve IDs.
+/// A child serves one call at a time. A later call can continue it with the grant
+/// it opened with, once its last end is certain. Only open calls reserve IDs.
 #[derive(Clone, Debug)]
 pub struct ChildHistory {
     parent: SessionKey,
@@ -212,7 +213,14 @@ impl ChildHistory {
             if known.start.call_id == start.call_id && known.settled.is_none() {
                 return Err(ChildError::DuplicateCall);
             }
-            if known.start.child == start.child {
+            // An unknown end may have left something at work.
+            if known.start.child == start.child
+                && (known.start.grant != start.grant
+                    || known
+                        .settled
+                        .as_ref()
+                        .is_none_or(|end| end.how == ChildHow::Unknown))
+            {
                 return Err(ChildError::DuplicateChild);
             }
         }
@@ -266,6 +274,19 @@ impl ChildHistory {
         self.pending_in(run).next().is_some()
     }
 
+    /// How many calls the child of the newest `call_id` served before it. The
+    /// child records each call in a run of its own, so a crash between the two
+    /// journals can never pass an earlier answer off as the new one.
+    pub fn round(&self, call_id: &str) -> Option<u64> {
+        let at = self
+            .calls
+            .iter()
+            .rposition(|c| c.start.call_id == call_id)?;
+        let child = &self.calls[at].start.child;
+        let earlier = self.calls[..at].iter();
+        Some(earlier.filter(|c| c.start.child == *child).count() as u64)
+    }
+
     /// Read the journal under `child` for each pending start. A proposed
     /// settlement takes effect only after the parent appends it and calls `settle`.
     pub fn revive(
@@ -285,7 +306,14 @@ impl ChildHistory {
         if let Some(entry) = settled {
             return Ok(ChildRevival::Settled(entry));
         }
+        // The child's opening names the call that created it.
+        let origin = self
+            .calls
+            .iter()
+            .find(|call| call.start.child == start.child)
+            .map_or(start, |call| &call.start);
         let first = match journal {
+            ChildJournal::Empty if origin != start => return Err(ChildError::JournalMismatch),
             ChildJournal::Empty => {
                 return Ok(ChildRevival::Launch(
                     &start.child,
@@ -295,7 +323,7 @@ impl ChildHistory {
             ChildJournal::Running(first) | ChildJournal::Ended(first, ..) => first,
         };
         if first.parent != self.parent
-            || first.call_id != start.call_id
+            || first.call_id != origin.call_id
             || first.grant != start.grant
         {
             return Err(ChildError::JournalMismatch);
@@ -521,6 +549,7 @@ mod tests {
         fresh.child = session("other");
         h.start(fresh.clone()).unwrap();
         assert_eq!(h.pending().collect::<Vec<_>>(), vec![&fresh]);
+        // Nobody knows whether this child is still at work.
         assert_eq!(
             h.start(ChildStarted {
                 call_id: "other".into(),
@@ -528,6 +557,46 @@ mod tests {
             }),
             Err(ChildError::DuplicateChild)
         );
+    }
+
+    #[test]
+    fn a_later_call_continues_a_settled_child_under_its_first_opening() {
+        let mut h = history();
+        let entry = start();
+        let again = ChildStarted {
+            call_id: "again".into(),
+            ..entry.clone()
+        };
+        let end = |id: &str| ChildSettled {
+            call_id: id.into(),
+            how: ChildHow::Done,
+            result: "one".into(),
+        };
+        h.start(entry.clone()).unwrap();
+        assert_eq!(h.round("call"), Some(0));
+        assert_eq!(h.start(again.clone()), Err(ChildError::DuplicateChild));
+        h.settle(end("call")).unwrap();
+        let mut wider = again.clone();
+        wider.grant = grant("/work");
+        assert_eq!(h.start(wider), Err(ChildError::DuplicateChild));
+        h.start(again.clone()).unwrap();
+        assert_eq!((h.round("again"), h.round("none")), (Some(1), None));
+
+        // Its journal still names the call that created it.
+        let first = entry.first(&session("parent"));
+        assert_eq!(
+            h.revive("again", &entry.child, ChildJournal::Running(&first)),
+            Ok(ChildRevival::Resume(&entry.child))
+        );
+        let wrong = again.first(&session("parent"));
+        for journal in [ChildJournal::Running(&wrong), ChildJournal::Empty] {
+            assert_eq!(
+                h.revive("again", &entry.child, journal),
+                Err(ChildError::JournalMismatch)
+            );
+        }
+        h.settle(end("again")).unwrap();
+        assert_eq!(h.pending().count(), 0);
     }
 
     #[test]

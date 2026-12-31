@@ -101,6 +101,14 @@ impl<S: DriverSeat> DriverSeat for Alternate<S> {
         self.0.halted(engine, owner)
     }
 
+    fn give_ups<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+    ) -> BoxFuture<'a, Result<u32, Unsure>> {
+        self.0.give_ups(engine, owner)
+    }
+
     fn resume<'a>(
         &'a self,
         engine: &'a str,

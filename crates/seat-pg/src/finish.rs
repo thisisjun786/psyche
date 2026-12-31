@@ -232,6 +232,22 @@ impl DriverSeat for PostgresSeat {
             Ok(row.map(|r| [0, 1, 2].map(|i| StepKey(r.get(i)))))
         })
     }
+    fn give_ups<'a>(&'a self, engine: &'a str, who: &'a Owner) -> BoxFuture<'a, Result<u32>> {
+        Box::pin(async move {
+            let row = self
+                .connection()
+                .await?
+                .query_opt(
+                    "SELECT cardinality(keys) FROM psyche_seat.streaks
+                 WHERE seat=$1 AND engine=$2 AND owner=$3",
+                    &[&self.id, &engine, &&owner(who)[..]],
+                )
+                .await
+                .map_err(db)?;
+            let count: i32 = row.map_or(0, |r| r.get(0));
+            Ok(count.try_into().unwrap_or_default())
+        })
+    }
     fn resume<'a>(&'a self, engine: &'a str, who: &'a Owner) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             let mut client = self.connection().await?;

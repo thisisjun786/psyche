@@ -245,7 +245,10 @@ impl Background {
                     let (reason, stop_on_close) = match result.outcome {
                         Outcome::Committed(Committed::Written(_) | Committed::Already(_))
                         | Outcome::Already => {
-                            run.activities.update(&run.name, |a| a.steps += 1);
+                            run.activities.update(&run.name, |a| {
+                                a.steps += 1;
+                                a.failures = 0;
+                            });
                             if (first || failures > 0)
                                 && let Some(live) = live
                                 && live.worker_progress(module.clone(), Ok(())).await.is_err()
@@ -276,6 +279,7 @@ impl Background {
                             if let Ok(at) = schedule {
                                 run.activities.update(&run.name, |a| {
                                     a.doing = Doing::Idle;
+                                    a.failures = 0;
                                     a.caught_up = Some(now);
                                 });
                                 // An idle scan confirms progress only after the schedule
@@ -471,6 +475,7 @@ impl Background {
                     }
                     let delay = Duration::from_secs((1 << failures.min(6)).min(60)).max(asked);
                     failures = failures.saturating_add(1);
+                    run.activities.update(&run.name, |a| a.failures = failures);
                     // Wakes coalesce during backoff. Only shutdown may cut it short.
                     tokio::select! {
                         _ = cancel.cancelled() => return,

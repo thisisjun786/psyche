@@ -5,7 +5,7 @@ use super::{
     driver::Driver,
     *,
 };
-use crate::children::{Action, WorkerSpec};
+use crate::children::{Action, WorkerSpec, receipt};
 use psys_loop::Event as Input;
 use psys_types::{ChildHow, ChildSettled, Entry, Item};
 use std::io;
@@ -32,18 +32,29 @@ impl Driver {
         let (start, at, seq) = start.ok_or(Error::Invalid("missing child start"))?;
         let task =
             WorkerSpec::parse(&call.args).ok_or(Error::Invalid("invalid child arguments"))?;
+        // The calls this child served, this one last. Its opening names the first.
+        let mut served = receipt::served(items);
+        served.retain(|call| call.seq <= seq && call.start.child == start.child);
+        let origin = served
+            .first()
+            .ok_or(Error::Invalid("missing child start"))?;
         // Recompute on revival as well. A child can outlive withdrawal of
         // a line copied into its task. Only pass source IDs across sessions.
-        let context = &items[..items.partition_point(|i| i.seq < proposal)];
-        let sources = context
+        let sources = served
             .iter()
-            .filter_map(|i| {
-                let Entry::Words(m) = &i.event else {
-                    return None;
+            .map(|call| {
+                let Some(spec) = &call.spec else {
+                    return Vec::new();
                 };
-                crate::host::history::copies(&task.task, &m.text)
-                    .next()
-                    .map(|_| self.session.line_source(i, 0))
+                let cited = call.context.iter().filter_map(|i| {
+                    let Entry::Words(m) = &i.event else {
+                        return None;
+                    };
+                    crate::host::history::copies(&spec.task, &m.text)
+                        .next()
+                        .map(|_| self.session.line_source(i, 0))
+                });
+                cited.collect()
             })
             .collect();
         let mut opening = opening::current(settings(items)?, items);
@@ -51,7 +62,7 @@ impl Driver {
         // contributions and the parent's session tail never cross this boundary.
         // A kit that the product no longer has leaves the recorded opening, which
         // the child keeps when it opens again.
-        let kit = task.kit.as_ref();
+        let kit = origin.spec.as_ref().and_then(|spec| spec.kit.as_ref());
         let worker = kit
             .and_then(|kit| self.app.parts.kit_workers.get(kit))
             .or(self.app.parts.worker.as_ref());
@@ -64,7 +75,7 @@ impl Driver {
                 .into(),
         };
         opening.tail = String::new();
-        opening.parent = Some(start.first(self.session.key()));
+        opening.parent = Some(origin.start.first(self.session.key()));
         opening.affinity = start.child.clone();
         opening.grant = start.grant.clone();
         opening

@@ -258,18 +258,41 @@ fn retained(items: &[Item], summary: &Shortened) -> Result<HashSet<u64>, ModelEr
     Ok(keep)
 }
 
+/// Whether a tool can continue the child that an earlier call to it started. A
+/// session keeps the definitions it opened with, so an older one stays as it was.
+fn continues(tools: &[Tool], name: &str) -> bool {
+    tools.iter().any(|tool| {
+        tool.name == name
+            && serde_json::from_str::<serde_json::Value>(&tool.schema.0)
+                .is_ok_and(|schema| schema["properties"]["resume"].is_object())
+    })
+}
+
+/// A child's result, and the session that a later call can continue.
+fn settled(end: &ChildSettled, child: Option<&&str>) -> String {
+    match child {
+        Some(child) if end.how != ChildHow::Unknown => {
+            let gap = if end.result.is_empty() { "" } else { "\n\n" };
+            format!("{}{gap}[child session: {child}]", end.result)
+        }
+        _ => end.result.clone(),
+    }
+}
+
 fn conversation(
     items: &[Item],
+    tools: &[Tool],
     summary: Option<(&Shortened, usize)>,
     fallen: &HashSet<&SourceRef>,
     changed: Option<u64>,
     edits: &[Edit],
 ) -> Result<Vec<ConversationItem>, ModelError> {
     let mut c = Conversation::default();
-    let mut pending = VecDeque::new();
+    let mut pending: VecDeque<(&String, &String)> = VecDeque::new();
     let mut deferred = HashMap::new();
     let mut arrivals = HashMap::new();
     let mut late_messages = Vec::new();
+    let mut children = HashMap::new();
     let mut answering = false;
     let mut keep = HashSet::new();
     let mut views = HashMap::new();
@@ -317,6 +340,17 @@ fn conversation(
         }
         let include = summary.is_none_or(|(s, _)| item.seq > s.cut || keep.contains(&item.seq));
         match &item.event {
+            Entry::ChildStarted(start) => {
+                let tool = pending
+                    .iter()
+                    .find_map(|(id, tool)| (*id == &start.call_id).then_some(tool))
+                    .or_else(|| deferred.get(&start.call_id));
+                if tool.is_some_and(|tool| continues(tools, tool)) {
+                    children.insert(start.call_id.as_str(), start.child.name.as_str());
+                } else {
+                    children.remove(start.call_id.as_str());
+                }
+            }
             Entry::Answer { answer, .. } if complete(answer) => {
                 if !pending.is_empty() {
                     return Err(invalid("answer before all tool results"));
@@ -365,7 +399,8 @@ fn conversation(
                             format!("{tool} ({id}) {how:?}\n{shown}")
                         }
                         Entry::ChildSettled(child) => {
-                            format!("{tool} ({id}) {:?}\n{}", child.how, child.result)
+                            let shown = settled(child, children.get(id.as_str()));
+                            format!("{tool} ({id}) {:?}\n{shown}", child.how)
                         }
                         _ => unreachable!(),
                     };
@@ -402,7 +437,8 @@ fn conversation(
                             *how != How::Done,
                         ),
                         Entry::ChildSettled(child) => {
-                            (child.result.as_str().into(), child.how != ChildHow::Done)
+                            let shown = settled(child, children.get(id.as_str()));
+                            (shown.into(), child.how != ChildHow::Done)
                         }
                         _ => unreachable!(),
                     };
@@ -568,6 +604,7 @@ pub fn replay(
     }
     request.messages = conversation(
         rest,
+        &open.tools,
         summary.map(|s| (s, summary_index)),
         &fallen,
         changed,

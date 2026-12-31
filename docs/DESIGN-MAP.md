@@ -3,13 +3,13 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 71 items — 대담 필요 0 · 겉핥기 0 · 구현 중 16 · 구현 전 7 · 검증됨 48
+- **Totals:** 71 items — 대담 필요 0 · 겉핥기 0 · 구현 중 18 · 구현 전 5 · 검증됨 48
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 0 | 5 | 5 | 20 | 30 |
+| P0 | 0 | 7 | 3 | 20 | 30 |
 | P1 | 0 | 9 | 1 | 28 | 38 |
 | P2 | 0 | 2 | 1 | 0 | 3 |
 
@@ -41,7 +41,7 @@
 | `core-slot/product-opt-in-approval` | P2 | 대담 완료 | `planned` | Later | 제품이 직접 켜는 외부 발송 승인 | 어떤 제품은 메시지를 보내기 전에 받는 사람을 꼭 확인하고 싶다. 그 제품에서만 확인을 켜며, 같은 엔진을 쓰는 코딩 작업은 멈추지 않는다. |
 | `core-slot/multi-server-control-plane` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 중앙 허브와 바깥으로 접속하는 워커 서버 | 노트북 한 대로 쓰다가 빌드 서버를 초대해 붙인다. 일하던 서버가 끊기면 다른 서버가 이어받고, 뒤늦게 돌아온 옛 결과는 정식 기록이 되지 않는다. |
 | `core-slot/shared-backend-primitives` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공용 시계·메신저 계약·원격 승인 전달 | 아침 보고를 정해진 시각에 깨우고 메신저로 한 번만 보낸다. 다른 서버의 에이전트가 승인을 물으면 사람의 화면까지 전하고 답을 돌려준다. |
-| `core-slot/core-contract-five-parts` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 코어 계약 다섯 항목과 공용 부품 경계 | 코딩 도구를 만드는 사람이 규칙과 선호만 켜고 자문방 하나를 등록한다. 동반자 앱은 기분과 마을까지 켠다. 엔진 코드는 둘 다 같다. |
+| `core-slot/core-contract-five-parts` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 코어 계약 다섯 항목과 공용 부품 경계 | 코딩 도구를 만드는 사람이 규칙과 선호만 켜고 자문방 하나를 등록한다. 동반자 앱은 기분과 마을까지 켠다. 엔진 코드는 둘 다 같다. |
 
 ### 프시케 코어 (Psyche Core) — `module`
 
@@ -133,7 +133,7 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | `mnemosyne/pg-single-backup` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 단일 Postgres 보관 · 동시점 복원 · 철회 부활 금지 | DB·벡터·대용량 파일을 한 시점으로 백업·복원하되, 이미 철회된 내용이 옛 백업을 덮어씌우며 다시 살아나지 않게 막는다. |
 | `mnemosyne/product-db-schema-extension` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 제품이 소유하는 PostgreSQL 스키마 | LINA가 자기 저장소에서 채널 테이블을 추가한다. 이전 백업을 복원해도 철회한 메시지는 계속 숨겨진다. |
 | `mnemosyne/local-git-forge` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 로컬 Git Forge와 특정 시점 복원 | 두 에이전트가 오프라인에서 각자의 워크트리로 변경을 검토한다. 장애가 나면 므네모시네가 데이터베이스, Git, 대용량 파일을 같은 시점으로 복원한다. |
-| `mnemosyne/three-engine-projections` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 정본 원장 하나와 세 엔진의 재구축 스키마 | 백업을 복원하면 기억, 승인한 규칙, 기분, 마을이 같은 시점으로 돌아온다. 이미 보낸 약속 보고는 다시 보내지 않는다. |
+| `mnemosyne/three-engine-projections` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 정본 원장 하나와 세 엔진의 재구축 스키마 | 백업을 복원하면 기억, 승인한 규칙, 기분, 마을이 같은 시점으로 돌아온다. 이미 보낸 약속 보고는 다시 보내지 않는다. |
 
 ### 라르낙스 (Larnax (Gaia · Method)) — `module`
 

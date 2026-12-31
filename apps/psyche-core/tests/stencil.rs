@@ -5,7 +5,7 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use psys_mock_gateway::{MockGateway, Reply, Request, lanes as mock};
 use psys_model::{
     Clock,
-    judgment::FailoverJudge,
+    judgment::{DecisionProtocol, FailoverJudge, JudgmentGateway},
     stencil::{CHAT_MODELS, Cloud, GEMINI_DECISION, JEV, WHISKERS},
 };
 use psys_outlets::{
@@ -422,6 +422,44 @@ async fn every_send_to_the_service_is_metered_and_reported_once() {
     let judge = cloud(&server).judge(usual.clone()).unwrap().metered(closed);
     assert_eq!(yes(&judge.send(&[noul(1)], &Cancel::default()).await), 0.25);
     assert_eq!(server.requests().len(), 2);
+}
+
+/// Admits a number of sends and refuses the rest.
+struct Few(Mutex<u32>);
+struct Done;
+impl Settle for Done {
+    fn settle(self: Box<Self>, _: Charge, _: Completion) {}
+}
+impl Allowance for Few {
+    fn reserve_judgments(&self) {}
+    fn admit(self: Arc<Self>, _: Task) -> Result<Box<dyn Settle>, Deferred> {
+        let mut left = self.0.lock().unwrap();
+        *left = left.checked_sub(1).ok_or(Deferred::Calls)?;
+        Ok(Box::new(Done))
+    }
+}
+
+#[tokio::test]
+async fn retries_and_the_usual_judge_stay_within_the_calls_that_are_left() {
+    for (calls, pass, clef) in [(1, 1, 0), (3, 3, 0), (4, 3, 1)] {
+        let down = |_: &_| Reply::Status(503, "{}".into());
+        let (server, usual) = (MockGateway::answering(down), MockGateway::answering(down));
+        let few: Arc<dyn Allowance> = Arc::new(Few(Mutex::new(calls)));
+        let own = JudgmentGateway::new(
+            &format!("{}/v1/systemone", usual.base_url()),
+            DecisionProtocol::SystemOne,
+            "Clef",
+            None,
+            NonZeroUsize::new(16).unwrap(),
+            false,
+        );
+        let own = Arc::new(own.unwrap().metered(few.clone()));
+        let judge = cloud(&server).judge(own).unwrap().metered(few);
+        let answers = judge.send(&[noul(1)], &Cancel::default()).await.answers;
+        assert!(answers.is_err());
+        let sent = (server.requests().len(), usual.requests().len());
+        assert_eq!(sent, (pass, clef), "{calls}");
+    }
 }
 
 fn log(items: &[&str]) -> RelevanceRequest {

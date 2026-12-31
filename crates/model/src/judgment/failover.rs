@@ -95,10 +95,11 @@ impl FailoverJudge {
         self.each(|leg| leg.reporting(account.into(), clock.clone(), receipts.clone()))
     }
 
-    /// Admit every send to the service to this budget. Use it if the usual
-    /// judge meters itself, such as a [`ModelJudge`](super::ModelJudge) over a
-    /// metered gateway. If the runner has the budget, leave this out, or each
-    /// send counts twice.
+    /// Admit every send to the service to this budget. The usual judge has to
+    /// meter itself, with [`JudgmentGateway::metered`] or as a
+    /// [`ModelJudge`](super::ModelJudge) over a metered gateway. Leave the
+    /// runner's budget unset. It admits a batch once, and a batch can take
+    /// several sends here.
     #[must_use]
     pub fn metered(self, budget: Arc<dyn Allowance>) -> Self {
         self.each(|leg| leg.metered(budget.clone()))

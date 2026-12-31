@@ -11,7 +11,7 @@ This directory holds the commands, the terminal, T3 and the presets.
 
 Icarus runs the session. The `--engines` option selects Lachesis (instructions),
 Atropos (memory) and Clotho (daily life). Type their names in lower case.
-The [older names](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names) `pieria`, `moirai` and `cradle` still work, and records keep them. The [module map](../../docs/development/modules.md)
+They were called `Pieria`, `Moirai` and `Cradle` ([names](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names)). The older names still work in lower case, and records keep them. The [module map](../../docs/development/modules.md)
 also covers Mnemosyne (storage), Larnax (methods) and RIYA (the model gateway).
 See the [licence](../../LICENSE).
 From the repository root, use the pinned Rust toolchain to install and

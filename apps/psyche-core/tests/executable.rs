@@ -90,6 +90,9 @@ fn help_names_the_engines_and_explains_which_ones_are_selectable() {
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
     for term in [
+        "PIERIA",
+        "MOIRAI",
+        "GAIA",
         "Icarus",
         "Lachesis",
         "Atropos",

@@ -21,7 +21,7 @@ use std::{
 
 /// Separate messages before a taste is worth a question.
 const TASTES: usize = 3;
-/// How long the memory engine may look for tastes after a turn.
+/// How long Atropos may look for tastes after a turn.
 const LOOK_MS: u64 = 5_000;
 
 /// A stable name for the project of a folder: its repository, so that every
@@ -45,7 +45,7 @@ pub(crate) fn project(folder: &str) -> String {
         .into()
 }
 
-/// Lachesis in one conversation, and the memory engine that counts tastes.
+/// Lachesis in one conversation, and the Atropos engine that counts tastes.
 pub(crate) struct Behaving {
     pub engine: Lachesis,
     pub mind: Option<Mind>,

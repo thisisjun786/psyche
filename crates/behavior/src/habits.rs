@@ -122,7 +122,7 @@ pub struct Listing {
     pub rules: Vec<RuleView>,
 }
 
-/// Something the person likes that keeps coming back, as the memory engine
+/// Something the person likes that keeps coming back, as the memory module
 /// reports it. It stays a memory. Lachesis only asks once whether to make it a
 /// rule.
 #[derive(Clone, Debug, PartialEq, Eq)]

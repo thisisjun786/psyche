@@ -109,7 +109,7 @@ These parts predate the current engines. Each still reads stored data or serves 
 
 ## Record ownership
 
-The code follows [0005](../decisions/0005-psyche-proposes-core-commits.md) and the boundary of 0012 between Lachesis and Atropos. A shared event belongs to the world engine (Clotho). The memory engine (Atropos) keeps facts, the past and what the person likes. The behavior engine (Lachesis) keeps rules, mood, closeness and the agent's own tastes. The core checks access and provenance, commits each record and passes events on. Storage (Mnemosyne) preserves the resulting data. Stopping simulation leaves identity and work available.
+The code follows [0005](../decisions/0005-psyche-proposes-core-commits.md) and the boundary of 0012 between Lachesis and Atropos. A shared event belongs to the world engine (Clotho). Atropos keeps facts, the past and what the person likes. Lachesis keeps rules, mood, closeness and the agent's own tastes. The core checks access and provenance, commits each record and passes events on. Storage (Mnemosyne) preserves the resulting data. Stopping simulation leaves identity and work available.
 
 [0012](../decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md) sets where these records go next. The names and boundaries are final. The split between Lachesis and Atropos is built. The other rows show where records still have to move.
 

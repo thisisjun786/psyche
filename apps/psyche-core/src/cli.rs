@@ -115,10 +115,12 @@ OPTIONS for chat, run and rpc:
   --unconfined                 Run approved shell commands without the sandbox and
                                let file tools use any path. Approves nothing itself
 
-Psyche Core fills the Core Slot. A Plug adds behavior at a named Outlet.
-Icarus runs sessions. Lachesis supplies instructions, Atropos recalls memories
-and Clotho simulates daily life. Mnemosyne handles storage and Larnax selects
-methods. RIYA is the built-in model gateway.
+PIERIA is the host: Psyche Core fills its Core Slot and Icarus runs sessions. A Plug
+adds behavior at a named Outlet.
+MOIRAI is the agent engines: Lachesis supplies instructions, Atropos recalls
+memories and Clotho simulates daily life.
+GAIA is the foundation engines: Mnemosyne handles storage, Larnax selects methods
+and RIYA is the built-in model gateway.
 
 Optional engines for chat and run:
   --engines NAME[,NAME...]     Select from lachesis, atropos and clotho
@@ -132,7 +134,7 @@ INPUT for chat and run combines these parts in command-line order:
   [--] TEXT                    Include one quoted argument. Use -- before a
                                leading dash and put that argument last.
 
-  --world-at UNIX_MS           Start Cradle's clock at this time instead of now.
+  --world-at UNIX_MS           Start Clotho's clock at this time instead of now.
                                It runs on from there. No other engine sees it
 
 Move the world without a conversation (needs people in cradle.json):
@@ -247,7 +249,7 @@ pub struct Options {
     pub max_output: Option<u32>,
     pub engines: Option<String>,
     pub wait_engines: bool,
-    /// Cradle's clock starts here instead of at the computer's time, in Unix milliseconds.
+    /// Clotho's clock starts here instead of at the computer's time, in Unix milliseconds.
     pub world_at: Option<u64>,
     pub sessions: Option<PathBuf>,
     /// Open or create this ID, or generate a new ID if absent.

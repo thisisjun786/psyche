@@ -161,15 +161,20 @@ impl Journal {
         Ok(answered)
     }
 
-    /// The session that served this `delegate` call.
-    fn child(&self, run: RunId, call: &str) -> Option<String> {
+    /// The session that served the `delegate` call this event ended. A later
+    /// call of the run may reuse the ID for another child.
+    fn child(&self, event: &psys_runtime::Event, call: &str) -> Option<String> {
         let entries = self.db.entries(&self.key).ok()?;
         entries
             .items
             .into_iter()
             .rev()
             .find_map(|item| match item.event {
-                Entry::ChildStarted(start) if item.run == run && start.call_id == call => {
+                Entry::ChildStarted(start)
+                    if item.run == event.run
+                        && Some(item.seq) < event.seq
+                        && start.call_id == call =>
+                {
                     Some(start.child.name)
                 }
                 _ => None,
@@ -255,7 +260,7 @@ impl Projection {
                 // A blocked call never had a worker.
                 let child = worker(&tool, &arguments).filter(|_| how != Outcome::Blocked);
                 let child = child.map(|(name, _)| Event::ChildEnded {
-                    session: self.journal.child(event.run, call_id),
+                    session: self.journal.child(&event, call_id),
                     seq,
                     run: run.clone(),
                     call: call_id.clone(),

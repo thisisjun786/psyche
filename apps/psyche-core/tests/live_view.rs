@@ -420,3 +420,37 @@ fn debug_reports_the_engines_that_run_here_and_keeps_an_open_question() {
     let answer = core.ask(&json!({"type":"prompt","id":503,"text":"no"}));
     assert_eq!(answer["type"], "forget_cancelled", "{answer}");
 }
+
+#[test]
+fn a_replay_keeps_two_workers_apart_when_the_provider_reuses_a_call_id() {
+    let root = tempfile::tempdir().unwrap();
+    // The parent's three requests and one from each worker.
+    let gateway = Gateway::routed(5, |bytes| {
+        let sent = String::from_utf8_lossy(bytes);
+        let delegate = |name: &str| call("same", "delegate", &json!({"name":name,"task":name}));
+        Some(reply(&[if !sent.contains("Two steps") {
+            text("Measured")
+        } else {
+            match sent.matches("\"function_call_output\"").count() {
+                0 => delegate("east"),
+                1 => delegate("west"),
+                _ => text("Both done"),
+            }
+        }]))
+    });
+    let mut core = Core::open(root.path(), &gateway, "none");
+    core.send(&json!({"type":"prompt","id":1,"text":"Two steps"}));
+    let sessions = |events: &[Value]| -> Vec<_> {
+        let ended = of(events, "child_ended").into_iter();
+        ended
+            .map(|e| (e["name"].clone(), e["session"].clone()))
+            .collect()
+    };
+    let live = sessions(&core.until(|event| event["type"] == "done"));
+    assert_eq!(live.len(), 2);
+    assert_ne!(live[0].1, live[1].1);
+    core.send(&json!({"type":"replay","id":2,"after":0}));
+    let replayed = core.until(|event| event["id"] == 2);
+    assert_eq!(sessions(&replayed), live);
+    core.close();
+}

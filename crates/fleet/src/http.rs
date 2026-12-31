@@ -2,13 +2,15 @@
 //! The connection between two machines. The worker makes every request. The
 //! hub answers a poll late, when it has something to say.
 //!
-//! The hub speaks plain HTTP and belongs on a private network such as a LAN or
-//! Tailscale. To cross any other network, put it behind a proxy with TLS.
+//! Between machines it uses TLS, and the worker accepts only the hub that
+//! invited it. See [`crate::tls`]. The hub still belongs on a private network
+//! such as a LAN or Tailscale.
 use crate::{
     hub::Hub,
     key::Digest,
     ledger::{BoxFuture, Error, Refusal},
     records::{Ack, Enroll, Orders, Poll, Report},
+    tls::{Certificate, Door, client},
     worker::{Auth, Link, LinkError},
 };
 use axum::{
@@ -57,15 +59,18 @@ pub fn router(hub: Arc<Hub>) -> Router {
         .with_state(hub)
 }
 
-/// Serve workers until `quit` completes.
+/// Serve workers until `quit` completes. Give each [`crate::key::Token`] the
+/// certificate's pin.
 ///
 /// # Errors
 /// Fails if the listener does.
 pub async fn serve(
     listener: tokio::net::TcpListener,
     hub: Arc<Hub>,
+    certificate: &Certificate,
     quit: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
+    let listener = Door::new(listener, certificate);
     let (stopping, stopped) = tokio::sync::oneshot::channel();
     let server = axum::serve(listener, router(hub)).with_graceful_shutdown(async move {
         quit.await;
@@ -161,33 +166,32 @@ pub struct HttpLink {
 }
 
 impl HttpLink {
-    /// `hub` is the address of the hub, such as `http://100.64.0.1:7433`.
+    /// `hub` is the address of the hub, such as `https://100.64.0.1:7433`, and
+    /// `pin` comes from its invitation. Without a pin the hub needs a
+    /// certificate from a public authority.
     ///
     /// # Errors
-    /// Fails if the address is not one of a web server.
-    pub fn new(hub: &str) -> Result<Self, Error> {
+    /// Fails if the address is not one of a web server, or if it is a plain
+    /// `http` address of another computer. Whoever sits in between could then
+    /// give this machine any work.
+    pub fn new(hub: &str, pin: Option<&Digest>) -> Result<Self, Error> {
         let url = reqwest::Url::parse(hub.trim())
             .ok()
             .filter(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
             .filter(|url| url.username().is_empty() && url.password().is_none())
             .ok_or_else(|| Error::Store("expected an http or https address".into()))?;
-        let failed = |_| Error::Store("cannot prepare the connection".into());
-        // An own provider, so that this never fights with the host over the
-        // one that a process can install.
-        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let mut roots = rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let tls = rustls::ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .map_err(failed)?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+        let host = url.host_str().unwrap_or_default();
+        let ip = host.trim_start_matches('[').trim_end_matches(']').parse();
+        let here = host == "localhost" || ip.is_ok_and(|ip: IpAddr| ip.is_loopback());
+        if url.scheme() == "http" && !here {
+            return Err(Error::Store("use https to reach another computer".into()));
+        }
         let mut http = reqwest::ClientBuilder::default()
-            .use_preconfigured_tls(tls)
+            .use_preconfigured_tls(client(pin.cloned())?)
             .connect_timeout(Duration::from_secs(10))
             // The key must not follow a redirect.
             .redirect(reqwest::redirect::Policy::none());
-        if url.scheme() == "http" {
+        if pin.is_some() || here {
             // A proxy for the web does not reach a private network.
             http = http.no_proxy();
         }
@@ -197,7 +201,7 @@ impl HttpLink {
         Ok(Self::with_client(hub, http))
     }
 
-    /// For a hub whose certificate only this client trusts.
+    /// For a connection that the host secures in a way of its own.
     #[must_use]
     pub fn with_client(hub: &str, http: reqwest::Client) -> Self {
         let base = format!("{}{BASE}", hub.trim().trim_end_matches('/'));
@@ -296,65 +300,24 @@ impl Link for HttpLink {
     }
 }
 
-/// Whether the key would cross an open network in clear text. Names are not
-/// resolved, so only an address or a dotted public name counts.
-#[must_use]
-pub fn exposed(hub: &str) -> bool {
-    let Ok(url) = reqwest::Url::parse(hub.trim()) else {
-        return false;
-    };
-    let host = url.host_str().unwrap_or_default();
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    if url.scheme() != "http" {
-        return false;
-    }
-    match host.parse::<IpAddr>() {
-        Ok(IpAddr::V4(ip)) => {
-            // Tailscale and other carrier networks use 100.64.0.0/10.
-            let [a, b, ..] = ip.octets();
-            !(ip.is_loopback()
-                || ip.is_private()
-                || ip.is_link_local()
-                || (a == 100 && b & 0xc0 == 64))
-        }
-        Ok(IpAddr::V6(ip)) => {
-            !(ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local())
-        }
-        Err(_) => {
-            let private = [".local", ".lan", ".internal", ".home.arpa", ".ts.net"];
-            host.contains('.') && !private.iter().any(|end| host.ends_with(end))
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn only_clear_text_over_an_open_network_is_worth_a_warning() {
-        for quiet in [
-            "http://127.0.0.1:7433",
-            "http://192.168.0.4:7433",
-            "http://100.101.102.103:7433",
-            "http://[::1]:7433",
-            "http://[fd7a::1]:7433",
-            "http://build-box:7433",
-            "http://hub.internal:7433",
-            "https://hub.example.com",
-        ] {
-            assert!(!exposed(quiet), "{quiet}");
-        }
-        for open in ["http://203.0.113.9:7433", "http://hub.example.com"] {
-            assert!(exposed(open), "{open}");
-        }
-    }
-
-    #[test]
     fn an_address_must_be_one_of_a_web_server() {
-        for wrong in ["", "hub", "ftp://hub", "http://me:secret@hub"] {
-            assert!(HttpLink::new(wrong).is_err(), "{wrong}");
+        for wrong in [
+            "",
+            "hub",
+            "ftp://hub",
+            "https://me:secret@hub",
+            "http://hub:7433",
+            "http://192.168.0.4:7433",
+        ] {
+            assert!(HttpLink::new(wrong, None).is_err(), "{wrong}");
         }
-        HttpLink::new("http://hub:7433/").unwrap();
+        for right in ["https://hub:7433/", "http://127.0.0.1:1", "http://[::1]:1"] {
+            HttpLink::new(right, None).unwrap();
+        }
     }
 }

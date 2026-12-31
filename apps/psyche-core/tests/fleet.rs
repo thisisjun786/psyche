@@ -107,7 +107,7 @@ fn two_computers_join_a_hub_work_for_it_and_stop() {
     let serve = ["hub", "serve", "--no-local", "--listen", "127.0.0.1:0"];
     let hub = Running::start(psyche(&home).args(serve));
     let address = hub.1.strip_prefix("listening on ").unwrap();
-    let address = format!("http://{address}");
+    let address = format!("https://{address}");
     let plain = site.join("plain", &address, &[]);
     let builder = site.join("builder", &address, &["--label", "role=build"]);
     let workers =

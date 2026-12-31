@@ -18,7 +18,7 @@ and its workers together.
 use psys_fleet::{
     http::{HttpLink, serve},
     hub::Hub, key::Token, process::Processes, records::*, spool::Spool,
-    sqlite::SqliteLedger, worker::{Pace, Worker, join},
+    sqlite::SqliteLedger, tls::Certificate, worker::{Pace, Worker, join},
 };
 use std::{path::Path, sync::Arc};
 
@@ -30,8 +30,13 @@ hub.wake().await?; // before a worker can reach it
 let sweeping = hub.clone();
 tokio::spawn(async move { sweeping.tend().await });
 let listener = tokio::net::TcpListener::bind("192.168.1.10:7433").await?;
-tokio::spawn(serve(listener, hub.clone(), std::future::pending()));
+let certificate = Certificate::open(Path::new("hub.key"))?;
 let token = hub.invite(None, Labels::new(), 15).await?; // fifteen minutes
+let token = token.with_pin(certificate.pin());
+let serving = hub.clone();
+tokio::spawn(async move {
+    serve(listener, serving, &certificate, std::future::pending()).await
+});
 println!("{}", token.reveal());
 hub.assign(NewJob {
     id: "build-1".into(),
@@ -45,9 +50,9 @@ hub.assign(NewJob {
 # async fn on_a_worker(token: &str) -> Result<(), Box<dyn std::error::Error>> {
 // On a worker.
 let spool = Spool::open(Path::new("worker"))?;
-let hub = "http://192.168.1.10:7433";
-let link = HttpLink::new(hub)?;
+let hub = "https://192.168.1.10:7433";
 let token = Token::parse(token).ok_or("not a token")?;
+let link = HttpLink::new(hub, token.pin.as_ref())?;
 join(&spool, &link, hub, &token, "builder").await?; // only once
 let (_quit, asked) = tokio::sync::watch::channel(false);
 let runner = Arc::new(Processes::default());
@@ -64,6 +69,7 @@ the hub itself as the worker's link. That needs no token and no network.
 | [`hub`](src/hub.rs) | The owner's commands, waiting polls, and receipts for the host |
 | [`sqlite`](src/sqlite.rs) | The ledger in one file. PostgreSQL is in [`psys-seat-pg`](../seat-pg/README.md#the-hubs-ledger) |
 | [`http`](src/http.rs) | The hub's five routes and the worker's link to them |
+| [`tls`](src/tls.rs) | The certificate that the hub makes for itself |
 | [`worker`](src/worker.rs) | The worker's loop and `Runner`, which the product writes |
 | [`spool`](src/spool.rs) | What a worker keeps on disk: its key, the jobs it holds and undelivered reports |
 | [`process`](src/process.rs) | A `Runner` for programs. It ends their descendants too |
@@ -85,9 +91,13 @@ node's jobs back, and the worker ends what it still runs.
 A machine belongs to one hub per folder. When it joins another one, it ends what the first hub gave
 it and never sends that hub's results to the new one. Let it finish before you move it. A refused token leaves the present membership as it is.
 
-The key travels with each request. Keep the hub on a private network such as a
-LAN or Tailscale, or put it behind a proxy with TLS. `http::exposed` tells when an
-address would send the key in clear text across an open network. A worker runs what its
+The connection uses TLS. The hub makes its own certificate, the token carries the digest of it,
+and the worker accepts no other one, except for a certificate that a public authority gave to that
+address. So nobody in between can read a key or give out work. Keep the certificate's file: with a
+new one, every worker has to join again. `HttpLink::new` takes plain `http` only for this same
+computer. A hub that uses `router` in a server of its own brings its own TLS.
+
+Keep the hub on a private network such as a LAN or Tailscale all the same. A worker runs what its
 hub sends, so join only a hub you trust.
 
 ## One holder for each job

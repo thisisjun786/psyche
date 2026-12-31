@@ -3,13 +3,14 @@
 //! test can cut. The jobs are real programs.
 use psys_fleet::{
     BoxFuture, Refusal,
-    http::{HttpLink, serve},
+    http::{HttpLink, router, serve},
     hub::Hub,
-    key::Secret,
+    key::{Secret, Token},
     process::{Processes, Program},
     records::*,
     spool::{Left, Spool},
     sqlite::SqliteLedger,
+    tls::Certificate,
     worker::{Ended, LinkError, Pace, Quit, Runner, Task, Worker, join},
 };
 use serde_json::{Value, json};
@@ -65,8 +66,11 @@ enum Cable {
 }
 
 struct Site {
+    certificate: Certificate,
     hub: Arc<Hub>,
     address: String,
+    /// The same hub without TLS, for a cable that drops only answers.
+    plain: String,
     dir: tempfile::TempDir,
 }
 
@@ -78,10 +82,27 @@ impl Site {
         hub.wake().await.unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
-        tokio::spawn(serve(listener, hub.clone(), std::future::pending()));
+        let bare = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let plain = bare.local_addr().unwrap().to_string();
+        let routes = router(hub.clone());
+        tokio::spawn(async move { axum::serve(bare, routes).await });
+        let certificate = Certificate::open(&dir.path().join("hub.key")).unwrap();
+        let (seal, serving) = (certificate.clone(), hub.clone());
+        tokio::spawn(async move { serve(listener, serving, &seal, std::future::pending()).await });
         let tending = hub.clone();
         tokio::spawn(async move { tending.tend().await });
-        Self { hub, address, dir }
+        Self {
+            certificate,
+            hub,
+            address,
+            plain,
+            dir,
+        }
+    }
+
+    async fn token(&self) -> Token {
+        let token = self.hub.invite(None, Labels::new(), 10).await.unwrap();
+        token.with_pin(self.certificate.pin())
     }
 
     /// A machine that joins over its own cable and starts to work.
@@ -89,11 +110,11 @@ impl Site {
         let (cable, state) = watch::channel(Cable::Whole);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let hub = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(lay(listener, self.address.clone(), state));
+        tokio::spawn(lay(listener, self.plain.clone(), state));
         let folder = self.dir.path().join(name);
         let spool = Spool::open(&folder).unwrap();
-        let link = HttpLink::new(&hub).unwrap();
-        let token = self.hub.invite(None, Labels::new(), 10).await.unwrap();
+        let token = self.token().await;
+        let link = HttpLink::new(&hub, token.pin.as_ref()).unwrap();
         let who = join(&spool, &link, &hub, &token, name).await.unwrap();
         let (quit, asked) = watch::channel(false);
         let worker = Worker::new(spool, Arc::new(link), runner, 2, pace());
@@ -505,8 +526,8 @@ async fn a_killed_worker_process_ends_what_it_left_and_the_job_starts_over() {
     const FOLDER: &str = "PSYCHE_FLEET_TEST_WORKER";
     if let Some(folder) = std::env::var_os(FOLDER) {
         let spool = Spool::open(Path::new(&folder)).unwrap();
-        let hub = spool.identity().unwrap().unwrap().hub;
-        let link = Arc::new(HttpLink::new(&hub).unwrap());
+        let who = spool.identity().unwrap().unwrap();
+        let link = Arc::new(HttpLink::new(&who.hub, who.pin.as_ref()).unwrap());
         let (_quit, asked) = watch::channel(false);
         let worker = Worker::new(spool, link, Arc::new(Processes::default()), 1, pace());
         worker.work(asked).await.unwrap();
@@ -589,10 +610,10 @@ async fn joining_again_after_a_lost_answer_gives_the_same_node() {
     let (cable, state) = watch::channel(Cable::Deaf);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let hub = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(lay(listener, site.address.clone(), state));
+    tokio::spawn(lay(listener, site.plain.clone(), state));
     let spool = Spool::open(&site.dir.path().join("box")).unwrap();
-    let link = HttpLink::new(&hub).unwrap();
-    let token = site.hub.invite(None, Labels::new(), 10).await.unwrap();
+    let token = site.token().await;
+    let link = HttpLink::new(&hub, token.pin.as_ref()).unwrap();
     join(&spool, &link, &hub, &token, "box").await.unwrap_err();
     cable.send_replace(Cable::Whole);
     let who = join(&spool, &link, &hub, &token, "box").await.unwrap();
@@ -625,9 +646,9 @@ async fn a_machine_that_changes_its_hub_ends_old_work_and_says_nothing_of_it() {
     let (first, second) = (Site::new().await, Site::new().await);
     let spool = Spool::open(&first.dir.path().join("box")).unwrap();
     let enter = async |site: &Site| {
-        let hub = format!("http://{}", site.address);
-        let link = HttpLink::new(&hub).unwrap();
-        let token = site.hub.invite(None, Labels::new(), 10).await.unwrap();
+        let hub = format!("https://{}", site.address);
+        let token = site.token().await;
+        let link = HttpLink::new(&hub, token.pin.as_ref()).unwrap();
         join(&spool, &link, &hub, &token, "box").await.unwrap();
         (hub, link, token)
     };
@@ -649,9 +670,9 @@ async fn a_machine_that_changes_its_hub_ends_old_work_and_says_nothing_of_it() {
 
     // A refused invitation changes nothing.
     let before = spool.identity().unwrap();
-    let hub = format!("http://{}", second.address);
-    let link = HttpLink::new(&hub).unwrap();
-    let mut token = second.hub.invite(None, Labels::new(), 10).await.unwrap();
+    let hub = format!("https://{}", second.address);
+    let mut token = second.token().await;
+    let link = HttpLink::new(&hub, token.pin.as_ref()).unwrap();
     token.secret = Secret::fresh().unwrap();
     let refused = join(&spool, &link, &hub, &token, "box").await;
     assert_eq!(refused, Err(LinkError::Refused(Refusal::Invite)));
@@ -675,4 +696,74 @@ async fn a_machine_that_changes_its_hub_ends_old_work_and_says_nothing_of_it() {
     assert_eq!(work.await.unwrap(), Ok(Quit::Asked));
     let spool = Spool::open(&first.dir.path().join("box")).unwrap();
     assert!(spool.strays().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_takes_nothing_from_another_machine_in_the_hubs_place() {
+    let (site, impostor) = (Site::new().await, Site::new().await);
+    // Whoever connects and says nothing holds up nobody else.
+    let _silent = TcpStream::connect(&site.address).await.unwrap();
+    let ran = site.dir.path().join("ran");
+    // The impostor knows the node and its key, and has work for it.
+    let spool = Spool::open(&site.dir.path().join("box")).unwrap();
+    let token = site.token().await;
+    let hub = format!("https://{}", site.address);
+    let link = HttpLink::new(&hub, token.pin.as_ref()).unwrap();
+    join(&spool, &link, &hub, &token, "box").await.unwrap();
+    let node = impostor.hub.join_here(&spool_of(&impostor)).await.unwrap();
+    let mut who = spool.identity().unwrap().unwrap();
+    let known = spool_of(&impostor).identity().unwrap().unwrap();
+    (who.node, who.key) = (node.id, known.key);
+    spool.identify(&who).unwrap();
+    let script = format!("echo run >> {}", ran.display());
+    impostor.run("evil", &script, None).await;
+
+    let elsewhere = format!("https://{}", impostor.address);
+    let work = async |pin: &Token, spool: Spool| {
+        let link = HttpLink::new(&elsewhere, pin.pin.as_ref()).unwrap();
+        let (quit, asked) = watch::channel(false);
+        let runner = Arc::new(Processes::default());
+        let worker = Worker::new(spool, Arc::new(link), runner, 1, pace());
+        (quit, tokio::spawn(worker.work(asked)))
+    };
+    let (quit, worker) = work(&token, spool).await;
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(impostor.shown("evil").await, Shown::Queued);
+    quit.send_replace(true);
+    worker.await.unwrap().unwrap();
+    assert!(!ran.exists());
+
+    // The same worker would have run it for the hub that it knows.
+    let spool = Spool::open(&site.dir.path().join("box")).unwrap();
+    let (quit, worker) = work(&impostor.token().await, spool).await;
+    impostor.wait_for("evil", Shown::Succeeded).await;
+    quit.send_replace(true);
+    worker.await.unwrap().unwrap();
+
+    // Without a pin only a public authority can vouch for a hub.
+    let link = HttpLink::new(&elsewhere, None).unwrap();
+    let token = impostor.token().await;
+    let spool = Spool::open(&site.dir.path().join("new")).unwrap();
+    let away = join(&spool, &link, &elsewhere, &token, "new").await;
+    assert!(matches!(away, Err(LinkError::Away(_))), "{away:?}");
+}
+
+fn spool_of(site: &Site) -> Spool {
+    Spool::open(&site.dir.path().join("local")).unwrap()
+}
+
+#[test]
+fn the_hubs_certificate_stays_the_same_and_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("hub.key");
+    let pins: Vec<_> = std::thread::scope(|scope| {
+        let open = || Certificate::open(&file).unwrap().pin().clone();
+        let all: Vec<_> = (0..4).map(|_| scope.spawn(open)).collect();
+        all.into_iter().map(|one| one.join().unwrap()).collect()
+    });
+    assert!(pins.iter().all(|pin| *pin == pins[0]));
+    let mode = file.metadata().unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }

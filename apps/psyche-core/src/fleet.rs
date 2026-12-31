@@ -6,13 +6,14 @@
 use crate::{cli::Exit, config, program::Failure};
 use psys_fleet::{
     BoxFuture, Error,
-    http::{HttpLink, exposed, serve},
+    http::{HttpLink, serve},
     hub::{Hub, Inbox, LOCAL},
     key::{Token, fresh_id},
     process::{Processes, Program},
     records::*,
     spool::Spool,
     sqlite::SqliteLedger,
+    tls::Certificate,
     worker::{Pace, Quit, Worker, join},
 };
 use serde_json::{Value, json};
@@ -61,8 +62,8 @@ Usage:
 
 A computer takes part only after someone made it join. A worker connects to its
 hub and opens no port. The hub listens on 127.0.0.1:7433 unless --listen names
-another address. Use one on a private network such as a LAN or Tailscale. Across
-any other network, put the hub behind a proxy with TLS and join with https.
+another address. Use one on a private network such as a LAN or Tailscale. The
+connection is encrypted, and a worker accepts only the hub that made its token.
 
 A worker runs the programs of its hub with the rights of the user who started it.
 
@@ -219,6 +220,10 @@ fn hub(folder: &Path) -> Result<Hub, Failure> {
     Ok(Hub::new(Arc::new(ledger), Policy::default()))
 }
 
+fn certificate(folder: &Path) -> Result<Certificate, Failure> {
+    Certificate::open(&folder.join("hub.key")).map_err(failed)
+}
+
 /// A node by its ID or, if only one has it, by its name.
 async fn node(hub: &Hub, name: &str) -> Result<String, Failure> {
     let nodes = hub.nodes().await.map_err(failed)?;
@@ -239,17 +244,20 @@ async fn node(hub: &Hub, name: &str) -> Result<String, Failure> {
 
 /// The owner's commands.
 async fn own(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
-    let hub = hub(&folder()?)?;
+    let folder = folder()?;
+    let hub = hub(&folder)?;
     match action {
         "invite" => {
             let (name, labels) = (words.one("--name")?, words.labels()?);
             let minutes = words.number("--minutes", 60)?;
             words.done()?;
+            let certificate = certificate(&folder)?;
             let token = hub.invite(name, labels, minutes).await.map_err(failed)?;
+            let token = token.with_pin(certificate.pin());
             writeln!(
                 out,
                 "On the other computer, run this with the address of this one:\n  \
-                 psyche worker join http://ADDRESS:7433\n\
+                 psyche worker join https://ADDRESS:7433\n\
                  and enter this token within {minutes} minutes. It works once:\n{}",
                 token.reveal()
             )?;
@@ -431,6 +439,7 @@ async fn host(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
     lock.try_lock()
         .map_err(|_| failed("another psyche hub serve is running"))?;
     let hub = Arc::new(hub(&folder)?);
+    let certificate = certificate(&folder)?;
     let mut quit = asked_to_quit()?;
     let listener = TcpListener::bind(&listen)
         .await
@@ -459,9 +468,13 @@ async fn host(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
     out.flush()?;
 
     let (finish, finished) = tokio::sync::oneshot::channel::<()>();
-    let server = tokio::spawn(serve(listener, hub.clone(), async {
-        let _ = finished.await;
-    }));
+    let serving = hub.clone();
+    let server = tokio::spawn(async move {
+        let finished = async {
+            let _ = finished.await;
+        };
+        serve(listener, serving, &certificate, finished).await
+    });
     let mut changes = hub.changes();
     loop {
         changes.borrow_and_update();
@@ -491,13 +504,7 @@ async fn attach(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure>
     let url = words.name()?;
     let name = words.one("--name")?;
     words.done()?;
-    let link = HttpLink::new(&url).map_err(|error| usage(error.to_string()))?;
-    if exposed(&url) {
-        eprintln!(
-            "psyche: this address looks public, and http does not hide the worker's key. \
-             Use a private network or https"
-        );
-    }
+    HttpLink::new(&url, None).map_err(|error| usage(error.to_string()))?;
     let input = io::stdin();
     let mut text = String::new();
     if input.is_terminal() {
@@ -507,6 +514,7 @@ async fn attach(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure>
         input.take(4096).read_to_string(&mut text)?;
     }
     let token = Token::parse(&text).ok_or_else(|| usage("that is not a token"))?;
+    let link = HttpLink::new(&url, token.pin.as_ref()).map_err(failed)?;
     let name = name.unwrap_or_else(|| {
         let name = rustix::system::uname()
             .nodename()
@@ -537,7 +545,7 @@ async fn labour(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure>
     let who = who.ok_or_else(|| {
         Failure::new(Exit::Config, "join a hub first with psyche worker join URL")
     })?;
-    let link = Arc::new(HttpLink::new(&who.hub).map_err(failed)?);
+    let link = Arc::new(HttpLink::new(&who.hub, who.pin.as_ref()).map_err(failed)?);
     let quit = asked_to_quit()?;
     writeln!(out, "working for {}", who.hub)?;
     out.flush()?;

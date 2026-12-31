@@ -7,6 +7,7 @@ use psys_fleet::{
     records::*,
     spool::Spool,
     sqlite::SqliteLedger,
+    tls::Certificate,
     worker::{Pace, Quit, Worker, join},
 };
 use psys_second_core::outpost::Boat;
@@ -46,13 +47,18 @@ async fn a_boat_joins_measures_and_can_be_called_back() {
     let hub = Arc::new(Hub::new(Arc::new(ledger), Policy::default()));
     hub.wake().await.unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(serve(listener, hub.clone(), std::future::pending()));
+    let address = format!("https://{}", listener.local_addr().unwrap());
+    let certificate = Certificate::open(&dir.path().join("harbour.key")).unwrap();
+    let pin = certificate.pin().clone();
+    let serving = hub.clone();
+    tokio::spawn(
+        async move { serve(listener, serving, &certificate, std::future::pending()).await },
+    );
 
     let labels = berth("").needs;
-    let token = hub.invite(None, labels, 5).await.unwrap();
+    let token = hub.invite(None, labels, 5).await.unwrap().with_pin(&pin);
     let spool = Spool::open(&dir.path().join("boat")).unwrap();
-    let link = HttpLink::new(&address).unwrap();
+    let link = HttpLink::new(&address, token.pin.as_ref()).unwrap();
     let who = join(&spool, &link, &address, &token, "Heron")
         .await
         .unwrap();

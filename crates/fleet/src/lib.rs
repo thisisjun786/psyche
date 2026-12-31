@@ -17,6 +17,8 @@ pub mod spool;
 #[cfg(feature = "full")]
 pub mod sqlite;
 #[cfg(feature = "full")]
+pub mod tls;
+#[cfg(feature = "full")]
 pub mod worker;
 
 pub use ledger::{Applied, BoxFuture, Change, Error, Ledger, Refusal, Rows, apply};

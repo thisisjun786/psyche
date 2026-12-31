@@ -2,7 +2,7 @@
 //! What a worker must not lose: who it is, what it holds and what the hub has
 //! not confirmed yet. Every change is on disk before the worker acts on it.
 use crate::{
-    key::Secret,
+    key::{Digest, Secret},
     ledger::{BODY, Error},
     records::{Body, Offer, Report},
     sqlite::{failed, open},
@@ -21,7 +21,7 @@ const TABLES: &str = "
         only_one INTEGER PRIMARY KEY CHECK (only_one = 1),
         hub TEXT NOT NULL, node TEXT NOT NULL,
         key TEXT NOT NULL, next TEXT,
-        era INTEGER NOT NULL DEFAULT 1
+        pin TEXT, era INTEGER NOT NULL DEFAULT 1
     );
     CREATE TABLE IF NOT EXISTS joining (
         only_one INTEGER PRIMARY KEY CHECK (only_one = 1),
@@ -52,6 +52,8 @@ pub struct Identity {
     pub key: Secret,
     /// A new key that the hub may or may not know yet.
     pub next: Option<Secret>,
+    /// The digest of the hub's certificate.
+    pub pin: Option<Digest>,
 }
 
 /// A run that this worker still answers for.
@@ -119,7 +121,7 @@ impl Spool {
     /// Fails if the spool cannot be read.
     pub fn identity(&self) -> Result<Option<Identity>, Error> {
         self.db()
-            .query_row("SELECT hub,node,key,next FROM identity", [], |row| {
+            .query_row("SELECT hub,node,key,next,pin FROM identity", [], |row| {
                 Ok(Identity {
                     hub: row.get(0)?,
                     node: row.get(1)?,
@@ -127,6 +129,9 @@ impl Spool {
                     next: row
                         .get::<_, Option<String>>(3)?
                         .map(|key| Secret::from_text(&key)),
+                    pin: row
+                        .get::<_, Option<String>>(4)?
+                        .and_then(|pin| Digest::parse(&pin)),
                 })
             })
             .optional()
@@ -155,15 +160,17 @@ impl Spool {
         let mut db = self.db();
         let tx = db.transaction().map_err(failed)?;
         tx.execute(
-            "INSERT INTO identity (only_one,hub,node,key,next) VALUES (1,?1,?2,?3,?4)
+            "INSERT INTO identity (only_one,hub,node,key,next,pin)
+             VALUES (1,?1,?2,?3,?4,?6)
              ON CONFLICT (only_one) DO UPDATE SET hub=excluded.hub, node=excluded.node,
-             key=excluded.key, next=excluded.next, era=era+?5",
+             key=excluded.key, next=excluded.next, pin=excluded.pin, era=era+?5",
             params![
                 who.hub,
                 who.node,
                 who.key.reveal(),
                 who.next.as_ref().map(Secret::reveal),
-                step
+                step,
+                who.pin.as_ref().map(Digest::text)
             ],
         )
         .map_err(failed)?;

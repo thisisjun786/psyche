@@ -277,6 +277,7 @@ pub async fn join(
         node,
         key,
         next: None,
+        pin: token.pin.clone(),
     };
     spool.enter(&who).map_err(local)?;
     Ok(who)

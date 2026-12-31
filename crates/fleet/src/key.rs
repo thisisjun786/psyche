@@ -45,9 +45,7 @@ impl Secret {
 
     #[must_use]
     pub fn digest(&self) -> Digest {
-        Digest(base16ct::lower::encode_string(&Sha256::digest(
-            self.0.as_bytes(),
-        )))
+        Digest::of(self.0.as_bytes())
     }
 }
 
@@ -57,13 +55,28 @@ impl fmt::Debug for Secret {
     }
 }
 
-/// The SHA-256 of a [`Secret`]. A secret has 256 random bits, so the digest
+/// The SHA-256 of a [`Secret`] or of the hub's certificate. A secret has 256 random bits, so the digest
 /// cannot be reversed by guessing and needs no salt.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Digest(String);
 
 impl Digest {
+    pub(crate) fn of(bytes: &[u8]) -> Self {
+        Self(base16ct::lower::encode_string(&Sha256::digest(bytes)))
+    }
+
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+
+    /// `None` unless the text has the form of a digest.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(Self(text.into())).filter(Self::valid)
+    }
+
     pub(crate) fn valid(&self) -> bool {
         self.0.len() == 64 && self.0.bytes().all(|b| b.is_ascii_hexdigit())
     }
@@ -75,27 +88,42 @@ impl fmt::Debug for Digest {
     }
 }
 
-/// What a person carries to the new worker once: the invitation's name and its
-/// secret, as one word.
+/// What a person carries to the new worker once: the invitation's name, its
+/// secret and the digest of the hub's certificate, as one word.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Token {
     pub invite: String,
     pub secret: Secret,
+    /// The only hub that the worker will trust.
+    pub pin: Option<Digest>,
 }
 
 impl Token {
     #[must_use]
+    pub fn with_pin(mut self, pin: &Digest) -> Self {
+        self.pin = Some(pin.clone());
+        self
+    }
+
+    #[must_use]
     pub fn reveal(&self) -> String {
-        format!("{}.{}", self.invite, self.secret.reveal())
+        let pin = self.pin.as_ref().map(|pin| format!(".{}", pin.text()));
+        let pin = pin.unwrap_or_default();
+        format!("{}.{}{pin}", self.invite, self.secret.reveal())
     }
 
     /// `None` unless the text has the form of a token.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        let (invite, secret) = text.trim().split_once('.')?;
+        let (invite, rest) = text.trim().split_once('.')?;
+        let (secret, pin) = match rest.split_once('.') {
+            Some((secret, pin)) => (secret, Some(Digest::parse(pin)?)),
+            None => (rest, None),
+        };
         (!invite.is_empty() && !secret.is_empty()).then(|| Self {
             invite: invite.into(),
             secret: Secret::from_text(secret),
+            pin,
         })
     }
 }
@@ -110,6 +138,7 @@ mod tests {
         let token = Token {
             invite: "invite-1".into(),
             secret: secret.clone(),
+            pin: None,
         };
         for shown in [
             format!("{secret:?}"),
@@ -119,7 +148,13 @@ mod tests {
         ] {
             assert!(!shown.contains(secret.reveal()), "{shown}");
         }
-        assert_eq!(Token::parse(&token.reveal()), Some(token));
+        let pinned = token.clone().with_pin(&secret.digest());
+        for token in [token, pinned] {
+            assert_eq!(Token::parse(&token.reveal()), Some(token.clone()));
+            // A pin that was cut short must not pass for none.
+            let cut = format!("{}.ab", token.reveal());
+            assert_eq!(Token::parse(&cut), None);
+        }
         assert_eq!(Token::parse("invite-1"), None);
     }
 }

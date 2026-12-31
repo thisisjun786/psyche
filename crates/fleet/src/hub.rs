@@ -124,6 +124,7 @@ impl Hub {
         let token = Token {
             invite: fresh_id("invite")?,
             secret: Secret::fresh()?,
+            pin: None,
         };
         let expires_at = self.now().saturating_add(minutes.saturating_mul(60_000));
         self.command(Command::Invite(Invite {
@@ -161,6 +162,7 @@ impl Hub {
                     node: LOCAL.into(),
                     key: Secret::fresh()?,
                     next: None,
+                    pin: None,
                 };
                 spool.enter(&who)?;
                 who

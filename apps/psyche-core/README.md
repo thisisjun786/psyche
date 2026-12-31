@@ -190,7 +190,7 @@ psyche hub serve --listen 192.168.1.10:7433
 psyche hub invite --name builder --label role=build   # prints a token
 
 # On the build server. It asks for the token.
-psyche worker join http://192.168.1.10:7433
+psyche worker join https://192.168.1.10:7433
 psyche worker run
 
 # On the first computer again
@@ -198,7 +198,8 @@ psyche hub assign --id build-1 --label role=build -- make all
 psyche hub jobs
 ```
 
-The worker connects to the hub and opens no port. The hub's own computer takes
+The worker connects to the hub and opens no port. The connection is encrypted, and
+the token tells the worker which hub to trust, so there is no certificate to install. The hub's own computer takes
 jobs too, unless you start it with `--no-local`. A program gets the environment of the
 worker without the variables that start with `PSYCHE_`, `ICARUS_` or `RIYA_`.
 

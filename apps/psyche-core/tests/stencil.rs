@@ -444,7 +444,10 @@ async fn a_known_question_is_not_sent_again_even_while_the_service_rests() {
     let cancel = Cancel::default();
     judge.send(&[noul(1)], &cancel).await;
     let other = question(2, "Is it otherwise?", Primitive::Noul);
-    assert_eq!(yes(&judge.send(&[other.clone()], &cancel).await), 0.25);
+    assert_eq!(
+        yes(&judge.send(std::slice::from_ref(&other), &cancel).await),
+        0.25
+    );
     // Another session of the same pass knows both the answer and the pause.
     let later = pass.judge(usual.clone()).unwrap();
     let known = later.send(&[noul(8)], &cancel).await;

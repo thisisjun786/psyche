@@ -249,37 +249,39 @@ pub(super) fn refusals(blocks: &[Block], blocked: &[usize]) -> Vec<(usize, &'sta
         .collect()
 }
 
-// Responses may carry the finished text inside a signed item. Preserve that
-// item verbatim and avoid sending a second copy of the preview on replay.
-pub(crate) fn visible(blocks: &mut Vec<Block>, deltas: String) -> String {
-    let mut text = String::new();
-    let mut finished = false;
-    for block in blocks.iter() {
+/// The finished text of each block a person may read. Reasoning has none.
+pub(crate) fn said(blocks: &[Block]) -> Vec<String> {
+    let mut texts = Vec::new();
+    for block in blocks {
         match block {
-            Block::Text(value) => {
-                finished = true;
-                text.push_str(value);
-            }
+            Block::Text(value) => texts.push(value.clone()),
             Block::Opaque { provider, raw, .. } if provider == Format::Responses.name() => {
                 if let Ok(item) = serde_json::from_str::<serde_json::Value>(&raw.0)
                     && item["type"] == "message"
                     && item["role"] == "assistant"
                 {
-                    for part in item["content"].as_array().into_iter().flatten() {
-                        if part["type"] == "output_text"
-                            && let Some(value) = part["text"].as_str()
-                        {
-                            finished = true;
-                            text.push_str(value);
-                        }
+                    let parts = item["content"].as_array().into_iter().flatten();
+                    let parts: Vec<_> = parts
+                        .filter(|part| part["type"] == "output_text")
+                        .filter_map(|part| part["text"].as_str())
+                        .collect();
+                    if !parts.is_empty() {
+                        texts.push(parts.concat());
                     }
                 }
             }
             _ => {}
         }
     }
-    if finished {
-        return text;
+    texts
+}
+
+// Responses may carry the finished text inside a signed item. Preserve that
+// item verbatim and avoid sending a second copy of the preview on replay.
+pub(crate) fn visible(blocks: &mut Vec<Block>, deltas: String) -> String {
+    let finished = said(blocks);
+    if !finished.is_empty() {
+        return finished.concat();
     }
     if !deltas.is_empty() {
         blocks.push(Block::Text(deltas.clone()));

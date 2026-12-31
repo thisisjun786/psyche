@@ -788,6 +788,44 @@ fn one_progress_message_gives_way_to_the_answer_even_when_telegram_is_busy() {
 }
 
 #[test]
+fn the_progress_message_carries_the_latest_note_and_names_each_step() {
+    let root = tempfile::tempdir().unwrap();
+    let telegram = Telegram::new();
+    let gate = Gate::default();
+    let model = {
+        let gate = gate.clone();
+        http(move |_, body| {
+            let request: Value = serde_json::from_str(body).unwrap();
+            let output = if last(&request).contains("look around") {
+                let call = json!({"type": "function_call", "call_id": "c1", "name": "find",
+                    "arguments": "{\"pattern\":\"plum\"}"});
+                json!([says("Searching the jars first."), call])
+            } else {
+                gate.pass();
+                json!([says("Three jars.")])
+            };
+            let done = json!({"type": "response.completed", "response": {"output": output}});
+            (200, "text/event-stream", format!("data: {done}\n\n"))
+        })
+    };
+    let psyche = Psyche::start(root.path(), &telegram, &model);
+    telegram.write(OWNER, &private(), "look around");
+    let shown = "Working\nfind plum \u{2713}\n\nSearching the jars first.";
+    let (after, _) = telegram.text(0, shown);
+    // A withdrawal takes the words that may quote the message.
+    telegram.write(OWNER, &private(), "/forget 2");
+    telegram.call(after, "a clean progress message", |_, call| {
+        call["text"] == "Working\nfind \u{2713}"
+    });
+    let (after, _) = telegram.text(after, "Withdrawn from this journal");
+    gate.open();
+    // The answer is a message of its own, without the note.
+    let (_, call) = telegram.text(after, "Three jars.");
+    assert!(!call["text"].as_str().unwrap().contains("Searching"));
+    psyche.stop();
+}
+
+#[test]
 fn a_session_of_another_folder_resumes_from_a_relative_home() {
     let root = tempfile::tempdir().unwrap();
     let telegram = Telegram::new();

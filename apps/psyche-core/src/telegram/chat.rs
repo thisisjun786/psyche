@@ -92,6 +92,8 @@ struct Ask {
 struct Step {
     call: String,
     tool: String,
+    /// What it works on, if core named it.
+    about: Option<String>,
     outcome: Option<Outcome>,
 }
 
@@ -107,6 +109,7 @@ struct Live {
     stop: Option<u64>,
     asks: HashMap<String, Ask>,
     steps: VecDeque<Step>,
+    /// The latest words of the model beside its tools.
     partial: String,
     retrying: Option<String>,
 }
@@ -628,7 +631,11 @@ impl Worker {
     fn progress(&self) {
         let mut text = String::from("Working");
         for step in &self.live.steps {
-            text += &format!("\n{} {}", visible(&step.tool), outcome(step.outcome));
+            text += &format!("\n{}", visible(&step.tool));
+            if let Some(about) = &step.about {
+                text += &format!(" {}", visible(about));
+            }
+            text += &format!(" {}", outcome(step.outcome));
         }
         if let Some(retry) = &self.live.retrying {
             text += &format!("\n{retry}");
@@ -715,11 +722,19 @@ impl Worker {
                 self.live.partial = kept;
                 self.progress();
             }
-            Event::ToolStarted { call, tool, .. } => {
+            // The next note replaces it, as the answer does at the end.
+            Event::Progress { text, .. } => {
+                self.live.partial = text::start_of(&text, PARTIAL).to_owned();
+                self.progress();
+            }
+            Event::ToolStarted {
+                call, tool, about, ..
+            } => {
                 self.live.retrying = None;
                 self.live.steps.push_back(Step {
                     call,
                     tool,
+                    about,
                     outcome: None,
                 });
                 if self.live.steps.len() > STEPS {
@@ -865,6 +880,14 @@ impl Worker {
             | Event::ChildEnded { .. } => {}
             // The rest reads as in the line client.
             event => {
+                // The progress message can quote what was withdrawn.
+                if matches!(event, Event::Forgotten { .. }) && self.live.run.is_some() {
+                    self.live.partial.clear();
+                    for step in &mut self.live.steps {
+                        step.about = None;
+                    }
+                    self.progress();
+                }
                 let mut shown = Vec::new();
                 if lines::display(&event, &mut shown).is_ok() {
                     self.note(String::from_utf8_lossy(&shown));

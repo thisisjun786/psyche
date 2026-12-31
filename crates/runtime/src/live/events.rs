@@ -57,7 +57,15 @@ impl Reason {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EventKind {
+    /// A transient piece of the reply that is still arriving.
     Text(String),
+    /// What the model said beside the tools it called. The turn is recorded, so
+    /// this is never a part of the final answer and never the model's
+    /// reasoning. It replaces any [`Self::Text`] shown since the last event
+    /// with a `seq`.
+    Progress {
+        text: String,
+    },
     Unread {
         id: psys_types::MessageId,
         delivery: psys_types::Delivery,
@@ -285,6 +293,15 @@ impl Projector {
                         if matches!(block, Block::Call { .. }) {
                             run.calls.push((item_index, block_index));
                         }
+                    }
+                    let text = super::stream::said(&answer.blocks)
+                        .iter()
+                        .map(|part| part.trim())
+                        .filter(|part| !part.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("\n\n");
+                    if !text.is_empty() {
+                        emit(EventKind::Progress { text });
                     }
                 }
                 Entry::Words(m) => {

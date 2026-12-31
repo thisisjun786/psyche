@@ -244,6 +244,7 @@ impl Projection {
                     seq,
                     run: run.clone(),
                     call: call_id.clone(),
+                    about: psys_kit::glance::about(&call.tool, &call.args),
                     tool: call.tool,
                 };
                 let child = child.map(|(name, task)| Event::ChildStarted {
@@ -306,6 +307,7 @@ impl Projection {
         let seq = event.seq.unwrap_or_default();
         Ok(Some(match event.kind {
             EventKind::Text(text) => Event::Text { run, text },
+            EventKind::Progress { text } => Event::Progress { seq, run, text },
             EventKind::Placed { id } => Event::Placed {
                 seq,
                 run,

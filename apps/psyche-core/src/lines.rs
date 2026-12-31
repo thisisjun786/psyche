@@ -443,6 +443,10 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
         | Event::ChildEnded { .. }
         | Event::Debug { .. } => {}
         Event::Text { text, .. } => write_answer(out, text)?,
+        Event::Progress { text, .. } => {
+            write_answer(out, text)?;
+            writeln!(out)?;
+        }
         Event::ToolStarted { call, tool, .. } => {
             writeln!(out, "[{}] Started {}", Safe(call), Safe(tool))?;
         }

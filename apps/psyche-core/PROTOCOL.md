@@ -273,6 +273,14 @@ endings. `Prompt` and `Words` get `accepted` with the request `id`. Multiple
 requests can refer to one run. Join text chunks without adding spaces.
 Match concurrent tool starts and ends by `call`. Each `tool_ended` names
 the `tool` even when policy blocks it before `tool_started`.
+`about` in `tool_started` names the file, command or task in at most 48 characters
+for a status line. It leaves out environment values and anything that could be a
+credential, and is absent when there is nothing to name. For `work_list` it is the
+first open item, such as `2/4 Check the page`.
+`progress` carries what the model said beside the tools it called, once that turn
+is recorded. It never holds reasoning and is no part of the answer in `done`, so
+show it apart and drop any `text` streamed before it. Answer text itself arrives
+only when the run has ended safely.
 `placed` names a message that arrived during the run and that the next model
 request now carries. Until then it waits. `child_started` and `child_ended`
 frame each delegated worker, matched by `call` with the tool call that asked for
@@ -318,7 +326,9 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"accepted","id":1,"run":"r1","message":"m1"}
 {"type":"taken_back","id":2}
 {"type":"text","run":"r1","text":"Reading…\n"}
+{"type":"progress","seq":19,"run":"r1","text":"The guide first, then the build steps."}
 {"type":"tool_started","seq":20,"run":"r1","call":"c1","tool":"read"}
+{"type":"tool_started","seq":20,"run":"r1","call":"c1","tool":"shell","about":"node --test"}
 {"type":"tool_progress","run":"r1","call":"c6","lines":["Compiling core","Compiling app"]}
 {"type":"tool_progress","run":"r1","call":"c6","lines":["Compiling app"],"quiet":30}
 {"type":"task_ended","task":"task-31","outcome":"done"}

@@ -32,6 +32,8 @@ impl Driver {
         }
     }
 
+    /// Whether text waits until the run has ended safely. The words beside a
+    /// tool call do not: the journal publishes them once their turn is saved.
     pub(super) fn defer_preview(&self) -> bool {
         self.app.parts.seat.is_some() || self.app.health.engines().next().is_some()
     }
@@ -400,6 +402,8 @@ impl Driver {
         self.session.redact_copies(&mut report.text);
         let tail = match report.shown {
             _ if self.defer_preview() || report.error.is_some() || report.text.is_empty() => None,
+            // The recorded turn publishes the whole text as `Progress`.
+            _ if end == Some(Stop::Calls) => None,
             Some(shown) => report
                 .text
                 .strip_prefix(&shown)

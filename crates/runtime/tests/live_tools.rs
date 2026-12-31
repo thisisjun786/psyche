@@ -586,6 +586,7 @@ async fn next_action(events: &mut Events) -> EventKind {
         match events.recv().await.expect("event stream closed").kind {
             EventKind::Used(_)
             | EventKind::Text(_)
+            | EventKind::Progress { .. }
             | EventKind::Placed { .. }
             | EventKind::ToolOutput { .. } => {}
             action => return action,

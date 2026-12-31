@@ -309,6 +309,7 @@ async fn cancelled_reads_stop_without_counting_as_outages_but_dropped_sends_coun
 #[tokio::test]
 async fn unanswered_requests_time_out_and_escalate() {
     let (gateway, _server) = gateway(false).await;
+    let gateway = gateway.waiting(Duration::from_millis(100));
     let questions = [question(1, Primitive::Noul)];
     for expected in [
         ProviderError::Transient,

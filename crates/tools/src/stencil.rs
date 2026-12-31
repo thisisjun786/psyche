@@ -14,7 +14,6 @@ const CLOUD: &str = "STENCIL_CLOUD_URL";
 const ORIGIN: &str = "https://cloud.stencil.so";
 
 const CLOSED: Duration = Duration::from_secs(6 * 60 * 60);
-const SPENT: Duration = Duration::from_secs(10 * 60);
 const DOWN: Duration = Duration::from_secs(60);
 
 /// It has no `Debug`, because it holds the key. Clones share the pause.
@@ -65,6 +64,15 @@ impl StencilSearch {
                 Some(fresh)
             }
         }
+    }
+
+    /// The same with a key that the host has already read.
+    #[must_use]
+    pub fn with_key(key: &str) -> Option<Self> {
+        Self::from_settings(|name| match name {
+            KEY => Some(key.into()),
+            _ => std::env::var(name).ok(),
+        })
     }
 
     fn from_settings(read: impl Fn(&str) -> Option<String>) -> Option<Self> {
@@ -120,7 +128,6 @@ pub fn pause_after<'a>(
     match status {
         Some(400 | 413 | 415 | 422) => None,
         Some(401 | 403 | 404) => Some(wait.unwrap_or_default().max(CLOSED)),
-        Some(402 | 429) => Some(wait.unwrap_or(SPENT)),
         _ => Some(wait.unwrap_or(DOWN)),
     }
 }
@@ -188,7 +195,7 @@ mod tests {
             assert_eq!(after(Some(status), Some("5")), Some(6 * 3600));
         }
         for status in [402, 429] {
-            assert_eq!(after(Some(status), None), Some(600));
+            assert_eq!(after(Some(status), None), Some(60));
             assert_eq!(after(Some(status), Some("5")), Some(5));
         }
         assert_eq!(after(Some(500), None), Some(60));

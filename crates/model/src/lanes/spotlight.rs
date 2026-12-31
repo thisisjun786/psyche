@@ -32,10 +32,10 @@ pub struct Spotlight {
 
 impl Spotlight {
     /// The address of `route` is the full one.
-    pub(crate) fn new(route: Route) -> Self {
+    pub(crate) fn new(route: Route, rest: Rest) -> Self {
         Self {
             route: route.waiting(WAIT),
-            rest: Rest::default(),
+            rest,
         }
     }
 

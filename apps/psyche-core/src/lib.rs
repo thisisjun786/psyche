@@ -44,6 +44,7 @@ mod seat;
 pub mod session;
 mod signals;
 mod status;
+mod stencil;
 pub mod subscription;
 mod t3;
 #[cfg(target_os = "linux")]

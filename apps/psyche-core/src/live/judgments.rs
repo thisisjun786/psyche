@@ -4,7 +4,7 @@ use super::*;
 use psys_cognition::mind::recall::TypedJudge;
 use psys_kit::judgments::Route;
 pub(crate) use psys_kit::judgments::{CONFIDENCE, Judge};
-use psys_model::judgment::JudgmentGateway;
+use psys_model::judgment::{FailoverJudge, JudgmentGateway};
 
 const OUTAGE: &str = "The judgment server (PSYCHE_JUDGMENT_URL) failed three times in a row. \
      The conversation goes on without it, and nothing is said unprompted \
@@ -53,19 +53,27 @@ pub(super) fn attach(route: &Arc<Route>, engine: Mind) -> Mind {
     })
 }
 
-/// The product's dedicated judge or, without one, the background model.
+/// The product's dedicated judge or, without one, the background model. An OMP
+/// Pass answers before the background model and is returned as well.
 pub(super) fn judge(
     dedicated: Option<Arc<Route>>,
     (tiers, opening): (&tiers::Tiers, &Opening),
     seat: Arc<dyn Commit>,
     owner: psys_types::Owner,
-) -> Judge {
-    match dedicated {
-        Some(route) => Judge::Dedicated(route),
-        None => Judge::Model {
-            judge: tiers.judge(&owner, &opening.model, opening.max_output),
-            seat,
-            owner,
-        },
+) -> (Judge, Option<Arc<FailoverJudge>>) {
+    if let Some(route) = dedicated {
+        return (Judge::Dedicated(route), None);
     }
+    let usual = tiers.judge(&owner, &opening.model, opening.max_output);
+    let pass = crate::stencil::pass();
+    let pass = pass.and_then(|pass| pass.judge(usual.clone(), tiers.budget.clone()));
+    let judge = Judge::Model {
+        judge: match &pass {
+            Some(pass) => pass.clone(),
+            None => usual,
+        },
+        seat,
+        owner,
+    };
+    (judge, pass)
 }

@@ -531,3 +531,36 @@ can record receipts for each one. It allows 60 seconds per send. Meter the `Gate
 the budget and leave `JudgmentRunner::with_budget` unset, or each send counts
 twice. A closed budget arrives as `ProviderError::BudgetDeferred`. It never
 reports `GatewayOutage`.
+
+## Stencil Cloud
+
+An OMP Pass opens [`stencil::Cloud`](src/stencil.rs), an optional accessory.
+`Cloud::from_env()` returns `Ok(None)` without a key, and a host that never
+calls it sends nothing there. Psyche Core does not call it yet.
+
+| Setting | Meaning |
+| --- | --- |
+| `STENCIL_API_KEY` | The key, or a `RIYA_FILE:` or `RIYA_KEYCHAIN:` reference |
+| `STENCIL_CLOUD_URL` | Another server, with or without a final `/v1` |
+| `STENCIL_SPOTLIGHT_URL` | Another full address for Spotlight only |
+
+`Cloud::judge(usual)` wraps the product's own judge in a
+[`FailoverJudge`](src/judgment/failover.rs). Jev answers what fits its 32K
+tokens and picture sizes, and Gemini Decision 2 answers the rest. A timeout or
+server fault gets two more tries. After that, or at once after a refusal, the
+usual judge answers. The service then rests for as long as it asks. The judge
+never reports `GatewayOutage`, so losing it stops no session. A cancelled or
+withdrawn question goes to nobody else. One batch can take
+several sends, so give the budget to `FailoverJudge::metered` and to the usual
+judge (`JudgmentGateway::metered`, or the `Gateway` of a `ModelJudge`). Leave
+`JudgmentRunner::with_budget` unset, because it admits a batch only once. Its replies are
+not known to carry a price. A budget in money then counts these sends as unknown.
+
+`Cloud::spotlight` opens [`Spotlight`](src/lanes/spotlight.rs), which implements
+[`Relevance`](../outlets/src/relevance.rs). It makes one attempt of five seconds
+on at most 1 MiB. Any failure means no scores, and the reader keeps every line.
+
+`Cloud::chat` opens an ordinary `Gateway` over Chat Completions for the three
+`CHAT_MODELS`. The core decides what answers after a failure.
+
+[Web search](../tools/README.md#web-lookups) has its own connection.

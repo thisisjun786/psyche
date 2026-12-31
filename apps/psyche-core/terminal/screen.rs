@@ -100,7 +100,10 @@ pub enum Job {
     },
     Cache,
     /// Show the sign-ins and the stored keys.
-    Accounts,
+    /// With the provider that answers the conversation.
+    Accounts {
+        active: Option<String>,
+    },
     /// Sign out, or choose which account comes first, with the core's own words.
     Account(Vec<String>),
     Login {
@@ -499,7 +502,11 @@ impl Screen {
                 self.picker = None;
                 return None;
             }
-            Act::Change { model, effort } => self.session.change_model(model, effort),
+            Act::Change {
+                model,
+                effort,
+                provider,
+            } => self.session.change_model(model, effort, provider),
             Act::Open(id) => self.resume(id),
             Act::Skill(name) if self.session.run.is_none() => {
                 self.session.workflow(&format!("/skill {name}"))
@@ -998,7 +1005,8 @@ impl Screen {
                 Outcome::Done
             }
             "/accounts" if args.is_empty() => {
-                self.job = Some(Job::Accounts);
+                let active = self.session.provider.clone();
+                self.job = Some(Job::Accounts { active });
                 Outcome::Done
             }
             "/accounts" => {
@@ -2644,11 +2652,13 @@ mod tests {
             id: change.id(),
             model: "plum-3".into(),
             effort: Some("high".into()),
+            provider: None,
             window: None,
         };
         screen.session.receive(changed).unwrap();
         assert!(screen.status(100).text().contains("plum-3 high"));
-        assert!(shown(&mut screen, 160, 24).contains("plum-3  high effort"));
+        let page = shown(&mut screen, 160, 24);
+        assert!(page.contains("Model    plum-3") && page.contains("Effort   high"));
     }
 
     #[test]
@@ -3015,6 +3025,7 @@ mod tests {
             run: None,
             model: Some("plum-1".into()),
             effort: None,
+            provider: None,
             window: Some(1000),
             tally: None,
         };
@@ -3045,6 +3056,7 @@ mod tests {
             id: 9,
             model: "plum-2".into(),
             effort: Some("high".into()),
+            provider: None,
             window: None,
         };
         screen.session.receive(changed).unwrap();

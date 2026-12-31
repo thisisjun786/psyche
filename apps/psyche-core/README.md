@@ -57,8 +57,10 @@ Without gateway settings, Psyche uses the ChatGPT or Claude sign-in it finds on
 this computer, ChatGPT first. A new conversation passes over one whose accounts
 are all known to be at their limit, and `/new` looks again. An earlier
 conversation keeps its provider, and a model you chose stays with the provider
-that has it. `PSYCHE_GATEWAY` picks one, and `PSYCHE_MODEL`
-replaces the model. For a compatible external gateway, set `ICARUS_BASE_URL`,
+that has it. `psyche accounts` lists every sign-in it finds, and `/model`
+[moves a conversation](../../model-gateway/README.md#change-the-provider-in-a-conversation)
+between them. `PSYCHE_GATEWAY` keeps to one, and `PSYCHE_MODEL` replaces the
+model. For a compatible external gateway, set `ICARUS_BASE_URL`,
 `ICARUS_API_KEY`, `PSYCHE_MODEL` and a [request format](#model-settings).
 Missing required settings cause exit 3. For the built-in gateway, see
 [RIYA](../../model-gateway/README.md). `psyche --version` works without
@@ -845,7 +847,8 @@ The model can search the web with `web_search` and read a public page with
 even though the shell sandbox has no network. To keep a product offline, list
 the tools it may use under `tools` in its agent file and leave these two out.
 Set `PSYCHE_WEB_SEARCH_URL` to search with your own SearXNG-compatible service
-instead of DuckDuckGo. See [web lookups](../../crates/tools/README.md#web-lookups).
+instead of DuckDuckGo. With an OMP Pass, set `STENCIL_API_KEY` to search through
+Stencil Cloud first. See [web lookups](../../crates/tools/README.md#web-lookups).
 
 With `PSYCHE_APPROVALS=every`, parent and child shell commands run in an
 operating system sandbox. It offers basic file and text utilities, no network and no paths

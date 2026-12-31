@@ -96,6 +96,10 @@ pub enum Request {
         /// `default` leaves the choice to the model.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
+        /// The `provider` of a route in `models`, for a model on that route.
+        /// Without it, Core finds the provider by the name of the model.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
     },
     Close {
         id: u64,
@@ -320,9 +324,14 @@ impl Request {
                 Self::Words { run, text, .. } => token(run) && !text.trim().is_empty(),
                 Self::TakeBack { message, .. } => token(message),
                 Self::Forget { seq, .. } => *seq != 0,
-                Self::ChangeModel { model, effort, .. } => {
-                    (model.is_some() || effort.is_some())
-                        && [model, effort]
+                Self::ChangeModel {
+                    model,
+                    effort,
+                    provider,
+                    ..
+                } => {
+                    (model.is_some() || (effort.is_some() && provider.is_none()))
+                        && [model, effort, provider]
                             .into_iter()
                             .flatten()
                             .all(|word| token(word))
@@ -506,20 +515,61 @@ pub struct ModelView {
     pub efforts: Vec<String>,
 }
 
+/// Whether a route can answer, as far as earlier requests and files tell.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteState {
+    #[default]
+    Ready,
+    /// Every account has reached its limit.
+    LimitReached,
+    SignInNeeded,
+    /// The provider's official client is not installed.
+    NoClient,
+}
+
+/// The connection that a gateway's address and key describe.
+pub const GATEWAY: &str = "gateway";
+
+/// The name of a route's `provider` for a person to read.
+#[must_use]
+pub fn provider_title(provider: &str) -> &str {
+    if provider == GATEWAY {
+        return "Model gateway";
+    }
+    match psys_model::Provider::parse(provider) {
+        Some(known) => crate::subscription::title(known),
+        None => provider,
+    }
+}
+
 /// One way to reach models. Only the active one answers this conversation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelRoute {
     pub name: String,
+    /// Names this route in `change_model`. Absent where the session cannot
+    /// move to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
     /// Public account labels, where they say more than the name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accounts: Vec<String>,
     pub active: bool,
+    #[serde(default, skip_serializing_if = "is_ready")]
+    pub state: RouteState,
+    /// When a reached limit ends, in milliseconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_ms: Option<u64>,
     pub source: ModelSource,
     /// The setting that starts a new session on a route that is not active.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setting: Option<String>,
     pub models: Vec<ModelView>,
+}
+
+fn is_ready(state: &RouteState) -> bool {
+    *state == RouteState::Ready
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -646,6 +696,9 @@ pub enum Event {
         /// Absent while the model decides.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
+        /// The subscription that answers now. Absent for a gateway.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
         /// The tokens the model can hold, if known.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<u64>,
@@ -777,13 +830,17 @@ pub enum Event {
         /// Absent while the model decides.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
+        /// The subscription that answers now. Absent for a gateway.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
         /// The tokens the model can hold, if known.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tally: Option<Tally>,
     },
-    /// The active route comes first. Only its models can answer here.
+    /// The active route comes first. A model of another route with a
+    /// `provider` can be chosen too.
     Models {
         id: u64,
         routes: Vec<ModelRoute>,

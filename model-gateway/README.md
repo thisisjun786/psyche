@@ -93,6 +93,24 @@ set `PSYCHE_GATEWAY=external` (the default), its `ICARUS_BASE_URL` and its own
 `ICARUS_API_KEY`. This mode rejects RIYA key references. A failed request leaves the
 selected mode unchanged.
 
+## Change the provider in a conversation
+
+Unless you set `PSYCHE_GATEWAY`, Psyche looks for the sign-ins of all the official
+clients below and for the HTTP gateway in your settings. It reads only local files for
+that and sends nothing. `psyche accounts` and `/accounts` list them, and `/model`
+offers the models of each. The client of Antigravity can keep its sign-in in a system
+keyring. Psyche does not ask the keyring, so name the account in
+`PSYCHE_SUBSCRIPTIONS` in that case.
+
+Choosing a model of another provider takes effect with the next answer. Messages and
+tool results go along. Encrypted reasoning does not, because only the provider that
+wrote it can read it. Summaries follow the change at once. Memory, the world and
+separate judgments stay on the provider the session opened with until you open the
+session again. The journal records the provider, so a reopened session returns to it.
+
+`PSYCHE_GATEWAY` keeps a session on one gateway. `/model` then refuses the others and
+names the setting that each one needs.
+
 ## Use a subscription
 
 Set `PSYCHE_GATEWAY=claude-subscription` to answer with a Claude subscription
@@ -299,7 +317,8 @@ psyche run --model gemini-4-neon --effort high "Say hello."
 `psyche login antigravity` runs `agy acp --login`. Skip it if the client is already signed
 in. Psyche only starts this official client and never reads its credential. Whether
 your agreement with Google allows using the account through another program is for you
-to check first. Psyche never chooses this route by itself.
+to check first. Psyche never chooses this route by itself. `/model` lists it once the
+client is signed in, and a conversation goes there only when you choose its model.
 
 Models are the ones `agy models` lists, without the level at the end of the name. Use
 `--effort` for the level. Psyche refuses a level that the model does not offer.

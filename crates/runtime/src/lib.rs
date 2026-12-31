@@ -17,7 +17,7 @@ pub use children::{
 };
 pub use live::{
     ChildCarry, ChildHands, Decision, Error, Event, EventKind, Events, How, Icarus, Live, Parts,
-    Reason, SessionSeat, Status, Stopped, SummaryModel, TASK_OUTPUT, TASK_STOP, WorkGuards,
+    Reason, Routes, SessionSeat, Status, Stopped, SummaryModel, TASK_OUTPUT, TASK_STOP, WorkGuards,
     estimate_tokens, forget_message, task_tools,
 };
 

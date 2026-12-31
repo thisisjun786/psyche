@@ -357,6 +357,8 @@ fn coding_work_beyond_the_folder_runs_without_a_question() {
     assert_eq!(log, "more\n");
     assert!(scene.pushed() && !scene.work.join("src").exists());
     assert!(gateway.requests()[1].to_string().contains("plum-stone"));
+    // One computer needs no hub, and nothing of one was set up.
+    assert!(!scene.home.path().join(".psyche/fleet").exists());
 }
 
 #[test]

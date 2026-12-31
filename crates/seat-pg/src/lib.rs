@@ -19,6 +19,7 @@ use tokio_postgres::{Client, Config, NoTls, Transaction};
 
 mod claim;
 mod finish;
+pub mod fleet;
 mod local;
 pub use local::local_config;
 mod read;

@@ -1,0 +1,585 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! `psyche fleet` and `psyche worker`: attach other computers and give them work.
+//!
+//! Commands of the owner write to the hub's file directly, so they work whether
+//! or not the hub is serving. Nothing here runs unless somebody asks for it.
+use crate::{cli::Exit, config, program::Failure};
+use psys_fleet::{
+    BoxFuture, Error,
+    http::{HttpLink, serve},
+    hub::{Hub, Inbox, LOCAL},
+    key::{Token, fresh_id},
+    process::{Processes, Program},
+    records::*,
+    spool::Spool,
+    sqlite::SqliteLedger,
+    tls::Certificate,
+    worker::{Pace, Quit, Worker, join},
+};
+use serde_json::{Value, json};
+use std::{
+    fs::{DirBuilder, File},
+    io::{self, IsTerminal, Read, Write},
+    os::unix::fs::DirBuilderExt,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use tokio::{
+    net::TcpListener,
+    signal::unix::{SignalKind, signal},
+    sync::watch,
+};
+
+pub const HELP: &str = "\
+Give work to other computers
+Usage:
+  psyche fleet serve [--listen ADDRESS] [--slots N] [--no-local]
+                                Answer workers and work on this computer too
+  psyche fleet invite [--name NAME] [--label KEY=VALUE]... [--minutes N]
+                                Print a token that lets one computer join
+  psyche fleet nodes [--jsonl]    List the computers
+  psyche fleet drain|resume NODE  Give it nothing new, or give it work again
+  psyche fleet disable|enable NODE
+                                The same, for as long as you want
+  psyche fleet rotate NODE        Ask it to make a new key
+  psyche fleet revoke NODE        Refuse it from now on and move its jobs
+  psyche fleet label NODE [KEY=VALUE]...
+                                Replace its labels
+  psyche fleet assign [--id ID] [--node NODE] [--label KEY=VALUE]... [--dir DIR]
+                    [--outward] -- PROGRAM [ARGUMENT]...
+                                Queue a program for one fitting computer
+  psyche fleet jobs [--all] [--jsonl]
+                                List open jobs, or all of them
+  psyche fleet job ID             Show one job as JSON
+  psyche fleet stop ID            End it. It shows as stopping until every
+                                process of it is gone
+  psyche fleet retry|ended|abandon|forget ID
+                                Settle a job that needs a decision
+  psyche worker join URL [--name NAME]
+                                Join a hub. Reads the token from the terminal or
+                                standard input
+  psyche worker run [--slots N] Work for that hub
+
+A computer takes part only after someone made it join. A worker connects to its
+hub and opens no port. The hub listens on 127.0.0.1:7433 unless --listen names
+another address. Use one on a private network such as a LAN or Tailscale. The
+connection is encrypted, and a worker accepts only the hub that made its token.
+
+A worker runs the programs of its hub with the rights of the user who started it.
+
+If a computer falls silent, its job moves to another one, and a late result is
+kept beside the job. Mark a program that acts outside, such as a deploy, with
+--outward. It never runs again until you looked: retry runs it again, abandon
+gives up, and ended says that nothing of it is left on any computer.
+";
+
+const LISTEN: &str = "127.0.0.1:7433";
+const USAGE: &str = "unknown or incomplete command; see psyche fleet --help";
+
+fn usage(cause: impl Into<String>) -> Failure {
+    Failure::new(Exit::Usage, cause)
+}
+
+fn failed(error: impl std::fmt::Display) -> Failure {
+    Failure::new(Exit::Failed, error.to_string())
+}
+
+/// Options and names of one command line. Each command takes what it knows and
+/// refuses the rest.
+struct Words {
+    options: Vec<(String, Option<String>)>,
+    names: Vec<String>,
+    program: Vec<String>,
+}
+
+impl Words {
+    fn parse(args: &[String], flags: &[&str]) -> Result<Self, Failure> {
+        let mut words = Self {
+            options: Vec::new(),
+            names: Vec::new(),
+            program: Vec::new(),
+        };
+        let mut args = args.iter();
+        while let Some(arg) = args.next() {
+            if arg == "--" {
+                words.program = args.cloned().collect();
+                break;
+            }
+            if !arg.starts_with("--") {
+                words.names.push(arg.clone());
+            } else if flags.contains(&arg.as_str()) {
+                words.options.push((arg.clone(), None));
+            } else {
+                let value = args.next().filter(|value| !value.starts_with("--"));
+                let value = value.ok_or_else(|| usage(format!("{arg} needs a value")))?;
+                words.options.push((arg.clone(), Some(value.clone())));
+            }
+        }
+        Ok(words)
+    }
+
+    fn flag(&mut self, name: &str) -> bool {
+        let before = self.options.len();
+        self.options.retain(|(option, _)| option != name);
+        self.options.len() < before
+    }
+
+    fn all(&mut self, name: &str) -> Vec<String> {
+        let (found, rest) = std::mem::take(&mut self.options)
+            .into_iter()
+            .partition::<Vec<_>, _>(|(option, _)| option == name);
+        self.options = rest;
+        found.into_iter().filter_map(|(_, value)| value).collect()
+    }
+
+    fn one(&mut self, name: &str) -> Result<Option<String>, Failure> {
+        let mut values = self.all(name);
+        if values.len() > 1 {
+            return Err(usage(format!("give {name} once")));
+        }
+        Ok(values.pop())
+    }
+
+    fn number(&mut self, name: &str, usual: u64) -> Result<u64, Failure> {
+        let Some(value) = self.one(name)? else {
+            return Ok(usual);
+        };
+        let number = value.parse().ok().filter(|n| (1..=100_000).contains(n));
+        number.ok_or_else(|| usage(format!("{name} needs a positive number")))
+    }
+
+    fn labels(&mut self) -> Result<Labels, Failure> {
+        labels(&self.all("--label"))
+    }
+
+    /// Nothing may be left over.
+    fn done(self) -> Result<(), Failure> {
+        match (self.options.first(), self.names.is_empty()) {
+            (Some((option, _)), _) => Err(usage(format!("unexpected {option}"))),
+            (None, true) if self.program.is_empty() => Ok(()),
+            _ => Err(usage(USAGE)),
+        }
+    }
+
+    fn name(&mut self) -> Result<String, Failure> {
+        if self.names.is_empty() {
+            return Err(usage(USAGE));
+        }
+        Ok(self.names.remove(0))
+    }
+}
+
+fn labels(list: &[String]) -> Result<Labels, Failure> {
+    let pairs = list.iter().map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        Some((key.to_owned(), value.to_owned()))
+    });
+    let pairs: Option<Labels> = pairs.collect();
+    pairs.ok_or_else(|| usage("a label has the form KEY=VALUE"))
+}
+
+/// # Errors
+/// Names a wrong argument, or why the hub or the worker could not go on.
+pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    let flags = ["--jsonl", "--all", "--outward", "--no-local"];
+    let [side, action, rest @ ..] = args else {
+        return Err(usage(USAGE));
+    };
+    let words = Words::parse(rest, &flags)?;
+    let ended = runtime.block_on(async {
+        match (side.as_str(), action.as_str()) {
+            ("worker", "join") => attach(words, out).await,
+            ("worker", "run") => labour(words, out).await,
+            ("fleet", "serve") => host(words, out).await,
+            ("fleet", action) => own(action, words, out).await,
+            _ => Err(usage(USAGE)),
+        }
+    });
+    // A read from a closed-over terminal or pipe cannot hold the exit back.
+    runtime.shutdown_background();
+    ended
+}
+
+fn folder() -> Result<PathBuf, Failure> {
+    let home = config::home().map_err(|cause| Failure::new(Exit::Config, cause))?;
+    let folder = std::path::absolute(home)?.join("fleet");
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&folder)
+        .map_err(|error| failed(format!("{}: {error}", folder.display())))?;
+    Ok(folder)
+}
+
+fn hub(folder: &Path) -> Result<Hub, Failure> {
+    let ledger = SqliteLedger::open(&folder.join("hub.db")).map_err(failed)?;
+    Ok(Hub::new(Arc::new(ledger), Policy::default()))
+}
+
+fn certificate(folder: &Path) -> Result<Certificate, Failure> {
+    Certificate::open(&folder.join("hub.key")).map_err(failed)
+}
+
+/// A node by its ID or, if only one has it, by its name.
+async fn node(hub: &Hub, name: &str) -> Result<String, Failure> {
+    let nodes = hub.nodes().await.map_err(failed)?;
+    if nodes.iter().any(|node| node.id == name) {
+        return Ok(name.into());
+    }
+    let mut same = nodes
+        .iter()
+        .filter(|node| node.name == name && node.revoked_at.is_none());
+    match (same.next(), same.next()) {
+        (Some(node), None) => Ok(node.id.clone()),
+        (None, _) => Err(failed(format!("no computer is called {name}"))),
+        _ => Err(failed(format!(
+            "several computers are called {name}; use an ID from psyche fleet nodes"
+        ))),
+    }
+}
+
+/// The owner's commands.
+async fn own(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
+    let folder = folder()?;
+    let hub = hub(&folder)?;
+    match action {
+        "invite" => {
+            let (name, labels) = (words.one("--name")?, words.labels()?);
+            let minutes = words.number("--minutes", 60)?;
+            words.done()?;
+            let certificate = certificate(&folder)?;
+            let token = hub.invite(name, labels, minutes).await.map_err(failed)?;
+            let token = token.with_pin(certificate.pin());
+            writeln!(
+                out,
+                "On the other computer, run this with the address of this one:\n  \
+                 psyche worker join https://ADDRESS:7433\n\
+                 and enter this token within {minutes} minutes. It works once:\n{}",
+                token.reveal()
+            )?;
+        }
+        "nodes" => {
+            let jsonl = words.flag("--jsonl");
+            words.done()?;
+            let (now, policy) = (hub.now(), hub.policy());
+            for node in hub.nodes().await.map_err(failed)? {
+                let shown = json!(node.presence(now, policy));
+                if jsonl {
+                    let line = json!({
+                        "id": node.id, "name": node.name, "state": shown,
+                        "enabled": node.enabled, "draining": node.draining,
+                        "labels": node.labels, "facts": node.facts,
+                        "joined_at": node.joined_at, "seen_at": node.seen_at,
+                    });
+                    writeln!(out, "{line}")?;
+                } else {
+                    let off = if node.enabled { "" } else { ", disabled" };
+                    let shown = shown.as_str().unwrap_or_default();
+                    let labels: Vec<_> = node
+                        .labels
+                        .iter()
+                        .map(|(k, v)| format!("{k}={v}"))
+                        .collect();
+                    let labels = labels.join(" ");
+                    writeln!(out, "{}  {}  {shown}{off}  {labels}", node.id, node.name)?;
+                }
+            }
+        }
+        "drain" | "resume" | "disable" | "enable" | "rotate" | "revoke" | "label" => {
+            let id = node(&hub, &words.name()?).await?;
+            let change = match action {
+                "drain" => NodeChange::Draining(true),
+                "resume" => NodeChange::Draining(false),
+                "disable" => NodeChange::Enabled(false),
+                "enable" => NodeChange::Enabled(true),
+                "rotate" => NodeChange::Rotate,
+                "revoke" => NodeChange::Revoke,
+                _ => NodeChange::Labels(labels(&std::mem::take(&mut words.names))?),
+            };
+            words.done()?;
+            hub.change(&id, change).await.map_err(failed)?;
+            writeln!(out, "done")?;
+        }
+        "assign" => {
+            let id = match words.one("--id")? {
+                Some(id) => id,
+                None => fresh_id("job").map_err(failed)?,
+            };
+            let only = match words.one("--node")? {
+                Some(name) => Some(node(&hub, &name).await?),
+                None => None,
+            };
+            let program = Program {
+                argv: std::mem::take(&mut words.program),
+                dir: words.one("--dir")?.map(PathBuf::from),
+                env: Default::default(),
+            };
+            if program.argv.is_empty() {
+                return Err(usage("name a program after --"));
+            }
+            let work = NewJob {
+                id: id.clone(),
+                payload: program.into(),
+                needs: words.labels()?,
+                node: only,
+                outward: words.flag("--outward"),
+            };
+            words.done()?;
+            hub.assign(work).await.map_err(failed)?;
+            writeln!(out, "{id}")?;
+        }
+        "jobs" => {
+            let (jsonl, all) = (words.flag("--jsonl"), words.flag("--all"));
+            words.done()?;
+            for job in hub.jobs(all).await.map_err(failed)? {
+                let shown = json!(job.shown(hub.policy()));
+                let holder = job.runs.get(&job.epoch).map(|run| run.node.as_str());
+                if jsonl {
+                    let line = json!({"id": job.work.id, "state": shown,
+                        "node": holder, "tries": job.epoch});
+                    writeln!(out, "{line}")?;
+                } else {
+                    let (shown, holder) = (shown.as_str().unwrap_or_default(), holder);
+                    writeln!(out, "{}  {shown}  {}", job.work.id, holder.unwrap_or("-"))?;
+                }
+            }
+        }
+        "job" => {
+            let id = words.name()?;
+            words.done()?;
+            let job = hub.job(&id).await.map_err(failed)?;
+            let mut shown = json!(job);
+            shown["state"] = json!(job.shown(hub.policy()));
+            writeln!(out, "{shown:#}")?;
+        }
+        "stop" | "retry" | "ended" | "abandon" => {
+            let id = words.name()?;
+            words.done()?;
+            let job = match action {
+                "stop" => hub.stop(&id).await,
+                "retry" => hub.decide(&id, Decision::Retry).await,
+                "ended" => hub.decide(&id, Decision::Ended).await,
+                _ => hub.decide(&id, Decision::Abandon).await,
+            };
+            let shown = json!(job.map_err(failed)?.shown(hub.policy()));
+            writeln!(out, "{}", shown.as_str().unwrap_or_default())?;
+        }
+        "forget" => {
+            let job = words.name()?;
+            words.done()?;
+            hub.command(Command::Forget { job }).await.map_err(failed)?;
+            writeln!(out, "done")?;
+        }
+        _ => return Err(usage(USAGE)),
+    }
+    Ok(Exit::Success)
+}
+
+/// Turns true at the first request to end this program.
+fn asked_to_quit() -> io::Result<watch::Receiver<bool>> {
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    let (quit, asked) = watch::channel(false);
+    tokio::spawn(async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+        quit.send_replace(true);
+        // Ending every process can take a moment. A second request does not
+        // wait. The next start finds what is left.
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+        std::process::exit(i32::from(Exit::Failed as u8));
+    });
+    Ok(asked)
+}
+
+/// Programs of a job do not get the settings of this installation.
+fn runner() -> Arc<Processes> {
+    Arc::new(Processes::without(&["PSYCHE_", "ICARUS_", "RIYA_"]))
+}
+
+/// Shows the person what happened. The ledger keeps the jobs themselves.
+struct Screen;
+
+impl Inbox for Screen {
+    fn accept<'a>(&'a self, receipt: &'a Receipt) -> BoxFuture<'a, Result<(), Error>> {
+        let said = match &receipt.event {
+            Event::Progress { .. } => None,
+            event => match json!(event) {
+                Value::String(name) => Some(name),
+                Value::Object(event) => event.keys().next().cloned(),
+                _ => None,
+            },
+        };
+        if let Some(said) = said {
+            eprintln!("psyche: job {} {}", receipt.job, said.replace('_', " "));
+        }
+        Box::pin(async { Ok(()) })
+    }
+}
+
+async fn host(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
+    let listen = words.one("--listen")?.unwrap_or_else(|| LISTEN.into());
+    let slots = words.number("--slots", 2)?;
+    let local = !words.flag("--no-local");
+    words.done()?;
+    let folder = folder()?;
+    let lock = File::options()
+        .create(true)
+        .append(true)
+        .open(folder.join("hub.lock"))?;
+    lock.try_lock()
+        .map_err(|_| failed("another psyche fleet serve is running"))?;
+    let hub = Arc::new(hub(&folder)?);
+    let certificate = certificate(&folder)?;
+    let mut quit = asked_to_quit()?;
+    let listener = TcpListener::bind(&listen)
+        .await
+        .map_err(|error| failed(format!("cannot listen on {listen}: {error}")))?;
+    hub.wake().await.map_err(failed)?;
+    let tending = hub.clone();
+    tokio::spawn(async move { tending.tend().await });
+
+    let worker = if local {
+        let spool = Spool::open(&folder.join(LOCAL)).map_err(failed)?;
+        match hub.join_here(&spool).await {
+            Ok(_) => {
+                let slots = slots as usize;
+                let worker = Worker::new(spool, hub.clone(), runner(), slots, Pace::default());
+                Some(tokio::spawn(worker.work(quit.clone())))
+            }
+            Err(error) => {
+                eprintln!("psyche: this computer takes no jobs: {error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    writeln!(out, "listening on {}", listener.local_addr()?)?;
+    out.flush()?;
+
+    let (finish, finished) = tokio::sync::oneshot::channel::<()>();
+    let serving = hub.clone();
+    let server = tokio::spawn(async move {
+        let finished = async {
+            let _ = finished.await;
+        };
+        serve(listener, serving, &certificate, finished).await
+    });
+    let mut changes = hub.changes();
+    loop {
+        changes.borrow_and_update();
+        // Whatever fails now is still there for the next round.
+        let _ = hub.deliver(&Screen).await;
+        tokio::select! {
+            _ = quit.wait_for(|quit| *quit) => break,
+            _ = changes.changed() => {}
+            () = tokio::time::sleep(std::time::Duration::from_secs(1)) => {}
+        }
+    }
+    // The programs on this computer end first and are recorded as ended.
+    if let Some(worker) = worker {
+        worker.await.map_err(failed)?.map_err(failed)?;
+    }
+    let _ = finish.send(());
+    server.await.map_err(failed)??;
+    let _ = hub.deliver(&Screen).await;
+    Ok(Exit::Success)
+}
+
+fn spool() -> Result<Spool, Failure> {
+    Spool::open(&folder()?.join("worker")).map_err(failed)
+}
+
+async fn attach(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
+    let url = words.name()?;
+    let name = words.one("--name")?;
+    words.done()?;
+    HttpLink::new(&url, None).map_err(|error| usage(error.to_string()))?;
+    let input = io::stdin();
+    let mut text = String::new();
+    if input.is_terminal() {
+        eprint!("Token: ");
+        input.read_line(&mut text)?;
+    } else {
+        input.take(4096).read_to_string(&mut text)?;
+    }
+    let token = Token::parse(&text).ok_or_else(|| usage("that is not a token"))?;
+    let link = HttpLink::new(&url, token.pin.as_ref()).map_err(failed)?;
+    let name = name.unwrap_or_else(|| {
+        let name = rustix::system::uname()
+            .nodename()
+            .to_string_lossy()
+            .into_owned();
+        if name.is_empty() {
+            "worker".into()
+        } else {
+            name
+        }
+    });
+    let who = join(&spool()?, &link, &url, &token, &name)
+        .await
+        .map_err(failed)?;
+    writeln!(
+        out,
+        "joined as {name} ({})\nStart working with psyche worker run",
+        who.node
+    )?;
+    Ok(Exit::Success)
+}
+
+async fn labour(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
+    let slots = words.number("--slots", 1)?;
+    words.done()?;
+    let spool = spool()?;
+    let who = spool.identity().map_err(failed)?;
+    let who = who.ok_or_else(|| {
+        Failure::new(Exit::Config, "join a hub first with psyche worker join URL")
+    })?;
+    let link = Arc::new(HttpLink::new(&who.hub, who.pin.as_ref()).map_err(failed)?);
+    let quit = asked_to_quit()?;
+    writeln!(out, "working for {}", who.hub)?;
+    out.flush()?;
+    let worker = Worker::new(spool, link, runner(), slots as usize, Pace::default());
+    match worker.work(quit).await.map_err(failed)? {
+        Quit::Asked => Ok(Exit::Success),
+        Quit::Removed(refusal) => Err(failed(format!("the hub refused: {refusal}"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_command_refuses_what_it_does_not_know() {
+        let parse = |line: &str| Words::parse(&words(line), &["--all"]);
+        let mut found = parse("name --label a=b --label c=d --all -- sh -c --all").unwrap();
+        assert_eq!(found.labels().unwrap().len(), 2);
+        assert!(found.flag("--all"));
+        assert_eq!(found.name().unwrap(), "name");
+        assert_eq!(std::mem::take(&mut found.program), words("sh -c --all"));
+        found.done().unwrap();
+        for wrong in ["--minutes", "--minutes --all"] {
+            assert!(parse(wrong).is_err(), "{wrong}");
+        }
+        for left in ["--other 1", "extra", "-- extra"] {
+            assert!(parse(left).unwrap().done().is_err(), "{left}");
+        }
+        assert!(parse("--slots 0").unwrap().number("--slots", 1).is_err());
+        assert!(parse("--label x").unwrap().labels().is_err());
+    }
+}

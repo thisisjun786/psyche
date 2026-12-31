@@ -17,6 +17,7 @@ psys-backend.workspace = true
 psys-behavior.workspace = true
 psys-cognition.workspace = true
 psys-contract.workspace = true
+psys-fleet = { workspace = true, features = ["full"] }
 psys-kit.workspace = true
 psys-method.workspace = true
 psys-model.workspace = true

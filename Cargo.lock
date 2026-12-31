@@ -2108,6 +2108,7 @@ dependencies = [
  "psys-behavior",
  "psys-cognition",
  "psys-contract",
+ "psys-fleet",
  "psys-kit",
  "psys-method",
  "psys-mock-gateway",
@@ -2138,6 +2139,7 @@ dependencies = [
  "psys-cognition",
  "psys-contract",
  "psys-embed",
+ "psys-fleet",
  "psys-kit",
  "psys-method",
  "psys-mock-gateway",
@@ -2236,6 +2238,28 @@ dependencies = [
  "thiserror",
  "tokenizers",
  "ureq",
+]
+
+[[package]]
+name = "psys-fleet"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "axum",
+ "base16ct",
+ "getrandom 0.4.4",
+ "rcgen",
+ "reqwest",
+ "rusqlite",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -2433,9 +2457,11 @@ dependencies = [
 name = "psys-seat-pg"
 version = "0.0.1-alpha.1"
 dependencies = [
+ "psys-fleet",
  "psys-outlets",
  "psys-storage",
  "psys-types",
+ "serde_json",
  "tokio",
  "tokio-postgres",
 ]
@@ -2445,6 +2471,7 @@ name = "psys-second-core"
 version = "0.0.1-alpha.1"
 dependencies = [
  "psys-backend",
+ "psys-fleet",
  "psys-kit",
  "psys-outlets",
  "psys-record",

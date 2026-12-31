@@ -10,6 +10,7 @@ mod update;
 use psys::cli::{self, Command, Exit};
 use psys::config;
 use psys::program::{self, Backend as _, Failure};
+use psys::subscription::Opening;
 use std::io::{self, IsTerminal, Write};
 use std::os::unix::process::CommandExt;
 use std::process::ExitCode;
@@ -34,26 +35,31 @@ fn connected() -> Result<(), Failure> {
     config::check_calls().map_err(wrong)
 }
 
-/// The request format of the earlier conversation that these arguments open.
+/// What these arguments say about the conversation they open.
 /// Anything wrong with it is for the command itself to report.
-fn recorded_format(args: &[String]) -> Option<&'static str> {
+fn opening(args: &[String]) -> Opening {
     let app = psys::live::App::command();
     let usual = || Some(config::home().ok()?.join("sessions"));
-    match cli::parse(args.iter().cloned()).ok()? {
-        Command::Resume { sessions, selector } => {
-            let dir = sessions.or_else(usual)?;
+    let mut model = None;
+    let format = match cli::parse(args.iter().cloned()) {
+        Ok(Command::Resume { sessions, selector }) => sessions.or_else(usual).and_then(|dir| {
             let rows = app.list(&dir).ok()?;
             let id = psys::listing::resolve(&rows, selector.as_deref()).ok()?;
             app.format_of(&dir, id)
-        }
-        Command::Chat { options, .. }
-        | Command::Run { options, .. }
-        | Command::Rpc { options, .. } => {
-            let session = options.session?;
-            app.format_of(&options.sessions.or_else(usual)?, &session)
+        }),
+        Ok(
+            Command::Chat { options, .. }
+            | Command::Run { options, .. }
+            | Command::Rpc { options, .. },
+        ) => {
+            model = options.model;
+            let folder = options.sessions.or_else(usual);
+            let place = options.session.zip(folder);
+            place.and_then(|(session, folder)| app.format_of(&folder, &session))
         }
         _ => None,
-    }
+    };
+    Opening { format, model }
 }
 
 /// Start this program again with the settings of a sign-in found on this
@@ -72,7 +78,7 @@ fn with_sign_in(args: &[String]) -> Result<(), Failure> {
     if first.is_some_and(|first| offline.contains(&first)) {
         return Ok(());
     }
-    let settings = psys::subscription::defaults(|| recorded_format(args));
+    let settings = psys::subscription::defaults(|| opening(args));
     if settings.is_empty() {
         return Ok(());
     }

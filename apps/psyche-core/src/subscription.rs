@@ -90,25 +90,58 @@ const fn chat_model(provider: Provider) -> (&'static str, &'static str) {
     }
 }
 
+/// What is known about the conversation that is about to open.
+#[derive(Default)]
+pub struct Opening {
+    /// The request format it was recorded with, if it exists already.
+    pub format: Option<&'static str>,
+    /// The model named on the command line.
+    pub model: Option<String>,
+}
+
+/// Whether the provider's subscription offers a model of this name.
+fn offers(provider: Provider, model: &str) -> bool {
+    let model = model.to_ascii_lowercase();
+    let has = |names: &[&str]| names.iter().any(|name| model.contains(name));
+    match provider {
+        Provider::Claude => has(&["claude", "opus", "sonnet", "haiku", "fable"]),
+        Provider::ChatGpt | Provider::Codex => has(&["gpt", "codex"]),
+        Provider::Grok | Provider::GrokDirect => has(&["grok"]),
+        Provider::Antigravity => has(&["gemini"]),
+    }
+}
+
 /// A sign-in that already exists on this computer. This opens no connection.
-/// An earlier conversation keeps to a provider that speaks its request format.
-/// Otherwise one with room left comes before one known to be at its limit, and
-/// if every one is, the first to open again is chosen.
+/// An earlier conversation keeps to a provider that speaks its request format,
+/// and a model or format that somebody chose to one that takes it. Otherwise
+/// one with room left comes before one known to be at its limit, and if every
+/// one is, the first to open again is chosen.
 fn found(
     lookup: impl Fn(&str) -> Result<Option<String>, String>,
-    recorded: impl Fn() -> Option<&'static str>,
+    opening: impl Fn() -> Opening,
 ) -> Option<Provider> {
     let mut ready = ready_providers(&lookup);
-    if ready.len() > 1
-        && let Some(format) = recorded()
-    {
-        let speaks = |provider: &Provider| chat_model(*provider).1 == format;
-        if ready.iter().any(speaks) {
-            ready.retain(speaks);
-        }
-    }
     if ready.len() < 2 {
         return ready.pop();
+    }
+    let opening = opening();
+    let set = |name: &str| lookup(name).ok().flatten();
+    let speaks = |provider: Provider, format: &str| chat_model(provider).1 == format;
+    if let Some(format) = opening.format
+        && ready.iter().any(|one| speaks(*one, format))
+    {
+        ready.retain(|one| speaks(*one, format));
+    }
+    let model = opening.model.or_else(|| set("PSYCHE_MODEL"));
+    let format = set("PSYCHE_FORMAT");
+    // A product can name a model that is not known here.
+    if model.is_some() || format.is_some() || set("PSYCHE_PRODUCT").is_some() {
+        let takes = |one: &&Provider| {
+            model.as_deref().is_some_and(|model| offers(**one, model))
+                || model.is_none() && format.as_deref().is_some_and(|f| speaks(**one, f))
+        };
+        // Nobody can tell where another name belongs, so limits do not count.
+        return ready.iter().find(takes).or(ready.first()).copied();
     }
     ready
         .into_iter()
@@ -121,8 +154,7 @@ fn opens(provider: Provider, lookup: impl Fn(&str) -> Result<Option<String>, Str
     let Ok(settings) = settings(provider, &lookup) else {
         return u64::MAX;
     };
-    let chosen = lookup("PSYCHE_MODEL").ok().flatten();
-    let model = chosen.as_deref().unwrap_or(chat_model(provider).0);
+    let model = chat_model(provider).0;
     let accounts = settings.standings().into_iter().map(|standing| {
         if standing.needs_sign_in {
             return u64::MAX;
@@ -206,24 +238,23 @@ fn holds(file: &Path, name: &str) -> bool {
 }
 
 /// Settings that a person who signed in need not type. Any gateway setting of
-/// their own turns the search off, and nothing here replaces one. `recorded`
-/// names the request format of the conversation to open, if there is one.
-/// Empty if this process already has them.
+/// their own turns the search off, and nothing here replaces one. Empty if this
+/// process already has them.
 #[must_use]
-pub fn defaults(recorded: impl Fn() -> Option<&'static str>) -> Vec<(&'static str, String)> {
-    defaults_over(variable, recorded)
+pub fn defaults(opening: impl Fn() -> Opening) -> Vec<(&'static str, String)> {
+    defaults_over(variable, opening)
 }
 
 fn defaults_over(
     lookup: impl Fn(&str) -> Result<Option<String>, String>,
-    recorded: impl Fn() -> Option<&'static str>,
+    opening: impl Fn() -> Opening,
 ) -> Vec<(&'static str, String)> {
     let found = lookup(FOUND).ok().flatten().unwrap_or_default();
     let own = |name: &str| match found.split(',').any(|known| known == name) {
         true => Ok(None),
         false => lookup(name),
     };
-    let values = defaults_from(own, recorded);
+    let values = defaults_from(own, opening);
     if values
         .iter()
         .all(|(name, value)| lookup(name).ok().flatten().as_deref() == Some(*value))
@@ -238,7 +269,7 @@ fn defaults_over(
 
 fn defaults_from(
     lookup: impl Fn(&str) -> Result<Option<String>, String>,
-    recorded: impl Fn() -> Option<&'static str>,
+    opening: impl Fn() -> Opening,
 ) -> Vec<(&'static str, &'static str)> {
     // A value that cannot be read is still a choice.
     let set = |name: &str| !matches!(lookup(name), Ok(None));
@@ -251,7 +282,7 @@ fn defaults_from(
     let provider = if set(GATEWAY) {
         selected(|name| lookup(name).ok().flatten()).ok().flatten()
     } else {
-        found(&lookup, recorded)
+        found(&lookup, opening)
     };
     let Some(provider) = provider else {
         return Vec::new();
@@ -965,7 +996,7 @@ mod tests {
                     _ => None,
                 })
             };
-            defaults_from(lookup, || None)
+            defaults_from(lookup, Opening::default)
         };
         assert!(read(&[]).is_empty());
         let claude = temp.path().join(".claude");
@@ -1060,7 +1091,14 @@ mod tests {
         }
 
         fn gateway(&self, recorded: Option<&'static str>) -> &'static str {
-            defaults_from(|name| self.lookup(name), || recorded)[0].1
+            defaults_from(
+                |name| self.lookup(name),
+                || Opening {
+                    format: recorded,
+                    model: None,
+                },
+            )[0]
+            .1
         }
     }
 
@@ -1076,7 +1114,7 @@ mod tests {
             .unwrap()
             .standings();
         assert_eq!(standings[0].limits.len(), 1);
-        let chosen = defaults_from(|name| home.lookup(name), || None);
+        let chosen = defaults_from(|name| home.lookup(name), Opening::default);
         assert_eq!(chosen[0], (GATEWAY, "claude-subscription"));
         assert_eq!(chosen[2], ("PSYCHE_MODEL", "opus"));
 
@@ -1089,6 +1127,39 @@ mod tests {
         // A limit that has passed no longer counts.
         home.limit(Provider::ChatGpt, "", 0);
         assert_eq!(home.gateway(None), "chatgpt-subscription");
+    }
+
+    #[test]
+    fn a_chosen_model_or_format_stays_with_a_provider_that_takes_it() {
+        let home = Both::new();
+        for limited in [Provider::ChatGpt, Provider::Claude] {
+            home.limit(limited, "", 3600);
+            for (name, value, gateway) in [
+                ("PSYCHE_MODEL", "gpt-6.2-sol", "chatgpt-subscription"),
+                ("PSYCHE_MODEL", "claude-opus-5-6", "claude-subscription"),
+                ("PSYCHE_MODEL", "sonnet", "claude-subscription"),
+                ("PSYCHE_MODEL", "mine", "chatgpt-subscription"),
+                ("PSYCHE_FORMAT", "openai-responses", "chatgpt-subscription"),
+                ("PSYCHE_FORMAT", "anthropic-messages", "claude-subscription"),
+                ("PSYCHE_PRODUCT", "/p", "chatgpt-subscription"),
+            ] {
+                let lookup = |asked: &str| match asked == name {
+                    true => Ok(Some(value.to_owned())),
+                    false => home.lookup(asked),
+                };
+                let chosen = defaults_from(lookup, Opening::default);
+                assert_eq!(chosen[0], (GATEWAY, gateway), "{name}={value}");
+                // The command line comes before the environment.
+                let model = Some("haiku".to_owned());
+                let opening = || Opening {
+                    model: model.clone(),
+                    format: None,
+                };
+                let chosen = defaults_from(lookup, opening);
+                assert_eq!(chosen[0], (GATEWAY, "claude-subscription"));
+            }
+            home.limit(limited, "", 0);
+        }
     }
 
     #[test]
@@ -1106,13 +1177,16 @@ mod tests {
         );
 
         // A process that inherited found settings can choose again, once.
-        let first = defaults_over(|name| home.lookup(name), || None);
+        let first = defaults_over(|name| home.lookup(name), Opening::default);
         let inherit = |given: &[(&'static str, String)], recorded| {
             let lookup = |name: &str| match given.iter().find(|(known, _)| *known == name) {
                 Some((_, value)) => Ok(Some(value.clone())),
                 None => home.lookup(name),
             };
-            defaults_over(lookup, || recorded)
+            defaults_over(lookup, || Opening {
+                format: recorded,
+                model: None,
+            })
         };
         assert_eq!(first[0].1, "claude-subscription");
         assert!(inherit(&first, None).is_empty());
@@ -1359,7 +1433,7 @@ mod tests {
         assert_eq!(two.sign_ins[1].directory, Some("/work".into()));
         let chosen = defaults_from(
             |name| Ok((name == GATEWAY).then(|| "antigravity-subscription".to_owned())),
-            || None,
+            Opening::default,
         );
         let expected = [
             ("PSYCHE_FORMAT", "anthropic-messages"),

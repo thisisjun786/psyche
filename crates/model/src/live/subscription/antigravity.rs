@@ -877,11 +877,14 @@ impl Resident for Session {
             if self.moved_on()? {
                 return Err(Halt::Stale);
             }
-            let mut results = new.iter().filter_map(|m| m.results.as_ref()).flatten();
-            let answered: &Answered = results.next().ok_or(Halt::Stale)?;
+            let answered: Option<&Answered> = {
+                let mut results = new.iter().filter_map(|m| m.results.as_ref()).flatten();
+                results.next()
+            };
+            let answered = answered.ok_or(Halt::Stale)?;
             self.state = State::Busy;
             // A new client reads the result from the journal if this one left.
-            call.answer(answered).then_some(()).ok_or(Halt::Stale)
+            call.answer(answered).await.then_some(()).ok_or(Halt::Stale)
         })
     }
 

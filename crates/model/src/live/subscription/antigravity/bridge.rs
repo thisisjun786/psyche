@@ -25,6 +25,7 @@ use std::{
     },
     time::Duration,
 };
+use tokio::sync::oneshot;
 
 pub(super) const SERVER: &str = "psyche";
 /// What the client puts before each tool name the model sees.
@@ -49,15 +50,19 @@ pub(super) struct Call {
     pub tool: String,
     /// The arguments as the client sent them.
     pub arguments: String,
-    answer: mpsc::Sender<Value>,
+    answer: mpsc::Sender<Reply>,
 }
+
+/// A result, and where to say whether the client was still there for it.
+type Reply = (Value, oneshot::Sender<bool>);
 
 impl Call {
     /// Pass on the recorded result. `false` if the client stopped waiting.
-    pub fn answer(self, answered: &Answered) -> bool {
+    pub async fn answer(self, answered: &Answered) -> bool {
         let result =
             json!({"content":[{"type":"text","text":answered.text}],"isError":answered.error});
-        self.answer.send(result).is_ok()
+        let (delivered, heard) = oneshot::channel();
+        self.answer.send((result, delivered)).is_ok() && heard.await.unwrap_or(false)
     }
 }
 
@@ -223,21 +228,28 @@ fn read(stream: &TcpStream, bearer: &str) -> io::Result<Result<Request, &'static
             allowed = value == bearer;
         }
     }
-    if !allowed {
-        return Ok(Err("401 Unauthorized"));
-    }
-    if !post {
-        return Ok(Err("405 Method Not Allowed"));
-    }
-    if path != TOOLS && path != AGENT {
-        return Ok(Err("404 Not Found"));
-    }
-    let Some(length) = length.filter(|length| *length <= MAX_BODY) else {
-        return Ok(Err("411 Length Required"));
+    let length = length.filter(|length| *length <= MAX_BODY);
+    let mut rest = reader.take(length.unwrap_or_default());
+    let refused = if !allowed {
+        Some("401 Unauthorized")
+    } else if !post {
+        Some("405 Method Not Allowed")
+    } else if path != TOOLS && path != AGENT {
+        Some("404 Not Found")
+    } else if length.is_none() {
+        Some("411 Length Required")
+    } else {
+        None
     };
+    if let Some(status) = refused {
+        // Closing with unread data resets the connection, and the client may
+        // then never see the status.
+        io::copy(&mut rest, &mut io::sink())?;
+        return Ok(Err(status));
+    }
     let mut body = Vec::new();
-    reader.take(length).read_to_end(&mut body)?;
-    if body.len() as u64 != length {
+    rest.read_to_end(&mut body)?;
+    if Some(body.len() as u64) != length {
         return Err(io::ErrorKind::UnexpectedEof.into());
     }
     Ok(Ok(Request { path, body }))
@@ -330,24 +342,126 @@ fn call(
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
     )?;
     let (answer, answered) = mpsc::channel();
-    let handed = shared.calls.send(Call {
+    // If nobody takes the call, `answered` is disconnected below.
+    let _ = shared.calls.send(Call {
         tool,
         arguments,
         answer,
     });
-    if handed.is_err() {
-        return Ok(());
-    }
     loop {
         match answered.recv_timeout(PULSE) {
-            Ok(result) => {
-                return write!(
-                    stream,
-                    "event: message\ndata: {{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result}}}\n\n"
-                );
+            Ok((result, delivered)) => {
+                let written = !gone(stream)
+                    && write!(
+                        stream,
+                        "event: message\ndata: {{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result}}}\n\n"
+                    )
+                    .is_ok();
+                let _ = delivered.send(written);
+                return Ok(());
             }
             Err(RecvTimeoutError::Timeout) => write!(stream, ": waiting\n\n")?,
-            Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            Err(RecvTimeoutError::Disconnected) => {
+                // Psyche gave the request up and is ending the client. To the
+                // client a closed reply is a failed tool, and it could ask the
+                // model again before it reads the cancellation. Let it leave
+                // first.
+                let _ = stream.read(&mut [0]);
+                return Ok(());
+            }
+        }
+    }
+}
+
+/// Whether the client closed the connection it was waiting on.
+fn gone(stream: &TcpStream) -> bool {
+    let looked = stream
+        .set_nonblocking(true)
+        .and_then(|()| stream.peek(&mut [0]));
+    let blocking = stream.set_nonblocking(false);
+    blocking.is_err()
+        || match looked {
+            Ok(count) => count == 0,
+            Err(error) => error.kind() != io::ErrorKind::WouldBlock,
+        }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_waits_for_the_whole_request() {
+        let bridge = Bridge::open(&[]).unwrap();
+        let mut stream = TcpStream::connect(bridge.address).unwrap();
+        write!(stream, "POST {TOOLS} HTTP/1.1\r\nContent-Length: 2\r\n\r\n").unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+        let early = stream.read(&mut [0; 16]).unwrap_err();
+        assert!(matches!(
+            early.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+        ));
+        write!(stream, "{{}}").unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 401 "), "{answer}");
+    }
+
+    /// A client that has called a tool, and the call as Psyche received it.
+    fn called() -> (Bridge, TcpStream, Call) {
+        let schema = serde_json::value::to_raw_value(&json!({})).unwrap();
+        let tool = Tool {
+            name: "read".into(),
+            description: String::new(),
+            input_schema: &schema,
+        };
+        let mut bridge = Bridge::open(&[tool]).unwrap();
+        let mut stream = TcpStream::connect(bridge.address).unwrap();
+        let body = r#"{"id":1,"method":"tools/call","params":{"name":"read"}}"#;
+        let bearer = &bridge.shared.bearer;
+        let length = body.len();
+        write!(
+            stream,
+            "POST {TOOLS} HTTP/1.1\r\nAuthorization: {bearer}\r\nContent-Length: {length}\r\n\r\n{body}"
+        )
+        .unwrap();
+        let call = bridge.calls.blocking_recv().unwrap();
+        (bridge, stream, call)
+    }
+
+    #[test]
+    fn a_dropped_call_stays_open_until_the_client_leaves() {
+        let (bridge, mut stream, call) = called();
+        drop((call, bridge));
+        stream
+            .set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+        let end = stream.read_to_end(&mut Vec::new()).unwrap_err();
+        assert!(matches!(
+            end.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+        ));
+    }
+
+    #[test]
+    fn a_result_reaches_only_a_client_that_still_waits() {
+        for waits in [true, false] {
+            let (_bridge, stream, call) = called();
+            let _stream = waits.then_some(stream);
+            let answered = Answered {
+                id: "call".into(),
+                text: "found".into(),
+                error: false,
+            };
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            assert_eq!(runtime.block_on(call.answer(&answered)), waits);
         }
     }
 }

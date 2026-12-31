@@ -406,6 +406,13 @@ async fn a_program_has_no_more_authority_than_its_author() {
         4,
         "can use these tools: look, wait, stow, lose, spill, sail, sink.",
     );
+    let fault = |at: usize| seen[at].fault.as_ref().unwrap();
+    for at in 0..5 {
+        assert_eq!(fault(at).effect_started, Some(false), "{at}");
+    }
+    assert_eq!(fault(1).code, "needs_approval");
+    assert!(fault(1).next_step.contains("directly"), "{:?}", fault(1));
+    assert!(!fault(4).retryable && !fault(4).next_step.is_empty());
 }
 
 #[tokio::test]
@@ -449,7 +456,9 @@ async fn calls_over_a_limit_never_run() {
     let launched = scene.launched();
     let stowed = launched.iter().filter(|tool| *tool == "stow").count();
     assert_eq!((stowed, launched.len()), (MAX_CHANGES, MAX_CHANGES + 1));
-    assert!(scene.program.seen()[MAX_BATCH].text.contains("limit"));
+    let over = &scene.program.seen()[MAX_BATCH];
+    assert!(over.text.contains("limit"));
+    assert_eq!(over.fault.as_ref().unwrap().code, "limit_reached");
 
     // 9 batches of 16 reads are 144 calls, and 128 of them run.
     let (scene, _) = Scene::run(Program::new(&[&["look"; MAX_BATCH][..]; 9], summary)).await;

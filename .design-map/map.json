@@ -1824,7 +1824,7 @@
         "외부 MCP 도구 수십 개 스키마를 매 턴 고정 접두부에 통째로 쏟아부어 토큰을 낭비하는 구현",
         "특정 모델 전용 기능에 의존하거나 Psyche Core에만 묶어 다른 코어가 못 쓰는 구현"
       ],
-      "current_gap": "외부 MCP 공용 연결과 find_tools, QuickJS 격리 워커 기반 네이티브 run_code를 0.0.1 트랙으로 병렬 구현 중이다.",
+      "current_gap": "외부 MCP 공용 연결과 find_tools, QuickJS 격리 워커 기반 네이티브 run_code가 동작한다. run_code 안에서도 외부 MCP를 코어 허가를 거쳐 부르고, 구조화 결과·동시 호출·세션 한정 보관함을 쓴다. 완료 증거 정리와 실제 외부 서버 실사용 확인이 남았다.",
       "evidence": [],
       "decision_lines": [],
       "target_repo": "thisisjun786/psyche",

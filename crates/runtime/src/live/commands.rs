@@ -124,6 +124,7 @@ impl Driver {
             }
             Command::Stop(next, r) => {
                 self.stop = next;
+                self.end_early().await?;
                 let confirmed = self.run.why == Why::StillRunning && self.cut().await?;
                 // A terminal reducer ignores Stop. Honor it here if repair
                 // still holds the unpublished answer.
@@ -173,6 +174,7 @@ impl Driver {
                 respond(r, Ok(if taken { Status::Taken } else { Status::Late }))?;
             }
             Command::Close => {
+                self.end_early().await?;
                 let gone = self.stop_tasks().await? && self.tasks_gone().await;
                 if !self.cut().await? || !gone {
                     return Err(Error::Failure("worker termination unconfirmed".into()));
@@ -184,7 +186,12 @@ impl Driver {
                 self.closing = true;
             }
             Command::Forget(source, r) => {
-                respond(r, self.forget(source).await)?;
+                let gone = self.forget(source).await;
+                // The next request would refuse this summary. End its call now.
+                if gone.is_ok() {
+                    self.discard_early();
+                }
+                respond(r, gone)?;
             }
             Command::TakeBack(id, r) => {
                 respond(r, self.take_back(id).await)?;
@@ -205,17 +212,18 @@ impl Driver {
                 respond(r, taken)?;
             }
             Command::Model(format, model, effort, thinking, r) => {
-                respond(
-                    r,
-                    self.edit(Entry::ModelChanged {
-                        format,
-                        model,
-                        effort,
-                        thinking,
-                        reason: "caller changed model settings".into(),
-                    })
-                    .await,
-                )?;
+                let change = Entry::ModelChanged {
+                    format,
+                    model,
+                    effort,
+                    thinking,
+                    reason: "caller changed model settings".into(),
+                };
+                let changed = self.edit(change).await;
+                if changed.is_ok() {
+                    self.discard_early();
+                }
+                respond(r, changed)?;
             }
         }
         Ok(())

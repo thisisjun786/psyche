@@ -464,6 +464,7 @@ mod tests {
                         how: How::Cut,
                         view: 0..1,
                         from: vec![],
+                        gaps: Vec::new(),
                     },
                 ),
             ],

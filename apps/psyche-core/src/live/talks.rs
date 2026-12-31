@@ -333,6 +333,7 @@ async fn first_end_is_stable_after_late_result_withdrawal_and_reopen() {
         view: 0..4,
         how: How::Done,
         from: vec![],
+        gaps: Vec::new(),
     })
     .await
     .unwrap();

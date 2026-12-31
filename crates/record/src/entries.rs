@@ -157,6 +157,7 @@ impl State {
                 text,
                 view,
                 how,
+                gaps,
                 ..
             }
             | Entry::LateTool {
@@ -164,9 +165,13 @@ impl State {
                 text,
                 view,
                 how,
+                gaps,
                 ..
             } => {
-                if text.get(view.clone()).is_none() || self.running.contains(id) {
+                if text.get(view.clone()).is_none()
+                    || !output::valid_gaps(text, view, gaps)
+                    || self.running.contains(id)
+                {
                     return false;
                 }
                 if matches!(item.event, Entry::LateTool { .. }) {
@@ -475,12 +480,14 @@ impl<S: Store> Session<S> {
                 how,
                 view,
                 from,
+                gaps,
             } if self.checked.deferred.contains(&id) => Entry::LateTool {
                 id,
                 text,
                 how,
                 view,
                 from,
+                gaps,
             },
             other => other,
         };
@@ -509,6 +516,7 @@ impl<S: Store> Session<S> {
             how,
             view,
             from,
+            gaps,
         }
         | Entry::LateTool {
             id,
@@ -516,6 +524,7 @@ impl<S: Store> Session<S> {
             how,
             view,
             from,
+            gaps,
         } = &mut event
         {
             let call = [batch.as_slice(), self.items.as_slice()]
@@ -526,11 +535,14 @@ impl<S: Store> Session<S> {
             // No later sweep would find a slice of the text that is gone.
             if !from.is_empty() && (lost(from) || call.is_none_or(|(asked, _)| asked <= self.swept))
             {
-                crate::erase::drop_quote(text, view, from, |s| self.checked.fallen.contains(s));
+                crate::erase::drop_quote((text, view, gaps), from, |s| {
+                    self.checked.fallen.contains(s)
+                });
             }
             if unbounded {
                 *view = psys_types::output::view(call.map(|(_, tool)| tool), *how, text);
             }
+            output::fit_gaps(text, view, gaps);
         }
         match &mut event {
             // The model read the text that a sweep has changed since, and can

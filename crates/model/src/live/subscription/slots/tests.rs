@@ -90,7 +90,7 @@ fn reached() -> Report {
 
 async fn serve(slots: &Slots, model: &str, provider: &Provided) -> Result<String, ModelError> {
     let mut account = None;
-    slots.serve(model, None, &mut account, provider).await?;
+    let _seat = slots.serve(model, None, &mut account, provider).await?;
     Ok(account.unwrap())
 }
 

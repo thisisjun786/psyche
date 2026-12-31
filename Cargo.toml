@@ -14,6 +14,7 @@ members = [
     "crates/outlets",
     "crates/permission",
     "crates/model",
+    "crates/model-relay",
     "crates/record",
     "crates/behavior",
     "crates/method",
@@ -45,6 +46,7 @@ psys-permission = { path = "crates/permission", version = "=0.0.1-alpha.1" }
 psys-record = { path = "crates/record", version = "=0.0.1-alpha.1" }
 psys-loop = { path = "crates/loop", version = "=0.0.1-alpha.1" }
 psys-model = { path = "crates/model", version = "=0.0.1-alpha.1" }
+psys-model-relay = { path = "crates/model-relay", version = "=0.0.1-alpha.1" }
 psys-tools = { path = "crates/tools", version = "=0.0.1-alpha.1" }
 psys-runtime = { path = "crates/runtime", version = "=0.0.1-alpha.1" }
 psys-kit = { path = "crates/kit", version = "=0.0.1-alpha.1" }

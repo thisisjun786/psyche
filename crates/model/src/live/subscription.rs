@@ -33,11 +33,11 @@ use psys_outlets::{
     model::{Answering, Diagnostic},
     thinking::Protocol,
 };
-use psys_types::{At, ModelError, Piece, Stop, Usage};
+use psys_types::{At, BudgetStop, ModelError, Piece, Stop, Usage};
 pub use signing::{ClientLogin, ClientStep};
 pub use slots::Standing;
 use slots::{Ask, Slots};
-pub(in crate::live) use slots::{Halt, Slot};
+pub(in crate::live) use slots::{Halt, Seat, Slot};
 use std::{
     collections::VecDeque,
     path::PathBuf,
@@ -359,6 +359,8 @@ pub(super) struct Lane {
     program: PathBuf,
     pub slots: Slots,
     residents: Mutex<Vec<Box<dyn Resident>>>,
+    /// The most clients to keep.
+    keeps: usize,
 }
 
 /// One request on its way to a new client.
@@ -396,7 +398,32 @@ impl Lane {
             program: harness.program(settings.program.as_deref())?,
             slots,
             residents: Mutex::default(),
+            keeps: RESIDENTS,
         })
+    }
+
+    /// The same client and sign-ins for one remote conversation, which keeps
+    /// at most one client running between its requests.
+    pub fn lend(&self, accounts: &[String]) -> Option<Self> {
+        Some(Self {
+            provider: self.provider,
+            harness: self.harness,
+            program: self.program.clone(),
+            slots: self.slots.lend(accounts)?,
+            residents: Mutex::default(),
+            keeps: 1,
+        })
+    }
+
+    /// How many clients wait for another request.
+    pub fn waiting(&self) -> usize {
+        self.residents().len()
+    }
+
+    /// End the clients that wait for another request.
+    pub fn dismiss(&self) {
+        let residents = std::mem::take(&mut *self.residents());
+        drop(residents);
     }
 
     /// Ask the client for its version. It calls no model. `None` if it gives
@@ -432,7 +459,7 @@ impl Lane {
         }
         let mut residents = self.residents();
         residents.push(resident);
-        let oldest = (residents.len() > RESIDENTS).then(|| residents.remove(0));
+        let oldest = (residents.len() > self.keeps).then(|| residents.remove(0));
         // Ending a client waits for the process. Never do that under the lock.
         drop(residents);
         drop(oldest);
@@ -442,21 +469,29 @@ impl Lane {
         &self,
         turn: &Turn<'_>,
         account: &mut Option<String>,
-    ) -> Result<(Box<dyn Resident>, Vec<Piece>), ModelError> {
+    ) -> Result<Begun, ModelError> {
         let mut failed = None;
         if let Some(mut resident) = self.take(turn) {
             let slot = resident.slot().clone();
             *account = Some(slot.account.clone());
+            let Some(seat) = slot.seat() else {
+                self.keep(resident);
+                return Err(ModelError::BudgetDeferred(BudgetStop::Busy));
+            };
             let started = match resident.resume(turn).await {
                 Ok(()) => first(&mut *resident).await,
                 Err(halt) => Err(halt),
             };
             match started {
-                Ok(pieces) => return Ok((resident, pieces)),
+                Ok(pieces) => return Ok(((resident, pieces), seat)),
                 Err(Halt::Model(error)) => return Err(error),
                 Err(Halt::Stale) => {}
                 Err(Halt::Exhausted | Halt::SignedOut) => failed = Some(slot),
             }
+        } else if self.keeps == 1 {
+            // The new client would replace the waiting one at its end anyway.
+            // A hub counts both as one, so the old one ends first.
+            self.dismiss();
         }
         let opening = Opening { lane: self, turn };
         self.slots
@@ -464,6 +499,9 @@ impl Lane {
             .await
     }
 }
+
+/// A client, the first pieces of its answer and the seat it holds.
+type Begun = ((Box<dyn Resident>, Vec<Piece>), Seat);
 
 async fn first(resident: &mut dyn Resident) -> Result<Vec<Piece>, Halt> {
     loop {
@@ -488,7 +526,7 @@ fn unused(usage: &mut Usage) {
 /// Whether the provider or every sign-in turned the request down.
 fn refused(error: &ModelError) -> bool {
     match error {
-        ModelError::TooLong | ModelError::Refused(_) => true,
+        ModelError::TooLong | ModelError::Refused(_) | ModelError::BudgetDeferred(_) => true,
         ModelError::Fatal(reason) => subscription_diagnostic(reason).is_some_and(|stop| {
             [EXHAUSTED, UNAVAILABLE, SIGN_IN, EXTRA_USAGE, PAID].contains(&stop.text)
         }),
@@ -517,7 +555,10 @@ pub(super) async fn start<'a>(
         ) => begun.unwrap_or_else(|_| Err(later())),
     };
     let (resident, pieces) = match begun {
-        Ok(begun) => begun,
+        Ok((begun, seat)) => {
+            attempt.seat = Some(seat);
+            begun
+        }
         Err(error) => {
             // A refusal costs nothing. After any other failure the provider may
             // have used tokens, and unknown is not zero.

@@ -1,6 +1,6 @@
 # 0011. Psyche runs on several servers through one hub and outbound workers
 
-**Accepted, not built** · 2027-01-01 · [Decision index](README.md) · Partially supersedes [0006](0006-lina-is-built-on-psyche.md)
+**Accepted, partly built** · 2027-01-01 · [Decision index](README.md) · Partially supersedes [0006](0006-lina-is-built-on-psyche.md)
 
 ## The choice
 
@@ -52,7 +52,7 @@ This record replaces two parts of 0006: the rows that give several computers, sc
 
 The hub is a single point of failure. While it is away, a worker finishes what it holds, keeps the result and delivers it on return. It starts nothing new, and an act that needs a decision waits.
 
-None of this is built yet. It is planned for `0.0.1`. Until it ships, Psyche runs on one computer.
+Only the model access for workers is built, as [`psys-model-relay`](../../crates/model-relay/README.md). The rest is planned for `0.0.1`. Until it ships, a person starts the hub and gives each worker its token.
 
 Phone pairing, automatic repair of workers, a spending limit for paid tools, lending a signed-in browser profile and previewing a remote screen wait for a later version.
 

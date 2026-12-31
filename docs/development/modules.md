@@ -30,7 +30,7 @@ The packages carry their public names and version `0.0.1-alpha.1`. Nothing is on
 | **Cradle** | Runs daily life and drawing through `crates/world/src/life/` and `crates/world/src/draw/`. |
 | **Mnemosyne** | Owns every database table and migration, including those of products, with backup, restore, withdrawal, the bundled PostgreSQL build and large files. |
 | **Larnax** | Selects reviewed methods and pins a version for each run. Hosts supply the tools and verify results. |
-| **RIYA** | The [built-in gateway](../../model-gateway/README.md) in `psys-model` calls OpenAI-compatible providers and signed-in subscriptions. The mock server supplies scripted replies for tests. |
+| **RIYA** | The [built-in gateway](../../model-gateway/README.md) in `psys-model` calls OpenAI-compatible providers and signed-in subscriptions. `psys-model-relay` lends them to worker computers. The mock server supplies scripted replies for tests. |
 
 ## Layers
 
@@ -39,6 +39,7 @@ The packages carry their public names and version `0.0.1-alpha.1`. Nothing is on
 | Contracts | `psys-types`, `psys-outlets` | Only a lower contract |
 | Engines | `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`, `psys-storage`, `psys-method` | Contracts, never another engine or the runtime |
 | Runtime and adapters | `psys-runtime` with its helper crates, `psys-seat-pg`, `psys-recall-pg`, `psys-embed` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage |
+| Hub | `psys-model-relay` | Contracts and RIYA in `psys-model` |
 | Assembly | `psys-kit` | Contracts, the runtime and its helper crates. It names no engine |
 | Applications | `psys`, `psys-second-core`, `psys-mind-cli` | Everything they assemble |
 | Umbrella | `psyche-system` | Contracts, the assembly kit, the runtime and every engine. It only re-exports them, and no other package uses it |
@@ -70,6 +71,7 @@ Shared schemas and the module graph live in [`contracts/`](../../contracts/READM
 | `psys-loop` | [`crates/loop/`](../../crates/loop/README.md) | Icarus | AGPL-3.0-only | State transitions for run events and host effects |
 | `psys-record` | [`crates/record/`](../../crates/record/README.md) | Icarus | AGPL-3.0-only | File-backed session journals, crash recovery and durable approval records |
 | `psys-model` | [`crates/model/`](../../crates/model/README.md) | Icarus, RIYA | AGPL-3.0-only | RIYA transport, subscriptions, stream collection, the budget ledger and judgments |
+| `psys-model-relay` | [`crates/model-relay/`](../../crates/model-relay/README.md) | RIYA | AGPL-3.0-only | Answers model calls of worker computers on a private network, with short-lived tokens, budgets and receipts |
 | `psys-tools` | [`crates/tools/`](../../crates/tools/README.md) | Icarus | AGPL-3.0-only | Tool runner and `psyche-worker` helper |
 | `psys-masking` | [`crates/masking/`](../../crates/masking/README.md) | Icarus | AGPL-3.0-only | The default text policy, which passes text through unchanged |
 

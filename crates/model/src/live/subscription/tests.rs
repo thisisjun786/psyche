@@ -81,6 +81,7 @@ async fn a_busy_client_that_never_answers_ends_at_the_deadline() {
         program: PathBuf::new(),
         slots: Slots::open(&settings).unwrap(),
         residents: Mutex::default(),
+        keeps: RESIDENTS,
     };
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink = seen.clone();

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! World slots are supplied by the product. Nothing here reads the wall clock.
-use psys_outlets::commit::{Commit, Record, Step, StepKey};
+use psys_outlets::commit::{Record, Step, StepKey};
 use psys_outlets::{At, Owner, outlets::SourceRef, run::WorkerError};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -171,7 +171,7 @@ impl Schedule {
 }
 
 mod progress;
-pub(crate) use progress::{Due, ended, scene};
+pub(crate) use progress::{Due, Past, ended, scene};
 impl Meeting {
     pub(crate) fn ids(&self) -> [&str; 2] {
         self.participants.each_ref().map(|p| p.agent_id.as_str())

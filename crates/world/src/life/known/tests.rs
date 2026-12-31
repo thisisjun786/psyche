@@ -9,6 +9,7 @@ fn teach(life: &mut Life, at: Ms, body: Body) {
         &setting(),
         &Entry {
             seq: n,
+            now: at,
             at,
             key: &n.to_string(),
             body: &body,

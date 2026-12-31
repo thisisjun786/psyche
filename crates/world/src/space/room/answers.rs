@@ -185,3 +185,6 @@ pub(super) fn unquoted(value: &mut Value) {
         _ => {}
     }
 }
+
+#[cfg(test)]
+mod tests;

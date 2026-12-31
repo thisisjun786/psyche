@@ -214,11 +214,21 @@ fn english(low: &str) -> bool {
                 let ours = next.is_none_or(|next| calls.contains(&next));
                 (*act != "check in" || (ours && !into)).then_some(at)
             });
-            starts
-                && act.is_some_and(|at| at == 0 || !near[..at].contains(" not "))
-                && !rest.starts_with("not ")
+            starts && act.is_some_and(|at| !refuses(&near[..at]))
         })
     })
+}
+
+/// Whether the words right before an act take it back, as in "no longer" or
+/// "be unable to". What an earlier part of the sentence stops is another matter.
+fn refuses(before: &str) -> bool {
+    const WORDS: [&str; 16] = [
+        "not", "no", "never", "nor", "neither", "cannot", "can't", "won't", "don't", "unable",
+        "stop", "cancel", "skip", "avoid", "refrain", "drop",
+    ];
+    let clause = before.rsplit([',', ';']).next().unwrap_or(before);
+    let clause = clause.rsplit(" and ").next().unwrap_or(clause);
+    clause.split_whitespace().any(|word| WORDS.contains(&word))
 }
 
 /// "알려줄게", "보고드리겠습니다".
@@ -277,8 +287,14 @@ fn korean(low: &str) -> bool {
     }
     let packed: String = low.split_whitespace().collect();
     let packed = packed.trim_end_matches(|c: char| "~.!ㅎㅋ^)".contains(c));
+    // "알림을 취소할게요" ends one.
+    const STOPS: [&str; 7] = ["취소", "중단", "중지", "해제", "삭제", "생략", "그만"];
     ENDS.iter().any(|end| {
         packed.strip_suffix(end).is_some_and(|rest| {
+            let bare = rest.trim_end_matches("해");
+            if STOPS.iter().any(|stop| bare.ends_with(stop)) {
+                return false;
+            }
             let near: Vec<char> = rest.chars().rev().take(8).collect();
             let near: String = near.into_iter().rev().chain(end.chars()).collect();
             ACTS.iter().any(|act| near.contains(act))
@@ -635,6 +651,7 @@ mod tests {
             ("Sure. I'll remind you in 20 minutes.", 20),
             ("I will get back to you in half an hour.", 30),
             ("I'll check back in an hour!", 60),
+            ("I'll stop the server and remind you in 20 minutes.", 20),
             ("I'll remind you in 1 hour and 30 minutes.", 90),
             ("I'll remind you in 1 hour 30 minutes.", 90),
             ("I'll remind you in an hour and a half.", 90),
@@ -682,6 +699,13 @@ mod tests {
             "I'll tell you about 3 files.",
             "I'll give you 5 options.",
             "I'll not remind you in 20 minutes.",
+            "I'll no longer remind you in 20 minutes.",
+            "I'll be unable to remind you in 20 minutes.",
+            "I'll never tell you in 20 minutes.",
+            "I'll cancel the report in 20 minutes.",
+            "20분 뒤 알림을 취소할게요.",
+            "20분 뒤 알림은 취소해 드릴게요.",
+            "20분 뒤에 더 이상 알려드리지 않을게요.",
             "I'll check in the changes in 10 minutes.",
             "I'll check in this file in 10 minutes.",
             "10분 뒤에 안 알려줄게요.",

@@ -257,6 +257,33 @@ fn losing_the_terminal_exits_even_without_a_hangup_signal() {
 }
 
 #[test]
+fn a_core_that_crashes_leaves_its_own_reason_on_the_shell() {
+    let root = tempfile::tempdir().unwrap();
+    let program = root.path().join("psyche-terminal");
+    fs::copy(env!("CARGO_BIN_EXE_psyche-terminal"), &program).unwrap();
+    let core = root.path().join("psyche");
+    let ready = json!({"type":"ready","version":1,"session":"crash-test","resumed":false});
+    fs::write(
+        &core,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = rpc ] || exit 1\necho '{ready}'\nsleep 1\n\
+             echo 'psyche: the plum store is damaged' >&2\nexit 9\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&core, fs::Permissions::from_mode(0o755)).unwrap();
+    let said = root.path().join("stderr");
+    let mut command = Command::new(&program);
+    command.stderr(File::create(&said).unwrap());
+    let (master, _slave, _, mut child) = attach(command, root.path(), root.path(), "");
+    reader(master)("\x1b[?1049l");
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+    let said = fs::read_to_string(said).unwrap();
+    assert!(said.contains("the plum store is damaged"), "{said}");
+    assert!(said.contains("exit status: 9"), "{said}");
+}
+
+#[test]
 fn only_a_deliberate_choice_reaches_the_real_core_and_the_terminal_is_restored() {
     let root = tempfile::tempdir().unwrap();
     let work = root.path().join("work");

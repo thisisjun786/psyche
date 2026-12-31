@@ -199,3 +199,31 @@ async fn dropping_a_busy_script_leaves_no_process() {
     assert_eq!(workers(&own), 0);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// How a program ends that reads `count` files of `size` bytes together.
+async fn read_large(count: usize, size: usize) -> ScriptStep {
+    let code = format!(
+        "const pages = tools.parallel(Array({count}).fill({{tool: 'read', args: {{}}}}));
+        return pages.map(page => page.text.length).join();"
+    );
+    let mut script = mode().start(&code).unwrap();
+    let ScriptStep::Calls(calls) = script.next(Vec::new()).await else {
+        panic!("no calls");
+    };
+    let page = ScriptReply {
+        ok: true,
+        text: "line\n".repeat(size / 5),
+        uncertain: false,
+    };
+    script.next(vec![page; calls.len()]).await
+}
+
+#[tokio::test]
+async fn a_batch_of_large_results_arrives_whole_or_the_program_says_why() {
+    let output = "6000000,6000000,6000000".into();
+    assert_eq!(read_large(3, 6_000_000).await, ScriptStep::Done { output });
+    let ScriptStep::Failed { reason, .. } = read_large(MAX_BATCH, 8_000_000).await else {
+        panic!("more than the program's memory");
+    };
+    assert!(reason.contains("memory"), "{reason}");
+}

@@ -75,7 +75,7 @@ impl Scripts for CodeMode {
         std::thread::spawn(move || {
             let mut lines = BufReader::new(stdout);
             loop {
-                let line = wire::read(&mut lines);
+                let line = wire::read(&mut lines, wire::FROM_WORKER);
                 let over = line.is_none();
                 if reply.send(line).is_err() || over {
                     return;

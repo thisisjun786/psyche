@@ -90,13 +90,15 @@ pub fn line(value: &impl Serialize) -> Vec<u8> {
     bytes
 }
 
-/// `None` at the end, or for a line that no honest worker sends.
-pub fn read(lines: &mut impl BufRead) -> Option<String> {
+/// The most that a host accepts from a worker, which runs a model's code.
+pub const FROM_WORKER: u64 = 2 * MAX_BYTES as u64;
+/// The host only passes on results that its tools already bounded.
+pub const FROM_HOST: u64 = u64::MAX;
+
+/// `None` at the end, or for a line over the limit.
+pub fn read(lines: &mut impl BufRead, limit: u64) -> Option<String> {
     let mut bytes = Vec::new();
-    lines
-        .take(2 * MAX_BYTES as u64)
-        .read_until(b'\n', &mut bytes)
-        .ok()?;
+    lines.take(limit).read_until(b'\n', &mut bytes).ok()?;
     (bytes.pop()? == b'\n').then_some(())?;
     String::from_utf8(bytes).ok()
 }

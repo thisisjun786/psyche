@@ -57,7 +57,7 @@ fn say(bytes: &[u8]) -> bool {
 }
 
 fn hear() -> Option<String> {
-    wire::read(&mut io::stdin().lock())
+    wire::read(&mut io::stdin().lock(), wire::FROM_HOST)
 }
 
 /// Printed text, cut at the limit.

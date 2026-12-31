@@ -3,9 +3,9 @@ use super::driver::Driver;
 use super::*;
 use crate::children::script::{self, CODE_TOOL};
 pub(super) use crate::children::spec::NAME;
-use crate::children::{Children, WorkerSpec};
+use crate::children::{Children, WorkerSpec, receipt};
 use psys_loop::Event as Input;
-use psys_types::{Call, ChildGrant, ChildStarted, Entry, Item};
+use psys_types::{Call, ChildGrant, ChildHow, ChildStarted, Entry, Item};
 
 /// The host binds this adapter to the supplied child, never to the parent.
 pub type ChildHands =
@@ -18,6 +18,16 @@ pub type ChildCarry = dyn Fn(&SessionKey, &Call) -> Option<Json> + Send + Sync;
 pub(super) fn opens_session(tool: &str) -> bool {
     tool == NAME || tool == CODE_TOOL
 }
+
+/// What an approved delegation may start.
+pub(super) struct Offer {
+    pub grant: ChildGrant,
+    /// The earlier child that it continues.
+    pub resumed: Option<SessionKey>,
+}
+
+/// Why a delegation cannot start.
+pub(super) const UNAVAILABLE: &str = "Not available now.";
 
 /// A fresh session of the parent's owner. The name only helps a reader.
 pub(super) fn key(name: &str, parent: &SessionKey) -> Result<SessionKey, Error> {
@@ -60,9 +70,14 @@ impl Driver {
         Ok(())
     }
 
-    pub(super) fn child_grant(&self, call: &Call, opening: &Opening) -> Option<ChildGrant> {
+    /// What this call may start, or what to tell the model instead.
+    pub(super) fn child_offer(&self, call: &Call, opening: &Opening) -> Result<Offer, String> {
         if call.tool == CODE_TOOL {
-            return self.script_grant(call, opening);
+            let grant = self.script_grant(call, opening).ok_or(UNAVAILABLE)?;
+            return Ok(Offer {
+                grant,
+                resumed: None,
+            });
         }
         // A pending approval cannot authorize a different task after erasure.
         if opening.parent.is_some()
@@ -70,9 +85,19 @@ impl Driver {
             || call.act.kind != Kind::Child
             || call.args.contains(psys_record::WITHDRAWN)
         {
-            return None;
+            return Err(UNAVAILABLE.into());
         }
-        let spec = WorkerSpec::parse(&call.args)?;
+        let spec = WorkerSpec::parse(&call.args).ok_or(UNAVAILABLE)?;
+        if let Some(who) = &spec.resume {
+            return self.continued(&spec, who, opening);
+        }
+        Ok(Offer {
+            grant: self.fresh_grant(&spec, opening).ok_or(UNAVAILABLE)?,
+            resumed: None,
+        })
+    }
+
+    fn fresh_grant(&self, spec: &WorkerSpec, opening: &Opening) -> Option<ChildGrant> {
         let worker = match &spec.kit {
             Some(kit) => Some(self.app.parts.kit_workers.get(kit)?),
             None => self.app.parts.worker.as_ref(),
@@ -99,6 +124,59 @@ impl Driver {
         .filter(|grant| spec.kit.is_some() || worker.is_none_or(|w| w.compatible(grant)))
     }
 
+    /// Only this conversation's own record can name a child to continue, and
+    /// only once its last end is certain. It keeps the grant it opened with.
+    fn continued(&self, spec: &WorkerSpec, who: &str, opening: &Opening) -> Result<Offer, String> {
+        let refuse = |why: &str| Err(format!("Cannot continue {who:?}. {why}"));
+        let served = receipt::find(self.session.items().map_err(|_| UNAVAILABLE)?, who);
+        let Some(last) = served.last() else {
+            return refuse("This conversation has no such child. Omit resume to start a new one.");
+        };
+        if self.session.inherited(last.seq) {
+            return refuse(
+                "It belongs to the conversation this one was copied from. Omit resume to start a new one.",
+            );
+        }
+        match last.how {
+            None => return refuse("It is still working. Wait for its result."),
+            Some(ChildHow::Unknown) => {
+                return refuse(
+                    "Its last outcome is unknown and something may still be running. Omit resume to start a new one.",
+                );
+            }
+            Some(_) => {}
+        }
+        let parts = &self.app.parts;
+        let grant = &last.start.grant;
+        if parts.external_tool.is_some()
+            || !grant.tools.is_empty() && parts.child_hands.is_none()
+            || self.run.turns >= opening.grant.limits.turns
+        {
+            return Err(UNAVAILABLE.into());
+        }
+        // Never widen or silently ignore a restriction the call asks for. Two
+        // kits can hold the same tools, but only one wrote its instructions.
+        let opened = served.first().and_then(|call| call.spec.as_ref());
+        let other_kit =
+            spec.kit.is_some() && spec.kit.as_ref() != opened.and_then(|s| s.kit.as_ref());
+        if other_kit
+            || spec.narrows()
+                && self.fresh_grant(spec, opening).is_none_or(|asked| {
+                    let mut tools = [asked.tools, grant.tools.clone()];
+                    tools.iter_mut().for_each(|tools| tools.sort());
+                    asked.folder != grant.folder || tools[0] != tools[1]
+                })
+        {
+            return refuse(
+                "It keeps the folder, tools and kit it started with. Omit folder, mode, tools and kit, or omit resume to start a new one.",
+            );
+        }
+        Ok(Offer {
+            grant: grant.clone(),
+            resumed: Some(last.start.child.clone()),
+        })
+    }
+
     pub(super) fn children_book(&self, items: &[Item]) -> Result<Children, Error> {
         Children::replay(self.session.key(), self.session.run(), items)
             .map_err(|_| Error::Invalid("invalid child history"))
@@ -107,7 +185,7 @@ impl Driver {
     pub(super) async fn authorize_child(
         &mut self,
         allowed: psys_permission::Allowed,
-        grant: ChildGrant,
+        offer: Offer,
         carry: Option<Json>,
     ) -> Result<(), Error> {
         let act = allowed.call().act;
@@ -122,8 +200,11 @@ impl Driver {
         };
         let start = ChildStarted {
             call_id,
-            child: key(&name, self.session.key())?,
-            grant,
+            child: match offer.resumed {
+                Some(child) => child,
+                None => key(&name, self.session.key())?,
+            },
+            grant: offer.grant,
             carry,
         };
         let mut book = self.children_book(self.session.items()?)?;

@@ -278,7 +278,9 @@ pub struct Icarus {
     dedicated: bool,
     /// The program that this child session runs in place of a model.
     script: Option<Arc<str>>,
-    task_sources: Vec<psys_types::SourceRef>,
+    /// Sources of each task that a child received, in the order of its runs.
+    /// The last one is the task it now works on.
+    task_sources: Vec<Vec<psys_types::SourceRef>>,
     hands: Option<Arc<dyn Tools>>,
 }
 impl Icarus {

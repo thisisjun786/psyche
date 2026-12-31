@@ -306,8 +306,10 @@ word for word beside the summary, within a fixed size.
 With a known size, a long conversation also lowers the output limit when the
 remaining window cannot hold it. See [Output limit](#output-limit).
 
-Memory adds at most 32,000 characters to a message, about 8,000 tokens. Set
-`PSYCHE_RECALL_CHARS` to a smaller number for a model with a small context.
+Memory adds at most 12,000 characters to a message, about 3,000 tokens. Set
+`PSYCHE_RECALL_CHARS` to another number, up to 32,000. A conversation gets each
+memory once, and again after it was shortened. What a tool printed in an earlier
+conversation is not repeated, only what was said and learned there.
 
 After a conversation, a background model extracts memories from it. Set
 `PSYCHE_EXTRACT_SOURCE_FILTER` to choose what that model reads. The default is
@@ -704,6 +706,11 @@ model you configured on the same connection. The child can use file, web and
 shell tools and starts in its granted directory. It cannot delegate, change
 memory or ask for permission. The task must also grant the tool.
 
+Each result names the child's session. The model can pass that name as
+`resume` in a later `delegate` call, and the same child goes on with everything
+it has read. It keeps its folder, tools and model. A child that still works, or
+that belongs to another conversation, cannot be continued.
+
 With `PSYCHE_APPROVALS=every`, approve the delegation in chat or use
 `--allow delegate` for one `run`. In `chat` and `rpc`, a child can then only
 read and answer. Writes and commands require `run` with the corresponding
@@ -738,6 +745,16 @@ file. Other background jobs end with their command. A stop or time limit
 ends everything the running command started, detached or not.
 
 Existing sessions keep the tools they opened with.
+
+### Engine status
+
+The model can read the state of its own engines with `engine_status`: this
+session and its workers, memory, corrections and check-ins, and the world. It is
+what `/debug` shows in the full screen, without names or text from memory. The
+tool changes nothing and needs no approval, and no turn carries the state unless
+the model asks. The full screen adds one line on its own only when an engine
+fails several times in a row or gives up on a step. A product
+that lists its `tools` offers it only if the list names it.
 
 Resume the parent to collect an interrupted child's answer. Child journals
 are excluded from `sessions`, `resume`, `run` by ID and `fork`. New

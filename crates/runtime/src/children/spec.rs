@@ -63,6 +63,14 @@ pub struct WorkerSpec {
         skip_serializing_if = "Option::is_none"
     )]
     pub kit: Option<String>,
+    /// Continue this earlier child of the same conversation, by its session or
+    /// its name. It keeps its history, folder, tools and model.
+    #[serde(
+        default,
+        deserialize_with = "specified",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub resume: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,6 +117,7 @@ impl WorkerSpec {
             model: None,
             effort: None,
             kit: None,
+            resume: None,
         }
     }
 
@@ -121,6 +130,7 @@ impl WorkerSpec {
             && spec.role.as_deref().is_none_or(label)
             // The host's own list decides which names exist.
             && hint(&spec.kit)
+            && hint(&spec.resume)
             && hint(&spec.model)
             && hint(&spec.effort))
         .then_some(spec)
@@ -144,6 +154,11 @@ impl WorkerSpec {
             ));
         }
         text + &self.task
+    }
+
+    /// Whether the call asks for a restriction of its own.
+    pub(crate) fn narrows(&self) -> bool {
+        self.folder.is_some() || self.mode.is_some() || self.tools.is_some() || self.kit.is_some()
     }
 
     /// Narrow the parent's grant, or refuse. `classify` must be the host's own
@@ -203,7 +218,7 @@ pub fn delegate_tool() -> Tool {
         |about: &str| serde_json::json!({"type":"string","minLength":1,"description":about});
     Tool {
         name: NAME.into(),
-        about: "Give a named child a task, such as a search, an isolated fix or a review, and get its summary back. Optionally restrict its relative folder and tools. It cannot delegate or ask for approval.".into(),
+        about: "Give a named child a task, such as a search, an isolated fix or a review, and get its summary back. Optionally restrict its relative folder and tools. It cannot delegate or ask for approval. To follow up with a child that has finished, pass its session as resume. It remembers its earlier work.".into(),
         schema: Json(serde_json::json!({
             "type":"object", "additionalProperties":false, "required":["name","task"],
             "properties":{
@@ -214,7 +229,8 @@ pub fn delegate_tool() -> Tool {
                 "mode":{"type":"string","enum":["read_only","edit"],"description":"read_only leaves only tools that change nothing. Omit to inherit."},
                 "tools":{"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
                 "model":label("A model the person named for this work. An unavailable one falls back to yours."),
-                "effort":label("Thinking effort, such as low or high. Omit to keep yours.")
+                "effort":label("Thinking effort, such as low or high. Omit to keep yours."),
+                "resume":label("The session or name of a finished child of this conversation. It continues with its own history, folder, tools and model. The task is the next message to it.")
             }
         }).to_string()),
     }
@@ -241,6 +257,7 @@ mod tests {
             r#"{"name":"east","task":"inspect","mode":"full"}"#,
             r#"{"name":"east","task":"inspect","role":"a\nb"}"#,
             r#"{"name":"east","task":"inspect","model":" "}"#,
+            r#"{"name":"east","task":"inspect","resume":" "}"#,
             r#"{"name":"east","task":"inspect","turns":50}"#,
             r#"{"name":"east","task":" "}"#,
         ] {

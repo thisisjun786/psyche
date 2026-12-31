@@ -5,6 +5,8 @@ mod crashes;
 mod mixed;
 #[path = "late_child/model.rs"]
 mod model;
+#[path = "common/session.rs"]
+mod session;
 
 use psys_outlets::{
     BoxFuture, Store,

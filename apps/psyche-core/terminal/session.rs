@@ -59,6 +59,8 @@ pub enum Reply {
 
 /// The last view of the background engines. An absent one does not run here.
 pub struct Engines {
+    /// Engines that keep failing, in one line.
+    pub advisory: Option<String>,
     pub moirai: Option<Box<MoiraiView>>,
     pub pieria: Option<Box<PieriaView>>,
     pub cradle: Option<Box<CradleView>>,
@@ -82,6 +84,8 @@ struct Sending {
 /// How often the engines are looked at while a run goes on, and between runs.
 const LOOK_BUSY: Duration = Duration::from_secs(2);
 const LOOK_IDLE: Duration = Duration::from_secs(8);
+/// Finished workers that stay on the board.
+const RECENT: usize = 5;
 
 #[derive(Default)]
 pub struct Session {
@@ -96,7 +100,7 @@ pub struct Session {
     pub now: Duration,
     /// What the active run is doing.
     pub work: Option<Work>,
-    /// The workers of the active run, or of the last one.
+    /// The workers that run, and the last few that ended.
     pub workers: Vec<Worker>,
     pub queued: Vec<Queued>,
     pub engines: Option<Engines>,
@@ -210,7 +214,32 @@ impl Session {
     fn begin(&mut self, run: String) {
         self.run = Some(run);
         self.work = Some(Work::new(self.now));
-        self.workers.clear();
+        for worker in &mut self.workers {
+            worker.earlier = true;
+        }
+    }
+
+    /// End one worker, or every one that still runs. The oldest leave the board.
+    fn worker_ended(&mut self, call: Option<&str>, session: Option<&str>, outcome: Outcome) {
+        let ended = |w: &Worker| call.map_or(w.running(), |call| w.serves(call));
+        let (mut over, mut rest): (Vec<_>, Vec<_>) = self.workers.drain(..).partition(ended);
+        for worker in &mut over {
+            worker.end(outcome, self.now);
+            if let Some(session) = session {
+                worker.known_as(session);
+                // The same worker went on, so its earlier row says nothing new.
+                rest.retain(|old| old.running() || old.id != worker.id);
+            }
+        }
+        // The last to end stands last.
+        rest.append(&mut over);
+        let mut extra = rest.iter().filter(|w| !w.running()).count();
+        rest.retain(|worker| {
+            let drop = !worker.running() && extra > RECENT;
+            extra -= usize::from(drop);
+            !drop
+        });
+        self.workers = rest;
     }
 
     /// The active work, if the event belongs to it.
@@ -337,9 +366,7 @@ impl Session {
             self.run = None;
             self.stopping = None;
             self.work = None;
-            for worker in &mut self.workers {
-                worker.end(Outcome::Cut, self.now);
-            }
+            self.worker_ended(None, None, Outcome::Cut);
         }
         for unsent in self.queued.extract_if(.., |q| q.run == run) {
             self.log
@@ -457,13 +484,20 @@ impl Session {
             }
             Event::Debug {
                 id,
+                advisory,
                 moirai,
                 pieria,
                 cradle,
             } => {
                 self.shown(id);
                 self.looking = false;
+                // Say it once. The board keeps it for as long as it lasts.
+                let known = self.engines.as_ref().is_some_and(|e| e.advisory.is_some());
+                if let Some(line) = advisory.as_ref().filter(|_| !known) {
+                    self.log.notice(line);
+                }
                 self.engines = Some(Engines {
+                    advisory,
                     moirai,
                     pieria,
                     cradle,
@@ -578,18 +612,20 @@ impl Session {
             }
             Event::ChildActivity { run, call, tool } => {
                 if self.doing(&run).is_some()
-                    && let Some(worker) = self.workers.iter_mut().find(|w| w.call == call)
+                    && let Some(worker) = self.workers.iter_mut().find(|w| w.serves(&call))
                 {
                     worker.uses(tool);
                 }
             }
             Event::ChildEnded {
-                run, call, outcome, ..
+                run,
+                call,
+                session,
+                outcome,
+                ..
             } => {
-                if self.doing(&run).is_some()
-                    && let Some(worker) = self.workers.iter_mut().find(|w| w.call == call)
-                {
-                    worker.end(outcome, self.now);
+                if self.doing(&run).is_some() {
+                    self.worker_ended(Some(&call), session.as_deref(), outcome);
                 }
             }
             Event::Permission {

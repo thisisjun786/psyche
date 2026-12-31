@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The board beside the conversation, and its short form for a narrow window.
 use crate::{
-    activity::pulse,
+    activity::{Worker, pulse},
     files::Files,
     session::{Engines, Session},
     style::{Ink, Line},
@@ -71,8 +71,9 @@ fn about(s: &Session, folder: &str, files: &Files, cols: usize) -> Vec<Line> {
         rows.push(pair("Branch", &text(branch), cols));
     }
     let model = s.model.as_deref().unwrap_or("pending");
-    let effort = s.effort.as_deref().unwrap_or("default");
-    let model = text(model).with(Ink::Muted, format!("  {effort} effort"));
+    let effort = s.effort.as_deref().filter(|effort| *effort != "default");
+    let effort = effort.map_or_else(String::new, |effort| format!("  {effort} effort"));
+    let model = text(model).with(Ink::Muted, effort);
     rows.push(pair("Model", &model, cols));
     if s.planning {
         let mode = Line::new(Ink::Mark, "PLAN").with(Ink::Muted, "  reads and lookups only");
@@ -101,6 +102,15 @@ fn about(s: &Session, folder: &str, files: &Files, cols: usize) -> Vec<Line> {
     rows
 }
 
+/// The row of one worker. A long name gives way to its state.
+fn named(worker: &Worker, mark: Line, state: &Line, end: &Line, cols: usize) -> Line {
+    let room = cols.saturating_sub(mark.width() + state.width() + end.width() + 1);
+    let mut line = mark;
+    line.append(&Line::new(Ink::Text, &worker.name).shorten(room));
+    line.append(state);
+    ends(&line, end, cols)
+}
+
 fn agents(s: &Session, cols: usize) -> Vec<Line> {
     let mut rows = vec![title("Agents")];
     let muted = |text: String| Line::new(Ink::Muted, text);
@@ -113,12 +123,25 @@ fn agents(s: &Session, cols: usize) -> Vec<Line> {
         }
         None => muted("\u{25cb} Main  idle".into()),
     });
-    for worker in &s.workers {
-        let (mut line, ink, state) = worker.state(s.now);
-        line.push(Ink::Text, &worker.name);
-        line.push(ink, &format!("  {state}"));
-        rows.push(ends(&line, &muted(worker.elapsed(s.now)), cols));
+    for worker in s.workers.iter().filter(|worker| worker.running()) {
+        let (mark, ink, state) = worker.state(s.now);
+        let state = Line::new(ink, format!("  {state}"));
+        rows.push(named(
+            worker,
+            mark,
+            &state,
+            &muted(worker.elapsed(s.now)),
+            cols,
+        ));
         rows.push(muted(format!("  {}", worker.task)).shorten(cols));
+    }
+    // The last to end comes first.
+    for worker in s.workers.iter().rev().filter(|worker| !worker.running()) {
+        let (mark, ink, state) = worker.state(s.now);
+        let id = worker.id.as_ref().map(|id| format!("{id} "));
+        let end = muted(id.unwrap_or_default() + &worker.elapsed(s.now));
+        let state = Line::new(Ink::Muted, " \u{b7} ").with(ink, state);
+        rows.push(named(worker, mark, &state, &end, cols));
     }
     rows
 }
@@ -141,96 +164,86 @@ fn state(state: EngineState, reason: Option<&str>, now: Duration) -> Line {
 }
 
 /// The step of a call and what it spent, if the provider said so.
-fn call(call: &EngineCall) -> String {
-    match (call.input, call.output) {
+fn call(call: &EngineCall) -> Line {
+    let spent = match (call.input, call.output) {
         (Some(input), Some(output)) => {
-            format!(
-                "{}, {} in, {} out",
-                call.step,
-                tokens(input),
-                tokens(output)
-            )
+            format!(", {} in, {} out", tokens(input), tokens(output))
         }
-        _ => call.step.clone(),
-    }
-}
-
-fn moirai(view: Option<&MoiraiView>, now: Duration) -> [Line; 3] {
-    let Some(view) = view else {
-        return [
-            Line::new(Ink::Muted, "off"),
-            Line::default(),
-            Line::default(),
-        ];
+        _ => String::new(),
     };
-    let spent = view
-        .latest
-        .as_ref()
-        .map_or_else(String::new, |latest| format!("  {}", call(latest)));
-    [
-        state(view.state, view.reason.as_deref(), now),
-        Line::new(
-            Ink::Muted,
-            format!("{} done, {} pending", view.done, view.pending),
-        ),
-        Line::new(Ink::Text, &view.model).with(Ink::Muted, spent),
-    ]
+    Line::new(Ink::Muted, format!("{}{spent}", call.step))
 }
 
-fn pieria(view: Option<&PieriaView>) -> [Line; 3] {
+fn off() -> Vec<Line> {
+    vec![Line::new(Ink::Muted, "off")]
+}
+
+fn moirai(view: Option<&MoiraiView>, now: Duration) -> Vec<Line> {
     let Some(view) = view else {
-        return [
-            Line::new(Ink::Muted, "off"),
-            Line::default(),
-            Line::default(),
-        ];
+        return off();
+    };
+    let counts = format!("{} done, {} pending", view.done, view.pending);
+    let mut rows = vec![
+        state(view.state, view.reason.as_deref(), now),
+        Line::new(Ink::Muted, counts),
+        Line::new(Ink::Text, &view.model),
+    ];
+    rows.extend(view.latest.as_ref().map(call));
+    rows
+}
+
+/// Its base rules always apply. What can be switched off stands below them.
+fn pieria(view: Option<&PieriaView>) -> Vec<Line> {
+    let Some(view) = view else {
+        return off();
     };
     let rules = match view.rules {
-        Some(1) => Line::new(Ink::Text, "1 rule applies"),
-        Some(n) => Line::new(Ink::Text, format!("{n} rules apply")),
-        None => Line::new(Ink::Muted, "corrections off"),
+        None | Some(0) => " (base)".into(),
+        Some(1) => " \u{b7} 1 rule".into(),
+        Some(n) => format!(" \u{b7} {n} rules"),
     };
-    let rules = match view.proposed {
-        Some(n @ 1..) => rules.with(Ink::Waiting, format!("  {n} to approve")),
-        _ => rules,
+    let part = |name: &str| Line::new(Ink::Muted, format!("{name:<13}"));
+    let corrections = match (view.rules, view.proposed) {
+        (None, _) => part("corrections").with(Ink::Muted, "off"),
+        (_, Some(n @ 1..)) => part("corrections").with(Ink::Waiting, format!("{n} to approve")),
+        _ => part("corrections").with(Ink::Text, "on"),
     };
-    let initiative = match view.initiative {
-        None => "check-ins off",
-        Some(ContactPreference::Open) => "check-ins open",
-        Some(ContactPreference::NotificationsOff) => "notifications off",
-        Some(ContactPreference::Quiet) => "quiet",
-        Some(ContactPreference::Stopped) => "check-ins stopped",
+    let check_ins = match view.initiative {
+        None => part("check-ins").with(Ink::Muted, "off"),
+        Some(ContactPreference::Open) => part("check-ins").with(Ink::Text, "open"),
+        Some(ContactPreference::NotificationsOff) => part("check-ins").with(Ink::Muted, "silent"),
+        Some(ContactPreference::Quiet) => part("check-ins").with(Ink::Muted, "quiet"),
+        Some(ContactPreference::Stopped) => part("check-ins").with(Ink::Muted, "stopped"),
     };
-    let mut second = Line::new(Ink::Muted, initiative);
-    if let Some(latest) = &view.latest {
-        second.push(Ink::Muted, &format!("  {}, {}", latest.step, latest.model));
-    }
-    let last = view.correction.as_ref().map_or_else(Line::default, |text| {
-        Line::new(Ink::Muted, "last  ").with(Ink::Text, text)
-    });
-    [rules, second, last]
+    let mut rows = vec![
+        Line::new(Ink::Accent, "active").with(Ink::Text, rules),
+        corrections,
+        check_ins,
+    ];
+    rows.extend(
+        view.correction
+            .as_ref()
+            .map(|text| Line::new(Ink::Muted, "last  ").with(Ink::Text, text)),
+    );
+    rows
 }
 
-fn cradle(view: Option<&CradleView>, now: Duration) -> [Line; 3] {
+fn cradle(view: Option<&CradleView>, now: Duration) -> Vec<Line> {
     let Some(view) = view else {
-        return [
-            Line::new(Ink::Muted, "off"),
-            Line::default(),
-            Line::default(),
-        ];
+        return off();
     };
     let step = match &view.latest {
         Some(latest) => Line::new(Ink::Text, &latest.step),
         None => Line::new(Ink::Muted, format!("{} steps", view.done)),
     };
-    [
+    vec![
         state(view.state, view.reason.as_deref(), now),
         step,
         Line::new(Ink::Muted, &view.model),
     ]
 }
 
-fn engines(view: &Engines, now: Duration) -> [(&'static str, [Line; 3]); 3] {
+fn engines(view: &Engines, now: Duration) -> [(&'static str, Vec<Line>); 3] {
     [
         ("Moirai", moirai(view.moirai.as_deref(), now)),
         ("Pieria", pieria(view.pieria.as_deref())),
@@ -247,11 +260,14 @@ pub fn board(s: &Session, folder: &str, files: &Files, debug: bool, cols: usize)
             None => rows.push(Line::new(Ink::Muted, "reading\u{2026}")),
             Some(view) => {
                 for (name, details) in engines(view, s.now) {
-                    let details = details.iter().filter(|line| !line.is_empty());
-                    let named = details.enumerate();
+                    let named = details.iter().enumerate();
                     rows.extend(
                         named.map(|(n, line)| pair(if n == 0 { name } else { "" }, line, cols)),
                     );
+                }
+                if let Some(text) = &view.advisory {
+                    let line = Line::new(Ink::Waiting, text);
+                    rows.extend(line.wrap_words(cols.max(1)));
                 }
             }
         }
@@ -266,7 +282,8 @@ pub fn board(s: &Session, folder: &str, files: &Files, debug: bool, cols: usize)
 /// Workers in one row, for a window without room for the board.
 pub fn workers(s: &Session, cols: usize) -> Option<Line> {
     let mut line = Line::default();
-    for worker in s.workers.iter().filter(|_| s.work.is_some()) {
+    let current = |worker: &&Worker| s.work.is_some() && !worker.earlier;
+    for worker in s.workers.iter().filter(current) {
         let (mark, ink, state) = worker.state(s.now);
         if !line.is_empty() {
             line.push(Ink::Muted, "   ");

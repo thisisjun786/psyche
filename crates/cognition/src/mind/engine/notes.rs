@@ -94,6 +94,13 @@ impl Engine {
         self
     }
 
+    /// Bound what one message of a running conversation adds. An opening keeps
+    /// its own size, and a direct search is not affected.
+    pub fn with_heard_chars(mut self, chars: usize) -> Self {
+        self.heard_chars = chars.min(Heard::MAX_CHARS);
+        self
+    }
+
     /// Select whole opening entries, always claims first. The character
     /// budget includes serialized provenance ranges and cannot raise the cap.
     pub async fn opening(
@@ -359,6 +366,7 @@ impl Engine {
                         query.utc_offset_min = cx.utc_offset_min;
                         query.vector = &vector;
                         query.given = visible;
+                        query.once = true;
                         query.usage = habits.as_ref().map(|habits| &habits.usage);
                         query.chars = chars;
                         query.limits = self.recall_limits;
@@ -674,7 +682,7 @@ impl Plug<Heard> for Engine {
         input: &'a HeardIn,
         cx: &'a Cx,
     ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
-        Box::pin(self.live_notes(Request::Heard(input), cx, self.recall_chars))
+        Box::pin(self.live_notes(Request::Heard(input), cx, self.heard_chars))
     }
 }
 

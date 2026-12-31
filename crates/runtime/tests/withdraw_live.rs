@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#[path = "common/session.rs"]
+mod session;
 use psys_outlets::{
     BoxFuture,
     commit::{Claim, Claimed, Commit, Committed, Proposal, Record, RecordReader, Step, StepKey},
@@ -303,12 +305,18 @@ async fn in_flight(format: Format, copy: bool) {
             let block = &result["content"][0];
             assert_eq!(block["type"], "tool_result");
             assert_eq!(block["tool_use_id"], "survey");
-            assert_eq!(block["content"], withdrawn);
+            assert_eq!(
+                session::without_session(block["content"].as_str().unwrap()),
+                withdrawn
+            );
         }
         Format::Responses => {
             assert_eq!(result["type"], "function_call_output");
             assert_eq!(result["call_id"], "survey");
-            assert_eq!(result["output"], withdrawn);
+            assert_eq!(
+                session::without_session(result["output"].as_str().unwrap()),
+                withdrawn
+            );
         }
     }
     assert!(!next.body.to_string().contains(WORDS));

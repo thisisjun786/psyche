@@ -16,7 +16,7 @@ use psys_record::{
     Begun, Sessions,
     tools::{Effect, Gone, Identity, Pending, Release, Reopened, Running, Stopped, Tools},
 };
-use psys_runtime::{CODE_TOOL, EventKind, How as Open, Icarus, Live, Parts};
+use psys_runtime::{CODE_TOOL, EventKind, How as Open, Icarus, Live, Parts, WorkerReceipt};
 use psys_types::*;
 use std::{
     path::Path,
@@ -318,7 +318,9 @@ impl Scene {
         assert_eq!(answer.as_deref(), Some("finished"));
         live.close().await.unwrap();
         let mut ends = Vec::new();
-        for item in self.db.entries(&parent()).unwrap().items {
+        let items = self.db.entries(&parent()).unwrap().items;
+        assert_eq!(WorkerReceipt::started(&items).count(), 0);
+        for item in items {
             match item.event {
                 Entry::ChildSettled(end) => ends.push(end),
                 Entry::ChildStarted(start) => {

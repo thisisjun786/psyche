@@ -51,22 +51,26 @@ pub async fn check(mut bench: impl Bench) {
     let first = Owner::new("kit", "first", "a").unwrap();
     let other = Owner::new("kit", "other", "a").unwrap();
     bench.seat().start(ENGINE).await.unwrap();
+    assert_eq!(bench.seat().give_ups(ENGINE, &first).await.unwrap(), 0);
     // Two records count as one give-up. An empty answer still resets the streak.
-    for batch in [
-        ("x", GiveUp, &[1, 2][..]),
-        ("y", GiveUp, &[3]),
-        ("answer", Answer, &[]),
-        ("a", GiveUp, &[5]),
-        ("gap", Ready, &[6]),
-        ("b", GiveUp, &[]),
+    for (count, batch) in [
+        (1, ("x", GiveUp, &[1, 2][..])),
+        (2, ("y", GiveUp, &[3])),
+        (0, ("answer", Answer, &[])),
+        (1, ("a", GiveUp, &[5])),
+        (1, ("gap", Ready, &[6])),
+        (2, ("b", GiveUp, &[])),
     ] {
         write(&bench, &first, batch).await;
         bench.reopen();
         assert_eq!(bench.seat().halted(ENGINE, &first).await.unwrap(), None);
+        assert_eq!(bench.seat().give_ups(ENGINE, &first).await.unwrap(), count);
     }
     write(&bench, &first, ("c", GiveUp, &[8])).await;
     let expected = Some(["a", "b", "c"].map(|s| StepKey(s.into())));
     assert_eq!(bench.seat().halted(ENGINE, &first).await.unwrap(), expected);
+    assert_eq!(bench.seat().give_ups(ENGINE, &first).await.unwrap(), 3);
+    assert_eq!(bench.seat().give_ups(ENGINE, &other).await.unwrap(), 0);
     bench.withdraw("record:8");
     bench.reopen();
     bench.seat().start(ENGINE).await.unwrap();

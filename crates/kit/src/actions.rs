@@ -276,6 +276,18 @@ pub(crate) fn answered(
     name: &'static str,
     answer: impl Fn(&Call) -> ActResult + Send + Sync + 'static,
 ) -> Arc<dyn Tools> {
+    answered_later(tools, name, move |call| {
+        let result = answer(call);
+        Box::pin(async move { result })
+    })
+}
+
+/// The same for an answer that waits a moment, such as for engine storage.
+pub(crate) fn answered_later(
+    tools: Arc<dyn Tools>,
+    name: &'static str,
+    answer: impl Fn(&Call) -> BoxFuture<'static, ActResult> + Send + Sync + 'static,
+) -> Arc<dyn Tools> {
     Arc::new(AnsweredTools {
         tools,
         name,
@@ -283,10 +295,12 @@ pub(crate) fn answered(
     })
 }
 
+type Answer = dyn Fn(&Call) -> BoxFuture<'static, ActResult> + Send + Sync;
+
 struct AnsweredTools {
     tools: Arc<dyn Tools>,
     name: &'static str,
-    answer: Box<dyn Fn(&Call) -> ActResult + Send + Sync>,
+    answer: Box<Answer>,
 }
 
 impl Tools for AnsweredTools {
@@ -301,8 +315,9 @@ impl Tools for AnsweredTools {
         if begun.call().tool != self.name {
             return self.tools.launch(begun);
         }
-        let result = (self.answer)(begun.call());
+        let answer = (self.answer)(begun.call());
         Box::pin(async move {
+            let result = answer.await;
             let local = Local::reserve()?;
             let act = begun.call().act;
             Ok(Box::new(Ready {

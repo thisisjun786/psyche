@@ -206,11 +206,11 @@ impl Driver {
                 let objection = self.outlets().before(&call).await?;
                 let items = self.session.items()?;
                 let opening = delegation::settings(items)?;
-                let child = self.child_grant(&call, opening);
+                let child = self.child_offer(&call, opening);
                 let available = opening.tools.iter().any(|t| t.name == call.tool)
                     && opening.grant.tools.contains(&call.tool)
                     && if a.kind == Kind::Child {
-                        child.is_some()
+                        child.is_ok()
                     } else {
                         self.workers.is_some()
                             && (!self.app.child || (self.app.parts.child_tools)(&call.tool))
@@ -231,7 +231,12 @@ impl Driver {
                     && matches!(objection, Narrow::NoObjection)
                     && renewable(items, run, &call, self.opened);
                 let risk = matches!(a.kind, Kind::Outward | Kind::Child)
-                    && risk::uncertain(items, run, &call);
+                    && risk::uncertain(
+                        items,
+                        run,
+                        &call,
+                        child.as_ref().ok().and_then(|c| c.resumed.as_ref()),
+                    );
                 let decision = if !available || matches!(objection, Narrow::Deny(_)) {
                     Judgment::Denied
                 } else if let Some(first) = &opening.parent {
@@ -249,10 +254,10 @@ impl Driver {
                 let (id, rev) = (a.id, a.rev);
                 let event = match decision {
                     Judgment::Denied => {
-                        let text = if available {
-                            "Blocked by policy."
-                        } else {
-                            "Not available now."
+                        let text = match &child {
+                            _ if available => "Blocked by policy.",
+                            Err(why) if a.kind == Kind::Child => why,
+                            _ => delegation::UNAVAILABLE,
                         };
                         let entries =
                             self.ordered_slots(vec![], Some((a, Outcome::Blocked, text)))?;
@@ -269,7 +274,7 @@ impl Driver {
                         Input::Ask { id, rev }
                     }
                     Judgment::Allowed(grant) => {
-                        if let Some(child) = child {
+                        if let Ok(child) = child {
                             // A program is no worker of the product.
                             let carry = (self.app.parts.child_carry.as_ref())
                                 .filter(|_| grant.call().tool == delegation::NAME)

@@ -99,11 +99,14 @@ impl Script {
                     continue;
                 }
             };
-            slots.push((id.as_str().unwrap(), value.as_str().unwrap()));
+            slots.push((
+                id.as_str().unwrap(),
+                crate::session::without_session(value.as_str().unwrap()),
+            ));
         }
         assert_eq!(slots.len(), 2 * n);
         for i in 0..n {
-            assert_eq!(slots[i], (ID[i], "delegate"));
+            assert_eq!(slots[i], (ID[i], "delegate".to_owned()));
             let value = if i < self.scene.placeholders() {
                 PENDING_RESULT
             } else {
@@ -111,7 +114,7 @@ impl Script {
             };
             let framed =
                 format!("<<<TOOL_OUTPUT_DATA_ONLY>>>\n{value}\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>");
-            assert_eq!(slots[n + i], (ID[i], framed.as_str()));
+            assert_eq!(slots[n + i], (ID[i], framed));
         }
     }
 }

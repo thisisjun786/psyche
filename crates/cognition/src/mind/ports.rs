@@ -23,7 +23,17 @@ pub struct Said {
     pub text: String,
 }
 
+/// What the speaker of a tool result starts with. The name of the tool and how
+/// it ended follow.
+pub(crate) const ACTION: &str = "tool:";
+
 impl Said {
+    /// Whether a tool printed this. The person's own words never count.
+    #[must_use]
+    pub fn action(&self) -> bool {
+        !self.person && self.speaker.starts_with(ACTION)
+    }
+
     /// Resolve a locally computed passage or a legacy quote only against
     /// the cited revision. A missing or blank original supplies no evidence.
     pub(crate) fn passage(&self, quote: &Quote) -> Option<&str> {

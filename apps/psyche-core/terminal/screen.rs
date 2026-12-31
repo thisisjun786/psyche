@@ -13,7 +13,7 @@ use crate::{
 };
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
-    event::{KeyCode, KeyEvent, KeyModifiers},
+    event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind},
     queue,
     terminal::{Clear, ClearType},
 };
@@ -22,9 +22,11 @@ use std::io::{self, Write};
 
 /// From this width the board stands beside the conversation.
 const WIDE: usize = 140;
-/// The most the conversation takes beside the board, and the least the board needs.
-const CONVERSATION: usize = 108;
-const BOARD: usize = 42;
+/// Columns of the board and its divider. The conversation has all the others.
+const DEFAULT_SIDEBAR: usize = 38;
+/// The board stays readable at this width, and the conversation at that one.
+const MIN_SIDEBAR: usize = 26;
+const MIN_CONVERSATION: usize = 60;
 /// Rows that one notch of the mouse wheel moves.
 const NOTCH: usize = 3;
 /// Waiting messages shown above the composer.
@@ -66,6 +68,10 @@ pub struct Screen {
     pub in_files: bool,
     /// Show what the background engines do.
     pub debug: bool,
+    /// The width the person gave the board. A smaller window only narrows it.
+    pub sidebar: Option<usize>,
+    /// The divider is held with the mouse.
+    pub dragging: bool,
     /// Rows of the board above its first visible one.
     pub board_scroll: usize,
     pub regions: Regions,
@@ -99,6 +105,7 @@ pub struct Regions {
     /// The conversation: this many rows from the top, this many columns wide.
     rows: usize,
     split: usize,
+    cols: usize,
     /// The board has the columns after `split` in this many rows.
     board: usize,
 }
@@ -188,6 +195,13 @@ impl Screen {
     /// Whether the board stands beside the conversation.
     fn wide(&self, cols: usize) -> bool {
         cols >= WIDE && !self.opening()
+    }
+
+    /// The columns the board takes from a window of `cols`.
+    fn sidebar(&self, cols: usize) -> usize {
+        let most = (cols / 2).min(cols.saturating_sub(MIN_CONVERSATION));
+        let wanted = self.sidebar.unwrap_or(DEFAULT_SIDEBAR);
+        wanted.clamp(MIN_SIDEBAR, most.max(MIN_SIDEBAR))
     }
 
     /// The model with its settings and use, each part after a dot.
@@ -351,7 +365,12 @@ impl Screen {
     /// Put the board, or the files it lists, beside the conversation in the rows
     /// above `bottom`.
     fn side_panel(&mut self, frame: &mut Frame, cols: usize, bottom: usize) {
-        let rail = Line::new(Ink::Muted, "\u{2502}  ");
+        let ink = if self.dragging {
+            Ink::Accent
+        } else {
+            Ink::Muted
+        };
+        let rail = Line::new(ink, "\u{2502}  ");
         let focus = Line::new(Ink::Accent, "\u{276f}  ");
         let room = cols.saturating_sub(frame.split + rail.width() + 1);
         let side = if self.in_files {
@@ -374,7 +393,9 @@ impl Screen {
 
     /// Move only what is under the pointer.
     pub fn wheel(&mut self, column: usize, row: usize, up: bool) {
-        let Regions { rows, split, board } = self.regions;
+        let Regions {
+            rows, split, board, ..
+        } = self.regions;
         let by = |at: usize, back: bool| {
             if back {
                 at.saturating_sub(NOTCH)
@@ -401,6 +422,27 @@ impl Screen {
         }
     }
 
+    /// Whether the pointer holds the divider. Pressing it, or a column next to
+    /// it, picks it up, and moving it then sets the width of the board.
+    pub fn drag(&mut self, kind: MouseEventKind, column: usize, row: usize) -> bool {
+        let Regions {
+            split, cols, board, ..
+        } = self.regions;
+        match kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                self.dragging = row < board && column.abs_diff(split) <= 1;
+                self.dragging
+            }
+            MouseEventKind::Drag(MouseButton::Left) if self.dragging => {
+                self.sidebar = Some(cols.saturating_sub(column));
+                self.sidebar = Some(self.sidebar(cols));
+                true
+            }
+            MouseEventKind::Up(MouseButton::Left) => std::mem::take(&mut self.dragging),
+            _ => false,
+        }
+    }
+
     pub fn frame(&mut self, cols: usize, height: usize) -> Frame {
         let mut frame = Frame {
             split: cols,
@@ -411,6 +453,7 @@ impl Screen {
         let wide = self.wide(cols);
         self.regions = Regions {
             split: cols,
+            cols,
             ..Regions::default()
         };
         if let Some(question) = self.session.question() {
@@ -422,7 +465,7 @@ impl Screen {
             }
             // The rows above keep their width, so nothing rewraps after the answer.
             if wide {
-                frame.split = CONVERSATION.min(cols - BOARD);
+                frame.split = cols - self.sidebar(cols);
                 self.regions.split = frame.split;
                 self.side_panel(&mut frame, cols, bottom);
             }
@@ -439,7 +482,7 @@ impl Screen {
             self.in_files = false;
         }
         if wide {
-            frame.split = CONVERSATION.min(cols - BOARD);
+            frame.split = cols - self.sidebar(cols);
         }
         self.regions.split = frame.split;
         let area = if opening { cols.min(100) } else { frame.split };
@@ -500,9 +543,15 @@ impl Screen {
             // The conversation keeps at least half of what is left.
             let room = frame.split.saturating_sub(MARGIN * 2);
             let extras = self.above_composer(room, start / 2, wide);
-            // One free row keeps them, or the menu, apart from the text.
-            let gap = usize::from(!(menu.is_empty() && extras.is_empty()) && start > extras.len());
+            // One free row keeps the text apart from whatever stands below it. A
+            // window too short for both keeps a row of text above the composer.
             let end = start - extras.len();
+            let least = if menu.is_empty() && extras.is_empty() {
+                2
+            } else {
+                1
+            };
+            let gap = usize::from(end >= least);
             for (row, line) in frame.rows[end..].iter_mut().zip(extras) {
                 row.x = MARGIN;
                 row.left = line;
@@ -1229,11 +1278,7 @@ mod tests {
     }
 
     fn split_at(cols: usize) -> usize {
-        if cols >= 140 {
-            108.min(cols - 42)
-        } else {
-            cols
-        }
+        if cols >= 140 { cols - 38 } else { cols }
     }
 
     const WIDTHS: [usize; 7] = [80, 120, 121, 140, 159, 160, 200];
@@ -1409,7 +1454,7 @@ mod tests {
             json!({"type":"child_ended","seq":5,"run":"r","call":"b","name":"tester","outcome":"failed"}),
         );
         assert!(shown(&mut screen, 90, 28).contains("Working with 1 agent \u{b7}"));
-        assert!(shown(&mut screen, 160, 40).contains("\u{2715} tester  failed"));
+        assert!(shown(&mut screen, 160, 40).contains("\u{2715} tester \u{b7} failed"));
         // A tool that fails is the model's business. It is no news here.
         tell(
             &mut screen,
@@ -1426,6 +1471,159 @@ mod tests {
             assert!(!done.contains("18s \u{b7}") && !done.contains("Working with"));
         }
         assert!(!shown(&mut screen, 90, 28).contains("mapper"));
+    }
+
+    #[test]
+    fn finished_workers_stay_on_the_board_until_newer_ones_replace_them() {
+        use serde_json::json;
+        let mut screen = busy();
+        let id = |n: usize| format!("child-mapper-{n:032x}").replace("0000000000", "abcdef0123");
+        for (call, name, outcome) in [("a", "mapper", "done"), ("b", "tester", "failed")] {
+            tell(
+                &mut screen,
+                json!({"type":"child_ended","seq":5,"run":"r","call":call,"name":name,
+                    "session":id(1),"outcome":outcome}),
+            );
+            // Two calls of one session leave a single row, for the last of them.
+        }
+        let board = shown(&mut screen, 160, 40);
+        assert!(!board.contains("mapper"), "{board}");
+        tell(
+            &mut screen,
+            json!({"type":"done","seq":9,"run":"r","answer":"Mapped."}),
+        );
+        let board = shown(&mut screen, 160, 40);
+        assert!(board.contains("\u{25cb} Main  idle"), "{board}");
+        assert!(
+            board.contains("\u{2715} tester \u{b7} failed       abcdef 18s"),
+            "{board}"
+        );
+        // The next run uses the same call names again.
+        let ask = enter(&mut screen, "Again").unwrap();
+        tell(
+            &mut screen,
+            json!({"type":"accepted","id":ask.id(),"run":"s","message":"2"}),
+        );
+        for n in 0..6 {
+            let name = format!("w{n}");
+            for event in [
+                json!({"type":"child_started","seq":n,"run":"s","call":"b","name":name,"task":"Sort"}),
+                json!({"type":"child_ended","seq":n,"run":"s","call":"b","name":name,
+                    "session":format!("child-w-{n}{n}{n}{n}{n}{n}77"),"outcome":"done"}),
+            ] {
+                tell(&mut screen, event);
+            }
+        }
+        tell(
+            &mut screen,
+            json!({"type":"child_started","seq":30,"run":"s","call":"b","name":"last","task":"Wait"}),
+        );
+        let board = shown(&mut screen, 160, 40);
+        let at = |text: &str| {
+            board
+                .find(text)
+                .unwrap_or_else(|| panic!("{text}: {board}"))
+        };
+        assert!(at("last  Thinking") < at("w5 \u{b7} done"));
+        assert!(at("w5 \u{b7} done") < at("w1 \u{b7} done"));
+        assert!(
+            !board.contains("w0") && !board.contains("tester"),
+            "{board}"
+        );
+        // Without the board, only this run's workers have a place.
+        assert!(shown(&mut screen, 90, 28).contains("last thinking"));
+    }
+
+    #[test]
+    fn one_free_row_parts_the_conversation_from_the_composer() {
+        for (cols, height) in [(160, 40), (90, 28), (60, 12)] {
+            let mut screen = ready();
+            for n in 0..50 {
+                screen.session.log.notice(format!("line {n}"));
+            }
+            screen.session.log.message(
+                psys::protocol::Role::Assistant,
+                "|A|B|\n|-|-|\n|1|2|".into(),
+            );
+            for text in ["", "one\ntwo"] {
+                screen.editor.set(text);
+                let frame = screen.frame(cols, height);
+                let field = frame.rows.iter().rposition(|row| !row.left.tint);
+                let field = frame.rows[..field.unwrap()]
+                    .iter()
+                    .rposition(|row| !row.left.tint)
+                    .unwrap();
+                assert!(frame.rows[field].left.is_empty(), "{cols}x{height}");
+                assert!(!frame.rows[field - 1].left.is_empty(), "{cols}x{height}");
+            }
+            // Text that is scrolled back keeps the same edge.
+            screen.session.log.scroll = 9;
+            screen.editor.set("");
+            let frame = screen.frame(cols, height);
+            assert!(frame.rows[height - 3].left.is_empty());
+        }
+    }
+
+    #[test]
+    fn dragging_the_divider_changes_the_width_of_the_board_within_its_limits() {
+        const LEFT: MouseButton = MouseButton::Left;
+        let mut screen = busy();
+        // By default the conversation has everything the board does not need.
+        for (cols, split) in [(140, 102), (160, 122), (240, 202)] {
+            assert_eq!(screen.frame(cols, 20).split, split);
+        }
+        let ink = |frame: &Frame| frame.rows[3].right.ink_at_start();
+        let mut frame = screen.frame(160, 20);
+        assert_eq!(ink(&frame), Some(Ink::Muted));
+        // Pressing anywhere else selects nothing and moves nothing.
+        for (column, row) in [(119, 3), (124, 3), (10, 3)] {
+            assert!(!screen.drag(MouseEventKind::Down(LEFT), column, row));
+            assert!(!screen.drag(MouseEventKind::Drag(LEFT), 100, 3));
+        }
+        assert_eq!(screen.frame(160, 20).split, 122);
+        for (from, to, split) in [
+            // Wider, narrower, then past both limits.
+            (122, 100, 100),
+            (101, 120, 120),
+            (119, 158, 134),
+            (134, 3, 80),
+        ] {
+            assert!(screen.drag(MouseEventKind::Down(LEFT), from, 3));
+            assert!(screen.drag(MouseEventKind::Drag(LEFT), to, 4));
+            frame = screen.frame(160, 20);
+            assert_eq!(frame.split, split);
+            assert_eq!(ink(&frame), Some(Ink::Accent));
+            painted(&frame, 160);
+            assert!(screen.drag(MouseEventKind::Up(LEFT), to, 4));
+            assert!(!screen.drag(MouseEventKind::Drag(LEFT), 90, 4));
+            frame = screen.frame(160, 20);
+            assert_eq!((frame.split, ink(&frame)), (split, Some(Ink::Muted)));
+        }
+        // A smaller window narrows it for now, and a narrow one folds it away.
+        assert_eq!(screen.frame(140, 20).split, 70);
+        assert_eq!(screen.frame(120, 20).split, 120);
+        assert!(!screen.drag(MouseEventKind::Down(LEFT), 120, 3));
+        assert_eq!(screen.frame(160, 20).split, 80);
+    }
+
+    #[test]
+    fn a_failing_engine_is_told_once_and_stays_on_the_board() {
+        use serde_json::json;
+        let mut screen = ready();
+        screen.debug = true;
+        for n in 2..5 {
+            tell(
+                &mut screen,
+                json!({"type":"debug","id":90,
+                    "advisory":format!("Moirai has failed {n} times in a row (model busy).")}),
+            );
+        }
+        let wide = shown(&mut screen, 160, 40);
+        assert_eq!(wide.matches("Moirai has failed").count(), 2, "{wide}");
+        assert!(wide.contains("failed 2 times") && wide.contains("failed 4 times"));
+        tell(&mut screen, json!({"type":"debug","id":91}));
+        let well = shown(&mut screen, 160, 40);
+        assert_eq!(well.matches("Moirai has failed").count(), 1, "{well}");
     }
 
     #[test]
@@ -1527,7 +1725,9 @@ mod tests {
             "running",
             "3 done, 1 pending",
             "form, 12.3k in, 340 out",
-            "2 rules apply  1 to approve",
+            "Pieria   active \u{b7} 2 rules",
+            "corrections  1 to approve",
+            "check-ins    open",
             "last  Use commas",
             "Cradle   off",
         ] {

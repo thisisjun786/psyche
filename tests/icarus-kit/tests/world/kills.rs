@@ -111,6 +111,7 @@ impl Commit for Watch {
 
 impl DriverSeat for Watch {
     delegate!(halted(e: &'a str, o: &'a Owner) -> Option<[StepKey; 3]>);
+    delegate!(give_ups(e: &'a str, o: &'a Owner) -> u32);
     delegate!(resume(e: &'a str, o: &'a Owner) -> ());
     delegate!(retry_allowed(c: &'a Claim) -> bool);
 

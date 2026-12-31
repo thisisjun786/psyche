@@ -80,3 +80,35 @@ fn covered_quote_drops_paraphrase_at_that_revision_only() {
             .contains("flower")
     );
 }
+
+#[test]
+fn a_told_record_stays_told_and_a_new_revision_does_not() {
+    let mut c = claim(1, "flower");
+    c.evidence[0].end = 6;
+    let view = load(vec![line(1, "orchid")], vec![(1, c)]);
+    let o = owner("a");
+    let mut q = Query::new(&o, "flower", Moment(0));
+    let whole = |line: Ref| Quote {
+        line,
+        start: 0,
+        end: 6,
+    };
+    let told = [whole(record(1)), whole(line(1, "").source)];
+    q.given = &told[..1];
+    let shows = |q: &Query<'_>| {
+        let note = run(recall(&view, q)).unwrap().note;
+        note.is_some_and(|note| note.text.contains("flower"))
+    };
+    // A direct search does not take a note for something it must not repeat.
+    assert!(shows(&q));
+    q.once = true;
+    assert!(!shows(&q));
+    // The words are told at another revision, and the record is another one.
+    let mut other = told.clone();
+    other[0].line = record(2);
+    other[1].line.revision = 2;
+    q.given = &other;
+    let answer = run(recall(&view, &q)).unwrap();
+    assert!(answer.note.unwrap().text.contains("flower"));
+    assert!(answer.delivered.iter().any(|q| q.line == record(1)));
+}

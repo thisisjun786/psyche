@@ -151,6 +151,21 @@ impl Driver {
             caller = session.caller_bytes()?;
             settings(saved, &items, opening, caller)?;
             run_id = items.last().map_or(first.run, |item| item.run);
+            if app.child {
+                // A continued child gives each call a run of its own.
+                let earlier = app.task_sources.len().saturating_sub(1) as u64;
+                let wanted = RunId(first.run.0.saturating_add(earlier));
+                if run_id.0.checked_add(1) == Some(wanted.0)
+                    && items
+                        .iter()
+                        .any(|i| i.run == run_id && matches!(i.event, Entry::Ended { .. }))
+                {
+                    run_id = wanted;
+                }
+                if run_id != wanted {
+                    return Err(Error::Invalid("child does not match start"));
+                }
+            }
             active = items
                 .iter()
                 .rev()
@@ -317,7 +332,10 @@ impl Driver {
         if d.held.is_some() && !d.needs_repair() {
             d.held = Some(d.worker_counts().map(|(part, _)| part).collect());
         }
-        let finished = d.app.child && items.iter().any(|i| matches!(i.event, Entry::Ended { .. }));
+        let finished = d.app.child
+            && items
+                .iter()
+                .any(|i| i.run == run_id && matches!(i.event, Entry::Ended { .. }));
         if finished {
             d.active = false;
         } else if active && !d.app.child && !d.app.parts.auto_resume {

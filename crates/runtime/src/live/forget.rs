@@ -160,7 +160,7 @@ async fn record<S: Store>(
     session: &mut Session<S>,
     seat: &dyn SessionSeat,
     source: Option<SourceRef>,
-    task_sources: &[SourceRef],
+    task_sources: &[Vec<SourceRef>],
 ) -> Result<bool, Error> {
     let items = session.items()?;
     let known = crate::host::history::known(items);
@@ -172,18 +172,23 @@ async fn record<S: Store>(
     let mut fallen = crate::host::fallen(seat, &affected)
         .await
         .map_err(|_| Error::Unavailable(Module::Mnemosyne))?;
-    // The first arrival in a child is the delegated task. Treat it as
-    // one sourced line, just like a note that cites several sources.
-    if !task_sources.is_empty()
-        && let Some(task) = items.iter().find(|i| matches!(i.event, Entry::Words(_)))
-        && !crate::host::fallen(seat, task_sources)
-            .await
-            .map_err(|_| Error::Unavailable(Module::Mnemosyne))?
-            .is_empty()
-    {
-        let line = session.line_source(task, 0);
-        if !fallen.contains(&line) {
-            fallen.push(line);
+    // The first arrival in each run of a child is a delegated task. Treat it
+    // as one sourced line, just like a note that cites several sources.
+    let opened = items.first().map_or(0, |i| i.run.0);
+    for (run, cited) in (opened..).zip(task_sources) {
+        if !cited.is_empty()
+            && let Some(task) = items
+                .iter()
+                .find(|i| i.run.0 == run && matches!(i.event, Entry::Words(_)))
+            && !crate::host::fallen(seat, cited)
+                .await
+                .map_err(|_| Error::Unavailable(Module::Mnemosyne))?
+                .is_empty()
+        {
+            let line = session.line_source(task, 0);
+            if !fallen.contains(&line) {
+                fallen.push(line);
+            }
         }
     }
     if source.as_ref().is_some_and(|s| !fallen.contains(s)) {

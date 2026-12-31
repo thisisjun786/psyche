@@ -31,6 +31,12 @@ pub trait DriverSeat: Commit {
         engine: &'a str,
         owner: &'a Owner,
     ) -> BoxFuture<'a, Result<Option<[StepKey; 3]>, Unsure>>;
+    /// How many steps in a row the engine gave up on, for a status view.
+    fn give_ups<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+    ) -> BoxFuture<'a, Result<u32, Unsure>>;
     fn resume<'a>(&'a self, engine: &'a str, owner: &'a Owner)
     -> BoxFuture<'a, Result<(), Unsure>>;
     /// Apply the disposition once for the entire step, even for an empty batch.

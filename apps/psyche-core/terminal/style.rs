@@ -258,6 +258,13 @@ pub(crate) fn keys(pairs: &[(&str, &str)], columns: usize) -> Line {
 }
 
 #[cfg(test)]
+impl Line {
+    pub fn ink_at_start(&self) -> Option<Ink> {
+        self.runs.first().map(|(ink, _)| *ink)
+    }
+}
+
+#[cfg(test)]
 impl PartialEq<&str> for Line {
     fn eq(&self, other: &&str) -> bool {
         self.text == *other

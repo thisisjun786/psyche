@@ -5,10 +5,11 @@ use crate::protocol::{
     CradleView, EngineCall, EngineState, Event, MoiraiView, PieriaView, RuleState,
 };
 use psys_kit::background::{Activities, Activity, Doing};
+use psys_outlets::seat::DriverSeat;
 use psys_runtime::drive::receipts::{Attempt, FileReceipts};
 use psys_types::{At, Owner};
 use std::{
-    path::Path,
+    collections::BTreeMap,
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -23,6 +24,8 @@ const TAIL: u64 = 256 * 1024;
 /// How long a view waits for engine storage.
 const PATIENCE: Duration = Duration::from_millis(200);
 const SHOWN: usize = 80;
+/// One failed attempt is ordinary. This many in a row are worth a line.
+const FAILURES: u32 = 2;
 
 /// The model of each engine that runs in this process.
 pub(crate) struct Models {
@@ -55,38 +58,29 @@ impl Turns {
     }
 }
 
+/// What one session tells about its background engines.
 pub(crate) struct Watch {
-    activities: Activities,
-    receipts: FileReceipts,
-    owner: Owner,
-    models: Models,
-    turns: Turns,
-    /// The last answer about corrections and contacts, for a slow storage.
+    pub activities: Activities,
+    pub receipts: FileReceipts,
+    pub owner: Owner,
+    pub models: Models,
+    pub seat: Arc<dyn DriverSeat>,
+    pub rules: Option<Arc<psys_behavior::habits::Habits>>,
+    pub contacts: Option<Arc<crate::pieria::contacts::Contacts>>,
+    pub turns: Turns,
+    pub last: Last,
+}
+
+/// Earlier answers of engine storage, for when it is slow or has nothing new.
+#[derive(Default)]
+pub(crate) struct Last {
     pieria: Mutex<PieriaView>,
+    /// The steps an engine had finished, and the give-ups in a row after them.
+    given_up: Mutex<BTreeMap<&'static str, (u64, u32)>>,
 }
 
 impl Watch {
-    pub fn new(activities: Activities, sessions: &Path, owner: Owner, models: Models) -> Self {
-        Self {
-            activities,
-            receipts: FileReceipts::at(sessions),
-            owner,
-            models,
-            turns: Turns::default(),
-            pieria: Mutex::default(),
-        }
-    }
-
-    pub fn turns(&self) -> Turns {
-        self.turns.clone()
-    }
-
-    pub async fn look(
-        &self,
-        id: u64,
-        rules: Option<&psys_behavior::habits::Habits>,
-        room: Option<&psys_behavior::contacts::Room>,
-    ) -> Event {
+    pub async fn look(&self, id: u64) -> Event {
         // A file that cannot be read costs the numbers, never the view.
         let read = |owner: &Owner| self.receipts.recent(owner, TAIL).unwrap_or_default();
         let mine = read(&self.owner);
@@ -115,7 +109,7 @@ impl Watch {
             })
         });
         let pieria = if self.models.pieria {
-            let mut view = self.behavior(rules, room).await;
+            let mut view = self.behavior().await;
             view.latest = latest(&mine, PIERIA);
             Some(Box::new(view))
         } else {
@@ -123,18 +117,57 @@ impl Watch {
         };
         Event::Debug {
             id,
+            advisory: self.advisory().await,
             moirai,
             pieria,
             cradle,
         }
     }
 
-    async fn behavior(
-        &self,
-        rules: Option<&psys_behavior::habits::Habits>,
-        room: Option<&psys_behavior::contacts::Room>,
-    ) -> PieriaView {
+    /// One line about the engines that keep failing. `None` while all is well.
+    pub async fn advisory(&self) -> Option<String> {
+        let world = crate::cradle::owner(&self.owner);
+        let mut lines = Vec::new();
+        for (name, engine, owner, runs) in [
+            ("Moirai", MOIRAI, &self.owner, self.models.moirai.is_some()),
+            ("Cradle", CRADLE, &world, self.models.cradle.is_some()),
+        ] {
+            if runs {
+                let now = self.activities.of(engine).unwrap_or_default();
+                let given_up = self.given_up(engine, owner, now.steps).await;
+                lines.extend(trouble(name, now, given_up));
+            }
+        }
+        (!lines.is_empty()).then(|| lines.join(" "))
+    }
+
+    /// The seat counts the steps that ended without a usable answer. Each one
+    /// also ends as a step here, so an unchanged count needs no second read.
+    async fn given_up(&self, engine: &'static str, owner: &Owner, steps: u64) -> u32 {
+        let last = self.last.given_up.lock();
+        let last = last.ok().and_then(|all| all.get(engine).copied());
+        if let Some((at, count)) = last
+            && at == steps
+        {
+            return count;
+        }
+        let read = self.seat.give_ups(engine, owner);
+        match tokio::time::timeout(PATIENCE, read).await {
+            Ok(Ok(count)) => {
+                if let Ok(mut all) = self.last.given_up.lock() {
+                    all.insert(engine, (steps, count));
+                }
+                count
+            }
+            _ => last.map_or(0, |(_, count)| count),
+        }
+    }
+
+    async fn behavior(&self) -> PieriaView {
+        let rules = self.rules.as_deref();
+        let room = self.contacts.as_ref().map(|contacts| &*contacts.room);
         let mut view = self
+            .last
             .pieria
             .lock()
             .map(|view| view.clone())
@@ -154,10 +187,26 @@ impl Watch {
         {
             view.initiative = Some(now.preference);
         }
-        if let Ok(mut last) = self.pieria.lock() {
+        if let Ok(mut last) = self.last.pieria.lock() {
             last.clone_from(&view);
         }
         view
+    }
+}
+
+fn trouble(name: &str, now: Activity, given_up: u32) -> Option<String> {
+    let why = match now.doing {
+        Doing::Waiting(why) => format!(" ({why})"),
+        _ => String::new(),
+    };
+    if now.failures >= FAILURES {
+        let times = now.failures;
+        return Some(format!("{name} has failed {times} times in a row{why}."));
+    }
+    match given_up {
+        0 => None,
+        1 => Some(format!("{name} gave up on its last step{why}.")),
+        n => Some(format!("{name} gave up on its last {n} steps{why}.")),
     }
 }
 
@@ -238,6 +287,38 @@ mod tests {
             ("judgment/1700000000000-12-0", "judgment"),
         ] {
             assert_eq!(step(key), words);
+        }
+    }
+
+    #[test]
+    fn only_a_streak_of_failures_brings_a_line() {
+        let now = |failures, doing| Activity {
+            doing,
+            failures,
+            ..Activity::default()
+        };
+        let busy = Doing::Waiting("model busy");
+        for (activity, given_up, line) in [
+            (now(0, Doing::Idle), 0, None),
+            // A single failure is retried without a word.
+            (now(1, busy), 0, None),
+            (
+                now(3, busy),
+                1,
+                Some("Moirai has failed 3 times in a row (model busy)."),
+            ),
+            (
+                now(0, Doing::Idle),
+                1,
+                Some("Moirai gave up on its last step."),
+            ),
+            (
+                now(1, busy),
+                2,
+                Some("Moirai gave up on its last 2 steps (model busy)."),
+            ),
+        ] {
+            assert_eq!(trouble("Moirai", activity, given_up).as_deref(), line);
         }
     }
 

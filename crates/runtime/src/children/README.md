@@ -38,13 +38,30 @@ call picks one with `kit` in place of the default worker and can narrow it with
    The initialization callback records `Entry::Opened` with the supplied
    `ChildFirst` in `Opening.parent` and its identical grant in `Opening.grant`.
    `Action::Run` starts or resumes that same run and any unresolved work.
-   A child session is dedicated to one delegation.
+   A child session serves one delegation at a time, each in a run of its own.
 4. After confirming termination, record `Entry::Ended` in the child with
    `why` set to `done`, `failed`, `blocked`, `cut` or `unknown`, and `answer`
    holding the result. Supply the updated snapshot to `revive`. Only
    `Action::Delivered` permits enqueueing its `notification` for `ChildEnded`.
    The runtime may lose that notification. Never replay it.
-   Only `PlugFailed` entries may follow the end.
+   Only `PlugFailed` entries, or the run of a later delegation, may follow the end.
+
+## Continue a finished child
+
+`delegate` takes an optional `resume` with the session of an earlier child. The
+result of each call names it as `[child session: NAME]`. The runtime starts
+one more run in that child's journal, so its instructions, tools and every
+earlier message reach the provider unchanged and only the new task is added.
+The child keeps the folder, tools, model and limits it opened with. The limits
+count anew for each run.
+
+The parent's journal records another `ChildStarted` for the same session. The
+number of earlier ones gives the run that must end before the new call settles,
+so a crash between the two journals never passes an old end off as the new
+result. The runtime refuses a child that still works, whose last outcome is
+unknown, that another conversation started or that a fork copied, and a call
+that also asks for other tools or another folder. The parent can then start a
+fresh child.
 
 ```rust
 use psys_runtime::children::{Action, Children};

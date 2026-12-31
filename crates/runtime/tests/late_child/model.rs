@@ -118,7 +118,10 @@ impl Script {
             Decision::Yes => format!("delegate ({CALL}) Done\n{RESULT}"),
             Decision::No => format!("delegate ({CALL}) Blocked\n{DENIED}"),
         };
-        assert_eq!(text(&input[5], "user"), outcome);
+        assert_eq!(
+            crate::session::without_session(&text(&input[5], "user")),
+            outcome
+        );
         done(DONE)
     }
 }

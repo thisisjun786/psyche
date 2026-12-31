@@ -537,6 +537,13 @@ Once a correction is proposed as a rule, the judge also checks whether it fits
 other cases and agrees with the other corrections. `/rules` shows the result. It
 approves nothing. All of this happens after a turn, and no message waits for it.
 
+An agent with [`kits`](#choose-a-product) can also take a message for the wrong kind
+of work. Suppose you answer "Treat this as writing, not coding" after it opened its
+code kit. The judge notices that after the turn. Later messages in the same case then
+carry a short hint about the mix-up, also after reopening. Only the two latest hints
+are shown. One leaves when you forget either message. A hint is no rule, so `/rules`
+does not list it.
+
 Take the number from `/history`. The kind is `method`, `greeting`, `personal`,
 `promise` or `ambiguous`. Only a method can reach another recipient, after a
 separate approval. Delegated workers never receive corrections or the agent's

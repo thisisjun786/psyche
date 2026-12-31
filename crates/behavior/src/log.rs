@@ -97,7 +97,7 @@ impl Log {
             engine: ENGINE.into(),
             owner: self.owner.clone(),
             key: StepKey(format!("after/{latest}")),
-            basis: rows.iter().filter_map(|row| row.source.clone()).collect(),
+            basis: rows.iter().flat_map(|row| row.sources.clone()).collect(),
             seen: Some(latest),
         };
         let claim = match self
@@ -122,7 +122,7 @@ impl Log {
                 kind: row.kind.into(),
                 at: now,
                 body: Json(row.body),
-                made_from: row.source.into_iter().collect(),
+                made_from: row.sources,
             })
             .collect();
         let result = claim
@@ -143,11 +143,11 @@ impl Log {
     }
 }
 
-/// One new row. Forgetting its source erases it.
+/// One new row. Forgetting any of its sources erases it.
 pub(crate) struct Row {
     kind: &'static str,
     body: String,
-    source: Option<SourceRef>,
+    sources: Vec<SourceRef>,
 }
 
 impl Row {
@@ -155,15 +155,13 @@ impl Row {
         Self {
             kind,
             body: serde_json::to_string(value).expect("plain row"),
-            source: None,
+            sources: vec![],
         }
     }
 
-    pub fn from(self, source: SourceRef) -> Self {
-        Self {
-            source: Some(source),
-            ..self
-        }
+    pub fn from(mut self, source: SourceRef) -> Self {
+        self.sources.push(source);
+        self
     }
 }
 

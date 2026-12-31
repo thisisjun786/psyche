@@ -44,8 +44,31 @@ pub trait Conversation: Send + Sync {
     /// note that a summary carries has lost its name.
     fn notes(&self) -> Result<Vec<(String, Note)>, String>;
 
+    /// Where the agent turned to a kind of work and the person wrote again
+    /// afterwards, oldest first. A core without such a record keeps the default.
+    fn switches(&self) -> Result<Vec<Switched>, String> {
+        Ok(vec![])
+    }
+
     /// What a judge may read of the conversation at this moment.
     fn moment(&self) -> Result<Moment, &'static str>;
+}
+
+/// The person's words and the message they came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Said {
+    pub source: SourceRef,
+    pub text: String,
+}
+
+/// The agent took a message for one kind of work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Switched {
+    /// The core's name for the kind, such as `code`.
+    pub to: String,
+    pub before: Said,
+    /// What the person wrote next. A correction stands here.
+    pub after: Said,
 }
 
 /// The recent conversation and the sources it came from.

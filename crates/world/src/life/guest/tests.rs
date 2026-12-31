@@ -372,7 +372,9 @@ fn what_a_guest_and_a_resident_agree_on_is_kept_with_who_offered_it() {
     assert!(plans.values().all(|p| p["by"] == "wren"));
     assert!(told.contains("It stands until it is done or you two settle it"));
     // Alone they can let it go, but never set a date that the guest knows nothing of.
-    assert!(!told.contains("\"enum\":[\"next\"]") && told.contains("\"enum\":[\"drop\"]"));
+    assert_eq!(morning["plan_moves"]["next"], json!([]));
+    let drop = morning["plan_moves"]["drop"].as_array().unwrap();
+    assert!(drop.iter().eq(plans.keys()));
 
     harbour.visit(at(3, 12, 0), &["About the skiff.", "Good.", "Bye."]);
     let (told, input) = harbour.asked("turn");

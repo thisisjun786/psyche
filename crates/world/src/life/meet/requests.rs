@@ -153,6 +153,16 @@ pub(super) fn runs(
     });
     common["ending"] = json!(ending(setting, r));
     let guest = super::with_guest(setting, r);
+    let seen_by = |id: &AgentId| {
+        let mut scene = common.clone();
+        let other = usize::from(id == &e.agents[0]);
+        if !known::knows_name(setting, life, id, &e.agents[other]) {
+            scene["people"][other]["name"] = Value::Null;
+        }
+        scene
+    };
+    // What stays the same all through the talk. The scene grows with every turn, so it comes
+    // after this and each turn shares its front with the last.
     let private = |id: &AgentId| {
         let other = &e.agents[usize::from(id == &e.agents[0])];
         // Only the holder of an unsettled matter knows it is why they meet.
@@ -177,23 +187,13 @@ pub(super) fn runs(
             .filter(|(a, _)| a == id)
             .map(|(_, text)| text)
             .collect();
-        let mut scene = common.clone();
-        if !known::knows_name(setting, life, id, other) {
-            scene["people"][usize::from(id == &e.agents[0])]["name"] = Value::Null;
-        }
-        json!({"you":id,"other":other,"scene":scene,"reason":reason,
+        json!({"you":id,"other":other,"reason":reason,
             "brief":known::brief(setting,life,id),"toward":bond::toward(setting,life,id,other),
             "plans":plans,"remembered":notes})
     };
     match step {
         Due::Turn { agent, n, .. } => {
             let mut input = private(agent);
-            input["turn"] = json!(n);
-            let limit = setting.rules.turns;
-            let left = limit.saturating_sub(n.saturating_sub(1));
-            input["turns_left"] = json!(left);
-            // Two lines each to settle what is open. A short talk still needs room to begin.
-            input["closing"] = json!(left <= (limit / 3).min(4));
             let who = person(agent)?;
             let guarded = !who.secrets.is_empty();
             if guarded {
@@ -229,6 +229,13 @@ pub(super) fn runs(
                 format!("{TURN} {own}")
             };
             input["places"] = json!(setting.places.iter().map(|p| &p.id).collect::<Vec<_>>());
+            input["scene"] = seen_by(agent);
+            input["turn"] = json!(n);
+            let limit = setting.rules.turns;
+            let left = limit.saturating_sub(n.saturating_sub(1));
+            input["turns_left"] = json!(left);
+            // Two lines each to settle what is open. A short talk still needs room to begin.
+            input["closing"] = json!(left <= (limit / 3).min(4));
             Ok(Runs::one(ask::run(
                 setting,
                 "world_turn",
@@ -267,12 +274,14 @@ pub(super) fn runs(
                 .iter()
                 .filter(|id| person(id).is_ok_and(|p| !p.outside))
             {
+                let mut input = private(id);
+                input["scene"] = seen_by(id);
                 runs.others.push(ask::run(
                     setting,
                     "world_side",
                     Some(id),
                     ask::as_character(person(id)?, &own),
-                    &private(id),
+                    &input,
                     &schema::side(),
                 ));
             }

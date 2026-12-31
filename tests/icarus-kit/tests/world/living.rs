@@ -183,6 +183,7 @@ pub fn act(input: &Value) -> Value {
             .map(|post| json!({"post": post["seq"], "text": format!("{agent} was there.")}))
             .collect();
         answer["comments"] = json!(comments);
+        answer["reworded"] = json!([]);
     }
     answer
 }
@@ -206,15 +207,10 @@ fn lean(input: &Value, answer: &mut Value, added: &str) {
         .collect();
 }
 
-/// A model held to the schema can only make the moves it names.
+/// A model that does as it is told makes only the moves the input lists.
 fn allowed(moves: &Value, change: &Value) -> bool {
-    moves.as_array().unwrap().iter().any(|kind| {
-        let names = |field: &str| match kind["properties"][field]["enum"].as_array() {
-            Some(names) => names.contains(&change[field]),
-            None => change[field].is_null(),
-        };
-        names("move") && names("plan")
-    })
+    let kind = change["move"].as_str().unwrap();
+    kind == "new" || moves[kind].as_array().unwrap().contains(&change["plan"])
 }
 
 /// Plays `act`, keeps every request and can be told to talk nonsense.
@@ -248,9 +244,7 @@ impl Model for Players {
                 lean(&input(wire), &mut answer, added);
             }
             if let Some(plans) = answer.get_mut("plans").and_then(Value::as_array_mut) {
-                let body: Value = serde_json::from_slice(&wire.bytes).unwrap();
-                let schema = &body["output_config"]["format"]["schema"];
-                let moves = &schema["properties"]["plans"]["items"]["anyOf"];
+                let moves = &input(wire)["plan_moves"];
                 plans.retain(|change| allowed(moves, change));
             }
             answer

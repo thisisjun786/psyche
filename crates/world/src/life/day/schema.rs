@@ -15,26 +15,24 @@ fn list(item: Value) -> Value {
     json!({"type":"array","items":item,"maxItems":24})
 }
 
-/// A move can name only a plan it may change now, so nothing meant is lost on the wrong one.
+/// The same on every day. Which plans a move may name now is in the input, and `schedule`
+/// leaves out a move that names any other.
 /// On some routes the fields reach the model sorted by name, and it writes `move` first. A
 /// kind with an earlier field was then never chosen, so no field may sort before `move`.
-pub(super) fn morning(wake: bool, [next_of, done_of, drop_of]: [Vec<&PlanId>; 3]) -> Value {
+pub(super) fn morning(wake: bool) -> Value {
     let s = json!({"type":"string"});
     let time = json!({"type":"string","pattern":"^([01][0-9]|2[0-3]):[0-5][0-9]$"});
     let next = object(json!({"days":{"type":"integer","minimum":0},"at":time,"place":s,"what":s}));
-    let one_of = |ids: &[&PlanId]| json!({"type":"string","enum":ids});
+    let kind = |name: &str| json!({"type":"string","enum":[name]});
     let mut moves = vec![object(
-        json!({"move":one_of(&[&"new".into()]),"next":{"anyOf":[next,{"type":"null"}]},"purpose":s}),
+        json!({"move":kind("new"),"next":{"anyOf":[next,{"type":"null"}]},"purpose":s}),
     )];
-    for (kind, ids, more) in [
-        ("next", next_of, Some(("next", &next))),
-        ("done", done_of, None),
-        ("drop", drop_of, Some(("why", &s))),
+    for (name, more) in [
+        ("next", Some(("next", &next))),
+        ("done", None),
+        ("drop", Some(("why", &s))),
     ] {
-        if ids.is_empty() {
-            continue;
-        }
-        let mut fields = json!({"move":one_of(&[&kind.into()]),"plan":one_of(&ids)});
+        let mut fields = json!({"move":kind(name),"plan":s});
         if let Some((name, value)) = more {
             fields[name] = value.clone();
         }
@@ -45,17 +43,12 @@ pub(super) fn morning(wake: bool, [next_of, done_of, drop_of]: [Vec<&PlanId>; 3]
     let mut fields = json!({"tries":list(attempt),"plans":list(moves)});
     if wake {
         fields["comments"] = list(object(json!({"post":{"type":"integer"},"text":s})));
+        // Room for today's words of the steps that were worded before today.
+        fields["reworded"] = list(object(json!({"plan":s,"what":s})));
+        fields["reworded"]["description"] =
+            json!("Only for the steps in reword. Empty when the input has no reword.");
     }
     object(fields)
-}
-
-/// Room for today's words of the steps that were worded before today.
-pub(super) fn reworded(morning: &mut Value, plans: Vec<&PlanId>) {
-    let one = json!({"plan":{"type":"string","enum":plans},"what":{"type":"string"}});
-    morning["properties"]["reworded"] = list(object(one));
-    if let Some(all) = morning["required"].as_array_mut() {
-        all.push(json!("reworded"));
-    }
 }
 
 pub(super) fn night() -> Value {

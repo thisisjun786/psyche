@@ -6,7 +6,7 @@ impl Day<'_> {
         self.life.today.get(&self.who.id).map_or(&[], |t| &t.ticks)
     }
 
-    pub(super) fn bedtime(&self) -> Value {
+    pub(super) fn bedtime(&self, remembered: &[&String]) -> Value {
         let id = &self.who.id;
         let today = self.life.today.get(id);
         let history = self.life.known.get(id).map_or(&[][..], Vec::as_slice);
@@ -38,7 +38,8 @@ impl Day<'_> {
             .map(|(_, p)| json!({"at":p.at,"text":p.text}))
             .collect();
         json!({"posted":posted,"ticks":ticks,"meetings":today.map_or(&[][..],|t|&t.meetings),
-            "told":today.map_or(&[][..],|t|&t.told),"matters":matters})
+            "told":today.map_or(&[][..],|t|&t.told),"matters":matters,
+            "agent":id,"known":known::brief(self.setting, self.life, id),"remembered":remembered})
     }
 
     pub(super) fn reflect(&self, answer: &Value) -> Result<Body, WorkerError> {

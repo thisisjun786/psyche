@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 
 const MORNING: &str = "Choose a handful of things you actually want to try before bed. If there is news, reconsider only the remaining day in its light: leave out what is already done or settled and keep what still makes sense. What you are doing now ends unless you list it again from free_from on. Return the full remaining list of ordinary tries, including any you still want. Look at recent days. Let one small, concrete, unfinished detail pull you somewhere different today. Leave room for habit, hesitation and empty time. Meals and chores at home go on without being listed: list one only when there is something of you in how you do it. Going out to eat is a try like any other: you are only where a try has taken you. You owe nobody a list of achievements. When something has got hold of you that today will not finish, and nothing in plans holds it already, open it as a new plan with its own purpose, so that it is still yours tomorrow. Many mornings bring none: what you already have in plans comes first.
 Use local HH:MM after now, ending by bedtime. Midnight does not end your waking day. Check opening hours and travel. Use only supplied place and people ids. A person whose name is null is one you cannot name. With means whom you seek, never a promise they will come. Whatever needs someone else, like asking, showing or handing over, names them in with. seen is where you last saw them, not where they are now: go where what you know of them makes it likely. Onlookers see every attempt's what and every next step's what. Whoever is in the same place reads it word for word and knows it from then on. Write only what you set out to do as someone across the room could see it: nothing in only_you_know, which nobody else here knows, and nothing hidden is named there, only the movement it takes. Never a motive, secret or feeling, never the words you mean to say to someone, and never how it turns out. Put motives in the purpose of a new plan.
-Dated steps are kept automatically. Do not repeat them as tries. A plan whose next is null has no step yet. Give it one with next if you still want it. Answer unanswered plans. Use next to move a step, drop to cancel with a reason, done only after a kept step, and new only for a personal plan. A dated step of a plan with more than one agent stands as agreed: only the two of you can move it, when you talk. Alone you either keep it or drop it, and the other is told why. Anything you mean to do by yourself is a try or a new plan, never the next of a shared one. For a next step, days counts local calendar midnights from now, zero for today. The what of a step on another day, and the purpose of a new plan, are read on later days: say outright what they refer to, never with a word like today, yesterday, tomorrow or now. The what of a shared step goes into everyone's day, so say plainly what you do together, naming no one and in nobody's voice. A shared plan with not_before has someone still asleep, so its step cannot come earlier than that. A shared agreement requires an accepted offer. Only comment on shown posts if you feel like it. Never quote private memories, messages or posts. Keep each text on one line.";
+Dated steps are kept automatically. Do not repeat them as tries. A plan whose next is null has no step yet. Give it one with next if you still want it. Answer unanswered plans. Use next to move a step, drop to cancel with a reason, done only after a kept step, and new only for a personal plan. plan_moves lists the plan ids that next, done and drop may name now: never name another. A dated step of a plan with more than one agent stands as agreed: only the two of you can move it, when you talk. Alone you either keep it or drop it, and the other is told why. Anything you mean to do by yourself is a try or a new plan, never the next of a shared one. For a next step, days counts local calendar midnights from now, zero for today. The what of a step on another day, and the purpose of a new plan, are read on later days: say outright what they refer to, never with a word like today, yesterday, tomorrow or now. The what of a shared step goes into everyone's day, so say plainly what you do together, naming no one and in nobody's voice. A shared plan with not_before has someone still asleep, so its step cannot come earlier than that. A shared agreement requires an accepted offer. Only comment on shown posts if you feel like it. Never quote private memories, messages or posts. Keep each text on one line.";
 
 /// Asked only on a morning that has such a step.
 const REWORD: &str = "Each item of reword is a step of today that was worded earlier, at the time in written. A word like today, yesterday or now in it may speak of that time or already of this day, and two such words in one step may differ. For each thing it points at, look in what you know for the day it was really made or done. Then in reworded give the step with its plan id, saying it so that it is true read today. Where it already is, leave it. Where you cannot tell the day, leave the day out. Change only such words. Same act, nothing added, no date in brackets. The time, the place and the people stay as they are.";
@@ -93,44 +93,31 @@ pub(super) fn ask(
 ) -> Result<Runs, WorkerError> {
     let day = Day::new(setting, life, due)?;
     let id = &day.who.id;
+    let remembered: Vec<_> = remembered
+        .iter()
+        .filter(|(a, _)| a == id)
+        .map(|(_, text)| text)
+        .collect();
     let (task, mut input, schema) = match due {
         Due::Sleep { .. } => (
             format!("{NIGHT}\n{}", bond::MATTERS),
-            day.bedtime(),
+            day.bedtime(&remembered),
             schema::night(),
         ),
         _ => {
             let mut task = MORNING.to_owned();
-            let mut input = day.morning(day.agenda());
-            let mut schema = schema::morning(matches!(due, Due::Wake { .. }), day.choices());
+            let input = day.morning(day.agenda(), &remembered);
+            let schema = schema::morning(matches!(due, Due::Wake { .. }));
             if life.plans.values().any(|p| p.by.is_some() && day.open(p)) {
                 task = format!("{task}\n{VISITOR}");
             }
-            let leaning: Vec<_> = day.leaning().collect();
-            if !leaning.is_empty() {
+            if day.leaning().next().is_some() {
                 task = format!("{task}\n{REWORD}");
-                input["reword"] = leaning
-                    .iter()
-                    .map(|(id, p)| {
-                        let what = p.next.as_ref().map(|n| &n.what);
-                        json!({"plan":id,"what":what,"written":p.worded.map(|at| setting.stamp(at))})
-                    })
-                    .collect();
-                schema::reworded(&mut schema, leaning.iter().map(|(id, _)| *id).collect());
             }
             (task, input, schema)
         }
     };
     input["step"] = json!(due.key());
-    input["agent"] = json!(id);
-    input["known"] = known::brief(setting, life, id);
-    input["remembered"] = json!(
-        remembered
-            .iter()
-            .filter(|(a, _)| a == id)
-            .map(|(_, text)| text)
-            .collect::<Vec<_>>()
-    );
     Ok(Runs::one(ask::run(
         setting,
         "life_day",

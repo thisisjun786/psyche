@@ -353,7 +353,7 @@ impl Screen {
     fn side_panel(&mut self, frame: &mut Frame, cols: usize, bottom: usize) {
         let rail = Line::new(Ink::Muted, "\u{2502}  ");
         let focus = Line::new(Ink::Accent, "\u{276f}  ");
-        let room = cols.saturating_sub(frame.split + rail.width());
+        let room = cols.saturating_sub(frame.split + rail.width() + 1);
         let side = if self.in_files {
             self.files.rows(room, bottom)
         } else {

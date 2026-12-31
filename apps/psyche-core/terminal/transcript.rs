@@ -155,6 +155,11 @@ enum Content {
         text: String,
         state: Steer,
     },
+    /// Words that waited for their turn in a run.
+    Queued {
+        message: String,
+        text: String,
+    },
     Work {
         run: String,
         steps: Vec<Step>,
@@ -206,7 +211,7 @@ impl Block {
         } else if fresh {
             self.rows = match content {
                 Content::Message(Role::Assistant, text) => spaced(answer::render(text, cols)),
-                Content::Message(Role::User, text) => {
+                Content::Message(Role::User, text) | Content::Queued { text, .. } => {
                     banded(Line::new(Ink::Mark, printable(text)).wrap(cols), "( ")
                 }
                 Content::Steer { text, state, .. } => steer(text, *state, cols),
@@ -251,6 +256,22 @@ impl Transcript {
 
     pub fn message(&mut self, role: Role, text: String) {
         self.push(Content::Message(role, text));
+    }
+
+    pub fn queued(&mut self, message: String, text: String) {
+        self.push(Content::Queued { message, text });
+    }
+
+    /// Show an answer where it belongs, above the message that followed it.
+    pub fn answered(&mut self, before: &str, text: String) {
+        let at = self.blocks.iter().position(|(content, _)| {
+            matches!(content, Content::Steer { message, .. } | Content::Queued { message, .. }
+                if message == before)
+        });
+        if let Some(at) = at {
+            let answer = Content::Message(Role::Assistant, text);
+            self.blocks.insert(at, (answer, Block::default()));
+        }
     }
 
     pub fn notice(&mut self, text: impl Into<String>) {
@@ -575,6 +596,20 @@ mod tests {
         let steps = plain(&log.view(60, 20)).join("\n");
         assert_eq!(steps.matches("delegate").count(), 1, "{steps}");
         assert!(steps.contains("delegate   done"));
+    }
+
+    #[test]
+    fn an_earlier_answer_lands_above_the_message_that_followed_it() {
+        let mut log = Transcript::default();
+        log.message(Role::User, "First".into());
+        log.queued("7".into(), "Then this".into());
+        log.answered("7", "One".into());
+        log.answered("9", "Nowhere".into());
+        log.finish("1", Some("Two".into()));
+        let rows = log.view(40, 20);
+        let rows: Vec<_> = rows.iter().map(|l| l.text().trim()).collect();
+        let words: Vec<_> = rows.into_iter().filter(|r| !r.is_empty()).collect();
+        assert_eq!(words, ["( First", "One", "( Then this", "Two"]);
     }
 
     #[test]

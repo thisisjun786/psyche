@@ -756,6 +756,13 @@ pub enum Event {
         output: Option<u64>,
         miss: Option<String>,
     },
+    /// An answer the run gave before it read the message `before`. It precedes
+    /// `done`, which carries only the last answer.
+    Answered {
+        run: String,
+        before: String,
+        text: String,
+    },
     Done {
         seq: u64,
         run: String,

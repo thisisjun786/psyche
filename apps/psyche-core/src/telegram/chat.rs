@@ -785,6 +785,7 @@ impl Worker {
                     },
                 );
             }
+            Event::Answered { text, .. } => self.say(text),
             Event::Done { run, answer, .. } => {
                 self.say(if answer.trim().is_empty() {
                     "Finished without a text answer.".into()

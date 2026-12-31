@@ -186,6 +186,17 @@ impl Line {
         }
     }
 
+    /// Fit one row, with an ellipsis where the rest is cut.
+    pub fn shorten(&self, columns: usize) -> Self {
+        let whole = self.clip(usize::MAX);
+        if whole.width() <= columns {
+            return whole;
+        }
+        let mut line = whole.clip(columns.saturating_sub(1));
+        line.push(Ink::Muted, "\u{2026}");
+        line
+    }
+
     pub fn wrap(&self, columns: usize) -> Vec<Self> {
         let mut at = 0;
         let rows = editor::wrap(&self.text, columns).into_iter().map(|row| {

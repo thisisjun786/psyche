@@ -197,16 +197,25 @@ fn a_screen_follows_workers_words_and_tokens_without_reading_the_journal() {
     let (follow, steer) = (&accepted[0]["message"], &accepted[1]["message"]);
     go.send(()).unwrap();
     let events = core.until(|event| event["type"] == "done");
-    // The steer goes first. A session with a store shows the last answer only.
+    // The steer goes first. Its answer is shown once the whole run is safe.
     let order: Vec<_> = events
         .iter()
         .filter_map(|event| match event["type"].as_str()? {
             "placed" => Some(event["message"].clone()),
             "text" => Some(event["text"].clone()),
+            "answered" => Some(json!([event["before"], event["text"]])),
             _ => None,
         })
         .collect();
-    assert_eq!(order, [steer.clone(), follow.clone(), json!("Rested")]);
+    assert_eq!(
+        order,
+        [
+            steer.clone(),
+            follow.clone(),
+            json!("Rested"),
+            json!([follow, "Turned"])
+        ]
+    );
     assert_eq!(events.last().unwrap()["answer"], "Rested");
     let before = core.ask(&json!({"type":"status","id":7}))["tally"].clone();
     core.close();
@@ -248,6 +257,7 @@ fn debug_reports_the_engines_that_run_here_and_keeps_an_open_question() {
     };
     assert!(waiting["moirai"]["pending"].as_u64() > Some(0), "{waiting}");
     assert!(waiting["moirai"]["reason"].is_string(), "{waiting}");
+    assert!(waiting["moirai"]["latest"]["step"].is_string(), "{waiting}");
     let question = core.ask(&json!({"type":"prompt","id":500,"text":"Forget my jars"}));
     assert_eq!(question["type"], "forget_question", "{question}");
     assert!(question["proposed"].is_u64(), "{question}");

@@ -553,6 +553,10 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
                 count(output)
             )?;
         }
+        Event::Answered { text, .. } => {
+            writeln!(out, "\nBefore your later message:")?;
+            write_answer(out, text)?;
+        }
         Event::Done { .. } => writeln!(out)?,
         Event::Stopped { run, .. } => writeln!(out, "Stopped {}", Safe(run))?,
         Event::Error { code, cause, .. } => {

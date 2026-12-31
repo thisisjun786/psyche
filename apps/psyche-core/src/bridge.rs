@@ -134,6 +134,33 @@ impl Journal {
         psys_model::recorded_diagnostic(answer.native_stop.as_deref()?)
     }
 
+    /// Finished answers of a run that a later message followed, each with that
+    /// message. Only a released run may ask.
+    fn answered(&self, run: RunId) -> Result<Vec<(MessageId, String)>, Error> {
+        let entries = self.db.entries(&self.key)?;
+        let mut texts: HashMap<_, _> = self
+            .history()?
+            .into_iter()
+            .filter(|item| item.run == run && !entries.withdrawn.contains(&item.seq))
+            .filter(|item| matches!(item.event, Entry::Answer { .. }))
+            .map(|item| (item.seq, item))
+            .collect();
+        let mut answered = Vec::new();
+        let mut last = None;
+        for item in entries.items.iter().filter(|item| item.run == run) {
+            match item.event {
+                Entry::Answer { .. } => {
+                    last = texts.remove(&item.seq).and_then(visible).or(last);
+                }
+                Entry::Placed(id) => {
+                    answered.extend(last.take().map(|m: VisibleMessage| (id, m.text)));
+                }
+                _ => (),
+            }
+        }
+        Ok(answered)
+    }
+
     /// The tool and arguments the model proposed.
     fn tool(&self, event: &psys_runtime::Event, call: &str) -> Result<(String, String), Error> {
         for item in self.history()?.into_iter().rev() {
@@ -173,6 +200,8 @@ fn worker(tool: &str, arguments: &str) -> Option<(String, String)> {
 struct Projection {
     journal: Journal,
     questions: HashMap<(RunId, QuestionId), (u64, u64)>,
+    /// Runs that read a message on the way.
+    joined: std::collections::HashSet<RunId>,
 }
 
 impl Projection {
@@ -180,6 +209,7 @@ impl Projection {
         Self {
             journal,
             questions: HashMap::new(),
+            joined: Default::default(),
         }
     }
 
@@ -224,6 +254,27 @@ impl Projection {
                     outcome: how,
                 };
                 Ok(child.into_iter().chain([ended]).collect())
+            }
+            EventKind::Placed { .. } => {
+                self.joined.insert(event.run);
+                Ok(self.single(event)?.into_iter().collect())
+            }
+            // The feed shows the last answer only. The others are safe to show now.
+            EventKind::Ended { ref why, .. }
+                if why.as_str() == "Answer" && self.joined.remove(&event.run) =>
+            {
+                let mut events: Vec<_> = self
+                    .journal
+                    .answered(event.run)?
+                    .into_iter()
+                    .map(|(before, text)| Event::Answered {
+                        run: run.clone(),
+                        before: before.0.to_string(),
+                        text,
+                    })
+                    .collect();
+                events.extend(self.single(event)?);
+                Ok(events)
             }
             _ => Ok(self.single(event)?.into_iter().collect()),
         }

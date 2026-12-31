@@ -50,12 +50,12 @@ fn title(text: &str) -> Line {
 fn pair(name: &str, value: &Line, cols: usize) -> Line {
     let mut line = Line::new(Ink::Muted, format!("{name:<NAME$}"));
     line.append(value);
-    line.clip(cols)
+    line.shorten(cols)
 }
 
 /// `left` with `right` at the end of the row. The end keeps its place.
 fn ends(left: &Line, right: &Line, cols: usize) -> Line {
-    let mut line = left.clip(cols.saturating_sub(right.width() + 1));
+    let mut line = left.shorten(cols.saturating_sub(right.width() + 1));
     let gap = cols.saturating_sub(line.width() + right.width());
     line.push(Ink::Text, &" ".repeat(gap));
     line.append(right);
@@ -117,7 +117,7 @@ fn agents(s: &Session, cols: usize) -> Vec<Line> {
         line.push(Ink::Text, &worker.name);
         line.push(ink, &format!("  {state}"));
         rows.push(ends(&line, &muted(worker.elapsed(s.now)), cols));
-        rows.push(muted(format!("  {}", worker.task)).clip(cols));
+        rows.push(muted(format!("  {}", worker.task)).shorten(cols));
     }
     rows
 }
@@ -139,9 +139,19 @@ fn state(state: EngineState, reason: Option<&str>, now: Duration) -> Line {
     }
 }
 
+/// The step of a call and what it spent, if the provider said so.
 fn call(call: &EngineCall) -> String {
-    let count = |n: Option<u64>| n.map_or_else(|| "?".into(), tokens);
-    format!("{} in, {} out", count(call.input), count(call.output))
+    match (call.input, call.output) {
+        (Some(input), Some(output)) => {
+            format!(
+                "{}, {} in, {} out",
+                call.step,
+                tokens(input),
+                tokens(output)
+            )
+        }
+        _ => call.step.clone(),
+    }
 }
 
 fn moirai(view: Option<&MoiraiView>, now: Duration) -> [Line; 3] {
@@ -152,9 +162,10 @@ fn moirai(view: Option<&MoiraiView>, now: Duration) -> [Line; 3] {
             Line::default(),
         ];
     };
-    let spent = view.latest.as_ref().map_or_else(String::new, |latest| {
-        format!("  {}, {}", latest.step, call(latest))
-    });
+    let spent = view
+        .latest
+        .as_ref()
+        .map_or_else(String::new, |latest| format!("  {}", call(latest)));
     [
         state(view.state, view.reason.as_deref(), now),
         Line::new(

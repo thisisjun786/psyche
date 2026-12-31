@@ -507,8 +507,8 @@ impl Session {
                 let sent = self.sending.take_if(|sent| sent.id == id);
                 // The run can end while the message is on its way. Then it opens another.
                 let joined = self.run.as_ref() == Some(&run);
-                match sent {
-                    Some(Sending { text, when, .. }) => match when.filter(|_| joined) {
+                if let Some(Sending { text, when, .. }) = sent {
+                    match when.filter(|_| joined) {
                         Some(When::Interrupt) => self.log.steer(&run, message, text),
                         Some(When::Follow) => self.queued.push(Queued {
                             run: run.clone(),
@@ -516,8 +516,7 @@ impl Session {
                             text,
                         }),
                         None => self.log.message(Role::User, text),
-                    },
-                    None => (),
+                    }
                 }
                 if !joined {
                     self.queue.clear();
@@ -529,7 +528,7 @@ impl Session {
                 self.log.settle(&run, &message);
                 if let Some(at) = self.queued.iter().position(|q| q.message == message) {
                     let text = self.queued.remove(at).text;
-                    self.log.message(Role::User, text);
+                    self.log.queued(message, text);
                 }
                 if let Some(work) = self.doing(&run) {
                     work.redirected();
@@ -659,6 +658,7 @@ impl Session {
                         .notice("Stop unconfirmed. Tools may still be running.");
                 }
             }
+            Event::Answered { before, text, .. } => self.log.answered(&before, text),
             Event::Done { run, answer, .. } => self.finish(&run, Some(answer)),
             Event::Stopped { run, .. } => {
                 self.finish(&run, None);

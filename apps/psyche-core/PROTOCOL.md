@@ -343,6 +343,7 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"map","id":29,"ok":true,"text":"The design map is valid: 3 cards, 12 decisions, 1 evidence files."}
 {"type":"usage","seq":26,"run":"r1","request":1,"attempt":1,"rejected":false,"model":"example","used":null,"format":"openai-responses","account":null,"sent_ms":1700000000000,"first_ms":1700000000150,"ended_ms":1700000000400,"front_length":4100,"front":"abc","reset":null,"plain":64,"read":0,"written":1024,"output":8,"miss":"first"}
 {"type":"usage","session":"s1-child","parent":"s1","seq":5,"run":"1","request":1,"attempt":1,"rejected":false,"model":"example","used":null,"format":"openai-responses","account":null,"sent_ms":1700000000000,"first_ms":1700000000150,"ended_ms":1700000000400,"front_length":4100,"front":"abc","reset":null,"plain":64,"read":0,"written":1024,"output":8,"miss":"first"}
+{"type":"answered","run":"r1","before":"m2","text":"The guide has three parts."}
 {"type":"done","seq":27,"run":"r1","answer":"Build steps follow."}
 {"type":"stopped","seq":27,"run":"r1"}
 {"type":"error","id":2,"run":null,"code":"invalid","cause":"No matching question."}
@@ -357,6 +358,9 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"offer","id":22,"agent":"core","path":"plan.txt","original":"Meet on Friday","draft":"Meet on Monday"}
 {"type":"held","id":22,"reason":"limit"}
 ```
+
+`answered` precedes `done` when a run finished an answer and then read the
+message `before`. `done` carries only the last answer.
 
 `done`, `stopped` or an error with a `run` ends that run exactly once.
 An error without a run rejects a request. `id` is null when unreadable.

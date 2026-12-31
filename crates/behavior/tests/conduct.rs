@@ -14,19 +14,11 @@ const PERSONA: Definition<'static> = Definition {
 #[test]
 fn a_persona_is_not_opened_with_work_rules() {
     let text = PERSONA.compile_as(Conduct::Conversation, &[], "").unwrap();
-    for work in [
-        "You are 29",
-        "Stage agent",
-        "worker",
-        "Report partial",
-        "Your domain",
-    ] {
+    for work in ["Stage agent", "worker", "Report partial", "Your domain"] {
         assert!(!text.contains(work), "{work}: {text}");
     }
     assert!(
-        text.ends_with(
-            "Your character: 29-year-old Muslim woman.\n\nSpeak warmly, in short sentences."
-        ),
+        text.ends_with("You are 29-year-old Muslim woman.\n\nSpeak warmly, in short sentences."),
         "{text}"
     );
     // It plays the role instead of reciting it, and keeps to stated limits.
@@ -57,51 +49,33 @@ fn a_nameless_persona_has_no_identity_line() {
     );
 }
 
+/// The words of a name decide nothing. Whoever wants a description puts it in
+/// the voice or the duties.
 #[test]
-fn only_a_name_reads_as_a_name() {
-    for (name, identity) in [
-        ("Mara", "You are Mara."),
-        ("Leonardo da Vinci", "You are Leonardo da Vinci."),
-        ("The Archivist", "You are The Archivist."),
-        ("모이라이", "You are 모이라이."),
-        ("r2", "You are r2."),
-        ("하늘", "You are 하늘."),
-        ("29-year-old baker", "Your character: 29-year-old baker."),
-        ("a retired teacher", "Your character: a retired teacher."),
-        (
-            "Muslim woman from Busan",
-            "Your character: Muslim woman from Busan.",
-        ),
+fn every_name_is_used_as_it_is_written() {
+    for name in [
+        "Mara",
+        "The Archivist",
+        "모이라이",
+        "r2",
+        "29-year-old baker",
+        "a retired teacher",
+        "부산에서 온 제빵사",
     ] {
-        let text = Definition { name, ..PERSONA }
-            .compile_as(Conduct::Conversation, &[], "")
-            .unwrap();
-        assert!(text.contains(&format!("\n\n{identity}\n\n")), "{text}");
+        let persona = Definition { name, ..PERSONA };
+        let text = persona.compile_as(Conduct::Conversation, &[], "").unwrap();
+        assert!(text.contains(&format!("\n\nYou are {name}.\n\n")), "{text}");
         assert!(!text.contains("Stage"), "{text}");
+        // An agent that works answers as the product's.
+        let working = Definition {
+            duties: "Review changes.",
+            method: "Read the diff first.",
+            ..persona
+        };
+        let text = working.compile(&[]).unwrap();
+        assert_eq!(text, working.compile_as(Conduct::Work, &[], "").unwrap());
+        assert!(text.starts_with("- Check results"));
+        let identity = format!("You are {name}, a Stage agent.\nYour domain: Review changes.\n\n");
+        assert!(text.contains(&identity), "{text}");
     }
-    // An agent that works still answers as the product's.
-    let working = Definition {
-        name: "Mara",
-        duties: "Review changes.",
-        method: "Read the diff first.",
-        ..PERSONA
-    };
-    let text = working.compile(&[]).unwrap();
-    assert!(text.contains("You are Mara, a Stage agent.\n"), "{text}");
-}
-
-#[test]
-fn a_descriptive_working_role_keeps_the_work_rules() {
-    let role = Definition {
-        name: "senior code reviewer",
-        duties: "Review changes.",
-        method: "Read the diff first.",
-        ..PERSONA
-    };
-    let text = role.compile(&[]).unwrap();
-    assert_eq!(text, role.compile_as(Conduct::Work, &[], "").unwrap());
-    assert!(text.starts_with("- Distinguish verified facts"));
-    assert!(
-        text.contains("\n\nYour role: senior code reviewer, for Stage.\nYour domain: Review changes.\n\nSpeak warmly")
-    );
 }

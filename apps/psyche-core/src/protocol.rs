@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Public pipe format. No outlet, execution or journal types cross this boundary.
+pub use psys_behavior::{
+    adaptation::{Kind as CorrectionKind, Verdict as RuleAdvice},
+    contacts::ReportView,
+    habits::{Decision as RuleDecision, RuleView, State as RuleState},
+    initiative::Preference as ContactPreference,
+    questions::{Choice as DecisionChoice, View as DecisionView},
+};
 pub use psys_runtime::Reason as QuestionReason;
 use psys_types::{Delivery, Entry, Item, Reset};
 pub use psys_types::{How as Outcome, Role};
@@ -215,17 +222,6 @@ pub struct SkillView {
     pub project: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CorrectionKind {
-    /// How a kind of work is done. The only kind that can reach others.
-    Method,
-    Greeting,
-    Personal,
-    Promise,
-    Ambiguous,
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CorrectionOrigin {
@@ -242,89 +238,15 @@ impl CorrectionOrigin {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RuleDecision {
-    Approve,
-    /// Hold a rule that conflicts with another until the person resolves it.
-    Suspend,
-    Resume,
-    Withdraw,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RuleState {
-    CaseOnly,
-    Proposed,
-    Approved,
-    Conflict,
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RuleView {
-    pub rule: String,
-    pub task: String,
-    pub recipient: String,
-    pub kind: CorrectionKind,
-    pub change: String,
-    /// Separate cases with an original correction that still stands.
-    pub cases: u64,
-    pub state: RuleState,
-    /// Whether it applies to the current case.
-    pub applies: bool,
-    /// What a judge made of a proposed rule. It approves nothing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub advice: Option<RuleAdvice>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RuleAdvice {
-    /// It seems to hold for other cases of the task too.
-    Supported,
-    /// It seems to contradict another correction. Ask which one applies.
-    Conflict,
-    /// It seems to fit only the cases it came from.
-    Hold,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DecisionChoice {
-    Confirm,
-    KeepDeferred,
-    Discard,
-    /// Keep it open past the year after which an open decision lapses.
-    Pin,
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DecisionView {
-    pub decision: String,
-    pub text: String,
-    pub review_due_ms: u64,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ContactPreference {
-    #[default]
-    Open,
-    NotificationsOff,
-    Quiet,
-    Stopped,
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReportView {
-    pub promise: String,
-    pub agent: String,
-    pub due_ms: u64,
-    pub text: String,
+impl From<CorrectionOrigin> for psys_behavior::adaptation::Origin {
+    fn from(origin: CorrectionOrigin) -> Self {
+        match origin {
+            CorrectionOrigin::Direct => Self::Direct,
+            CorrectionOrigin::Copy => Self::Copy,
+            CorrectionOrigin::Quote => Self::Quote,
+            CorrectionOrigin::Relay => Self::Relay,
+        }
+    }
 }
 
 impl Request {

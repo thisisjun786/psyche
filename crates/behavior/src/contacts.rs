@@ -1,0 +1,1075 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! One durable room per person, shared by every agent and process of a
+//! product. The limits come from the host. Each contact is counted in the
+//! commit seat before anyone sees it.
+use crate::{
+    advice::{Action, Proactivity, Reason, speak_first},
+    host::{Conversation, Host, Judges, Moment, Store},
+    initiative::{self, Limits, Pending, Preference},
+    log::{ATTEMPTS, BUSY, Log, Row, record},
+    speech::{Intent, intent},
+};
+use psys_outlets::{
+    BoxFuture,
+    outlets::{Cx, Heard, HeardIn, Plug, PlugError},
+};
+use psys_types::{At, Cancel, Note, Owner, Seen, SessionKey, SourceRef};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    future::poll_fn,
+    num::{NonZeroU64, NonZeroUsize},
+    pin::pin,
+    sync::{Arc, Mutex, PoisonError},
+    task::Poll,
+};
+
+const CONTACT: &str = "pieria_contact";
+const PREFERENCE: &str = "pieria_preference";
+const REPLY: &str = "pieria_reply";
+const CHECK_IN: &str = "pieria_check_in";
+const DROPPED: &str = "pieria_dropped";
+const PROMISE: &str = "pieria_promise";
+const REPORT: &str = "pieria_report";
+/// Names the notes about what the agent still owes.
+pub const NOTE: &str = "pieria.commitments";
+const OPEN: &str = "A commitment to the person that is still open. The report posts by itself when it is due, so keep to it and do not say that it was sent";
+const NOTE_CHARS: usize = 4_000;
+/// Another process can add work, so look again even without a local wake.
+const POLL_MS: u64 = 15_000;
+const TEXT_CHARS: usize = 4_000;
+/// Look again this soon while an answer is still being written.
+const BUSY_MS: u64 = 1_000;
+/// How much of one owed report the agent reads.
+const REPORT_CHARS: usize = 400;
+
+/// Who decides that a check-in fits this moment. Preferences, quiet hours and
+/// limits always apply first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Deciding {
+    /// The dedicated judge or, without one, the background model. It sees the
+    /// recent conversation and the time. No answer means no.
+    #[default]
+    Judge,
+    /// The host has already decided when it asked for the check-in.
+    Host,
+}
+
+/// Product policy from the trusted launcher. There are no default limits:
+/// nobody has measured yet how often is too often.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    cap: NonZeroUsize,
+    window_ms: NonZeroU64,
+    first_gap_ms: NonZeroU64,
+    /// Local start and end, such as `["22:00", "08:00"]`.
+    #[serde(default)]
+    quiet: Option<[String; 2]>,
+    /// Minutes east of UTC where the host cannot tell.
+    #[serde(default)]
+    utc_offset_min: Option<i32>,
+    #[serde(default)]
+    check_ins: bool,
+    #[serde(default)]
+    decision: Deciding,
+    /// How readily the judge lets an agent speak first. Conservative by default.
+    #[serde(default)]
+    proactivity: Proactivity,
+    /// Bytes one draft may read and produce. Without it no file is opened.
+    #[serde(default)]
+    draft_bytes: usize,
+}
+
+fn minute(clock: &str) -> Option<u32> {
+    let (hour, minute) = clock.split_once(':')?;
+    let part = |s: &str, end| {
+        (s.len() == 2)
+            .then(|| s.parse::<u32>().ok())
+            .flatten()
+            .filter(|n| *n < end)
+    };
+    Some(part(hour, 24)? * 60 + part(minute, 60)?)
+}
+
+impl Policy {
+    /// Read the host's JSON. `None` refuses the policy as a whole.
+    pub fn parse(raw: &str) -> Option<Self> {
+        let policy: Self = serde_json::from_str(raw).ok()?;
+        let clocks = policy.quiet.iter().flatten();
+        (clocks.clone().all(|c| minute(c).is_some())
+            && policy.quiet.as_ref().is_none_or(|[a, b]| a != b)
+            && policy.draft_bytes <= 262_144
+            && policy
+                .utc_offset_min
+                .is_none_or(|n| (-1440..=1440).contains(&n)))
+        .then_some(policy)
+    }
+
+    /// Bytes one draft may read and produce. Zero allows none.
+    pub fn draft_bytes(&self) -> usize {
+        self.draft_bytes
+    }
+
+    fn offset(&self, host: &dyn Host, at: At) -> Option<i32> {
+        self.utc_offset_min.or_else(|| host.utc_offset_min(at))
+    }
+
+    /// The person's local time, or UTC where nobody knows their zone.
+    fn clock(&self, host: &dyn Host, now: At) -> String {
+        const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+        let known = self.offset(host, now);
+        let offset = known.unwrap_or(0);
+        let minutes = (now.0 / 60_000) as i64 + i64::from(offset);
+        let (day, minute) = (minutes.div_euclid(1440), minutes.rem_euclid(1440));
+        let weekday = DAYS[day.rem_euclid(7) as usize];
+        let zone = match known {
+            Some(_) => "in the person's time zone",
+            None => "UTC, their time zone is unknown",
+        };
+        format!("{weekday} {:02}:{:02} ({zone})", minute / 60, minute % 60)
+    }
+
+    fn quiet_at(&self, host: &dyn Host, now: At) -> bool {
+        let Some([start, end]) = &self.quiet else {
+            return false;
+        };
+        let (Some(start), Some(end)) = (minute(start), minute(end)) else {
+            return true;
+        };
+        // Without a time zone nobody knows whether the person is asleep.
+        let Some(offset) = self.offset(host, now) else {
+            return true;
+        };
+        let minutes = (now.0 / 60_000) as i64 + i64::from(offset);
+        let at = minutes.rem_euclid(1440) as u32;
+        if start < end {
+            (start..end).contains(&at)
+        } else {
+            at >= start || at < end
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedContact {
+    agent: String,
+    /// The check-in this presented, if any.
+    check_in: Option<u64>,
+    /// The offered file and version, without any of its text.
+    source: Option<(String, u64)>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedPreference {
+    preference: Preference,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedText {
+    agent: String,
+    text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    activity: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Dropped {
+    check_in: u64,
+    reason: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct SavedPromise {
+    promise: String,
+    agent: String,
+    due: u64,
+    text: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Posted {
+    promise: String,
+}
+
+struct Waiting {
+    ticket: Pending,
+    text: String,
+    /// What the host saw the person doing when it asked.
+    activity: Option<String>,
+    agent: String,
+    since: At,
+}
+
+struct Book {
+    latest: u64,
+    book: initiative::Contacts,
+    preference: Preference,
+    waiting: BTreeMap<u64, Waiting>,
+    /// Texts that will never be sent.
+    stale: BTreeSet<u64>,
+    promises: BTreeMap<String, SavedPromise>,
+    /// The row behind each promise.
+    accepted: BTreeMap<String, u64>,
+    posted: BTreeSet<String>,
+}
+
+/// Something for the person, unprompted. The host shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Notice {
+    CheckIn {
+        agent: String,
+        text: String,
+    },
+    /// A promised report that is due.
+    Report {
+        promise: String,
+        agent: String,
+        due_ms: u64,
+        text: String,
+        /// Whether it may also alert the person now.
+        notify: bool,
+    },
+    /// A check-in that will never be sent, and why.
+    Dropped {
+        agent: String,
+        reason: String,
+        text: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportView {
+    pub promise: String,
+    pub agent: String,
+    pub due_ms: u64,
+    pub text: String,
+}
+
+/// The room as the person sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct View {
+    pub preference: Preference,
+    pub waiting: u64,
+    pub promised: u64,
+    pub reports: Vec<ReportView>,
+}
+
+/// Why nothing was said or queued. It is an answer, not a failure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held(pub String);
+
+/// Wakes the loop in [`Room::run`]. Take a token before looking at the room,
+/// so that no change made during the look is lost.
+#[derive(Default)]
+struct Wake(Mutex<Cancel>);
+
+impl Wake {
+    fn token(&self) -> Cancel {
+        let token = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        token.clone()
+    }
+
+    fn wake(&self) {
+        let mut token = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut *token).cancel();
+    }
+}
+
+/// `Some` if `first` ends no later than `second`.
+async fn race<T>(first: impl Future<Output = T>, second: impl Future<Output = ()>) -> Option<T> {
+    let (mut first, mut second) = (pin!(first), pin!(second));
+    poll_fn(|cx| match first.as_mut().poll(cx) {
+        Poll::Ready(value) => Poll::Ready(Some(value)),
+        Poll::Pending => second.as_mut().poll(cx).map(|()| None),
+    })
+    .await
+}
+
+/// The contact room of one person, seen from one agent's conversation.
+pub struct Room {
+    log: Log,
+    agent: Owner,
+    talk: Arc<dyn Conversation>,
+    key: SessionKey,
+    policy: Policy,
+    judges: Arc<dyn Judges>,
+    /// Refusals the person has yet to see.
+    dropped: Mutex<Vec<Notice>>,
+    wake: Wake,
+}
+
+impl Room {
+    pub fn new(
+        store: Store,
+        host: Arc<dyn Host>,
+        talk: Arc<dyn Conversation>,
+        judges: Arc<dyn Judges>,
+        key: SessionKey,
+        policy: Policy,
+    ) -> Self {
+        let agent = key.owner.clone();
+        let owner = Owner::new(agent.product(), agent.person(), "room").expect("fixed agent");
+        Self {
+            log: Log { store, host, owner },
+            agent,
+            talk,
+            key,
+            policy,
+            judges,
+            dropped: Mutex::default(),
+            wake: Wake::default(),
+        }
+    }
+
+    fn now(&self) -> At {
+        self.log.host.now()
+    }
+
+    fn quiet_at(&self, now: At) -> bool {
+        self.policy.quiet_at(self.log.host.as_ref(), now)
+    }
+
+    fn clock(&self, at: At) -> String {
+        self.policy.clock(self.log.host.as_ref(), at)
+    }
+
+    pub fn policy(&self) -> &Policy {
+        &self.policy
+    }
+
+    pub async fn open(&self) -> Result<(), &'static str> {
+        self.log.start().await?;
+        self.load().await.map(drop)
+    }
+
+    fn member(&self, agent: &str) -> Result<Owner, &'static str> {
+        Owner::new(self.agent.product(), self.agent.person(), agent).ok_or("invalid agent")
+    }
+
+    /// Replay the room through the same rules that admit a new contact.
+    async fn load(&self) -> Result<Book, &'static str> {
+        const DAMAGED: &str = "Contact records are damaged.";
+        fn read<'a, T: Deserialize<'a>>(text: &'a str) -> Result<T, &'static str> {
+            serde_json::from_str(text).map_err(|_| DAMAGED)
+        }
+        let saved = self.log.read().await?;
+        let mut room = Book {
+            latest: saved.latest,
+            book: initiative::Contacts::new(Limits {
+                cap: self.policy.cap.get(),
+                window_ms: self.policy.window_ms,
+                first_gap_ms: self.policy.first_gap_ms,
+            }),
+            preference: Preference::Open,
+            waiting: BTreeMap::new(),
+            stale: BTreeSet::new(),
+            promises: BTreeMap::new(),
+            accepted: BTreeMap::new(),
+            posted: BTreeSet::new(),
+        };
+        for row in saved.rows {
+            let (text, at) = (&row.proposal.body.0, row.proposal.at);
+            match row.proposal.kind.as_str() {
+                CONTACT => {
+                    let contact: SavedContact = read(text)?;
+                    let source = contact
+                        .source
+                        .map(|(id, revision)| SourceRef { id, revision });
+                    room.book.restore(&self.agent, at, source);
+                    if let Some(seq) = contact.check_in
+                        && room.waiting.remove(&seq).is_some()
+                    {
+                        room.stale.insert(seq);
+                    }
+                }
+                PREFERENCE => {
+                    room.preference = read::<SavedPreference>(text)?.preference;
+                    room.book.preference(&self.agent, room.preference);
+                    if room.preference != Preference::Open {
+                        // Opening the room again never revives these.
+                        let gone = std::mem::take(&mut room.waiting);
+                        room.stale.extend(gone.into_keys());
+                    }
+                }
+                REPLY => room.book.replied(&self.agent),
+                CHECK_IN => {
+                    let SavedText {
+                        agent,
+                        text,
+                        activity,
+                    } = read(text)?;
+                    match room.book.queue(&self.member(&agent)?) {
+                        Some(ticket) => {
+                            let since = at;
+                            let waiting = Waiting {
+                                ticket,
+                                text,
+                                activity,
+                                agent,
+                                since,
+                            };
+                            room.waiting.insert(row.seq, waiting);
+                        }
+                        None => {
+                            room.stale.insert(row.seq);
+                        }
+                    }
+                }
+                DROPPED => {
+                    let seq = read::<Dropped>(text)?.check_in;
+                    if room.waiting.remove(&seq).is_some() {
+                        room.stale.insert(seq);
+                    }
+                }
+                PROMISE => {
+                    let promise: SavedPromise = read(text)?;
+                    room.accepted.insert(promise.promise.clone(), row.seq);
+                    room.promises.insert(promise.promise.clone(), promise);
+                }
+                REPORT => {
+                    room.posted.insert(read::<Posted>(text)?.promise);
+                }
+                _ => {}
+            }
+        }
+        Ok(room)
+    }
+
+    async fn settled(&self) -> Result<Book, &'static str> {
+        let mut room = self.load().await?;
+        for seq in std::mem::take(&mut room.stale) {
+            self.log.retire(seq).await?;
+        }
+        Ok(room)
+    }
+
+    /// Wait until the room differs from the one read at `latest`.
+    async fn changed(&self, latest: u64) {
+        loop {
+            let woken = self.wake.token();
+            if self.log.latest().await != Ok(latest) {
+                return;
+            }
+            woken.cancelled().await;
+        }
+    }
+
+    /// Decide against the current room and write, or read it again.
+    async fn commit<T>(
+        &self,
+        mut decide: impl FnMut(&mut Book) -> Result<(Option<Row>, T), &'static str>,
+    ) -> Result<T, &'static str> {
+        for _ in 0..ATTEMPTS {
+            let mut room = self.load().await?;
+            let (row, value) = decide(&mut room)?;
+            let Some(row) = row else { return Ok(value) };
+            if self.log.append(room.latest, vec![row]).await?.is_some() {
+                return Ok(value);
+            }
+        }
+        Err(BUSY)
+    }
+
+    pub async fn view(&self) -> Result<View, &'static str> {
+        let room = self.settled().await?;
+        Ok(View {
+            preference: room.preference,
+            waiting: room.waiting.len() as u64,
+            promised: (room.promises.len() - room.posted.len()) as u64,
+            reports: room
+                .posted
+                .iter()
+                .filter_map(|name| room.promises.get(name))
+                .map(|p| ReportView {
+                    promise: p.promise.clone(),
+                    agent: p.agent.clone(),
+                    due_ms: p.due,
+                    text: self.shown(&p.text),
+                })
+                .collect(),
+        })
+    }
+
+    /// Promised reports of this agent that are not in the room yet, soonest
+    /// first. Each cites the message it stands beside, so it is said again there.
+    async fn owed(&self) -> Result<Vec<Note>, String> {
+        let room = self.load().await?;
+        let mut open: Vec<_> = room
+            .promises
+            .values()
+            .filter(|p| p.agent == self.agent.agent() && !room.posted.contains(&p.promise))
+            .collect();
+        if open.is_empty() {
+            return Ok(vec![]);
+        }
+        open.sort_by_key(|p| p.due);
+        let beside = self.talk.latest()?;
+        let now = self.now();
+        let mut left = NOTE_CHARS;
+        let mut notes = vec![];
+        for promise in open {
+            let report: String = self
+                .shown(&promise.text)
+                .chars()
+                .take(REPORT_CHARS)
+                .collect();
+            let text = format!(
+                "{OPEN} (due: {}, {} minutes from now): {report}",
+                self.clock(At(promise.due)),
+                promise.due.saturating_sub(now.0) / 60_000
+            );
+            let Some(rest) = left.checked_sub(text.chars().count()) else {
+                let line = "too many commitments are open. The latest were left out";
+                self.log.host.report(line);
+                break;
+            };
+            left = rest;
+            let accepted = record(room.accepted[&promise.promise]);
+            notes.push(Note {
+                text,
+                from: [accepted].into_iter().chain(beside.clone()).collect(),
+                seen: Seen::ModelOnly,
+            });
+        }
+        Ok(notes)
+    }
+
+    /// Whether anything may be said unprompted at this hour.
+    pub async fn welcomes(&self) -> Result<bool, &'static str> {
+        let open = self.load().await?.preference == Preference::Open;
+        Ok(open && !self.quiet_at(self.now()))
+    }
+
+    pub async fn prefer(&self, value: Preference) -> Result<(), &'static str> {
+        self.change(value, |_| true).await.map(drop)
+    }
+
+    /// `allowed` sees the preference that this change would replace, also when
+    /// another session has just written it. Returns its answer.
+    async fn change(
+        &self,
+        value: Preference,
+        allowed: impl Fn(Preference) -> bool,
+    ) -> Result<bool, &'static str> {
+        let (allowed, cancelled) = self
+            .commit(|room| {
+                if !allowed(room.preference) {
+                    return Ok((None, (false, vec![])));
+                }
+                if room.preference == value {
+                    return Ok((None, (true, vec![])));
+                }
+                let gone = match value {
+                    Preference::Open => vec![],
+                    _ => std::mem::take(&mut room.waiting).into_values().collect(),
+                };
+                let row = Row::new(PREFERENCE, &SavedPreference { preference: value });
+                Ok((Some(row), (true, gone)))
+            })
+            .await?;
+        for waiting in cancelled {
+            self.refuse(waiting.agent, "contact_closed", &waiting.text);
+        }
+        self.wake.wake();
+        self.settled().await?;
+        Ok(allowed)
+    }
+
+    /// Read the person's words before the model does. A request to stop is
+    /// not a reply, and an unclear one does not bring the next contact closer.
+    /// Returns whether it closed the room.
+    pub async fn heard(&self, words: &str) -> Result<bool, &'static str> {
+        match intent(words) {
+            Intent::Stop => {
+                self.prefer(Preference::Stopped).await?;
+                Ok(true)
+            }
+            Intent::Quiet => {
+                // Asking for quiet never loosens an earlier request to stop.
+                self.change(Preference::Quiet, |old| old != Preference::Stopped)
+                    .await
+            }
+            Intent::Unclear => Ok(false),
+            Intent::Reply => {
+                self.commit(|room| {
+                    let owed = room.book.backing_off(&self.agent);
+                    Ok((owed.then(|| Row::new(REPLY, &serde_json::json!({}))), false))
+                })
+                .await
+            }
+        }
+    }
+
+    /// The text as it is, or why it can be neither kept nor shown.
+    pub fn checked(&self, text: &str) -> Result<String, &'static str> {
+        if text.chars().count() > TEXT_CHARS {
+            return Err("Text too long.");
+        }
+        if self.log.host.permitted(text).as_deref() != Some(text) {
+            return Err("An exclusion covers this text. Nothing was saved.");
+        }
+        Ok(text.into())
+    }
+
+    /// A promise stays due even if the person has excluded some of its words
+    /// since. Leave those out, or all of them if the filter is unavailable.
+    fn shown(&self, text: &str) -> String {
+        self.log
+            .host
+            .permitted(text)
+            .unwrap_or_else(|| "The text of this report is unavailable.".into())
+    }
+
+    /// Accept an obligation. It posts at `due` even if the judge is away.
+    pub async fn promise(&self, promise: &str, due: u64, text: &str) -> Result<View, &'static str> {
+        let saved = SavedPromise {
+            promise: self.checked(promise)?,
+            agent: self.agent.agent().into(),
+            due,
+            text: self.checked(text)?,
+        };
+        self.commit(|room| match room.promises.get(&saved.promise) {
+            Some(old) if *old == saved => Ok((None, ())),
+            Some(_) => Err("This promise already exists with other terms."),
+            None => Ok((Some(Row::new(PROMISE, &saved)), ())),
+        })
+        .await?;
+        self.wake.wake();
+        self.view().await
+    }
+
+    /// Queue a check-in. The judge weighs it when a contact next fits.
+    pub async fn check_in(
+        &self,
+        text: &str,
+        activity: Option<&str>,
+    ) -> Result<Result<View, Held>, &'static str> {
+        if !self.policy.check_ins {
+            return Ok(Err(held("check_ins_off")));
+        }
+        let saved = SavedText {
+            agent: self.agent.agent().into(),
+            text: self.checked(text)?,
+            activity: activity.map(|a| self.checked(a)).transpose()?,
+        };
+        let queued = self
+            .commit(|room| {
+                if room.preference != Preference::Open {
+                    return Ok((None, false));
+                }
+                Ok((Some(Row::new(CHECK_IN, &saved)), true))
+            })
+            .await?;
+        if !queued {
+            return Ok(Err(held("contact_closed")));
+        }
+        self.wake.wake();
+        self.view().await.map(Ok)
+    }
+
+    /// Record why something will not be said, for the log and the screen.
+    fn refuse(&self, agent: String, reason: &str, text: &str) {
+        let line = format!("a check-in from {agent} was dropped ({reason})");
+        self.log.host.report(&line);
+        let notice = Notice::Dropped {
+            agent,
+            reason: reason.into(),
+            text: self.checked(text).ok(),
+        };
+        let mut dropped = self.dropped.lock().unwrap_or_else(PoisonError::into_inner);
+        dropped.push(notice);
+    }
+
+    /// Ask whether speaking up fits now, given the conversation and the time.
+    /// Silence, doubt and an outage all mean no.
+    async fn welcome(&self, wish: &str, moment: &Moment, cancel: &Cancel) -> Result<(), String> {
+        if self.policy.decision == Deciding::Host {
+            return Ok(());
+        }
+        let now = self.now();
+        let spoke = moment.spoke.map_or("never in this session".into(), |at| {
+            format!("{} minutes ago", now.0.saturating_sub(at.0) / 60_000)
+        });
+        let lines = if moment.lines.is_empty() {
+            "(none yet)".into()
+        } else {
+            moment.lines.join("\n")
+        };
+        let evidence = format!(
+            "The person is not waiting for a reply. The agent would speak first. The agent can \
+             send it now, even if it said earlier that it could not.\n\
+             Local time: {}\nThe person last wrote: {spoke}\nRecent conversation:\n{lines}\n{wish}",
+            self.clock(now)
+        );
+        let visibility = format!("contact/{}", self.key.name);
+        let (scope, outlet) = self.judges.snapshot(visibility, moment.sources.clone());
+        let judged = speak_first(
+            outlet.as_ref(),
+            scope,
+            self.policy.proactivity,
+            &evidence,
+            self.judges.min_confidence(),
+            cancel,
+        )
+        .await;
+        match judged {
+            Ok(decision) if decision.action == Action::Reply => Ok(()),
+            Ok(decision) if decision.reason != Reason::Unavailable => {
+                Err(format!("{:?}", decision.reason).to_lowercase())
+            }
+            _ => {
+                if !cancel.is_cancelled() {
+                    let line = "nobody could judge whether to speak first";
+                    self.log.host.report(line);
+                }
+                Err("judgment_unavailable".into())
+            }
+        }
+    }
+
+    /// Offer a draft made from one version of a source. `wish` describes it to
+    /// the judge. `source` names that version once the judge has agreed, and
+    /// `draft` makes the draft only while the room takes a contact. It returns
+    /// `None` if there is nothing to show. No text of the draft is kept.
+    pub async fn offer<T>(
+        &self,
+        wish: &str,
+        source: impl FnOnce() -> Result<SourceRef, &'static str>,
+        mut draft: impl FnMut(&SourceRef) -> Result<Option<T>, &'static str>,
+    ) -> Result<Result<T, Held>, &'static str> {
+        if self.quiet_at(self.now()) {
+            return Ok(Err(held("quiet_hours")));
+        }
+        let room = self.load().await?;
+        if room.preference != Preference::Open {
+            return Ok(Err(held("contact_closed")));
+        }
+        if room.book.next(&self.agent).is_none_or(|at| at > self.now()) {
+            return Ok(Err(held("limit")));
+        }
+        let moment = self.talk.moment()?;
+        if let Err(reason) = self.welcome(wish, &moment, &Cancel::default()).await {
+            return Ok(Err(Held(reason)));
+        }
+        let source = source()?;
+        self.commit(|room| {
+            let now = self.now();
+            // Judging and earlier attempts took time.
+            if self.quiet_at(now) {
+                return Ok((None, Err(held("quiet_hours"))));
+            }
+            let Some(ticket) = room.book.queue(&self.agent) else {
+                return Ok((None, Err(held("contact_closed"))));
+            };
+            if room.book.next(&self.agent).is_none_or(|at| at > now) {
+                return Ok((None, Err(held("limit"))));
+            }
+            let mut made = Ok(None);
+            room.book.present(ticket, now, &source, |_| {
+                made = draft(&source);
+                matches!(made, Ok(Some(_)))
+            });
+            let Some(made) = made? else {
+                return Ok((None, Err(held("no_draft"))));
+            };
+            let row = SavedContact {
+                agent: self.agent.agent().into(),
+                check_in: None,
+                source: Some((source.id.clone(), source.revision)),
+            };
+            Ok((Some(Row::new(CONTACT, &row)), Ok(made)))
+        })
+        .await
+    }
+
+    /// Present at most one thing. `cleared` carries the judge's answer for a
+    /// check-in across a second look at the room, for the same conversation.
+    async fn step(&self, cleared: &mut Option<(u64, u64)>) -> Result<Next, &'static str> {
+        // An answer holds for this look only. A check-in postponed now is judged
+        // again when it next fits.
+        let approved = cleared.take();
+        let now = self.now();
+        let mut room = self.settled().await?;
+        let quiet = self.quiet_at(now);
+        let due = room
+            .promises
+            .values()
+            .filter(|p| !room.posted.contains(&p.promise) && p.due <= now.0)
+            .min_by_key(|p| p.due)
+            .cloned();
+        if let Some(p) = due {
+            let report = initiative::Report {
+                owner: self.member(&p.agent)?,
+                promise: p.promise.clone(),
+                due: At(p.due),
+                text: p.text.clone(),
+            };
+            if room.book.post_report(&report, now) {
+                let row = Row::new(
+                    REPORT,
+                    &Posted {
+                        promise: p.promise.clone(),
+                    },
+                );
+                if self.log.append(room.latest, vec![row]).await?.is_none() {
+                    return Ok(Next::Again);
+                }
+                return Ok(Next::Show(Notice::Report {
+                    promise: p.promise,
+                    agent: p.agent,
+                    due_ms: p.due,
+                    text: self.shown(&p.text),
+                    notify: room.preference == Preference::Open && !quiet,
+                }));
+            }
+        }
+        let later = room
+            .promises
+            .values()
+            .filter(|p| !room.posted.contains(&p.promise) && p.due > now.0)
+            .map(|p| p.due)
+            .min();
+        let sleep = |until: Option<u64>| {
+            let at = until.into_iter().chain(later).min().unwrap_or(u64::MAX);
+            Next::Sleep(at.saturating_sub(now.0).min(POLL_MS))
+        };
+        let Some((seq, waiting)) = room.waiting.pop_first() else {
+            return Ok(sleep(None));
+        };
+        let expired = now.0.saturating_sub(waiting.since.0) >= self.policy.window_ms.get();
+        let mut refusal = expired.then(|| "expired".to_owned());
+        // The person may have excluded something since it was queued.
+        let kept = |text: &String| self.checked(text).is_ok();
+        if !kept(&waiting.text) || !waiting.activity.as_ref().is_none_or(kept) {
+            refusal = Some("excluded".into());
+        }
+        if refusal.is_none() {
+            // The host may have turned check-ins off since this one was queued.
+            // Leave it to a process that allows them, or let it expire.
+            if quiet || !self.policy.check_ins {
+                return Ok(sleep(None));
+            }
+            match room.book.next(&self.agent) {
+                Some(at) if at <= now => {}
+                at => return Ok(sleep(at.map(|at| at.0))),
+            }
+            // Never speak over an answer. Its end may also change the verdict.
+            let moment = self.talk.moment()?;
+            if moment.answering {
+                return Ok(Next::Sleep(BUSY_MS));
+            }
+            if approved != Some((seq, moment.through)) {
+                let seen = waiting.activity.as_ref().map(|activity| {
+                    let minutes = now.0.saturating_sub(waiting.since.0) / 60_000;
+                    format!("What the person was doing {minutes} minutes ago: {activity:?}\n")
+                });
+                let wish = format!(
+                    "{}Check in with: {:?}",
+                    seen.unwrap_or_default(),
+                    waiting.text
+                );
+                let cancel = Cancel::default();
+                let mut judging = Box::pin(self.welcome(&wish, &moment, &cancel));
+                let due = later.map_or(u64::MAX, |at| at.saturating_sub(now.0));
+                // A promised report or a change to the room goes first.
+                let interrupted = async {
+                    race(self.changed(room.latest), self.log.host.sleep(due)).await;
+                };
+                let judged = race(&mut judging, interrupted).await;
+                let Some(judged) = judged else {
+                    cancel.cancel();
+                    let _ = judging.await;
+                    return Ok(Next::Again);
+                };
+                refusal = judged.err();
+                if refusal.is_none() {
+                    // Judging took time. The person may have closed the room.
+                    *cleared = Some((seq, moment.through));
+                    return Ok(Next::Again);
+                }
+                // What was judged is no longer the conversation they are in.
+                if self.talk.moment()?.through != moment.through {
+                    return Ok(Next::Again);
+                }
+            }
+        }
+        if let Some(reason) = refusal {
+            let row = Row::new(
+                DROPPED,
+                &Dropped {
+                    check_in: seq,
+                    reason: reason.clone(),
+                },
+            );
+            if self.log.append(room.latest, vec![row]).await?.is_some() {
+                self.refuse(waiting.agent, &reason, &waiting.text);
+            }
+            return Ok(Next::Again);
+        }
+        let Some(sender) = room.book.check_in(waiting.ticket, now) else {
+            return Ok(sleep(None));
+        };
+        let row = SavedContact {
+            agent: waiting.agent,
+            check_in: Some(seq),
+            source: None,
+        };
+        if self
+            .log
+            .append(room.latest, vec![Row::new(CONTACT, &row)])
+            .await?
+            .is_none()
+        {
+            return Ok(Next::Again);
+        }
+        Ok(Next::Show(Notice::CheckIn {
+            agent: sender.agent().into(),
+            text: waiting.text,
+        }))
+    }
+
+    /// Runs beside an open conversation until it is cancelled or `show` returns
+    /// false because nobody reads the notices. A row commits before its notice,
+    /// so a crash can lose one, never repeat it.
+    pub async fn run<'a>(&self, cancel: &Cancel, show: impl Fn(Notice) -> BoxFuture<'a, bool>) {
+        let mut cleared = None;
+        while !cancel.is_cancelled() {
+            let woken = self.wake.token();
+            let next = self.step(&mut cleared).await;
+            let dropped = {
+                let mut dropped = self.dropped.lock().unwrap_or_else(PoisonError::into_inner);
+                std::mem::take(&mut *dropped)
+            };
+            for notice in dropped {
+                if !show(notice).await {
+                    return;
+                }
+            }
+            let wait = match next {
+                Ok(Next::Again) => continue,
+                Ok(Next::Show(notice)) => {
+                    if !show(notice).await {
+                        return;
+                    }
+                    continue;
+                }
+                Ok(Next::Sleep(ms)) => ms,
+                Err(cause) => {
+                    let line = format!("cannot check the contact room ({cause})");
+                    self.log.host.report(&line);
+                    POLL_MS
+                }
+            };
+            let rest = async {
+                race(woken.cancelled(), self.log.host.sleep(wait.max(10))).await;
+            };
+            race(cancel.cancelled(), rest).await;
+        }
+    }
+}
+
+/// What this agent still owes the person, beside each of their messages. A
+/// delegated worker hears nothing about it.
+pub struct Commitments(pub Arc<Room>);
+
+impl Plug<Heard> for Commitments {
+    fn name(&self) -> &str {
+        NOTE
+    }
+
+    fn at<'a>(
+        &'a self,
+        input: &'a HeardIn,
+        _: &'a Cx,
+    ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+        Box::pin(async move {
+            if input.owner != self.0.key.owner || input.session != self.0.key.name {
+                return Ok(vec![]);
+            }
+            self.0.owed().await.map_err(PlugError)
+        })
+    }
+}
+
+enum Next {
+    Again,
+    Show(Notice),
+    Sleep(u64),
+}
+
+fn held(reason: &str) -> Held {
+    Held(reason.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixture::Desk;
+
+    #[test]
+    fn the_judge_reads_the_local_day_and_time() {
+        let policy = |zone: &str| {
+            Policy::parse(&format!(
+                r#"{{"cap":1,"window_ms":1,"first_gap_ms":1,"utc_offset_min":{zone}}}"#
+            ))
+            .unwrap()
+        };
+        // Tuesday 2026-12-29 at 17:18 UTC.
+        let now = At(1_798_564_680_000 + 60 * 60_000);
+        assert!(
+            policy("0")
+                .clock(&*Desk::new().host(), now)
+                .starts_with("Tue 18:18"),
+            "{}",
+            policy("0").clock(&*Desk::new().host(), now)
+        );
+        assert!(
+            policy("540")
+                .clock(&*Desk::new().host(), now)
+                .starts_with("Wed 03:18")
+        );
+        assert!(
+            policy("-60")
+                .clock(&*Desk::new().host(), At(0))
+                .starts_with("Wed 23:00")
+        );
+    }
+
+    #[test]
+    fn quiet_hours_cross_midnight_and_a_bad_policy_never_starts() {
+        let policy = |quiet: &str| {
+            Policy::parse(&format!(
+                r#"{{"cap":1,"window_ms":1,"first_gap_ms":1,"utc_offset_min":60,"quiet":{quiet}}}"#
+            ))
+        };
+        let night = policy(r#"["22:00","08:00"]"#).unwrap();
+        let at = |hour: u64, minute: u64| At((hour * 60 + minute) * 60_000);
+        // One hour east of UTC.
+        for (time, quiet) in [
+            (at(20, 59), false),
+            (at(21, 0), true),
+            (at(6, 59), true),
+            (at(7, 0), false),
+        ] {
+            assert_eq!(night.quiet_at(&*Desk::new().host(), time), quiet);
+        }
+        let noon = policy(r#"["12:00","13:00"]"#).unwrap();
+        assert!(
+            noon.quiet_at(&*Desk::new().host(), at(11, 0))
+                && !noon.quiet_at(&*Desk::new().host(), at(12, 0))
+        );
+        for bad in [
+            r#"["22","08:00"]"#,
+            r#"["24:00","08:00"]"#,
+            r#"["08:00","08:00"]"#,
+        ] {
+            assert!(policy(bad).is_none());
+        }
+        for bad in ["{}", r#"{"cap":0,"window_ms":1,"first_gap_ms":1}"#] {
+            assert!(Policy::parse(bad).is_none());
+        }
+    }
+}

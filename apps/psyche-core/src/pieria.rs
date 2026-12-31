@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One checked product per invocation, including offline session operations.
 use crate::{cli::Exit, program::Failure};
-use psys_behavior::{Behavior, Conduct, Definition};
+use psys_behavior::{Behavior, Conduct, Definition, contacts::Policy};
 use psys_contract::{
     AgentEntry, Conduct as Declared, Contract, Feature, Setting, WorkKit, Workflow,
 };
@@ -15,15 +15,14 @@ use std::{env, fs, path::Path};
 
 pub(crate) mod contacts;
 pub(crate) mod evidence;
-mod log;
+pub(crate) mod host;
 pub(crate) mod questions;
-pub(crate) mod rules;
 
 /// Switches of the trusted launcher. Everything here is off without them.
 pub(crate) struct Switches {
     /// Separate cases before a correction can be proposed as a rule.
     pub adaptation: Option<usize>,
-    pub contacts: Option<contacts::Policy>,
+    pub contacts: Option<Policy>,
     /// Keep open decisions and ask about one that is due.
     pub decisions: bool,
 }
@@ -49,10 +48,7 @@ impl Switches {
             .map(|n| n.ok_or_else(|| config("PSYCHE_ADAPTATION must be off or at least 2")))
             .transpose()?;
         let contacts = text("PSYCHE_CONTACTS")?
-            .map(|raw| {
-                contacts::Policy::parse(&raw)
-                    .ok_or_else(|| config("invalid PSYCHE_CONTACTS policy"))
-            })
+            .map(|raw| Policy::parse(&raw).ok_or_else(|| config("invalid PSYCHE_CONTACTS policy")))
             .transpose()?;
         let decisions = match text("PSYCHE_DECISIONS")?.as_deref() {
             None => false,
@@ -548,20 +544,6 @@ fn check_names(agent: &AgentEntry) -> Result<(), Failure> {
             .map_err(|error| refused(&agent.id, &error))?;
     }
     Ok(())
-}
-
-/// The number of the message being answered. The host records a repeated note
-/// once, which leaves it behind as the conversation goes on. A reminder that
-/// must stand beside each message names the one it is for.
-fn message_number(
-    db: &psys_record::Sessions,
-    key: &psys_types::SessionKey,
-) -> Result<usize, String> {
-    let entries = db
-        .entries(key)
-        .map_err(|e| format!("cannot read this conversation: {e:?}"))?;
-    let words = |item: &&psys_types::Item| matches!(item.event, psys_types::Entry::Words(_));
-    Ok(entries.items.iter().filter(words).count())
 }
 
 fn names(tools: &[Tool]) -> Vec<&str> {

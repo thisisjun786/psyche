@@ -186,8 +186,12 @@ corrections.
 
 Core also keeps a lasting correction the person says in a `prompt` or `words`,
 such as "From now on, use commas", with the kind `ambiguous`. A `rules` event with
-the request's `id` then follows `accepted`. `Correct` for the same message replaces
-it. A proposed rule can carry `advice` from a judge: `supported`, `conflict` or
+the request's `id` then follows `accepted`. Its state is `lasting`: it applies to
+every case of the same task and recipient, also in later sessions, until it is
+withdrawn. `Correct` for the same message replaces it and stays `lasting`. A request
+for one time only is not kept, and `Correct` refuses one. Corrections that differ
+only in politeness or framing share one rule, which shows the latest wording. A
+judge can later join two others that ask for the same thing. A proposed rule can carry `advice` from a judge: `supported`, `conflict` or
 `hold`. Show it beside the proposal. It changes no state.
 
 ### Open decisions

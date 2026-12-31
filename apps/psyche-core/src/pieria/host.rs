@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! What Psyche Core lends the behavior engine: its clock, one conversation of
+//! its journal, the person's exclusions and its judge. Every rule about
+//! corrections, contacts and open decisions lives in `psys_behavior`.
+use crate::live::Wall;
+use psys_behavior::host::{Conversation, Host, Judges, Moment};
+use psys_kit::{
+    exclusions::Exclusions,
+    judgments::{CONFIDENCE, Judge},
+};
+use psys_model::Clock;
+use psys_outlets::{
+    BoxFuture,
+    judgment::{JudgmentOutlet, JudgmentScope},
+};
+use psys_record::Sessions;
+use psys_types::{At, Block, Entry, Item, Note, SessionKey, SourceRef};
+use std::time::Duration;
+
+/// How much of the conversation the judge reads.
+const LINES: usize = 12;
+const CHARS: usize = 400;
+
+/// The clock and the person's exclusions.
+pub(crate) struct Desk(pub Exclusions);
+
+impl Host for Desk {
+    fn now(&self) -> At {
+        Wall.now()
+    }
+
+    fn utc_offset_min(&self, at: At) -> Option<i32> {
+        psys_record::utc_offset_min(at)
+    }
+
+    fn sleep(&self, ms: u64) -> BoxFuture<'_, ()> {
+        Box::pin(tokio::time::sleep(Duration::from_millis(ms)))
+    }
+
+    fn permitted(&self, text: &str) -> Option<String> {
+        self.0.receipt(text.into())
+    }
+
+    fn report(&self, line: &str) {
+        eprintln!("psyche: {line}");
+    }
+}
+
+/// The open conversation in the journal.
+pub(crate) struct Talk {
+    pub db: Sessions,
+    pub key: SessionKey,
+    pub exclusions: Exclusions,
+}
+
+fn unreadable(cause: impl std::fmt::Debug) -> String {
+    format!("cannot read this conversation: {cause:?}")
+}
+
+fn words(item: &&Item) -> bool {
+    matches!(item.event, Entry::Words(_))
+}
+
+impl Conversation for Talk {
+    fn parent(&self) -> Option<String> {
+        let entries = self.db.entries(&self.key).ok()?;
+        entries.origins.last().map(|(_, key)| key.name.clone())
+    }
+
+    fn latest(&self) -> Result<Option<SourceRef>, String> {
+        let entries = self.db.entries(&self.key).map_err(unreadable)?;
+        let last = entries.items.iter().rfind(words);
+        Ok(last.map(|item| psys_kit::evidence::source(&self.key, item, &entries.origins)))
+    }
+
+    fn notes(&self) -> Result<Vec<(String, Note)>, String> {
+        self.db
+            .shown(&self.key)
+            .map(|shown| shown.notes)
+            .map_err(unreadable)
+    }
+
+    /// A withdrawn line keeps its place in the history without its words. Leave
+    /// it out, because citing it voids every answer. Exclusions apply again.
+    fn moment(&self) -> Result<Moment, &'static str> {
+        const UNREADABLE: &str = "Cannot read this conversation.";
+        let items = self.db.history(&self.key).map_err(|_| UNREADABLE)?;
+        let entries = self.db.entries(&self.key).map_err(|_| UNREADABLE)?;
+        let last = items.iter().rfind(words);
+        let answering = last.is_some_and(|last| {
+            !entries
+                .items
+                .iter()
+                .any(|i| i.run == last.run && matches!(i.event, Entry::Ended { .. }))
+        });
+        let mut lines = vec![];
+        let mut sources = vec![];
+        let standing = |item: &&Item| !entries.withdrawn.contains(&item.seq);
+        for item in items.iter().rev().filter(standing) {
+            let (who, text) = match &item.event {
+                Entry::Words(message) => ("person", message.text.clone()),
+                Entry::Answer { answer, .. } => {
+                    let text = answer.blocks.iter().filter_map(|block| match block {
+                        Block::Text(text) => Some(text.as_str()),
+                        _ => None,
+                    });
+                    ("agent", text.collect())
+                }
+                _ => continue,
+            };
+            let Some(text) = self
+                .exclusions
+                .receipt(text)
+                .filter(|t| !t.trim().is_empty())
+            else {
+                continue;
+            };
+            let short: String = text.chars().take(CHARS).collect();
+            lines.push(format!("{who}: {short:?}"));
+            sources.push(psys_kit::evidence::source(
+                &self.key,
+                item,
+                &entries.origins,
+            ));
+            if lines.len() == LINES {
+                break;
+            }
+        }
+        lines.reverse();
+        Ok(Moment {
+            through: items.last().map_or(0, |item| item.seq),
+            answering,
+            lines,
+            sources,
+            spoke: last.map(|item| item.at),
+        })
+    }
+}
+
+/// The product's dedicated judge or, without one, the background model.
+pub(crate) struct Bench(pub Judge);
+
+impl Judges for Bench {
+    fn snapshot(
+        &self,
+        visibility: String,
+        sources: Vec<SourceRef>,
+    ) -> (JudgmentScope, Box<dyn JudgmentOutlet>) {
+        self.0.snapshot(visibility, sources)
+    }
+
+    fn min_confidence(&self) -> f32 {
+        CONFIDENCE
+    }
+}

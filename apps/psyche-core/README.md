@@ -470,15 +470,28 @@ only the person can approve a rule. In chat:
 
 A lasting correction in the conversation itself, such as "From now on, put
 commas in every total" or "앞으로 존댓말로 답해줘", is kept without a command. It
-needs both a word that makes it last and a direct request. Questions, quotations
-and one-off requests are ignored. It stays in its own case like any other, and
-`/rules` lists it.
+needs both a word that makes it last and a direct request. It holds for every
+later conversation with the same task and recipient until the person withdraws
+it, and `/rules` lists it as `lasting`. Questions and quotations are ignored. A
+request for one time only, such as "Just this once, answer in French",
+"Summarize this PR" or "이번만 표로 정리해줘", is never kept.
+
+The same correction in slightly different words counts as one rule, for example
+"Don't use emoji" and "Please do not use emoji". After a turn, the judge described
+below also compares corrections that look alike and joins those that ask for the
+same thing. `/rules` shows the latest wording.
 
 Psyche repeats every correction that applies beside each new message, also after
 reopening, until it is changed or withdrawn. If two disagree, the later one wins.
-Once a correction is proposed as a rule, the judge described below also checks
-whether it fits other cases and agrees with the other corrections. `/rules` shows
-the result. It approves nothing.
+The wording stays the same from message to message, and the fixed instructions
+never change. While corrections are on, openings from the `moirai` engine leave the
+person's standing requests out, so none reaches the model twice there. Moirai still
+keeps the original words, and a question about them can recall them. A standing
+request made while corrections were off, or one that Psyche did not recognize as
+lasting, is then found only by recall. Repeat it with "From now on" or `/correct`.
+Once a correction is proposed as a rule, the judge also checks whether it fits
+other cases and agrees with the other corrections. `/rules` shows the result. It
+approves nothing. All of this happens after a turn, and no message waits for it.
 
 Take the number from `/history`. The kind is `method`, `greeting`, `personal`,
 `promise` or `ambiguous`. Only a method can reach another recipient, after a
@@ -490,7 +503,8 @@ temporary drafts. Pass a JSON object:
 
 ```sh
 export PSYCHE_CONTACTS='{"cap":1,"window_ms":86400000,"first_gap_ms":3600000,
-  "quiet":["22:00","08:00"],"check_ins":true,"draft_bytes":20000}'
+  "quiet":["22:00","08:00"],"check_ins":true,"proactivity":"conservative",
+  "draft_bytes":20000}'
 ```
 
 - `cap` limits check-ins and drafts from all agents within `window_ms`.
@@ -506,17 +520,23 @@ export PSYCHE_CONTACTS='{"cap":1,"window_ms":86400000,"first_gap_ms":3600000,
 - `decision` is `judge` unless set. Before each check-in or draft, Psyche asks
   whether it fits now and presents it only if the answer is to speak. The question
   holds the last twelve messages of the session, the local time and the time since
-  the person last wrote, and what the host says they are doing. The person has
-  to have asked for the message, ask for help, be stuck, be about to make a mistake, or
-  have an unfinished task and be looking for the very thing that the message offers,
-  such as how to do a step. While they carry out a step that they know, or once they
-  have finished, the agent stays silent, even if its message is useful. The same goes if
-  they asked for quiet, turned such help down, are in a meeting, concentrating or
-  asleep, or if the message is small talk, repeated, unrelated or only comments on what
-  they are doing. The dedicated judgment route answers it or, without one,
-  the background model within the background limits. If nobody answers, nothing is
-  said. Use `host` only if your own scheduler has already decided. The person's
-  preference, quiet hours and limits apply either way.
+  the person last wrote, and what the host says they are doing. The agent stays
+  silent if they asked for quiet, turned such help down, are in a meeting,
+  concentrating or asleep, or if the message is small talk, repeated, unrelated or
+  only comments on what they are doing. The dedicated judgment route answers it or,
+  without one, the background model within the background limits. If nobody answers
+  or the answer is uncertain, nothing is said. Use `host` only if your own scheduler
+  has already decided. The person's preference, quiet hours and limits apply either
+  way.
+- `proactivity` says what else is a reason to speak first. It is `conservative`
+  unless set.
+  - `conservative`: the person asked for the message, a promise or a deadline is
+    due or at risk, or they are about to make a mistake that it prevents.
+  - `balanced`: also if they ask for help, are stuck, or have an unfinished task and
+    are looking for the very thing that the message offers. Releases before this
+    setting used this level.
+  - `proactive`: also a specific and useful offer for the current work at a natural
+    pause.
 
 A request such as "Stop checking in" or "연락하지 말아줘" stops check-ins, and
 "Don't bother me" or "방해하지 마" asks for quiet. Fixed rules in English and Korean

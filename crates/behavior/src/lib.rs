@@ -3,13 +3,30 @@
 
 use std::fmt;
 
+// The shared test fixture names this crate the way integration tests do.
+#[cfg(test)]
+extern crate self as psys_behavior;
+
 pub mod adaptation;
 pub mod advice;
 mod assembly;
+pub mod contacts;
 pub mod decision;
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod fixture;
+pub mod habits;
+pub mod host;
+pub mod initiative;
+mod judge;
+mod log;
 mod plugs;
+pub mod questions;
 pub mod speech;
+mod wording;
 pub use assembly::{Assembler, Evidence, Priority};
+pub use judge::CANDIDATE_LIMIT;
+pub use log::ENGINE;
 pub use plugs::{Behavior, Context};
 
 const SHARED: &str = include_str!("../shared.md");
@@ -37,8 +54,8 @@ pub struct Definition<'a> {
     pub product: &'a str,
     /// Optional rules shared by the product's agents.
     pub rules: &'a str,
-    /// Agent display name. A description such as "29-year-old baker" also
-    /// works, and [`Conduct::Conversation`] allows an empty one.
+    /// Agent display name, used as written. Put a description of somebody in
+    /// `voice` or `duties`. [`Conduct::Conversation`] allows an empty name.
     pub name: &'a str,
     /// How the agent addresses the person.
     pub voice: &'a str,
@@ -99,22 +116,6 @@ fn display_name(field: &'static str, value: &str) -> Result<(), Invalid> {
         return Err(Invalid::Name(field));
     }
     Ok(())
-}
-
-/// "29-year-old baker", "a retired teacher" or "Muslim woman from Busan": a
-/// description of somebody, which does not read as a name.
-fn descriptive(name: &str) -> bool {
-    const LINKS: [&str; 14] = [
-        "of", "the", "de", "da", "di", "la", "le", "van", "von", "der", "den", "bin", "al", "and",
-    ];
-    let first = name.split(' ').next().unwrap_or_default();
-    let lower = |word: &str| word.starts_with(|c: char| c.is_lowercase());
-    name.starts_with(|c: char| c.is_ascii_digit()) && name.contains([' ', '-'])
-        || name.contains(' ')
-            && (matches!(first.to_lowercase().as_str(), "a" | "an")
-                || name
-                    .split(' ')
-                    .any(|word| lower(word) && !LINKS.contains(&word)))
 }
 
 impl Definition<'_> {
@@ -208,8 +209,6 @@ impl Definition<'_> {
         }
         let mut identity = match (name, talks) {
             ("", _) => String::new(),
-            (name, true) if descriptive(name) => format!("Your character: {name}."),
-            (name, false) if descriptive(name) => format!("Your role: {name}, for {product}."),
             // A bookseller or a friend is not the product's agent.
             (name, true) => format!("You are {name}."),
             (name, false) => format!("You are {name}, a {product} agent."),

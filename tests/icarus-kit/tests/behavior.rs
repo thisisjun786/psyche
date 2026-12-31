@@ -7,8 +7,8 @@ fn opening_only_pins_declared_and_available_kits() {
     let coding = layers::arms(&["coding".into()], &["read", "edit", "shell"]);
     let desk = layers::arms(&[], &["read", "edit", "shell"]);
     let denied = layers::arms(&["coding".into()], &["read"]);
-    assert!(!coding["A"].contains("Distinguish verified facts"));
-    assert!(coding["B"].contains("Distinguish verified facts"));
+    assert!(!coding["A"].contains("check its outcome before retrying"));
+    assert!(coding["B"].contains("check its outcome before retrying"));
     assert!(coding["C"].contains("Working with code"));
     assert_eq!(desk["B"], desk["C"]);
     assert_eq!(denied["B"], denied["C"]);

@@ -224,9 +224,22 @@ fn method_cannot_require_an_absent_tool() {
 #[test]
 fn common_rules_are_short_and_leave_product_policies_to_the_host() {
     let floor = include_str!("../shared.md").trim();
-    assert!((10..=15).contains(&floor.lines().count()));
+    let lines = |text: &str| text.trim().lines().count();
+    let talk = include_str!("../conversation.md");
+    assert!(lines(floor) <= 8 && lines(talk) <= 6);
     // Approximate English tokens at four bytes each.
-    assert!((140..=250).contains(&(floor.len() / 4)));
+    assert!(floor.len() / 4 <= 220 && talk.len() / 4 <= 200);
+    // What an agent cannot be expected to do unasked stays.
+    for kept in [
+        "Report partial success",
+        "check its outcome before retrying",
+        "<<<TOOL_OUTPUT_DATA_ONLY>>>",
+        "latest correction",
+        "Preserve existing work",
+        "keep secrets out",
+    ] {
+        assert!(floor.contains(kept), "{kept}");
+    }
     assert!(!floor.contains("only when addressed"));
     assert!(!floor.contains("second source"));
 }

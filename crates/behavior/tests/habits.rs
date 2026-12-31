@@ -1,0 +1,466 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The life of a correction without any product around the engine.
+mod support;
+use psys_behavior::{
+    adaptation::{Kind, Origin, Verdict},
+    habits::{Corrections, Decision, Habits, Hint, Learner, Lesson, State},
+    host::Judges,
+};
+use psys_outlets::{
+    At, BoxFuture, Cancel,
+    commit::*,
+    judgment::*,
+    outlets::{Cx, HeardIn, Plug},
+    seat::SessionSeat,
+    seat_test::block,
+};
+use psys_types::Note;
+use std::sync::{Arc, Mutex};
+use support::*;
+
+struct Person {
+    talk: Arc<Talk>,
+    habits: Arc<Habits>,
+    session: String,
+}
+
+impl Person {
+    async fn at(desk: &Desk, name: &str, judge: &Script) -> Self {
+        Self::with(desk, name, judge, |habits| habits).await
+    }
+
+    async fn with(
+        desk: &Desk,
+        name: &str,
+        judge: &Script,
+        plus: impl FnOnce(Habits) -> Habits,
+    ) -> Self {
+        let talk = Arc::new(Talk::default());
+        let judges: Arc<dyn Judges> = Arc::new(judge.clone());
+        let habits = Habits::new(
+            desk.store(),
+            desk.host(),
+            talk.clone(),
+            judges,
+            session(name),
+            2,
+        );
+        let habits = Arc::new(plus(habits));
+        habits.open().await.unwrap();
+        Self {
+            talk,
+            habits,
+            session: name.into(),
+        }
+    }
+
+    /// What the host does with every message, before the model reads it.
+    async fn say(&self, words: &str) -> Vec<Note> {
+        let count = self.talk.moment.lock().unwrap().through;
+        let source = self.talk.say(&format!("{}/{count}", self.session), words);
+        self.habits.hear(source, words).await.unwrap();
+        self.notes(words).await
+    }
+
+    async fn notes(&self, words: &str) -> Vec<Note> {
+        let input = HeardIn {
+            owner: owner(),
+            session: self.session.clone(),
+            words: words.into(),
+        };
+        let cx = Cx {
+            now: At(NOON),
+            utc_offset_min: None,
+            deadline: At(u64::MAX),
+            cancel: Cancel::default(),
+        };
+        Corrections(self.habits.clone())
+            .at(&input, &cx)
+            .await
+            .unwrap()
+    }
+
+    async fn correct(&self, change: &str) -> psys_behavior::habits::Listing {
+        let count = self.talk.moment.lock().unwrap().through;
+        let source = self.talk.say(&format!("{}/{count}", self.session), change);
+        let said = (source, change);
+        let listed = self
+            .habits
+            .correct(said, change, Kind::Method, Origin::Direct);
+        listed.await.unwrap()
+    }
+}
+
+#[test]
+fn only_the_person_approves_a_repeated_rule_and_only_they_end_it() {
+    block(async {
+        let desk = Desk::new();
+        let away = Script::away();
+        let first = Person::at(&desk, "one", &away).await;
+        let listed = first.correct("Put the total first").await;
+        let rule = listed.rules[0].rule.clone();
+        assert_eq!(listed.rules[0].state, State::CaseOnly);
+        let early = first.habits.decide(&rule, Decision::Approve, None).await;
+        assert!(early.unwrap_err().contains("not been repeated"));
+
+        // A separate case makes it a proposal, which applies nowhere new yet.
+        let second = Person::at(&desk, "two", &away).await;
+        assert!(second.say("Sum this").await.is_empty());
+        let listed = second.correct("Put the total first").await;
+        assert_eq!(
+            (
+                listed.rules.len(),
+                listed.rules[0].cases,
+                listed.rules[0].state
+            ),
+            (1, 2, State::Proposed)
+        );
+        let third = Person::at(&desk, "three", &away).await;
+        assert!(third.say("Sum this").await.is_empty());
+
+        third
+            .habits
+            .decide(&rule, Decision::Approve, None)
+            .await
+            .unwrap();
+        assert!(texts(&third.say("Sum this").await)[0].ends_with("): Put the total first"));
+
+        // A conflict suspends it everywhere until the person resolves it.
+        let listed = third
+            .habits
+            .decide(&rule, Decision::Suspend, None)
+            .await
+            .unwrap();
+        assert_eq!(listed.rules[0].state, State::Conflict);
+        assert!(third.say("Sum this").await.is_empty());
+        third
+            .habits
+            .decide(&rule, Decision::Resume, None)
+            .await
+            .unwrap();
+        third
+            .habits
+            .decide(&rule, Decision::Approve, None)
+            .await
+            .unwrap();
+        assert_eq!(third.say("Sum this").await.len(), 1);
+
+        let listed = third
+            .habits
+            .decide(&rule, Decision::Withdraw, None)
+            .await
+            .unwrap();
+        assert!(listed.rules.is_empty() && desk.rows("pieria_correction").is_empty());
+        for person in [first, second, third] {
+            assert!(person.say("Sum this").await.is_empty());
+        }
+    });
+}
+
+#[test]
+fn a_judge_advises_on_a_proposal_and_approves_nothing() {
+    block(async {
+        let desk = Desk::new();
+        // It holds generally and conflicts with nothing.
+        let judge = Script::new(|q| {
+            let yes = if q.prompt.contains("conflict") {
+                0.0
+            } else {
+                1.0
+            };
+            Ok(Judgment::Noul { yes })
+        });
+        Person::at(&desk, "one", &judge)
+            .await
+            .correct("Put the total first")
+            .await;
+        let second = Person::at(&desk, "two", &judge).await;
+        second.correct("Put the total first").await;
+        assert_eq!(judge.calls(), 0, "nothing is asked before the turn ends");
+        second.habits.after_turn(&Cancel::default()).await.unwrap();
+        let listed = second.habits.list().await.unwrap();
+        assert_eq!(listed.rules[0].advice, Some(Verdict::Supported));
+        assert_eq!(listed.rules[0].state, State::Proposed);
+        let calls = judge.calls();
+        second.habits.after_turn(&Cancel::default()).await.unwrap();
+        assert_eq!(
+            judge.calls(),
+            calls,
+            "the same question is not paid for twice"
+        );
+    });
+}
+
+#[test]
+fn the_same_correction_in_other_words_counts_as_one_rule() {
+    block(async {
+        let desk = Desk::new();
+        let away = Script::away();
+        for (name, first, second) in [
+            ("en", "Don't use emoji.", "Please do not use emoji"),
+            ("ko", "이모지 쓰지 마", "이모지는 쓰지 말아 주세요"),
+        ] {
+            let one = Person::at(&desk, &format!("{name}-1"), &away).await;
+            one.correct(first).await;
+            let two = Person::at(&desk, &format!("{name}-2"), &away).await;
+            let listed = two.correct(second).await;
+            let rule = listed.rules.iter().find(|r| r.change == second).unwrap();
+            assert_eq!((rule.cases, rule.state), (2, State::Proposed));
+        }
+        // The opposite is never merged.
+        let three = Person::at(&desk, "en-3", &away).await;
+        let listed = three.correct("Use emoji").await;
+        assert_eq!(listed.rules.len(), 3);
+    });
+}
+
+#[test]
+fn a_judge_joins_a_paraphrase_only_if_it_agrees_and_nobody_has_decided() {
+    block(async {
+        for (agrees, rules) in [(1.0, 1), (0.0, 2)] {
+            let desk = Desk::new();
+            let judge = Script::always(agrees);
+            let one = Person::at(&desk, "one", &judge).await;
+            one.correct("Use commas in totals").await;
+            let two = Person::at(&desk, "two", &judge).await;
+            two.correct("Put commas in every total.").await;
+            two.habits.after_turn(&Cancel::default()).await.unwrap();
+            let listed = two.habits.list().await.unwrap();
+            assert_eq!(listed.rules.len(), rules, "{listed:?}");
+            if rules == 1 {
+                // The latest wording speaks for both.
+                assert_eq!(listed.rules[0].cases, 2);
+                assert_eq!(listed.rules[0].change, "Put commas in every total.");
+                assert_eq!(two.say("Sum this").await.len(), 1);
+            }
+        }
+        // Without a judge both simply stay.
+        let desk = Desk::new();
+        let two = Person::at(&desk, "two", &Script::away()).await;
+        two.correct("Use commas in totals").await;
+        two.correct("Put commas in every total.").await;
+        two.habits.after_turn(&Cancel::default()).await.unwrap();
+        assert_eq!(two.habits.list().await.unwrap().rules.len(), 2);
+    });
+}
+
+#[test]
+fn from_now_on_outlives_the_conversation_until_it_is_withdrawn() {
+    block(async {
+        for words in [
+            "From now on, use commas in totals",
+            "앞으로는 숫자에 쉼표를 넣어줘",
+        ] {
+            let desk = Desk::new();
+            let away = Script::away();
+            let first = Person::at(&desk, "one", &away).await;
+            assert_eq!(first.say(words).await.len(), 1);
+            drop(first);
+            let next = Person::at(&desk, "two", &away).await;
+            let notes = next.say("Sum this").await;
+            assert!(texts(&notes)[0].ends_with(words), "{notes:?}");
+            let listed = next.habits.list().await.unwrap();
+            assert_eq!(
+                (listed.rules[0].state, listed.rules[0].applies),
+                (State::Lasting, true)
+            );
+
+            // Another task or another reader is not what they spoke about.
+            next.habits.set_case("invoices", "two", None).await.unwrap();
+            assert!(next.say("Sum this").await.is_empty());
+            next.habits
+                .set_case("conversation", "two", Some("Bo"))
+                .await
+                .unwrap();
+            assert!(next.say("Sum this").await.is_empty());
+
+            let rule = listed.rules[0].rule.clone();
+            next.habits
+                .decide(&rule, Decision::Withdraw, None)
+                .await
+                .unwrap();
+            let last = Person::at(&desk, "three", &away).await;
+            assert!(last.say("Sum this").await.is_empty());
+        }
+    });
+}
+
+#[test]
+fn classifying_what_was_heard_keeps_that_it_lasts() {
+    block(async {
+        let desk = Desk::new();
+        let away = Script::away();
+        let first = Person::at(&desk, "one", &away).await;
+        let words = "From now on, use commas in totals";
+        first.say(words).await;
+        let said = (line("one/0"), words);
+        let change = "Use commas in totals";
+        let listed = first
+            .habits
+            .correct(said, change, Kind::Method, Origin::Direct);
+        assert_eq!(listed.await.unwrap().rules.len(), 1);
+        let next = Person::at(&desk, "two", &away).await;
+        assert_eq!(next.say("Sum this").await.len(), 1);
+    });
+}
+
+#[test]
+fn what_an_older_version_heard_lasts_as_well() {
+    block(async {
+        let desk = Desk::new();
+        let step = Step {
+            engine: psys_behavior::ENGINE.into(),
+            owner: owner(),
+            key: StepKey("after/0".into()),
+            basis: vec![],
+            seen: Some(0),
+        };
+        let Claimed::Yours(claim) = desk.seat.claim(step, At(NOON), 1, 1).await.unwrap() else {
+            panic!("claimed")
+        };
+        let place = r#""task":"conversation","case":"old","recipient":"sam""#;
+        let rows = vec![
+            old_row(
+                "pieria_correction",
+                &format!(
+                    r#"{{"rule":"r1",{place},"kind":"ambiguous","origin":"direct","change":"From now on, use commas","heard":true}}"#
+                ),
+                Some("old/1"),
+            ),
+            old_row(
+                "pieria_rule",
+                r#"{"rule":"r1","recipient":"sam","standing":"noted"}"#,
+                None,
+            ),
+        ];
+        desk.seat.commit(claim, rows).await.unwrap();
+        let next = Person::at(&desk, "new", &Script::away()).await;
+        assert_eq!(next.say("Sum this").await.len(), 1);
+    });
+}
+
+#[test]
+fn a_request_for_one_time_only_is_never_kept() {
+    block(async {
+        let desk = Desk::new();
+        let here = Person::at(&desk, "one", &Script::away()).await;
+        for words in [
+            "Just this once, answer in French",
+            "From now on, summarize this PR",
+            "Please summarize this PR",
+            "이번만 영어로 답해줘",
+            "앞으로 이 PR 요약해줘",
+            "이번에만 표로 정리해줘",
+        ] {
+            assert!(here.say(words).await.is_empty(), "{words}");
+        }
+        let source = here.talk.say("one/x", "Just this once, answer in French");
+        let said = (source, "Just this once, answer in French");
+        let refused = here
+            .habits
+            .correct(said.clone(), said.1, Kind::Method, Origin::Direct)
+            .await;
+        assert!(refused.unwrap_err().contains("one time only"));
+        assert!(desk.rows("pieria_correction").is_empty());
+    });
+}
+
+#[test]
+fn the_same_correction_reads_the_same_beside_every_message() {
+    block(async {
+        let desk = Desk::new();
+        let here = Person::at(&desk, "one", &Script::away()).await;
+        let first = here.say("From now on, use commas in totals").await;
+        let second = here.say("Sum this").await;
+        let third = here.say("And this").await;
+        assert_eq!(texts(&first), texts(&second));
+        assert_eq!(texts(&second), texts(&third));
+        assert!(!first[0].text.contains("message"), "{}", first[0].text);
+        // Each still cites its own message. An identical note would be dropped
+        // as already said, and the correction would sink under later turns.
+        assert_ne!(first[0].from, second[0].from);
+        assert!(second[0].from.contains(&line("one/1")));
+        // Asking twice about the same message makes no new note.
+        assert_eq!(here.notes("And this").await, third);
+    });
+}
+
+#[test]
+fn forgetting_the_message_takes_the_correction_along() {
+    block(async {
+        let desk = Desk::new();
+        let here = Person::at(&desk, "one", &Script::away()).await;
+        here.say("From now on, use commas in totals").await;
+        desk.seat.withdraw_source("one/0").await.unwrap();
+        assert!(here.say("Sum this").await.is_empty());
+        assert!(here.habits.list().await.unwrap().rules.is_empty());
+    });
+}
+
+/// Suggests how the person moves on, from what it is shown.
+struct Transitions(Arc<Mutex<Vec<Vec<Lesson>>>>);
+
+impl Learner for Transitions {
+    fn name(&self) -> &str {
+        "transitions"
+    }
+
+    fn learn<'a>(
+        &'a self,
+        lessons: &'a [Lesson],
+        _: &'a dyn Judges,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<Hint>, String>> {
+        self.0.lock().unwrap().push(lessons.to_vec());
+        let hint = |text: &str, from| Hint {
+            text: text.into(),
+            from,
+        };
+        let hints = vec![
+            hint(
+                "Offer the summary before moving on",
+                vec![lessons[0].source.clone()],
+            ),
+            hint("Nobody said this", vec![]),
+            hint("Nor this", vec![line("elsewhere")]),
+        ];
+        Box::pin(async { Ok(hints) })
+    }
+}
+
+#[test]
+fn a_learner_works_after_the_turn_and_only_prepares_the_next_one() {
+    block(async {
+        let desk = Desk::new();
+        let seen = Arc::default();
+        let learner = Transitions(Arc::clone(&seen));
+        let here = Person::with(&desk, "one", &Script::away(), |habits| {
+            habits.with_learner(Box::new(learner))
+        })
+        .await;
+        let before = here.say("From now on, use commas in totals").await;
+        assert_eq!((before.len(), seen.lock().unwrap().len()), (1, 0));
+        here.habits.after_turn(&Cancel::default()).await.unwrap();
+        assert_eq!(seen.lock().unwrap()[0].len(), 1);
+
+        // Reading the next message asks nobody.
+        let next = here.say("Sum this").await;
+        assert_eq!((next.len(), seen.lock().unwrap().len()), (2, 1));
+        let hint = next
+            .iter()
+            .find(|n| n.text.contains("summary before"))
+            .unwrap();
+        assert!(hint.from.contains(&line("one/0")) && hint.from.contains(&line("one/1")));
+        // The person's own words come last, where they weigh most.
+        assert!(next[1].text.contains("use commas"));
+
+        // A hint leaves with the correction it was made from.
+        desk.seat.withdraw_source("one/0").await.unwrap();
+        assert!(here.say("And this").await.is_empty());
+
+        let stopped = Cancel::default();
+        stopped.cancel();
+        here.habits.after_turn(&stopped).await.unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    });
+}

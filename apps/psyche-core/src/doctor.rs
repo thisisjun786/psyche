@@ -4,7 +4,7 @@
 use crate::{
     cli::Exit,
     config,
-    pieria::{Product, questions::Questions},
+    pieria::{Product, questions},
     program::Failure,
     seat,
 };
@@ -56,7 +56,7 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
     ))?;
     let failed = |cause| Failure::new(Exit::Session, cause);
     let exclusions = Exclusions::open_with_log(&dir, &owner, selected.policy).map_err(failed)?;
-    let questions = Questions::new(Arc::clone(&selected.seat), owner, &folder, exclusions);
+    let questions = questions::open(Arc::clone(&selected.seat), owner, &folder, exclusions);
     let found = rt.block_on(questions.overdue()).map_err(failed)?;
     for (decision, days, text) in &found.here {
         let text = text.as_deref().unwrap_or("(its words are excluded)");

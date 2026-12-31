@@ -504,3 +504,124 @@ fn a_fork_limits_the_corrections_it_copied() {
         }
     }
 }
+
+/// Everything of a request that a prompt cache compares, and what follows it.
+fn prefix(request: &Value) -> (String, Vec<String>) {
+    let input = request["input"].as_array().unwrap();
+    let fixed = json!([request["instructions"], request["tools"]]).to_string();
+    (fixed, input.iter().map(Value::to_string).collect())
+}
+
+#[test]
+fn a_correction_never_changes_what_was_already_sent() {
+    let desk = Desk::new();
+    let mut rpc = desk.open("books");
+    rpc.say("Hello");
+    rpc.say("From now on, put commas in every total.");
+    for n in 1..=3 {
+        rpc.say(&format!("Turn number {n}."));
+    }
+    let sent: Vec<_> = desk.writer.requests().iter().map(prefix).collect();
+    for pair in sent.windows(2) {
+        let [(fixed, before), (same, after)] = pair else {
+            unreachable!()
+        };
+        assert_eq!(fixed, same);
+        assert_eq!(after[..before.len()], before[..], "only the end grows");
+    }
+    // The words stay the same beside every message, with nothing to count.
+    let last = desk.writer.requests().pop().unwrap()["input"].to_string();
+    assert!(last.matches("A correction from the person").count() >= 3);
+    assert!(!last.contains("message: "), "{last}");
+}
+
+#[test]
+fn a_lasting_request_reaches_the_next_session_and_a_single_one_does_not() {
+    let desk = Desk::new();
+    let mut rpc = desk.open("first");
+    let said = "From now on, put commas in every total.";
+    rpc.say(said);
+    rpc.say("Just this once, answer in French.");
+    rpc.say("Summarize this PR.");
+    let list = rpc.ask(json!({"type":"rules"}));
+    assert_eq!(list["rules"].as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list["rules"][0]["state"], "lasting", "{list}");
+    rpc.close();
+    let mut rpc = desk.open("second");
+    rpc.say("Sum this.");
+    let request = desk.writer.requests().pop().unwrap();
+    assert!(steers(&request, "Sum this.", said));
+    assert!(!request.to_string().contains("French"));
+}
+
+/// Moirai keeps the standing request as evidence, and Pieria alone gives it to
+/// the model. With Pieria's corrections off, Moirai goes on showing it.
+#[test]
+fn a_rule_that_both_engines_know_reaches_the_model_once() {
+    const RULE: &str = "From now on, put commas in every total.";
+    const TASTE: &str = "I love quiet harbor cafes.";
+    let writer = MockGateway::answering(|request| {
+        let format = &request.body["text"]["format"];
+        if format["type"] != "json_schema" {
+            return Reply::Raw(answer());
+        }
+        let text = request.body["input"][0]["content"][0]["text"].as_str();
+        let input: Value = serde_json::from_str(text.unwrap_or("{}")).unwrap_or_default();
+        let lines = input["new"].as_array().cloned().unwrap_or_default();
+        let known = lines
+            .iter()
+            .filter(|l| l["text"] == RULE || l["text"] == TASTE);
+        let claims: Vec<_> = known
+            .map(|line| {
+                let always = line["text"] == RULE;
+                json!({"line":line["line"],"text":line["text"],"holder":line["speaker"],
+                    "kind":if always { "fact" } else { "opinion" },"always":always})
+            })
+            .collect();
+        Reply::Raw(message(&json!({
+            "type":"message","role":"assistant",
+            "content":[{"type":"output_text","text":json!({"claims":claims}).to_string()}]
+        })))
+    });
+    let root = tempfile::tempdir().unwrap();
+    let open = |session: &str, adaptation: &str| {
+        let mut command = command_to(root.path(), &writer.base_url());
+        command
+            .env("PSYCHE_ENGINES", "pieria,moirai")
+            .env("PSYCHE_ADAPTATION", adaptation);
+        Rpc::open(command, session)
+    };
+    let mut rpc = open("first", "2");
+    rpc.say(RULE);
+    rpc.say(TASTE);
+    rpc.close();
+    // A later session stores what the first one said.
+    let rpc = open("second", "2");
+    let stored = || {
+        let rows = std::fs::read_to_string(root.path().join("sessions/engines.json"));
+        let rows = rows.unwrap_or_default();
+        rows.contains("always") && rows.contains(TASTE)
+    };
+    let end = Instant::now() + Duration::from_secs(20);
+    while !stored() {
+        assert!(Instant::now() < end, "the first session was never read");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    rpc.close();
+    let sent = |session: &str, adaptation: &str, words: &str| {
+        let mut rpc = open(session, adaptation);
+        rpc.say(words);
+        let requests = writer.requests().into_iter().rev();
+        let mut chats = requests.filter(|r| r.body["text"]["format"]["type"] != "json_schema");
+        chats.next().unwrap().body["input"].to_string()
+    };
+    let both = sent("third", "2", "Hello again.");
+    assert_eq!(both.matches(RULE).count(), 1, "{both}");
+    assert!(both.contains(&format!("): {RULE}")), "{both}");
+    let alone = sent("fourth", "off", "Hello again.");
+    assert_eq!(alone.matches(RULE).count(), 1, "{alone}");
+    assert!(!alone.contains("A correction from the person"), "{alone}");
+    // Tastes and the conversation around them are recalled as before.
+    let taste = sent("fifth", "2", "Which cafes do I love?");
+    assert!(taste.contains(TASTE), "{taste}");
+}

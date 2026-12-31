@@ -83,6 +83,7 @@ fn direct<'a>(rule: Rule<'a>, id: &str) -> Correction<'a> {
             revision: 1,
         },
         origin: Origin::Direct,
+        lasting: false,
     }
 }
 
@@ -287,7 +288,7 @@ fn only_current_visible_corrections_for_the_same_work_are_compared() {
 fn too_many_corrections_to_compare_hold_instead_of_dropping_some() {
     let owner = owner();
     let date = rule(&owner, DATE);
-    let changes: Vec<String> = (0..=psys_behavior::advice::CANDIDATE_LIMIT)
+    let changes: Vec<String> = (0..=psys_behavior::CANDIDATE_LIMIT)
         .map(|i| format!("Change {i}"))
         .collect();
     let mut records = vec![direct(date, "a"), direct(date, "b")];

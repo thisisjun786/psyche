@@ -69,8 +69,9 @@ standing request out. It is still recorded, and recall can find it as evidence
 when a question matches. Facts saved with `Remember` are not affected. They do
 not record whether they are rules.
 
-Psyche Core does not set this yet. Pieria there carries a correction into a new
-session only after approval, so a request made once would be lost.
+Psyche Core sets this while Pieria keeps corrections (`PSYCHE_ADAPTATION`).
+Pieria then carries a lasting request into every later session of the same task.
+With corrections off, openings show standing requests as before.
 
 ## Link repeats and compare on demand
 

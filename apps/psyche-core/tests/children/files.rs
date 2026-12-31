@@ -459,10 +459,7 @@ fn worker_receives_just_its_kit_and_authorized_tools() {
                 fixed.matches("Consult the original log.").count(),
                 usize::from(engine == "pieria")
             );
-            assert_eq!(
-                fixed.starts_with("- Distinguish verified facts"),
-                engine == "pieria"
-            );
+            assert_eq!(fixed.starts_with("- Check results"), engine == "pieria");
             assert!(
                 !child.to_string().contains("parent-only words")
                     && !fixed.contains("# Target: code")

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The live driver owns the writer. Only its public feed and visible history reach the pipe.
 use crate::guides::Snapshot;
+use crate::pieria::questions;
 use crate::program::{Connection, Failure};
 use crate::protocol::{self, Event, Request, Role, VisibleMessage, WorkMode};
 use crate::session::Input;
@@ -47,9 +48,9 @@ pub struct Bridge {
     live: Live,
     journal: Journal,
     pump: JoinHandle<()>,
-    adaptation: Option<Arc<crate::pieria::rules::Adaptation>>,
+    adaptation: Option<Arc<psys_behavior::habits::Habits>>,
     contacts: Option<Arc<crate::pieria::contacts::Contacts>>,
-    questions: Option<Arc<crate::pieria::questions::Questions>>,
+    questions: Option<Arc<questions::Questions>>,
     off: crate::pieria::Off,
     /// Absent where a client fixes the mode and tools itself.
     workflow: Option<crate::workflow::Workflow>,
@@ -70,9 +71,9 @@ pub(crate) struct Opened {
     pub notice: Option<String>,
     /// The state of a withdrawal that an earlier process began.
     pub removal: Option<String>,
-    pub adaptation: Option<Arc<crate::pieria::rules::Adaptation>>,
+    pub adaptation: Option<Arc<psys_behavior::habits::Habits>>,
     pub contacts: Option<Arc<crate::pieria::contacts::Contacts>>,
-    pub questions: Option<Arc<crate::pieria::questions::Questions>>,
+    pub questions: Option<Arc<questions::Questions>>,
     pub off: crate::pieria::Off,
     pub workflow: Option<crate::workflow::Workflow>,
 }
@@ -461,6 +462,7 @@ impl Bridge {
         let cancel = background.cancel.clone();
         let stop_at_end = first && !background.wait;
         let health = live.health();
+        let learner = adaptation.clone();
         let pump = rt.spawn(async move {
             loop {
                 let mut input = if let Some(event) = stream.recv().await {
@@ -473,6 +475,9 @@ impl Bridge {
                             cancel.cancel();
                         } else {
                             let _ = wake.send(());
+                            if let Some(rules) = &learner {
+                                learn(rules, &cancel);
+                            }
                         }
                     }
                     let projected = if matches!(event.kind, EventKind::Failure(_))
@@ -723,7 +728,10 @@ impl Bridge {
                 task,
                 case,
                 recipient,
-            } => rules.set_case(id, &task, &case, recipient.as_deref()).await,
+            } => rules
+                .set_case(&task, &case, recipient.as_deref())
+                .await
+                .map(|list| listed(id, list)),
             Request::Correct {
                 id,
                 seq,
@@ -740,12 +748,12 @@ impl Bridge {
                 });
                 let message = message.unwrap_or_default();
                 let saved = rules
-                    .correct(id, (source, message), &change, kind, origin)
+                    .correct((source, message), &change, kind, origin.into())
                     .await;
                 if saved.is_ok() {
-                    advise(rules);
+                    self.learn();
                 }
-                saved
+                saved.map(|list| listed(id, list))
             }
             Request::DecideRule {
                 id,
@@ -753,16 +761,14 @@ impl Bridge {
                 decision,
                 recipient,
             } => {
-                let decided = rules
-                    .decide(id, &rule, decision, recipient.as_deref())
-                    .await;
+                let decided = rules.decide(&rule, decision, recipient.as_deref()).await;
                 if decided.is_ok() {
                     // Other proposals may have been compared with this one.
-                    advise(rules);
+                    self.learn();
                 }
-                decided
+                decided.map(|list| listed(id, list))
             }
-            request => rules.list(request.id()).await,
+            request => rules.list().await.map(|list| listed(request.id(), list)),
         }
         .map_err(Error::Invalid)
     }
@@ -772,32 +778,13 @@ impl Bridge {
             .contacts
             .as_ref()
             .ok_or(Error::Invalid(self.off.contacts))?;
-        match request {
-            Request::Promise {
-                id,
-                promise,
-                due_ms,
-                text,
-            } => room.promise(id, &promise, due_ms, &text).await,
-            Request::CheckIn { id, text, activity } => {
-                room.check_in(id, &text, activity.as_deref()).await
-            }
-            Request::Offer {
-                id,
-                path,
-                before,
-                after,
-            } => room.offer(id, &path, &before, &after).await,
-            Request::Contacts {
-                id,
-                preference: Some(preference),
-            } => match room.prefer(preference).await {
-                Ok(()) => room.view(id).await,
-                Err(cause) => Err(cause),
-            },
-            request => room.view(request.id()).await,
+        room.request(request).await.map_err(Error::Invalid)
+    }
+
+    fn learn(&self) {
+        if let Some(rules) = &self.adaptation {
+            learn(rules, &self.background.cancel);
         }
-        .map_err(Error::Invalid)
     }
 
     async fn undecided(&self, request: Request) -> Result<Event, Error> {
@@ -813,14 +800,22 @@ impl Bridge {
             } => {
                 let key = &self.journal.key;
                 let source = user_source(key, &self.journal.db.entries(key)?, seq)?;
-                open.note(id, source, &text).await
+                open.note(source, &text)
+                    .await
+                    .map(|all| questions::listed(id, all))
             }
             Request::Decide {
                 id,
                 decision,
                 choice,
-            } => open.decide(id, &decision, choice).await,
-            request => open.list(request.id()).await,
+            } => open
+                .decide(&decision, choice)
+                .await
+                .map(|all| questions::listed(id, all)),
+            request => {
+                let all = open.list().await;
+                all.map(|all| questions::listed(request.id(), all))
+            }
         }
         .map_err(Error::Invalid)
     }
@@ -837,7 +832,7 @@ impl Bridge {
         // Cancel waiting check-ins before the message goes anywhere.
         let mut closed = None;
         if let Some(room) = &self.contacts {
-            let result = match room.heard(&text).await {
+            let result = match room.room.heard(&text).await {
                 Ok(true) => room.view(id).await.map(Some),
                 Ok(false) => Ok(None),
                 Err(cause) => Err(cause),
@@ -874,31 +869,40 @@ impl Bridge {
         if hear(self.adaptation.as_ref(), &self.journal).await
             && let Some(rules) = &self.adaptation
         {
-            if let Ok(list) = rules.list(id).await {
-                events.push(list);
+            if let Ok(list) = rules.list().await {
+                events.push(listed(id, list));
             }
-            advise(rules);
+            // The answer may have ended before this was recorded.
+            self.learn();
         }
         Ok(events)
     }
 }
 
-/// Review the corrections in the background. The list must not wait for a judge.
-fn advise(rules: &Arc<crate::pieria::rules::Adaptation>) {
-    let rules = rules.clone();
+/// Learn from the corrections in the background. No turn waits for it, and
+/// what it finds is used from the next message on.
+fn learn(rules: &Arc<psys_behavior::habits::Habits>, cancel: &psys_types::Cancel) {
+    let (rules, cancel) = (rules.clone(), cancel.clone());
     tokio::spawn(async move {
-        if let Err(cause) = rules.advise().await {
+        if let Err(cause) = rules.after_turn(&cancel).await {
             eprintln!("psyche: cannot review the corrections ({cause})");
         }
     });
 }
 
+fn listed(id: u64, list: psys_behavior::habits::Listing) -> Event {
+    Event::Rules {
+        id,
+        task: list.task,
+        case: list.case,
+        recipient: list.recipient,
+        rules: list.rules,
+    }
+}
+
 /// Keep a lasting correction from the latest message. The message is already
 /// accepted, so a failure here is reported and costs only the record.
-async fn hear(
-    adaptation: Option<&Arc<crate::pieria::rules::Adaptation>>,
-    journal: &Journal,
-) -> bool {
+async fn hear(adaptation: Option<&Arc<psys_behavior::habits::Habits>>, journal: &Journal) -> bool {
     let Some(rules) = adaptation else {
         return false;
     };
@@ -930,26 +934,23 @@ async fn hear(
 
 /// Ask about one decision that is due, unless the person wants quiet.
 async fn ask(
-    open: &crate::pieria::questions::Questions,
+    open: &questions::Questions,
     room: Option<&crate::pieria::contacts::Contacts>,
     events: &SyncSender<Input>,
 ) {
     let result = async {
         if let Some(room) = room
-            && !room.welcomes().await?
+            && !room.room.welcomes().await?
         {
             return Ok(());
         }
-        let Some(event) = open.due().await? else {
+        let Some(due) = open.due().await? else {
             return Ok(());
         };
-        let Event::DecisionQuestion { decision, .. } = &event else {
-            return Ok(());
-        };
-        let decision = decision.clone();
+        let decision = due.decision.clone();
         // Waiting in the queue is no delivery. The session can end first.
         let (done, shown) = tokio::sync::oneshot::channel();
-        let input = Input::Shown(Box::new(event), done);
+        let input = Input::Shown(Box::new(questions::asked(due)), done);
         if crate::pieria::contacts::hand(events, input).await && shown.await.is_ok() {
             open.delivered(&decision).await?;
         }

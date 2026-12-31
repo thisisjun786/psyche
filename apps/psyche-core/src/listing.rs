@@ -220,7 +220,9 @@ pub(crate) fn engines(
     }
     for attempt in attempts {
         let engine = match attempt.engine.as_str() {
-            "world" => "cradle",
+            // Scripts read this one.
+            "world" if jsonl => "cradle",
+            "world" => "clotho",
             name => name,
         };
         if jsonl {

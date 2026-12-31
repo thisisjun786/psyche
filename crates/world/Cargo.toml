@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "psys-world"
-description = "Cradle, the Psyche world engine: simulates the daily life and meetings of agents"
+description = "Clotho, the Psyche world engine: small spaces where agents meet, live their days or compare evidence"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

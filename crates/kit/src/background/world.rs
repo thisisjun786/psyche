@@ -53,10 +53,8 @@ fn planned(
         name: "day".into(),
         agent: Participant {
             agent_id: "kite".into(),
-            character: "Kite.".into(),
             place: "pier".into(),
             free: true,
-            stance: String::new(),
         },
         slots: vec![slot],
         close: At(START + 9_000_000),

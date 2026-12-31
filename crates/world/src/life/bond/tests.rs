@@ -37,7 +37,7 @@ fn apology() -> (String, Ms, Body) {
     let time = at(0, 14, 0);
     let side = |agent: &str, other: &str| Side {
         agent: agent.into(),
-        manner: None,
+        spoke: None,
         told: vec![],
         heard: vec![],
         matters: vec![if agent == "kite" {
@@ -83,12 +83,12 @@ fn an_apology_cannot_settle_the_other_persons_matter() {
     let life = fold(&setting(), &[apology()]);
     assert_eq!(life.matters[TIE].settled, None);
     assert!(admit(&life, "kite", &[], vec![settle(TIE)]).is_empty());
-    let view = toward(&setting(), &life, "reed", "kite");
-    assert_eq!(view["stance"], "Trusts the eye, not the promises.");
+    let view = toward(&setting(), &life, &minds(), "reed", "kite");
+    assert_eq!(view["closeness"], "Trusts the eye, not the promises.");
     assert_eq!(view["matters"][0]["id"], "meet/1/kite+reed/close#reed#0");
     assert_eq!(view["matters"][1]["id"], TIE);
     assert_eq!(
-        toward(&setting(), &life, "kite", "reed")["matters"],
+        toward(&setting(), &life, &minds(), "kite", "reed")["matters"],
         json!([])
     );
 }
@@ -107,7 +107,7 @@ fn owner_can_settle_an_existing_matter_once() {
     assert_eq!(life.matters[TIE].settled, Some(1));
     assert!(admit(&life, "reed", &[], vec![settle(TIE)]).is_empty());
     assert_eq!(
-        toward(&setting(), &life, "reed", "kite")["matters"],
+        toward(&setting(), &life, &minds(), "reed", "kite")["matters"],
         json!([])
     );
 }
@@ -150,7 +150,7 @@ fn trace_includes_only_shared_meetings_and_own_matter_history_once_in_order() {
     assert_eq!(trace(&life, "reed", "kite"), [1, 4]);
     assert_eq!(trace(&life, "kite", "reed"), [1]);
     assert_eq!(trace(&life, "reed", "fern"), [2]);
-    let view = toward(&setting(), &life, "reed", "kite");
+    let view = toward(&setting(), &life, &minds(), "reed", "kite");
     assert!(view.get("shifts").is_none());
 }
 
@@ -159,7 +159,7 @@ fn view_bounds_open_matters_but_trace_keeps_older_evidence() {
     let mut steps = vec![apology()];
     steps.extend((0..10).map(|day| sleep(day, vec![open("kite")])));
     let life = fold(&setting(), &steps);
-    let view = toward(&setting(), &life, "reed", "kite");
+    let view = toward(&setting(), &life, &minds(), "reed", "kite");
     assert!(view.get("shifts").is_none());
     assert_eq!(view["matters"].as_array().unwrap().len(), 8);
     assert_eq!(view["matters"][0]["id"], "life/reed/9/sleep#reed#0");

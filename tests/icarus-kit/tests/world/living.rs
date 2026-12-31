@@ -12,7 +12,10 @@ use psys_runtime::{
     drive::{Driver, DriverSeat, Outcome, Runner, seat::FileSeat},
     host::private::PrivateHost,
 };
-use psys_world::life::{Living, News, ledger::*};
+use psys_world::{
+    Ended, Scene, Voice, Voices,
+    life::{Living, News, ledger::*},
+};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -41,8 +44,6 @@ fn setting() -> Setting {
             .map(|id| Character {
                 id: id.into(),
                 name: id.into(),
-                character: format!("{id} keeps the harbour records."),
-                voice: "Plain.".into(),
                 home: format!("{id}-home"),
                 knows: vec![format!("secret-{id}-key hangs behind the door.")],
                 secrets: vec![format!("secret-{id}-debt was never paid.")],
@@ -86,8 +87,8 @@ pub fn act(input: &Value) -> Value {
                 .then(|| json!({"toward": input["other"], "text": private("matter")}))
                 .into_iter()
                 .collect();
-            // A manner that shares the line's date would count as a quote and be dropped.
-            return json!({"manner": format!("between-{you}-{}-manner", input["other"].as_str().unwrap()), "told": [], "heard": [],
+            // A way of speaking that shares the line's date would count as a quote and be dropped.
+            return json!({"spoke": format!("between-{you}-{}-spoke", input["other"].as_str().unwrap()), "told": [], "heard": [],
                 "matters": {"held": held, "new": new}});
         };
         let (_, time) = at.rsplit_once(' ').unwrap();
@@ -265,10 +266,34 @@ impl News for Letters {
     }
 }
 
+/// Keeps how everyone spoke to the others, as Lachesis would.
+#[derive(Default)]
+struct Keeper(Mutex<BTreeMap<AgentId, Voice>>);
+
+impl Voices for Keeper {
+    fn read<'a>(&'a self, scene: &'a Scene) -> BoxFuture<'a, Result<Vec<Voice>, WorkerError>> {
+        let known = self.0.lock().unwrap();
+        let read = scene.agents.iter().filter_map(|id| known.get(id).cloned());
+        let read = read.collect();
+        Box::pin(async move { Ok(read) })
+    }
+
+    fn ended<'a>(&'a self, ended: &'a Ended) -> BoxFuture<'a, Result<(), WorkerError>> {
+        let mut known = self.0.lock().unwrap();
+        for one in &ended.spoke {
+            let voice = known.entry(one.from.clone()).or_default();
+            voice.agent.clone_from(&one.from);
+            voice.toward.entry(one.toward.clone()).or_default().spoke = Some(one.how.clone());
+        }
+        Box::pin(async { Ok(()) })
+    }
+}
+
 pub struct Town {
     home: PathBuf,
     pub host: PrivateHost,
     letters: Arc<Letters>,
+    voices: Arc<Keeper>,
 }
 
 impl Town {
@@ -277,6 +302,7 @@ impl Town {
             home: home.into(),
             host: PrivateHost::new(model, 4096),
             letters: Arc::new(Letters(letters)),
+            voices: Arc::default(),
         };
         town.seat().start("world").await.unwrap();
         town
@@ -290,6 +316,7 @@ impl Town {
         Living::new(setting(), seat)
             .unwrap()
             .with_news(self.letters.clone())
+            .with_voices(self.voices.clone())
     }
 
     async fn work(
@@ -635,7 +662,7 @@ async fn days_follow_each_other_in_one_sound_world() {
     private(&model.sent.lock().unwrap());
     let again = |wire: &Wire| {
         let input = input(wire);
-        input["turn"].is_u64() && input["toward"]["manner"].is_string()
+        input["turn"].is_u64() && input["toward"]["spoke"].is_string()
     };
     assert!(
         model.sent.lock().unwrap().iter().any(again),

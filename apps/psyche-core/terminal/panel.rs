@@ -7,7 +7,7 @@ use crate::{
     style::{Ink, Line},
 };
 use psys::protocol::{
-    ContactPreference, CradleView, EngineCall, EngineState, MoiraiView, PieriaView, Tally,
+    ClothoView, ContactPreference, EngineCall, EngineState, MoiraiView, PieriaView, Tally,
 };
 use std::time::Duration;
 
@@ -238,10 +238,7 @@ fn pieria(view: Option<&PieriaView>) -> Vec<Line> {
     rows
 }
 
-fn cradle(view: Option<&CradleView>, now: Duration) -> Vec<Line> {
-    let Some(view) = view else {
-        return off();
-    };
+fn clotho(view: &ClothoView, now: Duration) -> Vec<Line> {
     let step = match &view.latest {
         Some(latest) => Line::new(Ink::Text, &latest.step),
         None => Line::new(Ink::Muted, format!("{} steps", view.done)),
@@ -253,12 +250,15 @@ fn cradle(view: Option<&CradleView>, now: Duration) -> Vec<Line> {
     ]
 }
 
-fn engines(view: &Engines, now: Duration) -> [(&'static str, Vec<Line>); 3] {
-    [
+/// A village that is off leaves no trace, not even its name.
+fn engines(view: &Engines, now: Duration) -> Vec<(&'static str, Vec<Line>)> {
+    let mut rows = vec![
         ("Moirai", moirai(view.moirai.as_deref(), now)),
         ("Pieria", pieria(view.pieria.as_deref())),
-        ("Cradle", cradle(view.cradle.as_deref(), now)),
-    ]
+    ];
+    let village = view.cradle.as_deref();
+    rows.extend(village.map(|view| ("Clotho", clotho(view, now))));
+    rows
 }
 
 /// Every section of the board, a blank row between them.
@@ -311,8 +311,9 @@ pub fn brief(s: &Session, cols: usize) -> Vec<Line> {
         return vec![];
     };
     let rows = engines(view, s.now)
+        .into_iter()
         .map(|(name, details)| pair(name, &Line::joined(&details, " \u{b7} "), cols));
-    rows.into()
+    rows.collect()
 }
 
 #[cfg(test)]

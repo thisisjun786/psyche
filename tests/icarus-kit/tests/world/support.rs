@@ -32,10 +32,8 @@ pub fn owner() -> Owner {
 fn villager(id: &str) -> Participant {
     Participant {
         agent_id: id.into(),
-        character: format!("{id} keeps the harbour records."),
         place: "pier".into(),
         free: true,
-        stance: "curious".into(),
     }
 }
 
@@ -105,7 +103,7 @@ pub fn tell(input: &Value) -> Value {
     };
     json!({
         "summary": format!("Meeting {prefix} ended."), "agreement": null,
-        "mood_shift": null, "tags": [], "post": null,
+        "tags": [], "post": null,
         "participant_views": [view(a), view(b)],
         "peer_updates": [update(a, b), update(b, a)]
     })

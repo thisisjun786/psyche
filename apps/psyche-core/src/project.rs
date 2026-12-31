@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Cradle in a coding project. There is no world and nobody lives in it. While
-//! the agent waits, its surroundings are the project, so Cradle notices what
-//! changed there and tells the model at the next words. It makes no model
-//! call, writes nothing, never speaks to the person and is silent when there
-//! is nothing new.
-use super::note;
+//! What changed in the working folder while the agent waited. The core looks for
+//! itself, whether or not any space is attached, and tells the model at the next
+//! words. It makes no model call, writes nothing, never speaks to the person and
+//! is silent when there is nothing new.
 use crate::guides::quoted_path;
+use crate::note;
 use look::{Entry, Repository, State, Work, look};
 use psys_outlets::{
     BoxFuture,
@@ -17,24 +16,24 @@ use tokio::sync::{Mutex, oneshot};
 
 mod look;
 
-pub(crate) const HEARD: &str = "cradle.project";
-const ENDED: &str = "cradle.project-ended";
+const HEARD: &str = "project.changed";
+/// Its name in journals of earlier releases.
+const HEARD_BEFORE: &str = "cradle.project";
+const ENDED: &str = "project.ended";
 /// Names in one line. The rest is counted.
 const NAMES: usize = 8;
 const NAME_CHARS: usize = 160;
 
-/// `setting` is the person's own choice. Without one, the bundled product has
-/// the check unless an engine selection leaves out Cradle. Another product,
-/// whose agents may be characters in a world, has to ask for it.
-pub(crate) fn wanted(
-    setting: Option<bool>,
-    product: &str,
-    engines: &[String],
-    selected: bool,
-) -> bool {
-    setting.unwrap_or_else(|| {
-        product == "psyche" && (!selected || engines.iter().any(|name| name == "cradle"))
-    })
+/// `setting` is the person's own choice. Without one, the bundled product has the
+/// check. Another product, whose agents may do no work in a folder, has to ask for
+/// it. No engine takes part in it, so a selection of engines changes nothing.
+pub(crate) fn wanted(setting: Option<bool>, product: &str) -> bool {
+    setting.unwrap_or(product == "psyche")
+}
+
+/// Whether a recorded note of this name is an earlier check.
+pub(crate) fn told(name: &str) -> bool {
+    name == HEARD || name == HEARD_BEFORE
 }
 
 type Seeing = oneshot::Receiver<Option<Work>>;

@@ -1,6 +1,65 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
+use crate::{
+    draw::draft::parse,
+    life::VILLAGE,
+    space::Reality,
+    voices::{Ended, Scene, Spoke},
+};
+use serde_json::Value;
 use std::collections::BTreeMap;
+
+/// The scene a slot belongs to: a whole meeting, or one entry of a day.
+pub(crate) fn scene(slot: &Slot, activity: &Activity) -> Scene {
+    let (id, agents) = match activity {
+        Activity::Meet(m) => (
+            slot.key.rsplit_once('/').map_or(&*slot.key, |(id, _)| id),
+            m.ids().map(str::to_owned).to_vec(),
+        ),
+        Activity::Journal(d) => (&*slot.key, vec![d.agent.agent_id.clone()]),
+    };
+    Scene {
+        id: id.into(),
+        space: VILLAGE.into(),
+        reality: Reality::Fiction,
+        agents,
+    }
+}
+
+/// The end of a planned meeting as its record has it, or `None` for any other record.
+pub(crate) fn ended(record: &Record) -> Result<Option<Ended>, WorkerError> {
+    if record.proposal.kind != "world_views" {
+        return Ok(None);
+    }
+    let body: Value = parse(&record.proposal.body.0)?;
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    let items = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let id = record.key.0.rsplit_once('/');
+    Ok(Some(Ended {
+        scene: Scene {
+            id: id.map_or(&*record.key.0, |(id, _)| id).into(),
+            space: VILLAGE.into(),
+            reality: Reality::Fiction,
+            agents: items(&body["witnesses"]).iter().filter_map(text).collect(),
+        },
+        record: SourceRef {
+            id: format!("record:{}", record.seq),
+            revision: 1,
+        },
+        what: text(&body["summary"]),
+        spoke: items(&body["peer_updates"])
+            .iter()
+            .filter_map(|update| {
+                Some(Spoke {
+                    from: text(&update["agent_id"])?,
+                    toward: text(&update["peer_agent_id"])?,
+                    how: text(&update["note"])?,
+                })
+            })
+            .collect(),
+    }))
+}
+
 pub(crate) struct Due<'a> {
     pub step: Step,
     pub slot: &'a Slot,
@@ -55,7 +114,7 @@ impl Schedule {
         &self,
         seat: &dyn Commit,
         now: At,
-    ) -> Result<Option<Due<'_>>, WorkerError> {
+    ) -> Result<(Option<Due<'_>>, Option<Ended>), WorkerError> {
         let mut seen = 0;
         let mut done = BTreeSet::new();
         let mut through = BTreeMap::new();
@@ -115,6 +174,14 @@ impl Schedule {
                 }
             }
         }
+        let mut last = None;
+        for record in records.iter().rev() {
+            last = ended(record)?;
+            if last.is_some() {
+                break;
+            }
+        }
+        let ended = last;
         let mut skipped = BTreeSet::new();
         let mut pending = Vec::new();
         for s in &self.slots {
@@ -139,7 +206,7 @@ impl Schedule {
             }
         }
         let Some(&slot) = pending.first() else {
-            return Ok(None);
+            return Ok((None, ended));
         };
         let continuing = matches!(slot.phase, Phase::Beat | Phase::Views);
         let gap = if continuing {
@@ -158,11 +225,12 @@ impl Schedule {
             basis: vec![],
             seen: Some(seen),
         };
-        Ok(Some(Due {
+        let due = Due {
             step,
             slot,
             records,
             gap,
-        }))
+        };
+        Ok((Some(due), ended))
     }
 }

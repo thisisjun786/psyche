@@ -83,11 +83,17 @@ lines. [`psys-second-core`](../second-core/README.md) does it without Psyche Cor
    opening stays as it was. A saved session keeps its recorded tools.
 3. Pass `wrap`, or `alone` if there are no other tools, as `Parts::hands`, and
    `hands::classify` as `Parts::classify`.
+4. Take `read_only()` once. Give it to `hands::external_gate`, and its `kind` to
+   `Parts::classify_call`.
+5. Call `serve_programs` to let [programs](#programs) use external tools too.
 
 A lookup counts as a read. Every external call is outward, whatever the server
-says about it, so the gate asks as it does for an engine's action. `named` gives
-the tool behind a `call_tool`, for a host that lets the person allow a single one
-ahead of time. Children and `run_code` programs do not get external tools.
+says about it, so the gate asks as it does for an engine's action. Only the tools
+that you or the product list in `Server::read_only` count as reads. Those run
+without a question and in plan mode, so list only ones that change nothing.
+`named` gives the tool behind a `call_tool`, for a host that lets the person
+allow a single one ahead of time. Delegated children do not get external tools,
+allowed or not.
 
 ## Test
 
@@ -130,7 +136,7 @@ call gives the answer, since each request also carries the tool's definition.
 ```rust,ignore
 // A new session, after every other tool is in place.
 if code_mode::wanted(product_wants_it)? {
-    code_mode::offer(&mut opening, hands::worker_tool);
+    code_mode::offer(&mut opening, code_mode::program_tool);
 }
 // Every session, new or resumed.
 if code_mode::offered(&opening) {
@@ -141,9 +147,13 @@ if code_mode::offered(&opening) {
 `worker` is `psyche-worker`, or a program of your own that calls
 `code_mode::worker_entry()` first, as
 [the second core](../second-core/src/bin/harbour-worker.rs) does. The programs
-use the tools that `Parts::child_hands` binds and `Parts::child_tools` allows.
+use the tools that `Parts::child_hands` binds and `Parts::child_tools` allows, and
+external ones after `External::serve_programs`. That does not widen what a
+delegated child may use.
 `PSYCHE_CODE_MODE=on` or `off` is the person's switch and wins over the product.
 
 The gate judges each call of a program by itself. A call that needs an answer
-is refused there, and the model has to make it directly. See
+is refused there, and the model has to make it directly. An external tool runs in
+a program if the person allowed it ahead of time or if it is in
+`Server::read_only`. See
 [how a program runs](../runtime/LIVE.md#programs).

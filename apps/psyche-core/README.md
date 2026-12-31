@@ -258,8 +258,10 @@ The model finds these tools with `find_tools`, which starts or contacts the
 servers without a question. It uses them through `call_tool`, and Psyche asks
 before each call, also when coding work runs freely. For one command, allow a
 tool ahead with `--allow github__get_issue`. If a server is missing, the
-conversation goes on without it. Child sessions, plan mode and the T3 bridge do not
-call these tools. A saved conversation keeps the tools it opened with, so start a
+conversation goes on without it. Tools that change nothing can be listed, as in
+`"read_only": ["get_issue"]`. Psyche then runs them without a question and in plan
+mode. What a server says about its own tools is not taken for this. Child sessions
+and the T3 bridge do not call these tools. A saved conversation keeps the tools it opened with, so start a
 fresh one after adding the first server.
 
 ## First conversation with the live runtime
@@ -748,7 +750,10 @@ and `PSYCHE_CODE_MODE=off` always turns it off.
 
 A program gets no further permission. Each of its calls follows the rules above, and
 one that would ask you is refused, so the model has to make it directly. Plan mode
-still allows only reads.
+still allows only reads. A program can use the tools of
+[external servers](#external-tool-servers) that you allowed with `--allow` or listed
+in `read_only`. It can keep small values for the next program until the session
+closes, and `/forget` also removes those made from the forgotten message.
 
 ### Sign-ins from a conversation
 

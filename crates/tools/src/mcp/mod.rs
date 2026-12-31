@@ -4,7 +4,8 @@
 //! [`Servers`] connects on first use, so a server nobody asks for never starts.
 //! It decides nothing: the host's gate has allowed a call before
 //! [`Servers::call`] sends it, and it sends each allowed call once.
-use psys_types::{ActResult, Json, Tool};
+use psys_outlets::signature;
+use psys_types::{ActResult, Json, Tool, structured};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -24,12 +25,16 @@ pub use find::{CALL, FIND, called, discovery};
 /// Revisions with the `initialize` handshake. The first one is offered.
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 /// Between a server and its tool in a name the model uses. No built-in tool has it.
-const BETWEEN: &str = "__";
+const BETWEEN: &str = structured::BETWEEN;
 /// The longest tool name that every provider takes.
 const LONGEST: usize = 64;
 /// Starting can include a download by a package runner.
 const START: Duration = Duration::from_secs(60);
 const PAGES: usize = 100;
+/// Bytes of the arguments, and of the result, in a signature.
+const SIGNATURE: usize = 400;
+/// Bytes of what is wrong with a value, which can quote the value itself.
+const REASON: usize = 200;
 /// The host's own settings hold gateway keys and database addresses.
 const PRIVATE: [&str; 3] = ["PSYCHE_", "ICARUS_", "RIYA_"];
 
@@ -64,6 +69,9 @@ pub struct Server {
     pub eager: bool,
     /// How long one call may take.
     pub timeout: Duration,
+    /// Tools that the host knows to change nothing, in the server's spelling.
+    /// They count as reads. What the server says about its tools never does.
+    pub read_only: Vec<String>,
 }
 
 impl Server {
@@ -77,7 +85,14 @@ impl Server {
             link,
             eager: false,
             timeout: Self::TIMEOUT,
+            read_only: Vec::new(),
         }
+    }
+
+    /// The names the model sees for [`Self::read_only`].
+    pub fn reads(&self) -> impl Iterator<Item = String> + '_ {
+        let names = self.read_only.iter();
+        names.map(|tool| exposed(&self.name, tool))
     }
 
     fn check(&self) -> Result<(), String> {
@@ -124,6 +139,8 @@ impl Server {
 enum Failure {
     /// The server never took it, or refused it.
     Refused(String),
+    /// The server answered that it cannot carry the request out.
+    Answered { code: i64, text: String },
     /// It was sent, and nothing says what became of it.
     Lost(String),
     /// The server no longer knows this connection and did nothing.
@@ -133,7 +150,7 @@ enum Failure {
 impl Failure {
     fn text(self) -> String {
         match self {
-            Self::Refused(text) | Self::Lost(text) => text,
+            Self::Refused(text) | Self::Lost(text) | Self::Answered { text, .. } => text,
             Self::Expired => "the server ended the connection".into(),
         }
     }
@@ -143,7 +160,10 @@ impl Failure {
 fn result(mut response: Value) -> Result<Value, Failure> {
     if let Some(error) = response.get("error") {
         let text = error["message"].as_str().unwrap_or("the server failed");
-        return Err(Failure::Refused(text.into()));
+        return Err(Failure::Answered {
+            code: error["code"].as_i64().unwrap_or_default(),
+            text: text.into(),
+        });
     }
     Ok(response["result"].take())
 }
@@ -212,6 +232,8 @@ pub struct Listed {
     tool: String,
     pub about: String,
     schema: Value,
+    /// What the server declares about its structured results.
+    output: Option<Value>,
 }
 
 impl Listed {
@@ -231,7 +253,21 @@ impl Listed {
             tool: own.into(),
             about: about.unwrap_or_default().into(),
             schema,
+            output: tool.get("outputSchema").filter(|s| s.is_object()).cloned(),
         })
+    }
+
+    /// How to call the tool and what comes back, as a program would declare it.
+    fn signature(&self) -> String {
+        let returned = match &self.output {
+            Some(output) => signature::shape(output, SIGNATURE),
+            None => "unknown".into(),
+        };
+        format!("{}: {returned}", self.arguments())
+    }
+
+    fn arguments(&self) -> String {
+        signature::call(&self.name, &self.schema, SIGNATURE)
     }
 
     #[must_use]
@@ -511,18 +547,41 @@ impl Servers {
     /// Only a missing connection or an expired one is set up again, since the
     /// server did nothing then. Any other loss leaves the outcome unknown.
     pub async fn call(&self, name: &str, args: &str, flight: &Flight) -> ActResult {
-        let failed = |why: String| ActResult::Failed(why);
         let Ok(args @ Value::Object(_)) = serde_json::from_str::<Value>(args) else {
-            return failed("the arguments must be a JSON object".into());
+            return Fault {
+                code: "invalid_arguments",
+                effect_started: Some(false),
+                next_step: "Pass one JSON object that fits the tool's signature.",
+                ..Fault::default()
+            }
+            .failed("the arguments must be a JSON object");
         };
-        let unknown = || failed(format!("There is no tool {name}. Look it up with {FIND}."));
+        let unknown = || {
+            Fault {
+                code: "unknown_tool",
+                effect_started: Some(false),
+                next_step: "Look the name up with find_tools.",
+                ..Fault::default()
+            }
+            .failed(&format!("There is no tool {name}. Look it up with {FIND}."))
+        };
+        let unavailable = |why: &str| {
+            Fault {
+                code: "unavailable",
+                retryable: true,
+                effect_started: Some(false),
+                next_step: "The server did not take the call. Try once more, or go on without it.",
+                ..Fault::default()
+            }
+            .failed(why)
+        };
         let Some(slot) = self.of(name) else {
             return unknown();
         };
         for last in [false, true] {
             let open = match self.open(slot).await {
                 Ok(open) => open,
-                Err(why) => return failed(why),
+                Err(why) => return unavailable(&why),
             };
             let tools = open.tools();
             let Some(tool) = tools.iter().find(|tool| tool.name == name) else {
@@ -539,11 +598,17 @@ impl Servers {
                 return uncertain(&format!("{name} did not answer within {seconds} seconds"));
             };
             flight.set(None);
+            let reads = slot.server.read_only.contains(&tool.tool);
             match answer {
-                Ok(result) => return outcome(&result),
+                Ok(result) => return outcome(&result, tool, &args, reads),
                 Err(Failure::Expired) if !last => self.forget(&open).await,
                 Err(Failure::Lost(why)) => return uncertain(&why),
-                Err(failure) => return failed(failure.text()),
+                Err(Failure::Answered { code, text }) => {
+                    let refused = matches!(code, INVALID_PARAMS | NO_METHOD);
+                    let effect = (reads || refused).then_some(false);
+                    return Fault::of(tool, &args, effect, code == INVALID_PARAMS).failed(&text);
+                }
+                Err(failure) => return unavailable(&failure.text()),
             }
         }
         unreachable!("the second attempt returns")
@@ -587,8 +652,72 @@ fn uncertain(why: &str) -> ActResult {
     }
 }
 
-/// The text of a tool's result. Other content is named, not shown.
-fn outcome(result: &Value) -> ActResult {
+const NO_METHOD: i64 = -32601;
+const INVALID_PARAMS: i64 = -32602;
+
+/// Why a call failed and what to do next. The names are those a program sees.
+#[derive(Default, serde::Serialize)]
+struct Fault {
+    code: &'static str,
+    retryable: bool,
+    /// `None` if the server may have changed something first.
+    effect_started: Option<bool>,
+    next_step: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_signature: Option<String>,
+}
+
+impl Fault {
+    /// Of a call that the server answered with a failure. The arguments are
+    /// checked only now, so a schema that is wrong never holds up a call.
+    fn of(tool: &Listed, args: &Value, effect_started: Option<bool>, invalid: bool) -> Self {
+        if invalid || misfit(&tool.schema, args).is_some() {
+            return Self {
+                code: "invalid_arguments",
+                effect_started,
+                next_step: "Fix the arguments to fit expected_signature.",
+                expected_signature: Some(tool.arguments()),
+                ..Self::default()
+            };
+        }
+        Self {
+            code: "tool_failed",
+            effect_started,
+            next_step: if effect_started == Some(false) {
+                "Read the error and change the call."
+            } else {
+                "Read the error. Check what changed before you repeat the call."
+            },
+            ..Self::default()
+        }
+    }
+
+    fn failed(&self, text: &str) -> ActResult {
+        let details = serde_json::to_string(self).expect("plain fields");
+        ActResult::Failed(structured::with_details(text, &details))
+    }
+}
+
+/// Why a value does not fit a schema, in one line. `None` if it does, or if
+/// the schema itself cannot be used.
+fn misfit(schema: &Value, value: &Value) -> Option<String> {
+    let validator = jsonschema::validator_for(schema).ok()?;
+    let error = validator.validate(value).err()?;
+    let place = error.instance_path().to_string();
+    let mut text = error.to_string().replace(['\n', '\r'], " ");
+    if text.len() > REASON {
+        text.truncate(text.floor_char_boundary(REASON));
+        text.push('…');
+    }
+    if !place.is_empty() {
+        let _ = write!(text, " at {place}");
+    }
+    Some(text)
+}
+
+/// The text of a tool's result with its structured content. Other content is
+/// named, not shown.
+fn outcome(result: &Value, tool: &Listed, args: &Value, reads: bool) -> ActResult {
     let mut text = String::new();
     for block in result["content"].as_array().into_iter().flatten() {
         if !text.is_empty() {
@@ -606,13 +735,32 @@ fn outcome(result: &Value) -> ActResult {
             kind => format!("[{} not shown]", kind.unwrap_or("content")),
         });
     }
-    let structured = &result["structuredContent"];
-    if text.is_empty() && !structured.is_null() {
-        text = structured.to_string();
+    let data = &result["structuredContent"];
+    let failed = result["isError"] == true;
+    let mut room = crate::output::MAX_BYTES;
+    if data.is_null() {
+        text.truncate(text.floor_char_boundary(room));
+    } else {
+        // Servers repeat the data as text for older clients.
+        if serde_json::from_str::<Value>(&text).is_ok_and(|same| same == *data) {
+            text.clear();
+        }
+        let json = data.to_string();
+        if json.len() < room {
+            room -= json.len();
+            text.truncate(text.floor_char_boundary(room));
+            // What the tool did stands, whatever shape its answer has.
+            let declared = tool.output.as_ref().filter(|_| !failed);
+            let warning = declared.and_then(|schema| misfit(schema, data));
+            let warning = warning.map(|why| format!("not the declared shape: {why}"));
+            text = structured::with_data(&text, &json, warning.as_deref());
+        } else {
+            text.truncate(text.floor_char_boundary(room));
+            text.push_str("\n[The structured result is too large. Ask for a smaller part.]");
+        }
     }
-    text.truncate(text.floor_char_boundary(crate::output::MAX_BYTES));
-    if result["isError"] == true {
-        ActResult::Failed(text)
+    if failed {
+        Fault::of(tool, args, reads.then_some(false), false).failed(&text)
     } else {
         ActResult::Completed(text)
     }
@@ -684,16 +832,78 @@ mod tests {
             {"type":"resource","resource":{"uri":"a:b","text":"two"}},
             {"type":"resource_link","name":"log","uri":"file:///log"}
         ]});
+        let tool = |output: Value| {
+            let tool = json!({"name":"look","inputSchema":{"required":["pier"],
+                "properties":{"pier":{"type":"string"}}},"outputSchema":output});
+            Listed::read("pier", &tool).unwrap()
+        };
+        let north = json!({"pier":"north"});
+        let plain = tool(Value::Null);
+        let outcome = |result: &Value| super::outcome(result, &plain, &north, false);
         let ActResult::Completed(text) = outcome(&mixed) else {
             panic!("completed");
         };
         assert_eq!(text, "one\n[image not shown]\ntwo\n[log: file:///log]");
-        let structured = json!({"content":[],"structuredContent":{"depth":3}});
-        assert_eq!(
-            outcome(&structured),
-            ActResult::Completed(r#"{"depth":3}"#.into())
+        let parts = |result: &ActResult| {
+            let (ActResult::Completed(text) | ActResult::Failed(text)) = result else {
+                panic!("{result:?}")
+            };
+            let parts = structured::parts(text);
+            let own = |part: Option<&str>| part.map(str::to_owned);
+            let details = parts
+                .details
+                .map(|text| serde_json::from_str::<Value>(text).unwrap());
+            (
+                parts.text.to_owned(),
+                own(parts.data),
+                own(parts.warning),
+                details,
+            )
+        };
+        // Data stays beside a text that says something else, and stands alone
+        // where the server only repeats it.
+        for (content, kept) in [
+            (json!([]), ""),
+            (json!([{"type":"text","text":"{ \"depth\": 3 }"}]), ""),
+            (json!([{"type":"text","text":"Deep."}]), "Deep."),
+        ] {
+            let result = json!({"content":content,"structuredContent":{"depth":3}});
+            let data = Some(r#"{"depth":3}"#.to_owned());
+            assert_eq!(parts(&outcome(&result)), (kept.into(), data, None, None));
+        }
+        // An answer of another shape is still the answer.
+        let deep = tool(json!({"type":"object","properties":{"depth":{"type":"string"}}}));
+        let result = super::outcome(
+            &json!({"structuredContent":{"depth":3}}),
+            &deep,
+            &north,
+            false,
         );
+        assert!(matches!(result, ActResult::Completed(_)));
+        let (_, data, warning, _) = parts(&result);
+        assert_eq!(data.as_deref(), Some(r#"{"depth":3}"#));
+        let warning = warning.unwrap();
+        assert!(
+            warning.starts_with("not the declared shape: 3 is not") && warning.ends_with("/depth"),
+            "{warning}"
+        );
+
         let error = json!({"isError":true,"content":[{"type":"text","text":"no"}]});
-        assert_eq!(outcome(&error), ActResult::Failed("no".into()));
+        let (text, _, _, details) = parts(&outcome(&error));
+        let details = details.unwrap();
+        assert_eq!(
+            (text.as_str(), &details["code"]),
+            ("no", &json!("tool_failed"))
+        );
+        assert_eq!(details["effect_started"], Value::Null);
+        let read = super::outcome(&error, &plain, &north, true);
+        assert_eq!(parts(&read).3.unwrap()["effect_started"], false);
+        let wrong = super::outcome(&error, &plain, &json!({"peer":"north"}), false);
+        let details = parts(&wrong).3.unwrap();
+        assert_eq!(details["code"], "invalid_arguments");
+        assert_eq!(
+            details["expected_signature"],
+            "pier__look(a: {pier: string})"
+        );
     }
 }

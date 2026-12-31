@@ -366,7 +366,7 @@ fn rejects_invalid_schema_declarations() {
 fn reads_external_tool_servers_without_their_secrets() {
     let product = format!(
         "{PRODUCT}mcp_servers:
-  charts: {{command: npx, args: [-y, charts], env: [CHARTS_KEY], about: Sea charts, eager: true}}
+  charts: {{command: npx, args: [-y, charts], env: [CHARTS_KEY], about: Sea charts, eager: true, read_only: [depth]}}
   mail: {{url: 'https://mail.example/mcp', token_env: MAIL_TOKEN, timeout_seconds: 30}}
 "
     );
@@ -376,9 +376,11 @@ fn reads_external_tool_servers_without_their_secrets() {
     assert_eq!(charts.args, ["-y", "charts"]);
     assert_eq!(charts.env, ["CHARTS_KEY"]);
     assert!(charts.eager && charts.url.is_none());
+    assert_eq!(charts.read_only, ["depth"]);
     let mail = &contract.mcp_servers["mail"];
     assert_eq!(mail.token_env.as_deref(), Some("MAIL_TOKEN"));
     assert_eq!((mail.eager, mail.timeout_seconds), (false, Some(30)));
+    assert!(mail.read_only.is_empty());
 
     for declaration in [
         "Mail: {command: a}",
@@ -390,6 +392,7 @@ fn reads_external_tool_servers_without_their_secrets() {
         "mail: {command: a, timeout_seconds: 0}",
         "mail: {command: a, env: {KEY: a-secret-value}}",
         "mail: {command: a, grant: all}",
+        "mail: {command: a, read_only: [' ']}",
         "mail: {command: a}\n  mail: {command: b}",
     ] {
         let product = format!("{PRODUCT}mcp_servers:\n  {declaration}\n");

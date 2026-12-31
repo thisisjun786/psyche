@@ -15,6 +15,7 @@ pub mod events;
 mod journal;
 pub mod judgment;
 pub mod output;
+pub mod structured;
 pub use journal::*;
 mod history;
 pub use calls::*;

@@ -89,8 +89,8 @@ pub const GROUPS: &[(&str, &[Command])] = &[
                 command("/resume", "[ID]", "Open an earlier conversation", Idle),
                 &["/open"],
             ),
-            command("/model", "[NAME]", "Show or change the model", Always),
-            command("/effort", "[LEVEL]", "Show or change the effort", Always),
+            command("/model", "[NAME]", "Choose the model and effort", Always),
+            command("/effort", "[LEVEL]", "Choose how long it thinks", Always),
             command("/help", "", "Show every command and key", Always),
         ],
     ),
@@ -125,7 +125,7 @@ pub const GROUPS: &[(&str, &[Command])] = &[
         &[
             command("/plan", "[off]", "Only read and plan", Idle),
             command("/skills", "", "List the skills", Always),
-            command("/skill", "NAME", "Give the model a skill", Idle),
+            command("/skill", "[NAME]", "Give the model a skill", Idle),
             command("/map", "[ACTION]", "Show the design map", Always),
         ],
     ),
@@ -177,6 +177,12 @@ fn all() -> impl Iterator<Item = &'static Command> {
 
 pub fn find(name: &str) -> Option<&'static Command> {
     all().find(|c| c.name == name || c.also.contains(&name))
+}
+
+/// Whether the bare command opens a sheet to choose from.
+pub fn opens_sheet(name: &str) -> bool {
+    const SHEETS: [&str; 4] = ["/model", "/effort", "/resume", "/skill"];
+    SHEETS.contains(&name)
 }
 
 pub fn help() -> Vec<Entry> {

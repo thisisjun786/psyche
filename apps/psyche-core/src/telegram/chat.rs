@@ -872,6 +872,7 @@ impl Worker {
             | Event::Closed { .. }
             | Event::Replayed { .. }
             | Event::Debug { .. }
+            | Event::Models { .. }
             | Event::Placed { .. }
             | Event::ToolProgress { .. }
             // The progress message already names the `delegate` step.

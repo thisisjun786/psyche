@@ -300,14 +300,17 @@ impl Product {
     /// Whether this product's agent opened the conversation. Both presets
     /// share one owner. Without instructions only the tools tell them apart.
     pub fn opened(&self, opening: &psys_types::Opening) -> bool {
+        // A release may describe a tool in other words or add an argument.
+        // The first sentence says which shell it is.
+        fn shell(tools: &[Tool]) -> Option<&str> {
+            let shell = tools.iter().find(|tool| tool.name == "shell")?;
+            shell.about.split(". ").next()
+        }
         let workspace = crate::hands::Reach::Workspace.tools();
         self.introduced(&opening.fixed)
             || (self.coding
                 && !opening.fixed.contains("You are ")
-                && opening
-                    .tools
-                    .iter()
-                    .any(|tool| tool.name == "shell" && workspace.contains(tool)))
+                && shell(&opening.tools).is_some_and(|own| shell(&workspace) == Some(own)))
     }
 
     /// Whether the instructions name this product's agent.
@@ -766,6 +769,38 @@ mod tests {
             assert!(coding.introduced(&fixed(&coding)));
             assert!(!coding.introduced(&fixed(&talking)));
             assert!(!talking.introduced(&fixed(&coding)));
+        }
+    }
+
+    #[test]
+    fn a_coding_conversation_keeps_its_approvals_after_a_tool_changed() {
+        let product = Product::from(None, Preset::Coding).unwrap();
+        let key = psys_types::SessionKey {
+            owner: psys_types::Owner::new("a", "b", "c").unwrap(),
+            name: "old".into(),
+        };
+        let psys_types::Entry::Opened(mut opening) = crate::live::talks::opening(&key) else {
+            panic!("expected an opening");
+        };
+        opening.fixed = "Work on this.".into();
+        for (reach, own) in [
+            (hands::Reach::Workspace, true),
+            (hands::Reach::Confined, false),
+            (hands::Reach::Full, false),
+        ] {
+            opening.tools = reach.tools();
+            assert_eq!(product.opened(&opening), own, "{reach:?}");
+            // An older release described the same shell without this argument.
+            for tool in opening.tools.iter_mut().filter(|t| t.name == "shell") {
+                let mut schema: serde_json::Value = serde_json::from_str(&tool.schema.0).unwrap();
+                let properties = schema["properties"].as_object_mut().unwrap();
+                properties.remove("background").unwrap();
+                tool.schema = psys_types::Json(schema.to_string());
+                tool.about = tool
+                    .about
+                    .replace(" Input is empty, so pass flags that answer prompts.", "");
+            }
+            assert_eq!(product.opened(&opening), own, "{reach:?}");
         }
     }
 

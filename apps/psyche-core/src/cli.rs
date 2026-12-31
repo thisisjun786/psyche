@@ -46,6 +46,8 @@ Usage:
                                        Choose which accounts come first, or none
   psyche key set|check|delete NAME      Keep a provider key in the system keychain. set reads
                                        it from the terminal or stdin. Nothing shows it
+  psyche hub serve|token|revoke|status  Answer model calls of worker computers with the accounts
+                                       of this one. See psyche hub --help
   psyche models fetch                   Download the local models that search memory by meaning
   psyche start | stop | status          Run the database and report when it is ready
   psyche migrate                        Bring the database up to this version
@@ -60,8 +62,8 @@ Usage:
   psyche -h, --help                     Show this help, also after a command
   psyche -V, --version                  Show the version
 
-Give work to other computers (psyche hub --help tells more):
-  psyche hub serve|invite|nodes|assign|jobs|stop
+Give work to other computers (psyche fleet --help tells more):
+  psyche fleet serve|invite|nodes|assign|jobs|stop
                                        Attach computers and queue programs for them
   psyche worker join URL | psyche worker run
                                        Join a hub and work for it
@@ -77,6 +79,8 @@ PSYCHE_GATEWAY=claude-subscription, chatgpt-subscription, codex-subscription
 or antigravity-subscription (the official agy client) for a subscription signed in here.
 Signing in with a new ACCOUNT label adds it to the accounts Psyche remembers and
 switches between. PSYCHE_SUBSCRIPTIONS replaces that list while it is set.
+On a worker computer, PSYCHE_GATEWAY=hub sends model calls to the hub at ICARUS_BASE_URL
+with the token in ICARUS_API_KEY.
 
 Run and inspect a session:
   psyche run --model M --effort E --sessions DIR [--session NAME] TEXT
@@ -315,10 +319,10 @@ fn session_name(s: String) -> Result<String, &'static str> {
     Ok(s)
 }
 
-const COMMANDS: [&str; 27] = [
+const COMMANDS: [&str; 28] = [
     "chat", "run", "rpc", "t3", "telegram", "sessions", "resume", "fork", "cache", "login",
-    "logout", "accounts", "key", "models", "start", "stop", "status", "migrate", "backup",
-    "verify", "restore", "update", "rollback", "world", "doctor", "hub", "worker",
+    "logout", "accounts", "key", "hub", "models", "start", "stop", "status", "migrate", "backup",
+    "verify", "restore", "update", "rollback", "world", "doctor", "fleet", "worker",
 ];
 
 /// The help for a command line that asks for it. A person asks before anything
@@ -329,10 +333,13 @@ pub fn help(args: &[String]) -> Option<&'static str> {
     if command == "telegram" {
         return rest.iter().any(asks).then_some(crate::telegram::HELP);
     }
-    if command == "hub" || command == "worker" {
+    if command == "fleet" || command == "worker" {
         // What follows -- belongs to the program of a job.
         let mut own = rest.iter().take_while(|arg| *arg != "--");
         return (rest.is_empty() || own.any(asks)).then_some(crate::fleet::HELP);
+    }
+    if command == "hub" {
+        return rest.iter().any(asks).then_some(crate::hub::HELP);
     }
     let grouped = [
         "t3", "login", "logout", "accounts", "key", "models", "backup", "restore", "world",
@@ -994,6 +1001,8 @@ mod tests {
             assert_eq!(ask(&["key", "set", flag]), Some(HELP));
             let telegram = ask(&["telegram", "--allow-user", "5", flag]);
             assert_eq!(telegram, Some(crate::telegram::HELP));
+            let hub = ask(&["hub", "token", "--worker", "build", flag]);
+            assert_eq!(hub, Some(crate::hub::HELP));
         }
         for words in [
             &["run", "go"][..],

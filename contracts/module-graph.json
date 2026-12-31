@@ -106,6 +106,7 @@
       "additional_paths": [
         "crates/loop",
         "crates/model",
+        "crates/model-relay",
         "crates/permission",
         "crates/record",
         "crates/tools"

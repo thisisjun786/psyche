@@ -2,6 +2,7 @@
 pub mod catalog;
 pub mod code_mode;
 mod hands;
+mod idle;
 mod kept;
 pub mod mcp;
 pub mod output;

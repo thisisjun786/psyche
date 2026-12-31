@@ -170,8 +170,9 @@ out of it and a file over 64 KiB are skipped.
 The host records the name, layer, revision hash and body of each requested
 skill after the fixed instructions and tools. Only an explicit request loads
 a skill. Finish an interrupted turn before adding a
-skill or changing mode. Planning persists across restarts and blocks writes
-and delegation even with `--allow all`. Returning to default restores ordinary
+skill or changing mode. Planning persists across restarts and blocks writes,
+commands and `edit` children even with `--allow all`. A child that only reads
+can still help. Returning to default restores ordinary
 permission checks. Skills grant no permissions.
 
 A new `run` selects the product's goal workflow. A new `chat` or `rpc`
@@ -186,16 +187,16 @@ to be on a private network, such as a LAN or Tailscale.
 
 ```sh
 # On the first computer
-psyche hub serve --listen 192.168.1.10:7433
-psyche hub invite --name builder --label role=build   # prints a token
+psyche fleet serve --listen 192.168.1.10:7433
+psyche fleet invite --name builder --label role=build   # prints a token
 
 # On the build server. It asks for the token.
 psyche worker join https://192.168.1.10:7433
 psyche worker run
 
 # On the first computer again
-psyche hub assign --id build-1 --label role=build -- make all
-psyche hub jobs
+psyche fleet assign --id build-1 --label role=build -- make all
+psyche fleet jobs
 ```
 
 The worker connects to the hub and opens no port. The connection is encrypted, and
@@ -205,12 +206,13 @@ worker without the variables that start with `PSYCHE_`, `ICARUS_` or `RIYA_`.
 
 If a computer falls silent for 90 seconds, its job starts again on another
 one. Mark a program that acts outside, such as a deploy, with `--outward`. It then
-waits until you decide with `retry`, `abandon` or `ended`. `psyche hub stop` shows
-`stopping` until every process of the job is confirmed to be gone. `psyche hub --help` lists
+waits until you decide with `retry`, `abandon` or `ended`. `psyche fleet stop` shows
+`stopping` until every process of the job is confirmed to be gone. `psyche fleet --help` lists
 the other commands, including `rotate` and `revoke`.
 
-Conversations, memory and model calls stay on the computer where you started them.
-Agents cannot hand work to other computers yet. The [guide of the shared
+Conversations and memory stay on the computer where you started them. To let another
+computer use your model accounts, see [`psyche hub`](../../model-gateway/README.md#lend-accounts-to-worker-computers),
+which has tokens of its own. Agents cannot hand work to other computers yet. The [guide of the shared
 package](../../crates/fleet/README.md) explains the rules and their limits.
 
 ## Work from a design map
@@ -348,6 +350,10 @@ Keep `engines.postgres` with the sessions folder when moving or restoring
 it. A copied folder shares the same memory. Use only one copy.
 
 ### Model settings
+
+A worker computer without keys can use the accounts of another one. Run
+`psyche hub serve` there and set `PSYCHE_GATEWAY=hub` here. See
+[Lend accounts to worker computers](../../model-gateway/README.md#lend-accounts-to-worker-computers).
 
 To use a Claude subscription in place of a gateway address and key, set
 `PSYCHE_GATEWAY=claude-subscription`. See
@@ -808,6 +814,13 @@ Each result names the child's session. The model can pass that name as
 `resume` in a later `delegate` call, and the same child goes on with everything
 it has read. It keeps its folder, tools and model. A child that still works, or
 that belongs to another conversation, cannot be continued.
+
+The model can also let a child or a command work in the background and go on
+meanwhile. It reads such work with `task_output` and ends it with `task_stop`.
+Both need no approval. Starting it needs the same approval as any other
+delegation or command. A background command outlives the answer. It ends with a
+stop, in plan mode and with the session, also when Psyche is killed. A line
+tells you when it ends, and the model reads that with your next message.
 
 With `PSYCHE_APPROVALS=every`, approve the delegation in chat or use
 `--allow delegate` for one `run`. In `chat` and `rpc`, a child can then only

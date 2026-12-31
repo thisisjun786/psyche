@@ -135,6 +135,10 @@ pub struct Run {
     /// A child finished or a person refused after the current request was sent.
     unseen_outcome: bool,
     risk_questions: Vec<Act>,
+    /// Children that the model works alongside instead of waiting for.
+    pub background: Vec<u64>,
+    /// The model answered and nothing has happened since.
+    resting: bool,
 }
 
 impl Run {
@@ -175,6 +179,8 @@ impl Run {
             cuts: 0,
             unseen_outcome: false,
             risk_questions: vec![],
+            background: vec![],
+            resting: false,
         }
     }
 
@@ -216,6 +222,17 @@ impl Run {
         self.acts
             .iter()
             .any(|(_, m)| matches!(m, Mark::Waiting | Mark::Handed))
+    }
+
+    /// Whether the next request has to wait. A child in the background holds it
+    /// back only while the model has nothing left to say or cannot be reached.
+    fn held(&self) -> bool {
+        let idle = self.resting || self.failure_reported;
+        self.acts.iter().any(|(a, m)| match m {
+            Mark::Waiting => true,
+            Mark::Handed => idle || !self.background.contains(&a.id),
+            _ => false,
+        })
     }
 
     fn next_cut(&mut self) -> u64 {
@@ -301,6 +318,7 @@ impl Run {
             .or_else(|| self.pending(Delivery::Boundary));
         self.attempt += 1;
         self.failure_reported = false;
+        self.resting = false;
         self.retry = false;
         self.state = State::Preparing;
         vec![
@@ -350,7 +368,7 @@ impl Run {
         if !self.retry && self.reading.is_some() {
             return self.prepare();
         }
-        if self.retry || self.outstanding() {
+        if self.retry || self.held() {
             // A question may stay open for days. Nothing that was already said waits for its answer.
             if !self.retry && !self.failure_reported && !self.unread.is_empty() {
                 self.reading = self
@@ -365,6 +383,7 @@ impl Run {
     }
 
     fn arrived(&mut self) -> Vec<Do> {
+        self.resting = false;
         if self.state == State::Parked {
             self.settle()
         } else {
@@ -642,6 +661,7 @@ impl Run {
                 self.fails = 0;
                 self.turns += 1;
                 if self.first(Mark::Answered).is_some() || self.outstanding() {
+                    self.resting = !self.unseen_outcome;
                     self.settle()
                 } else if self.unseen_outcome || !self.unread.is_empty() {
                     if self.pending(Delivery::Boundary).is_none()
@@ -688,6 +708,13 @@ impl Run {
                 } else {
                     self.model_failed()
                 }
+            }
+            (State::Judging, Event::Background { id, rev })
+                if judged(id, rev).is_some_and(|(a, _)| a.kind == Kind::Child) =>
+            {
+                self.mark(id, Mark::Handed);
+                self.background.push(id);
+                self.settle_with(Do::Spawn(self.acts[id as usize].0))
             }
             (State::Judging, Event::Allowed { id, rev }) => match judged(id, rev) {
                 Some((a, _)) if a.kind == Kind::Child => {

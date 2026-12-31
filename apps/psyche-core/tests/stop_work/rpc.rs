@@ -109,6 +109,8 @@ impl Rpc {
                             | "permission_closed"
                             | "tool_started"
                             | "tool_ended"
+                            | "tool_progress"
+                            | "task_ended"
                             | "child_started"
                             | "child_activity"
                             | "child_ended"
@@ -124,6 +126,13 @@ impl Rpc {
         let accepted = self.until("accepted");
         assert_eq!(accepted["id"], 1);
         accepted["run"].clone()
+    }
+
+    /// Nothing in the process gets to clean up.
+    #[allow(dead_code)]
+    pub(crate) fn kill(mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
     }
 
     pub(crate) fn finish(mut self, code: i32) {

@@ -6,7 +6,7 @@ which job. Each **worker** opens the connection to the hub, takes one job at a
 time per slot and hands back results ([0011](../../docs/decisions/0011-one-hub-many-workers.md)).
 The crate depends on no other Psyche package, and any core can use it.
 [Psyche Core](../../apps/psyche-core/README.md#work-on-several-computers) offers it as
-`psyche hub` and `psyche worker`. The [second core](../second-core/tests/outpost.rs)
+`psyche fleet` and `psyche worker`. The [second core](../second-core/tests/outpost.rs)
 attaches a worker without Psyche Core.
 
 The network protocol is an alpha, as its path `/fleet/unstable-1/` says. Update the hub

@@ -4,7 +4,7 @@
 //! changed in between, so editing and testing in turns is never a repetition.
 //! The result is only a note. It stops no call and no run.
 use super::{Effect, FAILURES, Kind, Outcome, WorkGuards, effect};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// The longest cycle of rounds that is compared.
 const CYCLE: usize = 3;
@@ -29,6 +29,8 @@ pub(super) struct Round<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Repeat<'a> {
     Failure(&'a str),
+    /// Nothing worked while different calls met one underlying error.
+    SameError,
     /// This many steps, over and over.
     Cycle(usize),
 }
@@ -38,6 +40,9 @@ impl Repeat<'_> {
         match self {
             Self::Failure(tool) => format!(
                 "The {tool} tool failed {FAILURES} times with the same problem, and nothing changed in between. Unless you are waiting for something outside, find the cause and try a different approach."
+            ),
+            Self::SameError => format!(
+                "The last {FAILURES} attempts differed, but all failed with the same underlying error. Another variation will likely fail the same way. Unless you are waiting for something outside, fix the cause, use another strategy, or report the blocker."
             ),
             Self::Cycle(steps) => format!(
                 "The same {steps} steps ran {FAILURES} times with the same results. Unless you are waiting for something outside, use what they showed and try a different approach."
@@ -70,9 +75,37 @@ pub(super) fn find<'a>(
             return Some(Repeat::Failure(call.tool));
         }
     }
+    if same_error(rounds) {
+        return Some(Repeat::SameError);
+    }
     (2..=CYCLE)
         .find(|&steps| cycles(rounds, steps))
         .map(Repeat::Cycle)
+}
+
+/// Whether nothing worked in the last rounds and each of them met one error,
+/// whatever the calls were. Any success in between starts the count again.
+fn same_error(rounds: &[Round<'_>]) -> bool {
+    let Some(start) = rounds.len().checked_sub(FAILURES as usize) else {
+        return false;
+    };
+    let recent = &rounds[start..];
+    if recent.iter().any(|round| {
+        let stuck = |call: &Call<'_>| call.failed() && !call.waits();
+        !round.calls.iter().all(stuck)
+    }) {
+        return false;
+    }
+    let (last, earlier) = recent.split_last().expect("three rounds");
+    last.calls
+        .iter()
+        .map(|call| signature(call.text))
+        .any(|error| {
+            !error.is_empty()
+                && earlier
+                    .iter()
+                    .all(|round| round.calls.iter().any(|c| signature(c.text) == error))
+        })
 }
 
 /// Whether the last rounds are one sequence of `steps` rounds, three times over.
@@ -133,7 +166,7 @@ impl Call<'_> {
 
     /// `sleep 60; gh pr checks` waits on purpose.
     fn waits(&self) -> bool {
-        words(self.args).any(|word| word == "sleep")
+        self.tool == crate::live::tasks::OUTPUT || words(self.args).any(|word| word == "sleep")
     }
 }
 
@@ -152,15 +185,99 @@ fn alike(one: &str, other: &str) -> bool {
     one == other || 200 * shared >= ALIKE * (one.len() + other.len())
 }
 
+/// Words that mark the line of an output which names the problem.
+const ERRORS: &[&str] = &[
+    "error",
+    "fail",
+    "denied",
+    "not permitted",
+    "not found",
+    "no such",
+    "cannot",
+    "can't",
+    "could not",
+    "couldn't",
+    "unable to",
+    "refused",
+    "timed out",
+    "time limit",
+    "panicked",
+    "fatal",
+    "exception",
+    "invalid",
+    "unavailable",
+    "missing",
+];
+
+/// The lines that name the problem, without what differs between two runs of
+/// it: numbers, identifiers and paths of temporary files. Other paths stay,
+/// since missing one file is not the same problem as missing another.
+fn signature(text: &str) -> BTreeSet<String> {
+    let one = |line: &str| {
+        let words: Vec<_> = line.split_whitespace().map(stable).collect();
+        words.join(" ")
+    };
+    // The worker adds an exit status to every failed command.
+    let mut lines = tail(text).lines().filter(|line| {
+        let line = line.trim_start();
+        !line.is_empty() && !line.starts_with("[exit status:")
+    });
+    let named = |line: &&str| {
+        let line = line.to_lowercase();
+        ERRORS.iter().any(|word| line.contains(word))
+    };
+    let named: BTreeSet<_> = lines.clone().filter(named).map(one).collect();
+    if named.is_empty() {
+        // A crash often ends with words of its own.
+        return lines.next_back().map(one).into_iter().collect();
+    }
+    named
+}
+
+/// One word of an error without its volatile part.
+fn stable(word: &str) -> String {
+    const EDGES: &[char] = &['"', '\'', '`', '(', ')', '[', ']', ',', ':', ';', '.', '='];
+    let bare = word.trim_matches(EDGES);
+    if ["/tmp/", "/var/tmp/", "/private/tmp/", "/var/folders/"]
+        .iter()
+        .any(|root| word.contains(root))
+    {
+        return "<temp>".into();
+    }
+    // A hash or an address, never a word that happens to use only a to f.
+    let hex = bare.strip_prefix("0x").unwrap_or(bare);
+    if hex.len() >= 7
+        && hex.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+        && hex.bytes().any(|b| b.is_ascii_digit())
+    {
+        return "<id>".into();
+    }
+    let mut digit = false;
+    word.chars()
+        .filter_map(|c| {
+            let again = std::mem::replace(&mut digit, c.is_ascii_digit());
+            match (digit, again) {
+                (true, true) => None,
+                (true, false) => Some('0'),
+                _ => Some(c),
+            }
+        })
+        .collect()
+}
+
+fn tail(text: &str) -> &str {
+    let mut start = text.len().saturating_sub(TAIL);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    &text[start..]
+}
+
 /// Times, line numbers and addresses differ between two runs of one failure.
 fn same_problem(one: &str, other: &str) -> bool {
     fn folded(text: &str) -> impl Iterator<Item = char> {
-        let mut start = text.len().saturating_sub(TAIL);
-        while !text.is_char_boundary(start) {
-            start += 1;
-        }
         let mut digit = false;
-        text[start..].chars().filter_map(move |c| {
+        tail(text).chars().filter_map(move |c| {
             let again = std::mem::replace(&mut digit, c.is_ascii_digit());
             match (digit, again) {
                 (true, true) => None,
@@ -296,5 +413,94 @@ mod tests {
         assert_eq!(seen(&poll.repeat(3)), None);
         assert_eq!(seen(&[("read", "log", Done, "same"); 9]), None);
         assert_eq!(seen(&[("write", "x", Blocked, "no"); 9]), None);
+    }
+
+    const SANDBOX: &str = "sandbox initialization failed: Operation not permitted";
+
+    #[test]
+    fn different_commands_that_meet_one_error_are_noticed() {
+        let blocked = [
+            sh(r#"{"command":"cargo test"}"#, Failed, SANDBOX),
+            sh(
+                r#"{"command":"ls -la","timeout":5}"#,
+                Failed,
+                "2027-01-01T10:00:01Z pid 812 sandbox initialization failed: Operation not permitted\n[exit status: 1]",
+            ),
+            sh(
+                r#"{"command":"python3 x.py"}"#,
+                Failed,
+                "2027-01-01T10:02:44Z pid 9311 sandbox initialization failed: Operation not permitted\n[exit status: 71]",
+            ),
+            sh(
+                r#"{"command":"env true"}"#,
+                Failed,
+                "2027-01-02T01:00:09Z pid 4 sandbox initialization failed: Operation not permitted\n[exit status: 1]",
+            ),
+        ];
+        assert_eq!(seen(&blocked[1..3]), None);
+        assert_eq!(seen(&blocked[1..]), Some(Repeat::SameError));
+        // Another tool that meets the same wall counts too.
+        let mixed = [
+            sh("a", Failed, SANDBOX),
+            ("write", "b", Failed, SANDBOX),
+            sh("c", Failed, SANDBOX),
+        ];
+        assert_eq!(seen(&mixed), Some(Repeat::SameError));
+        // Temporary names and hashes differ between attempts.
+        let temp = [
+            sh("a", Failed, "error: cannot open '/tmp/tmp.aXb/x.sock'"),
+            sh("b", Failed, "error: cannot open '/tmp/tmp.Qrs/x.sock'"),
+            sh("c", Failed, "error: cannot open '/tmp/tmp.0zz/y.sock'"),
+        ];
+        assert_eq!(seen(&temp), Some(Repeat::SameError));
+    }
+
+    #[test]
+    fn a_crash_without_a_known_word_is_still_one_error() {
+        let calls = [
+            sh(
+                "a",
+                Failed,
+                "up in 7 ms\nSegmentation fault (core dumped)\n[exit status: 139]",
+            ),
+            sh(
+                "b",
+                Failed,
+                "up in 12 ms\nSegmentation fault (core dumped)\n[exit status: 139]",
+            ),
+            sh(
+                "c",
+                Failed,
+                "Segmentation fault (core dumped)\n[exit status: 139]",
+            ),
+        ];
+        assert_eq!(seen(&calls), Some(Repeat::SameError));
+    }
+
+    #[test]
+    fn progress_and_different_problems_start_the_count_again() {
+        let wall = |args| sh(args, Failed, SANDBOX);
+        // Any success at all, even a look at a file.
+        let looked = ("read", "a", Done, "text");
+        assert_eq!(seen(&[wall("a"), wall("b"), looked, wall("c")]), None);
+        // Searching for a file is not one problem.
+        let missing = [
+            sh("cat a", Failed, "cat: src/a.rs: No such file or directory"),
+            sh("cat b", Failed, "cat: src/b.rs: No such file or directory"),
+            sh("cat c", Failed, "cat: src/c.rs: No such file or directory"),
+        ];
+        assert_eq!(seen(&missing), None);
+        // One error of several is gone, so the work moves on.
+        let fewer = [
+            sh("a", Failed, "error: no field x\nerror: no field y"),
+            sh("b", Failed, "error: no field y"),
+            sh("c", Failed, "error: no field z"),
+        ];
+        assert_eq!(seen(&fewer), None);
+        // A failure that names no problem proves nothing.
+        assert_eq!(
+            seen(&["a", "b", "c"].map(|args| sh(args, Failed, "\n[exit status: 1]"))),
+            None
+        );
     }
 }

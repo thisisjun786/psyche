@@ -435,6 +435,69 @@ fn the_agent_and_its_children_know_where_the_edge_is() {
 }
 
 #[test]
+fn planning_delegates_research_and_blocks_every_change_in_the_child() {
+    let scene = Scene::new();
+    let task = |mode: Value| {
+        let mut task = json!({"name":"scout","task":"Look around"});
+        if mode.is_string() {
+            task["mode"] = mode;
+        }
+        task
+    };
+    let gateway = Gateway::new(vec![
+        call("editor", "delegate", task(json!("edit"))),
+        call("reader", "delegate", task(json!("read_only"))),
+        // The first child has only tools that read.
+        call("list", "ls", json!({"path":"src"})),
+        answer(),
+        // An omitted mode inherits the tools, but the gate holds the child.
+        call("heir", "delegate", task(json!(null))),
+        call("look", "read", json!({"path":"src/a.py"})),
+        call("save", "write", json!({"path":"b","content":"x"})),
+        shell("run", "touch b"),
+        call("nest", "delegate", task(json!("read_only"))),
+        answer(),
+        answer(),
+    ]);
+    let mut rpc = scene.rpc(&gateway);
+    rpc.send(json!({"type":"set_mode","id":50,"mode":"plan"}));
+    rpc.until("mode");
+    let (asked, ended) = turn(&mut rpc, false);
+    assert!(asked.is_empty(), "{asked:?}");
+    let ended: Vec<_> = (ended.iter())
+        .map(|(call, how)| (call.as_str(), how.as_str()))
+        .collect();
+    assert_eq!(
+        ended,
+        [("editor", "blocked"), ("reader", "done"), ("heir", "done")]
+    );
+    assert!(!scene.work.join("b").exists());
+
+    let requests = gateway.requests();
+    let tools: Vec<_> = (requests[2]["tools"].as_array().unwrap().iter())
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    for change in ["write", "edit", "shell", "delegate"] {
+        assert!(!tools.contains(&change), "{tools:?}");
+    }
+    let output = |request: usize, id: &str| {
+        let input = requests[request]["input"].as_array().unwrap();
+        let found = input
+            .iter()
+            .find(|item| item["type"] == "function_call_output" && item["call_id"] == id);
+        found.expect(id)["output"].to_string()
+    };
+    assert!(output(3, "list").contains("a.py"));
+    assert!(output(6, "look").contains("print(6 * 7)"));
+    for (request, id) in [(7, "save"), (8, "run")] {
+        let text = output(request, id);
+        assert!(text.contains("Blocked by policy."), "{id}: {text}");
+    }
+    let nested = output(9, "nest");
+    assert!(nested.contains("Not available now."), "{nested}");
+}
+
+#[test]
 fn a_run_pushes_and_refuses_a_wipe() {
     let scene = Scene::new();
     let gateway = Gateway::new(vec![

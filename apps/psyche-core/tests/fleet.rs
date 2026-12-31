@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `psyche hub` and `psyche worker` as separate programs, each with a home of
+//! `psyche fleet` and `psyche worker` as separate programs, each with a home of
 //! its own as on separate computers.
 use serde_json::Value;
 use std::{
@@ -63,7 +63,11 @@ struct Site {
 
 impl Site {
     fn hub(&self, args: &[&str]) -> String {
-        done(psyche(&self.root.path().join("hub")).arg("hub").args(args))
+        done(
+            psyche(&self.root.path().join("hub"))
+                .arg("fleet")
+                .args(args),
+        )
     }
 
     fn job(&self, id: &str) -> Value {
@@ -104,7 +108,7 @@ fn two_computers_join_a_hub_work_for_it_and_stop() {
         root: tempfile::tempdir().unwrap(),
     };
     let home = site.root.path().join("hub");
-    let serve = ["hub", "serve", "--no-local", "--listen", "127.0.0.1:0"];
+    let serve = ["fleet", "serve", "--no-local", "--listen", "127.0.0.1:0"];
     let hub = Running::start(psyche(&home).args(serve));
     let address = hub.1.strip_prefix("listening on ").unwrap();
     let address = format!("https://{address}");
@@ -161,10 +165,10 @@ fn one_computer_needs_no_setup() {
     // The job waits in the file until the hub starts.
     let id = site.hub(&["assign", "--", "echo", "alone"]);
     let home = site.root.path().join("hub");
-    let hub = Running::start(psyche(&home).args(["hub", "serve", "--listen", "127.0.0.1:0"]));
+    let hub = Running::start(psyche(&home).args(["fleet", "serve", "--listen", "127.0.0.1:0"]));
     let job = site.wait_for(id.trim(), "succeeded");
     assert_eq!(job["result"]["stdout"], "alone\n");
-    let second = psyche(&home).args(["hub", "serve"]).output().unwrap();
+    let second = psyche(&home).args(["fleet", "serve"]).output().unwrap();
     assert!(!second.status.success());
     hub.end();
 }
@@ -173,12 +177,12 @@ fn one_computer_needs_no_setup() {
 fn a_wrong_command_changes_nothing() {
     let root = tempfile::tempdir().unwrap();
     for (args, code) in [
-        (&["hub", "fly"][..], 2),
-        (&["hub", "assign", "--outward"], 2),
-        (&["hub", "invite", "--minutes", "none"], 2),
-        (&["hub", "invite", "extra"], 2),
-        (&["hub", "revoke", "nobody"], 1),
-        (&["hub", "stop", "nothing"], 1),
+        (&["fleet", "fly"][..], 2),
+        (&["fleet", "assign", "--outward"], 2),
+        (&["fleet", "invite", "--minutes", "none"], 2),
+        (&["fleet", "invite", "extra"], 2),
+        (&["fleet", "revoke", "nobody"], 1),
+        (&["fleet", "stop", "nothing"], 1),
         (&["worker", "join", "ftp://hub"], 2),
         (&["worker", "run"], 3),
     ] {

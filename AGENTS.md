@@ -30,6 +30,7 @@ Korean is allowed only in human-facing maps and decision records under `.design-
 | Umbrella package `psyche-system`: core slot and all engines in one dependency | `crates/psyche-system/` |
 | Runtime orchestration, compaction and child sessions (Icarus) | `crates/runtime/`, `crates/loop/`, `crates/outlets/`, `crates/types/` |
 | Session journal, permissions, model calls, tools | `crates/record/`, `crates/permission/`, `crates/model/`, `crates/tools/` |
+| Model calls of worker computers through the hub (RIYA) | `crates/model-relay/`, `crates/model/src/relay.rs` |
 | Agent instructions and behavior plugs (Pieria) | `crates/behavior/` |
 | Memory, recall, embeddings and PG recall store (Moirai) | `crates/cognition/` (`crates/cognition/src/mind/`, `crates/cognition/src/moirai/`), `crates/recall-pg/`, `crates/embed/` |
 | World simulation and daily life (Cradle) | `crates/world/` (`crates/world/src/life/`, `crates/world/src/draw/`) |
@@ -52,7 +53,7 @@ During local iteration, stay fast with crate-scoped builds instead of rebuilding
 - Type-check a single crate: `cargo check -p <crate>`
 - Run unit tests for one crate: `cargo nextest run -p <crate>` (or `cargo test -p <crate>`)
 - Cache compilations locally when installed: `RUSTC_WRAPPER=sccache`
-- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 25 workspace crates and doctests.
+- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 26 workspace crates and doctests.
 
 See [current gaps](docs/development/not-running-yet.md) for builds and checks that do not run yet.
 

@@ -239,7 +239,7 @@ fn open_items_stand_once_beside_every_summary_until_they_are_done() {
     // Each command is a new process, so the list also survives a restart.
     let run = |words: &str| {
         let output = command(root.path(), &gateway)
-            .env("PSYCHE_CONTEXT_WINDOW", "24000")
+            .env("PSYCHE_CONTEXT_WINDOW", "25000")
             .args(["run", "--session", "work", "--model", "fixture", words])
             .output()
             .unwrap();

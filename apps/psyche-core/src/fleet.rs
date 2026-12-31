@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `psyche hub` and `psyche worker`: attach other computers and give them work.
+//! `psyche fleet` and `psyche worker`: attach other computers and give them work.
 //!
 //! Commands of the owner write to the hub's file directly, so they work whether
 //! or not the hub is serving. Nothing here runs unless somebody asks for it.
@@ -33,27 +33,27 @@ use tokio::{
 pub const HELP: &str = "\
 Give work to other computers
 Usage:
-  psyche hub serve [--listen ADDRESS] [--slots N] [--no-local]
+  psyche fleet serve [--listen ADDRESS] [--slots N] [--no-local]
                                 Answer workers and work on this computer too
-  psyche hub invite [--name NAME] [--label KEY=VALUE]... [--minutes N]
+  psyche fleet invite [--name NAME] [--label KEY=VALUE]... [--minutes N]
                                 Print a token that lets one computer join
-  psyche hub nodes [--jsonl]    List the computers
-  psyche hub drain|resume NODE  Give it nothing new, or give it work again
-  psyche hub disable|enable NODE
+  psyche fleet nodes [--jsonl]    List the computers
+  psyche fleet drain|resume NODE  Give it nothing new, or give it work again
+  psyche fleet disable|enable NODE
                                 The same, for as long as you want
-  psyche hub rotate NODE        Ask it to make a new key
-  psyche hub revoke NODE        Refuse it from now on and move its jobs
-  psyche hub label NODE [KEY=VALUE]...
+  psyche fleet rotate NODE        Ask it to make a new key
+  psyche fleet revoke NODE        Refuse it from now on and move its jobs
+  psyche fleet label NODE [KEY=VALUE]...
                                 Replace its labels
-  psyche hub assign [--id ID] [--node NODE] [--label KEY=VALUE]... [--dir DIR]
+  psyche fleet assign [--id ID] [--node NODE] [--label KEY=VALUE]... [--dir DIR]
                     [--outward] -- PROGRAM [ARGUMENT]...
                                 Queue a program for one fitting computer
-  psyche hub jobs [--all] [--jsonl]
+  psyche fleet jobs [--all] [--jsonl]
                                 List open jobs, or all of them
-  psyche hub job ID             Show one job as JSON
-  psyche hub stop ID            End it. It shows as stopping until every
+  psyche fleet job ID             Show one job as JSON
+  psyche fleet stop ID            End it. It shows as stopping until every
                                 process of it is gone
-  psyche hub retry|ended|abandon|forget ID
+  psyche fleet retry|ended|abandon|forget ID
                                 Settle a job that needs a decision
   psyche worker join URL [--name NAME]
                                 Join a hub. Reads the token from the terminal or
@@ -74,7 +74,7 @@ gives up, and ended says that nothing of it is left on any computer.
 ";
 
 const LISTEN: &str = "127.0.0.1:7433";
-const USAGE: &str = "unknown or incomplete command; see psyche hub --help";
+const USAGE: &str = "unknown or incomplete command; see psyche fleet --help";
 
 fn usage(cause: impl Into<String>) -> Failure {
     Failure::new(Exit::Usage, cause)
@@ -194,8 +194,8 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
         match (side.as_str(), action.as_str()) {
             ("worker", "join") => attach(words, out).await,
             ("worker", "run") => labour(words, out).await,
-            ("hub", "serve") => host(words, out).await,
-            ("hub", action) => own(action, words, out).await,
+            ("fleet", "serve") => host(words, out).await,
+            ("fleet", action) => own(action, words, out).await,
             _ => Err(usage(USAGE)),
         }
     });
@@ -237,7 +237,7 @@ async fn node(hub: &Hub, name: &str) -> Result<String, Failure> {
         (Some(node), None) => Ok(node.id.clone()),
         (None, _) => Err(failed(format!("no computer is called {name}"))),
         _ => Err(failed(format!(
-            "several computers are called {name}; use an ID from psyche hub nodes"
+            "several computers are called {name}; use an ID from psyche fleet nodes"
         ))),
     }
 }
@@ -437,7 +437,7 @@ async fn host(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
         .append(true)
         .open(folder.join("hub.lock"))?;
     lock.try_lock()
-        .map_err(|_| failed("another psyche hub serve is running"))?;
+        .map_err(|_| failed("another psyche fleet serve is running"))?;
     let hub = Arc::new(hub(&folder)?);
     let certificate = certificate(&folder)?;
     let mut quit = asked_to_quit()?;

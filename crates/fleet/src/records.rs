@@ -411,7 +411,7 @@ pub struct Offer {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Orders {
     pub offers: Vec<Offer>,
-    /// End these runs and confirm it.
+    /// End these runs and confirm it, also if they never arrived.
     pub stops: Vec<(String, u64)>,
     /// Make a new key.
     pub rotate: bool,

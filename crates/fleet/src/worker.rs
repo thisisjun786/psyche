@@ -368,6 +368,24 @@ impl Worker {
                     for run in &orders.stops {
                         if let Some(stop) = running.get(run) {
                             stop.send_replace(true);
+                            continue;
+                        }
+                        // Unknown here too, so its offer got lost with an
+                        // earlier poll. The hub makes no new one for a
+                        // stopping job. Write it down and report its end.
+                        let offer = Offer {
+                            job: run.0.clone(),
+                            epoch: run.1,
+                            payload: Value::Null,
+                        };
+                        if matches!(self.shared.spool.take(&offer), Ok(true)) {
+                            running.insert(run.clone(), watch::channel(true).0);
+                            let (shared, run) = (self.shared.clone(), run.clone());
+                            runs.spawn(async move {
+                                let exit = Exit::note("it never arrived");
+                                finish(&shared, &run, Ended::Terminated(exit)).await;
+                                run
+                            });
                         }
                     }
                     for offer in orders.offers {

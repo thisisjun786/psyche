@@ -469,21 +469,26 @@ async fn a_result_does_not_close_a_stop_while_an_earlier_holder_may_be_at_work()
 }
 
 #[tokio::test]
-async fn a_stop_ends_when_the_offer_never_arrived() {
+async fn a_stop_asks_about_a_run_that_the_worker_did_not_name() {
     let bench = Bench::new();
     let (a, b) = (bench.machine(&[]).await, bench.machine(&[]).await);
     bench.hub.assign(job("build")).await.unwrap();
     // The answers to both machines got lost.
-    bench.take(&a).await;
+    let old = bench.take(&a).await;
     bench.lapse();
     let new = bench.take(&b).await;
     bench.hub.stop("build").await.unwrap();
     // One that names the run did get it.
     bench.poll(&b, &[("build", new)], 0).await.unwrap();
-    bench.poll(&a, &[], 0).await.unwrap();
-    assert_eq!(bench.shown("build").await, Shown::Stopping);
-    let orders = bench.poll(&b, &[], 1).await.unwrap();
-    assert!(orders.is_empty(), "{orders:?}");
+    // Silence about it proves nothing, since an old poll can come late.
+    for (machine, epoch) in [(&a, old), (&b, new)] {
+        let orders = bench.poll(machine, &[], 1).await.unwrap();
+        assert!(orders.offers.is_empty());
+        assert_eq!(orders.stops, [("build".to_owned(), epoch)]);
+        assert_eq!(bench.shown("build").await, Shown::Stopping);
+        let ack = bench.report(machine, "build", epoch, 1, ended()).await;
+        ack.unwrap();
+    }
     assert_eq!(bench.shown("build").await, Shown::Stopped);
 }
 

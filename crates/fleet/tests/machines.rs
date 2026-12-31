@@ -767,3 +767,37 @@ fn the_hubs_certificate_stays_the_same_and_private() {
     assert_eq!(mode & 0o777, 0o600);
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_ends_when_the_offer_never_arrived() {
+    let site = Site::new().await;
+    let spool = Spool::open(&site.dir.path().join("box")).unwrap();
+    let token = site.token().await;
+    let hub = format!("https://{}", site.address);
+    let link = Arc::new(HttpLink::new(&hub, token.pin.as_ref()).unwrap());
+    let who = join(&spool, &*link, &hub, &token, "box").await.unwrap();
+    site.run("build", "true", None).await;
+    // The hub handed it out, and the answer got lost.
+    let by = Proof {
+        node: who.node,
+        key: who.key.digest(),
+    };
+    let poll = Poll {
+        held: Vec::new(),
+        room: 1,
+        wait: 0,
+    };
+    let first = true;
+    let claim = Command::Poll { by, poll, first };
+    site.hub.command(claim).await.unwrap();
+    site.hub.stop("build").await.unwrap();
+    assert_eq!(site.shown("build").await, Shown::Stopping);
+
+    let (quit, asked) = watch::channel(false);
+    let runner = Arc::new(Processes::default());
+    let worker = Worker::new(spool, link, runner, 1, pace());
+    let work = tokio::spawn(worker.work(asked));
+    site.wait_for("build", Shown::Stopped).await;
+    quit.send_replace(true);
+    assert_eq!(work.await.unwrap(), Ok(Quit::Asked));
+}

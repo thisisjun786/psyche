@@ -671,9 +671,7 @@ impl Desk<'_> {
                 self.save(&job).await?;
             }
             if job.stop_at.is_some() {
-                if first {
-                    self.never_arrived(&mut job, &node.id, poll).await?;
-                }
+                orders.stops.extend(unnamed(&job, &node.id, poll));
                 continue;
             }
             if room == 0 {
@@ -692,37 +690,6 @@ impl Desk<'_> {
             }
         }
         Ok(Reply::Orders(orders))
-    }
-
-    /// A worker writes a run down before it starts it. One that asks again and
-    /// does not name a run never got it, so nothing of it is left to stop.
-    async fn never_arrived(&mut self, job: &mut Job, node: &str, poll: &Poll) -> Result<(), Error> {
-        let named = |epoch| {
-            let mut held = poll.held.iter();
-            held.any(|held| held.job == job.work.id && held.epoch == epoch)
-        };
-        let lost: Vec<u64> = job
-            .loose()
-            .filter(|(epoch, run)| run.node == node && run.reports == 0 && !named(*epoch))
-            .map(|(epoch, _)| epoch)
-            .filter(|epoch| job.acts.values().all(|act| act.epoch != *epoch))
-            .collect();
-        if lost.is_empty() {
-            return Ok(());
-        }
-        for epoch in lost {
-            if let Some(run) = job.runs.get_mut(&epoch) {
-                run.ended = true;
-            }
-            if epoch == job.epoch {
-                job.phase = Phase::Unknown;
-            }
-            let (node, exit) = (node.to_owned(), Exit::note("it never arrived"));
-            self.note(job, epoch, Event::RunEnded { node, exit })
-                .await?;
-        }
-        self.stopped(job).await?;
-        self.save(job).await
     }
 
     fn unheard(&self, job: &Job, node: &str, poll: &Poll, first: bool) -> bool {
@@ -898,6 +865,21 @@ impl Desk<'_> {
 
 fn holder(job: &Job) -> Option<&str> {
     job.runs.get(&job.epoch).map(|run| run.node.as_str())
+}
+
+/// Runs of a stopping job that the worker did not name. The offer may never have
+/// arrived, but this poll may also be an old one that comes late. So the worker
+/// is asked, and only its own report ends the run.
+fn unnamed(job: &Job, node: &str, poll: &Poll) -> Vec<(String, u64)> {
+    let named = |epoch| {
+        let mut held = poll.held.iter();
+        held.any(|held| held.job == job.work.id && held.epoch == epoch)
+    };
+    job.loose()
+        .filter(|(epoch, run)| run.node == node && run.reports == 0 && !named(*epoch))
+        .filter(|(epoch, _)| job.acts.values().all(|act| act.epoch != *epoch))
+        .map(|(epoch, _)| (job.work.id.clone(), epoch))
+        .collect()
 }
 
 /// Whether this run may still speak for the job: it has the latest number, it

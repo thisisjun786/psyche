@@ -240,4 +240,24 @@ one is `Unknown`. The record stores the full text and shows the model at most
 48 KiB of one result, the end for `shell` or an interrupted call and the start
 for others, with the number of omitted bytes. See `psys_types::output`.
 
+## Programs
+
+`code_mode::CodeMode` runs a model's JavaScript in `psyche-worker --code-mode`,
+one process for each program, with [QuickJS](https://github.com/quickjs-ng/quickjs)
+inside. The program can compute and propose tool calls over a pipe, which the
+runtime [judges and runs](../runtime/LIVE.md#programs). It has no files, network,
+processes, modules or timers. The process starts without environment variables
+and cannot open a file or start a program.
+
+| Limit | Value |
+| --- | --- |
+| Source | 64 KiB |
+| Computing, without the time tools take | 30 seconds |
+| Memory of the program | 128 MiB |
+| Text it prints and returns | 64 KiB, then cut with a notice |
+
+An endless loop ends at the time limit. The host kills and reaps the process when
+the program ends, stops or fails. A program of your own can serve as the worker if
+it calls `code_mode::worker_entry()` first.
+
 Run `cargo test --locked -p psys-tools` from the workspace root.

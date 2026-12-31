@@ -49,7 +49,7 @@ pub fn workspace_tools() -> Vec<psys_types::Tool> {
 /// the session's own background work counts as a read, so plan mode allows it.
 #[must_use]
 pub fn classify(name: &str) -> Kind {
-    if name == "delegate" {
+    if name == "delegate" || name == psys_runtime::CODE_TOOL {
         Kind::Child
     } else if catalog::is_read(name)
         || matches!(
@@ -163,12 +163,14 @@ impl Rules for Policy {
     }
 
     fn may(&self, key: &SessionKey, call: &Call, said_yes: bool) -> Option<bool> {
+        // A program can only propose calls, and each one comes here by itself.
+        let program = call.tool == psys_runtime::CODE_TOOL;
         if self
             .tools
             .as_ref()
             .is_some_and(|tools| !tools.contains(&call.tool))
             || call.act.kind != classify(&call.tool)
-            || (self.plan.on() && call.act.kind != Kind::Read && !only_looks(call))
+            || (self.plan.on() && call.act.kind != Kind::Read && !program && !only_looks(call))
         {
             return Some(false);
         }
@@ -186,7 +188,7 @@ impl Rules for Policy {
             Some(_) => self.stays(call),
             None => call.act.kind == Kind::Read,
         };
-        (free || said_yes).then_some(true)
+        (free || program || said_yes).then_some(true)
     }
 }
 

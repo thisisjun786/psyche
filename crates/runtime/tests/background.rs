@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Commands and children that go on beside the conversation.
+#[expect(dead_code)]
 mod common;
 #[path = "background/delegates.rs"]
 mod delegates;

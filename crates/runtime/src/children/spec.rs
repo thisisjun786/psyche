@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a parent asks of one worker. A spec only narrows the parent's grant.
 //! It never names authority the parent does not already hold.
+use super::script::CODE_TOOL;
 use psys_types::{ChildGrant, Format, Json, Kind, Opening, Tool};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path};
@@ -194,9 +195,9 @@ impl WorkerSpec {
         }
         let mut grant = parent.clone();
         grant.folder = folder.to_str()?.into();
-        grant
-            .tools
-            .retain(|t| t != NAME && tools.iter().any(|tool| tool.name == *t) && eligible(t));
+        grant.tools.retain(|t| {
+            t != NAME && t != CODE_TOOL && tools.iter().any(|tool| tool.name == *t) && eligible(t)
+        });
         if self.mode == Some(WorkerMode::ReadOnly) {
             grant.tools.retain(|t| classify(t) == Kind::Read);
         }

@@ -2,6 +2,7 @@
 //! Plan mode and skills that the person switches inside an open conversation.
 //! Both arrive as host notes at the end of the journal, so the recorded
 //! opening keeps its bytes. Neither can grant a permission.
+use crate::lines::door_skills;
 use crate::protocol::{MapAction, SkillView, WorkMode};
 use psys_kit::hands::PlanMode;
 use psys_method::{Asset, DOORS, Layer, Library, Package, Publisher};
@@ -82,22 +83,23 @@ impl Workflow {
     }
 
     /// Pin the skill the person named and give its body to the model once.
-    /// `devkit/bug-fix` opens one playbook of a skill that carries some.
+    /// `devkit/bug-fix` opens one playbook of a skill that carries some, and
+    /// `fwsw` is the door `fw` together with the skill that its ending adds.
     ///
     /// The doors that only look also turn on plan mode, whichever layer their
     /// text comes from. Only the bundled `fg` ends it: a project's page must
     /// not lift a restriction.
     pub async fn use_skill(&self, live: &Live, name: &str) -> Result<Added, Error> {
         const UNKNOWN: Error = Error::Invalid("Unknown skill. Use /skills to list them.");
-        let (base, playbook) = match name.split_once('/') {
-            Some((base, playbook)) => (base, Some(playbook)),
-            None => (name, None),
+        let library = library(&self.folder).0;
+        let find = |name: &str| library.on_request(DOMAIN, name).map_err(|_| UNKNOWN);
+        let door = door_skills(name);
+        let (base, playbook) = match (door, name.split_once('/')) {
+            (Some((door, _)), _) => (door, None),
+            (None, Some((base, playbook))) => (base, Some(playbook)),
+            (None, None) => (name, None),
         };
-        let skill = library(&self.folder)
-            .0
-            .on_request(DOMAIN, base)
-            .map_err(|_| UNKNOWN)?;
-        let mut name = skill.summary().name.clone();
+        let skill = find(base)?;
         let mut text = skill.instructions();
         if let Some(playbook) = playbook {
             let page = skill
@@ -107,23 +109,31 @@ impl Workflow {
                 .ok_or(UNKNOWN)?;
             let head = text.lines().next().unwrap_or_default();
             text = format!("{head}\nPlaybook {playbook}\n\n{page}");
-            name = format!("{name}/{playbook}");
         }
         let bundled = skill.layer() == Layer::Official;
-        if bundled {
+        let (mut any_bundled, mut project) = (bundled, !bundled);
+        // One note holds both pages, so the model never has half of them.
+        if let Some((_, Some(modifier))) = door {
+            let modifier = find(modifier)?;
+            text = format!("{text}\n\n{}", modifier.instructions());
+            let official = modifier.layer() == Layer::Official;
+            any_bundled |= official;
+            project |= !official;
+        }
+        if any_bundled {
             text.push_str(HERE);
         }
         add(live, "skill", text).await?;
-        let mode = match name.as_str() {
-            "fw" | "fu" => WorkMode::Plan,
-            "fg" if bundled => WorkMode::Default,
+        let mode = match door {
+            Some(("fw" | "fu" | "fc", _)) => WorkMode::Plan,
+            Some(("fg", _)) if bundled => WorkMode::Default,
             _ => self.mode(),
         };
         let changed = mode != self.mode();
         self.set_mode(live, mode).await?;
         Ok(Added {
-            name,
-            project: !bundled,
+            name: name.into(),
+            project,
             mode: changed.then_some(mode),
         })
     }

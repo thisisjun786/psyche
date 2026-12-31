@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::driver::Driver;
 use super::*;
+use crate::children::script::{self, CODE_TOOL};
 pub(super) use crate::children::spec::NAME;
 use crate::children::{Children, WorkerSpec, receipt};
 use psys_loop::Event as Input;
@@ -13,6 +14,11 @@ pub type ChildHands =
 /// What the product wants to have back when this child ends. The parent's key and the approved call come in.
 pub type ChildCarry = dyn Fn(&SessionKey, &Call) -> Option<Json> + Send + Sync;
 
+/// Whether a call to this tool runs in a session of its own.
+pub(super) fn opens_session(tool: &str) -> bool {
+    tool == NAME || tool == CODE_TOOL
+}
+
 /// What an approved delegation may start.
 pub(super) struct Offer {
     pub grant: ChildGrant,
@@ -24,17 +30,13 @@ pub(super) struct Offer {
 pub(super) const UNAVAILABLE: &str = "Not available now.";
 
 /// A fresh session of the parent's owner. The name only helps a reader.
-pub(super) fn key(spec: &WorkerSpec, parent: &SessionKey) -> Result<SessionKey, Error> {
+pub(super) fn key(name: &str, parent: &SessionKey) -> Result<SessionKey, Error> {
     use std::io::Read;
     let mut nonce = [0; 16];
     std::fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(&mut nonce))
         .map_err(|_| Error::Invalid("cannot allocate child identity"))?;
-    let label: String = spec
-        .name
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .collect();
+    let label: String = name.chars().filter(char::is_ascii_alphanumeric).collect();
     Ok(SessionKey {
         owner: parent.owner.clone(),
         name: format!("child-{label}-{:032x}", u128::from_be_bytes(nonce)),
@@ -70,6 +72,13 @@ impl Driver {
 
     /// What this call may start, or what to tell the model instead.
     pub(super) fn child_offer(&self, call: &Call, opening: &Opening) -> Result<Offer, String> {
+        if call.tool == CODE_TOOL {
+            let grant = self.script_grant(call, opening).ok_or(UNAVAILABLE)?;
+            return Ok(Offer {
+                grant,
+                resumed: None,
+            });
+        }
         // A pending approval cannot authorize a different task after erasure.
         if opening.parent.is_some()
             || call.tool != NAME
@@ -181,12 +190,18 @@ impl Driver {
     ) -> Result<(), Error> {
         let act = allowed.call().act;
         let (call_id, call) = self.call(act)?;
-        let task = WorkerSpec::parse(&call.args).ok_or(Error::Invalid("missing child task"))?;
+        let (name, background) = if call.tool == CODE_TOOL {
+            script::parse(&call.args).map_err(|_| Error::Invalid("missing program"))?;
+            (CODE_TOOL.into(), false)
+        } else {
+            let task = WorkerSpec::parse(&call.args).ok_or(Error::Invalid("missing child task"))?;
+            (task.name, task.background == Some(true))
+        };
         let start = ChildStarted {
             call_id,
             child: match offer.resumed {
                 Some(child) => child,
-                None => key(&task, self.session.key())?,
+                None => key(&name, self.session.key())?,
             },
             grant: offer.grant,
             carry,
@@ -209,7 +224,7 @@ impl Driver {
         // have synced. Verify the actual receipt against the pre-write book.
         let (id, rev) = (act.id, act.rev);
         self.transition(
-            if task.background == Some(true) {
+            if background {
                 Input::Background { id, rev }
             } else {
                 Input::Allowed { id, rev }

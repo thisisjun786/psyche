@@ -7,7 +7,6 @@ pub fn render(request: &Request) -> Result<Wire, ModelError> {
     wire(request, Format::Messages, &account)
 }
 
-#[allow(dead_code)] // Not every scene reads the first words.
 pub fn input(wire: &Wire) -> String {
     let body: serde_json::Value = serde_json::from_slice(&wire.bytes).unwrap();
     let first = &body["messages"][0];

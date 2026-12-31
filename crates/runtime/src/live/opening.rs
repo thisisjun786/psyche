@@ -252,7 +252,12 @@ impl Driver {
             session.record_batch(batch).await?;
         }
         let bounds = psys_loop::Limits {
-            turns: limits.turns,
+            // A program proposes calls in turns, but no model answers them. Its
+            // own limit on calls applies instead.
+            turns: match app.script {
+                Some(_) => super::script::TURNS,
+                None => limits.turns,
+            },
             retries: limits.retries,
             deaths: limits.deaths,
             all_deaths: limits.all_deaths,
@@ -283,6 +288,7 @@ impl Driver {
             stop,
             queue: Default::default(),
             flight: None,
+            program: None,
             cut_receipt: None,
             summary: None,
             compact: None,

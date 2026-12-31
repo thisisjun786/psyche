@@ -41,6 +41,8 @@ pub enum Feature {
     Feelings,
     /// Agents live in a simulated world.
     World,
+    /// Agents can call their tools from a short program.
+    CodeMode,
 }
 
 /// How an agent behaves toward the person.

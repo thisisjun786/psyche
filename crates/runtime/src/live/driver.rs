@@ -36,6 +36,8 @@ pub(super) struct Driver {
     pub(super) stop: Arc<StopSignal>,
     pub(super) queue: VecDeque<Do>,
     pub(super) flight: Option<JoinHandle<Report>>,
+    /// The running program of a child session without a model.
+    pub(super) program: Option<script::Program>,
     // Keep Stop before Used and Gone even if the report wins select.
     pub(super) cut_receipt: Option<psys_types::Receipt>,
     pub(super) summary: Option<compact::Summary>,
@@ -247,6 +249,7 @@ impl Driver {
         if let Some(receipt) = self.cut_receipt.take() {
             self.session.record(Entry::Used(Box::new(receipt))).await?;
         }
+        self.program = None;
         Ok(sure)
     }
     pub(super) async fn effects(&mut self) -> Result<(), Error> {
@@ -374,6 +377,8 @@ impl Driver {
                     result: "The child outcome is unknown.".into(),
                 })
             }));
+            let items = self.session.items()?;
+            children.retain(|start| !crate::children::receipt::runs_code(items, start));
             let mut why = if self.app.child {
                 child::reason(self.run.why).into()
             } else {
@@ -402,6 +407,9 @@ impl Driver {
                     why = reason.into();
                     answer = receipts;
                 }
+            }
+            if self.app.script.is_some() {
+                (why, answer) = self.script_end(&why, answer)?;
             }
             if let (Some(advisor), Some(text)) = (&self.app.parts.advisor, &answer) {
                 let context = self.advice_context()?;

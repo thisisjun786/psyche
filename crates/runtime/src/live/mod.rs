@@ -24,6 +24,7 @@ use psys_record::publication::Publication;
 mod replay;
 mod rest;
 mod risk;
+mod script;
 mod stream;
 mod tasks;
 pub(crate) use stream::visible;
@@ -198,6 +199,9 @@ pub struct Parts {
     /// Asked once a delegation is approved. The answer is recorded with the child and comes back unread in
     /// `ChildIn::carry`.
     pub child_carry: Option<Arc<ChildCarry>>,
+    /// Runs the programs of the [`code_tool`](crate::code_tool). None refuses
+    /// them. Each program gets the tools that `child_tools` allows.
+    pub scripts: Option<Arc<dyn psys_outlets::script::Scripts>>,
     pub plugs: Dispatcher,
     /// A scheduled world may have no resident in the conversation.
     pub world: bool,
@@ -243,6 +247,7 @@ impl Parts {
             worker: None,
             kit_workers: Default::default(),
             child_carry: None,
+            scripts: None,
             plugs: Dispatcher::new(Default::default()).expect("empty assembly"),
             seat: None,
             opening_stop: Default::default(),
@@ -274,6 +279,8 @@ pub struct Icarus {
     child: bool,
     /// A child whose instructions are a worker's and not its parent's.
     dedicated: bool,
+    /// The program that this child session runs in place of a model.
+    script: Option<Arc<str>>,
     /// Sources of each task that a child received, in the order of its runs.
     /// The last one is the task it now works on.
     task_sources: Vec<Vec<psys_types::SourceRef>>,
@@ -295,6 +302,7 @@ impl Icarus {
             health,
             child: false,
             dedicated: false,
+            script: None,
             task_sources: Vec::new(),
             hands: parts.hands.clone(),
             parts: Arc::new(parts),

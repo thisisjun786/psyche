@@ -2,6 +2,18 @@
   "version": 1,
   "entries": [
     {
+      "id": "omp-pass-fail-open-accessory",
+      "kind": "decided",
+      "date": "2027-01-01",
+      "title": "OMP Pass는 0.0.1의 선택 보조 기능이며 고장 나도 멈추지 않는다",
+      "now": "Stencil Cloud의 Jev·Gemini Decision 2·Spotlight·Parallel Web Search를 키가 있을 때만 쓴다. 실패하면 기존 기본 경로로 잇는다. 핵심 엔진의 장애 시 중단 원칙과 LINA의 Clef는 그대로다.",
+      "item_ids": [
+        "riya/omp-pass-stencil-accessory",
+        "pillar/failure-mode-policy",
+        "icarus/typed-judgment-core"
+      ]
+    },
+    {
       "id": "brand-v11-locked",
       "kind": "changed",
       "date": "2027-01-01",

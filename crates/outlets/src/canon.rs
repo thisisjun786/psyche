@@ -198,7 +198,7 @@ pub enum Withdrawal {
 }
 
 /// A space comes into being. Its reality never changes afterwards.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpaceOpened {
     pub reality: Reality,
@@ -352,10 +352,14 @@ impl Event {
     }
 }
 
+/// The kind of the record that creates a space.
+pub const OPENED: &str = "clotho_space_opened";
+
 /// Every seat calls this before it writes. It refuses a record that a
 /// projection could not read or that sits in another scope, a rule that would
 /// vanish with the talk behind it, and a record in another engine's name.
-/// `engine_of` names the engine of a record number.
+/// `engine_of` names the engine of a record number. `opened` is the body of the
+/// first [`OPENED`] record that still stands in this stream.
 ///
 /// # Errors
 /// The refusal for the whole batch.
@@ -363,8 +367,15 @@ pub fn admit(
     step: &Step,
     proposals: &[Proposal],
     engine_of: impl Fn(u64) -> Option<String>,
+    opened: Option<&str>,
 ) -> Result<(), Refusal> {
     let engine = EngineId::of(&step.engine);
+    let mut space = opened
+        .map(|body| match Event::read(OPENED, &Json(body.into())) {
+            Some(Ok(Event::SpaceOpened(space))) => Ok(space),
+            _ => Err(Refusal::Invalid),
+        })
+        .transpose()?;
     for proposal in proposals {
         if let Some(event) = Event::read(&proposal.kind, &proposal.body) {
             let event = event.map_err(|_| Refusal::Invalid)?;
@@ -374,6 +385,20 @@ pub fn admit(
             let fits = StreamKind::of(&step.owner).is_some_and(|stream| event.fits(stream));
             if !fits || !event.valid() {
                 return Err(Refusal::Invalid);
+            }
+            // What a space is stays fixed, and its events are of the same kind.
+            match (&event, space) {
+                (Event::SpaceOpened(new), None) => space = Some(*new),
+                (Event::SpaceOpened(new), Some(old)) if *new != old => {
+                    return Err(Refusal::NotAllowed);
+                }
+                (Event::SpaceEvent(_), None) => return Err(Refusal::Invalid),
+                (Event::SpaceEvent(event), Some(space))
+                    if (event.reality, event.withdrawal) != (space.reality, space.withdrawal) =>
+                {
+                    return Err(Refusal::Invalid);
+                }
+                _ => {}
             }
             if event.stands_alone() && !proposal.made_from.is_empty() {
                 return Err(Refusal::NotAllowed);

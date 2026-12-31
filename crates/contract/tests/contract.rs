@@ -556,14 +556,15 @@ fn a_core_that_contradicts_itself_is_refused() {
     for (core, named) in [
         ("engines: {required: [atropos], optional: [atropos]}".to_owned(), "both required and optional"),
         ("engines: {required: [Atropos]}".into(), "invalid engine name"),
-        ("engines: {}\n  behavior: [rules_and_intervention]".into(), "behavior needs"),
+        ("engines: {}\n  behavior: [rules_and_intervention]".into(), "behavior and check-ins need"),
+        ("engines: {}\n  rhythm: {check_ins: [{name: morning, every_hours: 24}]}".into(), "check-ins need"),
         (format!("engines: {{}}\n  spaces: [{{{space}, reality: real}}]"), "spaces need"),
         (format!("engines: {{required: [clotho]}}\n  spaces: [{{{space}, reality: real}}, {{{space}, reality: fiction}}]"), "stands twice"),
         (format!("engines: {{required: [clotho]}}\n  spaces: [{{{space}, reality: real, withdrawal: keep}}]"), "cannot stay"),
         (format!("engines: {{required: [clotho]}}\n  spaces: [{{{space}, reality: dream}}]"), "dream"),
         ("engines: {}\n  behavior: [coding]".into(), "coding"),
         ("engines: {}\n  rhythm: {check_ins: [{name: morning, every_hours: 0}]}".into(), "every_hours"),
-        ("engines: {}\n  rhythm: {check_ins: [{name: m, every_hours: 1}, {name: m, every_hours: 2}]}".into(), "stands twice"),
+        ("engines: {required: [lachesis]}\n  rhythm: {check_ins: [{name: m, every_hours: 1}, {name: m, every_hours: 2}]}".into(), "stands twice"),
         ("engines: {}\n  mute: true".into(), "mute"),
     ] {
         let text = format!("{PRODUCT}core:\n  {core}\n");

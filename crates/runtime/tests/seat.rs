@@ -560,3 +560,90 @@ fn a_file_seat_holds_the_same_projections_as_postgresql() {
     assert_eq!(snapshot(&proof, &lachesis, &clotho), EXPECTED);
     assert_eq!(admitted(&fresh()), Vec::<&str>::new());
 }
+
+/// Hands out pages and, after the first one, lets the seat change underneath.
+struct Changing<'a> {
+    bench: &'a Proof,
+    change: std::sync::Mutex<Option<Box<dyn FnOnce() + Send + 'a>>>,
+}
+
+impl RecordReader for Changing<'_> {
+    fn read<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+        after: u64,
+        limit: usize,
+    ) -> psys_outlets::BoxFuture<'a, Result<Vec<Record>, Unsure>> {
+        let page = block(self.bench.seat.read(engine, owner, after, limit));
+        if let Some(change) = self.change.lock().unwrap().take() {
+            change();
+        }
+        Box::pin(async move { page })
+    }
+    fn done<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+        after: u64,
+        limit: usize,
+    ) -> psys_outlets::BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
+        self.bench.seat.done(engine, owner, after, limit)
+    }
+    fn fallen<'a>(
+        &'a self,
+        sources: &'a [SourceRef],
+    ) -> psys_outlets::BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+        self.bench.seat.fallen(sources)
+    }
+    fn fallen_since<'a>(
+        &'a self,
+        after: u64,
+        limit: usize,
+    ) -> psys_outlets::BoxFuture<'a, Result<Vec<(u64, SourceRef)>, Unsure>> {
+        self.bench.seat.fallen_since(after, limit)
+    }
+}
+
+#[test]
+fn a_view_never_shows_newer_records_beside_a_withdrawn_one() {
+    use psys_outlets::canon::{Aspect, Event, Growth};
+    use psys_outlets::projection::{MemoryProjection, persona, sync};
+    use psys_outlets::{projection_test::write, stream::EngineId};
+
+    let bench = fresh();
+    block(bench.seat.start("lachesis")).unwrap();
+    let talk = SourceRef {
+        id: "talk".into(),
+        revision: 1,
+    };
+    bench.put(&talk);
+    let owner = Owner::new("app", "user", "mara").unwrap();
+    let grown = |aspect, text: &str, from: Vec<SourceRef>| {
+        let growth = Growth {
+            aspect,
+            topic: String::new(),
+            text: text.into(),
+            basis: vec![],
+        };
+        Event::Growth(growth).derived(At(1), from)
+    };
+    // One full page, and the tone in it comes from the talk.
+    let mut page = vec![grown(Aspect::Tone, "Formal", vec![talk])];
+    page.extend((1..256).map(|n| grown(Aspect::Personality, &format!("{n}"), vec![])));
+    let done = write(&bench, "lachesis", &owner, "page", page);
+    assert!(matches!(done, Committed::Written(_)));
+    let reader = Changing {
+        bench: &bench,
+        change: std::sync::Mutex::new(Some(Box::new(|| {
+            bench.withdraw("talk");
+            let name = vec![grown(Aspect::Name, "Mar", vec![])];
+            write(&bench, "lachesis", &owner, "name", name);
+        }))),
+    };
+    let store = MemoryProjection::new(EngineId::Lachesis);
+    block(sync(&reader, &store, &owner)).unwrap();
+    let shown = block(persona(&store, &owner)).unwrap();
+    assert_eq!(shown["name"], "Mar");
+    assert_eq!(shown.get("tone"), None);
+}

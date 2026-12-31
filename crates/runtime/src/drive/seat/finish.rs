@@ -91,7 +91,13 @@ impl DriverSeat for FileSeat {
                         let row = state.records.iter().find(|row| row.seq == seq);
                         row.map(|row| row.work.engine.clone())
                     };
-                    if let Err(reason) = canon::admit(step, &proposals, engine_of) {
+                    let opened = state.records.iter().find(|row| {
+                        row.kind == canon::OPENED
+                            && !row.body.is_empty()
+                            && row.work.belongs_to(&step.engine, &step.owner)
+                    });
+                    let opened = opened.map(|row| row.body.as_str());
+                    if let Err(reason) = canon::admit(step, &proposals, engine_of, opened) {
                         return Ok(Committed::Refused(reason));
                     }
                     let engine = state

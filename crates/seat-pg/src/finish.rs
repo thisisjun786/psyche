@@ -131,9 +131,27 @@ impl PostgresSeat {
                 engines.extend(rows.iter().map(|r| (number(r.get(0)), r.get(1))));
             }
         }
-        Ok(canon::admit(step, proposals, |seq| {
-            engines.get(&seq).cloned()
-        }))
+        let mut opened = None;
+        if proposals
+            .iter()
+            .any(|p| p.kind.starts_with("clotho_space_"))
+        {
+            let sql = "SELECT body FROM psyche_seat.records
+                 WHERE seat=$1 AND engine=$2 AND owner=$3 AND kind=$4 AND body<>''
+                   AND hashtext(engine)=hashtext($2)
+                   AND hashtext(owner[1])=hashtext(($3::text[])[1])
+                   AND hashtext(owner[2])=hashtext(($3::text[])[2])
+                   AND hashtext(owner[3])=hashtext(($3::text[])[3])
+                 ORDER BY seq LIMIT 1";
+            let who = owner(&step.owner);
+            let row = tx
+                .query_opt(sql, &[&self.id, &step.engine, &&who[..], &canon::OPENED])
+                .await
+                .map_err(db)?;
+            opened = row.map(|row| row.get::<_, String>(0));
+        }
+        let engine_of = |seq| engines.get(&seq).cloned();
+        Ok(canon::admit(step, proposals, engine_of, opened.as_deref()))
     }
 
     async fn insert(

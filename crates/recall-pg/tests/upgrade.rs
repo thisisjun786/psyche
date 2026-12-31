@@ -16,7 +16,7 @@ async fn earlier_documents_are_traversable_without_replay() {
         .parse()
         .unwrap();
     let pool = Pool::builder(Manager::new(config, NoTls))
-        .max_size(1)
+        .max_size(2)
         .build()
         .unwrap();
     let db = pool.get().await.unwrap();
@@ -54,6 +54,37 @@ async fn earlier_documents_are_traversable_without_replay() {
             .await
             .unwrap();
     }
+    asking_during_the_rename_finds_the_view(&pool, &migrations).await;
+}
+
+/// A caller that asks during the rename learns of the view. `None` would tell it
+/// that there are no words to erase.
+async fn asking_during_the_rename_finds_the_view(pool: &Pool, migrations: &[&str]) {
+    let rename = include_str!("../../storage/migrations/recall/013_atropos.sql");
+    let mut db = pool.get().await.unwrap();
+    for sql in migrations {
+        db.batch_execute(&sql.replace("@vector@", "public"))
+            .await
+            .unwrap();
+    }
+    db.batch_execute("INSERT INTO psyche_recall.config(dims) VALUES(2)")
+        .await
+        .unwrap();
+    let install = db.transaction().await.unwrap();
+    install
+        .batch_execute("SELECT pg_advisory_xact_lock(733621904)")
+        .await
+        .unwrap();
+    install.batch_execute(rename).await.unwrap();
+    let other = pool.clone();
+    let asked = tokio::spawn(async move { PgView::installed(&other).await });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!asked.is_finished());
+    install.commit().await.unwrap();
+    assert_eq!(asked.await.unwrap().unwrap(), Some(2));
+    db.batch_execute("DROP SCHEMA psyche_atropos CASCADE")
+        .await
+        .unwrap();
 }
 
 async fn upgrade(pool: &Pool, migrations: &[&str]) {

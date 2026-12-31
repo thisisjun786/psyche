@@ -4,7 +4,8 @@
 //! product, and no path leads on without a needed engine.
 use crate::engines::Engines;
 use psys_contract::core::{
-    Behavior, CLOTHO, CoreDeclaration, InitialSettings, Reality, Rhythm, Space, Withdrawal,
+    Behavior, CLOTHO, CoreDeclaration, InitialSettings, LACHESIS, Reality, Rhythm, Space,
+    Withdrawal,
 };
 use psys_outlets::{canon, conduct};
 use psys_runtime::{Module, RunHealth};
@@ -103,10 +104,10 @@ impl Assembled {
             }
             if let Some(module) = attached.attached(name) {
                 needed.push((name.clone(), module));
-            } else if name == CLOTHO && spaces.iter().any(|(_, on)| *on) {
-                // A space that is on cannot quietly stay closed.
-                return Err(Refused::Missing(name.clone()));
-            } else if name == psys_contract::core::LACHESIS && !declared.behavior.is_empty() {
+            } else if (name == CLOTHO && !spaces.is_empty())
+                || (name == LACHESIS && declared.needs_lachesis())
+            {
+                // What the Core declared cannot quietly stay away.
                 return Err(Refused::Missing(name.clone()));
             }
         }

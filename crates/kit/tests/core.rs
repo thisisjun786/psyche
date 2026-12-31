@@ -14,7 +14,7 @@ use psys_outlets::{
     canon::{
         self, Address, Aspect, Contact, Decay, Event, Feeling, Growth, Rule, RuleScope, Shift,
     },
-    commit::{Committed, RecordReader, Step, StepKey, Unsure},
+    commit::{Committed, RecordReader, Refusal, Step, StepKey, Unsure},
     conduct::{Initial, Parts, Shade, Streams, Voice, WorkInput, conduct},
     delivery::{Due, Judge, Message, Outcome, Receipts, Sent, Spaces, Transport, hand_over},
     model::{Answering, Model},
@@ -100,6 +100,16 @@ fn an_optional_engine_that_something_needs_cannot_be_left_out() {
     );
     let refused = assemble(&core, &[]).unwrap_err();
     assert_eq!(refused, Refused::Missing("clotho".into()));
+    // Switched off or not, a real space is no village.
+    let off = Switches::from([("advice".into(), false)]);
+    let refused = Assembled::new(&core, &attached(&[]), &off, &NOBODY).unwrap_err();
+    assert_eq!(refused, Refused::Missing("clotho".into()));
+    // Lachesis judges every check-in.
+    let core = declared(
+        "  engines: {optional: [lachesis]}\n  rhythm: {check_ins: [{name: morning, every_hours: 24}]}\n",
+    );
+    let refused = assemble(&core, &[]).unwrap_err();
+    assert_eq!(refused, Refused::Missing("lachesis".into()));
 }
 
 /// A worker with one step. It either commits a note or never gets that far.
@@ -507,8 +517,10 @@ fn a_space_never_changes_between_real_and_fiction() {
     changed.spaces[0].reality = psys_contract::core::Reality::Real;
     let refused = Assembled::new(&changed, &engines, &Switches::new(), &known());
     assert_eq!(refused.unwrap_err(), Refused::Reality("village".into()));
-    // Not even a second opening record in the ledger changes it.
-    desk.add(village, "again", &opened(&changed.spaces[0]), 2);
+    // The ledger refuses a second opening that differs.
+    let rows = vec![opened(&changed.spaces[0]).proposal(At(2))];
+    let again = write(&desk, "clotho", &stream(village), "again", rows);
+    assert_eq!(again, Committed::Refused(Refusal::NotAllowed));
     assert_eq!(known()["village"], canon::Reality::Fiction);
 }
 

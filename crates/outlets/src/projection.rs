@@ -302,6 +302,11 @@ pub async fn sync(
         if to == from {
             return Ok(to);
         }
+        // Pages come one by one. A source that fell in between may still stand in
+        // an earlier page or in the view, so nothing newer may join it.
+        if !seat.fallen_since(to.withdrawal, 1).await?.is_empty() {
+            continue;
+        }
         let batch = Batch {
             reset,
             records,
@@ -321,7 +326,8 @@ struct View {
 }
 
 /// The view of a file seat. It lives as long as the process and is rebuilt from
-/// the seat after that.
+/// the seat after that. Make one for each seat, because record numbers mean
+/// nothing in another one.
 pub struct MemoryProjection {
     engine: EngineId,
     views: Mutex<BTreeMap<Owner, View>>,

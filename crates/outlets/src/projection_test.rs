@@ -24,7 +24,7 @@ mara persona preference/tests "small, tested changes"
 @contact contacts promise-1 1000
 @relation:4:mara:rin levels closeness {"at":1000,"decay":1,"level":500}
 @relation:4:mara:rin address address "Rin"
-@space:village setting life_setting {"places":["quay \u0000"],"scale":100.0}
+@space:village setting life_setting {"places":["quay \u0000"],"scale":100.0,"tide":5.004840702404788e-8}
 @space:village space space {"reality":"fiction","withdrawal":"keep"}
 @space:village events 00000000000000000016 {"at":1,"reality":"fiction","text":"Mara saw a heron"}
 @space:room space space {"reality":"real","withdrawal":"remove_derived"}
@@ -191,7 +191,7 @@ pub fn ledger(
         .proposal(At(1))
     };
     // PostgreSQL's own JSON type would change the number and refuse the character.
-    let life = serde_json::json!({"places": ["quay \u{0}"], "scale": 1e2});
+    let life = serde_json::json!({"places": ["quay \u{0}"], "scale": 1e2, "tide": 0.000_000_050_048_407_024_047_88});
     let life = Event::LifeSetting(LifeSetting { setting: life }).proposal(At(1));
     let heron = space_event(Reality::Fiction, "Mara saw a heron").proposal(At(1));
     let fiction = opened(Reality::Fiction, Withdrawal::Keep);
@@ -288,6 +288,18 @@ pub fn admitted(b: &impl Bench) -> Vec<&'static str> {
         withdrawal: Withdrawal::Keep,
     });
     let heron = space_event(Reality::Fiction, "Mara saw a heron");
+    let room = stream(Scope::Space { space: "room" });
+    let fiction = Event::SpaceOpened(SpaceOpened {
+        reality: Reality::Fiction,
+        withdrawal: Withdrawal::Keep,
+    });
+    let real = Event::SpaceOpened(SpaceOpened {
+        reality: Reality::Real,
+        withdrawal: Withdrawal::RemoveDerived,
+    });
+    let again = vec![fiction.proposal(At(1)), fiction.proposal(At(2))];
+    let begun = write(b, "clotho", &village, "opened", again);
+    assert!(matches!(begun, Committed::Written(_)), "{begun:?}");
     use Refusal::{Invalid, NotAllowed};
     let cases = [
         (
@@ -338,6 +350,27 @@ pub fn admitted(b: &impl Bench) -> Vec<&'static str> {
             "lachesis",
             &mara,
             unseen_decay,
+            Invalid,
+        ),
+        (
+            "a real event in a fictional space",
+            "clotho",
+            &village,
+            space_event(Reality::Real, "The pier is closed").proposal(At(1)),
+            Invalid,
+        ),
+        (
+            "a space that changes its reality",
+            "clotho",
+            &village,
+            real.proposal(At(1)),
+            NotAllowed,
+        ),
+        (
+            "an event in a space nobody opened",
+            "clotho",
+            &room,
+            heron.proposal(At(1)),
             Invalid,
         ),
         (

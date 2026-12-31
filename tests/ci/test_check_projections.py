@@ -27,6 +27,7 @@ def run(repo: Path, files: dict[str, str]) -> tuple[int, str]:
         ("crates/recall-pg/src/a.sql", "SELECT 1 FROM psyche_lachesis.entries"),
         ("crates/recall-pg/src/a.sql", 'SELECT \'--\', 1 FROM "PSYCHE_CLOTHO".entries'),
         ("crates/cognition/src/a.rs", 'const Q: &str = "SELECT 1 FROM psyche_clotho.entries";'),
+        ("apps/psyche-core/src/recall.rs", 'const Q: &str = "SELECT value FROM psyche_clotho.entries";'),
         ("crates/behavior/src/a.rs", 'const Q: &str = r#"SELECT 1 FROM psyche_recall.docs"#;'),
         ("crates/world/src/a.rs", 'const Q: &str = "SELECT 1 FROM psyche_atropos.docs";'),
         ("apps/psyche-core/src/cradle/a.rs", 'const Q: &str = "SELECT 1 FROM psyche_lachesis.entries";'),

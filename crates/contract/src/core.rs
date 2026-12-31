@@ -193,6 +193,12 @@ impl Space {
 }
 
 impl CoreDeclaration {
+    /// Whether a part of behavior is on or a check-in has to be judged.
+    #[must_use]
+    pub fn needs_lachesis(&self) -> bool {
+        !self.behavior.is_empty() || !self.rhythm.check_ins.is_empty()
+    }
+
     /// Everything that contradicts itself, as sentences for the product's author.
     #[must_use]
     pub fn problems(&self) -> Vec<String> {
@@ -207,8 +213,8 @@ impl CoreDeclaration {
             found.push(format!("the engine {name} is both required and optional"));
         }
         let declared = |name: &str| required.contains(name) || optional.contains(name);
-        if !self.behavior.is_empty() && !declared(LACHESIS) {
-            found.push(format!("behavior needs the engine {LACHESIS}"));
+        if self.needs_lachesis() && !declared(LACHESIS) {
+            found.push(format!("behavior and check-ins need the engine {LACHESIS}"));
         }
         if !self.spaces.is_empty() && !declared(CLOTHO) {
             found.push(format!("spaces need the engine {CLOTHO}"));

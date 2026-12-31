@@ -276,13 +276,18 @@ async fn holds(tx: &Transaction<'_>, test: impl fmt::Display) -> Result<bool, Er
     Ok(tx.query_one(&*format!("SELECT {test}"), &[]).await?.get(0))
 }
 
-/// The embedding width of an installed recall view, also before its rename.
+/// The embedding width of an installed recall view, also before its rename. It
+/// waits for an install under way, because `None` tells the caller that there are
+/// no words to erase.
 ///
 /// # Errors
 /// The database did not answer.
 pub async fn recall_dims(
-    db: &tokio_postgres::Client,
+    db: &mut tokio_postgres::Client,
 ) -> Result<Option<i32>, tokio_postgres::Error> {
+    let db = db.transaction().await?;
+    db.batch_execute("SELECT pg_catalog.pg_advisory_xact_lock_shared(733621904)")
+        .await?;
     for schema in ["psyche_atropos", FORMER] {
         let config = format!("{schema}.config");
         let row = db

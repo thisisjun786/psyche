@@ -62,7 +62,7 @@ core:
   `self_preference_and_growth` and `mood_and_closeness`. They need `lachesis`.
   No kind of product decides them.
 - **`rhythm`**: promises, deadlines and clear mistakes may always speak first.
-  Anything else has to be a named check-in here.
+  Anything else has to be a named check-in here, which needs `lachesis`.
 - **`spaces`**: they need `clotho`. `reality` is `real` or `fiction` and never
   changes after the space is created. `protocol` is `observe`, `blind_round`,
   `turns` or `draft_critique_revise`. `on` is the starting switch. `withdrawal`

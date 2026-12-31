@@ -57,8 +57,8 @@ impl PgView {
 
     /// The width of an installed index, or `None` before the first install.
     pub async fn installed(pool: &Pool) -> Result<Option<i32>, Unsure> {
-        let client = pool.get().await.map_err(unsure)?;
-        schema::recall_dims(&client).await.map_err(unsure)
+        let mut client = pool.get().await.map_err(unsure)?;
+        schema::recall_dims(&mut client).await.map_err(unsure)
     }
 
     // Row security and the peer checks read the person and the agent by

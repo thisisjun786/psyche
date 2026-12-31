@@ -22,14 +22,22 @@ use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
 fn module_cause(module: Module, health: &RunHealth) -> String {
-    if module == Module::Gateway
-        && let Some(reason) = health.gateway_diagnostic()
-    {
-        let resumes = health.gateway_resumes().and_then(psys_record::local_time);
-        let resumes = resumes.map_or(String::new(), |time| format!(" First reset: {time}."));
-        return format!("{} {reason}{resumes}", module.cause());
+    if module == Module::Gateway {
+        return outage_text(health.gateway_diagnostic(), health.gateway_resumes());
     }
     module.cause().into()
+}
+
+/// Why the model did not answer, with the time it can again if that is known.
+fn outage_text(reason: Option<&'static str>, resumes: Option<At>) -> String {
+    let mut cause = Module::Gateway.cause().into_owned();
+    if let Some(reason) = reason {
+        cause = format!("{cause} {reason}");
+        if let Some(time) = resumes.and_then(psys_record::local_time) {
+            cause = format!("{cause} First reset: {time}.");
+        }
+    }
+    cause
 }
 
 /// The recall index to erase from after the seat confirms a withdrawal.
@@ -238,6 +246,8 @@ struct Projection {
     questions: HashMap<(RunId, QuestionId), (u64, u64)>,
     /// Runs that read a message on the way.
     joined: std::collections::HashSet<RunId>,
+    /// Why the model last could not answer, until that run ends.
+    outage: Option<(RunId, String)>,
 }
 
 impl Projection {
@@ -246,6 +256,7 @@ impl Projection {
             journal,
             questions: HashMap::new(),
             joined: Default::default(),
+            outage: None,
         }
     }
 
@@ -265,6 +276,7 @@ impl Projection {
                     run: run.clone(),
                     call: call_id.clone(),
                     about: psys_kit::glance::about(&call.tool, &call.args),
+                    list: psys_kit::work_list::proposed(&call.tool, &call.args),
                     tool: call.tool.clone(),
                 };
                 let child = child.map(|(name, task)| Event::ChildStarted {
@@ -327,6 +339,10 @@ impl Projection {
     }
 
     fn single(&mut self, event: psys_runtime::Event) -> Result<Option<Event>, Error> {
+        let outage = match &event.kind {
+            EventKind::Ended { .. } => self.outage.take().filter(|(run, _)| *run == event.run),
+            _ => None,
+        };
         let run = event.run.0.to_string();
         let seq = event.seq.unwrap_or_default();
         Ok(Some(match event.kind {
@@ -406,6 +422,10 @@ impl Projection {
                 eprintln!("psyche: Summary deferred by background budget ({reason:?}).");
                 return Ok(None);
             }
+            EventKind::ModelUnavailable { reason, resumes } => {
+                self.outage = Some((event.run, outage_text(reason, resumes)));
+                return Ok(None);
+            }
             EventKind::WaitingForStorage => {
                 eprintln!("{}", crate::seat::WAITING);
                 return Ok(None);
@@ -448,6 +468,12 @@ impl Projection {
                     answer: answer.unwrap_or_default(),
                 },
                 "Stopped" => Event::Stopped { seq, run },
+                "ModelFailed" if outage.is_some() => Event::Error {
+                    id: None,
+                    run: Some(run),
+                    code: "model_unavailable".into(),
+                    cause: outage.map(|(_, cause)| cause).unwrap_or_default(),
+                },
                 "LocalPolicyBlock" => Event::Error {
                     id: None,
                     run: Some(run),
@@ -850,6 +876,7 @@ impl Bridge {
                 Event::History {
                     id,
                     messages: visible_history(history, &entries, snapshot(&self.live)),
+                    list: psys_kit::work_list::standing(&entries, &self.journal.key),
                 }
             }
             Request::Forget { seq, .. } => {
@@ -1628,6 +1655,7 @@ mod tests {
             &Event::History {
                 id: 1,
                 messages: vec![visible(words).unwrap()],
+                list: vec![],
             },
             &mut out,
         )

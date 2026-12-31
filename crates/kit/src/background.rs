@@ -105,6 +105,9 @@ pub struct Background {
     pub wake: watch::Sender<()>,
     pub cancel: Cancel,
     pub wait: bool,
+    /// A model that cannot answer never stops the conversation. The worker
+    /// leaves its work pending and asks again later.
+    pub outlive_outage: bool,
     pub live: Option<Live>,
     pub window_seconds: Option<std::num::NonZeroU64>,
     engines: Engines,
@@ -119,6 +122,7 @@ impl Background {
             wake: watch::channel(()).0,
             cancel: Cancel::default(),
             wait,
+            outlive_outage: false,
             live: None,
             window_seconds: None,
             engines,
@@ -168,6 +172,7 @@ impl Background {
     ) {
         let mut wakes = self.wake.subscribe();
         let report_wait = self.wait;
+        let outlive_outage = self.outlive_outage;
         let window = self.window_seconds;
         let (engines, report) = (self.engines.clone(), self.report.clone());
         let mut run = WorkerRun {
@@ -407,7 +412,8 @@ impl Background {
                             run.doing(Doing::Waiting("blocked by local policy"));
                             break;
                         }
-                        Outcome::ModelFailed(_) => ("model unavailable", false),
+                        // Nobody waits for a model that this conversation outlives.
+                        Outcome::ModelFailed(_) => ("model unavailable", outlive_outage),
                         // Waiting for a limit to pass must not hold up exit.
                         Outcome::ModelLater { after_ms } => {
                             asked = Duration::from_millis(after_ms);
@@ -438,19 +444,23 @@ impl Background {
                     // selection. It says nothing about engine availability.
                     // Neither does a provider that only names a time to wait,
                     // so a short rate limit never ends the person's turn.
-                    if !matches!(
-                        result.outcome,
-                        Outcome::Unreadable
-                            | Outcome::ModelRefused(..)
-                            | Outcome::ModelLater { .. }
-                            | Outcome::BudgetDeferred(_)
-                            | Outcome::Refused(
-                                Refusal::Changed | Refusal::NotHeld | Refusal::Withdrawn
-                            )
-                            | Outcome::Committed(Committed::Refused(
-                                Refusal::Changed | Refusal::NotHeld | Refusal::Withdrawn
-                            ))
-                    ) {
+                    let outlived =
+                        outlive_outage && matches!(result.outcome, Outcome::ModelFailed(_));
+                    if !outlived
+                        && !matches!(
+                            result.outcome,
+                            Outcome::Unreadable
+                                | Outcome::ModelRefused(..)
+                                | Outcome::ModelLater { .. }
+                                | Outcome::BudgetDeferred(_)
+                                | Outcome::Refused(
+                                    Refusal::Changed | Refusal::NotHeld | Refusal::Withdrawn
+                                )
+                                | Outcome::Committed(Committed::Refused(
+                                    Refusal::Changed | Refusal::NotHeld | Refusal::Withdrawn
+                                ))
+                        )
+                    {
                         let attempts = if let Some(live) = live {
                             match live
                                 .worker_progress(module.clone(), Err(cause.clone()))

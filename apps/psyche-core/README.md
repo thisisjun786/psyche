@@ -139,10 +139,17 @@ Four doors cover most work. Type one alone or with your message:
 | `/fw why is startup slow?` | find out and explain | no, turns on plan mode |
 | `/fu add offline mode` | firm up a rough request | no, turns on plan mode |
 | `/fg` | finish the agreed work and check it | yes, ends plan mode |
-| `/fc the last change` | fact-check a result | told not to, keeps the current mode |
+| `/fc the last change` | fact-check a result | no, turns on plan mode |
 
-`/fc` keeps the mode so it can run tests. Combine it with `/plan` to block
-every change. Behind the doors, `/skill devkit` holds an index of playbooks and
+Plan mode also blocks commands, so `/fc` names a check it could not run. Use
+`/plan off` to let it run tests.
+
+End a door with `sw` to add the `swarm` skill or with `vs` to add `arena`:
+`/fwsw`, `/fgvs` and so on. The mode stays that of the door. While nothing runs,
+a door also works without its slash as the first word of a message, in any case:
+`fw why is startup slow?`. During work such a message goes to that work as it is.
+
+Behind the doors, `/skill devkit` holds an index of playbooks and
 `/skill devkit/bug-fix` opens one in full. All of them come with the program and
 need no other files.
 
@@ -313,14 +320,16 @@ To use a Claude subscription in place of a gateway address and key, set
 Background work then defaults to the model `haiku`. For a ChatGPT subscription
 set `chatgpt-subscription`, or `codex-subscription` to go through the official
 `codex` client. Background work then defaults to `gpt-6-luna`. For Grok use
-`grok-subscription`, whose background default is `grok-4.5`.
+`grok-subscription`, whose background default is `grok-4.5`. For Google's official
+Antigravity client use `antigravity-subscription`, whose background default is
+`gemini-4-hydrogen`.
 
 `PSYCHE_HOME` defaults to `$HOME/.psyche`. Set `PSYCHE_MODEL` to
 the model name supplied by your gateway. `PSYCHE_FORMAT` selects
 `anthropic-messages` for Opus or `openai-responses` for Astra.
 Psyche shortens a long conversation before it reaches the model's context
 size. It knows the size for the exact names of current Claude, GPT-6, DeepSeek
-Flash and Grok models, with or without a gateway's provider prefix. GPT-6
+Flash, Grok and Gemini 4 models, with or without a gateway's provider prefix. GPT-6
 models count as 272,000 tokens, since longer requests cost more, and every model
 of a Claude subscription as 200,000. Set `PSYCHE_CONTEXT_WINDOW` to the total
 size in tokens for any other model or to replace a known size. Without either,
@@ -481,7 +490,7 @@ export PSYCHE_CALL_KINDS='{
   absolute `RIYA_FILE:` or a `RIYA_KEYCHAIN:` reference, and an optional
   `account` labels the key in receipts. Shell tools never receive this table or the named keys.
   `{"subscription": "claude"}` alone sends this kind to that subscription. Use
-  `chatgpt` or `codex` for a ChatGPT one, and `grok` or `grok-direct` for Grok.
+  `chatgpt` or `codex` for a ChatGPT one, `grok` or `grok-direct` for Grok, and `antigravity` for Antigravity.
 
 | Thinking | `anthropic-messages` | `openai-responses` | `openai-chat` |
 | --- | --- | --- | --- |

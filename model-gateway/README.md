@@ -232,6 +232,34 @@ you. A shell command you approve can still read them.
 This route was tested only against a local server. xAI has not published whether
 `api.x.ai` accepts a subscription sign-in from a registered client.
 
+### Use an Antigravity subscription
+
+Install Google's official [Antigravity CLI](https://antigravity.google/docs/cli/acp/), then
+select it:
+
+```sh
+export PSYCHE_GATEWAY=antigravity-subscription
+psyche login antigravity
+psyche run --model gemini-4-neon --effort high "Say hello."
+```
+
+`psyche login antigravity` runs `agy acp --login`. Skip it if the client is already signed
+in. Psyche only starts this official client and never reads its credential. Whether
+your agreement with Google allows using the account through another program is for you
+to check first. Psyche never chooses this route by itself.
+
+Models are the ones `agy models` lists, without the level at the end of the name. Use
+`--effort` for the level. Psyche refuses a level that the model does not offer.
+Background work defaults to `gemini-4-hydrogen`. List several accounts under
+`"antigravity"` in `PSYCHE_SUBSCRIPTIONS` with one `config_dir` each, which stands in for
+`~/.gemini`. Separate accounts were tested only where the client keeps its sign-in in that
+folder, not with a system keyring. `PSYCHE_ANTIGRAVITY_BIN` names the executable when it is
+not in a usual place. An API key is never used.
+
+Keep `useG1Credits` off in the client's settings if you want no paid credits. While it is
+on, Psyche closes the sign-in at 95% of its limit. Conversations also appear in the
+client's own history.
+
 ## Register a model
 
 A host can register each model once. RIYA then tries its options with short

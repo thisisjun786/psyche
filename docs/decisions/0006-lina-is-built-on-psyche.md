@@ -2,7 +2,7 @@
 
 **Accepted, not built** · [Decision index](README.md) · Extends [0005](0005-psyche-proposes-core-commits.md)
 
-Licence terms superseded by [0009](0009-agpl-dual-license-and-cla.md).
+Licence terms superseded by [0009](0009-agpl-dual-license-and-cla.md). Partially superseded by [0011](0011-one-hub-many-workers.md): joining several computers, the scheduler clock and the messenger contract now belong to Psyche. The rows and sentences below that give them to LINA no longer apply.
 
 ## The choice
 

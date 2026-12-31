@@ -1,6 +1,8 @@
 # Working on Psyche
 
-Psyche supplies the engines and core slot a product needs to run an agent on one computer.
+Psyche is a multi-server agent system. It supplies the engines and core slot a product needs to run agents,
+starting on one computer and growing as designated worker servers are attached
+([0011](docs/decisions/0011-one-hub-many-workers.md)).
 Read the nearest `README.md` or `AGENTS.md` before changing a crate.
 
 In `thisisjun786/psyche`, all GitHub issues and comments, pull request titles and descriptions, commit messages, code, and public repository documentation MUST be written in English.
@@ -68,7 +70,8 @@ The [workflow](.github/workflows/ci.yml) gives the full Checks and Toolbox comma
 ## Decisions that need judgment
 
 - Describe the second product that could use a proposed feature unchanged.
-  Keep product roles, accounts and coordination across machines with the host.
+  Keep product roles, accounts, goals and screens with the host. Coordination across machines belongs to Psyche:
+  one hub decides, and designated workers connect out to it. One computer must keep working with no setup.
 - Trace who may read a record and who can commit it. An engine's proposal
   cannot grant permission. Preserve the core's ability to stop work.
 - If a call ends without a receipt, establish what happened before retrying

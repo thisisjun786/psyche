@@ -42,7 +42,7 @@ fn random(bytes: &mut [u8]) -> Result<(), ModelError> {
     getrandom::fill(bytes).map_err(|_| fatal("Secure randomness is unavailable"))
 }
 
-pub(super) fn random_name() -> Result<String, ModelError> {
+pub(in crate::live::subscription) fn random_name() -> Result<String, ModelError> {
     let mut bytes = [0; 16];
     random(&mut bytes)?;
     Ok(base16ct::lower::encode_string(&bytes))

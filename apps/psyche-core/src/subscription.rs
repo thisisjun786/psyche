@@ -31,6 +31,7 @@ pub(crate) const fn background_model(provider: Provider) -> &'static str {
         Provider::Claude => "haiku",
         Provider::ChatGpt | Provider::Codex => "gpt-6-luna",
         Provider::Grok | Provider::GrokDirect => "grok-4.5",
+        Provider::Antigravity => "gemini-4-hydrogen",
     }
 }
 
@@ -43,6 +44,7 @@ const fn variables(provider: Provider) -> (Option<&'static str>, Option<&'static
         Provider::Codex => (Some("PSYCHE_CODEX_CLI"), Some("CODEX_HOME")),
         Provider::Grok => (Some("PSYCHE_GROK_CLI"), Some("GROK_HOME")),
         Provider::GrokDirect => (None, None),
+        Provider::Antigravity => (Some("PSYCHE_ANTIGRAVITY_BIN"), None),
     }
 }
 
@@ -59,7 +61,7 @@ pub(crate) fn selected(
     };
     Provider::parse(name)
         .map(Some)
-        .ok_or("PSYCHE_GATEWAY names an unknown subscription. Use claude-subscription, chatgpt-subscription, codex-subscription, grok-subscription or grok-direct-subscription")
+        .ok_or("PSYCHE_GATEWAY names an unknown subscription. Use claude-subscription, chatgpt-subscription, codex-subscription, grok-subscription, grok-direct-subscription or antigravity-subscription")
 }
 
 /// The model for conversations when nobody chose one, and the request format
@@ -69,6 +71,7 @@ const fn chat_model(provider: Provider) -> (&'static str, &'static str) {
         Provider::Claude => ("opus", "anthropic-messages"),
         Provider::ChatGpt | Provider::Codex => ("gpt-6.2-sol", "openai-responses"),
         Provider::Grok | Provider::GrokDirect => ("grok-4.5", "openai-responses"),
+        Provider::Antigravity => ("gemini-4-neon", "anthropic-messages"),
     }
 }
 
@@ -141,6 +144,7 @@ fn defaults_from(
         Provider::Codex => "codex-subscription",
         Provider::Grok => "grok-subscription",
         Provider::GrokDirect => "grok-direct-subscription",
+        Provider::Antigravity => "antigravity-subscription",
     };
     let (model, format) = chat_model(provider);
     let mut values = vec![(GATEWAY, gateway), ("PSYCHE_FORMAT", format)];
@@ -160,6 +164,7 @@ const fn usual_folder(provider: Provider) -> Option<&'static str> {
         Provider::ChatGpt | Provider::Codex => Some(".codex"),
         Provider::Grok => Some(".grok"),
         Provider::GrokDirect => None,
+        Provider::Antigravity => Some(".gemini"),
     }
 }
 
@@ -288,7 +293,11 @@ fn own_directory(state: &Path, account: &str) -> PathBuf {
 /// The one account that takes part when the person listed none.
 fn only(provider: Provider, directory: Option<PathBuf>, usual: Option<PathBuf>) -> SignIn {
     let directory = match provider {
-        Provider::Claude | Provider::Codex | Provider::Grok | Provider::GrokDirect => directory,
+        Provider::Claude
+        | Provider::Codex
+        | Provider::Grok
+        | Provider::GrokDirect
+        | Provider::Antigravity => directory,
         // Follow Codex where it is signed in. Otherwise Psyche signs in.
         Provider::ChatGpt => directory.or(usual).filter(|folder| codex_signed_in(folder)),
     };
@@ -441,13 +450,17 @@ fn registration(raw: &str) -> Result<OAuthClient, String> {
     Ok(client.paid_usage_is_off(&accounts))
 }
 
-const LOGIN: &str = "use psyche login claude|codex|grok [ACCOUNT] or psyche login chatgpt|grok-direct [ACCOUNT] [--device]";
+const LOGIN: &str = "use psyche login claude|codex|grok|antigravity [ACCOUNT] or psyche login chatgpt|grok-direct [ACCOUNT] [--device]";
 
 /// `psyche login claude [ACCOUNT]` runs the official client's own sign-in on
 /// this terminal. The client prints a link and accepts a pasted code, so it
 /// also works over a remote shell. `psyche login chatgpt [ACCOUNT]` shows a
 /// link for a browser on this computer, or with `--device` a code to enter in
 /// a browser anywhere.
+///
+/// `psyche login antigravity` runs `agy acp --login`, Google's own sign-in for
+/// this official client. The person is responsible for checking that Google's
+/// terms allow their use of the account here.
 ///
 /// # Errors
 /// Names a wrong argument or setting, or a client that is not installed.
@@ -915,6 +928,32 @@ mod tests {
     }
 
     #[test]
+    fn antigravity_uses_the_official_client_and_its_own_models() {
+        let own = [("PSYCHE_ANTIGRAVITY_BIN", "/bin/agy")];
+        let one = read_for(Provider::Antigravity, None, &own).unwrap();
+        assert_eq!(one.program, Some("/bin/agy".into()));
+        assert_eq!(one.sign_ins[0].account, "antigravity");
+        assert_eq!(one.sign_ins[0].directory, None);
+        let list = json!({"antigravity":{"accounts":[{"account":"home"},
+            {"account":"work","config_dir":"/work"}],"pin":"work"}});
+        let two = read_for(Provider::Antigravity, Some(list), &[]).unwrap();
+        assert_eq!(two.pin.as_deref(), Some("work"));
+        assert_eq!(two.sign_ins[1].directory, Some("/work".into()));
+        let chosen = defaults_from(|name| {
+            Ok((name == GATEWAY).then(|| "antigravity-subscription".to_owned()))
+        });
+        let expected = [
+            ("PSYCHE_FORMAT", "anthropic-messages"),
+            ("PSYCHE_MODEL", "gemini-4-neon"),
+        ];
+        assert_eq!(chosen, expected);
+        assert_eq!(background_model(Provider::Antigravity), "gemini-4-hydrogen");
+        assert!(missing(Provider::Antigravity).contains("PSYCHE_ANTIGRAVITY_BIN"));
+        let device = ["login", "antigravity", "--device"].map(String::from);
+        assert!(login(&device).is_err());
+    }
+
+    #[test]
     fn grok_uses_its_own_folder_or_the_products_registration() {
         let own = [("GROK_HOME", "/one"), ("PSYCHE_GROK_CLI", "/bin/g")];
         let grok = read_for(Provider::Grok, None, &own).unwrap();
@@ -976,6 +1015,10 @@ mod tests {
         assert_eq!(
             select(Some("grok-direct-subscription")),
             Ok(Some(Provider::GrokDirect))
+        );
+        assert_eq!(
+            select(Some("antigravity-subscription")),
+            Ok(Some(Provider::Antigravity))
         );
         assert!(select(Some("other-subscription")).is_err());
     }

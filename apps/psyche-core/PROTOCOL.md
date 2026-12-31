@@ -172,7 +172,8 @@ leave `effort` out while the model decides. A fork retains account affinity.
 `Shorten` replaces the conversation with the given `words`. `Compact` has the
 model write that summary instead, with `focus` as a hint. It takes effect when
 the next message arrives in this process, and `shortened` follows. If there is
-nothing to summarize, the message is answered as usual.
+nothing to summarize, the message is answered as usual. `Shorten`, or a turn that
+stops before the summary is done, withdraws the request.
 
 ### Corrections
 

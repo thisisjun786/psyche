@@ -140,6 +140,8 @@ impl Driver {
         let chars = self.beside_summary(false)?;
         self.preserve_work(&mut summary, chars / 2)?;
         self.outlets().shorten_with(summary, vec![], chars).await?;
+        // These words are the summary the person wants.
+        self.compact = None;
         Ok(())
     }
 

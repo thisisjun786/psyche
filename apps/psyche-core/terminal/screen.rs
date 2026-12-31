@@ -61,6 +61,9 @@ pub struct Screen {
     pub job: Option<Job>,
     /// A line that looked like a mistyped command. Enter again sends it.
     pub unsure: Option<String>,
+    /// A `/resume` line that waits for a fresh list, because another window may
+    /// have started the conversation since.
+    pub lookup: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -390,25 +393,71 @@ impl Screen {
 
     /// `/resume` takes only what `/sessions` lists. `/open` can also name a new
     /// session, as `--session` does.
-    fn find(&mut self, wanted: &str) -> Option<String> {
-        let by = |test: &dyn Fn(&Recent) -> bool| {
-            let mut found = self.recent.iter().filter(|session| test(session));
-            let first = found.next()?;
-            found.next().is_none().then(|| first.id.clone())
-        };
+    /// Like `psyche resume`, it takes one that two conversations match for
+    /// neither.
+    fn find(&self, wanted: &str) -> Vec<&Recent> {
         let number = wanted.parse::<usize>().ok();
-        let id = by(&|s| s.id == wanted)
-            .or_else(|| by(&|s| s.name.as_deref() == Some(wanted)))
-            .or_else(|| by(&|s| Some(s.number) == number));
-        if id.is_none() {
-            self.session.log.notice(format!(
-                "No single conversation matches {wanted}. Use /sessions to list them."
-            ));
-        }
-        id
+        let matches = |s: &&Recent| {
+            s.id == wanted || s.name.as_deref() == Some(wanted) || Some(s.number) == number
+        };
+        let listed = self.recent.iter().filter(|_| !wanted.is_empty());
+        listed.filter(matches).collect()
     }
 
-    pub fn finished(&mut self, work: Finished) {
+    /// `fresh` says that the list was read for this line.
+    fn resume_listed(&mut self, text: &str, wanted: &str, fresh: bool) -> Outcome {
+        let others = self.recent.iter().any(|s| s.id != self.session.name);
+        let found = self.find(wanted);
+        if let [one] = found[..] {
+            let id = one.id.clone();
+            return self.resume(id).into();
+        }
+        let none = found.is_empty();
+        if wanted.is_empty() {
+            self.job = (!fresh).then_some(Job::Sessions { print: false });
+            if others {
+                // The menu lists them.
+                self.editor.set("/resume ");
+                self.menu.show();
+                return Outcome::Kept;
+            }
+        }
+        if none && !fresh {
+            self.job = Some(Job::Sessions { print: false });
+            self.lookup = Some(text.into());
+            return Outcome::Kept;
+        }
+        self.notice(if wanted.is_empty() {
+            "No earlier conversations yet.".into()
+        } else if none {
+            format!("No conversation matches {wanted}. Use /sessions to list them.")
+        } else {
+            format!("More than one conversation matches {wanted}. Use /sessions to see their IDs.")
+        })
+    }
+
+    /// Show what a job found. A `/resume` that waited for the list goes on,
+    /// unless the person has changed the line or started work since.
+    pub fn finished(&mut self, work: Finished) -> Option<Request> {
+        let listed = matches!(work, Finished::Sessions(..));
+        let failed = matches!(work, Finished::Sessions(Err(_), _));
+        let text = self.lookup.take_if(|_| listed);
+        let text = text.filter(|text| text == self.editor.text() && self.session.run.is_none());
+        self.report(work, text.is_some());
+        let text = text.filter(|_| !failed)?;
+        let wanted = text
+            .split_once(char::is_whitespace)
+            .map_or("", |(_, id)| id);
+        match self.resume_listed(&text, wanted.trim(), true) {
+            Outcome::Sent(request) => {
+                self.editor.clear();
+                Some(request)
+            }
+            Outcome::Done | Outcome::Kept => None,
+        }
+    }
+
+    fn report(&mut self, work: Finished, asked: bool) {
         let log = &mut self.session.log;
         match work {
             Finished::Sessions(Ok(sessions), print) => {
@@ -418,10 +467,12 @@ impl Screen {
                 self.recent = sessions;
             }
             Finished::Cache(Ok(rows)) => log.sheet(rows),
-            Finished::Sessions(Err(cause), true) | Finished::Cache(Err(cause)) => {
-                log.failure(cause);
+            Finished::Cache(Err(cause)) => log.failure(cause),
+            Finished::Sessions(Err(cause), print) => {
+                if print || asked {
+                    log.failure(cause);
+                }
             }
-            Finished::Sessions(Err(_), false) => (),
         }
     }
 
@@ -551,21 +602,8 @@ impl Screen {
             "/new" => self.session.request_close(Next::New).into(),
             "/exit" => self.session.request_close(Next::Exit).into(),
             "/stop" => self.session.stop_or_close().into(),
-            "/resume" if args.is_empty() => {
-                self.job = Some(Job::Sessions { print: false });
-                if self.recent.iter().all(|s| s.id == self.session.name) {
-                    return self.notice("No earlier conversations yet.");
-                }
-                // The menu lists them.
-                self.editor.set("/resume ");
-                self.menu.show();
-                Outcome::Kept
-            }
-            "/resume" if word == "/open" => self.resume(args.into()).into(),
-            "/resume" => match self.find(args) {
-                Some(id) => self.resume(id).into(),
-                None => Outcome::Kept,
-            },
+            "/resume" if word == "/open" && !args.is_empty() => self.resume(args.into()).into(),
+            "/resume" => self.resume_listed(text, args, false),
             "/fork" => {
                 let id = Some(args).filter(|id| !id.is_empty());
                 if id.is_some_and(|id| !crate::valid_id(id) || id.len() > 111) {
@@ -622,6 +660,9 @@ impl Screen {
     pub fn key(&mut self, key: KeyEvent, cols: usize, height: usize) -> Option<Request> {
         use KeyCode::*;
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        // Only the very next Enter confirms a held line.
+        let text = self.editor.text();
+        self.unsure.take_if(|held| held != text);
         if let Some(question) = self.session.question() {
             let typing = matches!(key.code, Char(_)) && question.note().is_some();
             if !key.modifiers.is_empty() && !(typing && key.modifiers == KeyModifiers::SHIFT) {
@@ -1382,7 +1423,6 @@ mod tests {
             assert_eq!(target(&screen).as_deref(), Some(id));
         }
         let mut screen = listed();
-        assert!(enter(&mut screen, "/resume other").is_none());
         assert!(enter(&mut screen, "/open current").is_none());
         assert_eq!(target(&screen), None);
         // Alone it lists them to choose from.
@@ -1392,14 +1432,76 @@ mod tests {
         press(&mut screen, KeyCode::Down);
         assert!(press(&mut screen, KeyCode::Enter).is_some());
         assert_eq!(target(&screen).as_deref(), Some("s8"));
-        assert!(enter(&mut ready(), "/resume").is_none());
+    }
+
+    #[test]
+    fn resume_looks_again_before_it_gives_up_and_never_guesses() {
+        let session = |number: usize, id: &str| Recent {
+            number,
+            ..recent(id)
+        };
+        let list = |sessions: &[Recent]| Finished::Sessions(Ok(sessions.to_vec()), false);
+        // Another window has started it since this screen opened.
+        let mut screen = ready();
+        assert!(enter(&mut screen, "/resume later").is_none());
+        assert_eq!(screen.job, Some(Job::Sessions { print: false }));
+        assert!(screen.session.log.empty());
+        assert!(screen.finished(list(&[session(1, "later")])).is_some());
+        assert!(screen.editor.text().is_empty());
+        assert!(matches!(&screen.session.close,
+            Close::Pending { next: Next::Open(id), .. } if id == "later"));
+
+        let mut screen = ready();
+        assert!(enter(&mut screen, "/resume").is_none());
+        assert!(screen.finished(list(&[session(1, "later")])).is_none());
+        assert_eq!(screen.editor.text(), "/resume ");
+        assert!(shown(&mut screen, 100, 24).contains("\u{276f} later"));
+
+        let mut screen = ready();
+        assert!(enter(&mut screen, "/resume other").is_none());
+        assert!(screen.finished(list(&[session(1, "later")])).is_none());
+        assert!(shown(&mut screen, 100, 24).contains("No conversation matches other."));
+        // A changed line no longer waits.
+        assert!(enter(&mut screen, "/resume other").is_none());
+        typed(&mut screen, "s");
+        assert!(screen.finished(list(&[session(1, "other")])).is_none());
+        assert!(matches!(screen.session.close, Close::Idle));
+
+        // The ID of one and the number of the other.
+        let mut screen = ready();
+        screen.recent = vec![session(1, "2"), session(2, "s8")];
+        assert!(enter(&mut screen, "/resume 2").is_none());
+        assert!(shown(&mut screen, 100, 24).contains("More than one conversation matches 2."));
+    }
+
+    #[test]
+    fn a_held_line_needs_its_second_enter_at_once() {
+        let mut screen = ready();
+        assert!(enter(&mut screen, "/foo").is_none());
+        typed(&mut screen, "d");
+        press(&mut screen, KeyCode::Backspace);
+        assert_eq!(screen.editor.text(), "/foo");
+        assert!(press(&mut screen, KeyCode::Enter).is_none());
+        assert!(matches!(
+            press(&mut screen, KeyCode::Enter),
+            Some(Request::Prompt { .. })
+        ));
     }
 
     #[test]
     fn skill_names_arrive_quietly_for_the_menu() {
         let mut screen = ready();
         let ask = typed(&mut screen, "/skill ").unwrap();
-        assert!(typed(&mut screen, "t").is_none());
+        // A failed load is tried again, without a message nobody asked for.
+        let failed = Event::Error {
+            id: Some(ask.id()),
+            run: None,
+            code: "unavailable".into(),
+            cause: "No list".into(),
+        };
+        screen.session.receive(failed).unwrap();
+        assert!(screen.session.log.empty());
+        let ask = typed(&mut screen, "t").unwrap();
         let skill = |name: &str| psys::protocol::SkillView {
             name: name.into(),
             about: "Test first".into(),

@@ -482,7 +482,11 @@ impl Session {
                     if self.stopping == Some(id) {
                         self.stopping = None;
                     }
-                    self.shown(id);
+                    if self.shown(id) == Some(Reply::Skills) {
+                        // The menu asks again. `/skills` shows why it fails.
+                        self.skills = None;
+                        return Ok(None);
+                    }
                     self.sending.take_if(|(n, _)| *n == id);
                     self.queue.retain(|q| q.sent != Some(id));
                     if matches!(self.close, Close::Pending { id: pending, .. } if pending == id) {

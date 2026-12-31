@@ -223,7 +223,9 @@ fn drive(
             dirty = true;
         }
         while let Ok(work) = finished.try_recv() {
-            app.finished(work);
+            if let Some(request) = app.finished(work) {
+                send(input, request)?;
+            }
             dirty = true;
         }
         if let Some(job) = app.job.take() {

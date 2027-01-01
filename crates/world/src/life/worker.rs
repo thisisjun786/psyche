@@ -393,7 +393,7 @@ impl Living {
         step.basis = said(life, &due);
         step.basis
             .extend(outside_words(life, &due, &minds).into_keys().map(source));
-        step.basis.extend(Minds::sources(&voices));
+        step.basis.extend(Minds::sources(&voices, Reality::Fiction));
         let minds = Minds {
             voices,
             remembered: self.remember(&minds, brought, &mut step.basis).await?,

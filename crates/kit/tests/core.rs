@@ -12,10 +12,11 @@ use psys_kit::{
 use psys_outlets::{
     At, BoxFuture, Cancel,
     canon::{
-        self, Address, Aspect, Contact, Decay, Event, Feeling, Growth, Rule, RuleScope, Shift,
+        self, Address, Aspect, Band, Contact, Decay, Event, Feeling, Growth, Rule, RuleScope,
+        Shade, Shift,
     },
     commit::{Committed, RecordReader, Refusal, Step, StepKey, Unsure},
-    conduct::{Initial, Parts, Shade, Streams, Voice, WorkInput, conduct},
+    conduct::{Initial, Parts, Streams, Voice, WorkInput, conduct},
     delivery::{Due, Judge, Message, Outcome, Receipts, Sent, Spaces, Transport, hand_over},
     model::{Answering, Model},
     projection::{self, MemoryProjection, sync},
@@ -310,13 +311,17 @@ fn rule(id: &str, scope: RuleScope, text: &str) -> Event {
         scope,
         text: text.into(),
         basis: vec![],
+        held: false,
+        terms: None,
     })
 }
 
-fn shift(feeling: Feeling, delta: i32) -> Event {
+/// A change of mood, or of closeness without a shade.
+fn shift(shade: Option<Shade>, steps: i8) -> Event {
     Event::Shift(Shift {
-        feeling,
-        delta,
+        feeling: shade.map_or(Feeling::Closeness, |_| Feeling::Mood),
+        shade,
+        steps,
         decay: Decay::V1,
         basis: vec![],
     })
@@ -340,9 +345,12 @@ fn lived_in() -> Desk {
     desk.add(MARA, "tone", &tone, 1);
     let tests = growth(Aspect::Preference, "tests", "small, tested changes");
     desk.add(MARA, "tests", &tests, 1);
-    desk.add(MARA, "mood", &shift(Feeling::Mood, -700), 1);
-    desk.add(RIN, "closeness", &shift(Feeling::Closeness, 800), 1);
-    let address = Event::Address(Address { text: "Rin".into() });
+    desk.add(MARA, "mood", &shift(Some(Shade::Low), 2), 1);
+    desk.add(RIN, "closeness", &shift(None, 3), 1);
+    let address = Event::Address(Address {
+        name: Some("Rin".into()),
+        ..Address::default()
+    });
     desk.add(RIN, "address", &address, 1);
     desk
 }
@@ -391,8 +399,8 @@ fn all_eight_combinations_of_behavior_start_with_the_same_engine() {
         assert_eq!(rules.approved().len(), if parts.rules { 2 } else { 0 });
         assert_eq!(rules.preferences().len(), usize::from(parts.growth));
         assert_eq!(voice.address.is_some(), parts.feelings);
-        assert_eq!(voice.mood == Shade::Low, parts.feelings);
-        assert_eq!(voice.closeness == Shade::High, parts.feelings);
+        assert_eq!(voice.mood == Some((Shade::Low, true)), parts.feelings);
+        assert_eq!(voice.closeness == Band::Familiar, parts.feelings);
         seen.insert((parts.rules, parts.growth, parts.feelings));
     }
     assert_eq!(seen.len(), 8);
@@ -445,6 +453,7 @@ fn agents_of_a_project_share_its_rules_and_no_other_project_sees_them() {
     let ended = Event::RuleEnded(canon::RuleEnded {
         id: "commits".into(),
         version: 1,
+        recipient: None,
     });
     desk.add(HARBOR, "ended", &ended, 2);
     assert_eq!(rules("mara", "harbor"), ["agent/tone"]);

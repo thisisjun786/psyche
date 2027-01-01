@@ -6,11 +6,11 @@ use super::shift;
 use crate::{
     At, BoxFuture, Json, Owner,
     canon::{
-        Address, Aspect, Basis, Contact, Event, FULL, Feeling, Growth, LifeSetting, Reality, Rule,
-        RuleEnded, RuleScope, SpaceEvent, SpaceOpened, Withdrawal,
+        Address, Aspect, Basis, Contact, Event, Feeling, Growth, LifeSetting, Reality, Register,
+        Rule, RuleEnded, RuleScope, Shade, SpaceEvent, SpaceOpened, Terms, Withdrawal,
     },
     commit::{Proposal, Record, StepKey, Unsure},
-    projection::{Batch, Level, Mark, ProjectionStore, Section, Slot},
+    projection::{Batch, Mark, ProjectionStore, Section, Slot},
     stream::EngineId,
 };
 use serde_json::{Value, json};
@@ -46,29 +46,102 @@ fn step(rows: &mut Rows, record: &Record) {
     };
     let version = |row: &Value| row["version"].as_u64().unwrap();
     match event.expect("a readable record") {
-        Event::Rule(rule) => put(Section::Rules, &rule.id, &|old| match old {
-            Some(old) if version(old) >= rule.version => old.clone(),
-            _ => json!({"approved_at": at, "text": rule.text, "version": rule.version}),
-        }),
-        Event::RuleEnded(end) => put(Section::Rules, &end.id, &|old| match old {
-            Some(old) if version(old) > end.version => old.clone(),
-            _ => json!({"approved_at": at, "text": null, "version": end.version}),
-        }),
-        Event::Shift(shift) => {
-            let key = match shift.feeling {
-                Feeling::Mood => "mood",
-                Feeling::Closeness => "closeness",
+        Event::Rule(rule) => {
+            let key = match &rule.terms {
+                Some(terms) => format!("{}/{}", rule.id, terms.recipient),
+                None => rule.id.clone(),
             };
-            put(Section::Levels, key, &|old| {
-                let old: Option<Level> =
-                    old.map(|row| serde_json::from_value(row.clone()).unwrap());
-                let level = old.map_or(0, |old| old.read(shift.feeling, At(at)));
-                let since = old.map_or(at, |old| old.at.max(at));
-                let level = (level + shift.delta).clamp(-FULL, FULL);
-                json!({"at": since, "decay": u32::from(shift.decay), "level": level})
+            put(Section::Rules, &key, &|old| {
+                let mut new = match old {
+                    Some(old) if version(old) > rule.version => return old.clone(),
+                    Some(old) if version(old) == rule.version => old.clone(),
+                    _ => {
+                        let mut new =
+                            json!({"approved_at": at, "text": rule.text, "version": rule.version});
+                        if let Some(terms) = &rule.terms {
+                            new["terms"] = json!(terms);
+                        }
+                        new
+                    }
+                };
+                let row = new.as_object_mut().unwrap();
+                row.remove("held");
+                if rule.held && !row["text"].is_null() {
+                    row.insert("held".into(), json!(true));
+                }
+                ordered(&new)
             });
         }
-        Event::Address(address) => put(Section::Address, "address", &|_| json!(address.text)),
+        Event::RuleEnded(end) => {
+            let key = match &end.recipient {
+                Some(recipient) => format!("{}/{recipient}", end.id),
+                None => end.id.clone(),
+            };
+            put(Section::Rules, &key, &|old| match old {
+                Some(old) if version(old) > end.version => old.clone(),
+                _ => json!({"approved_at": at, "text": null, "version": end.version}),
+            });
+        }
+        Event::Shift(shift) => {
+            const HOUR: i128 = 3_600_000;
+            let (key, step, range) = match shift.feeling {
+                Feeling::Mood => ("mood", 16 * HOUR, (0, 48 * HOUR)),
+                Feeling::Closeness => ("closeness", 240 * HOUR, (-8640 * HOUR, 8640 * HOUR)),
+            };
+            let steps = i128::from(shift.steps);
+            // Glad, low, tense, concerned.
+            let by: Vec<i128> = match shift.shade {
+                None => vec![steps * step],
+                Some(Shade::Glad) if steps > 0 => {
+                    let down = -steps * step / 2;
+                    vec![steps * step, down, down, down]
+                }
+                Some(shade) => {
+                    let lift = if shade == Shade::Glad {
+                        0
+                    } else {
+                        -steps.max(0) * step / 2
+                    };
+                    let own = |one| if one == shade { steps * step } else { 0 };
+                    let glad = if shade == Shade::Glad {
+                        own(shade)
+                    } else {
+                        lift
+                    };
+                    vec![
+                        glad,
+                        own(Shade::Low),
+                        own(Shade::Tense),
+                        own(Shade::Concerned),
+                    ]
+                }
+            };
+            put(Section::Levels, key, &|old| {
+                let since = old.map_or(0, |old| old["at"].as_u64().unwrap());
+                let passed = i128::from(at.saturating_sub(since));
+                let amounts = by.iter().enumerate().map(|(i, by)| {
+                    let old = old.map_or(0, |old| i128::from(old["amounts"][i].as_i64().unwrap()));
+                    let left = (old.abs() - passed).max(0) * old.signum();
+                    i64::try_from((left + by).clamp(range.0, range.1)).unwrap()
+                });
+                let amounts: Vec<_> = amounts.collect();
+                json!({"amounts": amounts, "at": since.max(at), "decay": u32::from(shift.decay)})
+            });
+        }
+        Event::Address(address) => put(Section::Address, "address", &|old| {
+            let old = old
+                .cloned()
+                .unwrap_or(json!({"name": null, "register": null}));
+            let name = match (&address.name, address.nameless) {
+                (None, false) => old["name"].clone(),
+                (name, _) => json!(name),
+            };
+            let register = match address.register {
+                Some(register) => json!(register),
+                None => old["register"].clone(),
+            };
+            json!({"name": name, "register": register})
+        }),
         Event::Contact(contact) => put(Section::Contacts, &contact.id, &|old| {
             old.cloned().unwrap_or(json!(at))
         }),
@@ -77,7 +150,9 @@ fn step(rows: &mut Rows, record: &Record) {
                 Aspect::Name => "name".into(),
                 Aspect::Personality => "personality".into(),
                 Aspect::Tone => "tone".into(),
+                Aspect::Preference if growth.topic.is_empty() => format!("own/{:020}", record.seq),
                 Aspect::Preference => format!("preference/{}", growth.topic),
+                Aspect::Insight => format!("insight/{:020}", record.seq),
             };
             put(Section::Persona, &key, &|_| json!(growth.text));
         }
@@ -245,21 +320,60 @@ impl Random {
                 scope: RuleScope::Conversation,
                 text,
                 basis,
+                held: self.below(4) == 0,
+                terms: (self.below(3) == 0).then(|| Terms {
+                    recipient: self.pick(&["rin", "team"]).into(),
+                    home: "rin".into(),
+                    task: "report".into(),
+                    kind: "method".into(),
+                    project: None,
+                }),
             }),
             2 => Event::RuleEnded(RuleEnded {
                 id: id.into(),
                 version,
+                recipient: self.pick(&[None, Some("rin")]).map(Into::into),
             }),
             3 | 4 => {
-                let size = self.pick(&[1, 7, 500, 999, FULL]);
-                let delta = self.pick(&[size, -size]);
-                shift(self.pick(&[Feeling::Mood, Feeling::Closeness]), delta)
+                let steps = self.pick(&[1, 2, 3, -1, -2, -3]);
+                shift(
+                    self.pick(&[
+                        None,
+                        Some(Shade::Glad),
+                        Some(Shade::Low),
+                        Some(Shade::Tense),
+                        Some(Shade::Concerned),
+                    ]),
+                    steps,
+                )
             }
-            5 => Event::Address(Address { text }),
+            5 => {
+                let (name, register) = self.pick(&[
+                    (Some(()), None),
+                    (None, Some(Register::Casual)),
+                    (Some(()), Some(Register::Polite)),
+                ]);
+                Event::Address(Address {
+                    name: name.map(|()| text),
+                    nameless: name.is_none() && self.below(2) == 0,
+                    register,
+                    asked: self.below(2) == 0,
+                    ..Address::default()
+                })
+            }
             6 => Event::Contact(Contact { id: id.into() }),
             _ => {
-                let aspect = self.pick(&[Aspect::Name, Aspect::Tone, Aspect::Preference]);
-                let topic = if aspect == Aspect::Preference { id } else { "" };
+                let aspect = self.pick(&[
+                    Aspect::Name,
+                    Aspect::Tone,
+                    Aspect::Preference,
+                    Aspect::Insight,
+                ]);
+                let topic = if aspect == Aspect::Preference {
+                    self.pick(&[id, ""])
+                } else {
+                    ""
+                };
                 Event::Growth(Growth {
                     aspect,
                     topic: topic.into(),

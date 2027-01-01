@@ -5,8 +5,8 @@ pub mod oracle;
 use crate::{
     At, Owner,
     canon::{
-        Address, Aspect, Basis, Contact, Decay, Event, Feeling, Growth, LifeSetting, Reality, Rule,
-        RuleEnded, RuleScope, Shift, SpaceEvent, SpaceOpened, Withdrawal,
+        Address, Aspect, Basis, Contact, Decay, Event, Feeling, Growth, LifeSetting, Reality,
+        Register, Rule, RuleEnded, RuleScope, Shade, Shift, SpaceEvent, SpaceOpened, Withdrawal,
     },
     commit::{Claimed, Committed, Proposal, Refusal, Step, StepKey},
     outlets::SourceRef,
@@ -18,18 +18,18 @@ use std::fmt::Write;
 
 /// What stands once the talk behind most of the ledger is forgotten.
 pub const EXPECTED: &str = r#"mara rules tone {"approved_at":1,"text":"Answer briefly","version":1}
-mara levels mood {"at":2000,"decay":1,"level":400}
+mara levels mood {"amounts":[0,57600000,0,0],"at":2000,"decay":1}
 mara persona preference/tests "small, tested changes"
 @project:harbor rules branches {"approved_at":5,"text":null,"version":1}
 @project:harbor rules commits {"approved_at":4,"text":"Write commits in English","version":2}
 @contact contacts promise-1 1000
-@relation:4:mara:rin levels closeness {"at":1000,"decay":1,"level":500}
-@relation:4:mara:rin address address "Rin"
+@relation:4:mara:rin levels closeness {"amounts":[864000000],"at":1000,"decay":1}
+@relation:4:mara:rin address address {"name":"Rin","register":"casual"}
 @space:village setting life_setting {"places":["quay \u0000"],"scale":100.0,"tide":5.004840702404788e-8}
 @space:village space space {"reality":"fiction","withdrawal":"keep"}
-@space:village events 00000000000000000016 {"at":1,"reality":"fiction","text":"Mara saw a heron"}
+@space:village events 00000000000000000017 {"at":1,"reality":"fiction","text":"Mara saw a heron"}
 @space:room space space {"reality":"real","withdrawal":"remove_derived"}
-@space:room events 00000000000000000019 {"at":1,"reality":"real","text":"The pier needs one more check"}
+@space:room events 00000000000000000020 {"at":1,"reality":"real","text":"The pier needs one more check"}
 "#;
 
 const TALK: &str = "talk";
@@ -83,10 +83,12 @@ fn basis(id: &str) -> Vec<Basis> {
     vec![Basis::from(&source(id))]
 }
 
-fn shift(feeling: Feeling, delta: i32) -> Event {
+/// A change of mood, or of closeness without a shade.
+fn shift(shade: Option<Shade>, steps: i8) -> Event {
     Event::Shift(Shift {
-        feeling,
-        delta,
+        feeling: shade.map_or(Feeling::Closeness, |_| Feeling::Mood),
+        shade,
+        steps,
         decay: Decay::V1,
         basis: vec![],
     })
@@ -99,6 +101,8 @@ fn rule(id: &str, version: u64, scope: RuleScope, text: &str) -> Event {
         scope,
         text: text.into(),
         basis: basis(TALK),
+        held: false,
+        terms: None,
     })
 }
 
@@ -148,8 +152,8 @@ pub fn ledger(
     let tone = rule("tone", 1, RuleScope::Conversation, "Answer briefly");
     add(Lachesis, mara, "tone", vec![tone.proposal(At(1))]);
     let felt = vec![
-        shift(Feeling::Mood, 400).proposal(At(2_000)),
-        shift(Feeling::Mood, 300).derived(At(3_000), from(TALK)),
+        shift(Some(Shade::Low), 1).proposal(At(2_000)),
+        shift(Some(Shade::Low), 1).derived(At(3_000), from(TALK)),
     ];
     add(Lachesis, mara, "mood", felt);
     let taste = Event::Growth(Growth {
@@ -170,6 +174,7 @@ pub fn ledger(
         Event::RuleEnded(RuleEnded {
             id: "branches".into(),
             version: 1,
+            recipient: None,
         })
         .proposal(At(5)),
     ];
@@ -180,8 +185,18 @@ pub fn ledger(
     let twice = vec![reached.proposal(At(1_000)), reached.proposal(At(2_000))];
     add(Lachesis, Scope::Contact, "reached", twice);
     let near = vec![
-        shift(Feeling::Closeness, 500).proposal(At(1_000)),
-        Event::Address(Address { text: "Rin".into() }).proposal(At(1_000)),
+        shift(None, 1).proposal(At(1_000)),
+        Event::Address(Address {
+            name: Some("Rin".into()),
+            asked: true,
+            ..Address::default()
+        })
+        .proposal(At(1_000)),
+        Event::Address(Address {
+            register: Some(Register::Casual),
+            ..Address::default()
+        })
+        .proposal(At(1_000)),
     ];
     add(Lachesis, close, "near", near);
     let opened = |reality, withdrawal| {
@@ -207,7 +222,7 @@ pub fn ledger(
     add(Clotho, room, "round", talks);
     let before = snapshot(b, lachesis, clotho);
     assert!(
-        before.contains("Rin is tired") && before.contains(r#""level":700"#),
+        before.contains("Rin is tired") && before.contains(r#""amounts":[0,115199000,0,0]"#),
         "{before}"
     );
     b.withdraw(TALK);
@@ -275,13 +290,13 @@ pub fn admitted(b: &impl Bench) -> Vec<&'static str> {
     };
     let known = vec![source(&format!("record:{}", fact[0]))];
     let tone = rule("tone", 1, RuleScope::Conversation, "Answer briefly");
-    let mood = shift(Feeling::Mood, 1);
+    let mood = shift(Some(Shade::Low), 1);
     let broken = Proposal {
         body: crate::Json("{}".into()),
         ..tone.proposal(At(1))
     };
     let unseen_decay = Proposal {
-        body: crate::Json(r#"{"feeling":"mood","delta":1,"decay":2}"#.into()),
+        body: crate::Json(r#"{"feeling":"mood","shade":"low","steps":1,"decay":2}"#.into()),
         ..mood.proposal(At(1))
     };
     let real_that_stays = Event::SpaceOpened(SpaceOpened {
@@ -342,7 +357,7 @@ pub fn admitted(b: &impl Bench) -> Vec<&'static str> {
             "closeness without a target",
             "lachesis",
             &mara,
-            shift(Feeling::Closeness, 1).proposal(At(1)),
+            shift(None, 1).proposal(At(1)),
             Invalid,
         ),
         ("a rule without words", "lachesis", &mara, broken, Invalid),

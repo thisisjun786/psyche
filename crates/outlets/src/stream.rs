@@ -30,7 +30,24 @@ impl EngineId {
     pub fn of(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|engine| engine.name() == name)
     }
+
+    /// The engine behind a name in the ledger. Lachesis keeps committing as
+    /// `pieria`, so that its streams go on where an earlier version left them.
+    #[must_use]
+    pub fn writer(name: &str) -> Option<Self> {
+        match name {
+            LACHESIS => Some(Self::Lachesis),
+            name => Self::of(name),
+        }
+    }
 }
+
+/// The name Lachesis commits under.
+pub const LACHESIS: &str = "pieria";
+/// The name the village commits under.
+pub const WORLD: &str = "world";
+/// Begins the name that a space commits under, before its ID.
+pub const SPACE: &str = "space/";
 
 /// Marks the agent part of an [`Owner`] that stands for something other than an
 /// agent. The contract allows no such agent ID, and [`Scope::owner`] refuses one.
@@ -73,6 +90,14 @@ impl Scope<'_> {
         };
         Owner::new(product, user, &part)
     }
+}
+
+/// The agent and the one it looks at, out of the owner of a relation.
+#[cfg(any(feature = "projections", test))]
+pub(crate) fn relation(agent: &str) -> Option<(&str, &str)> {
+    let (len, pair) = agent.strip_prefix("@relation:")?.split_once(':')?;
+    let (observer, rest) = pair.split_at_checked(len.parse().ok()?)?;
+    Some((observer, rest.strip_prefix(':')?))
 }
 
 /// What kind of stream an owner names.
@@ -140,6 +165,9 @@ mod tests {
             .iter()
             .map(|(scope, kind)| {
                 let owner = scope.owner("app", "user").unwrap();
+                if let Scope::Relation { observer, target } = scope {
+                    assert_eq!(relation(owner.agent()), Some((*observer, *target)));
+                }
                 assert_eq!(StreamKind::of(&owner), Some(*kind));
                 owner
             })

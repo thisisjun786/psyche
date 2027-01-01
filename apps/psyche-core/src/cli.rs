@@ -158,6 +158,13 @@ Ask the advisory room about real work. It proposes and decides nothing:
                                Compare the room with one model at the same cost.
                                Prints one JSON line per case and then the totals
 
+Read what a space that the product declares noted or advised:
+  psyche space ID [--sessions DIR]
+                               One JSON line per record. Questions for it stand in
+                               spaces/ID.json in the home folder
+  psyche space forget ID MATTER [--sessions DIR]
+                               Withdraw a question and all that was made from it
+
 Look for open decisions that have waited too long:
   psyche doctor [--sessions DIR]
                                Warns after 183 days about decisions of this folder.
@@ -335,10 +342,11 @@ fn session_name(s: String) -> Result<String, &'static str> {
     Ok(s)
 }
 
-const COMMANDS: [&str; 29] = [
+const COMMANDS: [&str; 30] = [
     "chat", "run", "rpc", "t3", "telegram", "sessions", "resume", "fork", "cache", "login",
     "logout", "accounts", "key", "hub", "models", "start", "stop", "status", "migrate", "backup",
     "verify", "restore", "update", "rollback", "world", "advise", "doctor", "fleet", "worker",
+    "space",
 ];
 
 /// The help for a command line that asks for it. A person asks before anything
@@ -359,7 +367,7 @@ pub fn help(args: &[String]) -> Option<&'static str> {
     }
     let grouped = [
         "t3", "login", "logout", "accounts", "key", "models", "backup", "restore", "world",
-        "advise",
+        "advise", "space",
     ];
     let asked = match rest {
         [flag] => asks(flag),

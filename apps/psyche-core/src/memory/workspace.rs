@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Where a remembered line was said. The opening of its session records the
-//! folder, so no memory needs a copy of it and older sessions have one too.
+//! Which project a remembered line was said in. The opening of its session
+//! records the folder, so no memory needs a copy of it and older sessions have one too.
 use psys_cognition::mind::workspace::{Workspace, WorkspaceScope, Workspaces};
+use psys_kit::project;
 use psys_outlets::BoxFuture;
 use psys_record::Sessions;
 use psys_types::{Owner, SessionKey, Unsure};
@@ -10,10 +11,17 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-/// A session reads its own folder's memories, wherever it is resumed from.
+/// A session reads its own project's memories, wherever it is resumed from.
 pub(crate) fn scope(db: &Sessions, folder: &str) -> Option<WorkspaceScope> {
-    let here = Workspace::from_id(folder)?;
+    let here = workspace(folder)?;
     Some(WorkspaceScope::new(here, Arc::new(Folders::new(db))))
+}
+
+/// The name that rules and open questions use for the same project.
+fn workspace(folder: &str) -> Option<Workspace> {
+    (!folder.trim().is_empty())
+        .then(|| Workspace::from_id(project::id(folder)))
+        .flatten()
 }
 
 struct Folders {
@@ -55,7 +63,7 @@ impl Folders {
             return Some(folder.clone());
         }
         // An unreadable session has no known folder. Its lines stay hidden.
-        let folder = Workspace::from_id(self.db.folder(&key).ok()??)?;
+        let folder = workspace(&self.db.folder(&key).ok()??)?;
         known().insert(key, folder.clone());
         Some(folder)
     }

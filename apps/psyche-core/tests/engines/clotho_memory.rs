@@ -176,7 +176,7 @@ async fn interpret(facet: &'static str) {
     }
     assert_eq!(seen.len(), 2, "{seen:?}");
     for i in 0..2 {
-        assert!(seen.contains(&(json!(WORDS[i]), json!(shared[i]))));
+        assert!(seen.contains(&(json!(WORDS[i]), json!({"fiction":true,"what":shared[i]}))));
     }
     let seat = open();
     let memory = seat.read("moirai", &owner, 0, usize::MAX).await.unwrap();
@@ -209,7 +209,9 @@ async fn interpret(facet: &'static str) {
             assert!(
                 peer.evidence
                     .iter()
-                    .any(|e| e.world_record == Some(originals[i].seq) && e.reason == WORDS[i])
+                    .any(|e| e.world_record == Some(originals[i].seq)
+                        && e.fiction
+                        && e.reason == WORDS[i])
             );
         }
     }

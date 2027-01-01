@@ -48,7 +48,7 @@ the final word to the core. `Advice::of` reads nothing from a fictional space.
 compare a room with it at the same cost. `psyche advise pair` does. No further
 competing room is added. Real spaces grow as a domain zone that watches with `Observer`
 ([0012](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#clotho-is-one-living-field)),
-which no core connects yet.
+which Psyche Core connects for a declared space with the protocol `observe`.
 
 Every worker follows its stream through `src/stream.rs`. A wake asks the seat what
 is new and what was withdrawn, and reads the past again only when something in it
@@ -64,7 +64,9 @@ gives each agent a `perspective`, a `tone` and where they stand with the others.
 how each spoke to the other. When a room gave a matter up, there is nothing to
 report but the end. A restart in the middle reads again, and the last
 scene may be told again under the same `scene.id`. A `Voice` names in `sources` what it
-rests on. Once one of these is withdrawn, the voice is read again before the next request. A real space is given the
+rests on. Once one of these is withdrawn, the voice is read again before the next request.
+What shaped only mood or closeness is named in `feelings`, and withdrawing it takes back
+no line that was spoken. A real space is given the
 `perspective` only. Without `with_voices` people have only their names.
 
 How two spoke is a report, not a change. Whoever keeps the voices decides what

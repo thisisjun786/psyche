@@ -237,6 +237,26 @@ async fn habits_follow_the_person_and_project_facts_stay_in_their_folder() {
     check(&bench.recalled(&beta).await, false, false);
 }
 
+/// An earlier version told every folder apart, and its conversations recorded
+/// only the folder. They join their project without a change to them.
+#[tokio::test]
+async fn a_worktree_and_a_subfolder_read_what_was_said_in_the_project() {
+    let bench = Bench::new();
+    let [alpha, beta] = ["project_alpha", "project_beta"].map(|name| bench.folder(name));
+    let own = alpha.join(".git/worktrees/side");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::create_dir_all(alpha.join("src")).unwrap();
+    let side = bench.dir.path().join("side");
+    std::fs::create_dir(&side).unwrap();
+    std::fs::write(own.join("commondir"), "../..\n").unwrap();
+    std::fs::write(side.join(".git"), format!("gitdir: {}\n", own.display())).unwrap();
+    bench.talk(&side, "first", &[HABIT, FACT]).await;
+    for folder in [&alpha, &alpha.join("src"), &side] {
+        check(&bench.recalled(folder).await, true, true);
+    }
+    check(&bench.recalled(&beta).await, false, false);
+}
+
 #[tokio::test]
 async fn a_saved_fact_keeps_its_scope_and_a_correction_inherits_it() {
     let bench = Bench::new();
@@ -286,7 +306,7 @@ async fn a_line_names_the_session_it_was_first_said_in() {
     let line = bench.talk(&alpha, name, &[FACT]).await.remove(0);
     let folders = Folders::new(&bench.db);
     let of = |id: &str| folders.folder(&bench.owner, id);
-    assert_eq!(of(&line.source.id), Workspace::folder(&alpha).ok());
+    assert_eq!(of(&line.source.id), workspace(alpha.to_str().unwrap()));
     let stranger = Owner::new("psyche", "someone", "core").unwrap();
     assert_eq!(folders.folder(&stranger, &line.source.id), None);
     for id in ["line", "line/{}/1/0", "record:1", "line/not json"] {

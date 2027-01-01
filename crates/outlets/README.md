@@ -62,7 +62,8 @@ The `projections` feature holds what the engines rebuild from the ledger.
   are reserved for them.
 - [`projection`](src/projection.rs) turns records into rows. The file seat keeps
   them with `MemoryProjection`, PostgreSQL with `psys_seat_pg::PgProjection`,
-  and one reducer serves both.
+  and one reducer serves both. [`canon::older`](src/canon/older.rs) reads the records of earlier
+  versions into the same rows, so nothing stored has to be rewritten.
 - [`conduct`](src/conduct.rs) reads the rows of Lachesis as `Rules` for judging
   work and `Voice` for speaking.
 - [`delivery`](src/delivery.rs) hands over what is due, once. `Receipts` is

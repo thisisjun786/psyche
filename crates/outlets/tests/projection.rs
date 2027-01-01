@@ -3,22 +3,24 @@
 //! rules that hold for every ledger. A failure names its seed.
 use psys_outlets::{
     At, BoxFuture, Owner,
-    canon::{Decay, Event, FULL, Feeling, admit},
+    canon::{Band, Closeness, Decay, Event, Feeling, Mood, Shade, admit},
     commit::{Record, RecordReader, Refusal, Step, StepKey, Unsure},
     outlets::SourceRef,
-    projection::{
-        Batch, Level, Mark, MemoryProjection, ProjectionStore, Section, level, rules, sync,
-    },
+    projection::{Batch, Mark, MemoryProjection, ProjectionStore, Section, rules, sync},
     projection_test::{
         oracle::{Naive, Random, foreign, record},
         stream,
     },
     seat_test::block,
-    stream::{EngineId, Scope},
+    stream::{EngineId, Scope, StreamKind},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Mutex,
+    fmt::Write as _,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -39,9 +41,13 @@ fn owner() -> Owner {
 
 /// Every row as text, so that the order of JSON keys counts too.
 fn rows(store: &dyn ProjectionStore) -> Vec<(Section, String, String)> {
+    rows_of(store, &owner())
+}
+
+fn rows_of(store: &dyn ProjectionStore, owner: &Owner) -> Vec<(Section, String, String)> {
     let mut all = Vec::new();
     for section in SECTIONS {
-        let own = block(store.rows(&owner(), section)).unwrap();
+        let own = block(store.rows(owner, section)).unwrap();
         all.extend(
             own.into_iter()
                 .map(|(key, row)| (section, key, row.to_string())),
@@ -86,13 +92,14 @@ impl Desk {
 impl RecordReader for Desk {
     fn read<'a>(
         &'a self,
-        _: &'a str,
-        _: &'a Owner,
+        engine: &'a str,
+        owner: &'a Owner,
         after: u64,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Record>, Unsure>> {
         Box::pin(async move {
-            let rows = self.standing().into_iter().filter(|r| r.seq > after);
+            let own = |r: &Record| r.seq > after && r.engine == engine && r.owner == *owner;
+            let rows = self.standing().into_iter().filter(own);
             Ok(rows.take(limit).collect())
         })
     }
@@ -123,11 +130,26 @@ impl RecordReader for Desk {
 
 #[test]
 fn any_ledger_any_clock_and_any_withdrawals_end_at_the_rows_of_the_plain_store() {
-    let owner = owner();
     let source = |id: String| SourceRef { id, revision: 1 };
     for seed in 0..2_000 {
         let mut random = Random(seed);
-        let engine = random.pick(&[EngineId::Lachesis, EngineId::Clotho]);
+        let scope = random.pick(&[
+            Scope::Conversation { agent: "mara" },
+            Scope::Conversation { agent: "mara" },
+            Scope::Project { project: "harbor" },
+            Scope::Relation {
+                observer: "mara",
+                target: "rin",
+            },
+            Scope::Contact,
+            Scope::Space { space: "village" },
+            Scope::Space { space: "room" },
+        ]);
+        let owner = stream(scope);
+        let engine = match scope {
+            Scope::Space { .. } => EngineId::Clotho,
+            _ => EngineId::Lachesis,
+        };
         let desk = Desk::default();
         // One view follows every step. The others are rebuilt at the end.
         let live = MemoryProjection::new(engine);
@@ -166,19 +188,32 @@ fn any_ledger_any_clock_and_any_withdrawals_end_at_the_rows_of_the_plain_store()
             }
         }
         let expected = Naive::new(engine);
+        // A view takes only what belongs in its stream.
+        let kind = StreamKind::of(&owner).unwrap();
+        let mut records = desk.standing();
+        records.retain(
+            |row| match Event::read(&row.proposal.kind, &row.proposal.body) {
+                Some(event) => event.unwrap().fits(kind),
+                None => true,
+            },
+        );
         let batch = Batch {
             reset: true,
-            records: desk.standing(),
+            records,
             mark: Mark::default(),
         };
         assert!(block(expected.apply(&owner, Mark::default(), &batch)).unwrap());
-        let expected = rows(&expected);
+        let expected = rows_of(&expected, &owner);
         block(sync(&desk, &live, &owner)).unwrap();
-        assert_eq!(rows(&live), expected, "seed {seed} followed step by step");
+        assert_eq!(
+            rows_of(&live, &owner),
+            expected,
+            "seed {seed} followed step by step"
+        );
         for _ in 0..2 {
             let fresh = MemoryProjection::new(engine);
             block(sync(&desk, &fresh, &owner)).unwrap();
-            assert_eq!(rows(&fresh), expected, "seed {seed} rebuilt");
+            assert_eq!(rows_of(&fresh, &owner), expected, "seed {seed} rebuilt");
         }
     }
 }
@@ -207,7 +242,7 @@ fn a_batch_that_cannot_be_read_or_comes_late_changes_nothing() {
     assert!(!block(store.apply(&owner, Mark::default(), &first)).unwrap());
     let mut newer = row(22);
     newer.proposal.kind = "lachesis_shift".into();
-    newer.proposal.body.0 = r#"{"feeling":"mood","delta":1,"decay":2}"#.into();
+    newer.proposal.body.0 = r#"{"feeling":"mood","shade":"low","steps":1,"decay":2}"#.into();
     for reset in [true, false] {
         let broken = batch(reset, vec![row(21), newer.clone()], 22);
         assert!(block(store.apply(&owner, first.mark, &broken)).is_err());
@@ -217,58 +252,253 @@ fn a_batch_that_cannot_be_read_or_comes_late_changes_nothing() {
 }
 
 #[test]
-fn a_feeling_stays_in_range_fades_toward_zero_and_never_overflows() {
-    let mut random = Random(1);
-    for seed in 0..20_000 {
-        let which = random.pick(&[Feeling::Mood, Feeling::Closeness]);
-        // Also levels no record can reach, as in a damaged row.
-        let wild = i32::from_ne_bytes((random.number() as u32).to_ne_bytes());
-        let level = random.pick(&[0, 1, -1, 999, FULL, -FULL, i32::MAX, i32::MIN, wild]);
-        let (a, b) = (random.time().0, random.time().0);
-        let (soon, late) = (a.min(b), a.max(b));
-        let after = |level, ms| i64::from(Decay::V1.after(which, level, ms));
-        assert_eq!(after(level, 0), i64::from(level));
-        let (near, far) = (after(level, soon), after(level, late));
-        assert!(near.abs() <= i64::from(level).abs() && far.abs() <= near.abs());
-        assert!(near * i64::from(level) >= 0 && far * i64::from(level) >= 0);
-        if level != i32::MIN {
-            assert_eq!(after(-level, soon), -near, "seed {seed}");
-        }
-        // A clock that went back reads the level as it stands.
-        let row = Level {
-            level,
-            at: late,
-            decay: Decay::V1,
-        };
-        assert_eq!(row.read(which, At(soon)), level);
-    }
-
-    let owner = owner();
-    for seed in 0..1_000 {
+fn a_feeling_fades_toward_zero_at_any_clock_and_never_overflows() {
+    for seed in 0..5_000 {
         let mut random = Random(seed);
-        let store = MemoryProjection::new(EngineId::Lachesis);
-        let records = (1..=1 + random.below(40)).map(|seq| {
-            let at = random.time();
-            record(
-                EngineId::Lachesis,
-                &owner,
-                seq,
-                random.event(EngineId::Lachesis).proposal(at),
-            )
-        });
-        let batch = Batch {
-            reset: false,
-            records: records.collect(),
-            mark: Mark::default(),
+        let (mut mood, mut close) = (Mood::default(), Closeness::default());
+        for _ in 0..random.below(20) {
+            let steps = random.pick(&[1, 2, 3, -1, -2, -3, i8::MAX, i8::MIN]);
+            let shade = random.pick(&[Shade::Glad, Shade::Low, Shade::Tense, Shade::Concerned]);
+            mood.shift(shade, steps, random.time(), Decay::V1);
+            close.shift(steps, random.time(), Decay::V1);
+        }
+        let (a, b) = (random.time(), random.time());
+        // Passing by another moment first changes nothing.
+        let end = At(a.0.max(b.0));
+        assert_eq!(mood.at(a).at(end), mood.at(end), "seed {seed}");
+        assert_eq!(close.at(a).at(end), close.at(end), "seed {seed}");
+        // A strained or a warm relation never crosses over to the other side.
+        let (then, now) = (close.at(a).band(), close.at(end).band());
+        assert!(now == then || (then < now) == (then < Band::New));
+    }
+}
+
+/// Everything an earlier version saved under its own kinds, in its own streams.
+fn older() -> Desk {
+    let old = [
+        (
+            "pieria",
+            "persona/mara",
+            "pieria_mood",
+            r#"{"shade":"glad","steps":2,"decay":1,"after":"m1"}"#,
+        ),
+        (
+            "pieria",
+            "persona/mara",
+            "pieria_closeness",
+            r#"{"toward":"user","steps":1,"decay":1}"#,
+        ),
+        (
+            "pieria",
+            "persona/mara",
+            "pieria_closeness",
+            r#"{"toward":"rin","steps":-3,"decay":1}"#,
+        ),
+        (
+            "pieria",
+            "persona/mara",
+            "pieria_address",
+            r#"{"toward":"rin","name":"Rin","asked":true}"#,
+        ),
+        (
+            "pieria",
+            "persona/mara",
+            "pieria_own",
+            r#"{"kind":"preference","text":"short notes"}"#,
+        ),
+        (
+            "pieria",
+            "persona/mara",
+            "pieria_own",
+            r#"{"kind":"growth","text":"I rush"}"#,
+        ),
+        ("pieria", "mara", "pieria_case", r#"{"session":"s"}"#),
+        (
+            "pieria",
+            "mara",
+            "pieria_rule",
+            r#"{"rule":"r1","recipient":"user","standing":"approved","words":{"task":"chat","home":"user","kind":"tone","text":"Be brief","version":2}}"#,
+        ),
+        (
+            "pieria",
+            "mara",
+            "pieria_rule",
+            r#"{"rule":"r2","recipient":"user","standing":"noted"}"#,
+        ),
+        (
+            "pieria",
+            "project/harbor",
+            "pieria_rule",
+            r#"{"rule":"r3","recipient":"user","standing":"conflict","words":{"task":"code","home":"user","kind":"method","text":"Use tabs","version":1,"project":"harbor"}}"#,
+        ),
+        ("pieria", "room", "pieria_contact", r#"{"agent":"mara"}"#),
+        ("world", "world", "life_wake", r#"{"kind":"wake"}"#),
+        (
+            "world",
+            "world",
+            "life_chat",
+            r#"{"kind":"chat","what":"They met at the quay."}"#,
+        ),
+        (
+            "world",
+            "world",
+            "life_close",
+            r#"{"kind":"close","what":null}"#,
+        ),
+        (
+            "world",
+            "world",
+            "world_event",
+            r#"{"event":"A heron landed."}"#,
+        ),
+        (
+            "space/room",
+            "@space:room",
+            "space_made",
+            r#"{"reality":"real","withdrawal":"remove_derived"}"#,
+        ),
+        (
+            "space/room",
+            "@space:room",
+            "space_advice",
+            r#"{"reality":"real","answer":"Leave on the 15th."}"#,
+        ),
+    ];
+    let desk = Desk::default();
+    for (seq, (engine, agent, kind, body)) in (1..).zip(old) {
+        let mut row = record(EngineId::Lachesis, &owner(), seq, foreign());
+        row.engine = engine.into();
+        row.owner = Owner::new("app", "user", agent).unwrap();
+        row.proposal.kind = kind.into();
+        row.proposal.body.0 = body.into();
+        row.proposal.at = At(1_000);
+        desk.records.lock().unwrap().push(row);
+    }
+    desk
+}
+
+#[test]
+fn a_view_holds_what_an_earlier_version_saved() {
+    let desk = older();
+    let shown = || {
+        let (lachesis, clotho) = (
+            MemoryProjection::new(EngineId::Lachesis),
+            MemoryProjection::new(EngineId::Clotho),
+        );
+        let relation = |target| Scope::Relation {
+            observer: "mara",
+            target,
         };
-        assert!(block(store.apply(&owner, Mark::default(), &batch)).unwrap());
-        for which in [Feeling::Mood, Feeling::Closeness] {
-            let now = random.time();
-            let read = || block(level(&store, &owner, which, now)).unwrap();
-            assert!((-FULL..=FULL).contains(&read()), "seed {seed}");
-            assert_eq!(read(), read());
+        let mut out = String::new();
+        for (store, scope) in [
+            (&lachesis, Scope::Conversation { agent: "mara" }),
+            (&lachesis, relation("user")),
+            (&lachesis, relation("rin")),
+            (&lachesis, Scope::Project { project: "harbor" }),
+            (&lachesis, Scope::Contact),
+            (&clotho, Scope::Space { space: "village" }),
+            (&clotho, Scope::Space { space: "room" }),
+        ] {
+            let owner = stream(scope);
+            block(sync(&desk, store, &owner)).unwrap();
+            for section in SECTIONS {
+                for (key, row) in block(store.rows(&owner, section)).unwrap() {
+                    writeln!(out, "{} {key} {row}", owner.agent()).unwrap();
+                }
+            }
+        }
+        out
+    };
+    let expected = r#"mara r1/user {"approved_at":1000,"terms":{"home":"user","kind":"tone","recipient":"user","task":"chat"},"text":"Be brief","version":2}
+mara mood {"amounts":[115200000,0,0,0],"at":1000,"decay":1}
+mara insight/00000000000000000006 "I rush"
+mara own/00000000000000000005 "short notes"
+@relation:4:mara:user closeness {"amounts":[864000000],"at":1000,"decay":1}
+@relation:4:mara:rin closeness {"amounts":[-2592000000],"at":1000,"decay":1}
+@relation:4:mara:rin address {"name":"Rin","register":null}
+@project:harbor r3/user {"approved_at":1000,"held":true,"terms":{"home":"user","kind":"method","project":"harbor","recipient":"user","task":"code"},"text":"Use tabs","version":1}
+@contact record:11 1000
+@space:village 00000000000000000013 {"at":1000,"reality":"fiction","text":"They met at the quay."}
+@space:village 00000000000000000015 {"at":1000,"reality":"fiction","text":"A heron landed."}
+@space:room space {"reality":"real","withdrawal":"remove_derived"}
+@space:room 00000000000000000017 {"at":1000,"reality":"real","text":"Leave on the 15th."}
+"#;
+    assert_eq!(shown(), expected);
+
+    // New records join the old ones in one sum.
+    let mara = owner();
+    let row = |seq, kind: &str, body: &str| {
+        let mut row = record(EngineId::Lachesis, &mara, seq, foreign());
+        row.engine = "pieria".into();
+        row.proposal.kind = kind.into();
+        row.proposal.body.0 = body.into();
+        row.proposal.at = At(1_000);
+        desk.records.lock().unwrap().push(row);
+    };
+    row(
+        18,
+        "lachesis_shift",
+        r#"{"feeling":"mood","shade":"glad","steps":1,"decay":1}"#,
+    );
+    let text = shown();
+    assert!(text.contains(r#"{"amounts":[172800000,0,0,0]"#), "{text}");
+    desk.withdraw("record:1");
+    assert!(shown().contains(r#"{"amounts":[57600000,0,0,0]"#));
+}
+
+#[test]
+fn a_record_that_lands_while_the_streams_are_read_is_never_passed_over() {
+    /// Writes to the first stream while the second one is read.
+    struct Busy(Desk, AtomicBool);
+    impl RecordReader for Busy {
+        fn read<'a>(
+            &'a self,
+            engine: &'a str,
+            owner: &'a Owner,
+            after: u64,
+            limit: usize,
+        ) -> BoxFuture<'a, Result<Vec<Record>, Unsure>> {
+            if owner.agent() == "persona/mara" && !self.1.swap(true, Ordering::Relaxed) {
+                for (seq, at) in [(20, "mara"), (21, "persona/mara")] {
+                    let mut row = record(EngineId::Lachesis, owner, seq, foreign());
+                    row.engine = "pieria".into();
+                    row.owner = Owner::new("app", "user", at).unwrap();
+                    row.proposal.kind = "pieria_own".into();
+                    row.proposal.body.0 = format!(r#"{{"kind":"growth","text":"{at}"}}"#);
+                    self.0.records.lock().unwrap().push(row);
+                }
+            }
+            self.0.read(engine, owner, after, limit)
+        }
+        fn done<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a Owner,
+            _: u64,
+            _: usize,
+        ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
+            unreachable!("a view asks for no steps")
+        }
+        fn fallen<'a>(
+            &'a self,
+            sources: &'a [SourceRef],
+        ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+            self.0.fallen(sources)
+        }
+        fn fallen_since(
+            &self,
+            after: u64,
+            limit: usize,
+        ) -> BoxFuture<'_, Result<Vec<(u64, SourceRef)>, Unsure>> {
+            self.0.fallen_since(after, limit)
         }
     }
+    let seat = Busy(older(), AtomicBool::new(false));
+    let store = MemoryProjection::new(EngineId::Lachesis);
+    let mark = block(sync(&seat, &store, &owner())).unwrap();
+    assert_eq!(mark.record, 21);
+    let text = format!("{:?}", rows(&store));
+    assert!(text.contains("insight/00000000000000000020"), "{text}");
 }
 
 #[test]

@@ -145,7 +145,9 @@ impl PeerPolicy {
                     continue;
                 }
                 let Some(what) = close.what else { continue };
-                policy.witnessed((&source).into(), seq, row.proposal.at, what);
+                // World is always fiction, and nothing may read it as real life.
+                let at = (seq, row.proposal.at);
+                policy.witnessed((&source).into(), at, true, what);
             }
             let event = Experience {
                 id: witness.id,
@@ -376,6 +378,7 @@ fn recorded_addition_bytes(lines: &[Json]) -> Result<Option<usize>, Failure> {
 pub(crate) mod talks;
 
 pub mod advise;
+pub mod space;
 mod steps;
 pub mod world;
 
@@ -453,11 +456,27 @@ struct Village {
     talk: Option<crate::clotho::Talk>,
 }
 
+/// Everyone the product declares, for a command that opens spaces without a conversation.
+fn cast(
+    product: &Product,
+    dir: &Path,
+    seat: Arc<dyn psys_kit::seat::CoreSeat>,
+    policy: Option<Arc<dyn psys_kit::exclusions::RuleLog>>,
+    views: crate::views::Views,
+) -> Result<crate::pieria::people::Cast, Failure> {
+    let engines = product.engines(None)?;
+    let exclusions = psys_kit::exclusions::Exclusions::open_with_log(dir, &product.owner, policy)
+        .map_err(|cause| Failure::new(Exit::Session, cause))?;
+    let lachesis = engines.iter().any(|name| name == "pieria");
+    crate::pieria::people::Cast::new(product, lachesis, seat, exclusions, views)
+}
+
 fn load_village(
     talks: JournalTalks,
     seat: Arc<dyn Commit>,
     profile: psys_types::CallProfile,
     shift: crate::clotho::Shift,
+    cast: crate::pieria::people::Cast,
 ) -> Result<Village, Failure> {
     use crate::clotho::{Engine, Talk, worker};
     use psys_outlets::outlets::{Opening, Outlet};
@@ -468,16 +487,16 @@ fn load_village(
         let owner = talks.key.owner.clone();
         let talks = Arc::new(talks);
         let engine = worker(
-            true,
             &home,
             &owner,
             seat.clone(),
             &profile,
             Some(talks.clone()),
             shift,
+            &cast,
         )?;
         let talk = if matches!(engine, Some((_, Engine::Living(_)))) {
-            Talk::new(&home, &owner, seat, &profile, talks)?.map(|talk| talk.shifted(shift))
+            Talk::new(&home, &owner, seat, &profile, talks, &cast)?.map(|talk| talk.shifted(shift))
         } else {
             None
         };
@@ -900,10 +919,20 @@ impl Backend for App {
         events: SyncSender<session::Input>,
     ) -> Result<Bridge, Failure> {
         let product = self.product()?;
-        let engines = config::engines(options.engines.as_deref())
-            .map_err(|e| Failure::new(Exit::Config, e))?;
+        let engines = product.engines(options.engines.as_deref())?;
+        let declared = product.declared(options.engines.as_deref())?;
+        let spaces = match &declared {
+            Some(declared) => declared.spaces()?,
+            None => vec![],
+        };
+        crate::declared::spaces::check(&spaces, product.people.len())?;
         // A village that is off leaves no word in anything the model or the person is shown.
-        let village_on = product.world && engines.iter().any(|name| name == "clotho");
+        let village_on = product.village(options.engines.as_deref())?;
+        let mut watched: Vec<_> = spaces.iter().map(|space| space.id.clone()).collect();
+        if village_on && watched.iter().all(|id| id != crate::declared::VILLAGE) {
+            watched.push(crate::declared::VILLAGE.into());
+        }
+        let check_ins = product.check_ins();
         let checks =
             crate::project::wanted(switch_set("PSYCHE_PROJECT_CHECK")?, product.owner.product());
         let credentials = config::gateway().map_err(|e| Failure::new(Exit::Config, e))?;
@@ -951,6 +980,7 @@ impl Backend for App {
             seat,
             policy,
             index: durable,
+            views,
         } = rt
             .block_on(crate::seat::select_for_chat(
                 dir,
@@ -964,6 +994,11 @@ impl Backend for App {
                 )
             })?;
         let durable = durable.map(Arc::new);
+        if let Some(declared) = &declared {
+            // A space that was made as fiction never opens as real, nor the reverse.
+            let known = declared.known(seat.as_ref(), views.clotho.as_ref(), &product.owner);
+            declared.settle(&rt.block_on(crate::seat::announced(known))?)?;
+        }
         let db = Sessions::at(dir);
         let name = options
             .session
@@ -976,7 +1011,7 @@ impl Backend for App {
         });
         let mode_note = selected.map(crate::workflow::mode_note);
         let pieria = engines.iter().any(|name| name == "pieria");
-        let switches = crate::pieria::Switches::from_env()?;
+        let switches = product.switches()?;
         let off = switches.off(pieria);
         if !pieria && !switches.named().is_empty() {
             eprintln!(
@@ -1272,6 +1307,13 @@ impl Backend for App {
             .world_at
             .map(|at| crate::clotho::Shift::to(At(at), Wall.now()))
             .unwrap_or_default();
+        let cast = crate::pieria::people::Cast::new(
+            product,
+            pieria,
+            seat.clone(),
+            exclusions.clone(),
+            views.clone(),
+        )?;
         let village = if village_on {
             load_village(
                 JournalTalks {
@@ -1282,10 +1324,33 @@ impl Backend for App {
                 seat.clone(),
                 tiers.profile(CallKind::World),
                 shift,
+                cast.clone(),
             )?
         } else {
             Village::default()
         };
+        if village_on && declared.is_some() && village.worker.is_none() {
+            let why = "the declared space village needs its people in cradle.json";
+            return Err(Failure::new(Exit::Config, why));
+        }
+        let mut kernel = psys_world::space::Kernel::default();
+        let mut spaces_run = false;
+        if !spaces.is_empty() {
+            let folder = Path::new(&opening.grant.folder);
+            let may_read = opening.grant.tools.iter().any(|tool| tool == "read");
+            let ground = crate::declared::spaces::Ground {
+                seat: seat.clone(),
+                home: &key.owner,
+                members: product.members(),
+                cast: &cast,
+                profile: tiers.profile(CallKind::World),
+                files: config::home().map_err(|e| Failure::new(Exit::Config, e))?,
+                folder: may_read.then_some(folder),
+                exclusions: exclusions.clone(),
+            };
+            let attached = ground.attach(&mut kernel, &spaces, Wall.now());
+            spaces_run = rt.block_on(crate::seat::announced(attached))? > 0;
+        }
         let routes = connections.clone();
         let mut parts = Parts::new(model, gate, move |requested| {
             if requested == &parent {
@@ -1434,7 +1499,7 @@ impl Backend for App {
                     parts: product.parts(rules)?,
                     reach: psys_behavior::habits::Reach {
                         agent: product.behaves(),
-                        project: Some(crate::pieria::persona::project(&opening.grant.folder)),
+                        project: Some(psys_kit::project::id(&opening.grant.folder)),
                     },
                     repetitions: switches.adaptation,
                     contacts: switches.contacts,
@@ -1646,11 +1711,11 @@ impl Backend for App {
                     key: key.clone(),
                     plug: talk,
                 },
-                working,
+                context: product.context(matches!(start, Start::Run(_))),
             }));
             crate::clotho::require(&mut plugs);
         }
-        parts.world = village.worker.is_some();
+        parts.world = village.worker.is_some() || spaces_run;
         // The check may show no more than the agent could read for itself.
         if checks
             && self.bridge_scope.is_none()
@@ -1868,6 +1933,7 @@ impl Backend for App {
                 shift,
             ))
         });
+        let beside = talk.clone();
         let behaving = engine.map(|engine| {
             Arc::new(crate::pieria::persona::Behaving {
                 engine,
@@ -1887,7 +1953,6 @@ impl Backend for App {
                     .with_past(Arc::new(db.clone()));
             background.start(&rt, tiers.memory(), seat.clone(), key.owner.clone(), memory);
         }
-        let mut kernel = psys_world::space::Kernel::default();
         if let Some((owner, engine)) = village.worker {
             use crate::clotho::{Engine, Shifted, space};
             let engine = engine
@@ -1907,6 +1972,40 @@ impl Backend for App {
         for space in kernel.running() {
             let owner = space.owner().clone();
             background.start(&rt, tiers.world(), seat.clone(), owner, space);
+        }
+        if let Some(room) = behaving.as_ref().and_then(|own| own.engine.room.clone())
+            && !check_ins.is_empty()
+            // One command has no screen to say anything on afterwards.
+            && outlive_outage
+        {
+            let rhythm = crate::declared::rhythm::Rhythm {
+                check_ins,
+                engine: behaving.as_ref().expect("has a room").engine.clone(),
+                room,
+                talk: beside,
+                seat: seat.clone(),
+                owner: psys_types::Owner::new(key.owner.product(), key.owner.person(), "room")
+                    .expect("fixed agent"),
+                agent: product.behaves().agent().into(),
+                person: product.introduction(),
+                profile: tiers.profile(CallKind::Reaction),
+            };
+            let (wakes, cancel) = (background.wake.subscribe(), background.cancel.clone());
+            let run = rhythm.run(seat.clone(), tiers.memory(), wakes, cancel);
+            background.beside(rt.spawn(run));
+        }
+        if views.durable {
+            let project = psys_kit::project::id(&work_folder);
+            let owners = crate::views::owners(
+                &key.owner,
+                product.behaves().agent(),
+                Some(&project),
+                &watched,
+            );
+            let wakes = background.wake.subscribe();
+            let cancel = background.cancel.clone();
+            let keep = views.clone().keep(seat.clone(), owners, wakes, cancel);
+            background.beside(rt.spawn(keep));
         }
         // A resumed run can be waiting for a worker to confirm recovery.
         if !active && let Some(note) = update.take() {

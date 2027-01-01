@@ -2,13 +2,16 @@
 //! Pieria's rows in the core's commit seat. Every write compares the last row
 //! it read, so two processes can never spend the same allowance.
 use crate::host::{Host, Store};
-use psys_outlets::commit::{Claimed, Committed, Proposal, Refusal, Step, StepKey};
-use psys_types::{Json, Owner, Record, SourceRef};
+use psys_outlets::{
+    canon::Event,
+    commit::{Claimed, Committed, Proposal, Refusal, Step, StepKey},
+};
+use psys_types::{At, Json, Owner, Record, SourceRef};
 use serde::Serialize;
 use std::sync::Arc;
 
 /// The engine name of every row. Start it before the first write.
-pub const ENGINE: &str = "pieria";
+pub const ENGINE: &str = psys_outlets::stream::LACHESIS;
 pub(crate) const UNAVAILABLE: &str = "Engine storage is unavailable.";
 const PAGE: usize = 128;
 
@@ -42,25 +45,34 @@ impl Log {
         self.read_after(async || {}).await
     }
 
+    /// The rows together with those an earlier version kept in another stream.
+    /// Nothing is ever written there again.
+    pub async fn read_with(&self, older: &Owner) -> Result<Rows, &'static str> {
+        let mut read = self.read().await?;
+        read.rows.extend(self.all(older).await?);
+        read.rows.sort_by_key(|row| row.seq);
+        Ok(read)
+    }
+
+    async fn all(&self, owner: &Owner) -> Result<Vec<Record>, &'static str> {
+        let mut rows: Vec<Record> = Vec::new();
+        loop {
+            let after = rows.last().map_or(0, |row| row.seq);
+            let page = self.store.seat().read(ENGINE, owner, after, PAGE).await;
+            let page = page.map_err(|_| UNAVAILABLE)?;
+            if page.is_empty() {
+                return Ok(rows);
+            }
+            rows.extend(page);
+        }
+    }
+
     /// `between` marks where another process can still change the log.
     async fn read_after(&self, between: impl AsyncFn()) -> Result<Rows, &'static str> {
         for _ in 0..ATTEMPTS {
             let latest = self.latest().await?;
             between().await;
-            let mut rows: Vec<Record> = Vec::new();
-            loop {
-                let after = rows.last().map_or(0, |row| row.seq);
-                let page = self
-                    .store
-                    .seat()
-                    .read(ENGINE, &self.owner, after, PAGE)
-                    .await
-                    .map_err(|_| UNAVAILABLE)?;
-                if page.is_empty() {
-                    break;
-                }
-                rows.extend(page);
-            }
+            let rows = self.all(&self.owner).await?;
             // A later row may replace one that was erased during this read.
             // Dropping either would make standing rows look abandoned.
             if rows.last().is_none_or(|row| row.seq <= latest) {
@@ -159,6 +171,16 @@ impl Row {
         Self {
             kind,
             body: serde_json::to_string(value).expect("plain row"),
+            sources: vec![],
+            basis: vec![],
+        }
+    }
+
+    /// A canonical row, which every view reads as well.
+    pub fn event(event: &Event) -> Self {
+        Self {
+            kind: event.kind(),
+            body: event.proposal(At(0)).body.0,
             sources: vec![],
             basis: vec![],
         }

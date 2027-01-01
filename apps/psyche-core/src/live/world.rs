@@ -390,8 +390,8 @@ pub(super) fn signals(cancel: Cancel, reading: Arc<AtomicBool>) -> std::io::Resu
 }
 
 /// Whether the characters bring along what Moirai remembers, as in a conversation.
-fn remembers() -> Result<bool, Failure> {
-    let engines = config::engines(None).map_err(|e| Failure::new(Exit::Config, e))?;
+fn remembers(product: &Product) -> Result<bool, Failure> {
+    let engines = product.engines(None)?;
     Ok(engines.iter().any(|name| name == "moirai") && super::switch_or("PSYCHE_MIND", true)?)
 }
 
@@ -404,7 +404,8 @@ pub fn execute(
 ) -> Result<Exit, Failure> {
     let request = parse(args).map_err(|e| Failure::new(Exit::Usage, e))?;
     let product = Product::load()?;
-    if !product.world {
+    // The command names the village itself, so only a declared core has to open one.
+    if !product.world || product.declared(None)?.is_some() && !product.village(None)? {
         return Err(Failure::new(Exit::Config, "the world is switched off"));
     }
     let home = config::home().map_err(|e| Failure::new(Exit::Config, e))?;
@@ -418,7 +419,16 @@ pub fn execute(
         .enable_all()
         .build()?;
     let setting = std::env::var_os(crate::database::SETTING);
-    let seat = rt.block_on(crate::seat::select(&dir, setting.as_deref(), &mut hidden))?;
+    let crate::seat::Selected {
+        seat,
+        policy,
+        views,
+        ..
+    } = rt.block_on(crate::seat::select_for_chat(
+        &dir,
+        setting.as_deref(),
+        &mut hidden,
+    ))?;
     let key = index::session(&product.owner, "world");
     let abandoned = settle_abandoned(&dir.join(tiers::budget_name(&key)))
         .map_err(|_| Failure::new(Exit::Session, "cannot confirm the session model budget"))?;
@@ -429,7 +439,7 @@ pub fn execute(
     let wall = Wall.now();
     let at = request.at.map_or(wall, At);
     let shift = Shift::to(at, wall);
-    let memories = remembers()?.then(|| {
+    let memories = remembers(&product)?.then(|| {
         let mind = super::memory_engine(
             seat.clone(),
             Arc::new(Sessions::at(&dir)),
@@ -445,14 +455,15 @@ pub fn execute(
         // Nobody talks through this process.
         writer: Weak::new(),
     };
+    let cast = super::cast(&product, &dir, seat.clone(), policy, views)?;
     let engine = worker(
-        true,
         &home,
         &product.owner,
         seat.clone(),
         &tiers.profile(CallKind::World),
         Some(Arc::new(talks)),
         shift,
+        &cast,
     )
     .map_err(|e| Failure::new(Exit::Config, e))?;
     let engine = engine.map(|(owner, engine)| {

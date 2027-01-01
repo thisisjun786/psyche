@@ -271,13 +271,13 @@ async fn record_talks(home: &std::path::Path, talks: JournalTalks) -> Vec<String
     let seat = Arc::new(FileSeat::open(home.join("seat")).unwrap());
     seat.start("world").await.unwrap();
     let Some((owner, Engine::Living(world))) = worker(
-        true,
         home,
         &index::owner(),
         seat.clone(),
         &psys_types::CallProfile::new("model", "low"),
         Some(Arc::new(talks)),
         crate::clotho::Shift::default(),
+        &crate::pieria::people::Cast::bare(seat.clone(), &index::owner()),
     )
     .unwrap() else {
         panic!("expected a village");

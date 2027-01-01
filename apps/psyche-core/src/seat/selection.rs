@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{FileSeat, engines};
-use crate::{cli::Exit, database, program::Failure, recall::RecallIndex};
+use crate::{cli::Exit, database, program::Failure, recall::RecallIndex, views::Views};
 use psys_kit::{exclusions::RuleLog, seat::CoreSeat};
 use psys_seat_pg::{Journal, PostgresSeat, local_config};
 use psys_storage::recovery::{Checkpoint, Ledger};
@@ -162,6 +162,7 @@ pub(crate) struct Selected {
     pub policy: Option<Arc<dyn RuleLog>>,
     /// Only a folder bound to PostgreSQL has a durable recall index.
     pub index: Option<RecallIndex>,
+    pub views: Views,
 }
 
 pub(crate) async fn select_for_chat(
@@ -231,6 +232,7 @@ pub(crate) async fn select_for_chat(
             })),
             policy: None,
             index: None,
+            views: Views::memory(),
         });
     };
     // The address of the managed server is no secret, only a private folder.
@@ -283,6 +285,7 @@ pub(crate) async fn select_for_chat(
     // The folder is bound. A session that never uses the index must not keep
     // others from it.
     gate.unlock().map_err(unavailable)?;
+    let views = Views::postgres(&config, seat.product_seat_id());
     let index = RecallIndex::new(config, journal.id.clone(), seat.product_seat_id(), gate)?;
     // An enrolled seat refuses withdrawal without a log, including when
     // both host settings were omitted. The seat checks enrollment under lock.
@@ -298,6 +301,7 @@ pub(crate) async fn select_for_chat(
         })),
         policy,
         index: Some(index),
+        views,
     })
 }
 

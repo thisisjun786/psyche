@@ -11,7 +11,8 @@ pub(super) struct Original {
     pub support: Support,
     pub key: String,
     pub quote: String,
-    pub witnessed: Option<String>,
+    /// What happened, and whether that was in a fictional space.
+    pub witnessed: Option<(bool, String)>,
 }
 
 #[derive(Default)]
@@ -224,10 +225,11 @@ impl Engine {
                         reason: reason.into(),
                         experience: event.id,
                         world_record: witness.map(|w| w.seq),
+                        fiction: witness.is_some_and(|w| w.fiction),
                     },
                     key,
                     quote: quote.into(),
-                    witnessed: witness.map(|w| w.what.clone()),
+                    witnessed: witness.map(|w| (w.fiction, w.what.clone())),
                 },
             );
         }

@@ -41,6 +41,8 @@ struct Data {
     records: Vec<Record>,
     finished: Vec<(u64, Step)>,
     withdrawn: BTreeSet<String>,
+    /// In the order in which they fell.
+    fallen: Vec<String>,
     seq: u64,
     fence: u64,
 }
@@ -71,6 +73,22 @@ impl Data {
 /// Only what Pieria relies on. The outlet's own tests cover the rest.
 #[derive(Default)]
 pub struct Seat(Mutex<Data>);
+
+impl Seat {
+    /// How many steps were committed.
+    pub fn count(&self) -> usize {
+        self.0.lock().unwrap().finished.len()
+    }
+
+    /// The stream of every record of this kind, standing or not.
+    pub fn streams(&self, kind: &str) -> Vec<String> {
+        let data = self.0.lock().unwrap();
+        let rows = data.records.iter().filter(|r| r.proposal.kind == kind);
+        let mut streams: Vec<_> = rows.map(|r| r.owner.agent().to_owned()).collect();
+        streams.dedup();
+        streams
+    }
+}
 
 impl RecordReader for Seat {
     fn read<'a>(
@@ -118,10 +136,13 @@ impl RecordReader for Seat {
 
     fn fallen_since<'a>(
         &'a self,
-        _: u64,
-        _: usize,
+        after: u64,
+        limit: usize,
     ) -> BoxFuture<'a, Result<Vec<(u64, SourceRef)>, Unsure>> {
-        unreachable!("Pieria never follows withdrawals")
+        let data = self.0.lock().unwrap();
+        let fallen = (1..).zip(data.fallen.iter().map(|id| line(id)));
+        let found: Vec<_> = fallen.filter(|(n, _)| *n > after).take(limit).collect();
+        Box::pin(async { Ok(found) })
     }
 }
 
@@ -198,7 +219,13 @@ impl Commit for Seat {
 
 impl SessionSeat for Seat {
     fn withdraw_source<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), Unsure>> {
-        self.0.lock().unwrap().withdrawn.insert(id.into());
+        let mut data = self.0.lock().unwrap();
+        data.withdrawn.insert(id.into());
+        let records = data.records.iter().map(|r| format!("record:{}", r.seq));
+        let gone = [id.to_owned()].into_iter().chain(records);
+        let gone = gone.filter(|id| !data.stands(id) && !data.fallen.contains(id));
+        let gone: Vec<_> = gone.collect();
+        data.fallen.extend(gone);
         Box::pin(async { Ok(()) })
     }
 }

@@ -4,7 +4,7 @@ use crate::mind::{
     claim::{Confidence, Moment, Ref},
     edit::{Correction, Edits},
     engine::{
-        peer::{Audience, Dreamer, Experience, Facet},
+        peer::{Audience, Dreamer, Experience, Facet, Support},
         record,
     },
     recall::MemoryView,
@@ -883,8 +883,8 @@ fn world(case: &mut Case) -> Vec<u64> {
             };
             case.policy.witnessed(
                 Ref::from(&case.past.0[i].lines[0].source),
-                ids[0],
-                At(1),
+                (ids[0], At(1)),
+                true,
                 what.into(),
             );
             ids[0]
@@ -903,10 +903,9 @@ fn withdrawing_a_line_keeps_the_world_event_and_removing_a_session_hides_the_car
     case.draw(&engine);
     for _ in 0..2 {
         assert!(
-            case.ask(&engine)
-                .1
-                .input
-                .contains("Shared tea at the garden.")
+            case.ask(&engine).1.input.contains(
+                r#""witnessed_event":{"fiction":true,"what":"Shared tea at the garden."}"#
+            )
         );
         case.deduce(&engine, "taste");
     }
@@ -914,6 +913,13 @@ fn withdrawing_a_line_keeps_the_world_event_and_removing_a_session_hides_the_car
     let entry = &case.entries(&engine)[0].1;
     let events_cited: Vec<_> = entry.evidence.iter().map(|e| e.world_record).collect();
     assert_eq!(events_cited[0], Some(before[0].seq));
+    assert!(entry.evidence.iter().all(|e| e.fiction));
+    // A record from before the mark cites the same event, and reads the same.
+    let mut old = json!(entry.evidence[0]);
+    assert_eq!(old["fiction"].take(), json!(true));
+    old.as_object_mut().unwrap().remove("fiction");
+    let old: Support = serde_json::from_value(old).unwrap();
+    assert_eq!(old, entry.evidence[0]);
     let mut removed = case.policy.clone();
     removed.sessions.clear();
     let hidden = case.open().with_dreamer(removed);

@@ -3,8 +3,12 @@
 //! and closeness, how it was asked to speak, what it likes itself and what it
 //! has learned. Mood and closeness are kept as changes and added up when read.
 //! They reach the [`Voice`] alone.
+//!
+//! What belongs to the agent alone stands in its own stream, and what it feels
+//! toward one person in the stream of that relation. Every row but the reminder
+//! is a canonical record, so the views of the ledger hold the same state.
 use crate::{
-    affect::{Band, Closeness, DECAY, Mood, Shade, UnknownRule},
+    affect::{Band, Closeness, Decay, Mood, Shade},
     habits::Habits,
     host::{Conversation, Host, Judges, Store},
     judge::{Stage, agreed},
@@ -13,7 +17,11 @@ use crate::{
     speech::{self, Address, Register},
     voice::{Rules, Voice},
 };
-use psys_outlets::judgment::Primitive;
+use psys_outlets::{
+    canon::{self, Aspect, Basis, Event, Feeling, Growth, Shift},
+    judgment::Primitive,
+    stream::Scope,
+};
 use psys_types::{At, Cancel, Note, Owner, Seen, SessionKey, SourceRef};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -21,17 +29,14 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-const MOOD: &str = "pieria_mood";
-const CLOSENESS: &str = "pieria_closeness";
-const ADDRESS: &str = "pieria_address";
 const CLOSER: &str = "pieria_closer";
-const OWN: &str = "pieria_own";
 /// Closeness grows with time together, not with the number of messages.
 const APART_MS: u64 = 6 * 60 * 60 * 1000;
 const OWN_CHARS: usize = 200;
 /// The latest of the agent's own preferences and insights that it reads.
 const OWN_SHOWN: usize = 12;
 const DAMAGED: &str = "Persona records are damaged.";
+const NEWER: &str = "A newer version saved this mood. Update to read it.";
 const OFF: &str = "This part of the agent is off.";
 const SPEAK: &str = "How you speak in this conversation now, in place of any earlier note like this. It shapes wording only. It never changes work, facts, promises, quality or deadlines. Show it, and do not recite it";
 const PLAIN: &str = "Speak in your usual way.";
@@ -97,51 +102,11 @@ pub enum Tidy {
     },
 }
 
-#[derive(Serialize, Deserialize)]
-struct SavedMood {
-    shade: Shade,
-    steps: i8,
-    decay: u32,
-    /// The message that prompted it, so that none counts twice.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    after: Option<String>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct SavedCloseness {
-    toward: String,
-    steps: i8,
-    decay: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    after: Option<String>,
-}
-
-/// Only what changed. Copying the rest would keep a name whose message the
-/// person has forgotten.
-#[derive(Serialize, Deserialize)]
-struct SavedAddress {
-    toward: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    name: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    nameless: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    register: Option<Register>,
-    /// The person's own words, not the agent's choice.
-    asked: bool,
-}
-
 /// The agent was reminded once that it may move closer at this band.
 #[derive(Serialize, Deserialize)]
 struct SavedCloser {
     band: Band,
     beside: String,
-}
-
-#[derive(Serialize, Deserialize)]
-struct SavedOwn {
-    kind: OwnKind,
-    text: String,
 }
 
 /// The state at one moment. Two replays of the same rows at the same time are
@@ -157,13 +122,17 @@ pub struct State {
 
 #[derive(Default)]
 struct Book {
-    latest: u64,
+    /// The last step of the agent's own stream and of the relation's.
+    own: u64,
+    near: u64,
     state: State,
     moods: Vec<u64>,
     closes: Vec<u64>,
     /// The latest warm change, to space out the next one.
     warmed: Option<At>,
+    /// The messages that changed the mood, and those that changed closeness.
     felt: Vec<String>,
+    moved: Vec<String>,
     /// Every row about names and formality, and the messages behind them.
     address: Vec<u64>,
     told: Vec<String>,
@@ -174,9 +143,21 @@ struct Book {
     closer: BTreeMap<Band, (u64, String)>,
 }
 
+/// Which of the two streams a change goes to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    /// Mood, preferences and insights.
+    Own,
+    /// Closeness, names and formality.
+    Near,
+}
+
 /// One agent's side of its relation with one person.
 pub struct Persona {
     log: Log,
+    near: Log,
+    /// Where an earlier version kept the rows of both.
+    older: Owner,
     talk: Arc<dyn Conversation>,
     judges: Arc<dyn Judges>,
     key: SessionKey,
@@ -201,9 +182,24 @@ impl Persona {
         (parts, temper): (Parts, Temper),
     ) -> Self {
         let name = format!("persona/{}", agent.agent());
-        let owner = Owner::new(agent.product(), agent.person(), &name).expect("named agent");
+        let older = Owner::new(agent.product(), agent.person(), &name).expect("named agent");
+        let near = Scope::Relation {
+            observer: agent.agent(),
+            target: key.owner.person(),
+        };
+        let near = near.owner(agent.product(), agent.person());
+        let log = Log {
+            store,
+            host,
+            owner: agent.clone(),
+        };
         Self {
-            log: Log { store, host, owner },
+            near: Log {
+                owner: near.expect("named agent and person"),
+                ..log.clone()
+            },
+            log,
+            older,
             talk,
             judges,
             key,
@@ -228,7 +224,6 @@ impl Persona {
         fn read<'a, T: Deserialize<'a>>(text: &'a str) -> Result<T, &'static str> {
             serde_json::from_str(text).map_err(|_| DAMAGED)
         }
-        let unknown = |UnknownRule(_)| "A newer version saved this mood. Update to read it.";
         if let Some(rules) = &self.rules {
             rules.refresh().await?;
         }
@@ -236,40 +231,63 @@ impl Persona {
             let rules = self.rules.as_ref();
             rules.is_some_and(|rules| rules.withdrew(source))
         };
-        let saved = self.log.read().await?;
+        let own = self.log.read_with(&self.older).await?;
+        let near = self.near.read().await?;
         let mut book = Book {
-            latest: saved.latest,
+            own: own.latest,
+            near: near.latest,
             ..Book::default()
         };
+        let mut rows = own.rows;
+        rows.extend(near.rows);
+        rows.sort_by_key(|row| row.seq);
+        let Parts {
+            mood_and_closeness: feels,
+            self_preference_and_growth: grows,
+            ..
+        } = self.parts;
         let state = &mut book.state;
-        for row in saved.rows {
-            let (text, at) = (&row.proposal.body.0, row.proposal.at);
-            match row.proposal.kind.as_str() {
-                MOOD if self.parts.mood_and_closeness => {
-                    let saved: SavedMood = read(text)?;
-                    let shifted = state.mood.shift(saved.shade, saved.steps, at, saved.decay);
-                    shifted.map_err(unknown)?;
-                    book.moods.push(row.seq);
-                    book.felt.extend(saved.after);
+        for row in rows {
+            let at = row.proposal.at;
+            if row.proposal.kind == CLOSER {
+                if feels {
+                    let saved: SavedCloser = read(&row.proposal.body.0)?;
+                    book.closer.insert(saved.band, (row.seq, saved.beside));
                 }
-                CLOSENESS if self.parts.mood_and_closeness => {
-                    let saved: SavedCloseness = read(text)?;
-                    if saved.toward != self.key.owner.person() {
-                        continue;
+                continue;
+            }
+            let Some(said) = canon::read(&row) else {
+                continue;
+            };
+            let (toward, event) = said.map_err(|cause| {
+                let newer = cause.to_string().contains("unknown decay rule");
+                if newer { NEWER } else { DAMAGED }
+            })?;
+            // The older stream holds every person this agent knows.
+            if toward.is_some_and(|toward| toward != self.key.owner.person()) {
+                continue;
+            }
+            match event {
+                Event::Shift(shift) if feels => {
+                    let prompted = shift.basis.into_iter().map(|basis| basis.id);
+                    match (shift.feeling, shift.shade) {
+                        (Feeling::Mood, Some(shade)) => {
+                            state.mood.shift(shade, shift.steps, at, shift.decay);
+                            book.moods.push(row.seq);
+                            book.felt.extend(prompted);
+                        }
+                        (Feeling::Mood, None) => return Err(DAMAGED),
+                        (Feeling::Closeness, _) => {
+                            state.closeness.shift(shift.steps, at, shift.decay);
+                            if shift.steps > 0 {
+                                book.warmed = Some(at);
+                            }
+                            book.closes.push(row.seq);
+                            book.moved.extend(prompted);
+                        }
                     }
-                    let shifted = state.closeness.shift(saved.steps, at, saved.decay);
-                    shifted.map_err(unknown)?;
-                    if saved.steps > 0 {
-                        book.warmed = Some(at);
-                    }
-                    book.closes.push(row.seq);
-                    book.felt.extend(saved.after);
                 }
-                ADDRESS if self.parts.mood_and_closeness => {
-                    let saved: SavedAddress = read(text)?;
-                    if saved.toward != self.key.owner.person() {
-                        continue;
-                    }
+                Event::Address(change) if feels => {
                     book.address.push(row.seq);
                     let from = &row.proposal.made_from;
                     if from.iter().any(withdrew) {
@@ -277,23 +295,24 @@ impl Persona {
                     }
                     book.told
                         .extend(from.iter().map(|source| source.id.clone()));
-                    let origin = Some((row.seq, saved.asked));
-                    if saved.nameless || saved.name.is_some() {
-                        state.name = saved.name;
+                    let origin = Some((row.seq, change.asked));
+                    if change.nameless || change.name.is_some() {
+                        state.name = change.name;
                         book.named = origin;
                     }
-                    if saved.register.is_some() {
-                        state.register = saved.register;
+                    if change.register.is_some() {
+                        state.register = change.register;
                         book.styled = origin;
                     }
                 }
-                CLOSER if self.parts.mood_and_closeness => {
-                    let saved: SavedCloser = read(text)?;
-                    book.closer.insert(saved.band, (row.seq, saved.beside));
-                }
-                OWN if self.parts.self_preference_and_growth => {
-                    let saved: SavedOwn = read(text)?;
-                    state.own.push((row.seq, saved.kind, saved.text));
+                Event::Growth(growth) if grows => {
+                    let kind = match growth.aspect {
+                        Aspect::Preference => OwnKind::Preference,
+                        Aspect::Insight => OwnKind::Growth,
+                        // Who the agent is stands in its definition.
+                        Aspect::Name | Aspect::Personality | Aspect::Tone => continue,
+                    };
+                    state.own.push((row.seq, kind, growth.text));
                 }
                 _ => {}
             }
@@ -311,12 +330,17 @@ impl Persona {
     /// Decide against the current rows and write, or read them again.
     async fn commit(
         &self,
+        side: Side,
         mut decide: impl FnMut(&Book) -> Result<Vec<Row>, &'static str>,
     ) -> Result<Book, &'static str> {
         for _ in 0..ATTEMPTS {
             let book = self.load(self.log.host.now()).await?;
             let rows = decide(&book)?;
-            if rows.is_empty() || self.log.append(book.latest, rows).await?.is_some() {
+            let (log, latest) = match side {
+                Side::Own => (&self.log, book.own),
+                Side::Near => (&self.near, book.near),
+            };
+            if rows.is_empty() || log.append(latest, rows).await?.is_some() {
                 return Ok(book);
             }
         }
@@ -350,7 +374,7 @@ impl Persona {
             return Err("An exclusion covers this name. Nothing was saved.");
         }
         let mut changed = false;
-        self.commit(|book| {
+        self.commit(Side::Near, |book| {
             // The same message is read more than once. A later one that says it
             // again keeps it if the first is forgotten.
             if book.told.contains(&source.id) {
@@ -360,21 +384,10 @@ impl Persona {
             changed = asked.name.is_some() && asked.name != old.name
                 || asked.nameless && asked.name.is_none() && old.name.is_some()
                 || asked.register.is_some() && asked.register != old.register;
-            let row = Row::new(ADDRESS, &self.addressed(&asked, true));
-            Ok(vec![row.from(source.clone())])
+            Ok(vec![addressed(&asked, true).from(source.clone())])
         })
         .await?;
         Ok(changed)
-    }
-
-    fn addressed(&self, change: &Address, asked: bool) -> SavedAddress {
-        SavedAddress {
-            toward: self.key.owner.person().into(),
-            name: change.name.clone(),
-            nameless: change.nameless,
-            register: change.register,
-            asked,
-        }
     }
 
     /// Weigh what the latest exchange did to mood and closeness. Call it in the
@@ -396,7 +409,11 @@ impl Persona {
             return Ok(());
         }
         let book = self.load(self.log.host.now()).await?;
-        if book.felt.contains(&message.id) {
+        let counted = |book: &Book| {
+            let mut known = book.felt.iter().chain(&book.moved);
+            known.any(|id| *id == message.id)
+        };
+        if counted(&book) {
             return Ok(());
         }
         let talk = moment.lines.join("\n");
@@ -430,22 +447,33 @@ impl Persona {
         };
         let yes: Vec<bool> = answers.iter().map(agreed).collect();
         let shades = [Shade::Glad, Shade::Low, Shade::Tense, Shade::Concerned];
-        self.commit(|book| {
-            if book.felt.contains(&message.id) {
+        let mut late = false;
+        self.commit(Side::Own, |book| {
+            late = counted(book);
+            if late {
                 return Ok(vec![]);
             }
-            let mut rows: Vec<_> = shades
-                .into_iter()
-                .zip(&yes)
-                .filter(|(_, yes)| **yes)
-                .map(|(shade, _)| self.mood(shade, 1, Some(&message)))
-                .collect();
-            if yes[5] {
-                rows.push(self.closeness(-1, Some(&message)));
-            } else if yes[4] && self.rested(book) {
-                rows.push(self.closeness(1, Some(&message)));
+            let shades = shades.into_iter().zip(&yes).filter(|(_, yes)| **yes);
+            Ok(shades
+                .map(|(shade, _)| felt(Some(shade), 1, Some(&message)))
+                .collect())
+        })
+        .await?;
+        if late || !(yes[4] || yes[5]) {
+            return Ok(());
+        }
+        self.commit(Side::Near, |book| {
+            // Another process may have weighed the same message meanwhile.
+            if book.moved.contains(&message.id) {
+                return Ok(vec![]);
             }
-            Ok(rows)
+            Ok(if yes[5] {
+                vec![felt(None, -1, Some(&message))]
+            } else if self.rested(book) {
+                vec![felt(None, 1, Some(&message))]
+            } else {
+                vec![]
+            })
         })
         .await?;
         Ok(())
@@ -455,33 +483,6 @@ impl Persona {
         let now = self.log.host.now();
         book.warmed
             .is_none_or(|at| now.0.saturating_sub(at.0) >= APART_MS)
-    }
-
-    fn mood(&self, shade: Shade, steps: i8, message: Option<&SourceRef>) -> Row {
-        let row = SavedMood {
-            shade,
-            steps,
-            decay: DECAY,
-            after: message.map(|m| m.id.clone()),
-        };
-        // Forgetting the message leaves how it felt.
-        message
-            .cloned()
-            .into_iter()
-            .fold(Row::new(MOOD, &row), Row::based_on)
-    }
-
-    fn closeness(&self, steps: i8, message: Option<&SourceRef>) -> Row {
-        let row = SavedCloseness {
-            toward: self.key.owner.person().into(),
-            steps,
-            decay: DECAY,
-            after: message.map(|m| m.id.clone()),
-        };
-        message
-            .cloned()
-            .into_iter()
-            .fold(Row::new(CLOSENESS, &row), Row::based_on)
     }
 
     async fn retire(&self, rows: impl IntoIterator<Item = u64>) -> Result<(), &'static str> {
@@ -510,7 +511,7 @@ impl Persona {
             Tidy::Feel { shade, strongly } => {
                 self.feels()?;
                 let steps = if strongly { 2 } else { 1 };
-                self.commit(|_| Ok(vec![self.mood(shade, steps, None)]))
+                self.commit(Side::Own, |_| Ok(vec![felt(Some(shade), steps, None)]))
                     .await?;
             }
             Tidy::ClearMood => {
@@ -520,12 +521,12 @@ impl Persona {
             }
             Tidy::Closeness { warmer } => {
                 self.feels()?;
-                self.commit(|book| {
+                self.commit(Side::Near, |book| {
                     if warmer && !self.rested(book) {
                         return Err("Closeness grows with time. This was already counted.");
                     }
                     let steps = if warmer { 1 } else { -1 };
-                    Ok(vec![self.closeness(steps, None)])
+                    Ok(vec![felt(None, steps, None)])
                 })
                 .await?;
             }
@@ -546,7 +547,7 @@ impl Persona {
                     nameless: false,
                     register,
                 };
-                self.commit(|book| {
+                self.commit(Side::Near, |book| {
                     let theirs = |origin: Option<(u64, bool)>| origin.is_some_and(|(_, own)| own);
                     let settled = change.name.is_some() && theirs(book.named)
                         || change.register.is_some() && theirs(book.styled);
@@ -558,7 +559,7 @@ impl Persona {
                     if change == Address::default() {
                         return Err("Say which name or formality to use.");
                     }
-                    Ok(vec![Row::new(ADDRESS, &self.addressed(&change, false))])
+                    Ok(vec![addressed(&change, false)])
                 })
                 .await?;
             }
@@ -598,15 +599,20 @@ impl Persona {
         let text = self.checked(text, OWN_CHARS)?;
         // It is the agent's own conclusion, whatever led to it.
         let message = self.talk.latest().ok().flatten();
-        self.commit(|book| {
+        let growth = Event::Growth(Growth {
+            aspect: match kind {
+                OwnKind::Preference => Aspect::Preference,
+                OwnKind::Growth => Aspect::Insight,
+            },
+            topic: String::new(),
+            text: text.clone(),
+            basis: message.iter().map(Basis::from).collect(),
+        });
+        self.commit(Side::Own, |book| {
             if book.state.own.iter().any(|(_, _, old)| *old == text) {
                 return Ok(vec![]);
             }
-            let row = SavedOwn {
-                kind,
-                text: text.clone(),
-            };
-            let row = Row::new(OWN, &row);
+            let row = Row::event(&growth);
             Ok(vec![message.iter().cloned().fold(row, Row::based_on)])
         })
         .await?;
@@ -710,11 +716,35 @@ impl Persona {
         };
         // Whoever else writes first may have reminded it. Leave it for later.
         let written = self
-            .log
-            .append(book.latest, vec![Row::new(CLOSER, &row)])
+            .near
+            .append(book.near, vec![Row::new(CLOSER, &row)])
             .await?;
         Ok(written.and_then(|seqs| seqs.first().copied()))
     }
+}
+
+/// A change of mood, or of closeness without a shade. Forgetting the message
+/// leaves how it felt, and keeps the message from counting twice.
+fn felt(shade: Option<Shade>, steps: i8, message: Option<&SourceRef>) -> Row {
+    let shift = Event::Shift(Shift {
+        feeling: shade.map_or(Feeling::Closeness, |_| Feeling::Mood),
+        shade,
+        steps,
+        decay: Decay::V1,
+        basis: message.map(Basis::from).into_iter().collect(),
+    });
+    let message = message.cloned().into_iter();
+    message.fold(Row::event(&shift), Row::based_on)
+}
+
+fn addressed(change: &Address, asked: bool) -> Row {
+    Row::event(&Event::Address(canon::Address {
+        name: change.name.clone(),
+        nameless: change.nameless,
+        register: change.register,
+        asked,
+        ..canon::Address::default()
+    }))
 }
 
 /// The state in words, one sentence each.

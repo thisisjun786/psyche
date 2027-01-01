@@ -308,3 +308,114 @@ async fn wake_rechecks_immediately_and_clock_rollback_cannot_extend_the_wait() {
     assert_eq!(start.elapsed(), Duration::from_millis(HOLD));
     scene.committed_once().await;
 }
+
+/// Commits nothing and fails whenever it is asked, or has nothing to do.
+struct Room {
+    name: &'static str,
+    broken: bool,
+    asked: Arc<AtomicU64>,
+}
+
+impl Worker for Room {
+    fn name(&self) -> &str {
+        self.name
+    }
+    fn next<'a>(&'a self, _: &'a Owner, _: At) -> BoxFuture<'a, Result<Option<Todo>, WorkerError>> {
+        Box::pin(async {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            match self.broken {
+                true => Err(WorkerError("the room is on fire".into())),
+                false => Ok(None),
+            }
+        })
+    }
+    fn read(&self, _: &Step, _: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {
+        panic!("unexpected read")
+    }
+    fn shorter(&self, _: &Step, _: &Private) -> Option<Private> {
+        panic!("unexpected shortening")
+    }
+    fn give_up(&self, _: &Step) -> Vec<Proposal> {
+        panic!("unexpected give-up")
+    }
+}
+
+/// Spaces of one engine, and something else beside them.
+fn rooms(broken: &[&str]) -> (tempfile::TempDir, Background, [Arc<AtomicU64>; 3]) {
+    use crate::engines::{Engine, Kinds};
+    let dir = tempfile::tempdir().unwrap();
+    let seat = Arc::new(FileSeat::open(dir.path().join("seat")).unwrap());
+    let engine = |name, module| Engine {
+        name,
+        module,
+        kinds: &[Kinds::Prefix("space_")],
+    };
+    let names = ["space/one", "space/two", "notes"];
+    let engines = Engines::new(vec![
+        engine(names[0], Module::CRADLE),
+        engine(names[1], Module::CRADLE),
+        engine(names[2], Module::MOIRAI),
+    ]);
+    let mut background = Background::new(false, engines.unwrap(), Arc::new(|_| {}));
+    let asked = names.map(|name| {
+        let asked = Arc::<AtomicU64>::default();
+        let room = Room {
+            name,
+            broken: broken.contains(&name),
+            asked: asked.clone(),
+        };
+        background.start_with(
+            &Handle::current(),
+            Arc::new(PrivateHost::new(Arc::new(Offline), 64)),
+            seat.clone(),
+            step().owner,
+            room,
+            clock(&Arc::new(AtomicU64::new(START))),
+        );
+        asked
+    });
+    (dir, background, asked)
+}
+
+async fn a_minute() {
+    for _ in 0..60 {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_space_that_fails_or_is_closed_leaves_the_others_running() {
+    for closed in [false, true] {
+        let broken: &[&str] = if closed { &[] } else { &["space/one"] };
+        let (_dir, bg, asked) = rooms(broken);
+        a_minute().await;
+        if closed {
+            bg.stop("space/one");
+            a_minute().await;
+        }
+        assert!(bg.jobs[0].is_finished());
+        assert!(!bg.jobs[1].is_finished() && !bg.jobs[2].is_finished());
+        assert!(!bg.cancel.is_cancelled());
+        // They still hear a wake.
+        let before = asked.each_ref().map(|n| n.load(Ordering::SeqCst));
+        bg.wake.send(()).unwrap();
+        a_minute().await;
+        let after = asked.each_ref().map(|n| n.load(Ordering::SeqCst));
+        assert_eq!(after, [before[0], before[1] + 1, before[2] + 1]);
+        // A stop of the whole run reaches every one of them.
+        bg.cancel.cancel();
+        a_minute().await;
+        assert!(bg.jobs.iter().all(JoinHandle::is_finished));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_last_space_of_an_engine_to_fail_ends_the_run() {
+    let (_dir, bg, _) = rooms(&["space/one", "space/two"]);
+    a_minute().await;
+    assert!(bg.cancel.is_cancelled());
+    assert!(bg.jobs.iter().all(JoinHandle::is_finished));
+}

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a core lets each engine write, and which required part of a run each
 //! background worker stands for. The core declares both in one table.
+use psys_outlets::stream;
 use psys_runtime::Module;
 use psys_types::Owner;
 use std::sync::Arc;
@@ -23,7 +24,8 @@ impl Kinds {
 
 #[derive(Clone, Debug)]
 pub struct Engine {
-    /// The name of its worker, which is also its name in the seat.
+    /// The name of its worker, which is also its name in the seat. One that ends with `/`
+    /// stands for every name that goes on from there, such as `space/` for each space.
     pub name: &'static str,
     /// The part of the run that stops when its worker cannot go on. Use the
     /// name the engine's plugs were declared under.
@@ -49,7 +51,13 @@ impl Engines {
     }
 
     fn get(&self, name: &str) -> Option<&Engine> {
-        self.0.iter().find(|engine| engine.name == name)
+        let exact = self.0.iter().find(|engine| engine.name == name);
+        exact.or_else(|| {
+            self.0.iter().find(|engine| {
+                let rest = name.strip_prefix(engine.name);
+                engine.name.ends_with('/') && rest.is_some_and(|rest| !rest.is_empty())
+            })
+        })
     }
 
     /// The part a listed engine stands for. `None` if this core brings none.
@@ -58,9 +66,16 @@ impl Engines {
         self.get(name).map(|engine| engine.module.clone())
     }
 
-    /// The kind policy for every handle that can publish proposals.
+    /// The kind policy for every handle that can publish proposals. The worker of one space
+    /// never writes into the stream of another.
     #[must_use]
-    pub fn allows(&self, engine: &str, _: &Owner, kind: &str) -> bool {
+    pub fn allows(&self, engine: &str, owner: &Owner, kind: &str) -> bool {
+        let space = owner.agent().strip_prefix("@space:");
+        if let (Some(own), Some(space)) = (engine.strip_prefix(stream::SPACE), space)
+            && own != space
+        {
+            return false;
+        }
         self.get(engine)
             .is_some_and(|engine| engine.kinds.iter().any(|kinds| kinds.covers(kind)))
     }
@@ -105,6 +120,30 @@ mod tests {
         }
         assert_eq!(engines.module("tide"), Module::Engine("tide".into()));
         assert_eq!(engines.module("unknown"), Module::Icarus);
+    }
+
+    #[test]
+    fn every_space_writes_its_own_stream_and_no_other() {
+        let engines = Engines::new(vec![
+            engine("space/", &[Kinds::Prefix("space_")]),
+            engine("clotho", &[Kinds::Prefix("clotho_")]),
+        ])
+        .unwrap();
+        let owner = |agent: &str| Owner::new("p", "u", agent).unwrap();
+        for (name, agent, kind, allowed) in [
+            ("space/harbor", "@space:harbor", "space_change", true),
+            ("space/harbor", "@space:attic", "space_change", false),
+            ("space/harbor", "@space:harbor", "world_event", false),
+            // `psyche advise` keeps its advice under a name of its own.
+            ("space/advisory", "advisory", "space_advice", true),
+            ("space/", "@space:harbor", "space_change", false),
+            ("spaces", "@space:harbor", "space_change", false),
+            ("clotho", "@space:harbor", "clotho_space_opened", true),
+        ] {
+            let allows = engines.allows(name, &owner(agent), kind);
+            assert_eq!(allows, allowed, "{name} {agent} {kind}");
+        }
+        assert_eq!(engines.module("space/attic"), engines.module("space/"));
     }
 
     #[test]

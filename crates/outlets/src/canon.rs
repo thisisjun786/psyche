@@ -4,19 +4,20 @@
 //! differently. [`crate::projection`] derives the rest.
 //!
 //! Atropos keeps the record kinds of the recall view.
+mod feeling;
+pub(crate) mod older;
 use crate::{
     At, Json,
-    commit::{Proposal, Refusal, Step},
+    commit::{Proposal, Record, Refusal, Step},
     stream::{EngineId, StreamKind},
 };
+pub use feeling::{Band, Closeness, Decay, Mood, STEPS, Shade};
 use psys_types::SourceRef;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// The longest identifier or topic of a record, in bytes.
 const NAME: usize = 256;
-/// The largest single change of a feeling, and the largest level.
-pub const FULL: i32 = 1_000;
 
 /// Something that was considered. It never makes this record depend on it, so
 /// forgetting it leaves the record alone. It holds no words, only the identity.
@@ -57,6 +58,29 @@ pub struct Rule {
     pub text: String,
     #[serde(default)]
     pub basis: Vec<Basis>,
+    /// It conflicts with another rule and waits for the person. The same version
+    /// can be held and released.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
+    /// Where it applies. Without terms it applies in its whole scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms: Option<Terms>,
+}
+
+/// The cases a rule is for, in the words of Lachesis.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Terms {
+    // In the order of their names, like every row of a view.
+    /// The recipient it was first made for.
+    pub home: String,
+    /// What sort of correction it came from.
+    pub kind: String,
+    /// The only project it holds in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    pub recipient: String,
+    pub task: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +89,9 @@ pub struct RuleEnded {
     pub id: String,
     /// The version that no longer holds, with every earlier one.
     pub version: u64,
+    /// Ends it for this recipient alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipient: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -76,71 +103,50 @@ pub enum Feeling {
     Closeness,
 }
 
-/// How a level returns to zero. A stored version keeps its meaning for good.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "u32", into = "u32")]
-pub enum Decay {
-    /// Mood halves in 12 hours and closeness in 90 days.
-    V1,
-}
-
-impl From<Decay> for u32 {
-    fn from(decay: Decay) -> Self {
-        match decay {
-            Decay::V1 => 1,
-        }
-    }
-}
-
-impl TryFrom<u32> for Decay {
-    type Error = String;
-    fn try_from(version: u32) -> Result<Self, String> {
-        match version {
-            1 => Ok(Self::V1),
-            other => Err(format!("unknown decay rule {other}")),
-        }
-    }
-}
-
-impl Decay {
-    /// The level after `ms`. Integers only, so every machine agrees.
-    #[must_use]
-    pub fn after(self, feeling: Feeling, level: i32, ms: u64) -> i32 {
-        const HOUR: u64 = 3_600_000;
-        let half = match (self, feeling) {
-            (Self::V1, Feeling::Mood) => 12 * HOUR,
-            (Self::V1, Feeling::Closeness) => 90 * 24 * HOUR,
-        };
-        let halvings = ms / half;
-        if halvings >= 31 {
-            return 0;
-        }
-        // Wide enough for every level and time, also outside the usual range.
-        let start = i128::from(level) / (1_i128 << halvings);
-        // Straight between two halvings.
-        let (rest, half) = (i128::from(ms % half), i128::from(half));
-        i32::try_from(start - start * rest / (2 * half)).unwrap_or_default()
-    }
-}
-
 /// A change of mood or closeness, never the resulting level.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Shift {
     pub feeling: Feeling,
-    /// From -1000 to 1000.
-    pub delta: i32,
+    /// Only a mood has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shade: Option<Shade>,
+    /// From -[`STEPS`] to [`STEPS`].
+    pub steps: i8,
     /// The rule that applies from this change to the next.
     pub decay: Decay,
     #[serde(default)]
     pub basis: Vec<Basis>,
 }
 
-/// How an observer addresses a target.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// How formally an agent speaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Register {
+    Casual,
+    Polite,
+}
+
+/// A change in how an observer addresses a target. It holds only what changed:
+/// copying the rest would keep a name whose message was forgotten.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Address {
-    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Drop whatever name was used so far.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nameless: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub register: Option<Register>,
+    /// How the observer had come to speak to the target, described and never quoted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub way: Option<String>,
+    /// The other one's own words, not the observer's choice.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asked: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub basis: Vec<Basis>,
 }
 
 /// One time that someone reached out first. The ID keeps a repeat from counting.
@@ -156,8 +162,10 @@ pub enum Aspect {
     Name,
     Personality,
     Tone,
-    /// One preference, by its topic.
+    /// One preference. A later one on the same topic replaces it.
     Preference,
+    /// Something the agent learned about itself.
+    Insight,
 }
 
 /// Something an agent became since its initial settings. It wins over them.
@@ -165,7 +173,7 @@ pub enum Aspect {
 #[serde(deny_unknown_fields)]
 pub struct Growth {
     pub aspect: Aspect,
-    /// Only a preference has a topic.
+    /// Only a preference has a topic. Without one it stands beside the others.
     #[serde(default)]
     pub topic: String,
     pub text: String,
@@ -262,6 +270,17 @@ events! {
     SpaceEvent = "clotho_space_event" by Clotho,
 }
 
+/// What a record says to a view, and toward whom if an older kind names
+/// somebody. `None` for a record that no view holds.
+#[must_use]
+pub fn read(record: &Record) -> Option<Result<(Option<String>, Event), serde_json::Error>> {
+    let proposal = &record.proposal;
+    match Event::read(&proposal.kind, &proposal.body) {
+        Some(event) => Some(event.map(|event| (None, event))),
+        None => older::read(record),
+    }
+}
+
 fn named(text: &str) -> bool {
     !text.trim().is_empty() && text.len() <= NAME && !text.chars().any(char::is_control)
 }
@@ -284,7 +303,9 @@ impl Event {
         }
     }
 
-    fn fits(&self, stream: StreamKind) -> bool {
+    /// Whether a stream of this kind may hold the record.
+    #[must_use]
+    pub fn fits(&self, stream: StreamKind) -> bool {
         use StreamKind::{Contact, Conversation, Project, Relation, Space};
         match self {
             Self::Rule(rule) => {
@@ -314,16 +335,26 @@ impl Event {
         match self {
             Self::Rule(rule) => named(&rule.id) && rule.version > 0 && filled(&rule.text),
             Self::RuleEnded(end) => named(&end.id) && end.version > 0,
-            Self::Shift(shift) => shift.delta != 0 && (-FULL..=FULL).contains(&shift.delta),
-            Self::Address(address) => filled(&address.text),
+            Self::Shift(shift) => {
+                shift.steps != 0
+                    && (-STEPS..=STEPS).contains(&shift.steps)
+                    && shift.shade.is_some() == (shift.feeling == Feeling::Mood)
+            }
+            Self::Address(address) => {
+                let name = address.name.as_deref();
+                let way = address.way.as_deref();
+                name.is_none_or(filled)
+                    && way.is_none_or(filled)
+                    && (name.is_some()
+                        || way.is_some()
+                        || address.nameless
+                        || address.register.is_some())
+            }
             Self::Contact(contact) => named(&contact.id),
             Self::Growth(growth) => {
                 filled(&growth.text)
-                    && if growth.aspect == Aspect::Preference {
-                        named(&growth.topic)
-                    } else {
-                        growth.topic.is_empty()
-                    }
+                    && (growth.topic.is_empty()
+                        || growth.aspect == Aspect::Preference && named(&growth.topic))
             }
             Self::LifeSetting(life) => life.setting.is_object(),
             // Work never keeps what was made from a forgotten original.
@@ -372,7 +403,9 @@ pub fn admit(
     engine_of: impl Fn(u64) -> Option<String>,
     opened: Option<&str>,
 ) -> Result<(), Refusal> {
-    let engine = EngineId::of(&step.engine);
+    let engine = EngineId::writer(&step.engine);
+    // An older name also covers working records that lean on other engines.
+    let strict = EngineId::of(&step.engine).is_some();
     let in_space = |proposal: &Proposal| proposal.kind.starts_with(SPACE);
     let mut space = None;
     if let Some(body) = opened.filter(|_| proposals.iter().any(in_space)) {
@@ -384,7 +417,9 @@ pub fn admit(
         space = Some(last);
     }
     for proposal in proposals {
+        let mut canonical = false;
         if let Some(event) = Event::read(&proposal.kind, &proposal.body) {
+            canonical = true;
             let event = event.map_err(|_| Refusal::Invalid)?;
             if engine != Some(event.engine()) {
                 return Err(Refusal::NotAllowed);
@@ -414,7 +449,7 @@ pub fn admit(
         }
         // A conclusion of another engine is a hint. Deriving from it could close
         // a circle, and one withdrawal would then empty all three engines.
-        if engine.is_some()
+        if (strict || canonical)
             && record_numbers(&proposal.made_from)
                 .any(|seq| engine_of(seq).is_none_or(|name| name != step.engine))
         {
@@ -429,27 +464,4 @@ pub fn record_numbers(sources: &[SourceRef]) -> impl Iterator<Item = u64> {
     sources
         .iter()
         .filter_map(|source| source.id.strip_prefix("record:")?.parse().ok())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_level_decays_the_same_way_every_time() {
-        const HOUR: u64 = 3_600_000;
-        let mood = |level, ms| Decay::V1.after(Feeling::Mood, level, ms);
-        assert_eq!(mood(800, 0), 800);
-        assert_eq!(mood(800, 12 * HOUR), 400);
-        assert_eq!(mood(-800, 12 * HOUR), -400);
-        assert_eq!(mood(800, 6 * HOUR), 600);
-        assert_eq!(mood(800, 24 * HOUR), 200);
-        assert_eq!(mood(800, u64::MAX), 0);
-        assert_eq!(
-            Decay::V1.after(Feeling::Closeness, 800, 90 * 24 * HOUR),
-            400
-        );
-        let levels: Vec<_> = (0..100).map(|h| mood(1_000, h * HOUR)).collect();
-        assert!(levels.is_sorted_by(|a, b| a >= b));
-    }
 }

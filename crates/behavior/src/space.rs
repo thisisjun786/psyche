@@ -11,6 +11,18 @@ use psys_outlets::{
 };
 use psys_types::Note;
 
+/// What is running, as the core assembled it. It decides before any word is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Context {
+    /// A declared piece of work, like one command to carry out. Nothing in it is small talk.
+    Work,
+    /// A conversation with an agent whose product gives it work.
+    Worker,
+    /// A conversation with an agent to talk with. People tell it about their jobs too, so
+    /// only an actual task makes a message work.
+    Companion,
+}
+
 /// What the person is doing with this message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Focus {
@@ -37,8 +49,7 @@ impl Happening {
 /// A space's own notes about its life, held back while the person works.
 pub struct Offstage<P> {
     pub plug: P,
-    /// The whole run is work, whatever the words of its message sound like.
-    pub working: bool,
+    pub context: Context,
 }
 
 impl<P: Plug<Heard>> Plug<Heard> for Offstage<P> {
@@ -52,11 +63,7 @@ impl<P: Plug<Heard>> Plug<Heard> for Offstage<P> {
         cx: &'a Cx,
     ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
         Box::pin(async move {
-            let focus = if self.working {
-                Focus::Work
-            } else {
-                focus(&input.words)
-            };
+            let focus = focus(self.context, &input.words);
             // Ask nothing of the space for a message it may not enter.
             if focus == Focus::Work {
                 return Ok(vec![]);
@@ -68,60 +75,63 @@ impl<P: Plug<Heard>> Plug<Heard> for Offstage<P> {
     }
 }
 
-/// Things that work is about, in English and Korean.
-const WORK: [&str; 52] = [
+/// Words of someone at a computer task, in English and Korean.
+const TASK: [&str; 28] = [
     "bug",
     "code",
     "commit",
     "compile",
     "database",
-    "deadline",
     "debug",
     "deploy",
     "deployment",
     "endpoint",
-    "function",
-    "invoice",
-    "merge",
     "migration",
-    "project",
     "pull request",
     "refactor",
-    "release",
     "repo",
     "repository",
-    "server",
-    "spreadsheet",
     "stack trace",
     "test suite",
     "unit test",
-    "client",
-    "customer",
-    "contract",
-    "budget",
     "코드",
     "커밋",
     "컴파일",
     "데이터베이스",
-    "마감",
     "디버그",
     "디버깅",
     "배포",
-    "함수",
-    "송장",
     "마이그레이션",
-    "프로젝트",
     "리팩터",
     "리팩토링",
-    "릴리스",
-    "저장소",
-    "서버",
-    "테스트",
     "버그",
+];
+/// Words that a job has and a talk about one's day has as well.
+const JOB: [&str; 24] = [
+    "client",
+    "customer",
+    "contract",
+    "budget",
+    "deadline",
+    "invoice",
+    "project",
+    "spreadsheet",
+    "release",
+    "merge",
+    "function",
+    "server",
+    "마감",
+    "송장",
+    "프로젝트",
     "고객사",
     "거래처",
     "계약서",
     "보고서",
+    "테스트",
+    "서버",
+    "릴리스",
+    "함수",
+    "저장소",
 ];
 /// Information that stays between the person and the agent.
 const PRIVATE: [&str; 40] = [
@@ -211,14 +221,17 @@ fn technical(text: &str) -> bool {
         })
 }
 
-/// Whether this message is about work. Doubt keeps the space silent only where
-/// something names work, so small talk stays small talk.
-pub fn focus(words: &str) -> Focus {
-    if technical(words) || says(words, &WORK, false) {
-        Focus::Work
-    } else {
-        Focus::Casual
-    }
+/// Whether this message is about work. What runs comes first and the words only tell the rest:
+/// a declared piece of work is work whatever it says, and someone who tells a companion that
+/// a deadline wore them out is not working.
+pub fn focus(context: Context, words: &str) -> Focus {
+    let task = || technical(words) || says(words, &TASK, false);
+    let work = match context {
+        Context::Work => true,
+        Context::Worker => task() || says(words, &JOB, false),
+        Context::Companion => task(),
+    };
+    if work { Focus::Work } else { Focus::Casual }
 }
 
 /// Whether something from real life may enter a fictional space: an everyday
@@ -228,7 +241,11 @@ pub fn everyday(text: &str) -> bool {
     let long = text
         .split(|c: char| !(c.is_ascii_digit() || c == '-'))
         .any(|run| run.chars().filter(char::is_ascii_digit).count() >= 7);
-    !technical(text) && !long && !says(text, &WORK, false) && !says(text, &PRIVATE, true)
+    !technical(text)
+        && !long
+        && !says(text, &TASK, false)
+        && !says(text, &JOB, false)
+        && !says(text, &PRIVATE, true)
 }
 
 #[cfg(test)]
@@ -279,7 +296,7 @@ mod tests {
                 Box::pin(async { Ok(vec![note]) })
             }
         }
-        let told = |working, words: &str| {
+        let told = |context, words: &str| {
             let input = HeardIn {
                 owner: psys_types::Owner::new("desk", "sam", "ada").unwrap(),
                 session: "one".into(),
@@ -293,23 +310,38 @@ mod tests {
             };
             let plug = Offstage {
                 plug: Rain,
-                working,
+                context,
             };
             let notes = psys_outlets::seat_test::block(plug.at(&input, &cx));
             notes.unwrap().len()
         };
         for words in ["Plan the garden party", "오늘 일정 정리해 줘"] {
-            assert_eq!((told(false, words), told(true, words)), (1, 0), "{words}");
+            assert_eq!(told(Context::Companion, words), 1, "{words}");
+            assert_eq!(told(Context::Work, words), 0, "{words}");
         }
-        assert_eq!(told(false, "Fix the bug in parser.rs"), 0);
+        assert_eq!(told(Context::Companion, "Fix the bug in parser.rs"), 0);
     }
 
     #[test]
     fn a_working_message_is_no_small_talk() {
-        assert_eq!(focus("How was your day?"), Focus::Casual);
-        assert_eq!(focus("오늘 뭐 했어?"), Focus::Casual);
-        assert_eq!(focus("Fix the bug in parser.rs"), Focus::Work);
-        assert_eq!(focus("이 코드 왜 안 돌아가?"), Focus::Work);
+        use Context::{Companion, Work, Worker};
+        for (words, worker, companion) in [
+            ("How was your day?", Focus::Casual, Focus::Casual),
+            ("오늘 뭐 했어?", Focus::Casual, Focus::Casual),
+            ("Fix the bug in parser.rs", Focus::Work, Focus::Work),
+            ("이 코드 왜 안 돌아가?", Focus::Work, Focus::Work),
+            // The same words are a task for one agent and a sigh to another.
+            ("The deadline wore me out today", Focus::Work, Focus::Casual),
+            (
+                "프로젝트 마감이라 오늘 너무 힘들었어",
+                Focus::Work,
+                Focus::Casual,
+            ),
+        ] {
+            assert_eq!(focus(Work, words), Focus::Work, "{words}");
+            assert_eq!(focus(Worker, words), worker, "{words}");
+            assert_eq!(focus(Companion, words), companion, "{words}");
+        }
         let note = Note {
             text: "[fiction] It rained in the village".into(),
             from: vec![],

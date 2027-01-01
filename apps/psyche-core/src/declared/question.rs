@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! One question about real work as a file holds it, and the questions that wait for a space.
+use psys_outlets::{At, BoxFuture, Owner, outlets::SourceRef, run::WorkerError};
+use psys_world::space::{Agenda, Evidence, Matter, check};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::{
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
+};
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Member {
+    pub id: String,
+    /// How they look at things. It is all a real room is told about anyone.
+    #[serde(default)]
+    pub perspective: String,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Item {
+    pub id: String,
+    pub text: String,
+    /// Who sees it before the evidence is compared.
+    #[serde(default)]
+    pub to: Vec<String>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Question {
+    pub id: String,
+    pub question: String,
+    /// When it is taken up, in Unix milliseconds. Left out, that is at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
+    /// When the decision is due, in Unix milliseconds.
+    #[serde(default)]
+    pub by: Option<u64>,
+    #[serde(default = "members")]
+    pub members: Vec<Member>,
+    pub evidence: Vec<Item>,
+    /// Only for a comparison: what the answer has to mention.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expect: Vec<Expected>,
+}
+
+/// A condition in the evidence. An answer that uses none of these words has missed it.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Expected {
+    pub id: String,
+    pub any: Vec<String>,
+}
+
+/// The question and each piece of evidence, by the name they can be withdrawn under in one
+/// room. Another product may ask the same in the same store, and keeps its answer.
+pub(crate) fn source(room: &str, owner: &Owner, matter: &str, part: &str) -> String {
+    let (product, person) = (owner.product(), owner.person());
+    format!("{room}/{product}/{person}/{matter}/{part}")
+}
+
+fn members() -> Vec<Member> {
+    let member = |id: &str| Member {
+        id: id.into(),
+        perspective: String::new(),
+    };
+    vec![member("first"), member("second")]
+}
+
+impl Question {
+    /// The same words make the same matter, so that asking again finds the earlier advice. Any
+    /// change makes a new one.
+    pub fn matter(&self, room: &str, owner: &Owner, now: At) -> Matter {
+        let digest = Sha256::digest(json!(self).to_string());
+        let id = format!(
+            "{}-{}",
+            self.id,
+            base16ct::lower::encode_string(&digest[..4])
+        );
+        let source = |part: &str| SourceRef {
+            id: source(room, owner, &id, part),
+            revision: 1,
+        };
+        let shared = self.evidence.iter().all(|item| item.to.is_empty());
+        // Nobody said who knows what. Deal it out, or everyone would say the same.
+        let deal = shared && self.evidence.len() >= self.members.len();
+        let evidence = self.evidence.iter().enumerate().map(|(n, item)| Evidence {
+            id: item.id.clone(),
+            source: source(&item.id),
+            text: item.text.clone(),
+            to: match deal {
+                true => vec![self.members[n % self.members.len()].id.clone()],
+                false => item.to.clone(),
+            },
+        });
+        Matter {
+            at: now,
+            by: self.by.map(At),
+            question: self.question.clone(),
+            source: Some(source("question")),
+            evidence: evidence.collect(),
+            id,
+        }
+    }
+}
+
+/// The questions for one declared space, `spaces/<id>.json` in the home folder. The file is
+/// read each time, so a question can be added while the space runs.
+pub(crate) struct Questions {
+    path: PathBuf,
+    /// Names the sources in the ledger.
+    room: String,
+    owner: Owner,
+    members: Vec<String>,
+    /// What was last wrong with the file, so that it is said once.
+    wrong: Mutex<Option<String>>,
+}
+
+impl Questions {
+    pub fn new(home: &Path, space: &str, owner: Owner, members: Vec<String>) -> Self {
+        Self {
+            path: home.join("spaces").join(format!("{space}.json")),
+            room: format!("space/{space}"),
+            owner,
+            members,
+            wrong: Mutex::default(),
+        }
+    }
+
+    fn read(&self, now: At) -> Result<Vec<Matter>, String> {
+        let bytes = match std::fs::read(&self.path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(vec![]),
+            Err(error) => return Err(error.to_string()),
+        };
+        let asked: Vec<Question> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        // The product says who is in its spaces, whatever the file names.
+        let members = self.members.iter().map(|id| Member {
+            id: id.clone(),
+            perspective: String::new(),
+        });
+        let members: Vec<_> = members.collect();
+        let matters = asked.into_iter().map(|question| {
+            let members = members.clone();
+            let question = Question {
+                members,
+                ..question
+            };
+            let at = question.at.map_or(now, At);
+            Matter {
+                at,
+                ..question.matter(&self.room, &self.owner, now)
+            }
+        });
+        let matters: Vec<_> = matters.collect();
+        check(&matters, &self.members).map_err(|error| error.0)?;
+        Ok(matters)
+    }
+}
+
+impl Agenda for Questions {
+    /// A mistake in the file is the person's to correct. It must not end their conversation.
+    fn matters(&self, now: At) -> BoxFuture<'_, Result<Vec<Matter>, WorkerError>> {
+        Box::pin(async move {
+            let read = self.read(now);
+            let wrong = read.as_ref().err().cloned();
+            let mut last = self.wrong.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(why) = &wrong
+                && *last != wrong
+            {
+                let file = self.path.display();
+                crate::report()(&format!("no question is taken from {file} ({why})"));
+            }
+            *last = wrong;
+            Ok(read.unwrap_or_default())
+        })
+    }
+}

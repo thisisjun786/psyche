@@ -21,6 +21,7 @@ fn accept(request: Request) -> Vec<Event> {
         Request::Prompt {
             id: 1,
             text: "Read the guide.".into(),
+            files: Vec::new(),
         }
     );
     vec![Event::Accepted {

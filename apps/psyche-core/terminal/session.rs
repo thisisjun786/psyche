@@ -383,12 +383,14 @@ impl Session {
             None => Request::Prompt {
                 id,
                 text: text.into(),
+                files: Vec::new(),
             },
             Some(run) => Request::Words {
                 id,
                 run: run.clone(),
                 text: text.into(),
                 when,
+                files: Vec::new(),
             },
         };
         if !request.fits_line() {
@@ -879,6 +881,16 @@ impl Session {
                 }
             }
             Event::CheckIn { agent, text } => self.log.notice(format!("{agent}: {text}")),
+            Event::PromiseBooked {
+                due_ms,
+                text,
+                arrives,
+                ..
+            } => {
+                for line in psys::lines::booked_lines(due_ms, &text, arrives) {
+                    self.log.notice(line);
+                }
+            }
             Event::Report { agent, text, .. } => {
                 self.log.notice(format!("Report from {agent}: {text}"));
             }
@@ -1257,7 +1269,8 @@ mod tests {
                 id: 2,
                 run: "r".into(),
                 when: When::Interrupt,
-                text: "next".into()
+                text: "next".into(),
+                files: Vec::new(),
             })
         );
     }

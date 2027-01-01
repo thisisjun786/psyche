@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Promised reports on their way. The room in the commit seat says what was
+//! promised. The shared clock says when it is due, also for a program that has no
+//! conversation open, and the delivery ledger lets each report out once.
+use crate::{
+    live::Wall,
+    pieria::contacts::hand,
+    protocol::{Arrives, Event},
+    session::Input,
+};
+use psys_backend::{
+    Error,
+    channel::{Channels, Outbound, Place, Sends},
+    clock::{Clock, Misfire, Plan, When},
+    delivery::{Deliveries, Found, Receipt, Sent, State},
+    store::SharedStore,
+};
+use psys_behavior::contacts::{Promised, Room, Shown};
+use psys_model::Clock as _;
+use psys_outlets::BoxFuture;
+use psys_types::{At, Owner, SessionKey};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError, mpsc::SyncSender},
+};
+
+/// The gateway of a messenger names the chat of a session in this variable.
+pub(crate) const ORIGIN: &str = "PSYCHE_ORIGIN";
+/// The screen of an open conversation as a channel of the ledger.
+const SCREEN: &str = "screen";
+/// Look again this soon for a report that someone else delivers.
+const ELSEWHERE_MS: u64 = 15_000;
+/// A screen answers within moments. After this its program has ended.
+const SCREEN_MS: u64 = 60_000;
+/// How long the ID of an ended delivery stays taken.
+const KEPT_MS: u64 = 90 * 24 * 60 * 60_000;
+
+fn hash(text: &str) -> String {
+    base16ct::lower::encode_string(&Sha256::digest(text.as_bytes()))
+}
+
+/// The clock and the ledger for the reports of one person.
+pub(crate) struct Mail {
+    pub store: SharedStore,
+}
+
+impl Mail {
+    pub fn at(sessions: &Path, owner: &Owner) -> Self {
+        let person = hash(&format!("{}\0{}", owner.product(), owner.person()));
+        Self {
+            store: SharedStore::at(sessions.join(format!("reports-{}", &person[..16]))),
+        }
+    }
+
+    /// The name of a report in the clock and the ledger. It tells nothing.
+    pub fn id(promise: &str) -> String {
+        format!("report-{}", hash(promise))
+    }
+
+    /// The ledger never holds the words, so withdrawing them leaves no copy.
+    pub fn letter(place: Place) -> Outbound {
+        Outbound::text(place, "promised report")
+    }
+
+    /// Put every open promise on the clock, and drop what is over. Returns the
+    /// promises that were not on it. Doing it again changes nothing.
+    pub async fn plan<'a>(&self, open: &'a [Promised]) -> Result<Vec<&'a Promised>, Error> {
+        let now = Wall.now();
+        let clock = Clock::new(&self.store);
+        let known: BTreeSet<_> = clock.schedules().await?.into_iter().map(|s| s.id).collect();
+        let mut fresh = vec![];
+        for promise in open {
+            let id = Self::id(&promise.promise);
+            if !known.contains(&id) {
+                let at_ms = promise.due_ms;
+                let once = Plan::new(When::Once { at_ms }, Misfire::CoalesceOne);
+                clock.put(&id, once, now).await?;
+                fresh.push(promise);
+            }
+        }
+        let ledger = Deliveries::new(&self.store);
+        let open: BTreeSet<_> = open.iter().map(|p| Self::id(&p.promise)).collect();
+        for notice in ledger.notices().await? {
+            let report = notice.delivery.split('/').next().unwrap_or_default();
+            if !open.contains(report) {
+                ledger.noted(&notice).await?;
+            }
+        }
+        ledger.forget(At(now.0.saturating_sub(KEPT_MS))).await?;
+        Ok(fresh)
+    }
+}
+
+/// What one conversation does for the reports of its room.
+pub(crate) struct Postman {
+    pub mail: Mail,
+    pub session: String,
+    /// The chat of a messenger that this conversation takes place in.
+    pub origin: Option<String>,
+    /// The state folder of the gateway that looks at the same sessions.
+    pub gateway: Option<PathBuf>,
+    pub events: SyncSender<Input>,
+}
+
+impl Postman {
+    pub fn new(sessions: &Path, key: &SessionKey, events: SyncSender<Input>) -> Self {
+        let home = crate::config::home().ok();
+        // A gateway sees only the sessions of its own home.
+        let same = |home: &PathBuf| {
+            let theirs = home.join("sessions").canonicalize().ok();
+            theirs.is_some() && theirs == sessions.canonicalize().ok()
+        };
+        Self {
+            mail: Mail::at(sessions, &key.owner),
+            session: key.name.clone(),
+            origin: std::env::var(ORIGIN).ok().filter(|name| !name.is_empty()),
+            gateway: home.filter(same).map(|home| home.join("telegram")),
+            events,
+        }
+    }
+
+    fn standing(&self) -> crate::telegram::Standing {
+        self.gateway
+            .as_deref()
+            .map(crate::telegram::standing)
+            .unwrap_or_default()
+    }
+
+    /// Put the promises of the room on the clock.
+    pub async fn plan(&self, room: &Room) {
+        self.put(room, false).await;
+    }
+
+    /// The last answer promised something. Say that it is booked and where the
+    /// report will arrive, while the person can still choose another place.
+    pub async fn booked(&self, room: &Room) {
+        self.put(room, true).await;
+    }
+
+    async fn put(&self, room: &Room, announce: bool) {
+        let result = async {
+            let open = room.promised().await.map_err(String::from)?;
+            let fresh = self.mail.plan(&open).await.map_err(|e| e.to_string())?;
+            let here = |p: &&&Promised| p.spoken && p.session.as_ref() == Some(&self.session);
+            for promise in fresh.iter().filter(|_| announce).filter(here) {
+                let arrives = if self.origin.is_some() {
+                    Arrives::Origin
+                } else if self.standing().home {
+                    Arrives::Home
+                } else {
+                    Arrives::Conversation
+                };
+                let event = Event::PromiseBooked {
+                    promise: promise.promise.clone(),
+                    agent: promise.agent.clone(),
+                    due_ms: promise.due_ms,
+                    text: promise.text.clone(),
+                    arrives,
+                };
+                hand(&self.events, Input::live(event)).await;
+            }
+            Ok::<_, String>(())
+        };
+        if let Err(cause) = result.await {
+            // The room keeps it. An open conversation still shows it when due.
+            eprintln!("psyche: a promised report is not on the shared clock yet ({cause})");
+        }
+    }
+
+    /// Show a report on this screen if it belongs here. `origin` is where it was
+    /// promised.
+    pub async fn show(&self, promise: &str, origin: Option<&str>, event: Event) -> Shown {
+        let standing = self.standing();
+        if origin.is_some() || (standing.home && standing.running) {
+            return Shown::Later(ELSEWHERE_MS);
+        }
+        match self.deliver(&Mail::id(promise), event).await {
+            Ok(shown) => shown,
+            Err(cause) => {
+                eprintln!("psyche: cannot deliver a promised report now ({cause})");
+                Shown::Later(ELSEWHERE_MS)
+            }
+        }
+    }
+
+    async fn deliver(&self, id: &str, event: Event) -> Result<Shown, Error> {
+        let ledger = Deliveries::new(&self.mail.store);
+        let now = Wall.now();
+        let place = Place {
+            channel: SCREEN.into(),
+            room: self.session.clone(),
+            topic: None,
+        };
+        let delivery = match ledger.get(id).await? {
+            Some(delivery) => delivery,
+            None => ledger.enqueue(id, &Mail::letter(place), now).await?,
+        };
+        let another = |message: &Outbound| message.place.channel != SCREEN;
+        if delivery.message.as_ref().is_some_and(another) {
+            return Ok(Shown::Later(ELSEWHERE_MS));
+        }
+        if delivery.state == State::InFlight {
+            let left = (delivery.changed_ms + SCREEN_MS).saturating_sub(now.0);
+            if left > 0 {
+                return Ok(Shown::Later(left.min(ELSEWHERE_MS)));
+            }
+            let reason = "the conversation ended during the attempt".into();
+            let lost = Sent::Unknown { reason };
+            ledger.settle(id, delivery.attempts, lost, now).await?;
+        }
+        if let Some(delivery) = ledger.get(id).await?
+            && matches!(delivery.state, State::Unknown { .. })
+        {
+            // A rule of this product: a line that comes twice on the person's
+            // own screen costs less than a reminder that never comes.
+            ledger.accept_duplicate(id, now).await?;
+        }
+        let mut channels = Channels::default();
+        let (event, gone) = (Mutex::new(Some(event)), Arc::new(Mutex::new(false)));
+        channels.add_sender(Arc::new(Screen {
+            events: self.events.clone(),
+            event,
+            gone: gone.clone(),
+        }))?;
+        let sent = channels.deliver(&self.mail.store, id, now).await;
+        if *gone.lock().unwrap_or_else(PoisonError::into_inner) {
+            return Ok(Shown::Gone);
+        }
+        Ok(match sent {
+            Ok(delivery) if matches!(delivery.state, State::Confirmed(_)) => Shown::Yes,
+            Ok(delivery) if delivery.message.is_none() => Shown::Later(ELSEWHERE_MS),
+            // Another conversation was faster, or its result is not in yet.
+            Ok(_) | Err(Error::InFlight | Error::NotYet(_)) => Shown::Later(1_000),
+            Err(Error::Finished) => Shown::Later(ELSEWHERE_MS),
+            Err(error) => return Err(error),
+        })
+    }
+}
+
+struct Screen {
+    events: SyncSender<Input>,
+    event: Mutex<Option<Event>>,
+    /// Nobody reads the events of this conversation any more.
+    gone: Arc<Mutex<bool>>,
+}
+
+impl Sends for Screen {
+    fn name(&self) -> &str {
+        SCREEN
+    }
+
+    fn send<'a>(&'a self, _: &'a str, message: &'a Outbound) -> BoxFuture<'a, Sent> {
+        Box::pin(async move {
+            let event = self
+                .event
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            let (done, shown) = tokio::sync::oneshot::channel();
+            let read = match event {
+                Some(event) => hand(&self.events, Input::Shown(Box::new(event), done)).await,
+                None => false,
+            };
+            if !read {
+                *self.gone.lock().unwrap_or_else(PoisonError::into_inner) = true;
+                return Sent::Refused {
+                    reason: "nobody reads this conversation".into(),
+                    retry_after_ms: Some(0),
+                };
+            }
+            // Waiting in the queue is no delivery. The session can end first.
+            match shown.await {
+                Ok(()) => Sent::Delivered(Receipt {
+                    message: message.place.room.clone(),
+                    at_ms: Wall.now().0,
+                }),
+                Err(_) => {
+                    *self.gone.lock().unwrap_or_else(PoisonError::into_inner) = true;
+                    Sent::Unknown {
+                        reason: "the conversation ended before it showed this".into(),
+                    }
+                }
+            }
+        })
+    }
+
+    /// A screen keeps no list of what it has shown.
+    fn look_up<'a>(&'a self, _: &'a str, _: &'a Outbound) -> BoxFuture<'a, Found> {
+        Box::pin(async { Found::Unknown })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::{Receiver, sync_channel};
+
+    fn postman(dir: &Path, session: &str) -> (Arc<Postman>, Receiver<Input>) {
+        let (events, seen) = sync_channel(4);
+        let owner = Owner::new("desk", "local", "core").unwrap();
+        let postman = Postman {
+            mail: Mail::at(dir, &owner),
+            session: session.into(),
+            origin: None,
+            gateway: None,
+            events,
+        };
+        (Arc::new(postman), seen)
+    }
+
+    fn event() -> Event {
+        Event::CheckIn {
+            agent: "core".into(),
+            text: "Tea".into(),
+        }
+    }
+
+    async fn state(postman: &Postman) -> State {
+        let ledger = Deliveries::new(&postman.mail.store);
+        ledger.get(&Mail::id("p")).await.unwrap().unwrap().state
+    }
+
+    /// Take the next event and say whether it was shown.
+    async fn next(seen: &Receiver<Input>) -> tokio::sync::oneshot::Sender<()> {
+        loop {
+            match seen.try_recv() {
+                Ok(Input::Shown(_, done)) => return done,
+                Ok(_) => panic!("another input"),
+                Err(_) => tokio::time::sleep(std::time::Duration::from_millis(2)).await,
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn two_conversations_show_a_report_once_and_only_a_shown_one_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let (one, seen) = postman(dir.path(), "one");
+        let (two, _other) = postman(dir.path(), "two");
+        let showing = tokio::spawn({
+            let one = one.clone();
+            async move { one.show("p", None, event()).await }
+        });
+        let done = next(&seen).await;
+        assert_eq!(state(&one).await, State::InFlight);
+        assert!(matches!(
+            two.show("p", None, event()).await,
+            Shown::Later(_)
+        ));
+        done.send(()).unwrap();
+        assert_eq!(showing.await.unwrap(), Shown::Yes);
+        // A crash before the room knew it asks the ledger again, not the person.
+        assert_eq!(two.show("p", None, event()).await, Shown::Yes);
+        assert!(seen.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_report_lost_with_its_conversation_comes_in_the_next_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let (one, seen) = postman(dir.path(), "one");
+        let showing = tokio::spawn({
+            let one = one.clone();
+            async move { one.show("p", None, event()).await }
+        });
+        // It was taken from the queue, and the program ended.
+        drop(next(&seen).await);
+        assert_eq!(showing.await.unwrap(), Shown::Gone);
+        assert!(matches!(state(&one).await, State::Unknown { .. }));
+
+        // Nobody reads this one at all, so it certainly did not arrive.
+        let (gone, closed) = postman(dir.path(), "two");
+        drop(closed);
+        assert_eq!(gone.show("p", None, event()).await, Shown::Gone);
+        assert!(matches!(
+            state(&one).await,
+            State::Failed {
+                retry_ms: Some(_),
+                ..
+            }
+        ));
+
+        let (next_one, seen) = postman(dir.path(), "three");
+        let showing = tokio::spawn(async move { next_one.show("p", None, event()).await });
+        next(&seen).await.send(()).unwrap();
+        assert_eq!(showing.await.unwrap(), Shown::Yes);
+    }
+
+    #[tokio::test]
+    async fn a_report_from_a_chat_waits_for_its_gateway() {
+        let dir = tempfile::tempdir().unwrap();
+        let (one, seen) = postman(dir.path(), "one");
+        let shown = one.show("p", Some("dm:5"), event()).await;
+        assert_eq!(shown, Shown::Later(ELSEWHERE_MS));
+        assert!(seen.try_recv().is_err());
+    }
+}

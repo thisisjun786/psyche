@@ -4,7 +4,7 @@ mod support;
 use psys_behavior::{
     adaptation::{Kind, Origin},
     affect::Shade,
-    contacts::{Notice, Policy},
+    contacts::{Notice, Policy, Shown},
     habits::{Decision, Reach, State, Taste},
     lachesis::{Core, Lachesis, SELF, Settings, VOICE},
     parts::Parts,
@@ -55,6 +55,7 @@ impl Agent {
             talk: talk.clone(),
             judges: Arc::new(judge.clone()),
             key: session(name),
+            origin: None,
         };
         let engine = Lachesis::new(core, settings);
         engine.open().await.unwrap();
@@ -599,7 +600,7 @@ async fn shown(desk: &Desk, agent: &Agent, until: u64) -> Vec<Notice> {
     {
         let mut run = std::pin::pin!(room.run(&stop, |notice| {
             seen.lock().unwrap().push(notice);
-            Box::pin(async { true })
+            Box::pin(async { Shown::Yes })
         }));
         std::future::poll_fn(|cx| {
             if desk.clock.now().0 > until {

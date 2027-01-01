@@ -51,6 +51,7 @@ pub(crate) struct Behaving {
     pub mind: Option<Mind>,
     pub talk: Arc<Talk>,
     pub owner: Owner,
+    pub postman: Arc<super::reports::Postman>,
 }
 
 impl Behaving {
@@ -60,7 +61,10 @@ impl Behaving {
             && let Some(said) = self.talk.exchange()?
         {
             let answer = (said.answer.as_str(), said.at);
-            room.keep_word(answer, &said.asked, &said.sources).await?;
+            let booked = room.keep_word(answer, &said.asked, &said.sources).await?;
+            if booked > 0 {
+                self.postman.booked(room).await;
+            }
         }
         Ok(())
     }

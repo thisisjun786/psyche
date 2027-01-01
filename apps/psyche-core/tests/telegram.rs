@@ -4,6 +4,11 @@
 #[allow(dead_code)]
 mod support;
 
+#[path = "telegram/files.rs"]
+mod files;
+#[path = "telegram/promises.rs"]
+mod promises;
+
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -24,10 +29,11 @@ const OWNER: i64 = 5;
 const STRANGER: i64 = 6;
 const LIMIT: Duration = Duration::from_secs(40);
 
+/// A status, a type and a body.
+type Reply = (u16, &'static str, Vec<u8>);
+
 /// Answer each request on its own thread with a status, a type and a body.
-fn http(
-    answer: impl Fn(&str, &str) -> (u16, &'static str, String) + Send + Sync + 'static,
-) -> String {
+fn http(answer: impl Fn(&str, &str) -> Reply + Send + Sync + 'static) -> String {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", server.local_addr().unwrap());
     let answer = Arc::new(answer);
@@ -43,10 +49,7 @@ fn http(
     url
 }
 
-fn exchange(
-    mut stream: TcpStream,
-    answer: &dyn Fn(&str, &str) -> (u16, &'static str, String),
-) -> std::io::Result<()> {
+fn exchange(mut stream: TcpStream, answer: &dyn Fn(&str, &str) -> Reply) -> std::io::Result<()> {
     let mut input = BufReader::new(stream.try_clone()?);
     let mut line = String::new();
     input.read_line(&mut line)?;
@@ -67,11 +70,28 @@ fn exchange(
     let mut body = vec![0; length];
     input.read_exact(&mut body)?;
     let (status, kind, reply) = answer(&path, &String::from_utf8_lossy(&body));
+    if status == CUT {
+        return Ok(());
+    }
     write!(
         stream,
-        "HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{reply}",
+        "HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
         reply.len()
-    )
+    )?;
+    stream.write_all(&reply)
+}
+
+/// Close the connection without an answer.
+const CUT: u16 = 0;
+
+/// What the server does with one promised report.
+#[derive(Clone, Copy, Debug)]
+enum Fate {
+    Cut,
+    Crowded,
+    Forbidden,
+    /// Never answer.
+    Silent,
 }
 
 #[derive(Default)]
@@ -88,6 +108,10 @@ struct Shared {
     next: AtomicI64,
     /// Whether one message was already sent back with 429.
     refused: AtomicBool,
+    /// What happens to the next reports. Without an entry they arrive.
+    fates: Mutex<Vec<Fate>>,
+    /// The content behind each file ID.
+    files: Mutex<std::collections::HashMap<String, Vec<u8>>>,
 }
 
 #[derive(Clone)]
@@ -102,8 +126,14 @@ impl Telegram {
         shared.next.store(100, Ordering::SeqCst);
         let server = shared.clone();
         let url = http(move |path, body| {
+            let file = path.strip_prefix(&format!("/file/bot{TOKEN}/documents/"));
+            if let Some(name) = file {
+                let bytes = server.files.lock().unwrap().get(name).cloned();
+                let found = bytes.map(|bytes| (200, "application/octet-stream", bytes));
+                return found.unwrap_or((404, "text/plain", b"Not Found".to_vec()));
+            }
             let (status, reply) = server.answer(path, body);
-            (status, "application/json", reply.to_string())
+            (status, "application/json", reply.to_string().into_bytes())
         });
         Self { shared, url }
     }
@@ -116,6 +146,13 @@ impl Telegram {
 
     fn write(&self, from: i64, chat: &Value, text: &str) {
         let mut message = json!({"message_id": 1, "from": {"id": from}, "text": text});
+        place(&mut message, chat);
+        self.update(json!({"message": message}));
+    }
+
+    /// Send something other than a plain text, such as a file with a caption.
+    fn give(&self, chat: &Value, mut message: Value) {
+        message["from"] = json!({"id": OWNER});
         place(&mut message, chat);
         self.update(json!({"message": message}));
     }
@@ -197,7 +234,8 @@ impl Shared {
         let call = serde_json::from_str(body).unwrap_or_else(|_| json!({"raw": body}));
         let text = call["text"].as_str().unwrap_or_default().to_owned();
         let styled = call["parse_mode"] == "HTML";
-        self.seen.lock().unwrap().calls.push((method.into(), call));
+        let kept = call.clone();
+        self.seen.lock().unwrap().calls.push((method.into(), kept));
         self.changed.notify_all();
         assert!(text.encode_utf16().count() <= 4096 || styled);
         if styled && text.contains("unparsable") {
@@ -205,7 +243,41 @@ impl Shared {
                 "description": "Bad Request: can't parse entities"});
             return (400, refused);
         }
+        if method == "sendMessage" && text.starts_with("Report from") {
+            let mut fates = self.fates.lock().unwrap();
+            let fate = (!fates.is_empty()).then(|| fates.remove(0));
+            drop(fates);
+            match fate {
+                None => {}
+                Some(Fate::Cut) => return (CUT, Value::Null),
+                Some(Fate::Silent) => {
+                    std::thread::sleep(LIMIT);
+                    return (CUT, Value::Null);
+                }
+                Some(Fate::Crowded) => {
+                    let busy = json!({"ok": false, "error_code": 429,
+                        "description": "Too Many Requests", "parameters": {"retry_after": 1}});
+                    return (429, busy);
+                }
+                Some(Fate::Forbidden) => {
+                    let refused = json!({"ok": false, "error_code": 403,
+                        "description": "Forbidden: bot was blocked by the user"});
+                    return (403, refused);
+                }
+            }
+        }
         match method {
+            "getFile" => {
+                let id = call["file_id"].as_str().unwrap_or_default();
+                match self.files.lock().unwrap().contains_key(id) {
+                    true => ok(json!({"file_id": id, "file_path": format!("documents/{id}")})),
+                    false => {
+                        let refused = json!({"ok": false, "error_code": 400,
+                            "description": "Bad Request: invalid file_id"});
+                        (400, refused)
+                    }
+                }
+            }
             "getMe" => ok(json!({"id": 12345, "is_bot": true, "username": "plum_bot"})),
             "sendMessage"
                 if text.contains("crowded") && !self.refused.swap(true, Ordering::SeqCst) =>
@@ -244,7 +316,11 @@ fn model(answer: impl Fn(&Value) -> Value + Send + Sync + 'static) -> String {
     http(move |_, body| {
         let item = answer(&serde_json::from_str(body).unwrap());
         let done = json!({"type": "response.completed", "response": {"output": [item]}});
-        (200, "text/event-stream", format!("data: {done}\n\n"))
+        (
+            200,
+            "text/event-stream",
+            format!("data: {done}\n\n").into_bytes(),
+        )
     })
 }
 
@@ -805,7 +881,8 @@ fn the_progress_message_carries_the_latest_note_and_names_each_step() {
                 json!([says("Three jars.")])
             };
             let done = json!({"type": "response.completed", "response": {"output": output}});
-            (200, "text/event-stream", format!("data: {done}\n\n"))
+            let reply = format!("data: {done}\n\n").into_bytes();
+            (200, "text/event-stream", reply)
         })
     };
     let psyche = Psyche::start(root.path(), &telegram, &model);

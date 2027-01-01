@@ -3,7 +3,9 @@
 //! or the model, so /stop and /new always work.
 use super::{
     Gateway,
+    api::File,
     core::{Core, End, Launch, Life},
+    files,
     outbox::{self, Out, Question},
     route::{Command, Scope, help},
     state::Route,
@@ -24,7 +26,10 @@ use std::{
     sync::Arc,
 };
 use tokio::{
-    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    sync::{
+        mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+        oneshot,
+    },
     task::JoinHandle,
     time::Instant,
 };
@@ -39,7 +44,12 @@ const PREVIEW: usize = 1200;
 
 pub enum Inbound {
     Text(String),
-    Media,
+    File(Sent),
+    /// A picture of a kind that only Telegram shows.
+    Sticker,
+    /// A report is about to reach this chat. What comes after it may answer it, so
+    /// that waits until the report is recorded.
+    Hold(oneshot::Receiver<Vec<Job>>),
     Press {
         id: String,
         token: String,
@@ -47,21 +57,55 @@ pub enum Inbound {
     },
 }
 
-enum Job {
+/// A message with a file.
+#[derive(Debug)]
+pub struct Sent {
+    pub file: File,
+    /// The words that came with it.
+    pub text: String,
+    /// The pictures of one album arrive as separate messages.
+    pub album: Option<String>,
+    /// In a group only one picture of an album names the bot.
+    pub addressed: bool,
+}
+
+pub enum Job {
     /// Goes to the model now, or after the current work.
     Say(String, When),
     /// A message sent while nothing ran. It may open a door without a slash.
     Fresh(String),
     Line(String),
+    /// A message with files. They are deleted with the folder once Core has them.
+    Files {
+        text: String,
+        when: When,
+        files: Vec<PathBuf>,
+        _folder: Arc<tempfile::TempDir>,
+    },
+    /// Nothing behind this is sent before the jobs that take its place are here.
+    Wait {
+        jobs: oneshot::Receiver<Vec<Job>>,
+        /// They will give the model work.
+        works: bool,
+    },
     /// Ask a reopened session whether it still works on something.
     Refresh,
+}
+
+/// The jobs that take the place of the first one, once they are here.
+async fn arrived(jobs: &mut VecDeque<Job>) -> Vec<Job> {
+    match jobs.front_mut() {
+        Some(Job::Wait { jobs, .. }) => jobs.await.unwrap_or_default(),
+        _ => std::future::pending().await,
+    }
 }
 
 impl Job {
     /// Whether it gives the model work, unlike a setting or a list.
     fn works(&self) -> bool {
         let door = match self {
-            Self::Say(..) => return true,
+            Self::Say(..) | Self::Files { .. } => return true,
+            Self::Wait { works, .. } => return *works,
             Self::Refresh => return false,
             Self::Fresh(text) => match lines::slashless(text, 1) {
                 None => return true,
@@ -74,7 +118,7 @@ impl Job {
 }
 
 /// A job that Core has not answered yet, with the run it was meant for.
-struct Sent {
+struct Asked {
     id: u64,
     job: Job,
     run: Option<String>,
@@ -103,7 +147,7 @@ struct Live {
     core: Option<Core>,
     ready: bool,
     run: Option<String>,
-    sent: Option<Sent>,
+    sent: Option<Asked>,
     stopping: Option<u64>,
     /// The last request to stop, also after its run ended.
     stop: Option<u64>,
@@ -127,6 +171,8 @@ pub struct Worker {
     ending: Vec<(String, JoinHandle<()>)>,
     model: Option<(String, Option<String>)>,
     planning: bool,
+    /// The album that is arriving, and where its next pictures go.
+    album: Option<(String, UnboundedSender<Sent>)>,
     used: Instant,
 }
 
@@ -147,6 +193,7 @@ pub async fn run(gateway: Arc<Gateway>, scope: Scope, mut inbound: UnboundedRece
         ending: Vec::new(),
         model: None,
         planning: false,
+        album: None,
         used: Instant::now(),
     };
     loop {
@@ -162,6 +209,14 @@ pub async fn run(gateway: Arc<Gateway>, scope: Scope, mut inbound: UnboundedRece
                     worker.observe(life);
                 }
             }
+            jobs = arrived(&mut worker.jobs) => {
+                worker.jobs.pop_front();
+                for job in jobs.into_iter().rev() {
+                    worker.jobs.push_front(job);
+                }
+                worker.used = Instant::now();
+                worker.typing();
+            }
             () = tokio::time::sleep_until(idle), if worker.idle() => worker.leave(End::Idle, ""),
         }
         worker.pump();
@@ -175,6 +230,24 @@ pub async fn run(gateway: Arc<Gateway>, scope: Scope, mut inbound: UnboundedRece
     }
     drop(worker);
     let _ = tokio::time::timeout(super::FLUSH, sender).await;
+}
+
+/// The session of a chat, assigned on first use, and whether that was saved.
+pub fn route(gateway: &Gateway, scope: Scope) -> (Route, std::io::Result<()>) {
+    let mut state = gateway.state();
+    if let Some(route) = state.route(&scope.key()) {
+        return (route, Ok(()));
+    }
+    let route = fresh(gateway, scope);
+    let saved = state.set_route(scope.key(), route.clone());
+    (route, saved)
+}
+
+fn fresh(gateway: &Gateway, scope: Scope) -> Route {
+    Route {
+        session: fresh_id(scope),
+        folder: gateway.folder.clone(),
+    }
 }
 
 /// A session ID that no other chat uses.
@@ -289,23 +362,21 @@ impl Worker {
 
     /// This chat's session, assigned on first use.
     fn route(&self) -> Route {
-        if let Some(route) = self.gateway.state().route(&self.scope.key()) {
-            return route;
-        }
-        let route = self.fresh();
-        self.assign(route.clone());
+        let (route, saved) = route(&self.gateway, self.scope);
+        self.warn(saved);
         route
     }
 
     fn fresh(&self) -> Route {
-        Route {
-            session: fresh_id(self.scope),
-            folder: self.gateway.folder.clone(),
-        }
+        fresh(&self.gateway, self.scope)
     }
 
     fn assign(&self, route: Route) {
         let saved = self.gateway.state().set_route(self.scope.key(), route);
+        self.warn(saved);
+    }
+
+    fn warn(&self, saved: std::io::Result<()>) {
         if let Err(error) = saved {
             self.gateway
                 .bot
@@ -340,6 +411,7 @@ impl Worker {
             folder,
             paths: &self.gateway.paths,
             session: &session,
+            origin: self.scope.key(),
             after: same.into_iter().map(|(_, core)| core).collect(),
         };
         let core = Core::open(launch, self.generation, self.lives.clone());
@@ -354,14 +426,15 @@ impl Worker {
 
     /// Send the next job once Core has answered the last one.
     fn pump(&mut self) {
-        if self.jobs.is_empty() {
+        if matches!(self.jobs.front(), None | Some(Job::Wait { .. })) {
             return;
         }
         if self.live.core.is_none() {
             self.open();
         }
         while self.live.ready && self.live.sent.is_none() && self.live.stopping.is_none() {
-            let Some(job) = self.jobs.pop_front() else {
+            let wait = |job: &mut Job| !matches!(job, Job::Wait { .. });
+            let Some(job) = self.jobs.pop_front_if(wait) else {
                 return;
             };
             let id = self.id();
@@ -372,18 +445,42 @@ impl Worker {
                 (Job::Say(text, _) | Job::Fresh(text), None) => Ok(Request::Prompt {
                     id,
                     text: text.clone(),
+                    files: Vec::new(),
                 }),
+                (
+                    Job::Files {
+                        text, files, when, ..
+                    },
+                    run,
+                ) => Ok(match run.clone() {
+                    None => Request::Prompt {
+                        id,
+                        text: text.clone(),
+                        files: files.clone(),
+                    },
+                    Some(run) => Request::Words {
+                        id,
+                        run,
+                        when: *when,
+                        text: text.clone(),
+                        files: files.clone(),
+                    },
+                }),
+                // It was not taken.
+                (Job::Wait { .. }, _) => return,
                 (Job::Say(text, when), Some(run)) => Ok(Request::Words {
                     id,
                     run: run.clone(),
                     when: *when,
                     text: text.clone(),
+                    files: Vec::new(),
                 }),
                 (Job::Fresh(text), Some(run)) => Ok(Request::Words {
                     id,
                     run: run.clone(),
                     when: When::Interrupt,
                     text: text.clone(),
+                    files: Vec::new(),
                 }),
                 (Job::Line(line), run) => match lines::door(line, id) {
                     Some(request) => Ok(request),
@@ -392,7 +489,7 @@ impl Worker {
             };
             match request {
                 Ok(request) => {
-                    self.live.sent = Some(Sent { id, job, run });
+                    self.live.sent = Some(Asked { id, job, run });
                     self.request(request);
                 }
                 Err("unknown command") => self.note("Unknown command. See /help."),
@@ -404,7 +501,9 @@ impl Worker {
     async fn hear(&mut self, message: Inbound) {
         self.used = Instant::now();
         match message {
-            Inbound::Media => self.note("Only text reaches Psyche. The attachment was not read."),
+            Inbound::File(sent) => self.file(sent),
+            Inbound::Sticker => self.note("Psyche does not read stickers."),
+            Inbound::Hold(jobs) => self.jobs.push_back(Job::Wait { jobs, works: false }),
             Inbound::Press { id, token, allow } => self.press(id, &token, allow),
             Inbound::Text(text) => match Command::read(&text) {
                 Command::New => self.new_session(),
@@ -413,6 +512,7 @@ impl Worker {
                 Command::Resume(chosen) if chosen.is_empty() => self.list().await,
                 Command::Resume(chosen) => self.resume(&chosen).await,
                 Command::Status => self.status(),
+                Command::SetHome => self.set_home(),
                 Command::Help => self.note(help()),
                 Command::Unknown => self.note("Unknown command. See /help."),
                 Command::Say(text) if self.engaged() => {
@@ -430,9 +530,59 @@ impl Worker {
         self.post(Out::Typing(self.live.asks.is_empty()));
     }
 
+    fn set_home(&self) {
+        let saved = self.gateway.state().set_home(self.scope);
+        self.note(match saved {
+            Ok(()) => "This chat is now the home channel. Reports that are promised outside Telegram come here. What is promised in a chat comes back to that chat.",
+            Err(_) => "The home channel could not be saved. Try again.",
+        });
+    }
+
+    /// Load a file beside the conversation. Its message keeps its place.
+    fn file(&mut self, sent: Sent) {
+        let sent = match (&self.album, sent.album.clone()) {
+            (Some((open, more)), Some(album)) if *open == album => match more.send(sent) {
+                Ok(()) => return,
+                // The album is complete, and this one is late.
+                Err(late) => late.0,
+            },
+            _ => sent,
+        };
+        if !sent.addressed {
+            return;
+        }
+        let (more, rest) = unbounded_channel();
+        let album = sent.album.clone();
+        let rest = album.is_some().then_some(rest);
+        self.album = album.map(|album| (album, more));
+        let (done, jobs) = oneshot::channel();
+        let (gateway, out) = (self.gateway.clone(), self.out.clone());
+        tokio::spawn(async move {
+            let jobs = match files::fetch(&gateway, sent, rest).await {
+                Ok(job) => vec![job],
+                Err(cause) => {
+                    let _ = out.send(Out::Note(format!("{cause} Nothing was sent to Psyche.")));
+                    vec![]
+                }
+            };
+            // After /stop or /new nobody waits, and the files go with their folder.
+            let _ = done.send(jobs);
+        });
+        self.queue(Job::Wait { jobs, works: true });
+    }
+
+    /// Drop what waits, and say how much. A report that is about to arrive is no
+    /// work, and what comes after it still waits for its record.
+    fn drop_jobs(&mut self) -> usize {
+        let before = self.jobs.len();
+        let report = |job: &Job| matches!(job, Job::Wait { works: false, .. });
+        let reports = self.jobs.iter().filter(|job| report(job)).count();
+        self.jobs.retain(report);
+        before - reports
+    }
+
     fn new_session(&mut self) {
-        let stopped = self.working();
-        self.jobs.clear();
+        let stopped = self.drop_jobs() > 0 || self.live.run.is_some() || self.live.sent.is_some();
         self.leave(End::Now, "Cancelled");
         self.model = None;
         self.planning = false;
@@ -448,8 +598,7 @@ impl Worker {
     }
 
     fn stop(&mut self) {
-        let dropped = self.jobs.len();
-        self.jobs.clear();
+        let dropped = self.drop_jobs();
         let run = self.live.run.clone();
         match (run, self.live.stopping) {
             (Some(run), None) => {
@@ -702,15 +851,18 @@ impl Worker {
                 }
             }
             Event::Accepted { run, .. } => {
-                if let Some(Sent {
-                    job: job @ (Job::Say(..) | Job::Fresh(_)),
+                if let Some(Asked {
+                    job: job @ (Job::Say(..) | Job::Fresh(_) | Job::Files { .. }),
                     run: Some(earlier),
                     ..
                 }) = sent
                     && earlier == run
                 {
                     self.note(match job {
-                        Job::Say(_, When::Follow) => "Queued. It follows the current work.",
+                        Job::Say(_, When::Follow)
+                        | Job::Files {
+                            when: When::Follow, ..
+                        } => "Queued. It follows the current work.",
                         _ => "Redirected.",
                     });
                 }
@@ -870,6 +1022,8 @@ impl Worker {
             }
             Event::Usage { .. }
             | Event::Closed { .. }
+            // The agent has just said the same in this chat.
+            | Event::PromiseBooked { .. }
             | Event::Replayed { .. }
             | Event::Debug { .. }
             | Event::Models { .. }
@@ -913,7 +1067,7 @@ impl Worker {
         }
     }
 
-    fn failed(&mut self, id: Option<u64>, run: Option<String>, cause: &str, sent: Option<Sent>) {
+    fn failed(&mut self, id: Option<u64>, run: Option<String>, cause: &str, sent: Option<Asked>) {
         if let Some(id) = id {
             self.decided(id, Some("Not accepted"));
             self.live.stopping.take_if(|stopping| *stopping == id);
@@ -924,8 +1078,8 @@ impl Worker {
         }
         // The run ended or began while the message was on its way.
         if run.is_none()
-            && let Some(Sent {
-                job: job @ (Job::Say(..) | Job::Fresh(_)),
+            && let Some(Asked {
+                job: job @ (Job::Say(..) | Job::Fresh(_) | Job::Files { .. }),
                 run: meant,
                 ..
             }) = sent

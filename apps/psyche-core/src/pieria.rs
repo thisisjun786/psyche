@@ -18,15 +18,19 @@ pub(crate) mod evidence;
 pub(crate) mod host;
 pub(crate) mod persona;
 pub(crate) mod questions;
+pub(crate) mod reports;
 
-/// Switches of the trusted launcher. Corrections are on without one. Contacts
-/// and open decisions are off.
+/// Switches of the trusted launcher. Corrections are on without one, and so are
+/// the promises that an agent makes for a clear time. Check-ins, drafts and open
+/// decisions are off.
 pub(crate) struct Switches {
     /// Separate cases before a correction can be proposed as a rule.
     pub adaptation: Option<usize>,
     /// The launcher set it, on or off.
     chosen: bool,
     pub contacts: Option<Policy>,
+    /// The launcher set the contacts, on or off.
+    limited: bool,
     /// Keep open decisions and ask about one that is due.
     pub decisions: bool,
 }
@@ -56,6 +60,8 @@ impl Switches {
         let contacts = text("PSYCHE_CONTACTS")?
             .map(|raw| Policy::parse(&raw).ok_or_else(|| config("invalid PSYCHE_CONTACTS policy")))
             .transpose()?;
+        let limited = env::var_os("PSYCHE_CONTACTS").is_some();
+        let contacts = contacts.or_else(|| (!limited).then(Policy::promises_only));
         let decisions = match text("PSYCHE_DECISIONS")?.as_deref() {
             None => false,
             Some("on") => true,
@@ -65,6 +71,7 @@ impl Switches {
             adaptation,
             chosen,
             contacts,
+            limited,
             decisions,
         })
     }
@@ -76,7 +83,7 @@ impl Switches {
                 "PSYCHE_ADAPTATION",
                 self.chosen && self.adaptation.is_some(),
             ),
-            ("PSYCHE_CONTACTS", self.contacts.is_some()),
+            ("PSYCHE_CONTACTS", self.limited && self.contacts.is_some()),
             ("PSYCHE_DECISIONS", self.decisions),
         ]
         .into_iter()
@@ -96,7 +103,7 @@ impl Switches {
             contacts: why(
                 self.contacts.is_some(),
                 "Contacts need the lachesis engine. Add lachesis to --engines or PSYCHE_ENGINES.",
-                "Contacts are off. Set PSYCHE_CONTACTS.",
+                "Contacts are off. Unset PSYCHE_CONTACTS, or set it to a policy.",
             ),
             decisions: why(
                 self.decisions,

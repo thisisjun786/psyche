@@ -23,6 +23,10 @@ pub const MENU: &[(&str, &str)] = &[
     ("skill", "Give one skill to the model: /skill NAME"),
     ("follow", "Add work for afterwards: /follow TEXT"),
     ("interrupt", "Same as a plain message: /interrupt TEXT"),
+    (
+        "sethome",
+        "Send reports promised outside Telegram to this chat",
+    ),
     ("help", "Show the commands"),
 ];
 
@@ -55,6 +59,20 @@ impl Scope {
             Self::Group(chat) => format!("group:{chat}"),
             Self::Topic(chat, topic) => format!("topic:{chat}:{topic}"),
         }
+    }
+
+    /// Read [`Self::key`] back.
+    pub fn named(key: &str) -> Option<Self> {
+        let (kind, rest) = key.split_once(':')?;
+        Some(match kind {
+            "dm" => Self::Private(rest.parse().ok()?),
+            "group" => Self::Group(rest.parse().ok()?),
+            "topic" => {
+                let (chat, topic) = rest.split_once(':')?;
+                Self::Topic(chat.parse().ok()?, topic.parse().ok()?)
+            }
+            _ => return None,
+        })
     }
 
     /// The arguments that send something here.
@@ -111,7 +129,8 @@ fn mention(text: &str, bot: &str) -> Option<std::ops::Range<usize>> {
 /// The text meant for this bot, without its name. In a group someone has to
 /// mention the bot, reply to it or name it in a command.
 pub fn addressed(message: &Message, scope: Scope, bot: &User) -> Option<String> {
-    let text = message.text.as_deref().unwrap_or_default().trim();
+    let text = message.text.as_deref().or(message.caption.as_deref());
+    let text = text.unwrap_or_default().trim();
     if let Some((name, Some(other), rest)) = leading_command(text) {
         return other
             .eq_ignore_ascii_case(&bot.username)
@@ -144,6 +163,7 @@ pub enum Command {
     Sessions,
     Resume(String),
     Status,
+    SetHome,
     Help,
     /// A message. It redirects work that is going on.
     Say(String),
@@ -167,6 +187,7 @@ impl Command {
             "sessions" => Self::Sessions,
             "resume" => Self::Resume(rest.into()),
             "status" => Self::Status,
+            "sethome" => Self::SetHome,
             // Telegram sends /start when someone opens the bot.
             "help" | "start" => Self::Help,
             "interrupt" if !rest.is_empty() => Self::Say(rest.into()),
@@ -210,6 +231,12 @@ mod tests {
         let scope = |value| Scope::of(&message(value));
         let private = json!({"chat": {"id": 5, "type": "private"}});
         assert_eq!(scope(private).unwrap().key(), "dm:5");
+        for scope in [Scope::Private(5), Scope::Group(-7), Scope::Topic(-7, 3)] {
+            assert_eq!(Scope::named(&scope.key()), Some(scope));
+        }
+        for wrong in ["", "dm:", "dm:x", "topic:-7", "room:5"] {
+            assert_eq!(Scope::named(wrong), None);
+        }
         let topic = json!({"chat": {"id": -7, "type": "supergroup"},
             "message_thread_id": 3, "is_topic_message": true});
         let topic = scope(topic).unwrap();
@@ -263,6 +290,7 @@ mod tests {
             ("/STOP", Command::Stop),
             ("/resume  a-1 ", Command::Resume("a-1".into())),
             ("/start", Command::Help),
+            ("/sethome", Command::SetHome),
             ("/interrupt a\nb", Command::Say("a\nb".into())),
             ("/follow then b", Command::Follow("then b".into())),
             ("/compact names", Command::Line("/compact names".into())),

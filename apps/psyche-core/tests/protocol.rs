@@ -53,3 +53,16 @@ fn reject_invalid_lines_without_echo_or_loss_of_the_next_command() {
     assert!(receive(&mut input).unwrap().unwrap().is_err());
     assert!(receive(&mut input).unwrap().is_none());
 }
+
+#[test]
+fn a_message_can_be_files_alone_and_names_them_by_their_whole_path() {
+    let read = |files: &[&str], text: &str| {
+        let line = serde_json::json!({"type": "prompt", "id": 1, "text": text, "files": files});
+        let line = format!("{line}\n");
+        receive(&mut line.as_bytes()).unwrap().unwrap().is_ok()
+    };
+    assert!(read(&["/home/sam/plan.pdf"], ""));
+    assert!(read(&[], "Summarize it."));
+    assert!(!read(&[], " "));
+    assert!(!read(&["plan.pdf"], "Summarize it."));
+}

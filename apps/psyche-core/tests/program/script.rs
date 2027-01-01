@@ -775,7 +775,7 @@ impl Connection for Live {
                 refusal_reason: None,
             }]);
         }
-        let Request::Prompt { id: 1, text } = request else {
+        let Request::Prompt { id: 1, text, .. } = request else {
             panic!("expected the first prompt, got {request:?}");
         };
         assert_eq!(self.opened_at, 0, "expected first text at open");

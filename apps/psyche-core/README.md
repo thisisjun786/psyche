@@ -299,6 +299,12 @@ waits until you decide with `retry`, `abandon` or `ended`. `psyche fleet stop` s
 `stopping` until every process of the job is confirmed to be gone. `psyche fleet --help` lists
 the other commands, including `rotate` and `revoke`.
 
+The hub keeps its computers and jobs in the file `fleet/hub.db`. If `PSYCHE_SEAT_POSTGRES` is
+[set](#engine-storage), it keeps them in that database instead, also for several hubs at once. The first command with the setting
+takes the records of the file along and renames it to `hub.db.moved`. Use the same setting for every `psyche fleet` command.
+One without it then stops and says where the records are. Database backups leave them out, so after a restore the hub starts empty
+and its computers join again.
+
 Conversations and memory stay on the computer where you started them. Agents cannot hand work to other computers yet. The [guide of the shared
 package](../../crates/fleet/README.md) explains the rules and their limits.
 
@@ -358,7 +364,8 @@ The job gets the files as they were when you assigned it, to read, in the folder
 With an S3-compatible bucket the worker fetches from there, so it has to reach that address. A computer fetches a
 file once. Later jobs with the same content find it in place, until the 20 GiB for such files are full. Choose
 another size with `--cache GIB` at `psyche worker run` or `psyche fleet serve`. `psyche fleet forget` lets go of the
-files of a job.
+files of a job. If a crash fell between storing files and writing down their job, the next `psyche fleet serve` lets go of files that
+no job names, holds again what an open job needs, and names a file that is lost.
 
 ## Repositories on this computer
 

@@ -292,6 +292,7 @@
             "psys-corpus-pg",
             "psys-embed",
             "psys-fleet",
+            "psys-fleet-pg",
             "psys-git-sync",
             "psys-harness",
             "psys-ingest",

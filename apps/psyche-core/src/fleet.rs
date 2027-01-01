@@ -4,6 +4,7 @@
 //! Commands of the owner write to the hub's file directly, so they work whether
 //! or not the hub is serving. Nothing here runs unless somebody asks for it.
 mod inputs;
+mod ledger;
 mod lend;
 
 use crate::{
@@ -13,7 +14,7 @@ use crate::{
     program::Failure,
     words::{USAGE, Words, usage},
 };
-use inputs::{Cache, Inputs};
+use inputs::{Cache, Desk, Inputs};
 use lend::{Lender, Lending, Loan, Place};
 use psys_fleet::{
     BoxFuture, Error,
@@ -23,7 +24,6 @@ use psys_fleet::{
     process::{Processes, Program},
     records::*,
     spool::Spool,
-    sqlite::SqliteLedger,
     tls::Certificate,
     worker::{Pace, Quit, Worker, join},
 };
@@ -112,6 +112,10 @@ A job with --file finds each file under its own name in the folder $PSYCHE_INPUT
 to read. It gets them as they were at assign. A computer fetches a file once and
 keeps it for later jobs, up to 20 GiB unless --cache says otherwise. The hub lets
 go of the files when you forget the job.
+
+The hub keeps its computers and jobs in a file. With PSYCHE_SEAT_POSTGRES it keeps
+them in that PostgreSQL database, and takes those of the file along. Give every
+psyche fleet command the same setting.
 ";
 
 const LISTEN: &str = "127.0.0.1:7433";
@@ -190,11 +194,6 @@ fn folder() -> Result<PathBuf, Failure> {
     Ok(folder)
 }
 
-fn hub(folder: &Path) -> Result<Hub, Failure> {
-    let ledger = SqliteLedger::open(&folder.join("hub.db")).map_err(failed)?;
-    Ok(Hub::new(Arc::new(ledger), Policy::default()))
-}
-
 fn certificate(folder: &Path) -> Result<Certificate, Failure> {
     Certificate::open(&folder.join("hub.key")).map_err(failed)
 }
@@ -220,7 +219,7 @@ async fn node(hub: &Hub, name: &str) -> Result<String, Failure> {
 /// The owner's commands.
 async fn own(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
     let folder = folder()?;
-    let hub = hub(&folder)?;
+    let hub = ledger::hub(&folder).await?;
     match action {
         "invite" => {
             let (name, labels) = (words.one("--name")?, words.labels()?);
@@ -316,7 +315,8 @@ async fn own(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exi
             }
             let (needs, outward) = (words.labels()?, words.flag("--outward"));
             words.done()?;
-            let given = given(&hub, &id, &paths).await?;
+            let desk = Desk::new(&folder)?;
+            let given = given(&hub, &desk, &id, &paths).await?;
             let inputs = given.as_ref().map(|(inputs, _)| inputs);
             let work = NewJob {
                 id: id.clone(),
@@ -326,8 +326,8 @@ async fn own(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exi
                 outward,
             };
             let assigned = hub.assign(work).await;
-            if let (Err(Error::Refused(_)), Some((inputs, true))) = (&assigned, &given) {
-                inputs.release().await?;
+            if let (Err(Error::Refused(_)), Some((inputs, Some(_)))) = (&assigned, &given) {
+                desk.release(inputs).await?;
             }
             assigned.map_err(failed)?;
             writeln!(out, "{id}")?;
@@ -372,12 +372,13 @@ async fn own(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exi
         "forget" => {
             let job = words.name()?;
             words.done()?;
-            // An open job is refused below and keeps its files.
-            let known = hub.job(&job).await.ok().filter(|job| !job.open());
-            if let Some(inputs) = known.and_then(|job| Inputs::of(&job.work.payload)) {
-                inputs.release().await?;
-            }
+            let known = hub.job(&job).await.ok();
+            // An open job is refused here and keeps its files. If this ends before
+            // it let go of them, the next start of the hub does.
             hub.command(Command::Forget { job }).await.map_err(failed)?;
+            if let Some(inputs) = known.and_then(|job| Inputs::of(&job.work.payload)) {
+                Desk::new(&folder)?.release(&inputs).await?;
+            }
             writeln!(out, "done")?;
         }
         _ => return Err(usage(USAGE)),
@@ -385,20 +386,25 @@ async fn own(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exi
     Ok(Exit::Success)
 }
 
-/// The files of a new job, and whether they were stored for it just now. The same
-/// order given again means the same job.
-async fn given(hub: &Hub, id: &str, paths: &[String]) -> Result<Option<(Inputs, bool)>, Failure> {
+/// The files of a new job. If they were stored for it just now, the lock keeps
+/// them until the job names them. The same order given again means the same job.
+async fn given(
+    hub: &Hub,
+    desk: &Desk,
+    id: &str,
+    paths: &[String],
+) -> Result<Option<(Inputs, Option<File>)>, Failure> {
     if paths.is_empty() {
         return Ok(None);
     }
-    let inputs = Inputs::store(paths).await?;
+    let (inputs, lock) = desk.store(paths).await?;
     let known = hub.job(id).await.ok();
     let known = known.and_then(|job| Inputs::of(&job.work.payload));
     if let Some(known) = known.filter(|known| known.files == inputs.files) {
-        inputs.release().await?;
-        return Ok(Some((known, false)));
+        desk.release(&inputs).await?;
+        return Ok(Some((known, None)));
     }
-    Ok(Some((inputs, true)))
+    Ok(Some((inputs, Some(lock))))
 }
 
 /// Turns true at the first request to end this program.
@@ -467,7 +473,7 @@ async fn host(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
         .open(folder.join("hub.lock"))?;
     lock.try_lock()
         .map_err(|_| failed("another psyche fleet serve is running"))?;
-    let hub = Arc::new(hub(&folder)?);
+    let hub = Arc::new(ledger::hub(&folder).await?);
     let certificate = certificate(&folder)?;
     let mut quit = asked_to_quit()?;
     let listener = TcpListener::bind(&listen)
@@ -491,6 +497,9 @@ async fn host(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
             eprintln!("psyche: this hub has no repositories: {why}");
             None
         });
+    if let Err(Failure(_, why)) = Desk::new(&folder)?.check(&hub).await {
+        eprintln!("psyche: the files of the jobs are not checked: {why}");
+    }
     hub.wake().await.map_err(failed)?;
     let lender = Arc::new(Lender::new(hub.clone(), relay));
     let tending = hub.clone();

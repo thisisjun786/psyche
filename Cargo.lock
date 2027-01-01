@@ -2311,6 +2311,7 @@ dependencies = [
  "psys-corpus-pg",
  "psys-embed",
  "psys-fleet",
+ "psys-fleet-pg",
  "psys-git-sync",
  "psys-harness",
  "psys-ingest",
@@ -2570,6 +2571,7 @@ dependencies = [
  "psys-fleet",
  "psys-storage",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-postgres",
 ]

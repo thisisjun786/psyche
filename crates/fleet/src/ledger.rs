@@ -60,6 +60,8 @@ pub enum Kind {
 }
 
 impl Kind {
+    pub const ALL: [Self; 4] = [Self::Invite, Self::Node, Self::Job, Self::Gone];
+
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -68,6 +70,22 @@ impl Kind {
             Self::Job => "job",
             Self::Gone => "gone",
         }
+    }
+}
+
+/// Everything a ledger holds, to move a hub from one store to another.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Contents {
+    /// Kind, ID, whether it is open, and the body, in the order of writing.
+    pub records: Vec<(Kind, String, bool, String)>,
+    /// ID and body, the oldest first.
+    pub receipts: Vec<(String, String)>,
+}
+
+impl Contents {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.records.is_empty() && self.receipts.is_empty()
     }
 }
 

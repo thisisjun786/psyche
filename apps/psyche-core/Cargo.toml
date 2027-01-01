@@ -51,6 +51,7 @@ psys-method.workspace = true
 psys-pack-coding.workspace = true
 psys-pack-general.workspace = true
 psys-fleet = { workspace = true, features = ["full"] }
+psys-fleet-pg.workspace = true
 psys-backend = { workspace = true, features = ["channel"] }
 psys-git-sync.workspace = true
 psys-channel-telegram.workspace = true

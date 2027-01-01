@@ -6,7 +6,7 @@ use tokio::{
     fs::File,
     io::{AsyncReadExt, AsyncWriteExt},
 };
-use tokio_postgres::Transaction;
+use tokio_postgres::{Transaction, error::SqlState};
 
 /// Stores whose programs have to settle what the backup left open.
 pub(super) const RESTORED: &str = "psyche_backend.restored";
@@ -180,7 +180,7 @@ impl Plan {
     pub(super) async fn check_inventory(&self, db: &Transaction<'_>) -> Result<()> {
         let listed = self.tables.iter().map(|t| t.name.as_str());
         let mut expected: std::collections::BTreeSet<_> = listed
-            .filter(|name| !super::BACKEND.contains(name) && !super::CORPUS.contains(name))
+            .filter(|name| !super::BACKEND.contains(name) && !super::apart(name))
             .collect();
         // The host reapplies migrations and binds local logins on the target.
         // Registered product data itself must be present in the sealed plan.
@@ -221,6 +221,10 @@ impl Plan {
                 return Err(Error::Mismatch(format!(
                     "partitioned, inherited or foreign table or standalone sequence {name}"
                 )));
+            }
+            // `registered` adds these itself when they hold anything.
+            if super::CAPTURE.contains(&name) || name == "psyche_capture.migrations" {
+                continue;
             }
             if !expected.remove(name) && !super::DISPOSABLE.contains(&name) {
                 return Err(Error::Mismatch(format!("unregistered table {name}")));
@@ -326,14 +330,13 @@ impl Plan {
             .iter()
             .any(|t| super::BACKEND.contains(&t.name.as_str()))
         {
-            crate::schema::install_backend(tx)
-                .await
-                .map_err(not_installed)?;
+            crate::schema::install_backend(tx).await.map_err(refused)?;
         }
-        if archives_corpus(manifest) {
-            crate::schema::install_corpus(tx)
-                .await
-                .map_err(not_installed)?;
+        if archives(manifest, &super::CORPUS) {
+            crate::schema::install_corpus(tx).await.map_err(refused)?;
+        }
+        if archives(manifest, &super::CAPTURE) {
+            crate::schema::install_capture(tx).await.map_err(refused)?;
         }
         self.registered(tx, "ACCESS EXCLUSIVE", Some(manifest))
             .await
@@ -398,17 +401,23 @@ impl Plan {
                 registered: false,
             }));
         }
-        let populated = has_corpus_rows(tx).await?;
-        if manifest.is_some() && populated {
+        // Hold writers out of empty tables too. They would fill them during an
+        // upgrade, after the backup left them out.
+        let corpus = lock_store(tx, &super::CORPUS, mode).await? && has_corpus_rows(tx).await?;
+        let captures = lock_store(tx, &super::CAPTURE, mode).await? && has_capture_rows(tx).await?;
+        if manifest.is_some() && (corpus || captures) {
             return Err(Error::Occupied);
         }
-        if populated || manifest.is_some_and(archives_corpus) {
-            tx.batch_execute(&format!(
-                "LOCK TABLE {} IN {mode} MODE NOWAIT",
-                super::CORPUS.join(",")
-            ))
-            .await?;
+        let held = |tables: &[&str]| manifest.is_some_and(|set| archives(set, tables));
+        if corpus || held(&super::CORPUS) {
             plan.tables.extend(super::CORPUS.map(|name| Table {
+                name: name.to_owned(),
+                role: None,
+                registered: false,
+            }));
+        }
+        if captures || held(&super::CAPTURE) {
+            plan.tables.extend(super::CAPTURE.map(|name| Table {
                 name: name.to_owned(),
                 role: None,
                 registered: false,
@@ -591,6 +600,66 @@ impl Plan {
     }
 }
 
+fn refused(error: crate::schema::Error) -> Error {
+    match error {
+        crate::schema::Error::Database(error) => error.into(),
+        error => Error::Mismatch(error.to_string()),
+    }
+}
+
+pub(super) async fn has_capture_tables(tx: &Transaction<'_>) -> Result<bool> {
+    let sql = "SELECT to_regclass('psyche_capture.originals') IS NOT NULL";
+    Ok(tx.query_one(sql, &[]).await?.get(0))
+}
+
+/// Lock a store with a writer of its own. False if this database has none. A query for
+/// the tables would already fix what a repeatable read sees, and a writer could
+/// then commit before the lock. So this tries the lock itself.
+pub(super) async fn lock_store(tx: &Transaction<'_>, tables: &[&str], mode: &str) -> Result<bool> {
+    let sql = format!("LOCK TABLE {} IN {mode} MODE NOWAIT", tables.join(","));
+    tx.batch_execute("SAVEPOINT store").await?;
+    let locked = match tx.batch_execute(&sql).await {
+        Ok(()) => true,
+        Err(error)
+            if matches!(
+                error.code(),
+                Some(&SqlState::UNDEFINED_TABLE | &SqlState::INVALID_SCHEMA_NAME)
+            ) =>
+        {
+            tx.batch_execute("ROLLBACK TO store").await?;
+            false
+        }
+        Err(error) => return Err(error.into()),
+    };
+    tx.batch_execute("RELEASE store").await?;
+    Ok(locked)
+}
+
+/// Nobody turns capture on until this transaction ends.
+pub(super) async fn keep_captures_out(tx: &Transaction<'_>) -> Result<()> {
+    tx.batch_execute(crate::schema::CAPTURE_LOCK).await?;
+    if has_capture_tables(tx).await? {
+        // Someone did, just before. This transaction cannot see their rows.
+        return Err(Error::Busy);
+    }
+    Ok(())
+}
+
+/// Nobody starts a collection until this transaction ends.
+pub(super) async fn keep_corpus_out(tx: &Transaction<'_>) -> Result<()> {
+    tx.batch_execute(crate::schema::CORPUS_LOCK).await?;
+    if has_corpus_tables(tx).await? {
+        return Err(Error::Busy);
+    }
+    Ok(())
+}
+
+async fn has_capture_rows(tx: &Transaction<'_>) -> Result<bool> {
+    let sql = "SELECT EXISTS (SELECT FROM psyche_capture.originals)
+                   OR EXISTS (SELECT FROM psyche_capture.coverage)";
+    Ok(tx.query_one(sql, &[]).await?.get(0))
+}
+
 async fn has_memories(tx: &Transaction<'_>) -> Result<bool> {
     Ok(tx
         .query_opt("SELECT FROM psyche_seat.memories LIMIT 1", &[])
@@ -646,16 +715,9 @@ async fn has_backend_rows(tx: &Transaction<'_>) -> Result<bool> {
     Ok(found)
 }
 
-fn not_installed(error: crate::schema::Error) -> Error {
-    match error {
-        crate::schema::Error::Database(error) => error.into(),
-        error => Error::Mismatch(error.to_string()),
-    }
-}
-
-fn archives_corpus(manifest: &super::archive::Manifest) -> bool {
+fn archives(manifest: &super::archive::Manifest, tables: &[&str]) -> bool {
     let mut names = manifest.tables.iter().map(|table| table.name.as_str());
-    names.any(|name| super::CORPUS.contains(&name))
+    names.any(|name| tables.contains(&name))
 }
 
 pub(super) async fn has_corpus_tables(tx: &Transaction<'_>) -> Result<bool> {

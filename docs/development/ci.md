@@ -121,7 +121,7 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 | `psys-types`, `psys-masking`, `psys-contract`, `psys-fleet`, `psys-mock-gateway` | None |
 | `psys-storage` | `psys-contract` |
 | `psys-loop`, `psys-outlets`, `psys-method` | `psys-types` |
-| `psys-permission`, `psys-model`, `psys-behavior`, `psys-cognition`, `psys-world`, `psys-corpus` | `psys-types`, `psys-outlets` |
+| `psys-permission`, `psys-model`, `psys-behavior`, `psys-cognition`, `psys-world`, `psys-capture`, `psys-corpus` | `psys-types`, `psys-outlets` |
 | `psys-session-journal` | Also `psys-permission`, `psys-masking` |
 | `psys-runtime` | The contracts, `psys-loop`, `psys-permission`, `psys-session-journal` |
 | `psys-tools` | The contracts, `psys-contract` and `psys-session-journal` |
@@ -129,6 +129,7 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 | `psys-corpus-pg` | The contracts, `psys-corpus` and `psys-storage` |
 | `psys-embed` | `psys-outlets` |
 | `psys-recall-pg` | `psys-outlets`, `psys-cognition` and `psys-storage` |
+| `psys-capture-pg` | The contracts, `psys-capture` and `psys-storage` |
 | `psys-model-relay` | The contracts and `psys-model` |
 | `psys-kit` | The contracts, `psys-contract`, `psys-permission`, `psys-session-journal`, `psys-runtime` and `psys-tools`. Its tests also use `psys-world` |
 | `psys-backend` | The contracts and `psys-permission` |

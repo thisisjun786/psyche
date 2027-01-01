@@ -6,6 +6,11 @@ use psys_corpus::{
 };
 use psys_corpus_pg::{Archive, PgCorpus};
 use psys_outlets::{At, BoxFuture, Owner, corpus::*, outlets::SourceRef};
+use psys_storage::{
+    large_files::LargeFiles,
+    recovery::{Ledger, Plan},
+    schema,
+};
 use psys_types::Json;
 use std::{
     collections::HashMap,
@@ -399,4 +404,51 @@ async fn the_last_rating_counts_and_one_can_come_before_its_episode() {
         assert_eq!(example.json()["signals"][0]["step"], 2);
     })
     .await;
+}
+
+async fn held_back(source: Config, trial: Config, installed: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut db, mut clean) = (connect(&source).await, connect(&trial).await);
+    for seat in [&mut db, &mut clean] {
+        let tx = seat.transaction().await.unwrap();
+        schema::install(&tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+    let store = PgCorpus::new(source);
+    if installed {
+        assert_eq!(store.reached("session/1").await, Ok(None));
+    }
+    let log = Ledger::create(dir.path()).unwrap();
+    log.enroll(&mut db).await.unwrap();
+    let files = LargeFiles::built_in(dir.path().to_owned());
+    let (set, sent) = (dir.path().join("set"), batch(vec![talk("1", "direct")]));
+    Plan::new(&[])
+        .unwrap()
+        .upgrade(&mut db, &mut clean, &files, &set, &log, async |_| {
+            let wait = std::time::Duration::from_millis(300);
+            let early = tokio::time::timeout(wait, store.keep(&sent)).await;
+            assert!(early.is_err(), "{early:?}");
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(store.keep(&sent).await.unwrap().added > 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires PostgreSQL"]
+async fn an_upgrade_holds_the_collection_back_until_it_is_done() {
+    // With tables that are still empty, and with none at all.
+    for installed in [true, false] {
+        database(move |source, _| {
+            database(move |trial, _| async move {
+                let here = tokio::runtime::Handle::current();
+                // What runs inside an upgrade cannot move between threads.
+                tokio::task::block_in_place(|| {
+                    here.block_on(held_back(source, trial, installed));
+                });
+            })
+        })
+        .await;
+    }
 }

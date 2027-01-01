@@ -124,14 +124,19 @@ pub(super) async fn checksum(path: &Path, size: Option<u64>) -> Result<Sha256> {
 impl Plan {
     pub(super) async fn objects(&self, tx: &Transaction<'_>) -> Result<Objects> {
         let mut objects = Objects::new();
-        for t in self.tables.iter().filter(|t| t.role == Some(Role::Files)) {
-            for row in tx
-                .query(
-                    &*format!("SELECT DISTINCT bucket,sha256,size FROM {}", t.name),
-                    &[],
+        for t in &self.tables {
+            let sql = if t.role == Some(Role::Files) {
+                format!("SELECT DISTINCT bucket,sha256,size FROM {}", t.name)
+            } else if t.name == super::CAPTURE[0] {
+                format!(
+                    "SELECT DISTINCT 'files',f->>'sha256',(f->>'size')::bigint
+                     FROM {},jsonb_array_elements(files) f",
+                    t.name
                 )
-                .await?
-            {
+            } else {
+                continue;
+            };
+            for row in tx.query(&*sql, &[]).await? {
                 let (bucket, hash, len): (&str, &str, i64) =
                     (row.try_get(0)?, row.try_get(1)?, row.try_get(2)?);
                 let key = format!("{bucket}/{hash}");

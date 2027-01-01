@@ -324,7 +324,7 @@ fn an_address_carries_no_sign_in() {
     }
     for to in [
         "https://me:word@example.org/log",
-        "https://word@github.com/harbor/log",
+        "https://git@github.com/harbor/log",
         "log",
         "-x",
     ] {

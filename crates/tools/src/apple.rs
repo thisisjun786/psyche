@@ -12,6 +12,11 @@ use std::time::{Duration, Instant};
 #[path = "apple_pipe.rs"]
 mod pipe;
 
+#[path = "apple_slot.rs"]
+#[allow(dead_code)] // The tests that include this file use no slots.
+mod slot;
+pub use slot::{SlotProcess, slot_processes};
+
 #[cfg(test)]
 #[path = "apple_ownership.rs"]
 mod ownership;
@@ -597,12 +602,17 @@ fn prepare(
         writer: None,
         mode,
     };
+    Ok((launch, arguments()?))
+}
+
+/// Room for the arguments and environment of any process.
+fn arguments() -> io::Result<Vec<u8>> {
     // SAFETY: sysconf takes only a scalar query selector.
     let max = unsafe { libc::sysconf(libc::_SC_ARG_MAX) };
     if max <= 0 {
         return Err(invalid());
     }
-    Ok((launch, vec![0u8; max as usize]))
+    Ok(vec![0u8; max as usize])
 }
 
 pub(super) fn survivors(pid: u32, start: u64, nonce: &str) -> io::Result<Vec<(u32, String)>> {

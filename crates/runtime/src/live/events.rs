@@ -465,6 +465,7 @@ mod tests {
                         view: 0..1,
                         from: vec![],
                         gaps: Vec::new(),
+                        files: Vec::new(),
                     },
                 ),
             ],

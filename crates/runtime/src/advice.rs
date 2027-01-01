@@ -316,6 +316,7 @@ mod tests {
                     view: 0..2,
                     from: vec![],
                     gaps: Vec::new(),
+                    files: Vec::new(),
                 },
             ),
             proposal(5, "shell"),
@@ -328,6 +329,7 @@ mod tests {
                     view: 0..2,
                     from: vec![],
                     gaps: Vec::new(),
+                    files: Vec::new(),
                 },
             ),
         ];

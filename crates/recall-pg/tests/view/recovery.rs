@@ -524,3 +524,167 @@ async fn rebuilt(f: Fixture) {
     }
 }
 both!(rebuilt, memory_rebuild_survivors, pg_rebuild_survivors);
+
+/// The model on this computer. It needs no service and is never away.
+#[derive(Default)]
+struct Local(AtomicUsize);
+impl Embed for Local {
+    fn name(&self) -> &str {
+        "local"
+    }
+    fn dims(&self) -> usize {
+        384
+    }
+    fn embed<'a>(
+        &'a self,
+        texts: &'a [String],
+        purpose: Use,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<Vec<f32>>, PortError>> {
+        Box::pin(async move {
+            if purpose == Use::Stored {
+                self.0.fetch_add(texts.len(), Ordering::SeqCst);
+            }
+            let mut vector = vec![0.; 384];
+            vector[7] = 1.;
+            Ok(vec![vector; texts.len()])
+        })
+    }
+}
+
+/// The main model. It fails at once or never answers while it is away.
+#[derive(Default)]
+struct Service {
+    away: AtomicUsize,
+    stored: AtomicUsize,
+}
+impl Embed for Service {
+    fn name(&self) -> &str {
+        "test"
+    }
+    fn dims(&self) -> usize {
+        2
+    }
+    fn embed<'a>(
+        &'a self,
+        texts: &'a [String],
+        purpose: Use,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<Vec<f32>>, PortError>> {
+        Box::pin(async move {
+            match self.away.load(Ordering::SeqCst) {
+                0 => {}
+                2 if purpose == Use::Asked => std::future::pending().await,
+                _ => return Err(PortError("away".into())),
+            }
+            if purpose == Use::Stored {
+                self.stored.fetch_add(texts.len(), Ordering::SeqCst);
+            }
+            Ok(vec![vec![1., 0.]; texts.len()])
+        })
+    }
+}
+
+impl Fixture {
+    /// Ask in words that no memory has. Only a vector can find one.
+    async fn meant(&self, worker: &Engine, session: &str) -> bool {
+        let input = HeardIn {
+            owner: self.owner.clone(),
+            session: session.into(),
+            words: "Warehouse?".into(),
+        };
+        let cx = Cx {
+            now: At(1),
+            deadline: At(5000),
+            utc_offset_min: None,
+            cancel: Cancel::default(),
+        };
+        let notes = Plug::<Heard>::at(worker, &input, &cx).await.unwrap();
+        notes.iter().any(|note| note.text.contains("Depot"))
+    }
+}
+
+async fn stands_in(f: Fixture) {
+    let service = Arc::new(Service::default());
+    let local = Arc::new(Local::default());
+    let with = |main: bool| {
+        let (seat, view) = (f.seat.clone(), f.view.clone());
+        let engine = Engine::new(seat, Arc::new(Journal), view, "test".into());
+        let engine = engine.with_shadow(local.clone());
+        if main {
+            engine.with_embed(service.clone())
+        } else {
+            engine
+        }
+    };
+    let counts = || {
+        (
+            service.stored.load(Ordering::SeqCst),
+            local.0.load(Ordering::SeqCst),
+        )
+    };
+    let none = Cancel::default();
+
+    // Both fill on their own. While the service answers, only its index is used.
+    let worker = with(true);
+    let done = worker.follow(&f.owner, &none).await.unwrap();
+    assert_eq!((done.missing_vectors, done.missing_shadow), (0, 0));
+    assert_eq!(counts(), (2, 2));
+    assert!(f.meant(&worker, "well").await);
+    assert_eq!(worker.path_counts().shadow_searches, 0);
+
+    // An error and a hang, both of which the next question may meet first.
+    for (away, late) in [(1, 0), (2, 1)] {
+        service.away.store(away, Ordering::SeqCst);
+        let worker = with(true);
+        assert!(f.meant(&worker, &format!("away-{away}")).await);
+        let counts = worker.path_counts();
+        assert_eq!(counts.shadow_searches, 1);
+        assert_eq!((counts.embed_late, counts.embed_failed), (late, 1 - late));
+    }
+    // Without a key there is no main model at all.
+    let keyless = with(false);
+    assert!(f.meant(&keyless, "keyless").await);
+    assert_eq!(f.hits().await, 2);
+
+    // What arrives meanwhile goes to the shadow, and to the main index later.
+    let mark = f.view.mark(&f.owner).await.unwrap();
+    let extra = [line("extra", 9)];
+    assert!(
+        f.view
+            .supplement(&f.owner, mark, &extra, &[])
+            .await
+            .unwrap()
+    );
+    let worker = with(true);
+    let done = worker.follow(&f.owner, &none).await.unwrap();
+    assert_eq!((done.missing_vectors, done.missing_shadow), (1, 0));
+    assert_eq!(counts(), (2, 3));
+    service.away.store(0, Ordering::SeqCst);
+    let done = worker.follow(&f.owner, &none).await.unwrap();
+    assert_eq!((done.missing_vectors, done.missing_shadow), (0, 0));
+    assert_eq!(counts(), (3, 3));
+    assert_eq!(f.hits().await, 3);
+    assert!(f.meant(&worker, "back").await);
+    assert_eq!(worker.path_counts().shadow_searches, 0);
+
+    // A withdrawn memory is in neither index, whichever one answers.
+    f.seat.withdraw("letter");
+    service.away.store(1, Ordering::SeqCst);
+    for (worker, session) in [(with(true), "gone"), (with(false), "gone-keyless")] {
+        assert!(!f.meant(&worker, session).await);
+        worker.follow(&f.owner, &none).await.unwrap();
+        assert!(!f.meant(&worker, session).await);
+    }
+    let mut asked = vec![0.; 384];
+    asked[7] = 1.;
+    let left = f.view.by_shadow(&f.owner, &asked, Scope::default(), 9);
+    let left: Vec<_> = left
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|hit| hit.item)
+        .collect();
+    assert_eq!(left, [Item::Said(reference("extra"))]);
+}
+both!(stands_in, memory_shadow, pg_shadow);

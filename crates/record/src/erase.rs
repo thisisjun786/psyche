@@ -28,13 +28,19 @@ pub const WITHDRAWN: &str = psys_types::output::WITHDRAWN;
 /// comparison token, so nothing of the text can stay. Only the sources that
 /// are gone are kept, for the readers that check them.
 pub(crate) fn drop_quote(
-    (text, view, gaps): (&mut String, &mut Range<usize>, &mut Vec<Range<usize>>),
+    (text, view, gaps, files): (
+        &mut String,
+        &mut Range<usize>,
+        &mut Vec<Range<usize>>,
+        &mut Vec<FileRef>,
+    ),
     from: &mut Vec<SourceRef>,
     gone: impl Fn(&SourceRef) -> bool,
 ) {
     *text = WITHDRAWN.into();
     *view = 0..text.len();
     gaps.clear();
+    files.clear();
     from.retain(gone);
 }
 

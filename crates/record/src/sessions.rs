@@ -328,6 +328,11 @@ impl Sessions {
             })
             .collect())
     }
+    /// Whether the original of a file that this session names is still there.
+    #[must_use]
+    pub fn holds(&self, key: &SessionKey, file: &FileRef) -> bool {
+        crate::files::Vault::beside(&self.path(key)).holds(file)
+    }
     pub fn history(&self, key: &SessionKey) -> Result<Vec<Item>, StoreError> {
         let journal = self.journal(key)?;
         let (fallen, _) = self.related(key, &journal.items)?;
@@ -369,6 +374,7 @@ impl Sessions {
                         view,
                         from,
                         gaps,
+                        files,
                         ..
                     }
                     | Entry::LateTool {
@@ -376,11 +382,12 @@ impl Sessions {
                         view,
                         from,
                         gaps,
+                        files,
                         ..
                     } => {
                         if lost(0) || from.iter().any(|s| fallen.contains(s)) {
                             wiped.insert(item.seq);
-                            crate::erase::drop_quote((text, view, gaps), from, |s| {
+                            crate::erase::drop_quote((text, view, gaps, files), from, |s| {
                                 fallen.contains(s)
                             });
                         }

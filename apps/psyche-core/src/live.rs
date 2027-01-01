@@ -11,9 +11,10 @@ mod current;
 mod evaluation;
 pub(crate) mod judgments;
 mod routes;
+mod spare;
 pub(crate) mod switch;
 mod tiers;
-use crate::calls::Calls;
+use crate::calls::{Calls, Endpoint};
 use psys_cognition::mind::{
     engine::{
         Engine as Mind,
@@ -718,7 +719,11 @@ fn settings(
     let (effort, thinking) = match (&options.effort, calls.chat_thinking()) {
         (Some(effort), _) => (effort.clone(), None),
         (None, Some(chosen)) => chosen,
-        (None, None) => (product.agent.effort.clone().unwrap_or_default(), None),
+        (None, None) => {
+            let own = product.agent.effort.clone();
+            let usual = || subscription::chat_effort(calls.chat_provider(), &model.model).into();
+            (own.unwrap_or_else(usual), None)
+        }
     };
     if let Some(names) = &product.agent.tools {
         tools.retain(|tool| names.contains(&tool.name));
@@ -1043,6 +1048,12 @@ impl Backend for App {
                 // The model can belong to another provider than the settings.
                 if let Some(format) = calls.chat_format() {
                     opening.format = format;
+                }
+                // A short name of its own model means the same one.
+                if let Some(Endpoint::Service(service)) = calls.chat_endpoint()
+                    && let Some(name) = service.serves(&opening.model)
+                {
+                    opening.model = name.into();
                 }
                 for absent in rt.block_on(external.offer(&mut opening, items)) {
                     eprintln!("psyche: tool server {absent}");
@@ -1491,8 +1502,8 @@ impl Backend for App {
                 // Without PostgreSQL the index lives in this process.
                 let attach = |models: &RecallModels| {
                     let index = durable.as_ref()?;
-                    let view = rt.block_on(index.attach(&key.owner, models.embed.as_deref()));
-                    Some(view.map(|view| (index, view)))
+                    let opened = rt.block_on(index.attach(&key.owner, models));
+                    Some(opened.map(|(view, models)| (index, view, models)))
                 };
                 let remote = match &self.models {
                     Some(_) => None,
@@ -1509,7 +1520,7 @@ impl Backend for App {
                     // instead of sending every memory for one of our own.
                     let local = own(None)?;
                     if let Some(Ok(joined)) = attach(&local) {
-                        (models, kept) = (local, Some(Ok(joined)));
+                        kept = Some(Ok(joined));
                     }
                 }
                 let kept = kept.and_then(|kept| {
@@ -1517,7 +1528,9 @@ impl Backend for App {
                     if let Some(cause) = cause {
                         eprintln!("psyche: {cause}. This session builds its own in memory");
                     }
-                    kept.ok()
+                    let (index, view, settled) = kept.ok()?;
+                    models = settled;
+                    Some((index, view))
                 });
                 let view: Arc<dyn View> = match &kept {
                     Some((_, view)) => view.clone(),
@@ -1588,7 +1601,7 @@ impl Backend for App {
                 });
                 // Words are searchable now. Add vectors within a time limit.
                 engine = models.attach(engine);
-                if models.embed.is_some() {
+                if models.embed.is_some() || models.shadow.is_some() {
                     let limit = if options.wait_engines {
                         std::time::Duration::MAX
                     } else {

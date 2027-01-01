@@ -56,7 +56,7 @@ fn missed(spec: &WorkerSpec, why: &str, model: &str) -> Option<String> {
         (Some(model), Some(effort)) => format!("'{}' at effort '{}'", short(model), short(effort)),
         (Some(model), None) => format!("'{}'", short(model)),
         (None, Some(effort)) => format!("effort '{}'", short(effort)),
-        (None, None) => return None,
+        (None, None) => format!("role '{}'", short(spec.role.as_ref()?)),
     };
     Some(format!(
         "requested {asked} unavailable ({why}); ran on '{model}'"
@@ -143,7 +143,7 @@ impl Driver {
         spec: &WorkerSpec,
         opening: &Opening,
     ) -> Result<Option<ChildRoute>, String> {
-        let hinted = spec.model.is_some() || spec.effort.is_some();
+        let hinted = spec.model.is_some() || spec.effort.is_some() || spec.role.is_some();
         let Some(choose) = &self.app.parts.child_model else {
             return Ok(None);
         };

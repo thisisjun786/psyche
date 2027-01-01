@@ -19,6 +19,7 @@ mod ingest;
 mod inspection;
 mod links;
 mod search;
+use search::Space;
 #[cfg(test)]
 mod tests;
 mod time;
@@ -90,6 +91,8 @@ pub struct MemoryView {
 struct Index {
     embedding: Option<(String, usize)>,
     missing: BTreeSet<Item>,
+    shadow: Option<(String, usize)>,
+    missing_shadow: BTreeSet<Item>,
     mark: Mark,
     slots: HashMap<Item, usize>,
     docs: Vec<Option<Document>>,
@@ -117,6 +120,8 @@ struct Document {
     body: Body,
     vector: Vec<f32>,
     norm: f64,
+    /// Of the shadow's model, with its norm. It goes when the document goes.
+    shadow: Option<(Vec<f32>, f64)>,
 }
 
 enum Body {
@@ -210,6 +215,13 @@ impl Index {
         self.edges = comparisons.edges;
         self.verdicts = comparisons.verdicts;
     }
+}
+
+/// The items after this one, in order.
+fn page(items: &BTreeSet<Item>, after: Option<&Item>, limit: usize) -> Vec<Item> {
+    use std::ops::Bound::{Excluded, Unbounded};
+    let rest = items.range((after.map_or(Unbounded, Excluded), Unbounded));
+    rest.take(limit).cloned().collect()
 }
 
 fn poisoned<T>(_: std::sync::PoisonError<T>) -> Unsure {
@@ -330,16 +342,7 @@ impl View for MemoryView {
         after: Option<&'a Item>,
         limit: usize,
     ) -> Reply<'a, Vec<Item>> {
-        use std::ops::Bound::{Excluded, Unbounded};
-        Box::pin(async move {
-            self.read(owner, |i| {
-                i.missing
-                    .range((after.map_or(Unbounded, Excluded), Unbounded))
-                    .take(limit)
-                    .cloned()
-                    .collect()
-            })
-        })
+        Box::pin(async move { self.read(owner, |i| page(&i.missing, after, limit)) })
     }
     fn walk<'a>(
         &'a self,
@@ -491,6 +494,64 @@ impl View for MemoryView {
         })
     }
 
+    fn bind_shadow<'a>(
+        &'a self,
+        owner: &'a Owner,
+        name: &'a str,
+        dims: usize,
+    ) -> Reply<'a, EmbeddingSpace> {
+        Box::pin(async move {
+            let mut owners = self.owners.write().map_err(poisoned)?;
+            let index = owners.entry(owner.clone()).or_default();
+            if name.is_empty() || dims == 0 {
+                return Ok(EmbeddingSpace::RebuildRequired);
+            }
+            let (bound, width) = index.shadow.get_or_insert_with(|| (name.to_owned(), dims));
+            Ok(if bound == name && *width == dims {
+                EmbeddingSpace::Compatible
+            } else {
+                EmbeddingSpace::RebuildRequired
+            })
+        })
+    }
+
+    fn missing_shadow<'a>(
+        &'a self,
+        owner: &'a Owner,
+        after: Option<&'a Item>,
+        limit: usize,
+    ) -> Reply<'a, Vec<Item>> {
+        Box::pin(async move { self.read(owner, |i| page(&i.missing_shadow, after, limit)) })
+    }
+
+    fn fill_shadow<'a>(
+        &'a self,
+        owner: &'a Owner,
+        expected: Mark,
+        vectors: &'a [(Item, Vec<f32>)],
+    ) -> Reply<'a, bool> {
+        Box::pin(async move {
+            let mut owners = self.owners.write().map_err(poisoned)?;
+            let index = owners.entry(owner.clone()).or_default();
+            if index.mark != expected {
+                return Ok(false);
+            }
+            for (item, vector) in vectors {
+                if let Some(&slot) = index.slots.get(item)
+                    && let Some(doc) = &mut index.docs[slot]
+                    && doc.shadow.is_none()
+                {
+                    let norm = search::norm(vector);
+                    if norm > 0. && norm.is_finite() {
+                        doc.shadow = Some((vector.clone(), norm));
+                        index.missing_shadow.remove(item);
+                    }
+                }
+            }
+            Ok(true)
+        })
+    }
+
     fn clear<'a>(&'a self, owner: &'a Owner) -> Reply<'a, ()> {
         Box::pin(async move {
             self.owners.write().map_err(poisoned)?.remove(owner);
@@ -506,7 +567,22 @@ impl View for MemoryView {
         limit: usize,
     ) -> Reply<'a, Vec<Hit>> {
         let vector = vector.to_vec();
-        self.search(owner, move |index| index.meaning(&vector, scope, limit))
+        self.search(owner, move |index| {
+            index.meaning(&vector, Space::Main, scope, limit)
+        })
+    }
+
+    fn by_shadow<'a>(
+        &'a self,
+        owner: &'a Owner,
+        vector: &'a [f32],
+        scope: Scope,
+        limit: usize,
+    ) -> Reply<'a, Vec<Hit>> {
+        let vector = vector.to_vec();
+        self.search(owner, move |index| {
+            index.meaning(&vector, Space::Shadow, scope, limit)
+        })
     }
 
     fn by_words<'a>(

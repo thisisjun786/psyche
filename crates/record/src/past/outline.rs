@@ -51,8 +51,9 @@ impl Journal {
                     m.files = vec![];
                 }
                 Entry::Note(_, note) => note.text = String::new(),
-                Entry::ToolResult { text, .. } | Entry::LateTool { text, .. } => {
+                Entry::ToolResult { text, files, .. } | Entry::LateTool { text, files, .. } => {
                     *text = String::new();
+                    *files = vec![];
                 }
                 Entry::ChildSettled(child) => child.result = String::new(),
                 Entry::Ended { why, answer } => {

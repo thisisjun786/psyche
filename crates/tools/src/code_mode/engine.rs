@@ -17,7 +17,9 @@ use std::time::{Duration, Instant};
 
 pub const TIMED_OUT: &str = "it ran out of computing time, so check for an endless loop";
 const MEMORY: usize = 128 * 1024 * 1024;
-const STACK: usize = 512 * 1024;
+/// The engine's frames are several times larger without optimization, so a debug
+/// build needs more room for the same depth of script.
+const STACK: usize = if cfg!(debug_assertions) { 2048 } else { 512 } * 1024;
 /// Characters of calls sent together, and of one call. A character takes at most
 /// three bytes, so both stay below `wire::FROM_WORKER`.
 const SHARE: usize = MAX_BYTES / 2;

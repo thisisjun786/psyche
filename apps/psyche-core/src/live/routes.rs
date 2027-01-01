@@ -7,7 +7,7 @@ use crate::{
     calls::{self, Endpoint, Plan},
     subscription, windows,
 };
-use psys_model::{Gateway, Provider};
+use psys_model::{Gateway, Provider, coralbricks, stencil};
 use psys_outlets::thinking::EFFORTS;
 use psys_runtime::{WorkerModel, WorkerSpec};
 use psys_types::{ChildRoute, Format, Opening};
@@ -22,8 +22,85 @@ const NOT_CONFIGURED: &str = "model not configured";
 const NO_CONNECTION: &str = "connection not configured";
 const BAD_EFFORT: &str = "unsupported effort";
 const UNOPENED: &str = "connection cannot be opened";
+const RESTING: &str = "service not available now";
 /// Models named for one connection. The rest still work by name.
 const SHOWN: usize = 8;
+
+/// Where the work of one role goes when the call names no model.
+struct Placement {
+    role: &'static str,
+    /// What the role is for, as the model reads it.
+    work: &'static str,
+    /// The first of these that can answer takes the work.
+    models: &'static [&'static str],
+    effort: &'static str,
+}
+
+const FAST: &str = stencil::CHAT_MODELS[0];
+
+/// The kind of work and its weight choose the model. A role whose models are
+/// on no connection here stays with the parent's, like every other role name.
+const PLACEMENTS: [Placement; 7] = [
+    Placement {
+        role: "light",
+        work: "simple sorting, lookups and small edits",
+        models: &["gpt-6-luna"],
+        effort: "medium",
+    },
+    Placement {
+        role: "operator",
+        work: "exact file sync, settings and shell work",
+        models: &["gpt-6.2-sol"],
+        effort: "medium",
+    },
+    Placement {
+        role: "scout",
+        work: "quick searches, many at once",
+        models: &[FAST, coralbricks::VALUE],
+        effort: "high",
+    },
+    Placement {
+        role: "batch",
+        work: "bulk work that can wait",
+        models: &[coralbricks::VALUE, FAST],
+        effort: "high",
+    },
+    Placement {
+        role: "builder",
+        work: "implementation, design and mixed or unclear work",
+        models: &["claude-opus-5-6"],
+        effort: "high",
+    },
+    Placement {
+        role: "reviewer",
+        work: "blind review, security, concurrency and CI",
+        models: &["gpt-6.3-astra"],
+        effort: "medium",
+    },
+    Placement {
+        role: "reverser",
+        work: "reverse engineering, and work that another model refused without need",
+        models: &[
+            "deepseek-v4.1-flash-abliterated",
+            "deepseek-v4.1-flash-abliterated-value",
+        ],
+        effort: "high",
+    },
+];
+
+fn placement(role: Option<&str>) -> Option<&'static Placement> {
+    let role = role?.trim();
+    PLACEMENTS
+        .iter()
+        .find(|known| known.role.eq_ignore_ascii_case(role))
+}
+
+/// Whether a role may choose a connection. Somebody who chose the address or
+/// the provider wants every child there, unless a call names another model.
+fn placing(lookup: &Lookup) -> bool {
+    let set = |name: &str| lookup(name).ok().flatten();
+    set("ICARUS_BASE_URL").is_none() && !subscription::pinned(set)
+}
 
 /// One connection and the models known on it.
 struct Lane {
@@ -42,11 +119,16 @@ impl Lane {
         }
     }
 
-    /// Whether it has this model. The list for a new session leaves out older
-    /// ones and the short names of an official client.
-    fn has(&self, model: &str) -> bool {
+    /// Its own name for this model, if it has it. The list for a new session
+    /// leaves out older ones and the short names of an official client.
+    fn named<'a>(&self, model: &'a str) -> Option<&'a str> {
+        if let Some(Endpoint::Service(service)) = &self.endpoint
+            && let Some(full) = service.serves(model)
+        {
+            return Some(full);
+        }
         let mut known = self.provider().into_iter().flat_map(windows::names);
-        self.models.contains(model) || known.any(|name| name == model)
+        (self.models.contains(model) || known.any(|name| name == model)).then_some(model)
     }
 
     /// Why this model cannot answer there now, also after an earlier request
@@ -54,6 +136,7 @@ impl Lane {
     fn obstacle(&self, model: &str) -> Option<&'static str> {
         self.closed.or_else(|| match &self.endpoint {
             Some(Endpoint::Subscription(s)) => subscription::obstacle(s, model),
+            Some(Endpoint::Service(service)) => service.resting().then_some(RESTING),
             _ => None,
         })
     }
@@ -66,6 +149,7 @@ fn label(endpoint: Option<&Endpoint>) -> String {
     match endpoint {
         None => "gateway".into(),
         Some(Endpoint::Subscription(subscription)) => subscription.provider.name().into(),
+        Some(Endpoint::Service(service)) => service.name().into(),
         Some(Endpoint::Http(connection)) => {
             let account = &connection.account;
             let name = account.strip_prefix(calls::KEY_PREFIX).unwrap_or(account);
@@ -80,7 +164,7 @@ fn label(endpoint: Option<&Endpoint>) -> String {
 type Lookup = dyn Fn(&str) -> Result<Option<String>, String> + Send + Sync;
 
 /// The conversation's own connection first, then the configured ones, then
-/// every subscription, usable or not.
+/// every subscription, usable or not, and the optional services with a key.
 fn lanes(plan: &Plan, lookup: &Lookup) -> Vec<Lane> {
     let mut lanes: Vec<Lane> = Vec::new();
     let mut find = |endpoint: &Option<Endpoint>| {
@@ -118,6 +202,12 @@ fn lanes(plan: &Plan, lookup: &Lookup) -> Vec<Lane> {
             models.push((at, Some((*model).to_owned())));
         }
     }
+    for service in &plan.services {
+        let at = find(&Some(Endpoint::Service(service.clone())));
+        for model in service.models() {
+            models.push((at, Some((*model).to_owned())));
+        }
+    }
     for (at, model) in models {
         lanes[at].models.extend(model);
     }
@@ -129,7 +219,7 @@ fn lanes(plan: &Plan, lookup: &Lookup) -> Vec<Lane> {
 
 /// What the model reads about its choices. The same setup always gives the
 /// same text, and a saved session keeps the one it opened with.
-fn catalog(lanes: &[Lane], own: &str) -> String {
+fn catalog(lanes: &[Lane], own: &str, placing: bool) -> String {
     let list = |models: &BTreeSet<String>| {
         let shown: Vec<_> = models.iter().take(SHOWN).map(String::as_str).collect();
         shown.join(", ")
@@ -158,16 +248,96 @@ fn catalog(lanes: &[Lane], own: &str) -> String {
             text.push_str(&format!("\n{}: {}", lane.name, list(&lane.models)));
         }
     }
+    let here = |model: &&&str| {
+        let mut open = lanes.iter().filter(|lane| lane.closed.is_none());
+        open.any(|lane| lane.named(model).is_some())
+    };
+    let placed: Vec<_> = PLACEMENTS
+        .iter()
+        .filter(|_| placing)
+        .filter_map(|known| Some((known, known.models.iter().find(here)?)))
+        .collect();
+    if !placed.is_empty() {
+        text.push_str("\nWithout a model, these roles choose one:");
+        for (known, model) in placed {
+            text.push_str(&format!("\n{} ({}): {model}", known.role, known.work));
+        }
+    }
     text
 }
 
 /// Tell a new session which models its children can have.
 pub(super) fn describe(plan: &Plan, opening: &mut Opening) {
     let own = &opening.model;
+    let lookup = &subscription::variable;
     if let Some(tool) = opening.tools.iter_mut().find(|t| t.name == DELEGATE) {
         tool.about
-            .push_str(&catalog(&lanes(plan, &subscription::variable), own));
+            .push_str(&catalog(&lanes(plan, lookup), own, placing(lookup)));
     }
+}
+
+/// The connection of one model and its settings there. `usual` is the effort
+/// for a model that is not the parent's, if the call names none.
+fn reach(
+    plan: &Plan,
+    lanes: &[Lane],
+    parent: &Opening,
+    asked: &str,
+    effort: Option<&str>,
+    usual: Option<&str>,
+) -> Result<WorkerModel, &'static str> {
+    let own = |at: usize, model: &str| at == 0 && model == parent.model;
+    let named = lanes.iter().enumerate().filter_map(|(at, lane)| {
+        let model = own(at, asked)
+            .then_some(asked)
+            .or_else(|| lane.named(asked));
+        Some((at, lane, model?))
+    });
+    // A model name can hold a slash of its own, so the whole name goes first.
+    let split = asked.split_once('/');
+    let qualified = lanes.iter().enumerate().filter_map(|(at, lane)| {
+        let (_, model) = split.filter(|(name, _)| *name == lane.name)?;
+        let model = own(at, model)
+            .then_some(model)
+            .or_else(|| lane.named(model));
+        Some((at, lane, model?))
+    });
+    let mut refused = None;
+    for (at, lane, model) in named.chain(qualified) {
+        // The conversation itself finds out about its own connection.
+        if at > 0
+            && let Some(why) = lane.obstacle(model)
+        {
+            refused.get_or_insert(why);
+            continue;
+        }
+        let takes = |effort: &str, thinking| plan.takes(&lane.endpoint, model, effort, thinking);
+        let (effort, thinking) = match effort.map(str::trim) {
+            Some(effort) if EFFORTS.contains(&effort) && takes(effort, None) => (effort, None),
+            Some(_) => return Err(BAD_EFFORT),
+            // Another provider need not know the parent's own setting.
+            None if !own(at, model) && usual.is_some_and(|usual| takes(usual, None)) => {
+                (usual.unwrap_or_default(), None)
+            }
+            None => {
+                let thinking = parent.thinking.as_ref().filter(|_| at == 0);
+                if takes(&parent.effort, thinking) {
+                    (&*parent.effort, thinking)
+                } else {
+                    ("", None)
+                }
+            }
+        };
+        return Ok(WorkerModel {
+            format: plan.format_of(&lane.endpoint),
+            model: model.into(),
+            effort: effort.into(),
+            thinking: thinking.cloned(),
+            connection: (at > 0).then(|| lane.name.clone()),
+        });
+    }
+    // A sign-in without this model says nothing about the others.
+    Err(refused.unwrap_or(NOT_CONFIGURED))
 }
 
 /// Resolves hints for the children of one session.
@@ -188,7 +358,9 @@ impl Routes {
     }
 
     /// The host decides here what a hint may reach. A bare name prefers the
-    /// conversation's own connection.
+    /// conversation's own connection. A model that the call names comes before
+    /// the one of its role. If no model of the role can answer now, the reason
+    /// goes back, so that the parent's never takes its place unsaid.
     pub fn choose(
         &self,
         plan: &Plan,
@@ -196,53 +368,35 @@ impl Routes {
         spec: &WorkerSpec,
     ) -> Result<WorkerModel, &'static str> {
         let lanes = lanes(plan, &*self.lookup);
-        let asked = spec.model.as_deref().map_or(&*parent.model, str::trim);
-        let named = lanes
-            .iter()
-            .enumerate()
-            .filter(|(at, lane)| (*at == 0 && asked == parent.model) || lane.has(asked))
-            .map(|(at, lane)| (at, lane, asked));
-        // A model name can hold a slash of its own, so the whole name goes first.
-        let split = asked.split_once('/');
-        let qualified = lanes.iter().enumerate().filter_map(|(at, lane)| {
-            let (name, model) = split?;
-            let known = lane.has(model) || (at == 0 && model == parent.model);
-            (lane.name == name && known).then_some((at, lane, model))
-        });
+        let Some(placement) = placement(spec.role.as_deref())
+            .filter(|_| spec.model.is_none() && placing(&*self.lookup))
+        else {
+            let asked = spec.model.as_deref().map_or(&*parent.model, str::trim);
+            return reach(plan, &lanes, parent, asked, spec.effort.as_deref(), None);
+        };
         let mut refused = None;
-        for (at, lane, model) in named.chain(qualified) {
-            // The conversation itself finds out about its own connection.
-            if at > 0
-                && let Some(why) = lane.obstacle(model)
-            {
-                refused.get_or_insert(why);
+        for model in placement.models {
+            let here = |lane: &Lane| lane.closed.is_none() && lane.named(model).is_some();
+            if *model != parent.model && !lanes.iter().any(here) {
                 continue;
             }
-            let takes =
-                |effort: &str, thinking| plan.takes(&lane.endpoint, model, effort, thinking);
-            let (effort, thinking) = match spec.effort.as_deref().map(str::trim) {
-                Some(effort) if EFFORTS.contains(&effort) && takes(effort, None) => (effort, None),
-                Some(_) => return Err(BAD_EFFORT),
-                // Another provider need not know the parent's own setting.
-                None => {
-                    let thinking = parent.thinking.as_ref().filter(|_| at == 0);
-                    if takes(&parent.effort, thinking) {
-                        (&*parent.effort, thinking)
-                    } else {
-                        ("", None)
-                    }
-                }
-            };
-            return Ok(WorkerModel {
-                format: plan.format_of(&lane.endpoint),
-                model: model.into(),
-                effort: effort.into(),
-                thinking: thinking.cloned(),
-                connection: (at > 0).then(|| lane.name.clone()),
-            });
+            let (asked, usual) = (spec.effort.as_deref(), Some(placement.effort));
+            match reach(plan, &lanes, parent, model, asked, usual) {
+                Ok(chosen) => return Ok(chosen),
+                Err(why) => _ = refused.get_or_insert(why),
+            }
         }
-        // A sign-in without this model says nothing about the others.
-        Err(refused.unwrap_or(NOT_CONFIGURED))
+        match refused {
+            Some(why) => Err(why),
+            None => reach(
+                plan,
+                &lanes,
+                parent,
+                &parent.model,
+                spec.effort.as_deref(),
+                None,
+            ),
+        }
     }
 
     /// The connection that a recorded route names, and never another one.

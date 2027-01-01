@@ -114,6 +114,7 @@ fn result(id: &str) -> Entry {
         view: 0..id.len(),
         from: vec![],
         gaps: Vec::new(),
+        files: Vec::new(),
     }
 }
 fn block(id: &str) -> Block {
@@ -600,6 +601,7 @@ async fn a_cut_view_of_a_result_that_a_withdrawal_empties_does_not_stop_the_requ
         how: How::Done,
         from: vec![source()],
         gaps: Vec::new(),
+        files: Vec::new(),
     };
     let batch = vec![answer(vec![call("a")], Stop::Calls), quoting];
     let result = s.record_batch(batch).await.unwrap()[1].seq;
@@ -642,6 +644,7 @@ async fn withdrawal_preserves_each_result_view_when_runs_reuse_a_call_id() {
                 view: 0..output.len(),
                 from: vec![],
                 gaps: Vec::new(),
+                files: Vec::new(),
             },
         ]
     };

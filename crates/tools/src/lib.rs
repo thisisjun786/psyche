@@ -19,9 +19,14 @@ pub use hands::Hands;
 pub use kept::Kept;
 #[doc(hidden)]
 pub use kept::location as open_location;
+/// Which files are no text. The worker builds on this crate alone.
+pub use psys_outlets::media;
 pub use stencil::StencilSearch;
 #[doc(hidden)]
 pub use tree::Background;
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub use tree::{SlotProcess, slot_processes};
 
 /// Where the host names its own search service for the worker of `web_search`.
 pub const SEARCH_URL: &str = "PSYCHE_WEB_SEARCH_URL";

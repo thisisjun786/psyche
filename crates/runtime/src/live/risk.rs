@@ -400,6 +400,7 @@ fn an_unknown_outcome_holds_back_a_push_but_not_a_test() {
                 view: 0..0,
                 from: vec![],
                 gaps: Vec::new(),
+                files: Vec::new(),
             },
         ]
         .map(|event| Item {

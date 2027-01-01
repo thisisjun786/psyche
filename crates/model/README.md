@@ -465,6 +465,35 @@ fetched only from its own hosts.
 [`FileJobs`](src/lanes/jobs.rs) stores digests, job names and addresses in one
 private file. It stores no prompt, picture or key.
 
+## Voice
+
+[`voice`](src/voice/mod.rs) reaches speech providers through the ports in
+[`psys_outlets::voice`](../outlets/src/voice.rs). The host chooses the voice, the
+manner and the moment to speak. A transcript is ordinary input and never an
+approval.
+
+| Type | Port | Provider | Key |
+| --- | --- | --- | --- |
+| `CoralSpeak` | `TextToSpeech` | CoralBricks `qwen3-tts-value`, in the Korean voice `Sohee` unless the host names another | `PSYCHE_KEY_CORALBRICKS_PAYG` |
+| `CoralListen` | `SpeechToText`, no speakers | CoralBricks `qwen3-asr-1.7b-value`, or `cohere-transcribe-2.0-value` for more accuracy | `PSYCHE_KEY_CORALBRICKS_PAYG` |
+| `SonioxListen` | `SpeechToText` with speakers | Soniox `stt-async-v6` | `PSYCHE_KEY_SONIOX` or `SONIOX_API_KEY` |
+| `ElevenSpeak` | `TextToSpeech`, no instructions | ElevenLabs `eleven_multilingual_v2`. The host names the voice | `PSYCHE_KEY_ELEVENLABS` or `ELEVENLABS_API_KEY` |
+
+- `open` takes a function that finds a key by name and returns `None` without a
+  key. `new` takes the settings themselves. Neither sends anything.
+- An option the provider cannot express is an error before sending, such as
+  speakers from CoralBricks. So is a recording over 25 MiB or of an unknown type.
+- Opus is asked for at 48 kHz, as messengers play it. A clip that does not start
+  like the requested format is an error.
+- One call makes one paid attempt. `VoiceError` tells a refused account, a
+  limit with its wait, a fault of the provider and a timeout apart. After a
+  timeout the provider may still charge.
+- Soniox stores what it receives. The adapter deletes the recording and the
+  transcript there after success, failure, timeout and cancellation. If the
+  process ends first or every deletion fails, Soniox deletes them after 30 days.
+
+These calls have no `LaneReceipt` and no budget yet, and no core uses them yet.
+
 ## Dedicated judgments
 
 [`judgment::JudgmentGateway`](src/judgment.rs) implements
@@ -595,6 +624,31 @@ It never asks the usual judge, so its caller falls back in its own way.
 on at most 1 MiB. Any failure means no scores, and the reader keeps every line.
 
 `Cloud::chat` opens an ordinary `Gateway` over Chat Completions for the three
-`CHAT_MODELS`. The core decides what answers after a failure.
+`CHAT_MODELS`. The core decides what answers after a failure. A wait of more than five
+minutes after a 429 is a used up allowance. It ends the call with a `Diagnostic` that
+names the time, and nothing retries.
 
 [Web search](../tools/README.md#web-lookups) has its own connection.
+
+## CoralBricks
+
+[`coralbricks::Coral`](src/coralbricks.rs) holds one key for two tiers. Keep one `Coral`
+for all sessions, because its clones share what they learned about an outage.
+
+`Coral::chat` opens an ordinary `Gateway` over Chat Completions for the `MODELS`. Thinking off
+goes out as `reasoning_effort: none`, a thinking budget is refused, and no request
+has a `store` field. Allow at least `PATIENCE`, 180 seconds, for one send to `VALUE`, which waits up to
+two minutes for a place.
+
+| Answer | Result | `Coral::resting` |
+| --- | --- | --- |
+| 429 `concurrency_limit` | `Later` after the named wait, or 2 seconds | no |
+| 503 `overloaded` | `Later` | 5 minutes |
+| 429 `insufficient_credits` | `Fatal` with a `Diagnostic` | 10 minutes |
+
+`Coral::flex` opens [`Flex`](src/coralbricks/flex.rs), which implements
+[`Delayed`](../outlets/src/delayed.rs) for work that can take hours. `submit` returns a `Ticket`.
+Record it first, then `look` until the progress `ended`. `cancel` asks the
+service to stop, and `forget` deletes the work and its answer. If `submit` ends with
+`Unknown`, the work may run, so do not send it again by yourself. The service keeps
+answers for 30 days. Both tiers are tested against a local server only.

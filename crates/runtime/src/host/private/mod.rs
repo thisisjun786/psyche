@@ -242,6 +242,9 @@ impl PrivateHost {
                             }
                         }
                         Err(ModelError::Later { after_ms }) => {
+                            if wire.as_ref().is_some_and(|wire| model.moved(wire)) {
+                                wire = None;
+                            }
                             delay = Duration::from_millis(crate::retry_ms(state.fails, after_ms));
                             asked = after_ms.map(|ms| crate::retry_ms(0, Some(ms)));
                             Event::Failed {

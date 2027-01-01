@@ -25,6 +25,8 @@ use std::{
 const QUESTION: &str = "Any tips to keep the kitchen clean?";
 const MEMORY: &str = "We installed a granite countertop near the sink.";
 const OTHER: &str = "Yesterday Omar polished some hallway mirrors.";
+/// Where the shipped local models are, if this run has them.
+const CACHE: &str = "PSYCHE_EMBED_CACHE";
 const NOTICE: &str = "builds its own in memory";
 
 /// A model name and its vector size.
@@ -61,12 +63,35 @@ impl Embed for Scripted {
     }
 }
 
+/// The model "remote" while its service is away.
+struct Down;
+
+impl Embed for Down {
+    fn name(&self) -> &str {
+        "remote"
+    }
+    fn dims(&self) -> usize {
+        3
+    }
+    fn embed<'a>(
+        &'a self,
+        _: &'a [String],
+        _: Use,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<Vec<f32>>, PortError>> {
+        Box::pin(async { Err(PortError("away".into())) })
+    }
+}
+
 #[test]
 fn scripted_host() {
     let Ok(model) = std::env::var("PSYCHE_TEST_MODEL") else {
         return;
     };
     let embed: Option<Arc<dyn Embed>> = match model.as_str() {
+        "remote" => Some(Arc::new(Scripted("remote", 3))),
+        "outage" => Some(Arc::new(Down)),
+        "local" => Some(Arc::new(Scripted("local", 384))),
         "first" => Some(Arc::new(Scripted("first", 2))),
         "second" => Some(Arc::new(Scripted("second", 2))),
         "wide" => Some(Arc::new(Scripted("wide", 3))),
@@ -74,7 +99,12 @@ fn scripted_host() {
     };
     let args = std::env::var("PSYCHE_TEST_SESSION").unwrap();
     let exit = program::execute(
-        &App::default().with_recall_models(RecallModels { embed, judge: None }),
+        &App::default().with_recall_models(RecallModels {
+            embed,
+            shadow: matches!(model.as_str(), "remote" | "outage")
+                .then(|| Arc::new(Scripted("local", 384)) as _),
+            judge: None,
+        }),
         cli::parse(arguments("run", &args, "moirai", &[QUESTION])).unwrap(),
         &std::env::current_dir().unwrap(),
         std::io::empty(),
@@ -347,6 +377,72 @@ async fn folders_and_models_in_one_database_stay_apart() {
     .await;
 }
 
+/// What one index still lacks for the standing documents.
+const GAPS: &str = "SELECT count(*) FILTER (WHERE embedding IS NULL),
+    count(*) FILTER (WHERE NOT shadowed) FROM psyche_atropos.docs WHERE NOT fallen";
+
+#[tokio::test]
+#[ignore = "requires PSYCHE_RECOVERY_TEST_URL for disposable local PostgreSQL 18 with pgvector"]
+async fn the_local_index_stands_in_for_a_service_and_forgets_with_it() {
+    postgres::databases(|source, _| async move {
+        let home = Home::new(&source, &[MEMORY, OTHER]);
+        let gaps = async || {
+            let row = source.db.query_one(GAPS, &[]).await.unwrap();
+            (row.get::<_, i64>(0), row.get::<_, i64>(1))
+        };
+        let held = async || {
+            let sql = "SELECT embedding_model,shadow_model FROM psyche_atropos.marks";
+            let row = source.db.query_one(sql, &[]).await.unwrap();
+            (row.get::<_, String>(0), row.get::<_, Option<String>>(1))
+        };
+        home.find("first", "local", MEMORY);
+        assert_eq!(held().await, ("local".into(), None));
+
+        // The service takes the main index. The local vectors move aside and
+        // are not made again.
+        let (_, log) = home.find("joined", "remote", MEMORY);
+        assert_eq!(log.matches(&format!("STORED {MEMORY}")).count(), 1, "{log}");
+        assert_eq!(held().await, ("remote".into(), Some("local".into())));
+
+        // An outage, and then a session without the key, find it by meaning.
+        // Neither touches what the service made.
+        let sql =
+            "SELECT md5(string_agg(embedding::text,',' ORDER BY ref)) FROM psyche_atropos.docs
+            WHERE body->>'text' IN ($1,$2)";
+        let made = async || {
+            let row = source.db.query_one(sql, &[&MEMORY, &OTHER]).await.unwrap();
+            row.get::<_, Option<String>>(0)
+        };
+        let before = made().await;
+        assert!(before.is_some());
+        for (session, model) in [("away", "outage"), ("keyless", "local")] {
+            let (_, log) = home.find(session, model, MEMORY);
+            assert!(!log.contains("STORED") && !log.contains(NOTICE), "{log}");
+        }
+        assert_eq!(made().await, before);
+        assert_eq!(held().await, ("remote".into(), Some("local".into())));
+        assert!(gaps().await.0 > 0);
+
+        // Back again, the service makes only what it missed.
+        let (_, log) = home.find("back", "remote", MEMORY);
+        assert!(!log.contains("STORED"), "{log}");
+        assert_eq!(made().await, before);
+
+        // What is forgotten leaves both indexes, also while the service is away.
+        home.talk("day-0", "Forget the message about the granite countertop.");
+        let left = "SELECT count(*) FROM psyche_atropos.shadow_vectors s
+            JOIN psyche_atropos.docs d USING(owner,ref) WHERE d.fallen";
+        let left: i64 = source.db.query_one(left, &[]).await.unwrap().get(0);
+        assert_eq!(left, 0);
+        for (session, model) in [("after", "outage"), ("later", "local"), ("end", "remote")] {
+            let (sent, log) = home.ask(session, model);
+            assert!(!sent.contains("granite"), "{sent}");
+            assert!(!log.contains(NOTICE), "{log}");
+        }
+    })
+    .await;
+}
+
 /// A service whose vectors put the memory beside the question, until it is down.
 fn service(down: &Arc<AtomicBool>) -> MockGateway {
     let server = MockGateway::answering(|_| Reply::Status(404, String::new()));
@@ -380,6 +476,7 @@ impl Home<'_> {
             .env("OPENGATEWAY_API_KEY", "opengateway-secret-0001")
             .env("OPENGATEWAY_BASE_URL", service.base_url())
             .env("PSYCHE_JUDGE_MODEL", "off")
+            .envs(std::env::var_os(CACHE).map(|cache| (CACHE, cache)))
             .args(arguments("run", session, "moirai", &[QUESTION]))
             .stdin(Stdio::null())
             .output()
@@ -453,8 +550,15 @@ async fn an_index_of_the_service_outlives_an_outage_and_joins_an_open_session() 
 
         // An outage leaves those vectors alone and the next session uses them.
         down.store(true, Relaxed);
-        let (_, log) = home.ask_remote("outage", &service);
-        assert!(log.contains("found by words until it answers"), "{log}");
+        let (sent, log) = home.ask_remote("outage", &service);
+        assert!(
+            log.contains("Until it answers, memories are found"),
+            "{log}"
+        );
+        // With the shipped local model, its own index finds the memory.
+        if std::env::var_os(CACHE).is_some() {
+            assert!(sent.contains(MEMORY), "{sent}");
+        }
         assert!(!log.contains(NOTICE), "{log}");
         assert_eq!(source.versions(MEMORY).await, kept);
         down.store(false, Relaxed);

@@ -4,11 +4,13 @@
 pub mod adapter;
 pub mod budget;
 pub mod capability;
+pub mod coralbricks;
 pub mod judgment;
 pub mod lanes;
 mod live;
 pub mod relay;
 pub mod stencil;
+pub mod voice;
 /// Sign in to a ChatGPT subscription.
 pub mod chatgpt {
     pub use crate::live::{

@@ -8,7 +8,8 @@ use std::{ffi::OsStr, sync::Arc};
 
 const SETTING: &str = "PSYCHE_CONTEXT_WINDOW";
 
-/// Exact names from the providers' documentation, read in December 2026.
+/// Exact names from the providers' documentation, read in December 2026 and
+/// January 2027.
 const KNOWN: &[(u64, &[&str])] = &[
     // The API takes more, but charges every token of a longer request at a
     // higher rate. This is also the usual window of the `codex` client.
@@ -55,6 +56,12 @@ const KNOWN: &[(u64, &[&str])] = &[
             "gemini-4-hydrogen",
             "gemini-4-neon",
             "gemini-helium",
+            "deepseek-v4.1-flash",
+            "deepseek-v4.1-flash-abliterated",
+            "deepseek-v4.1-flash-abliterated-fast",
+            "deepseek-v4.1-flash-abliterated-value",
+            "deepseek-v4.1-flash-fast",
+            "deepseek-v4.1-flash-value",
         ],
     ),
     (CLAUDE_PLAN, &["claude-haiku-4-5"]),
@@ -143,7 +150,7 @@ impl Windows {
     pub fn through(&self, endpoint: Option<&Endpoint>) -> Self {
         let subscription = match endpoint {
             Some(Endpoint::Subscription(subscription)) => Some(subscription.provider),
-            Some(Endpoint::Http(_)) => None,
+            Some(Endpoint::Http(_) | Endpoint::Service(_)) => None,
             None => crate::subscription::selected(|name| std::env::var(name).ok())
                 .ok()
                 .flatten(),
@@ -195,6 +202,8 @@ mod tests {
             ("experiential/deepseek-flash-latest", Some(1_000_000)),
             ("grok-4.6", Some(500_000)),
             ("gemini-4-neon", Some(1_048_576)),
+            ("deepseek-v4.1-flash-value", Some(1_048_576)),
+            ("deepseek/deepseek-v4.1-flash", Some(1_048_576)),
             // Similar names can be other models.
             ("claude-opus-5-6-mini", None),
             ("gpt-6.2-sol-32k", None),

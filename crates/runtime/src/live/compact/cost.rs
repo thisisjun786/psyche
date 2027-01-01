@@ -82,9 +82,10 @@ impl<'a> Costs<'a> {
                 blocks(&answer.blocks) + 4
             }
             Entry::Pending { .. } => tokens(PENDING_RESULT) + 8,
-            Entry::ToolResult { text, .. } | Entry::LateTool { text, .. } => {
+            Entry::ToolResult { text, files, .. } | Entry::LateTool { text, files, .. } => {
                 let shown = self.display.result(i);
-                shown.map_or(tokens(text), |shown| tokens(&shown)) + 8
+                let files: u64 = files.iter().map(|file| media::estimate(file) + 4).sum();
+                shown.map_or(tokens(text), |shown| tokens(&shown)) + files + 8
             }
             Entry::ChildSettled(c) => tokens(&c.result) + 8,
             _ => 0,

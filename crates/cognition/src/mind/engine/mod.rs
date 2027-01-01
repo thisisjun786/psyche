@@ -140,6 +140,7 @@ pub struct Engine {
     past_epoch: Moment,
     view: Arc<dyn View>,
     embed: Option<Arc<dyn Embed>>,
+    shadow: Option<Arc<dyn Embed>>,
     judge: Option<Arc<dyn Judge>>,
     sync: Arc<follow::SyncState>,
     sessions: Arc<notes::Sessions>,
@@ -180,6 +181,7 @@ impl Engine {
             withdrawn: None,
             person_label: None,
             embed: None,
+            shadow: None,
             judge: None,
             live_judge: None,
             sync: Arc::default(),
@@ -307,6 +309,15 @@ impl Engine {
 
     pub fn with_embed(mut self, embed: Arc<dyn Embed>) -> Self {
         self.embed = Some(embed);
+        self
+    }
+
+    /// Keep a second vector of everything, of a model that runs on this
+    /// computer. It answers a question by meaning only while the model of
+    /// [`Engine::with_embed`] gives no answer, or if there is none. The two
+    /// are never ranked together, because a weaker model only adds noise.
+    pub fn with_shadow(mut self, shadow: Arc<dyn Embed>) -> Self {
+        self.shadow = Some(shadow);
         self
     }
 

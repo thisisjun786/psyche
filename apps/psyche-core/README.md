@@ -51,9 +51,10 @@ on the start screen, type `/resume`, or start with `psyche resume`. `psyche chat
 starts a new line-by-line conversation. Records stay in `PSYCHE_HOME`, by
 default `$HOME/.psyche`.
 
-Without gateway settings, Psyche uses the ChatGPT or Claude sign-in it finds on
-this computer, ChatGPT first. Antigravity with `gemini-4-neon` may be a default as well,
-but this build does not choose it by itself yet. A new conversation passes over one whose accounts
+Without gateway settings, Psyche uses the sign-in it finds on this computer:
+Antigravity first, with `gemini-4-neon` at `high` effort, then ChatGPT, then Claude.
+If nobody is signed in, the key of an [OMP Pass](#omp-pass) or of
+[CoralBricks](#coralbricks) is enough. A new conversation passes over one whose accounts
 are all known to be at their limit, and `/new` looks again. An earlier
 conversation keeps its provider, and a model you chose stays with the provider
 that has it. `psyche accounts` lists every sign-in it finds, and `/model`
@@ -232,10 +233,36 @@ waits until you decide with `retry`, `abandon` or `ended`. `psyche fleet stop` s
 `stopping` until every process of the job is confirmed to be gone. `psyche fleet --help` lists
 the other commands, including `rotate` and `revoke`.
 
-Conversations and memory stay on the computer where you started them. To let another
-computer use your model accounts, see [`psyche hub`](../../model-gateway/README.md#lend-accounts-to-worker-computers),
-which has tokens of its own. Agents cannot hand work to other computers yet. The [guide of the shared
+Conversations and memory stay on the computer where you started them. Agents cannot hand work to other computers yet. The [guide of the shared
 package](../../crates/fleet/README.md) explains the rules and their limits.
+
+### Let jobs use your model accounts
+
+A job can call models with the accounts of the hub's computer. The worker needs no sign-in, no
+provider key and no second token. List the accounts in
+[`PSYCHE_HUB`](../../model-gateway/README.md#lend-accounts-to-worker-computers) before you
+start the hub, and name what each job may use:
+
+```sh
+# On the first computer, with PSYCHE_HUB set. It also prints the accounts it lends.
+psyche fleet serve --listen 192.168.1.10:7433
+psyche fleet assign --id fix-1 --node builder --dir /srv/project \
+  --model deepseek-flash-latest --account research --budget 500000 \
+  -- psyche run "Fix the failing test."
+```
+
+`psyche` on the worker then finds its gateway, format and model by itself. The first `--model` is
+the main one and the second the background model. Without `--model` and `--account` a job gets no
+access. `psyche fleet job ID` shows the `model_tokens` of each run.
+
+The access belongs to one run. It ends with the run, after 168 hours, or as soon as you stop the
+job or `revoke` the computer. `rotate` also ends it when the new key arrives: a running job goes
+on, but without models. The next job has access again. Answers on their way are cut off within
+about a second.
+
+Model calls are answered only on a private address. On a public one, or if `PSYCHE_HUB` is wrong,
+the hub says why, gives out jobs as usual and lends nothing. `--no-models` turns lending off.
+`psyche hub serve` still works alone or beside the hub, with its own tokens and receipts.
 
 ## Work from a design map
 
@@ -423,8 +450,9 @@ answers has not been measured. The setting does not apply with
 The core sends chat and delegated turns to the session model. Set
 `PSYCHE_BACKGROUND_MODEL` to a lightweight model on the same gateway and
 account for memory, world activity, periodic checks and summaries. The
-default is `deepseek-flash-latest`. An unavailable route never switches to
-the chat model. With RIYA, both profiles must support Chat Completions.
+default is `deepseek-flash-latest`, or the small model of the subscription that
+serves the conversation. With a [CoralBricks](#coralbricks) key, its Value tier
+comes first. An unavailable route never switches to the chat model. With RIYA, both profiles must support Chat Completions.
 To give one kind of work its own model or provider, see
 [Settings for each kind of call](#settings-for-each-kind-of-call).
 
@@ -561,7 +589,7 @@ export PSYCHE_CALL_KINDS='{
 
 | Thinking | `anthropic-messages` | `openai-responses` | `openai-chat` |
 | --- | --- | --- | --- |
-| `off` | `thinking.type: disabled` | `reasoning.effort: none` | `thinking.type: disabled` |
+| `off` | `thinking.type: disabled` | `reasoning.effort: none` | `thinking.type: disabled`, or `reasoning_effort: none` for Google and CoralBricks |
 | level | `output_config.effort` | `reasoning.effort` | `reasoning_effort` |
 | budget | `thinking.budget_tokens`, at least 1024 | refused | `reasoning.max_tokens` |
 
@@ -576,7 +604,8 @@ keychain instead. If
 A new session records its chat model, thinking and output limit, so later
 changes to those apply only to new sessions. A saved session needs a chat
 endpoint with the same wire format. Every kind counts toward the background
-limits above, and a failed call never moves to another provider.
+limits above, and a failed call never moves to another provider. The one exception
+is background work on [CoralBricks](#coralbricks), if nobody chose its model.
 
 To enable typed judgments in the CLI, set `PSYCHE_JUDGMENT_URL` and
 `PSYCHE_JUDGMENT_MODEL` as described in
@@ -887,8 +916,25 @@ child never goes on at another address. `PSYCHE_GATEWAY` keeps the conversation
 on one provider, but a child can still use another. All children count in the
 usage of the conversation.
 
+A call can name a `role` instead of a model. The kind of work and its weight then
+choose one, if it is on a connection here:
+
+| `role` | Work | Model |
+| --- | --- | --- |
+| `light` | Simple sorting, lookups and small edits | `gpt-6-luna` |
+| `operator` | Exact file sync, settings and shell work | `gpt-6.2-sol` |
+| `scout` | Quick searches, many at once | `deepseek-v4.1-flash` on the OMP Pass, or `deepseek-v4.1-flash-value` |
+| `batch` | Bulk work that can wait | `deepseek-v4.1-flash-value` on CoralBricks, or `deepseek-v4.1-flash` on the OMP Pass |
+| `builder` | Implementation, design and mixed or unclear work | `claude-opus-5-6` |
+| `reviewer` | Blind review, security, concurrency and CI | `gpt-6.3-astra` |
+| `reverser` | Reverse engineering, and work that another model refused without need | `deepseek-v4.1-flash-abliterated`, or its Value tier |
+
+A new session lists the roles that have a model there. Any other role, and a call
+without one, stays on the parent's model. A `model` in the call comes before the role.
+With `PSYCHE_GATEWAY` or `ICARUS_BASE_URL` set, roles choose nothing.
+
 If a model is unknown, signed out, at its limit or does not take the requested
-effort, the child runs on the parent's model. The result then says what was
+effort, or no model of a role can answer now, the child runs on the parent's model. The result then says what was
 requested, why it was not available and which model ran. If a connection fails
 later, only that child fails. The side panel shows a child's model if it is not
 the conversation's own. The child can use file, web and
@@ -946,7 +992,7 @@ Existing sessions keep the tools they opened with.
 
 ### OMP Pass
 
-An OMP Pass from Stencil Cloud is an optional accessory. Without a key nothing
+An OMP Pass from Stencil Cloud is optional. Without a key nothing
 is sent there and everything works as before. The first of these holds the key:
 
 1. `PSYCHE_KEY_STENCIL` or `STENCIL_API_KEY`, as the key itself or a
@@ -962,9 +1008,10 @@ A key that cannot be used costs one line of warning. The session goes on.
 | `PSYCHE_STENCIL_JUDGMENT` | on | Answers typed judgments and orders the 32 best memories. The usual model judges, and the local reranker orders. |
 | `PSYCHE_STENCIL_SPOTLIGHT` | on | Picks the lines of a long page or file that `web_fetch` or `read` asked `about`, and the parts of long tool output, earlier turns and paths described [below](#shorter-tool-output). The ordinary text comes back. |
 | `PSYCHE_STENCIL_SEARCH` | on | Searches first for `web_search`. DuckDuckGo searches. |
+| `PSYCHE_STENCIL_CHAT` | on | Offers its three writing models for conversations and children. The other models stay. |
 | `PSYCHE_STENCIL_WAIT_MS` | 1200 | How long recall may wait for the pass, 1 to 60000 milliseconds |
 
-Set one of the first three to `0` to turn off that part alone. Judgments
+Set one of the first four to `0` to turn off that part alone. Judgments
 send the questions and the passages they are about, such as memories, to Stencil
 Cloud. Spotlight sends the text of the page and `about`. If the model gives `read` an
 `about`, it also sends up to 256 KiB of that local file. A `read` without it sends nothing. For the session it sends
@@ -975,6 +1022,35 @@ computer. Search sends the query. The
 local reranker runs beside the pass. Its order stands ready while the pass takes what
 recall has left of its time, up to `PSYCHE_STENCIL_WAIT_MS`. A `PSYCHE_JUDGMENT_*` route always comes before the pass. The key goes to
 Stencil Cloud only, never to a page that `web_fetch` reads.
+
+The writing models are `deepseek-v4.1-flash`, `glm-5.4` and
+`muse-glimmer-1.5`. Choose one with `/model` or `--model`, with or
+without its maker's name in front, or set `PSYCHE_GATEWAY=omp-pass`. At a limit
+or during an outage the conversation says why, and when the limit ends if the
+service told. It stays open on its model until you choose another one.
+
+### CoralBricks
+
+[CoralBricks](https://coralbricks.ai/docs) is an optional service for DeepSeek V4.1
+Flash. Without a key nothing is sent there. The key comes from the same kinds
+of places as for an OMP Pass: `PSYCHE_KEY_CORALBRICKS` or `CORALBRICKS_API_KEY`, the
+file `~/.config/psyche/coralbricks.key`, or the keychain account `coralbricks` with
+`PSYCHE_CORALBRICKS_KEYCHAIN=1`. `CORALBRICKS_BASE_URL` names another server.
+
+With a key, background work goes to `deepseek-v4.1-flash-value`: memory extraction
+and order, dreams, summaries and daily life. That tier can hold a request for
+two minutes until it has room, so one attempt may take 300 seconds and a call with
+its retries 600. While the service has no credits, no room or no connection, the
+background model that you would have without the key answers, and one line says so.
+Psyche asks CoralBricks again after a few minutes. `PSYCHE_BACKGROUND_MODEL`, or a
+`PSYCHE_CALL_KINDS` entry with a model of its own on the usual connection, keeps
+background work where it was.
+
+A conversation goes there only if you choose one of its models with `/model` or
+`--model`, or set `PSYCHE_GATEWAY=coralbricks`. If the pass has the same model, the pass
+answers. A conversation never moves from there by itself. The
+[model crate](../../crates/model/README.md#coralbricks) also offers the Flex tier for work
+that can take hours. Psyche Core does not use it yet.
 
 ### Shorter tool output
 
@@ -1060,6 +1136,11 @@ on with `[plan.pdf · PDF · unsupported by this model]` in its place. The page
 limit of a PDF and the length limit of a recording are the provider's own and
 are not checked before sending. If one refuses a file for that reason, open the
 session in `chat` and use `/forget` on that message to go on.
+
+The `read` tool attaches such a file from the work folder in the same way. If the
+model cannot take it, or it would not fit, the model is told why and goes on.
+After a summary the model can attach a file again with `look_back`. Forgetting the
+message removes that copy too.
 
 Reads in the folder need no approval. `--allow write,shell` permits those tools to pass
 the caller's permission check. `--allow all` covers every tool. Both grants
@@ -1983,7 +2064,7 @@ another person's or agent's words never arrive.
 Atropos finds memories by words, links and time. Two local models add search
 by meaning and rerank the best matches. They run on the CPU and send nothing
 anywhere. With a key, [OpenGateway](#opengateway) takes the place of the
-embedding model. Download the local ones once, about 133 MB:
+embedding model, which then stands in while the service is away. Download the local ones once, about 133 MB:
 
 ```sh
 psyche models fetch
@@ -2028,7 +2109,8 @@ settings above and OpenGateway. Such a client sends memory text to its endpoint.
 The [PostgreSQL index](../../crates/recall-pg/README.md) needs the `vector`
 extension, which the managed server includes. Session folders that share a
 database have separate rows and can use different models. The first session with
-another model, or another vector size, embeds the folder again. A session builds its own index in memory,
+another model, or another vector size, embeds the folder again. The texts in the
+index stay. Turning OpenGateway on or off keeps the vectors of both sides. A session builds its own index in memory,
 and says so on stderr, in these cases:
 
 - The extension or the index is not available.
@@ -2068,17 +2150,22 @@ Opening a session asks the service with one word and waits at most three seconds
 Its vectors cannot be compared with those of the local model, so the answer decides
 for the whole session:
 
-- It answers. The session uses it. A PostgreSQL index of the local model starts
-  over, unless another open session still uses that index. Then this one joins it.
+- It answers. The session uses it. The vectors of the local model move to the
+  offline index, and the service embeds the folder. If another open session still
+  uses the local index, this one joins it instead.
 - It does not answer. The session uses the local model and says so on stderr. A
-  PostgreSQL index that already holds vectors of OpenGateway stays as it is, and
-  words find memories until the service is back.
+  PostgreSQL index that already holds vectors of OpenGateway stays as it is.
 
-If the service fails later, words still find memories, and the next update of the
-index adds the missing vectors. After a refused key or an unknown model Psyche asks
+Once `psyche models fetch` has brought the default local model, every memory also
+gets a small vector of that model in an offline index of its own. When the service
+fails, is late or has no key, that index answers the question by meaning. It never
+mixes its ranking with that of the service, which would only add noise. Without the
+local model, words still find memories. The next update of the index adds the
+vectors that the service missed, and no others. Forgetting a message erases it from
+both indexes in one step. After a refused key or an unknown model Psyche asks
 again after six hours, after other failures when the service says or in one minute.
 A question waits at most 450 ms for its vector. Keep the key in the file if some of
-your sessions do not see the setting. Otherwise each change embeds the folder again.
+your sessions do not see the setting, so that they use the service too.
 
 ### Memory worker
 

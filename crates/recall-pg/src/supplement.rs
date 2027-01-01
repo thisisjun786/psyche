@@ -130,17 +130,14 @@ impl PgView {
                 continue;
             }
             self.check(v)?;
-            let (r, claim) = match item {
-                Item::Claim(n) => (write::record(*n), true),
-                Item::Said(r) => (json!(r), false),
-            };
-            keys.push(json!({"r":r,"claim":claim,"pos":values.len()+1}));
+            let claim = matches!(item, Item::Claim(_));
+            keys.push(json!({"r":write::reference(item),"claim":claim,"pos":values.len()+1}));
             values.extend_from_slice(v);
         }
         if !keys.is_empty() {
             self.settle_width(&tx, &owner).await?;
             tx.execute(
-                &*include_str!("fill.sql").replace("@vector@", &self.vector_schema),
+                &*self.qualified(include_str!("fill.sql")),
                 &[&owner, &json!(keys), &values, &self.dims],
             )
             .await

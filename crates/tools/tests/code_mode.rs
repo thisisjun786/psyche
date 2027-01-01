@@ -425,7 +425,7 @@ async fn an_endless_loop_ends_and_waiting_for_a_tool_costs_no_time() {
 
 #[tokio::test]
 async fn a_worker_that_does_not_answer_is_refused() {
-    let mut other = CodeMode::new("/bin/true".into())
+    let mut other = CodeMode::new("/usr/bin/true".into())
         .start("", Stored::new())
         .unwrap();
     let ScriptStep::Failed { reason, .. } = other.next(vec![]).await else {

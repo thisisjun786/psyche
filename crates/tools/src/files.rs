@@ -15,6 +15,7 @@
 use psys_tools::Kept;
 use psys_tools::catalog::DEFAULT_LIMIT;
 use psys_tools::excerpt;
+use psys_tools::media;
 use psys_tools::output::MAX_BYTES;
 use regex::Regex;
 use std::borrow::Cow;
@@ -22,13 +23,15 @@ use std::collections::BTreeSet;
 use std::ffi::{CStr, CString};
 use std::fs::{File, Permissions};
 use std::hash::{BuildHasher, RandomState};
-use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
+/// Enough to tell a file of another kind from a text.
+const HEAD: u64 = 8 * 1024;
 const LIMIT: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Copy)]
@@ -445,6 +448,39 @@ fn long_page(
         page.push_str(&note(offset.saturating_add(lines)));
     }
     Some(page).filter(|page| !page.is_empty())
+}
+
+/// The contents of a picture, document, recording or film. Nothing for any
+/// other file, which is read as text.
+pub(crate) fn media_file(path: &str, reach: Reach) -> Result<Option<Vec<u8>>, String> {
+    result(path, |deadline| {
+        let (dir, name) = parent(path, false, reach)?;
+        let Original { mut file, before } = open_regular(&dir, &name, libc::O_RDONLY, reach)?;
+        let mut bytes = Vec::new();
+        Read::by_ref(&mut file).take(HEAD).read_to_end(&mut bytes)?;
+        if !media::recognized(path, &bytes) {
+            return Ok(None);
+        }
+        let most = media::LIMIT;
+        let large = || {
+            invalid(&format!(
+                "the file is larger than the {} MiB that a request can carry",
+                most >> 20
+            ))
+        };
+        if u64::try_from(before.st_size).is_ok_and(|size| size > most) {
+            return Err(large());
+        }
+        // One byte more shows that the file has grown.
+        let mut rest = file.take(most + 1 - bytes.len() as u64);
+        while rest.by_ref().take(1 << 20).read_to_end(&mut bytes)? > 0 {
+            deadline.check()?;
+        }
+        if bytes.len() as u64 > most {
+            return Err(large());
+        }
+        Ok(Some(bytes))
+    })
 }
 
 /// With `long` and without a limit this reads on to what a scorer takes at once.

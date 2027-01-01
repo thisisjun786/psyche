@@ -321,8 +321,12 @@ impl Driver {
                         }
                         self.interrupted_output(&mut stopped, sure).await?;
                     }
+                    let hold = self.keep_files(&mut stopped).await?;
                     let entries = self.complete_slots(stopped)?;
                     self.transition(Input::Gone { cut, sure }, entries).await?;
+                    if let Some(hold) = hold {
+                        hold.commit();
+                    }
                 }
                 Do::WakeLater { attempt } => {
                     self.wake = Some((Instant::now() + Duration::from_millis(self.delay), attempt));
@@ -500,6 +504,7 @@ impl Driver {
                 ActResult::Blocked
                 | ActResult::Completed(_)
                 | ActResult::Quoted { .. }
+                | ActResult::Attached { .. }
                 | ActResult::Failed(_) => {
                     return Ok(());
                 }

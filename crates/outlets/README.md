@@ -18,6 +18,14 @@ The [Harbor example](examples/harbor.rs) assembles a note and returns it at EOF.
 A product can supply its own work without changing an engine. Keep durable
 records and permission decisions in the core.
 
+## Speak and listen
+
+[`voice`](src/voice.rs) has two ports that any provider can stand behind.
+`SpeechToText` turns a recording into a `Transcript`, with speakers if asked.
+`TextToSpeech` turns words into an `AudioClip`. The host decides the voice, the
+manner and the moment. Spoken words are input and approve nothing.
+[`psys-model`](../model/README.md#voice) has adapters for three providers.
+
 ## Prepare requests and spend a budget
 
 The `requests` feature holds the rules that a runtime and a model gateway must
@@ -42,6 +50,8 @@ share, so that neither depends on the other. Engines do not need it.
 - [`image`](src/image.rs) describes pictures to make or edit, and the `Jobs`
   that keep an open request until its result is known. `Mask` states which side
   may change.
+- [`delayed`](src/delayed.rs) hands in work that a provider may finish hours later,
+  asks for it by its `Ticket`, cancels it and deletes it.
 - [`receipt`](src/receipt.rs) is what one embed, rerank, decision or image send
   leaves behind.
 - [`budget`](src/budget.rs) has the `Allowance` a sender asks before background

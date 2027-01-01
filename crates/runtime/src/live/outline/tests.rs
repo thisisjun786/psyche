@@ -47,6 +47,7 @@ async fn an_outline_that_fails_changes_nothing() {
         ActResult::Unknown,
         ActResult::Interrupted,
         ActResult::Quoted {
+            files: vec![],
             text: text.clone(),
             from: vec![],
         },

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+use psys_outlets::model::Diagnostic;
 use psys_types::{HttpFailure, ModelError};
 use serde_json::Value;
 use std::time::SystemTime;
@@ -18,6 +19,32 @@ pub(super) fn malformed() -> ModelError {
 
 // A gateway hint must not park the caller longer than one silence window.
 const MAX_RETRY_MS: u64 = 300_000;
+/// An account with too many requests in flight frees a place quickly.
+const CROWDED_MS: u64 = 2_000;
+
+/// Only the owner of the account can change this, so nothing asks again.
+const NO_CREDITS: &str = "This model service has no credits left. Add credits there, or choose another model. Psyche does not change the model by itself.";
+const LIMITED: &str = "The usage limit of this model service is reached. Choose another model, or wait. Psyche does not change the model by itself.";
+/// Between a fixed text and the time when the limit ends.
+const RESET: &str = " It ends: ";
+
+/// A long wait is a used up allowance, not a busy moment.
+pub(super) fn limited(after_ms: u64, now: psys_types::At) -> Option<ModelError> {
+    let until = now.0.saturating_add(after_ms);
+    (after_ms > MAX_RETRY_MS).then(|| ModelError::Fatal(format!("{LIMITED}{RESET}{until}")))
+}
+
+pub(super) fn service_diagnostic(reason: &str) -> Option<Diagnostic> {
+    let (text, resumes) = match reason.split_once(RESET) {
+        Some((text, time)) => (text, Some(psys_types::At(time.parse().ok()?))),
+        None => (reason, None),
+    };
+    let known = [NO_CREDITS, LIMITED].into_iter().find(|one| *one == text)?;
+    Some(Diagnostic {
+        text: known,
+        resumes,
+    })
+}
 
 /// What the server asked for, in milliseconds.
 fn retry_after(value: &str) -> Option<u64> {
@@ -50,7 +77,9 @@ pub(super) fn http_failure(status: u16, body: &Value, retry: Option<&str>) -> Ht
                 code,
                 "rate_limit_exceeded"
                     | "rate_limit_error"
+                    | "overloaded"
                     | "overloaded_error"
+                    | "concurrency_limit"
                     | "server_is_overloaded"
                     | "slow_down"
                     | "no_available_accounts"
@@ -85,6 +114,14 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
     let code = flat.or_else(|| error["code"].as_str()).unwrap_or(kind);
     let message = flat.map_or(&error["message"], |_| &body["message"]);
     let message = message.as_str().unwrap_or_default().to_ascii_lowercase();
+    if code == "insufficient_credits" {
+        return ModelError::Fatal(NO_CREDITS.into());
+    }
+    if code == "concurrency_limit" {
+        return ModelError::Later {
+            after_ms: retry.and_then(retry_delay).or(Some(CROWDED_MS)),
+        };
+    }
     // A gateway may wrap account failures in invalid_request_error or HTTP 503.
     // They must never spend a private worker's per-source refusal budget.
     if matches!(status, 401 | 403)
@@ -192,6 +229,7 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
             "rate_limit_exceeded"
                 | "rate_limit_error"
                 | "server_error"
+                | "overloaded"
                 | "overloaded_error"
                 | "api_error"
         )
@@ -226,6 +264,7 @@ mod tests {
             (529, Value::Null, true),
             (503, json!({"error":{"code":"server_is_overloaded"}}), true),
             (500, json!({"error":{"type":"overloaded_error"}}), true),
+            (503, json!({"error":{"code":"overloaded"}}), true),
             (503, Value::Null, false),
             (500, json!({"error":{"code":"server_error"}}), false),
             (504, Value::Null, false),
@@ -240,6 +279,34 @@ mod tests {
             };
             assert_eq!(failure, expected, "{body}");
         }
+    }
+
+    #[test]
+    fn no_credits_a_full_account_and_a_full_service_are_three_different_things() {
+        let of = |status, code: &str, retry| {
+            classify(
+                status,
+                &json!({"error":{"type":"api_error","code":code}}),
+                retry,
+            )
+        };
+        let wait = |after_ms| ModelError::Later { after_ms };
+        let spent = of(429, "insufficient_credits", Some("2"));
+        assert_eq!(spent, ModelError::Fatal(NO_CREDITS.into()));
+        assert_eq!(of(429, "concurrency_limit", None), wait(Some(CROWDED_MS)));
+        assert_eq!(of(429, "concurrency_limit", Some("5")), wait(Some(5000)));
+        assert_eq!(of(503, "overloaded", None), wait(None));
+        assert_eq!(service_diagnostic(NO_CREDITS).unwrap().resumes, None);
+
+        let now = psys_types::At(1000);
+        assert_eq!(limited(MAX_RETRY_MS, now), None);
+        let Some(ModelError::Fatal(why)) = limited(MAX_RETRY_MS + 1, now) else {
+            panic!("a limit");
+        };
+        let told = service_diagnostic(&why).unwrap();
+        assert_eq!(told.text, LIMITED);
+        assert_eq!(told.resumes, Some(psys_types::At(MAX_RETRY_MS + 1001)));
+        assert!(service_diagnostic("provider text").is_none());
     }
 
     #[test]

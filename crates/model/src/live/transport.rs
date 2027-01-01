@@ -24,7 +24,10 @@ use serde_json::Value;
 
 use super::{
     anthropic::Anthropic,
-    failure::{classify, http_failure, invalid_wire, later, malformed, unexplained},
+    failure::{
+        classify, http_failure, invalid_wire, later, limited, malformed, service_diagnostic,
+        unexplained,
+    },
     hub::{Hub, hub_diagnostic},
     responses::{Responses, responses_diagnostic},
     riya::{
@@ -235,6 +238,7 @@ impl Model for Gateway {
     fn diagnostic(&self, error: &ModelError) -> Option<Diagnostic> {
         match error {
             ModelError::Fatal(reason) => super::probe::diagnostic(reason)
+                .or_else(|| service_diagnostic(reason))
                 .or_else(|| hub_diagnostic(reason))
                 .or_else(|| subscription_diagnostic(reason)),
             error => responses_diagnostic(error).map(|text| Diagnostic {
@@ -399,6 +403,24 @@ impl Gateway {
             if let Some(riya) = &mut http.riya {
                 riya.stencil = true;
             }
+        }
+        Ok(gateway)
+    }
+
+    /// Chat Completions on CoralBricks. `rest` learns when the service is away.
+    pub(crate) fn open_coral(
+        connection: &Connection,
+        rest: crate::stencil::Rest,
+        affinity: String,
+        clock: Arc<dyn Clock>,
+        emit: impl Fn(Measurement) + Send + Sync + 'static,
+    ) -> Result<Self, ModelError> {
+        let mut gateway = Self::open_connection(connection, affinity, clock, emit)?;
+        if let Carrier::Http(http) = &mut gateway.carrier
+            && let Some(riya) = &mut http.riya
+        {
+            riya.effort_only = true;
+            riya.rest = Some(rest);
         }
         Ok(gateway)
     }
@@ -1035,7 +1057,17 @@ impl SendGuard<'_> {
         request: reqwest::RequestBuilder,
     ) -> Result<Response, ModelError> {
         self.usage.failure = None;
-        let mut response = interruptible(cancel, request.send(), &mut self.retry_reason).await?;
+        let sent = interruptible(cancel, request.send(), &mut self.retry_reason).await;
+        let rest = self.billing.as_ref().and_then(|b| b.route.rest.clone());
+        let mut response = match sent {
+            Ok(response) => response,
+            Err(error) => {
+                if let Some(rest) = rest.filter(|_| error != ModelError::Cancelled) {
+                    rest.after(None, None);
+                }
+                return Err(error);
+            }
+        };
         if response.status().is_success() {
             return Ok(response);
         }
@@ -1045,8 +1077,17 @@ impl SendGuard<'_> {
         // Even if the body breaks off, the status already arrived.
         self.usage.failure = Some(http_failure(status, &Value::Null, retry));
         let body = failed_body(cancel, &mut response, &mut self.retry_reason).await?;
-        self.usage.failure = Some(http_failure(status, &body, retry));
-        Err(self.provider_error(status, &body, retry))
+        let failure = http_failure(status, &body, retry);
+        self.usage.failure = Some(failure);
+        if let Some(rest) = rest {
+            crate::coralbricks::pause(&rest, status, &body);
+        }
+        let error = self.provider_error(status, &body, retry);
+        // Waiting hours for an allowance is the person's choice, not a retry.
+        let stencil = self.billing.as_ref().is_some_and(|b| b.route.stencil);
+        let wait = failure.retry_after_ms.filter(|_| stencil && status == 429);
+        let limit = wait.and_then(|wait| limited(wait, self.recorder.clock.now()));
+        Err(limit.unwrap_or(error))
     }
 
     fn provider_error(&mut self, status: u16, body: &Value, retry: Option<&str>) -> ModelError {

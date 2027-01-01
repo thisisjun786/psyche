@@ -18,6 +18,7 @@ impl Index {
         if doc.vector.is_empty() {
             self.missing.insert(doc.item.clone());
         }
+        self.missing_shadow.insert(doc.item.clone());
         let slot = self.docs.len();
         let text = match &doc.body {
             Body::Claim(c) => &c.text,
@@ -56,6 +57,7 @@ impl Index {
                     body: Body::Line(line.clone()),
                     vector: vector.clone(),
                     norm: norm(vector),
+                    shadow: None,
                 });
             }
         }
@@ -121,6 +123,7 @@ impl Index {
                 body: Body::Claim(Box::new(claim)),
                 vector: vector.clone(),
                 norm: norm(vector),
+                shadow: None,
             });
         }
         for (seq, verdict) in &batch.verdicts {
@@ -244,6 +247,7 @@ impl Index {
             let item = seq.map_or_else(|| Item::Said(source.clone()), Item::Claim);
             if let Some(slot) = self.slots.remove(&item) {
                 self.missing.remove(&item);
+                self.missing_shadow.remove(&item);
                 self.docs[slot] = None;
             }
             for child in self.dependents.remove(&source).into_iter().flatten() {

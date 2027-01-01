@@ -34,6 +34,7 @@ pub(crate) fn drop_quote(event: &mut Entry, gone: impl Fn(&SourceRef) -> bool) {
         view,
         from,
         gaps,
+        repeats,
         files,
         ..
     }
@@ -42,6 +43,7 @@ pub(crate) fn drop_quote(event: &mut Entry, gone: impl Fn(&SourceRef) -> bool) {
         view,
         from,
         gaps,
+        repeats,
         files,
         ..
     } = event
@@ -49,6 +51,7 @@ pub(crate) fn drop_quote(event: &mut Entry, gone: impl Fn(&SourceRef) -> bool) {
         *text = WITHDRAWN.into();
         *view = 0..text.len();
         gaps.clear();
+        repeats.clear();
         files.clear();
         from.retain(gone);
     }
@@ -615,19 +618,29 @@ impl Copies {
                 self.redact_reply(&mut c.result);
             }
             Entry::ToolResult {
-                text, view, gaps, ..
+                text,
+                view,
+                gaps,
+                repeats,
+                ..
             }
             | Entry::LateTool {
-                text, view, gaps, ..
+                text,
+                view,
+                gaps,
+                repeats,
+                ..
             } => {
                 let spans = self.result_spans(text);
                 if !spans.is_empty() {
-                    for range in std::iter::once(&mut *view).chain(gaps.iter_mut()) {
+                    let repeated = repeats.iter_mut().map(|repeat| &mut repeat.range);
+                    let ranges = std::iter::once(&mut *view).chain(gaps.iter_mut());
+                    for range in ranges.chain(repeated) {
                         Self::remap(range, &spans);
                     }
                     cover(text, &spans);
                     // A gap inside a removed span is empty now.
-                    output::fit_gaps(text, view, gaps);
+                    output::fit_repeats(text, view, gaps, repeats);
                 }
             }
             Entry::Shortened(s) => {

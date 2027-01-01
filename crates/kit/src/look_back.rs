@@ -15,6 +15,7 @@ use crate::evidence;
 use psys_outlets::{
     BoxFuture,
     media::{Absent, describe, placeholder},
+    receipt::{Saving, Savings},
     replay,
 };
 use psys_runtime::ChildHands;
@@ -88,6 +89,17 @@ pub fn tool() -> Tool {
 /// Serve [`LOOK_BACK`] beside the session's other tools.
 #[must_use]
 pub fn wrap(tools: Arc<dyn Tools>, sessions: Sessions, key: SessionKey) -> Arc<dyn Tools> {
+    counted(tools, sessions, key, None)
+}
+
+/// The same with a report of every tool result that the model reads again.
+#[must_use]
+pub fn counted(
+    tools: Arc<dyn Tools>,
+    sessions: Sessions,
+    key: SessionKey,
+    savings: Option<Savings>,
+) -> Arc<dyn Tools> {
     crate::actions::answered_in(tools, LOOK_BACK, move |session, call| {
         // A product can hand the same tools to another session by mistake.
         if *session != key {
@@ -102,15 +114,42 @@ pub fn wrap(tools: Arc<dyn Tools>, sessions: Sessions, key: SessionKey) -> Arc<d
         let Ok(entries) = sessions.current(&key) else {
             return ActResult::Failed("The record of this session cannot be read now.".into());
         };
+        let result_read = (asked.seq).filter(|seq| {
+            let of = |item: &Item| item.seq == *seq;
+            let kind = entries
+                .items
+                .iter()
+                .find(|item| of(item))
+                .map(|item| &item.event);
+            matches!(
+                kind,
+                Some(Entry::ToolResult { .. } | Entry::LateTool { .. })
+            )
+        });
         let result = answer(entries, &key, asked).unwrap_or_else(ActResult::Failed);
+        if let (Some(savings), Some(_), ActResult::Quoted { text, .. }) =
+            (&savings, result_read, &result)
+        {
+            savings(Saving::LookBack {
+                bytes: text.len() as u64,
+            });
+        }
         attached(result, |file| sessions.holds(&key, file))
     })
 }
 
 /// Serve [`LOOK_BACK`] to each child as well, for its own journal alone.
 #[must_use]
-pub fn children(bind: Arc<ChildHands>, sessions: Sessions) -> Arc<ChildHands> {
-    Arc::new(move |key, grant| Ok(wrap(bind(key, grant)?, sessions.clone(), key.clone())))
+pub fn children(
+    bind: Arc<ChildHands>,
+    sessions: Sessions,
+    savings: Option<Savings>,
+) -> Arc<ChildHands> {
+    Arc::new(move |key, grant| {
+        let tools = bind(key, grant)?;
+        let (sessions, savings) = (sessions.clone(), savings.clone());
+        Ok(counted(tools, sessions, key.clone(), savings))
+    })
 }
 
 /// Serve [`LOOK_BACK`] in a product without any other tools.

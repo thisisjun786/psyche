@@ -97,7 +97,7 @@ async fn folded(
     call: (&str, &str),
     text: &str,
 ) -> Vec<Range<usize>> {
-    let gaps = fold(scorer, call, text, &focus(), &Cancel::default()).await;
+    let gaps = fold(scorer, call, text, &[], &focus(), &Cancel::default()).await;
     gaps.unwrap_or_default()
 }
 
@@ -302,14 +302,14 @@ async fn a_file_is_scored_only_for_a_reader_who_said_what_it_is_about() {
             .await
             .is_empty()
     );
-    assert_eq!(ordinary(args, &text[..SHORT - 1]), None);
+    assert_eq!(ordinary(("read", args), &text[..SHORT - 1]), None);
     for args in [r#"{"path":"app.log"}"#, r#"{"path":"app.log","about":" "}"#] {
         assert!(
             folded(Some(&scorer), ("read", args), &text)
                 .await
                 .is_empty()
         );
-        assert_eq!(ordinary(args, &text), None);
+        assert_eq!(ordinary(("read", args), &text), None);
     }
     assert_eq!(scorer.count(), 1);
 
@@ -317,18 +317,18 @@ async fn a_file_is_scored_only_for_a_reader_who_said_what_it_is_about() {
     let long = text.repeat(3);
     assert!(long.len() > psys_types::output::VIEW && long.len() < MOST);
     for scorer in [None, Some(&Scorer::new(|_| None) as &dyn Relevance)] {
-        let gaps = fold(scorer, call, &long, &focus(), &Cancel::default()).await;
+        let gaps = fold(scorer, call, &long, &[], &focus(), &Cancel::default()).await;
         assert_eq!(gaps, None);
     }
-    let page = ordinary(args, &long).unwrap();
+    let page = ordinary(("read", args), &long).unwrap();
     let (kept, next) = page.split_at(page.rfind('\n').unwrap() + 1);
     assert!(long.starts_with(kept) && kept.lines().count() == 2000);
     assert_eq!(next, "[next offset: 2001]");
     // That page is what a worker without a scorer sends, so it stays.
-    assert_eq!(ordinary(args, &page), None);
+    assert_eq!(ordinary(("read", args), &page), None);
     let limited = r#"{"path":"app.log","about":"the port","offset":9,"limit":1000}"#;
     assert!(
-        ordinary(limited, &long)
+        ordinary(("read", limited), &long)
             .unwrap()
             .ends_with("[next offset: 1009]")
     );
@@ -518,22 +518,276 @@ async fn a_page_about_something_falls_back_to_the_ordinary_one() {
     assert!(short.len() < SHORT && wide.len() > MOST);
     for text in [&short, &wide] {
         let silent = Scorer::new(|_| None);
-        let none = fold(Some(&silent), call, text, &focus(), &Cancel::default()).await;
+        let none = fold(Some(&silent), call, text, &[], &focus(), &Cancel::default()).await;
         assert_eq!(none, None);
     }
-    let page = ordinary(args, &short).unwrap();
+    let page = ordinary(("read", args), &short).unwrap();
     assert_eq!(
         page,
         format!("{}[next offset: 2001]", "x\n".repeat(DEFAULT_LIMIT))
     );
-    assert_eq!(ordinary(args, &wide), None);
+    assert_eq!(ordinary(("read", args), &wide), None);
 
     // With scores the far end of a wide page still says where to go on.
     let scorer = Scorer::new(|count| Some((0..count).map(|n| (n % 50) as f32 / 50.0).collect()));
-    let gaps = fold(Some(&scorer), call, &wide, &focus(), &Cancel::default()).await;
+    let gaps = fold(
+        Some(&scorer),
+        call,
+        &wide,
+        &[],
+        &focus(),
+        &Cancel::default(),
+    )
+    .await;
     let gaps = gaps.unwrap();
     assert!(valid_gaps(&wide, &(0..wide.len()), &gaps));
     let last = gaps.last().unwrap();
     assert_eq!(&wide[last.end..], "[next offset: 2001]");
     assert_eq!(scorer.count(), 1);
+}
+
+/// A page with one answer, as a worker that reads further returns it.
+fn guide() -> String {
+    let mut text = String::from("Guide\nby someone\n\n");
+    for chapter in 0..60 {
+        text += &format!("## Chapter {chapter}\n\n");
+        for line in 0..30 {
+            text += &format!("Ordinary words of chapter {chapter}, line {line}, 그리고 더.\n");
+        }
+        if chapter == 27 {
+            text += "The needle is in the third drawer.\n";
+        }
+    }
+    text + "\nThe end\n[More text. Next offset: 9000]\n"
+}
+
+#[tokio::test]
+async fn a_long_page_keeps_its_text_and_shows_what_was_asked() {
+    let text = guide();
+    let args = r#"{"url":"https://docs.example/guide?token=private#part","offset":11,"about":"Where is the needle?"}"#;
+    let call = ("web_fetch", args);
+    let scorer = Needle(Mutex::default());
+    let gaps = folded(Some(&scorer), call, &text).await;
+    check(&text, &gaps, false);
+    let short = output::without(&text, &gaps, |_| "…".into());
+    assert!(short.len() * 4 < text.len());
+    for kept in [
+        "Guide\nby someone",
+        "## Chapter 27",
+        "third drawer",
+        "The end\n[More text. Next offset: 9000]\n",
+    ] {
+        assert!(short.contains(kept), "{kept}");
+    }
+    let asked = scorer.0.lock().unwrap().clone();
+    let [request] = &asked[..] else {
+        panic!("one request")
+    };
+    // The address can hold a secret, and the page needs no word of the work.
+    assert_eq!(request.source, "https://docs.example/guide");
+    let only = Focus {
+        intent: "Where is the needle?".into(),
+        ..Focus::default()
+    };
+    assert_eq!(request.focus, only);
+    assert!(request.probe.contains("Where is the needle?"));
+
+    // Without scores it is the page that any other call gets.
+    let silent = Scorer::new(|_| None);
+    let none = fold(
+        Some(&silent),
+        call,
+        &text,
+        &[],
+        &focus(),
+        &Cancel::default(),
+    )
+    .await;
+    assert_eq!(none, None);
+    let page = ordinary(call, &text).unwrap();
+    let (body, rest) = excerpt::ended(&text);
+    assert_eq!(page, excerpt::page(body, 11, rest));
+    assert!(page.len() <= excerpt::PAGE + excerpt::ENDING);
+    assert!(body.starts_with(excerpt::ended(&page).0));
+    assert_eq!(ordinary(call, &page), None);
+    // A page that nobody asked about is not scored.
+    let plain = ("web_fetch", r#"{"url":"https://docs.example/guide"}"#);
+    assert!(folded(Some(&silent), plain, &text).await.is_empty());
+    assert_eq!(silent.count(), 1);
+}
+
+/// Likes the lines with a needle.
+struct Needle(Mutex<Vec<RelevanceRequest>>);
+impl Relevance for Needle {
+    fn name(&self) -> &str {
+        "needle"
+    }
+    fn score<'a>(
+        &'a self,
+        request: &'a RelevanceRequest,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Option<Vec<f32>>> {
+        self.0.lock().unwrap().push(request.clone());
+        let score = |item: &String| if item.contains("needle") { 0.9 } else { 0.1 };
+        Box::pin(async move { Some(request.items.iter().map(score).collect()) })
+    }
+}
+
+#[tokio::test]
+async fn the_purpose_of_a_call_leads_its_scores() {
+    let text = "a line of some file\n".repeat(1000) + "the needle\n" + &"more\n".repeat(900);
+    for (call, wanted) in [
+        (
+            ("shell", r#"{"command":"cat a","about":"the needle"}"#),
+            true,
+        ),
+        (
+            ("shell", r#"{"command":"git diff","about":"the needle"}"#),
+            true,
+        ),
+        (("grep", r#"{"pattern":"e","about":"the needle"}"#), true),
+        (
+            (
+                "call_tool",
+                r#"{"name":"a__b","arguments":{},"about":"the needle"}"#,
+            ),
+            true,
+        ),
+        // The words of another tool can mean anything.
+        (("a__b", r#"{"about":"the needle"}"#), false),
+    ] {
+        let scorer = Needle(Mutex::default());
+        let gaps = folded(Some(&scorer), call, &text).await;
+        check(&text, &gaps, false);
+        assert!(output::without(&text, &gaps, |_| String::new()).contains("the needle"));
+        let asked = scorer.0.lock().unwrap();
+        let request = &asked[0];
+        assert_eq!(request.probe.contains("the needle"), wanted, "{call:?}");
+        assert_eq!(request.focus.intent == "the needle", wanted);
+        assert_eq!(request.focus.task, focus().task);
+    }
+    // A file that nobody asked about stays whole.
+    let scorer = Needle(Mutex::default());
+    let call = ("shell", r#"{"command":"cat a"}"#);
+    assert!(folded(Some(&scorer), call, &text).await.is_empty());
+    assert!(scorer.0.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn no_scorer_gets_a_line_that_the_model_still_has() {
+    let old: String = (0..600).map(|n| format!("old line {n}\n")).collect();
+    let new: String = (0..900).map(|n| format!("new line {n}\n")).collect();
+    let text = format!("{old}{new}");
+    #[expect(clippy::single_range_in_vec_init, reason = "one visible part")]
+    let parts = [0..old.len()];
+    let seen = [repeat::Seen {
+        seq: 4,
+        text: &old,
+        parts: &parts,
+    }];
+    let found = repeats(GREP, &text, &seen, &focus());
+    let [only] = &found[..] else {
+        panic!("{found:?}")
+    };
+    let scorer = Scorer::new(|count| Some((0..count).map(|at| at as f32 / count as f32).collect()));
+    let cancel = Cancel::default();
+    let gaps = fold(Some(&scorer), GREP, &text, &found, &focus(), &cancel).await;
+    let gaps = gaps.unwrap();
+    assert!(!gaps.is_empty());
+    let asked = scorer.asked.lock().unwrap();
+    let old_lines = (asked[0].items.iter()).filter(|item| item.starts_with("old"));
+    assert!(old_lines.count() <= 5);
+    let mut all = gaps;
+    all.push(only.range.clone());
+    all.sort_by_key(|gap| gap.start);
+    assert!(valid_gaps(&text, &(0..text.len()), &all), "{all:?}");
+    // Whoever asks for something gets the lines themselves.
+    let about = ("read", r#"{"path":"a","about":"line 5"}"#);
+    assert!(repeats(about, &text, &seen, &focus()).is_empty());
+    // So does a call of a server's tool, once the runtime knows the word is ours.
+    let offered = ("a__b", r#"{"about":"line 5"}"#);
+    assert_eq!(repeats(offered, &text, &seen, &focus()).len(), 1);
+    let ours = Focus {
+        intent: "line 5".into(),
+        ..focus()
+    };
+    assert!(repeats(offered, &text, &seen, &ours).is_empty());
+    let asked = question(offered, &ours, vec![]);
+    assert!(asked.probe.contains("The reader wants to know: line 5"));
+}
+
+#[test]
+fn only_what_a_scorer_may_see_is_quoted_beside_a_summary() {
+    let log = "building\nerror: no such crate\n\nroutine\n";
+    let quoted = |tool: &str, args: &str, failed, text: &str| {
+        let parts = evidence((tool, args), failed, text);
+        parts
+            .into_iter()
+            .map(|part| text[part].to_owned())
+            .collect::<String>()
+    };
+    let build = r#"{"command":"cargo build"}"#;
+    assert!(quoted("shell", build, true, log).contains("no such crate"));
+    assert!(quoted("shell", build, false, log).contains("no such crate"));
+    // The end of a failure without a known form still says something.
+    let end = quoted("a__b", "{}", true, "one\ntwo\nthe dock is closed\n");
+    assert!(end.ends_with("the dock is closed\n"));
+    // The words of a file go nowhere unasked, and a change is no failure.
+    for (tool, args) in [
+        ("read", r#"{"path":"a"}"#),
+        ("edit", r#"{"path":"a"}"#),
+        ("shell", r#"{"command":"cat a"}"#),
+        ("shell", r#"{"command":"git diff"}"#),
+    ] {
+        assert_eq!(quoted(tool, args, true, log), "", "{tool} {args}");
+    }
+    assert_eq!(quoted("grep", r#"{"pattern":"error"}"#, false, log), "");
+}
+
+#[tokio::test]
+async fn files_come_by_how_well_they_fit_a_description() {
+    let about = "where uploads are retried";
+    assert_eq!(stems(about), ["retr", "uplo"].map(String::from));
+    let found: Vec<_> = (0..60)
+        .map(|n| match n {
+            40 => (
+                0,
+                format!("src/{n}.rs"),
+                "Sends a file again, needle".to_owned(),
+            ),
+            _ => (0, format!("src/{n}.rs"), format!("File {n}")),
+        })
+        .collect();
+    let found: Vec<_> = (found.iter())
+        .map(|(fit, path, opening)| (*fit, path.as_str(), opening.clone()))
+        .collect();
+    let notices = ["[Skipped 1 directory]"];
+    let args = format!(r#"{{"about":"{about}"}}"#);
+    let listed = candidates(&found, &notices, true);
+    let order = async |scorer: Option<&dyn Relevance>, text: &str| {
+        files(scorer, &args, text, &focus(), &Cancel::default()).await
+    };
+    let scorer = Needle(Mutex::default());
+    let (list, gaps) = order(Some(&scorer), &listed).await.unwrap();
+    assert!(list.starts_with(&format!("{DESCRIBED}src/40.rs\nsrc/0.rs\n")));
+    assert!(list.ends_with("[Skipped 1 directory]\n") && !list.contains("needle"));
+    assert_eq!(list.lines().count(), 62);
+    assert!(valid_gaps(&list, &(0..list.len()), &gaps));
+    let asked = scorer.0.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].items[40], "src/40.rs: Sends a file again, needle");
+    assert!(asked[0].probe.contains(about) && asked[0].focus.intent == about);
+
+    // Without a scorer or its answer the order of the worker stays.
+    let silent = Scorer::new(|_| None);
+    for scorer in [None, Some(&silent as &dyn Relevance)] {
+        let (list, _) = order(scorer, &listed).await.unwrap();
+        assert!(list.starts_with(&format!("{DESCRIBED}src/0.rs\nsrc/1.rs\n")));
+    }
+    // A list without openings is for the model as it is.
+    assert!(
+        order(None, &candidates(&found, &notices, false))
+            .await
+            .is_none()
+    );
 }

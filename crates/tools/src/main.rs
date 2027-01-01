@@ -30,6 +30,12 @@ fn or_else(text: String, empty: &str) -> String {
     if text.is_empty() { empty.into() } else { text }
 }
 
+/// Whether the host chooses what to show from more than an ordinary result.
+/// Without a scorer, or a word about what is wanted, it gets the ordinary one.
+fn long(about: Option<&str>) -> bool {
+    about.is_some_and(|about| !about.trim().is_empty()) && std::env::var_os(excerpt::LONG).is_some()
+}
+
 fn execute(action: Action, reach: Reach, lock: Option<&File>) -> Result<(String, bool), String> {
     let text = match action {
         Action::Read {
@@ -45,10 +51,7 @@ fn execute(action: Action, reach: Reach, lock: Option<&File>) -> Result<(String,
                     .map_err(|e| format!("cannot return the file: {e}"))?;
                 return Ok((String::new(), true));
             }
-            // Without a scorer the host gets the ordinary page.
-            let long = about.is_some_and(|about| !about.trim().is_empty())
-                && std::env::var_os(excerpt::LONG).is_some();
-            files::read_output(&path, offset, limit, long, reach)?
+            files::read_output(&path, offset, limit, long(about.as_deref()), reach)?
         }
         Action::Write { path, content } => files::write_file(&path, &content, reach)?,
         Action::Edit { path, edits } => {
@@ -58,11 +61,21 @@ fn execute(action: Action, reach: Reach, lock: Option<&File>) -> Result<(String,
                 .collect::<Vec<_>>();
             files::edit_file(&path, &replacements, reach)?
         }
-        Action::Find { path, pattern } => or_else(
-            files::search_output(&path, &pattern, true, reach)?,
+        Action::Find {
+            path,
+            pattern,
+            about,
+        } => or_else(
+            match (pattern, about.filter(|about| !about.trim().is_empty())) {
+                (Some(pattern), None) => files::search_output(&path, &pattern, true, reach)?,
+                (pattern, about) => {
+                    let (pattern, long) = (pattern.as_deref(), long(about.as_deref()));
+                    files::described(&path, pattern, &about.unwrap_or_default(), long, reach)?
+                }
+            },
             "No matching paths.",
         ),
-        Action::Grep { path, pattern } => or_else(
+        Action::Grep { path, pattern, .. } => or_else(
             files::search_output(&path, &pattern, false, reach)?,
             "No matching lines.",
         ),
@@ -72,17 +85,8 @@ fn execute(action: Action, reach: Reach, lock: Option<&File>) -> Result<(String,
             background,
             ..
         } => return supervise(&command, background, lock),
-        Action::WebFetch { url, offset, .. } => {
-            // Only a host that cuts the page itself asks for a long one.
-            let long = std::env::var_os(excerpt::LONG).is_some();
-            let found = web::fetch(&url, offset, long).map(|(text, rest)| {
-                if let Some(rest) = rest {
-                    // Without the note the host returns the text as it is.
-                    let _ = io::stderr().write_all(excerpt::note(rest).as_bytes());
-                }
-                text
-            });
-            return Ok(looked_up(found));
+        Action::WebFetch { url, offset, about } => {
+            return Ok(looked_up(web::fetch(&url, offset, long(about.as_deref()))));
         }
         Action::WebSearch { query } => {
             let setting = |name| std::env::var(name).ok();

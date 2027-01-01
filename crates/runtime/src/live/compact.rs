@@ -105,7 +105,13 @@ impl Driver {
                 room = crate::compact::keep_excerpts(summary, notes, &items, room);
             }
             if let Some(scored) = scored {
-                let notes = scored.notes(&items, summary.cut, room, &source);
+                let notes = scored.notes(
+                    &items,
+                    summary.cut,
+                    room,
+                    &source,
+                    self.app.parts.outline.as_deref(),
+                );
                 crate::compact::keep_excerpts(summary, notes, &items, room);
             }
         }
@@ -241,7 +247,7 @@ fn reduce(
     if compacted || !new_work(items) {
         return Ok(None);
     }
-    let costs = Costs::new(items);
+    let costs = Costs::apart(items);
     // The newest group always survives a cut. That has to be what the person
     // just said, so the list of running children after it does not count here.
     let words = items

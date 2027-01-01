@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::{
     catalog::{self, Access, Action},
-    excerpt::{self, Reader},
+    excerpt,
     kept::Kept,
     outbound::Outbound,
     process::{Process, Start},
@@ -16,7 +16,7 @@ use psys_session_journal::{
         Tools,
     },
 };
-use psys_types::{ActResult, Call, Kind, SessionKey};
+use psys_types::{ActResult, Kind, SessionKey};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::{
@@ -91,32 +91,13 @@ impl Hands {
         self
     }
 
-    /// Let a `web_fetch` that says what it is about return only the lines that
-    /// matter for that. The scorer runs here, so no worker learns its key.
-    /// Whenever it has no scores, the page is read in order. A `read` that says
-    /// what it is about then reads further, for an outline that has this scorer too.
+    /// Let a `read`, `web_fetch` or `find` that says what it is about return more
+    /// than usual, for an outline that has this scorer too. The outline leaves
+    /// out what does not matter, and the record keeps all of it. Without scores
+    /// it shows what the same call returns without that.
     pub fn with_relevance(mut self, relevance: Option<Arc<dyn Relevance>>) -> Self {
         self.relevance = relevance;
         self
-    }
-
-    /// The reader of a call that asks for a part of a page.
-    fn reader(&self, call: &Call) -> Option<Reader> {
-        let scorer = self
-            .relevance
-            .clone()
-            .filter(|_| call.tool == "web_fetch")?;
-        let Ok(Action::WebFetch { url, offset, about }) = catalog::parse(&call.tool, &call.args)
-        else {
-            return None;
-        };
-        Some(Reader {
-            scorer,
-            runtime: tokio::runtime::Handle::try_current().ok()?,
-            url,
-            offset,
-            about: about.filter(|about| !about.trim().is_empty())?,
-        })
     }
 
     /// Keep these paths out of reach of every tool in any access mode. A shell
@@ -321,12 +302,12 @@ impl Tools for Hands {
             let own = self.search.as_deref().map(|url| [(crate::SEARCH_URL, url)]);
             let cloud = self.stencil.as_ref().filter(|_| own.is_none());
             let settings = cloud.and_then(StencilSearch::settings);
-            let reader = self.reader(call);
             let search = match (&own, &settings) {
-                // Only an outline can choose the lines of a file. A program, or
-                // a session without `look_back`, has none and gets one page.
-                _ if reader.is_some()
-                    || call.tool == "read" && begun.outlined() && self.relevance.is_some() =>
+                // Only an outline can choose what to show. A program, or a
+                // session without `look_back`, has none and gets one page.
+                _ if matches!(&*call.tool, "find" | "read" | "web_fetch")
+                    && begun.outlined()
+                    && self.relevance.is_some() =>
                 {
                     &[(excerpt::LONG, "1")]
                 }
@@ -393,13 +374,7 @@ impl Tools for Hands {
                     if let (Some(cloud), Ok(text)) = (cloud, &mut ended) {
                         cloud.hear(text, process.raw_len);
                     }
-                    let mut raw_len = process.raw_len;
-                    if let (Some(reader), Ok(text)) = (reader, &mut ended)
-                        && !process.interrupted
-                    {
-                        reader.cut(text, raw_len, &cancel);
-                        raw_len = raw_len.min(text.len());
-                    }
+                    let raw_len = process.raw_len;
                     let result = match ended {
                         Ok(_) if process.interrupted => ActResult::Stopped {
                             gone: true,

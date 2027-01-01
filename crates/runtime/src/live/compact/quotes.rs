@@ -6,9 +6,15 @@
 //! Every quotation names the lines it comes from, so a withdrawal takes it out
 //! of the conversation with them (decision 0001).
 use super::*;
+use crate::live::outline::Outline;
 use psys_outlets::{Relevance, RelevanceRequest, relevance::scored};
-use psys_types::{Cancel, Note, Seen};
-use std::{collections::HashMap, ops::Range, sync::Arc, time::Duration};
+use psys_types::{Cancel, ChildHow, How, Note, RunId, Seen};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{task::JoinHandle, time::Instant};
 
 /// Text that is scored at once, the newest first.
@@ -23,11 +29,32 @@ const WAIT: Duration = Duration::from_secs(5);
 /// every turn that still mattered, and each later request carries them again.
 const ROOM: usize = 8_000;
 /// It names what a summary tends to blur. The service puts each turn behind it.
-const PROBE: &str =
-    "The turn that states a rule, a decision or unfinished work that still holds is: `";
+const PROBE: &str = "The turn or result that states a rule, a decision, a failure or unfinished work that still holds is: `";
 /// How much the meaning counts, and how much the age.
 const MEANING: f32 = 0.82;
 const RECENCY: f32 = 0.18;
+
+/// The part of both limits that results of tools and children may take. What
+/// the person and the model said is worth more, and logs are long.
+const RESULTS: usize = 4;
+/// Passages of one result.
+const EACH: usize = 3;
+
+/// Whose words a passage repeats.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Speaker {
+    Person,
+    Model,
+    /// By its name.
+    Tool(String),
+    Child,
+}
+
+impl Speaker {
+    fn reports(&self) -> bool {
+        matches!(self, Self::Tool(_) | Self::Child)
+    }
+}
 
 /// One passage of the conversation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,7 +63,7 @@ struct Turn {
     seq: u64,
     block: usize,
     range: Range<usize>,
-    role: Role,
+    speaker: Speaker,
     text: String,
     /// Everything that went into it.
     from: Vec<SourceRef>,
@@ -106,8 +133,9 @@ impl Scored {
         cut: u64,
         chars: usize,
         source: &dyn Fn(&Item, usize) -> SourceRef,
+        outline: Option<&dyn Outline>,
     ) -> Vec<Note> {
-        let still: HashMap<_, _> = turns(items, cut, source)
+        let still: HashMap<_, _> = turns(items, cut, source, outline)
             .into_iter()
             .map(|turn| ((turn.seq, turn.block, turn.range.start), turn))
             .collect();
@@ -123,11 +151,16 @@ impl Scored {
             .collect();
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
         let mut left = chars.min(ROOM);
+        let mut results = left / RESULTS;
         let mut kept: Vec<_> = ranked
             .into_iter()
             .filter_map(|(_, turn)| {
                 let note = quotation(&turn);
-                left = left.checked_sub(note.text.chars().count())?;
+                let size = note.text.chars().count();
+                if turn.speaker.reports() {
+                    results = results.checked_sub(size)?;
+                }
+                left = left.checked_sub(size)?;
                 Some(((turn.seq, turn.block, turn.range.start), note))
             })
             .collect();
@@ -137,20 +170,28 @@ impl Scored {
 }
 
 fn quotation(turn: &Turn) -> Note {
-    let who = match turn.role {
-        Role::User => "The person wrote earlier, word for word:",
-        Role::Assistant => "You wrote earlier, word for word:",
+    let who = match &turn.speaker {
+        Speaker::Person => "The person wrote",
+        Speaker::Model => "You wrote",
+        Speaker::Tool(name) => &format!("The {name} tool printed"),
+        Speaker::Child => "A child session reported",
     };
     Note {
-        text: format!("{who}\n{}", turn.text),
+        text: format!("{who} earlier, word for word:\n{}", turn.text),
         from: turn.from.clone(),
         seen: Seen::ModelOnly,
     }
 }
 
-/// What the person and the model wrote up to `cut`, the oldest first. Withdrawn
+/// What the person and the model wrote up to `cut`, what tools said about a
+/// failure or a test, and what children reported, the oldest first. Withdrawn
 /// words are already gone from `items`.
-fn turns(items: &[Item], cut: u64, source: &dyn Fn(&Item, usize) -> SourceRef) -> Vec<Turn> {
+fn turns(
+    items: &[Item],
+    cut: u64,
+    source: &dyn Fn(&Item, usize) -> SourceRef,
+    outline: Option<&dyn Outline>,
+) -> Vec<Turn> {
     let words: HashMap<_, _> = items
         .iter()
         .filter_map(|item| match &item.event {
@@ -169,6 +210,7 @@ fn turns(items: &[Item], cut: u64, source: &dyn Fn(&Item, usize) -> SourceRef) -
     // An answer can repeat what its turn has shown the model.
     let mut read: BTreeSet<SourceRef> = BTreeSet::new();
     let mut answered = false;
+    let mut calls: HashMap<(RunId, &str), (&str, &str)> = HashMap::new();
     for item in items.iter().take_while(|item| item.seq <= cut) {
         match &item.event {
             Entry::Placed(id) => {
@@ -181,39 +223,132 @@ fn turns(items: &[Item], cut: u64, source: &dyn Fn(&Item, usize) -> SourceRef) -
                 let from = source(item, 0);
                 read.insert(from.clone());
                 if !gone.contains(&from) {
-                    passages((item.seq, 0), Role::User, text, &[from], &mut turns);
+                    passages((item.seq, 0), &Speaker::Person, text, &[from], &mut turns);
                 }
             }
             Entry::Note(_, note) => read.extend(note.from.iter().cloned()),
-            Entry::ToolResult { from, .. } | Entry::LateTool { from, .. } => {
+            Entry::ToolResult {
+                id,
+                text,
+                how,
+                from,
+                ..
+            }
+            | Entry::LateTool {
+                id,
+                text,
+                how,
+                from,
+                ..
+            } => {
                 read.extend(from.iter().cloned());
+                let failed = *how == How::Failed;
+                // A quotation of the record is no news.
+                if let Some(&(tool, args)) = calls.get(&(item.run, &**id))
+                    && let Some(outline) = outline
+                    && from.is_empty()
+                    && (failed || *how == How::Done)
+                {
+                    let mut parts = outline.evidence((tool, args), failed, text);
+                    parts.truncate(EACH);
+                    parts.sort_by_key(|part| part.start);
+                    let from = sources(source(item, 0), &read);
+                    if !from.iter().any(|source| gone.contains(source)) {
+                        for part in parts {
+                            report(
+                                (item.seq, part),
+                                Speaker::Tool(tool.into()),
+                                text,
+                                &from,
+                                &mut turns,
+                            );
+                        }
+                    }
+                }
+            }
+            Entry::ChildSettled(end) if end.how == ChildHow::Done => {
+                let from = sources(source(item, 0), &read);
+                if !from.iter().any(|source| gone.contains(source)) {
+                    let mut parts = Vec::new();
+                    passages(
+                        (item.seq, 0),
+                        &Speaker::Child,
+                        &end.result,
+                        &from,
+                        &mut parts,
+                    );
+                    // A report starts with its conclusion and ends with what is open.
+                    if parts.len() > EACH {
+                        parts.drain(EACH - 1..parts.len() - 1);
+                    }
+                    turns.extend(parts);
+                }
             }
             Entry::Answer { answer, .. }
                 if matches!(answer.end, Some(Stop::Done | Stop::Calls)) =>
             {
                 answered |= answer.end == Some(Stop::Done);
+                calls.extend(answer.blocks.iter().filter_map(|block| match block {
+                    Block::Call { id, tool, args, .. } => {
+                        Some(((item.run, &**id), (&**tool, &*args.0)))
+                    }
+                    _ => None,
+                }));
                 // Count as a withdrawal does, which never sees hidden thinking.
                 let mut answer = answer.clone();
                 psys_session_journal::visible(&mut answer);
                 for (block, part) in answer.blocks.iter().enumerate() {
                     let Block::Text(text) = part else { continue };
-                    let mut from = vec![source(item, block)];
-                    from.extend(read.iter().cloned());
+                    let from = sources(source(item, block), &read);
                     if !from.iter().any(|source| gone.contains(source)) {
-                        passages((item.seq, block), Role::Assistant, text, &from, &mut turns);
+                        passages((item.seq, block), &Speaker::Model, text, &from, &mut turns);
                     }
                 }
             }
             _ => {}
         }
     }
+    // A failure that came again counts once, where it was last.
+    let mut known = HashSet::new();
+    let mut at = turns.len();
+    while at > 0 {
+        at -= 1;
+        let turn: &Turn = &turns[at];
+        if turn.speaker.reports() && !known.insert(turn.text.clone()) {
+            turns.remove(at);
+        }
+    }
     turns
+}
+
+/// A line and everything that its turn had read before.
+fn sources(own: SourceRef, read: &BTreeSet<SourceRef>) -> Vec<SourceRef> {
+    std::iter::once(own).chain(read.iter().cloned()).collect()
+}
+
+/// The start of one part of a result, in whole lines if they fit.
+fn report(
+    (seq, part): (u64, Range<usize>),
+    speaker: Speaker,
+    text: &str,
+    from: &[SourceRef],
+    turns: &mut Vec<Turn>,
+) {
+    let Some(words) = text.get(part.clone()) else {
+        return;
+    };
+    let mut first = Vec::new();
+    passages((seq, 0), &speaker, words, from, &mut first);
+    if let Some(mut turn) = first.into_iter().next() {
+        turn.range = part.start + turn.range.start..part.start + turn.range.end;
+        turns.push(turn);
+    }
 }
 
 /// Whole lines of one text, as many as fit together.
 fn passages(
     (seq, block): (u64, usize),
-    role: Role,
+    speaker: &Speaker,
     text: &str,
     from: &[SourceRef],
     turns: &mut Vec<Turn>,
@@ -224,7 +359,7 @@ fn passages(
             turns.push(Turn {
                 seq,
                 block,
-                role,
+                speaker: speaker.clone(),
                 text: part.trim_end().to_owned(),
                 range,
                 from: from.to_vec(),
@@ -248,6 +383,26 @@ fn passages(
     add(start..end);
 }
 
+/// Keep the newest turns that one request can carry. Results get their share of
+/// it and never push out what was said.
+fn newest(turns: &mut Vec<Turn>) {
+    let (mut said, mut reported) = (MOST - MOST / RESULTS, MOST / RESULTS);
+    let mut fits: Vec<bool> = (turns.iter().rev())
+        .map(|turn| {
+            let left = if turn.speaker.reports() {
+                &mut reported
+            } else {
+                &mut said
+            };
+            let fits = turn.text.len() <= *left;
+            // Everything older than one that does not fit goes as well.
+            *left = if fits { *left - turn.text.len() } else { 0 };
+            fits
+        })
+        .collect();
+    turns.retain(|_| fits.pop().unwrap_or_default());
+}
+
 impl Driver {
     /// Ask about the turns that this cut is about to replace, beside the call
     /// that summarizes them.
@@ -266,16 +421,13 @@ impl Driver {
         }
         let mut items = self.session.items()?.to_vec();
         history::Withdrawals::project(&self.session, &mut items);
-        let mut turns = turns(&items, through, &|item, part| {
-            self.session.line_source(item, part)
-        });
-        let mut size = 0;
-        let fit = |turn: &&Turn| {
-            size += turn.text.len();
-            size <= MOST
-        };
-        let newest = turns.iter().rev().take_while(fit).count();
-        turns.drain(..turns.len() - newest);
+        let mut turns = turns(
+            &items,
+            through,
+            &|item, part| self.session.line_source(item, part),
+            self.app.parts.outline.as_deref(),
+        );
+        newest(&mut turns);
         self.quotes = (!turns.is_empty()).then(|| Quotes::start(scorer, turns, &items, through));
         Ok(())
     }

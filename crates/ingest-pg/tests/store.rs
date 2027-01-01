@@ -181,6 +181,7 @@ async fn page(store: &PgIngest, id: &str, from_ms: u64, to_ms: u64) -> Page {
         room: room(id),
         span: Span { from_ms, to_ms },
         after: None,
+        newest_first: false,
         limit: 100,
     };
     store.read(&query).await.unwrap()
@@ -444,6 +445,7 @@ async fn pages_follow_the_time_and_odd_text_is_kept() {
             to_ms: 71,
         },
         after: None,
+        newest_first: false,
         limit: 2,
     };
     let mut seen = Vec::new();
@@ -455,6 +457,18 @@ async fn pages_follow_the_time_and_odd_text_is_kept() {
             break;
         }
     }
+    (query.after, query.newest_first) = (None, true);
+    let mut back = Vec::new();
+    loop {
+        let page = store.read(&query).await.unwrap();
+        query.after = page.messages.last().map(|m| (m.sent_ms, m.id));
+        back.extend(page.messages);
+        if !page.more {
+            break;
+        }
+    }
+    back.reverse();
+    assert_eq!(back, seen);
     query.limit = 0;
     assert!(matches!(store.read(&query).await, Err(Error::Invalid(_))));
     let ids: Vec<_> = seen.iter().map(|m| &*m.message).collect();

@@ -138,16 +138,20 @@ impl PgIngest {
         let sql = "SELECT lower(s),upper(s) FROM psyche_ingest.rooms r,
             unnest(int8multirange(int8range($2,$3))-r.covered) s WHERE r.id=$1 ORDER BY 1";
         let unread = tx.query(sql, &[&room, &from, &to]).await.map_err(failed)?;
-        // Dates are never negative, so this starts before every message.
+        // Without a last message a page starts beyond every one. Dates are never negative.
+        let (start, side, order) = match query.newest_first {
+            true => ((i64::MAX, i64::MAX), "<", "DESC"),
+            false => ((-1, 0), ">", "ASC"),
+        };
         let (after, last) = match query.after {
             Some((sent, id)) => (crate::number(sent)?, id.0),
-            None => (-1, 0),
+            None => start,
         };
         let sql = format!(
             "SELECT {VERSION},m.message,m.sent_ms FROM psyche_ingest.messages m
              JOIN psyche_ingest.versions v ON v.message=m.id AND v.version=m.latest
-             WHERE m.room=$1 AND m.sent_ms>=$2 AND m.sent_ms<$3 AND (m.sent_ms,m.id)>($4,$5)
-             ORDER BY m.sent_ms,m.id LIMIT $6"
+             WHERE m.room=$1 AND m.sent_ms>=$2 AND m.sent_ms<$3 AND (m.sent_ms,m.id){side}($4,$5)
+             ORDER BY m.sent_ms {order},m.id {order} LIMIT $6"
         );
         let limit = i64::from(query.limit);
         let mut rows = tx

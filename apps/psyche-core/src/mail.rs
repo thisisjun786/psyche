@@ -90,7 +90,13 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
         return Ok(Exit::Success);
     };
     let mut text = String::new();
-    io::stdin().take(LIMIT).read_to_string(&mut text)?;
+    io::stdin().take(LIMIT + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > LIMIT {
+        return Err(Failure::new(
+            Exit::Usage,
+            "the text is longer than 4 MiB; nothing was sent",
+        ));
+    }
     let owner = Product::load()?.owner;
     let dir = match asked.sessions {
         Some(dir) => dir,
@@ -140,7 +146,7 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
         },
         other => ("open", format!("{other:?}"), Exit::Failed),
     };
-    let id = id.trim_start_matches("mail-");
+    let id = id.strip_prefix("mail-").unwrap_or(&id);
     writeln!(out, "{}", json!({"id":id,"state":word,"detail":detail}))?;
     Ok(exit)
 }

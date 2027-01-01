@@ -387,6 +387,33 @@ fn answers(heard: &str) -> Vec<String> {
 
 #[test]
 #[ignore = "requires a disposable local PostgreSQL with database creation rights"]
+fn a_mail_keeps_the_name_it_was_given_and_goes_out_whole_or_not_at_all() {
+    let here = Computer::new("mail");
+    here.psyche(&["migrate"]);
+    let (port, came) = post();
+    here.connect(
+        "home",
+        &json!({"mail":{"from":"jo@x.example",
+            "smtp":{"host":"127.0.0.1","port":port,"security":"plain"}}}),
+    );
+    for _ in 0..2 {
+        assert_eq!(here.send("mail-trip").unwrap()["id"], "mail-trip");
+    }
+    assert_eq!(came.lock().unwrap().len(), 1);
+    let text = here.at("text");
+    fs::write(&text, "x".repeat(4 * 1024 * 1024 + 1)).unwrap();
+    let mut long = here.command(&["mail", "send", "bo@x.example", "Long"]);
+    let out = long.stdin(fs::File::open(text).unwrap()).output().unwrap();
+    let why = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && why.contains("nothing was sent"),
+        "{why}"
+    );
+    assert_eq!(came.lock().unwrap().len(), 1);
+}
+
+#[test]
+#[ignore = "requires a disposable local PostgreSQL with database creation rights"]
 fn the_agent_searches_the_originals_and_deletes_what_it_is_asked_to() {
     drop(support::binary());
     let here = Computer::new("desk");

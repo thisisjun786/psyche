@@ -164,6 +164,7 @@ impl Desk {
         let limit = ask.limit.unwrap_or(SHOWN).clamp(1, 100);
         let now = Wall.now().0;
         let (mut found, mut unread, mut looked) = (vec![], vec![], 0);
+        let mut back_to = None;
         let rooms = self.rooms(ask).await?;
         for (account, id, name) in rooms {
             let room = Room { account, id };
@@ -173,6 +174,7 @@ impl Desk {
                     room: room.clone(),
                     span: psys_ingest::Span { from_ms, to_ms },
                     after,
+                    newest_first: true,
                     limit: PAGE,
                 };
                 let page = store.read(&query).await.map_err(why)?;
@@ -202,7 +204,12 @@ impl Desk {
                         })));
                     }
                 }
-                if !page.more || looked >= LOOKED {
+                if !page.more {
+                    break;
+                }
+                if looked >= LOOKED {
+                    // Every room was looked through from here on.
+                    back_to = back_to.max(after.map(|(sent, _)| sent));
                     break;
                 }
             }
@@ -217,7 +224,7 @@ impl Desk {
             .collect();
         Ok(
             json!({"messages":found,"earlier_ones_not_shown":earlier,"unread":unread,
-            "looked_at_all":looked < LOOKED}),
+            "looked_back_to":back_to.map(|sent| time(At(sent)))}),
         )
     }
 

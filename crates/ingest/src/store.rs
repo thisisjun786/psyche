@@ -105,13 +105,15 @@ pub struct Arrival {
     pub kept: Kept,
 }
 
-/// Messages sent within `span`, oldest first.
+/// Messages sent within `span`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Query {
     pub room: Room,
     pub span: Span,
     /// `sent_ms` and `id` of the last message of the previous page.
     pub after: Option<(u64, MessageId)>,
+    /// From the latest message back, in place of the oldest on.
+    pub newest_first: bool,
     pub limit: u32,
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod support;
 
-use psys_types::Format;
+use psys_types::{Entry, Format, Item, Owner, SessionKey};
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Output};
 use support::Gateway;
@@ -256,7 +256,17 @@ fn engine_setting_is_hidden_on_creation_and_reopen() {
         assert_eq!(requests.len(), if first { 2 } else { 1 });
         assert!(requests.iter().all(|r| !r.to_string().contains(&marker)));
         assert!(read_result(Format::Responses, requests.last().unwrap()).contains(expected));
-        assert_eq!(check_home(&home, &marker, expected), 1);
+        // The conversation is in the database, and no file of the home has the key.
+        assert_eq!(check_home(&home, &marker, expected), 0);
+        let stored = support::stored::sessions(&setting, &home.join("sessions"));
+        let key = SessionKey {
+            owner: Owner::new("psyche", "local", "core").unwrap(),
+            name: "reading".into(),
+        };
+        let items = stored.entries(&key).unwrap().items;
+        assert!(!format!("{items:?}").contains(&marker));
+        let read = |item: &Item| matches!(&item.event, Entry::ToolResult { text, .. } if text.contains(expected));
+        assert_eq!(items.iter().filter(|item| read(item)).count(), 1);
     }
 }
 

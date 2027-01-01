@@ -205,6 +205,7 @@
       "path": "crates/seat-pg",
       "additional_paths": [
         "crates/recall-pg",
+        "crates/session-journal-pg",
         "crates/capture-pg"
       ],
       "allowed_dependencies": [

@@ -100,13 +100,15 @@ impl Chat {
     }
 
     fn arrivals(&self) -> Vec<(u64, String)> {
+        self.arrivals_in(&Sessions::at(self.dir.path().join("sessions")))
+    }
+
+    fn arrivals_in(&self, sessions: &Sessions) -> Vec<(u64, String)> {
         let key = SessionKey {
             owner: Owner::new("psyche", "local", "core").unwrap(),
             name: "case".into(),
         };
-        let entries = Sessions::at(self.dir.path().join("sessions"))
-            .entries(&key)
-            .unwrap();
+        let entries = sessions.entries(&key).unwrap();
         entries
             .items
             .into_iter()
@@ -743,7 +745,9 @@ fn reconnecting_the_store_finishes_and_verifies_a_pending_removal() {
     };
     let out = command("run").arg(SECRET).output().unwrap();
     assert!(out.status.success(), "{out:?}");
-    let seq = chat.arrivals()[0].0;
+    let stored = support::stored::sessions(&setting, &chat.dir.path().join("sessions"));
+    let seq = chat.arrivals_in(&stored)[0].0;
+    drop(stored);
     let mut child = command("rpc")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -752,13 +756,28 @@ fn reconnecting_the_store_finishes_and_verifies_a_pending_removal() {
     let mut input = child.stdin.take().unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     assert!(lines.next().unwrap().unwrap().contains("ready"));
-    switch(false);
+    // The conversation can be read, but the ledger takes no withdrawal.
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let held = runtime.block_on(async {
+        let connected = tokio_postgres::connect(&setting, tokio_postgres::NoTls).await;
+        let (db, driver) = connected.unwrap();
+        tokio::spawn(driver);
+        db.batch_execute("BEGIN; LOCK TABLE psyche_seat.sources IN EXCLUSIVE MODE")
+            .await
+            .unwrap();
+        db
+    });
     writeln!(input, "{}", json!({"type":"prompt","id":1,"text":FORGET})).unwrap();
     let reply = lines.next().unwrap().unwrap();
     assert!(
         reply.contains("withdrawal_unconfirmed") && reply.contains("A copy may remain"),
         "{reply}"
     );
+    drop(held);
+    switch(false);
+    writeln!(input, "{}", json!({"type":"prompt","id":2,"text":FORGET})).unwrap();
+    let reply = lines.next().unwrap().unwrap();
+    assert!(reply.contains("did not answer"), "{reply}");
     drop(input);
     child.wait().unwrap();
 
@@ -784,7 +803,8 @@ fn reconnecting_the_store_finishes_and_verifies_a_pending_removal() {
         "{receipt}"
     );
     assert!(!ready().contains("privacy_notice"));
-    assert!(chat.arrivals().is_empty());
+    let stored = support::stored::sessions(&setting, &chat.dir.path().join("sessions"));
+    assert!(chat.arrivals_in(&stored).is_empty());
 }
 
 #[test]

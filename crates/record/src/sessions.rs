@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::{
-    FileStore, Store, StoreError,
-    file::{DirectoryLock, first_line, private, snapshot, sync_parent, unsure},
+    Journals, SessionStore, StoreError,
+    file::{folder, unsure},
     files::{Shelf, Vault, hex, unique},
     validate,
 };
 use psys_outlets::store::Library;
 use psys_types::*;
+mod clear;
 mod overview;
 mod shown;
 mod whole;
+pub(crate) use clear::cleared;
 pub use overview::Overview;
 use sha2::{Digest, Sha256};
 pub use shown::Shown;
 use std::{
-    fs,
-    io::{self, Write},
+    fs, io,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -23,7 +24,10 @@ pub use whole::{Entries, Launch, RebuildView};
 
 #[derive(Clone)]
 pub struct Sessions {
+    /// Holds the originals of attached files for each owner, wherever the
+    /// journals are.
     pub(super) root: PathBuf,
+    journals: Arc<dyn Journals>,
     pub(super) outlines: crate::past::Outlines,
     pub(super) library: Option<Arc<dyn Library>>,
 }
@@ -49,14 +53,6 @@ pub struct SessionInfo {
 // One prefix byte, two hex digits per byte, and a full u64 recovery suffix.
 const MAX_NAME: usize = (255 - "s.jsonl.torn.".len() - 20) / 2;
 
-fn name(key: &SessionKey) -> String {
-    use std::fmt::Write;
-    let mut name = String::from("s");
-    for byte in key.name.bytes() {
-        write!(name, "{byte:02x}").expect("writing to a string");
-    }
-    name
-}
 pub(super) fn decode(path: &Path) -> Option<String> {
     if path.extension()? != "jsonl" {
         return None;
@@ -73,6 +69,12 @@ pub(super) fn decode(path: &Path) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
+/// The name of an owner's folder: a SHA-256 digest in hex.
+#[must_use]
+pub fn owner_digest(owner: &Owner) -> String {
+    owner_id(owner)
+}
+
 pub(super) fn owner_id(owner: &Owner) -> String {
     let mut hash = Sha256::new();
     for part in [owner.product(), owner.person(), owner.agent()] {
@@ -83,9 +85,18 @@ pub(super) fn owner_id(owner: &Owner) -> String {
 }
 
 impl Sessions {
+    /// Keep the journals as files in this folder, without a database.
     pub fn at(folder: impl Into<PathBuf>) -> Self {
+        let root = folder.into();
+        Self::with_journals(&root, Arc::new(folder::Folder::new(root.clone())))
+    }
+
+    /// Keep the journals in another store. The originals of attached files stay
+    /// in `folder`.
+    pub fn with_journals(folder: impl Into<PathBuf>, journals: Arc<dyn Journals>) -> Self {
         Self {
             root: folder.into(),
+            journals,
             outlines: Default::default(),
             library: None,
         }
@@ -110,48 +121,23 @@ impl Sessions {
     pub fn with_hidden(self, _hidden: Vec<String>) -> Self {
         self
     }
+    pub(super) fn journals(&self) -> &dyn Journals {
+        self.journals.as_ref()
+    }
     pub(super) fn path(&self, key: &SessionKey) -> PathBuf {
-        self.root
-            .join(owner_id(&key.owner))
-            .join(name(key))
-            .with_extension("jsonl")
+        folder::path(&self.root, key)
     }
-    // A snapshot holds the root exclusively until the host has also taken
-    // its database snapshot. Ordinary writers still run concurrently.
-    fn writing(&self) -> io::Result<Option<DirectoryLock>> {
-        #[cfg(unix)]
-        {
-            let root = fs::File::open(&self.root)?;
-            root.try_lock_shared()?;
-            Ok(Some(DirectoryLock(root)))
-        }
-        #[cfg(not(unix))]
-        Ok(None)
-    }
-    pub fn create(&self, key: &SessionKey) -> io::Result<FileStore> {
+    pub fn create(&self, key: &SessionKey) -> io::Result<SessionStore> {
         if key.name.len() > MAX_NAME {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "session name exceeds 111 bytes",
             ));
         }
-        let path = self.path(key);
-        let dir = self.root.join(owner_id(&key.owner));
-        let mut folders = fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            folders.mode(0o700);
-        }
-        folders.recursive(true).create(&self.root)?;
-        let guard = self.writing()?;
-        folders.create(&dir)?;
-        sync_parent(&dir)?;
-        FileStore::options(&path, true, true).map(|s| s.in_directory(self, key, guard))
+        self.journals.create(key, self.library.as_ref())
     }
-    pub fn resume(&self, key: &SessionKey) -> io::Result<FileStore> {
-        let guard = self.writing()?;
-        FileStore::options(&self.path(key), false, false).map(|s| s.in_directory(self, key, guard))
+    pub fn resume(&self, key: &SessionKey) -> io::Result<SessionStore> {
+        self.journals.resume(key, self.library.as_ref())
     }
     /// Whether a process has this journal open for writing.
     ///
@@ -159,15 +145,10 @@ impl Sessions {
     ///
     /// Fails if the journal cannot be opened.
     pub fn held(&self, key: &SessionKey) -> io::Result<bool> {
-        let file = fs::File::open(self.path(key))?;
-        match file.try_lock_shared() {
-            Ok(()) => file.unlock().map(|()| false),
-            Err(fs::TryLockError::WouldBlock) => Ok(true),
-            Err(fs::TryLockError::Error(error)) => Err(error),
-        }
+        self.journals.held(key)
     }
     pub(super) fn journal(&self, key: &SessionKey) -> Result<crate::Validated, StoreError> {
-        let lines = snapshot(&self.path(key), key)?;
+        let lines = self.journals.lines(key)?;
         let mut journal = validate(key, &lines)?;
         let decisions = crate::publication::decisions(&lines);
         if !decisions.is_empty() {
@@ -296,21 +277,12 @@ impl Sessions {
     }
 
     pub fn set_title(&self, key: &SessionKey, title: &str) -> io::Result<()> {
-        let _guard = self.writing()?;
-        let path = self.path(key);
-        fs::metadata(&path)?;
-        let temp = Temporary::path(&path);
-        let mut file = private().create_new(true).write(true).open(&temp)?;
-        let guard = Temporary(temp);
-        file.write_all(title.as_bytes())?;
-        file.sync_all()?;
-        fs::rename(&guard.0, path.with_extension("title"))?;
-        sync_parent(&path)
+        self.journals.set_title(key, title)
     }
     /// The folder this session opened with. This reads only the first batch, so
     /// it does not notice damage behind it.
     pub fn folder(&self, key: &SessionKey) -> Result<Option<String>, StoreError> {
-        let Some(line) = first_line(&self.path(key), key)? else {
+        let Some(line) = self.journals.first(key)? else {
             return Ok(None);
         };
         let bad = StoreError::Damaged { seq: 1 };
@@ -409,7 +381,7 @@ impl Sessions {
         }
         Ok(items)
     }
-    /// Publish only after the complete prefix is synced. Never transfer
+    /// Publish the complete prefix under a new name. Never transfer
     /// dispatch authorizations, launch receipts or private checkpoints.
     pub async fn fork(
         &self,
@@ -417,146 +389,140 @@ impl Sessions {
         seq: u64,
         new_name: &str,
     ) -> Result<SessionKey, StoreError> {
-        let _guard = self.writing().map_err(unsure)?;
-        // Prevent publication of a pre-erasure snapshot after the sweep.
-        let _publication = self.publication_lock(from)?;
-        let lines = snapshot(&self.path(from), from)?;
-        let journal = validate(from, &lines)?;
-        let all = journal.items;
-        let bad = StoreError::Damaged { seq };
         if new_name.len() > MAX_NAME {
             return Err(unsure("session name exceeds 111 bytes"));
         }
-        let cut = all
-            .iter()
-            .find(|i| i.seq == seq)
-            .ok_or_else(|| bad.clone())?;
-        let unfinished = !all
-            .iter()
-            .take_while(|item| item.seq <= seq)
-            .any(|item| item.run == cut.run && matches!(item.event, Entry::Ended { .. }));
-        let active_run = unfinished.then_some(cut.run);
-        let mut legacy_world = false;
         let key = SessionKey {
             owner: from.owner.clone(),
             name: new_name.into(),
         };
-        let mut prefix = Vec::new();
-        let mut position = 0;
-        let mut last_copied = 0;
-        let mut omitted = std::collections::HashMap::new();
-        let decisions = crate::publication::decisions(&lines);
-        for mut item in all {
-            if item.seq <= seq {
-                while position + 1 < item.seq {
-                    let raw = &lines[position as usize].0;
-                    let mut kept = Json(r#"{"note":""}"#.into());
-                    if Some(item.run) == active_run && raw.contains(crate::arrival::REQUIRES) {
-                        let line: serde_json::Value =
-                            serde_json::from_str(raw).map_err(|_| bad.clone())?;
-                        // The unfinished run still depends on this engine.
-                        if line["run"] == item.run.0
-                            && let Some(engine) = line["note"]
-                                .as_str()
-                                .and_then(crate::arrival::required_engine)
-                        {
-                            legacy_world |= engine == "Cradle";
-                            kept = lines[position as usize].clone();
-                        }
-                    }
-                    prefix.push(kept);
-                    position += 1;
-                }
-                position += 1;
-                if matches!(
-                    item.event,
-                    Entry::RebuildProgress { .. } | Entry::PlugFailed { .. }
-                ) {
-                    omitted.insert(item.seq, last_copied);
-                    prefix.push(Json(r#"{"note":""}"#.into()));
-                } else {
-                    last_copied = item.seq;
-                    let mut line = lines[prefix.len()].clone();
-                    // Keep the legacy dependency on the first inherited arrival.
-                    // This neither opts it into visits nor overrides an explicit off state.
-                    if legacy_world && matches!(item.event, Entry::Words(_)) {
-                        legacy_world = false;
-                        let mut data: serde_json::Value =
-                            serde_json::from_str(&line.0).map_err(|_| bad.clone())?;
-                        let mut arrival = crate::arrival::decode(&data).map_err(|_| bad.clone())?;
-                        if arrival.world_required.is_none() {
-                            arrival.world_required = Some(true);
-                            crate::arrival::encode(arrival, &mut data);
-                            line = Json(data.to_string());
-                        }
-                    }
-                    // Forks drop raw recovery notes. Do not turn a pending or
-                    // discarded response into an ordinary historical answer.
-                    if let Some(decision) = decisions.get(&item.run)
-                        && decision.project(&mut item)
-                    {
-                        if matches!(decision, crate::publication::Publication::Pending) {
-                            return Err(bad);
-                        }
-                        let mut data: serde_json::Value =
-                            serde_json::from_str(&line.0).map_err(|_| bad.clone())?;
-                        data["item"] = crate::codec::encode(&item)?;
-                        line = Json(data.to_string());
-                    }
-                    // A cut may land on a private checkpoint. Keep its covered
-                    // messages and the node ID when the fork drops that item.
-                    if let Entry::Shortened(s) = &item.event
-                        && let Some(cut) = omitted.get(&s.cut)
-                    {
-                        let mut data: serde_json::Value =
-                            serde_json::from_str(&line.0).map_err(|_| bad.clone())?;
-                        data["item"]["data"]["cut"] = serde_json::json!(cut);
-                        line = Json(data.to_string());
-                    }
-                    prefix.push(line);
-                }
-            } else if matches!(item.event, Entry::Withdrawn { .. }) {
-                // Renumber the withdrawal without losing its original metadata.
-                let mut line: serde_json::Value =
-                    serde_json::from_str(&lines[item.seq as usize - 1].0)
-                        .map_err(|_| bad.clone())?;
-                line["item"]["seq"] = serde_json::json!(prefix.len() as u64 + 1);
-                prefix.push(Json(line.to_string()));
-            }
-        }
-        // Keep the copied ranges in the same synced batch as the prefix.
-        // A nested cut can fall inside any ancestor's segment.
-        let mut origins = journal.origins;
-        let inherited = origins.partition_point(|(end, _)| *end < seq);
-        if inherited < origins.len() {
-            origins.truncate(inherited + 1);
-            origins[inherited].0 = seq;
-        } else {
-            origins.push((seq, from.name.clone()));
-        }
-        let mut opening: serde_json::Value =
-            serde_json::from_str(&prefix[0].0).map_err(|_| bad.clone())?;
-        opening["origins"] = serde_json::json!(origins);
-        prefix[0] = Json(opening.to_string());
-        if !validate(&key, &prefix)?.checked.settled() {
-            return Err(bad);
-        }
-        let path = self.path(&key);
-        let temp = Temporary::path(&path);
-        let store = FileStore::options(&temp, true, true).map_err(unsure)?;
-        let guard = Temporary(temp);
-        let mut writer = store.open(key.clone()).await?.writer;
-        store.append(&mut writer, 0, &prefix).await?;
-        fs::hard_link(&guard.0, &path).map_err(|e| {
-            if e.kind() == io::ErrorKind::AlreadyExists {
-                StoreError::Taken
-            } else {
-                unsure(e)
-            }
-        })?;
-        sync_parent(&path).map_err(unsure)?;
+        let (source, target) = (from.clone(), key.clone());
+        let copy = Box::new(move |lines: Vec<Json>| prefix(&source, &target, &lines, seq));
+        self.journals.fork(from, &key, copy).await?;
         Ok(key)
     }
+}
+
+/// The lines of a fork of `from` through `seq`.
+fn prefix(
+    from: &SessionKey,
+    to: &SessionKey,
+    lines: &[Json],
+    seq: u64,
+) -> Result<Vec<Json>, StoreError> {
+    let journal = validate(from, lines)?;
+    let all = journal.items;
+    let bad = StoreError::Damaged { seq };
+    let cut = all
+        .iter()
+        .find(|i| i.seq == seq)
+        .ok_or_else(|| bad.clone())?;
+    let unfinished = !all
+        .iter()
+        .take_while(|item| item.seq <= seq)
+        .any(|item| item.run == cut.run && matches!(item.event, Entry::Ended { .. }));
+    let active_run = unfinished.then_some(cut.run);
+    let mut legacy_world = false;
+    let mut prefix = Vec::new();
+    let mut position = 0;
+    let mut last_copied = 0;
+    let mut omitted = std::collections::HashMap::new();
+    let decisions = crate::publication::decisions(lines);
+    for mut item in all {
+        if item.seq <= seq {
+            while position + 1 < item.seq {
+                let raw = &lines[position as usize].0;
+                let mut kept = Json(r#"{"note":""}"#.into());
+                if Some(item.run) == active_run && raw.contains(crate::arrival::REQUIRES) {
+                    let line: serde_json::Value =
+                        serde_json::from_str(raw).map_err(|_| bad.clone())?;
+                    // The unfinished run still depends on this engine.
+                    if line["run"] == item.run.0
+                        && let Some(engine) = line["note"]
+                            .as_str()
+                            .and_then(crate::arrival::required_engine)
+                    {
+                        legacy_world |= engine == "Cradle";
+                        kept = lines[position as usize].clone();
+                    }
+                }
+                prefix.push(kept);
+                position += 1;
+            }
+            position += 1;
+            if matches!(
+                item.event,
+                Entry::RebuildProgress { .. } | Entry::PlugFailed { .. }
+            ) {
+                omitted.insert(item.seq, last_copied);
+                prefix.push(Json(r#"{"note":""}"#.into()));
+            } else {
+                last_copied = item.seq;
+                let mut line = lines[prefix.len()].clone();
+                // Keep the legacy dependency on the first inherited arrival.
+                // This neither opts it into visits nor overrides an explicit off state.
+                if legacy_world && matches!(item.event, Entry::Words(_)) {
+                    legacy_world = false;
+                    let mut data: serde_json::Value =
+                        serde_json::from_str(&line.0).map_err(|_| bad.clone())?;
+                    let mut arrival = crate::arrival::decode(&data).map_err(|_| bad.clone())?;
+                    if arrival.world_required.is_none() {
+                        arrival.world_required = Some(true);
+                        crate::arrival::encode(arrival, &mut data);
+                        line = Json(data.to_string());
+                    }
+                }
+                // Forks drop raw recovery notes. Do not turn a pending or
+                // discarded response into an ordinary historical answer.
+                if let Some(decision) = decisions.get(&item.run)
+                    && decision.project(&mut item)
+                {
+                    if matches!(decision, crate::publication::Publication::Pending) {
+                        return Err(bad);
+                    }
+                    let mut data: serde_json::Value =
+                        serde_json::from_str(&line.0).map_err(|_| bad.clone())?;
+                    data["item"] = crate::codec::encode(&item)?;
+                    line = Json(data.to_string());
+                }
+                // A cut may land on a private checkpoint. Keep its covered
+                // messages and the node ID when the fork drops that item.
+                if let Entry::Shortened(s) = &item.event
+                    && let Some(cut) = omitted.get(&s.cut)
+                {
+                    let mut data: serde_json::Value =
+                        serde_json::from_str(&line.0).map_err(|_| bad.clone())?;
+                    data["item"]["data"]["cut"] = serde_json::json!(cut);
+                    line = Json(data.to_string());
+                }
+                prefix.push(line);
+            }
+        } else if matches!(item.event, Entry::Withdrawn { .. }) {
+            // Renumber the withdrawal without losing its original metadata.
+            let mut line: serde_json::Value =
+                serde_json::from_str(&lines[item.seq as usize - 1].0).map_err(|_| bad.clone())?;
+            line["item"]["seq"] = serde_json::json!(prefix.len() as u64 + 1);
+            prefix.push(Json(line.to_string()));
+        }
+    }
+    // Keep the copied ranges in the same synced batch as the prefix.
+    // A nested cut can fall inside any ancestor's segment.
+    let mut origins = journal.origins;
+    let inherited = origins.partition_point(|(end, _)| *end < seq);
+    if inherited < origins.len() {
+        origins.truncate(inherited + 1);
+        origins[inherited].0 = seq;
+    } else {
+        origins.push((seq, from.name.clone()));
+    }
+    let mut opening: serde_json::Value =
+        serde_json::from_str(&prefix[0].0).map_err(|_| bad.clone())?;
+    opening["origins"] = serde_json::json!(origins);
+    prefix[0] = Json(opening.to_string());
+    if !validate(to, &prefix)?.checked.settled() {
+        return Err(bad);
+    }
+    Ok(prefix)
 }
 
 pub(super) struct Temporary(pub(super) PathBuf);

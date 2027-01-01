@@ -13,6 +13,8 @@ mod events;
 mod family;
 mod file;
 mod files;
+pub mod journals;
+mod originals;
 mod past;
 mod pieces;
 pub use past::visible;
@@ -20,14 +22,19 @@ pub mod publication;
 mod sessions;
 mod text;
 mod trace;
-pub use sessions::{Entries, Launch, Overview, RebuildView, SessionInfo, Sessions, Shown};
+pub(crate) use sessions::cleared;
+pub use sessions::{
+    Entries, Launch, Overview, RebuildView, SessionInfo, Sessions, Shown, owner_digest,
+};
 pub use text::{MASKED_ARGUMENTS, mask_answer};
 pub use trace::{SummaryId, SummaryNode, SummaryPage, SummaryTrace};
 pub mod tools;
-pub use erase::{WITHDRAWN, WithdrawalFilter, cover, quotes};
-pub use file::FileStore;
+pub use erase::{Swept, WITHDRAWN, WithdrawalFilter, cover, quotes, sweep};
 #[cfg(unix)]
 pub use file::JournalBackup;
+pub use file::{FileJournal, FileStore, take_file_journals};
+pub use journals::{Journals, SessionStore};
+pub use originals::{Leftovers, Originals, OriginalsBackup, backup_originals, restore_originals};
 pub use psys_outlets::Store;
 use psys_outlets::store::{Opened, StoreError, Writer};
 use psys_permission::{Allowed, Gate, fingerprint};
@@ -123,7 +130,9 @@ pub struct Session<S> {
     store: S,
 }
 
-fn identity(key: &SessionKey) -> Value {
+/// The name of a session in every journal line, for a store to compare.
+#[must_use]
+pub fn identity(key: &SessionKey) -> Value {
     json!({
         "product": key.owner.product(),
         "person": key.owner.person(),

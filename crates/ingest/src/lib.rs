@@ -2,12 +2,14 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
+mod maildir;
 mod program;
+pub use maildir::Maildir;
 pub use program::Program;
 mod store;
 pub use store::{
-    Kept, MAX_ID, MessageId, Originals, Page, Query, Room, RoomNames, State, StoredContent,
-    StoredFile, Taken, Version,
+    Arrival, Kept, MAX_ID, MessageId, Originals, Page, Query, Room, RoomNames, State,
+    StoredContent, StoredFile, Taken, Version,
 };
 
 use serde::Deserialize;

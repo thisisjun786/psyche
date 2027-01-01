@@ -14,6 +14,7 @@ use psys_storage::{
 use sha2::Digest as _;
 use std::{os::unix::fs::MetadataExt, time::SystemTime};
 use tokio::runtime::Runtime;
+use tokio_postgres::NoTls;
 
 const SIZE: usize = (8 << 20) + 1;
 /// Git with the settings of a person who installed Git LFS.

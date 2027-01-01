@@ -1,0 +1,8 @@
+{
+  "ref": "original-stores-wired",
+  "kind": "Repository tests",
+  "date": "2027-01-02",
+  "finding": "apps/psyche-core/tests/originals.rs fills psyche_session, psyche_ingest and psyche_capture through the installed program, traces a memory to each with OriginalRef, drops every view, backs up, verifies and restores into another database. The same names open the same words, a mail sent after the backup does not go out again, and another product sees nothing. directory.rs drops the views as well.",
+  "takeaway": "A name in made_from reaches any store. A new store adds a variant to OriginalRef and a Shelf.",
+  "limit": "The model was scripted. The mail came from a local folder and the screen from a script. No service, desktop recorder or real mail server was tried."
+}

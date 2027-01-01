@@ -88,12 +88,18 @@ pub(crate) async fn tidy(config: &Config, catalog: &Catalog) {
     }
 }
 
-/// The originals of every conversation in this session folder.
+/// The large files of this session folder. With backups the operator names where they are.
+pub(crate) fn beside(sessions: &Path, recovery: Option<PathBuf>) -> Result<LargeFiles, Failure> {
+    store(&data(sessions, recovery))
+}
+
+/// The originals of every conversation of one journal. Without `scheduled` backups this also
+/// collects what nothing names any more.
 pub(crate) async fn originals(
     config: Config,
     journal: &str,
-    sessions: &Path,
-    recovery: Option<PathBuf>,
+    files: Arc<LargeFiles>,
+    scheduled: bool,
 ) -> Result<Arc<Originals>, Failure> {
     let refused = |_| {
         Failure::new(
@@ -101,8 +107,6 @@ pub(crate) async fn originals(
             "cannot open the records of large files; check the PostgreSQL engine storage",
         )
     };
-    let scheduled = recovery.is_some();
-    let files = Arc::new(store(&data(sessions, recovery))?);
     let opening =
         tokio::time::timeout(Duration::from_secs(8), Catalog::open(config.clone(), files));
     let catalog = Arc::new(

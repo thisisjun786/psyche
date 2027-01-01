@@ -86,6 +86,18 @@ pub(super) fn entry_of(source: &SourceRef) -> &str {
         .map_or(&source.id, |(entry, _)| entry)
 }
 
+/// The conversation of this owner and the entry that a line names.
+pub(super) fn place_of(owner: &Owner, source: &SourceRef) -> Option<(String, u64)> {
+    let (session, seq) = entry_of(source).strip_prefix("line/")?.rsplit_once('/')?;
+    let session: serde_json::Value = serde_json::from_str(session).ok()?;
+    let key = SessionKey {
+        owner: owner.clone(),
+        name: session["name"].as_str()?.to_owned(),
+    };
+    (session == crate::identity(&key)).then_some(())?;
+    Some((key.name, seq.parse().ok()?))
+}
+
 /// The source of one part of an item, under the session that first recorded it.
 pub(super) fn source_of(
     key: &SessionKey,
@@ -497,6 +509,31 @@ impl Sessions {
                 .then_with(|| a.stretch.source.cmp(&b.stretch.source))
         });
         Ok(history)
+    }
+}
+
+impl Sessions {
+    /// The line that a memory names as its source, word for word. `None` if it was
+    /// deleted or changed since, or belongs to somebody else.
+    ///
+    /// # Errors
+    /// The conversations cannot be read.
+    pub fn line(&self, owner: &Owner, source: &SourceRef) -> Result<Option<Line>, Unsure> {
+        let Some((name, _)) = place_of(owner, source) else {
+            return Ok(None);
+        };
+        let key = SessionKey {
+            owner: owner.clone(),
+            name,
+        };
+        // Any run of this conversation stands for all of them.
+        let run = SourceRef {
+            id: format!("run/{}/0", crate::identity(&key)),
+            revision: 1,
+        };
+        let runs = self.read_past(owner, Some(&[run]))?;
+        let mut lines = runs.into_iter().flat_map(|(run, _)| run.stretch.lines);
+        Ok(lines.find(|line| line.source == *source))
     }
 }
 

@@ -146,6 +146,7 @@ async fn five(config: &Config, folder: &Path, files: Arc<LargeFiles>, film: &[u8
     let batch = Batch {
         originals: vec![original],
         coverage: vec![],
+        cursor: None,
     };
     assert_eq!(screen.put(&batch).await, Ok(1));
     hold.commit();
@@ -195,6 +196,7 @@ async fn five(config: &Config, folder: &Path, files: Arc<LargeFiles>, film: &[u8
             to_ms: 100,
         },
         after: None,
+        newest_first: false,
         limit: 10,
     };
     let arrived = mail.read(&query).await.unwrap().messages.remove(0);

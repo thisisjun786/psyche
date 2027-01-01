@@ -224,6 +224,41 @@ fn another_kind_of_proof_or_one_without_a_source_proves_nothing() {
 }
 
 #[test]
+fn a_file_and_a_test_run_never_stand_in_for_one_another() {
+    let mut plan = letter();
+    plan.steps = vec![
+        Step::new("write", "Write the letter")
+            .done_when("The letter is in the folder (file)")
+            .done_when("The total matches the table (test)"),
+    ];
+    let [file, test] = [0, 1].map(|at| plan.steps[0].criteria[at].clone());
+    let (text, sent) = (file.text.clone(), test.text.clone());
+    let mut ledger = Ledger::new(plan).unwrap();
+    let mut end = |findings| {
+        let reports = Reports {
+            findings,
+            ..Reports::default()
+        };
+        let outcome = run(&mut ledger, "write", Ending::Done, reports);
+        ledger.again("write").unwrap();
+        outcome
+    };
+    let letter = Some(b"Dear harbour".as_slice());
+    let swapped = vec![file.tested(true, "run 12"), test.file(letter)];
+    let only_file = vec![file.file(letter), test.file(letter)];
+    let only_test = vec![file.tested(true, "run 12"), test.tested(true, "run 12")];
+    let proper = vec![file.file(letter), test.tested(true, "run 12")];
+    let empty = vec![file.file(Some(b"")), test.tested(true, "run 12")];
+    let unproved = |line: &str| Fault::Unproved(line.into());
+    // Nothing that was owed is there, so the step shows as skipped.
+    assert_eq!(end(swapped), Outcome::Skipped(Why::NoEvidence));
+    assert_eq!(end(only_file), Outcome::Failed(vec![unproved(&sent)]));
+    assert_eq!(end(only_test), Outcome::Failed(vec![unproved(&text)]));
+    assert_eq!(end(empty), Outcome::Failed(vec![Fault::NotMet(text)]));
+    assert_eq!(end(proper), Outcome::Done);
+}
+
+#[test]
 fn a_crash_repeats_only_the_step_it_hit() {
     let mut ledger = Ledger::new(letter()).unwrap();
     run(&mut ledger, "research", Ending::Done, prices(GOOD));

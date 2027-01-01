@@ -2492,8 +2492,10 @@
         "하위 작업이 원래 목표와 멈출 조건을 모른 채 지시 한 줄만 받는 구현",
         "도어를 열 때마다 승인 확인을 새로 붙여 평소 코딩을 늦추는 구현"
       ],
-      "current_gap": "봉투 형식과 상속 규칙은 `outlets::envelope`에 있고 `crates/harness`가 쓴다. 도구 실행과는 아직 잇지 않았다. 프시케 코어의 도어는 지금도 읽기 전용 모드를 쓰고, 확인용 임시 사본은 없다.",
-      "evidence": [],
+      "current_gap": "완료 기준은 시험으로 확인했고 도구 실행도 `Reach::place`가 가른다. 프시케 코어 대화에서 도어를 열 때 봉투를 만드는 연결과 확인용 임시 사본이 남았다.",
+      "evidence": [
+        "daedalus-goal-tests"
+      ],
       "decision_lines": [
         {
           "name": "L1의 입구",
@@ -2552,8 +2554,10 @@
         "증거가 차면 원장이 스스로 목표를 완료로 바꾸는 구현",
         "지도와 원장에 상태를 따로 적어 서로 어긋나는 구현"
       ],
-      "current_gap": "목표 원장과 카드 대조는 `crates/harness`에 있다. 지도 코드는 아직 `crates/method`에 있고, 지도 파일을 원장에 넣어 주는 명령은 없다.",
-      "evidence": [],
+      "current_gap": "완료 기준은 second-core 시험으로 확인했다. 프시케 코어 대화에서 목표를 여는 명령과 지도 코드를 다이달로스로 옮기는 일이 남았다.",
+      "evidence": [
+        "daedalus-goal-tests"
+      ],
       "decision_lines": [
         {
           "name": "지도 검사기의 자리",
@@ -5260,7 +5264,7 @@
         "0003",
         "0013"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "검수 단계를 건너뛴 보고서가 오면 무엇을 왜 건너뛰었는지 먼저 보이고, 꼭 필요한 단계면 수락되지 않는다.",
       "must_keep": [
@@ -5273,8 +5277,9 @@
         "모델이 건너뛴 사실을 말해 줄 때만 알 수 있는 구현",
         "건너뛸 수 없는 단계까지 이유만 적으면 통과시키는 구현"
       ],
-      "current_gap": "건너뛴 이유와 필수 여부는 `crates/harness`가 기록하고 판단한다. 어느 단계가 필수인지 테미스의 방법에 적는 형식은 아직 없다.",
-      "evidence": [],
+      "evidence": [
+        "daedalus-goal-tests"
+      ],
       "decision_lines": [
         {
           "name": "세 모듈의 몫",
@@ -5297,7 +5302,12 @@
       ],
       "issues": [
         693
-      ]
+      ],
+      "proof": {
+        "commit": "267f74bc4d644df3a4ef9b0de8a851e32af5dac2",
+        "checked_at": "2027-01-01",
+        "evidence": "goal.rs and steps.rs of psys-method and psys-harness: required and optional steps, a silent skip, and a full run with 0 extra events. Making every step optional fails the tests."
+      }
     },
     {
       "id": "larnax/handed-output",
@@ -5312,7 +5322,7 @@
         "0003",
         "0013"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "조사 단계가 넘긴 표에 출처 칸이 비어 있으면 글쓰기 단계가 시작되기 전에 어느 칸인지 알려 준다.",
       "must_keep": [
@@ -5325,8 +5335,9 @@
         "앞 단계의 긴 대화를 통째로 넘기고 다음 단계가 알아서 찾게 하는 구현",
         "형식만 맞으면 내용 확인 없이 완료로 보는 구현"
       ],
-      "current_gap": "빠진 칸 확인과 다음 단계 전달은 `crates/harness`가 한다. 넘길 형식을 테미스의 방법에 적고 검증하는 일은 아직 없다.",
-      "evidence": [],
+      "evidence": [
+        "daedalus-goal-tests"
+      ],
       "decision_lines": [
         {
           "name": "두 모듈의 몫",
@@ -5348,7 +5359,12 @@
       ],
       "issues": [
         694
-      ]
+      ],
+      "proof": {
+        "commit": "267f74bc4d644df3a4ef9b0de8a851e32af5dac2",
+        "checked_at": "2027-01-01",
+        "evidence": "goal.rs, steps.rs and slice.rs: the missing field is named, the next step gets a name and digest without the talk, and a right form with wrong content is kept as two results."
+      }
     },
     {
       "id": "larnax/scenario-studio",

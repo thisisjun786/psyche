@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 mod route;
+mod step;
 pub use route::{Method, Route, Target};
+pub use step::{Card, Handed, Slot, Step, digest};
 
 /// How a line is proved. One kind never stands in for another.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -55,6 +57,41 @@ impl Criterion {
         }
     }
 
+    /// What the file that the host read says. One that is missing or empty fails.
+    /// The finding is file evidence, whatever this line asks for, so it proves
+    /// no line that needs a test.
+    #[must_use]
+    pub fn file(&self, bytes: Option<&[u8]>) -> Finding {
+        let there = bytes.filter(|bytes| !bytes.is_empty());
+        self.seen(
+            Proof::File,
+            if there.is_some() {
+                Verdict::Met
+            } else {
+                Verdict::NotMet
+            },
+            &there.map(digest).unwrap_or_default(),
+        )
+    }
+
+    /// What a test run that the host saw says. It proves no line that needs a file.
+    #[must_use]
+    pub fn tested(&self, passed: bool, run: &str) -> Finding {
+        let verdict = if passed {
+            Verdict::Met
+        } else {
+            Verdict::NotMet
+        };
+        self.seen(Proof::Test, verdict, run)
+    }
+
+    /// The finding names the kind of evidence that was there, not the one owed.
+    fn seen(&self, proof: Proof, verdict: Verdict, source: &str) -> Finding {
+        let text = self.text.clone();
+        Self { text, proof }.found(verdict, source)
+    }
+
+    /// The host checked the line in the way it asks for.
     #[must_use]
     pub fn met(&self, source: &str) -> Finding {
         self.found(Verdict::Met, source)

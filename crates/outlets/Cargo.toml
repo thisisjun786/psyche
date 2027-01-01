@@ -20,7 +20,7 @@ projections = ["dep:serde", "dep:serde_json", "serde/derive", "serde_json/float_
 # The rows that the clock, deliveries and approvals of a product share with a store.
 rows = ["dep:base16ct", "dep:serde", "dep:serde_json", "dep:sha2"]
 # What a piece of work gets before it starts, and how it is proved.
-envelopes = ["dep:serde", "serde/derive"]
+envelopes = ["dep:base16ct", "dep:serde", "dep:serde_json", "dep:sha2", "serde/derive"]
 # Write a JSON schema as a short signature.
 signatures = ["dep:serde_json"]
 # Replay a journal, encode its requests and account for their usage.

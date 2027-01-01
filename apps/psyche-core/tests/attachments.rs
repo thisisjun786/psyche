@@ -4,7 +4,7 @@
 mod support;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use psys_record::Sessions;
+use psys_session_journal::Sessions;
 use psys_types::{Entry, Message, Owner, SessionKey};
 use serde_json::{Value, json};
 use std::{

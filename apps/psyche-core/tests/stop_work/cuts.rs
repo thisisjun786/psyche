@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psys_record::Sessions;
+use psys_session_journal::Sessions;
 use psys_types::{Entry, Owner, SessionKey, events::Event};
 use serde_json::Value;
 use std::fs;

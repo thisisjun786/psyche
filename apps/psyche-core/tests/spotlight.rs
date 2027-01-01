@@ -92,7 +92,7 @@ impl Scene {
     }
 
     fn items(&self) -> Vec<Item> {
-        let sessions = psys_record::Sessions::at(self.root.path().join("home/sessions"));
+        let sessions = psys_session_journal::Sessions::at(self.root.path().join("home/sessions"));
         let owner = Owner::new("psyche", "local", "core").unwrap();
         let name = "work".into();
         sessions.entries(&SessionKey { owner, name }).unwrap().items
@@ -352,4 +352,145 @@ fn paths_and_earlier_turns_come_by_what_the_work_needs() {
     assert!(!format!("{:?}", scene.items()).contains("opens at nine"));
     let last = &scene.turn(false, "And now?", &[text("Fine.")])[0];
     assert!(!last.to_string().contains("opens at nine"));
+}
+
+/// Four facts far apart in a log of ordinary lines.
+const FACTS: [(usize, &str, &str); 4] = [
+    (
+        211,
+        "listener for the admin page bound to port 48713",
+        "48713",
+    ),
+    (
+        398,
+        "upload of intro.mp4 gave up after 7 attempts",
+        "intro.mp4",
+    ),
+    (
+        655,
+        "release signed by key owner Marta Lindqvist",
+        "Marta Lindqvist",
+    ),
+    (
+        802,
+        "cache directory moved to /srv/blue/cache",
+        "/srv/blue/cache",
+    ),
+];
+
+/// One session on the real model.
+struct Run {
+    input: u64,
+    output: u64,
+    requests: usize,
+    /// A model may still look back. What that costs counts as well.
+    tools: Vec<String>,
+    /// Whether the command's result showed each fact before any `look_back`.
+    shown: Vec<bool>,
+    /// Whether the answer has each fact.
+    found: Vec<bool>,
+}
+
+fn measured(spotlight: bool) -> Run {
+    let scene = Scene::new(None);
+    let mut lines: Vec<String> = (0..1000)
+        .map(|n| {
+            format!(
+                "step {n}: copied asset {} of the ordinary set",
+                n * 37 % 997
+            )
+        })
+        .collect();
+    for (at, fact, _) in FACTS {
+        lines[at] = format!("step {at}: {fact}");
+    }
+    fs::write(scene.work().join("report.txt"), lines.join("\n") + "\n").unwrap();
+    let script = "while read -r l; do echo \"$l\"; done < report.txt\n";
+    fs::write(scene.work().join("report.sh"), script).unwrap();
+
+    let mut command = support::binary();
+    command
+        .env_remove("PSYCHE_PRESET")
+        .current_dir(scene.work())
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("PSYCHE_HOME", scene.root.path().join("home"))
+        .env("PSYCHE_ENGINES", "none")
+        .env("PSYCHE_GATEWAY", "RIYA")
+        .env("PSYCHE_FORMAT", "openai-responses")
+        .env("PSYCHE_MAX_OUTPUT", "8192")
+        .env("ICARUS_BASE_URL", "https://api.experientiallabs.ai/v1")
+        .env("RIYA_ACCOUNT", "evaluation")
+        .env(
+            "ICARUS_API_KEY",
+            std::env::var_os("EXPERIENTIAL_API_KEY").unwrap(),
+        )
+        .env(
+            "STENCIL_API_KEY",
+            std::env::var_os("STENCIL_API_KEY").unwrap(),
+        )
+        .env("PSYCHE_STENCIL_JUDGMENT", "0")
+        .env("PSYCHE_STENCIL_SEARCH", "0")
+        .env("PSYCHE_STENCIL_CHAT", "0")
+        .env(
+            "PSYCHE_STENCIL_SPOTLIGHT",
+            if spotlight { "1" } else { "0" },
+        )
+        .args(["rpc", "--session", "work"])
+        .args(["--model", "deepseek-flash-latest", "--effort", "high"]);
+    let mut rpc = Rpc::spawn(&mut command);
+    rpc.until("ready");
+    rpc.prompt(
+        "Run `sh report.sh` once with the shell tool. Then tell me from its output: the port of \
+         the admin page, the file whose upload gave up, who owns the key that signed the release, \
+         and where the cache directory is now. Answer in four short lines.",
+    );
+    let (mut input, mut output, mut requests, mut tools) = (0, 0, 0, vec![]);
+    let answer = loop {
+        let event = rpc.next_event(Instant::now() + Duration::from_secs(120));
+        match event["type"].as_str() {
+            Some("usage") => {
+                let count = |name: &str| event[name].as_u64().unwrap_or(0);
+                input += count("plain") + count("read") + count("written");
+                output += count("output");
+                requests += 1;
+            }
+            Some("tool_started") => {
+                tools.push(event["tool"].as_str().unwrap().to_owned());
+                // Dropping the program here keeps the run within its limit.
+                assert!(requests < 8, "asks for more after {input}: {tools:?}");
+            }
+            Some("done") => break event["answer"].as_str().unwrap().to_owned(),
+            Some("error" | "failure") => panic!("{event}"),
+            _ => {}
+        }
+    };
+    rpc.finish(0);
+    let (_, whole, gaps) = kept(&scene.items());
+    let shown = FACTS.map(|(_, line, _)| {
+        let at = whole.find(line).unwrap();
+        !gaps.iter().any(|gap| gap.contains(&at))
+    });
+    Run {
+        input,
+        output,
+        requests,
+        tools,
+        shown: shown.into(),
+        found: FACTS.map(|(_, _, fact)| answer.contains(fact)).into(),
+    }
+}
+
+#[test]
+#[ignore = "sends about five and at most seventeen requests, and needs STENCIL_API_KEY and a RIYA_FILE: reference in EXPERIENTIAL_API_KEY"]
+fn the_real_model_reads_less_with_spotlight_and_answers_as_well() {
+    let [without, with] = [false, true].map(measured);
+    for (name, run) in [("without", &without), ("with", &with)] {
+        println!(
+            "{name}: input {}, output {}, requests {}, tools {:?}, shown {:?}, found {:?}",
+            run.input, run.output, run.requests, run.tools, run.shown, run.found
+        );
+    }
+    let right = |run: &Run| run.found.iter().filter(|found| **found).count();
+    assert!(with.input < without.input, "no input was saved");
+    assert!(right(&with) >= right(&without), "an answer got worse");
 }

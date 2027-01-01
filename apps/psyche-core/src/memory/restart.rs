@@ -4,7 +4,7 @@ use psys_kit::actions::wrap;
 use psys_outlets::commit::Commit;
 use psys_outlets::commit::RecordReader;
 use psys_permission::{Answer as Approval, Decision};
-use psys_record::{Refused, Session, Sessions, tools::Effect};
+use psys_session_journal::{Refused, Session, Sessions, tools::Effect};
 use psys_types::*;
 use std::{
     env,

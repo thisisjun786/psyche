@@ -23,7 +23,7 @@ mod outline;
 pub use outline::{Outline, Printed, Shown};
 mod progress;
 mod publication;
-use psys_record::publication::Publication;
+use psys_session_journal::publication::Publication;
 mod replay;
 mod rest;
 mod risk;
@@ -46,7 +46,7 @@ use psys_outlets::{
     store::{Opened, StoreError, Writer},
 };
 use psys_permission::Gate;
-use psys_record::tools::Tools;
+use psys_session_journal::tools::Tools;
 use psys_types::{
     Act, Delivery, Format, Json, Kind, MessageId, Note, Opening, QuestionId, RunId, SessionKey,
 };

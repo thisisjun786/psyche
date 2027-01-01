@@ -10,10 +10,10 @@ use psys_outlets::{
     store::StoreError,
 };
 use psys_permission::{Gate, Rules};
-use psys_record::Sessions;
 use psys_runtime::{
     EventKind, How, Icarus, Parts, drive::seat::FileSeat, host::dispatch::Dispatcher,
 };
+use psys_session_journal::Sessions;
 use psys_tools::{Hands, catalog};
 use psys_types::{At, Call, Delivery, Entry, Item, Kind, Owner, SessionKey};
 use serde::{Deserialize, Serialize};

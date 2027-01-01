@@ -14,7 +14,7 @@ psys-mock-gateway = { path = "../../crates/mock-gateway" }
 psys-model = { path = "../../crates/model" }
 psys-outlets = { path = "../../crates/outlets", features = ["requests"] }
 psys-permission = { path = "../../crates/permission" }
-psys-record = { path = "../../crates/record" }
+psys-session-journal = { path = "../../crates/record" }
 psys-runtime = { path = "../../crates/runtime" }
 psys-types = { path = "../../crates/types" }
 serde_json = { version = "1", features = ["preserve_order"] }

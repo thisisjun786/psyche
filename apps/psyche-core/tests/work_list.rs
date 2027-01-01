@@ -75,7 +75,7 @@ fn journal(root: &Path) -> Vec<Item> {
         owner: Owner::new("psyche", "local", "core").unwrap(),
         name: "work".into(),
     };
-    let sessions = psys_record::Sessions::at(root.join("home/sessions"));
+    let sessions = psys_session_journal::Sessions::at(root.join("home/sessions"));
     sessions.entries(&key).unwrap().items
 }
 

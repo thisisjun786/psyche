@@ -194,7 +194,7 @@ fn turns(items: &[Item], cut: u64, source: &dyn Fn(&Item, usize) -> SourceRef) -
                 answered |= answer.end == Some(Stop::Done);
                 // Count as a withdrawal does, which never sees hidden thinking.
                 let mut answer = answer.clone();
-                psys_record::visible(&mut answer);
+                psys_session_journal::visible(&mut answer);
                 for (block, part) in answer.blocks.iter().enumerate() {
                     let Block::Text(text) = part else { continue };
                     let mut from = vec![source(item, block)];

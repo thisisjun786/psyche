@@ -4,7 +4,7 @@
 use super::*;
 use crate::{Module, host::session::Error};
 use psys_outlets::BoxFuture;
-use psys_record::{Session, Store};
+use psys_session_journal::{Session, Store};
 use psys_types::Entry;
 use std::time::Duration;
 

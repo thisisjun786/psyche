@@ -17,7 +17,7 @@ psys-model = { path = "../../crates/model" }
 psys-method = { path = "../../crates/method" }
 psys-outlets = { path = "../../crates/outlets", features = ["requests"] }
 psys-permission = { path = "../../crates/permission" }
-psys-record = { path = "../../crates/record" }
+psys-session-journal = { path = "../../crates/record" }
 psys-runtime = { path = "../../crates/runtime" }
 psys-types = { path = "../../crates/types" }
 psys-world = { path = "../../crates/world" }

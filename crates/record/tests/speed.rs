@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! How long a person waits for the files of a long conversation. Every time
 //! includes the disk, and every round checks what it got:
-//! `cargo test --release -p psys-record --test speed -- --ignored --nocapture`
+//! `cargo test --release -p psys-session-journal --test speed -- --ignored --nocapture`
 #![cfg(unix)]
 use psys_outlets::media::{Attachment, LIMIT, attach};
 use psys_permission::{Gate, Rules};
-use psys_record::{FileStore, Session, Sessions};
+use psys_session_journal::{FileStore, Session, Sessions};
 use psys_types::*;
 use std::{
     path::Path,

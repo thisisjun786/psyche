@@ -3,7 +3,7 @@
 //! and memories. The behavior engine describes the actions, and the product
 //! decides whether to offer it.
 use psys_outlets::BoxFuture;
-use psys_record::tools::Tools;
+use psys_session_journal::tools::Tools;
 use psys_types::ActResult;
 use std::sync::Arc;
 

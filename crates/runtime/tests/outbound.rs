@@ -8,8 +8,8 @@ use psys_outlets::{
     store::StoreError,
 };
 use psys_permission::{Gate, Rules};
-use psys_record::FileStore;
 use psys_runtime::{EventKind, How, Icarus, Parts, host::private::PrivateHost};
+use psys_session_journal::FileStore;
 use psys_types::*;
 use std::{
     collections::VecDeque,

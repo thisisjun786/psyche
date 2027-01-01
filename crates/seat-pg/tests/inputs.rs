@@ -2,8 +2,8 @@
 mod common;
 
 use common::{client, config, name};
+use psys_ledger_pg::PostgresSeat;
 use psys_outlets::commit::*;
-use psys_seat_pg::PostgresSeat;
 use psys_types::{At, Json, Owner, SourceRef};
 
 const ENGINE: &str = "inputs";

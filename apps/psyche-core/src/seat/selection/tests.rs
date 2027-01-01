@@ -72,7 +72,7 @@ async fn password_length_never_affects_diagnostics_or_full_setting_mask() {
 
 #[tokio::test]
 async fn short_password_preserves_words_in_journal_and_request() {
-    use psys_record::{Session, Sessions};
+    use psys_session_journal::{Session, Sessions};
     use psys_types::{
         Block, ChildGrant, Delivery, Entry, Format, Lane, Limits, Message, MessageId, Opening,
         RunId,

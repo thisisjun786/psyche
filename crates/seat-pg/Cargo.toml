@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
-name = "psys-seat-pg"
-description = "PostgreSQL adapter for the canonical agent ledger, receipts and withdrawals"
+name = "psys-ledger-pg"
+description = "PostgreSQL adapter for the canonical agent ledger, its receipts and withdrawals. Formerly psys-seat-pg"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
-keywords = ["agent", "postgres", "session", "storage"]
+keywords = ["agent", "postgres", "ledger", "storage"]
 categories = ["artificial-intelligence", "database"]
 publish = true
 

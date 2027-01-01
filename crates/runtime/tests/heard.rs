@@ -4,8 +4,8 @@ use psys_outlets::{
     outlets::{Cx, Heard, HeardIn, Plug, PlugError, Plugs},
 };
 use psys_permission::{Gate, Rules};
-use psys_record::{FileStore, Session};
 use psys_runtime::host::{dispatch::Dispatcher, session::SessionOutlets};
+use psys_session_journal::{FileStore, Session};
 use psys_types::*;
 
 struct Deny;

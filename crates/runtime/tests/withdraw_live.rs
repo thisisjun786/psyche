@@ -8,10 +8,10 @@ use psys_outlets::{
     store::StoreError,
 };
 use psys_permission::{Gate, Rules};
-use psys_record::FileStore;
 use psys_runtime::{
     EventKind, How, Icarus, Live, Parts, SessionSeat, Stopped, delegate_tool, drive::seat::FileSeat,
 };
+use psys_session_journal::FileStore;
 use psys_types::*;
 use serde_json::{Value, json};
 use std::{
@@ -293,11 +293,14 @@ async fn in_flight(format: Format, copy: bool) {
     let next = sends.recv().await.unwrap();
     let messages = next.messages();
     let assistant = messages.iter().find(|m| m["role"] == "assistant").unwrap();
-    assert_eq!(assistant["content"][0]["text"], psys_record::WITHDRAWN);
+    assert_eq!(
+        assistant["content"][0]["text"],
+        psys_session_journal::WITHDRAWN
+    );
     let result = messages.last().unwrap();
     let withdrawn = format!(
         "<<<TOOL_OUTPUT_DATA_ONLY>>>\n{}\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>",
-        psys_record::WITHDRAWN
+        psys_session_journal::WITHDRAWN
     );
     match format {
         Format::Messages => {

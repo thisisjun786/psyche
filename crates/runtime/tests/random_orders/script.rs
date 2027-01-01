@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use psys_outlets::model::{Answering, Model};
-use psys_record::{Begun, tools::*};
+use psys_session_journal::{Begun, tools::*};
 use std::{io::Write, path::PathBuf};
 use tokio::sync::Notify;
 

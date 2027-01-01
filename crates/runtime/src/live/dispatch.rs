@@ -4,7 +4,7 @@ use crate::children::script::{self, CODE_TOOL};
 use psys_loop::Found;
 use psys_outlets::outlets::Narrow;
 use psys_permission::{Answer, Decision as Judgment};
-use psys_record::tools::{Effect, LaunchError};
+use psys_session_journal::tools::{Effect, LaunchError};
 
 // Restore the call the person actually saw. A Yes in the reducer can
 // also be the answer to an uncertainty question, which grants nothing.
@@ -167,7 +167,7 @@ impl Driver {
             Do::Judge(a) => {
                 self.settled().await?;
                 let (_, call) = self.call(a)?;
-                let withheld = call.args == psys_record::MASKED_ARGUMENTS;
+                let withheld = call.args == psys_session_journal::MASKED_ARGUMENTS;
                 let refusal = if withheld {
                     Some(self.refusal_reason(a))
                 } else if call.tool == CODE_TOOL
@@ -398,7 +398,7 @@ impl Driver {
                     .begin(vec![grant])
                     .await
                     .map_err(|error| match error {
-                        psys_record::Refused::Store(e) => Error::Store(e),
+                        psys_session_journal::Refused::Store(e) => Error::Store(e),
                         _ => Error::Invalid("authorization rejected"),
                     })?
                     .pop()
@@ -433,7 +433,7 @@ impl Driver {
                         w.enqueue_failure(a, ActResult::Failed(reason))
                     }
                     Err(LaunchError::Unknown(_)) => w.enqueue_failure(a, ActResult::Unknown),
-                    Err(LaunchError::Refused(psys_record::Refused::Store(error))) => {
+                    Err(LaunchError::Refused(psys_session_journal::Refused::Store(error))) => {
                         return Err(Error::Store(error));
                     }
                     Err(LaunchError::Refused(_)) => return Err(Error::Invalid("launch refused")),

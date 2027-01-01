@@ -13,8 +13,8 @@ use psys_outlets::{
     store::{Opened, StoreError, Writer},
 };
 use psys_permission::{Gate, Rules};
-use psys_record::{FileStore, Session};
 use psys_runtime::{EventKind, How, Icarus, Parts};
+use psys_session_journal::{FileStore, Session};
 use psys_types::*;
 use std::{
     fs,

@@ -7,7 +7,7 @@ use crate::{
     program::Failure,
 };
 use psys_outlets::store::StoreError;
-use psys_record::{Session, Sessions};
+use psys_session_journal::{Session, Sessions};
 use psys_types::{Entry, Owner, RunId, SessionKey};
 use std::{collections::HashSet, path::Path};
 

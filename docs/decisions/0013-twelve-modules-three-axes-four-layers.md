@@ -47,14 +47,14 @@ Work is built in four layers, and each rests on the one before it.
 
 **A package is created with its first working feature and never to hold a name.** `psys-surface-mobile` and `psys-surface-glasses` follow when they are needed. The readers for Discord, iMessage, mail, Slack and calendars start as modules inside `psys-ingest`. One becomes a package when it brings a heavy dependency or needs one operating system.
 
-**Two of the 27 packages of today are renamed, and 25 keep their names.**
+**Two of the 27 packages have a new name, and 25 keep theirs.**
 
-| Today | Final name | Why |
+| Before | Final name | Why |
 | --- | --- | --- |
 | `psys-record` | `psys-session-journal` | It is the session journal of Icarus. It is not a store of originals |
 | `psys-seat-pg` | `psys-ledger-pg` | It is the adapter for the one ledger, its receipts and deletions |
 
-The code takes the two new names in a change of its own. What `0.0.1-alpha.1` published under the old ones is not yanked.
+What `0.0.1-alpha.1` published under the old ones is not yanked.
 
 `psyche-system` offers every module in one dependency.
 
@@ -215,6 +215,6 @@ Phoebe places a job by the labels it `needs`. `NewJob.node` may name one compute
 
 Five older records change in part. Each one says where.
 
-Today the packages are those of the [module map](../development/modules.md). None of the new packages above exists yet, and the two renames are still to come. Their work is in `psys-method`, `psys-storage` and `psys-backend` or still to be written. Until the code moves, its modules and settings use the old names, and the pictures in the README show v1.1.
+Today the packages are those of the [module map](../development/modules.md). The two renames are done. None of the new packages above exists yet. Their work is in `psys-method`, `psys-storage` and `psys-backend` or still to be written. Until the code moves, its modules and settings use the old names, and the pictures in the README show v1.1.
 
 A later change must not let a group name become a package, must not let Daedalus or Themis close a goal, must not put a model's judgment into Gaia, must not join two entries of the directory without the owner, must not give originals an expiry date, must not sync research documents both ways, and must not let a restore repeat a delivery.

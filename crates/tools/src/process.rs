@@ -8,7 +8,7 @@ use crate::idle::{self, Idle};
 use crate::output::{FILE, MAX_BYTES};
 use crate::tree;
 use psys_outlets::media::LIMIT;
-use psys_record::tools::Output;
+use psys_session_journal::tools::Output;
 use std::fs::File;
 use std::io::{self, PipeReader, Read, Write};
 use std::os::fd::AsRawFd;

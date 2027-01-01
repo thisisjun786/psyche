@@ -2,8 +2,11 @@
 # Withdrawal and storage
 
 The tables and the withdrawal walk belong to [Mnemosyne](../storage/README.md).
-This crate reads and writes them for one seat. Migration numbers below are
+`psys-ledger-pg` reads and writes them for one seat. Migration numbers below are
 those in [the seat folder](../storage/migrations/seat).
+
+This package was `psys-seat-pg` in `0.0.1-alpha.1`. That version stays on
+crates.io, and later ones come under the new name. The schema is still `psyche_seat`.
 
 ## Application journals
 

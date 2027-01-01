@@ -2,7 +2,42 @@
 
 # Request a T3 Code review or patch
 
-On Linux, `psys::t3_worker` delegates one approved change description
+On x86-64 Linux, Psyche gives one task to another coding agent and checks what comes back.
+Icarus journals the task, runs the process and confirms its end.
+
+## Use the T3 Code of this computer
+
+```sh
+psyche t3 review 'Look for races in the scheduler.'
+psyche t3 patch 'Fix the failing test.' > change.diff && git apply change.diff
+```
+
+T3 Code has to be installed, with a sign-in for the model it should use. Name both with `--provider` and
+`--model`. `psyche t3 --help` lists the options.
+
+- **Copy.** It works on a copy of the current folder with the changes that are not committed yet, and
+  without what Git ignores. The copy has the history and no remote, so nothing it does there reaches your project.
+  Outside a repository everything in the folder is copied.
+- **Own server.** Psyche starts a T3 Code with data of its own for the task and ends it afterwards. The one
+  you have open, its threads and its settings stay as they are.
+- **Rights.** It runs as you, with your sign-ins and the network, like T3 Code itself.
+- **Result.** A patch is what Git finds changed in the copy, whether the agent committed it or not. A report
+  is an answer in a fixed form. Psyche accepts it only after the run is complete and every process of it is gone.
+- **Stop.** Ctrl+C ends the work with everything it started, also helpers that left their session. What arrives
+  later does not count. Nothing else limits the time.
+- **Interruption.** If Psyche itself is cut off, the work ends too. `psyche t3 recover ID` prints the
+  result if it had arrived before, and never starts the task again.
+
+The task has at most 4096 bytes together with its envelope. Put more into a file of the project and name it.
+Each task keeps its journal, result and log in `t3/ID` of the [Psyche folder](README.md). The copy and the data of its T3 Code
+are removed. To use another computer, give the command to [`psyche fleet assign`](README.md#work-on-several-computers).
+
+Products call `T3Worker::code` for the same, with the handles described below. Their executable calls
+`psys_runtime::external::supervisor_entry` and `t3_worker::entry` before anything else.
+
+## Use a confined worker of your own
+
+`T3Worker::new` delegates one approved change description
 or short diff to a host-installed T3 Code worker. Icarus journals the
 delegation and runs the process. A local deterministic caller proposes
 only the delegation and the exact task. It uses no model gateway, chat
@@ -93,4 +128,5 @@ descendants. This single-turn protocol requires a compatible worker.
 The [subprocess tests](tests/t3_worker.rs) exercise a mock executable. They
 also apply a returned patch with Git, refuse one whose receipt differs, and
 stop a worker whose helper has left its session.
-Desktop interoperability and full ACP negotiation are outside this API.
+Full ACP negotiation is outside this API. The [tests of `psyche t3`](tests/t3_code.rs) use a stand-in for
+the `t3` command of version 0.1.18.

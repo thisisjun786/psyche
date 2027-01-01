@@ -82,9 +82,10 @@ receipts against the local mock gateway, run
 
 Launch `psyche t3 acp` as a text agent or `psyche t3 mcp` as a tool server
 in the approved project folder. See the [stdio handshake, permissions and
-recovery examples](PROTOCOL.md#t3-code). For the other direction, use the
-[Linux worker API](T3-WORKER.md) to request a checked review or patch from
-a compatible T3 Code process. The two interfaces run independently.
+recovery examples](PROTOCOL.md#t3-code). For the other direction, `psyche t3 review TASK`
+and `psyche t3 patch TASK` let the T3 Code of a Linux computer
+[work on a copy of the folder](T3-WORKER.md) and print its checked report or patch.
+The two interfaces run independently.
 
 ## Work from Telegram
 

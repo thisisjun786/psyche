@@ -189,6 +189,13 @@ fn start() -> Result<Exit, Failure> {
     if args.first().is_some_and(|first| first == "mail") {
         return psys::mail::execute(&args, &mut io::stdout().lock());
     }
+    #[cfg(target_os = "linux")]
+    if let [first, action, ..] = args.as_slice()
+        && first == "t3"
+        && psys::t3_worker::command::ACTIONS.contains(&action.as_str())
+    {
+        return psys::t3_worker::command::execute(&args, &mut io::stdout().lock());
+    }
     with_sign_in(&args)?;
     if args.first().is_some_and(|first| first == "scenario") {
         if !psys::scenarios::command::looks(&args) {
@@ -268,6 +275,10 @@ fn start() -> Result<Exit, Failure> {
 fn main() -> ExitCode {
     #[cfg(target_os = "linux")]
     if let Some(status) = psys_runtime::external::supervisor_entry() {
+        return status;
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(status) = psys::t3_worker::entry() {
         return status;
     }
     let ended = start();

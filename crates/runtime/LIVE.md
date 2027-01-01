@@ -359,6 +359,12 @@ parent receives the saved receipt without launching the worker again.
 A model answer cannot replace them. Re-delegating the same task after uncertainty requires a risk decision,
 even with a new child name.
 
+Some programs need the network, the project and the sign-ins of the user, such as another
+coding agent. `external::install_open` runs one without the sandbox, with fixed arguments and the
+host's environment except Psyche's own settings. Its answer can have any length. The rest holds
+unchanged: a durable release before it starts, checked files, and a stop that is confirmed only when every process
+it started is gone, also one that left its session. [Psyche Core calls T3 Code](../../apps/psyche-core/T3-WORKER.md) this way.
+
 Keep the per-launch proof alongside its journal for recovery. The host owns
 retention of the private `<state>/<launch-id>/work` directory. It can inspect
 partial files after a crash. Remove staged files only after durable settlement

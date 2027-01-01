@@ -27,6 +27,12 @@ use tokio::sync::{mpsc, oneshot};
 
 const MAX_FRAME: usize = 4096;
 const SUPERVISE: &str = "--psyche-supervise-worker";
+/// Before the arguments of a worker that runs with the rights of the user.
+const OPEN: &str = "--open";
+/// Every response of a confined worker together.
+const CONFINED: u64 = 256 * 1024;
+/// Settings of this installation that an open worker does not get.
+const OWN: [&str; 3] = ["PSYCHE_", "ICARUS_", "RIYA_"];
 
 /// Call at the very start of a trusted single-threaded executable, before
 /// starting the application or its async runtime. Return this status directly.
@@ -37,20 +43,29 @@ pub fn supervisor_entry() -> Option<std::process::ExitCode> {
         return None;
     }
     #[cfg(all(target_arch = "x86_64", target_pointer_width = "64"))]
-    if let (Some(worker), Some(proof), None) = (args.next(), args.next(), args.next())
-        && supervisor::run(Path::new(&worker), Path::new(&proof)).unwrap_or(false)
-    {
-        return Some(ExitCode::SUCCESS);
+    if let (Some(worker), Some(proof)) = (args.next(), args.next()) {
+        let open = match args.next() {
+            None => None,
+            Some(mark) if mark == OPEN => Some(args.collect()),
+            Some(_) => return Some(ExitCode::FAILURE),
+        };
+        let (worker, proof) = (Path::new(&worker), Path::new(&proof));
+        if supervisor::run(worker, proof, open).unwrap_or(false) {
+            return Some(ExitCode::SUCCESS);
+        }
     }
     Some(ExitCode::FAILURE)
 }
 
+#[derive(Clone)]
 struct ExternalWorker {
-    session: SessionKey,
+    session: Option<SessionKey>,
     tool: String,
     supervisor: PathBuf,
     program: PathBuf,
     state: PathBuf,
+    /// Its arguments, if it runs without the sandbox.
+    open: Option<Vec<String>>,
     protocol: Protocol,
     send: mpsc::Sender<Progress>,
 }
@@ -67,24 +82,59 @@ pub fn install(
     protocol: Protocol,
     send: mpsc::Sender<Progress>,
 ) {
-    parts.external_tool = Some(tool.clone());
-    parts.child_hands = Some(Arc::new(move |key, _| {
-        Ok(Arc::new(ExternalWorker {
-            session: key.clone(),
-            tool: tool.clone(),
-            supervisor: supervisor.clone(),
-            program: program.clone(),
-            state: state.clone(),
-            protocol,
-            send: send.clone(),
-        }))
-    }));
+    let worker = ExternalWorker {
+        session: None,
+        tool,
+        supervisor,
+        program,
+        state,
+        open: None,
+        protocol,
+        send,
+    };
+    worker.install(parts);
+}
+
+/// The same for a program that needs the network, the files and the sign-ins of
+/// the user, such as another coding agent. It runs without the sandbox, with these
+/// arguments and the environment of the host except Psyche's own settings, and its
+/// answer can have any length. A stop still ends every process it started.
+pub fn install_open(
+    parts: &mut crate::Parts,
+    tool: String,
+    supervisor: PathBuf,
+    (program, args): (PathBuf, Vec<String>),
+    state: PathBuf,
+    protocol: Protocol,
+    send: mpsc::Sender<Progress>,
+) {
+    let worker = ExternalWorker {
+        session: None,
+        tool,
+        supervisor,
+        program,
+        state,
+        open: Some(args),
+        protocol,
+        send,
+    };
+    worker.install(parts);
 }
 
 impl ExternalWorker {
+    fn install(self, parts: &mut crate::Parts) {
+        parts.external_tool = Some(self.tool.clone());
+        parts.child_hands = Some(Arc::new(move |key, _| {
+            Ok(Arc::new(Self {
+                session: Some(key.clone()),
+                ..self.clone()
+            }))
+        }));
+    }
+
     fn prepare(&self, begun: Begun) -> Option<Handle> {
         let call = begun.call();
-        if begun.session() != &self.session
+        if self.session.as_ref() != Some(begun.session())
             || call.tool != self.tool
             || call.act.kind != Kind::Outward
             || call.args.len() > MAX_FRAME
@@ -107,12 +157,29 @@ impl ExternalWorker {
         let private = |p: &Path| fs::DirBuilder::new().mode(0o700).create(p);
         private(&root).ok()?;
         private(&work).ok()?;
-        let mut child = Command::new(&self.supervisor)
-            .process_group(0)
+        let mut command = Command::new(&self.supervisor);
+        command
             .arg(SUPERVISE)
             .arg(&self.program)
-            .arg(root.join("gone"))
-            .env_clear()
+            .arg(root.join("gone"));
+        if let Some(args) = &self.open {
+            command.arg(OPEN).args(args);
+            for (name, _) in std::env::vars_os() {
+                let text = name.to_string_lossy();
+                if OWN.iter().any(|own| text.starts_with(own)) {
+                    command.env_remove(&name);
+                }
+            }
+        } else {
+            command.env_clear();
+        }
+        let most = if self.open.is_some() {
+            u64::MAX
+        } else {
+            CONFINED
+        };
+        let mut child = command
+            .process_group(0)
             .env("PSYCHE_LAUNCH", &id)
             .env("PSYCHE_HOST_PID", std::process::id().to_string())
             .current_dir(&work)
@@ -134,7 +201,7 @@ impl ExternalWorker {
         };
         let launch = identity.clone();
         let event = Progress {
-            session: self.session.clone(),
+            session: begun.session().clone(),
             run: begun.run(),
             act: call.act,
             id: id.clone(),
@@ -148,7 +215,7 @@ impl ExternalWorker {
         let (done, finished) = oneshot::channel();
         // Always reap, including when the pending handle is dropped during sync.
         tokio::task::spawn_blocking(move || {
-            let claims = wire::collect(output, protocol, event, &send);
+            let claims = wire::collect(output, most, protocol, event, &send);
             if claims.is_none()
                 && let Some(pipe) = input.upgrade()
             {

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #![doc = include_str!("../T3-WORKER.md")]
 
+mod code;
+pub mod command;
+
+pub use code::entry;
+
 use psys_outlets::{
     BoxFuture,
     model::{Answering, Model},
@@ -16,6 +21,7 @@ use psys_types::{
     Block, Call, Cancel, ChildGrant, Delivery, Format, How, Json, Kind, Lane, Limits, ModelError,
     Opening, Piece, Request, SessionKey, Stop, Tool, Wire,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     io,
@@ -27,8 +33,25 @@ use std::{
 use tokio::sync::mpsc;
 
 const TOOL: &str = "t3_task";
+const REPORT: &str = "review.md";
+const PATCH: &str = "change.diff";
 const MAX_FRAME: usize = 4096;
+/// For a worker in the sandbox.
 const TIMEOUT: Duration = Duration::from_secs(120);
+/// Only the person ends a T3 Code that still works. The core needs a number.
+const UNLIMITED: Duration = Duration::from_secs(10 * 365 * 24 * 3600);
+
+fn apart(project: &Path, state: &Path) -> io::Result<()> {
+    if !project.is_dir()
+        || !state.is_dir()
+        || state.metadata()?.mode() & 0o077 != 0
+        || state.starts_with(project)
+        || project.starts_with(state)
+    {
+        return Err(io::Error::other("unsafe T3 installation"));
+    }
+    Ok(())
+}
 
 /// Trusted installation. The host must control these paths and their ancestors.
 pub struct T3Worker {
@@ -37,9 +60,50 @@ pub struct T3Worker {
     program: PathBuf,
     state: PathBuf,
     output: &'static str,
+    /// The arguments of a worker without the sandbox.
+    open: Option<Vec<String>>,
+}
+
+/// An installed T3 Code and how it should work.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Code {
+    /// Its command, `t3`.
+    pub program: PathBuf,
+    /// Options of `t3 thread start`, such as the provider and the model.
+    pub options: Vec<String>,
+}
+
+fn utf8(path: PathBuf) -> io::Result<String> {
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| io::Error::other("a path is not UTF-8"))
 }
 
 impl T3Worker {
+    /// A T3 Code of this computer. `psyche` is an executable that calls [`entry`] and
+    /// `supervisor_entry` first. T3 Code works on a copy of the project, as the user who
+    /// runs this and with the sign-ins of that user.
+    ///
+    /// # Errors
+    /// A path is missing, or the state folder is open to others or overlaps the project.
+    pub fn code(project: &Path, psyche: &Path, code: Code, state: &Path) -> io::Result<Self> {
+        let project = project.canonicalize()?;
+        let psyche = psyche.canonicalize()?;
+        let state = state.canonicalize()?;
+        apart(&project, &state)?;
+        let project = utf8(project)?;
+        let mut args = vec![code::ENTRY.into(), utf8(code.program)?, project.clone()];
+        args.extend(code.options);
+        Ok(Self {
+            project,
+            supervisor: psyche.clone(),
+            program: psyche,
+            state,
+            output: REPORT,
+            open: Some(args),
+        })
+    }
+
     pub fn new(
         project: &Path,
         supervisor: &Path,
@@ -62,31 +126,21 @@ impl T3Worker {
                 return Err(io::Error::other("unsafe T3 executable"));
             }
         }
-        if !project.is_dir()
-            || !state.is_dir()
-            || state.metadata()?.mode() & 0o077 != 0
-            || state.starts_with(&project)
-            || project.starts_with(&state)
-        {
-            return Err(io::Error::other("unsafe T3 installation"));
-        }
-        let project = project
-            .into_os_string()
-            .into_string()
-            .map_err(|_| io::Error::other("invalid project path"))?;
+        apart(&project, &state)?;
         Ok(Self {
-            project,
+            project: utf8(project)?,
             supervisor,
             program,
             state,
-            output: "review.md",
+            output: REPORT,
+            open: None,
         })
     }
 
     /// Request a proposed change instead of a report. Applying it is a separate act.
     #[must_use]
     pub fn for_patch(mut self) -> Self {
-        self.output = "change.diff";
+        self.output = PATCH;
         self
     }
 
@@ -108,7 +162,15 @@ impl T3Worker {
         let (job, _) = self.open(key, "", Open::Resume, |_, _| false).await?;
         job.confirm_stop().await?;
         job.live.close().await?;
+        job.tidy();
         job.result().await
+    }
+
+    fn limit(&self) -> Duration {
+        match self.open {
+            None => TIMEOUT,
+            Some(_) => UNLIMITED,
+        }
     }
 
     async fn open(
@@ -154,15 +216,17 @@ impl T3Worker {
             .map_err(|_| StoreError::Unsure("cannot open T3 journal".into()))
         });
         let (send, progress) = mpsc::channel(8);
-        external::install(
-            &mut parts,
-            TOOL.into(),
-            self.supervisor.clone(),
-            self.program.clone(),
-            self.state.clone(),
-            Protocol::JsonRpc,
-            send,
-        );
+        let (tool, supervisor) = (TOOL.to_owned(), self.supervisor.clone());
+        let (program, state) = (self.program.clone(), self.state.clone());
+        let (to, rpc) = (&mut parts, Protocol::JsonRpc);
+        match self.open.clone() {
+            None => external::install(to, tool, supervisor, program, state, rpc, send),
+            Some(args) => {
+                let program = (program, args);
+                external::install_open(to, tool, supervisor, program, state, rpc, send);
+            }
+        }
+        let limit = self.limit();
         let work = Tool {
             name: TOOL.into(),
             about: "Request a T3 Code artifact.".into(),
@@ -195,7 +259,7 @@ impl T3Worker {
                     retries: 0,
                     deaths: 1,
                     all_deaths: 1,
-                    ms: TIMEOUT.as_millis() as u64,
+                    ms: limit.as_millis() as u64,
                 },
             },
             tools,
@@ -207,6 +271,8 @@ impl T3Worker {
             Job {
                 live,
                 output: self.output,
+                limit,
+                state: self.open.is_some().then(|| self.state.clone()),
             },
             progress,
         ))
@@ -308,6 +374,9 @@ pub enum Outcome {
 pub struct Job {
     live: Live,
     output: &'static str,
+    limit: Duration,
+    /// Where an open worker left its copy of the project.
+    state: Option<PathBuf>,
 }
 
 impl Job {
@@ -324,7 +393,7 @@ impl Job {
     }
 
     pub async fn finish(&self) -> Result<Outcome, Error> {
-        let result = match tokio::time::timeout(TIMEOUT, self.result()).await {
+        let result = match tokio::time::timeout(self.limit, self.result()).await {
             Ok(result) => result?,
             Err(_) => {
                 self.confirm_stop().await?;
@@ -332,7 +401,22 @@ impl Job {
             }
         };
         self.live.close().await?;
+        self.tidy();
         Ok(result)
+    }
+
+    /// Remove the copy of the project and the data of its T3 Code after the proof that
+    /// nothing uses them any more. The next recovery tries again what fails here.
+    fn tidy(&self) {
+        let launches = self.state.as_ref().and_then(|state| state.read_dir().ok());
+        for launch in launches.into_iter().flatten().flatten() {
+            let launch = launch.path();
+            if launch.join("gone").is_file() {
+                for passing in code::PASSING {
+                    let _ = std::fs::remove_dir_all(launch.join("work").join(passing));
+                }
+            }
+        }
     }
 
     async fn result(&self) -> Result<Outcome, Error> {

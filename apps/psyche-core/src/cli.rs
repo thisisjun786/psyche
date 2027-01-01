@@ -20,6 +20,8 @@ Usage:
                                        Run one instruction and exit
   psyche rpc [OPTIONS]                  Exchange JSON lines over stdin and stdout
   psyche t3 acp | psyche t3 mcp         Serve T3 Code over JSON-RPC on stdio
+  psyche t3 review|patch TASK           Let the T3 Code of this Linux computer look at a
+                                       copy of this folder or change it. See psyche t3 --help
   psyche telegram [--allow-user ID[,ID]] Work on the current folder from Telegram
   psyche sessions [--sessions DIR] [--jsonl]
                                        List sessions with numbers, IDs and names
@@ -441,6 +443,13 @@ pub fn help(args: &[String]) -> Option<&'static str> {
         let mut own = rest.iter().take_while(|arg| *arg != "--");
         return (rest.is_empty() || own.any(asks)).then_some(crate::fleet::HELP);
     }
+    #[cfg(target_os = "linux")]
+    if command == "t3" && !matches!(rest, [action, ..] if action == "acp" || action == "mcp") {
+        return rest
+            .iter()
+            .any(asks)
+            .then_some(crate::t3_worker::command::HELP);
+    }
     if command == "git" {
         let mut own = rest.iter().take_while(|arg| *arg != "--");
         return (rest.is_empty() || own.any(asks)).then_some(crate::git::HELP);
@@ -488,7 +497,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, &'static
         Some("t3") => Command::T3(match args.next().as_deref() {
             Some("acp") => T3Protocol::Acp,
             Some("mcp") => T3Protocol::Mcp,
-            _ => return Err("expected t3 acp or t3 mcp"),
+            Some("review" | "patch" | "recover") => {
+                return Err("T3 Code takes tasks only on Linux");
+            }
+            _ => return Err("expected t3 acp, mcp, review, patch or recover"),
         }),
         Some("rpc") => return conversation(Mode::Rpc, args),
         Some(action @ ("sessions" | "resume" | "fork" | "cache")) => {

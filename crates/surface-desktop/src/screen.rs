@@ -42,13 +42,14 @@ impl Screen {
     /// The lease is asked last. The app itself stops when the person took over
     /// after that, and hears it from here if it could not notice.
     async fn input(&self, lease: &Lease, ask: &str, mut params: Value) -> Result<Done, Error> {
+        let limit = patience(&params["act"]);
         params["window"] = json!(self.window);
         params["person"] = self.link.person().into();
         lease
             .check(&self.hands)
             .map_err(|why| Error::Yielded { why, begun: false })?;
         let ended = || lease.taken_over();
-        let done = self.link.act(ask, params, PATIENCE, ended).await;
+        let done = self.link.act(ask, params, limit, ended).await;
         done.map_err(Fail::of_acting)
     }
 
@@ -69,6 +70,15 @@ impl Screen {
             Until::NoText(words) => raw.unread.is_empty() && !text(&raw.elements()).contains(words),
         })
     }
+}
+
+/// An app that hangs is given up after a while. A long text takes longer to
+/// type, and is never cut short for that.
+fn patience(act: &Value) -> Duration {
+    let text = act["text"].as_str().unwrap_or_default();
+    let lines = text.matches(['\n', '\t']).count();
+    let typing = text.len() + 200 * lines;
+    PATIENCE + Duration::from_millis(typing as u64)
 }
 
 impl Surface for Screen {
@@ -127,5 +137,22 @@ impl Surface for Screen {
                 .await
                 .unwrap_or(Err(Error::Late))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_text_has_the_time_it_takes() {
+        let typed = |text: &str| patience(&json!({"act": "type", "text": text}));
+        assert_eq!(patience(&Value::Null), PATIENCE);
+        // Keys go out 20 at a time, each time 8 ms apart.
+        let long = "a".repeat(200_000);
+        assert!(typed(&long) > PATIENCE + Duration::from_millis(200_000 / 20 * 8 * 2));
+        // After a line the cursor is looked at, which takes 50 ms more.
+        let lines = "\n".repeat(1000);
+        assert!(typed(&lines) > PATIENCE + Duration::from_millis(1000 * 58 * 2));
     }
 }

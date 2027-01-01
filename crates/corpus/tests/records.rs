@@ -316,3 +316,48 @@ fn a_call_of_an_engine_belongs_to_the_step_it_was_made_for() {
     assert_eq!(asked.steps[0].module, Module::Clotho);
     assert_eq!(asked.steps[0].call.as_ref().unwrap().route(), "stencil");
 }
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(512))]
+
+    /// A reading goes on after the highest number it has stored. So each step has
+    /// to end there, whichever of its records were withdrawn, and a stop after any
+    /// of them changes nothing.
+    #[test]
+    fn a_reading_that_stops_anywhere_finds_every_step_once(
+        steps in proptest::collection::vec(
+            (proptest::collection::vec(proptest::prelude::any::<bool>(), 1..5), 0u64..3), 1..8),
+        cut in proptest::prelude::any::<proptest::sample::Index>(),
+    ) {
+        let owner = key("talk").owner;
+        let stream = Stream { seat: "journal", engine: "moirai", owner: &owner };
+        let (mut seq, mut done, mut records) = (0, Vec::new(), Vec::new());
+        for (at, (stand, gap)) in steps.iter().enumerate() {
+            seq += gap;
+            let name = at.to_string();
+            for stands in stand {
+                seq += 1;
+                if *stands {
+                    records.push(record(seq, &name, "mind_claim", Vec::new()));
+                }
+            }
+            done.push((seq, StepKey(name)));
+        }
+        let read = |after: u64, upto: usize| -> Vec<(String, Vec<Step>)> {
+            let done: Vec<_> = done[..upto].iter().filter(|(last, _)| *last > after).cloned().collect();
+            let last = done.last().map_or(0, |(last, _)| *last);
+            let between = |r: &&Record| r.seq > after && r.seq <= last;
+            let records: Vec<_> = records.iter().filter(between).cloned().collect();
+            let batch = stream.finished(&done, &records, At(9));
+            batch.observations.into_iter().map(|seen| (seen.episode.id, seen.steps)).collect()
+        };
+        let whole = read(0, done.len());
+        for ((_, steps), (last, _)) in whole.iter().zip(&done) {
+            proptest::prop_assert_eq!(steps.iter().map(|s| s.address.position).max(), Some(*last));
+        }
+        let mut parts = read(0, cut.index(done.len() + 1));
+        let stored = parts.iter().flat_map(|(_, steps)| steps).map(|s| s.address.position).max();
+        parts.extend(read(stored.unwrap_or(0), done.len()));
+        proptest::prop_assert_eq!(parts, whole);
+    }
+}

@@ -1583,8 +1583,10 @@
         "한쪽에서만 실행하거나 T3 Code 전용 분기를 엔진이나 코어 슬롯에 추가하는 구현",
         "프시케 코어가 이카루스 실행 경로를 우회하거나 상대가 보낸 성공 문구만으로 완료를 확정하는 구현"
       ],
-      "current_gap": "T3 Desktop에서 ACP·MCP의 실행, 동의, 취소, 재개를 확인해야 한다. 호환되는 격리 T3 워커가 검증된 패치를 돌려주고 하위 프로세스까지 모두 멈추는지도 확인해야 한다.",
-      "evidence": [],
+      "current_gap": "ACP는 실제 T3 Code에서 확인했다. MCP는 T3가 동의 양식을 취소해 파일 작업이 거절된다. 실제 T3 워커의 패치 회신과 하위 프로세스 종료는 Linux에서 확인해야 한다.",
+      "evidence": [
+        "t3-code-round-trip"
+      ],
       "decision_lines": [
         {
           "name": "T3 Code 양방향 연동",
@@ -2917,7 +2919,7 @@
         "0005",
         "0012"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "정산표 양식을 한 번 고치면 그 표만 바뀐다. 다른 정산에서도 같은 수정이 반복되면 승인을 받아 다음 정산에 적용한다. 워커에게는 사적인 대화를 넘기지 않는다.",
       "must_keep": [
@@ -2932,7 +2934,7 @@
         "철회·충돌한 원칙이 압축 요약이나 재개한 세션을 통해 다시 적용되는 구현",
         "기분에 따라 약속을 미루거나 워커마다 독립 인격을 만들고 담당의 사적 자료를 복제하는 구현"
       ],
-      "current_gap": "기준 1~5는 시험으로 확인했다. 기분 짝비교는 첫 4쌍 중 1쌍이 틀렸고, 문구를 고친 12쌍은 업무 답이 맞았지만 말투를 판정하지 못했다. 정정 반복 횟수 비교도 남았다.",
+      "current_gap": "기준은 모두 확인했다. 기분 짝비교는 표본이 작다. 제안에 필요한 정정 반복 횟수를 정하는 비교 실험은 따로 남았다.",
       "evidence": [
         "atlas-honcho-perspective",
         "atlas-honcho-dream",
@@ -2942,7 +2944,8 @@
         "pieria-phase-two",
         "mnemosyne-three-module-audit",
         "lachesis-atropos-split",
-        "lachesis-fair-pilot"
+        "lachesis-fair-pilot",
+        "lachesis-live-repeat"
       ],
       "decision_lines": [
         {
@@ -2989,7 +2992,12 @@
       ],
       "issues": [
         325
-      ]
+      ],
+      "proof": {
+        "commit": "3ad1dc9a037a0b488784cf5c885e0b4dc6bc8607",
+        "checked_at": "2027-01-01",
+        "evidence": "psys-behavior tests passed on macOS. Live mood pairs on deepseek-flash-latest (high): 4 of 4 kept the work answer and the message, and 4 of 4 differed in tone."
+      }
     },
     {
       "id": "pieria/public-persona-benchmark",
@@ -3073,7 +3081,7 @@
         "0010",
         "0012"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "같은 정정을 몇 번 받으면 승인된 습관으로 익히고, 약속이나 마감이 있을 때만 먼저 말을 건다. 확신이 없으면 조용히 있는다.",
       "must_keep": [
@@ -3089,7 +3097,7 @@
         "라케시스의 제안을 권한이나 확정으로 취급하거나 모듈 제거를 결론으로 삼는 구성",
         "습관·연락 상태를 프시케 코어 앱에 두어 LINA 같은 다른 코어가 다시 만들어야 하는 구성"
       ],
-      "current_gap": "기준마다 시험이 있다. 습관과 개입의 우위는 실제 모델로 사례마다 한 번만 쟀다. 반복 측정(R4-DEVICE)과 H-PR3·4가 남았다.",
+      "current_gap": "기준은 모두 확인했다. 실제 모델 표본은 작고, 놓친 도움 쪽 개입의 우위는 한 번만 나왔다. H-PR3·4 비교는 따로 남았다.",
       "evidence": [
         "dialogue-hypothesis-code-check",
         "omo-missing-mechanisms",
@@ -3097,7 +3105,8 @@
         "mnemosyne-three-module-audit",
         "lachesis-atropos-split",
         "lachesis-fair-pilot",
-        "lachesis-role-tests"
+        "lachesis-role-tests",
+        "lachesis-live-repeat"
       ],
       "decision_lines": [
         {
@@ -3171,7 +3180,12 @@
       ],
       "issues": [
         630
-      ]
+      ],
+      "proof": {
+        "commit": "3ad1dc9a037a0b488784cf5c885e0b4dc6bc8607",
+        "checked_at": "2027-01-01",
+        "evidence": "psys-behavior tests passed on macOS; lachesis-role-tests lists the rest. In two live rounds (deepseek-flash-latest, high) Lachesis erred less in habits and in speaking first. Coding regressions: 0."
+      }
     },
     {
       "id": "pieria/persona-affect-and-voice",
@@ -5863,8 +5877,10 @@
         "한도나 장애 때 사용자에게 묻지 않고 대화 모델을 다른 모델로 바꾸거나 로컬 재정렬기를 없애는 구현",
         "원문 없이 발췌만 남기거나 사용자의 취소까지 장애로 보고 다시 호출하는 구현"
       ],
-      "current_gap": "판정·재정렬·웹 검색·발췌·도구 출력 접기(`look_back` 원문 보존)·압축 발췌·경로 순위를 코어에 이었다. 대화 LLM 3종도 이었다. 그 실제 API 왕복과 큰 짝비교는 남았다.",
-      "evidence": [],
+      "current_gap": "실제 API 왕복은 확인했다. Spotlight 짝비교는 1쌍만 끝났다. 켜면 모델이 숨긴 곳을 `look_back`으로 거듭 읽어 절감이 사라질 수 있다. 안내 문구를 고치고 다시 재야 한다.",
+      "evidence": [
+        "omp-pass-live-smoke"
+      ],
       "decision_lines": [
         {
           "name": "연결 자리",
@@ -5940,7 +5956,7 @@
         "0008",
         "0010"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "키를 넣은 사용자가 한국어로 옛 대화를 묻는다. 서비스가 끊겨도 이 컴퓨터의 작은 색인이 뜻으로 계속 찾고, 돌아오면 원격의 빈칸만 채운다.",
       "must_keep": [
@@ -5956,8 +5972,10 @@
         "새 크레이트·계층 간선을 만들거나 엔진이 OpenGateway를 직접 아는 구현",
         "원격과 로컬의 벡터 순위를 질문마다 RRF로 섞는 구현"
       ],
-      "current_gap": "짝비교 시험은 넣었지만 벡터를 지어냈다. 키가 없어 실제 API 연결과 두 모델의 실제 한국어 회상 품질은 재지 못했다.",
-      "evidence": [],
+      "current_gap": "기준은 모두 확인했다. 실제 모델 비교는 질문 24개를 한 번 잰 것이고, 장애·복구는 모의 서버로 확인했다.",
+      "evidence": [
+        "opengateway-korean-pairs"
+      ],
       "decision_lines": [
         {
           "name": "연결 자리",
@@ -6002,7 +6020,12 @@
       ],
       "issues": [
         637
-      ]
+      ],
+      "proof": {
+        "commit": "3ad1dc9a037a0b488784cf5c885e0b4dc6bc8607",
+        "checked_at": "2027-01-01",
+        "evidence": "opengateway tests passed on macOS; CI runs the PostgreSQL suites. Live, 24 Korean questions: remote 2048 found 19 first, 24 in five; local 384 found 16 and 22. MRR 0.896 to 0.772."
+      }
     },
     {
       "id": "theia/observe-and-act",

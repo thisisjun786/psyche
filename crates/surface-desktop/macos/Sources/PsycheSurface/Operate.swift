@@ -347,11 +347,16 @@ extension Desktop {
         // Without the selection the text would land beside what it should replace.
         if length != nil, placed || !replace, field.settable("AXSelectedText") {
             let before = try contents(field)
+            let secret = try replace && field.text("AXSubrole") == "AXSecureTextField"
             // The text goes in as it is, whatever keyboard the person has chosen.
             if try input.set("AXSelectedText", text as CFString, on: field) {
                 if text.isEmpty || (replace && before.text == text) { return }
                 // A field can go away once it is full, such as one for a code. It had the text by then.
-                let taken = try await Self.settles { () throws(Fail) in try contents(field) != before }
+                let taken = try await Self.settles { () throws(Fail) in
+                    let now = try contents(field)
+                    // A secret of the same length looks the same.
+                    return now != before || (secret && now.length == text.utf16.count)
+                }
                 guard taken else { throw Fail.unknown("the field took the text and shows no change") }
                 return
             }
@@ -369,15 +374,10 @@ extension Desktop {
                 return try await arrive()
             }
         }
-        let before = try (contents(field), field.range("AXSelectedTextRange"))
+        let before = try contents(field)
         try await typeKeys(text, pid, in: into, input)
-        // A password shows nothing but where its cursor is.
-        guard into != nil, !text.isEmpty, before.0 != Contents() || before.1 != nil else { return }
-        _ = try await Self.settles { () throws(Fail) in
-            let now = try field.range("AXSelectedTextRange")
-            return try contents(field) != before.0 || now?.location != before.1?.location
-                || now?.length != before.1?.length
-        }
+        guard into != nil, !text.isEmpty, before != Contents() else { return }
+        _ = try await Self.settles { () throws(Fail) in try contents(field) != before }
     }
 
     /// The app that takes the keys meant for `field`, which has the cursor and
@@ -393,11 +393,13 @@ extension Desktop {
 
     /// Waits until all of the field is selected, where the field can tell.
     private func selected(_ length: Int?, in field: Node) async throws {
-        guard let length, try field.range("AXSelectedTextRange") != nil else {
+        guard try field.range("AXSelectedTextRange") != nil else {
             return try await Task.sleep(for: .milliseconds(50))
         }
         for _ in 0..<20 {
-            if try field.range("AXSelectedTextRange")?.length == length { return }
+            let range = try field.range("AXSelectedTextRange")
+            // A secret may hide its length. With all of it selected, nothing stands before the cursor.
+            if let length { if range?.length == length { return } } else if range?.location == 0 { return }
             try await Task.sleep(for: .milliseconds(25))
         }
         throw Fail.refused("the field does not let its text be replaced")
@@ -406,10 +408,16 @@ extension Desktop {
     private struct Contents: Equatable {
         var text: String?
         var length: Int?
+        /// Where the cursor is, or what is selected. All that some secrets show.
+        var start: Int?
+        var selected: Int?
     }
 
     private func contents(_ field: Node) throws(Fail) -> Contents {
-        Contents(text: try field.text("AXValue"), length: try field.get("AXNumberOfCharacters") as? Int)
+        let cursor = try field.range("AXSelectedTextRange")
+        return Contents(
+            text: try field.text("AXValue"), length: try field.get("AXNumberOfCharacters") as? Int,
+            start: cursor?.location, selected: cursor?.length)
     }
 
     /// Puts the cursor in a field and makes sure that it is there, so that no

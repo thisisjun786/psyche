@@ -30,6 +30,13 @@ final class Form: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableV
 
     func applicationDidFinishLaunching(_: Notification) {
         window.title = "Order"
+        let menus = NSMenu()
+        for (name, items) in [("TestForm", []), ("Edit", [("Select All", #selector(NSText.selectAll(_:)), "a")])] {
+            let menu = NSMenu(title: name)
+            for (title, action, key) in items { menu.addItem(withTitle: title, action: action, keyEquivalent: key) }
+            menus.addItem(withTitle: name, action: nil, keyEquivalent: "").submenu = menu
+        }
+        NSApp.mainMenu = menus
         let gift = NSButton(checkboxWithTitle: "Gift", target: nil, action: nil)
         let send = NSButton(title: "Send", target: self, action: #selector(sendOrder))
         let locked = NSButton(title: "Locked", target: self, action: #selector(sendOrder))

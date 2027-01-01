@@ -177,6 +177,12 @@ async fn pointer_and_keys(mac: &Mac) {
         .unwrap();
     shows(&screen, "Sent , Small").await;
 
+    // A secret of the same length looks the same, and is taken all the same.
+    let again = find(&first, "textbox", "Password");
+    for text in ["first", "other"] {
+        screen.act(&lease, &enter(again, text)).await.unwrap();
+    }
+
     // A field that takes only keys. Tab leaves it, and the rest of the text goes nowhere else.
     let secret = find(&first, "textbox", "Password");
     let left = screen.act(&lease, &enter(secret, "one\tstray")).await;

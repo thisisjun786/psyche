@@ -31,6 +31,13 @@ pub enum Error {
     Refused(u16, String),
 }
 
+impl Error {
+    /// The call may have taken effect, so repeating it can do the same thing twice.
+    pub fn unknown(&self) -> bool {
+        matches!(self, Self::Network(cause) if *cause != UNREACHABLE)
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -222,19 +229,25 @@ impl Bot {
 
     async fn answer(&self, request: reqwest::RequestBuilder) -> Result<Value, Error> {
         let failed = |error: reqwest::Error| {
-            Error::Network(if error.is_timeout() {
-                "Telegram did not answer in time"
-            } else if error.is_connect() {
+            // A timeout while connecting is both, and then nothing was sent.
+            Error::Network(if error.is_connect() {
                 UNREACHABLE
+            } else if error.is_timeout() {
+                "Telegram did not answer in time"
             } else {
                 "the connection to Telegram failed"
             })
         };
         let response = request.send().await.map_err(failed)?;
         let status = response.status();
+        if status.is_server_error() {
+            return Err(Error::Network("Telegram is unavailable"));
+        }
         let body = response.bytes().await.map_err(failed)?;
         let Ok(reply) = serde_json::from_slice::<Reply>(&body) else {
-            return Err(if status.is_client_error() {
+            return Err(if status.as_u16() == 429 {
+                Error::Wait(Duration::from_secs(5))
+            } else if status.is_client_error() {
                 Error::Refused(status.as_u16(), "no reason given".into())
             } else {
                 Error::Network("Telegram sent an unreadable answer")
@@ -251,11 +264,13 @@ impl Bot {
         Err(match (code, reply.parameters.retry_after) {
             (429, wait) => Error::Wait(Duration::from_secs(wait.unwrap_or(5).max(1))),
             (500.., _) => Error::Network("Telegram is unavailable"),
+            // Neither a result nor a reason.
+            (..400, _) => Error::Network("Telegram sent an unreadable answer"),
             _ => Error::Refused(code, self.redact(&reply.description)),
         })
     }
 
-    /// Call once.
+    /// Call once. A sent message always comes with its number.
     ///
     /// # Errors
     /// Says why there is no result.
@@ -266,19 +281,27 @@ impl Bot {
             .header("content-type", "application/json")
             .body(arguments.to_string())
             .timeout(SLOWEST);
-        self.answer(request).await
+        let result = self.answer(request).await?;
+        if method == "sendMessage" && !result["message_id"].is_i64() {
+            return Err(Error::Network("Telegram sent no receipt"));
+        }
+        Ok(result)
     }
 
-    /// Call until Telegram accepts or refuses. After an unclear failure a
-    /// message can appear twice, which is better than a lost answer.
+    /// Call until Telegram accepts or refuses, or until it is unclear whether
+    /// something new was sent. Only edits and deletions are repeated then, because
+    /// doing them twice changes nothing.
     ///
     /// # Errors
-    /// Only a refusal, with its code and reason.
+    /// A refusal, or an [unknown](Error::unknown) outcome.
     pub async fn deliver(&self, method: &str, arguments: &Value) -> Result<Value, Error> {
+        let repeatable = method.starts_with("edit") || method.starts_with("delete");
         let mut pause = Backoff::default();
         loop {
             match self.call(method, arguments).await {
-                Err(error @ (Error::Network(_) | Error::Wait(_))) => {
+                Err(error @ (Error::Network(_) | Error::Wait(_)))
+                    if repeatable || !error.unknown() =>
+                {
                     tokio::time::sleep(pause.after(&error)).await;
                 }
                 done => return done,
@@ -335,7 +358,11 @@ impl Bot {
             )
             .body([head.as_bytes(), bytes, end.as_bytes()].concat())
             .timeout(SLOWEST);
-        self.answer(request).await.map(|_| ())
+        let sent = self.answer(request).await?;
+        if !sent["message_id"].is_i64() {
+            return Err(Error::Network("Telegram sent no receipt"));
+        }
+        Ok(())
     }
 
     /// Load a file of at most `limit` bytes.
@@ -411,6 +438,22 @@ impl Bot {
     /// # Errors
     /// Says why there is no answer.
     pub async fn updates(&self, offset: Option<i64>) -> Result<Vec<(i64, Option<Update>)>, Error> {
+        Ok(self
+            .update_batch(offset)
+            .await?
+            .into_iter()
+            .filter_map(|update| {
+                let number = update["update_id"].as_i64()?;
+                Some((number, serde_json::from_value(update).ok()))
+            })
+            .collect())
+    }
+
+    /// Keep the original updates for a gateway that journals them before dispatch.
+    ///
+    /// # Errors
+    /// Says why there is no answer.
+    pub async fn update_batch(&self, offset: Option<i64>) -> Result<Vec<Value>, Error> {
         let mut arguments = json!({
             "timeout": POLL, "allowed_updates": ["message", "callback_query"],
         });
@@ -426,13 +469,7 @@ impl Bot {
         let Value::Array(updates) = self.answer(request).await? else {
             return Err(Error::Network("Telegram sent an unreadable answer"));
         };
-        Ok(updates
-            .into_iter()
-            .filter_map(|update| {
-                let number = update["update_id"].as_i64()?;
-                Some((number, serde_json::from_value(update).ok()))
-            })
-            .collect())
+        Ok(updates)
     }
 }
 
@@ -465,8 +502,175 @@ impl Backoff {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpListener,
+        sync::{Arc, Mutex},
+    };
 
     const TOKEN: &str = "12345:test-only_KEY";
+    const SENT: Act = Act::Say(200, r#"{"ok":true,"result":{"message_id":77}}"#);
+
+    /// What the local server does after it has read a whole request.
+    #[derive(Clone, Copy, Debug)]
+    enum Act {
+        /// Close the connection without an answer.
+        Cut,
+        /// Promise a longer body than arrives.
+        Half,
+        Say(u16, &'static str),
+    }
+
+    /// Play `acts` in turn, then confirm every further request. Also returns the
+    /// methods called so far.
+    fn server(acts: Vec<Act>) -> (Bot, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let bot = Bot::new(&format!("http://{}", listener.local_addr().unwrap()), TOKEN).unwrap();
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let calls = seen.clone();
+        std::thread::spawn(move || {
+            let mut acts = acts.into_iter();
+            for stream in listener.incoming() {
+                let mut stream = BufReader::new(stream.unwrap());
+                let (mut first, mut length) = (String::new(), 0);
+                stream.read_line(&mut first).unwrap();
+                loop {
+                    let mut line = String::new();
+                    stream.read_line(&mut line).unwrap();
+                    let line = line.trim_end().to_ascii_lowercase();
+                    if let Some(value) = line.strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                    if line.is_empty() {
+                        break;
+                    }
+                }
+                stream.read_exact(&mut vec![0; length]).unwrap();
+                let path = first.split(' ').nth(1).unwrap();
+                let method = path.rsplit('/').next().unwrap();
+                calls.lock().unwrap().push(method.into());
+                let (status, body, missing) = match acts.next().unwrap_or(SENT) {
+                    Act::Cut => continue,
+                    Act::Half => (200, r#"{"ok":true,"#, 9),
+                    Act::Say(status, body) => (status, body, 0),
+                };
+                let length = body.len() + missing;
+                let head = format!("HTTP/1.1 {status} X\r\nConnection: close");
+                write!(
+                    stream.get_mut(),
+                    "{head}\r\nContent-Length: {length}\r\n\r\n{body}"
+                )
+                .unwrap();
+            }
+        });
+        (bot, seen)
+    }
+
+    async fn deliver(bot: &Bot, method: &str) -> Result<Value, Error> {
+        let arguments = json!({"chat_id": 5, "text": "Three jars"});
+        tokio::time::timeout(Duration::from_secs(10), bot.deliver(method, &arguments))
+            .await
+            .expect("still trying")
+    }
+
+    #[tokio::test]
+    async fn a_message_cut_off_after_its_whole_body_is_sent_once_and_unknown() {
+        let (bot, seen) = server(vec![Act::Cut]);
+        let result = deliver(&bot, "sendMessage").await;
+        assert_eq!(*seen.lock().unwrap(), ["sendMessage"]);
+        assert!(result.unwrap_err().unknown());
+    }
+
+    #[tokio::test]
+    async fn a_message_without_a_clear_receipt_is_sent_once_and_unknown() {
+        for act in [
+            Act::Half,
+            Act::Say(200, ""),
+            Act::Say(200, "<html>"),
+            Act::Say(200, "{}"),
+            Act::Say(200, r#"{"ok":false}"#),
+            Act::Say(200, r#"{"ok":true}"#),
+            Act::Say(200, r#"{"ok":true,"result":true}"#),
+            Act::Say(200, r#"{"ok":true,"result":{"message_id":"77"}}"#),
+            Act::Say(500, r#"{"ok":false,"error_code":500}"#),
+            Act::Say(502, "<html>"),
+            Act::Say(503, r#"{"ok":false,"error_code":400}"#),
+        ] {
+            let (bot, seen) = server(vec![act]);
+            let result = deliver(&bot, "sendMessage").await;
+            assert_eq!(seen.lock().unwrap().len(), 1, "{act:?}");
+            assert!(result.as_ref().is_err_and(Error::unknown), "{act:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_slow_answer_is_unknown() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let bot = Bot::new(&url, TOKEN).unwrap();
+        let request = bot.http.post(&bot.root).timeout(Duration::from_millis(100));
+        let error = bot.answer(request).await.unwrap_err();
+        assert_eq!(error, Error::Network("Telegram did not answer in time"));
+        assert!(error.unknown());
+    }
+
+    #[tokio::test]
+    async fn crowding_and_unclear_edits_are_tried_again() {
+        const BUSY: Act = Act::Say(
+            429,
+            r#"{"ok":false,"error_code":429,"parameters":{"retry_after":1}}"#,
+        );
+        for (method, act) in [
+            ("sendMessage", BUSY),
+            ("editMessageText", Act::Cut),
+            ("deleteMessage", Act::Say(502, "<html>")),
+        ] {
+            let (bot, seen) = server(vec![act]);
+            assert!(deliver(&bot, method).await.is_ok(), "{method}");
+            assert_eq!(*seen.lock().unwrap(), [method, method]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refusal_ends_the_delivery_and_is_certain() {
+        let refusal = r#"{"ok":false,"error_code":400,"description":"Bad Request"}"#;
+        let (bot, seen) = server(vec![Act::Say(400, refusal)]);
+        let error = deliver(&bot, "sendMessage").await.unwrap_err();
+        assert_eq!(error, Error::Refused(400, "Bad Request".into()));
+        assert!(!error.unknown());
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    /// The request goes out only after the TLS handshake, which never ends here:
+    /// first because the server is silent, then because it hangs up.
+    #[tokio::test]
+    async fn a_message_is_tried_again_while_there_is_no_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("https://{}", listener.local_addr().unwrap());
+        let mut bot = Bot::new(&url, TOKEN).unwrap();
+        bot.http = reqwest::ClientBuilder::default()
+            .no_proxy()
+            .connect_timeout(Duration::from_millis(100))
+            .build()
+            .unwrap();
+        let (tell, tried) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let silent = listener.accept().unwrap();
+            tell.send(()).unwrap();
+            for stream in listener.incoming() {
+                drop(stream);
+                let _ = tell.send(());
+            }
+            drop(silent);
+        });
+        let arguments = json!({"chat_id": 5, "text": "Three jars"});
+        let sending = bot.deliver("sendMessage", &arguments);
+        let ended = tokio::time::timeout(Duration::from_secs(5), sending).await;
+        assert!(ended.is_err(), "gave up: {ended:?}");
+        assert!(tried.try_iter().count() >= 3);
+        assert!(!Error::Network(UNREACHABLE).unknown());
+        assert!(!Error::Wait(Duration::ZERO).unknown());
+    }
 
     #[tokio::test]
     async fn no_error_or_log_line_shows_the_token() {

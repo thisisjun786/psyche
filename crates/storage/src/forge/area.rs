@@ -238,6 +238,10 @@ impl Forge {
             copy_in(&source, &dir)
         })
         .await?;
+        if let Some(folder) = from.map(Path::new).filter(|from| from.is_dir()) {
+            // They also stay there, as that folder can still push them elsewhere.
+            self.bring(repo, folder).await?;
+        }
         let tx = db.transaction().await?;
         durable(&next.dir)?;
         let made = tx
@@ -294,6 +298,7 @@ impl Forge {
         let sql = format!(
             "INSERT INTO psyche_forge.areas(repository,kind,trunk,{column})
              SELECT name,'code','main',$2 FROM psyche_forge.repositories WHERE name=$1
+                 FOR KEY SHARE
              ON CONFLICT (repository) DO UPDATE SET {column}=excluded.{column}"
         );
         match db.execute(&sql, &[&repo, value]).await? {
@@ -313,9 +318,13 @@ impl Forge {
     }
 
     async fn find(&self, db: &impl GenericClient, repo: &str, change: bool) -> Result<Area> {
-        // Changes to one repository wait for each other, in any program.
-        let lock = if change { " FOR UPDATE OF r" } else { "" };
-        let sql = format!("{AREA} WHERE r.name=$1{lock}");
+        if change {
+            // Changes to one repository wait for each other, in any program. What
+            // they look at is read after the wait, or it could be out of date.
+            let lock = "SELECT FROM psyche_forge.repositories WHERE name=$1 FOR UPDATE";
+            db.query_opt(lock, &[&repo]).await?;
+        }
+        let sql = format!("{AREA} WHERE r.name=$1");
         let row = db.query_opt(&sql, &[&repo]).await?;
         let row = row.ok_or_else(|| missing(repo))?;
         let id: Uuid = row.try_get(1)?;

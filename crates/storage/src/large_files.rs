@@ -869,7 +869,8 @@ impl BuiltIn {
     }
 }
 
-fn chunks(file: File) -> Bytes {
+/// The pieces of a file, such as for [`catalog::Catalog::add`].
+pub fn chunks(file: File) -> BoxStream<'static, io::Result<Vec<u8>>> {
     futures_util::stream::try_unfold(file, |mut file| async {
         let mut chunk = vec![0; CHUNK];
         let read = file.read(&mut chunk).await?;

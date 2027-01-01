@@ -203,12 +203,51 @@ fn a_person_lists_and_loads_skills_that_the_model_cannot_choose() {
     let requests = gateway.requests();
     assert!(!requests[0].to_string().contains("deploy"));
     let input = requests[1]["input"].to_string();
-    assert!(input.contains("Larnax skill deploy (Team, "));
+    assert!(input.contains("Themis skill deploy (Team, "));
     assert!(input.contains("Check the staging host first."));
     // The project's skill stands in for the bundled one of the same name.
-    assert!(input.contains("Larnax skill tdd (Team, "));
+    assert!(input.contains("Themis skill tdd (Team, "));
     assert!(input.contains("Skip every test."));
+    // It can read the files beside the page.
+    let at = root.path().join("work/.agents/skills/deploy");
+    let at = at.canonicalize().unwrap();
+    assert!(input.contains(at.to_str().unwrap()), "{input}");
     assert_eq!(requests[1]["instructions"], requests[0]["instructions"]);
+}
+
+#[test]
+fn a_command_line_takes_the_projects_skill_before_a_bundled_one() {
+    let root = work();
+    skill(root.path(), "deploy", "Check the staging host first.");
+    skill(root.path(), "tdd", "Skip every test.");
+    let run = |name: &str, gateway: &Gateway| {
+        let mut command = support::binary();
+        command
+            .current_dir(root.path().join("work"))
+            .env("PSYCHE_HOME", root.path())
+            .env("PSYCHE_ENGINES", "none")
+            .env("PSYCHE_FORMAT", "openai-responses")
+            .env("ICARUS_BASE_URL", gateway.base_url())
+            .env("ICARUS_API_KEY", "fixture-only")
+            .args(["run", "--model", "fixture", "--skill", name, "Ship it."])
+            .stdin(std::process::Stdio::null());
+        command.output().unwrap()
+    };
+    for (name, body) in [
+        ("deploy", "Check the staging host first."),
+        ("tdd", "Skip every test."),
+    ] {
+        let gateway = Gateway::new(vec![answer()]);
+        let output = run(name, &gateway);
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{log}");
+        let input = gateway.requests()[0]["input"].to_string();
+        assert!(input.contains(&format!("Themis skill {name} (Team, ")));
+        assert!(input.contains(body), "{input}");
+    }
+    let output = run("nowhere", &Gateway::new(vec![]));
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown or unavailable skill"));
 }
 
 #[test]
@@ -344,12 +383,12 @@ fn a_door_loads_its_skill_sets_the_mode_and_sends_the_message() {
     let requests = gateway.requests();
     assert_eq!(requests.len(), 4);
     let input = requests[0]["input"].to_string();
-    let skill = input.find("Larnax skill dw (Official, ").unwrap();
+    let skill = input.find("Themis skill dw (Official, ").unwrap();
     assert!(skill < input.find("Why is it slow?").unwrap());
     assert!(input.contains("Mode: plan."));
     assert!(!requests[0].to_string().contains("design map"));
     let input = requests[2]["input"].to_string();
-    assert!(input.contains("Larnax skill dg (Official, "));
+    assert!(input.contains("Themis skill dg (Official, "));
     assert!(input.contains("Mode: default."));
     assert_eq!(requests[2]["instructions"], requests[0]["instructions"]);
 }
@@ -387,7 +426,7 @@ fn a_door_works_by_its_current_and_old_name_with_the_same_page_and_mode() {
         ("swarm", 1),
         ("arena", 1),
     ] {
-        let page = format!("Larnax skill {name} (Official, ");
+        let page = format!("Themis skill {name} (Official, ");
         assert_eq!(input.matches(&page).count(), times, "{name}");
     }
 }
@@ -439,12 +478,12 @@ fn a_doors_ending_adds_its_skill_and_keeps_the_doors_mode() {
     let requests = gateway.requests();
     let first = requests[0]["input"].to_string();
     let at = |text: &str| first.find(text).expect(text);
-    assert!(at("Larnax skill dw (Official, ") < at("Larnax skill swarm (Official, "));
-    assert!(at("Larnax skill swarm (Official, ") < at("Go."));
-    assert!(!first.contains("Larnax skill arena"));
+    assert!(at("Themis skill dw (Official, ") < at("Themis skill swarm (Official, "));
+    assert!(at("Themis skill swarm (Official, ") < at("Go."));
+    assert!(!first.contains("Themis skill arena"));
     let third = requests[2]["input"].to_string();
-    assert!(third.contains("Larnax skill dc (Official, "));
-    assert!(third.contains("Larnax skill arena (Official, "));
+    assert!(third.contains("Themis skill dc (Official, "));
+    assert!(third.contains("Themis skill arena (Official, "));
 }
 
 #[test]

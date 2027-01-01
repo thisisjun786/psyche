@@ -604,7 +604,7 @@ impl Session {
             if self.model.starts_with("claude-")
                 && actual.is_some_and(|name| !name.starts_with(&self.model))
             {
-                return Err(ModelError::Fatal("RIYA received a different model".into()).into());
+                return Err(ModelError::Fatal("Rhea received a different model".into()).into());
             }
             self.decoder = Some(Anthropic::new(self.model.clone()));
         }

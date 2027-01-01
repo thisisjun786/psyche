@@ -758,7 +758,7 @@ fn refused(packs: &Packs, agent: &str, error: &MethodError) -> Failure {
     }
     config(&match error {
         MethodError::Unknown(..) => format!("agent {agent}: {error}"),
-        _ => format!("agent {agent}: invalid Larnax procedure"),
+        _ => format!("agent {agent}: invalid Themis procedure"),
     })
 }
 
@@ -775,6 +775,7 @@ fn check_names(
         .chain(crate::memory::TOOLS)
         .chain([
             psys_kit::status::STATUS,
+            psys_kit::guide::GUIDE,
             psys_kit::persona::PERSONA,
             psys_kit::forge::TOOL,
             psys_kit::originals::TOOL,

@@ -275,3 +275,19 @@ fn without_a_working_service_recordings_and_text_go_on_as_before() {
     telegram.text(after, "You asked for and again");
     assert_eq!(sent(&telegram, "sendVoice"), 0);
 }
+
+#[test]
+fn a_lost_voice_receipt_does_not_send_the_answer_as_text() {
+    let root = tempfile::tempdir().unwrap();
+    let telegram = Telegram::new();
+    let (_, url) = service();
+    let psyche = start(root.path(), &telegram, &echo(), Some(&url));
+    *telegram.shared.cut_next.lock().unwrap() = Some("sendVoice");
+    let after = voice(&telegram, write(&telegram, "/voice count the plums"));
+    write(&telegram, "/status");
+    telegram.text(after, "Session:");
+    psyche.stop();
+    assert_eq!(sent(&telegram, "sendVoice"), 1);
+    assert!(!telegram.all_text().contains("You asked for"));
+    assert!(telegram.all_text().contains("could not confirm delivery"));
+}

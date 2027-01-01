@@ -177,6 +177,9 @@ fn timing_200k() {
     let built = build.elapsed();
     let mut q = Query::new(&o, "Mira orchid in January 1970", Moment(0));
     q.vector = &[1., 0., 0., 1.];
+    // This looks at what comes back from so many lines. A slow computer may take
+    // longer than the usual limit, which would leave some of them out.
+    q.timeout = Duration::from_secs(60);
     let start = Instant::now();
     let answer = run(recall(&view, &q)).unwrap();
     let elapsed = start.elapsed();

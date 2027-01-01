@@ -817,6 +817,13 @@ impl Backend for App {
         }
         Ok(report)
     }
+    fn lane_receipts(
+        &self,
+        dir: &Path,
+    ) -> Result<psys_runtime::drive::receipts::LaneReport, Failure> {
+        let files = psys_runtime::drive::receipts::FileLanes::at(dir);
+        Ok(files.read(&self.product()?.owner)?)
+    }
     fn fork(&self, dir: &Path, from: &str, to: &str) -> Result<(), Failure> {
         index::fork(&self.product()?.owner, dir, from, to)
     }
@@ -1095,6 +1102,7 @@ impl Backend for App {
                 tools.extend(crate::memory::tools());
             }
             tools.push(crate::status::tool());
+            tools.push(crate::guide::manual().tool());
             if crate::git::in_use() {
                 tools.push(psys_kit::forge::tool());
             }
@@ -1449,7 +1457,11 @@ impl Backend for App {
         parts.outlive_outage = outlive_outage;
         // It also has no later request that a prepared summary could serve.
         parts.early_summary = outlive_outage;
-        parts.relevance = crate::stencil::pass().and_then(crate::stencil::Pass::relevance);
+        let lanes = crate::accessory::receipts(dir, &key.owner);
+        if let Some(pass) = crate::stencil::pass() {
+            parts.relevance = pass.relevance(lanes.clone());
+            psys_kit::hands::use_web(pass.web(lanes.clone()));
+        }
         parts.outline = Some(Arc::new(psys_kit::outline::Folded(parts.relevance.clone())));
         parts.private_model = Some(tiers.periodic());
         if pieria {
@@ -1503,6 +1515,7 @@ impl Backend for App {
         let worker = psys_kit::look_back::wrap(worker, db.clone(), key.clone());
         let worker = psys_kit::look_back::delete::wrap(worker, db.clone(), key.clone());
         let worker = crate::directory::wrap(worker, seat.clone(), key.owner.clone());
+        let worker = psys_kit::guide::wrap(worker, crate::guide::manual());
         let hands = list.wrap(worker);
         // The engines start later. The tool finds them once they have.
         let status = Arc::new(crate::status::Status::default());
@@ -1756,7 +1769,11 @@ impl Backend for App {
                 };
                 let remote = match &self.models {
                     Some(_) => None,
-                    None => rt.block_on(crate::opengateway::chosen(durable.as_deref(), &key.owner)),
+                    None => rt.block_on(crate::opengateway::chosen(
+                        durable.as_deref(),
+                        &key.owner,
+                        lanes.clone(),
+                    )),
                 };
                 let chosen = remote.is_some();
                 let mut models = match &self.models {

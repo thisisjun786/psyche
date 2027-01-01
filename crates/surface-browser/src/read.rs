@@ -155,12 +155,30 @@ fn states(properties: &Value) -> Vec<String> {
     states
 }
 
-/// Reads `DOM.getDocument` for a browser without an accessibility tree. Roles
-/// follow from the tags, and whether an element can be seen is not known.
-pub fn tagged(answer: &Value, document: &str) -> Tree {
+/// The documents that `DOM.getDocument` found inside of frames, by frame.
+pub fn documents(root: &Value) -> HashMap<&str, &Value> {
+    let mut found = HashMap::new();
+    let mut next = vec![root];
+    while let Some(node) = next.pop() {
+        if let (Some(frame), Some(document)) =
+            (node["frameId"].as_str(), node.get("contentDocument"))
+        {
+            found.insert(frame, document);
+            next.push(document);
+        }
+        for part in ["children", "shadowRoots"] {
+            next.extend(node[part].as_array().into_iter().flatten());
+        }
+    }
+    found
+}
+
+/// Reads a document of `DOM.getDocument` for a browser without an accessibility
+/// tree. Roles follow from the tags, and whether an element can be seen is not known.
+pub fn tagged(root: &Value, document: &str) -> Tree {
     let mut tree = Tree::default();
     // A node, its depth and whether the element above already has its words.
-    let mut next = vec![(&answer["root"], 0, false)];
+    let mut next = vec![(root, 0, false)];
     while let Some((node, depth, told)) = next.pop() {
         let tag = text(&node["nodeName"]).to_ascii_lowercase();
         if matches!(&*tag, "head" | "script" | "style" | "template" | "noscript") {
@@ -364,7 +382,7 @@ mod tests {
     fn tags_stand_in_for_an_accessibility_tree() {
         let text =
             |words: &str| json!({"nodeName": "#text", "nodeValue": words, "backendNodeId": 9});
-        let answer = json!({"root": {"nodeName": "#document", "backendNodeId": 1, "children": [
+        let root = json!({"nodeName": "#document", "backendNodeId": 1, "children": [
             {"nodeName": "HEAD", "children": [text("not shown")]},
             {"nodeName": "BODY", "backendNodeId": 2, "children": [
                 {"nodeName": "P", "children": [text("Total")]},
@@ -372,8 +390,8 @@ mod tests {
                     "children": [text("  Pay "), {"nodeName": "B", "children": [text("now")]}]},
                 {"nodeName": "INPUT", "backendNodeId": 4, "attributes": ["placeholder", "City", "value", "Busan"]},
             ]},
-        ]}});
-        let tree = tagged(&answer, "D");
+        ]});
+        let tree = tagged(&root, "D");
         assert_eq!(
             outline(&tree.elements),
             [

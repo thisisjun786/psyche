@@ -2,7 +2,7 @@
 //! Reads one tab. `operate` does the acts.
 use crate::{
     browser::{Link, Shared},
-    read::{Frame, Tree, accessible, closed_parts, cut, frames, tagged},
+    read::{Frame, Tree, accessible, closed_parts, cut, documents, frames, tagged},
     wire::{Condition, Fail, Reply, text},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -318,14 +318,29 @@ impl Page {
                     missed.push(Missed::Unsupported { part });
                     let whole = json!({"depth": -1, "pierce": true});
                     let answer = self.ask("DOM.getDocument", whole).await?;
-                    let mut tree = tagged(&answer, &frame.document);
-                    match self.read_fields(frame, &mut tree).await {
-                        Ok(()) => {}
-                        // The fields then have no value, and the look says why.
-                        Err(Fail::Unsupported(part)) => missed.push(Missed::Unsupported { part }),
-                        Err(fail) => return Err(fail),
+                    let inner = documents(&answer["root"]);
+                    for frame in frames {
+                        let root = match inner.get(&*frame.id) {
+                            Some(root) => *root,
+                            None if frame.parent.is_none() => &answer["root"],
+                            // It is listed as missed below.
+                            None => continue,
+                        };
+                        let mut tree = tagged(root, &frame.document);
+                        match self.read_fields(frame, &mut tree).await {
+                            Ok(()) => {}
+                            // The fields then have no value, and the look says why.
+                            Err(Fail::Unsupported(part)) => {
+                                let part = Missed::Unsupported { part };
+                                if !missed.contains(&part) {
+                                    missed.push(part);
+                                }
+                            }
+                            Err(Fail::Refused { .. }) if frame.parent.is_some() => continue,
+                            Err(fail) => return Err(fail),
+                        }
+                        trees.insert(&frame.id, tree);
                     }
-                    trees.insert(&frame.id, tree);
                     break;
                 }
                 Err(Fail::Refused { .. }) if at > 0 => continue,
@@ -430,8 +445,17 @@ impl Page {
     async fn picture(&self, shot: Shot, missed: &mut Vec<Missed>) -> Result<Option<Picture>, Fail> {
         let params = json!({"format": "png", "captureBeyondViewport": shot == Shot::Whole});
         let params = if shot == Shot::Whole {
-            let size = self.ask("Page.getLayoutMetrics", json!({})).await?;
-            let size = &size["cssContentSize"];
+            let size = match self.ask("Page.getLayoutMetrics", json!({})).await {
+                Ok(mut answer) => answer["cssContentSize"].take(),
+                Err(Fail::Unsupported(_)) => Value::Null,
+                Err(fail) => return Err(fail),
+            };
+            // Without the size a picture would show the view and pass for the whole page.
+            if !(size["width"].is_number() && size["height"].is_number()) {
+                let part = "Page.getLayoutMetrics".into();
+                missed.push(Missed::Unsupported { part });
+                return Ok(None);
+            }
             let clip = json!({"x": 0, "y": 0, "width": size["width"], "height": size["height"], "scale": 1});
             let mut params = params;
             params["clip"] = clip;

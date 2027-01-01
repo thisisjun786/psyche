@@ -151,6 +151,16 @@ async fn a_light_browser_takes_the_same_order_and_says_what_it_cannot_tell() {
         ]
     );
 
+    // A browser that cannot tell the size of the page gives no picture of all of it.
+    let whole = Want {
+        picture: Some(Shot::Whole),
+        ..Want::default()
+    };
+    let seen = page.look(&whole).await.unwrap();
+    assert!(seen.picture.is_none());
+    let size = unsupported("Page.getLayoutMetrics");
+    assert!(seen.completeness.missed.contains(&size));
+
     // An act leaves no handle behind in the browser.
     let lease = page.hands().take("Mara").unwrap();
     let order = look(&page).await;
@@ -397,6 +407,22 @@ async fn fields_tell_what_they_hold_without_an_accessibility_tree() {
     assert_eq!(
         holds(&filled),
         ["Large", "second", "7", "checked", "", "selected"]
+    );
+    // A frame of the same site is read too, and its fields as well.
+    let parts = visit(&page, &lease, &format!("http://{site}/parts")).await;
+    let inside = find(&parts, "textbox", "Inside");
+    assert_eq!(inside.value.as_deref(), Some("old"));
+    let act = enter(inside, "new", true);
+    page.act(&lease, &act).await.unwrap();
+    let parts = look(&page).await;
+    let inside = find(&parts, "textbox", "Inside");
+    assert_eq!(inside.value.as_deref(), Some("new"));
+    let frames = parts.completeness.missed.iter();
+    let frames = frames.filter(|missed| matches!(missed, Missed::Frame { .. }));
+    assert_eq!(
+        frames.count(),
+        1,
+        "only the frame of another site is missed"
     );
     // What a text area began with is nowhere, and text that is edited in place is.
     find(&filled, "StaticText", "new");

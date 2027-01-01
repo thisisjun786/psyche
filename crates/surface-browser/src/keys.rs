@@ -31,6 +31,31 @@ const NAMED: &[(&str, u32)] = &[
     ("F12", 123),
 ];
 
+/// Keys that carry two signs, as on a US keyboard, with their name and number.
+const SIGNS: &[(char, char, &str, u32)] = &[
+    ('1', '!', "Digit1", 49),
+    ('2', '@', "Digit2", 50),
+    ('3', '#', "Digit3", 51),
+    ('4', '$', "Digit4", 52),
+    ('5', '%', "Digit5", 53),
+    ('6', '^', "Digit6", 54),
+    ('7', '&', "Digit7", 55),
+    ('8', '*', "Digit8", 56),
+    ('9', '(', "Digit9", 57),
+    ('0', ')', "Digit0", 48),
+    (';', ':', "Semicolon", 186),
+    ('=', '+', "Equal", 187),
+    (',', '<', "Comma", 188),
+    ('-', '_', "Minus", 189),
+    ('.', '>', "Period", 190),
+    ('/', '?', "Slash", 191),
+    ('`', '~', "Backquote", 192),
+    ('[', '{', "BracketLeft", 219),
+    ('\\', '|', "Backslash", 220),
+    (']', '}', "BracketRight", 221),
+    ('\'', '"', "Quote", 222),
+];
+
 /// The two events of one key press, or `None` for a key nobody knows.
 pub fn press(key: &str, with: &[Modifier]) -> Option<[Value; 2]> {
     let held = modifiers(with);
@@ -45,14 +70,17 @@ pub fn press(key: &str, with: &[Modifier]) -> Option<[Value; 2]> {
             if all.next().is_some() {
                 return None;
             }
-            let one = if shift { one.to_ascii_uppercase() } else { one };
             let upper = one.to_ascii_uppercase();
-            let (code, number) = match upper {
-                ' ' => ("Space".into(), 32),
-                'A'..='Z' => (format!("Key{upper}"), upper.into()),
-                '0'..='9' => (format!("Digit{upper}"), upper.into()),
-                _ => (String::new(), 0),
+            let sign = SIGNS
+                .iter()
+                .find(|(plain, shifted, ..)| one == *plain || one == *shifted);
+            let (shifted, code, number) = match (upper, sign) {
+                (' ', _) => (one, "Space".into(), 32),
+                ('A'..='Z', _) => (upper, format!("Key{upper}"), upper.into()),
+                (_, Some((_, shifted, code, number))) => (*shifted, (*code).into(), *number),
+                _ => (one, String::new(), 0),
             };
+            let one = if shift { shifted } else { one };
             (one.to_string(), code, number, one.to_string())
         };
     // With these held a key is a command and types nothing.
@@ -107,6 +135,18 @@ mod tests {
             (&down["type"], &down["text"]),
             (&json!("rawKeyDown"), &Value::Null)
         );
+        for (key, with, types) in [
+            ("1", &[Modifier::Shift][..], "!"),
+            ("!", &[Modifier::Shift], "!"),
+            ("!", &[], "!"),
+            ("1", &[], "1"),
+        ] {
+            let [down, _] = press(key, with).unwrap();
+            assert_eq!(
+                (&down["text"], &down["code"]),
+                (&json!(types), &json!("Digit1"))
+            );
+        }
         assert_eq!(press("Enter", &[]).unwrap()[0]["text"], "\r");
         assert_eq!(press("가", &[]).unwrap()[0]["text"], "가");
         assert!(press("Entr", &[]).is_none());

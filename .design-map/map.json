@@ -4632,6 +4632,14 @@
         {
           "name": "검사와 배포",
           "line": "로컬 기계 검사가 기본이다. GitHub를 연결한 저장소는 GitHub Actions의 검사 결과도 쓸 수 있다."
+        },
+        {
+          "name": "찬성은 선택 (0010)",
+          "line": "기계 검사를 통과하면 바로 합친다. 사람의 찬성이 필요한 저장소만 `require`에 `approval`을 적는다."
+        },
+        {
+          "name": "이력은 다시 쓰지 않는다 (0001)",
+          "line": "출처를 잊어도 커밋 주소와 옛 판본은 그대로다. 파일은 지우라고 한 것만 지운다."
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -5513,6 +5521,54 @@
         "checked_at": "2027-01-01",
         "evidence": "Method, pack, contract, contexts and workflow tests passed: none without a pack, the same 24 names with coding, an unknown pack named, no change to tools or approvals."
       }
+    },
+    {
+      "id": "larnax/lost-access",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "next",
+      "engine": "larnax",
+      "title": "막힌 로그인과 권한 알아차리기",
+      "en_title": "Notice lost logins and permissions",
+      "refs": [],
+      "adrs": [
+        "0004",
+        "0010",
+        "0013"
+      ],
+      "status": "planned",
+      "dialogue": "needed",
+      "scene": "캘린더 로그인이 풀리면 같은 일을 되풀이하지 않고, 무엇이 막혔고 어디서 다시 로그인하는지 한 번 알려 준다.",
+      "must_keep": [
+        "로그인이 풀린 것과 권한이 없는 것을 일시적인 통신 오류와 구분한다",
+        "막힌 연결은 다시 연결될 때까지 같은 시도를 되풀이하지 않는다. 다른 일은 계속한다",
+        "무엇이 막혔고 사용자가 무엇을 하면 풀리는지 한 번에 알려 준다"
+      ],
+      "not_enough": [
+        "모든 실패를 같은 오류로 보고 계속 다시 시도하는 구현",
+        "연결 하나가 막혔다고 세션이나 도구 전체를 멈추는 구현",
+        "막힌 일을 조용히 건너뛰고 끝났다고 보고하는 구현"
+      ],
+      "current_gap": "LINA의 `core/lost-access`에서 넘어왔다. 알아차리는 기준과 안내할 곳은 아직 대담하지 않았다.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "대담이 먼저다",
+          "line": "테미스가 맡을 방법과 코어가 맡을 알림의 경계를 정하기 전에는 구현하지 않는다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/method/",
+        "crates/packs/psys-pack-general/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "로그인이 풀린 연결에는 다시 연결될 때까지 같은 시도가 더 나가지 않는다 (test)",
+        "일시적인 통신 오류는 막힌 로그인으로 잘못 알리지 않는다 (test)",
+        "한 연결이 막혀도 그 연결이 필요 없는 일은 끝까지 된다 (test)"
+      ],
+      "issues": []
     },
     {
       "id": "riya/core-routed-gateway",

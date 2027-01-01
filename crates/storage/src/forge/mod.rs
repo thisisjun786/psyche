@@ -53,8 +53,7 @@ pub use serving::{Admit, router};
 #[cfg(unix)]
 pub use versions::Version;
 
-use crate::recovery::{Error, Ledger, Result, Scratch, digest, ledger::Locked};
-use std::collections::BTreeMap;
+use crate::recovery::{Error, Ledger, Result, Scratch, digest};
 use std::{
     cell::RefCell,
     fs,
@@ -306,23 +305,13 @@ pub(crate) async fn install(tx: &tokio_postgres::Transaction<'_>) -> Result<()> 
 struct View {
     id: Uuid,
     dir: PathBuf,
-    rewritten: BTreeMap<String, String>,
 }
 
-async fn publish(
-    db: &impl GenericClient,
-    old: Uuid,
-    next: Uuid,
-    dir: &Path,
-    rewritten: BTreeMap<String, String>,
-) -> Result<()> {
+async fn publish(db: &impl GenericClient, old: Uuid, next: Uuid, dir: &Path) -> Result<()> {
     durable(dir)?;
-    let (before, after): (Vec<_>, Vec<_>) = rewritten.into_iter().unzip();
-    db.query_one(
-        include_str!("publish.sql"),
-        &[&old, &next, &refs(dir)?, &before, &after],
-    )
-    .await?;
+    let sql = "UPDATE psyche_forge.repositories SET generation=$2, refs=$3
+        WHERE generation=$1 RETURNING name";
+    db.query_one(sql, &[&old, &next, &refs(dir)?]).await?;
     Ok(())
 }
 
@@ -333,8 +322,8 @@ impl Forge {
         Ok(())
     }
 
-    /// Without the ledger of its backups, an installation keeps everything that
-    /// is pushed. Copies of withdrawn words need [`Self::new`].
+    /// A backup needs the ledger, so it needs [`Self::new`]. Everything else works
+    /// without one.
     pub fn open(root: PathBuf, log: Option<Ledger>) -> Self {
         Self {
             root,
@@ -351,21 +340,9 @@ impl Forge {
         self.log.as_ref().ok_or(Error::Ledger)
     }
 
-    async fn guard(&self, db: &Client) -> Result<Locked> {
-        let id: Uuid = db
-            .query_one("SELECT ledger FROM psyche_seat.recovery", &[])
-            .await?
-            .try_get(0)?;
-        let log = self.log()?;
-        if id != log.id() {
-            return Err(Error::Ledger);
-        }
-        log.lock()
-    }
-
-    // Resolve a generation under the withdrawal lock. Never expose the private
-    // source repository or copy its unreachable objects to the caller.
-    async fn view(&self, db: &Client, repo: &str, guard: &Locked, tmp: &Scratch) -> Result<View> {
+    // Resolve a generation. Never expose the private source repository or copy
+    // its unreachable objects to the caller.
+    async fn view(&self, db: &Client, repo: &str) -> Result<View> {
         let row = db
             .query_one(
                 "SELECT generation,refs FROM psyche_forge.repositories WHERE name=$1",
@@ -377,20 +354,7 @@ impl Forge {
         if refs(&dir)? != row.try_get::<_, String>(1)? {
             return Err(invalid());
         }
-        if guard.blocked.is_empty() {
-            return Ok(View {
-                id,
-                dir,
-                rewritten: BTreeMap::new(),
-            });
-        }
-        let clean = tmp.0.join("clean");
-        let rewritten = history::clean(&dir, &clean, &guard.blocked)?;
-        Ok(View {
-            id,
-            dir: clean,
-            rewritten,
-        })
+        Ok(View { id, dir })
     }
 
     /// Export a standalone copy, on `branch` or the trunk, with the large files

@@ -477,3 +477,18 @@ fn a_greeting_may_mention_what_waits_but_nothing_held_back_or_asked_for_at_a_tim
         assert_eq!(world.notices.waiting().await.unwrap().len(), 1);
     });
 }
+
+#[test]
+fn a_long_piece_of_news_is_told_to_its_end() {
+    block(async {
+        let world = World::new(script(|_| TELL, |_| "none")).await;
+        let text = format!(
+            "{} Only once the contract has ended.",
+            "We leave. ".repeat(200)
+        );
+        world.news("prices", &text).await;
+        assert_eq!(world.notices.waiting().await.unwrap()[0].text, text);
+        let told = world.until(5).await;
+        assert!(told[0].1.contains("Only once the contract has ended."));
+    });
+}

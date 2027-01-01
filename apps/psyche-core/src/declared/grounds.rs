@@ -11,9 +11,6 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-/// A longer line says nothing more to whoever writes one greeting.
-const CHARS: usize = 400;
-
 /// One open matter in words, with the records that it stands on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Ground {
@@ -88,9 +85,6 @@ impl Grounds {
                 })),
                 Err(cause) => self.missing("the news", cause),
             }
-        }
-        for ground in &mut all {
-            ground.text = ground.text.chars().take(CHARS).collect();
         }
         // What the person excluded gives no reason either.
         all.retain(|ground| self.room.checked(&ground.text).is_ok());

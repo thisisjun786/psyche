@@ -396,7 +396,8 @@ impl Notices {
             about: news.about.clone(),
             version: news.version,
             title: news.title.clone(),
-            text: news.text.chars().take(TEXT_CHARS).collect(),
+            // Whole, because what qualifies it may stand at its end.
+            text: news.text.clone(),
             address: news.address.clone(),
         };
         self.commit(|book| {
@@ -595,7 +596,9 @@ impl Notices {
         };
         let news = news.iter().map(|one| {
             let waited = ago(one.since);
-            let (title, text) = (&one.title, &one.text);
+            // To weigh it, the start is enough. The line is written from all of it.
+            let text: String = one.text.chars().take(TEXT_CHARS).collect();
+            let title = &one.title;
             format!("- {title:?}: {text:?} (waiting for {waited} minutes)")
         });
         let offset = self.room.offset(now);

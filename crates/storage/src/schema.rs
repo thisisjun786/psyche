@@ -681,6 +681,17 @@ pub async fn install_recall(tx: &Transaction<'_>, dims: i32) -> Result<Recall, E
         let step = include_str!("../migrations/recall/015_shadow_vectors.sql");
         tx.batch_execute(&step.replace("@shadow@", &column)).await?;
     }
+    if !holds(
+        tx,
+        "to_regprocedure('psyche_atropos.stem(text)') IS NOT NULL",
+    )
+    .await?
+    {
+        tx.batch_execute(include_str!(
+            "../migrations/recall/016_korean_particles.sql"
+        ))
+        .await?;
+    }
     // The extension can have gained `halfvec` since. The column decides.
     let shadow_type = tx
         .query_one(

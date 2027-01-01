@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{Document, Hit, Index, Item, Scope, Span, time::Interval};
+use crate::mind::korean::stem;
 
+/// Every word without its Korean particles, for both the index and a question.
 pub(super) fn tokens(text: &str) -> Vec<String> {
     let mut words: Vec<_> = text
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
+        .map(|word| stem(&word.to_lowercase()).to_owned())
         .collect();
     words.sort_unstable();
     words.dedup();

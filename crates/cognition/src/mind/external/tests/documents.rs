@@ -62,16 +62,25 @@ impl Fixture {
     /// Does what the driver of the host does, each step as a process of its own. Returns what
     /// the model was sent.
     fn learn(&self, shelf: &Arc<Shelf>, per_day: usize) -> Vec<Vec<String>> {
+        self.learn_at(shelf, per_day, At(9 * DAY)).0
+    }
+
+    /// The same at some time, and when to go on.
+    fn learn_at(
+        &self,
+        shelf: &Arc<Shelf>,
+        per_day: usize,
+        now: At,
+    ) -> (Vec<Vec<String>>, Option<At>) {
         let mut sent = vec![];
         loop {
             let originals = Arc::new(Originals::new(self.seat.clone()));
             let profile = CallProfile::new("m", "low");
             let documents = Documents::new(originals, shelf.clone(), "harbor".into(), profile)
                 .with_per_day(per_day);
-            let now = At(9 * DAY);
             block(documents.settle(&owner(), now)).unwrap();
             let Some(todo) = block(documents.next(&owner(), now)).unwrap() else {
-                return sent;
+                return (sent, documents.wake_at());
             };
             let (step, proposals) = match todo {
                 Todo::Ready(step, proposals) => (step, proposals),
@@ -183,11 +192,39 @@ fn what_was_to_be_forgotten_is_not_learned_again_and_does_not_hold_up_the_rest()
 }
 
 #[test]
-fn a_day_has_a_limit_and_what_is_left_waits() {
+fn a_day_has_a_limit_and_what_is_left_waits_for_the_next() {
     let f = Fixture::new();
     let shelf = shelf(&[("a.md", Some(MONDAY)), ("b.md", Some(BERTH))]);
-    assert_eq!(f.learn(&shelf, 1).len(), 1);
+    let (sent, next) = f.learn_at(&shelf, 1, At(9 * DAY));
+    assert_eq!((sent.len(), next), (1, Some(At(10 * DAY))));
     assert_eq!(f.current(), [MONDAY]);
-    assert_eq!(f.learn(&shelf, 2).len(), 1);
+    let (sent, _) = f.learn_at(&shelf, 1, At(10 * DAY - 1));
+    assert!(sent.is_empty());
+    let (sent, next) = f.learn_at(&shelf, 1, At(10 * DAY));
+    assert_eq!((sent.len(), next), (1, None));
     assert_eq!(f.current().len(), 2);
+}
+
+#[test]
+fn a_sentence_at_the_end_of_a_part_stays_whole() {
+    let f = Fixture::new();
+    // One paragraph with a line break after every word, so that a line says nothing.
+    let text = format!("{MONDAY} ").repeat(1500).replace(' ', "\n");
+    let sent = f.learn(&shelf(&[("a.md", Some(&text))]), 100);
+    assert!(sent[0].len() > 1);
+    for input in &sent[0] {
+        let input: serde_json::Value = serde_json::from_str(input).unwrap();
+        let text = input["text"].as_str().unwrap().trim();
+        assert!(text.starts_with("The") && text.ends_with("Monday."));
+    }
+}
+
+#[test]
+fn what_lay_past_the_limit_is_read_once_it_moves_up() {
+    let f = Fixture::new();
+    let filler = "Rope is rope and nothing else here. ".repeat(12_000);
+    let first = format!("{filler}\n\n{BERTH}");
+    let shelf = shelf(&[("a.md", Some(&first)), ("a.md", Some(BERTH))]);
+    f.learn(&shelf, 100);
+    assert_eq!(f.current(), [BERTH]);
 }

@@ -720,7 +720,8 @@ impl Worker for Tended {
                 (!rest.done).then(|| At(rest.since.saturating_add(REST_MS)))
             };
             let upkeep = self.hygiene.as_ref().and_then(|h| h.wake_at());
-            Ok(page.into_iter().chain(upkeep).min())
+            let documents = self.documents.as_ref().and_then(Documents::wake_at);
+            Ok(page.into_iter().chain(upkeep).chain(documents).min())
         })
     }
 

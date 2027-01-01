@@ -30,7 +30,8 @@
         "crates/kit/",
         "crates/backend/",
         "crates/second-core/",
-        "crates/psyche-system/"
+        "crates/psyche-system/",
+        "crates/git-sync/"
       ],
       "ignore_paths": []
     },
@@ -1247,8 +1248,7 @@
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
-        "crates/storage/",
-        "crates/contract/",
+        "crates/git-sync/",
         "crates/second-core/"
       ],
       "ignore_paths": [],
@@ -1258,7 +1258,9 @@
         "병합 응답이 끊기면 저장소의 실제 상태를 확인한 뒤에만 다시 시도한다 (test)",
         "PostgreSQL 없이 이 부품만 의존해도 빌드되고 동작한다 (test)"
       ],
-      "issues": []
+      "issues": [
+        688
+      ]
     },
     {
       "id": "psyche-core/reference-assembly",

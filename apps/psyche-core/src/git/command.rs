@@ -67,8 +67,8 @@ Usage:
 
 Nothing here needs GitHub or a network. A merge takes the exact COMMIT that pull
 show names. Its checks have to have passed, somebody has to have approved it, and
-a commit that came later blocks it until it is checked too. A changed or removed
-test needs a word about it in the text of the pull request.
+a commit that came later blocks it until it is checked too. pull show also lists
+the tests it changed or removed, with what its text says about each.
 
 Add --json to get the whole answer. The repositories are in PSYCHE_HOME, or with
 the live data once PSYCHE_RECOVERY names it, and backups hold them too. They use

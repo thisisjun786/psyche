@@ -12,8 +12,8 @@ use tokio_postgres::{Client, Row, Transaction};
 
 type Result<T> = std::result::Result<T, ForgeError>;
 
-/// The channel of PostgreSQL that tells about new versions.
-const CHANNEL: &str = "psyche_forge_versions";
+/// What to `LISTEN` to in PostgreSQL for news of versions.
+const NEWS: &str = "psyche_forge_versions";
 /// What Git compares the first commit with.
 const NOTHING: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
@@ -52,7 +52,7 @@ const COLUMNS: &str = "number,repository,path,commit,blob";
 
 impl Forge {
     /// The versions after the last one that was read, oldest first. Listen on
-    /// the channel `psyche_forge_versions` to hear of new ones.
+    /// `psyche_forge_versions` to hear of new ones.
     pub async fn versions(&self, db: &Client, after: i64, limit: i64) -> Result<Vec<Version>> {
         // Two repositories can change at once, and the later number can be
         // visible first. Wait for those, so that no reader skips a version.
@@ -125,7 +125,7 @@ pub(super) async fn record(
         found = true;
     }
     if found {
-        tx.execute("SELECT pg_notify($1,$2)", &[&CHANNEL, &area.about.name])
+        tx.execute("SELECT pg_notify($1,$2)", &[&NEWS, &area.about.name])
             .await?;
     }
     Ok(())

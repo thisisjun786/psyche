@@ -294,6 +294,64 @@ Model calls are answered only on a private address. On a public one, or if `PSYC
 the hub says why, gives out jobs as usual and lends nothing. `--no-models` turns lending off.
 `psyche hub serve` still works alone or beside the hub, with its own tokens and receipts.
 
+### Let jobs work on a repository
+
+A job can take its code from a [repository of the hub](#repositories-on-this-computer) and bring the result back.
+The worker needs no account and no key for it:
+
+```sh
+psyche fleet assign --id fix-2 --node builder --repo app -- sh -c '
+  git clone "$PSYCHE_GIT_URL" work && cd work && make fix &&
+  git commit -am "Fix the table" && git push origin "HEAD:$PSYCHE_GIT_BRANCH"'
+psyche git pull open app job/fix-2 "Fix the table"
+```
+
+The job sees that one repository and can push one branch, `job/fix-2` here or the one `--branch` names. The access
+ends with the run, like the one to models. Create the first repository before you start the hub.
+
+## Repositories on this computer
+
+Psyche has a Git server of its own, with issues, pull requests, checks and merges. It needs no GitHub, no other
+host and no internet. The first `psyche git` command sets it up:
+
+```sh
+psyche git create app                       # or --from FOLDER_OR_URL
+psyche git issue open app "Say hello"
+psyche git clone app work && cd work
+git switch -c hello                         # edit and commit as usual
+psyche git push
+psyche git pull open app hello "Say hello" --closes 1
+psyche git pull check app 2 tests -- make test
+psyche git pull review app 2 COMMIT --approve
+psyche git pull merge app 2 COMMIT
+```
+
+`pull show` names the COMMIT and says what still blocks the merge. Only that exact commit merges. One that comes
+after the checks has to be checked and approved again. `psyche git require app tests` makes a check obligatory, and
+`pull check ... -- PROGRAM` runs it on a clean copy of the commit, not in your folder.
+
+There are four more repositories from the start: `desk` for files you share with agents, `runs` for what runs
+leave behind, `inbox` for what has no place yet and `research` for long documents. Each version of a research
+document keeps its number and commit, so a memory can name the exact one it came from.
+
+**An agent** gets the `forge` tool once there are repositories. It opens issues, makes a working folder, pushes a
+branch and takes it through review and merge. In a folder where edits ask nothing, this asks nothing
+either. It cannot change the main branch of a program without a pull request.
+
+**Ordinary git** works too. `psyche git pass laptop` prints a password once, and `psyche git serve` answers at
+`http://git@127.0.0.1:7435/git/app.git`. Use `--listen` with a private address such as Tailscale's for other
+computers, as the connection itself is not encrypted. The hub of `psyche fleet serve` answers at its own encrypted address too.
+
+**Another host is optional.** `psyche git link app harbor/app` names a repository on GitHub, and `psyche git sync app`
+brings the main branch in step with the sign-in your `git` already has. It only adds commits there. If both sides have
+new ones, nothing is sent: theirs arrive on `outside/main` for a normal pull request here. `publish` offers a pull
+request there, and `checks` records how GitHub Actions went on its exact commit. An act whose answer was lost is
+looked up before it is tried again.
+
+The repositories are in `PSYCHE_HOME/git`, and their issues in the database, which is the managed one unless
+`PSYCHE_SEAT_POSTGRES` names another. Once [backups](#recover-a-postgresql-installation) are set up, they move to `git` in the live data, and every
+backup holds issues, commits and files of the same moment.
+
 ## Work from a design map
 
 A folder with a [design map](../../crates/method/README.md#design-map) in

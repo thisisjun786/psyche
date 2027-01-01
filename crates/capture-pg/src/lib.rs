@@ -3,7 +3,7 @@
 #![doc = include_str!("../README.md")]
 
 use deadpool_postgres::{Object, Pool};
-use psys_capture::{Batch, Coverage, Delete, Error, Kind, Original, Query, Span, Store};
+use psys_capture::{Arrival, Batch, Coverage, Delete, Error, Kind, Original, Query, Span, Store};
 use psys_outlets::{BoxFuture, Owner};
 use psys_storage::{
     large_files::{Bucket, LargeFiles, Sha256},
@@ -91,6 +91,12 @@ impl PgCapture {
         self.check_files(batch).await?;
         let mut client = connection(&self.pool).await?;
         let tx = client.transaction().await.map_err(failed)?;
+        // Two devices can send at once. Without turns a reader could pass the number of
+        // the slower one.
+        let turn = "SELECT pg_advisory_xact_lock(1667330164, hashtext($1||'/'||$2))";
+        tx.execute(turn, &[&self.product, &self.person])
+            .await
+            .map_err(failed)?;
         let insert = tx
             .prepare_cached(
                 "INSERT INTO psyche_capture.originals
@@ -154,6 +160,19 @@ impl PgCapture {
                 &ended,
             ];
             tx.execute(cover, &values).await.map_err(failed)?;
+        }
+        if let Some(cursor) = &batch.cursor {
+            let sql = "SELECT cursor FROM psyche_capture.recorders
+                       WHERE product=$1 AND person=$2 AND device=$3";
+            let values: [Param<'_>; 4] = [&self.product, &self.person, &cursor.device, &cursor.to];
+            let now = tx.query_opt(sql, &values[..3]).await.map_err(failed)?;
+            if now.and_then(|row| row.get(0)) != cursor.from {
+                return Err(Error::Moved);
+            }
+            let sql = "INSERT INTO psyche_capture.recorders (product,person,device,cursor)
+                       VALUES ($1,$2,$3,$4)
+                       ON CONFLICT (product,person,device) DO UPDATE SET cursor=excluded.cursor";
+            tx.execute(sql, &values).await.map_err(failed)?;
         }
         tx.commit().await.map_err(failed)?;
         Ok(new)
@@ -266,6 +285,15 @@ impl Store for PgCapture {
         Box::pin(self.keep(batch))
     }
 
+    fn cursor<'a>(&'a self, device: &'a str) -> BoxFuture<'a, Result<Option<String>, Error>> {
+        Box::pin(async move {
+            let sql = "SELECT cursor FROM psyche_capture.recorders
+                       WHERE product=$1 AND person=$2 AND device=$3";
+            let rows = self.rows(sql, &[&device]).await?;
+            Ok(rows.first().and_then(|row| row.get(0)))
+        })
+    }
+
     fn get<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<Original>, Error>> {
         Box::pin(async move {
             let sql = format!(
@@ -286,6 +314,24 @@ impl Store for PgCapture {
         limit: u32,
     ) -> BoxFuture<'a, Result<Vec<Original>, Error>> {
         Box::pin(self.search(query, limit))
+    }
+
+    fn arrived(&self, after: u64, limit: u32) -> BoxFuture<'_, Result<Vec<Arrival>, Error>> {
+        Box::pin(async move {
+            let after = i64::try_from(after).unwrap_or(i64::MAX);
+            let sql = format!(
+                "SELECT {COLUMNS},arrived FROM psyche_capture.originals
+                 WHERE product=$1 AND person=$2 AND arrived>$3 ORDER BY arrived LIMIT $4"
+            );
+            let rows = self.rows(&sql, &[&after, &i64::from(limit)]).await?;
+            let arrival = |row: &Row| {
+                Ok(Arrival {
+                    number: row.get::<_, i64>(11).unsigned_abs(),
+                    original: original(row)?,
+                })
+            };
+            rows.iter().map(arrival).collect()
+        })
     }
 
     fn covered<'a>(&'a self, asked: &'a Coverage) -> BoxFuture<'a, Result<Vec<Span>, Error>> {

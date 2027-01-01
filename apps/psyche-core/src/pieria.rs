@@ -777,6 +777,8 @@ fn check_names(
             psys_kit::status::STATUS,
             psys_kit::persona::PERSONA,
             psys_kit::forge::TOOL,
+            psys_kit::originals::TOOL,
+            psys_kit::browser::TOOL,
         ])
         .collect();
     if let Some((field, name)) = agent.declared_tools().find(|(_, name)| {

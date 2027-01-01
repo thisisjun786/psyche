@@ -181,6 +181,7 @@ async fn page(store: &PgIngest, id: &str, from_ms: u64, to_ms: u64) -> Page {
         room: room(id),
         span: Span { from_ms, to_ms },
         after: None,
+        newest_first: false,
         limit: 100,
     };
     store.read(&query).await.unwrap()
@@ -444,6 +445,7 @@ async fn pages_follow_the_time_and_odd_text_is_kept() {
             to_ms: 71,
         },
         after: None,
+        newest_first: false,
         limit: 2,
     };
     let mut seen = Vec::new();
@@ -455,6 +457,18 @@ async fn pages_follow_the_time_and_odd_text_is_kept() {
             break;
         }
     }
+    (query.after, query.newest_first) = (None, true);
+    let mut back = Vec::new();
+    loop {
+        let page = store.read(&query).await.unwrap();
+        query.after = page.messages.last().map(|m| (m.sent_ms, m.id));
+        back.extend(page.messages);
+        if !page.more {
+            break;
+        }
+    }
+    back.reverse();
+    assert_eq!(back, seen);
     query.limit = 0;
     assert!(matches!(store.read(&query).await, Err(Error::Invalid(_))));
     let ids: Vec<_> = seen.iter().map(|m| &*m.message).collect();
@@ -922,5 +936,56 @@ async fn a_clean_up_removes_only_files_that_no_message_names() {
     age();
     assert_eq!(plan.collect(&mut db, &catalog).await.unwrap(), 1);
     drop((store, catalog, db));
+    lab.end().await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL"]
+async fn what_arrives_is_handed_on_with_its_latest_version_and_only_to_its_person() {
+    let lab = Lab::new().await;
+    let (store, other) = (lab.store("ann").await, lab.store("bo").await);
+    let all = vec![
+        Event::Message(message("a", 20, "one")),
+        Event::Message(message("b", 10, "two")),
+    ];
+    keep(&store, all, 30).await.unwrap();
+    keep(&other, vec![Event::Message(message("z", 1, "hers"))], 30)
+        .await
+        .unwrap();
+    let texts = |found: &[psys_ingest::Arrival]| -> Vec<String> {
+        let texts = found.iter().map(|one| match &one.kept.latest.state {
+            State::Present(content) => content.text.clone(),
+            State::Deleted => String::new(),
+        });
+        texts.collect()
+    };
+    let first = store.arrived(0, 9).await.unwrap();
+    assert_eq!(texts(&first), ["one", "two"]);
+    assert_eq!(first[0].room, room("inbox"));
+    assert_eq!(
+        texts(&store.arrived(first[0].number, 9).await.unwrap()),
+        ["two"]
+    );
+
+    // An edit arrives again, and a message that is the same does not.
+    let last = first[1].number;
+    let again = vec![
+        Event::Message(message("a", 20, "one")),
+        Event::Message(message("b", 10, "two!")),
+        gone("a", None),
+    ];
+    keep(&store, again, 40).await.unwrap();
+    let next = store.arrived(last, 9).await.unwrap();
+    assert_eq!(texts(&next), ["two!", ""]);
+    assert_eq!(
+        (next[0].kept.id, next[0].kept.latest.number),
+        (first[1].kept.id, 2)
+    );
+    assert_eq!(next[1].kept.id, first[0].kept.id);
+    // Whoever starts late gets each message once.
+    assert_eq!(texts(&store.arrived(0, 9).await.unwrap()), ["two!", ""]);
+    assert_eq!(texts(&other.arrived(0, 9).await.unwrap()), ["hers"]);
+    assert_eq!(store.accounts().await.unwrap(), [account()]);
+    drop((store, other));
     lab.end().await;
 }

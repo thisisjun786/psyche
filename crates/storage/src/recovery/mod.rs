@@ -65,7 +65,11 @@ const FILES: &str = "psyche_files.objects";
 
 /// What devices captured, and when. An installation has them only if its owner
 /// turned capture on.
-const CAPTURE: [&str; 2] = ["psyche_capture.originals", "psyche_capture.coverage"];
+const CAPTURE: [&str; 3] = [
+    "psyche_capture.originals",
+    "psyche_capture.coverage",
+    "psyche_capture.recorders",
+];
 
 /// The originals of messages that were read in, in foreign-key order. An
 /// installation has them only if it reads messages.

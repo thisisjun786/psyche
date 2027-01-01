@@ -7,6 +7,7 @@ sending are in [`psys-backend`](../backend/README.md), and nothing here can send
 | Part | What it does |
 | --- | --- |
 | `Reader` | Reads one account from a cursor on. The only thing that it can return is what it saw |
+| `Maildir` | A `Reader` of mail that another program keeps on this computer. [See below](#a-folder-of-mail) |
 | `Program` | A `Reader` that runs a [connector program](#a-connector-program) of the owner |
 | `Originals` | The port of the store. [`psys-ingest-pg`](../ingest-pg/README.md) keeps it in PostgreSQL |
 | `collect` | Runs one round: reads from the cursor, keeps everything or nothing and moves the cursor |
@@ -28,6 +29,18 @@ its own when it brings a heavy dependency or needs one operating system.
 - **No expiry and no masking** ([0001](../../docs/decisions/0001-forget-originals-keep-later-understanding.md)).
   `delete` removes the messages it is given, and nothing else follows from it. If the
   source sends such a message again, it is kept again.
+
+## A folder of mail
+
+`Maildir` reads the folders that mbsync, OfflineIMAP, getmail and mail servers write. They sign in
+and fetch, so this package needs no password and no network. It changes nothing in the folder.
+
+- The folder itself is `INBOX`. Each other one is a room by its path, and `.Work` is `Work`.
+- The cursor is the time at which a file came or changed, so an old mailbox comes in rounds and
+  later ones only bring what is new.
+- The text is the subject and the plain text of a mail, or its HTML as text. Attachments are files,
+  and `raw` has the whole source.
+- A mail that is moved or deleted in the folder stays as it was read.
 
 ## A connector program
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::{PgIngest, check_account, check_id, check_span, count, failed};
 use psys_ingest::{
-    Account, Error, Kept, MessageId, Page, Query, Room, RoomNames, Sender, Span, State,
+    Account, Arrival, Error, Kept, MessageId, Page, Query, Room, RoomNames, Sender, Span, State,
     StoredContent, StoredFile, Version,
 };
 use std::collections::HashMap;
@@ -138,16 +138,20 @@ impl PgIngest {
         let sql = "SELECT lower(s),upper(s) FROM psyche_ingest.rooms r,
             unnest(int8multirange(int8range($2,$3))-r.covered) s WHERE r.id=$1 ORDER BY 1";
         let unread = tx.query(sql, &[&room, &from, &to]).await.map_err(failed)?;
-        // Dates are never negative, so this starts before every message.
+        // Without a last message a page starts beyond every one. Dates are never negative.
+        let (start, side, order) = match query.newest_first {
+            true => ((i64::MAX, i64::MAX), "<", "DESC"),
+            false => ((-1, 0), ">", "ASC"),
+        };
         let (after, last) = match query.after {
             Some((sent, id)) => (crate::number(sent)?, id.0),
-            None => (-1, 0),
+            None => start,
         };
         let sql = format!(
             "SELECT {VERSION},m.message,m.sent_ms FROM psyche_ingest.messages m
              JOIN psyche_ingest.versions v ON v.message=m.id AND v.version=m.latest
-             WHERE m.room=$1 AND m.sent_ms>=$2 AND m.sent_ms<$3 AND (m.sent_ms,m.id)>($4,$5)
-             ORDER BY m.sent_ms,m.id LIMIT $6"
+             WHERE m.room=$1 AND m.sent_ms>=$2 AND m.sent_ms<$3 AND (m.sent_ms,m.id){side}($4,$5)
+             ORDER BY m.sent_ms {order},m.id {order} LIMIT $6"
         );
         let limit = i64::from(query.limit);
         let mut rows = tx
@@ -169,6 +173,49 @@ impl PgIngest {
             unread: unread.iter().map(span).collect(),
             excluded,
         })
+    }
+
+    pub(crate) async fn news(&self, after: u64, limit: u32) -> Result<Vec<Arrival>, Error> {
+        let after = crate::number(after)?;
+        let mut db = self.db().await?;
+        let tx = db
+            .build_transaction()
+            .isolation_level(IsolationLevel::RepeatableRead)
+            .read_only(true)
+            .start()
+            .await
+            .map_err(failed)?;
+        let sql = format!(
+            "SELECT {VERSION},m.message,m.sent_ms,v.arrived,a.connector,a.account,r.room,r.name
+             FROM psyche_ingest.versions v
+             JOIN psyche_ingest.messages m ON m.id=v.message AND m.latest=v.version
+             JOIN psyche_ingest.rooms r ON r.id=m.room
+             JOIN psyche_ingest.accounts a ON a.id=r.account
+             WHERE a.holder=$1 AND v.arrived>$2 ORDER BY v.arrived LIMIT $3"
+        );
+        let rows = tx
+            .query(&*sql, &[&self.holder, &after, &i64::from(limit)])
+            .await
+            .map_err(failed)?;
+        let mut files = files(&tx, &rows).await?;
+        let arrivals = rows.iter().map(|row| Arrival {
+            number: count(row.get(12)),
+            room: Room {
+                account: Account {
+                    connector: row.get(13),
+                    id: row.get(14),
+                },
+                id: row.get(15),
+            },
+            room_name: row.get(16),
+            kept: Kept {
+                id: MessageId(row.get(0)),
+                message: row.get(10),
+                sent_ms: count(row.get(11)),
+                latest: version(row, &mut files),
+            },
+        });
+        Ok(arrivals.collect())
     }
 
     pub(crate) async fn versions(&self, message: MessageId) -> Result<Vec<Version>, Error> {

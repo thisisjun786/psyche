@@ -182,6 +182,17 @@ Say which accounts are one person, team, organization or other group:
                                Give these accounts of entry N an entry of their own,
                                and take back what was concluded from the link
 
+Keep messages, mail and screens that connections.json in the home folder names:
+  psyche originals [status] [--sessions DIR]
+                               One JSON line per account and device
+  psyche originals collect     Read everything new once. A conversation does so
+                               by itself while it is open
+  psyche originals open NAME   Show an original, such as ingest:12/3 or capture:ID,
+                               or those behind a memory, such as record:12
+  psyche mail check            Sign in to the mail account that sends
+  psyche mail send TO SUBJECT [--id NAME]
+                               Send standard input. The same NAME never goes twice
+
 Look for open decisions that have waited too long:
   psyche doctor [--sessions DIR]
                                Warns after 183 days about decisions of this folder.
@@ -364,7 +375,7 @@ fn session_name(s: String) -> Result<String, &'static str> {
     Ok(s)
 }
 
-const COMMANDS: [&str; 33] = [
+const COMMANDS: [&str; 35] = [
     "chat",
     "run",
     "rpc",
@@ -397,6 +408,8 @@ const COMMANDS: [&str; 33] = [
     "space",
     "git",
     "directory",
+    "originals",
+    "mail",
     "feedback",
 ];
 
@@ -433,6 +446,8 @@ pub fn help(args: &[String]) -> Option<&'static str> {
         "advise",
         "space",
         "directory",
+        "originals",
+        "mail",
     ];
     let asked = match rest {
         [flag] => asks(flag),

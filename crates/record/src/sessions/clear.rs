@@ -370,21 +370,9 @@ impl Sessions {
         owner: &Owner,
         sources: &[SourceRef],
     ) -> Result<Vec<SourceRef>, StoreError> {
-        let line = |source: &SourceRef| -> Option<(String, u64)> {
-            let (line, _) = source.id.strip_prefix("line/")?.rsplit_once('/')?;
-            let (session, seq) = line.rsplit_once('/')?;
-            let session: Value = serde_json::from_str(session).ok()?;
-            let name = session["name"].as_str()?.to_owned();
-            let key = SessionKey {
-                owner: owner.clone(),
-                name,
-            };
-            (session == crate::identity(&key)).then_some(())?;
-            Some((key.name, seq.parse().ok()?))
-        };
         let asked: Vec<_> = sources
             .iter()
-            .filter_map(|source| Some((source, line(source)?)))
+            .filter_map(|source| Some((source, crate::past::place_of(owner, source)?)))
             .collect();
         if asked.is_empty() {
             return Ok(vec![]);

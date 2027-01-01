@@ -126,18 +126,18 @@ async fn a_space_can_go_back_to_an_earlier_withdrawal_policy() {
     let seat = crate::seat::open(dir.path().join("seat")).unwrap();
     let home = crate::index::owner();
     let views = Views::memory();
-    let mut village = full().spaces.into_iter().find(|s| s.id == "village");
-    let village = village.as_mut().unwrap();
-    let owner = owner("village", &home).unwrap();
+    let mut attic = full().spaces.into_iter().find(|s| s.id == "attic");
+    let attic = attic.as_mut().unwrap();
+    let owner = owner("attic", &home).unwrap();
     let policies = [
         Withdrawal::Keep,
         Withdrawal::RemoveDerived,
         Withdrawal::Keep,
     ];
     for (at, policy) in (1..).zip(policies) {
-        village.withdrawal = Some(policy);
+        attic.withdrawal = Some(policy);
         for _ in 0..2 {
-            open(&seat, village, &owner, At(at)).await.unwrap();
+            open(&seat, attic, &owner, At(at)).await.unwrap();
         }
         let rows = psys_outlets::commit::RecordReader::read(&seat, "clotho", &owner, 0, 9);
         assert_eq!(rows.await.unwrap().len() as u64, at);
@@ -177,6 +177,9 @@ fn a_space_keeps_what_its_author_declared() {
     let mut real = of("village");
     real.reality = Reality::Real;
     assert!(refused(spaces::check(&[real], 2)).contains("fiction"));
+    let mut forgetful = of("village");
+    forgetful.withdrawal = Some(Withdrawal::RemoveDerived);
+    assert!(refused(spaces::check(&[forgetful], 2)).contains("keeps its events"));
 }
 
 #[test]

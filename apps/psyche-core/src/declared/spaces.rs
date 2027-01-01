@@ -86,12 +86,18 @@ impl Ground<'_> {
 
 /// What can be told to be wrong before anything starts.
 pub(crate) fn check(spaces: &[Space], members: usize) -> Result<(), Failure> {
-    use psys_contract::core::{Protocol as Way, Reality};
+    use psys_contract::core::{Protocol as Way, Reality, Withdrawal};
     for declared in spaces {
         let id = &declared.id;
         if id == VILLAGE {
             if (declared.reality, declared.protocol) != (Reality::Fiction, Way::Turns) {
                 return Err(config("the space village is fiction and runs in turns"));
+            }
+            // Its life goes on from what happened, so an event cannot fall with its cause.
+            if declared.withdrawal() != Withdrawal::Keep {
+                return Err(config(
+                    "the space village keeps its events, so its withdrawal is keep",
+                ));
             }
             continue;
         }

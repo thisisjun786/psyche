@@ -337,6 +337,8 @@ It needs an agent with the `read` tool. The other protocols take questions from
 [the advisory room](#asking-the-advisory-room) with an optional `at` in Unix milliseconds.
 The product's agents are the members, so it needs two or more, and they speak with their voice
 from Lachesis. The ID `village` stands for the village of `cradle.json`.
+Its events stay when a source is withdrawn, so a village with `withdrawal: remove_derived` does
+not start. A long absence there closes as one gap, whatever its `missed_time` says.
 
 ```sh
 psyche space harbor

@@ -4,6 +4,7 @@
 //! warning and never the session.
 use crate::{
     accessory::{self, Keys},
+    corpus::recall::Recall,
     models::RecallModels,
 };
 use psys_cognition::mind::{
@@ -15,6 +16,7 @@ use psys_model::{judgment::FailoverJudge, stencil::Cloud};
 use psys_outlets::{
     BoxFuture, Cancel, Relevance,
     budget::Allowance,
+    corpus::Called,
     judgment::{Judgment, JudgmentProvider, Primitive},
     outlets::SourceRef,
 };
@@ -135,8 +137,15 @@ impl Pass {
     }
 
     /// The local model stays, and as many memories are compared as before.
-    pub fn rerank(&self, mut models: RecallModels, judge: Arc<FailoverJudge>) -> RecallModels {
+    /// `told` hears every order that the pass gives.
+    pub fn rerank(
+        &self,
+        mut models: RecallModels,
+        judge: Arc<FailoverJudge>,
+        told: Option<Recall>,
+    ) -> RecallModels {
         models.judge = Some(Arc::new(Reranker {
+            told,
             judge,
             local: models.judge.take(),
             wait: self.wait,
@@ -166,6 +175,7 @@ impl Pass {
 /// Orders memories with the pass and the local model side by side. Whatever
 /// happens to the pass, the local scores are then already there.
 struct Reranker {
+    told: Option<Recall>,
     judge: Arc<FailoverJudge>,
     local: Option<Arc<dyn Judge>>,
     wait: Duration,
@@ -208,11 +218,18 @@ impl Reranker {
         let answers = tokio::time::timeout(within + SPARE / 2, answers)
             .await
             .ok()??;
-        let yes = |answer| match answer {
+        let model = answers.first().map(|(_, model)| *model);
+        let yes = |(answer, _)| match answer {
             Judgment::Noul { yes } => Some(yes),
             _ => None,
         };
-        answers.into_iter().map(yes).collect()
+        let scores: Vec<_> = answers.into_iter().map(yes).collect();
+        if let Some(told) = &self.told {
+            let called = Called::new(Some(ACCOUNT), model);
+            let texts = texts.iter().copied();
+            told.ranked(called, q.question, texts, sources, Some(&scores));
+        }
+        scores.into_iter().collect()
     }
 }
 

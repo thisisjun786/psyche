@@ -11,7 +11,7 @@ Korean is allowed only in human-facing maps and decision records under `.design-
 ## Design map (single source of truth)
 
 - Architectural intent, anti-shallow acceptance criteria, and evidence live in [`.design-map/map.json`](.design-map/map.json) (rules in [`.design-map/POLICY.md`](.design-map/POLICY.md), generated summary in [docs/DESIGN-MAP.md](docs/DESIGN-MAP.md)).
-- Without another install, `cargo run -p psys-method --bin psyche-design-map -- check` checks the map, and `brief <id> --agent` prints a card.
+- Without another install, `cargo run -p psys-harness --bin psyche-design-map -- check` checks the map, and `brief <id> --agent` prints a card.
 - For the web viewer, install the optional helper CLI from `https://github.com/thisisjun786/design-map` (`npm i -g git+https://github.com/thisisjun786/design-map.git`, or invoke `node <design-map>/bin/design-map.mjs`). Without the CLI installed, read `.design-map/map.json` and the referenced `.design-map/evidence/` JSON files directly to satisfy the same Pre-Code Gate.
 - Before implementing a mapped item, confirm `dialogue: aligned`, open/reuse its issue with `design-map issue open <id> --doc "$(mktemp)"`, review its brief (`design-map brief <id> --agent` or `.design-map/map.json`), and satisfy its Pre-Code Gate. Keep completed cards as `verified` (never delete them). Do not write long spec docs; keep `docs/decisions/` constitutional-only.
 - Edit only paths under `live_paths`. Never treat `ignore_paths` as a specification.
@@ -44,7 +44,7 @@ These three only group modules. The module is the unit that is replaced, owns re
 | Connector programs of the owner, for Tethys and Theia | `crates/connector-runner/` |
 | Seeing and operating screens (Theia) | `crates/surface/`, browser pages in `crates/surface-browser/` |
 | Originals of what was on a screen or heard, and their PostgreSQL store (Theia, Mnemosyne) | `crates/capture/`, `crates/capture-pg/` (tables in `crates/storage/migrations/capture/`) |
-| Steps and evidence of a goal (Daedalus) | `crates/harness/` (design maps are still in `crates/method/src/design_map/`) |
+| Steps and evidence of a goal, design maps (Daedalus) | `crates/harness/` (design maps in `crates/harness/src/design_map/`) |
 | Second core that CI runs without Psyche Core | `crates/second-core/` |
 | Umbrella package `psyche-system`: core slot and every module that has code in one dependency | `crates/psyche-system/` |
 | Runtime orchestration, compaction and child sessions (Icarus) | `crates/runtime/`, `crates/loop/`, `crates/outlets/`, `crates/types/` |

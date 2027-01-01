@@ -127,6 +127,7 @@ pub const GROUPS: &[(&str, &[Command])] = &[
             command("/skills", "", "List the skills", Always),
             command("/skill", "[NAME]", "Give the model a skill", Idle),
             command("/map", "[ACTION]", "Show the design map", Always),
+            command("/goal", "[ACTION]", "Show or move on a goal", Always),
         ],
     ),
     (
@@ -374,6 +375,15 @@ fn arguments(name: &str, typed: &str, known: &Known) -> Choices {
             word("check", "Run every check"),
             more("brief", "ID", "Give one card to the model"),
             more("record", "DECISION", "Record a decision"),
+        ],
+        "/goal" => vec![
+            more("open", "NAME CARD...", "Start a goal"),
+            more("begin", "NAME STEP", "Start a step"),
+            more("done", "NAME STEP [EVIDENCE]", "Prove a step"),
+            more("skip", "NAME STEP REASON", "Leave a step out"),
+            more("again", "NAME STEP", "Run a step once more"),
+            more("accept", "NAME", "Close a goal that is proved"),
+            more("close", "NAME [REASON]", "Give a goal up"),
         ],
         "/contacts" => [
             ("open", "Agents may write first"),

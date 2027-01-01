@@ -2,6 +2,7 @@
 //! Bind each child to a private worker. Recovery uses the original directory
 //! identity even after the process that accepted the grant has died.
 use crate::boundary::Workspace;
+use crate::copies::{Copies, Place};
 use crate::hands::{self, Coding};
 use psys_outlets::BoxFuture;
 use psys_outlets::media::Reads;
@@ -18,7 +19,7 @@ use psys_runtime::{ChildHands, Error};
 use psys_session_journal::tools::{Effect, Gone, Identity, Pending, Reopened, Survivors, Tools};
 use psys_session_journal::{Begun, Sessions};
 use psys_tools::{Access, Hands};
-use psys_types::{Call, Cancel, ChildGrant, SessionKey};
+use psys_types::{Call, Cancel, ChildGrant, Kind, SessionKey};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -55,6 +56,29 @@ pub struct ChildGuidance<M> {
     pub parent: SessionKey,
 }
 
+const DENIED: &str = "Permission denied.";
+
+fn denied(block: &Block) -> bool {
+    matches!(block, Block::Result { error: true, text, .. } if text == DENIED)
+}
+
+/// What a delegated task reads in place of a plain refusal.
+pub fn guide(request: &mut Request) {
+    let blocks = request.messages.iter_mut().flat_map(|m| &mut m.blocks);
+    for block in blocks.filter(|block| denied(block)) {
+        if let Block::Result { text, .. } = block {
+            guide_result(text);
+        }
+    }
+}
+
+/// The same for the words of one failed result. Others stay as they are.
+pub fn guide_result(text: &mut String) {
+    if text == DENIED {
+        text.push_str(" The parent must perform this action. Report it to the parent.");
+    }
+}
+
 impl<M: Model> Model for ChildGuidance<M> {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
         self.wire_after(request, None)
@@ -64,19 +88,12 @@ impl<M: Model> Model for ChildGuidance<M> {
         if !matches!(&request.affinity, Affinity::Session(key) if key != &self.parent) {
             return self.gateway.wire_after(request, prior);
         }
-        let mut child = std::borrow::Cow::Borrowed(request);
-        for (i, message) in request.messages.iter().enumerate() {
-            for (j, block) in message.blocks.iter().enumerate() {
-                if let Block::Result {
-                    error: true, text, ..
-                } = block
-                    && text == "Permission denied."
-                    && let Block::Result { text, .. } = &mut child.to_mut().messages[i].blocks[j]
-                {
-                    text.push_str(" The parent must perform this action. Report it to the parent.");
-                }
-            }
+        let blocks = request.messages.iter().flat_map(|message| &message.blocks);
+        if !blocks.into_iter().any(denied) {
+            return self.gateway.wire_after(request, prior);
         }
+        let mut child = request.clone();
+        guide(&mut child);
         self.gateway.wire_after(&child, prior)
     }
 
@@ -109,12 +126,23 @@ fn same_directory(root: &Path, handle: &File) -> io::Result<bool> {
     Ok(root.canonicalize()? == root && identity(&File::open(root)?)? == identity(handle)?)
 }
 
-fn pin(dir: &Path, key: &SessionKey, root: &File) -> io::Result<()> {
+/// What the pin of a child says that works in a copy.
+const COPY: &str = "copy\n";
+
+fn pin_path(dir: &Path, key: &SessionKey) -> PathBuf {
     use sha2::{Digest, Sha256};
+    let name = base16ct::lower::encode_string(&Sha256::digest(&key.name));
+    dir.join("child-roots").join(name)
+}
+
+fn pin(dir: &Path, key: &SessionKey, root: &File) -> io::Result<()> {
+    pin_as(dir, key, &identity(root)?)
+}
+
+fn pin_as(dir: &Path, key: &SessionKey, expected: &str) -> io::Result<()> {
     let folder = dir.join("child-roots");
     fs::create_dir_all(&folder)?;
-    let path = folder.join(base16ct::lower::encode_string(&Sha256::digest(&key.name)));
-    let expected = identity(root)?;
+    let path = pin_path(dir, key);
     match File::options()
         .write(true)
         .create_new(true)
@@ -199,6 +227,66 @@ pub fn factory(
             dir: dir.clone(),
             program: program.clone(),
         }))
+    }))
+}
+
+/// Like [`factory`], for a session whose children may try things out. While its
+/// [plan](crate::hands::PlanMode::probe) asks for that, a new child that can change
+/// anything works in one of the `copies`. Every other child is bound by `plain`.
+///
+/// # Errors
+///
+/// Fails if a folder is unavailable.
+pub fn copying(
+    plain: Arc<ChildHands>,
+    dir: &Path,
+    program: &Path,
+    private: &[PathBuf],
+    access: Access,
+    copies: Copies,
+) -> io::Result<Arc<ChildHands>> {
+    let program = program.to_owned();
+    let dir = dir.canonicalize()?;
+    let private = private.to_vec();
+    let mut skip = private.clone();
+    skip.push(dir.clone());
+    // A command may run anywhere. A file tool has no reason to leave the copy.
+    let access = match access {
+        Access::Confined => Access::Confined,
+        Access::Session | Access::Full => Access::Session,
+    };
+    Ok(Arc::new(move |key, grant| {
+        let pinned = match fs::read_to_string(pin_path(&dir, key)) {
+            Ok(pinned) => Some(pinned),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(_) => return Err(Error::Invalid("unavailable child directory")),
+        };
+        let changes = || (grant.tools.iter()).any(|tool| hands::classify(tool) != Kind::Read);
+        let copied = match &pinned {
+            Some(pinned) => pinned == COPY,
+            None => copies.wanted() && changes(),
+        };
+        if !copied {
+            return plain(key, grant);
+        }
+        let invalid = |_| Error::Invalid("unavailable child directory");
+        let folder = PathBuf::from(&grant.folder);
+        let worker = program
+            .canonicalize()
+            .and_then(|worker| Ok((worker, folder.canonicalize()?)))
+            .map_err(invalid)?
+            .0;
+        let kept = hands::kept(&folder, &dir, &program, &private)
+            .map_err(|_| Error::Invalid("unavailable child directory"))?;
+        pin_as(&dir, key, COPY).map_err(invalid)?;
+        let place = Place {
+            folder,
+            worker,
+            access,
+            skip: skip.clone(),
+            kept,
+        };
+        Ok(copies.bind(key.clone(), place, pinned.is_none()))
     }))
 }
 

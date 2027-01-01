@@ -2579,6 +2579,7 @@ dependencies = [
  "proptest",
  "psys-outlets",
  "psys-types",
+ "regex",
  "serde",
  "serde_json",
  "thiserror",
@@ -2666,7 +2667,6 @@ version = "0.0.1-alpha.1"
 dependencies = [
  "psys-outlets",
  "psys-types",
- "regex",
  "serde",
  "serde_json",
  "serde_norway",

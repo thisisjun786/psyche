@@ -132,6 +132,11 @@ pub enum Request {
         id: u64,
         action: MapAction,
     },
+    /// Show the goals of this project, or move one on. Only a person sends these.
+    Goal {
+        id: u64,
+        action: Box<GoalAction>,
+    },
     /// Which case the conversation works on. Corrections stay with it.
     SetCase {
         id: u64,
@@ -256,6 +261,136 @@ impl MapAction {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum GoalAction {
+    /// Every open goal with its cards, its steps and what comes next.
+    Status,
+    Open(GoalPlan),
+    /// Start a step. The model gets its task, what it owes and when to stop.
+    Begin {
+        goal: String,
+        step: String,
+    },
+    /// Name the evidence of a step that runs. Psyche looks at each one itself.
+    Done {
+        goal: String,
+        step: String,
+        /// A command that finished in this conversation since the step started.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run: Option<String>,
+        /// `NAME=PATH` for an output, or a path for a `(file)` line.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<String>,
+        /// The person looked at what no command can show.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        seen: bool,
+        /// What the receiver of an outward act confirmed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        receipt: Option<String>,
+    },
+    Skip {
+        goal: String,
+        step: String,
+        reason: String,
+    },
+    /// Let a step that ended run once more.
+    Again {
+        goal: String,
+        step: String,
+    },
+    /// Close the goal. Refused while anything is missing.
+    Accept {
+        goal: String,
+    },
+    /// Give the goal up as it is. What was not delivered stays on record.
+    Close {
+        goal: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+}
+
+/// A goal and where its steps come from: a method, its own list, or one step for
+/// each card.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoalPlan {
+    pub name: String,
+    /// What the person wants. Without it the titles of the cards stand in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<String>,
+    /// Cards of the folder's design map.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<String>,
+    /// A skill that brings its steps. Each card then goes through all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<GoalStep>,
+    /// Folders the work stays within. None sets no limit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scope: Vec<String>,
+    /// When to stop before everything is proved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stop: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoalStep {
+    pub id: String,
+    pub task: String,
+    /// The card that this step works on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
+    /// Lines that end in `(test)`, `(check)`, `(file)` or `(receipt)`.
+    pub done_when: Vec<String>,
+    /// Skills whose pages go with the step, at most two.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
+}
+
+impl From<GoalStep> for psys_harness::Step {
+    fn from(of: GoalStep) -> Self {
+        let mut step = Self::new(&of.id, &of.task);
+        step.card = of.card;
+        step.needs = of.needs;
+        step.skills = of.skills;
+        (of.done_when.iter()).fold(step, |step, line| step.done_when(line))
+    }
+}
+
+impl GoalAction {
+    /// Whether it adds to the conversation.
+    pub fn adds(&self) -> bool {
+        !matches!(self, Self::Status)
+    }
+
+    fn valid(&self) -> bool {
+        let token = |s: &str| {
+            !s.is_empty() && !s.contains(char::is_whitespace) && !s.contains(char::is_control)
+        };
+        let name = |name: &str| {
+            let plain = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.');
+            !name.is_empty() && name.chars().count() <= 64 && name.chars().all(plain)
+        };
+        match self {
+            Self::Status => true,
+            Self::Open(plan) => name(&plan.name) && plan.cards.iter().all(|card| token(card)),
+            Self::Skip { goal, step, reason } => {
+                name(goal) && token(step) && !reason.trim().is_empty()
+            }
+            Self::Begin { goal, step }
+            | Self::Done { goal, step, .. }
+            | Self::Again { goal, step } => name(goal) && token(step),
+            Self::Accept { goal } | Self::Close { goal, .. } => name(goal),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SkillView {
@@ -312,6 +447,7 @@ impl Request {
             | Self::Skills { id }
             | Self::UseSkill { id, .. }
             | Self::Map { id, .. }
+            | Self::Goal { id, .. }
             | Self::SetCase { id, .. }
             | Self::Correct { id, .. }
             | Self::DecideRule { id, .. }
@@ -362,6 +498,7 @@ impl Request {
                 Self::UseSkill { skill, text, .. } => {
                     token(skill) && text.as_ref().is_none_or(|text| !text.trim().is_empty())
                 }
+                Self::Goal { action, .. } => action.valid(),
                 Self::Map { action, .. } => match action {
                     MapAction::Status | MapAction::Check => true,
                     MapAction::Brief { card } => token(card),
@@ -988,6 +1125,13 @@ pub enum Event {
     /// The answer to `map`. `ok` is false when the folder has no valid map or
     /// the request was refused. The text says why.
     Map {
+        id: u64,
+        ok: bool,
+        text: String,
+    },
+    /// The answer to `goal`. `ok` is false when nothing was recorded. The text
+    /// says why.
+    Goal {
         id: u64,
         ok: bool,
         text: String,

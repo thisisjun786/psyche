@@ -44,15 +44,23 @@ macro_rules! names {
 }
 
 names! {
-    /// Whose work a step was.
+    /// Whose work a step was: the twelve modules.
     Module {
         Icarus = "icarus",
         Daedalus = "daedalus",
         Lachesis = "lachesis",
         Atropos = "atropos",
         Clotho = "clotho",
+        /// Screens, and what a device saw or heard.
         Theia = "theia",
-        /// The product's own code.
+        /// Messages and voice, in and out.
+        Tethys = "tethys",
+        Themis = "themis",
+        Mnemosyne = "mnemosyne",
+        /// A call to a model that only serves a search, such as an embedding.
+        Rhea = "rhea",
+        Phoebe = "phoebe",
+        /// The product's own code, which fills the Core Slot.
         Product = "product",
     }
 }
@@ -83,6 +91,10 @@ names! {
     StepKind {
         Model = "model",
         Judgment = "judgment",
+        /// Texts that a model turned into vectors.
+        Embedding = "embedding",
+        /// Documents that a model put in order for a question.
+        Ranking = "ranking",
         /// Words that came in.
         Words = "words",
         Answer = "answer",
@@ -91,8 +103,27 @@ names! {
         Compaction = "compaction",
         Stage = "stage",
         Screen = "screen",
+        /// A message or a voice that was carried in or out.
+        Message = "message",
         /// What an engine committed, or that it found nothing to commit.
         Decision = "decision",
+    }
+}
+
+impl StepKind {
+    /// Whether a model answered it, so that it has to name a route and a model.
+    #[must_use]
+    pub const fn asks_a_model(self) -> bool {
+        matches!(
+            self,
+            Self::Model | Self::Judgment | Self::Embedding | Self::Ranking
+        )
+    }
+
+    /// Whether it only advises. Nothing that a turn says came from its answer.
+    #[must_use]
+    pub const fn advises(self) -> bool {
+        matches!(self, Self::Judgment | Self::Embedding | Self::Ranking)
     }
 }
 
@@ -122,6 +153,8 @@ names! {
         Record = "record",
         /// A large file by its SHA-256.
         File = "file",
+        /// A version of a document in a repository.
+        Git = "git",
     }
 }
 
@@ -214,7 +247,7 @@ impl Called {
 
 /// The place a step was read from and its number there. A reader goes on after
 /// the last number, and the same step has the same address for ever.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Address {
     pub stream: String,
     pub position: u64,
@@ -244,7 +277,7 @@ pub struct Step {
     pub kind: StepKind,
     /// The run within a session.
     pub turn: Option<u64>,
-    /// Required for a model call and a judgment.
+    /// Required for everything that a model answered.
     pub call: Option<Called>,
     pub outcome: Outcome,
     /// Short facts such as counts and names. Long text belongs in `refs`.
@@ -257,7 +290,7 @@ impl Step {
     /// Whether a call names its route and model, as every one has to.
     #[must_use]
     pub fn complete(&self) -> bool {
-        self.call.is_some() || !matches!(self.kind, StepKind::Model | StepKind::Judgment)
+        self.call.is_some() || !self.kind.asks_a_model()
     }
 }
 
@@ -385,6 +418,10 @@ mod tests {
         for kind in StepKind::ALL {
             assert_eq!(StepKind::parse(kind.name()), Some(*kind));
         }
+        for module in Module::ALL {
+            assert_eq!(Module::parse(module.name()), Some(*module));
+        }
+        assert_eq!(Module::ALL.len(), 12);
         assert_eq!(Outcome::parse("silent"), Some(Outcome::Silent));
         assert_eq!(Module::parse("moirai"), None);
     }

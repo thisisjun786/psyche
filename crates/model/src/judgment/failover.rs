@@ -122,7 +122,8 @@ impl FailoverJudge {
     /// Ask independent questions together, which takes about as long as one
     /// question alone. The answers are in the order of `asked`. `None` if the
     /// service does not answer all of them within `within`. The usual judge is
-    /// not asked, so the caller goes on in its own way.
+    /// not asked, so the caller goes on in its own way. Each answer has the
+    /// name of the model that gave it.
     pub async fn batch_judge(
         &self,
         (owner, visibility): (&Owner, &str),
@@ -130,7 +131,7 @@ impl FailoverJudge {
         within: Duration,
         standing: &SourceCheck<'_>,
         cancel: &Cancel,
-    ) -> Option<Vec<Judgment>> {
+    ) -> Option<Vec<(Judgment, &str)>> {
         let from = u64::try_from(now().as_millis()).unwrap_or(u64::MAX);
         let within = u64::try_from(within.as_millis()).unwrap_or(u64::MAX);
         let scope = JudgmentScope {
@@ -158,7 +159,9 @@ impl FailoverJudge {
                 return None;
             }
             let answers = self.ask(&questions, 0, standing, cancel, &mut None).await;
-            all.extend(answers.ok()??.into_iter().map(|(_, answer)| answer));
+            let answers = answers.ok()??.into_iter();
+            let model = self.leg(&questions)?.gateway.model_path();
+            all.extend(answers.map(|(_, answer)| (answer, model)));
         }
         Some(all)
     }

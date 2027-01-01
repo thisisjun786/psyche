@@ -268,7 +268,7 @@ fn a_worker_uses_a_configured_model_and_otherwise_its_parents() {
 
 /// An unrelated product's checkout with a valid map, one open gate included.
 fn harbor(root: &Path) {
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/method/tests/design_map");
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/harness/tests/design_map");
     let work = root.join("work");
     for folder in [
         ".design-map/evidence",

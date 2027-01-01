@@ -561,6 +561,11 @@ pub trait View: Send + Sync {
 
 /// Scores how well each text answers the question. Optional: without it the fused order stands.
 pub trait Judge: Send + Sync {
+    /// The model that answers, if it is one and can be named.
+    fn name(&self) -> Option<&str> {
+        None
+    }
+
     fn score<'a>(
         &'a self,
         question: &'a str,
@@ -610,6 +615,10 @@ pub trait Judge: Send + Sync {
 pub struct RankJudge(pub std::sync::Arc<dyn Rerank>);
 
 impl Judge for RankJudge {
+    fn name(&self) -> Option<&str> {
+        Some(self.0.name())
+    }
+
     fn score<'a>(
         &'a self,
         question: &'a str,

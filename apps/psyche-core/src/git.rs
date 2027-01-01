@@ -56,7 +56,8 @@ impl Recovery {
 }
 
 /// The folder of the repositories below the live data that is backed up. What
-/// was made before there were backups moves there.
+/// was made before there were backups moves there, and a link stays behind for
+/// programs that start without the backup settings.
 ///
 /// # Errors
 /// Fails if the repositories are on another disk than the live data.
@@ -65,12 +66,27 @@ pub fn backed_up(data: &Path) -> Result<PathBuf, Failure> {
     let Ok(before) = home().map(|home| home.join("git")) else {
         return Ok(root);
     };
-    if root != before && before.try_exists()? && !root.try_exists()? {
+    if root == before {
+        return Ok(root);
+    }
+    let link = before.is_symlink();
+    if !link && before.try_exists()? && !root.try_exists()? {
         fs::create_dir_all(data)?;
         fs::rename(&before, &root).map_err(|error| {
             let (from, to) = (before.display(), root.display());
             failed(format!("move {from} to {to} yourself: {error}"))
         })?;
+    }
+    #[cfg(unix)]
+    if root.is_dir() {
+        let to = std::path::absolute(&root)?;
+        if link && fs::read_link(&before)? != to {
+            fs::remove_file(&before)?;
+        }
+        if !before.is_symlink() && !before.try_exists()? {
+            // The repositories are found without it while the settings name them.
+            let _ = std::os::unix::fs::symlink(to, &before);
+        }
     }
     Ok(root)
 }

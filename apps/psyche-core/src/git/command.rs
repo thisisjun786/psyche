@@ -447,6 +447,9 @@ async fn check(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> 
     let passed = match known {
         Some(passed) => passed,
         None => {
+            // What it found before counts no more, whatever happens now.
+            let gone = forge.drop_check(&db, &repo, &commit, &name);
+            gone.await.map_err(failed)?;
             let at = tempfile::tempdir()?;
             let work = at.path().join(&repo);
             let copied = forge.clone_into(&mut db, &repo, Some(&pull.branch), &work);

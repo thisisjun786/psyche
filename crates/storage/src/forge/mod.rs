@@ -54,10 +54,12 @@ pub use versions::Version;
 use crate::recovery::{Error, Ledger, Result, Scratch, digest, ledger::Locked};
 use std::collections::BTreeMap;
 use std::{
+    cell::RefCell,
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 use tokio_postgres::{Client, GenericClient};
 use uuid::Uuid;
@@ -160,26 +162,72 @@ fn git(dir: &Path, args: &[&str], input: &[u8]) -> Result<Vec<u8>> {
     output(cmd, input)
 }
 
+/// Lets a caller that gives up end the Git it waits for, and what would follow.
+#[derive(Clone, Default)]
+struct Halt(Arc<Mutex<(bool, Option<Child>)>>);
+
+thread_local! {
+    static HALT: RefCell<Halt> = RefCell::default();
+}
+
+impl Halt {
+    fn held(&self) -> MutexGuard<'_, (bool, Option<Child>)> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn stop(&self) {
+        let mut held = self.held();
+        held.0 = true;
+        if let Some(child) = &mut held.1 {
+            // It can have ended by itself.
+            let _ = child.kill();
+        }
+    }
+
+    /// Every Git that `work` runs on this thread ends with a stop.
+    fn over<T>(self, work: impl FnOnce() -> T) -> T {
+        struct Before(Halt);
+        impl Drop for Before {
+            fn drop(&mut self) {
+                HALT.set(std::mem::take(&mut self.0));
+            }
+        }
+        let _before = Before(HALT.replace(self));
+        work()
+    }
+}
+
 fn output(mut cmd: Command, input: &[u8]) -> Result<Vec<u8>> {
+    let halt = HALT.with_borrow(Clone::clone);
+    let mut held = halt.held();
+    if held.0 {
+        return Err(invalid());
+    }
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()?;
     let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    held.1 = Some(child);
+    drop(held);
     // Git answers before it has read everything. Waiting for either end alone
     // could fill the other pipe and stop both.
     let (sent, out) = std::thread::scope(|scope| {
         let sent = scope.spawn(move || stdin.write_all(input));
-        let out = child.wait_with_output();
-        (sent.join(), out)
+        let mut out = Vec::new();
+        let read = stdout.read_to_end(&mut out);
+        (sent.join(), read.map(|_| out))
     });
+    let child = halt.held().1.take();
+    let ended = child.ok_or_else(invalid)?.wait()?;
     let out = out?;
     sent.map_err(|_| invalid())??;
-    if !out.status.success() {
+    if !ended.success() {
         return Err(invalid());
     }
-    Ok(out.stdout)
+    Ok(out)
 }
 
 fn init(dir: &Path) -> Result<()> {
@@ -363,6 +411,15 @@ fn clone(source: &Path, dest: &Path, branch: &str) -> Result<()> {
         return Err(Error::Occupied);
     }
     let dest = std::path::absolute(dest)?;
+    let made = copy(source, &dest, branch);
+    if made.is_err() {
+        // Half a copy would be in the way of the next try.
+        let _ = fs::remove_dir_all(&dest);
+    }
+    made
+}
+
+fn copy(source: &Path, dest: &Path, branch: &str) -> Result<()> {
     git(
         source,
         &[
@@ -372,12 +429,12 @@ fn clone(source: &Path, dest: &Path, branch: &str) -> Result<()> {
             branch,
             "--",
             ".",
-            path(&dest)?,
+            path(dest)?,
         ],
         b"",
     )?;
     // Keep the remote-tracking refs, but never grant access to a private generation.
-    git(&dest, &["config", "--unset-all", "remote.origin.url"], b"")?;
+    git(dest, &["config", "--unset-all", "remote.origin.url"], b"")?;
     Ok(())
 }
 

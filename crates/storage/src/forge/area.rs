@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a repository is for, and how a change to it becomes the one that counts.
 use super::{
-    Forge, ForgeError, Scratch, durable, git, history, invalid, name, path, publish, refs, start,
+    Forge, ForgeError, Halt, Scratch, durable, git, history, invalid, name, path, publish, refs,
+    start,
 };
 use crate::recovery::{Error, ledger::Blocked};
 use serde::{Deserialize, Serialize};
@@ -95,12 +96,51 @@ impl Drop for Successor {
     }
 }
 
-/// Run what waits for Git beside the program's other work.
+/// Run what waits for Git beside the program's other work. Dropping this ends
+/// the Git that runs, and no other starts after it.
 pub(super) async fn aside<T: Send + 'static>(
     work: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    let done = tokio::task::spawn_blocking(work).await;
+    struct Stop(Halt);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            self.0.stop();
+        }
+    }
+    let halt = Halt::default();
+    let _stop = Stop(halt.clone());
+    let done = tokio::task::spawn_blocking(move || halt.over(work)).await;
     done.map_err(std::io::Error::from)?
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn giving_up_ends_the_git_that_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let pipe = dir.path().join("pipe");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let (ended, end) = tokio::sync::oneshot::channel();
+    let (began, begin) = tokio::sync::oneshot::channel();
+    let at = dir.path().to_owned();
+    let work = tokio::spawn(aside(move || {
+        began.send(()).unwrap();
+        // Nobody ever writes to the pipe.
+        let waited = git(&at, &["hash-object", "--no-filters", "pipe"], b"");
+        let after = git(&at, &["version"], b"");
+        ended.send(waited.is_err() && after.is_err()).unwrap();
+        Ok(())
+    }));
+    begin.await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    work.abort();
+    let end = tokio::time::timeout(Duration::from_secs(10), end).await;
+    assert!(end.expect("Git went on").unwrap());
+    assert!(
+        aside(move || Ok(git(dir.path(), &["version"], b"")?))
+            .await
+            .is_ok()
+    );
 }
 
 /// One line that Git prints, or `None` when it finds nothing.

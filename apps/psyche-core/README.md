@@ -353,8 +353,8 @@ request there, and `checks` records how GitHub Actions went on its exact commit.
 looked up before it is tried again.
 
 The repositories are in `PSYCHE_HOME/git`, and their issues in the database, which is the managed one unless
-`PSYCHE_SEAT_POSTGRES` names another. Once [backups](#recover-a-postgresql-installation) are set up, they move to `git` in the live data, and every
-backup holds issues, commits and files of the same moment.
+`PSYCHE_SEAT_POSTGRES` names another. Once [backups](#recover-a-postgresql-installation) are set up, they move to `git` in the live data, a link
+stays in their place, and every backup holds issues, commits and files of the same moment.
 
 ## Work from a design map
 

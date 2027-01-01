@@ -104,6 +104,23 @@ fn save(
     {
         return Err(refused());
     }
+    // A file takes the place of a folder with its name, and of a file that its
+    // own folder is named after. Nobody asked for that.
+    let gone = [
+        "diff-tree",
+        "-r",
+        "-z",
+        "--no-renames",
+        "--diff-filter=D",
+        "--name-only",
+    ];
+    for path in git(dir, &[&gone[..], &[&parent, tree]].concat(), b"")?.split(|&b| b == 0) {
+        let asked = |(name, kept): &(String, Option<_>)| kept.is_none() && name.as_bytes() == path;
+        if !path.is_empty() && !entries.iter().any(asked) {
+            let path = String::from_utf8_lossy(path);
+            return Err(ForgeError::Conflict(format!("this would replace {path}")));
+        }
+    }
     if line(dir, &["rev-parse", &format!("{parent}^{{tree}}")]).as_deref() == Some(tree) {
         return Ok(parent);
     }

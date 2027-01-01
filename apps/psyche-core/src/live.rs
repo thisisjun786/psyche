@@ -1478,6 +1478,7 @@ impl Backend for App {
             Arc::new(crate::git::agent::Desk::new(
                 format!("{}/{}", product.agent.id, key.name),
                 opening.grant.folder.clone().into(),
+                reach == Reach::Full,
             )),
         );
         // A saved session's programs start in the folder it recorded.

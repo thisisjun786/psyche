@@ -9,7 +9,10 @@ use psys_storage::forge::{Ask, Caller};
 use psys_types::{ActResult, Kind};
 use serde::Deserialize;
 use serde_json::Value;
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Component, Path, PathBuf},
+    sync::Arc,
+};
 use tokio::sync::OnceCell;
 
 /// What only makes sense beside a working folder.
@@ -49,20 +52,50 @@ fn parse(args: &str) -> Result<Request, String> {
     request.map_err(wrong)
 }
 
+/// Whether a path leads into the folder, also if its end does not exist yet.
+fn inside(folder: &Path, path: &Path) -> bool {
+    let known = path.ancestors().find_map(|part| {
+        let real = part.canonicalize().ok()?;
+        Some((real, path.strip_prefix(part).ok()?))
+    });
+    folder.canonicalize().is_ok_and(|folder| {
+        known.is_some_and(|(real, rest)| {
+            let plain = |part| matches!(part, Component::Normal(_));
+            real.starts_with(folder) && rest.components().all(plain)
+        })
+    })
+}
+
 /// The server for one conversation. It opens with the first call.
 pub(crate) struct Desk {
     caller: Caller,
     folder: PathBuf,
+    /// Whether working folders can be anywhere, as for the session's other tools.
+    anywhere: bool,
     server: Arc<OnceCell<Server>>,
 }
 
 impl Desk {
-    pub fn new(name: String, folder: PathBuf) -> Self {
+    pub fn new(name: String, folder: PathBuf, anywhere: bool) -> Self {
         Self {
             caller: Caller::member(name),
             folder,
+            anywhere,
             server: Arc::default(),
         }
+    }
+
+    /// The working folder that a call names.
+    fn at(&self, path: &Path) -> Result<PathBuf, String> {
+        let path = self.folder.join(path);
+        if self.anywhere || inside(&self.folder, &path) {
+            return Ok(path);
+        }
+        Err(format!(
+            "{} is outside of the session folder {}. Name a folder in it",
+            path.display(),
+            self.folder.display()
+        ))
     }
 }
 
@@ -72,8 +105,13 @@ impl Serves for Desk {
     }
 
     fn act(&self, args: &str) -> Result<BoxFuture<'static, ActResult>, String> {
-        let request = parse(args)?;
-        let (caller, folder) = (self.caller.clone(), self.folder.clone());
+        let mut request = parse(args)?;
+        if let Request::Folder(Folder::Clone { path, .. } | Folder::Push { path, .. }) =
+            &mut request
+        {
+            *path = self.at(path)?;
+        }
+        let caller = self.caller.clone();
         let server = self.server.clone();
         Ok(Box::pin(async move {
             let done = async {
@@ -81,11 +119,9 @@ impl Serves for Desk {
                 match request {
                     Request::Ask(ask) => server.service.ask(&caller, ask).await,
                     Request::Folder(Folder::Clone { repo, branch, path }) => {
-                        let path = folder.join(path);
                         server.clone(&repo, branch.as_deref(), &path).await
                     }
                     Request::Folder(Folder::Push { repo, branch, path }) => {
-                        let path = folder.join(path);
                         server.push(&caller, &path, repo, branch).await
                     }
                 }
@@ -114,6 +150,24 @@ mod tests {
     use super::*;
     use psys_kit::forge::{ACTS, LOOKS, tool};
     use serde_json::json;
+
+    #[test]
+    fn a_working_folder_is_where_the_session_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("session");
+        std::fs::create_dir_all(folder.join("old")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path(), folder.join("out")).unwrap();
+        let desk = |anywhere| Desk::new("one".into(), folder.clone(), anywhere);
+        let whole = folder.join("new").to_str().unwrap().to_owned();
+        for path in [".", "new", "old", "old/new", "a/b/c", &whole] {
+            assert!(desk(false).at(Path::new(path)).is_ok(), "{path}");
+        }
+        for path in ["..", "../new", "new/../../x", "out/new", "/new"] {
+            assert!(desk(false).at(Path::new(path)).is_err(), "{path}");
+            assert!(desk(true).at(Path::new(path)).is_ok(), "{path}");
+        }
+    }
 
     #[test]
     fn every_offered_action_is_understood_and_judged_alike() {

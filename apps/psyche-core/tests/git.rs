@@ -244,6 +244,14 @@ fn an_issue_becomes_a_checked_merge_on_this_computer_alone() {
     here.commit("work", "hello", "Hello\n");
     here.git(&["push", "work"]);
     here.git(&test);
+    // A run that never came to an end leaves no old result behind.
+    here.refused(&["pull", "check", "app", "2", "tests", "--", "./missing"]);
+    let pull = here.git(&["pull", "show", "app", "2"]);
+    assert!(
+        pull.contains("cannot merge") && !pull.contains("check tests"),
+        "{pull}"
+    );
+    here.git(&test);
     let third = here.head("app", 2);
     here.git(&["pull", "review", "app", "2", &third, "--approve"]);
     let merged = here.git(&["pull", "merge", "app", "2", &third]);
@@ -488,7 +496,11 @@ fn a_backup_holds_the_repositories_that_were_there_before_it() {
     here.set("PSYCHE_RECOVERY", file);
     // Written down before the first backup command, in either place.
     here.git(&["issue", "comment", "app", "1", "Before."]);
-    assert!(here.at("data/git").is_dir() && !here.at("home/git").exists());
+    assert!(here.at("data/git").is_dir() && here.at("home/git").is_symlink());
+    // A program that was started without the settings finds them too.
+    let mut plain = here.command(&["git", "issue", "show", "app", "1"]);
+    let plain = plain.env_remove("PSYCHE_RECOVERY").output().unwrap();
+    assert!(success(plain, &["issue"]).contains("Before."));
     here.psyche(&["backup", "init"]);
     let set = here.psyche(&["backup", "run"]);
     here.git(&["issue", "comment", "app", "1", "After."]);

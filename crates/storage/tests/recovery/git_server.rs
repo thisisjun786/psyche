@@ -416,6 +416,14 @@ async fn a_file_is_saved_only_over_the_version_that_was_read() {
         let read = json!({"do": "read", "repo": "research", "path": "plans/a b.md"});
         assert_eq!(at.done(&agent, read).await["text"], text);
 
+        // A file never takes the place of a folder, nor a folder that of a file.
+        let write =
+            |path: &str| json!({"do": "write", "repo": "research", "path": path, "text": "x"});
+        for path in ["plans", "plans/a b.md/c"] {
+            let why = at.ask(&agent, write(path)).await.unwrap_err().to_string();
+            assert!(why.contains("would replace plans/a b.md"), "{why}");
+        }
+
         // Names that lead out of the repository or into Git are not files.
         for path in ["../x", ".git/config", "a//b", "/etc/x", "plans"] {
             let write = json!({"do": "write", "repo": "desk", "path": path, "text": "x"});

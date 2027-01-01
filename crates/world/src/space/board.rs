@@ -353,7 +353,7 @@ impl Reader {
     /// The seat could not be read.
     pub async fn sources(&self, id: &str) -> Result<Vec<SourceRef>, WorkerError> {
         let seen = self.seen().await?;
-        let numbers = numbers(&seen.finished, id);
+        let numbers = numbers(&seen.finished, "gather", id);
         Ok(std::iter::once(root(id))
             .chain(numbers.map(|number| version(self.space.id(), id, number)))
             .collect())
@@ -373,8 +373,13 @@ impl Reader {
     }
 }
 
-fn numbers<'a>(finished: &'a BTreeSet<String>, id: &str) -> impl Iterator<Item = u64> + use<'a> {
-    let start = format!("gather/{id}/");
+/// The numbers of the finished steps of one kind for one original.
+fn numbers<'a>(
+    finished: &'a BTreeSet<String>,
+    kind: &str,
+    id: &str,
+) -> impl Iterator<Item = u64> + use<'a> {
+    let start = format!("{kind}/{id}/");
     finished
         .range(start.clone()..)
         .map_while(move |key| key.strip_prefix(&start)?.parse().ok())
@@ -511,7 +516,10 @@ impl Board {
             let Some(original) = self.materials.open(id, version_name).await? else {
                 continue;
             };
-            let number = numbers(&seen.finished, id).max().unwrap_or_default() + 1;
+            let number = numbers(&seen.finished, "gather", id)
+                .max()
+                .unwrap_or_default()
+                + 1;
             let sources = vec![root(id), version(self.space.id(), id, number)];
             // An older file that was put back keeps its old date, but it came after the last one.
             let last = seen.state.of(id).next_back();
@@ -538,11 +546,9 @@ impl Board {
         if today.count() >= self.per_day {
             return Ok(None);
         }
-        let key = |pinned: &Pinned| format!("grasp/{}/{}", pinned.id, pinned.number);
         // A version that was overtaken before anyone read it costs no call.
-        let open = shelf.pinned.values().filter(|pinned| {
-            pinned.grasp.is_none() && shelf.newest(pinned) && !seen.finished.contains(&key(pinned))
-        });
+        let unread = |pinned: &&Pinned| pinned.grasp.is_none() && shelf.newest(pinned);
+        let open = shelf.pinned.values().filter(unread);
         let Some(pinned) = open.min_by_key(|pinned| pinned.seq) else {
             return Ok(None);
         };
@@ -592,7 +598,11 @@ impl Board {
             },
         };
         let run = crate::patience::wait(run, &self.profile);
-        let step = self.step(key(pinned), pinned.sources());
+        // Counted by reading and not by version, so that two processes never read two versions of
+        // one original side by side. The second would not know what the first found.
+        let turn = numbers(&seen.finished, "grasp", &pinned.id).max();
+        let turn = turn.unwrap_or_default() + 1;
+        let step = self.step(format!("grasp/{}/{turn}", pinned.id), pinned.sources());
         Ok(Some(Todo::Ask(step, Runs::one(run))))
     }
 }
@@ -716,9 +726,24 @@ impl Worker for Board {
         None
     }
 
-    /// The original stays on the board unread. Its next version is asked about again.
-    fn give_up(&self, _: &Step) -> Vec<Proposal> {
-        Vec::new()
+    /// Nothing was made of this version, and it is not asked about again. Its next one is.
+    fn give_up(&self, step: &Step) -> Vec<Proposal> {
+        let about = step.basis.iter().find_map(|source| {
+            let (rest, number) = source.id.strip_prefix("external/")?.rsplit_once('/')?;
+            let (id, _) = rest.split_once('/')?;
+            Some((id, number.parse::<u64>().ok()?))
+        });
+        let proposal = about.map(|(id, number)| Proposal {
+            kind: "space_grasp".into(),
+            at: At(0),
+            body: sealed(
+                &self.space,
+                json!({"id":id,"number":number,"asked":0,"topic":"","gist":"","facts":[],
+                    "ended":[],"research":null}),
+            ),
+            made_from: step.basis.clone(),
+        });
+        proposal.into_iter().collect()
     }
 }
 

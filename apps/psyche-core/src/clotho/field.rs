@@ -144,6 +144,7 @@ impl Field {
                 key: key.clone(),
                 // All there is to say about one document, so what an older version brought goes.
                 about: about.clone(),
+                version: pinned.number,
                 title: pinned.title.clone(),
                 text,
                 address: pinned.address.clone(),

@@ -91,9 +91,14 @@ impl World {
     }
 
     async fn news(&self, about: &str, text: &str) -> bool {
+        self.version(about, 1, text).await
+    }
+
+    async fn version(&self, about: &str, version: u64, text: &str) -> bool {
         let news = News {
             key: format!("{about}/{text}"),
             about: about.into(),
+            version,
             title: about.into(),
             text: text.into(),
             address: format!("notes/{about}.md"),
@@ -366,6 +371,7 @@ fn only_real_standing_and_permitted_news_gets_in() {
         let news = News {
             key: "tale".into(),
             about: "tale".into(),
+            version: 1,
             title: "A tale".into(),
             text: "The dragon woke.".into(),
             address: "village".into(),
@@ -374,8 +380,10 @@ fn only_real_standing_and_permitted_news_gets_in() {
         };
         assert!(!world.notices.offer(&news).await.unwrap());
         // A newer version takes the place of the older, and forgetting takes the rest.
-        world.news("prices", "The fee rises.").await;
-        world.news("prices", "The fee falls.").await;
+        world.version("prices", 1, "The fee rises.").await;
+        world.version("prices", 3, "The fee falls.").await;
+        // Another conversation was behind.
+        assert!(!world.version("prices", 2, "The fee stays.").await);
         world.news("secret", "Sam moves.").await;
         world.news("rules", "The form changed.").await;
         world.desk.clock.excluded.lock().unwrap().push("Sam".into());

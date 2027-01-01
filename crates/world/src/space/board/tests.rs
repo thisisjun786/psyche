@@ -280,6 +280,61 @@ fn a_change_says_what_took_whose_place_and_what_is_gone() {
 }
 
 #[test]
+fn two_versions_of_one_original_are_never_read_side_by_side() {
+    let place = place();
+    let seat = &place.1;
+    let desk = Arc::new(Desk::default());
+    let (slow, fast) = (board(seat, &desk), board(seat, &desk));
+    work(seat, &slow, &|_| panic!());
+    let next = |board: &Board| block(board.next(&owner(), At(9))).unwrap().unwrap();
+    let pin = |board: &Board| {
+        let Todo::Ready(step, proposals) = next(board) else {
+            panic!("a change is pinned first")
+        };
+        let Claimed::Yours(claim) = block(seat.claim(step, At(9), 10, 3)).unwrap() else {
+            panic!()
+        };
+        block(seat.commit(claim, proposals)).unwrap();
+    };
+    desk.write("ferry", MONDAY);
+    pin(&slow);
+    let Todo::Ask(first, _) = next(&slow) else {
+        panic!()
+    };
+    let claim = block(seat.claim(first.clone(), At(9), 10, 3)).unwrap();
+    let Claimed::Yours(claim) = claim else {
+        panic!()
+    };
+    // The other process sees the next version while the first is still being read.
+    desk.write("ferry", TUESDAY);
+    pin(&fast);
+    let Todo::Ask(second, _) = next(&fast) else {
+        panic!()
+    };
+    let held = block(seat.claim(second, At(9), 10, 3)).unwrap();
+    assert!(matches!(held, Claimed::Held(_)), "{held:?}");
+    // Nobody could make anything of the first. It is not asked about again, the second is.
+    block(seat.commit(claim, slow.give_up(&first))).unwrap();
+    let asked = work(seat, &fast, &|_| {
+        grasped(json!([{"quote":TUESDAY,"replaces":null}]))
+    });
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["number"], 2);
+    // A version that was given up stays so without a next one.
+    desk.write("ferry", BERTH);
+    pin(&fast);
+    let Todo::Ask(step, _) = next(&fast) else {
+        panic!()
+    };
+    let claim = block(seat.claim(step.clone(), At(9), 10, 3)).unwrap();
+    let Claimed::Yours(claim) = claim else {
+        panic!()
+    };
+    block(seat.commit(claim, fast.give_up(&step))).unwrap();
+    assert!(work(seat, &fast, &|_| panic!()).is_empty());
+}
+
+#[test]
 fn a_forgotten_original_takes_its_copies_along_and_never_comes_back() {
     let place = place();
     let seat = &place.1;

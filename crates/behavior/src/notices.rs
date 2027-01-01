@@ -61,6 +61,8 @@ pub struct News {
     pub key: String,
     /// What it is about. Newer news about the same takes the place of older.
     pub about: String,
+    /// Which version of it this is. Older ones that are offered late are no news.
+    pub version: u64,
     pub title: String,
     pub text: String,
     /// Where the person can look it up.
@@ -168,6 +170,7 @@ impl Speaks for crate::lachesis::Lachesis {
 struct SavedNews {
     key: String,
     about: String,
+    version: u64,
     title: String,
     text: String,
     address: String,
@@ -209,6 +212,8 @@ struct Feedback {
 struct Book {
     latest: u64,
     keys: BTreeSet<String>,
+    /// The newest version of each thing that there was news about, told or not.
+    versions: BTreeMap<String, u64>,
     /// Not told yet, the oldest first.
     open: BTreeMap<u64, Notice>,
     told: BTreeMap<u64, (String, At)>,
@@ -294,6 +299,8 @@ impl Notices {
                 NOTICE => {
                     let news: SavedNews = read(text)?;
                     book.keys.insert(news.key);
+                    let newest = book.versions.entry(news.about.clone()).or_default();
+                    *newest = news.version.max(*newest);
                     // What it said before is no news any more.
                     book.open.retain(|_, old| old.about != news.about);
                     let notice = Notice {
@@ -372,8 +379,8 @@ impl Notices {
         Err(BUSY)
     }
 
-    /// Puts one piece of news in the queue. `false` if it was there before, comes from
-    /// fiction or holds something that the person excluded.
+    /// Puts one piece of news in the queue. `false` if it was there before, is older than what
+    /// the queue had about the same, comes from fiction or holds something that the person excluded.
     ///
     /// # Errors
     /// The engine's storage could not be used, or the original was withdrawn.
@@ -387,6 +394,7 @@ impl Notices {
         let saved = SavedNews {
             key: news.key.clone(),
             about: news.about.clone(),
+            version: news.version,
             title: news.title.clone(),
             text: news.text.chars().take(TEXT_CHARS).collect(),
             address: news.address.clone(),
@@ -394,7 +402,9 @@ impl Notices {
         self.commit(|book| {
             let row = Row::new(NOTICE, &saved);
             let row = news.sources.iter().cloned().fold(row, Row::from);
-            (!book.keys.contains(&news.key)).then_some(row)
+            let newest = book.versions.get(&news.about);
+            let late = newest.is_some_and(|newest| *newest > news.version);
+            (!late && !book.keys.contains(&news.key)).then_some(row)
         })
         .await
     }

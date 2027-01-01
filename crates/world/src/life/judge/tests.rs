@@ -286,6 +286,41 @@ fn three_share_a_sight_but_only_one_pair_meets() {
 }
 
 #[test]
+fn who_comes_to_see_someone_joins_their_talk_and_a_bystander_does_not() {
+    let s = setting();
+    let t = at(0, 14, 0);
+    // Kite comes for Reed. Fern comes for one of them. Moss is just there.
+    for to in ["kite", "reed"] {
+        let mut life = awake(&s, at(0, 8, 0));
+        plan(&mut life, "reed", visit("pier", t, &[]));
+        plan(&mut life, "kite", visit("pier", t, &["reed"]));
+        plan(&mut life, "fern", visit("pier", t, &[to]));
+        plan(&mut life, "moss", visit("pier", t, &[]));
+        // Moss has passed the time with everyone today and comes for nobody.
+        for pair in ["fern+moss", "kite+moss", "moss+reed"] {
+            life.chatted.insert(pair.into(), at(0, 9, 0));
+        }
+        let result = tick(&s, &life, t);
+        assert_eq!(result.sights[0].agents.len(), 4);
+        let talks = &result.encounters;
+        let groups: Vec<_> = talks.iter().filter(|e| e.group()).collect();
+        assert_eq!(groups.len(), 1, "{talks:?}");
+        let mut people: Vec<_> = groups[0].people().map(String::as_str).collect();
+        people.sort_unstable();
+        // Nobody is in two talks at once.
+        let all: Vec<_> = talks.iter().flat_map(Encounter::people).collect();
+        assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), all.len());
+        assert!(!people.contains(&"moss") && people.len() == 3, "{talks:?}");
+    }
+    // Without a visitor there are only pairs.
+    let mut life = awake(&s, at(0, 8, 0));
+    for id in ["fern", "kite", "moss", "reed"] {
+        plan(&mut life, id, visit("pier", t, &[]));
+    }
+    assert!(tick(&s, &life, t).encounters.iter().all(|e| !e.group()));
+}
+
+#[test]
 fn the_last_open_minute_leaves_time_for_a_brief_exchange() {
     let s = setting();
     let close = at(0, 22, 0);
@@ -352,6 +387,7 @@ fn only_words_make_strangers_known_to_each_other() {
         agents: ["fern".into(), "moss".into()],
         place: "pier".into(),
         why: Meaning::First,
+        joined: vec![],
     };
     let meeting = meeting_id(t, &encounter);
     let words = Words {
@@ -394,6 +430,7 @@ fn only_words_make_strangers_known_to_each_other() {
             agreed: vec![],
             sides: vec![],
             proposed: vec![],
+            joined: vec![],
         });
         life.apply(&s, &record(life.seq + 1, "close", t, &close))
             .unwrap();
@@ -429,6 +466,7 @@ fn everyday_resets_at_local_midnight() {
         agents: ["fern".into(), "moss".into()],
         place: "pier".into(),
         why: Meaning::Everyday,
+        joined: vec![],
     };
     let chat = Body::Chat(Chat {
         meeting: meeting_id(t, &encounter),
@@ -471,6 +509,7 @@ fn an_open_matter_starts_one_talk_a_day_unless_someone_seeks_the_other() {
         agents: ["fern".into(), "moss".into()],
         place: "pier".into(),
         why: Meaning::Unsettled,
+        joined: vec![],
     };
     let meeting = meeting_id(t, &encounter);
     let open = Body::Open(Open {
@@ -488,6 +527,7 @@ fn an_open_matter_starts_one_talk_a_day_unless_someone_seeks_the_other() {
         agreed: vec![],
         sides: vec![],
         proposed: vec![],
+        joined: vec![],
     });
     for (key, body) in [("open", open), ("close", close)] {
         life.apply(&s, &record(life.seq + 1, key, t, &body))
@@ -856,6 +896,7 @@ fn meeting_holds_both_until_close_without_shortening_a_stay() {
         agreed: vec![],
         sides: vec![],
         proposed: vec![],
+        joined: vec![],
     });
     life.apply(&s, &record(7, "close", t, &close)).unwrap();
     life.meeting = None;

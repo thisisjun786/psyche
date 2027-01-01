@@ -56,21 +56,18 @@ impl<'a> Order<'a> {
         out.extend(last.map(|at| self.turns[at].by));
         let mut left: Vec<_> = self.members.iter().map(String::as_str).collect();
         left.retain(|id| !out.contains(id));
-        left.sort_by_key(|id| std::cmp::Reverse(self.waited(id)));
+        let spoke = self.spoke();
+        left.sort_by_key(|id| std::cmp::Reverse(group::waited(id, &spoke)));
         left
     }
 
-    /// The turns since someone last spoke, or since the start.
-    fn waited(&self, id: &str) -> usize {
-        let since = self.turns.iter().rev().position(|turn| turn.by == id);
-        since.unwrap_or(self.turns.len())
+    /// Whoever waited for longer than a full round.
+    pub fn overdue(&self) -> Option<&'a str> {
+        group::overdue(self.eligible(), self.members.len(), &self.spoke())
     }
 
-    /// Whoever waited for longer than a full round. Two who keep calling each other by name
-    /// cannot shut a third out.
-    pub fn overdue(&self) -> Option<&'a str> {
-        let first = self.eligible().into_iter().next()?;
-        (self.waited(first) > self.members.len()).then_some(first)
+    fn spoke(&self) -> Vec<&'a str> {
+        self.turns.iter().map(|turn| turn.by).collect()
     }
 
     /// The one whom the last words, or the question before any, call by name.

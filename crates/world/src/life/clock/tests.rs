@@ -523,6 +523,7 @@ fn meeting() -> (Sim, Open) {
         agents: ["fern".into(), "kite".into()],
         why: Meaning::First,
         sought_by: None,
+        joined: vec![],
     };
     let open = Open {
         meeting: meeting_id(t, &encounter),
@@ -563,6 +564,7 @@ fn close(sim: &mut Sim, open: &Open, now: Ms, agreed: Vec<Offer>) -> String {
             agreed,
             sides: vec![],
             proposed: vec![],
+            joined: vec![],
         }),
     );
     sim.life.meeting = None;
@@ -680,6 +682,7 @@ fn a_completed_meeting_reopens_what_is_left_of_the_day() {
         agreed: vec![],
         sides: vec![side("fern"), side("kite")],
         proposed: vec![],
+        joined: vec![],
     });
     early.commit(&due, close.clone());
     early.life.meeting = None;

@@ -59,6 +59,7 @@ fn meeting(why: Meaning) -> Pages {
             agents: ["kite".into(), "reed".into()],
             why,
             sought_by: None,
+            joined: vec![],
         }],
     });
     Pages {

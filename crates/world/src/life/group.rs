@@ -79,6 +79,28 @@ pub(crate) fn named<'a>(text: &str, people: &[Called<'a>], eligible: &[&str]) ->
     called
 }
 
+/// The turns since someone last spoke, or since the start.
+pub(crate) fn waited(id: &str, spoke: &[&str]) -> usize {
+    let since = spoke.iter().rev().position(|by| *by == id);
+    since.unwrap_or(spoke.len())
+}
+
+/// Whoever of `eligible` waited longest, if that was longer than a full round of a group of
+/// `size`. Two who keep calling each other by name cannot shut a third out.
+pub(crate) fn overdue<'a>(
+    eligible: impl IntoIterator<Item = &'a str>,
+    size: usize,
+    spoke: &[&str],
+) -> Option<&'a str> {
+    let mut waiting: Vec<_> = eligible
+        .into_iter()
+        .map(|id| (waited(id, spoke), id))
+        .collect();
+    waiting.sort_by_key(|(turns, _)| std::cmp::Reverse(*turns));
+    let (turns, id) = waiting.into_iter().next()?;
+    (turns > size).then_some(id)
+}
+
 /// Rank warranted reactions by relevance in (0, 1]. Equal ones keep their order.
 /// Abstentions and invalid scores are omitted.
 pub(crate) fn willing<'a>(

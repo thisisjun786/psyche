@@ -1218,6 +1218,7 @@ fn a_talk_reads_voices_and_memories_once_and_drops_what_is_forgotten_meanwhile()
                 agents: ["kite".into(), "reed".into()],
                 why: ledger::Meaning::Unsettled,
                 sought_by: None,
+                joined: vec![],
             }],
         }),
     );

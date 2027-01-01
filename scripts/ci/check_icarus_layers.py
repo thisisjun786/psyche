@@ -33,7 +33,7 @@ ALLOWED = {
     "psys-embed": {"psys-outlets", "psys-cognition"},
     "psys-masking": set(),
     "psys-contract": set(),
-    "psys-method": set(),
+    "psys-method": {"psys-types"},
     "psys-storage": {"psys-contract"},
     "psys-fleet": set(),
     "psys-mock-gateway": set(),

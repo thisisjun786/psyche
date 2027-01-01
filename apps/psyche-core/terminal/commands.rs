@@ -66,20 +66,20 @@ pub const GROUPS: &[(&str, &[Command])] = &[
         "Start here",
         &[
             also(
-                command("/fw", "[TEXT]", "Find out and explain", Idle),
-                &["/fwsw", "/fwvs"],
+                command("/dw", "[TEXT]", "Find out and explain", Idle),
+                &["/dwsw", "/dwvs", "/fw", "/fwsw", "/fwvs"],
             ),
             also(
-                command("/fu", "[TEXT]", "Firm up a rough request", Idle),
-                &["/fusw", "/fuvs"],
+                command("/du", "[TEXT]", "Firm up a rough request", Idle),
+                &["/dusw", "/duvs", "/fu", "/fusw", "/fuvs"],
             ),
             also(
-                command("/fg", "[TEXT]", "Finish the agreed work", Idle),
-                &["/fgsw", "/fgvs"],
+                command("/dg", "[TEXT]", "Finish the agreed work", Idle),
+                &["/dgsw", "/dgvs", "/fg", "/fgsw", "/fgvs"],
             ),
             also(
-                command("/fc", "[TEXT]", "Fact-check a result", Idle),
-                &["/fcsw", "/fcvs"],
+                command("/dc", "[TEXT]", "Fact-check a result", Idle),
+                &["/dcsw", "/dcvs", "/fc", "/fcsw", "/fcvs"],
             ),
             also(
                 command("/new", "", "Start a new conversation", Idle),
@@ -436,6 +436,7 @@ fn arguments(name: &str, typed: &str, known: &Known) -> Choices {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use psys_types::Door;
 
     fn labels(text: &str, running: bool) -> Vec<String> {
         let known = Known {
@@ -475,11 +476,14 @@ mod tests {
     #[test]
     fn a_slash_alone_shows_the_doors_and_common_commands_first() {
         let first = [
-            "/fw", "/fu", "/fg", "/fc", "/new", "/resume", "/model", "/effort", "/help",
+            "/dw", "/du", "/dg", "/dc", "/new", "/resume", "/model", "/effort", "/help",
         ];
         assert_eq!(labels("/", false)[..first.len()], first);
         // Work that is going on leaves out the ones that must wait.
         assert_eq!(labels("/", true)[..3], ["/model", "/effort", "/help"]);
+        assert_eq!(labels("/dw", false), ["/dw"]);
+        assert_eq!(labels("/dgs", false), ["/dgsw"]);
+        // The old names work and appear once somebody types them.
         assert_eq!(labels("/fw", false), ["/fw"]);
         assert_eq!(labels("/fgs", false), ["/fgsw"]);
         assert_eq!(labels("/fcvs", false), ["/fcvs"]);
@@ -556,7 +560,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count);
-        for door in psys_method::DOORS {
+        for door in Door::ALL.into_iter().flat_map(|d| [d.name(), d.old_name()]) {
             for ending in ["", "sw", "vs"] {
                 let name = format!("/{door}{ending}");
                 assert!(find(&name).is_some(), "{name}");

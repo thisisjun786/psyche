@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{Batch, Cancel, Engine, HashSet, SourceRef, WorkerError, record, running, unsure};
-use crate::mind::{ports::Use, recall::until};
+use crate::mind::recall::until;
 use std::time::Instant;
 
 const GROUP: usize = 64;
@@ -12,15 +12,13 @@ struct Input<'a> {
     vector: &'a mut Vec<f32>,
 }
 
-fn assign(inputs: Vec<Input<'_>>, vectors: Vec<Vec<f32>>, dims: usize) {
-    // A partial answer gives no indication which sentence was skipped.
-    if inputs.len() != vectors.len() {
-        return;
-    }
-    for (input, vector) in inputs.into_iter().zip(vectors) {
-        if vector.len() == dims && vector.iter().all(|n| n.is_finite()) {
-            *input.vector = vector;
-        }
+/// Keep a vector of the right shape. Any other slot stays empty for a retry.
+fn keep(inputs: &mut [Input<'_>], place: usize, vector: Vec<f32>, dims: usize) {
+    if let Some(input) = inputs.get_mut(place)
+        && vector.len() == dims
+        && vector.iter().all(|n| n.is_finite())
+    {
+        *input.vector = vector;
     }
 }
 
@@ -80,15 +78,15 @@ impl Engine {
             }
             running(cancel)?;
             let texts: Vec<_> = group.iter().map(|input| input.text.to_owned()).collect();
-            let answer = embed.embed(&texts, Use::Stored, cancel);
-            let answer = match embed_by {
+            let dims = embed.dims();
+            let mut ready = |place, vector| keep(&mut group, place, vector, dims);
+            let answer = embed.embed_each(&texts, cancel, &mut ready);
+            // A late or unavailable model leaves empty slots for the next
+            // follow, and keeps what it gave before.
+            let _ = match embed_by {
                 Some(by) => until(by, answer).await,
                 None => Some(answer.await),
             };
-            // A late or unavailable model leaves empty slots for the next follow.
-            if let Some(Ok(vectors)) = answer {
-                assign(group, vectors, embed.dims());
-            }
         }
         batch
             .said
@@ -108,10 +106,31 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mind::ports::{Embed, PortError, Use};
+    use psys_outlets::{BoxFuture, seat_test::block};
+
+    /// Answers with these vectors, in one part.
+    struct Fixed(Vec<Vec<f32>>);
+    impl Embed for Fixed {
+        fn name(&self) -> &str {
+            "fixed"
+        }
+        fn dims(&self) -> usize {
+            2
+        }
+        fn embed<'a>(
+            &'a self,
+            _: &'a [String],
+            _: Use,
+            _: &'a Cancel,
+        ) -> BoxFuture<'a, Result<Vec<Vec<f32>>, PortError>> {
+            Box::pin(async { Ok(self.0.clone()) })
+        }
+    }
 
     fn fill(vectors: Vec<Vec<f32>>) -> [Vec<f32>; 3] {
         let mut slots = [vec![], vec![], vec![]];
-        let inputs = slots
+        let mut inputs: Vec<_> = slots
             .iter_mut()
             .map(|vector| Input {
                 source: record(1),
@@ -120,7 +139,10 @@ mod tests {
                 vector,
             })
             .collect();
-        assign(inputs, vectors, 2);
+        let texts = vec!["line".to_owned(); 3];
+        let mut ready = |place, vector| keep(&mut inputs, place, vector, 2);
+        let fixed = Fixed(vectors);
+        let _ = block(fixed.embed_each(&texts, &Cancel::default(), &mut ready));
         slots
     }
 

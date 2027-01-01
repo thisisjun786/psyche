@@ -15,6 +15,7 @@ mod file;
 mod files;
 mod past;
 mod pieces;
+pub use past::visible;
 pub mod publication;
 mod sessions;
 mod text;

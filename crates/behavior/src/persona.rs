@@ -493,6 +493,18 @@ impl Persona {
 
     /// Carry out what the agent decided about itself, and answer in words.
     pub async fn tidy(&self, change: Tidy) -> Result<String, &'static str> {
+        self.change(change).await?;
+        self.told(true).await
+    }
+
+    /// The same for a run that only works. Its answer names the agent's own
+    /// preferences and insights, and never mood, closeness or address.
+    pub async fn tidy_at_work(&self, change: Tidy) -> Result<String, &'static str> {
+        self.change(change).await?;
+        self.told(false).await
+    }
+
+    async fn change(&self, change: Tidy) -> Result<(), &'static str> {
         match change {
             Tidy::Show => {}
             Tidy::Feel { shade, strongly } => {
@@ -565,7 +577,7 @@ impl Persona {
                 self.retire([item]).await?;
             }
         }
-        self.told().await
+        Ok(())
     }
 
     fn checked(&self, text: &str, limit: usize) -> Result<String, &'static str> {
@@ -601,9 +613,9 @@ impl Persona {
         Ok(())
     }
 
-    async fn told(&self) -> Result<String, &'static str> {
+    async fn told(&self, talks: bool) -> Result<String, &'static str> {
         let state = self.state(self.log.host.now()).await?;
-        let mut lines = manner(&state);
+        let mut lines = if talks { manner(&state) } else { vec![] };
         for (seq, kind, text) in &state.own {
             let kind = match kind {
                 OwnKind::Preference => "You like",
@@ -612,7 +624,12 @@ impl Persona {
             lines.push(format!("{kind} (item {seq}): {text}"));
         }
         if lines.is_empty() {
-            lines.push("Nothing is recorded yet.".into());
+            let none = if talks {
+                "Nothing is recorded yet."
+            } else {
+                "Nothing is recorded that work uses."
+            };
+            lines.push(none.into());
         }
         Ok(lines.join("\n"))
     }

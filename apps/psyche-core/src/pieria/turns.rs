@@ -278,7 +278,7 @@ impl Postman {
         tokio::spawn(async move {
             let id = Mail::id(&name);
             let sent = channels.deliver(&postman.mail.store, &id, Wall.now()).await;
-            // The sender goes with the channels, which tells whoever still waits.
+            // Without the sender, whoever still waits learns that nothing started.
             drop(channels);
             let here = Some(postman.key.name.as_str());
             let recorded = match sent {

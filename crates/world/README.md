@@ -2,7 +2,8 @@
 
 > Clotho was called `Cradle`. Stored records and the file `cradle.json` keep that name, so existing data stays readable.
 
-`psys-world` runs small spaces where agents live their days, meet or weigh evidence.
+`psys-world` runs the field that agents live and work in: small spaces where they watch for
+change, meet, live their days or weigh evidence.
 It needs a clock from its caller, a schedule or an agenda, and a view of the commit seat.
 It opens no conversation, performs no external action and grants no permission. Run its
 offline tests with `cargo test --locked -p psys-world`.
@@ -45,8 +46,9 @@ the final word to the core. `Advice::of` reads nothing from a fictional space.
 
 `space::alone` asks one model with all of the evidence, so that a core can
 compare a room with it at the same cost. `psyche advise pair` does. No further
-real room is added until this one wins that comparison
-([0012](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md)).
+competing room is added. Real spaces grow as a domain zone that watches with `Observer`
+([0012](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#clotho-is-one-living-field)),
+which no core connects yet.
 
 Every worker follows its stream through `src/stream.rs`. A wake asks the seat what
 is new and what was withdrawn, and reads the past again only when something in it

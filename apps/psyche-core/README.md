@@ -52,7 +52,8 @@ starts a new line-by-line conversation. Records stay in `PSYCHE_HOME`, by
 default `$HOME/.psyche`.
 
 Without gateway settings, Psyche uses the ChatGPT or Claude sign-in it finds on
-this computer, ChatGPT first. A new conversation passes over one whose accounts
+this computer, ChatGPT first. Antigravity with `gemini-4-neon` may be a default as well,
+but this build does not choose it by itself yet. A new conversation passes over one whose accounts
 are all known to be at their limit, and `/new` looks again. An earlier
 conversation keeps its provider, and a model you chose stays with the provider
 that has it. `psyche accounts` lists every sign-in it finds, and `/model`
@@ -1306,7 +1307,9 @@ to 1.25 the case is `comparable`. The last line adds up the results and costs of
 only, with the cost of the whole run in `spent`. `--max-calls` counts every call that is sent, retries included,
 and no new day renews it. The three
 bundled [cases](evaluation/advisory/cases.json) are a pilot for the runner and no
-basis for a verdict. Nothing of a comparison is kept.
+basis for a verdict. Nothing of a comparison is kept. The larger comparison once planned and any
+further advisory room are stopped
+([0012](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#no-more-competing-rooms)).
 
 ### Moving the world without a conversation
 

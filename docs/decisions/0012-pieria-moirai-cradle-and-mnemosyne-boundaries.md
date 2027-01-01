@@ -1,8 +1,8 @@
-# 0012. Atropos knows, Lachesis acts, Clotho hosts spaces, and one ledger keeps all three
+# 0012. Atropos knows, Lachesis acts, Clotho is the living field, and one ledger keeps all three
 
-**Final and locked, not built** · 2027-01-01 · [Decision index](README.md) · Partially supersedes [0005](0005-psyche-proposes-core-commits.md) and amends [0006](0006-lina-is-built-on-psyche.md)
+**Final and locked, partly built** · 2027-01-01 · [Decision index](README.md) · Partially supersedes [0005](0005-psyche-proposes-core-commits.md) and amends [0006](0006-lina-is-built-on-psyche.md)
 
-The architecture and the names are both settled. Code changes them together, once: the boundaries below and the names of Psyche System Brand v1.1. Work may start.
+The architecture and the names of Psyche System Brand v1.1 are both settled. [What is built](#what-is-built) says how far the code has come.
 
 ## The names
 
@@ -39,10 +39,10 @@ A person tells a companion that work has worn them out. The next day the compani
 | Agent engine | The question it answers | What it owns |
 | --- | --- | --- |
 | Atropos | What do I know? | Facts, past experience and the exact words, what other people like, the factual history of a relationship, when something was true, its source, corrections and what was forgotten |
-| Lachesis | How do I judge and act now? | Rules and habits, when to speak or stay silent, reporting and tone, persona, its own tastes and growth, mood, closeness and forms of address. A Core picks which of these it turns on |
-| Clotho | What happens around me? | Shared spaces where agents meet, consult or watch for change, and the events in them |
+| Lachesis | How do I judge and act now? | Rules and habits, when to speak or stay silent, reporting and tone, persona, its own tastes and growth, mood, forms of address and closeness to each counterpart, person or agent. A Core picks which of these it turns on |
+| Clotho | What happens around me? | The living field: a domain zone where agents watch real material for change, a living zone for daily life, and the events in both |
 
-Atropos holds no mood, closeness, taste of the agent itself or command about conduct. **Lachesis is the only voice**: conversation, talk inside a space and notifications all pass through it. The Core still commits every record ([0005](0005-psyche-proposes-core-commits.md)).
+Atropos holds no mood, closeness, taste of the agent itself or command about conduct. **Lachesis is the only voice and one person throughout**: a single persona, mood and growth runs through conversation, the domain zone, the living zone and notifications. The Core still commits every record ([0005](0005-psyche-proposes-core-commits.md)).
 
 **Core** is the word for whatever attaches the engines, whether Psyche Core or a product's own.
 
@@ -56,8 +56,8 @@ Atropos holds no mood, closeness, taste of the agent itself or command about con
    - mood, closeness and relationships
 
    No kind of product decides this in advance. A coding agent may have preferences, a point of view and familiarity with its teammates.
-4. **The rhythm of reaching out first.** By default an engine speaks first only for a promise, a deadline or a clear mistake, and stays silent when unsure. Each Core sets its own check-ins and greetings.
-5. **Its spaces,** each with the settings [below](#clotho-hosts-many-spaces).
+4. **The rhythm of reaching out first.** By default an engine speaks first only for a promise, a deadline or a clear mistake, and stays silent when unsure. Each Core sets its own check-ins and greetings. News from a domain follows [its own queue](#alerts-from-a-domain).
+5. **Its spaces,** each with the settings [below](#clotho-is-one-living-field).
 
 The Core also approves an outward act once, stops work at once, judges completion and carries what one engine reads from another.
 
@@ -66,29 +66,46 @@ Two shared parts serve every Core:
 - **The scheduler only measures time.** A direct schedule or a spoken promise is delivered as it is. A tick for a space goes to Clotho. A tick for a greeting or check-in goes to Lachesis, which judges whether to speak.
 - **Message delivery only transports,** and its receipts keep a message from going out twice. Psyche has no mute setting of its own. Silence belongs to the device or the messenger.
 
+### Alerts from a domain
+
+What the domain zone finds worth telling goes into one queue. Lachesis and System One, its fast judge, decide whether to speak now, later, in a bundle or not at all. They weigh how important it is, what the person is doing and the rhythm the person has set in plain words, such as "once in the morning is enough", and they learn that rhythm. No fixed classes such as urgent, periodic and silent are coded in. A direct schedule or a promise skips this judgment.
+
 ## Feeling never reaches work
 
-Mood and closeness show only in how an agent speaks, never as a number on a screen. They cannot change a judgment about work, a promise, a task rule, quality or a deadline, whichever parts a Core turns on. Lachesis therefore returns two types, `Rules` and `Voice`, and whatever judges work never accepts `Voice`. An agent's own preferences and perspective are different: they may help its work.
+Mood and closeness show only in how an agent speaks, never as a number on a screen. They cannot change a judgment about work, a promise, a task rule, quality or a deadline, whichever parts a Core turns on. A friendly way of speaking still carries over into shared work. Only the standards for judgment, quality and deadlines stay cool. Lachesis therefore returns two types, `Rules` and `Voice`, and whatever judges work never accepts `Voice`. An agent's own preferences and perspective are different: they may help its work.
 
-## Clotho hosts many spaces
+## Clotho is one living field
 
-Clotho becomes a thin kernel, and a Core attaches the spaces and rules it needs. A village is one theme. A room where agents advise on real work is another.
+An agent does not step out of a village to go to work. It lives in one field with two zones, and the same person walks through both.
 
-- **Each space has its own settings:** `reality: real | fiction`, fixed when it is created, a protocol, its own switch, a withdrawal policy and a policy for missed time. Turning the village off leaves an advisory room running.
-- **Withdrawal follows the space.** An event in a fictional space stays and names its influences only as `basis`. In a work or creative room, a summary derived from a deleted source goes with it.
+| Zone | `Reality` | What happens there |
+| --- | --- | --- |
+| **Domain zone**, the workroom | `Real` | Agents quietly watch the material of their field for change, gather what they find on a temporary board and promote what is worth keeping to Atropos, the brain |
+| **Living zone**, daily life | `Fiction` | Ordinary days, meetings and events. The village is its first theme |
+
+Clotho is a thin kernel under both, and a Core attaches the spaces it needs.
+
+- **Each space has its own settings:** its reality, fixed when it is created, a protocol, its own switch, a withdrawal policy and a policy for missed time. Turning daily life off leaves the domain zone running.
+- **Withdrawal follows the space.** An event in the living zone stays and names its influences only as `basis`. In the domain zone, whatever was derived from a deleted source goes with it.
 - **Four protocols:** `observe` notices change without calling a model, `blind_round` collects independent opinions and compares their evidence, `turns` runs a dialogue, and `draft_critique_revise` lets each author revise a private draft after critique.
-- **Clotho has no persona of its own.** Its `character`, `voice`, `manner`, `stance` and `mood_shift` go away. A scene reads Lachesis and Atropos once at its start and updates them once at its end.
+- **Clotho has no persona of its own.** A scene reads Lachesis and Atropos once at its start and updates them once at its end. Mood, growth and closeness to each person and agent go on from there.
 - **Agreement in a space is a proposal.** Icarus runs tools, Larnax holds fixed verification procedures, the shared scheduler keeps time, and the Core owns goals, permission and final approval.
+
+### From the domain zone to the brain
+
+- **The outside original is the source.** A promoted memory names the original material itself in `made_from`, with its address and version, never Clotho's digest of it. The board appears only as `basis`. Forgetting the original therefore reaches the memory, as [0001](0001-forget-originals-keep-later-understanding.md) requires.
+- **A change is not a withdrawal.** When the original changes, the earlier content keeps the time in which it held and the new content is added. When a person says "Forget this", the original, its copies on the board and the memories made from them are all deleted.
+- **Watching runs in the background in two tiers.** A fast, low-cost background model, such as CoralBricks Value, does the everyday watching and sorting. Deep research runs as a delayed batch, such as a Flex tier.
 
 ### An agent's world is treated as real
 
-The agent's mood and everyday experience from real conversation carry into village life, and what happened in the village comes up in casual talk without being asked for. Work details and sensitive information do not cross.
+The agent's mood and everyday experience from real conversation carry into the living zone, and what happened there comes up in casual talk without being asked for. Work details and sensitive information do not cross.
 
-A village event is never raised during focused work, is never a reason to notify a person, and never touches a judgment about work, its quality or its deadline. It keeps its `fiction` mark, so it cannot be recalled as a fact about work.
+An event of the living zone is never raised during focused work, is never a reason to notify a person, and never touches a judgment about work, its quality or its deadline. It keeps its `fiction` mark, so it cannot be recalled as a fact about work.
 
-### One room first
+### No more competing rooms
 
-One real collaborative room, where agents advise on work, ships beside the village first. The kernel is generalized only if that room beats a single strong model at equal cost. If it loses, only the village and quiet observation stay.
+`psyche advise`, a room whose members answer alone and then compare evidence, was built as the first room about real work. This record once made it a gate: the kernel would grow only if that room beat a single strong model at equal cost. That gate is gone. The planned retest on ten cases and any expansion of competing advisory rooms are stopped. The command stays as it is, and the effort goes into the domain zone and the living zone.
 
 ## One ledger, three views
 
@@ -123,11 +140,17 @@ Ownership has four scopes:
 
 **Leave mood and closeness in Atropos.** Nothing would move. But Atropos would mix what it knows with how the agent feels, and Lachesis would be a thin shell.
 
-**Keep Clotho for fiction only.** It would stay simple. Every product that needs a room for advice or review would then build its own.
+**Keep Clotho for fiction only.** It would stay simple. Every product whose agents follow a field of work would then build its own watching and gathering.
+
+**Split Clotho into a village and a competing advisory room.** Each part would have a clear purpose. But the agent would be one person in the village and another at work, and a debate that starts only when asked notices nothing in between.
+
+**Name Clotho's digest as the source of a promoted memory.** It is at hand and short. Forgetting the original would then leave the memory standing.
+
+**Sort alerts into urgent, periodic and silent.** The rule would be easy to test. The same news matters differently depending on the moment and the person, and a fixed class cannot learn that.
 
 **Tie feelings to the kind of product.** A coding tool would have none and a companion all of them. But a preference can make a coding agent better at its work, so the choice belongs to each Core.
 
-**Keep the village and real life apart.** Nothing could leak. The agent would then act as if a hard day had never happened, and its world would be scenery.
+**Keep daily life in the field and real life apart.** Nothing could leak. The agent would then act as if a hard day had never happened, and its world would be scenery.
 
 **Give each engine its own database.** Isolation would be complete. Backup, restore and withdrawal would have to agree across three stores.
 
@@ -141,6 +164,18 @@ LINA's records about parts Psyche now owns, such as its 0033 and 0034, need to b
 
 Two parts of 0005 no longer hold: that affection, friendship, moods and tastes are Atropos's, and that every World event is fiction. In 0006, agents who share a goal were wholly LINA's. Psyche now owns how a room runs, and the product still owns its purpose, who takes part and whether the result is accepted.
 
-Today's code still follows 0005. The [design map](../../.design-map/map.json) holds the mechanisms, tests and research, and its cards for this record are open to implementation.
+### What is built
 
-A later change must not let mood reach work, must not give Clotho a voice of its own, must not decide a Core's behavior parts from the kind of product, must not let one space's switch or withdrawal policy govern another, and must not make a projection the only copy of anything.
+| Part | Today |
+| --- | --- |
+| Names | Screens and commands use them. Code identifiers, settings and stored records partly keep the older ones |
+| Lachesis and Atropos | Split. [`crates/behavior/`](../../crates/behavior/README.md) owns rules, persona, mood, closeness, address and promises, and [`crates/cognition/`](../../crates/cognition/README.md) keeps memory only. `Rules` and `Voice` are separate types, and an approved rule is a record of its own |
+| What a Core declares | The contract and the shared assembly are built and tested. Psyche Core does not assemble a `core` declaration yet and refuses one |
+| One ledger, three views | The three schemas, their rebuild and the same views in memory are built. Lachesis and Clotho still write their earlier records, so real conversations do not fill the new schemas |
+| Clotho | The [kernel](../../crates/world/README.md), the four protocols, the living zone and `psyche advise` run. Clotho keeps no persona, but how people in the field speak still comes from `cradle.json` and not from Lachesis |
+| Domain zone | Only `Observer`, which notices change without a model. No Core connects it. The board, promotion to Atropos and the two background tiers are not built |
+| Domain alerts | Not built. Speaking first covers promises, deadlines and clear mistakes |
+
+`0.0.1` includes a first connection of the domain zone, from watching to gathering, and one Lachesis persona and mood throughout the field. The [design map](../../.design-map/map.json) holds the mechanisms, tests and research, and its cards for this record are open to implementation.
+
+A later change must not let mood reach work, must not give Clotho a voice of its own, must not decide a Core's behavior parts from the kind of product, must not name Clotho's digest as the source of a memory, must not let one space's switch or withdrawal policy govern another, and must not make a projection the only copy of anything.

@@ -194,7 +194,7 @@ impl AuthTools {
             rev: receipt.revision,
             kind: Kind::Outward,
         };
-        let entries = self.sessions.entries(&self.key).ok()?;
+        let entries = self.sessions.current(&self.key).ok()?;
         let (_, tool, args) = evidence::proposal(&entries.items, receipt.run, &id)?;
         (tool == TOOL).then(|| parse(args).ok()).flatten()
     }

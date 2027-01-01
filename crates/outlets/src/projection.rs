@@ -11,7 +11,7 @@ use crate::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
     sync::{Mutex, PoisonError},
 };
 
@@ -36,7 +36,7 @@ pub struct Batch {
 pub trait ProjectionStore: Send + Sync {
     fn engine(&self) -> EngineId;
     fn mark<'a>(&'a self, owner: &'a Owner) -> BoxFuture<'a, Result<Mark, Unsure>>;
-    /// Apply [`reduce`] to each record in one step. False without a change if
+    /// Apply the [`Changes`] of the records in one step. False without a change if
     /// the owner is no longer at `expected`.
     fn apply<'a>(
         &'a self,
@@ -80,20 +80,24 @@ impl Section {
     }
 }
 
+// The fields of every row stand in the order of their names. Cargo may build
+// `serde_json` to keep the order of keys, and two builds must still write the
+// same row.
+
 /// A rule as it stands.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StandingRule {
-    pub version: u64,
+    pub approved_at: u64,
     /// `None` once the person ended it.
     pub text: Option<String>,
-    pub approved_at: u64,
+    pub version: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Level {
-    pub level: i32,
     pub at: u64,
     pub decay: Decay,
+    pub level: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,17 +108,16 @@ pub struct SpaceRow {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventRow {
+    pub at: u64,
     pub reality: Reality,
     pub text: String,
-    pub at: u64,
 }
 
 fn row(value: impl Serialize) -> Value {
     serde_json::to_value(value).expect("a row of plain fields")
 }
 
-/// One spelling for one value. Cargo may build `serde_json` to keep the order of
-/// keys, and two builds must still write the same row.
+/// One spelling for a value whose keys an engine chose.
 fn sorted(value: Value) -> Value {
     match value {
         Value::Object(fields) => {
@@ -139,19 +142,19 @@ fn feeling(which: Feeling) -> &'static str {
     }
 }
 
+/// The place of a row in a view.
+pub type Slot = (Section, String);
+
 /// The one row a record touches.
-pub struct Touch {
-    pub section: Section,
-    pub key: String,
+struct Touch {
+    section: Section,
+    key: String,
     event: Event,
     at: At,
 }
 
 /// `None` for a record no view holds.
-///
-/// # Errors
-/// A record of a later version. The view stops there and never guesses.
-pub fn reduce(record: &Record) -> Result<Option<Touch>, Unsure> {
+fn touch(record: &Record) -> Result<Option<Touch>, Unsure> {
     let Some(event) = Event::read(&record.proposal.kind, &record.proposal.body) else {
         return Ok(None);
     };
@@ -184,68 +187,166 @@ pub fn reduce(record: &Record) -> Result<Option<Touch>, Unsure> {
     }))
 }
 
-impl Touch {
-    /// The row after this record. Nothing here reads a clock or asks a model.
+/// A row between two records of one batch.
+enum Row {
+    Rule(StandingRule),
+    Level(Level),
+    Space(SpaceRow),
+    /// No later record looks inside.
+    Whole(Value),
+}
+
+impl Row {
+    fn stored(section: Section, value: Value) -> Result<Self, Unsure> {
+        Ok(match section {
+            Section::Rules => Self::Rule(parse(&value)?),
+            Section::Levels => Self::Level(parse(&value)?),
+            Section::Space => Self::Space(parse(&value)?),
+            _ => Self::Whole(value),
+        })
+    }
+
+    fn value(self) -> Value {
+        match self {
+            Self::Rule(rule) => row(rule),
+            Self::Level(level) => row(level),
+            Self::Space(space) => row(space),
+            Self::Whole(value) => value,
+        }
+    }
+}
+
+/// What a batch does to the rows of one owner. It is worked out in memory, so a
+/// store reads and writes each touched row once, however many records touch it.
+pub struct Changes(Vec<Touch>);
+
+impl Changes {
+    /// # Errors
+    /// A record of a later version. The view stops there and never guesses.
+    pub fn of(records: &[Record]) -> Result<Self, Unsure> {
+        let touches = records
+            .iter()
+            .filter_map(|record| touch(record).transpose());
+        touches.collect::<Result<_, _>>().map(Self)
+    }
+
+    /// The rows that decide what comes after them. Hand them to [`Self::rows`]
+    /// unless the batch resets the view.
+    #[must_use]
+    pub fn needs(&self) -> BTreeSet<(Section, &str)> {
+        let looks_back = self.0.iter().filter(|touch| touch.event.looks_back());
+        looks_back
+            .map(|touch| (touch.section, touch.key.as_str()))
+            .collect()
+    }
+
+    /// Every touched row after the batch, in key order. `before` gives the stored
+    /// row. Nothing here reads a clock or asks a model.
     ///
     /// # Errors
     /// A stored row this version cannot read.
-    pub fn after(self, before: Option<&Value>) -> Result<Value, Unsure> {
-        let at = self.at.0;
-        Ok(sorted(match self.event {
-            Event::Rule(rule) => {
-                let newer = StandingRule {
-                    version: rule.version,
-                    text: Some(rule.text),
-                    approved_at: at,
-                };
-                match before {
-                    Some(old) if parse::<StandingRule>(old)?.version >= newer.version => {
-                        old.clone()
-                    }
-                    _ => row(newer),
+    pub fn rows(
+        self,
+        mut before: impl FnMut(Section, &str) -> Result<Option<Value>, Unsure>,
+    ) -> Result<Vec<(Slot, Value)>, Unsure> {
+        let mut rows = BTreeMap::<_, Option<Row>>::new();
+        for touch in self.0 {
+            let Touch {
+                section,
+                key,
+                event,
+                at,
+            } = touch;
+            match rows.entry((section, key)) {
+                Entry::Occupied(mut row) => {
+                    let old = row.get_mut().take();
+                    row.insert(Some(event.after(old, at)));
+                }
+                Entry::Vacant(slot) => {
+                    let old = if event.looks_back() {
+                        before(section, &slot.key().1)?
+                            .map(|value| Row::stored(section, value))
+                            .transpose()?
+                    } else {
+                        None
+                    };
+                    slot.insert(Some(event.after(old, at)));
                 }
             }
-            Event::RuleEnded(end) => match before {
-                Some(old) if parse::<StandingRule>(old)?.version > end.version => old.clone(),
-                _ => row(StandingRule {
-                    version: end.version,
-                    text: None,
-                    approved_at: at,
-                }),
-            },
-            Event::Shift(shift) => {
-                let level = match before {
-                    Some(old) => parse::<Level>(old)?.read(shift.feeling, self.at),
-                    None => 0,
-                };
-                let previous = before.map(parse::<Level>).transpose()?;
-                row(Level {
-                    level: (level + shift.delta).clamp(-FULL, FULL),
+        }
+        let rows = rows.into_iter();
+        Ok(rows
+            .filter_map(|(slot, row)| Some((slot, row?.value())))
+            .collect())
+    }
+}
+
+impl Event {
+    /// Whether the row before this record decides the row after it.
+    fn looks_back(&self) -> bool {
+        match self {
+            Self::Rule(_)
+            | Self::RuleEnded(_)
+            | Self::Shift(_)
+            | Self::Contact(_)
+            | Self::SpaceOpened(_) => true,
+            Self::Address(_) | Self::Growth(_) | Self::LifeSetting(_) | Self::SpaceEvent(_) => {
+                false
+            }
+        }
+    }
+
+    fn after(self, before: Option<Row>, at: At) -> Row {
+        match (self, before) {
+            (Self::Rule(rule), Some(Row::Rule(old))) if old.version >= rule.version => {
+                Row::Rule(old)
+            }
+            (Self::Rule(rule), _) => Row::Rule(StandingRule {
+                version: rule.version,
+                text: Some(rule.text),
+                approved_at: at.0,
+            }),
+            (Self::RuleEnded(end), Some(Row::Rule(old))) if old.version > end.version => {
+                Row::Rule(old)
+            }
+            (Self::RuleEnded(end), _) => Row::Rule(StandingRule {
+                version: end.version,
+                text: None,
+                approved_at: at.0,
+            }),
+            (Self::Shift(shift), before) => {
+                let (level, since) = match before {
                     // A late record never makes time run backwards.
-                    at: previous.map_or(at, |old| old.at.max(at)),
+                    Some(Row::Level(old)) => (old.read(shift.feeling, at), old.at.max(at.0)),
+                    _ => (0, at.0),
+                };
+                Row::Level(Level {
+                    level: level.saturating_add(shift.delta).clamp(-FULL, FULL),
+                    at: since,
                     decay: shift.decay,
                 })
             }
-            Event::Address(Address { text }) | Event::Growth(Growth { text, .. }) => {
-                Value::String(text)
+            (Self::Address(Address { text }) | Self::Growth(Growth { text, .. }), _) => {
+                Row::Whole(Value::String(text))
             }
-            Event::Contact(_) => before.cloned().unwrap_or_else(|| Value::from(at)),
-            Event::LifeSetting(life) => life.setting,
+            (Self::Contact(_), Some(first)) => first,
+            (Self::Contact(_), None) => Row::Whole(Value::from(at.0)),
+            (Self::LifeSetting(life), _) => Row::Whole(sorted(life.setting)),
             // The first opening fixes what the space is. A later one may only
             // change the policy.
-            Event::SpaceOpened(space) => row(SpaceRow {
+            (Self::SpaceOpened(space), before) => Row::Space(SpaceRow {
                 reality: match before {
-                    Some(old) => parse::<SpaceRow>(old)?.reality,
-                    None => space.reality,
+                    Some(Row::Space(old)) => old.reality,
+                    _ => space.reality,
                 },
                 withdrawal: space.withdrawal,
             }),
-            Event::SpaceEvent(event) => row(EventRow {
+            (Self::SpaceEvent(event), _) => Row::Whole(row(EventRow {
                 reality: event.reality,
                 text: event.text,
-                at,
-            }),
-        }))
+                at: at.0,
+            })),
+        }
     }
 }
 
@@ -321,10 +422,10 @@ pub async fn sync(
     Err(Unsure("the projection kept changing".into()))
 }
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct View {
     mark: Mark,
-    rows: BTreeMap<(Section, String), Value>,
+    rows: BTreeMap<Slot, Value>,
 }
 
 /// The view of a file seat. It lives as long as the process and is rebuilt from
@@ -345,26 +446,27 @@ impl MemoryProjection {
     }
 
     fn views(&self) -> std::sync::MutexGuard<'_, BTreeMap<Owner, View>> {
-        // `apply` replaces a view only when it is whole.
+        // `change` touches a view only after nothing can fail any more.
         self.views.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn change(&self, owner: &Owner, expected: Mark, batch: &Batch) -> Result<bool, Unsure> {
         let mut views = self.views();
-        let old = views.get(owner).cloned().unwrap_or_default();
-        if old.mark != expected {
+        let old = views.get(owner);
+        if old.map_or_else(Mark::default, |view| view.mark) != expected {
             return Ok(false);
         }
-        let mut view = if batch.reset { View::default() } else { old };
-        for record in &batch.records {
-            if let Some(touch) = reduce(record)? {
-                let slot = (touch.section, touch.key.clone());
-                let next = touch.after(view.rows.get(&slot))?;
-                view.rows.insert(slot, next);
-            }
+        let old = old.filter(|_| !batch.reset);
+        let changed = Changes::of(&batch.records)?.rows(|section, key| {
+            // A tuple key has no borrowed form.
+            Ok(old.and_then(|view| view.rows.get(&(section, key.to_owned())).cloned()))
+        })?;
+        let view = views.entry(owner.clone()).or_default();
+        if batch.reset {
+            view.rows.clear();
         }
+        view.rows.extend(changed);
         view.mark = batch.mark;
-        views.insert(owner.clone(), view);
         Ok(true)
     }
 }
@@ -394,7 +496,8 @@ impl ProjectionStore for MemoryProjection {
         section: Section,
     ) -> BoxFuture<'a, Result<Vec<(String, Value)>, Unsure>> {
         let rows = self.views().get(owner).map(|view| {
-            let mine = view.rows.iter().filter(|((kind, _), _)| *kind == section);
+            let from = view.rows.range((section, String::new())..);
+            let mine = from.take_while(|((kind, _), _)| *kind == section);
             mine.map(|((_, key), value)| (key.clone(), value.clone()))
                 .collect()
         });
@@ -498,4 +601,41 @@ pub async fn space(store: &dyn ProjectionStore, owner: &Owner) -> Result<Option<
 pub async fn events(store: &dyn ProjectionStore, owner: &Owner) -> Result<Vec<EventRow>, Unsure> {
     let rows = store.rows(owner, Section::Events).await?;
     rows.iter().map(|(_, value)| parse(value)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_names_its_fields_in_order() {
+        let rule = StandingRule {
+            approved_at: 1,
+            text: None,
+            version: 1,
+        };
+        let level = Level {
+            at: 1,
+            decay: Decay::V1,
+            level: 1,
+        };
+        let space = SpaceRow {
+            reality: Reality::Real,
+            withdrawal: Withdrawal::Keep,
+        };
+        let event = EventRow {
+            at: 1,
+            reality: Reality::Real,
+            text: String::new(),
+        };
+        // Straight to text, as no map can sort the fields on the way.
+        for (text, value) in [
+            (serde_json::to_string(&rule), row(&rule)),
+            (serde_json::to_string(&level), row(level)),
+            (serde_json::to_string(&space), row(&space)),
+            (serde_json::to_string(&event), row(&event)),
+        ] {
+            assert_eq!(text.unwrap(), sorted(value).to_string());
+        }
+    }
 }

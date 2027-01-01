@@ -15,6 +15,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -212,9 +213,11 @@ def usage(script):
     if os.path.exists(path):
         with open(path) as file:
             left = int(file.read())
+    # Midnight UTC in three days, like `ahead::RESET` in the tests.
+    reset = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 3 * 86400))
     return (
         "### Session\n- Context: 0 / 1048576 tokens (0%)\n\n### Quota\n- **Gemini Models**\n"
-        f"  - Weekly Limit Remaining: {left}% (resets 2100-01-01 00:00 UTC)\n"
+        f"  - Weekly Limit Remaining: {left}% (resets {reset} 00:00 UTC)\n"
         "- **Claude and GPT models**\n  - Weekly Limit Remaining: 100%"
     )
 

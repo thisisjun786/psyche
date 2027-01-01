@@ -3,11 +3,11 @@ use super::*;
 use crate::live::subscription::{Provider, subscription_diagnostic};
 use psys_types::At;
 
-const OPUS: &str = "claude-opus-5-6";
-const HAIKU: &str = "claude-haiku-5-5";
+pub(super) const OPUS: &str = "claude-opus-5-6";
+pub(super) const HAIKU: &str = "claude-haiku-5-5";
 const DAY: u64 = 24 * HOUR;
 
-fn settings(names: &[&str], pin: Option<&str>, order: &[&str]) -> Subscription {
+pub(super) fn settings(names: &[&str], pin: Option<&str>, order: &[&str]) -> Subscription {
     let sign_in = |name: &&str| SignIn {
         account: (*name).into(),
         directory: Some(format!("/{name}").into()),
@@ -31,7 +31,7 @@ fn slots(names: &[&str], pin: Option<&str>, order: &[&str]) -> Slots {
 
 /// A provider without a client, such as a direct HTTP connection.
 #[derive(Default)]
-struct Provided {
+pub(super) struct Provided {
     asked: Mutex<Vec<String>>,
     measured: Mutex<Vec<String>>,
     /// What each sign-in reports when it is asked for an answer.
@@ -68,7 +68,7 @@ impl Ask for Provided {
     }
 }
 
-fn weekly(used: f64, hours: u64, payable: bool) -> Report {
+pub(super) fn weekly(used: f64, hours: u64, payable: bool) -> Report {
     Report::Headroom {
         name: "weekly".into(),
         window: Window {
@@ -88,7 +88,11 @@ fn reached() -> Report {
     }
 }
 
-async fn serve(slots: &Slots, model: &str, provider: &Provided) -> Result<String, ModelError> {
+pub(super) async fn serve(
+    slots: &Slots,
+    model: &str,
+    provider: &Provided,
+) -> Result<String, ModelError> {
     let mut account = None;
     let _seat = slots.serve(model, None, &mut account, provider).await?;
     Ok(account.unwrap())

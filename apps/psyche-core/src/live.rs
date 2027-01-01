@@ -447,7 +447,7 @@ impl App {
     pub fn format_of(&self, dir: &Path, session: &str) -> Option<&'static str> {
         crate::recovery_sessions::ready(dir).ok()?;
         let key = index::session(&self.product().ok()?.owner, session);
-        let entries = Sessions::at(dir).entries(&key).ok()?;
+        let entries = Sessions::at(dir).current(&key).ok()?;
         Some(recorded(&entries.items)?.format.name())
     }
 

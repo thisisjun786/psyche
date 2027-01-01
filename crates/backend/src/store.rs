@@ -4,7 +4,7 @@
 //! No part holds state of its own beside its store. A product can therefore hand
 //! them a view of its own open database transaction. What they write then
 //! commits or rolls back together with the product's journal.
-use crate::Error;
+use crate::{Error, again};
 use psys_outlets::BoxFuture;
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
@@ -75,6 +75,18 @@ pub(crate) async fn read<T: DeserializeOwned>(
     let row = store.get(key).await?;
     row.map(|row| Ok((row.version, parse(key, &row)?)))
         .transpose()
+}
+
+/// Drop a row. One that is gone already is fine.
+pub(crate) async fn clear(store: &dyn Store, key: &str) -> Result<(), Error> {
+    let once = async || match store.get(key).await? {
+        Some(row) => {
+            let change = Change::remove(key.into(), row.version);
+            store.commit(vec![change]).await
+        }
+        None => Ok(()),
+    };
+    again!(once())
 }
 
 pub(crate) async fn list<T: DeserializeOwned>(

@@ -8,6 +8,7 @@
 //! answer to other content, or none at all, therefore allows nothing.
 use crate::{
     Error, again,
+    channel::sha256,
     store::{Change, Store, read},
 };
 use hmac::{Hmac, KeyInit, Mac};
@@ -15,7 +16,7 @@ use hmac::{Hmac, KeyInit, Mac};
 pub use psys_permission::{Answer, Decision};
 use psys_types::{Act, At, Call, Kind, Owner, RunId, SessionKey};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::{Mutex, broadcast};
 
@@ -132,7 +133,7 @@ fn text(value: &impl Serialize) -> Vec<u8> {
 }
 
 fn hash(value: &impl Serialize) -> String {
-    base16ct::lower::encode_string(&Sha256::digest(text(value)))
+    sha256(&text(value))
 }
 
 /// How a question ended.

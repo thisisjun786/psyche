@@ -9,7 +9,7 @@ use crate::{
 use psys_outlets::store::StoreError;
 use psys_record::{Session, Sessions};
 use psys_types::{Entry, Owner, RunId, SessionKey};
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 
 /// Test fixture for the original journal namespace.
 #[cfg(test)]
@@ -46,63 +46,20 @@ fn failure(error: StoreError) -> Failure {
 /// Returns a failure if the directory cannot be read.
 pub fn list(owner: &Owner, dir: &Path) -> Result<Vec<Row>, Failure> {
     crate::recovery_sessions::ready(dir)?;
-    let db = Sessions::at(dir);
-    let rows = db.list(owner).map_err(failure)?;
-    let mut hidden = std::collections::HashSet::new();
-    let mut found = std::collections::HashMap::new();
-    for info in &rows {
-        if let Ok(entries) = db.entries(&info.key) {
-            if parent(&entries.items).is_some() {
-                hidden.insert(info.key.name.clone());
-            }
-            let folder = match entries.items.first().map(|item| &item.event) {
-                Some(Entry::Opened(opening)) => Some(opening.grant.folder.clone()),
-                _ => None,
-            };
-            let about = first_words(&entries.items, |seq| entries.withdrawn.contains(&seq));
-            found.insert(info.key.name.clone(), (folder, about));
-            // A start can survive even when the child journal is unreadable.
-            for item in entries.items {
-                if let Entry::ChildStarted(start) = item.event
-                    && start.child.owner == info.key.owner
-                {
-                    hidden.insert(start.child.name);
-                }
-            }
-        }
-    }
+    let rows = Sessions::at(dir).overview(owner).map_err(failure)?;
     Ok(rows
         .into_iter()
-        .filter(|info| !hidden.contains(&info.key.name))
-        .map(|info| {
-            let (folder, about) = found.remove(&info.key.name).unwrap_or_default();
-            (info, folder, about)
-        })
-        .map(|(info, folder, about)| Row {
-            id: info.key.name,
-            folder,
-            about,
-            title: info.title,
-            started: info.started.map_or(0, |at| at.0),
-            last: info.last.map_or(0, |at| at.0),
-            end: info.ended.unwrap_or_default(),
-            damaged: info.damaged,
+        .map(|row| Row {
+            id: row.info.key.name,
+            folder: row.folder,
+            about: row.about,
+            title: row.info.title,
+            started: row.info.started.map_or(0, |at| at.0),
+            last: row.info.last.map_or(0, |at| at.0),
+            end: row.info.ended.unwrap_or_default(),
+            damaged: row.info.damaged,
         })
         .collect())
-}
-
-/// The first line the person wrote and has not withdrawn.
-fn first_words(items: &[psys_types::Item], withdrawn: impl Fn(u64) -> bool) -> Option<String> {
-    const MAX: usize = 100;
-    items.iter().find_map(|item| match &item.event {
-        Entry::Words(message) if !withdrawn(item.seq) => message
-            .text
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .map(|line| line.chars().take(MAX).collect()),
-        _ => None,
-    })
 }
 
 pub(crate) fn parent(items: &[psys_types::Item]) -> Option<&SessionKey> {
@@ -119,37 +76,36 @@ pub(crate) fn children(
 ) -> Result<Vec<crate::listing::ChildUsage>, Failure> {
     crate::recovery_sessions::ready(dir)?;
     let db = Sessions::at(dir);
-    let mut children = Vec::new();
-    let selected_keys = if let Some(name) = selected {
-        let entries = db.entries(&session(owner, name)).map_err(failure)?;
-        Some(
-            entries
-                .items
+    // Usage and family ties are never withdrawn, so no other session matters.
+    let items = |key: &SessionKey| db.current(key).map(|all| all.items).map_err(failure);
+    let started: Option<HashSet<_>> = match selected {
+        Some(name) => Some(
+            items(&session(owner, name))?
                 .into_iter()
                 .filter_map(|item| match item.event {
                     Entry::ChildStarted(start) => Some(start.child.name),
                     _ => None,
                 })
-                .collect::<std::collections::HashSet<_>>(),
-        )
-    } else {
-        None
+                .collect(),
+        ),
+        None => None,
     };
-    for info in db.list(owner).map_err(failure)? {
-        if selected_keys
+    let mut children = Vec::new();
+    for key in db.keys(owner).map_err(failure)? {
+        if started
             .as_ref()
-            .is_some_and(|keys| !keys.contains(&info.key.name))
+            .is_some_and(|names| !names.contains(&key.name))
         {
             continue;
         }
-        let items = db.entries(&info.key).map_err(failure)?.items;
+        let items = items(&key)?;
         if let Some(parent) = parent(&items)
-            && parent.owner == info.key.owner
+            && parent.owner == key.owner
             && selected.is_none_or(|name| name == parent.name)
         {
             children.push(crate::listing::ChildUsage {
                 parent: parent.name.clone(),
-                session: info.key.name,
+                session: key.name,
                 receipts: usage(items),
             });
         }
@@ -198,7 +154,7 @@ pub fn fork(owner: &Owner, dir: &Path, from: &str, to: &str) -> Result<(), Failu
 pub fn receipts(owner: &Owner, dir: &Path, name: &str) -> Result<Vec<CacheReceipt>, Failure> {
     crate::recovery_sessions::ready(dir)?;
     let items = Sessions::at(dir)
-        .entries(&session(owner, name))
+        .current(&session(owner, name))
         .map_err(failure)?
         .items;
     if parent(&items).is_some() {

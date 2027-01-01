@@ -28,7 +28,7 @@ ALLOWED = {
     "psys-behavior": {"psys-types", "psys-outlets"},
     "psys-record": {"psys-types", "psys-outlets", "psys-permission", "psys-masking"},
     "psys-tools": {"psys-types", "psys-outlets", "psys-record", "psys-contract"},
-    "psys-seat-pg": {"psys-types", "psys-outlets", "psys-storage", "psys-fleet"},
+    "psys-seat-pg": {"psys-types", "psys-outlets", "psys-storage", "psys-fleet", "psys-backend"},
     "psys-recall-pg": {"psys-outlets", "psys-cognition", "psys-storage"},
     "psys-embed": {"psys-outlets", "psys-cognition"},
     "psys-masking": set(),

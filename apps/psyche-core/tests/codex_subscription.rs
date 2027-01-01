@@ -12,6 +12,7 @@ use std::{
     path::Path,
     process::{Command, Output},
 };
+use support::ahead::{RESET, date};
 
 const KEY: &str = "another-provider-credential";
 
@@ -106,7 +107,7 @@ fn streams(output: &Output) -> (String, String) {
 
 fn limited() -> Value {
     json!({"error":"usageLimitExceeded","limits":{"limitId":"codex","primary":
-        {"usedPercent":100,"windowDurationMins":300,"resetsAt":4_102_444_800_u64}}})
+        {"usedPercent":100,"windowDurationMins":300,"resetsAt":*RESET}}})
 }
 
 #[test]
@@ -166,7 +167,8 @@ fn a_limit_moves_to_the_next_account_and_then_stops_with_a_plain_reason() {
         let output = setup.run("stopped");
         let (_, stderr) = streams(&output);
         assert_eq!(output.status.code(), Some(1), "{stderr}");
-        assert!(stderr.contains("First reset: 2100-01-01 00:00"), "{stderr}");
+        let reset = format!("First reset: {} 00:00", date(*RESET));
+        assert!(stderr.contains(&reset), "{stderr}");
         assert!(!stderr.contains("example.invalid"));
         // A later process remembers the limit and asks nobody.
         assert_eq!(setup.log("request").len(), 3);
@@ -175,7 +177,8 @@ fn a_limit_moves_to_the_next_account_and_then_stops_with_a_plain_reason() {
     let (shown, _) = streams(&output);
     let lines: Vec<_> = shown.lines().collect();
     assert_eq!(lines.len(), 2, "{shown}");
-    assert!(lines[0].starts_with("codex  work-label  limit reached, resets 2100-01-01"));
+    let reset = format!("codex  work-label  limit reached, resets {}", date(*RESET));
+    assert!(lines[0].starts_with(&reset));
 }
 
 #[test]

@@ -690,9 +690,17 @@ impl Judge {
     }
 
     /// One snapshot of the sources. Withdrawing any of them voids the answer. A question waits
-    /// for its turn while another judgment of the session is on its way. `last` hears of each
-    /// send.
+    /// for its turn while another judgment of the session is on its way.
     pub fn snapshot(
+        &self,
+        visibility: String,
+        sources: Vec<SourceRef>,
+    ) -> (JudgmentScope, Box<dyn JudgmentOutlet>) {
+        self.snapshot_noting(visibility, sources, &Last::default())
+    }
+
+    /// The same, and `last` hears of each send.
+    pub fn snapshot_noting(
         &self,
         visibility: String,
         sources: Vec<SourceRef>,

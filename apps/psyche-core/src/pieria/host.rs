@@ -245,7 +245,7 @@ impl Judges for Bench {
         visibility: String,
         sources: Vec<SourceRef>,
     ) -> (JudgmentScope, Box<dyn JudgmentOutlet>) {
-        self.judge.snapshot(visibility, sources, &self.last)
+        self.judge.snapshot_noting(visibility, sources, &self.last)
     }
 
     fn min_confidence(&self) -> f32 {

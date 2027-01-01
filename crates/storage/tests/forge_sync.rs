@@ -141,6 +141,25 @@ fn a_conflict_is_named_and_the_checkout_is_as_before() {
 }
 
 #[test]
+fn a_merge_is_committed_whatever_the_branch_prefers() {
+    for options in ["--no-commit", "--no-commit --no-ff", "--squash"] {
+        let yard = Yard::new();
+        let (ours, theirs) = (yard.clone_as("ours"), yard.clone_as("theirs"));
+        let mine = commit(&ours, "a.txt", "a");
+        let other = commit(&theirs, "b.txt", "b");
+        git(&theirs, &["push", "--quiet", "origin", "HEAD:main"]);
+        git(&ours, &["config", "branch.main.mergeOptions", options]);
+        let checkout = open(&ours);
+        checkout.fetch("main").unwrap();
+        let merged = checkout.merge("main").unwrap();
+        assert_eq!(git(&ours, &["rev-parse", "HEAD"]), merged);
+        let parents = git(&ours, &["log", "-1", "--format=%P"]);
+        assert_eq!(parents, format!("{mine} {other}"), "{options}");
+        assert_eq!(git(&ours, &["status", "--porcelain"]), "");
+    }
+}
+
+#[test]
 fn a_rebase_that_someone_paused_is_left_alone() {
     let yard = Yard::new();
     let ours = yard.clone_as("ours");

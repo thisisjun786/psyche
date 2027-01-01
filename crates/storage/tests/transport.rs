@@ -351,6 +351,38 @@ async fn what_the_person_ignores_in_every_repository_does_not_travel() {
 }
 
 #[tokio::test]
+async fn a_named_file_travels_once_whether_git_knows_it_or_not() {
+    let desk = Desk::new();
+    let work = desk.at("work");
+    // Untracked and not ignored, with characters that mean something to Git.
+    fs::create_dir(work.join("data")).unwrap();
+    for name in ["data/set[1]*.csv", "data/set1.csv"] {
+        fs::write(work.join(name), name).unwrap();
+    }
+    let before = status(&work);
+    let store = desk.store("store");
+    let named = ["data/set[1]*.csv", "log.txt", "model.bin"];
+    let parcel = desk.pack(&store, &named).await.unwrap();
+    let apart: Vec<_> = parcel.files.iter().map(|file| file.name.as_str()).collect();
+    assert_eq!(apart, ["data/set[1]*.csv", "model.bin"]);
+    let moved = unpack(&store, &parcel, &desk.at("job"), &LIMITS)
+        .await
+        .unwrap();
+    for name in ["data/set[1]*.csv", "data/set1.csv", "log.txt", "model.bin"] {
+        let read = |work: &Path| fs::read(work.join(name)).unwrap();
+        assert!(read(&moved.work) == read(&work), "{name}");
+    }
+    assert_eq!(status(&moved.work), before);
+    // The code does not hold the bytes a second time.
+    let code = parcel.code.unwrap().uncommitted.unwrap();
+    let tree = git(&moved.work, &["ls-tree", "-r", "--name-only", &code]);
+    assert!(
+        !tree.contains("set[1]") && tree.contains("set1.csv"),
+        "{tree}"
+    );
+}
+
+#[tokio::test]
 async fn staged_work_stays_staged_even_where_the_files_differ() {
     let desk = Desk::new();
     let work = desk.at("work");

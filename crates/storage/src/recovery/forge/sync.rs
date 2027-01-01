@@ -174,7 +174,7 @@ impl Checkout {
         self.clean()?;
         let onto = self.tracking(branch);
         self.commit(&onto)?;
-        self.change(&["rebase", "--quiet", "--no-autostash", &onto], "rebase")
+        self.change(&["rebase", "--quiet", "--no-autostash", &onto], &onto)
     }
 
     /// Merge the last fetched `branch` into the checkout.
@@ -186,7 +186,16 @@ impl Checkout {
         self.clean()?;
         let from = self.tracking(branch);
         self.commit(&from)?;
-        self.change(&["merge", "--quiet", "--no-edit", &from], "merge")
+        // `branch.<name>.mergeOptions` can ask for a merge without a commit.
+        let args = [
+            "merge",
+            "--quiet",
+            "--no-edit",
+            "--commit",
+            "--no-squash",
+            &from,
+        ];
+        self.change(&args, &from)
     }
 
     /// Push the checkout's commit to `branch`. `expected` is the commit you
@@ -288,10 +297,19 @@ impl Checkout {
         }
     }
 
-    fn change(&self, args: &[&str], act: &str) -> Result<String> {
+    /// Afterwards the checkout's commit holds `other`, or nothing changed.
+    fn change(&self, args: &[&str], other: &str) -> Result<String> {
+        let act = args[0];
         let before = self.head()?;
-        let Err(error) = self.git(args) else {
-            return self.head();
+        let error = match self.git(args) {
+            Ok(_) => {
+                let holds = ["merge-base", "--is-ancestor", other, "HEAD"];
+                if self.run(&holds)?.status.success() && !self.under_way()? {
+                    return self.head();
+                }
+                failed(act, "it ended without a commit")
+            }
+            Err(error) => error,
         };
         let files = self.git(&["diff", "--name-only", "--diff-filter=U", "-z"]);
         // It is not under way if it never began.
@@ -313,11 +331,8 @@ impl Checkout {
 
     /// Untracked files do not count. Git itself refuses to overwrite them.
     fn clean(&self) -> Result<()> {
-        for name in super::snapshot::UNDER_WAY {
-            let path = self.git(&["rev-parse", "--git-path", name])?;
-            if self.dir.join(path).exists() {
-                return Err(SyncError::UnderWay);
-            }
+        if self.under_way()? {
+            return Err(SyncError::UnderWay);
         }
         let changes = self.git(&["status", "--porcelain", "--untracked-files=no"])?;
         if changes.is_empty() {
@@ -325,6 +340,16 @@ impl Checkout {
         } else {
             Err(SyncError::Dirty)
         }
+    }
+
+    fn under_way(&self) -> Result<bool> {
+        for name in super::snapshot::UNDER_WAY {
+            let path = self.git(&["rev-parse", "--git-path", name])?;
+            if self.dir.join(path).exists() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn tracking(&self, branch: &str) -> String {

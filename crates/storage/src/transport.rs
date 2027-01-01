@@ -61,7 +61,8 @@ pub struct Contents<'a> {
     /// uncommitted files travel as well. Ignored files, stashes and other
     /// branches do not.
     pub work: &'a Path,
-    /// Files in `work` that Git does not hold, such as a model or a data set.
+    /// Files in `work` that travel apart from the code, such as a model or a
+    /// data set. One that Git tracks is part of the code already.
     pub files: &'a [String],
     /// The folder of the saved session, and its files. Close the session or
     /// stop its writer first.
@@ -95,10 +96,16 @@ pub async fn pack(
 ) -> Result<Packed> {
     let scratch = Scratch::new(&std::env::temp_dir()).await?;
     let mut sources = Vec::new();
+    for name in contents.files {
+        inside(contents.work, name).await?;
+    }
+    let mut files = contents.files.to_vec();
     let code = if contents.work.join(".git").exists() {
         let bundle = scratch.0.join("code.bundle");
         let (work, out) = (contents.work.to_owned(), bundle.clone());
-        let taken = blocking(move || snapshot::take(&work, &out)).await??;
+        let apart = files.clone();
+        let taken = blocking(move || snapshot::take(&work, &apart, &out)).await??;
+        files.retain(|name| !taken.held.contains(name));
         let blob = measure(&bundle).await?;
         sources.push((bundle, blob.clone()));
         Some(taken.code(blob))
@@ -120,7 +127,7 @@ pub async fn pack(
         }
         Ok(attached)
     };
-    let files = attach(contents.work, contents.files).await?;
+    let files = attach(contents.work, &files).await?;
     let session = match contents.session {
         Some((folder, names)) => attach(folder, names).await?,
         None => Vec::new(),

@@ -38,6 +38,8 @@ pub(crate) struct Taken {
     head: String,
     uncommitted: Option<String>,
     shallow: Vec<String>,
+    /// Which of the separate files the code holds itself, as Git tracks them.
+    pub(crate) held: Vec<String>,
 }
 
 impl Taken {
@@ -92,8 +94,9 @@ fn ignore_rules(work: &Path) -> Option<PathBuf> {
     Some(config?.join("git/ignore"))
 }
 
-/// Write the bundle to `out`, a new file in a private scratch folder.
-pub(crate) fn take(work: &Path, out: &Path) -> Result<Taken> {
+/// Write the bundle to `out`, a new file in a private scratch folder. What is
+/// in `apart` travels on its own, so it stays out unless Git tracks it.
+pub(crate) fn take(work: &Path, apart: &[String], out: &Path) -> Result<Taken> {
     let head = git(work, &["rev-parse", "--verify", "HEAD"]).map_err(|_| SnapshotError::Empty)?;
     let at = |name: &str| -> Result<PathBuf> {
         Ok(work.join(git(work, &["rev-parse", "--git-path", name])?))
@@ -167,7 +170,27 @@ pub(crate) fn take(work: &Path, out: &Path) -> Result<Taken> {
             format!("core.excludesFile={}", super::path(&rules)?),
         ]);
     }
-    add.extend(["add".into(), "--all".into()]);
+    let named = |kind: &[&str]| -> Result<Vec<String>> {
+        if apart.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut list = add.clone();
+        list.extend(["ls-files", "-z"].iter().chain(kind).map(|&arg| arg.into()));
+        list.push("--".into());
+        list.extend(apart.iter().map(|name| format!(":(top,literal){name}")));
+        let list = staged(&list.iter().map(String::as_str).collect::<Vec<_>>())?;
+        let names = list.split('\0').filter(|name| !name.is_empty());
+        Ok(names.map(Into::into).collect())
+    };
+    let held = named(&["--cached"])?;
+    // Git refuses to leave out what it ignores anyway.
+    let out_of_it = named(&["--others", "--exclude-standard"])?;
+    add.extend(["add", "--all", "--", ":/"].map(Into::into));
+    add.extend(
+        out_of_it
+            .iter()
+            .map(|name| format!(":(top,exclude,literal){name}")),
+    );
     staged(&add.iter().map(String::as_str).collect::<Vec<_>>())?;
     let added = staged(&[
         "diff",
@@ -221,6 +244,7 @@ pub(crate) fn take(work: &Path, out: &Path) -> Result<Taken> {
         head,
         uncommitted,
         shallow,
+        held,
     })
 }
 

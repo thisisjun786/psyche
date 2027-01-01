@@ -136,13 +136,13 @@ jobs:
 
   rust-workspace:
     # Auto-revert matches the exact job and step names on push and dispatch.
-    name: Rust workspace${{ github.event_name == 'pull_request' && format(' ({0}/{1})', matrix.shard, strategy.job-total) || '' }}
+    name: Rust workspace${{ (github.event_name == 'pull_request' || matrix.shard != 1) && format(' ({0}/{1})', matrix.shard, strategy.job-total) || '' }}
     needs: [changes]
     if: (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust') && needs.changes.outputs.rust_workspace == 'true'
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1,2,3,4]' || '[1]') }}
+        shard: [1, 2, 3, 4]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -159,8 +159,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold clang
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          # The lint shard builds both the test and check dependencies. Publish once.
           key: workspace
-          save-if: ${{ github.event_name == 'push' }}
+          save-if: ${{ github.event_name == 'push' && matrix.shard == 2 }}
       - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: nextest,cargo-deny
@@ -171,24 +172,17 @@ jobs:
         if: matrix.shard == 1
         run: cargo deny check
       - name: Lint workspace
-        if: matrix.shard == strategy.job-total
+        if: matrix.shard == 2
         run: cargo clippy --locked --workspace --all-targets --features psys-mind-cli/test-embed,psyche-system/full -- -D warnings
       - name: Test workspace
-        if: github.event_name != 'pull_request'
-        run: cargo nextest run --locked --workspace --features psys-mind-cli/test-embed,psyche-system/full
-      - name: Test workspace partition
-        if: github.event_name == 'pull_request'
         env:
           PARTITION: hash:${{ matrix.shard }}/${{ strategy.job-total }}
         run: >-
           cargo nextest run --locked --workspace --features psys-mind-cli/test-embed,psyche-system/full
           --partition "$PARTITION" --no-tests fail
       - name: Test workspace doctests
-        if: strategy.job-total == 1 || matrix.shard == 2
+        if: matrix.shard == 3
         run: cargo test --locked --workspace --doc --features psyche-system/full
-      - name: Run a second core without Psyche Core on disk
-        if: strategy.job-total == 1 || matrix.shard == 3
-        run: python3 scripts/ci/check_ported_notices.py --test-second-core
 
   # The workspace builds every feature at once. Here Cargo resolves each assembly alone.
   rust-umbrella:
@@ -231,6 +225,8 @@ jobs:
           cargo nextest run --locked -p psys-backend --no-default-features
       - name: Build each assembly and the rest without each module
         run: python3 scripts/ci/check_umbrella.py --build
+      - name: Run a second core without Psyche Core on disk
+        run: python3 scripts/ci/check_ported_notices.py --test-second-core
 
   rust-kits-icarus:
     name: Rust kits (icarus)
@@ -363,11 +359,17 @@ jobs:
           fi
 
   postgres-seat-run:
-    name: PostgreSQL seat run
+    name: PostgreSQL seat run${{ (github.event_name == 'pull_request' || matrix.shard != 1) && format(' ({0}/{1})', matrix.shard, strategy.job-total) || '' }}
     needs: [changes]
     if: (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust') && needs.changes.outputs.postgres == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # Keep storage and recall together, then split the CLI suites around
+    # the three-minute memory lifecycle test. Each shard has its own server.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     services:
       postgres:
         image: pgvector/pgvector@sha256:a4ef0e037c156e06c65a59e5633ef42cb70bf7c4008a48b2d36ebad76aa34784
@@ -396,58 +398,74 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold clang
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          # The two CLI shards use the same dependencies. Only storage
+          # also builds the independent seat kit, with its own lockfile.
           key: postgres-seat
-          save-if: ${{ github.event_name == 'push' }}
+          save-if: ${{ github.event_name == 'push' && matrix.shard != 3 }}
           workspaces: |
             .
-            tests/seat-kit
+            ${{ matrix.shard == 1 && 'tests/seat-kit' || '' }}
       - name: Check PostgreSQL migrations and seat contracts
+        if: matrix.shard == 1
         run: cargo test --locked -p psys-ledger-pg --test migrations --test erase --test files --test conformance --test inputs --test projections --test settings --test transactions -- --ignored --test-threads=1
       - name: Commit the hub's ledger with the product's own records
+        if: matrix.shard == 1
         run: cargo test --locked -p psys-fleet-pg -- --ignored --test-threads=1
       - name: Keep, fork, delete and restore conversations in PostgreSQL
+        if: matrix.shard == 1
         env:
           PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
         run: cargo test --locked -p psys-session-journal-pg --test postgres -- --ignored
       - name: Keep a conversation and the directory of people without any view
+        if: matrix.shard == 2
         env:
           PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
         run: cargo test --locked -p psys --test directory -- --ignored
       - name: Keep, find, delete and restore the originals of captures
+        if: matrix.shard == 1
         env:
           PSYCHE_CAPTURE_TEST_URL: "host=127.0.0.1 user=postgres dbname=postgres"
         run: cargo test --locked -p psys-capture-pg -- --ignored
       - name: Lead a memory back to all three stores of originals, also after a restore
+        if: matrix.shard == 2
         env:
           PSYCHE_RECOVERY_TEST_URL: postgresql://postgres@127.0.0.1/postgres
         run: cargo test --locked -p psys --test originals -- --ignored
       - name: Rehearse the store upgrade
+        if: matrix.shard == 1
         run: bash crates/storage/tests/upgrade.sh
       - name: Rehearse storage recovery and local Git restoration
+        if: matrix.shard == 1
         env:
           PSYCHE_RECOVERY_TEST_URL: "host=127.0.0.1 user=postgres dbname=postgres"
         run: cargo test --locked -p psys-storage --features postgres-tests --test recovery -- --test-threads=1
       - name: Restore journals, exclusions and operator approvals
+        if: matrix.shard == 2
         env:
           PSYCHE_RECOVERY_TEST_URL: postgresql://postgres@127.0.0.1/postgres
         run: |
           cargo test --locked -p psys --lib recovery_sessions::tests -- --include-ignored
           cargo test --locked -p psys --test maintenance -- --include-ignored
       - name: Take issues to their merge with the built-in Git server alone
+        if: matrix.shard == 2
         env:
           PSYCHE_RECOVERY_TEST_URL: postgresql://postgres@127.0.0.1/postgres
         run: cargo test --locked -p psys --test git -- --include-ignored
       - name: Keep a file of every place once
+        if: matrix.shard == 2
         env:
           PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
         run: cargo test --locked -p psyche-system --features capture-pg,ingest-pg,ledger-pg --test large_files -- --ignored
       - name: Live through a year of memories, their archive and withdrawals
+        if: matrix.shard == 3
         env:
           PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
         run: cargo test --locked -p psys --lib hygiene::tests -- --include-ignored
       - name: Kill and recover PostgreSQL clients
+        if: matrix.shard == 1
         run: cargo test --manifest-path tests/seat-kit/Cargo.toml --locked --features postgres --test postgres -- --nocapture --test-threads=1
       - name: Check local engine storage selection
+        if: matrix.shard == 3
         run: |
           cargo test --locked -p psys --lib seat::selection::tests::local_journal_identity_and_kind_policy -- --exact --ignored
           cargo test --locked -p psys --test gateway_keys engine_setting_is_hidden_on_creation_and_reopen -- --exact --ignored
@@ -456,14 +474,17 @@ jobs:
           cargo test --locked -p psys --test graph_recall -- --ignored
           cargo test --locked -p psys --test forget reconnecting_the_store_finishes_and_verifies_a_pending_removal -- --exact --ignored
       - name: Fill the views of Lachesis and Clotho from a real conversation
+        if: matrix.shard == 2
         env:
           PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
         run: cargo test --locked -p psys --test declared_core -- --exact --ignored a_conversation_fills_the_views_of_both_engines
       - name: Verify live withdrawal and recovery of a pre-withdrawal snapshot
+        if: matrix.shard == 2
         env:
           PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
         run: cargo test --locked -p psys --test safety -- --include-ignored
       - name: Collect for training, export and survive a store that hangs
+        if: matrix.shard == 3
         env:
           PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
         run: |
@@ -472,13 +493,16 @@ jobs:
           cargo test --locked -p psys --test recall_models -- --exact --ignored what_recall_asks_its_models_is_collected_and_can_be_run_again
           cargo test --locked -p psys --test t3 -- --exact --ignored work_over_t3_and_its_approvals_are_collected
       - name: Check sparse pages, withdrawal plans and competing writers
+        if: matrix.shard == 1
         run: cargo test --locked -p psys-ledger-pg --test measure -- --ignored --nocapture --test-threads=1
       - name: Keep, restore and separate the messages that were read in
+        if: matrix.shard == 1
         env:
           PSYCHE_INGEST_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
         run: cargo test --locked -p psys-ingest-pg --test store -- --include-ignored
       # Each suite drops and rebuilds the recall schema, so each has its own database.
       - name: Check the recall index, its upgrades and owner isolation
+        if: matrix.shard == 1
         run: |
           for db in recall_view recall_upgrade recall_isolation; do
             psql -X -v ON_ERROR_STOP=1 -c "CREATE DATABASE $db"
@@ -490,11 +514,13 @@ jobs:
           RECALL_ISOLATION_URL="host=127.0.0.1 user=postgres dbname=recall_isolation" \
             cargo test --locked -p psys-recall-pg --test isolation -- --ignored
       - name: Preserve conversation order after withdrawal and restart
+        if: matrix.shard == 1
         run: |
           psql -X -v ON_ERROR_STOP=1 -c "CREATE DATABASE recall_cli"
           PSYCHE_MIND_DATABASE_URL="host=127.0.0.1 user=postgres dbname=recall_cli" \
             cargo test --locked -p psys-mind-cli --features test-embed --bin psyche-mind -- --ignored --exact index::tests::postgres_replay_appends_after_withdrawal
       - name: Withdraw either original on both seats with the PostgreSQL index
+        if: matrix.shard == 1
         run: |
           psql -X -v ON_ERROR_STOP=1 -c "CREATE DATABASE recall_joint"
           CARGO_TARGET_DIR="$PWD/target" PSYCHE_JOINT_DB="host=127.0.0.1 user=postgres dbname=recall_joint" \

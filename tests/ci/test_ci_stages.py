@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from ruamel.yaml import YAML
 
-from scripts.ci import psyche_lanes
+from scripts.ci import psyche_lanes, revert_status
 from tests.ci import _gha_expr as gha
 
 _REPO = Path(__file__).resolve().parents[2]
@@ -182,17 +182,55 @@ def test_script_suite_runs_without_exclusions_in_the_step_used_for_rollback():
 
 
 @pytest.mark.parametrize("event", _STAGES)
-def test_workspace_checks_run_once_and_share_the_pr_load(event):
+def test_workspace_checks_run_once_and_cover_all_partitions(event):
     job = _JOBS["rust-workspace"]
     ctx = {"github": {"event_name": event}}
-    shards = gha.evaluate(job["strategy"]["matrix"]["shard"], ctx)
+    shards = job["strategy"]["matrix"]["shard"]
+    assert shards == [1, 2, 3, 4]
+    assert job["strategy"]["fail-fast"] is False
     ctx["strategy"] = {"job-total": len(shards)}
     steps = {step["name"]: step for step in job["steps"] if "name" in step}
     for name, partition in (
+        ("Check formatting", 1),
         ("Check dependencies", 1),
-        ("Test workspace doctests", 2),
-        ("Run a second core without Psyche Core on disk", 3),
-        ("Lint workspace", 4),
+        ("Test workspace doctests", 3),
+        ("Lint workspace", 2),
     ):
         active = [n for n in shards if gha.condition(steps[name].get("if"), {**ctx, "matrix": {"shard": n}})]
-        assert active == [partition if event == "pull_request" else 1], name
+        assert active == [partition], name
+    for n in shards:
+        context = {**ctx, "matrix": {"shard": n}}
+        test, = [step for step in job["steps"] if "cargo nextest run" in step.get("run", "")
+                 and gha.condition(step.get("if"), context)]
+        assert gha.render(test["env"]["PARTITION"], context) == f"hash:{n}/4"
+        assert '--partition "$PARTITION" --no-tests fail' in test["run"]
+        assert "--locked --workspace --features psys-mind-cli/test-embed,psyche-system/full" in test["run"]
+    core, = [step for step in _JOBS["rust-umbrella"]["steps"] if "--test-second-core" in step.get("run", "")]
+    assert "if" not in core and not core.get("continue-on-error")
+
+
+@pytest.mark.parametrize("event", _STAGES)
+def test_postgres_suites_run_once_on_isolated_servers(event):
+    job = _JOBS["postgres-seat-run"]
+    shards = job["strategy"]["matrix"]["shard"]
+    assert shards == [1, 2, 3] and job["strategy"]["fail-fast"] is False
+    assert "postgres" in job["services"]
+    suites = [step for step in job["steps"] if "cargo test" in step.get("run", "") or ".sh" in step.get("run", "")]
+    assert len(suites) >= 22
+    for step in suites:
+        active = [n for n in shards if gha.condition(step.get("if"), {
+            "github": {"event_name": event}, "matrix": {"shard": n},
+        })]
+        assert len(active) == 1 and not step.get("continue-on-error"), step["name"]
+
+
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
+def test_revert_requires_every_matrix_job_by_its_exact_name(event):
+    expected = []
+    for key in _HEAVY:
+        job = _JOBS[key]
+        shards = job.get("strategy", {}).get("matrix", {}).get("shard", [1])
+        for n in shards:
+            ctx = {"github": {"event_name": event}, "matrix": {"shard": n}, "strategy": {"job-total": len(shards)}}
+            expected.append((gha.render(job["name"], ctx), "Rust" if key in _RUST else "PostgreSQL seat"))
+    assert sorted(expected) == sorted(revert_status.RUST_LANES.values())

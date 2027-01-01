@@ -215,6 +215,6 @@ Phoebe places a job by the labels it `needs`. `NewJob.node` may name one compute
 
 Five older records change in part. Each one says where.
 
-Today the packages are those of the [module map](../development/modules.md). The two renames are done. None of the new packages above exists yet. Their work is in `psys-method`, `psys-storage` and `psys-backend` or still to be written. Until the code moves, its modules and settings use the old names, and the pictures in the README show v1.1.
+Today the packages are those of the [module map](../development/modules.md). The two renames are done. Of the new packages above only `psys-harness` exists. The work of the others is in `psys-method`, `psys-storage` and `psys-backend` or still to be written. Until the code moves, its modules and settings use the old names, and the pictures in the README show v1.1.
 
 A later change must not let a group name become a package, must not let Daedalus or Themis close a goal, must not put a model's judgment into Gaia, must not join two entries of the directory without the owner, must not give originals an expiry date, must not sync research documents both ways, and must not let a restore repeat a delivery.

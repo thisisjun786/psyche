@@ -239,7 +239,7 @@ def test_an_unlisted_crate_fails_even_without_dependencies(workspace: Path) -> N
     assert "psys-newcomer: list this crate in ALLOWED" in errors[0]
 
 
-SEPARATE = ["behavior", "cognition", "world", "model", "storage", "method", "runtime"]
+SEPARATE = ["behavior", "cognition", "world", "model", "storage", "method", "runtime", "harness"]
 
 
 @pytest.mark.parametrize("owner,peer", [(a, b) for a in SEPARATE for b in SEPARATE if a != b])
@@ -260,7 +260,7 @@ def test_the_list_itself_cannot_join_two_engines(workspace: Path, monkeypatch: p
                       "Only an application may join the two."]
 
 
-ENGINES = [name for name in SEPARATE if name != "runtime"]
+ENGINES = [name for name in SEPARATE if name not in ("runtime", "harness")]
 
 
 @pytest.fixture
@@ -272,7 +272,9 @@ def assembly(workspace: Path) -> Path:
     return workspace
 
 
-def test_a_second_core_joins_the_runtime_and_the_kit(assembly: Path) -> None:
+def test_a_second_core_joins_the_runtime_the_harness_and_the_kit(assembly: Path) -> None:
+    crate(assembly / "crates/harness", "psys-harness")
+    add(assembly, "second-core", 'psys-harness = { path = "../harness" }')
     assert check_icarus_layers.check_repo(assembly) == []
 
 

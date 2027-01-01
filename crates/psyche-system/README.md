@@ -16,6 +16,7 @@ psyche-system = "=0.0.1-alpha.1"
 | `types`, `outlets`, `permission`, `contract`, `kit`, `backend` | `psys-types`, `psys-outlets`, `psys-permission`, `psys-contract`, `psys-kit`, `psys-backend` | The **Core Slot**: shared data, Outlets and Plugs, permission checks, product declarations, the assembly kit, and the shared clock, messenger channels and approval relay |
 | `phoebe` | `psys-fleet` | **Phoebe**: a hub, the workers that connect to it, and the leases of their jobs |
 | `icarus` | `psys-runtime` | **Icarus** runs sessions, model calls, tools and child sessions |
+| `daedalus` | `psys-harness` | **Daedalus** keeps the steps of a goal, what comes next and what proves it |
 | `session_journal` | `psys-session-journal` | The session journal that Icarus writes |
 | `lachesis` | `psys-behavior` | **Lachesis** turns an agent's definition into instructions |
 | `atropos` | `psys-cognition` | **Atropos** records and recalls memories |

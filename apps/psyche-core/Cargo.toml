@@ -51,6 +51,7 @@ psys-method.workspace = true
 psys-fleet = { workspace = true, features = ["full"] }
 psys-backend.workspace = true
 psys-kit.workspace = true
+psys-harness.workspace = true
 psys-model.workspace = true
 psys-model-relay.workspace = true
 psys-behavior.workspace = true

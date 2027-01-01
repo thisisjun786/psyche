@@ -18,6 +18,14 @@ fn old_and_new_names_are_the_same_types() {
 }
 
 #[test]
+fn the_step_machine_is_reachable() {
+    assert_eq!(
+        TypeId::of::<p::daedalus::Ledger>(),
+        TypeId::of::<psys_harness::Ledger>()
+    );
+}
+
+#[test]
 fn the_ledger_adapter_is_reachable() {
     assert_eq!(
         TypeId::of::<p::ledger_pg::PgProjection>(),

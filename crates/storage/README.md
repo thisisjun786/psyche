@@ -8,13 +8,14 @@ The storage engine owns every PostgreSQL table of an installation: its migration
 
 - `migrations/`: the tables of the [seat](migrations/seat), the views of Atropos ([recall](migrations/recall)), [Lachesis](migrations/lachesis) and [Clotho](migrations/clotho), the [hub's ledger](migrations/fleet), the records of the [shared backend parts](migrations/backend), the [originals of captures](migrations/capture), the withdrawal walk (`withdraw.sql`) and the search terms of a memory (`memory_terms.sql`).
 - `src/schema.rs`: the one place that installs those tables, on a new database or from any earlier version. `PostgresSeat`, `PgView` and `PgCapture` call it when they open.
+- `src/pg.rs`: how every PostgreSQL adapter connects, begins a transaction and brings its schema up to date.
 - `src/products.rs`: [tables that a product registers](#product-owned-postgresql-schemas).
 - `src/recovery/`: [backup, restore and upgrade rehearsal](#recovering-a-postgresql-installation).
 - `src/wal.rs`: the checkpoint requested after a withdrawal ([limits](#what-forgetting-leaves-behind)).
 - `src/http_client.rs` constructs HTTP clients and installs the TLS provider (aws-lc-rs).
-- `src/large_files.rs`: large files by SHA-256 in a local folder or an S3-compatible store (`LargeFiles`, signed S3 addresses, GC pinning). `copy` moves an object between two stores and `read_into` writes one to a file. Both check its content.
+- `src/large_files.rs` and `src/large_files/`: [large files](#large-files) by SHA-256 in a local folder or an S3-compatible store, and who holds them (`migrations/files/`).
 - `src/transport.rs`: [moves a job](#move-a-job-to-another-computer) with its code, files and session to another computer.
-- `src/recovery/forge/`: private Git repositories. `sync` works with an outside repository and `landing` [merges a proposal](#push-and-merge) on checks of its exact commit. `github` is the adapter for GitHub.
+- `src/forge/`: [the Git server](#the-git-server) of an installation, with issues, pull requests, checks and research documents. Sync with another host is in [`psys-git-sync`](../git-sync/README.md).
 - `postgres/migrations/`: the published history of the store that predates Psyche Core (`NNNN_<snake_case>.sql`). Psyche does not run it. Its files are immutable, and CI replays them for stores that still use them. Restore reads its dependency tables when a host registers them.
 - `postgres/compose.yaml`: pinned `pgvector/pgvector` image and container configuration for PostgreSQL.
 - `src/server.rs`: starts, holds and stops the PostgreSQL that comes with storage ([how it works](postgres/server/README.md#run-it)).
@@ -79,6 +80,55 @@ withdrawal cover it as cover Psyche's own tables. The test
 [`maintenance.rs`](../../apps/psyche-core/tests/maintenance.rs) proves this
 through the `psyche` command with two products that are not Psyche.
 
+## Large files
+
+Conversations, mail, captures, desks, runs and Git repositories keep large files
+in one store, and the same content is stored once. Callers see no difference
+between the two kinds of store:
+
+| `LargeFiles` | Objects | Uploads and downloads |
+| --- | --- | --- |
+| `built_in(root)` | One file named by its SHA-256 in the folder `files`, written in `partial` until it is complete | Signed by `Transfers`, served by its router |
+| `new(address, region, key, secret)` | An S3-compatible bucket | Signed for the bucket itself |
+
+- **Streaming.** `add` and `open` move pieces of 64 KiB, so memory does not grow
+  with the file. A file holds at most 5 GiB. The last piece of a download comes
+  only if size and SHA-256 match, so a damaged file ends with an error.
+- **File first, row second.** `large_files::catalog::Catalog` records the holder of
+  a file in `psyche_files.objects` once the complete file is in the store. An
+  interrupted upload leaves no row. A file is read by the owner that holds it.
+- **Letting go.** `Catalog::keep` releases what a holder no longer names.
+  `Plan::collect` removes an object that nobody has held for seven days. Rows of
+  registered products protect what they point to. A file that is held has no expiry.
+- **Backup.** The recovery plan finds the table by itself. A set contains every
+  object that a row names.
+- **Signed addresses.** `large_files::transfer::Transfers` signs one object, size,
+  type and direction for an hour. The router answers ranges with 206 and sends
+  `nosniff` and a `sandbox` policy, so a stored page cannot act as the host.
+  The host mounts the router and decides who gets an address. Psyche Core does
+  not mount it yet.
+- **Inputs of a job.** `large_files::input::InputCache` gives a worker a stream or a
+  staged file. Jobs that ask together share one download. The least recently used
+  file makes room, never one in use. The job queue does not call it yet.
+
+### Large files in Git
+
+With `Forge::with_large_files(catalog, threshold)` a worktree commits a pointer in
+place of each file above the threshold. That is 8 MiB unless
+`Threshold::mebibytes` sets 1 to 14:
+
+```text
+large-file 1
+sha256 <64 hexadecimal digits>
+size <bytes>
+```
+
+`read`, `show` and `clone_into` return the file itself. A push uploads the files
+first and is refused if one is missing. Files that are read and written on the
+[Git server](#the-git-server) follow the same rule, up to 100 MiB at once. A Git
+client that fetches from the server gets the pointer. Standard Git LFS pointers are also
+recognized and keep their own form.
+
 ## Move a job to another computer
 
 `transport::pack` stores a job's code, chosen files and session state as large
@@ -104,20 +154,6 @@ damaged or interrupted parcel leaves nothing at the destination.
 - Every object is checked against its SHA-256 and size. Absolute paths, `..`
   and links that lead out of the folder are refused, as is a parcel over its
   `ParcelLimits`.
-
-## Push and merge
-
-`sync::Checkout` runs Git in a job's folder with the settings, hooks and credentials
-Git has there, as Git LFS needs. For work you do not trust, unpack its parcel first,
-which carries no hooks and no settings. `push` replaces only the commit the caller last saw. When a push ends
-without an answer, it reads the branch on the server and reports `Unknown` if
-that settles nothing. Look before pushing again.
-
-`landing::land` merges only if every required check passed on the exact
-commit named. A success on an earlier commit does not count, and a check that is
-still running is `Pending`, not failed. It always makes a merge commit, never a
-squash, and returns a receipt with the merged commit. Work that reached the base without a merge gets none. Implement `Host` for
-another service. `GitHub` and the plain-Git `Branches` are included.
 
 ## What forgetting leaves behind
 
@@ -171,7 +207,7 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
    canonical tables. Rebuild disposable recall projections from the restored
    records. Never reuse a projection from the previous database.
    A backup ignores the [three views](#one-ledger-and-three-views), and clearing a copy drops them.
-   It ignores `psyche_fleet` too. The hub starts empty after a restore, and its
+   It ignores [`psyche_fleet`](../fleet-pg/README.md) too. The hub starts empty after a restore, and its
    computers join again. If `psyche_backend` holds schedules, deliveries or approvals,
    the backup holds them too. The restore marks their stores, and the
    [first opening](../seat-pg/README.md#schedules-deliveries-and-approvals) makes sure
@@ -200,8 +236,14 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
 4. Route notifications and sends through `Ledger::dispatch` with stable action
    IDs. Every restore pauses both until the core shows the restored permissions
    and dates and records the person's confirmation. `Plan::review` compares
-   registered rows and checks the resulting token under locks. Reconcile
-   any previously started action before considering a new one.
+   registered rows and checks the resulting token under locks.
+   The ledger keeps one entry for each attempt, by its number and with a format
+   version: `planned`, `dispatching`, `uncertain`, `delivered` or `failed`. A
+   second attempt never replaces the first one. An attempt without a recorded end
+   is not a delivery, and neither is a `start` line of an earlier version. Look for
+   it and `Ledger::record` the answer before another attempt. Entries in an
+   unknown format stop every send with `Error::Format` and nothing else. Where the
+   act cannot run under the lock, `Ledger::begin` and `Ledger::record` enclose it.
 5. For an upgrade, pass the change to `Plan::upgrade`. It rehearses a new
    backup in a freshly migrated database and runs the change under the source
    locks only after the restored contents match. Keep the rehearsal database
@@ -239,43 +281,62 @@ PostgreSQL. A mismatch quarantines that scope until a full rebuild passes.
 Restore rotates the epoch and audits the new generation in the import
 transaction. The disposable `psyche_links` tables stay outside backups.
 
-## Hosting Git on the same computer
+## The Git server
 
-The optional `recovery::forge::Forge` uses the installed Git executable and
-local filesystem transport. No network service or account is needed. The core
-owns the PostgreSQL owner connection, private directories and authorization
-for each operation. Keep the Forge root, ledger and archives inaccessible to
-agents. Run synchronous Git work on a blocking worker.
+`forge` keeps the repositories of an installation with their issues, pull requests and checks. It uses the
+installed `git` program, PostgreSQL and a private folder. No account, other host or network is needed.
+Psyche Core puts it behind [`psyche git`, an agent's tool and the jobs of a fleet](../../apps/psyche-core/README.md#repositories-on-this-computer).
+Another core opens it with its own database:
 
-1. Call `Forge::prepare` on the enrolled database and on each fresh recovery
-   target. Construct the Forge with its private root and a clone of the same
-   ledger. Add `with_forge(&forge)` to the recovery plan. After a successful
-   restore, use the new database and the `git` directory under the restored
-   large-file root. Keep the original installation offline.
-2. Use `create` then `checkout` for a private worktree per task. Pass a starting
-   branch to create a branch. The adapter accepts regular files, simple names,
-   public identifiers and generated commit messages. Use `write_from` for
-   originals, quotations and derivatives with their seat and source. It logs
-   fingerprints against every withdrawal ancestor. Reserve `write` for
-   independent files. Exact copies are blocked across repositories. The guard
-   also drops files containing a verbatim copy of at least eight bytes. Short
-   quotations and paraphrases require explicit links. Reopen stale worktrees.
-3. Commit and push to publish. Each push builds a fresh bare repository and
-   switches the catalog pointer only after Git writes are durable. Retain old
-   generations through all in-flight snapshots. Reclaim unreferenced directories
-   only during offline maintenance. Backups include all published branches,
-   excluding private drafts. The manifest seals each bundle with the database
-   and large files. Recovery rebuilds affected history in a fresh object store.
-4. Call `open_issue` with the design card ID, `review` with two published commit
-   IDs to inspect the patch, then `close_issue`. Review receipts preserve the
-   original IDs and track visible replacements after history is cleaned.
-5. A clone is an explicit export. Sync is off by default. Only give `sync` a
-   dedicated, core-approved destination. It replaces and prunes branches.
-   Start a local mirror with an empty bare repository and give the Forge
-   exclusive use. GitHub publication uses HTTPS, a host-supplied `GIT_ASKPASS`
-   program and a stable delivery ID. Reconcile remote refs after an uncertain
-   push. The core must confirm restored permissions before publication.
-   Independent clones and external hosts control retention of past exports.
+```rust,ignore
+let service = Service::open(Forge::open(folder, ledger), database).await?;
+let answer = service.ask(&Caller::owner("jo"), Ask::Repositories {}).await?;
+let app = router(service, None); // Git over smart HTTP, files and the same questions
+```
+
+| Repository | For | Its main branch moves by |
+| --- | --- | --- |
+| `code` | A program. Create as many as you need | A checked merge, or the owner |
+| `desk` | Files that people and agents work on together | Any member |
+| `runs` | What runs leave behind | Any member |
+| `inbox` | What was handed over and has no place yet | Any member |
+| `research` | Long documents | Any member |
+
+**A caller** is the owner, a member or a worker. A worker sees one repository and moves one branch of it. A
+pass is the word a caller shows over the network. Only its digest is stored, and no backup holds it.
+A core can admit its own words with `Admit`, as the hub does with the pass of a job.
+
+**A branch only moves forward.** A push that would replace a commit is refused. A file is
+written or deleted with the version that was read, as `expected` or `If-Match`. A later version in between is
+a conflict, and nothing changes. `restore` brings back what one commit deleted.
+
+**A merge** names one exact commit. That commit has to have passed `pushed` (the branch is at it), `changes`
+(it changes something) and `merges` (no conflict with the branch it goes into now), each check that
+`require` names, and every other check that reported. Someone has to have approved it, and nobody may have asked for
+changes. A commit that comes later has none of this. `changed_tests` lists
+tests that were removed, skipped or given other expectations, with what the text of the pull request says about each, so that a
+reviewer sees them. It blocks nothing.
+Asking again for a merge that went through returns that merge, so a lost answer is safe to repeat.
+
+**A research document gets a number for each version.** `versions(after)` lists them, and `Service::hear` rings
+when there are new ones (`NOTIFY psyche_forge_versions`). `Version::source()` names one exact version, such as
+`git:research/tides.md/7@COMMIT`, and `Version::document()` the document whatever its version. A memory keeps both in
+`made_from`. `version_of` and the question `source` lead from there back to the exact text and commit. Nothing is ever
+written back from memory. [Atropos](../cognition/README.md#long-documents-in-versions) does the learning.
+
+**One instant for everything.** A repository is a folder that never changes its branches. Each change builds a
+successor that shares the unchanged files, and one row in PostgreSQL names the folder that counts. So
+a backup sees issues, branches and files of the same moment, and a program that stops halfway leaves the old state.
+A replaced folder stays for a day, because a backup or clone may still read it. `sweep` then removes it.
+
+**Backups.** Construct the forge with the same ledger as the recovery plan and add `with_forge(&forge)`. Each backup then
+holds every branch and tag. A withdrawal cleans exact copies out of the history of every repository,
+and `version_of` and the merge receipts follow the rewritten commits. `checkout` and `write_from` are for a core that
+writes quotations itself: they record which source a file came from. Without a ledger, nothing that was pushed is ever cleaned.
+
+Keep the folder, the ledger and the archives out of reach of agents. Git LFS objects are not served yet.
+[`with_large_files`](#large-files-in-git) keeps large files out of the history. To sync with GitHub or another host, use the separate
+[`psys-git-sync`](../git-sync/README.md).
 
 ## Verification
 

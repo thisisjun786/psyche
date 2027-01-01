@@ -22,8 +22,9 @@ const PARTS: &str = r#"<!doctype html><title>Parts</title><table><tr><td>Tea</td
 
 const FORM: &str = r#"<!doctype html><title>Form</title>
 <select aria-label="Size"><option value="s">Small</option><option value="l">Large</option></select>
-<input type="date" aria-label="Day"><textarea aria-label="Note">first</textarea>
-<input aria-label="Locked" readonly value="fixed"><div contenteditable aria-label="Free" role="textbox">old</div>
+<input type="date" aria-label="Day"><input type="range" aria-label="Volume" min="0" max="10" value="4">
+<input type="color" aria-label="Paint" value='#00ff00'><textarea aria-label="Note">first</textarea>
+<input aria-label="Asks" onfocus="alert('Hold on')"><input aria-label="Locked" readonly value="fixed"><div contenteditable aria-label="Free" role="textbox">old</div>
 <label><input type="checkbox">Agree</label>
 <fieldset disabled><select aria-label="Later"><option>One</option><option>Two</option></select><input aria-label="Closed"></fieldset>
 <div id="short"><select aria-label="Short"><option>One</option><option>Two</option></select></div>
@@ -37,6 +38,20 @@ const FORM: &str = r#"<!doctype html><title>Form</title>
   far.ondblclick = () => said.textContent = "far twice";
   document.querySelector("label input").onclick = () => short.remove();
   onkeydown = e => keys.textContent += e.key + " "</script>"#;
+
+const LAYERS: &str = r#"<!doctype html><title>Layers</title>
+<div style="position: relative"><iframe src="/inner"></iframe>
+<div id="veil" style="position: absolute; inset: 0"></div></div>
+<div style="position: relative"><button>Below</button>
+<iframe class="ad" src="/who" style="position: absolute; left: 0; top: 0"></iframe></div>
+<div class="box" style="margin-top: 200px"><button style="pointer-events: none">Inert</button></div>
+<a href='#saved'><span role="img" aria-label="Disk" style="pointer-events: none">D</span></a>
+<button onclick="veil.remove()">Lift</button>"#;
+
+const HIDDEN: &str = r#"<!doctype html><title>Hidden</title><iframe id="menu" src="/inner"></iframe>
+<div hidden><iframe src="/layers"></iframe></div>
+<iframe src="/order" style="visibility: hidden"></iframe>
+<button onclick="menu.style.display = 'none'">Hide</button>"#;
 
 pub async fn serve() -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -64,6 +79,8 @@ async fn answer(mut stream: TcpStream, port: u16) {
         "/order" => ("", ORDER.into()),
         "/parts" => ("", PARTS.replace("PORT", &port.to_string())),
         "/form" => ("", FORM.into()),
+        "/layers" => ("", LAYERS.into()),
+        "/hidden" => ("", HIDDEN.into()),
         "/inner" => (
             "",
             "<p>Inner words</p><button onclick='this.textContent=\"Pressed\"'>Inner</button><input aria-label=Inside value=old>"

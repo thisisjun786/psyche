@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One private directory per installation. A set's timestamp is part of the seal.
 use super::{Error, Ledger, Plan, Result, Review, Scratch};
-use crate::large_files::LargeFiles;
+use crate::large_files::{LargeFiles, catalog::Catalog};
 use std::{
     fs::{self, File},
     num::{NonZeroU64, NonZeroUsize},
@@ -225,6 +225,11 @@ impl Backups {
             self.verify(last).await?;
         }
         Ok(next)
+    }
+
+    /// [`Plan::collect`] for the plan of these backups. A set has copies of its own.
+    pub async fn collect(&self, source: &mut Client, catalog: &Catalog) -> Result<usize> {
+        self.plan.collect(source, catalog).await
     }
 
     /// Turn a full copy of the installation into an empty one with the same

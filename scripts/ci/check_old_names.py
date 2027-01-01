@@ -96,7 +96,7 @@ CHANNEL_NAME = re.compile(r"[_<{$]|::|^-|^/|\w\.\w|/.*/|[a-z]Channel|Channels?[A
 CHANNEL_HOMES = re.compile(r"(?i)channel")
 # Path prefixes that use the word otherwise on purpose, and why.
 CHANNEL_EXCEPTIONS = {
-    "crates/method/skills/recall/SKILL.md": "the chat and issue channels of whichever team the skill is used in",
+    "crates/packs/psys-pack-coding/skills/recall/SKILL.md": "the chat and issue channels of whichever team the skill is used in",
 }
 # The last migration written before this rule. An applied migration never changes; a later one is checked.
 LAST_MIGRATION_BEFORE_CHANNEL = 379
@@ -278,6 +278,7 @@ GUIDES = {
     "model-gateway/README.md": ("Rhea",),
     "crates/model/README.md": ("Rhea", "Outlet"),
     "crates/runtime/README.md": ("Icarus",),
+    "crates/harness/README.md": ("Daedalus",),
     "crates/behavior/README.md": ("Lachesis", "Pieria", "Outlet", "Plug"),
     "crates/cognition/README.md": ("Atropos", "Moirai"),
     "crates/world/README.md": ("Clotho",),

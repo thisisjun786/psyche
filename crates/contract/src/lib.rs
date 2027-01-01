@@ -28,6 +28,9 @@ pub struct Contract {
     pub made_for: Version,
     /// What the product may use. A switch the person has still decides.
     pub features: BTreeSet<Feature>,
+    /// The official packs whose methods the product uses, by name. Without one
+    /// the product has no methods but its own. The core knows which packs exist.
+    pub packs: Vec<String>,
     /// What the Core that attaches the engines declares. `None` keeps the
     /// arrangement of the core that reads this contract.
     pub core: Option<core::CoreDeclaration>,

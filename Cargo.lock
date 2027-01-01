@@ -2134,12 +2134,17 @@ dependencies = [
  "psys-cognition",
  "psys-contract",
  "psys-fleet",
+ "psys-fleet-pg",
+ "psys-git-sync",
+ "psys-harness",
  "psys-kit",
  "psys-ledger-pg",
  "psys-method",
  "psys-mock-gateway",
  "psys-model",
  "psys-outlets",
+ "psys-pack-coding",
+ "psys-pack-general",
  "psys-permission",
  "psys-runtime",
  "psys-session-journal",
@@ -2172,6 +2177,8 @@ dependencies = [
  "psys-contract",
  "psys-embed",
  "psys-fleet",
+ "psys-git-sync",
+ "psys-harness",
  "psys-kit",
  "psys-ledger-pg",
  "psys-method",
@@ -2179,6 +2186,8 @@ dependencies = [
  "psys-model",
  "psys-model-relay",
  "psys-outlets",
+ "psys-pack-coding",
+ "psys-pack-general",
  "psys-permission",
  "psys-recall-pg",
  "psys-runtime",
@@ -2328,6 +2337,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "psys-fleet-pg"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "psys-fleet",
+ "psys-storage",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+]
+
+[[package]]
+name = "psys-git-sync"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "axum",
+ "reqwest",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "psys-harness"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "base16ct",
+ "proptest",
+ "psys-outlets",
+ "psys-types",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror",
+]
+
+[[package]]
 name = "psys-kit"
 version = "0.0.1-alpha.1"
 dependencies = [
@@ -2352,8 +2401,9 @@ dependencies = [
 name = "psys-ledger-pg"
 version = "0.0.1-alpha.1"
 dependencies = [
+ "base64 0.23.1",
+ "futures-util",
  "psys-backend",
- "psys-fleet",
  "psys-outlets",
  "psys-storage",
  "psys-types",
@@ -2487,6 +2537,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "psys-pack-coding"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "psys-method",
+ "psys-types",
+]
+
+[[package]]
+name = "psys-pack-general"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "psys-method",
+]
+
+[[package]]
 name = "psys-permission"
 version = "0.0.1-alpha.1"
 dependencies = [
@@ -2532,8 +2597,13 @@ dependencies = [
  "psys-backend",
  "psys-contract",
  "psys-fleet",
+ "psys-git-sync",
+ "psys-harness",
  "psys-kit",
+ "psys-method",
  "psys-outlets",
+ "psys-pack-coding",
+ "psys-pack-general",
  "psys-runtime",
  "psys-session-journal",
  "psys-storage",
@@ -2569,6 +2639,7 @@ dependencies = [
  "base16ct",
  "base64 0.23.1",
  "chrono",
+ "flate2",
  "futures-util",
  "hmac",
  "psys-contract",

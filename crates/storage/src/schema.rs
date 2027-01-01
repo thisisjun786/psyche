@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Psyche's own PostgreSQL schema. Every table starts here, and the crates that
 //! use the tables run these migrations. Products add theirs with [`crate::products`].
-use std::fmt;
+use crate::pg::{holds, upgrade};
 use tokio_postgres::Transaction;
 
 /// Records, sources, memories and the product registry, in order. Append only.
@@ -26,6 +26,12 @@ const BACKEND: [&str; 2] = [
     include_str!("../migrations/backend/001.sql"),
     include_str!("../migrations/backend/002.sql"),
 ];
+
+/// Who holds which large file. Append only.
+const FILES: [&str; 1] = [include_str!("../migrations/files/001.sql")];
+
+/// Held while those records are installed, and by an upgrade that found none.
+pub(crate) const FILES_LOCK: &str = "SELECT pg_advisory_xact_lock(1886615909, 1718185075)";
 
 /// Originals of what a device captured. Append only. An installation has them
 /// only if its owner turned capture on.
@@ -55,6 +61,8 @@ pub enum Error {
     Fleet,
     #[error("the PostgreSQL backend schema is newer than this version or incomplete")]
     Backend,
+    #[error("the PostgreSQL records of large files are newer than this version or incomplete")]
+    Files,
     #[error("the PostgreSQL capture schema is newer than this version or incomplete")]
     Capture,
     #[error("this login does not exist, or row security cannot hold it to one store")]
@@ -102,36 +110,6 @@ pub async fn install(tx: &Transaction<'_>) -> Result<(), Error> {
     Ok(())
 }
 
-/// Run the steps that `schema` lacks. False if its history is newer than `steps`
-/// or has a gap.
-async fn upgrade(tx: &Transaction<'_>, schema: &str, steps: &[&str]) -> Result<bool, Error> {
-    let mut done: Vec<i32> = Vec::new();
-    if holds(
-        tx,
-        format!("to_regclass('{schema}.migrations') IS NOT NULL"),
-    )
-    .await?
-    {
-        let sql = format!("SELECT version FROM {schema}.migrations ORDER BY version");
-        done.extend(
-            tx.query(&*sql, &[])
-                .await?
-                .iter()
-                .map(|row| row.get::<_, i32>(0)),
-        );
-    }
-    let known: Vec<i32> = (1..).take(steps.len()).collect();
-    if !known.starts_with(&done) {
-        return Ok(false);
-    }
-    for (version, sql) in known.iter().zip(steps).skip(done.len()) {
-        tx.batch_execute(sql).await?;
-        let sql = format!("INSERT INTO {schema}.migrations VALUES ($1)");
-        tx.execute(&*sql, &[version]).await?;
-    }
-    Ok(true)
-}
-
 /// Bring the hub's ledger up to this version. Concurrent callers wait for each
 /// other. Nothing changes until the caller commits.
 pub async fn install_fleet(tx: &Transaction<'_>) -> Result<(), Error> {
@@ -156,6 +134,19 @@ pub async fn install_backend(tx: &Transaction<'_>) -> Result<(), Error> {
     .await?;
     let current = upgrade(tx, "psyche_backend", &BACKEND).await?;
     current.then_some(()).ok_or(Error::Backend)
+}
+
+/// Bring the records of large files up to this version. Concurrent callers wait
+/// for each other. Nothing changes until the caller commits.
+pub async fn install_files(tx: &Transaction<'_>) -> Result<(), Error> {
+    tx.batch_execute(FILES_LOCK).await?;
+    tx.batch_execute(
+        "CREATE SCHEMA IF NOT EXISTS psyche_files;
+         CREATE TABLE IF NOT EXISTS psyche_files.migrations (version integer PRIMARY KEY)",
+    )
+    .await?;
+    let current = upgrade(tx, "psyche_files", &FILES).await?;
+    current.then_some(()).ok_or(Error::Files)
 }
 
 /// Bring the originals of captures up to this version. Concurrent callers wait for
@@ -363,10 +354,6 @@ pub struct Recall {
     /// This call added lineage. The engine has to work out the order of the
     /// existing replacements again in the same transaction.
     pub reorder: bool,
-}
-
-async fn holds(tx: &Transaction<'_>, test: impl fmt::Display) -> Result<bool, Error> {
-    Ok(tx.query_one(&*format!("SELECT {test}"), &[]).await?.get(0))
 }
 
 /// The embedding width of an installed recall view, also before its rename. It

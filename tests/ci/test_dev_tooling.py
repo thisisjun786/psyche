@@ -59,7 +59,7 @@ def _find_free_port() -> int:
     ("files", "expected_surfaces", "expected_ids", "forbidden_ids"),
     [
         (
-            ["crates/method/kits/code/manifest.yaml"],
+            ["crates/packs/psys-pack-coding/kits/code/manifest.yaml"],
             ["core", "library"],
             {"lint-ruff", "lint-agent-text", "lint-skill-homes", "library-tests-check"},
             {"ci-scripts-pytest"},
@@ -111,8 +111,8 @@ def test_verify_plan_classifies_surfaces_and_checks(
 
 
 def test_verify_plan_json_output_is_order_independent():
-    first = _run_verify_cli("--files", "crates/runtime/src/lib.rs", "crates/method/kits/code/manifest.yaml")
-    second = _run_verify_cli("--files", "crates/method/kits/code/manifest.yaml", "crates/runtime/src/lib.rs")
+    first = _run_verify_cli("--files", "crates/runtime/src/lib.rs", "crates/packs/psys-pack-coding/kits/code/manifest.yaml")
+    second = _run_verify_cli("--files", "crates/packs/psys-pack-coding/kits/code/manifest.yaml", "crates/runtime/src/lib.rs")
     assert first.returncode == 0
     assert second.returncode == 0
     assert first.stdout == second.stdout

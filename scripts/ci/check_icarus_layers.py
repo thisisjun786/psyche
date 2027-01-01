@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Check the dependencies of every workspace crate.
 
-Contracts sit at the bottom. Engines and the runtime use only them, so they
+Contracts sit at the bottom. Engines, the runtime and the harness use only them, so they
 meet nowhere but in an application or the umbrella, which only names them. The assembly kit adds to the runtime what
 every application needs and names no engine. Every crate has to be listed in
 ALLOWED."""
@@ -17,6 +17,7 @@ from pathlib import Path
 
 ALLOWED = {
     "psys-runtime": {"psys-types", "psys-outlets", "psys-loop", "psys-permission", "psys-session-journal"},
+    "psys-harness": {"psys-types", "psys-outlets"},
     "psys-types": set(),
     "psys-loop": {"psys-types"},
     "psys-outlets": {"psys-types"},
@@ -28,7 +29,7 @@ ALLOWED = {
     "psys-behavior": {"psys-types", "psys-outlets"},
     "psys-session-journal": {"psys-types", "psys-outlets", "psys-permission", "psys-masking"},
     "psys-tools": {"psys-types", "psys-outlets", "psys-session-journal", "psys-contract"},
-    "psys-ledger-pg": {"psys-types", "psys-outlets", "psys-storage", "psys-fleet", "psys-backend"},
+    "psys-ledger-pg": {"psys-types", "psys-outlets", "psys-storage"},
     "psys-recall-pg": {"psys-outlets", "psys-cognition", "psys-storage"},
     "psys-embed": {"psys-outlets"},
     "psys-capture": {"psys-types", "psys-outlets"},
@@ -36,30 +37,39 @@ ALLOWED = {
     "psys-masking": set(),
     "psys-contract": set(),
     "psys-method": {"psys-types"},
+    "psys-pack-coding": {"psys-method"},
+    "psys-pack-general": {"psys-method"},
     "psys-storage": {"psys-contract"},
     "psys-fleet": set(),
+    "psys-fleet-pg": {"psys-fleet", "psys-storage"},
     "psys-surface": {"psys-outlets"},
     "psys-surface-browser": {"psys-outlets", "psys-surface"},
     "psys-surface-desktop": {"psys-outlets", "psys-surface"},
+    "psys-git-sync": set(),
     "psys-mock-gateway": set(),
     "psys-mind-cli": {"psys-outlets", "psys-model", "psys-runtime", "psys-cognition", "psys-embed", "psys-recall-pg"},
     "psys-kit": {"psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-session-journal", "psys-runtime", "psys-tools"},
     "psys-backend": {"psys-types", "psys-outlets", "psys-permission"},
-    "psys-second-core": {"psys-fleet", "psys-types", "psys-outlets", "psys-session-journal", "psys-runtime", "psys-kit", "psys-backend"},
-    "psyche-system": {"psys-capture", "psys-fleet", "psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-backend", "psys-kit", "psys-session-journal", "psys-ledger-pg", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-model", "psys-surface", "psys-surface-browser", "psys-surface-desktop"},
-    "psys": {"psys-fleet", "psys-backend", "psys-kit", "psys-types", "psys-outlets", "psys-model", "psys-model-relay", "psys-session-journal", "psys-permission", "psys-runtime", "psys-ledger-pg", "psys-tools", "psys-cognition", "psys-behavior", "psys-world", "psys-contract", "psys-method", "psys-storage", "psys-embed", "psys-recall-pg"},
+    "psys-second-core": {"psys-harness", "psys-fleet", "psys-types", "psys-outlets", "psys-session-journal", "psys-runtime", "psys-kit", "psys-backend"},
+    "psyche-system": {"psys-harness", "psys-capture", "psys-fleet", "psys-fleet-pg", "psys-git-sync", "psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-backend", "psys-kit", "psys-session-journal", "psys-ledger-pg", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-model", "psys-surface", "psys-surface-browser", "psys-surface-desktop"},
+    "psys": {"psys-harness", "psys-fleet", "psys-git-sync", "psys-backend", "psys-kit", "psys-types", "psys-outlets", "psys-model", "psys-model-relay", "psys-session-journal", "psys-permission", "psys-runtime", "psys-ledger-pg", "psys-tools", "psys-cognition", "psys-behavior", "psys-world", "psys-contract", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-storage", "psys-embed", "psys-recall-pg"},
 }
 REQUIRED = {"psys-types", "psys-loop", "psys-outlets", "psys-permission", "psys-model", "psys-session-journal"}
 # These never see one another. Adding such an edge to ALLOWED is an error too.
-SEPARATE = {"psys-behavior", "psys-cognition", "psys-world", "psys-model", "psys-embed", "psys-storage", "psys-method",
-            "psys-runtime", "psys-surface"}
+SEPARATE = {"psys-behavior", "psys-cognition", "psys-world", "psys-model", "psys-embed", "psys-storage", "psys-method", "psys-runtime", "psys-harness",
+            "psys-surface"}
+# The modules of the kernel. A core of any product may use them.
+KERNEL = {"psys-runtime", "psys-harness"}
 # A product with engines of its own uses the kit unchanged, and the second core
 # proves it. Neither may bring one of these engines along.
 WITHOUT_ENGINES = {"psys-kit", "psys-second-core"}
 # Tests may use these. A normal or build dependency on them is still an error.
 DEV_ONLY = {"psys": {"psys-mock-gateway"}, "psyche-system": {"psys-mock-gateway"}, "psys-kit": {"psys-world"},
-            # Moving work needs a store. Only the test of the second core supplies one.
-            "psys-second-core": {"psys-contract", "psys-storage"}}
+            # The store knows only rows. Its tests fill them with the real parts.
+            "psys-ledger-pg": {"psys-backend"},
+            "psys-pack-coding": {"psys-types"},
+            # Moving work needs a store, and `packs:` needs methods. Only the tests of the second core supply them.
+            "psys-second-core": {"psys-contract", "psys-storage", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-git-sync"}}
 
 
 def packages(root: Path) -> list[dict]:
@@ -118,7 +128,7 @@ def check_repo(root: Path) -> list[str]:
         for target in sorted(ALLOWED[name] & SEPARATE):
             errors.append(f"{name} -> {target}: remove this edge from ALLOWED. Only an application may join the two.")
     for name in sorted(WITHOUT_ENGINES):
-        for target in sorted(ALLOWED[name] & (SEPARATE - {"psys-runtime"})):
+        for target in sorted(ALLOWED[name] & (SEPARATE - KERNEL)):
             errors.append(f"{name} -> {target}: remove this edge from ALLOWED. A product brings its own engines.")
     for name in sorted(members.keys() - ALLOWED.keys()):
         errors.append(f"{name}: list this crate in ALLOWED with the workspace crates it may use.")

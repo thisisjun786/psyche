@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{Error, Plan, Result, Role, Sha256, digest, ledger::Seal};
-use crate::large_files::{Bucket, BuiltIn, LargeFiles, LargeFilesError};
-use futures_util::{Stream, stream};
+use crate::large_files::{Bucket, LargeFiles, StoreError};
 use sha2::Digest;
 use std::{
     collections::{BTreeMap, HashSet},
-    io,
     path::Path,
 };
 use tokio::{
@@ -30,7 +28,13 @@ pub(super) struct Manifest {
     pub sessions: Option<Vec<u8>>,
     pub tables: Vec<Part>,
     pub objects: Objects,
-    pub bundles: super::forge::backup::Bundles,
+    pub bundles: crate::forge::backup::Bundles,
+}
+
+impl Manifest {
+    pub fn has_any(&self, names: &[&str]) -> bool {
+        self.tables.iter().any(|t| names.contains(&t.name.as_str()))
+    }
 }
 
 async fn sync_directory(folder: &Path) -> Result<()> {
@@ -40,7 +44,7 @@ async fn sync_directory(folder: &Path) -> Result<()> {
     Ok(())
 }
 
-fn object(key: &str) -> Result<(Bucket, Sha256)> {
+pub(super) fn object(key: &str) -> Result<(Bucket, Sha256)> {
     let bad = || Error::Mismatch("file address".into());
     let (folder, hash) = key.split_once('/').ok_or_else(bad)?;
     Ok((
@@ -49,42 +53,14 @@ fn object(key: &str) -> Result<(Bucket, Sha256)> {
     ))
 }
 
-fn chunks(file: File) -> impl Stream<Item = io::Result<Vec<u8>>> {
-    stream::try_unfold(file, |mut f| async move {
-        let mut buf = vec![0; 64 * 1024];
-        let n = f.read(&mut buf).await?;
-        buf.truncate(n);
-        Ok((n != 0).then_some((buf, f)))
-    })
-}
-
-async fn transfer(src: &LargeFiles, dest: &BuiltIn, key: &str, size: u64) -> Result<()> {
+async fn transfer(src: &LargeFiles, dest: &LargeFiles, key: &str, size: u64) -> Result<()> {
     let (bucket, hash) = object(key)?;
-    if let Some(local) = src.streamed() {
-        let (file, len) = local
-            .open(bucket, &hash)
-            .await?
-            .ok_or_else(|| Error::Mismatch(key.to_owned()))?;
-        if len != size {
-            return Err(Error::Mismatch(key.to_owned()));
-        }
-        let bytes = chunks(file);
-        tokio::pin!(bytes);
-        dest.take(bucket, &hash, size, &mut bytes).await?;
-    } else {
-        let url = src
-            .download(bucket, &hash)
-            .ok_or_else(|| Error::Mismatch(key.to_owned()))?;
-        let response = crate::http_client::new()
-            .get(url)
-            .send()
-            .await
-            .and_then(|r| r.error_for_status())
-            .map_err(LargeFilesError::from)?;
-        dest.take(bucket, &hash, size, &mut response.bytes_stream())
-            .await?;
-    }
-    Ok(())
+    src.copy(bucket, &hash, size, dest)
+        .await
+        .map_err(|error| match error {
+            StoreError::Store(error) => error.into(),
+            StoreError::Missing(_) | StoreError::Differs(_) => Error::Mismatch(key.to_owned()),
+        })
 }
 
 async fn check(path: &Path, hash: Sha256, size: Option<u64>) -> Result<()> {
@@ -94,7 +70,7 @@ async fn check(path: &Path, hash: Sha256, size: Option<u64>) -> Result<()> {
     Ok(())
 }
 
-pub(super) async fn checksum(path: &Path, size: Option<u64>) -> Result<Sha256> {
+pub(crate) async fn checksum(path: &Path, size: Option<u64>) -> Result<Sha256> {
     let bad = || Error::Mismatch(path.display().to_string());
     if !fs::symlink_metadata(path)
         .await
@@ -188,7 +164,7 @@ impl Plan {
             manifest.push('\n');
         }
         for (key, len) in self.objects(tx).await? {
-            transfer(files, target.streamed().unwrap(), &key, len).await?;
+            transfer(files, &target, &key, len).await?;
             manifest.push_str(&format!("{key}\t{len}\n"));
         }
         self.check_binding(tx, sessions).await?;
@@ -271,7 +247,11 @@ impl Plan {
                         return Err(Error::Registration);
                     }
                     t.role
-                } else if super::optional(name) {
+                } else if *name == super::FILES {
+                    Some(Role::Files)
+                } else if super::optional(name)
+                    || (self.forge.is_some() && super::FORGE.contains(name))
+                {
                     None
                 } else {
                     if !crate::products::relation(name) {
@@ -316,7 +296,7 @@ impl Plan {
             return Err(Error::Registration);
         }
         let mut objects = Objects::new();
-        let mut bundles = super::forge::backup::Bundles::new();
+        let mut bundles = crate::forge::backup::Bundles::new();
         let mut sessions = None;
         for line in lines {
             let (key, len) = line.split_once('\t').ok_or_else(bad)?;
@@ -401,10 +381,10 @@ impl Plan {
         let source = LargeFiles::built_in(set.to_owned());
         let target = LargeFiles::built_in(dest.to_owned());
         fs::create_dir(dest).await?;
-        // Only still-reachable objects leave the archive. BuiltIn::take verifies
+        // Only still-reachable objects leave the archive. The target verifies
         // length and hash again while streaming and fsyncs before publication.
         for (key, len) in self.objects(tx).await? {
-            transfer(&source, target.streamed().unwrap(), &key, len).await?;
+            transfer(&source, &target, &key, len).await?;
         }
         sync_directory(dest).await
     }

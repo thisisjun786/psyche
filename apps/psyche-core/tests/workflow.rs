@@ -46,6 +46,53 @@ fn skill(root: &Path, name: &str, body: &str) {
     fs::write(folder.join("SKILL.md"), page).unwrap();
 }
 
+/// The names of the skills a session offers with `packs` in its product.
+fn offered(packs: &str) -> Vec<String> {
+    let root = work();
+    let product = root.path().join("product");
+    fs::create_dir_all(product.join("agents")).unwrap();
+    let head = "format: unstable-1\nname: Harbor\nmade_for: 0.0.1-alpha.1\n";
+    fs::write(product.join("product.yaml"), format!("{head}{packs}")).unwrap();
+    fs::write(product.join("agents/mara.yaml"), "name: Mara\n").unwrap();
+    let gateway = Gateway::new(vec![answer()]);
+    let mut command = support::binary();
+    command
+        .current_dir(root.path().join("work"))
+        .env("PSYCHE_HOME", root.path())
+        .env("PSYCHE_ENGINES", "pieria")
+        .env("PSYCHE_PRODUCT", &product)
+        .env("PSYCHE_FORMAT", "openai-responses")
+        .env("ICARUS_BASE_URL", gateway.base_url())
+        .env("ICARUS_API_KEY", "fixture-only")
+        .args(["rpc", "--session", "parent", "--model", "fixture"]);
+    let mut rpc = Rpc::spawn(&mut command);
+    rpc.until("ready");
+    rpc.send(json!({"type":"skills","id":1}));
+    let listed = rpc.until("skills");
+    rpc.send(json!({"type":"use_skill","id":2,"skill":"arena"}));
+    let coding = packs.contains("coding");
+    rpc.until(if coding { "skill_added" } else { "error" });
+    // The conversation goes on with methods or without.
+    prompt(&mut rpc, 3, "Good morning.");
+    rpc.until("done");
+    rpc.finish(0);
+    assert_eq!(gateway.requests().len(), 1);
+    let names = listed["skills"].as_array().unwrap().iter();
+    names.map(|s| s["name"].as_str().unwrap().into()).collect()
+}
+
+#[test]
+fn a_product_gets_the_methods_of_its_packs_and_none_without_one() {
+    assert!(offered("").is_empty());
+    let coding = offered("packs: [coding]\n");
+    assert_eq!(coding[..4], ["dw", "du", "dg", "dc"]);
+    assert_eq!(coding.len(), 24);
+    let general = offered("packs: [general]\n");
+    assert!(general.contains(&"factchk".into()) && !general.contains(&"aim".into()));
+    let both = offered("packs: [general, coding]\n");
+    assert_eq!(both.len(), coding.len() + general.len());
+}
+
 #[test]
 fn plan_mode_blocks_changes_until_it_ends_and_survives_a_restart() {
     let root = work();

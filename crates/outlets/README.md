@@ -57,6 +57,18 @@ share, so that neither depends on the other. Engines do not need it.
 - [`budget`](src/budget.rs) has the `Allowance` a sender asks before background
   work. The host supplies the ledger, such as `psys_model::budget::Budget`.
 
+## Keep rows and prove work
+
+- The `rows` feature holds [`rows`](src/rows.rs), the contract between the clock,
+  deliveries, messages and approvals on one side and the store on the other.
+  `RowStore` saves changes together or not at all. `Settle` is what the parts do
+  once with rows that came back from a backup.
+- The `envelopes` feature holds [`envelope`](src/envelope.rs), what a piece of work
+  gets before it starts: its door, goal, scope, criteria and when to stop.
+  `Envelope::piece` refuses a piece that could do more than the whole.
+  [Daedalus](../harness/README.md) runs the steps on it. The core implements `EvidenceChecker` and looks for
+  itself, whatever a worker reports.
+
 ## Keep a view of the ledger
 
 The `projections` feature holds what the engines rebuild from the ledger.

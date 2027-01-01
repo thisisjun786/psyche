@@ -6,7 +6,7 @@
 
 ## First public release
 
-The packages carry their public names and version `0.0.1-alpha.1`. On 2026-12-30, 22 packages were published on [crates.io](https://crates.io/crates/psyche-system) with that version. `psys-fleet`, `psys-backend`, `psys-model-relay`, `psys-surface`, `psys-surface-browser` and `psys-surface-desktop` are newer than that upload and come with the next one. For what this page describes, build the [local commands](../../README.md#try-it) from this checkout.
+The packages carry their public names and version `0.0.1-alpha.1`. On 2026-12-30, 22 packages were published on [crates.io](https://crates.io/crates/psyche-system) with that version. `psys-fleet`, `psys-fleet-pg`, `psys-backend`, `psys-model-relay`, `psys-surface`, `psys-surface-browser`, `psys-surface-desktop`, `psys-capture`, `psys-capture-pg`, `psys-git-sync`, `psys-pack-coding` and `psys-pack-general` are newer than that upload and come with the next one. For what this page describes, build the [local commands](../../README.md#try-it) from this checkout.
 
 | To get | Package |
 | --- | --- |
@@ -30,14 +30,14 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | --- | --- | --- | --- |
 | Pieria, the kernel | **Core Slot** | Core Slot | The contract for a product's core, the assembly kit, permission checks, the clock and the approval relay. |
 | Pieria, the kernel | **Icarus** | Icarus | Runs sessions, model calls, tools, compaction and child sessions. |
-| Pieria, the kernel | **Daedalus** | None | Planned. Design maps are read in `crates/method/src/design_map/`, and Psyche Core runs workflows itself. |
+| Pieria, the kernel | **Daedalus** | Daedalus | Keeps the ledger of a goal, its steps and their evidence in [`crates/harness/`](../../crates/harness/README.md). Psyche Core uses it for local file work. Design maps are still read in `crates/method/src/design_map/`. |
 | Moirai, the agent engine | **Lachesis** | Pieria | Compiles product definitions into instructions and supplies context to Icarus. |
 | Moirai, the agent engine | **Atropos** | Moirai | Records and recalls memories, tracks sources and ranks evidence in `crates/cognition/src/mind/` and `crates/cognition/src/moirai/`. |
 | Moirai, the agent engine | **Clotho** | Clotho, and Cradle in stored records and files | Runs separate spaces under one kernel in `crates/world/src/space/`, among them daily life and drawing through `crates/world/src/life/` and `crates/world/src/draw/`. |
 | Gaia, the foundation engine | **Mnemosyne** | Mnemosyne | Owns every database table and migration, including those of products, with backup, restore, deletion, the bundled PostgreSQL build and large files. |
-| Gaia, the foundation engine | **Themis** | Larnax | Selects reviewed methods and pins a version for each run. Hosts supply the tools and verify results. |
+| Gaia, the foundation engine | **Themis** | Larnax | Selects reviewed methods and pins a version for each run. It is empty until a product names a pack. Hosts supply the tools and verify results. |
 | Gaia, the foundation engine | **Rhea** | RIYA | The [built-in gateway](../../model-gateway/README.md) in `psys-model` calls OpenAI-compatible providers and signed-in subscriptions. `psys-model-relay` lends them to worker computers. `psys-embed` runs embedding and reranking models on this computer. The mock server supplies scripted replies for tests. |
-| Gaia, the foundation engine | **Theia** | `theia::surface`, `theia::capture` | The contract for seeing and operating a screen, browser pages over the DevTools protocol, and the windows of a Mac. No application uses it yet. `psys-capture` holds the originals of what was on a screen or heard, and nothing records into it yet. |
+| Gaia, the foundation engine | **Theia** | `theia::surface`, `theia::capture` | The contract for seeing and operating a screen, browser pages over the DevTools protocol, and the windows of a Mac. No application uses it yet. `psys-capture` holds the originals of what was on a screen or heard. |
 | Gaia, the foundation engine | **Phoebe** | `fleet` | A hub, the workers that connect out to it, leases and confirmed stops. |
 | Gaia, the foundation engine | **Tethys** | `channel`, `delivery` | The contract for messengers and the delivery ledger in `psys-backend`. Reading messages in without sending is planned. |
 
@@ -47,13 +47,16 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | --- | --- | --- |
 | Contracts | `psys-types`, `psys-outlets` | Only a lower contract |
 | Modules of Moirai and Gaia | `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`, `psys-embed`, `psys-storage`, `psys-method`, `psys-capture` | Contracts, never another of these modules or the runtime |
-| Runtime and adapters | `psys-runtime` with its helper crates, `psys-ledger-pg`, `psys-recall-pg`, `psys-capture-pg` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage. `psys-ledger-pg` also keeps the hub's ledger for `psys-fleet` and the records of `psys-backend` |
-| Several computers | `psys-fleet` | No other Psyche package |
+| Packs | `psys-pack-coding`, `psys-pack-general` | `psys-method` only, and never another pack |
+| Runtime and adapters | `psys-runtime` with its helper crates, `psys-ledger-pg`, `psys-recall-pg`, `psys-capture-pg` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage. `psys-ledger-pg` also keeps the rows of `psys-backend`, which it knows only by the contract `outlets::rows` |
+| Harness | `psys-harness` | Contracts, never the runtime or a module of Moirai or Gaia |
+| Several computers | `psys-fleet`, `psys-fleet-pg` | `psys-fleet` uses no other Psyche package. Its PostgreSQL ledger uses only it and storage |
 | Screens | `psys-surface`, `psys-surface-browser`, `psys-surface-desktop` | `psys-outlets`. The browser and the desktop also use `psys-surface` |
+| Other Git hosts | `psys-git-sync` | No other Psyche package |
 | Hub | `psys-model-relay` | Contracts and Rhea in `psys-model` |
 | Assembly | `psys-kit`, `psys-backend` | Contracts, the runtime and its helper crates. They name no engine. `psys-backend` uses only the contracts and `psys-permission` |
 | Applications | `psys`, `psys-second-core`, `psys-mind-cli` | Everything they assemble |
-| Umbrella | `psyche-system` | Contracts, the assembly kit, `psys-fleet`, `psys-surface`, the runtime, `psys-ledger-pg` and every engine. It only re-exports them, and no other package uses it |
+| Umbrella | `psyche-system` | Contracts, the assembly kit, `psys-fleet`, `psys-fleet-pg`, `psys-surface`, `psys-git-sync`, the runtime, the harness, `psys-ledger-pg`, every engine and, as features, the packs. It only re-exports them, and no other package uses it |
 
 [The layer check](ci.md#the-crates) lists the exact edges of every package. Inside the kernel, use goes one way: `permission → Icarus → kit`, so each part may be used only by those to its right.
 
@@ -63,17 +66,17 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 - **Originals and what is made from them stay apart.** Whatever is derived names its original in `made_from`. It can be dropped and built again. The original cannot.
 - **Icarus is isolated.** It names no module of Moirai or Gaia. They reach it only through Outlets and Plugs.
 - **Mnemosyne keeps three stores of originals of equal rank,** `session`, `ingest` and `capture`, beside the one ledger `psyche_seat`. They are backed up and restored together, and nothing in them expires. The three PostgreSQL schemas are due in `0.0.1`. `psyche_capture` exists, and no program of Psyche records into it yet. Today the session journal is a file.
-- **Mnemosyne has three axes,** all due in `0.0.1`: one PostgreSQL database, an embedded local central Git server, and one store for large files on a local folder or S3. Today `crates/storage/` has the parts for Git repositories and large files, and the running core uses the Git parts only to back up and restore ([0013](../decisions/0013-twelve-modules-three-axes-four-layers.md#mnemosyne-stands-on-three-axes)).
+- **Mnemosyne has three axes,** all due in `0.0.1`: one PostgreSQL database, an embedded local central Git server, and one store for large files on a local folder or S3. The Git server runs in `crates/storage/`, and Psyche Core uses it for `psyche git`, the agent's `forge` tool and the jobs of a fleet. The running core keeps the originals of conversations in the large-file store. It does not commit large Git files as pointers yet ([0013](../decisions/0013-twelve-modules-three-axes-four-layers.md#mnemosyne-stands-on-three-axes)).
 - **Long research documents live in Git.** Atropos holds short pieces and the search index, with a link to the exact commit. Nothing syncs back.
 - **Tethys delivers safely across a restore.** Talking (`channel`) and reading in (`ingest`) are separate. A delivery is `planned`, `dispatching`, and then `uncertain`, `delivered` or `failed`. A restore never winds this back. The ledger of today has other states, and the card `mnemosyne/restore-safe-delivery` brings it here.
 - **Phoebe's workers only connect out.** No worker needs an open port, commits a record or approves an act.
-- **Theia sees and operates screens without a model,** and gives way at once when the person uses the keyboard or pointer. Browser pages and the windows of a Mac run today. The store for what was captured exists.
+- **Theia sees and operates screens without a model,** and gives way at once when the person uses the keyboard or pointer. Browser pages and the windows of a Mac run today, and the store for what was captured exists.
 - **Daedalus runs the steps, Themis supplies the methods.** Neither imports the other, and neither closes a goal.
 - **Plugins from outside run in one shared connector runner,** as programs of their own with a cleared environment, limits and versioned JSON Lines. The owner installs a program and names its path. Planned.
 
 ## How work in steps runs
 
-This is the shape that Daedalus and Themis are built to. Psyche Core's workflows follow parts of it today.
+`psys-harness` runs steps this way. Themis does not write required steps and output formats into its methods yet.
 
 1. **Run a step.** A step starts when the steps it depends on have their evidence. One state machine holds the state of every step.
 2. **Stop and pick up again.** A stop ends the running step. After a crash, work goes on from the last step with evidence. A step with an outside act and no receipt is `outcome_unknown`, and it is [checked before it is tried again](../decisions/0004-check-before-retry.md).
@@ -97,7 +100,9 @@ The **Core Slot** is the contract a product core implements to connect the engin
 | `psys` | [`apps/psyche-core/`](../../apps/psyche-core/README.md) | Psyche Core | AGPL-3.0-only | Built-in Psyche Core, which assembles the engines and provides `psyche`, its short name `psys` and `psyche-terminal` |
 | `psys-kit` | [`crates/kit/`](../../crates/kit/README.md) | Core Slot | AGPL-3.0-only | The assembly kit of a core, not a work kit of Themis: privacy exclusions, background supervision, engine rights, withdrawal, memory actions, tool binding, and the measurements and job slots of a worker computer |
 | `psys-fleet` | [`crates/fleet/`](../../crates/fleet/README.md) | Phoebe | AGPL-3.0-only | Hub, roster and workers on other computers: invitations, keys, leases, late results and confirmed stops |
+| `psys-fleet-pg` | [`crates/fleet-pg/`](../../crates/fleet-pg/README.md) | Phoebe | AGPL-3.0-only | PostgreSQL ledger of the hub, which commits a transition together with the product's own record |
 | `psys-backend` | [`crates/backend/`](../../crates/backend/README.md) | Core Slot, Tethys | AGPL-3.0-only | Parts any core can use in the background: a scheduler clock, a contract for messengers and mail with a delivery ledger, and an approval relay |
+| `psys-git-sync` | [`crates/git-sync/`](../../crates/git-sync/README.md) | Core Slot | AGPL-3.0-only | Keeps branches in step with another Git host without pushing over the work of others, and merges there on the checks of the exact commit. Works without a database |
 | `psys-second-core` | [`crates/second-core/`](../../crates/second-core/README.md) | Core Slot | AGPL-3.0-only | A small product with its own memory and world. CI runs it without Psyche Core on disk |
 | `psyche-system` | [`crates/psyche-system/`](../../crates/psyche-system/README.md) | Core Slot | AGPL-3.0-only | One dependency for the core slot and every module that has code |
 | `psys-contract` | [`crates/contract/`](../../crates/contract/README.md) | Core Slot | AGPL-3.0-only | Product declarations including `made_for`, features, agents, world, texts and methods. Also job placement across computers, outbound policies and the parcel that moves a job |
@@ -106,11 +111,12 @@ The **Core Slot** is the contract a product core implements to connect the engin
 
 Shared schemas and the module graph live in [`contracts/`](../../contracts/README.md). The [Psyche Terminal guide](../../terminal/README.md) covers the `psyche-terminal` command included with Psyche Core.
 
-## Icarus runtime workspace crates
+## Kernel workspace crates
 
 | Package | Folder | Owner | Licence | Purpose |
 | --- | --- | --- | --- | --- |
 | `psys-runtime` | [`crates/runtime/`](../../crates/runtime/README.md) | Icarus | AGPL-3.0-only | Combines the loop, Outlets, journal, permissions and tools. It holds [child sessions](../../crates/runtime/src/children/README.md) and [compaction](../../crates/runtime/src/compact/README.md) |
+| `psys-harness` | [`crates/harness/`](../../crates/harness/README.md) | Daedalus | AGPL-3.0-only | The only state machine for the steps of a goal: doors and envelopes, evidence, skipped steps, the slice a worker gets and the goal ledger |
 | `psys-types` | [`crates/types/`](../../crates/types/README.md) | Core Slot | AGPL-3.0-only | Shared identities, calls, journal entries, child recovery and model data |
 | `psys-loop` | [`crates/loop/`](../../crates/loop/README.md) | Icarus | AGPL-3.0-only | State transitions for run events and host effects |
 | `psys-session-journal` | [`crates/record/`](../../crates/record/README.md) | Icarus | AGPL-3.0-only | The session journal of Icarus: files, crash recovery and durable approval records. It was `psys-record` in `0.0.1-alpha.1` |
@@ -131,11 +137,13 @@ Code that only the runtime uses is a module of `psys-runtime`. Two small package
 | `psys-recall-pg` | [`crates/recall-pg/`](../../crates/recall-pg/README.md) | Atropos, Mnemosyne | AGPL-3.0-only | PostgreSQL and pgvector recall store for Atropos |
 | `psys-embed` | [`crates/embed/`](../../crates/embed/README.md) | Rhea | AGPL-3.0-only | Runs embedding and reranking models on this computer |
 | `psys-world` | [`crates/world/`](../../crates/world/README.md) | Clotho | AGPL-3.0-only | Clotho kernel for spaces, rooms, simulation and drawing worker |
-| `psys-storage` | [`crates/storage/`](../../crates/storage/README.md) | Mnemosyne | AGPL-3.0-only | Mnemosyne storage and recovery, large files, moving a job between computers, and Git sync with merge checks |
+| `psys-storage` | [`crates/storage/`](../../crates/storage/README.md) | Mnemosyne | AGPL-3.0-only | Mnemosyne storage and recovery, large files, moving a job between computers, and the [Git server](../../crates/storage/README.md#the-git-server) of an installation |
 | `psys-ledger-pg` | [`crates/seat-pg/`](../../crates/seat-pg/README.md) | Mnemosyne | AGPL-3.0-only | PostgreSQL adapter for the canonical ledger, its receipts and withdrawals. It was `psys-seat-pg` in `0.0.1-alpha.1` |
 | `psys-capture` | [`crates/capture/`](../../crates/capture/README.md) | Theia | AGPL-3.0-only | Originals of what was on a screen or heard by a device, the time they cover and the contract of their store |
 | `psys-capture-pg` | [`crates/capture-pg/`](../../crates/capture-pg/README.md) | Mnemosyne, Theia | AGPL-3.0-only | PostgreSQL store for those originals |
 | `psys-method` | [`crates/method/`](../../crates/method/README.md) | Daedalus, Themis | AGPL-3.0-only | Themis method selection, package review, kit checks and the design map |
+| `psys-pack-coding` | [`crates/packs/psys-pack-coding/`](../../crates/packs/psys-pack-coding/README.md) | Themis | AGPL-3.0-only | The coding pack: skills and work kits for software |
+| `psys-pack-general` | [`crates/packs/psys-pack-general/`](../../crates/packs/psys-pack-general/README.md) | Themis | AGPL-3.0-only | The general pack: skills, work kits and scenarios for research, screens, media and everyday work |
 | `psys-surface` | [`crates/surface/`](../../crates/surface/README.md) | Theia | AGPL-3.0-only | The contract for a screen: looks with their `completeness`, acts, and the lease on keyboard and pointer |
 | `psys-surface-browser` | [`crates/surface-browser/`](../../crates/surface-browser/README.md) | Theia | AGPL-3.0-only | Browser pages over the Chrome DevTools Protocol, with sign-ins that last |
 | `psys-surface-desktop` | [`crates/surface-desktop/`](../../crates/surface-desktop/README.md) | Theia | AGPL-3.0-only | The windows of a Mac, through a Swift library in the signed app of a product |

@@ -1,0 +1,20 @@
+# The design map kit's manifest, in the kit format of crates/method/KITS.md.
+kind: design-map
+skills:
+  entry: [design-dialogue]
+  listed: [readback, principle-attack-the-premise, principle-prove-it-works]
+  on_request: []
+  never: []
+tools: [read, bash]
+machine: {}
+outbound: []
+writes: [git_push, pull_request]
+secrets: []
+spend_limit: none
+paid_tools: []
+checks:
+  # The forge checks the branch, which holds the changed map. A model judges whether it says what the owner agreed to.
+  proof: [forge, artifacts]
+  judged: [decisions_match_dialogue]
+result: {artifacts: [decisions.md, brief.md]}
+origin: {approval: merge, sandbox: true}

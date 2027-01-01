@@ -4,23 +4,28 @@
 use super::backend::{Lab, NOW, change, message};
 use crate::common::name;
 use psys_backend::{
-    Error,
+    Error, Restored,
     approval::{ActKind, Ending, Question, Relay, SurfaceKeys, Vote},
-    channel::{Author, Batch, Channels, Inbound, handled, waiting},
+    channel::{Author, Batch, Channels, Inbound, Outbound, Sends, handled, waiting},
     clock::{Clock, Misfire, Plan as Schedule, When},
     delivery::{Deliveries, Found, Receipt, Sent, State},
-    store::Store,
+    store::{RowError, Store},
 };
 use psys_ledger_pg::{
-    PostgresSeat,
+    LedgerAttempts, PostgresSeat,
     backend::{PgStore, Subject, TxStore},
 };
+use psys_outlets::BoxFuture;
 use psys_storage::{
     large_files::LargeFiles,
-    recovery::{Backups, Ledger, Plan},
+    recovery::{Backups, Ledger, Plan, Stage},
 };
 use psys_types::{At, SourceRef};
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio_postgres::{Client, Config, NoTls};
 
 async fn connect(config: &Config) -> Client {
@@ -49,8 +54,8 @@ impl Lab {
     }
 }
 
-fn refused(result: Result<PgStore, Error>) -> bool {
-    matches!(result, Err(Error::Unsure(text)) if text.contains("PgStore::grant"))
+fn refused(result: Result<PgStore, RowError>) -> bool {
+    matches!(result, Err(RowError::Unsure(text)) if text.contains("PgStore::grant"))
 }
 
 #[tokio::test]
@@ -59,11 +64,14 @@ async fn a_login_without_rights_on_the_schema_uses_the_store_it_was_granted() {
     let lab = Lab::new().await;
     let (role, app) = lab.login("app").await;
     assert!(
-        refused(PgStore::open(app.clone(), "one").await),
+        refused(PgStore::open(app.clone(), "one", &Restored).await),
         "no tables"
     );
     PgStore::migrate(lab.config.clone()).await.unwrap();
-    assert!(refused(PgStore::open(app.clone(), "one").await), "no grant");
+    assert!(
+        refused(PgStore::open(app.clone(), "one", &Restored).await),
+        "no grant"
+    );
     for (store, login) in [
         ("one", "postgres"),
         ("one", "nobody at all"),
@@ -79,10 +87,10 @@ async fn a_login_without_rights_on_the_schema_uses_the_store_it_was_granted() {
             .unwrap();
     }
     assert!(
-        refused(PgStore::open(app.clone(), "two").await),
+        refused(PgStore::open(app.clone(), "two", &Restored).await),
         "another store"
     );
-    let store = PgStore::open(app.clone(), "one").await.unwrap();
+    let store = PgStore::open(app.clone(), "one", &Restored).await.unwrap();
     let ledger = Deliveries::new(&store);
     ledger.enqueue("first", &message("1"), NOW).await.unwrap();
     let attempt = ledger.claim("first", NOW).await.unwrap();
@@ -152,7 +160,7 @@ async fn stores_that_share_a_transaction_take_turns() {
             two.commit(vec![change("nothing", 7, Some("2"))]),
             two.commit(vec![change(&key, 0, Some("2"))]),
         );
-        assert_eq!((a, refused, b), (Ok(()), Err(Error::Conflict), Ok(())));
+        assert_eq!((a, refused, b), (Ok(()), Err(RowError::Conflict), Ok(())));
         let (a, b, all) = tokio::join!(one.get(&key), two.get(&key), one.scan("a/"));
         assert_eq!(a.unwrap().unwrap().body, "1", "round {round}");
         assert_eq!(b.unwrap().unwrap().body, "2", "round {round}");
@@ -178,8 +186,8 @@ async fn no_login_reads_or_changes_the_store_of_another() {
     PgStore::grant(owning.clone(), "theirs", &theirs)
         .await
         .unwrap();
-    let mine = PgStore::open(our.clone(), "ours").await.unwrap();
-    let other = PgStore::open(their, "theirs").await.unwrap();
+    let mine = PgStore::open(our.clone(), "ours", &Restored).await.unwrap();
+    let other = PgStore::open(their, "theirs", &Restored).await.unwrap();
     for (store, text) in [(&mine, "mine"), (&other, "secret")] {
         store
             .commit(vec![change("a", 0, Some(text))])
@@ -216,7 +224,7 @@ async fn no_login_reads_or_changes_the_store_of_another() {
     // The policies bind the owner as well, until it names a store.
     let db = connect(&owning).await;
     assert_eq!(count(&db, "SELECT FROM psyche_backend.rows").await, 0);
-    let owners = PgStore::open(owning, "ours").await.unwrap();
+    let owners = PgStore::open(owning, "ours", &Restored).await.unwrap();
     assert_eq!(owners.scan("").await.unwrap().len(), 1);
     assert_eq!(other.get("a").await.unwrap().unwrap().body, "secret");
     drop((mine, other, owners, db));
@@ -326,7 +334,7 @@ async fn fill(store: &Arc<PgStore>, id: &str, act: u64) {
         .unwrap();
 }
 
-async fn tie(store: &PgStore, id: &str, act: u64, seat: i64, source: &str) -> Result<(), Error> {
+async fn tie(store: &PgStore, id: &str, act: u64, seat: i64, source: &str) -> Result<(), RowError> {
     let card = question(act).card_id();
     let deliveries = ["open", "done", "flying"].map(|kind| format!("{id}-{kind}"));
     for delivery in &deliveries {
@@ -374,7 +382,7 @@ async fn a_withdrawal_removes_every_record_made_from_the_source() {
     PgStore::grant(lab.config.clone(), "one", &role)
         .await
         .unwrap();
-    let store = Arc::new(PgStore::open(app, "one").await.unwrap());
+    let store = Arc::new(PgStore::open(app, "one", &Restored).await.unwrap());
     let seat = PostgresSeat::open(lab.config.clone(), "main")
         .await
         .unwrap();
@@ -386,7 +394,7 @@ async fn a_withdrawal_removes_every_record_made_from_the_source() {
     let unknown = store
         .made_from(Subject::Delivery("x"), number, "never registered")
         .await;
-    assert!(matches!(unknown, Err(Error::Invalid(_))));
+    assert!(matches!(unknown, Err(RowError::Invalid(_))));
     // Tied before the records are made, as the contract asks.
     tie(&store, "direct", 1, number, "letter").await.unwrap();
     tie(&store, "derived", 2, number, &summary).await.unwrap();
@@ -525,8 +533,14 @@ async fn a_backup_brings_the_records_back_without_doing_anything_twice() {
     let manifest = std::fs::read_to_string(folder.join("without/manifest")).unwrap();
     assert!(!manifest.contains("psyche_backend"));
 
-    let store = Arc::new(PgStore::open(source_db.clone(), "one").await.unwrap());
-    let other = PgStore::open(source_db.clone(), "two").await.unwrap();
+    let store = Arc::new(
+        PgStore::open(source_db.clone(), "one", &Restored)
+            .await
+            .unwrap(),
+    );
+    let other = PgStore::open(source_db.clone(), "two", &Restored)
+        .await
+        .unwrap();
     other.commit(vec![change("a", 0, Some("1"))]).await.unwrap();
     seat.register_source(&source("letter")).await.unwrap();
     tie(&store, "direct", 1, number, "letter").await.unwrap();
@@ -592,8 +606,8 @@ async fn a_backup_brings_the_records_back_without_doing_anything_twice() {
 
     // Two programs open the store at the same moment.
     let (store, second) = tokio::join!(
-        PgStore::open(target_db.clone(), "one"),
-        PgStore::open(target_db.clone(), "one"),
+        PgStore::open(target_db.clone(), "one", &Restored),
+        PgStore::open(target_db.clone(), "one", &Restored),
     );
     let (store, _second) = (Arc::new(store.unwrap()), second.unwrap());
     let ledger = Deliveries::new(store.as_ref());
@@ -601,7 +615,7 @@ async fn a_backup_brings_the_records_back_without_doing_anything_twice() {
     let ids: Vec<_> = open.iter().map(|d| d.id.as_str()).collect();
     assert_eq!(ids, ["free-flying", "free-open", "later"]);
     for delivery in &open {
-        assert!(matches!(delivery.state, State::Unknown { .. }));
+        assert!(matches!(delivery.state, State::Uncertain { .. }));
         let claim = ledger.claim(&delivery.id, At(u64::MAX)).await;
         assert_eq!(claim, Err(Error::CheckFirst), "{}", delivery.id);
     }
@@ -620,9 +634,10 @@ async fn a_backup_brings_the_records_back_without_doing_anything_twice() {
     assert!(clock.next_wake().await.unwrap().unwrap() > now);
     // A yes counts for what the person knew then. A no stays.
     let relay = relay(&store);
-    for act in [2, 3] {
-        assert_eq!(relay.card(&question(act).card_id()).await.unwrap(), None);
-    }
+    // An open question comes back open.
+    let asked = relay.card(&question(2).card_id()).await.unwrap().unwrap();
+    assert_eq!(asked.ending, None);
+    assert_eq!(relay.card(&question(3).card_id()).await.unwrap(), None);
     let denied = relay.card(&question(4).card_id()).await.unwrap().unwrap();
     assert_eq!(denied.ending, Some(Ending::Denied));
     relay.ask(&question(3), NOW).await.unwrap();
@@ -630,12 +645,16 @@ async fn a_backup_brings_the_records_back_without_doing_anything_twice() {
     let words = message("private words");
     let again = ledger.enqueue("direct-open", &words, NOW).await;
     assert!(matches!(again, Err(Error::Invalid(_))));
-    let other = PgStore::open(target_db.clone(), "two").await.unwrap();
+    let other = PgStore::open(target_db.clone(), "two", &Restored)
+        .await
+        .unwrap();
     assert_eq!(other.scan("").await.unwrap().len(), 1);
     // Settled once. A later opening leaves what is under way alone.
-    let reopened = PgStore::open(target_db.clone(), "one").await.unwrap();
+    let reopened = PgStore::open(target_db.clone(), "one", &Restored)
+        .await
+        .unwrap();
     let flying = Deliveries::new(&reopened).get("free-open").await.unwrap();
-    assert_eq!(flying.unwrap().state, State::InFlight);
+    assert_eq!(flying.unwrap().state, State::Dispatching);
 
     // A backup without the records still restores, and never next to others.
     let mut full = connect(&target_db).await;
@@ -659,18 +678,152 @@ async fn a_backup_brings_the_records_back_without_doing_anything_twice() {
     let mut fourth_db = fourth.config.clone();
     fourth_db.user(&owner);
     restored(&fourth_db, folder, &plan, &log, "after").await;
-    let store = PgStore::open(fourth_db, "one").await.unwrap();
+    let store = PgStore::open(fourth_db, "one", &Restored).await.unwrap();
     let ledger = Deliveries::new(&store);
     assert!(ledger.get("free-open").await.unwrap().is_some());
     let again = ledger.enqueue("direct-open", &words, NOW).await;
     assert!(matches!(again, Err(Error::Invalid(_))));
     // New links to a withdrawn source are refused again, too.
     let tied = store.made_from(Subject::Delivery("new"), number, "letter");
-    assert!(matches!(tied.await, Err(Error::Invalid(_))));
+    assert!(matches!(tied.await, Err(RowError::Invalid(_))));
     drop(store);
     fourth.close().await;
     drop((seat, full, db, other, reopened));
     third.close().await;
     target.close().await;
     lab.end(&[&owner]).await;
+}
+
+/// A messenger that cannot say what it has, as most of them.
+#[derive(Default)]
+struct Post {
+    arrived: Mutex<Vec<String>>,
+    cut: Mutex<bool>,
+}
+
+impl Sends for Post {
+    fn name(&self) -> &str {
+        "post"
+    }
+    fn send<'a>(&'a self, id: &'a str, _: &'a Outbound) -> BoxFuture<'a, Sent> {
+        Box::pin(async move {
+            self.arrived.lock().unwrap().push(id.into());
+            if *self.cut.lock().unwrap() {
+                let reason = "no answer".into();
+                return Sent::Unknown { reason };
+            }
+            Sent::Delivered(receipt(id))
+        })
+    }
+    fn look_up<'a>(&'a self, _: &'a str, _: &'a Outbound) -> BoxFuture<'a, Found> {
+        Box::pin(async { Found::Unknown })
+    }
+}
+
+fn receipt(id: &str) -> Receipt {
+    Receipt {
+        message: format!("post-{id}"),
+        at_ms: 7,
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn a_restore_takes_back_the_records_and_not_what_was_sent() {
+    let (lab, target) = (Lab::new().await, Lab::new().await);
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    let log = Ledger::create(folder).unwrap();
+    let plan = Plan::new(&[]).unwrap();
+    let files = LargeFiles::built_in(folder.join("files"));
+    drop(
+        PostgresSeat::open(lab.config.clone(), "main")
+            .await
+            .unwrap(),
+    );
+    let mut db = connect(&lab.config).await;
+    log.enroll(&mut db).await.unwrap();
+    let open = async |config: &Config| {
+        let ledger = log.clone();
+        let store = PgStore::open_with_ledger(config.clone(), "one", &Restored, ledger).await;
+        Arc::new(store.unwrap())
+    };
+    let post = Arc::new(Post::default());
+    let mut channels = Channels::default();
+    channels.add_sender(post.clone()).unwrap();
+
+    let store = open(&lab.config).await;
+    let ledger = Deliveries::new(store.as_ref());
+    for id in ["morning", "lost", "never"] {
+        ledger.enqueue(id, &message(id), NOW).await.unwrap();
+    }
+    let asking = relay(&store);
+    let card = asking.ask(&question(1), NOW).await.unwrap();
+    let set = folder.join("set");
+    plan.capture(&mut db, &files, &set, &log).await.unwrap();
+
+    // All of this happens after the backup.
+    channels.deliver(&*store, "morning", NOW).await.unwrap();
+    *post.cut.lock().unwrap() = true;
+    channels.deliver(&*store, "lost", NOW).await.unwrap();
+    *post.cut.lock().unwrap() = false;
+    let yes = Vote::new(&card, true, "phone", "ann").signed(&KEY);
+    asking.decide(&yes, NOW).await.unwrap();
+    ledger.enqueue("mail", &message("4"), NOW).await.unwrap();
+    channels.deliver(&*store, "mail", NOW).await.unwrap();
+    // The program ends right before the messenger gets this one.
+    ledger.enqueue("stopped", &message("5"), NOW).await.unwrap();
+    ledger.claim("stopped", NOW).await.unwrap();
+    assert_eq!(*post.arrived.lock().unwrap(), ["morning", "lost", "mail"]);
+    drop((asking, store));
+
+    PostgresSeat::prepare(target.config.clone()).await.unwrap();
+    let mut restored = connect(&target.config).await;
+    let review = plan
+        .restore(&mut restored, &set, &folder.join("restored"), &log)
+        .await
+        .unwrap();
+    let store = open(&target.config).await;
+    let ledger = Deliveries::new(store.as_ref());
+    let state = async |id: &str| ledger.get(id).await.unwrap().unwrap().state;
+    // The words and the card are those of the backup. What was sent is not.
+    let lost = ledger.get("lost").await.unwrap().unwrap();
+    assert_eq!(lost.message, Some(message("lost")));
+    assert!(matches!(lost.state, State::Uncertain { .. }));
+    assert_eq!(state("morning").await, State::Delivered(receipt("morning")));
+    assert!(matches!(state("never").await, State::Uncertain { .. }));
+
+    // The card is open again, and another yes asks for the same mail.
+    let asking = relay(&store);
+    let card = asking.card(&card.id).await.unwrap().unwrap();
+    assert_eq!(card.ending, None);
+    let yes = Vote::new(&card, true, "phone", "ann").signed(&KEY);
+    asking.decide(&yes, NOW).await.unwrap();
+    for id in ["mail", "stopped", "fresh"] {
+        ledger.enqueue(id, &message("4"), NOW).await.unwrap();
+    }
+    // Until the person has reviewed the restore nothing new goes out either.
+    let held = channels.deliver(&*store, "fresh", NOW).await;
+    assert!(matches!(held, Err(Error::Ledger(_))), "{held:?}");
+    log.confirm(review).unwrap();
+    for id in ["morning", "lost", "never", "mail", "stopped", "fresh"] {
+        channels.deliver(&*store, id, NOW).await.unwrap();
+    }
+    assert_eq!(state("mail").await, State::Delivered(receipt("mail")));
+    assert!(matches!(state("stopped").await, State::Uncertain { .. }));
+    let arrived = || post.arrived.lock().unwrap().join(" ");
+    assert_eq!(arrived(), "morning lost mail fresh");
+
+    // Only a person's word sends one again, as an attempt of its own.
+    ledger.accept_duplicate("lost", NOW).await.unwrap();
+    channels.deliver(&*store, "lost", NOW).await.unwrap();
+    assert_eq!(arrived(), "morning lost mail fresh lost");
+    let key = LedgerAttempts::new(log.clone(), "one").key("lost");
+    let attempts = log.attempts(&key).unwrap();
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(attempts[&1], Stage::Uncertain);
+    assert!(matches!(attempts[&2], Stage::Delivered(_)));
+    drop((asking, store, db, restored));
+    target.close().await;
+    lab.close().await;
 }

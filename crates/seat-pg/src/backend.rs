@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The records of [`psys_backend`] in PostgreSQL, next to the product's own.
+//! The rows of the clock, deliveries and approvals ([`psys_outlets::rows`]) in PostgreSQL, next to the product's own.
 //!
 //! - [`PgStore`] has a connection of its own. Every commit is on disk when it
 //!   returns, so deliveries can be sent through it.
@@ -16,16 +16,18 @@
 //! [`PgStore::made_from`] ties a record to its source, and the withdrawal of the
 //! source removes it. A backup holds the records. The first opening after a restore
 //! makes sure that nothing in them happens for a second time.
-use super::{Session, begin, bits, connect, number};
-use psys_backend::{
-    Error,
-    approval::{Card, Ending},
-    clock::{Clock, Standing},
-    delivery::{Deliveries, State},
-    store::{Change, Row, Store},
+use crate::LedgerAttempts;
+pub use psys_outlets::rows::Subject;
+use psys_outlets::{
+    BoxFuture,
+    delivery::Attempts,
+    rows::{Change, Row, RowError as Error, RowStore as Store, Settle},
 };
-use psys_outlets::BoxFuture;
-use psys_storage::schema;
+use psys_storage::{
+    pg::{Session, Unavailable, begin, bits, connect, number},
+    recovery::Ledger,
+    schema,
+};
 use psys_types::At;
 use std::{
     collections::{BTreeSet, HashMap},
@@ -46,11 +48,11 @@ fn failed(error: tokio_postgres::Error) -> Error {
             Error::Invalid("the source of this record is withdrawn or unknown")
         }
         // The driver's text can quote a record.
-        _ => Error::Unsure(super::db(error).0),
+        _ => unsure(error.into()),
     }
 }
 
-fn unsure(error: psys_types::Unsure) -> Error {
+fn unsure(error: Unavailable) -> Error {
     Error::Unsure(error.0)
 }
 
@@ -90,33 +92,6 @@ fn nameless(name: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// What a record is about, by the ID that the product gave it. It stands for every
-/// row that the backend parts keep under this ID, also those still to come.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Subject<'a> {
-    /// A schedule with its fires.
-    Schedule(&'a str),
-    /// A delivery with its notice.
-    Delivery(&'a str),
-    /// A question, by [`Question::card_id`](psys_backend::approval::Question::card_id).
-    Approval(&'a str),
-    /// A message that waits for the product. That it was seen stays recorded, so
-    /// the provider cannot bring it back.
-    Message { channel: &'a str, id: &'a str },
-}
-
-impl Subject<'_> {
-    // As `psyche_backend.subject` makes it from a key.
-    fn name(self) -> String {
-        match self {
-            Self::Schedule(id) => format!("clock/{id}"),
-            Self::Delivery(id) => format!("delivery/{id}"),
-            Self::Approval(id) => format!("approval/{id}"),
-            Self::Message { channel, id } => format!("channel/{channel}/{id}"),
-        }
-    }
-}
-
 async fn link(
     tx: &Transaction<'_>,
     name: &str,
@@ -124,7 +99,7 @@ async fn link(
     seat: i64,
     source: &str,
 ) -> Result<(), Error> {
-    let subject = subject.name();
+    let subject = subject.to_string();
     if unknown(&subject) || unknown(source) {
         return Err(Error::Invalid("an ID holds no zero character"));
     }
@@ -248,6 +223,7 @@ async fn save(tx: &Transaction<'_>, name: &str, changes: &[Change]) -> Result<()
 pub struct PgStore {
     config: Config,
     name: String,
+    attempts: Option<LedgerAttempts>,
     session: Mutex<Option<Session>>,
 }
 
@@ -285,15 +261,39 @@ impl PgStore {
     /// those of another in the same database. Missing or older tables are brought
     /// up to this version if the login owns them.
     ///
-    /// The first opening after a restore settles what the backup left open. What was
-    /// still to be sent may have gone out since, so it becomes [`State::Unknown`].
-    /// Schedules go on with their next slot, and a permission has to be asked for
-    /// again.
+    /// The first opening after a restore lets `restored` settle what the backup left
+    /// open, in one transaction. For the parts of `psys-backend` pass its `Restored`.
     ///
     /// # Errors
     /// Fails if PostgreSQL cannot be reached, a newer version made the tables, or
     /// this login was not granted the store.
-    pub async fn open(config: Config, name: &str) -> Result<Self, Error> {
+    pub async fn open(config: Config, name: &str, restored: &dyn Settle) -> Result<Self, Error> {
+        Self::open_as(config, name, restored, None).await
+    }
+
+    /// As [`Self::open`], and keep every attempt of a delivery in the recovery ledger
+    /// too, which a restore leaves as it is. What went out after a backup is then
+    /// known once that backup is restored, and never goes out again. Every program
+    /// that sends from this store has to open it like this.
+    ///
+    /// # Errors
+    /// As there.
+    pub async fn open_with_ledger(
+        config: Config,
+        name: &str,
+        restored: &dyn Settle,
+        ledger: Ledger,
+    ) -> Result<Self, Error> {
+        let attempts = LedgerAttempts::new(ledger, name);
+        Self::open_as(config, name, restored, Some(attempts)).await
+    }
+
+    async fn open_as(
+        config: Config,
+        name: &str,
+        restored: &dyn Settle,
+        attempts: Option<LedgerAttempts>,
+    ) -> Result<Self, Error> {
         nameless(name)?;
         let mut session = open_session(&config, name).await?;
         if !schema::backend_ready(&session).await.map_err(refused)? {
@@ -308,11 +308,12 @@ impl PgStore {
             return Err(no_right());
         }
         let tx = begin(&mut session.client).await.map_err(unsure)?;
-        settle_restored(&tx, name).await?;
+        settle_restored(&tx, name, restored, attempts.as_ref()).await?;
         tx.commit().await.map_err(failed)?;
         Ok(Self {
             config,
             name: name.into(),
+            attempts,
             session: Mutex::new(Some(session)),
         })
     }
@@ -320,7 +321,10 @@ impl PgStore {
     /// The same rows inside a transaction the product has open on this database.
     #[must_use]
     pub fn within<'a>(&'a self, tx: &'a Transaction<'a>) -> TxStore<'a> {
-        TxStore::new(tx, &self.name)
+        TxStore {
+            attempts: self.attempts.as_ref(),
+            ..TxStore::new(tx, &self.name)
+        }
     }
 
     /// Tie a record to the source that it was made from, in the seat with the number
@@ -401,52 +405,31 @@ impl Store for Settling<'_> {
     fn durable(&self) -> bool {
         true
     }
+    fn attempts(&self) -> Option<&dyn Attempts> {
+        self.0.attempts()
+    }
 }
 
-/// A backup is older than what the product did after it. Whoever takes the mark
-/// does this once, and another program that opens the store waits for it.
-async fn settle_restored(tx: &Transaction<'_>, name: &str) -> Result<(), Error> {
+/// Whoever takes the mark settles the store once, and another program that opens it
+/// waits for that.
+async fn settle_restored(
+    tx: &Transaction<'_>,
+    name: &str,
+    restored: &dyn Settle,
+    attempts: Option<&LedgerAttempts>,
+) -> Result<(), Error> {
     let sql = "DELETE FROM psyche_backend.restored WHERE store=$1";
     if tx.execute(sql, &[&name]).await.map_err(failed)? == 0 {
         return Ok(());
     }
-    let store = Settling(TxStore::new(tx, name));
     let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
     let ms = since.map_or(0, |time| time.as_millis());
     let now = At(u64::try_from(ms).unwrap_or(u64::MAX));
-    // There may have been one more attempt, whose result nobody knows.
-    let ledger = Deliveries::new(&store);
-    for delivery in ledger.open().await? {
-        match delivery.state {
-            State::Pending => drop(ledger.claim(&delivery.id, now).await?),
-            State::Failed {
-                retry_ms: Some(at), ..
-            } => drop(ledger.claim(&delivery.id, At(at.max(now.0))).await?),
-            _ => {}
-        }
-    }
-    ledger.recover(now).await?;
-    let clock = Clock::new(&store);
-    for schedule in clock.schedules().await? {
-        if schedule.standing == Standing::Active {
-            clock.pause(&schedule.id).await?;
-            clock.resume(&schedule.id, now).await?;
-        }
-    }
-    let mut changes = Vec::new();
-    for (key, row) in store.scan("approval/").await? {
-        // An open question has a second row without a card.
-        let over = serde_json::from_str::<Card>(&row.body)
-            .is_ok_and(|card| !matches!(card.ending, None | Some(Ending::Allowed)));
-        if !over {
-            changes.push(Change {
-                key,
-                expect: row.version,
-                body: None,
-            });
-        }
-    }
-    store.commit(changes).await
+    let store = TxStore {
+        attempts,
+        ..TxStore::new(tx, name)
+    };
+    restored.settle(&Settling(store), now).await
 }
 
 impl Store for PgStore {
@@ -472,6 +455,10 @@ impl Store for PgStore {
     fn durable(&self) -> bool {
         true
     }
+
+    fn attempts(&self) -> Option<&dyn Attempts> {
+        self.attempts.as_ref().map(|log| log as &dyn Attempts)
+    }
 }
 
 /// The rows of a [`PgStore`] inside the product's open transaction. Use the
@@ -488,6 +475,7 @@ pub struct TxStore<'a> {
     tx: &'a Transaction<'a>,
     turn: Arc<Mutex<()>>,
     name: &'a str,
+    attempts: Option<&'a LedgerAttempts>,
 }
 
 /// The chosen store and the savepoint belong to the transaction, so its stores
@@ -514,6 +502,7 @@ impl<'a> TxStore<'a> {
             tx,
             turn: turn(tx),
             name,
+            attempts: None,
         }
     }
 
@@ -573,6 +562,10 @@ impl Store for TxStore<'_> {
 
     fn durable(&self) -> bool {
         false
+    }
+
+    fn attempts(&self) -> Option<&dyn Attempts> {
+        self.attempts.map(|log| log as &dyn Attempts)
     }
 }
 

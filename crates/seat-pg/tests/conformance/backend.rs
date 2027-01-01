@@ -3,10 +3,10 @@
 //! of the product.
 use crate::common::{client, config, name};
 use psys_backend::{
-    Error,
+    Error, Restored,
     channel::{Outbound, Place},
     delivery::{Deliveries, Receipt, Sent, State},
-    store::{Change, FileStore, Row, Store},
+    store::{Change, FileStore, Row, RowError, Store},
 };
 use psys_ledger_pg::backend::{PgStore, TxStore};
 use psys_outlets::projection_test::oracle::Random;
@@ -46,7 +46,9 @@ impl Lab {
         db
     }
     pub async fn store(&self, name: &str) -> PgStore {
-        PgStore::open(self.config.clone(), name).await.unwrap()
+        PgStore::open(self.config.clone(), name, &Restored)
+            .await
+            .unwrap()
     }
     pub async fn close(self) -> Client {
         let sql = format!("DROP DATABASE {} WITH (FORCE)", self.database);
@@ -73,12 +75,12 @@ pub fn change(key: &str, expect: u64, body: Option<&str>) -> Change {
 }
 
 /// What the contract of [`Store`] says, on a map.
-fn plain(rows: &mut BTreeMap<String, Row>, changes: &[Change]) -> Result<(), Error> {
+fn plain(rows: &mut BTreeMap<String, Row>, changes: &[Change]) -> Result<(), RowError> {
     let mut seen = BTreeSet::new();
     for change in changes {
         let now = rows.get(&change.key).map_or(0, |row| row.version);
         if now != change.expect || !seen.insert(&change.key) {
-            return Err(Error::Conflict);
+            return Err(RowError::Conflict);
         }
     }
     for change in changes {
@@ -202,7 +204,7 @@ async fn every_store_keeps_the_same_contract() {
     let zero = change("a\0", 0, Some("x"));
     assert!(matches!(
         store.commit(vec![zero]).await,
-        Err(Error::Invalid(_))
+        Err(RowError::Invalid(_))
     ));
     assert_eq!(store.get("a\0").await.unwrap(), None);
     lab.close().await;
@@ -253,7 +255,7 @@ async fn a_delivery_stands_exactly_if_the_products_row_does() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(still.state, State::Pending);
+    assert_eq!(still.state, State::Planned);
     tx.commit().await.unwrap();
     let ledger = Deliveries::new(&store);
     assert_eq!(ledger.claim("goal-7", NOW).await, Err(Error::Finished));
@@ -296,7 +298,7 @@ async fn programs_that_share_a_store_send_once_and_never_after_a_cancel() {
                             };
                             let sent = Sent::Delivered(receipt);
                             let done = ledger.settle(&id, attempt.number, sent, NOW).await;
-                            assert!(matches!(done.unwrap().state, State::Confirmed(_)));
+                            assert!(matches!(done.unwrap().state, State::Delivered(_)));
                             (1, 0)
                         }
                         Err(Error::InFlight | Error::Finished) => (0, 0),
@@ -337,7 +339,11 @@ async fn a_lost_connection_is_replaced_and_a_newer_schema_refused() {
     db.batch_execute("INSERT INTO psyche_backend.migrations VALUES (3)")
         .await
         .unwrap();
-    assert!(PgStore::open(lab.config.clone(), "one").await.is_err());
+    assert!(
+        PgStore::open(lab.config.clone(), "one", &Restored)
+            .await
+            .is_err()
+    );
     drop(db);
     lab.close().await;
 }
@@ -358,7 +364,7 @@ async fn overlapping_changes_in_one_transaction_take_back_only_themselves() {
             within.commit(vec![change(&other, 0, Some("1"))]),
         );
         assert_eq!(saved, Ok(()));
-        assert_eq!(refused, Err(Error::Conflict));
+        assert_eq!(refused, Err(RowError::Conflict));
         assert_eq!(also, Ok(()));
     }
     tx.commit().await.unwrap();
@@ -382,7 +388,7 @@ async fn a_row_that_has_to_be_absent_stays_absent_until_the_commit() {
         tokio::time::sleep(Duration::from_millis(100)).await;
         tx.commit().await.unwrap();
     });
-    assert_eq!(late, Err(Error::Conflict));
+    assert_eq!(late, Err(RowError::Conflict));
     assert_eq!(store.get("a").await.unwrap(), None);
     assert!(store.get("b").await.unwrap().is_some());
     drop((store, db));

@@ -6,7 +6,7 @@ use psys_backend::{
     channel::{self, Author, Batch, Channels, Inbound, Outbound, Place, Receives, Sends},
     clock::{Clock, Misfire, Plan, When},
     delivery::{Deliveries, Found, Receipt, Sent, State},
-    store::{Change, FileStore, Row, Store},
+    store::{Change, FileStore, Row, RowError, Store},
 };
 use psys_outlets::BoxFuture;
 use psys_types::At;
@@ -52,21 +52,21 @@ struct Disk {
 }
 
 impl Store for Disk {
-    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Row>, Error>> {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Row>, RowError>> {
         Box::pin(async move { Ok(self.rows.lock().unwrap().get(key).cloned()) })
     }
-    fn scan<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<(String, Row)>, Error>> {
+    fn scan<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<(String, Row)>, RowError>> {
         Box::pin(async move {
             let rows = self.rows.lock().unwrap();
             let found = rows.iter().filter(|(key, _)| key.starts_with(prefix));
             Ok(found.map(|(key, row)| (key.clone(), row.clone())).collect())
         })
     }
-    fn commit(&self, changes: Vec<Change>) -> BoxFuture<'_, Result<(), Error>> {
+    fn commit(&self, changes: Vec<Change>) -> BoxFuture<'_, Result<(), RowError>> {
         Box::pin(async move {
             let mut rows = self.rows.lock().unwrap();
             if conflict(&rows, &changes) {
-                return Err(Error::Conflict);
+                return Err(RowError::Conflict);
             }
             let mut fault = self.fault.lock().unwrap();
             let (now, saved) = match fault.take() {
@@ -80,7 +80,7 @@ impl Store for Disk {
                 apply(&mut rows, changes);
             }
             if now {
-                return Err(Error::Unsure("no answer".into()));
+                return Err(RowError::Unsure("no answer".into()));
             }
             Ok(())
         })
@@ -285,7 +285,7 @@ proptest! {
                 let arrived = post.arrived.lock().unwrap().get(*id).copied().unwrap_or(0);
                 prop_assert!(arrived <= 1 + accepted, "{id} arrived {arrived} times");
                 let state = run(ledger.get(id)).unwrap().map(|delivery| delivery.state);
-                if matches!(state, Some(State::Confirmed(_))) {
+                if matches!(state, Some(State::Delivered(_))) {
                     prop_assert!(arrived >= 1, "confirmed without arriving");
                 }
             }
@@ -471,7 +471,7 @@ proptest! {
                         .collect();
                     let result = run(store.as_ref().unwrap().commit(changes.clone()));
                     if conflict(&model, &changes) {
-                        prop_assert_eq!(result, Err(Error::Conflict));
+                        prop_assert_eq!(result, Err(RowError::Conflict));
                     } else {
                         prop_assert_eq!(result, Ok(()));
                         apply(&mut model, changes);

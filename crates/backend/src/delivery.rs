@@ -18,11 +18,18 @@
 //!   together with a notice in [`Deliveries::notices`]. Write the notice's key into
 //!   the journal under a unique key, and only then call [`Deliveries::noted`].
 //!   After a crash the same notice comes again, and the unique key drops it.
-use crate::{
-    Error, again,
-    channel::{Outbound, sha256},
-    named,
-    store::{Change, Store, list, read},
+//!
+//! # After a restored backup
+//!
+//! The rows are then older than what was sent. A store that has an
+//! [attempt ledger](psys_outlets::delivery::Attempts) keeps each attempt there
+//! too, before it goes out. Before a delivery is sent its row is brought up to that
+//! ledger, which no restore takes back.
+use crate::{Error, channel::Outbound};
+use psys_outlets::{
+    commit::Unsure,
+    delivery::{Attempts, Stage, Standing},
+    rows::{Change, RowError, RowStore as Store, again, list, named, read, sha256},
 };
 use psys_types::At;
 use serde::{Deserialize, Serialize};
@@ -38,6 +45,16 @@ pub struct Receipt {
     /// The provider's ID of the message.
     pub message: String,
     pub at_ms: u64,
+}
+
+impl Receipt {
+    /// From the ledger of attempts.
+    fn proved(proof: String, now: At) -> Self {
+        serde_json::from_str(&proof).unwrap_or(Self {
+            message: proof,
+            at_ms: now.0,
+        })
+    }
 }
 
 /// The result of one attempt.
@@ -68,45 +85,56 @@ pub enum Found {
     Unknown,
 }
 
+/// `Planned`, `Dispatching`, `Uncertain`, `Delivered` and `Failed` are the states
+/// of sending. The other two end a delivery that is not to be sent any more.
+// The stored names are older than these and stay.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
-    Pending,
-    InFlight,
-    Confirmed(Receipt),
+    #[serde(rename = "pending")]
+    Planned,
+    #[serde(rename = "in_flight")]
+    Dispatching,
+    #[serde(rename = "confirmed")]
+    Delivered(Receipt),
     /// `retry_ms` says from when it may be tried again. `None` is final.
     Failed {
         reason: String,
         retry_ms: Option<u64>,
     },
-    Unknown {
-        reason: String,
-    },
+    /// It may have arrived. Nothing sends it again before someone has looked.
+    #[serde(rename = "unknown")]
+    Uncertain { reason: String },
     /// Withdrawn before it was sent, or before it was sent again.
     Cancelled,
     /// The messenger or the product holds other content than was recorded.
-    Altered {
-        reason: String,
-    },
+    Altered { reason: String },
 }
 
 impl State {
     /// How a delivery that is over ended, with the word for its notice.
     fn end(&self) -> Option<(&'static str, Result<Receipt, String>)> {
         match self {
-            Self::Confirmed(receipt) => Some(("confirmed", Ok(receipt.clone()))),
+            Self::Delivered(receipt) => Some(("confirmed", Ok(receipt.clone()))),
             Self::Failed {
                 reason,
                 retry_ms: None,
             } => Some(("failed", Err(reason.clone()))),
             Self::Cancelled => Some(("cancelled", Err("cancelled".into()))),
             Self::Altered { reason } => Some(("altered", Err(reason.clone()))),
-            Self::Pending | Self::InFlight | Self::Failed { .. } | Self::Unknown { .. } => None,
+            Self::Planned | Self::Dispatching | Self::Failed { .. } | Self::Uncertain { .. } => {
+                None
+            }
         }
     }
 
     fn open(&self) -> bool {
         self.end().is_none()
+    }
+
+    /// Ended without a proof that it arrived. One that comes late still counts.
+    fn unproved_end(&self) -> bool {
+        !self.open() && !matches!(self, Self::Delivered(_) | Self::Altered { .. })
     }
 }
 
@@ -147,6 +175,10 @@ fn digest(message: &Outbound) -> Result<String, Error> {
     Ok(sha256(&text))
 }
 
+fn unrecorded(error: Unsure) -> Error {
+    Error::Ledger(error.0)
+}
+
 #[derive(Clone, Copy)]
 pub struct Deliveries<'a> {
     store: &'a dyn Store,
@@ -180,7 +212,7 @@ impl<'a> Deliveries<'a> {
                 id: id.into(),
                 digest: digest.clone(),
                 message: Some(message.clone()),
-                state: State::Pending,
+                state: State::Planned,
                 attempts: 0,
                 changed_ms: now.0,
             };
@@ -191,7 +223,7 @@ impl<'a> Deliveries<'a> {
             self.store.commit(changes).await?;
             Ok(delivery)
         };
-        again!(once())
+        again!(Error, once())
     }
 
     /// # Errors
@@ -199,6 +231,25 @@ impl<'a> Deliveries<'a> {
     pub async fn get(&self, id: &str) -> Result<Option<Delivery>, Error> {
         let found = read(self.store, &format!("{ITEMS}{id}")).await?;
         Ok(found.map(|(_, delivery)| delivery))
+    }
+
+    /// The receipt under this ID, also if only the ledger of attempts has it. Nothing
+    /// has to be recorded under the ID here.
+    ///
+    /// # Errors
+    /// Fails if the store or the ledger cannot be read.
+    pub async fn arrived(&self, id: &str, now: At) -> Result<Option<Receipt>, Error> {
+        if let Some(State::Delivered(receipt)) = self.get(id).await?.map(|own| own.state) {
+            return Ok(Some(receipt));
+        }
+        let Some(ledger) = self.store.attempts() else {
+            return Ok(None);
+        };
+        let standing = ledger.standing(id).await.map_err(unrecorded)?;
+        Ok(match standing.map(|last| last.stage) {
+            Some(Stage::Delivered(proof)) => Some(Receipt::proved(proof, now)),
+            _ => None,
+        })
     }
 
     /// Every delivery that has not ended, by ID.
@@ -231,58 +282,130 @@ impl<'a> Deliveries<'a> {
                 return Ok(delivery);
             };
             let was_open = delivery.state.open();
-            if state == State::InFlight {
+            if state == State::Dispatching {
                 delivery.attempts += 1;
             }
             delivery.state = state;
-            delivery.changed_ms = now.0;
-            let mut changes = Vec::new();
-            if let Some((ended, end)) = delivery.state.end() {
-                delivery.message = None;
-                if was_open {
-                    changes.push(Change::remove(format!("{OPEN}{id}"), 1));
-                }
-                let notice = format!("{NOTICES}{id}");
-                let old = self.store.get(&notice).await?.map_or(0, |row| row.version);
-                let told = Notice {
-                    key: format!("{id}#{ended}"),
-                    delivery: id.to_owned(),
-                    end,
-                };
-                changes.push(Change::put(notice, old, &told)?);
-            }
-            changes.push(Change::put(key.clone(), version, &delivery)?);
-            self.store.commit(changes).await?;
-            Ok(delivery)
+            self.save(version, was_open, delivery, now).await
         };
-        again!(once())
+        again!(Error, once())
+    }
+
+    /// Replace the row that had this version, with everything that an end brings.
+    async fn save(
+        &self,
+        version: u64,
+        was_open: bool,
+        mut delivery: Delivery,
+        now: At,
+    ) -> Result<Delivery, Error> {
+        let id = &delivery.id;
+        delivery.changed_ms = now.0;
+        let mut changes = Vec::new();
+        if let Some((ended, end)) = delivery.state.end() {
+            delivery.message = None;
+            if was_open {
+                changes.push(Change::remove(format!("{OPEN}{id}"), 1));
+            }
+            let notice = format!("{NOTICES}{id}");
+            let old = self.store.get(&notice).await?.map_or(0, |row| row.version);
+            let told = Notice {
+                key: format!("{id}#{ended}"),
+                delivery: id.clone(),
+                end,
+            };
+            changes.push(Change::put(notice, old, &told)?);
+        }
+        changes.push(Change::put(format!("{ITEMS}{id}"), version, &delivery)?);
+        self.store.commit(changes).await?;
+        Ok(delivery)
+    }
+
+    /// The delivery, brought up to what the ledger of attempts says. Its row can be
+    /// older, because a restored backup or a journal from one brought it back, or
+    /// because the program ended between the two. [`Self::claim`] starts with this.
+    /// Ask it first as well before you end a delivery so that another takes its place.
+    ///
+    /// # Errors
+    /// Fails if there is no such delivery, or the store or the ledger cannot be read.
+    pub async fn caught_up(&self, id: &str, now: At) -> Result<Delivery, Error> {
+        let Some(ledger) = self.store.attempts() else {
+            return self.get(id).await?.ok_or(Error::NoSuch);
+        };
+        let key = format!("{ITEMS}{id}");
+        let once = async || {
+            let Some((version, mut delivery)) = read::<Delivery>(self.store, &key).await? else {
+                return Err(Error::NoSuch);
+            };
+            if delivery.state.unproved_end() {
+                // Nothing is sent from here, so an unreadable ledger changes nothing.
+                let standing = ledger.standing(id).await.ok().flatten();
+                let Some(Standing {
+                    attempt,
+                    stage: Stage::Delivered(proof),
+                }) = standing
+                else {
+                    return Ok(delivery);
+                };
+                delivery.attempts = delivery.attempts.max(attempt);
+                delivery.state = State::Delivered(Receipt::proved(proof, now));
+                return self.save(version, false, delivery, now).await;
+            }
+            // Whoever sends it right now records the end.
+            if !delivery.state.open() || delivery.state == State::Dispatching {
+                return Ok(delivery);
+            }
+            let Some(standing) = ledger.standing(id).await.map_err(unrecorded)? else {
+                return Ok(delivery);
+            };
+            let (at, had) = (standing.attempt, delivery.attempts);
+            let uncertain = matches!(delivery.state, State::Uncertain { .. });
+            let (state, attempts) = match standing.stage {
+                Stage::Delivered(proof) => {
+                    let receipt = Receipt::proved(proof, now);
+                    (Some(State::Delivered(receipt)), at.max(had))
+                }
+                // The row knows this attempt, and what was decided about it stands.
+                Stage::Dispatching | Stage::Uncertain if at <= had => (None, had),
+                Stage::Dispatching | Stage::Uncertain => {
+                    let reason = "the ledger has an attempt that this record lacks".into();
+                    (Some(State::Uncertain { reason }), at)
+                }
+                Stage::Failed if uncertain && at >= had => (Some(State::Planned), at),
+                Stage::Failed => (None, at.max(had)),
+                // Allowed, and not begun.
+                Stage::Planned if uncertain && at >= had => (Some(State::Planned), at - 1),
+                Stage::Planned => (None, had.max(at - 1)),
+            };
+            if state.is_none() && attempts == had {
+                return Ok(delivery);
+            }
+            delivery.attempts = attempts;
+            delivery.state = state.unwrap_or(delivery.state);
+            self.save(version, true, delivery, now).await
+        };
+        again!(Error, once())
     }
 
     /// Take the right to send once. Only one caller gets it.
     ///
     /// # Errors
-    /// [`Error::CheckFirst`] if an earlier attempt may have arrived, and
-    /// [`Error::NotDurable`] inside a transaction that is still open.
+    /// [`Error::CheckFirst`] if an earlier attempt may have arrived,
+    /// [`Error::NotDurable`] inside a transaction that is still open, and
+    /// [`Error::Ledger`] if the ledger of attempts does not take this one.
     pub async fn claim(&self, id: &str, now: At) -> Result<Attempt, Error> {
         if !self.store.durable() {
             return Err(Error::NotDurable);
         }
-        let delivery = self.change(id, now, |delivery| match &delivery.state {
-            State::Pending => Ok(Some(State::InFlight)),
-            State::Failed {
-                retry_ms: Some(at), ..
-            } if *at <= now.0 => Ok(Some(State::InFlight)),
-            State::Failed {
-                retry_ms: Some(at), ..
-            } => Err(Error::NotYet(*at)),
-            State::InFlight => Err(Error::InFlight),
-            State::Unknown { .. } => Err(Error::CheckFirst),
-            State::Confirmed(_)
-            | State::Failed { .. }
-            | State::Cancelled
-            | State::Altered { .. } => Err(Error::Finished),
-        });
-        let delivery = delivery.await?;
+        self.caught_up(id, now).await?;
+        let delivery = self.take(id, now).await?;
+        if let Some(ledger) = self.store.attempts()
+            && let Err(error) = Self::begin(ledger, id, delivery.attempts).await
+        {
+            // Nothing went out. If this fails too, the attempt counts as unknown.
+            let _ = self.put_back(id, delivery.attempts, now).await;
+            return Err(unrecorded(error));
+        }
         let message = delivery
             .message
             .ok_or_else(|| Error::Damaged(format!("{ITEMS}{id}")))?;
@@ -290,6 +413,52 @@ impl<'a> Deliveries<'a> {
             number: delivery.attempts,
             message,
         })
+    }
+
+    async fn begin(ledger: &dyn Attempts, id: &str, attempt: u32) -> Result<(), Unsure> {
+        // The row was free to go. Somebody decided that about an earlier attempt
+        // whose end the ledger does not know.
+        let open = |stage: &Stage| matches!(stage, Stage::Dispatching | Stage::Uncertain);
+        let standing = ledger.standing(id).await?;
+        if standing.is_some_and(|last| last.attempt < attempt && open(&last.stage)) {
+            ledger.record(id, attempt, Stage::Planned).await?;
+        }
+        ledger.begin(id, attempt).await
+    }
+
+    async fn put_back(&self, id: &str, attempt: u32, now: At) -> Result<(), Error> {
+        let key = format!("{ITEMS}{id}");
+        let once = async || match read::<Delivery>(self.store, &key).await? {
+            Some((version, mut delivery))
+                if delivery.state == State::Dispatching && delivery.attempts == attempt =>
+            {
+                delivery.attempts -= 1;
+                delivery.state = State::Planned;
+                self.save(version, true, delivery, now).await.map(drop)
+            }
+            _ => Ok(()),
+        };
+        again!(Error, once())
+    }
+
+    /// Mark the delivery as under way, in its row alone.
+    async fn take(&self, id: &str, now: At) -> Result<Delivery, Error> {
+        self.change(id, now, |delivery| match &delivery.state {
+            State::Planned => Ok(Some(State::Dispatching)),
+            State::Failed {
+                retry_ms: Some(at), ..
+            } if *at <= now.0 => Ok(Some(State::Dispatching)),
+            State::Failed {
+                retry_ms: Some(at), ..
+            } => Err(Error::NotYet(*at)),
+            State::Dispatching => Err(Error::InFlight),
+            State::Uncertain { .. } => Err(Error::CheckFirst),
+            State::Delivered(_)
+            | State::Failed { .. }
+            | State::Cancelled
+            | State::Altered { .. } => Err(Error::Finished),
+        })
+        .await
     }
 
     /// Record what came of an attempt.
@@ -308,18 +477,27 @@ impl<'a> Deliveries<'a> {
         sent: Sent,
         now: At,
     ) -> Result<Delivery, Error> {
-        self.change(id, now, |delivery| {
+        let stage = match &sent {
+            Sent::Delivered(receipt) => {
+                Stage::Delivered(serde_json::to_string(receipt).unwrap_or_default())
+            }
+            Sent::Refused { .. } => Stage::Failed,
+            Sent::Unknown { .. } => Stage::Uncertain,
+        };
+        let logged = self.log(id, attempt, stage, |state| *state == State::Dispatching);
+        let logged = logged.await?;
+        let step = |delivery: &Delivery| {
             if attempt == 0 || attempt > delivery.attempts {
                 return Err(Error::Invalid("there was no such attempt"));
             }
-            let current = delivery.state == State::InFlight && delivery.attempts == attempt;
+            let current = delivery.state == State::Dispatching && delivery.attempts == attempt;
             Ok(match &sent {
                 Sent::Delivered(_)
-                    if matches!(delivery.state, State::Confirmed(_) | State::Altered { .. }) =>
+                    if matches!(delivery.state, State::Delivered(_) | State::Altered { .. }) =>
                 {
                     None
                 }
-                Sent::Delivered(receipt) => Some(State::Confirmed(receipt.clone())),
+                Sent::Delivered(receipt) => Some(State::Delivered(receipt.clone())),
                 _ if !current => None,
                 Sent::Refused {
                     reason,
@@ -328,12 +506,40 @@ impl<'a> Deliveries<'a> {
                     reason: reason.clone(),
                     retry_ms: retry_after_ms.map(|after| now.0.saturating_add(after)),
                 }),
-                Sent::Unknown { reason } => Some(State::Unknown {
+                Sent::Unknown { reason } => Some(State::Uncertain {
                     reason: reason.clone(),
                 }),
             })
-        })
-        .await
+        };
+        let delivery = self.change(id, now, step).await?;
+        logged.map(|()| delivery)
+    }
+
+    /// Tell the ledger of attempts how one ended. Proof of arrival always counts,
+    /// even if the record is gone. Anything else counts for the newest attempt in
+    /// a state that `fits`. The inner error must not keep the row from being saved.
+    async fn log(
+        &self,
+        id: &str,
+        attempt: u32,
+        stage: Stage,
+        fits: impl Fn(&State) -> bool,
+    ) -> Result<Result<(), Error>, Error> {
+        let Some(ledger) = self.store.attempts() else {
+            return Ok(Ok(()));
+        };
+        let delivery = self.get(id).await?;
+        let counts = match &delivery {
+            _ if attempt == 0 => false,
+            None => matches!(stage, Stage::Delivered(_)),
+            Some(own) if matches!(stage, Stage::Delivered(_)) => attempt <= own.attempts,
+            Some(own) => attempt == own.attempts && fits(&own.state),
+        };
+        if !counts {
+            return Ok(Ok(()));
+        }
+        let logged = ledger.record(id, attempt, stage).await;
+        Ok(logged.map_err(unrecorded))
     }
 
     /// Record what a look at the provider showed about an unknown `attempt`.
@@ -354,17 +560,23 @@ impl<'a> Deliveries<'a> {
             }
             Found::Absent | Found::Altered => {
                 let next = if found == Found::Absent {
-                    State::Pending
+                    State::Planned
                 } else {
                     let reason = "the messenger holds other content under this ID".into();
                     State::Altered { reason }
                 };
-                self.change(id, now, |delivery| {
+                let uncertain = |state: &State| matches!(state, State::Uncertain { .. });
+                let logged = if found == Found::Absent {
+                    self.log(id, attempt, Stage::Failed, uncertain).await?
+                } else {
+                    Ok(())
+                };
+                let delivery = self.change(id, now, |delivery| {
                     let same = delivery.attempts == attempt;
-                    let unknown = matches!(delivery.state, State::Unknown { .. });
-                    Ok((same && unknown).then(|| next.clone()))
-                })
-                .await
+                    Ok((same && uncertain(&delivery.state)).then(|| next.clone()))
+                });
+                let delivery = delivery.await?;
+                logged.map(|()| delivery)
             }
             Found::Unknown => self.get(id).await?.ok_or(Error::NoSuch),
         }
@@ -374,7 +586,7 @@ impl<'a> Deliveries<'a> {
     /// and it never goes out. The ID stays taken. Cancelling again is harmless.
     ///
     /// If an earlier attempt may have arrived and a receipt for it comes after
-    /// all, the delivery becomes [`State::Confirmed`].
+    /// all, the delivery becomes [`State::Delivered`].
     ///
     /// # Errors
     /// [`Error::InFlight`] or [`Error::CheckFirst`] if the message may already be
@@ -396,13 +608,13 @@ impl<'a> Deliveries<'a> {
     async fn end_unsent(&self, id: &str, now: At, end: &State) -> Result<Delivery, Error> {
         self.change(id, now, |delivery| match &delivery.state {
             state if state == end => Ok(None),
-            State::Pending
+            State::Planned
             | State::Failed {
                 retry_ms: Some(_), ..
             } => Ok(Some(end.clone())),
-            State::InFlight => Err(Error::InFlight),
-            State::Unknown { .. } => Err(Error::CheckFirst),
-            State::Confirmed(_)
+            State::Dispatching => Err(Error::InFlight),
+            State::Uncertain { .. } => Err(Error::CheckFirst),
+            State::Delivered(_)
             | State::Failed { .. }
             | State::Cancelled
             | State::Altered { .. } => Err(Error::Finished),
@@ -416,7 +628,7 @@ impl<'a> Deliveries<'a> {
     /// # Errors
     /// Fails unless the result is unknown.
     pub async fn accept_duplicate(&self, id: &str, now: At) -> Result<Delivery, Error> {
-        self.unknown_to(id, now, &State::Pending).await
+        self.unknown_to(id, now, &State::Planned).await
     }
 
     /// Give up on a message whose arrival nobody can find out.
@@ -434,7 +646,7 @@ impl<'a> Deliveries<'a> {
 
     async fn unknown_to(&self, id: &str, now: At, to: &State) -> Result<Delivery, Error> {
         self.change(id, now, |delivery| match &delivery.state {
-            State::Unknown { .. } => Ok(Some(to.clone())),
+            State::Uncertain { .. } => Ok(Some(to.clone())),
             _ => Err(Error::Invalid("the result of this delivery is not unknown")),
         })
         .await
@@ -449,16 +661,58 @@ impl<'a> Deliveries<'a> {
         let mut unknown = Vec::new();
         for delivery in self.open().await? {
             let delivery = self.change(&delivery.id, now, |delivery| {
-                Ok((delivery.state == State::InFlight).then(|| State::Unknown {
-                    reason: "the program ended during the attempt".into(),
-                }))
+                Ok(
+                    (delivery.state == State::Dispatching).then(|| State::Uncertain {
+                        reason: "the program ended during the attempt".into(),
+                    }),
+                )
             });
             let delivery = delivery.await?;
-            if matches!(delivery.state, State::Unknown { .. }) {
+            if matches!(delivery.state, State::Uncertain { .. }) {
                 unknown.push(delivery);
             }
         }
         Ok(unknown)
+    }
+
+    /// After a restore: each message that was still to be sent may have gone out
+    /// since the backup. The ledger of attempts knows. Where it has nothing, count
+    /// one more attempt whose result nobody knows.
+    pub(crate) async fn settle_restored(&self, now: At) -> Result<(), Error> {
+        let open = self.open().await?;
+        for delivery in &open {
+            let at = match delivery.state {
+                State::Planned => now,
+                State::Failed {
+                    retry_ms: Some(at), ..
+                } => At(at.max(now.0)),
+                _ => continue,
+            };
+            // An unreadable ledger must not keep the store closed. It speaks up
+            // before anything is sent.
+            let known = match self.store.attempts() {
+                Some(ledger) => matches!(ledger.standing(&delivery.id).await, Ok(Some(_))),
+                None => false,
+            };
+            if !known {
+                self.take(&delivery.id, at).await?;
+            }
+        }
+        self.recover(now).await?;
+        if self.store.attempts().is_none() {
+            return Ok(());
+        }
+        // A receipt can also have come for one that was given up or cancelled.
+        let all = list::<Delivery>(self.store, ITEMS).await?;
+        let unproved = |own: &Delivery| own.state.open() || own.state.unproved_end();
+        for (.., delivery) in all.into_iter().filter(|(.., own)| unproved(own)) {
+            match self.caught_up(&delivery.id, now).await {
+                Ok(_) => {}
+                Err(Error::Ledger(_)) => break,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
     }
 
     /// Ends that the product has not written to its journal yet.
@@ -485,11 +739,12 @@ impl<'a> Deliveries<'a> {
             }
             _ => Ok(()),
         };
-        again!(once())
+        Ok(again!(RowError, once())?)
     }
 
     /// Drop deliveries that ended before `before` and are in the journal. Their
     /// IDs are then free, so keep them for as long as the product might repeat one.
+    /// An ID that arrived according to a ledger of attempts is never free again.
     ///
     /// # Errors
     /// Fails if the store does.
@@ -510,6 +765,6 @@ impl<'a> Deliveries<'a> {
             }
             self.store.commit(changes).await
         };
-        again!(once())
+        Ok(again!(RowError, once())?)
     }
 }

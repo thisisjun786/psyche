@@ -37,11 +37,11 @@ These three only group modules. The module is the unit that is replaced, owns re
 | Built-in Psyche Core CLI, terminal, T3 and presets (`psyche`) | `apps/psyche-core/` |
 | Product declaration contract (`made_for`, agents, features) | `crates/contract/` |
 | Assembly any core can use: privacy exclusions, background supervision, engine rights, withdrawal, job slots | `crates/kit/` |
-| Hub, workers on other computers, job leases and stops (Phoebe) | `crates/fleet/` (PostgreSQL ledger in `crates/seat-pg/src/fleet.rs`) |
+| Hub, workers on other computers, job leases and stops (Phoebe) | `crates/fleet/`, `crates/fleet-pg/` (tables in `crates/storage/migrations/fleet/`) |
 | Scheduler clock and approval relay, messenger channels and delivery ledger (Tethys) | `crates/backend/` |
 | Seeing and operating screens (Theia) | `crates/surface/`, browser pages in `crates/surface-browser/`, desktops in `crates/surface-desktop/` (Swift library in `crates/surface-desktop/macos/`) |
 | Originals of what was on a screen or heard, and their PostgreSQL store (Theia, Mnemosyne) | `crates/capture/`, `crates/capture-pg/` (tables in `crates/storage/migrations/capture/`) |
-| Steps and evidence of a goal (Daedalus, planned), design maps | `crates/method/src/design_map/` |
+| Steps and evidence of a goal (Daedalus) | `crates/harness/` (design maps are still in `crates/method/src/design_map/`) |
 | Second core that CI runs without Psyche Core | `crates/second-core/` |
 | Umbrella package `psyche-system`: core slot and every module that has code in one dependency | `crates/psyche-system/` |
 | Runtime orchestration, compaction and child sessions (Icarus) | `crates/runtime/`, `crates/loop/`, `crates/outlets/`, `crates/types/` |
@@ -51,8 +51,11 @@ These three only group modules. The module is the unit that is replaced, owns re
 | Agent instructions and behavior plugs (Lachesis) | `crates/behavior/` |
 | Memory, recall and PG recall store (Atropos) | `crates/cognition/` (`crates/cognition/src/mind/`, `crates/cognition/src/moirai/`), `crates/recall-pg/` |
 | The living field: domain zone, daily life and world simulation (Clotho) | `crates/world/` (`crates/world/src/life/`, `crates/world/src/draw/`) |
+| Git server: repositories, issues, pull requests, checks (Mnemosyne) | `crates/storage/src/forge/`, `apps/psyche-core/src/git/` |
+| Git sync with GitHub or another host, and merging there | `crates/git-sync/` |
 | Database migrations, PG seat store and large files (Mnemosyne) | `crates/storage/`, `crates/seat-pg/` |
-| Reviewed skills, workflows and scenarios (Themis) | `crates/method/` |
+| Choosing and pinning methods, request sorting (Themis) | `crates/method/` |
+| Skills, work kits and scenarios of the official packs | `crates/packs/psys-pack-coding/`, `crates/packs/psys-pack-general/` |
 | Shared schemas, masking and mock gateway | `contracts/`, `crates/masking/`, `crates/mock-gateway/` |
 | Plans for model gateway and terminal screen | `model-gateway/`, `terminal/` |
 
@@ -70,7 +73,7 @@ During local iteration, stay fast with crate-scoped builds instead of rebuilding
 - Type-check a single crate: `cargo check -p <crate>`
 - Run unit tests for one crate: `cargo nextest run -p <crate>` (or `cargo test -p <crate>`)
 - Cache compilations locally when installed: `RUSTC_WRAPPER=sccache`
-- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 32 workspace crates and doctests.
+- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 37 workspace crates and doctests.
 
 See [current gaps](docs/development/not-running-yet.md) for builds and checks that do not run yet.
 

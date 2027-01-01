@@ -8,7 +8,7 @@ See the [Themis guide](LIBRARY-GUIDE.md) ([한국어](LIBRARY-GUIDE.ko.md)) to d
 
 ## Standalone library
 
-[`psys-method`](src/lib.rs) selects methods without a model or an application dependency. Start with one `Library` per agent and authorized scope. Its reviewed release includes [aim](skills/aim/SKILL.md) and [tdd](skills/tdd/SKILL.md). The host supplies any additional user or team packages. It controls file access, runs tests and tools, records the selected name, layer and hash with the run, and decides completion.
+[`psys-method`](src/lib.rs) selects methods without a model or an application dependency. Start with one `Library` per agent and authorized scope. `Library::default()` is empty. `Library::new` takes its reviewed release from the [packs](#packs) a product chose. The host supplies any additional user or team packages. It controls file access, runs tests and tools, records the selected name, layer and hash with the run, and decides completion.
 
 - [`Package::index`](src/package.rs) reads only the header of `SKILL.md` (or `skill.md` if absent). Give `Asset::deferred` a digest from the host manifest and a reader for that exact version. The catalog exposes only names and descriptions. The host can call `locate` for the layer, folder and filename. Selection reads the procedure. A resource opens on request and fails if its contents changed.
 - User, team, official and agent methods share that format. This is also their priority. User overrides always win and learning cannot shadow a release. A second normalized name in one published layer is an error.
@@ -17,39 +17,56 @@ See the [Themis guide](LIBRARY-GUIDE.md) ([한국어](LIBRARY-GUIDE.ko.md)) to d
 
 Use [`format`](src/format/mod.rs) to read a kit manifest or scenario supplied by the host. The readers check declarations without opening files, approving actions or executing scripts.
 
-Run `cargo nextest run --locked -p psys-method` for the library tests. `tests/shipped.rs` checks the shipped skills, kits and scenarios below.
+Run `cargo nextest run --locked -p psys-method` for the library tests. `tests/shipped.rs` checks the skills, kits and scenarios of every official pack.
+
+## Packs
+
+The engine carries no skill, kit or scenario. A [`Pack`](src/pack.rs) brings all three as plain data compiled into the program. A product names the packs it wants under [`packs:`](../contract/README.md#packs-of-methods), and its core hands the ones it was built with to `Packs::choose`.
+
+| Pack | For |
+| --- | --- |
+| [`coding`](../packs/psys-pack-coding/README.md) | Building, checking and running software |
+| [`general`](../packs/psys-pack-general/README.md) | Research, screens, media and everyday comparisons |
+
+- Without a pack the catalog, the kits and the scenarios are empty, and the conversation works as before.
+- An unknown pack is refused by name. So is a skill, kit or scenario that two chosen packs both carry.
+- Choosing a pack or opening a kit grants no tool and changes no approval. The core alone decides what needs one.
+- The parts that sort a request, [`workflows/`](workflows/), stay in the engine, because every pack refers to them.
+- Any crate can offer a pack of its own in the same form.
 
 ## Opening a session or worker
 
 The host supplies a [registration](src/start.rs), declared capabilities and
 available tool names to `Registration::pin`. For conversations and goals it
 combines the portable criteria marked by `goal` in one method and one target.
-A worker uses one kit instead. The code, operations, research and browser
-kits provide portable instructions in `working.md`. A host can also supply
+A worker uses one kit instead. The code and operations kits of the coding pack
+and the research and browser kits of the general pack provide portable instructions in `working.md`. A host can also supply
 its own kit. Store the selected text in the opening and reuse it on replay.
 
 Call `Library::on_request` only for a person's explicit request. It also opens
-the [bundled skills](src/harness.rs), which stay outside the default catalog and
-need no files on disk. `Library::offered` lists all of them for a person.
+the further skills of the chosen packs, which stay outside the catalog and need
+no files on disk. `Library::offered` lists all of them for a person.
 
-- The doors in [`Door`](../types/src/door.rs): [dw](skills/dw/SKILL.md) finds out,
-  [du](skills/du/SKILL.md) firms up a request, [dg](skills/dg/SKILL.md) finishes
-  agreed work and [dc](skills/dc/SKILL.md) fact-checks a result. A host can map
+The [coding pack](../packs/psys-pack-coding/README.md) brings these:
+
+- The doors in [`Door`](../types/src/door.rs): [dw](../packs/psys-pack-coding/skills/dw/SKILL.md) finds out,
+  [du](../packs/psys-pack-coding/skills/du/SKILL.md) firms up a request, [dg](../packs/psys-pack-coding/skills/dg/SKILL.md) finishes
+  agreed work and [dc](../packs/psys-pack-coding/skills/dc/SKILL.md) fact-checks a result. A host can map
   each to a command and a permission mode. Their old names `fw`, `fu`, `fg` and
   `fc` open the same pages, and a user or team skill of either name replaces one.
-- [devkit](skills/devkit/SKILL.md) indexes the playbooks. `Pinned::resource`
-  opens one by name, such as [bug-fix](skills/follow-playbook/playbooks/bug-fix.md).
+- [devkit](../packs/psys-pack-coding/skills/devkit/SKILL.md) indexes the playbooks. `Pinned::resource`
+  opens one by name, such as [bug-fix](../packs/psys-pack-coding/skills/follow-playbook/playbooks/bug-fix.md).
 - Shorter pages for one job each, such as `cook`, `verdict` and `redteam`.
 - `arena`, `interrogate` and `swarm`, checked against the
-  [code manifest](kits/code/manifest.yaml), and `design-dialogue`, checked
-  against the [design map kit](kits/design-map/manifest.yaml).
+  [code manifest](../packs/psys-pack-coding/kits/code/manifest.yaml), and `design-dialogue`, checked
+  against the [design map kit](../packs/psys-pack-coding/kits/design-map/manifest.yaml).
 
-A user or team skill replaces a bundled skill of its name.
+A user or team skill replaces a pack's skill of its name.
 Append the requested revision to the turn history after the opening.
 
 ## Several kinds of work in one agent
 
-[`compose::Kits`](src/compose.rs) reads the kits an agent declares, bundled or its own, and refuses an unknown one by name. There is no separate profile: a kit's [`context`](kits/README.md#the-manifest) holds its description, opening, tools and tiers.
+[`compose::Kits`](src/compose.rs) reads the kits an agent declares, from a chosen pack or its own, and refuses an unknown one by name. There is no separate profile: a kit's [`context`](KITS.md#the-manifest) holds its description, opening, tools and tiers.
 
 | Where the work happens | What it gets |
 | --- | --- |
@@ -83,23 +100,23 @@ Each `done_when` line says how it is proved. A mechanism line ends in `(test)` o
 
 The format and output follow the [`t3-daedalus`](https://github.com/thisisjun786/t3-daedalus) toolkit at `t3-daedalus@242f7bd9357c47bd04815b42732d51c8a53b08a0` (v0.2.2). [`tests/design_map/`](tests/design_map/) holds a map from an unrelated product with that toolkit's recorded output and refusals. Two points are stricter: a `proof` is checked in full on every card that has one, and briefs and summaries come only from a map that passes. [CI](../../docs/development/ci.md#design-map) uses the native binary and local workflows. The web viewer and project hub remain optional toolkit features.
 
-## Inherited host assets
+## Files for hosts
 
-These files describe how a host can route requests and prepare worker runs. The standalone crate does not load this whole catalog or provide an application server. Review changes to shared workflows and kits through a pull request. Keep release files immutable at runtime and store private settings separately. Review third-party kits and obtain the owner's approval before installing them in an isolated environment.
+These files describe how a host can route requests and prepare worker runs. The packs compile in only what a conversation can open, and no crate loads this whole catalog or provide an application server. Review changes to shared workflows and kits through a pull request. Keep release files immutable at runtime and store private settings separately. Review third-party kits and obtain the owner's approval before installing them in an isolated environment.
 
 | Path | Contents |
 | --- | --- |
 | [Lachesis shared rules](../behavior/shared.md) | The host supplies product instructions. Shared rules take precedence over conflicting workflows and kits. |
 | [`workflows/index.yaml`](workflows/index.yaml), [`workflows/how/`](workflows/how/), [`workflows/what/`](workflows/what/) | Routing keys, labels and playbook parts. Combine a method with an optional target. The `goal:` field selects planning and verification criteria. |
-| [`skills/`](skills/) | Each skill has a `SKILL.md` and can include scripts and references. Sibling links use `../<name>/SKILL.md`. The thinking skills translate into `crates/method/workflows/`. |
-| [`kits/`](kits/) | One folder per kind of work, holding the kit's manifest and sample config ([format](kits/README.md)). A kit's skills and code stay in `skills/`. |
-| [`reviews/`](reviews/) | One record for each action on an outside service: its source, licence, terms, recipients and why it is on or off ([format](reviews/README.md)). |
-| [`scenarios/`](scenarios/) | One file per official scenario and the list of retired IDs ([format](scenarios/README.md)). |
-| [`NOTICES.md`](NOTICES.md) | Pinned upstream commits and full MIT notices. |
+| Skills: [coding](../packs/psys-pack-coding/skills/), [general](../packs/psys-pack-general/skills/) | Each skill has a `SKILL.md` and can include scripts and references. Sibling links use `../<name>/SKILL.md`. The thinking skills translate into `crates/method/workflows/`. |
+| Kits: [coding](../packs/psys-pack-coding/kits/), [general](../packs/psys-pack-general/kits/) | One folder per kind of work, holding the kit's manifest and sample config ([format](KITS.md)). A kit's skills and code stay among the skills of the same pack. |
+| [Reviews](../packs/psys-pack-general/reviews/) | One record for each action on an outside service: its source, licence, terms, recipients and why it is on or off ([format](../packs/psys-pack-general/reviews/README.md)). |
+| [Scenarios](../packs/psys-pack-general/scenarios/) | One file per official scenario and the list of retired IDs ([format](SCENARIOS.md)). |
+| [`NOTICES.md`](NOTICES.md), and one in each pack | Pinned upstream commits and full MIT notices. |
 
 ## Scenario review
 
-The [scenario definitions](scenarios/README.md) reference playbooks and work kits by key. Resolve each scenario by stable ID and keep procedures, scripts and secrets outside it. Give base rules and host permission checks precedence. The examples below are candidates for review. They do not indicate installed integrations.
+The [scenario definitions](SCENARIOS.md) reference playbooks and work kits by key. Resolve each scenario by stable ID and keep procedures, scripts and secrets outside it. Give base rules and host permission checks precedence. The examples below are candidates for review. They do not indicate installed integrations.
 
 A scenario names an outcome and refers to capabilities the host can resolve. Keep the definition separate from run inputs, credentials, schedules, approvals, and results. Personal combinations belong in owner storage. Reuse the definition across host interfaces. Validate each step against the available actions and their input and output constraints. Reject unknown actions, incompatible inputs, and attempts to supply executable instructions. If access is revoked, stop the affected step even on a pinned run.
 
@@ -113,7 +130,7 @@ An official entry needs a stable ID, a name in the person's language, input cons
 
 ### Evidence for each service
 
-Review one action at a time. Include the following evidence in the pull request that adds or changes it, and keep it as a [service review](reviews/README.md).
+Review one action at a time. Include the following evidence in the pull request that adds or changes it, and keep it as a [service review](../packs/psys-pack-general/reviews/README.md).
 
 1. Pin the source, revision, skill path, and dependency versions. Check the license, required notices, service terms, and permitted access. Record who will maintain each step. Never install or update upstream skills at runtime.
 2. List each recipient, including any proxy, and the fields it receives. Check retention, redaction, agent access, allowed destinations, charges, and the approval floor. Treat service responses as external data. Keep credentials outside the definition. Refuse undeclared transfers.
@@ -135,7 +152,7 @@ The following links pin each candidate to [one source revision](https://github.c
 
 ### Korail acceptance example
 
-Review timetable lookup and booking separately. The [timetable kit](kits/timetable/manifest.yaml) holds the lookup. It is unavailable until KORAIL's permission is confirmed ([review](reviews/korail-timetable.md)). Booking stays disabled pending separate approval.
+Review timetable lookup and booking separately. The [timetable kit](../packs/psys-pack-general/kits/timetable/manifest.yaml) holds the lookup. It is unavailable until KORAIL's permission is confirmed ([review](../packs/psys-pack-general/reviews/korail-timetable.md)). Booking stays disabled pending separate approval.
 
 Use a synthetic workbook with two Seoul to Busan trains departing at 08:10 and 10:20 on a covered date. A request for departures between 08:00 and 09:00 returns only the first train, with the source and effective dates. A valid empty window, an uncovered date, and an unreadable workbook produce three distinct results. None establishes a cancellation, delay, fare, or seat count.
 
@@ -145,9 +162,9 @@ Before requesting approval to book, verify that the integration permits reservat
 
 ## Host integration checklist
 
-- **Reports.** Reserve [the Korean report guide](skills/report-document/) for report documents. Keep it out of general chat, cards and worker kits.
-- **Worker runs.** Select a [manifest](kits/README.md) by task kind. Use the kit's skill lists for workers, independently of conversation visibility and `disable-model-invocation`. Treat subagent findings as data. The host enforces limits and decides completion.
-- **Code.** Apply the [code kit](kits/code/) exclusions. Include `on_request` skills only when named and omit `never` skills. Place the adapter after `follow-playbook` and give it precedence.
-- **Browser and computer.** For [browser work](kits/browser/), include both browser and computer methods followed by the adapter. Keep code-kit instructions separate. Store accounts, sites, limits and browser profile selection with the host.
+- **Reports.** Reserve [the Korean report guide](../packs/psys-pack-general/skills/report-document/) for report documents. Keep it out of general chat, cards and worker kits.
+- **Worker runs.** Select a [manifest](KITS.md) by task kind. Use the kit's skill lists for workers, independently of conversation visibility and `disable-model-invocation`. Treat subagent findings as data. The host enforces limits and decides completion.
+- **Code.** Apply the [code kit](../packs/psys-pack-coding/kits/code/) exclusions. Include `on_request` skills only when named and omit `never` skills. Place the adapter after `follow-playbook` and give it precedence.
+- **Browser and computer.** For [browser work](../packs/psys-pack-general/kits/browser/), include both browser and computer methods followed by the adapter. Keep code-kit instructions separate. Store accounts, sites, limits and browser profile selection with the host.
 - **Questions and actions.** Ask the owner for clarification in conversation. Block worker runs on unresolved questions or missing approvals.
 - **Format and links.** A skill that a conversation can see also needs `session-note`: its line in the conversation's skills list, at most 100 characters, saying when to use it, with a short Korean cue. Quote YAML `description` and `session-note`, match `name` to the folder name, and keep `## Workflow` calls acyclic (`## Rules` mentions are non-blocking).

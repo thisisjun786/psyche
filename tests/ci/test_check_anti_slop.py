@@ -281,7 +281,7 @@ def test_cli_warns_without_failing_unless_strict(tmp_path: Path):
     (".ts", "export const probe = (1 as any);", "unsafe-any-cast"),
 ])
 def test_regex_with_backtick_in_real_product_file_does_not_hide_later_code(tmp_path: Path, suffix, probe, rule):
-    source = REPO / "crates/method/skills/report-document/scripts/check.mjs"
+    source = REPO / "crates/packs/psys-pack-general/skills/report-document/scripts/check.mjs"
     text = source.read_text(encoding="utf-8")
     assert "`{3,}" in text
     path = source.relative_to(REPO).with_suffix(suffix).as_posix()

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The core keeps this file and its latest checkpoint outside every restore set.
-//! A reservation without a receipt is deliberately just as final as a delivery.
+//! A reservation without a receipt is as final as a delivery, and never read as one.
 use super::{Error, Result, digest};
 use crate::large_files::Sha256;
 use base16ct::lower::{decode_vec, encode_string};
@@ -28,11 +28,53 @@ pub struct Ledger {
     checkpoint: Option<PathBuf>,
 }
 
+/// The format of an `attempt` line. A reader that does not know a line's format
+/// sends nothing, because the line may speak of any delivery.
+const FORMAT: &str = "1";
+
+/// Where one attempt of a delivery stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// Somebody allowed this attempt although an earlier one may have arrived.
+    Planned,
+    /// Begun, and no end is recorded.
+    Dispatching,
+    /// It may have arrived. An old `start` line says no more than this.
+    Uncertain,
+    /// It arrived, with the sender's words for the proof.
+    Delivered(String),
+    /// It certainly did not arrive.
+    Failed,
+}
+
+impl Stage {
+    fn parse(name: &str, proof: &[&str]) -> Result<Self> {
+        Ok(match (name, proof) {
+            ("planned", []) => Self::Planned,
+            ("dispatching", []) => Self::Dispatching,
+            ("uncertain", []) => Self::Uncertain,
+            ("delivered", [proof]) => Self::Delivered(decode(proof)?),
+            ("failed", []) => Self::Failed,
+            _ => return Err(Error::Ledger),
+        })
+    }
+
+    fn line(&self) -> String {
+        match self {
+            Self::Planned => "planned".into(),
+            Self::Dispatching => "dispatching".into(),
+            Self::Uncertain => "uncertain".into(),
+            Self::Delivered(proof) => format!("delivered\t{}", encode_string(proof.as_bytes())),
+            Self::Failed => "failed".into(),
+        }
+    }
+}
+
 /// A review is specific to one restore, even when restoring the same set twice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Review(pub(super) Uuid);
 
-pub(super) struct Seal {
+pub(crate) struct Seal {
     pub hash: Sha256,
     pub cursors: Vec<(String, i64)>,
 }
@@ -47,7 +89,7 @@ impl Drop for LedgerFile {
     }
 }
 
-pub(super) struct Locked {
+pub(crate) struct Locked {
     file: LedgerFile,
     witness: PathBuf,
     floor: Arc<Mutex<Sha256>>,
@@ -60,7 +102,9 @@ pub(super) struct Locked {
     pub withdrawals: Vec<(String, String)>,
     pub seals: HashSet<Sha256>,
     pub cursors: BTreeMap<String, i64>,
-    starts: HashSet<Sha256>,
+    attempts: HashMap<Sha256, BTreeMap<u32, Stage>>,
+    /// The first format of an attempt that this version cannot read.
+    unknown: Option<String>,
     pub review: Option<Review>,
     pub blocked: Blocked,
 }
@@ -69,11 +113,19 @@ pub(super) struct Locked {
 // explicit provenance for excerpts. They must never match arbitrary substrings.
 const PREFIX: usize = 8;
 #[derive(Default, Clone, PartialEq, Eq)]
-pub(super) struct Blocked(HashMap<Sha256, HashSet<(usize, Sha256)>>);
+pub(crate) struct Blocked(HashMap<Sha256, HashSet<(usize, Sha256)>>);
 
 impl Blocked {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// As [`Self::contains`] for the whole of a file that is too large to hold in
+    /// memory. `start` is its first bytes, at least [`PREFIX`] unless it is shorter.
+    pub fn is(&self, start: &[u8], size: u64, hash: Sha256) -> bool {
+        let prefix = digest(&start[..start.len().min(PREFIX)]);
+        let entries = self.0.get(&prefix);
+        entries.is_some_and(|entries| entries.contains(&(size as usize, hash)))
     }
 
     pub fn contains(&self, data: &[u8]) -> bool {
@@ -92,6 +144,16 @@ impl Blocked {
             return matches(data);
         }
         (0..=data.len() - PREFIX).any(|at| matches(&data[at..]))
+    }
+
+    /// Changes when something else is withdrawn.
+    pub fn fingerprint(&self) -> Sha256 {
+        let entries = self.0.values().flatten();
+        let mut lines: Vec<_> = entries
+            .map(|(size, hash)| format!("{size}\t{hash}\n"))
+            .collect();
+        lines.sort();
+        digest(lines.concat().as_bytes())
     }
 
     pub fn insert(&mut self, prefix: Sha256, size: usize, hash: Sha256) {
@@ -120,15 +182,72 @@ fn publish(path: &Path, head: Sha256) -> io::Result<()> {
 }
 
 impl Locked {
-    pub fn start(&mut self, key: &str) -> Result<()> {
+    /// The attempt that arrived, or else the newest one.
+    fn standing(&self, key: Sha256) -> Result<Option<(u32, &Stage)>> {
+        if let Some(format) = &self.unknown {
+            return Err(Error::Format(format.clone()));
+        }
+        let Some(attempts) = self.attempts.get(&key) else {
+            return Ok(None);
+        };
+        let arrived = |stage: &Stage| matches!(stage, Stage::Delivered(_));
+        let found = attempts.iter().find(|(_, stage)| arrived(stage));
+        Ok(found
+            .or_else(|| attempts.last_key_value())
+            .map(|(number, stage)| (*number, stage)))
+    }
+
+    /// Reserve the next attempt at the act `key` and return its number.
+    fn start(&mut self, key: &str) -> Result<u32> {
+        let key = digest(key.as_bytes());
+        let number = match self.standing(key)? {
+            None => 1,
+            Some((last, Stage::Failed)) => last.saturating_add(1),
+            Some((number, _)) => number,
+        };
+        self.begin(key, number)?;
+        Ok(number)
+    }
+
+    fn begin(&mut self, key: Sha256, number: u32) -> Result<()> {
         if self.review.is_some() {
             return Err(Error::ReviewRequired);
         }
-        let key = digest(key.as_bytes());
-        if self.starts.contains(&key) {
+        let free = match self.standing(key)? {
+            None => number > 0,
+            Some((last, Stage::Failed)) => number > last,
+            Some((planned, Stage::Planned)) => number >= planned,
+            Some((_, Stage::Delivered(_))) => return Err(Error::AlreadyDelivered),
+            Some((_, Stage::Dispatching | Stage::Uncertain)) => false,
+        };
+        if !free {
             return Err(Error::AlreadyStarted);
         }
-        self.append(&format!("start\t{key}"))?;
+        self.write(key, number, Stage::Dispatching)
+    }
+
+    /// Record the end of an attempt. Each says more than the one before it, so
+    /// news that comes late or twice changes nothing.
+    fn settle(&mut self, key: Sha256, number: u32, stage: Stage) -> Result<()> {
+        self.standing(key)?;
+        let old = self.attempts.get(&key).and_then(|all| all.get(&number));
+        let news = match (old, &stage) {
+            (_, Stage::Dispatching) => return Err(Error::AlreadyStarted),
+            (None, _) => number > 0,
+            (Some(Stage::Delivered(_)), _) | (Some(_), Stage::Planned) => false,
+            (Some(old), Stage::Uncertain) => *old == Stage::Dispatching,
+            (Some(old), _) => *old != stage,
+        };
+        if news {
+            self.write(key, number, stage)?;
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, key: Sha256, number: u32, stage: Stage) -> Result<()> {
+        let line = stage.line();
+        self.append(&format!("attempt\t{FORMAT}\t{key}\t{number}\t{line}"))?;
+        self.attempts.entry(key).or_default().insert(number, stage);
         Ok(())
     }
 
@@ -320,7 +439,7 @@ impl Ledger {
 
     // A capture can finish just as a short withdrawal or delivery starts.
     // Wait only where the caller holds no database locks or transaction.
-    pub(super) async fn capture_lock(&self) -> Result<Locked> {
+    pub(crate) async fn capture_lock(&self) -> Result<Locked> {
         for _ in 0..40 {
             match self.lock() {
                 Err(Error::Busy) => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
@@ -331,7 +450,7 @@ impl Ledger {
     }
 
     // Never block the executor waiting for a restore that also needs it.
-    pub(super) fn lock(&self) -> Result<Locked> {
+    pub(crate) fn lock(&self) -> Result<Locked> {
         let file = OpenOptions::new()
             .read(true)
             .append(true)
@@ -353,7 +472,8 @@ impl Ledger {
         let mut bindings = BTreeMap::<_, Vec<_>>::new();
         let mut seals = HashSet::new();
         let mut cursors = BTreeMap::new();
-        let mut starts = HashSet::new();
+        let mut attempts = HashMap::<_, BTreeMap<_, _>>::new();
+        let mut unknown = None;
         let mut review = None;
         let mut publication = None;
         let mut changed_since_restore = false;
@@ -410,8 +530,20 @@ impl Ledger {
                     changed_since_restore = true;
                     withdrawals.push((name, source));
                 }
+                // Written before attempts had numbers. Nobody recorded how it ended.
                 ["start", key] => {
-                    starts.insert(key.parse().map_err(|_| Error::Ledger)?);
+                    let key = key.parse().map_err(|_| Error::Ledger)?;
+                    attempts.entry(key).or_default().insert(1, Stage::Uncertain);
+                }
+                ["attempt", FORMAT, key, number, stage, proof @ ..] => {
+                    let key = key.parse().map_err(|_| Error::Ledger)?;
+                    let number = number.parse().map_err(|_| Error::Ledger)?;
+                    let stage = Stage::parse(stage, proof)?;
+                    attempts.entry(key).or_default().insert(number, stage);
+                }
+                // Everything else in this ledger stays readable.
+                ["attempt", format, ..] => {
+                    unknown.get_or_insert_with(|| format.to_string());
                 }
                 ["exclude", seat, owner, kinds] => {
                     changed_since_restore = true;
@@ -478,7 +610,8 @@ impl Ledger {
             withdrawals,
             seals,
             cursors,
-            starts,
+            attempts,
+            unknown,
             review,
         })
     }
@@ -553,11 +686,48 @@ impl Ledger {
     }
 
     /// The key identifies one external act across restores, retries and restarts.
-    /// Reconcile an uncertain result outside this path before authorizing a new act.
+    /// The ledger stays locked until `send` returns. An error of `send` leaves open
+    /// whether the act happened: look for it and [record](Self::record) the answer
+    /// before authorizing a new one.
     pub fn dispatch<T>(&self, key: &str, send: impl FnOnce() -> io::Result<T>) -> Result<T> {
         let mut log = self.lock()?;
-        log.start(key)?;
-        Ok(send()?)
+        let number = log.start(key)?;
+        let sent = send();
+        let end = match &sent {
+            Ok(_) => Stage::Delivered(String::new()),
+            Err(_) => Stage::Uncertain,
+        };
+        // The act is over either way. Without this line it counts as uncertain.
+        let _ = log.settle(digest(key.as_bytes()), number, end);
+        Ok(sent?)
+    }
+
+    /// Where the delivery `key` stands: the attempt that arrived, or else the newest.
+    pub fn standing(&self, key: &str) -> Result<Option<(u32, Stage)>> {
+        let log = self.lock()?;
+        let found = log.standing(digest(key.as_bytes()))?;
+        Ok(found.map(|(number, stage)| (number, stage.clone())))
+    }
+
+    /// Every attempt of the delivery `key`, by its number.
+    pub fn attempts(&self, key: &str) -> Result<BTreeMap<u32, Stage>> {
+        let mut log = self.lock()?;
+        let key = digest(key.as_bytes());
+        log.standing(key)?;
+        Ok(log.attempts.remove(&key).unwrap_or_default())
+    }
+
+    /// Reserve an attempt before it goes out. [`Self::dispatch`] does the same
+    /// around an act that blocks. This one does not hold the ledger during it.
+    pub fn begin(&self, key: &str, number: u32) -> Result<()> {
+        self.lock()?.begin(digest(key.as_bytes()), number)
+    }
+
+    /// Record how an attempt ended, or with [`Stage::Planned`] that somebody allows
+    /// the next one. Proof of arrival stays, whatever comes after it. This also
+    /// works while a restore waits for its review.
+    pub fn record(&self, key: &str, number: u32, stage: Stage) -> Result<()> {
+        self.lock()?.settle(digest(key.as_bytes()), number, stage)
     }
 }
 

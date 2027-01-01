@@ -44,10 +44,12 @@ pub(super) async fn check_records(tx: &Transaction<'_>) -> Result<()> {
 
 impl Table {
     pub(super) fn follows_source(&self) -> bool {
-        matches!(
-            self.role,
-            Some(Role::Conversation | Role::Derived | Role::Files)
-        )
+        // Its rows name holders, and a withdrawal leaves them to the holder.
+        self.name != super::FILES
+            && matches!(
+                self.role,
+                Some(Role::Conversation | Role::Derived | Role::Files)
+            )
     }
 
     pub fn path(&self, set: &Path) -> std::path::PathBuf {
@@ -180,7 +182,7 @@ impl Plan {
     pub(super) async fn check_inventory(&self, db: &Transaction<'_>) -> Result<()> {
         let listed = self.tables.iter().map(|t| t.name.as_str());
         let mut expected: std::collections::BTreeSet<_> = listed
-            .filter(|name| !super::BACKEND.contains(name) && !super::CAPTURE.contains(name))
+            .filter(|name| !super::optional(name) && !super::FORGE.contains(name))
             .collect();
         // The host reapplies migrations and binds local logins on the target.
         // Registered product data itself must be present in the sealed plan.
@@ -193,7 +195,7 @@ impl Plan {
         // Every engine can rebuild its projection from the seat and the journal.
         // A restored lease would hand out fencing numbers for a second time, so
         // the hub starts empty and its machines join again. `registered` adds the
-        // tables of the backend parts itself when they hold anything.
+        // tables of the backend parts and of large files itself when they hold anything.
         for row in db
             .query(
                 "SELECT n.nspname||'.'||c.relname,
@@ -206,7 +208,7 @@ impl Plan {
                  AND d.objid=c.oid AND d.refclassid='pg_class'::regclass
                  AND d.refobjsubid>0 AND d.deptype IN ('a','i'))))
              AND n.nspname !~ '^pg_'
-             AND n.nspname NOT IN ('information_schema', 'psyche_fleet', 'psyche_backend')
+             AND n.nspname NOT IN ('information_schema', 'psyche_fleet', 'psyche_backend', 'psyche_files')
              AND n.nspname <> ALL($1::text[])",
                 &[&crate::schema::derived()],
             )
@@ -224,7 +226,9 @@ impl Plan {
             if super::CAPTURE.contains(&name) || name == "psyche_capture.migrations" {
                 continue;
             }
-            if !expected.remove(name) && !super::DISPOSABLE.contains(&name) {
+            // And these, once the Git server was opened.
+            let optional = self.forge.is_some() && super::FORGE.contains(&name);
+            if !expected.remove(name) && !super::DISPOSABLE.contains(&name) && !optional {
                 return Err(Error::Mismatch(format!("unregistered table {name}")));
             }
         }
@@ -323,19 +327,17 @@ impl Plan {
         // Report the unsupported version before touching either relation.
         configure(tx).await?;
         self.lock_tables(tx, "ACCESS EXCLUSIVE").await?;
-        if manifest
-            .tables
-            .iter()
-            .any(|t| super::BACKEND.contains(&t.name.as_str()))
-        {
+        if manifest.has_any(&super::BACKEND) {
             crate::schema::install_backend(tx).await.map_err(refused)?;
         }
-        if manifest
-            .tables
-            .iter()
-            .any(|t| super::CAPTURE.contains(&t.name.as_str()))
-        {
+        if manifest.has_any(&super::CAPTURE) {
             crate::schema::install_capture(tx).await.map_err(refused)?;
+        }
+        if manifest.has_any(&[super::FILES]) {
+            crate::schema::install_files(tx).await.map_err(refused)?;
+        }
+        if manifest.has_any(&super::FORGE) {
+            crate::forge::install(tx).await?;
         }
         self.registered(tx, "ACCESS EXCLUSIVE", Some(manifest))
             .await
@@ -382,13 +384,7 @@ impl Plan {
         if manifest.is_some() && populated {
             return Err(Error::Occupied);
         }
-        if populated
-            || manifest.is_some_and(|m| {
-                m.tables
-                    .iter()
-                    .any(|t| super::BACKEND.contains(&t.name.as_str()))
-            })
-        {
+        if populated || manifest.is_some_and(|m| m.has_any(&super::BACKEND)) {
             tx.batch_execute(&format!(
                 "LOCK TABLE {} IN {mode} MODE NOWAIT",
                 super::BACKEND.join(",")
@@ -400,19 +396,44 @@ impl Plan {
                 registered: false,
             }));
         }
-        // Hold writers out of empty tables too. They would fill them during an
-        // upgrade, after the backup left them out.
-        let populated = lock_captures(tx, mode).await? && has_capture_rows(tx).await?;
+        let populated = self.forge.is_some()
+            && has_forge_tables(tx).await?
+            && tx
+                .query_opt("SELECT FROM psyche_forge.areas LIMIT 1", &[])
+                .await?
+                .is_some();
         if manifest.is_some() && populated {
             return Err(Error::Occupied);
         }
-        if populated
-            || manifest.is_some_and(|m| {
-                m.tables
-                    .iter()
-                    .any(|t| super::CAPTURE.contains(&t.name.as_str()))
-            })
-        {
+        if populated || manifest.is_some_and(|m| m.has_any(&super::FORGE)) {
+            let names = super::FORGE.join(",");
+            tx.batch_execute(&format!("LOCK TABLE {names} IN {mode} MODE NOWAIT"))
+                .await?;
+            plan.tables.extend(super::FORGE.map(|name| Table {
+                name: name.to_owned(),
+                role: None,
+                registered: false,
+            }));
+        }
+        // Hold writers out of empty tables too. They would fill them during an
+        // upgrade, after the backup left them out.
+        let populated = lock_found(tx, &[super::FILES], mode).await? && has_files(tx).await?;
+        if manifest.is_some() && populated {
+            return Err(Error::Occupied);
+        }
+        if populated || manifest.is_some_and(|m| m.tables.iter().any(|t| t.name == super::FILES)) {
+            plan.tables.push(Table {
+                name: super::FILES.to_owned(),
+                role: Some(Role::Files),
+                registered: false,
+            });
+        }
+        let populated =
+            lock_found(tx, &super::CAPTURE, mode).await? && has_capture_rows(tx).await?;
+        if manifest.is_some() && populated {
+            return Err(Error::Occupied);
+        }
+        if populated || manifest.is_some_and(|m| m.has_any(&super::CAPTURE)) {
             plan.tables.extend(super::CAPTURE.map(|name| Table {
                 name: name.to_owned(),
                 role: None,
@@ -608,15 +629,12 @@ pub(super) async fn has_capture_tables(tx: &Transaction<'_>) -> Result<bool> {
     Ok(tx.query_one(sql, &[]).await?.get(0))
 }
 
-/// Lock the originals of captures. False if this database has none. A query for
+/// Lock tables that only some databases have. False if this one has none. A query for
 /// the tables would already fix what a repeatable read sees, and a writer could
 /// then commit before the lock. So this tries the lock itself.
-pub(super) async fn lock_captures(tx: &Transaction<'_>, mode: &str) -> Result<bool> {
-    let sql = format!(
-        "LOCK TABLE {} IN {mode} MODE NOWAIT",
-        super::CAPTURE.join(",")
-    );
-    tx.batch_execute("SAVEPOINT captures").await?;
+pub(super) async fn lock_found(tx: &Transaction<'_>, tables: &[&str], mode: &str) -> Result<bool> {
+    let sql = format!("LOCK TABLE {} IN {mode} MODE NOWAIT", tables.join(","));
+    tx.batch_execute("SAVEPOINT found").await?;
     let locked = match tx.batch_execute(&sql).await {
         Ok(()) => true,
         Err(error)
@@ -625,12 +643,12 @@ pub(super) async fn lock_captures(tx: &Transaction<'_>, mode: &str) -> Result<bo
                 Some(&SqlState::UNDEFINED_TABLE | &SqlState::INVALID_SCHEMA_NAME)
             ) =>
         {
-            tx.batch_execute("ROLLBACK TO captures").await?;
+            tx.batch_execute("ROLLBACK TO found").await?;
             false
         }
         Err(error) => return Err(error.into()),
     };
-    tx.batch_execute("RELEASE captures").await?;
+    tx.batch_execute("RELEASE found").await?;
     Ok(locked)
 }
 
@@ -639,6 +657,15 @@ pub(super) async fn keep_captures_out(tx: &Transaction<'_>) -> Result<()> {
     tx.batch_execute(crate::schema::CAPTURE_LOCK).await?;
     if has_capture_tables(tx).await? {
         // Someone did, just before. This transaction cannot see their rows.
+        return Err(Error::Busy);
+    }
+    Ok(())
+}
+
+/// As [`keep_captures_out`], for the records of large files.
+pub(super) async fn keep_files_out(tx: &Transaction<'_>) -> Result<()> {
+    tx.batch_execute(crate::schema::FILES_LOCK).await?;
+    if has_files_table(tx).await? {
         return Err(Error::Busy);
     }
     Ok(())
@@ -690,6 +717,23 @@ async fn guard_backend(tx: &Transaction<'_>, on: bool) -> Result<()> {
 /// since holds the older ones.
 pub(super) async fn has_backend_tables(tx: &Transaction<'_>) -> Result<bool> {
     let sql = "SELECT to_regclass('psyche_backend.links') IS NOT NULL";
+    Ok(tx.query_one(sql, &[]).await?.get(0))
+}
+
+pub(super) async fn has_files_table(tx: &Transaction<'_>) -> Result<bool> {
+    let sql = "SELECT to_regclass($1) IS NOT NULL";
+    Ok(tx.query_one(sql, &[&super::FILES]).await?.get(0))
+}
+
+async fn has_files(tx: &Transaction<'_>) -> Result<bool> {
+    let sql = format!("SELECT EXISTS (SELECT FROM {})", super::FILES);
+    Ok(tx.query_one(&*sql, &[]).await?.get(0))
+}
+
+/// An installation that never opened the Git server since an update has the
+/// older tables only.
+pub(crate) async fn has_forge_tables(tx: &Transaction<'_>) -> Result<bool> {
+    let sql = "SELECT to_regclass('psyche_forge.versions') IS NOT NULL";
     Ok(tx.query_one(sql, &[]).await?.get(0))
 }
 

@@ -20,14 +20,19 @@ members = [
     "crates/capture",
     "crates/capture-pg",
     "crates/method",
+    "crates/packs/psys-pack-coding",
+    "crates/packs/psys-pack-general",
     "crates/runtime",
     "crates/world",
     "crates/tools",
     "crates/kit",
     "crates/fleet",
+    "crates/fleet-pg",
     "crates/surface",
     "crates/surface-browser",
     "crates/surface-desktop",
+    "crates/git-sync",
+    "crates/harness",
     "crates/backend",
     "crates/second-core",
     "crates/psyche-system",
@@ -59,9 +64,12 @@ psys-runtime = { path = "crates/runtime", version = "=0.0.1-alpha.1" }
 psys-backend = { path = "crates/backend", version = "=0.0.1-alpha.1" }
 psys-kit = { path = "crates/kit", version = "=0.0.1-alpha.1" }
 psys-fleet = { path = "crates/fleet", version = "=0.0.1-alpha.1", default-features = false }
+psys-fleet-pg = { path = "crates/fleet-pg", version = "=0.0.1-alpha.1" }
 psys-surface = { path = "crates/surface", version = "=0.0.1-alpha.1" }
 psys-surface-browser = { path = "crates/surface-browser", version = "=0.0.1-alpha.1" }
 psys-surface-desktop = { path = "crates/surface-desktop", version = "=0.0.1-alpha.1" }
+psys-git-sync = { path = "crates/git-sync", version = "=0.0.1-alpha.1" }
+psys-harness = { path = "crates/harness", version = "=0.0.1-alpha.1" }
 psys-behavior = { path = "crates/behavior", version = "=0.0.1-alpha.1" }
 psys-cognition = { path = "crates/cognition", version = "=0.0.1-alpha.1" }
 psys-embed = { path = "crates/embed", version = "=0.0.1-alpha.1" }
@@ -71,6 +79,8 @@ psys-world = { path = "crates/world", version = "=0.0.1-alpha.1" }
 psys-storage = { path = "crates/storage", version = "=0.0.1-alpha.1" }
 psys-ledger-pg = { path = "crates/seat-pg", version = "=0.0.1-alpha.1" }
 psys-method = { path = "crates/method", version = "=0.0.1-alpha.1" }
+psys-pack-coding = { path = "crates/packs/psys-pack-coding", version = "=0.0.1-alpha.1" }
+psys-pack-general = { path = "crates/packs/psys-pack-general", version = "=0.0.1-alpha.1" }
 
 # Tests only. The default features would add a process runner that nothing here uses.
 proptest = { version = "1", default-features = false, features = ["std"] }

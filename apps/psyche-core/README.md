@@ -207,8 +207,8 @@ the first word of a message, in any case: `dwsw why is startup slow?`. A bare
 way, such as `du -sh .`. During work such a message goes to that work as it is.
 
 Behind the doors, `/skill devkit` holds an index of playbooks and
-`/skill devkit/bug-fix` opens one in full. All of them come with the program and
-need no other files.
+`/skill devkit/bug-fix` opens one in full. All of them come with the program, in the
+coding pack, and need no other files.
 
 `psyche run` takes the skill names with `--skill`, such as `--skill dw`, and
 leaves the mode to `--mode`. It does not open a single playbook such as
@@ -216,7 +216,7 @@ leaves the mode to `--mode`. It does not open a single playbook such as
 
 A project can add its own skills to the working folder, each in a folder with
 the skill's name. They load only when you name them. One with the name of a
-bundled skill replaces it in that folder, and `/skills` and the reply mark it
+skill of a pack replaces it in that folder, and `/skills` and the reply mark it
 `(project)`. It can never end plan mode. Links within the folder work. A link
 out of it and a file over 64 KiB are skipped.
 
@@ -298,6 +298,70 @@ Model calls are answered only on a private address. On a public one, or if `PSYC
 the hub says why, gives out jobs as usual and lends nothing. `--no-models` turns lending off.
 `psyche hub serve` still works alone or beside the hub, with its own tokens and receipts.
 
+### Let jobs work on a repository
+
+A job can take its code from a [repository of the hub](#repositories-on-this-computer) and bring the result back.
+The worker needs no account and no key for it:
+
+```sh
+psyche fleet assign --id fix-2 --node builder --repo app -- sh -c '
+  git clone "$PSYCHE_GIT_URL" work && cd work && make fix &&
+  git commit -am "Fix the table" && git push origin "HEAD:$PSYCHE_GIT_BRANCH"'
+psyche git pull open app job/fix-2 "Fix the table"
+```
+
+The job sees that one repository and can push one branch, `job/fix-2` here or the one `--branch` names. The access
+ends with the run, like the one to models. Create the first repository before you start the hub.
+
+## Repositories on this computer
+
+Psyche has a Git server of its own, with issues, pull requests, checks and merges. It needs no GitHub, no other
+host and no internet. The first `psyche git` command sets it up:
+
+```sh
+psyche git create app                       # or --from FOLDER_OR_URL
+psyche git issue open app "Say hello"
+psyche git clone app work && cd work
+git switch -c hello                         # edit and commit as usual
+psyche git push
+psyche git pull open app hello "Say hello" --closes 1
+psyche git pull check app 2 tests -- make test
+psyche git pull review app 2 COMMIT --approve
+psyche git pull merge app 2 COMMIT
+```
+
+`pull show` names the COMMIT and says what still blocks the merge. Only that exact commit merges. One that comes
+after the checks has to be checked and approved again. `psyche git require app tests` makes a check obligatory, and
+`pull check ... -- PROGRAM` runs it on a clean copy of the commit, not in your folder.
+
+There are four more repositories from the start: `desk` for files you share with agents, `runs` for what runs
+leave behind, `inbox` for what has no place yet and `research` for long documents. Each version of a research
+document keeps its number and commit, so a memory can name the exact one it came from.
+
+**What research says is remembered.** While a conversation with the `atropos` engine is open, each new version of a document in a
+`research` repository is read in the background with the model that draws memories, and its statements can be recalled
+in every project. A memory names its source, such as `git:research/ferry.md/2@COMMIT`, and `psyche git source` prints
+that exact text. Documents are only ever read: correcting a memory changes nothing in Git, nor does `psyche git unlearn`, which
+forgets what came from one version or, with `--all`, from the document for good.
+
+**An agent** gets the `forge` tool once there are repositories. It opens issues, makes a working folder, pushes a
+branch and takes it through review and merge. In a folder where edits ask nothing, this asks nothing
+either. It cannot change the main branch of a program without a pull request.
+
+**Ordinary git** works too. `psyche git pass laptop` prints a password once, and `psyche git serve` answers at
+`http://git@127.0.0.1:7435/git/app.git`. Use `--listen` with a private address such as Tailscale's for other
+computers, as the connection itself is not encrypted. The hub of `psyche fleet serve` answers at its own encrypted address too.
+
+**Another host is optional.** `psyche git link app harbor/app` names a repository on GitHub, and `psyche git sync app`
+brings the main branch in step with the sign-in your `git` already has. It only adds commits there. If both sides have
+new ones, nothing is sent: theirs arrive on `outside/main` for a normal pull request here. `publish` offers a pull
+request there, and `checks` records how GitHub Actions went on its exact commit. An act whose answer was lost is
+looked up before it is tried again.
+
+The repositories are in `PSYCHE_HOME/git`, and their issues in the database, which is the managed one unless
+`PSYCHE_SEAT_POSTGRES` names another. Once [backups](#recover-a-postgresql-installation) are set up, they move to `git` in the live data, a link
+stays in their place, and every backup holds issues, commits and files of the same moment.
+
 ## Work from a design map
 
 A folder with a [design map](../../crates/method/README.md#design-map) in
@@ -330,6 +394,11 @@ PSYCHE_PRESET=companion psyche chat --engines pieria,moirai,clotho --session tou
 PSYCHE_PRESET=companion PSYCHE_WORLD=off psyche run "Read the meeting notes."
 PSYCHE_PRODUCT=crates/contract/example PSYCHE_AGENT=mara psyche run "Who are you?"
 ```
+
+The skills, doors and kits come from the [packs](../../crates/contract/README.md#packs-of-methods)
+a product names. The coding agent uses `coding`, and the companion uses `coding` and `general`.
+A product of your own gets none until it says so, for example with `packs: [coding]`. A pack
+that does not exist stops startup and is named.
 
 Set `PSYCHE_PRODUCT` to a trusted [contract folder](../../crates/contract/README.md).
 The binary unpacks the built-in files privately and uses the same folder
@@ -1760,6 +1829,28 @@ wording can escape this check. Only a `forgotten` receipt confirms a removal.
 Core records the message numbers of unfinished removals in
 `withdrawals-*.json` beside the sessions. Keep that file with the folder.
 
+#### Where attached files are stored
+
+Without PostgreSQL, attached files stay in the folder of their owner beside the
+conversations. With it, new ones go to one large-file store, and the same file is
+stored once. Files from before remain readable where they are.
+
+The store is the folder `files` in the `data` folder of `PSYCHE_RECOVERY`, or next
+to the sessions folder without that setting. To use an S3-compatible bucket, set:
+
+| Variable | Value |
+| --- | --- |
+| `PSYCHE_LARGE_FILES` | The http(s) address of the bucket, such as `https://storage.example.com/files` |
+| `PSYCHE_LARGE_FILES_KEY_ID`, `PSYCHE_LARGE_FILES_SECRET` | The credentials. Both are required |
+| `PSYCHE_LARGE_FILES_REGION` | `us-east-1` unless set |
+
+Set the same values for conversations and for backup commands. A change of the
+store does not move existing files. To move them, make a backup, set the variables
+and restore it. The restore uploads what the bucket does not have.
+
+Psyche removes a file that nothing has used for seven days, after a backup or,
+without backups, when a conversation opens.
+
 ## Recover a PostgreSQL installation
 
 Core captures the default `PSYCHE_HOME/sessions` directory together with
@@ -2000,6 +2091,9 @@ the graph before starting work. It compares each staged file with the
 recipe and records a private copy. It rechecks the full chain of required
 files before starting a task and before publishing its result. Each
 worker receives only its direct inputs.
+
+The [shared step machine](../../crates/harness/README.md) decides which step
+runs next and what its ending is worth.
 
 Keep the output directory private. Workers must only prepare local files
 and honor the stop signal. Call `stop.cancel()` and await the run for

@@ -10,11 +10,18 @@ uses them unchanged ([0011](../../docs/decisions/0011-one-hub-many-workers.md)).
 | [`channel`](src/channel.rs), [`delivery`](src/delivery.rs), part of **Tethys** | Takes messages in once, sends each once and keeps the proof | Chooses the messengers, the words, and who is told what |
 | [`approval`](src/approval.rs) | Carries one exact act to a person's screens and one answer back | Draws the card, signs people in and pushes |
 
-All three keep their records in a [`Store`](src/store.rs). `FileStore` is a folder
+All three keep their records in a [`Store`](src/store.rs), the contract
+[`outlets::rows`](../outlets/src/rows.rs). `FileStore` is a folder
 for one program on one computer, and `SharedStore` is the same folder for several
 programs that take turns. [`PgStore`](../seat-pg/src/backend.rs) in
 `psys-ledger-pg` keeps them in PostgreSQL, also inside a transaction the product has
 open. For another database a product implements the methods of the trait.
+
+A restored backup is older than what happened after it. Give [`Restored`](src/restored.rs)
+to the store, and the first opening makes sure that nothing is sent, woken or
+permitted for a second time. The records come back, and only the ledger of
+[attempts](../outlets/src/delivery.rs) is never wound back. A store that has one
+(`PgStore::open_with_ledger`, `SharedStore::with_attempts`) asks it before every send.
 
 ## Clock
 
@@ -57,10 +64,10 @@ with `Channels`. A filter keeps a message from being saved at all.
 example.
 
 ```text
-Pending ──claim──▶ InFlight ──▶ Confirmed { receipt }
-   ▲                  ├───────▶ Failed { reason, retry_ms }
-   │                  └───────▶ Unknown { reason } ──other content──▶ Altered { reason }
-   ├── certainly did not arrive ────┘
+Planned ──claim──▶ Dispatching ──▶ Delivered { receipt }
+   ▲                  ├──────────▶ Failed { reason, retry_ms }
+   │                  └──────────▶ Uncertain { reason } ──other content──▶ Altered { reason }
+   ├── certainly did not arrive ───────┘
    └──cancel──▶ Cancelled
 ```
 

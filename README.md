@@ -43,7 +43,7 @@ psyche
 | --- | --- | --- |
 | **Pieria** | **Core Slot** | Holds the core of a product. Psyche Core is there by default |
 | | **Icarus** | Runs agents, model calls and tools |
-| | **Daedalus** | Keeps track of work in several steps: what comes next, and what proves it. *Planned* |
+| | **Daedalus** | Keeps track of work in several steps: what comes next, and what proves it |
 | **Moirai** | **Clotho** | Runs the spaces where agents live, meet and work together |
 | | **Lachesis** | Shapes how an agent judges, speaks and behaves |
 | | **Atropos** | Remembers and understands |
@@ -88,13 +88,13 @@ Psyche keeps a session going, and joining several computers is its job too. One 
 | **Atropos** (was Moirai) | [`crates/cognition/`](crates/cognition/README.md) learns from ended conversations and recalls in later ones, as a Plug and a worker for Icarus. It also holds the ontology rules and the packing of memories. |
 | **Clotho** (was Cradle) | [`crates/world/`](crates/world/README.md) runs the field agents live and work in as separate spaces, from the days of characters to a room that weighs evidence, as workers for Icarus. A zone that watches the documents of a folder for change is connected. Web pages are not. |
 | **Mnemosyne** | [`crates/storage/`](crates/storage/README.md) holds recovery code, the database schema, migrations, large file store and the [build for the bundled PostgreSQL server](crates/storage/postgres/server/README.md) |
-| **Themis** (was Larnax) | [`crates/method/`](crates/method/README.md) selects reviewed methods and pins the chosen version for a run. |
+| **Themis** (was Larnax) | [`crates/method/`](crates/method/README.md) selects reviewed methods and pins the chosen version for a run. It starts empty, and a product names the [packs](crates/method/README.md#packs) it wants. |
 | **Rhea** (was RIYA) | The [built-in gateway](model-gateway/README.md) calls providers and signed-in subscriptions directly. Turn it on with `PSYCHE_GATEWAY`. The default, `external`, sends OpenAI Responses or Anthropic Messages requests to the endpoint you set. |
 | **Psyche Core** | [`apps/psyche-core/`](apps/psyche-core/README.md) provides the `psyche` command. |
 | **Phoebe**, several servers | Partly built. A [hub](crates/fleet/README.md) gives programs to the workers you designate, and a [model relay](crates/model-relay/README.md) lends them your accounts. One command serves both, and one invitation is enough. Automatic placement and approvals from remote workers are planned for `0.0.2`. |
 | **Tethys** | Partly built. [`crates/backend/`](crates/backend/README.md) has the contract for messengers and the delivery ledger, and Psyche Core connects Telegram. Reading messages in without sending is planned. |
 | **Theia** | Partly built. [`crates/surface/`](crates/surface/README.md) has the contract, and [`crates/surface-browser/`](crates/surface-browser/README.md) reads and operates browser pages. [`crates/surface-desktop/`](crates/surface-desktop/README.md) does the same with the windows of a Mac, through a signed app of your product. Psyche Core does not use them yet. [`crates/capture/`](crates/capture/README.md) and its [PostgreSQL store](crates/capture-pg/README.md) can keep what was on a screen or heard, and nothing records into them yet. |
-| **Daedalus** | Planned as a module. Today the [design map](crates/method/README.md#design-map) and the workflows of Psyche Core do parts of its work. |
+| **Daedalus** | Partly built. [`crates/harness/`](crates/harness/README.md) keeps the steps of a goal and their evidence, and Psyche Core runs local file work on it. The [design map](crates/method/README.md#design-map) is still in `crates/method/`, and no command starts a goal yet. |
 | **Terminal** | The [Psyche Terminal guide](terminal/README.md) covers `psyche-terminal`, the full-screen interface for Psyche Core. |
 
 ## Why it is built this way

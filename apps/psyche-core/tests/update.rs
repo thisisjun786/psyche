@@ -3,8 +3,9 @@
 //! Run with tests/update.sh, which makes the later build.
 use psys_ledger_pg::PostgresSeat;
 use psys_storage::{
+    forge::{Forge, Kind},
     large_files::Sha256,
-    recovery::{Ledger, forge::Forge},
+    recovery::Ledger,
     server::Server,
 };
 use sha2::Digest;
@@ -220,7 +221,7 @@ impl Installation {
     async fn populate(&self) {
         let started = success(self.psyche(&["start"]));
         assert_eq!(started, "database ready\ncore ready");
-        let db = self.db("psyche").await;
+        let mut db = self.db("psyche").await;
         db.batch_execute(
             "CREATE SCHEMA lab;
              CREATE TABLE lab.chat(seat bigint, source text, message text);
@@ -253,7 +254,7 @@ impl Installation {
             .unwrap();
         }
         let git = self.forge();
-        git.create(&db, "lab").await.unwrap();
+        git.create(&mut db, "lab", Kind::Code, None).await.unwrap();
         let mut branch = git.checkout(&db, "lab", "main", None).await.unwrap();
         branch.write("keep", b"the original").unwrap();
         branch
@@ -261,7 +262,7 @@ impl Installation {
             .await
             .unwrap();
         branch.commit().unwrap();
-        branch.push(&db).await.unwrap();
+        branch.push(&mut db).await.unwrap();
 
         let log = self.ledger();
         let config = self.server.connection("psyche").parse().unwrap();
@@ -334,8 +335,8 @@ async fn a_later_version_migrates_the_data_and_a_rollback_brings_both_back() {
     {
         let db = f.db("psyche").await;
         let branch = f.forge().checkout(&db, "lab", "main", None).await.unwrap();
-        assert_eq!(branch.read("keep").unwrap(), b"the original");
-        assert!(branch.read("secret").is_err());
+        assert_eq!(branch.read("keep").await.unwrap(), b"the original");
+        assert!(branch.read("secret").await.is_err());
         let bound = db
             .query_one("SELECT principal FROM psyche_product.access", &[])
             .await

@@ -11,13 +11,15 @@ pub struct Frame {
     pub id: String,
     /// Changes with every new document.
     pub document: String,
+    /// The frame that holds it.
+    pub parent: Option<String>,
 }
 
 /// Every frame of `Page.getFrameTree`, the page first.
 pub fn frames(answer: &Value) -> Vec<Frame> {
     let mut found = Vec::new();
-    let mut next = vec![&answer["frameTree"]];
-    while let Some(tree) = next.pop() {
+    let mut next = vec![(&answer["frameTree"], None)];
+    while let Some((tree, parent)) = next.pop() {
         let frame = &tree["frame"];
         let id = text(&frame["id"]);
         let loader = text(&frame["loaderId"]);
@@ -25,8 +27,13 @@ pub fn frames(answer: &Value) -> Vec<Frame> {
         let loader = if loader.is_empty() { &id } else { &loader };
         let start = loader.char_indices().rev().nth(7).map_or(0, |(at, _)| at);
         let document = loader[start..].to_owned();
-        found.push(Frame { id, document });
-        next.extend(tree["childFrames"].as_array().into_iter().flatten().rev());
+        let inner = tree["childFrames"].as_array().into_iter().flatten().rev();
+        next.extend(inner.map(|tree| (tree, Some(id.clone()))));
+        found.push(Frame {
+            id,
+            document,
+            parent,
+        });
     }
     found
 }
@@ -37,11 +44,14 @@ pub fn parse(id: &ElementId) -> Option<(&str, i64)> {
     Some((document, node.parse().ok()?))
 }
 
-/// Elements, and for each frame element its place among them and its node.
+/// Elements, and the place among them and the node of some.
 #[derive(Debug, Default)]
 pub struct Tree {
     pub elements: Vec<Element>,
+    /// Elements that hold a frame.
     pub frames: Vec<(usize, i64)>,
+    /// Fields whose value and choice the tags do not tell. Only the page knows them.
+    pub fields: Vec<(usize, i64)>,
 }
 
 impl Tree {
@@ -145,12 +155,30 @@ fn states(properties: &Value) -> Vec<String> {
     states
 }
 
-/// Reads `DOM.getDocument` for a browser without an accessibility tree. Roles
-/// follow from the tags, and whether an element can be seen is not known.
-pub fn tagged(answer: &Value, document: &str) -> Tree {
+/// The documents that `DOM.getDocument` found inside of frames, by frame.
+pub fn documents(root: &Value) -> HashMap<&str, &Value> {
+    let mut found = HashMap::new();
+    let mut next = vec![root];
+    while let Some(node) = next.pop() {
+        if let (Some(frame), Some(document)) =
+            (node["frameId"].as_str(), node.get("contentDocument"))
+        {
+            found.insert(frame, document);
+            next.push(document);
+        }
+        for part in ["children", "shadowRoots"] {
+            next.extend(node[part].as_array().into_iter().flatten());
+        }
+    }
+    found
+}
+
+/// Reads a document of `DOM.getDocument` for a browser without an accessibility
+/// tree. Roles follow from the tags, and whether an element can be seen is not known.
+pub fn tagged(root: &Value, document: &str) -> Tree {
     let mut tree = Tree::default();
     // A node, its depth and whether the element above already has its words.
-    let mut next = vec![(&answer["root"], 0, false)];
+    let mut next = vec![(root, 0, false)];
     while let Some((node, depth, told)) = next.pop() {
         let tag = text(&node["nodeName"]).to_ascii_lowercase();
         if matches!(&*tag, "head" | "script" | "style" | "template" | "noscript") {
@@ -162,6 +190,7 @@ pub fn tagged(answer: &Value, document: &str) -> Tree {
             let pair = pairs.find(|pair| pair[0] == name)?;
             pair.get(1)?.as_str().map(str::to_owned)
         };
+        let mut words_told = false;
         let found = if tag == "#text" {
             (!told && !words.trim().is_empty()).then(|| ("StaticText".into(), words))
         } else {
@@ -170,28 +199,35 @@ pub fn tagged(answer: &Value, document: &str) -> Tree {
                 .map(|role| {
                     let given = ["aria-label", "alt", "placeholder", "title", "name"];
                     let own = given.iter().find_map(|name| attribute(name));
+                    let given_none = own.is_none();
                     let name = own.unwrap_or_else(|| match &*role {
                         "button" | "link" | "heading" | "option" | "cell" | "columnheader" => {
                             words_below(node)
                         }
                         _ => String::new(),
                     });
+                    // The words in a text area are what it began with.
+                    words_told = tag == "textarea" || given_none && !name.is_empty();
                     (role, name)
                 })
         };
         let (below, told) = match (found, node["backendNodeId"].as_i64()) {
             (Some((role, name)), Some(id)) => {
-                let told = !name.is_empty();
+                let told = told || words_told;
                 if role == "Iframe" {
                     tree.frames.push((tree.elements.len(), id));
+                }
+                let field = matches!(&*tag, "input" | "textarea" | "select" | "option");
+                if field {
+                    tree.fields.push((tree.elements.len(), id));
                 }
                 tree.elements.push(Element {
                     id: ElementId(format!("{document}:{id}")),
                     depth,
                     role,
                     name,
-                    value: attribute("value"),
-                    states: ["disabled", "checked", "selected", "required", "readonly"]
+                    value: attribute("value").filter(|_| !field),
+                    states: ["disabled", "required", "readonly"]
                         .iter()
                         .filter(|state| attribute(state).is_some())
                         .map(|state| (*state).into())
@@ -346,7 +382,7 @@ mod tests {
     fn tags_stand_in_for_an_accessibility_tree() {
         let text =
             |words: &str| json!({"nodeName": "#text", "nodeValue": words, "backendNodeId": 9});
-        let answer = json!({"root": {"nodeName": "#document", "backendNodeId": 1, "children": [
+        let root = json!({"nodeName": "#document", "backendNodeId": 1, "children": [
             {"nodeName": "HEAD", "children": [text("not shown")]},
             {"nodeName": "BODY", "backendNodeId": 2, "children": [
                 {"nodeName": "P", "children": [text("Total")]},
@@ -354,8 +390,8 @@ mod tests {
                     "children": [text("  Pay "), {"nodeName": "B", "children": [text("now")]}]},
                 {"nodeName": "INPUT", "backendNodeId": 4, "attributes": ["placeholder", "City", "value", "Busan"]},
             ]},
-        ]}});
-        let tree = tagged(&answer, "D");
+        ]});
+        let tree = tagged(&root, "D");
         assert_eq!(
             outline(&tree.elements),
             [
@@ -364,7 +400,9 @@ mod tests {
                 "textbox City "
             ]
         );
-        assert_eq!(tree.elements[2].value.as_deref(), Some("Busan"));
+        // The attribute is only what the field began with.
+        assert_eq!(tree.elements[2].value, None);
+        assert_eq!(tree.fields, [(2, 4)]);
     }
 
     #[test]

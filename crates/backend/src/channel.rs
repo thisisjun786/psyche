@@ -3,15 +3,15 @@
 //! into these shapes. Which channels exist, what is said and when belong to the
 //! product.
 use crate::{
-    Error, again,
+    Error,
     delivery::{Deliveries, Delivery, Found, Sent, State},
-    named,
-    store::{Change, Store, clear, list, read},
 };
 use psys_outlets::BoxFuture;
+use psys_outlets::rows::{
+    Change, RowError, RowStore as Store, again, clear, list, named, read, sha256,
+};
 use psys_types::At;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -87,10 +87,6 @@ impl Payload {
     pub fn matches(&self, text: &str) -> bool {
         self.sha256 == sha256(text.as_bytes())
     }
-}
-
-pub(crate) fn sha256(bytes: &[u8]) -> String {
-    base16ct::lower::encode_string(&Sha256::digest(bytes))
 }
 
 /// The product's own store of words.
@@ -291,7 +287,10 @@ impl Channels {
             .receive(cursor.as_deref())
             .await
             .map_err(Error::Channel)?;
-        again!(self.accept_once(store, channel, &batch, Some(from), now))
+        again!(
+            Error,
+            self.accept_once(store, channel, &batch, Some(from), now)
+        )
     }
 
     /// Take in messages that a provider pushed or [`Self::pull`] fetched. They
@@ -307,7 +306,7 @@ impl Channels {
         now: At,
     ) -> Result<usize, Error> {
         channel_name(channel)?;
-        again!(self.accept_once(store, channel, batch, None, now))
+        again!(Error, self.accept_once(store, channel, batch, None, now))
     }
 
     /// `from` is the version of the cursor that the batch was fetched with.
@@ -354,8 +353,9 @@ impl Channels {
     /// Send one delivery from the ledger, once.
     ///
     /// If an earlier attempt may have arrived, this looks for it first. It sends
-    /// again only when the channel is certain that it did not. Otherwise the
-    /// delivery stays [`State::Unknown`]. Words that were withdrawn end it as
+    /// again only when the channel is certain that it did not. An attempt counts
+    /// also if only the store's ledger of attempts knows of it. Otherwise the
+    /// delivery stays [`State::Uncertain`]. Words that were withdrawn end it as
     /// [`State::Cancelled`] and changed ones as [`State::Altered`], both unsent.
     /// Dropping this future midway leaves the delivery in flight, which
     /// [`Deliveries::recover`] turns into unknown.
@@ -364,7 +364,7 @@ impl Channels {
     /// Fails if the delivery cannot be sent now, or the store fails.
     pub async fn deliver(&self, store: &dyn Store, id: &str, now: At) -> Result<Delivery, Error> {
         let ledger = Deliveries::new(store);
-        let mut delivery = ledger.get(id).await?.ok_or(Error::NoSuch)?;
+        let mut delivery = ledger.caught_up(id, now).await?;
         let Some(message) = delivery.message.clone() else {
             return Ok(delivery);
         };
@@ -374,14 +374,14 @@ impl Channels {
             .get(name)
             .ok_or_else(|| Error::NoChannel(name.clone()))?;
         let mut words = self.words(&message).await?;
-        if matches!(delivery.state, State::Unknown { .. }) {
+        if matches!(delivery.state, State::Uncertain { .. }) {
             let known = match &words {
                 Words::Ready(whole) => whole,
                 Words::Withdrawn | Words::Altered => &message,
             };
             let found = sender.look_up(id, known).await;
             delivery = ledger.resolve(id, delivery.attempts, found, now).await?;
-            if delivery.state != State::Pending {
+            if delivery.state != State::Planned {
                 return Ok(delivery);
             }
             // They can be withdrawn or changed while the channel looks.
@@ -413,7 +413,7 @@ pub async fn waiting(store: &dyn Store) -> Result<Vec<Inbound>, Error> {
 /// # Errors
 /// Fails if the store does.
 pub async fn handled(store: &dyn Store, channel: &str, id: &str) -> Result<(), Error> {
-    clear(store, &format!("{WAITING}{channel}/{id}")).await
+    Ok(clear(store, &format!("{WAITING}{channel}/{id}")).await?)
 }
 
 /// Drop the IDs of handled messages that came before `before`. A provider that
@@ -441,5 +441,5 @@ pub async fn forget(store: &dyn Store, before: At) -> Result<(), Error> {
         }
         store.commit(changes).await
     };
-    again!(once())
+    Ok(again!(RowError, once())?)
 }

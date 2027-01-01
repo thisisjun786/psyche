@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Reads one tab. `operate` does the acts.
 use crate::{
-    browser::Link,
-    read::{Frame, Tree, accessible, closed_parts, cut, frames, tagged},
-    wire::{Condition, Fail, text},
+    browser::{Link, Shared},
+    read::{Frame, Tree, accessible, closed_parts, cut, documents, frames, tagged},
+    wire::{Condition, Fail, Reply, text},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use psys_outlets::BoxFuture;
@@ -12,7 +12,14 @@ use psys_surface::{
     Until, View, Want,
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 use tokio::{sync::watch, time::sleep};
 
 /// Runs beside the page in a world of its own, so the page cannot change what it sees.
@@ -42,18 +49,59 @@ const READ: &str = r"(markup => {
   };
 })";
 
+/// Whether an element that holds a frame can be seen in its own document.
+const SHOWN: &str = "function() { return this.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true }); }";
+
 /// The name of that world. The browser makes it once for each document.
 const WORLD: &str = "psyche";
 
 /// The browser keeps a handle on each element that an act resolves, under this name.
 pub const HANDLES: &str = "psyche";
 
+/// Names the handles of one look, since looks run beside each other and beside an act.
+static LOOKS: AtomicU64 = AtomicU64::new(0);
+
+/// What these fields hold now. Their attributes only tell what they began with.
+const LIVE: &str = r"function(...fields) {
+  return fields.map(e => {
+    if (e.tagName === 'OPTION') return { value: e.getAttribute('value'), state: e.selected ? 'selected' : null };
+    if (e.tagName === 'SELECT') return { value: [...e.selectedOptions].map(o => o.label.trim()).join(', '), state: null };
+    if (!/^(checkbox|radio)$/.test(e.type)) return { value: e.value, state: null };
+    return { value: e.getAttribute('value'), state: e.indeterminate ? 'checked=mixed' : e.checked ? 'checked' : null };
+  });
+}";
+
+/// Releases handles on elements, also when nobody waits for the work any longer.
+/// The browser would keep those elements until the page is left.
+pub struct Handles<'a> {
+    page: &'a Page,
+    group: String,
+}
+
+impl<'a> Handles<'a> {
+    pub(crate) fn new(page: &'a Page, group: impl Into<String>) -> Self {
+        let group = group.into();
+        Self { page, group }
+    }
+
+    fn look(page: &'a Page) -> Self {
+        let look = LOOKS.fetch_add(1, Ordering::Relaxed);
+        Self::new(page, format!("{HANDLES}-look-{look}"))
+    }
+}
+
+impl Drop for Handles<'_> {
+    fn drop(&mut self) {
+        let params = json!({"objectGroup": self.group});
+        self.page.tell("Runtime.releaseObjectGroup", params);
+    }
+}
+
 /// One tab of a browser.
 pub struct Page {
     pub(crate) link: Arc<Link>,
-    pub(crate) hands: Hands,
+    pub(crate) shared: Shared,
     pub(crate) condition: watch::Receiver<Condition>,
-    pub(crate) turn: tokio::sync::Mutex<()>,
     session: String,
     tab: String,
 }
@@ -65,15 +113,14 @@ impl Drop for Page {
 }
 
 impl Page {
-    pub(crate) async fn attach(link: Arc<Link>, tab: &str, hands: Hands) -> Result<Self, Error> {
+    pub(crate) async fn attach(link: Arc<Link>, tab: &str, shared: Shared) -> Result<Self, Error> {
         let target = json!({"targetId": tab, "flatten": true});
         let answer = link.wire.ask("Target.attachToTarget", target).await?;
         let session = text(&answer["sessionId"]);
         let page = Self {
             condition: link.wire.attach(&session),
             link,
-            hands,
-            turn: tokio::sync::Mutex::default(),
+            shared,
             session,
             tab: tab.into(),
         };
@@ -135,17 +182,28 @@ impl Page {
         &self,
         method: &'static str,
         all: impl IntoIterator<Item = Value>,
-    ) -> Result<Value, Fail> {
-        let wire = &self.link.wire;
-        let replies = all
-            .into_iter()
-            .map(|params| wire.send(Some(&self.session), method, params))
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut last = Value::Null;
-        for reply in replies {
-            last = reply.get(Some(&self.condition)).await?;
+    ) -> Result<(), Fail> {
+        for reply in self.send_all(method, all)? {
+            reply.get(Some(&self.condition)).await?;
         }
-        Ok(last)
+        Ok(())
+    }
+
+    fn send_all(
+        &self,
+        method: &'static str,
+        all: impl IntoIterator<Item = Value>,
+    ) -> Result<Vec<Reply>, Fail> {
+        let mut replies = Vec::new();
+        for params in all {
+            match self.link.wire.send(Some(&self.session), method, params) {
+                Ok(reply) => replies.push(reply),
+                // The ones before it have left.
+                Err(Fail::Closed) if !replies.is_empty() => return Err(Fail::Lost),
+                Err(fail) => return Err(fail),
+            }
+        }
+        Ok(replies)
     }
 
     /// The only command that a page takes while a dialog is open.
@@ -170,18 +228,94 @@ impl Page {
         }
     }
 
-    pub(crate) async fn run(&self, world: Option<i64>, script: String) -> Result<Value, Fail> {
-        let mut params =
-            json!({"expression": script, "returnByValue": true, "objectGroup": HANDLES});
+    /// Evaluate this in a frame. What it holds on to belongs to `group`.
+    pub(crate) async fn run(
+        &self,
+        frame: &Frame,
+        script: &str,
+        group: &str,
+        by_value: bool,
+    ) -> Result<Value, Fail> {
+        let mut params = json!({"returnByValue": by_value, "objectGroup": group});
+        let world = self.world(&frame.id).await?;
+        if world.is_none() && frame.parent.is_some() {
+            // Without a world this would run in the page and not in the frame.
+            params["objectId"] = self.inside(&frame.id, group).await?;
+            params["functionDeclaration"] = format!("function() {{ return {script}; }}").into();
+            return self.ask("Runtime.callFunctionOn", params).await;
+        }
+        params["expression"] = script.into();
         if let Some(world) = world {
             params["contextId"] = world.into();
         }
-        result(self.ask("Runtime.evaluate", params).await?)
+        self.ask("Runtime.evaluate", params).await
+    }
+
+    /// A handle on the document in a frame.
+    async fn inside(&self, frame: &str, group: &str) -> Result<Value, Fail> {
+        let owner = json!({"frameId": frame});
+        let owner = self.ask("DOM.getFrameOwner", owner).await?;
+        let holder = json!({"backendNodeId": owner["backendNodeId"], "depth": 0});
+        let holder = self.ask("DOM.describeNode", holder).await?;
+        let document = &holder["node"]["contentDocument"]["backendNodeId"];
+        if document.is_null() {
+            return Err(Fail::Refused {
+                code: 0,
+                message: "the browser does not open this frame".into(),
+            });
+        }
+        let params = json!({"backendNodeId": document, "objectGroup": group});
+        let mut document = self.ask("DOM.resolveNode", params).await?;
+        Ok(document["object"]["objectId"].take())
+    }
+
+    /// The frames in the page that a person can see. A frame counts as seen where
+    /// the browser cannot tell.
+    async fn shown<'a>(&self, frames: &'a [Frame]) -> Result<Vec<&'a Frame>, Fail> {
+        let mut shown = Vec::new();
+        let mut hidden = HashSet::new();
+        // Frames come after the one that holds them.
+        for frame in frames {
+            let Some(parent) = &frame.parent else {
+                continue;
+            };
+            let seen = !hidden.contains(parent)
+                && match self.holder_shown(&frame.id, parent).await {
+                    Ok(seen) => seen,
+                    Err(Fail::Refused { .. } | Fail::Unsupported(_)) => true,
+                    Err(fail) => return Err(fail),
+                };
+            if seen {
+                shown.push(frame);
+            } else {
+                hidden.insert(&frame.id);
+            }
+        }
+        Ok(shown)
+    }
+
+    async fn holder_shown(&self, frame: &str, parent: &str) -> Result<bool, Fail> {
+        let owner = json!({"frameId": frame});
+        let owner = self.ask("DOM.getFrameOwner", owner).await?;
+        let handles = Handles::look(self);
+        let mut params =
+            json!({"backendNodeId": owner["backendNodeId"], "objectGroup": handles.group});
+        if let Some(world) = self.world(parent).await? {
+            params["executionContextId"] = world.into();
+        }
+        let holder = self.ask("DOM.resolveNode", params).await?;
+        let params = json!({"objectId": holder["object"]["objectId"],
+            "functionDeclaration": SHOWN, "returnByValue": true});
+        let seen = result(self.ask("Runtime.callFunctionOn", params).await?)?;
+        Ok(seen != false)
     }
 
     async fn read_frame(&self, frame: &Frame, markup: bool) -> Result<Value, Fail> {
-        let world = self.world(&frame.id).await?;
-        self.run(world, format!("{READ}({markup})")).await
+        let script = format!("{READ}({markup})");
+        // Only a frame may need a handle.
+        let handles = frame.parent.as_ref().map(|_| Handles::look(self));
+        let group = handles.as_ref().map_or(HANDLES, |handles| &handles.group);
+        result(self.run(frame, &script, group, true).await?)
     }
 
     /// One pass over the page. `None` when it moved on to another document meanwhile.
@@ -195,7 +329,8 @@ impl Page {
         let mut words = text(&first["text"]);
         let mut drawn = first["drawn"].as_u64().unwrap_or_default();
         let mut inner = HashMap::new();
-        for frame in &frames[1..] {
+        let shown = self.shown(&frames).await?;
+        for frame in &shown {
             // A frame can go while the page stays. It is then listed as missed below.
             match self.read_frame(frame, false).await {
                 Ok(read) => {
@@ -203,10 +338,16 @@ impl Page {
                     inner.insert(frame.id.as_str(), text(&read["text"]));
                 }
                 Err(Fail::Refused { .. }) => {}
+                Err(Fail::Unsupported(part)) => {
+                    let part = Missed::Unsupported { part };
+                    if !missed.contains(&part) {
+                        missed.push(part);
+                    }
+                }
                 Err(fail) => return Err(fail),
             }
         }
-        for frame in &frames[1..] {
+        for frame in &shown {
             if let Some(text) = inner.get(&*frame.id).filter(|text| !text.is_empty()) {
                 words.push('\n');
                 words.push_str(text);
@@ -268,7 +409,29 @@ impl Page {
                     missed.push(Missed::Unsupported { part });
                     let whole = json!({"depth": -1, "pierce": true});
                     let answer = self.ask("DOM.getDocument", whole).await?;
-                    trees.insert(&frame.id, tagged(&answer, &frame.document));
+                    let inner = documents(&answer["root"]);
+                    for frame in frames {
+                        let root = match inner.get(&*frame.id) {
+                            Some(root) => *root,
+                            None if frame.parent.is_none() => &answer["root"],
+                            // It is listed as missed below.
+                            None => continue,
+                        };
+                        let mut tree = tagged(root, &frame.document);
+                        match self.read_fields(frame, &mut tree).await {
+                            Ok(()) => {}
+                            // The fields then have no value, and the look says why.
+                            Err(Fail::Unsupported(part)) => {
+                                let part = Missed::Unsupported { part };
+                                if !missed.contains(&part) {
+                                    missed.push(part);
+                                }
+                            }
+                            Err(Fail::Refused { .. }) if frame.parent.is_some() => continue,
+                            Err(fail) => return Err(fail),
+                        }
+                        trees.insert(&frame.id, tree);
+                    }
                     break;
                 }
                 Err(Fail::Refused { .. }) if at > 0 => continue,
@@ -328,11 +491,61 @@ impl Page {
             .unwrap_or_default())
     }
 
+    /// Fill in what the fields of a tree from tags hold now.
+    async fn read_fields(&self, frame: &Frame, tree: &mut Tree) -> Result<(), Fail> {
+        if tree.fields.is_empty() {
+            return Ok(());
+        }
+        let world = self.world(&frame.id).await?;
+        let handles = Handles::look(self);
+        let asked = tree.fields.iter().map(|(_, node)| {
+            let mut params = json!({"backendNodeId": node, "objectGroup": handles.group});
+            if let Some(world) = world {
+                params["executionContextId"] = world.into();
+            }
+            params
+        });
+        let replies = self.send_all("DOM.resolveNode", asked)?;
+        let (mut places, mut fields) = (Vec::new(), Vec::new());
+        for ((place, _), reply) in tree.fields.iter().zip(replies) {
+            match reply.get(Some(&self.condition)).await {
+                Ok(answer) => {
+                    places.push(*place);
+                    fields.push(json!({"objectId": answer["object"]["objectId"]}));
+                }
+                // The page has taken this field away meanwhile.
+                Err(Fail::Refused { .. }) => {}
+                Err(fail) => return Err(fail),
+            }
+        }
+        let Some(first) = fields.first() else {
+            return Ok(());
+        };
+        let params = json!({"objectId": first["objectId"], "functionDeclaration": LIVE,
+            "arguments": fields, "returnByValue": true});
+        let now = result(self.ask("Runtime.callFunctionOn", params).await?)?;
+        for (place, now) in places.iter().zip(now.as_array().into_iter().flatten()) {
+            let element = &mut tree.elements[*place];
+            element.value = now["value"].as_str().map(Into::into);
+            element.states.extend(now["state"].as_str().map(Into::into));
+        }
+        Ok(())
+    }
+
     async fn picture(&self, shot: Shot, missed: &mut Vec<Missed>) -> Result<Option<Picture>, Fail> {
         let params = json!({"format": "png", "captureBeyondViewport": shot == Shot::Whole});
         let params = if shot == Shot::Whole {
-            let size = self.ask("Page.getLayoutMetrics", json!({})).await?;
-            let size = &size["cssContentSize"];
+            let size = match self.ask("Page.getLayoutMetrics", json!({})).await {
+                Ok(mut answer) => answer["cssContentSize"].take(),
+                Err(Fail::Unsupported(_)) => Value::Null,
+                Err(fail) => return Err(fail),
+            };
+            // Without the size a picture would show the view and pass for the whole page.
+            if !(size["width"].is_number() && size["height"].is_number()) {
+                let part = "Page.getLayoutMetrics".into();
+                missed.push(Missed::Unsupported { part });
+                return Ok(None);
+            }
             let clip = json!({"x": 0, "y": 0, "width": size["width"], "height": size["height"], "scale": 1});
             let mut params = params;
             params["clip"] = clip;
@@ -394,13 +607,18 @@ impl Page {
             Until::NoText(words) => (words, true),
         };
         let mut found = text(&read["text"]).contains(words);
-        for frame in &frames[1..] {
+        if found {
+            return Ok(!absent);
+        }
+        for frame in self.shown(&frames).await? {
             if found {
                 break;
             }
             match self.read_frame(frame, false).await {
                 Ok(read) => found = text(&read["text"]).contains(words),
                 Err(Fail::Refused { .. }) => {}
+                // The words may still come elsewhere. That they are gone cannot be told.
+                Err(Fail::Unsupported(_)) if !absent => {}
                 Err(fail) => return Err(fail),
             }
         }
@@ -425,7 +643,7 @@ pub fn result(mut answer: Value) -> Result<Value, Fail> {
 
 impl Surface for Page {
     fn hands(&self) -> &Hands {
-        &self.hands
+        &self.shared.hands
     }
 
     fn look<'a>(&'a self, want: &'a Want) -> BoxFuture<'a, Result<Look, Error>> {

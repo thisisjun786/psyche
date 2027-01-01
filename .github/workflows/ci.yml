@@ -97,9 +97,9 @@ jobs:
         run: python3 scripts/ci/check_migration_numbers.py --base HEAD^1
       - name: Store migrations remove no data
         run: python3 scripts/ci/check_migration_data.py --base HEAD^1
-      - name: Coding skills stay in crates/method/skills once
+      - name: Coding skills stay in crates/packs/psys-pack-coding/skills once
         run: python3 scripts/ci/check_skill_homes.py
-      - name: Every crates/method script has a test or a listed reason
+      - name: Every script of a pack has a test or a listed reason
         run: python3 scripts/ci/check_library_tests.py
       - name: Official scenario IDs and versions keep their meaning
         run: python3 scripts/ci/check_scenarios.py --base HEAD^1
@@ -172,16 +172,16 @@ jobs:
         run: cargo deny check
       - name: Lint workspace
         if: matrix.shard == strategy.job-total
-        run: cargo clippy --locked --workspace --all-targets --features psys-mind-cli/test-embed -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --features psys-mind-cli/test-embed,psyche-system/pack-coding,psyche-system/pack-general -- -D warnings
       - name: Test workspace
         if: github.event_name != 'pull_request'
-        run: cargo nextest run --locked --workspace --features psys-mind-cli/test-embed
+        run: cargo nextest run --locked --workspace --features psys-mind-cli/test-embed,psyche-system/pack-coding,psyche-system/pack-general
       - name: Test workspace partition
         if: github.event_name == 'pull_request'
         env:
           PARTITION: hash:${{ matrix.shard }}/${{ strategy.job-total }}
         run: >-
-          cargo nextest run --locked --workspace --features psys-mind-cli/test-embed
+          cargo nextest run --locked --workspace --features psys-mind-cli/test-embed,psyche-system/pack-coding,psyche-system/pack-general
           --partition "$PARTITION" --no-tests fail
       - name: Test workspace doctests
         if: matrix.shard == 1
@@ -355,7 +355,9 @@ jobs:
             .
             tests/seat-kit
       - name: Check PostgreSQL migrations and seat contracts
-        run: cargo test --locked -p psys-ledger-pg --test migrations --test erase --test conformance --test inputs --test projections --test settings --test transactions --test fleet -- --ignored --test-threads=1
+        run: cargo test --locked -p psys-ledger-pg --test migrations --test erase --test files --test conformance --test inputs --test projections --test settings --test transactions -- --ignored --test-threads=1
+      - name: Commit the hub's ledger with the product's own records
+        run: cargo test --locked -p psys-fleet-pg -- --ignored --test-threads=1
       - name: Keep, find, delete and restore the originals of captures
         env:
           PSYCHE_CAPTURE_TEST_URL: "host=127.0.0.1 user=postgres dbname=postgres"
@@ -372,6 +374,10 @@ jobs:
         run: |
           cargo test --locked -p psys --lib recovery_sessions::tests -- --include-ignored
           cargo test --locked -p psys --test maintenance -- --include-ignored
+      - name: Take issues to their merge with the built-in Git server alone
+        env:
+          PSYCHE_RECOVERY_TEST_URL: postgresql://postgres@127.0.0.1/postgres
+        run: cargo test --locked -p psys --test git -- --include-ignored
       - name: Live through a year of memories, their archive and withdrawals
         env:
           PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
@@ -519,16 +525,17 @@ jobs:
         if: needs.changes.outputs.toolbox == 'true'
         # A new test file runs by itself.
         run: |
-          git ls-files -z 'crates/method/skills/*/scripts/*.test.mjs' | xargs -0 node --test --test-reporter=tap
+          git ls-files -z 'crates/packs/*/skills/*/scripts/*.test.mjs' | xargs -0 node --test --test-reporter=tap
       - if: needs.changes.outputs.toolbox == 'true'
         run: bun test watch-pr
-        working-directory: crates/method/skills/follow-playbook/scripts
+        working-directory: crates/packs/psys-pack-coding/skills/follow-playbook/scripts
       # A change to a skill script starts no Rust lane, and a kit can name that script.
       - name: Shipped skills, kits and scenarios fit together
         if: needs.changes.outputs.toolbox == 'true'
         run: |
           rustup toolchain install
           cargo test --locked -p psys-method --test shipped
+          cargo test --locked -p psys-pack-coding -p psys-pack-general
       - name: Skip notice
         if: needs.changes.outputs.toolbox != 'true'
         run: echo "Toolbox lane skipped (no affected paths)."

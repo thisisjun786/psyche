@@ -9,8 +9,9 @@ use psys::{
 };
 use psys_ledger_pg::PostgresSeat;
 use psys_storage::{
-    large_files::LargeFiles,
-    recovery::{Backups, Error, Ledger, Plan, Role, forge::Forge},
+    forge::Forge,
+    large_files::{LargeFiles, catalog::Catalog},
+    recovery::{Backups, Error, Ledger, Plan, Role},
 };
 use serde::Deserialize;
 use std::{
@@ -21,6 +22,7 @@ use std::{
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
+    sync::Arc,
     time::Duration,
 };
 use tokio_postgres::{Client, Config, NoTls};
@@ -142,8 +144,13 @@ impl Settings {
         }
     }
 
+    fn forge(&self, log: &Ledger) -> Result<Forge> {
+        let root = psys::git::backed_up(&self.data).map_err(|e| e.1)?;
+        Ok(Forge::new(root, log.clone()))
+    }
+
     pub fn backups(&self, log: Ledger) -> Result<Backups> {
-        let forge = Forge::new(self.data.join("git"), log.clone());
+        let forge = self.forge(&log)?;
         Ok(Backups::open(
             &self.backups,
             self.plan()?.with_forge(&forge),
@@ -177,9 +184,7 @@ impl Settings {
                 }
                 Ledger::create_tracked(&self.ledger, &checkpoint)?
             };
-            let plan = self
-                .plan()?
-                .with_forge(&Forge::new(self.data.join("git"), log.clone()));
+            let plan = self.plan()?.with_forge(&self.forge(&log)?);
             plan.check_registration(&mut source).await?;
             // From here on a withdrawal also removes the copies in the
             // product's other tables, in the same transaction.
@@ -188,7 +193,7 @@ impl Settings {
             return Ok("enrolled; use backup due to run the schedule".into());
         }
         let mut sets = self.backups(self.ledger()?)?;
-        let files = LargeFiles::built_in(self.data.clone());
+        let files = Arc::new(psys::files::store(&self.data).map_err(|e| e.1)?);
         match args {
             ["backup", "list"] => Ok(sets.list()?.join("\n")),
             ["backup", mode @ ("due" | "run")] => {
@@ -196,6 +201,15 @@ impl Settings {
                 let mut source = client(&live).await?;
                 let overdue = *mode == "due" && sets.overdue()?;
                 let set = sets.run(&mut source, &files, *mode == "run").await?;
+                if set.is_some()
+                    && let Err(error) = collect(&sets, &live, &mut source, files).await
+                {
+                    // The set is good. The next one tries this again.
+                    writeln!(
+                        io::stderr(),
+                        "psyche: unused large files stay for now: {error}"
+                    )?;
+                }
                 if overdue {
                     writeln!(io::stderr(), "psyche: a backup was overdue; caught up now")?;
                 }
@@ -230,6 +244,18 @@ impl Settings {
             ["restore", id, dest] => {
                 let dest = Path::new(dest);
                 sets.verify(id).await?;
+                // The folder is complete before an external store has its files.
+                // Until then the same command goes on with them.
+                let external = files.streamed().is_none();
+                let pending = self.state.join("large-files-pending");
+                let this = format!("{id}\n{}", std::path::absolute(dest)?.display());
+                let going_on = external
+                    && dest.try_exists()?
+                    && !dest.join(".psyche-restore-pending").try_exists()?
+                    && fs::read_to_string(&pending).is_ok_and(|text| text == this);
+                if going_on {
+                    return send(dest, &files, &pending).await;
+                }
                 if dest.try_exists()? && !dest.join(".psyche-restore-pending").try_exists()? {
                     return Err("restore requires a new folder".into());
                 }
@@ -238,12 +264,50 @@ impl Settings {
                     offline(&client(&live).await?).await?;
                 }
                 let (_lease, mut target) = target(!dest.try_exists()?).await?;
+                if external {
+                    let mut note = File::create(&pending)?;
+                    note.write_all(this.as_bytes())?;
+                    note.sync_all()?;
+                }
                 sets.restore(&mut target, id, dest).await?;
-                Ok("restored; delivery paused. Run psyche restore inspect before enabling delivery".into())
+                if external {
+                    return send(dest, &files, &pending).await;
+                }
+                Ok(RESTORED.into())
             }
             _ => Err("invalid maintenance command; see psyche --help".into()),
         }
     }
+}
+
+const RESTORED: &str =
+    "restored; delivery paused. Run psyche restore inspect before enabling delivery";
+
+/// A set brings its files back to the folder. Send the external store those it
+/// has lost since.
+async fn send(dest: &Path, files: &LargeFiles, pending: &Path) -> Result<String> {
+    let restored = LargeFiles::built_in(dest.to_owned());
+    restored.copy_missing(files).await.map_err(|error| {
+        format!("restored, but the external store lacks files; run the same command again: {error}")
+    })?;
+    fs::remove_file(pending)?;
+    Ok(RESTORED.into())
+}
+
+/// Remove large files that nothing has named for a week.
+async fn collect(
+    sets: &Backups,
+    live: &Database,
+    source: &mut Client,
+    files: Arc<LargeFiles>,
+) -> Result<()> {
+    let sql = "SELECT to_regclass('psyche_files.objects') IS NOT NULL";
+    if source.query_one(sql, &[]).await?.get::<_, bool>(0) {
+        let config = Database::config(live.address()).map_err(|e| e.1)?;
+        let catalog = Catalog::open(config, files).await?;
+        sets.collect(source, &catalog).await?;
+    }
+    Ok(())
 }
 
 async fn source() -> Result<Database> {

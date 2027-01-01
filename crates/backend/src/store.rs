@@ -4,104 +4,16 @@
 //! No part holds state of its own beside its store. A product can therefore hand
 //! them a view of its own open database transaction. What they write then
 //! commits or rolls back together with the product's journal.
-use crate::{Error, again};
-use psys_outlets::BoxFuture;
-use serde::{Serialize, de::DeserializeOwned};
+pub use psys_outlets::rows::{Change, Row, RowError, RowStore as Store};
+use psys_outlets::{BoxFuture, delivery::Attempts};
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant, SystemTime},
 };
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Row {
-    /// 1 when the row is created, and one more with each change.
-    pub version: u64,
-    pub body: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Change {
-    pub key: String,
-    /// The version this change replaces. 0 means that there is no row yet.
-    pub expect: u64,
-    /// `None` removes the row.
-    pub body: Option<String>,
-}
-
-impl Change {
-    pub(crate) fn put(key: String, expect: u64, value: &impl Serialize) -> Result<Self, Error> {
-        let body = serde_json::to_string(value).map_err(|_| Error::Damaged(key.clone()))?;
-        Ok(Self {
-            key,
-            expect,
-            body: Some(body),
-        })
-    }
-
-    pub(crate) fn remove(key: String, expect: u64) -> Self {
-        Self {
-            key,
-            expect,
-            body: None,
-        }
-    }
-}
-
-/// A map of text to text with one atomic, durable change at a time.
-pub trait Store: Send + Sync {
-    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Row>, Error>>;
-    /// Every row whose key starts with `prefix`, in the byte order of the keys.
-    fn scan<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<(String, Row)>, Error>>;
-    /// Save all changes or none. Return [`Error::Conflict`] if any row has another
-    /// version than expected, and [`Error::Unsure`] if the result is unknown.
-    fn commit(&self, changes: Vec<Change>) -> BoxFuture<'_, Result<(), Error>>;
-    /// Whether a commit that returned survives a crash. Answer `false` while an
-    /// outer transaction is open, because a crash then takes the commit back.
-    /// Nothing is sent outward through such a store.
-    fn durable(&self) -> bool;
-}
-
-pub(crate) fn parse<T: DeserializeOwned>(key: &str, row: &Row) -> Result<T, Error> {
-    serde_json::from_str(&row.body).map_err(|_| Error::Damaged(key.into()))
-}
-
-pub(crate) async fn read<T: DeserializeOwned>(
-    store: &dyn Store,
-    key: &str,
-) -> Result<Option<(u64, T)>, Error> {
-    let row = store.get(key).await?;
-    row.map(|row| Ok((row.version, parse(key, &row)?)))
-        .transpose()
-}
-
-/// Drop a row. One that is gone already is fine.
-pub(crate) async fn clear(store: &dyn Store, key: &str) -> Result<(), Error> {
-    let once = async || match store.get(key).await? {
-        Some(row) => {
-            let change = Change::remove(key.into(), row.version);
-            store.commit(vec![change]).await
-        }
-        None => Ok(()),
-    };
-    again!(once())
-}
-
-pub(crate) async fn list<T: DeserializeOwned>(
-    store: &dyn Store,
-    prefix: &str,
-) -> Result<Vec<(String, u64, T)>, Error> {
-    let rows = store.scan(prefix).await?;
-    rows.into_iter()
-        .map(|(key, row)| {
-            let value = parse(&key, &row)?;
-            Ok((key, row.version, value))
-        })
-        .collect()
-}
 
 /// A store for one program on one computer: a folder with a log that is synced
 /// on every commit and shortened as it grows.
@@ -148,10 +60,10 @@ impl FileStore {
         Log::load(folder, lock, true).map(|log| Self(Mutex::new(log)))
     }
 
-    fn with<T>(&self, f: impl FnOnce(&mut Log) -> Result<T, Error>) -> Result<T, Error> {
+    fn with<T>(&self, f: impl FnOnce(&mut Log) -> Result<T, RowError>) -> Result<T, RowError> {
         let mut log = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if log.broken {
-            return Err(Error::Unsure(
+            return Err(RowError::Unsure(
                 "an earlier write failed. Open the store again".into(),
             ));
         }
@@ -237,19 +149,19 @@ impl Log {
         rows.map(|(key, row)| (key.clone(), row.clone())).collect()
     }
 
-    fn commit(&mut self, changes: Vec<Change>) -> Result<(), Error> {
+    fn commit(&mut self, changes: Vec<Change>) -> Result<(), RowError> {
         let mut line: Line = Vec::with_capacity(changes.len());
         for change in changes {
             let now = self.rows.get(&change.key).map_or(0, |row| row.version);
             if now != change.expect || line.iter().any(|(key, ..)| *key == change.key) {
-                return Err(Error::Conflict);
+                return Err(RowError::Conflict);
             }
             line.push((change.key, now + 1, change.body));
         }
         if line.is_empty() {
             return Ok(());
         }
-        let mut text = serde_json::to_vec(&line).map_err(|e| Error::Unsure(e.to_string()))?;
+        let mut text = serde_json::to_vec(&line).map_err(|e| RowError::Unsure(e.to_string()))?;
         text.push(b'\n');
         let written = self
             .file
@@ -257,7 +169,7 @@ impl Log {
             .and_then(|()| self.file.sync_data());
         if let Err(error) = written {
             self.broken = true;
-            return Err(Error::Unsure(error.kind().to_string()));
+            return Err(RowError::Unsure(error.kind().to_string()));
         }
         for (key, version, body) in line {
             match body {
@@ -280,15 +192,15 @@ impl Log {
 }
 
 impl Store for FileStore {
-    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Row>, Error>> {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Row>, RowError>> {
         Box::pin(async move { self.with(|log| Ok(log.rows.get(key).cloned())) })
     }
 
-    fn scan<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<(String, Row)>, Error>> {
+    fn scan<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<(String, Row)>, RowError>> {
         Box::pin(async move { self.with(|log| Ok(log.scan(prefix))) })
     }
 
-    fn commit(&self, changes: Vec<Change>) -> BoxFuture<'_, Result<(), Error>> {
+    fn commit(&self, changes: Vec<Change>) -> BoxFuture<'_, Result<(), RowError>> {
         Box::pin(async move { self.with(|log| log.commit(changes)) })
     }
 
@@ -300,7 +212,10 @@ impl Store for FileStore {
 /// The same folder for several programs on one computer. Each call opens the log
 /// for itself and lets go of it again, so a commit of one program is there for
 /// the next call of any other.
-pub struct SharedStore(PathBuf);
+pub struct SharedStore {
+    folder: PathBuf,
+    attempts: Option<Arc<dyn Attempts>>,
+}
 
 impl SharedStore {
     /// How long a call waits for the others.
@@ -308,45 +223,60 @@ impl SharedStore {
 
     #[must_use]
     pub fn at(folder: PathBuf) -> Self {
-        Self(folder)
+        Self {
+            folder,
+            attempts: None,
+        }
+    }
+
+    /// Keep every attempt of a delivery in `attempts` too, which stays as it is when
+    /// the folder is lost or an older one comes back.
+    #[must_use]
+    pub fn with_attempts(mut self, attempts: Arc<dyn Attempts>) -> Self {
+        self.attempts = Some(attempts);
+        self
     }
 
     /// Differs once any program has committed something.
     #[must_use]
     pub fn stamp(&self) -> Option<(SystemTime, u64)> {
-        let log = fs::metadata(self.0.join("log.jsonl")).ok()?;
+        let log = fs::metadata(self.folder.join("log.jsonl")).ok()?;
         Some((log.modified().ok()?, log.len()))
     }
 
-    fn with<T>(&self, f: impl FnOnce(&mut Log) -> Result<T, Error>) -> Result<T, Error> {
-        let failed = |error: io::Error| Error::Unsure(error.to_string());
-        let lock = lock_file(&self.0).map_err(failed)?;
+    fn with<T>(&self, f: impl FnOnce(&mut Log) -> Result<T, RowError>) -> Result<T, RowError> {
+        let failed = |error: io::Error| RowError::Unsure(error.to_string());
+        let lock = lock_file(&self.folder).map_err(failed)?;
         let start = Instant::now();
         while lock.try_lock().is_err() {
             if start.elapsed() > Self::PATIENCE {
-                return Err(Error::Unsure("another program holds the store".into()));
+                return Err(RowError::Unsure("another program holds the store".into()));
             }
             std::thread::sleep(Duration::from_millis(2));
         }
-        f(&mut Log::load(&self.0, lock, false).map_err(failed)?)
+        f(&mut Log::load(&self.folder, lock, false).map_err(failed)?)
     }
 }
 
 impl Store for SharedStore {
-    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Row>, Error>> {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Row>, RowError>> {
         Box::pin(async move { self.with(|log| Ok(log.rows.get(key).cloned())) })
     }
 
-    fn scan<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<(String, Row)>, Error>> {
+    fn scan<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<(String, Row)>, RowError>> {
         Box::pin(async move { self.with(|log| Ok(log.scan(prefix))) })
     }
 
-    fn commit(&self, changes: Vec<Change>) -> BoxFuture<'_, Result<(), Error>> {
+    fn commit(&self, changes: Vec<Change>) -> BoxFuture<'_, Result<(), RowError>> {
         Box::pin(async move { self.with(|log| log.commit(changes)) })
     }
 
     fn durable(&self) -> bool {
         true
+    }
+
+    fn attempts(&self) -> Option<&dyn Attempts> {
+        self.attempts.as_deref()
     }
 }
 
@@ -373,7 +303,7 @@ mod tests {
         let both = vec![change("a", 0, Some("1")), change("b", 0, Some("1"))];
         store.commit(both).await.unwrap();
         let half = vec![change("a", 1, Some("2")), change("b", 0, Some("2"))];
-        assert_eq!(store.commit(half).await, Err(Error::Conflict));
+        assert_eq!(store.commit(half).await, Err(RowError::Conflict));
         assert_eq!(store.get("a").await.unwrap().unwrap().body, "1");
         drop(store);
 
@@ -424,7 +354,7 @@ mod tests {
         two.commit(vec![change("a", 1, Some("22"))]).await.unwrap();
         assert_ne!(one.stamp(), before);
         let late = one.commit(vec![change("a", 1, Some("3"))]).await;
-        assert_eq!(late, Err(Error::Conflict));
+        assert_eq!(late, Err(RowError::Conflict));
 
         let mut log = File::options()
             .append(true)

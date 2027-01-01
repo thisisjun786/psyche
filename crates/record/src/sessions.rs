@@ -2,9 +2,10 @@
 use crate::{
     FileStore, Store, StoreError,
     file::{DirectoryLock, first_line, private, snapshot, sync_parent, unsure},
-    files::{hex, unique},
+    files::{Shelf, Vault, hex, unique},
     validate,
 };
+use psys_outlets::store::Library;
 use psys_types::*;
 mod overview;
 mod shown;
@@ -16,6 +17,7 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 pub use whole::{Entries, Launch, RebuildView};
 
@@ -23,6 +25,7 @@ pub use whole::{Entries, Launch, RebuildView};
 pub struct Sessions {
     pub(super) root: PathBuf,
     pub(super) outlines: crate::past::Outlines,
+    pub(super) library: Option<Arc<dyn Library>>,
 }
 
 impl std::fmt::Debug for Sessions {
@@ -84,7 +87,23 @@ impl Sessions {
         Self {
             root: folder.into(),
             outlines: Default::default(),
+            library: None,
         }
+    }
+    /// Keep the originals of attached files in a store that the whole
+    /// installation shares. Those beside the journals stay readable.
+    #[must_use]
+    pub fn with_library(mut self, library: Option<Arc<dyn Library>>) -> Self {
+        self.library = library;
+        self
+    }
+    /// The originals of one owner, for a journal in this folder.
+    pub(super) fn vault(&self, journal: &Path, owner: &Owner) -> Vault {
+        let shelf = self
+            .library
+            .clone()
+            .map(|library| Shelf::new(library, owner.clone()));
+        Vault::beside(journal).sharing(shelf)
     }
     /// Accepted for callers. These values change nothing while automatic
     /// masking is off by default.
@@ -128,11 +147,11 @@ impl Sessions {
         let guard = self.writing()?;
         folders.create(&dir)?;
         sync_parent(&dir)?;
-        FileStore::options(&path, true, true).map(|s| s.in_directory(key, guard))
+        FileStore::options(&path, true, true).map(|s| s.in_directory(self, key, guard))
     }
     pub fn resume(&self, key: &SessionKey) -> io::Result<FileStore> {
         let guard = self.writing()?;
-        FileStore::options(&self.path(key), false, false).map(|s| s.in_directory(key, guard))
+        FileStore::options(&self.path(key), false, false).map(|s| s.in_directory(self, key, guard))
     }
     /// Whether a process has this journal open for writing.
     ///
@@ -324,7 +343,7 @@ impl Sessions {
     /// Whether the original of a file that this session names is still there.
     #[must_use]
     pub fn holds(&self, key: &SessionKey, file: &FileRef) -> bool {
-        crate::files::Vault::beside(&self.path(key)).holds(file)
+        self.vault(&self.path(key), &key.owner).holds(file)
     }
     pub fn history(&self, key: &SessionKey) -> Result<Vec<Item>, StoreError> {
         let journal = self.journal(key)?;

@@ -219,7 +219,7 @@ async fn check_replay(mut source: Client, mut target: Client, dir: Temp) {
     log.confirm(review).unwrap();
     assert!(matches!(
         log.dispatch("sent-after-backup", send),
-        Err(Error::AlreadyStarted)
+        Err(Error::AlreadyDelivered)
     ));
     log.dispatch("send", send).unwrap();
     assert_eq!(sent.load(Ordering::SeqCst), 1);
@@ -612,6 +612,13 @@ async fn database_only_backup_restores_from_a_separate_parent_directory() {
     databases(|mut source, mut target, dir| async move {
         let (log, files, _) = seed(&mut source, &dir).await;
         source.batch_execute("DELETE FROM app.files").await.unwrap();
+        // The hub shares the database and stays out of the backup.
+        let tx = source.transaction().await.unwrap();
+        psys_storage::schema::install_fleet(&tx).await.unwrap();
+        tx.batch_execute("INSERT INTO psyche_fleet.hubs VALUES ('main')")
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
         let parent = dir.0.join("database-only");
         fs::create_dir(&parent).unwrap();
         let set = parent.join("archive");
@@ -631,6 +638,8 @@ async fn database_only_backup_restores_from_a_separate_parent_directory() {
                 .get::<_, i32>(0),
             35
         );
+        let sql = "SELECT to_regclass('psyche_fleet.hubs') IS NULL";
+        assert!(target.query_one(sql, &[]).await.unwrap().get::<_, bool>(0));
     })
     .await;
 }
@@ -888,6 +897,11 @@ async fn check_sequences(mut source: Client, mut target: Client, dir: Temp) {
 mod dependencies;
 #[path = "recovery/forge.rs"]
 mod forge;
+#[cfg(unix)]
+#[path = "recovery/git_server.rs"]
+mod git_server;
+#[path = "recovery/large_files.rs"]
+mod large_files;
 #[path = "recovery/search.rs"]
 mod search;
 

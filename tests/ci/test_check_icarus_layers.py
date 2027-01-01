@@ -99,6 +99,17 @@ def test_core_can_select_the_postgres_seat(workspace: Path) -> None:
     assert check_icarus_layers.check_repo(workspace) == []
 
 
+def test_the_ledger_meets_the_backend_parts_only_in_its_tests(workspace: Path) -> None:
+    crate(workspace / "crates/backend", "psys-backend")
+    dep = 'psys-backend = { path = "../backend" }'
+    crate(workspace / "crates/seat-pg", "psys-ledger-pg", "[dev-dependencies]\n" + dep)
+    assert check_icarus_layers.check_repo(workspace) == []
+    manifest = workspace / "crates/seat-pg/Cargo.toml"
+    manifest.write_text(manifest.read_text().replace("[dev-dependencies]", ""))
+    errors = check_icarus_layers.check_repo(workspace)
+    assert any("psys-ledger-pg -> psys-backend (normal)" in error for error in errors)
+
+
 @pytest.mark.parametrize("owner,peer", [
     ("runtime", "seat-pg"),
     ("model", "seat-pg"),
@@ -238,7 +249,7 @@ def test_an_unlisted_crate_fails_even_without_dependencies(workspace: Path) -> N
     assert "psys-newcomer: list this crate in ALLOWED" in errors[0]
 
 
-SEPARATE = ["behavior", "cognition", "world", "model", "embed", "storage", "method", "runtime"]
+SEPARATE = ["behavior", "cognition", "world", "model", "embed", "storage", "method", "runtime", "harness"]
 
 
 @pytest.mark.parametrize("owner,peer", [(a, b) for a in SEPARATE for b in SEPARATE if a != b])
@@ -259,7 +270,7 @@ def test_the_list_itself_cannot_join_two_engines(workspace: Path, monkeypatch: p
                       "Only an application may join the two."]
 
 
-ENGINES = [name for name in SEPARATE if name != "runtime"]
+ENGINES = [name for name in SEPARATE if name not in ("runtime", "harness")]
 
 
 @pytest.fixture
@@ -271,7 +282,9 @@ def assembly(workspace: Path) -> Path:
     return workspace
 
 
-def test_a_second_core_joins_the_runtime_and_the_kit(assembly: Path) -> None:
+def test_a_second_core_joins_the_runtime_the_harness_and_the_kit(assembly: Path) -> None:
+    crate(assembly / "crates/harness", "psys-harness")
+    add(assembly, "second-core", 'psys-harness = { path = "../harness" }')
     assert check_icarus_layers.check_repo(assembly) == []
 
 

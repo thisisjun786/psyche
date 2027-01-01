@@ -6,6 +6,7 @@
 pub use psys_backend as backend;
 pub use psys_contract as contract;
 pub use psys_fleet as fleet;
+pub use psys_git_sync as git_sync;
 pub use psys_kit as kit;
 pub use psys_outlets as outlets;
 pub use psys_permission as permission;
@@ -15,11 +16,23 @@ pub use psys_types as types;
 pub use psys_behavior as lachesis;
 pub use psys_cognition as atropos;
 pub use psys_fleet as phoebe;
+pub use psys_harness as daedalus;
 pub use psys_method as themis;
 pub use psys_model as rhea;
 pub use psys_runtime as icarus;
 pub use psys_storage as mnemosyne;
 pub use psys_world as clotho;
+
+/// The official packs this core was built with, one for each feature
+/// `pack-<name>`. Hand them to [`themis::pack::Packs::choose`].
+#[cfg(any(feature = "pack-coding", feature = "pack-general"))]
+pub mod packs {
+    #[cfg(feature = "pack-coding")]
+    pub use psys_pack_coding as coding;
+    #[cfg(feature = "pack-general")]
+    pub use psys_pack_general as general;
+}
+
 /// Sees and operates screens, and keeps what a device sees and hears.
 pub mod theia {
     pub use psys_capture as capture;
@@ -30,7 +43,8 @@ pub mod theia {
     pub use psys_surface_desktop as surface_desktop;
 }
 
-// The stores: the journal of Icarus and the one ledger in PostgreSQL.
+// The stores: the journal of Icarus, and the one ledger and the hub's in PostgreSQL.
+pub use psys_fleet_pg as fleet_pg;
 pub use psys_ledger_pg as ledger_pg;
 pub use psys_session_journal as session_journal;
 

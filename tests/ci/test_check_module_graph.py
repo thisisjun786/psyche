@@ -68,7 +68,7 @@ def test_crate_paths_keep_their_module_owners(tmp_path: Path) -> None:
     scripts = tmp_path / "contracts" / "host"
     scripts.mkdir()
     (scripts / "imports.ts").write_text(
-        'import "../../crates/method/skills/example";\n'
+        'import "../../crates/method/example";\n'
         'import "../../crates/recall-pg/src/lib";\n'
         'import "../../crates/mock-gateway/src/lib";\n',
         encoding="utf-8",

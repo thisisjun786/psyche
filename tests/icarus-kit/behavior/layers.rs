@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use psys_behavior::Definition;
+use psys_method::pack::Packs;
 use psys_method::start::{Procedure, Registration};
 use std::collections::BTreeMap;
 
@@ -11,16 +12,20 @@ pub fn arms(declared: &[String], tools: &[&str]) -> BTreeMap<&'static str, Strin
         tools: &required,
         instructions: "",
     };
-    let matched = code.pin(declared, tools).unwrap().unwrap_or_default();
+    let packs = Packs::choose(&[&psys_pack_coding::PACK], ["coding"]).unwrap();
+    let matched = code
+        .pin(&packs, declared, tools)
+        .unwrap()
+        .unwrap_or_default();
     // D deliberately ignores relevance, but never changes the actual grants.
     let mut combined = code
-        .pin(&["coding".into()], &["read", "edit", "shell"])
+        .pin(&packs, &["coding".into()], &["read", "edit", "shell"])
         .unwrap()
         .unwrap();
     for text in [
-        include_str!("../../../crates/method/kits/browser/working.md"),
-        include_str!("../../../crates/method/kits/operations/working.md"),
-        include_str!("../../../crates/method/kits/research/working.md"),
+        include_str!("../../../crates/packs/psys-pack-general/kits/browser/working.md"),
+        include_str!("../../../crates/packs/psys-pack-coding/kits/operations/working.md"),
+        include_str!("../../../crates/packs/psys-pack-general/kits/research/working.md"),
     ] {
         combined.push_str("\n\n");
         combined.push_str(text.trim());

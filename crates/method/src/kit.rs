@@ -31,6 +31,14 @@ pub enum Check<'a> {
     KitJudgment(&'a str),
 }
 
+impl<'a> Check<'a> {
+    /// Requirements of a kit for one card of a design map. Name the kit after
+    /// the card.
+    pub fn of_card(done_when: &'a [String]) -> Vec<Self> {
+        done_when.iter().map(|c| Self::KitJudgment(c)).collect()
+    }
+}
+
 pub struct Assembly<'a> {
     scenario: Scenario<'a>,
     pub playbook: Playbook<'a>,
@@ -110,6 +118,18 @@ impl<'a> Assembly<'a> {
             }
         }
         blockers
+    }
+}
+
+/// A run with its evidence, named after the card it was for.
+impl crate::design_map::Finished for (&Assembly<'_>, &Evidence<'_>) {
+    fn card(&self) -> &str {
+        self.0.kit.id
+    }
+
+    fn passed(&self, line: &str) -> bool {
+        self.0.kit.required.contains(&Check::KitJudgment(line))
+            && self.0.blockers(self.1).is_empty()
     }
 }
 

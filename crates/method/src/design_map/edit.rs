@@ -2,8 +2,7 @@
 //! map. The host reviews it, writes both files and commits them.
 use serde_json::{Value, json};
 
-use super::{Checkout, Decision, DecisionKind, DesignMap, Error, Proof, typed};
-use crate::kit::{Assembly, Check, Evidence};
+use super::{Checkout, Decision, DecisionKind, DesignMap, Error, Finished, Proof, typed};
 
 fn pretty(value: &Value) -> String {
     format!("{value:#}\n")
@@ -164,36 +163,18 @@ impl DesignMap {
         )
     }
 
-    /// The checks a work kit must require for this card. Name the kit after
-    /// the card so evidence for one card never completes another.
-    pub fn checks(&self, id: &str) -> Result<Vec<Check<'_>>, Error> {
-        let item = self.item(id)?;
-        Ok(item
-            .done_when
-            .iter()
-            .map(|c| Check::KitJudgment(c))
-            .collect())
-    }
-
     /// Mark a card verified once every `done_when` check passed in this run.
     /// `remaining` states a known limit. Without it the old gap is dropped.
     pub fn verify(
         &self,
         checkout: &dyn Checkout,
         id: &str,
-        run: &Assembly<'_>,
-        evidence: &Evidence<'_>,
+        run: &dyn Finished,
         proof: &Proof,
         remaining: Option<&str>,
     ) -> Result<Self, Error> {
-        self.aligned(id)?;
-        let required = self.checks(id)?;
-        if run.kit.id != id
-            || !required
-                .iter()
-                .all(|check| run.kit.required.contains(check))
-            || !run.blockers(evidence).is_empty()
-        {
+        let done = &self.aligned(id)?.done_when;
+        if run.card() != id || !done.iter().all(|line| run.passed(line)) {
             return Err(Error::Unverified(id.into()));
         }
         let mut map = self.raw_map.clone();

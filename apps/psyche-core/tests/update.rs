@@ -3,8 +3,9 @@
 //! Run with tests/update.sh, which makes the later build.
 use psys_seat_pg::PostgresSeat;
 use psys_storage::{
+    forge::{Forge, Kind},
     large_files::Sha256,
-    recovery::{Ledger, forge::Forge},
+    recovery::Ledger,
     server::Server,
 };
 use sha2::Digest;
@@ -253,7 +254,7 @@ impl Installation {
             .unwrap();
         }
         let git = self.forge();
-        git.create(&db, "lab").await.unwrap();
+        git.create(&mut db, "lab", Kind::Code, None).await.unwrap();
         let mut branch = git.checkout(&db, "lab", "main", None).await.unwrap();
         branch.write("keep", b"the original").unwrap();
         branch
@@ -261,7 +262,7 @@ impl Installation {
             .await
             .unwrap();
         branch.commit().unwrap();
-        branch.push(&db).await.unwrap();
+        branch.push(&mut db).await.unwrap();
 
         let log = self.ledger();
         let config = self.server.connection("psyche").parse().unwrap();

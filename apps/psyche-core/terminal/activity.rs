@@ -81,6 +81,7 @@ fn phrase(tool: &str, about: Option<&str>) -> String {
         ("find_tools", _) => "Looking for a tool".into(),
         ("call_tool", _) => "Using a connected tool".into(),
         ("look_back", _) => "Looking back".into(),
+        ("forge", _) => "Working with the Git server".into(),
         ("provider_auth", _) => "Looking after sign-ins".into(),
         _ => format!("Using {tool}"),
     };

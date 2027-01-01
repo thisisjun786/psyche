@@ -30,7 +30,13 @@ pub(super) struct Manifest {
     pub sessions: Option<Vec<u8>>,
     pub tables: Vec<Part>,
     pub objects: Objects,
-    pub bundles: super::forge::backup::Bundles,
+    pub bundles: crate::forge::backup::Bundles,
+}
+
+impl Manifest {
+    pub fn has_any(&self, names: &[&str]) -> bool {
+        self.tables.iter().any(|t| names.contains(&t.name.as_str()))
+    }
 }
 
 async fn sync_directory(folder: &Path) -> Result<()> {
@@ -94,7 +100,7 @@ async fn check(path: &Path, hash: Sha256, size: Option<u64>) -> Result<()> {
     Ok(())
 }
 
-pub(super) async fn checksum(path: &Path, size: Option<u64>) -> Result<Sha256> {
+pub(crate) async fn checksum(path: &Path, size: Option<u64>) -> Result<Sha256> {
     let bad = || Error::Mismatch(path.display().to_string());
     if !fs::symlink_metadata(path)
         .await
@@ -266,7 +272,10 @@ impl Plan {
                         return Err(Error::Registration);
                     }
                     t.role
-                } else if *name == super::MEMORIES || super::BACKEND.contains(name) {
+                } else if *name == super::MEMORIES
+                    || super::BACKEND.contains(name)
+                    || (self.forge.is_some() && super::FORGE.contains(name))
+                {
                     None
                 } else {
                     if !crate::products::relation(name) {
@@ -311,7 +320,7 @@ impl Plan {
             return Err(Error::Registration);
         }
         let mut objects = Objects::new();
-        let mut bundles = super::forge::backup::Bundles::new();
+        let mut bundles = crate::forge::backup::Bundles::new();
         let mut sessions = None;
         for line in lines {
             let (key, len) = line.split_once('\t').ok_or_else(bad)?;

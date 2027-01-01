@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Each version of a research document, for whoever learns from them. This goes
+//! one way: documents are written in Git, and nothing here writes them.
+use super::{
+    Forge, ForgeError,
+    area::{Area, Kind, tip},
+    git, invalid,
+};
+use serde::Serialize;
+use std::path::Path;
+use tokio_postgres::{Client, Row, Transaction};
+
+type Result<T> = std::result::Result<T, ForgeError>;
+
+/// The channel of PostgreSQL that tells about new versions.
+const CHANNEL: &str = "psyche_forge_versions";
+/// What Git compares the first commit with.
+const NOTHING: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+/// What one document was at one commit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Version {
+    /// Later versions have greater numbers, over all documents.
+    pub number: i64,
+    pub repository: String,
+    pub path: String,
+    pub commit: String,
+    /// The text, or `None` when this commit deleted the document.
+    pub blob: Option<String>,
+}
+
+impl Version {
+    /// How a memory names what it was made from: an ID that every version of the
+    /// document shares, and a revision that is this one.
+    pub fn source(&self) -> (String, u64) {
+        let id = format!("git:{}/{}", self.repository, self.path);
+        (id, self.number.unsigned_abs())
+    }
+}
+
+fn version(row: &Row) -> Result<Version> {
+    Ok(Version {
+        number: row.try_get(0)?,
+        repository: row.try_get(1)?,
+        path: row.try_get(2)?,
+        commit: row.try_get(3)?,
+        blob: row.try_get(4)?,
+    })
+}
+
+const COLUMNS: &str = "number,repository,path,commit,blob";
+
+impl Forge {
+    /// The versions after the last one that was read, oldest first. Listen on
+    /// the channel `psyche_forge_versions` to hear of new ones.
+    pub async fn versions(&self, db: &Client, after: i64, limit: i64) -> Result<Vec<Version>> {
+        // Two repositories can change at once, and the later number can be
+        // visible first. Wait for those, so that no reader skips a version.
+        let sql = format!(
+            "SELECT {COLUMNS} FROM psyche_forge.versions WHERE number>$1 ORDER BY number LIMIT $2"
+        );
+        db.batch_execute("BEGIN; LOCK TABLE psyche_forge.versions IN SHARE MODE; COMMIT")
+            .await?;
+        let rows = db.query(&sql, &[&after, &limit.clamp(1, 1000)]).await?;
+        rows.iter().map(version).collect()
+    }
+
+    /// The version that a memory was made from.
+    pub async fn version_of(&self, db: &Client, source: &str, revision: u64) -> Result<Version> {
+        let number = i64::try_from(revision).unwrap_or(0);
+        let sql = format!("SELECT {COLUMNS} FROM psyche_forge.versions WHERE number=$1");
+        let row = db.query_opt(&sql, &[&number]).await?;
+        let found = row.as_ref().map(version).transpose()?;
+        let found = found.filter(|found| found.source().0 == source);
+        found.ok_or_else(|| ForgeError::Missing(format!("version {revision} of {source}")))
+    }
+}
+
+/// Note what a move of the trunk did to the documents.
+pub(super) async fn record(
+    tx: &Transaction<'_>,
+    area: &Area,
+    before: Option<&str>,
+    dir: &Path,
+) -> Result<()> {
+    if area.about.kind != Kind::Research {
+        return Ok(());
+    }
+    let now = tip(dir, &area.about.trunk).ok_or_else(invalid)?;
+    if before == Some(now.as_str()) {
+        return Ok(());
+    }
+    let before = before.unwrap_or(NOTHING);
+    let args = [
+        "diff-tree",
+        "-r",
+        "-z",
+        "--no-renames",
+        "--raw",
+        "--no-abbrev",
+    ];
+    let list = git(dir, &[&args[..], &[before, &now]].concat(), b"")?;
+    // `:<mode> <mode> <blob> <blob> <status>` and the path, each ended by NUL.
+    let mut parts = list.split(|&b| b == 0).filter(|part| !part.is_empty());
+    let mut found = false;
+    while let (Some(about), Some(path)) = (parts.next(), parts.next()) {
+        let about = std::str::from_utf8(about).map_err(|_| invalid())?;
+        let fields: Vec<_> = about.split(' ').collect();
+        let [_, mode, _, blob, _] = fields[..] else {
+            return Err(invalid().into());
+        };
+        // A document is a file. Links and nested repositories have no text.
+        let blob = match mode {
+            "000000" => None,
+            "100644" | "100755" => Some(blob),
+            _ => continue,
+        };
+        // PostgreSQL holds UTF-8 only, and few documents have another name.
+        let path = String::from_utf8_lossy(path);
+        tx.execute(
+            "INSERT INTO psyche_forge.versions(repository,path,commit,blob) VALUES ($1,$2,$3,$4)",
+            &[&area.about.name, &path, &now, &blob],
+        )
+        .await?;
+        found = true;
+    }
+    if found {
+        tx.execute("SELECT pg_notify($1,$2)", &[&CHANNEL, &area.about.name])
+            .await?;
+    }
+    Ok(())
+}

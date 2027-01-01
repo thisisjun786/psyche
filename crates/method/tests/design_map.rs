@@ -461,7 +461,7 @@ fn only_this_cards_passed_checks_and_a_real_proof_verify_it() {
         domain: "harbor",
         kind: "design-map",
     };
-    let required = map.checks(DRAFT).unwrap();
+    let required = Check::of_card(&map.item(DRAFT).unwrap().done_when);
     let assembly = |id, required| {
         let method = Library::default().select("harbor", "tdd").unwrap();
         let kit = Kit {
@@ -488,21 +488,27 @@ fn only_this_cards_passed_checks_and_a_real_proof_verify_it() {
     };
     let run = assembly(DRAFT, &required);
     let next = map
-        .verify(&harbor, DRAFT, &run, &evidence, &proof, None)
+        .verify(&harbor, DRAFT, &(&run, &evidence), &proof, None)
         .unwrap();
     let card = next.item(DRAFT).unwrap();
     assert_eq!(card.status, Status::Verified);
     assert_eq!(card.proof.as_ref(), Some(&proof));
     assert_eq!(card.current_gap, None);
     let limited = map
-        .verify(&harbor, DRAFT, &run, &evidence, &proof, Some("One quay."))
+        .verify(
+            &harbor,
+            DRAFT,
+            &(&run, &evidence),
+            &proof,
+            Some("One quay."),
+        )
         .unwrap();
     let gap = &limited.item(DRAFT).unwrap().current_gap;
     assert_eq!(gap.as_deref(), Some("One quay."));
 
     let refused = |run: &Assembly<'_>, evidence: &Evidence<'_>| {
         matches!(
-            map.verify(&harbor, DRAFT, run, evidence, &proof, None),
+            map.verify(&harbor, DRAFT, &(run, evidence), &proof, None),
             Err(Error::Unverified(_))
         )
     };
@@ -520,7 +526,7 @@ fn only_this_cards_passed_checks_and_a_real_proof_verify_it() {
         ..proof.clone()
     };
     assert!(matches!(
-        map.verify(&harbor, DRAFT, &run, &evidence, &vague, None),
+        map.verify(&harbor, DRAFT, &(&run, &evidence), &vague, None),
         Err(Error::Refused(_))
     ));
 }

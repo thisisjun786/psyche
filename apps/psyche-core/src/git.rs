@@ -165,12 +165,15 @@ impl Server {
         let forge = &self.service.forge;
         forge.clone_into(db, repo, branch, folder).await?;
         large(folder).await?;
-        if folder.join(".git/lfs/objects").is_dir() {
-            // Its bytes are there. Without the program its pointers stay.
+        // Git saw the pointers, and now it sees that the files stand for them.
+        // Those of Git LFS are still pointers, so this passes them by.
+        git(folder, &["add", "--update"]).await?;
+        let lfs = ["config", "--get-regexp", r"^filter\.lfs\.(clean|process)$"];
+        if git(folder, &lfs).await.is_ok() {
+            // Its bytes are there. For a person without Git LFS its pointers
+            // stay, as Git would take the files for changes.
             let _ = run(folder, &["lfs", "checkout"]).await;
         }
-        // Git saw the pointers, and now it sees that the files stand for them.
-        git(folder, &["add", "--update"]).await?;
         Ok(())
     }
 

@@ -370,7 +370,8 @@ computers, as the connection itself is not encrypted. The hub of `psyche fleet s
 other. Its commits hold three lines that name it, and the content goes to
 [the store for large files](#where-attached-files-are-stored) once. A clone from `psyche git serve` with ordinary git
 shows the three lines. Use `git lfs track` there, as with any host: the server answers the standard Git LFS client
-and keeps its files in the same store. A pull request check and a job of the fleet get the files themselves.
+and keeps its files in the same store. A pull request check and a job of the fleet get the files
+themselves. For files of Git LFS, its client has to be installed where they run, as anywhere.
 
 **Another host is optional.** `psyche git link app harbor/app` names a repository on GitHub, and `psyche git sync app`
 brings the main branch in step with the sign-in your `git` already has. It only adds commits there. If both sides have

@@ -283,6 +283,28 @@ fn the_standard_git_lfs_client_leaves_three_lines_and_gets_its_files_back() {
         here.git(&["push", "work"]);
         here.plain("theirs", &["pull", "-q"]);
         assert_eq!(here.holds("theirs/other.mov"), named(&other));
+
+        // A job elsewhere gets them with its pass.
+        let (_hub, _worker) = fleet(&here);
+        let to = here.at("job");
+        let clone = "git clone -q \"$PSYCHE_GIT_URL\" \"$1\"";
+        let program = ["sh", "-c", clone, "sh", to.to_str().unwrap()];
+        let assign = ["fleet", "assign", "--id", "see", "--repo", "app", "--"];
+        here.psyche(&[&assign[..], &program].concat());
+        let job = ended(&here, "see");
+        assert_eq!(job["state"], "succeeded", "{job}");
+        assert_eq!(here.holds("job/other.mov"), named(&other));
+
+        // Git LFS can keep its files elsewhere, and a person can be without it.
+        let config = fs::read_to_string(here.at("gitconfig")).unwrap();
+        let moved = format!("{config}[lfs]\n\tstorage = {}\n", here.at("lfs").display());
+        fs::write(here.at("gitconfig"), moved).unwrap();
+        here.git(&["clone", "app", "moved"]);
+        assert_eq!(here.holds("moved/other.mov"), named(&other));
+        fs::write(here.at("gitconfig"), config.replace(LFS, "")).unwrap();
+        here.git(&["clone", "app", "without"]);
+        assert_eq!(here.plain("without", &["status", "--porcelain"]), "");
+        assert!(fs::metadata(here.at("without/other.mov")).unwrap().len() < 200);
     }
 }
 

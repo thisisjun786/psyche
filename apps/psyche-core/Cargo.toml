@@ -51,6 +51,7 @@ psys-method.workspace = true
 psys-fleet = { workspace = true, features = ["full"] }
 psys-backend.workspace = true
 psys-git-sync.workspace = true
+psys-channel-telegram.workspace = true
 psys-kit.workspace = true
 psys-harness.workspace = true
 psys-model.workspace = true
@@ -68,8 +69,6 @@ psys-ledger-pg.workspace = true
 psys-storage.workspace = true
 psys-tools.workspace = true
 psys-world.workspace = true
-reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls-webpki-roots-no-provider", "system-proxy"] }
-rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 
 [dev-dependencies]

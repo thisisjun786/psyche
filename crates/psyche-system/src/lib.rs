@@ -28,6 +28,13 @@ pub mod theia {
     pub use psys_capture as capture;
 }
 
+/// Messages in and out.
+pub mod tethys {
+    pub use psys_channel as channel;
+    pub use psys_channel_mail as channel_mail;
+    pub use psys_channel_telegram as channel_telegram;
+}
+
 // The stores: the journal of Icarus and the one ledger in PostgreSQL.
 pub use psys_ledger_pg as ledger_pg;
 pub use psys_session_journal as session_journal;

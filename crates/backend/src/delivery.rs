@@ -19,6 +19,7 @@
 //!   the journal under a unique key, and only then call [`Deliveries::noted`].
 //!   After a crash the same notice comes again, and the unique key drops it.
 use crate::{Error, channel::Outbound};
+pub use psys_channel::{Found, Receipt, Sent};
 use psys_outlets::rows::{Change, RowError, RowStore as Store, again, list, named, read, sha256};
 use psys_types::At;
 use serde::{Deserialize, Serialize};
@@ -26,43 +27,6 @@ use serde::{Deserialize, Serialize};
 const ITEMS: &str = "delivery/item/";
 const OPEN: &str = "delivery/open/";
 const NOTICES: &str = "delivery/notice/";
-
-/// The provider's proof that a message arrived.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Receipt {
-    /// The provider's ID of the message.
-    pub message: String,
-    pub at_ms: u64,
-}
-
-/// The result of one attempt.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Sent {
-    Delivered(Receipt),
-    /// It certainly did not arrive. `retry_after_ms` is `None` if trying again is useless.
-    Refused {
-        reason: String,
-        retry_after_ms: Option<u64>,
-    },
-    /// The connection broke or the answer was unclear.
-    Unknown {
-        reason: String,
-    },
-}
-
-/// What a look at the provider showed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Found {
-    Delivered(Receipt),
-    /// It certainly did not arrive, and no longer can.
-    Absent,
-    /// Something else stands there under this ID. The delivery ends, and nothing
-    /// is sent over it.
-    Altered,
-    /// The provider cannot tell, or did not answer.
-    Unknown,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

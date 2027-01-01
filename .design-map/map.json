@@ -182,6 +182,9 @@
       "alias": "Tethys (Gaia · Messages)",
       "role": "직접 대화하는 채널과 읽기 전용 수집을 나눠 메시지를 들이고 내보내며 전달을 증명한다",
       "live_paths": [
+        "crates/channel/",
+        "crates/channel-telegram/",
+        "crates/channel-mail/",
         "crates/backend/src/channel.rs",
         "crates/backend/src/delivery.rs"
       ],
@@ -6206,7 +6209,7 @@
         "0010",
         "0013"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "에이전트와는 텔레그램으로 이야기하고, 회사 메일함은 읽기만 한다. 읽는 쪽에서는 답장이 나갈 길이 없다.",
       "must_keep": [
@@ -6222,7 +6225,7 @@
         "플러그인에 프시케의 환경 변수를 통째로 넘기거나 `stderr`를 기록에 남기는 구현",
         "실사용 전에 플러그인 장터·자동 설치·버전 관리부터 만드는 구현"
       ],
-      "current_gap": "`crates/backend`에 메신저 계약과 전달 장부가 있고 텔레그램이 붙어 있다. 읽기 전용 수집과 공통 플러그인 실행기는 없다.",
+      "current_gap": "대화 계약과 텔레그램·메일 발송이 `crates/channel*`에, 전달 장부가 `crates/backend`에 있다. 메일은 코어 설정에 없고, 수집과 플러그인 실행기도 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -6248,6 +6251,9 @@
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
+        "crates/channel/",
+        "crates/channel-telegram/",
+        "crates/channel-mail/",
         "crates/backend/",
         "crates/contract/",
         "crates/kit/",
@@ -6266,7 +6272,9 @@
         "시간이나 용량을 넘긴 플러그인은 하위 프로세스까지 끝나고 대화는 계속된다 (test)",
         "지정하지 않은 프로그램은 실행되지 않고 내려받기 시도는 0건이다 (test)"
       ],
-      "issues": []
+      "issues": [
+        699
+      ]
     },
     {
       "id": "pillar/safety-isolation",

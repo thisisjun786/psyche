@@ -33,6 +33,8 @@ EXPECTED_MODULES = frozenset({
     "method-engine",
     "umbrella",
     "capture",
+    "channel",
+    "channel-adapters",
 })
 
 _SCRIPT_SCANS = (

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What must survive a restart: the last update and each chat's session.
-use super::route::Scope;
+use crate::route::Scope;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -39,14 +39,14 @@ struct Saved {
 
 /// What other programs can see of the gateway.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Standing {
+pub struct Standing {
     /// A chat is the home chat.
     pub home: bool,
     pub running: bool,
 }
 
 /// Look at the state folder of a gateway without holding it.
-pub(crate) fn standing(folder: &Path) -> Standing {
+pub fn standing(folder: &Path) -> Standing {
     let saved = fs::read(folder.join("state.json")).ok();
     let saved = saved.and_then(|bytes| serde_json::from_slice::<Saved>(&bytes).ok());
     let running = File::open(folder.join("lock")).is_ok_and(|lock| {
@@ -94,7 +94,7 @@ impl State {
         {
             tries += 1;
             if tries == TRIES {
-                let cause = "another gateway is running with this PSYCHE_HOME";
+                let cause = "another gateway is running with this folder";
                 return Err(io::Error::other(cause));
             }
             std::thread::sleep(std::time::Duration::from_millis(20));

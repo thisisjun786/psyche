@@ -324,6 +324,21 @@ fn the_standard_git_lfs_client_leaves_three_lines_and_gets_its_files_back() {
         here.git(&["clone", "app", "without"]);
         assert_eq!(here.plain("without", &["status", "--porcelain"]), "");
         assert!(fs::metadata(here.at("without/other.mov")).unwrap().len() < 200);
+
+        // A file that Git LFS would take can have our own lines, such as from the
+        // agent. A clone has the file and stages nothing.
+        fs::write(here.at("gitconfig"), &config).unwrap();
+        fs::write(here.at("lines"), pointer(&newer) + "\n").unwrap();
+        let lines = here.at("lines");
+        let hash = ["hash-object", "-w", "--no-filters", lines.to_str().unwrap()];
+        let entry = format!("100644,{},own.mov", here.plain("work", &hash));
+        here.plain("work", &["update-index", "--add", "--cacheinfo", &entry]);
+        here.plain("work", &["commit", "-qm", "Own"]);
+        here.git(&["push", "work"]);
+        here.git(&["clone", "app", "exact"]);
+        assert_eq!(here.holds("exact/own.mov"), named(&newer));
+        assert_eq!(here.holds("exact/film.mov"), named(&newer));
+        here.plain("exact", &["diff", "--cached", "--quiet"]);
     }
 }
 

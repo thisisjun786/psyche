@@ -165,9 +165,11 @@ impl Server {
         let forge = &self.service.forge;
         forge.clone_into(db, repo, branch, folder).await?;
         large(folder).await?;
-        // Git saw the pointers, and now it sees that the files stand for them.
-        // Those of Git LFS are still pointers, so this passes them by.
-        git(folder, &["add", "--update"]).await?;
+        // Git saw the pointers. It forgets what it saw and looks again, and finds
+        // that the files stand for them. What is to be committed stays the commit,
+        // also where another filter would make something else of a file.
+        git(folder, &["read-tree", "HEAD"]).await?;
+        let _ = run(folder, &["update-index", "-q", "--refresh"]).await;
         let lfs = ["config", "--get-regexp", r"^filter\.lfs\.(clean|process)$"];
         if git(folder, &lfs).await.is_ok() {
             // For a person without Git LFS its pointers stay. So do those of

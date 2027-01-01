@@ -22,27 +22,27 @@ const SEAT: [&str; 8] = [
 const FLEET: [&str; 1] = [include_str!("../migrations/fleet/001.sql")];
 
 /// The records of a product's clock, deliveries and approvals. Append only.
-const BACKEND: [&str; 2] = [
+pub(crate) const BACKEND: [&str; 2] = [
     include_str!("../migrations/backend/001.sql"),
     include_str!("../migrations/backend/002.sql"),
 ];
 
 /// Who holds which large file. Append only.
-const FILES: [&str; 1] = [include_str!("../migrations/files/001.sql")];
+pub(crate) const FILES: [&str; 1] = [include_str!("../migrations/files/001.sql")];
 
 /// Held while those records are installed, and by an upgrade that found none.
 pub(crate) const FILES_LOCK: &str = "SELECT pg_advisory_xact_lock(1886615909, 1718185075)";
 
 /// Originals of what a device captured. Append only. An installation has them
 /// only if its owner turned capture on.
-const CAPTURE: [&str; 1] = [include_str!("../migrations/capture/001.sql")];
+pub(crate) const CAPTURE: [&str; 1] = [include_str!("../migrations/capture/001.sql")];
 
 /// Held while the tables of captures are installed, and by an upgrade that found none.
 pub(crate) const CAPTURE_LOCK: &str = "SELECT pg_advisory_xact_lock(1886615909, 1667330164)";
 
 /// The originals of messages that were read in. Append only. It has a history of its
 /// own, because an installation can read nothing in.
-const INGEST: [&str; 1] = [include_str!("../migrations/ingest/001.sql")];
+pub(crate) const INGEST: [&str; 1] = [include_str!("../migrations/ingest/001.sql")];
 
 /// Held while those tables are installed, and by an upgrade that found none.
 pub(crate) const INGEST_LOCK: &str = "SELECT pg_advisory_xact_lock(1886615909, 1768842611)";

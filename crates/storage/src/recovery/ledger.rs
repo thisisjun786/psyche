@@ -106,59 +106,6 @@ pub(crate) struct Locked {
     /// The first format of an attempt that this version cannot read.
     unknown: Option<String>,
     pub review: Option<Review>,
-    pub blocked: Blocked,
-}
-
-// Retain fingerprints only. Short values (a newline, for example) require
-// explicit provenance for excerpts. They must never match arbitrary substrings.
-const PREFIX: usize = 8;
-#[derive(Default, Clone, PartialEq, Eq)]
-pub(crate) struct Blocked(HashMap<Sha256, HashSet<(usize, Sha256)>>);
-
-impl Blocked {
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// As [`Self::contains`] for the whole of a file that is too large to hold in
-    /// memory. `start` is its first bytes, at least [`PREFIX`] unless it is shorter.
-    pub fn is(&self, start: &[u8], size: u64, hash: Sha256) -> bool {
-        let prefix = digest(&start[..start.len().min(PREFIX)]);
-        let entries = self.0.get(&prefix);
-        entries.is_some_and(|entries| entries.contains(&(size as usize, hash)))
-    }
-
-    pub fn contains(&self, data: &[u8]) -> bool {
-        if self.is_empty() {
-            return false;
-        }
-        let matches = |tail: &[u8]| {
-            let prefix = digest(&tail[..tail.len().min(PREFIX)]);
-            self.0.get(&prefix).is_some_and(|entries| {
-                entries
-                    .iter()
-                    .any(|&(size, hash)| tail.get(..size).is_some_and(|part| digest(part) == hash))
-            })
-        };
-        if data.len() < PREFIX {
-            return matches(data);
-        }
-        (0..=data.len() - PREFIX).any(|at| matches(&data[at..]))
-    }
-
-    /// Changes when something else is withdrawn.
-    pub fn fingerprint(&self) -> Sha256 {
-        let entries = self.0.values().flatten();
-        let mut lines: Vec<_> = entries
-            .map(|(size, hash)| format!("{size}\t{hash}\n"))
-            .collect();
-        lines.sort();
-        digest(lines.concat().as_bytes())
-    }
-
-    pub fn insert(&mut self, prefix: Sha256, size: usize, hash: Sha256) {
-        self.0.entry(prefix).or_default().insert((size, hash));
-    }
 }
 
 fn decode(s: &str) -> Result<String> {
@@ -249,25 +196,6 @@ impl Locked {
         self.append(&format!("attempt\t{FORMAT}\t{key}\t{number}\t{line}"))?;
         self.attempts.entry(key).or_default().insert(number, stage);
         Ok(())
-    }
-
-    // Provenance survives restoring an older repository, even when a copy
-    // was linked to its source only after that backup was sealed.
-    pub fn bind(&mut self, seat: &str, source: &str, data: &[u8]) -> Result<()> {
-        if self
-            .withdrawals
-            .contains(&(seat.to_owned(), source.to_owned()))
-        {
-            return Err(Error::Ledger);
-        }
-        self.append(&format!(
-            "blob\t{}\t{}\t{}\t{}\t{}",
-            encode_string(seat.as_bytes()),
-            encode_string(source.as_bytes()),
-            digest(&data[..data.len().min(PREFIX)]),
-            data.len(),
-            digest(data)
-        ))
     }
 
     fn append(&mut self, entry: &str) -> Result<()> {
@@ -469,7 +397,6 @@ impl Ledger {
         let mut previous = head;
         let mut last_change = head;
         let mut withdrawals = Vec::new();
-        let mut bindings = BTreeMap::<_, Vec<_>>::new();
         let mut seals = HashSet::new();
         let mut cursors = BTreeMap::new();
         let mut attempts = HashMap::<_, BTreeMap<_, _>>::new();
@@ -508,16 +435,9 @@ impl Ledger {
                         reserve(&mut cursors, name, cursor);
                     }
                 }
-                ["blob", seat, id, prefix, size, hash] => {
-                    bindings
-                        .entry((decode(seat)?, decode(id)?))
-                        .or_default()
-                        .push((
-                            prefix.parse().map_err(|_| Error::Ledger)?,
-                            size.parse().map_err(|_| Error::Ledger)?,
-                            hash.parse().map_err(|_| Error::Ledger)?,
-                        ));
-                }
+                // What earlier versions kept to clean the Git history after a
+                // withdrawal. It is not rewritten any more.
+                ["blob", _, _, _, _, _] => {}
                 ["forget", seat, id] => {
                     let (name, source) = (decode(seat)?, decode(id)?);
                     let cursor = source
@@ -586,12 +506,6 @@ impl Ledger {
         } else if seen != head.0 {
             return Err(Error::Ledger);
         }
-        let mut blocked = Blocked::default();
-        for key in &withdrawals {
-            for (prefix, size, hash) in bindings.remove(key).unwrap_or_default() {
-                blocked.insert(prefix, size, hash);
-            }
-        }
         *self.floor.lock().map_err(|_| Error::Ledger)? = head;
         Ok(Locked {
             floor: self.floor.clone(),
@@ -600,7 +514,6 @@ impl Ledger {
             witness,
             head,
             last_change,
-            blocked,
             changed_since_restore,
             publication,
             policies: policies

@@ -92,8 +92,7 @@ impl Forge {
         rows.iter().map(version).collect()
     }
 
-    /// The version that a memory was made from, by its [`Version::source`]. After
-    /// a withdrawal rewrote the history, this is the commit that took its place.
+    /// The version that a memory was made from, by its [`Version::source`].
     pub async fn version_of(&self, db: &Client, source: &str) -> Result<Version> {
         let parts = source.rsplit_once('/').and_then(|(document, version)| {
             let (number, _) = version.split_once('@')?;

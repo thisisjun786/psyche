@@ -326,13 +326,15 @@ git switch -c hello                         # edit and commit as usual
 psyche git push
 psyche git pull open app hello "Say hello" --closes 1
 psyche git pull check app 2 tests -- make test
-psyche git pull review app 2 COMMIT --approve
 psyche git pull merge app 2 COMMIT
 ```
 
 `pull show` names the COMMIT and says what still blocks the merge. Only that exact commit merges. One that comes
-after the checks has to be checked and approved again. `psyche git require app tests` makes a check obligatory, and
+after the checks has to be checked again. `psyche git require app tests` makes a check obligatory, and
 `pull check ... -- PROGRAM` runs it on a clean copy of the commit, not in your folder.
+
+Passed checks are enough for a merge. To have somebody look at each commit first, add the name `approval`:
+`psyche git require app tests approval`. Then `psyche git pull review app 2 COMMIT --approve` has to come before the merge.
 
 There are four more repositories from the start: `desk` for files you share with agents, `runs` for what runs
 leave behind, `inbox` for what has no place yet and `research` for long documents. Each version of a research

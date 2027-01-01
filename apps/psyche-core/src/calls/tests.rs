@@ -535,3 +535,82 @@ fn each_connection_applies_its_own_rules_to_a_worker() {
     assert!(!plan.takes(&plan.chat, "claude-fable-5", "none", None));
     assert!(plan.takes(elsewhere, "claude-fable-5", "none", None));
 }
+
+#[test]
+fn background_work_prefers_value_and_keeps_the_usual_model_as_its_spare() {
+    use crate::cloud::tests::{bricks, pass};
+    let read = |settings: &[(&str, String)], services: &[Service]| {
+        let lookup = |name: &str| {
+            let found = settings.iter().find(|(key, _)| *key == name);
+            Ok(found.map(|(_, value)| value.clone()))
+        };
+        Calls::read_with(lookup, services).unwrap()
+    };
+    let background = |calls: &Calls| {
+        let plan = plan_on(calls, Format::Messages, false).unwrap();
+        let routes: Vec<_> = [CallKind::Summary, CallKind::Extract, CallKind::World]
+            .iter()
+            .map(|call| {
+                let route = plan.route(*call);
+                (
+                    route.profile.clone(),
+                    route.endpoint.clone(),
+                    route.spare.clone(),
+                )
+            })
+            .collect();
+        routes
+    };
+    let (both, claude) = (
+        [pass(), bricks()],
+        ("PSYCHE_GATEWAY", "claude-subscription".to_owned()),
+    );
+    for (settings, usual) in [
+        (vec![], "deepseek-flash-latest"),
+        (vec![claude.clone()], "haiku"),
+    ] {
+        for (profile, endpoint, spare) in background(&read(&settings, &both)) {
+            assert_eq!(profile.model, "deepseek-v4.1-flash-value");
+            assert!(matches!(
+                endpoint,
+                Some(Endpoint::Service(Service::Coral(_)))
+            ));
+            // The service holds a request for two minutes before it answers.
+            assert!(profile.attempt_ms.unwrap() > 120_000);
+            assert!(profile.total_ms >= profile.attempt_ms);
+            let spare = spare.unwrap();
+            assert_eq!(spare.profile.model, usual);
+            assert!(spare.spare.is_none() && spare.profile.attempt_ms.is_none());
+            assert!(!matches!(spare.endpoint, Some(Endpoint::Service(_))));
+        }
+        // Without this key nothing changes.
+        for services in [&[][..], &both[..1]] {
+            for (profile, _, spare) in background(&read(&settings, services)) {
+                assert_eq!(profile.model, usual);
+                assert!(spare.is_none() && profile.attempt_ms.is_none());
+            }
+        }
+    }
+    // A model that the owner chose stays alone.
+    for own in [
+        (MODEL, "small".to_owned()),
+        (SETTING, json!({"extract":{"model":"small"}}).to_string()),
+    ] {
+        for (profile, endpoint, spare) in background(&read(&[own], &both)) {
+            assert_ne!(profile.model, "deepseek-v4.1-flash-value");
+            assert!(endpoint.is_none() && spare.is_none());
+        }
+    }
+    // The spare follows the conversation to another provider.
+    let calls = read(&[claude], &both);
+    let moved = calls.through(Endpoint::Service(pass()));
+    let plan = plan_on(&moved, Format::Responses, false).unwrap();
+    for route in [plan.route(CallKind::Summary), plan.route(CallKind::World)] {
+        let (profile, spare) = (&route.profile, &route.spare);
+        assert_eq!(profile.model, "deepseek-v4.1-flash-value");
+        assert_eq!(
+            spare.as_ref().unwrap().profile.model,
+            "deepseek/deepseek-v4.1-flash"
+        );
+    }
+}

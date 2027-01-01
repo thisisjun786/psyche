@@ -104,7 +104,7 @@ const AGY_TOKEN: &str = "antigravity-oauth-token-unified";
 fn the_catalog_lists_only_what_works_and_always_reads_the_same() {
     let home = tempfile::tempdir().unwrap();
     let alone = lookup(home.path(), &[]);
-    let text = |lookup: &Lookup| catalog(&lanes(&plan(lookup), lookup), "near");
+    let text = |lookup: &Lookup| catalog(&lanes(&plan(lookup), lookup), "near", placing(lookup));
     assert_eq!(text(&*alone), "\nModels here: deepseek-flash-latest, near.");
 
     let claude = sign_in(home.path(), ".claude", ".credentials.json", CLAUDE);
@@ -124,7 +124,9 @@ fn the_catalog_lists_only_what_works_and_always_reads_the_same() {
         \nantigravity: claude-opus-5-5, claude-sonnet-5-5, gemini-4-carbon, gemini-4-hydrogen, gemini-4-neon, gemini-helium\
         \nclaude: claude-fable-5-2, claude-haiku-5-5, claude-opus-5-6, claude-sonnet-5-6\
         \nfar-e5707b: claude-opus-5-6, vendor/slash\
-        \ngrok: grok-4.5, grok-4.6";
+        \ngrok: grok-4.5, grok-4.6\
+        \nWithout a model, these roles choose one:\
+        \nbuilder (implementation, design and mixed or unclear work): claude-opus-5-6";
     for _ in 0..3 {
         assert_eq!(text(&*all), expected);
     }
@@ -330,4 +332,122 @@ fn an_effort_that_the_client_refuses_never_reaches_it() {
     let asked = hint(Some("claude-opus-5-6"), Some("minimal"));
     let refused = routes.choose(&plan, &opening(), &asked);
     assert_eq!(refused.unwrap_err(), BAD_EFFORT);
+}
+
+/// Claude and Antigravity signed in, with a key for each optional service.
+fn placed(home: &Path, extra: &[(&str, String)]) -> Routes {
+    let claude = sign_in(home, ".claude", ".credentials.json", CLAUDE);
+    let mut settings = vec![("PSYCHE_CLAUDE_CLI", claude)];
+    settings.extend(extra.iter().cloned());
+    routes(lookup(home, &settings))
+}
+
+fn plan_with(services: &[crate::cloud::Service], lookup: &Lookup) -> Plan {
+    let calls = Calls::read_with(lookup, services).unwrap();
+    let format = calls.chat_format().unwrap_or(Format::Responses);
+    calls
+        .plan_with(format, "near", ("", None), 4096, None, false)
+        .unwrap()
+}
+
+#[test]
+fn a_role_goes_to_its_model_and_everything_else_stays_with_the_parent() {
+    use crate::cloud::tests::{bricks, pass};
+    let home = tempfile::tempdir().unwrap();
+    let codex = home.path().join(".codex");
+    std::fs::create_dir(&codex).unwrap();
+    let auth = json!({"auth_mode":"chatgpt","tokens":{"access_token":"a","account_id":"b"}});
+    std::fs::write(codex.join("auth.json"), auth.to_string()).unwrap();
+    let routes = placed(home.path(), &[]);
+    let choose = |services: &[_], role: &str, model: Option<&str>, effort: Option<&str>| {
+        let plan = plan_with(services, &*routes.lookup);
+        let mut spec = hint(model, effort);
+        spec.role = Some(role.into());
+        let chosen = routes.choose(&plan, &opening(), &spec).unwrap();
+        (chosen.connection, chosen.model, chosen.effort)
+    };
+    let both = [pass(), bricks()];
+    for (role, connection, model, effort) in [
+        ("light", "chatgpt", "gpt-6-luna", "medium"),
+        ("operator", "chatgpt", "gpt-6.2-sol", "medium"),
+        ("scout", "omp-pass", "deepseek/deepseek-v4.1-flash", "high"),
+        ("batch", "coralbricks", "deepseek-v4.1-flash-value", "high"),
+        ("builder", "claude", "claude-opus-5-6", "high"),
+        (" Reviewer ", "chatgpt", "gpt-6.3-astra", "medium"),
+        (
+            "reverser",
+            "coralbricks",
+            "deepseek-v4.1-flash-abliterated",
+            "high",
+        ),
+    ] {
+        let expected = (Some(connection.into()), model.into(), effort.into());
+        assert_eq!(choose(&both, role, None, None), expected, "{role}");
+    }
+    // With one service only, its model does both kinds of searching.
+    assert_eq!(
+        choose(&both[1..], "scout", None, None).1,
+        "deepseek-v4.1-flash-value"
+    );
+    assert_eq!(
+        choose(&both[..1], "batch", None, None).1,
+        "deepseek/deepseek-v4.1-flash"
+    );
+    // What the call names counts more than its role.
+    let own = choose(&both, "builder", Some("gpt-6.2-sol"), Some("low"));
+    assert_eq!((&*own.1, &*own.2), ("gpt-6.2-sol", "low"));
+    assert_eq!(choose(&both, "builder", None, Some("low")).2, "low");
+    // Another role, or one whose model is nowhere here, follows the parent.
+    let parent = (None, "near".into(), "none".into());
+    for role in ["historian", "reverser"] {
+        assert_eq!(choose(&both[..1], role, None, None), parent, "{role}");
+    }
+
+    let text = |services: &[_]| {
+        let plan = plan_with(services, &*routes.lookup);
+        catalog(&lanes(&plan, &*routes.lookup), "near", true)
+    };
+    let all = text(&both);
+    for known in &PLACEMENTS {
+        assert!(all.contains(&format!("\n{} (", known.role)), "{all}");
+    }
+    assert!(all.contains("\nomp-pass: deepseek/deepseek-v4.1-flash, "));
+    assert!(!all.contains("marker") && !text(&[]).contains("scout"));
+}
+
+#[tokio::test]
+async fn a_chosen_provider_keeps_every_role_and_a_resting_service_says_so() {
+    use crate::cloud::Service;
+    use psys_outlets::model::Model;
+    let home = tempfile::tempdir().unwrap();
+    let pin = ("PSYCHE_GATEWAY", "claude-subscription".to_owned());
+    for (extra, model) in [(vec![], "claude-opus-5-6"), (vec![pin], "near")] {
+        let routes = placed(home.path(), &extra);
+        let mut spec = hint(None, None);
+        spec.role = Some("builder".into());
+        let plan = plan_with(&[], &*routes.lookup);
+        let chosen = routes.choose(&plan, &opening(), &spec).unwrap();
+        assert_eq!(chosen.model, model);
+    }
+
+    // The parent hears why, and no other model takes the place unsaid.
+    let routes = placed(home.path(), &[]);
+    // Nobody listens there.
+    let nowhere = coralbricks::Coral::new("coral-key-marker", Some("http://127.0.0.1:1"));
+    let service = Service::Coral(nowhere.ok().unwrap());
+    let plan = plan_with(std::slice::from_ref(&service), &*routes.lookup);
+    let mut spec = hint(None, None);
+    spec.role = Some("batch".into());
+    assert!(routes.choose(&plan, &opening(), &spec).is_ok());
+    let gateway = service.open("same").unwrap();
+    let bytes = br#"{"model":"deepseek-v4.1-flash-value","messages":[]}"#;
+    let wire = psys_types::Wire {
+        bytes: bytes.to_vec(),
+        plain: bytes.to_vec(),
+        ends: vec![],
+        marks: vec![],
+    };
+    let _ = gateway.send(&wire, &psys_types::Cancel::default()).await;
+    let refused = routes.choose(&plan, &opening(), &spec);
+    assert_eq!(refused.unwrap_err(), RESTING);
 }

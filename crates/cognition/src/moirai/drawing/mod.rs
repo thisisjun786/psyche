@@ -110,7 +110,8 @@ fn prepare(
             retries: 2,
             deaths: 3,
             all_deaths: 3,
-            ms: 90_000,
+            // A route that queues requests needs longer.
+            ms: worker.profile.total_ms.unwrap_or(90_000),
         },
     };
     journal::configure(&mut run, verify);

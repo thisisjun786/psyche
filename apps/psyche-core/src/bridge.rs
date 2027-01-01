@@ -1051,10 +1051,10 @@ impl Bridge {
         }])
     }
 
-    /// The subscription that answers now, if one does.
+    /// The subscription or optional service that answers now, if one does.
     fn answering(&self) -> Option<String> {
-        let provider = self.switch.now().provider();
-        provider.map(|provider| provider.name().into())
+        let now = self.switch.now();
+        (now.provider().is_some() || now.service().is_some()).then(|| now.name().into())
     }
 
     /// The settings of the next request, after every recorded change.

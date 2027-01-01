@@ -595,6 +595,31 @@ It never asks the usual judge, so its caller falls back in its own way.
 on at most 1 MiB. Any failure means no scores, and the reader keeps every line.
 
 `Cloud::chat` opens an ordinary `Gateway` over Chat Completions for the three
-`CHAT_MODELS`. The core decides what answers after a failure.
+`CHAT_MODELS`. The core decides what answers after a failure. A wait of more than five
+minutes after a 429 is a used up allowance. It ends the call with a `Diagnostic` that
+names the time, and nothing retries.
 
 [Web search](../tools/README.md#web-lookups) has its own connection.
+
+## CoralBricks
+
+[`coralbricks::Coral`](src/coralbricks.rs) holds one key for two tiers. Keep one `Coral`
+for all sessions, because its clones share what they learned about an outage.
+
+`Coral::chat` opens an ordinary `Gateway` over Chat Completions for the `MODELS`. Thinking off
+goes out as `reasoning_effort: none`, a thinking budget is refused, and no request
+has a `store` field. Allow at least `PATIENCE`, 180 seconds, for one send to `VALUE`, which waits up to
+two minutes for a place.
+
+| Answer | Result | `Coral::resting` |
+| --- | --- | --- |
+| 429 `concurrency_limit` | `Later` after the named wait, or 2 seconds | no |
+| 503 `overloaded` | `Later` | 5 minutes |
+| 429 `insufficient_credits` | `Fatal` with a `Diagnostic` | 10 minutes |
+
+`Coral::flex` opens [`Flex`](src/coralbricks/flex.rs), which implements
+[`Delayed`](../outlets/src/delayed.rs) for work that can take hours. `submit` returns a `Ticket`.
+Record it first, then `look` until the progress `ended`. `cancel` asks the
+service to stop, and `forget` deletes the work and its answer. If `submit` ends with
+`Unknown`, the work may run, so do not send it again by yourself. The service keeps
+answers for 30 days. Both tiers are tested against a local server only.

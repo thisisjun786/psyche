@@ -155,6 +155,15 @@ pub(crate) const fn chat_model(provider: Provider) -> (&'static str, &'static st
     }
 }
 
+/// The effort of a new conversation when nobody chose one. Empty leaves it to
+/// the provider.
+pub(crate) fn chat_effort(provider: Option<Provider>, model: &str) -> &'static str {
+    match provider {
+        Some(Provider::Antigravity) if model == "gemini-4-neon" => "high",
+        _ => "",
+    }
+}
+
 /// What is known about the conversation that is about to open.
 #[derive(Default)]
 pub struct Opening {
@@ -182,10 +191,10 @@ fn offers(provider: Provider, model: &str) -> bool {
 /// one with room left comes before one known to be at its limit, and if every
 /// one is, the first to open again is chosen.
 fn found(
-    lookup: impl Fn(&str) -> Result<Option<String>, String>,
+    lookup: impl Fn(&str) -> Result<Option<String>, String> + Sync,
     opening: impl Fn() -> Opening,
 ) -> Option<Provider> {
-    let mut ready = ready_providers(&lookup);
+    let mut ready = ready_providers(&lookup, &|| antigravity_in_keychain(&lookup));
     if ready.len() < 2 {
         return ready.pop();
     }
@@ -239,8 +248,9 @@ pub(crate) fn usual(provider: Provider) -> Option<PathBuf> {
 }
 
 /// Every such sign-in, the preferred one first.
-pub(crate) fn ready_providers(
-    lookup: impl Fn(&str) -> Result<Option<String>, String>,
+fn ready_providers(
+    lookup: impl Fn(&str) -> Result<Option<String>, String> + Sync,
+    in_keychain: &dyn Fn() -> bool,
 ) -> Vec<Provider> {
     let ready = |provider, signed_in: fn(&Path) -> bool| {
         let settings = settings(provider, &lookup).ok()?;
@@ -254,19 +264,26 @@ pub(crate) fn ready_providers(
             })
             .then_some(provider)
     };
-    // Direct requests need no other program, so ChatGPT comes first.
-    let both = [
+    // This client can keep its sign-in in a keychain, so a folder is not enough.
+    let antigravity = || {
+        let settings = settings(Provider::Antigravity, &lookup).ok()?;
+        (present_with(&settings, &lookup, in_keychain) && installed(&settings))
+            .then_some(Provider::Antigravity)
+    };
+    // The owner's order. Between the others, direct requests need no program.
+    let all = [
+        antigravity(),
         ready(Provider::ChatGpt, codex_usable),
         ready(Provider::Claude, claude_signed_in),
     ];
-    both.into_iter().flatten().collect()
+    all.into_iter().flatten().collect()
 }
 
 /// Every provider that is signed in on this computer, as far as files tell.
 /// This opens no connection and starts no client. Codex comes after ChatGPT,
 /// because both use one sign-in.
 pub(crate) fn discovered(lookup: Lookup) -> Vec<Subscription> {
-    discovered_with(lookup, &antigravity_in_keychain)
+    discovered_with(lookup, &|| antigravity_in_keychain(lookup))
 }
 
 fn discovered_with(lookup: Lookup, in_keychain: &dyn Fn() -> bool) -> Vec<Subscription> {
@@ -290,7 +307,7 @@ fn discovered_with(lookup: Lookup, in_keychain: &dyn Fn() -> bool) -> Vec<Subscr
 /// Whether any account of this provider is signed in, as far as files and the
 /// names in the macOS login keychain tell.
 fn present(settings: &Subscription, lookup: Lookup) -> bool {
-    present_with(settings, lookup, &antigravity_in_keychain)
+    present_with(settings, lookup, &|| antigravity_in_keychain(lookup))
 }
 
 fn present_with(settings: &Subscription, lookup: Lookup, in_keychain: &dyn Fn() -> bool) -> bool {
@@ -346,8 +363,13 @@ fn antigravity_signed_in(sign_in: &SignIn, lookup: Lookup) -> bool {
 
 /// Whether the client left its sign-in for the usual folder in the macOS login
 /// keychain. Only the names of the item are compared, which needs no prompt.
-/// Version 1.6 added the second account name.
-fn antigravity_in_keychain() -> bool {
+/// Version 1.6 added the second account name. The login keychain belongs to one
+/// home folder, so a program that was given another home has none of it.
+fn antigravity_in_keychain(lookup: Lookup) -> bool {
+    let home = lookup("HOME").ok().flatten().as_deref().and_then(folder);
+    if !home.is_some_and(|home| home.join("Library/Keychains").is_dir()) {
+        return false;
+    }
     ["antigravity", "antigravity-unified"]
         .iter()
         .any(|account| psys_model::keychain::listed("gemini", account))
@@ -429,19 +451,38 @@ fn holds(file: &Path, name: &str) -> bool {
 /// process already has them.
 #[must_use]
 pub fn defaults(opening: impl Fn() -> Opening) -> Vec<(&'static str, String)> {
-    defaults_over(variable, opening)
+    defaults_over(variable, opening, crate::cloud::services)
 }
 
 fn defaults_over(
-    lookup: impl Fn(&str) -> Result<Option<String>, String>,
+    lookup: impl Fn(&str) -> Result<Option<String>, String> + Sync,
     opening: impl Fn() -> Opening,
+    services: impl Fn() -> &'static [crate::cloud::Service],
 ) -> Vec<(&'static str, String)> {
     let found = lookup(FOUND).ok().flatten().unwrap_or_default();
     let own = |name: &str| match found.split(',').any(|known| known == name) {
         true => Ok(None),
         false => lookup(name),
     };
-    let values = defaults_from(own, opening);
+    let mut values = defaults_from(own, opening);
+    let chosen = |name: &str| !matches!(own(name), Ok(None));
+    // A key for an optional service is enough when nobody is signed in.
+    if values.is_empty()
+        && !["ICARUS_BASE_URL", "ICARUS_API_KEY", "PSYCHE_CALL_KINDS"]
+            .iter()
+            .chain([&GATEWAY])
+            .any(|name| chosen(name))
+        && let Some(service) = services().first()
+    {
+        values = vec![
+            (GATEWAY, service.name()),
+            ("PSYCHE_FORMAT", "openai-responses"),
+        ];
+        if !chosen("PSYCHE_PRODUCT") {
+            values.push(("PSYCHE_MODEL", service.chat_model()));
+        }
+        values.retain(|(name, _)| !chosen(name));
+    }
     if values
         .iter()
         .all(|(name, value)| lookup(name).ok().flatten().as_deref() == Some(*value))
@@ -455,7 +496,7 @@ fn defaults_over(
 }
 
 fn defaults_from(
-    lookup: impl Fn(&str) -> Result<Option<String>, String>,
+    lookup: impl Fn(&str) -> Result<Option<String>, String> + Sync,
     opening: impl Fn() -> Opening,
 ) -> Vec<(&'static str, &'static str)> {
     // A value that cannot be read is still a choice.
@@ -1151,10 +1192,15 @@ pub(crate) fn rows(
         let used = |s: &Account| s.state != State::NotChecked;
         let used = !empty && standings.iter().any(used);
         let chosen = named || selected == Some(provider) || used || here;
+        // Files and the macOS keychain show nothing. Another keyring could still
+        // hold a sign-in, which this cannot tell.
+        let unseen = provider == Provider::Antigravity && !here;
         let rows = standings.iter().zip(known).map(|(standing, known)| Row {
             provider: provider.name().into(),
             account: standing.id.account.clone(),
-            state: if known == Some(false) && standing.state == State::NotChecked {
+            state: if unseen && standing.state == State::NotChecked {
+                "no sign-in found".to_owned() + &place(&standing.id.account)
+            } else if known == Some(false) && standing.state == State::NotChecked {
                 "not signed in".to_owned() + &place(&standing.id.account)
             } else if !installed && known == Some(true) {
                 "signed in".to_owned() + &place(&standing.id.account)
@@ -1345,6 +1391,84 @@ mod tests {
     }
 
     #[test]
+    fn antigravity_comes_first_until_it_is_at_its_limit() {
+        let home = Both::new();
+        let folder = home.0.path().join(".gemini/antigravity-cli");
+        std::fs::create_dir_all(&folder).unwrap();
+        let client = std::env::current_exe().unwrap();
+        let lookup = |name: &str| match name {
+            "PSYCHE_ANTIGRAVITY_BIN" => Ok(client.to_str().map(Into::into)),
+            name => home.lookup(name),
+        };
+        let chosen = || defaults_from(lookup, Opening::default);
+        // The program alone is no sign-in.
+        assert_eq!(chosen()[0], (GATEWAY, "chatgpt-subscription"));
+        std::fs::write(folder.join("antigravity-oauth-token"), "{}").unwrap();
+        assert_eq!(
+            chosen(),
+            [
+                (GATEWAY, "antigravity-subscription"),
+                ("PSYCHE_FORMAT", "anthropic-messages"),
+                ("PSYCHE_MODEL", "gemini-4-neon"),
+            ]
+        );
+        assert_eq!(
+            chat_effort(Some(Provider::Antigravity), "gemini-4-neon"),
+            "high"
+        );
+        for (provider, model) in [
+            (Some(Provider::Antigravity), "gemini-4-carbon"),
+            (Some(Provider::Claude), "opus"),
+            (None, "gemini-4-neon"),
+        ] {
+            assert_eq!(chat_effort(provider, model), "");
+        }
+        home.limit(Provider::Antigravity, "", 3600);
+        assert_eq!(chosen()[0], (GATEWAY, "chatgpt-subscription"));
+    }
+
+    #[test]
+    fn another_home_never_sees_the_login_keychain_of_this_one() {
+        let home = tempfile::tempdir().unwrap();
+        let at = |name: &str| Ok((name == "HOME").then(|| home.path().to_str().unwrap().into()));
+        assert!(!antigravity_in_keychain(&at));
+        assert!(!antigravity_in_keychain(&|_| Ok(None)));
+    }
+
+    #[test]
+    fn a_key_for_a_service_is_enough_when_nobody_is_signed_in() {
+        use crate::cloud::{
+            Service,
+            tests::{bricks, pass},
+        };
+        let empty = tempfile::tempdir().unwrap();
+        let services: &'static [Service] = Box::leak(Box::new([pass(), bricks()]));
+        let read = |home: &Path, set: &[(&str, &str)], services: &'static [Service]| {
+            let lookup = |name: &str| {
+                let found = set.iter().find(|(known, _)| *known == name);
+                let home = (name == "HOME").then(|| home.to_str().unwrap().to_owned());
+                Ok(found.map(|(_, value)| (*value).to_owned()).or(home))
+            };
+            defaults_over(lookup, Opening::default, || services)
+        };
+        let gateway = |values: &[(&str, String)]| {
+            let found = values.iter().find(|(name, _)| *name == GATEWAY);
+            found.map(|(_, value)| value.clone())
+        };
+        let found = read(empty.path(), &[], services);
+        assert_eq!(gateway(&found).as_deref(), Some("omp-pass"));
+        assert!(found.contains(&("PSYCHE_MODEL", "deepseek/deepseek-v4.1-flash".into())));
+        let found = read(empty.path(), &[], &services[1..]);
+        assert_eq!(gateway(&found).as_deref(), Some("coralbricks"));
+        // Neither a sign-in nor a choice gives way to a key.
+        let signed_in = read(Both::new().0.path(), &[], services);
+        assert_eq!(gateway(&signed_in).as_deref(), Some("chatgpt-subscription"));
+        let own = [("ICARUS_BASE_URL", "https://own.invalid")];
+        assert!(read(empty.path(), &own, services).is_empty());
+        assert!(read(empty.path(), &[], &[]).is_empty());
+    }
+
+    #[test]
     fn a_chosen_model_or_format_stays_with_a_provider_that_takes_it() {
         let home = Both::new();
         for limited in [Provider::ChatGpt, Provider::Claude] {
@@ -1392,7 +1516,7 @@ mod tests {
         );
 
         // A process that inherited found settings can choose again, once.
-        let first = defaults_over(|name| home.lookup(name), Opening::default);
+        let first = defaults_over(|name| home.lookup(name), Opening::default, || &[]);
         let given = |own: &[(&'static str, String)]| {
             pinned(|name| {
                 let value = own.iter().find(|(known, _)| *known == name);
@@ -1406,10 +1530,11 @@ mod tests {
                 Some((_, value)) => Ok(Some(value.clone())),
                 None => home.lookup(name),
             };
-            defaults_over(lookup, || Opening {
+            let opening = || Opening {
                 format: recorded,
                 model: None,
-            })
+            };
+            defaults_over(lookup, opening, || &[])
         };
         assert_eq!(first[0].1, "claude-subscription");
         assert!(inherit(&first, None).is_empty());

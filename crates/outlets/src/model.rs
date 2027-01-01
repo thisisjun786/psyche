@@ -34,6 +34,11 @@ pub trait Model: Send + Sync {
     fn diagnostic(&self, _error: &ModelError) -> Option<Diagnostic> {
         None
     }
+    /// Whether these bytes are for a connection that no longer serves, so that
+    /// a retry has to encode the request again. Otherwise a retry resends them.
+    fn moved(&self, _wire: &Wire) -> bool {
+        false
+    }
     fn send<'a>(
         &'a self,
         wire: &'a Wire,
@@ -53,6 +58,9 @@ impl<M: Model + ?Sized> Model for std::sync::Arc<M> {
     }
     fn diagnostic(&self, error: &ModelError) -> Option<Diagnostic> {
         (**self).diagnostic(error)
+    }
+    fn moved(&self, wire: &Wire) -> bool {
+        (**self).moved(wire)
     }
     fn send<'a>(
         &'a self,

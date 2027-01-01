@@ -2,6 +2,7 @@
 //! `PSYCHE_CALL_KINDS`: model, connection, thinking and output limit for each
 //! kind of model call. Errors name the setting and never repeat its value.
 use crate::{
+    cloud::Service,
     config::{self, Format},
     subscription,
 };
@@ -29,6 +30,11 @@ pub(crate) const WORLD: u32 = 32_768;
 /// The longest a World request may be told to wait, in seconds. A failed step
 /// stays claimed at least this long.
 const MAX_WAIT: u32 = 3600;
+/// Milliseconds for one send and for a request with its retries at a service
+/// that holds a request back for up to two minutes. The answer needs its own
+/// time after that.
+const QUEUED_ATTEMPT: u64 = psys_model::coralbricks::PATIENCE.as_millis() as u64 + 120_000;
+const QUEUED_TOTAL: u64 = 2 * QUEUED_ATTEMPT;
 /// Output tokens for one chat answer, thinking included. A configured context
 /// window lowers it when the conversation leaves less room.
 const CHAT: u32 = 32_768;
@@ -38,6 +44,8 @@ const CHAT: u32 = 32_768;
 pub(crate) enum Endpoint {
     Http(Connection),
     Subscription(Subscription),
+    /// An optional service with a key of its own.
+    Service(Service),
 }
 
 impl Endpoint {
@@ -45,6 +53,7 @@ impl Endpoint {
         match self {
             Self::Http(connection) => connection.protocol,
             Self::Subscription(subscription) => subscription.provider.protocol(),
+            Self::Service(_) => Protocol::Chat,
         }
     }
 
@@ -58,6 +67,7 @@ impl Endpoint {
             Self::Subscription(subscription) => {
                 Gateway::open_subscription(subscription, affinity.into(), clock, |_| {})
             }
+            Self::Service(service) => service.open(affinity),
         }
     }
 
@@ -65,8 +75,17 @@ impl Endpoint {
     fn http(&self) -> Option<&Connection> {
         match self {
             Self::Http(connection) => Some(connection),
-            Self::Subscription(_) => None,
+            Self::Subscription(_) | Self::Service(_) => None,
         }
+    }
+}
+
+/// The model for background work on a connection when nobody chose one.
+fn background_model(endpoint: Option<&Endpoint>) -> &'static str {
+    match endpoint {
+        Some(Endpoint::Subscription(s)) => subscription::background_model(s.provider),
+        Some(Endpoint::Service(s)) => s.background_model().unwrap_or(s.chat_model()),
+        _ => "deepseek-flash-latest",
     }
 }
 
@@ -109,6 +128,10 @@ pub(crate) struct Calls {
     kinds: BTreeMap<CallKind, Entry>,
     /// `PSYCHE_MAX_OUTPUT`, for a chat entry without its own limit.
     max_output: Option<u32>,
+    /// What takes background work while the service in `background` is away.
+    spare: Option<Entry>,
+    /// The optional services with a key, the preferred one first.
+    services: Vec<Service>,
     /// Nobody gave background work a connection of its own, so it goes where
     /// the conversation goes.
     follows: bool,
@@ -122,6 +145,8 @@ pub(crate) struct Route {
     pub endpoint: Option<Endpoint>,
     /// Whether the table chose the thinking setting.
     chosen: bool,
+    /// Takes over while `endpoint` is away. The owner never chose either.
+    pub spare: Option<Box<Route>>,
 }
 
 pub(crate) struct Plan {
@@ -133,6 +158,8 @@ pub(crate) struct Plan {
     /// The protocol spoken there.
     shared: Protocol,
     kinds: BTreeMap<CallKind, Route>,
+    /// The optional services a child can use.
+    pub services: Vec<Service>,
 }
 
 impl Plan {
@@ -173,6 +200,7 @@ impl Plan {
                 }
                 Provider::ChatGpt | Provider::GrokDirect => true,
             },
+            Some(Endpoint::Service(Service::Coral(_))) => thinking.is_none(),
             _ => true,
         };
         client && check_model(endpoint.as_ref(), self.shared, model, (effort, thinking)).is_ok()
@@ -209,13 +237,24 @@ fn valid(text: &str) -> bool {
 
 impl Calls {
     pub fn from_env() -> Result<Self, String> {
-        Self::read(subscription::variable)
+        Self::read_with(subscription::variable, crate::cloud::services())
     }
 
+    #[cfg(test)]
     pub(crate) fn read(
         lookup: impl Fn(&str) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {
-        let mut calls = Self::default();
+        Self::read_with(lookup, &[])
+    }
+
+    pub(crate) fn read_with(
+        lookup: impl Fn(&str) -> Result<Option<String>, String>,
+        services: &[Service],
+    ) -> Result<Self, String> {
+        let mut calls = Self {
+            services: services.to_vec(),
+            ..Self::default()
+        };
         if let Some(raw) = lookup(SETTING)? {
             let table: Map<String, Value> = serde_json::from_str(&raw)
                 .map_err(|_| format!("{SETTING} must be a JSON object"))?;
@@ -241,10 +280,23 @@ impl Calls {
             calls.max_output = Some(limit);
         }
         calls.follows = calls.background.endpoint.is_none();
-        // A selected subscription stands in for the shared address and key.
+        // A selected subscription or service stands in for the shared address
+        // and key.
         let selected = subscription::selected(|name| lookup(name).ok().flatten())?;
-        if let Some(provider) = selected {
-            let shared = Endpoint::Subscription(subscription::settings(provider, &lookup)?);
+        let gateway = lookup("PSYCHE_GATEWAY").ok().flatten().unwrap_or_default();
+        let shared = match selected {
+            Some(provider) => Some(Endpoint::Subscription(subscription::settings(
+                provider, &lookup,
+            )?)),
+            None if crate::cloud::title_of(&gateway).is_some() => {
+                let service = services.iter().find(|service| service.name() == gateway);
+                let service = service
+                    .ok_or_else(|| format!("PSYCHE_GATEWAY={gateway} needs a usable key"))?;
+                Some(Endpoint::Service(service.clone()))
+            }
+            None => None,
+        };
+        if let Some(shared) = shared {
             let chat = calls.kinds.entry(CallKind::Chat).or_default();
             chat.endpoint.get_or_insert_with(|| shared.clone());
             calls.background.endpoint.get_or_insert(shared);
@@ -254,22 +306,50 @@ impl Calls {
             if model.as_deref().is_some_and(|model| !valid(model)) {
                 return Err(format!("invalid {MODEL}"));
             }
-            let default = match &calls.background.endpoint {
-                Some(Endpoint::Subscription(s)) => subscription::background_model(s.provider),
-                _ => "deepseek-flash-latest",
-            };
+            let chosen = model.is_some();
+            let default = background_model(calls.background.endpoint.as_ref());
             calls.background.model = Some(model.unwrap_or_else(|| default.into()));
+            if !chosen {
+                calls.prefer_service();
+            }
         }
         Ok(calls)
     }
 
-    /// These settings with the conversation on this subscription. Background
+    /// Nobody chose a model for background work, so an optional service that is
+    /// made for it comes first. What would have served it stays as the spare. A
+    /// kind that names a model, or a budget that the service cannot take, was
+    /// written for the other connection, and then everything stays there.
+    fn prefer_service(&mut self) {
+        let found = self.services.iter();
+        let mut found = found.filter_map(|one| Some((one.clone(), one.background_model()?)));
+        let Some((service, model)) = found.next().filter(|_| self.follows) else {
+            return;
+        };
+        let budget = |entry: &Entry| matches!(entry.thinking, Some(Thinking::BudgetTokens(_)));
+        let bound =
+            |entry: &Entry| entry.endpoint.is_none() && (entry.model.is_some() || budget(entry));
+        let mut kinds = self
+            .kinds
+            .iter()
+            .filter(|(kind, _)| **kind != CallKind::Chat);
+        if budget(&self.background) || kinds.any(|(_, entry)| bound(entry)) {
+            return;
+        }
+        let service = Endpoint::Service(service);
+        self.spare = Some(Entry {
+            endpoint: self.background.endpoint.replace(service),
+            model: self.background.model.replace(model.into()),
+            ..Entry::default()
+        });
+    }
+
+    /// These settings with the conversation on this connection. Background
     /// work without a connection of its own goes along. Models and thinking
     /// that were chosen for the earlier provider stay behind with it.
-    pub fn through(&self, subscription: Subscription) -> Self {
+    pub fn through(&self, endpoint: Endpoint) -> Self {
         let mut calls = self.clone();
-        let provider = subscription.provider;
-        let endpoint = Endpoint::Subscription(subscription);
+        let usual = background_model(Some(&endpoint));
         let max_output = self.chat().and_then(|entry| entry.max_output);
         let chat = Entry {
             endpoint: Some(endpoint.clone()),
@@ -277,14 +357,17 @@ impl Calls {
             ..Entry::default()
         };
         calls.kinds.insert(CallKind::Chat, chat);
-        if self.follows {
+        if let Some(spare) = &mut calls.spare {
+            spare.endpoint = Some(endpoint);
+            spare.model = Some(usual.into());
+        } else if self.follows {
             let followers = calls.kinds.values_mut().chain([&mut calls.background]);
             for entry in followers.filter(|entry| entry.endpoint.is_none()) {
                 (entry.model, entry.thinking) = (None, None);
             }
             calls.background = Entry {
                 endpoint: Some(endpoint),
-                model: Some(subscription::background_model(provider).into()),
+                model: Some(usual.into()),
                 thinking: None,
                 ..calls.background
             };
@@ -301,8 +384,13 @@ impl Calls {
     pub fn chat_provider(&self) -> Option<Provider> {
         match self.chat_endpoint()? {
             Endpoint::Subscription(subscription) => Some(subscription.provider),
-            Endpoint::Http(_) => None,
+            Endpoint::Http(_) | Endpoint::Service(_) => None,
         }
+    }
+
+    /// The optional services with a key, the preferred one first.
+    pub fn services(&self) -> &[Service] {
+        &self.services
     }
 
     fn chat(&self) -> Option<&Entry> {
@@ -334,11 +422,14 @@ impl Calls {
             .iter()
             .map(|(call, entry)| (call.name(), entry))
             .chain([(BACKGROUND, &self.background)])
+            .chain(self.spare.iter().map(|spare| (BACKGROUND, spare)))
             .filter_map(|(name, entry)| Some((name, entry.endpoint.as_ref()?)))
     }
 
     /// Values to redact from error texts.
     pub fn hidden(&self) -> Vec<String> {
+        let services = self.services.iter().map(Service::hidden);
+        let services = services.filter(|key| config::mask_credential(key));
         self.endpoints()
             .filter_map(|(_, endpoint)| endpoint.http())
             .flat_map(|endpoint| {
@@ -347,6 +438,7 @@ impl Calls {
                 [Some(root), key]
             })
             .flatten()
+            .chain(services.map(str::to_owned))
             .collect()
     }
 
@@ -360,6 +452,7 @@ impl Calls {
                 Endpoint::Subscription(subscription) => {
                     subscription::missing(subscription.provider)
                 }
+                Endpoint::Service(service) => format!("{} cannot be used", service.name()),
             })?;
         }
         Ok(())
@@ -445,8 +538,21 @@ impl Calls {
         check_model(chat.as_ref(), shared, model, (effort, recorded))
             .map_err(|why| refuse("chat", why.into()))?;
 
-        let resolve = |name: &str, entry: &Entry, (default, limit): (Thinking, u32)| {
-            let (protocol, shared) = (shared, &self.background);
+        let most = |endpoint: &Option<Endpoint>| match endpoint {
+            Some(Endpoint::Service(service)) => service.max_output(),
+            _ => None,
+        };
+        let fits = |name: &str, endpoint: &Option<Endpoint>, asked: u32| match most(endpoint) {
+            Some(most) if asked > most => {
+                let why = format!("this connection takes at most {most} output tokens");
+                Err(refuse(name, why))
+            }
+            _ => Ok(()),
+        };
+        fits("chat", &chat, max_output)?;
+
+        let resolve = |name: &str, entry: &Entry, usual: &Entry, built: (Thinking, u32)| {
+            let ((default, limit), protocol, shared) = (built, shared, usual);
             let endpoint = entry
                 .endpoint
                 .as_ref()
@@ -458,6 +564,7 @@ impl Calls {
             thinking
                 .check(speaks(&endpoint), max_output.unwrap_or(limit))
                 .map_err(|why| refuse(name, why))?;
+            fits(name, &endpoint, max_output.unwrap_or(limit))?;
             let model = entry
                 .model
                 .as_ref()
@@ -473,18 +580,37 @@ impl Calls {
                 // Only a built-in default may change.
                 effort = "low".into();
             }
+            // The service holds a request back until it has room.
+            let queues =
+                matches!(&endpoint, Some(Endpoint::Service(s)) if s.background_model().is_some());
+            let wait = |own: Option<u64>, other: Option<u64>, least| {
+                own.or((queues && other.is_none()).then_some(least))
+            };
             Ok::<_, String>(Route {
                 profile: CallProfile {
                     model,
                     effort,
                     thinking: object,
                     max_output,
-                    attempt_ms: entry.attempt_ms,
-                    total_ms: entry.total_ms,
+                    attempt_ms: wait(entry.attempt_ms, entry.total_ms, QUEUED_ATTEMPT),
+                    total_ms: wait(entry.total_ms, entry.attempt_ms, QUEUED_TOTAL),
                 },
                 endpoint,
                 chosen: chosen.is_some(),
+                spare: None,
             })
+        };
+        let spare = self.spare.as_ref().map(|spare| Entry {
+            thinking: self.background.thinking.clone(),
+            max_output: self.background.max_output,
+            ..spare.clone()
+        });
+        let resolve = |name: &str, entry: &Entry, built: (Thinking, u32)| {
+            let mut route = resolve(name, entry, &self.background, built.clone())?;
+            if let Some(spare) = spare.as_ref().filter(|_| entry.endpoint.is_none()) {
+                route.spare = Some(Box::new(resolve(name, entry, spare, built)?));
+            }
+            Ok::<_, String>(route)
         };
         let mut kinds = BTreeMap::new();
         for call in CallKind::ALL {
@@ -511,6 +637,7 @@ impl Calls {
             format,
             shared,
             kinds,
+            services: self.services.clone(),
         })
     }
 }

@@ -356,6 +356,10 @@ jobs:
             tests/seat-kit
       - name: Check PostgreSQL migrations and seat contracts
         run: cargo test --locked -p psys-ledger-pg --test migrations --test erase --test conformance --test inputs --test projections --test settings --test transactions --test fleet -- --ignored --test-threads=1
+      - name: Keep, find, delete and restore the originals of captures
+        env:
+          PSYCHE_CAPTURE_TEST_URL: "host=127.0.0.1 user=postgres dbname=postgres"
+        run: cargo test --locked -p psys-capture-pg -- --ignored
       - name: Rehearse the store upgrade
         run: bash crates/storage/tests/upgrade.sh
       - name: Rehearse storage recovery and local Git restoration

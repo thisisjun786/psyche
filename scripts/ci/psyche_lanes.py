@@ -89,6 +89,8 @@ POSTGRES_PREFIXES: tuple[str, ...] = (
     "crates/fleet/",
     "crates/seat-pg/",
     "crates/recall-pg/",
+    "crates/capture/",
+    "crates/capture-pg/",
     "crates/cognition/",
     "crates/mind-cli/",
     "apps/psyche-core/Cargo.toml",

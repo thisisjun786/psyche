@@ -3,7 +3,7 @@
 
 > [Psyche modules](../../docs/development/modules.md)
 
-Theia lets an agent see a screen and operate it. **There is no code here yet.**
+Theia lets an agent see a screen and operate it. **There is no code in this folder yet.**
 This page says what will live in this folder. Its work is the card
 `theia/observe-and-act` of the [design map](../../.design-map/map.json), and its
 boundary is [decision 0013](../../docs/decisions/0013-twelve-modules-three-axes-four-layers.md#in-kept-used).
@@ -13,7 +13,7 @@ boundary is [decision 0013](../../docs/decisions/0013-twelve-modules-three-axes-
 | `psys-surface` | The contract: what was seen, what can be done, and who holds the keyboard and pointer |
 | `psys-surface-browser` | Browser pages. Its host may be written in TypeScript |
 | `psys-surface-desktop` | Windows and controls of a desktop |
-| `psys-capture`, `psys-capture-pg` | What was on the screen or heard by a device, and its store in PostgreSQL |
+| `psys-capture`, `psys-capture-pg` | What was on the screen or heard by a device, and its store in PostgreSQL. These exist, in [`crates/capture/`](../capture/README.md) and [`crates/capture-pg/`](../capture-pg/README.md) |
 
 `psys-surface-mobile` and `psys-surface-glasses` may follow. No package is
 created before it has a working feature.

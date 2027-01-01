@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The design map of the open folder, if it keeps one. Larnax checks it. This
+//! The design map of the open folder, if it keeps one. Daedalus checks it. This
 //! module only reads the folder's files, writes a decision the person recorded
 //! and tells the model what the map asks of it.
 use crate::protocol::MapAction;
-use psys_method::design_map::{Checkout, Decision, DecisionKind, DesignMap, Format};
+use psys_harness::design_map::{Checkout, Decision, DecisionKind, DesignMap, Format};
 use psys_outlets::BoxFuture;
 use psys_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError};
 use psys_types::{Entry, Item, Note, Seen};
@@ -26,7 +26,7 @@ const BROKEN: &str = "This folder has a design map in .design-map/ that does not
 const GONE: &str = "This folder no longer has a design map.";
 const NONE: &str = "This folder has no design map (.design-map/map.json).";
 
-struct Files<'a>(&'a Path);
+pub(crate) struct Files<'a>(pub &'a Path);
 
 impl Files<'_> {
     /// Links may stay inside the folder but never lead out of it.
@@ -40,10 +40,8 @@ impl Files<'_> {
         }
         Ok(Some(full))
     }
-}
 
-impl Checkout for Files<'_> {
-    fn read(&self, path: &str) -> io::Result<Option<String>> {
+    pub fn bytes(&self, path: &str) -> io::Result<Option<Vec<u8>>> {
         let Some(full) = self.inside(path)? else {
             return Ok(None);
         };
@@ -51,11 +49,18 @@ impl Checkout for Files<'_> {
         if !meta.is_file() || meta.len() > MAX_FILE {
             return Err(io::Error::other("not a regular file of a readable size"));
         }
-        let mut text = String::new();
+        let mut bytes = Vec::new();
         fs::File::open(full)?
             .take(MAX_FILE)
-            .read_to_string(&mut text)?;
-        Ok(Some(text))
+            .read_to_end(&mut bytes)?;
+        Ok(Some(bytes))
+    }
+}
+
+impl Checkout for Files<'_> {
+    fn read(&self, path: &str) -> io::Result<Option<String>> {
+        let text = self.bytes(path)?.map(String::from_utf8).transpose();
+        text.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }
 
     fn exists(&self, path: &str) -> bool {
@@ -91,7 +96,7 @@ fn write(folder: &Path, path: &str, text: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn present(folder: &Path) -> bool {
+pub(crate) fn present(folder: &Path) -> bool {
     folder.join(MAP).exists()
 }
 

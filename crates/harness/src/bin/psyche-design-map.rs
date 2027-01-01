@@ -1,9 +1,10 @@
-//! Check, read and edit the design map of one checkout without a model, a
-//! network connection or any other program.
+//! Check, read and edit the design map of one checkout without a model or a
+//! network connection. With Git installed it also looks up the commits and
+//! tests that verified cards name. Without Git it skips only that.
 use std::path::{Path, PathBuf};
 use std::{env, error, fs, io, process};
 
-use psys_method::design_map::{Checkout, Decision, DesignMap, Format, Issue, Kind};
+use psys_harness::design_map::{Checkout, Decision, DesignMap, Format, Issue, Kind};
 
 const USAGE: &str = "Usage: psyche-design-map <command> [--dir <checkout>]
 
@@ -17,6 +18,22 @@ const USAGE: &str = "Usage: psyche-design-map <command> [--dir <checkout>]
 type Failure = Box<dyn error::Error>;
 
 struct Folder(PathBuf);
+
+impl Folder {
+    /// Whether Git answered yes or no, or `None` if it could not answer.
+    fn git(&self, args: &[&str]) -> Option<(bool, String)> {
+        let mut git = process::Command::new("git");
+        // A partial clone must not reach for the network here.
+        git.env("GIT_NO_LAZY_FETCH", "1").arg("-C").arg(&self.0);
+        let output = git.args(args).output().ok()?;
+        let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        match output.status.code()? {
+            0 => Some((true, text)),
+            1 => Some((false, text)),
+            _ => None,
+        }
+    }
+}
 
 impl Checkout for Folder {
     fn read(&self, path: &str) -> io::Result<Option<String>> {
@@ -36,6 +53,20 @@ impl Checkout for Folder {
         fs::read_dir(folder)?
             .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
             .collect()
+    }
+    fn has_commit(&self, sha: &str) -> Option<bool> {
+        let commit = format!("{sha}^{{commit}}");
+        let found = self.git(&["rev-parse", "--quiet", "--verify", &commit]);
+        if found.is_some_and(|(found, _)| found) {
+            return Some(true);
+        }
+        let (_, shallow) = self.git(&["rev-parse", "--is-shallow-repository"])?;
+        (shallow == "false").then_some(false)
+    }
+    fn has_code(&self, pattern: &str) -> Option<bool> {
+        let code = [".", ":(exclude).design-map", ":(exclude)docs"];
+        let search = ["grep", "--untracked", "-qE", "-e", pattern, "--"];
+        Some(self.git(&[&search[..], &code].concat())?.0)
     }
 }
 

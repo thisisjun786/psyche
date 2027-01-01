@@ -22,7 +22,7 @@ This folder holds only constitutional boundary decisions (safety, balance betwee
 
 ## Reading the safety records
 
-Record 0010 closes the safety floor at three items, turns automatic masking off by default, gives ordinary use equal weight and rejects constraints that the owner did not ask for. Record 0001 keeps originals without an expiry date. Records 0002–0005 define the quiet engineering floor every agent takes for granted. They are not the product's identity, selling point, or frontline prompt stance. The core enforces these boundaries underneath, so engine design, prompts, and product framing center on capable, natural agency and never turn guardrails or refusal into the agent's character.
+Record 0010 closes the safety floor at three items, turns automatic masking off by default, keeps limits on spending, model options and time out of the defaults, gives ordinary use equal weight and rejects constraints that the owner did not ask for. Record 0001 keeps originals without an expiry date. Records 0002–0005 define the quiet engineering floor every agent takes for granted. They are not the product's identity, selling point, or frontline prompt stance. The core enforces these boundaries underneath, so engine design, prompts, and product framing center on capable, natural agency and never turn guardrails or refusal into the agent's character.
 
 ## Adding a record
 

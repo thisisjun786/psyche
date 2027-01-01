@@ -116,30 +116,6 @@ A step is required unless it says `optional: true`. It needs only steps above it
 - A revision waits until it is tried and turned on. The version that is on keeps running until then.
 - The core runs the steps, enforces the limits and keeps the clock. [One test](../second-core/tests/studio.rs) joins it with the shared clock, the delivery ledger and Daedalus.
 
-## Design map
-
-[`design_map`](src/design_map/mod.rs) reads the `.design-map/` folder of any repository: cards with acceptance criteria, a decision feed and evidence. The host implements `Checkout` to choose which files it may read. `DesignMap::load` returns only a map that passes every check, and each edit returns a new checked map for the host to review and write.
-
-| Need | Call |
-| --- | --- |
-| Print a card for a person or an implementer | `brief` with `Format::Issue` or `Format::Agent` |
-| Render the committed summary | `summary` |
-| Show the state in a terminal, or tell an agent what the map asks of it | `overview`, `guide` |
-| Record a settled point or an open gate in the feed and on its cards | `record`, then save in the order of `writes` |
-| Draft an issue, then note its number. An open gate refuses both | `issue`, `link_issue` |
-| Turn a card's `done_when` lines into [kit checks](src/kit.rs), then mark it verified from the evidence | `checks`, `verify` |
-
-[Psyche Core](../../apps/psyche-core/README.md#work-from-a-design-map) offers these as `/map` commands. The `psyche-design-map` program does the same for one checkout, except `verify`, which needs the evidence of a run. It needs no model, network or other program:
-
-```sh
-cargo run -p psys-method --bin psyche-design-map -- check
-cargo run -p psys-method --bin psyche-design-map -- brief <id> --agent
-```
-
-Each `done_when` line says how it is proved. A mechanism line ends in `(test)` or `(file)`, and at least one ends in `(test)`. A pillar line may also end in `(check)`. `verify` takes a `(file)` line only with the bytes of that file and any other line only with a passed judgment.
-
-The format and output follow the [`t3-daedalus`](https://github.com/thisisjun786/t3-daedalus) toolkit at `t3-daedalus@242f7bd9357c47bd04815b42732d51c8a53b08a0` (v0.2.2). [`tests/design_map/`](tests/design_map/) holds a map from an unrelated product with that toolkit's recorded output and refusals. Two points are stricter: a `proof` is checked in full on every card that has one, and briefs and summaries come only from a map that passes. [CI](../../docs/development/ci.md#design-map) uses the native binary and local workflows. The web viewer and project hub remain optional toolkit features.
-
 ## Files for hosts
 
 These files describe how a host can route requests and prepare worker runs. The packs compile in only what a conversation can open, and no crate loads this whole catalog or provide an application server. Review changes to shared workflows and kits through a pull request. Keep release files immutable at runtime and store private settings separately. Review third-party kits and obtain the owner's approval before installing them in an isolated environment.

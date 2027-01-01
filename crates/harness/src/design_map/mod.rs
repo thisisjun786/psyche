@@ -33,6 +33,16 @@ pub trait Checkout {
     /// Names directly inside a folder, or none when there is no such folder.
     /// The empty path is the root.
     fn list(&self, path: &str) -> io::Result<Vec<String>>;
+    /// Whether the repository has this commit. `None` when the host cannot
+    /// tell, as in a shallow clone. An unknown commit is not refused.
+    fn has_commit(&self, _sha: &str) -> Option<bool> {
+        None
+    }
+    /// Whether a line of the code outside the map and its documents matches
+    /// this extended regular expression. `None` when the host does not search.
+    fn has_code(&self, _pattern: &str) -> Option<bool> {
+        None
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

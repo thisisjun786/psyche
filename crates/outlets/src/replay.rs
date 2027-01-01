@@ -2,7 +2,10 @@
 //! Project a durable journal into the next request without running any outlets.
 use crate::media;
 use psys_types::*;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet, VecDeque},
+};
 
 fn invalid(reason: &str) -> ModelError {
     ModelError::Fatal(reason.into())
@@ -210,7 +213,35 @@ fn placement(key: &SessionKey, before: &[Item], source: &SourceRef) -> Option<u6
     })
 }
 
-fn complete(answer: &Answer) -> bool {
+/// Whether the model stops writing with this entry, so that it can read what
+/// came meanwhile.
+#[must_use]
+pub fn ends_attempt(event: &Entry) -> bool {
+    use events::Event;
+    matches!(
+        event,
+        Entry::Answer { .. }
+            | Entry::Ended { .. }
+            | Entry::Loop(
+                Event::PowerOn
+                    | Event::Stop
+                    | Event::Failed { .. }
+                    | Event::CutOff { .. }
+                    | Event::Said {
+                        delivery: Delivery::Immediate,
+                        ..
+                    },
+            )
+            | Entry::Words(Message {
+                delivery: Delivery::Immediate,
+                ..
+            })
+    )
+}
+
+/// Whether later requests repeat this answer.
+#[must_use]
+pub fn complete(answer: &Answer) -> bool {
     matches!(answer.end, Some(Stop::Done | Stop::Calls))
 }
 
@@ -353,14 +384,30 @@ fn settled(end: &ChildSettled, start: Option<&Started>) -> String {
     text
 }
 
+/// What a request under this summary carries for each result in its `views`, in
+/// their order. None for a view that fits no result.
+#[must_use]
+pub fn narrowed(items: &[Item], summary: &Shortened) -> Vec<Option<String>> {
+    let display = output::Display::new(opening(items), Some(summary));
+    let views = summary.views.iter().map(|(seq, _)| {
+        let at = items.binary_search_by_key(seq, |item| item.seq).ok()?;
+        display.result(&items[at]).map(Cow::into_owned)
+    });
+    views.collect()
+}
+
+fn opening(items: &[Item]) -> Option<&Opening> {
+    items.iter().find_map(|item| match &item.event {
+        Entry::Opened(opening) => Some(&**opening),
+        _ => None,
+    })
+}
+
 /// The results of tools and child sessions by their line, each in the words
 /// that a request without a summary carries.
 #[must_use]
 pub fn results(items: &[Item]) -> HashMap<u64, String> {
-    let opening = items.iter().find_map(|item| match &item.event {
-        Entry::Opened(opening) => Some(&**opening),
-        _ => None,
-    });
+    let opening = opening(items);
     let display = output::Display::new(opening, None);
     let (mut tools, mut children) = (HashMap::new(), HashMap::new());
     let mut results = HashMap::new();
@@ -491,22 +538,7 @@ fn conversation<'a>(
                 c.flush();
                 answering = true;
             }
-            Entry::Answer { .. }
-            | Entry::Ended { .. }
-            | Entry::Loop(
-                Event::PowerOn
-                | Event::Stop
-                | Event::Failed { .. }
-                | Event::CutOff { .. }
-                | Event::Said {
-                    delivery: Delivery::Immediate,
-                    ..
-                },
-            )
-            | Entry::Words(Message {
-                delivery: Delivery::Immediate,
-                ..
-            }) => answering = false,
+            event if ends_attempt(event) => answering = false,
             _ => {}
         }
         let include = summary.is_none_or(|(s, _)| item.seq > s.cut || keep.contains(&item.seq));

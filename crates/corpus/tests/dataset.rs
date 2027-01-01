@@ -491,7 +491,7 @@ async fn a_summary_leaves_open_work_and_a_late_result_follows_its_request() {
     talk.says("one", "first", USUAL);
     talk.turn = 2;
     talk.step(StepKind::Words, json!({}), vec![words("words", "start it")]);
-    let call = json!({"calls": ["build"], "call_ids": ["c1"], "sealed": 4});
+    let call = json!({"calls": ["build"], "call_ids": ["c1"]});
     talk.step(StepKind::Answer, call, vec![words("call", "{}")]);
     talk.step(
         StepKind::Stage,
@@ -511,14 +511,18 @@ async fn a_summary_leaves_open_work_and_a_late_result_follows_its_request() {
     );
     talk.step(
         StepKind::Answer,
-        json!({"calls": [], "call_ids": [], "sealed": 7}),
+        json!({"calls": [], "call_ids": []}),
         vec![words("answer", "wait")],
     );
     talk.turn = 3;
-    talk.step(StepKind::Words, json!({}), vec![words("words", "and now")]);
+    talk.step(
+        StepKind::Words,
+        json!({"brought": [8]}),
+        vec![words("words", "and now")],
+    );
     talk.step(
         StepKind::Answer,
-        json!({"calls": [], "call_ids": [], "sealed": 11}),
+        json!({"calls": [], "call_ids": []}),
         vec![words("answer", "done")],
     );
     let made = lines(&bundle(Format::Sft, vec![talk]).await);
@@ -527,7 +531,36 @@ async fn a_summary_leaves_open_work_and_a_late_result_follows_its_request() {
     let late = "build (c1) Done\nbuilt";
     assert_eq!(
         said(&made[2]),
-        ["they began", "", pending, "wait", "and now", late, "done"]
+        ["they began", "", pending, "wait", late, "and now", "done"]
+    );
+}
+
+#[tokio::test]
+async fn a_summary_shortens_results_and_a_cut_answer_ends_nothing() {
+    let mut talk = Talk::new("less");
+    let calls = |id: &str| json!({"calls": ["read"], "call_ids": [id]});
+    talk.turn = 1;
+    talk.step(StepKind::Words, json!({}), vec![words("words", "read it")]);
+    talk.step(StepKind::Answer, calls("c1"), vec![words("call", "{}")]);
+    talk.step(
+        StepKind::Tool,
+        json!({"tool": "read", "call": "c1"}),
+        vec![words("result", "a long page")],
+    );
+    talk.step(
+        StepKind::Compaction,
+        json!({"through": 1, "narrowed": [3]}),
+        vec![words("summary", "asked to read"), words("narrowed", "a lo")],
+    );
+    let cut = json!({"calls": [], "call_ids": []});
+    let cut = talk.step(StepKind::Answer, cut, vec![words("answer", "It sa")]);
+    cut.outcome = Outcome::Cut;
+    talk.says("go on", "It says more", USUAL);
+    let made = lines(&bundle(Format::Sft, vec![talk]).await);
+    assert_eq!(made.len(), 1);
+    assert_eq!(
+        said(&made[0]),
+        ["asked to read", "", "a lo", "go on", "It says more"]
     );
 }
 

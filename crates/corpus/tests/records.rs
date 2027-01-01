@@ -230,9 +230,11 @@ fn a_journal_tells_when_words_were_read_and_what_a_summary_left() {
         facts(2),
         serde_json::json!({"stage": "placed", "message": 1})
     );
-    assert_eq!(facts(5)["sealed"], 3);
     assert_eq!(facts(6)["stage"], "pending");
-    assert_eq!(facts(8)["kept"], serde_json::json!([5, 6, 7]));
+    assert_eq!(facts(8)["kept"], serde_json::json!([5, 6]));
+    let refs = steps.last().unwrap().refs.iter();
+    let roles: Vec<_> = refs.map(|reference| &*reference.role).collect();
+    assert_eq!(roles, ["summary", "note"]);
 }
 
 #[test]

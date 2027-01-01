@@ -7,7 +7,7 @@ use psys_outlets::corpus::{
     Reaction, Reference, Signal, Step, StepKind, Target,
 };
 use psys_outlets::{
-    replay::{kept, replay},
+    replay::{complete, ends_attempt, kept, narrowed, replay, results},
     wire::{Dialect, encode},
 };
 use psys_types::{
@@ -15,7 +15,7 @@ use psys_types::{
     Receipt, Request, Reset, RunId, SessionKey, Shortened, SourceRef, Stop, events::Event,
 };
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The episode of a session and the stream of its steps, which have one name.
 /// `seat` is the ledger of the folder that the journal is in, because another
@@ -141,8 +141,115 @@ pub struct Pages<'a> {
 struct SoFar {
     /// The tool of each call.
     tools: HashMap<String, String>,
-    /// The line that closed the input of the latest request.
-    sealed: Option<u64>,
+    /// How many calls of the last answer have no result.
+    open: usize,
+    /// The calls whose result the model was told to wait for.
+    deferred: HashSet<String>,
+    /// Whether the model writes, so that what comes now waits.
+    answering: bool,
+    /// Results that came after all, and that the model has not read.
+    waiting: Vec<u64>,
+    /// Those that it reads before the next step.
+    brought: Vec<u64>,
+}
+
+impl SoFar {
+    /// Go past this line as [`replay`] does.
+    fn pass(&mut self, item: &Item) {
+        if !silent(&item.event) {
+            self.brought.clear();
+        }
+        match &item.event {
+            Entry::Loop(Event::Ready { .. }) => {
+                if self.open == 0 {
+                    self.brought.append(&mut self.waiting);
+                }
+                self.answering = true;
+            }
+            event if ends_attempt(event) => self.answering = false,
+            _ => {}
+        }
+        match &item.event {
+            Entry::Answer { answer, .. } if complete(answer) => {
+                let calls = answer.blocks.iter();
+                self.open = calls.filter(|b| matches!(b, Block::Call { .. })).count();
+            }
+            Entry::LateTool { id, .. } => {
+                self.deferred.remove(id);
+                self.waiting.push(item.seq);
+            }
+            Entry::ChildSettled(child) if self.deferred.remove(&child.call_id) => {
+                self.waiting.push(item.seq);
+            }
+            Entry::Pending { id } => {
+                self.deferred.insert(id.clone());
+                self.open = self.open.saturating_sub(1);
+            }
+            Entry::ToolResult { .. } | Entry::ChildSettled(_) => {
+                self.open = self.open.saturating_sub(1);
+            }
+            _ => {}
+        }
+        if !self.answering && self.open == 0 {
+            self.brought.append(&mut self.waiting);
+        }
+    }
+}
+
+/// Bookkeeping of the run. What it is about has a step of its own.
+fn silent(event: &Entry) -> bool {
+    matches!(
+        event,
+        Entry::Loop(_) | Entry::Withdrawn { .. } | Entry::RebuildProgress { .. }
+    )
+}
+
+/// The words at each address of a conversation, by the line and part that
+/// [`Session::source`] gets. A result is there as the model read it.
+#[must_use]
+pub fn words(items: &[Item]) -> Vec<(&Item, usize, String)> {
+    let mut results = results(items);
+    let mut all = Vec::new();
+    for item in items {
+        let mut add = |part, text: &str| all.push((item, part, text.to_owned()));
+        match &item.event {
+            Entry::Opened(opening) if opening.tail.is_empty() => add(0, &opening.fixed),
+            Entry::Opened(opening) => add(0, &format!("{}\n\n{}", opening.fixed, opening.tail)),
+            Entry::Words(message) => add(0, &message.text),
+            Entry::Note(_, note) => add(0, &note.text),
+            Entry::Answer { answer, .. } => {
+                for (part, block) in answer.blocks.iter().enumerate() {
+                    match block {
+                        Block::Text(text) => add(part, text),
+                        Block::Call { args, .. } => add(part, &args.0),
+                        _ => {}
+                    }
+                }
+            }
+            Entry::ToolResult { text, .. } | Entry::LateTool { text, .. } => {
+                add(0, results.remove(&item.seq).as_ref().unwrap_or(text));
+            }
+            Entry::ChildSettled(child) => {
+                add(
+                    0,
+                    results.remove(&item.seq).as_ref().unwrap_or(&child.result),
+                );
+            }
+            Entry::Question { call, .. } => add(0, &call.args),
+            Entry::Shortened(shortened) => {
+                add(0, &shortened.summary);
+                let less = narrowed(items, shortened);
+                let notes = shortened.notes.iter().map(|note| Some(note.text.clone()));
+                for (part, text) in (1..).zip(less.into_iter().chain(notes)) {
+                    if let Some(text) = text {
+                        add(part, &text);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    all
 }
 
 impl Iterator for Pages<'_> {
@@ -169,10 +276,10 @@ impl Iterator for Pages<'_> {
                     self.questions
                         .insert((item.run, *id), session.address(item));
                 }
-                Entry::Loop(Event::Ready { .. }) => self.so_far.sealed = Some(item.seq),
                 _ => {}
             }
             if item.seq <= self.after {
+                self.so_far.pass(item);
                 continue;
             }
             if let Entry::QuestionClosed { id, yes } = &item.event {
@@ -191,6 +298,7 @@ impl Iterator for Pages<'_> {
                 });
             }
             steps.extend(session.step(item, &self.so_far));
+            self.so_far.pass(item);
         }
         if steps.is_empty() {
             return None;
@@ -251,13 +359,7 @@ impl Session<'_> {
         let end = self.items.partition_point(|one| one.seq < item.seq);
         let before = &self.items[..end];
         let mut lines: Vec<_> = kept(before, summary).into_iter().collect();
-        let covered = before.iter().rev().filter(|one| one.seq <= summary.cut);
-        for note in &summary.notes {
-            let same = |one: &&Item| matches!(&one.event, Entry::Note(_, told) if told == note);
-            lines.extend(covered.clone().find(same).map(|one| one.seq));
-        }
         lines.sort_unstable();
-        lines.dedup();
         lines
     }
 
@@ -338,7 +440,7 @@ impl Session<'_> {
                 };
                 let mut body = json!({
                     "request": request, "attempt": attempt, "calls": calls, "call_ids": ids,
-                    "stop": answer.native_stop, "sealed": so_far.sealed,
+                    "stop": answer.native_stop,
                 });
                 if self.inherited > 0 {
                     body["inherited"] = self.inherited.into();
@@ -397,8 +499,14 @@ impl Session<'_> {
                     "through": shortened.cut, "reason": shortened.reason,
                     "chars": shortened.summary.chars().count(),
                     "kept": self.beside(item, shortened),
+                    "narrowed": shortened.views.iter().map(|(seq, _)| seq).collect::<Vec<_>>(),
                 });
                 let mut refs = vec![here("summary", 0)];
+                // From then on the model reads less of these results.
+                let views = shortened.views.len();
+                refs.extend((1..=views).map(|part| here("narrowed", part)));
+                let notes = (views + 1..).take(shortened.notes.len());
+                refs.extend(notes.map(|part| here("note", part)));
                 refs.extend(from(&shortened.from));
                 (StepKind::Compaction, Outcome::Done, body, refs)
             }
@@ -446,11 +554,14 @@ impl Session<'_> {
                 let body = json!({"stage": "ended", "why": why});
                 (StepKind::Stage, Outcome::Done, body, Vec::new())
             }
-            // Bookkeeping of the run. What it is about has a step of its own.
             Entry::Loop(_) | Entry::Withdrawn { .. } | Entry::RebuildProgress { .. } => {
                 return None;
             }
         };
+        let mut body = body;
+        if !so_far.brought.is_empty() {
+            body["brought"] = json!(so_far.brought);
+        }
         Some(Step {
             address: self.address(item),
             module: Module::Icarus,

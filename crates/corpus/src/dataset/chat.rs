@@ -152,8 +152,10 @@ struct Read<'a> {
     queued: HashMap<u64, &'a str>,
     /// Calls that the model was told to wait for.
     pending: BTreeSet<String>,
-    /// Their results, which the next request brings.
+    /// Their results, until a step says that the model reads them.
     late: Vec<Placed>,
+    /// What the last summary left of the results it shortened, by their place.
+    less: HashMap<u64, &'a str>,
 }
 
 /// The turns of a conversation with all that the model had before it, up to the
@@ -194,16 +196,17 @@ fn turns(example: &Example) -> Vec<Turn<'_>> {
         let Some(said) = so_far.turn(&by_turn[&turn]) else {
             break;
         };
-        let asked = said
-            .iter()
-            .position(|(_, message)| message["role"] == "assistant");
-        let (prompt, completion) = said.split_at(asked.unwrap_or(said.len()));
+        let by_model = |(_, message): &Placed| message["role"] == "assistant";
+        // What came after the last answer is for the next turn.
+        let end = said.iter().rposition(by_model).map_or(0, |last| last + 1);
+        let asked = said[..end].iter().position(by_model).unwrap_or(end);
+        let (prompt, completion) = said[..end].split_at(asked);
         let answers = by_turn[&turn].iter().rev();
         let last = answers
             .copied()
-            .find(|told| told.step.kind == StepKind::Answer);
+            .find(|told| told.step.kind == StepKind::Answer && told.step.outcome == Outcome::Done);
         if let Some(last) = last.filter(|_| finished(completion)) {
-            let message = |(_, message): &Placed| message.clone();
+            let message = |placed: &Placed| so_far.shown(placed);
             let mut all: Vec<_> = system.iter().cloned().collect();
             all.extend(so_far.before.iter().chain(prompt).map(message));
             turns.push(Turn {
@@ -220,6 +223,21 @@ fn turns(example: &Example) -> Vec<Turn<'_>> {
 }
 
 impl<'a> Read<'a> {
+    /// A message as the last request had it.
+    fn shown(&self, (place, message): &Placed) -> Value {
+        let mut message = message.clone();
+        if let Some(words) = self.less.get(place) {
+            let content = message["content"].as_str().unwrap_or_default();
+            // A late result begins with a line that says which call it is of.
+            let head = content.lines().next();
+            message["content"] = match head.filter(|_| message["role"] == "user") {
+                Some(head) => format!("{head}\n{words}").into(),
+                None => (*words).into(),
+            };
+        }
+        message
+    }
+
     /// The messages of one turn. A summary in it takes the place of what it
     /// covers. `None` if words are missing that the model had or said.
     fn turn(&mut self, steps: &[&'a Told]) -> Option<Vec<Placed>> {
@@ -228,6 +246,14 @@ impl<'a> Read<'a> {
             let step = &told.step;
             let place = step.address.position;
             let facts = facts(step);
+            for line in facts["brought"].as_array().into_iter().flatten() {
+                let came = |(place, _): &mut Placed| Some(*place) == line.as_u64();
+                said.extend(self.late.extract_if(.., came));
+            }
+            // Cut off or refused. No later request has it.
+            if step.kind == StepKind::Answer && step.outcome != Outcome::Done {
+                continue;
+            }
             // A picture is not text. Without it the answer makes no sense.
             let refs = step.refs.iter().zip(&told.words);
             let mut shown = refs.filter(|(reference, _)| reference.role != "made_from");
@@ -263,16 +289,7 @@ impl<'a> Read<'a> {
                         None => continue,
                     },
                 },
-                StepKind::Answer => match step.outcome {
-                    Outcome::Done => {
-                        // What came while the model wrote was not in its request.
-                        let sealed = facts["sealed"].as_u64().unwrap_or(place);
-                        said.extend(self.late.extract_if(.., |(place, _)| *place < sealed));
-                        answer(told, &facts)?
-                    }
-                    // Cut off or refused. The run asks again or ends here.
-                    _ => return None,
-                },
+                StepKind::Answer => answer(told, &facts)?,
                 StepKind::Tool => {
                     let words = words(told, "result")?;
                     if self.pending.remove(&call) {
@@ -294,8 +311,20 @@ impl<'a> Read<'a> {
                     self.before.retain(stays);
                     said.retain(stays);
                     self.late.retain(stays);
-                    // No line has this place, so the next summary replaces it.
-                    self.before.insert(0, (0, user(words(told, "summary")?)));
+                    let refs = step.refs.iter().zip(&told.words);
+                    let less = refs.filter(|(reference, _)| reference.role == "narrowed");
+                    let lines = facts["narrowed"].as_array().into_iter().flatten();
+                    let less = lines
+                        .zip(less)
+                        .filter_map(|(line, (_, words))| Some((line.as_u64()?, words.as_deref()?)));
+                    self.less = less.collect();
+                    let notes = step.refs.iter().zip(&told.words);
+                    let notes = notes.filter(|(reference, _)| reference.role == "note");
+                    let notes = notes.filter_map(|(_, words)| words.as_deref());
+                    let front = std::iter::once(words(told, "summary")?).chain(notes);
+                    // No line has this place, so the next summary replaces them.
+                    let front: Vec<_> = front.map(|words| (0, user(words))).collect();
+                    self.before.splice(0..0, front);
                     continue;
                 }
                 _ => continue,

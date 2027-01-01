@@ -11,11 +11,10 @@ use psys_outlets::{
     corpus::{Episode, Original, Step},
     outlets::SourceRef,
     past::Past as _,
-    replay::results,
     wire::Dialect,
 };
 use psys_session_journal::Sessions;
-use psys_types::{Block, Entry, FileRef, Item, SessionKey, output::WITHDRAWN};
+use psys_types::{Entry, FileRef, Item, SessionKey, output::WITHDRAWN};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -45,31 +44,6 @@ pub(crate) struct Conversation {
     items: Vec<Item>,
 }
 
-/// The words of each part of a line, by its number.
-fn parts(item: &Item) -> Vec<(usize, String)> {
-    let one = |text: &str| vec![(0, text.to_owned())];
-    match &item.event {
-        Entry::Opened(opening) if opening.tail.is_empty() => one(&opening.fixed),
-        Entry::Opened(opening) => one(&format!("{}\n\n{}", opening.fixed, opening.tail)),
-        Entry::Words(message) => one(&message.text),
-        Entry::Note(_, note) => one(&note.text),
-        Entry::Answer { answer, .. } => {
-            let parts = answer.blocks.iter().enumerate();
-            let parts = parts.filter_map(|(part, block)| match block {
-                Block::Text(text) => Some((part, text.clone())),
-                Block::Call { args, .. } => Some((part, args.0.clone())),
-                _ => None,
-            });
-            parts.collect()
-        }
-        Entry::ToolResult { text, .. } | Entry::LateTool { text, .. } => one(text),
-        Entry::Question { call, .. } => one(&call.args),
-        Entry::Shortened(shortened) => one(&shortened.summary),
-        Entry::ChildSettled(child) => one(&child.result),
-        _ => Vec::new(),
-    }
-}
-
 fn files(item: &Item) -> &[FileRef] {
     match &item.event {
         Entry::Words(message) => &message.files,
@@ -84,17 +58,15 @@ fn read(sessions: &Sessions, key: &SessionKey) -> Conversation {
         return Conversation::default();
     };
     let (mut words, mut held) = (HashMap::new(), HashMap::new());
-    // A long result is in the record as a whole, and the model read a part.
-    let mut results = results(&trace.items);
+    for (item, part, text) in journal::words(&trace.items) {
+        let source = trace.source(item, part);
+        let found = match text == WITHDRAWN {
+            true => Found::Gone,
+            false => Found::Text(text),
+        };
+        words.insert(source.id, (source.revision, found));
+    }
     for item in &trace.items {
-        for (part, text) in parts(item) {
-            let source = trace.source(item, part);
-            let found = match text == WITHDRAWN {
-                true => Found::Gone,
-                false => Found::Text(results.remove(&item.seq).unwrap_or(text)),
-            };
-            words.insert(source.id, (source.revision, found));
-        }
         for file in files(item) {
             held.insert(file.sha256.clone(), sessions.holds(key, file));
         }

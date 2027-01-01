@@ -1621,6 +1621,7 @@ fn a_large_result_recorded_in_part_names_what_was_left_out() {
     let mut summary = shorten(late - 1);
     summary.views = vec![(late, 6..8)];
     summary.anchors.open_calls.push("a".into());
+    let narrowed = psys_outlets::replay::narrowed(&items, &summary);
     push(&mut items, Entry::Shortened(summary));
     let request = seen(&items);
     assert!(
@@ -1628,6 +1629,11 @@ fn a_large_result_recorded_in_part_names_what_was_left_out() {
             && !request.contains("6789")
     );
     assert!(request.contains(&format!("[{} more bytes", left(8))));
+    let [Some(narrowed)] = &narrowed[..] else {
+        panic!("no result");
+    };
+    let quoted = format!("{narrowed:?}");
+    assert!(request.contains(quoted.trim_matches('"')), "{narrowed}");
 }
 
 #[test]

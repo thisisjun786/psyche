@@ -66,11 +66,11 @@ impl Bench for Scratch {
     }
 
     fn put(&self, source: &SourceRef) {
-        self.seat.put(source);
+        self.seat.put(source).unwrap();
     }
 
     fn withdraw(&self, id: &str) {
-        self.seat.withdraw(id);
+        self.seat.withdraw(id).unwrap();
     }
 }
 
@@ -157,9 +157,9 @@ fn write(seat: &Seat, held: Claim, proposal: Proposal) {
 }
 
 fn close(seat: &Seat, owner: &Owner, source: &SourceRef, lines: &[(&str, &str)]) {
-    seat.put(source);
+    seat.put(source).unwrap();
     for &(id, _) in lines {
-        seat.put(&line_ref(id, source.revision));
+        seat.put(&line_ref(id, source.revision)).unwrap();
     }
     let step = Step {
         engine: "conversation".into(),

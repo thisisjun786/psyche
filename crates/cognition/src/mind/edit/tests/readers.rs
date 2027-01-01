@@ -146,7 +146,7 @@ fn a_preexisting_dispute_survives_an_independent_correction() {
     let rows = f.list().claims;
     assert_eq!(rows[0].undecided, [2]);
     assert!(rows[2].undecided.is_empty());
-    f.seat.withdraw("second");
+    f.seat.withdraw("second").unwrap();
     assert_eq!(f.list().claims[0].undecided, [2]);
     assert_eq!(rows[0].replaced_by, Some(4));
 }
@@ -237,7 +237,7 @@ fn listing_rejects_lag_in_either_stream_but_accepts_empty_receipts() {
         block(f.edits.list(&owner(), &*view, 1)).unwrap().claims[0].seq,
         3
     );
-    f.seat.withdraw("second");
+    f.seat.withdraw("second").unwrap();
     assert!(matches!(list(), Err(Error::Behind)));
     block(engine.follow(&owner(), &Cancel::default())).unwrap();
     assert_eq!(list().unwrap().claims.len(), 1);

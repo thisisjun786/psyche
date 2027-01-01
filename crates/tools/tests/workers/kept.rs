@@ -176,6 +176,84 @@ fn file_tools_work_around_the_kept_paths_and_never_reach_them() {
 }
 
 #[test]
+fn a_second_name_only_hides_files_from_kept_folders() {
+    let home = Home::new();
+    let root = &home.session.0;
+    fs::hard_link(root.join(".psyche/sessions/a/journal"), root.join("record")).unwrap();
+    fs::hard_link(root.join("work/src/main.rs"), root.join("source")).unwrap();
+    for access in [Access::Session, Access::Full] {
+        let (text, failed) = home.run(access, "read", json!({"path":"record"}));
+        assert!(failed && !text.contains("secret"), "{access:?}: {text}");
+        let (text, _) = home.run(access, "grep", json!({"pattern":"secret|fn main"}));
+        assert!(
+            !text.contains("secret") && text.contains("source:1:fn main"),
+            "{text}"
+        );
+        let (text, failed) = home.run(
+            access,
+            "write",
+            json!({"path":"record","content":"changed"}),
+        );
+        assert!(failed, "{text}");
+        assert_eq!(fs::read_to_string(root.join("record")).unwrap(), "secret\n");
+    }
+    let (text, failed) = home.run(
+        Access::Full,
+        "write",
+        json!({"path":"source","content":"changed"}),
+    );
+    assert!(!failed, "{text}");
+    assert_eq!(
+        fs::read_to_string(root.join("work/src/main.rs")).unwrap(),
+        "fn main() {}\n"
+    );
+}
+
+#[test]
+fn absent_kept_paths_reserve_only_their_own_names() {
+    let mut home = Home::new();
+    let root = &home.session.0;
+    symlink("work", root.join("alias")).unwrap();
+    symlink("work/later/worker", root.join("tool-link")).unwrap();
+    home.kept = Kept::around(
+        root,
+        &[root.join("alias/later/worker")],
+        &[root.join("alias/later/state")],
+    )
+    .unwrap();
+    for (access, path) in [
+        (Access::Session, "work/later/worker"),
+        (Access::Full, "tool-link"),
+        (Access::Full, "alias/later/state"),
+        (Access::Full, "alias/later/state/new"),
+        (Access::Session, "work/later/state/new"),
+    ] {
+        let (text, failed) = home.run(access, "write", json!({"path":path,"content":"changed"}));
+        assert!(failed, "{path}: {text}");
+        assert!(!root.join("work/later/state").exists());
+        assert!(!root.join("work/later/worker").exists());
+    }
+    let (text, failed) = home.run(
+        Access::Full,
+        "write",
+        json!({"path":"alias/later/state-old/new","content":"ok"}),
+    );
+    assert!(!failed, "{text}");
+    assert_eq!(
+        fs::read_to_string(root.join("work/later/state-old/new")).unwrap(),
+        "ok"
+    );
+    fs::create_dir(root.join("work/later/state")).unwrap();
+    fs::write(root.join("work/later/state/new"), "private").unwrap();
+    let (text, failed) = home.run(
+        Access::Full,
+        "read",
+        json!({"path":"alias/later/state/new"}),
+    );
+    assert!(failed && !text.contains("private"), "{text}");
+}
+
+#[test]
 fn no_shell_changes_the_kept_paths_or_reads_a_journal() {
     for linked in [false, true] {
         let home = Home::installed(linked);

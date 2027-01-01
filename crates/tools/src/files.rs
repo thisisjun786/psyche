@@ -28,7 +28,7 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Enough to tell a file of another kind from a text.
@@ -213,6 +213,7 @@ struct Guard {
     kept: Kept,
     files: Vec<(u64, u64)>,
     folders: Vec<(u64, u64)>,
+    links: OnceLock<BTreeSet<(u64, u64)>>,
 }
 
 static KEPT: LazyLock<Guard> =
@@ -224,8 +225,54 @@ impl Guard {
         Self {
             files: kept.files().filter_map(identity).collect(),
             folders: kept.folders().filter_map(identity).collect(),
+            links: OnceLock::new(),
             kept,
         }
+    }
+
+    /// Only a regular file with multiple directory entries needs this lookup.
+    /// Build the index at most once per file tool, without following symlinks.
+    fn linked_records(&self) -> io::Result<BTreeSet<(u64, u64)>> {
+        let mut linked = BTreeSet::new();
+        let mut pending: Vec<_> = self.kept.folders().map(Path::to_owned).collect();
+        let mut visited = BTreeSet::new();
+        while let Some(path) = pending.pop() {
+            let info = match path.symlink_metadata() {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                other => other?,
+            };
+            let id = (info.dev(), info.ino());
+            if info.is_file() && info.nlink() > 1 {
+                linked.insert(id);
+            } else if info.is_dir() && visited.insert(id) {
+                for entry in std::fs::read_dir(path)? {
+                    pending.push(entry?.path());
+                }
+            }
+        }
+        Ok(linked)
+    }
+
+    fn denied() -> io::Error {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Psyche keeps its own programs and records out of reach of its tools",
+        )
+    }
+
+    /// Check the destination before creating a directory or publishing a new file.
+    fn creating(&self, dir: &File, name: &CStr) -> io::Result<()> {
+        use std::os::unix::ffi::OsStrExt;
+        if self.kept.is_empty() {
+            return Ok(());
+        }
+        let path =
+            psys_tools::open_location(dir)?.join(std::ffi::OsStr::from_bytes(name.to_bytes()));
+        if self.kept.files().any(|p| path == p) || self.kept.folders().any(|p| path.starts_with(p))
+        {
+            return Err(Self::denied());
+        }
+        Ok(())
     }
 
     /// Check what was opened rather than its name, so a link, a parent
@@ -244,10 +291,19 @@ impl Guard {
             || self.folders.contains(&identity)
             || inside()?
         {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "Psyche keeps its own programs and records out of reach of its tools",
-            ));
+            return Err(Self::denied());
+        }
+        if info.is_file() && info.nlink() > 1 {
+            if self.links.get().is_none() {
+                let _ = self.links.set(self.linked_records()?);
+            }
+            if self
+                .links
+                .get()
+                .is_some_and(|links| links.contains(&identity))
+            {
+                return Err(Self::denied());
+            }
         }
         Ok(())
     }
@@ -288,6 +344,7 @@ fn directory(route: &Route, create: bool, reach: Reach) -> io::Result<File> {
         let flags = libc::O_RDONLY | libc::O_DIRECTORY;
         dir = match open(&dir, part, flags, reach) {
             Err(e) if create && e.kind() == io::ErrorKind::NotFound => {
+                KEPT.creating(&dir, part)?;
                 // SAFETY: part is a single name beneath a live directory.
                 if unsafe { libc::mkdirat(dir.as_raw_fd(), part.as_ptr(), 0o777) } < 0 {
                     let error = io::Error::last_os_error();
@@ -633,6 +690,7 @@ pub(crate) fn write_file(path: &str, content: &str, reach: Reach) -> Result<Stri
             return Err(too_large());
         }
         let (dir, name) = parent(&destination(path, reach)?, true, reach)?;
+        KEPT.creating(&dir, &name)?;
         let original = match open_regular(&dir, &name, libc::O_WRONLY, reach) {
             Ok(file) => Some(file),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,

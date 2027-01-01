@@ -245,7 +245,7 @@ fn one_oversized_utterance_resumes_at_utf8_boundaries_after_a_revision() {
             .iter()
             .all(|(_, refs)| refs == std::slice::from_ref(&talks[0].lines[0].source))
     );
-    seat.withdraw("line-1-0");
+    seat.withdraw("line-1-0").unwrap();
     assert!(claims(&seat).is_empty());
 }
 
@@ -274,7 +274,7 @@ fn a_claim_from_a_long_message_cites_only_its_own_sentence() {
     let saved = claims(&seat);
     let span = &saved[0].0.evidence[0];
     assert_eq!(&text[span.start as usize..span.end as usize], request);
-    seat.withdraw("line-1-0");
+    seat.withdraw("line-1-0").unwrap();
     assert!(claims(&seat).is_empty());
 }
 
@@ -658,7 +658,7 @@ fn a_short_reply_is_read_with_the_lines_just_before_it() {
             "offline".into(),
         );
         if let Some(id) = withdrawn {
-            seat.withdraw(id);
+            seat.withdraw(id).unwrap();
         }
         let (step, run) = forms(&engine, 3).pop().unwrap();
         assert_eq!(context(&run), expected, "{cut} {withdrawn:?}");
@@ -689,7 +689,7 @@ fn a_short_reply_is_read_with_the_lines_just_before_it() {
             assert!(step.basis.iter().any(|source| source.id == id), "{id}");
         }
         let held = lease(&seat, step, NOW);
-        seat.withdraw("talk-1");
+        seat.withdraw("talk-1").unwrap();
         let refused = block(seat.commit(held, rows)).unwrap();
         assert_eq!(refused, Committed::Refused(Refusal::Withdrawn));
     }

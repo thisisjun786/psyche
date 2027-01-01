@@ -88,6 +88,21 @@ fn open(folder: &Path) -> Checkout {
 }
 
 #[test]
+fn a_working_copy_hook_only_runs_on_the_persons_own_push() {
+    use std::os::unix::fs::PermissionsExt;
+    let yard = Yard::new();
+    let ours = yard.clone_as("ours");
+    let hook = ours.join(".git/hooks/pre-push");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\ntouch ran-locally\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
+    open(&ours).push("internal", None).unwrap();
+    assert!(!ours.join("ran-locally").exists());
+    git(&ours, &["push", "origin", "HEAD:manual"]);
+    assert!(ours.join("ran-locally").exists());
+}
+
+#[test]
 fn a_branch_is_fetched_rebased_and_pushed() {
     let yard = Yard::new();
     let (ours, theirs) = (yard.clone_as("ours"), yard.clone_as("theirs"));

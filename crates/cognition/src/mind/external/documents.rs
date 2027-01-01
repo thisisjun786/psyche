@@ -88,6 +88,7 @@ pub(super) struct Drawn {
 
 /// The input of one request, which is also what its answer is checked against.
 #[derive(Serialize, Deserialize)]
+#[serde(tag = "trust", rename = "untrusted")]
 struct Shown {
     edition: Edition,
     #[serde(with = "time")]

@@ -177,6 +177,7 @@ fn run(checkout: &Checkout<'_>, args: &[&str], until: Instant) -> Option<Vec<u8>
         .arg(program(root)?)
         .args(["--no-optional-locks", "--literal-pathspecs"])
         .args(["-c", "core.fsmonitor=false"])
+        .args(["-c", "core.hooksPath=/dev/null"])
         // Linux counts threads as processes.
         .args(["-c", "core.preloadIndex=false", "-c", "index.threads=1"])
         .arg("--git-dir")

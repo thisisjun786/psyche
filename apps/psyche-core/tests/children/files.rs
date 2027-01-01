@@ -87,7 +87,7 @@ fn delegate(
     let work = root.join("work");
     let output = binary()
         .current_dir(&work)
-        .env("PSYCHE_HOME", root)
+        .env("PSYCHE_HOME", root.join("home"))
         .env("ICARUS_BASE_URL", gateway.base_url())
         .env("ICARUS_API_KEY", KEY)
         .env("PSYCHE_FORMAT", format.name())
@@ -114,7 +114,7 @@ fn delegate(
     assert_eq!(catalog(&requests[3]), parent_tools);
     assert_eq!(requests[3].to_string().matches("child-verdict").count(), 1);
 
-    let db = Sessions::at(root.join("sessions"));
+    let db = Sessions::at(root.join("home/sessions"));
     let parent = SessionKey {
         owner: Owner::new("psyche", "local", "core").unwrap(),
         name: "parent".into(),
@@ -197,7 +197,7 @@ fn immediate_words_leave_the_child_running() {
         });
         let mut app = binary()
             .current_dir(&work)
-            .env("PSYCHE_HOME", root.path())
+            .env("PSYCHE_HOME", root.path().join("home"))
             .env("ICARUS_BASE_URL", gateway.base_url())
             .env("ICARUS_API_KEY", KEY)
             .env("PSYCHE_FORMAT", format.name())
@@ -239,7 +239,7 @@ fn immediate_words_leave_the_child_running() {
                 .iter()
                 .any(|r| r.to_string().contains("check pears"))
         );
-        let db = Sessions::at(root.path().join("sessions"));
+        let db = Sessions::at(root.path().join("home/sessions"));
         let entries = db
             .entries(&SessionKey {
                 owner: Owner::new("psyche", "local", "core").unwrap(),
@@ -282,7 +282,7 @@ fn read_only_child_cannot_write_or_delegate_even_with_allow_all() {
             ]);
             let output = binary()
                 .current_dir(&work)
-                .env("PSYCHE_HOME", root.path())
+                .env("PSYCHE_HOME", root.path().join("home"))
                 .env("ICARUS_BASE_URL", gateway.base_url())
                 .env("ICARUS_API_KEY", KEY)
                 .env("PSYCHE_FORMAT", format.name())
@@ -293,7 +293,7 @@ fn read_only_child_cannot_write_or_delegate_even_with_allow_all() {
             assert!(output.status.success(), "{output:?}");
             assert_eq!(catalog(&gateway.requests()[1]), ["read"]);
             assert!(!work.join("sub/note").try_exists().unwrap());
-            let db = Sessions::at(root.path().join("sessions"));
+            let db = Sessions::at(root.path().join("home/sessions"));
             let rows = db
                 .list(&Owner::new("psyche", "local", "core").unwrap())
                 .unwrap();
@@ -426,7 +426,7 @@ fn worker_receives_just_its_kit_and_authorized_tools() {
         let output = binary()
             .current_dir(&work)
             .env("PSYCHE_PRODUCT", product)
-            .env("PSYCHE_HOME", root.path())
+            .env("PSYCHE_HOME", root.path().join("home"))
             .env("ICARUS_BASE_URL", gateway.base_url())
             .env("ICARUS_API_KEY", KEY)
             .env("PSYCHE_FORMAT", format.name())

@@ -199,7 +199,7 @@ async fn private_patterns_recheck_the_live_seat_before_serving_an_old_projection
             .get(0);
         snapshot(&path, &source);
     }
-    seat.withdraw("cup0");
+    seat.withdraw("cup0").unwrap();
     let db = target
         .as_deref()
         .map_or_else(pool, |name| restore(&path, name));

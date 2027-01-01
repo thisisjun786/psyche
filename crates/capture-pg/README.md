@@ -28,8 +28,15 @@ and one person, and every agent of that person reads the same originals.
   backups leave its files out, and one that nothing else names is removed from the
   large-file store [after a week](../storage/README.md#large-files).
 
-A backup holds the tables as soon as they have a row, and a restore brings them back
-with their files.
+When the owner enables browser capture, Core uses `put_browser` to record the
+journal and the messages behind each look in `psyche_browser.links`. An explicit
+message withdrawal removes these originals and the journal releases the screenshots.
+The last holder removes the bytes. A failed file removal stays pending for retry.
+Recorder output and references in text never create links. Older originals without
+a link remain independent.
+
+A backup holds the tables as soon as they have a row. A restore reapplies later
+withdrawals before making the originals available.
 
 The tests need an empty PostgreSQL 18 on which they can create databases:
 

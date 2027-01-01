@@ -104,8 +104,8 @@ result if the model takes that type. Any other file must be UTF-8 text.
 A session folder can be a home folder that also holds the worker and the
 journals. `Kept::around` takes files that nothing may change and folders that
 nothing may read or change, and `Hands::with_kept` applies them in every access
-mode. It is empty if the session folder holds none of them. Where they are
-protected, links on the way to a kept path and the folders above it cannot be
+mode, even for paths outside the session folder and names that do not exist
+yet. Links on the way to a kept path and the folders above it cannot be
 replaced or moved either.
 
 File tools check each file and folder they opened, so another spelling, a link

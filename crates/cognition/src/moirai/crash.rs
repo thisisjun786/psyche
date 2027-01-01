@@ -3,7 +3,7 @@
 use super::{Moirai, answer, fixture, seat::Seat, tests::citations};
 use psys_outlets::{
     At, Owner,
-    commit::{Claimed, Commit, Committed, Proposal, Record, RecordReader, Step},
+    commit::{Claimed, Commit, Committed, Proposal, Record, RecordReader, Step, StepKey},
     run::{Asked, Runs, Todo, Worker},
     seat_test::block,
 };
@@ -70,9 +70,7 @@ impl Process {
             command.env_remove("MOIRAI_TEST_PAIR");
         }
         if mode != "race" {
-            command
-                .env("MOIRAI_CRASH_PROGRESS", "1")
-                .stdout(Stdio::piped());
+            command.stdout(Stdio::piped());
         }
         Self(
             command
@@ -161,8 +159,15 @@ pub(super) fn pause(dir: &Path) -> ! {
     panic!("parent failed to kill the child");
 }
 
-fn open(dir: &Path, pause_commit: bool) -> (Arc<Seat>, Moirai, Owner) {
+// Only a child whose parent reads its output reports progress.
+fn open_seat(dir: &Path) -> Seat {
     let mut seat = Seat::open(dir);
+    seat.report_progress = env::var("MOIRAI_CRASH_MODE").is_ok_and(|mode| mode != "race");
+    seat
+}
+
+fn open(dir: &Path, pause_commit: bool) -> (Arc<Seat>, Moirai, Owner) {
+    let mut seat = open_seat(dir);
     if pause_commit {
         seat.pause_before_publish();
     }
@@ -202,7 +207,7 @@ fn run_child(dir: &Path) {
     let mode = env::var("MOIRAI_CRASH_MODE").unwrap();
     let now = At(env::var("MOIRAI_CRASH_TIME").unwrap().parse().unwrap());
     if mode == "stalled" {
-        block(Seat::open(dir).start("moirai")).unwrap();
+        block(open_seat(dir).start("moirai")).unwrap();
         loop {
             thread::park();
         }
@@ -261,7 +266,7 @@ fn immediate(dir: &Path, mode: &str, child: bool) {
         past::{By, Line, What},
     };
 
-    let mut seat = Seat::open(dir);
+    let mut seat = open_seat(dir);
     seat.pause_after_commit = child;
     let seat = Arc::new(seat);
     block(seat.start("moirai")).unwrap();
@@ -356,6 +361,43 @@ fn check_complete(dir: &Path, attempted: Step, now: At) {
     }
     assert!(rows[0].seq < rows[1].seq);
     assert_ne!(rows[0].key, rows[1].key);
+}
+
+// A seat that cannot write must say so to its caller, who can then retry or stop.
+#[test]
+fn a_seat_without_storage_returns_an_error() {
+    let scratch = Scratch::new();
+    let good = Seat::open(&scratch.0.join("good"));
+    block(good.start("moirai")).unwrap();
+    let source = citations(1)[0].clone();
+    let step = Step {
+        engine: "moirai".into(),
+        owner: Owner::new("app", "person", "agent").unwrap(),
+        key: StepKey("one".into()),
+        basis: vec![source.clone()],
+        seen: None,
+    };
+    let claim = || match block(good.claim(step.clone(), At(0), 0, u8::MAX)).unwrap() {
+        Claimed::Yours(claim) => claim,
+        other => panic!("unexpected claim: {other:?}"),
+    };
+
+    // One directory cannot be created. The other holds a journal cut short.
+    let file = scratch.0.join("file");
+    fs::write(&file, "").unwrap();
+    let cut = scratch.0.join("cut");
+    fs::create_dir(&cut).unwrap();
+    fs::write(cut.join("seat.json"), "[").unwrap();
+    for dir in [file.join("seat"), cut.clone()] {
+        let seat = Seat::open(&dir);
+        assert!(seat.put(&source).is_err());
+        assert!(seat.withdraw(&source.id).is_err());
+        assert!(block(seat.start("moirai")).is_err());
+        assert!(block(seat.claim(step.clone(), At(0), HOLD, TRIES)).is_err());
+        assert!(block(seat.release(claim())).is_err());
+        assert!(block(seat.commit(claim(), vec![])).is_err());
+    }
+    assert_eq!(fs::read(cut.join("seat.json")).unwrap(), b"[");
 }
 
 #[test]
@@ -506,7 +548,7 @@ mod corrections {
     }
 
     fn open_trip(dir: &Path) -> (Arc<Seat>, Owner) {
-        let seat = Arc::new(Seat::open(dir));
+        let seat = Arc::new(open_seat(dir));
         block(seat.start("moirai")).unwrap();
         (seat, Owner::new("app", "person", "agent").unwrap())
     }
@@ -545,7 +587,7 @@ mod corrections {
                     id: id.into(),
                     revision: 1,
                 };
-                seat.put(&source);
+                seat.put(&source).unwrap();
                 source
             };
             let said = |(id, text): (&str, &str)| Line {

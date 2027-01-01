@@ -75,10 +75,9 @@ impl Work {
     }
 
     fn open(&self, session: &str) -> Rpc {
-        Rpc::open(
-            command_to(self.root.path(), &self.gateway.base_url()),
-            session,
-        )
+        let mut command = command_to(self.root.path(), &self.gateway.base_url());
+        command.env("PSYCHE_HOME", self.root.path().join("home"));
+        Rpc::open(command, session)
     }
 
     /// A conversation in which the agent has just promised it.

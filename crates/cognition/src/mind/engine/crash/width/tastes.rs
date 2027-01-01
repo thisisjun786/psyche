@@ -165,7 +165,7 @@ fn a_taste_told_on_separate_lines_is_reported_once_with_its_originals() {
     let found = tastes(&t.engine(), 3);
     assert_eq!(found[0].lines, cited(&[0, 1, 2]));
     // A line that falls takes its share of the count with it.
-    t.seat.withdraw("line-1");
+    t.seat.withdraw("line-1").unwrap();
     assert!(tastes(&t.engine(), 3).is_empty());
 }
 

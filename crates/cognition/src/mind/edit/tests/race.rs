@@ -29,7 +29,7 @@ fn a_change_after_reading_the_rows_still_fences_the_write() {
                 .is_pending()
         );
         if withdraw {
-            f.seat.withdraw("first");
+            f.seat.withdraw("first").unwrap();
             assert_eq!(block(pending), Err(Error::Changed));
             assert_eq!(f.receipts().len(), 1);
         } else {
@@ -44,7 +44,7 @@ fn a_change_after_reading_the_rows_still_fences_the_write() {
 #[test]
 fn withdrawn_new_words_cannot_publish_even_if_the_journal_lags() {
     let f = setup(Kind::Event);
-    f.seat.withdraw("second");
+    f.seat.withdraw("second").unwrap();
     assert_eq!(f.correct(), Err(Error::Refused(Refusal::Withdrawn)));
     assert_eq!(f.receipts().len(), 1);
     assert_eq!(f.list().claims[0].replaced_by, None);

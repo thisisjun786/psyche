@@ -344,6 +344,8 @@ impl Plan {
                         | "psyche_seat.records"
                         | super::MEMORIES
                         | "psyche_backend.rows"
+                        | "psyche_browser.links"
+                        | "psyche_capture.originals"
                 )
             {
                 // Only the seat cursor, tombstones, erased record or memory bodies and
@@ -390,7 +392,11 @@ impl Plan {
         configure(tx).await?;
         self.lock_tables(tx, "ACCESS EXCLUSIVE").await?;
         for store in crate::schema::STORES {
-            if manifest.has_any(store.tables) {
+            // The last original may already be gone while its file deletion is pending.
+            if manifest.has_any(store.tables)
+                || (store.schema == crate::schema::CAPTURE.schema
+                    && manifest.has_any(crate::schema::BROWSER.tables))
+            {
                 store.install(tx).await.map_err(refused)?;
             }
         }
@@ -603,6 +609,7 @@ impl Plan {
             // Exactly the seat's cycle-safe made_from walk and body-erasure trigger.
             tx.execute(crate::schema::WITHDRAW, &[&seat, source])
                 .await?;
+            crate::schema::withdraw_browser(tx, seat, source).await?;
         }
         let expected = self.survivors(tx, manifest, live).await?;
         tx.batch_execute("SET CONSTRAINTS psyche_seat.erase_product_source IMMEDIATE")

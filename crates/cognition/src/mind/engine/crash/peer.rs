@@ -313,7 +313,7 @@ fn removal_rebuilds_from_independent_survivors_then_withdrawal_stops_replay() {
     assert!(!run.input.contains("scent"));
     case.induce(&reopened, "Enjoys tea.");
     assert_eq!(case.entries(&reopened)[0].1.evidence.len(), 2);
-    case.seat.withdraw("line-1");
+    case.seat.withdraw("line-1").unwrap();
     for _ in 0..2 {
         let reopened = case.open();
         assert!(case.entries(&reopened).is_empty());
@@ -701,7 +701,7 @@ fn a_correction_or_a_withdrawal_drops_the_card() {
             ))
             .unwrap();
         } else {
-            case.seat.withdraw("line-1");
+            case.seat.withdraw("line-1").unwrap();
         }
         assert!(case.entries(&engine).is_empty());
         assert!(case.entries(&case.open()).is_empty());
@@ -924,7 +924,7 @@ fn withdrawing_a_line_keeps_the_world_event_and_removing_a_session_hides_the_car
     removed.sessions.clear();
     let hidden = case.open().with_dreamer(removed);
     assert!(case.entries(&hidden).is_empty());
-    case.seat.withdraw("line-0");
+    case.seat.withdraw("line-0").unwrap();
     assert!(case.entries(&case.open()).is_empty());
     assert_eq!(before, events());
 }
@@ -942,7 +942,7 @@ fn a_world_event_withdrawn_in_flight_fences_the_deduction() {
         panic!()
     };
     for id in &ids {
-        case.seat.withdraw(&format!("record:{id}"));
+        case.seat.withdraw(&format!("record:{id}")).unwrap();
     }
     let answer = Json(
         json!({"observations": [
@@ -978,7 +978,7 @@ fn withdrawing_a_world_event_erases_what_was_derived_from_it() {
     }
     case.induce(&engine, "Recalls the garden.");
     for id in &ids {
-        case.seat.withdraw(&format!("record:{id}"));
+        case.seat.withdraw(&format!("record:{id}")).unwrap();
     }
     assert!(case.entries(&case.open()).is_empty());
     let left: Vec<_> = snapshot(&case.seat)

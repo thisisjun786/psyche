@@ -9,7 +9,7 @@ use psys_storage::{
     large_files::{Bucket, LargeFiles, Sha256},
     schema,
 };
-use psys_types::{At, FileRef, Json};
+use psys_types::{At, FileRef, Json, SourceRef};
 use serde_json::{Value, json};
 use std::{
     sync::Arc,
@@ -34,6 +34,8 @@ pub struct PgCapture {
     files: Arc<LargeFiles>,
     product: String,
     person: String,
+    // The journal shelf is per agent, although all of a person's agents can read the page.
+    owner: String,
 }
 
 impl PgCapture {
@@ -59,6 +61,11 @@ impl PgCapture {
             files,
             product: owner.product().to_owned(),
             person: owner.person().to_owned(),
+            owner: psys_storage::large_files::name_of(&[
+                owner.product(),
+                owner.person(),
+                owner.agent(),
+            ]),
         })
     }
 
@@ -86,11 +93,63 @@ impl PgCapture {
         Ok(())
     }
 
-    async fn keep(&self, batch: &Batch) -> Result<u64, Error> {
+    /// Save one browser original and its trusted message identities together.
+    /// A regular recorder never supplies links, even if it uses the same device name.
+    ///
+    /// # Errors
+    /// The bound journal is unavailable, a source has fallen, or the write failed.
+    pub async fn put_browser(
+        &self,
+        original: Original,
+        journal: &str,
+        sources: &[SourceRef],
+    ) -> Result<(), Error> {
+        if sources.is_empty() || sources.iter().any(|s| !s.id.starts_with("line/")) {
+            return Err(Error::Invalid("missing browser message"));
+        }
+        let batch = Batch {
+            originals: vec![original],
+            ..Batch::default()
+        };
+        self.keep(&batch, Some((journal, sources))).await.map(drop)
+    }
+
+    async fn keep(
+        &self,
+        batch: &Batch,
+        browser: Option<(&str, &[SourceRef])>,
+    ) -> Result<u64, Error> {
         batch.check()?;
         self.check_files(batch).await?;
         let mut client = connection(&self.pool).await?;
         let tx = client.transaction().await.map_err(failed)?;
+        let link = if let Some((journal, sources)) = browser {
+            schema::install_browser(&tx)
+                .await
+                .map_err(|error| Error::Unsure(error.to_string()))?;
+            // Serialize with withdrawal. A look finishing after /forget cannot recreate the page.
+            let row = tx
+                .query_one(
+                    "SELECT id FROM psyche_seat.seats WHERE name=$1 FOR UPDATE",
+                    &[&journal],
+                )
+                .await
+                .map_err(failed)?;
+            let seat: i64 = row.get(0);
+            let ids: Vec<_> = sources.iter().map(|source| source.id.as_str()).collect();
+            let lost = "SELECT FROM psyche_seat.sources WHERE seat=$1 AND id=ANY($2) AND fallen IS NOT NULL LIMIT 1";
+            if tx
+                .query_opt(lost, &[&seat, &ids])
+                .await
+                .map_err(failed)?
+                .is_some()
+            {
+                return Err(Error::Invalid("browser message withdrawn"));
+            }
+            Some((journal, ids))
+        } else {
+            None
+        };
         // Two devices can send at once. Without turns a reader could pass the number of
         // the slower one.
         let turn = "SELECT pg_advisory_xact_lock(1667330164, hashtext($1||'/'||$2))";
@@ -130,8 +189,32 @@ impl PgCapture {
                 &site,
             ];
             if tx.execute(&insert, &values).await.map_err(failed)? == 1 {
+                if let Some((journal, ids)) = &link {
+                    let pictures: Vec<_> = original.files.iter().map(|file| &file.sha256).collect();
+                    let sql = "INSERT INTO psyche_browser.links(journal,sources,product,person,id,arrived,pictures,owner)
+                        SELECT $1,$2,product,person,id,arrived,$3,$7 FROM psyche_capture.originals
+                        WHERE product=$4 AND person=$5 AND id=$6";
+                    tx.execute(
+                        sql,
+                        &[
+                            journal,
+                            ids,
+                            &pictures,
+                            &self.product,
+                            &self.person,
+                            &original.id,
+                            &self.owner,
+                        ],
+                    )
+                    .await
+                    .map_err(failed)?;
+                }
                 new += 1;
                 continue;
+            }
+            // Never claim an existing recorder entry as a browser result.
+            if link.is_some() {
+                return Err(Error::Changed(original.id.clone()));
             }
             // The device did not hear the first answer, or it used an ID twice.
             let same = "SELECT FROM psyche_capture.originals
@@ -282,7 +365,7 @@ impl PgCapture {
 
 impl Store for PgCapture {
     fn put<'a>(&'a self, batch: &'a Batch) -> BoxFuture<'a, Result<u64, Error>> {
-        Box::pin(self.keep(batch))
+        Box::pin(self.keep(batch, None))
     }
 
     fn cursor<'a>(&'a self, device: &'a str) -> BoxFuture<'a, Result<Option<String>, Error>> {

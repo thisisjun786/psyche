@@ -59,7 +59,7 @@ fn work(engines: &str, cradle: Option<String>, allow: &[&str]) -> Worked {
     ]);
     let output = support::binary()
         .current_dir(root.join("work"))
-        .env("PSYCHE_HOME", &root)
+        .env("PSYCHE_HOME", root.join("home"))
         .env("PSYCHE_FORMAT", "openai-responses")
         .env("ICARUS_BASE_URL", gateway.base_url())
         .env("ICARUS_API_KEY", "local")
@@ -80,7 +80,7 @@ fn work(engines: &str, cradle: Option<String>, allow: &[&str]) -> Worked {
             .map(|r| serde_json::from_str(&plain(r.to_string(), &root)).unwrap())
             .collect(),
         file: std::fs::read_to_string(root.join("work/note.txt")).ok(),
-        seat: std::fs::read_to_string(root.join("sessions/engines.json")).unwrap_or_default(),
+        seat: std::fs::read_to_string(root.join("home/sessions/engines.json")).unwrap_or_default(),
     }
 }
 

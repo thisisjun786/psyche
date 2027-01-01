@@ -11,7 +11,7 @@ fn impressions(n: usize, mut adjust: impl FnMut(usize, &mut Claim)) -> Fixture {
     template.holder = owner().agent().into();
     template.about = vec!["Ada".into()];
     template.relation = None;
-    f.seat.withdraw("first");
+    f.seat.withdraw("first").unwrap();
     let mut batch = vec![];
     for i in 1..=n {
         let mut c = template.clone();
@@ -278,7 +278,7 @@ fn only_a_standing_run_of_this_workspace_makes_a_change_old() {
             worker = worker.with_workspace(WorkspaceScope::new(here, Arc::new(Origins)));
         }
         if withdrawn {
-            f.seat.withdraw(later);
+            f.seat.withdraw(later).unwrap();
         }
         let before = past.reads();
         let notes = open(&worker, 1000);
@@ -396,7 +396,7 @@ fn a_line_deleted_from_the_conversation_is_never_quoted_and_the_rest_still_is() 
     // The deletion lands before the note, and then between each of its checks.
     for left in 0..8 {
         let f = setup(Kind::Fact);
-        f.seat.withdraw("first");
+        f.seat.withdraw("first").unwrap();
         let past = Arc::new(Deleting {
             before: before.clone(),
             after: after.clone(),

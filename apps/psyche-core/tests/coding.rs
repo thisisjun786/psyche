@@ -343,6 +343,54 @@ fn a_file_with_several_names_is_an_ordinary_file_unless_psyche_keeps_it() {
 }
 
 #[test]
+fn a_project_can_work_beside_psyche_but_cannot_open_its_records() {
+    let scene = Scene::new();
+    let records = scene.home.path().join("state");
+    fs::create_dir_all(records.join("browser")).unwrap();
+    fs::write(records.join("browser/profile"), "private-profile").unwrap();
+    std::os::unix::fs::symlink(&records, scene.work.join("state")).unwrap();
+    fs::hard_link(records.join("browser/profile"), scene.work.join("profile")).unwrap();
+    let gateway = Gateway::new(vec![
+        call("browser", "read", json!({"path":"state/browser/profile"})),
+        call("linked", "read", json!({"path":"profile"})),
+        call(
+            "sibling",
+            "write",
+            json!({"path":"../state-old/notes","content":"ok"}),
+        ),
+        call(
+            "settings",
+            "write",
+            json!({"path": records.join("connections.json"),"content":"changed"}),
+        ),
+        call(
+            "future",
+            "write",
+            json!({"path":"state/new-service/data","content":"changed"}),
+        ),
+        answer(),
+    ]);
+    let mut command = scene.command(&gateway);
+    command.env("PSYCHE_HOME", &records);
+    let mut rpc = Rpc::spawn(command.args(["rpc", "--session", "job"]));
+    rpc.until("ready");
+    let (asked, ended) = turn(&mut rpc, false);
+    assert!(asked.is_empty(), "{asked:?}");
+    for id in ["browser", "linked", "settings", "future", "sibling"] {
+        let outcome = ended.iter().find(|(call, _)| call == id);
+        let expected = if id == "sibling" { "done" } else { "failed" };
+        assert_eq!(outcome.map(|(_, how)| how.as_str()), Some(expected), "{id}");
+    }
+    assert!(!format!("{:?}", gateway.requests()).contains("private-profile"));
+    assert!(!records.join("connections.json").exists());
+    assert!(!records.join("new-service").exists());
+    assert_eq!(
+        fs::read_to_string(scene.home.path().join("state-old/notes")).unwrap(),
+        "ok"
+    );
+}
+
+#[test]
 fn a_child_in_a_deeper_folder_works_from_there() {
     let scene = Scene::new();
     // From the parent's folder both calls would name a missing file.

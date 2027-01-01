@@ -185,6 +185,17 @@ stores! {
         )),
         refused: Error::Ingest,
     }
+    /// Separate so archives from before browser provenance keep their column order.
+    BROWSER {
+        schema: "psyche_browser",
+        lock: 1651666807,
+        steps: ["browser/001.sql"],
+        tables: ["links"],
+        local: [],
+        role: None,
+        large_files: None,
+        refused: Error::Capture,
+    }
     /// The records of a product's clock, deliveries and approvals, then the sources
     /// that they came from. Recovery handles these rows itself (see [`optional`]).
     BACKEND {
@@ -323,6 +334,47 @@ pub async fn install_files(tx: &Transaction<'_>) -> Result<(), Error> {
 /// Fails if a newer version made the tables or PostgreSQL refuses.
 pub async fn install_capture(tx: &Transaction<'_>) -> Result<(), Error> {
     CAPTURE.install(tx).await
+}
+
+/// Install provenance only for a browser that keeps originals.
+///
+/// # Errors
+/// Fails if a newer version made the tables or PostgreSQL refuses.
+pub async fn install_browser(tx: &Transaction<'_>) -> Result<(), Error> {
+    BROWSER.install(tx).await
+}
+
+/// Remove only originals that the browser made from this exact journal line.
+/// The seat holds the withdrawal marker. Keep file names until the journal sweep
+/// has released its own copies, even across a crash between the two commits.
+///
+/// # Errors
+/// A failed deletion aborts the seat withdrawal too.
+pub async fn withdraw_browser(
+    tx: &Transaction<'_>,
+    seat: i64,
+    source: &str,
+) -> Result<(), tokio_postgres::Error> {
+    if !source.starts_with("line/")
+        || !tx
+            .query_one(
+                "SELECT to_regclass('psyche_browser.links') IS NOT NULL",
+                &[],
+            )
+            .await?
+            .get::<_, bool>(0)
+    {
+        return Ok(());
+    }
+    let sql = "WITH gone AS (
+        UPDATE psyche_browser.links l SET withdrawn=true
+        FROM psyche_seat.seats s
+        WHERE s.id=$1 AND l.journal=s.name AND l.sources @> ARRAY[$2::text] AND NOT l.withdrawn
+        RETURNING l.product,l.person,l.id,l.arrived)
+        DELETE FROM psyche_capture.originals o USING gone g
+        WHERE (o.product,o.person,o.id,o.arrived)=(g.product,g.person,g.id,g.arrived)";
+    tx.execute(sql, &[&seat, &source]).await?;
+    Ok(())
 }
 
 /// Whether the backend tables are at this version, without changing anything. A

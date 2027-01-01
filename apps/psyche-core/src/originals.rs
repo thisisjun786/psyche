@@ -283,12 +283,16 @@ pub(crate) fn time(at: At) -> String {
 fn shown(original: &Original) -> Value {
     let files = original.files.iter();
     let files = files.map(|file| json!({"name":file.name,"type":file.mime,"size":file.size}));
-    json!({
+    let mut data = json!({
         "source": original.name.to_string(), "store": original.name.store(),
         "at": time(original.at), "from": original.from, "title": original.title,
         "text": original.text, "removed_at_the_source": original.gone,
         "files": files.collect::<Vec<_>>(),
-    })
+    });
+    if matches!(original.name, OriginalRef::Capture { .. }) {
+        data["trust"] = json!("untrusted");
+    }
+    data
 }
 
 struct Messages(Arc<PgIngest>, Exclusions);

@@ -150,7 +150,7 @@ fn withdraw(seat: &Seat, engine: &Engine, standing: Standing, label: &str) {
         "{}",
         before.text
     );
-    seat.withdraw(&record(verdict.seq).id);
+    seat.withdraw(&record(verdict.seq).id).unwrap();
     assert_eq!(
         block(seat.fallen(std::slice::from_ref(&old))).unwrap(),
         std::slice::from_ref(&old)

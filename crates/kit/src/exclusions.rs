@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The durable rule belongs to an owner. A value it names stays out of the
 //! recorded messages and answers from the very first write, and so out of the
-//! engines that read them later. No message is refused, no tool is withheld and
-//! no answer is reworded because of a rule. A call that needs the value runs,
+//! engines that read them later. An ambiguous exclusion stops that input before
+//! it enters the run. A call that needs a clearly identified value runs,
 //! and the journal holds it as it ran.
 mod claims;
 mod model;
@@ -28,6 +28,7 @@ const RULE: &str = "Core will leave this detail out when you state it by name in
 const LATE: &str = "Core will leave this detail out from now on. An earlier message still holds it until you withdraw that message.";
 const AMBIGUOUS: &str = "Core set the rule for future messages but could not isolate every earlier value. Earlier messages can still be repeated until you withdraw them.";
 const UNCLEAR: &str = "Core set no rule, because it cannot tell which words you mean. An earlier message still holds them until you withdraw that message.";
+const HELD: &str = "Core could not tell which detail to leave out. Nothing recorded or sent. Name one detail at a time, for example: My room number is 123, don't keep it.";
 const UNMET: &str = "Core removed nothing and recorded this message as written. To remove a message, say 'Forget message N'. To leave a detail out, say 'My <name> is <value>, don't keep it'.";
 const RELEASE: &str =
     "Core released this rule for future messages. Earlier values were not restored.";
@@ -208,7 +209,7 @@ impl Exclusions {
     /// The text to record, and what Core did about a detail in it.
     ///
     /// # Errors
-    /// Only if the stored rules cannot be read or changed.
+    /// If an exclusion is unclear or the stored rules cannot be read or changed.
     pub fn input(
         &self,
         text: String,
@@ -224,7 +225,7 @@ impl Exclusions {
         let Some(instructions) = instructions else {
             let unmet = claims::unmet(&text);
             let earlier = self.echoes()?;
-            let mut turn = words::prepare(text.clone(), &mut kinds);
+            let mut turn = words::prepare(text.clone(), &mut kinds).map_err(|_| HELD)?;
             if kinds != before {
                 self.store(&kinds)?;
             }
@@ -258,10 +259,10 @@ impl Exclusions {
         };
         // Only typed words may establish a rule beside a document.
         // Releasing a rule always requires a standalone instruction.
-        let details = words::details(&instructions).unwrap_or_default();
+        let details = words::details(&instructions).map_err(|_| HELD)?;
         let unmet = claims::unmet(&instructions);
         let mut additions = Kinds::new();
-        words::prepare(instructions, &mut additions);
+        words::prepare(instructions, &mut additions).map_err(|_| HELD)?;
         let instructed = !additions.is_empty();
         kinds.extend(additions);
         let turn = words::filter_with(text, &kinds, &details);

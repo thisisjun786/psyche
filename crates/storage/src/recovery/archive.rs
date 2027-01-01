@@ -266,7 +266,7 @@ impl Plan {
                         return Err(Error::Registration);
                     }
                     t.role
-                } else if *name == super::MEMORIES || super::BACKEND.contains(name) {
+                } else if super::optional(name) {
                     None
                 } else {
                     if !crate::products::relation(name) {

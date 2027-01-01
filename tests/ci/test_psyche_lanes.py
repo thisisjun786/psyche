@@ -59,6 +59,8 @@ from scripts.ci import psyche_lanes
         (["crates/storage/postgres/migrations/0465_example.sql"], True, False, True, True, False, True),
         (["crates/seat-pg/src/lib.rs"], True, False, True, True, False, False),
         (["crates/recall-pg/src/lib.rs"], True, False, True, True, False, False),
+        (["crates/corpus-pg/src/lib.rs"], True, False, True, True, False, False),
+        (["crates/corpus/src/journal.rs"], True, False, False, True, False, False),
         (["crates/cognition/src/moirai/mod.rs"], True, False, False, True, False, False),
         (["crates/mind-cli/src/ledger.rs"], True, False, False, True, False, False),
         (["tests/icarus-replay/src/lib.rs"], False, True, False, False, False, False),
@@ -194,8 +196,8 @@ def test_cli_fails_open_when_git_diff_fails(tmp_path, monkeypatch) -> None:
 def test_every_live_workspace_member_selects_its_direct_lanes():
     root = Path(__file__).resolve().parents[2]
     members = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["members"]
-    storage = {"crates/storage", "crates/seat-pg", "crates/recall-pg"}
-    direct_db = storage | {"crates/cognition", "crates/mind-cli", "crates/fleet", "apps/psyche-core"}
+    storage = {"crates/storage", "crates/seat-pg", "crates/recall-pg", "crates/corpus-pg"}
+    direct_db = storage | {"crates/corpus", "crates/cognition", "crates/mind-cli", "crates/fleet", "apps/psyche-core"}
     for member in members:
         decision = psyche_lanes.classify([f"{member}/Cargo.toml"])
         assert decision.rust_workspace, member

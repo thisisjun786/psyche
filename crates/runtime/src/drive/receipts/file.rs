@@ -101,6 +101,37 @@ impl FileReceipts {
         Ok(report)
     }
 
+    /// The attempts after line `line`, each with the number of its own line. A
+    /// damaged line has a number too. One that is still being written waits for
+    /// the next call.
+    ///
+    /// # Errors
+    /// If the file cannot be read.
+    pub fn after(&self, owner: &Owner, line: u64, limit: usize) -> io::Result<Vec<(u64, Attempt)>> {
+        let file = match self.open(owner, false) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        let mut lines = BufReader::new(file);
+        let (mut found, mut number) = (Vec::new(), 0);
+        let mut text = Vec::new();
+        while found.len() < limit {
+            text.clear();
+            lines.read_until(b'\n', &mut text)?;
+            if text.pop() != Some(b'\n') {
+                break;
+            }
+            number += 1;
+            if number > line
+                && let Ok(attempt) = serde_json::from_slice(&text)
+            {
+                found.push((number, attempt));
+            }
+        }
+        Ok(found)
+    }
+
     /// The newest attempts, for a view that asks often. It reads at most
     /// `bytes` from the end, so a long history costs no more than a short one.
     pub fn recent(&self, owner: &Owner, bytes: u64) -> io::Result<Vec<Attempt>> {
@@ -209,4 +240,6 @@ pub(super) struct Stored {
     http_status: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     retry_after_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    route: Option<String>,
 }

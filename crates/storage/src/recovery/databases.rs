@@ -262,6 +262,13 @@ impl Plan {
                 }
             }
         }
+        if postgres::has_corpus_tables(tx).await? {
+            for table in super::CORPUS {
+                if !self.tables.iter().any(|t| t.name == table) {
+                    names = format!("{names},{table}");
+                }
+            }
+        }
         tx.batch_execute(&format!("TRUNCATE {names} RESTART IDENTITY"))
             .await?;
         // The projections repeat the words of the emptied records.

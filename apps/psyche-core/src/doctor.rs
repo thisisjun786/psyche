@@ -56,6 +56,8 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
     ))?;
     let failed = |cause| Failure::new(Exit::Session, cause);
     let exclusions = Exclusions::open_with_log(&dir, &owner, selected.policy).map_err(failed)?;
+    let behind = selected.corpus.as_ref();
+    let behind = behind.map(|place| rt.block_on(crate::corpus::overdue(place, &dir, &owner)));
     let questions = questions::open(Arc::clone(&selected.seat), owner, &folder, exclusions);
     let found = rt.block_on(questions.overdue()).map_err(failed)?;
     for (decision, days, text) in &found.here {
@@ -82,6 +84,9 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
     }
     if found.here.is_empty() && found.elsewhere == 0 {
         writeln!(out, "No decision has been open for too long.")?;
+    }
+    if let Some(behind) = behind.flatten() {
+        writeln!(out, "warning: {behind}.")?;
     }
     Ok(Exit::Success)
 }

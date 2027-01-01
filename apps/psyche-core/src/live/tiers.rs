@@ -77,7 +77,8 @@ impl Connections {
         };
         let shared = if routes().any(Option::is_none) {
             let clock = Arc::new(Wall);
-            Some(Gateway::from_env(plan.format, affinity.into(), clock, |_| {}).map_err(invalid)?)
+            let gateway = Gateway::from_env(plan.format, affinity.into(), clock, |_| {});
+            Some(gateway.map_err(invalid)?.named(crate::protocol::GATEWAY))
         } else {
             None
         };
@@ -319,7 +320,11 @@ impl Tiers {
             );
             Arc::new(model) as _
         };
-        Arc::new(ModelJudge::opening(open, route.profile, max_output))
+        let via = route
+            .endpoint
+            .as_ref()
+            .map_or(crate::protocol::GATEWAY, Endpoint::name);
+        Arc::new(ModelJudge::opening(open, route.profile, max_output).named(via))
     }
 
     pub fn memory(&self) -> Arc<PrivateHost> {

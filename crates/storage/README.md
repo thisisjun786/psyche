@@ -6,7 +6,7 @@ The storage engine owns every PostgreSQL table of an installation: its migration
 
 ## Contents
 
-- `migrations/`: the tables of the [seat](migrations/seat), the views of Atropos ([recall](migrations/recall)), [Lachesis](migrations/lachesis) and [Clotho](migrations/clotho), the [hub's ledger](migrations/fleet), the records of the [shared backend parts](migrations/backend), the withdrawal walk (`withdraw.sql`) and the search terms of a memory (`memory_terms.sql`).
+- `migrations/`: the tables of the [seat](migrations/seat), the views of Atropos ([recall](migrations/recall)), [Lachesis](migrations/lachesis) and [Clotho](migrations/clotho), the [collection for training](migrations/corpus), the [hub's ledger](migrations/fleet), the records of the [shared backend parts](migrations/backend), the withdrawal walk (`withdraw.sql`) and the search terms of a memory (`memory_terms.sql`).
 - `src/schema.rs`: the one place that installs those tables, on a new database or from any earlier version. `PostgresSeat` and `PgView` call it when they open.
 - `src/products.rs`: [tables that a product registers](#product-owned-postgresql-schemas).
 - `src/recovery/`: [backup, restore and upgrade rehearsal](#recovering-a-postgresql-installation).
@@ -36,6 +36,13 @@ The storage engine owns every PostgreSQL table of an installation: its migration
 drops them and the next opening builds them again. Add a view there first.
 [`check_projections.py`](../../scripts/ci/check_projections.py) fails when the SQL
 of one engine names the schema of another.
+
+## The collection for training
+
+`psyche_corpus` stands beside the ledger. Nothing can rebuild it, so a backup holds it
+and a restore brings it back. [`psys-corpus-pg`](../corpus-pg/README.md) writes it. It has
+only addresses of the ledger and the journals, so a deleted original leaves an empty address
+behind and nothing here is deleted with it.
 
 ## Product-owned PostgreSQL schemas
 

@@ -3,12 +3,17 @@
 //! and budget serve a session. A new runner binds each snapshot.
 use crate::Report;
 use psys_outlets::{
-    BoxFuture, Cancel,
+    BoxFuture, Cancel, Json,
     budget::Allowance,
     commit::Commit,
+    corpus::{
+        Address, Called, Corpus, Episode, Module, Observation, Outcome, Reference, Step, StepKind,
+        Target,
+    },
     judgment::{
-        FallbackReason, JudgmentBatchRequest, JudgmentError, JudgmentOutcome, JudgmentOutlet,
-        JudgmentProvider, JudgmentScope, SourceCheck,
+        FallbackReason, Judgment, JudgmentBatchRequest, JudgmentError, JudgmentOutcome,
+        JudgmentOutlet, JudgmentProvider, JudgmentQuestion, JudgmentScope, JudgmentUsage,
+        Primitive, SourceCheck,
     },
 };
 use psys_runtime::{
@@ -18,8 +23,8 @@ use psys_runtime::{
 use psys_types::{At, BudgetStop, Owner, SessionKey, SourceRef};
 use std::{
     sync::{
-        Arc, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -30,6 +35,196 @@ pub const CONFIDENCE: f32 = 0.7;
 /// promptly without blocking the writer.
 pub trait JudgmentObserver: Send + Sync {
     fn receipt(&self, scope: &JudgmentScope, receipt: &JudgmentReceipt);
+}
+
+/// Hands every judgment of one conversation to a collection, also those that
+/// came back with doubt or without an answer. No record has them otherwise.
+pub struct Witness {
+    corpus: Arc<dyn Corpus>,
+    episode: Episode,
+    stream: String,
+    next: AtomicU64,
+}
+
+impl Witness {
+    /// `process` is a name that no other run of a program has, because a
+    /// judgment that is asked again is another one.
+    #[must_use]
+    pub fn new(corpus: Arc<dyn Corpus>, episode: Episode, process: &str) -> Self {
+        Self {
+            stream: format!("judgment/{process}/{}", episode.id),
+            corpus,
+            episode,
+            next: AtomicU64::new(0),
+        }
+    }
+
+    fn step(
+        &self,
+        module: Module,
+        question: &JudgmentQuestion,
+        answer: Result<&JudgmentOutcome, JudgmentError>,
+        called: Called,
+    ) -> Step {
+        let (kind, options) = match &question.primitive {
+            Primitive::Choice { options } => ("choice", serde_json::json!(options)),
+            Primitive::Score { grades } => ("score", serde_json::json!(grades)),
+            Primitive::Noul => ("yes_or_no", serde_json::Value::Null),
+            Primitive::Box { images } => ("box", images.len().into()),
+        };
+        let (outcome, said) = match answer {
+            Ok(Ok(Judgment::Refused)) => (Outcome::Blocked, serde_json::Value::Null),
+            Ok(Ok(judgment)) => (Outcome::Done, said(judgment)),
+            Ok(Err(FallbackReason::LowConfidence)) => (Outcome::Unsure, serde_json::Value::Null),
+            Ok(Err(FallbackReason::Refused)) => (Outcome::Blocked, serde_json::Value::Null),
+            Ok(Err(why)) => (Outcome::Failed, format!("{why:?}").into()),
+            Err(JudgmentError::Cancelled) => (Outcome::Cut, serde_json::Value::Null),
+            Err(why) => (Outcome::Failed, format!("{why:?}").into()),
+        };
+        let body = serde_json::json!({
+            "question": kind, "options": options, "answer": said,
+            "about": question.scope.visibility_scope, "needed": question.min_confidence,
+            "asked_model": question.scope.model_path,
+        });
+        Step {
+            address: Address {
+                stream: self.stream.clone(),
+                position: self.next.fetch_add(1, Ordering::Relaxed),
+                revision: 1,
+            },
+            module,
+            kind: StepKind::Judgment,
+            turn: None,
+            call: Some(called),
+            outcome,
+            body: Json(body.to_string()),
+            refs: vec![Reference {
+                role: "prompt".into(),
+                target: Target::Text(question.prompt.clone()),
+            }],
+            at: question.scope.reference_timestamp,
+        }
+    }
+}
+
+fn said(judgment: &Judgment) -> serde_json::Value {
+    match judgment {
+        Judgment::Choice { probabilities } | Judgment::Score { probabilities } => {
+            serde_json::json!({"probabilities": probabilities})
+        }
+        Judgment::Noul { yes } => serde_json::json!({"yes": yes}),
+        Judgment::Box {
+            image_index,
+            bounds,
+            confidence,
+        } => serde_json::json!({
+            "image": image_index, "bounds": bounds, "confidence": confidence,
+        }),
+        Judgment::Refused => serde_json::Value::Null,
+    }
+}
+
+/// The questions of one send and what it used.
+type Sent = (Vec<u64>, JudgmentUsage);
+
+/// What each send of a snapshot used.
+#[derive(Clone, Default)]
+struct Spent(Arc<Mutex<Vec<Sent>>>);
+
+impl Spent {
+    fn note(&self, receipt: &JudgmentReceipt) {
+        if let Some(usage) = &receipt.usage {
+            let mut sends = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            sends.push((receipt.question_ids.clone(), usage.clone()));
+        }
+    }
+
+    /// The connection and model of the last send that had this question. What
+    /// it does not say is the one that was asked.
+    fn called(&self, question: &JudgmentQuestion, route: &str) -> Called {
+        let sends = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut sends = sends.iter().rev();
+        let tokens = sends
+            .find(|(ids, _)| ids.contains(&question.id))
+            .map(|(_, usage)| &usage.tokens);
+        let model = tokens.and_then(|tokens| tokens.model.as_deref());
+        let via = tokens.and_then(|tokens| tokens.route.as_deref());
+        Called::new(
+            via.or(Some(route)),
+            model.or(Some(&question.scope.model_path)),
+        )
+    }
+}
+
+/// Passes every answer on as it came, and tells the witness about it.
+struct Seen<J> {
+    judge: J,
+    witness: Option<Arc<Witness>>,
+    module: Module,
+    route: String,
+    spent: Spent,
+}
+
+impl<J> Seen<J> {
+    fn tell(&self, questions: &[JudgmentQuestion], answers: &Answers) {
+        let Some(witness) = &self.witness else {
+            return;
+        };
+        let steps = questions.iter().enumerate().map(|(at, question)| {
+            let answer = match answers {
+                // One that is missing was not answered.
+                Ok(all) => all.get(at).unwrap_or(&Err(FallbackReason::Transient)),
+                Err(why) => {
+                    let called = self.spent.called(question, &self.route);
+                    return witness.step(self.module, question, Err(*why), called);
+                }
+            };
+            let called = self.spent.called(question, &self.route);
+            witness.step(self.module, question, Ok(answer), called)
+        });
+        witness.corpus.observe(Observation {
+            episode: witness.episode.clone(),
+            steps: steps.collect(),
+        });
+    }
+}
+
+impl<J: JudgmentOutlet> JudgmentOutlet for Seen<J> {
+    fn batch_cap(&self) -> Option<std::num::NonZeroUsize> {
+        self.judge.batch_cap()
+    }
+
+    fn judge<'a>(
+        &'a self,
+        request: JudgmentBatchRequest,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Answers> {
+        if self.witness.is_none() {
+            return self.judge.judge(request, cancel);
+        }
+        Box::pin(async move {
+            let answers = self.judge.judge(request.clone(), cancel).await;
+            self.tell(&request.questions, &answers);
+            answers
+        })
+    }
+
+    fn judge_while<'a>(
+        &'a self,
+        request: JudgmentBatchRequest,
+        standing: &'a SourceCheck<'a>,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Answers> {
+        if self.witness.is_none() {
+            return self.judge.judge_while(request, standing, cancel);
+        }
+        Box::pin(async move {
+            let told = request.questions.clone();
+            let answers = self.judge.judge_while(request, standing, cancel).await;
+            self.tell(&told, &answers);
+            answers
+        })
+    }
 }
 
 pub struct Route {
@@ -44,9 +239,11 @@ pub struct Route {
     report: Report,
     /// Whether the person has been told about the current outage.
     alerted: Arc<AtomicBool>,
+    witness: Option<Arc<Witness>>,
 }
 
 struct Snapshot {
+    spent: Spent,
     scope: JudgmentScope,
     health: RunHealth,
     observer: Option<Arc<dyn JudgmentObserver>>,
@@ -237,6 +434,7 @@ impl JudgmentHost for Snapshot {
     }
 
     fn record(&self, scope: &JudgmentScope, receipt: &JudgmentReceipt) {
+        self.spent.note(receipt);
         if receipt
             .outcomes
             .as_ref()
@@ -279,7 +477,15 @@ impl Route {
             outage,
             report,
             alerted: Arc::default(),
+            witness: None,
         }
+    }
+
+    /// Hand every judgment to a collection as well.
+    #[must_use]
+    pub fn witnessed(mut self, witness: Option<Arc<Witness>>) -> Self {
+        self.witness = witness;
+        self
     }
 
     pub fn key(&self) -> &SessionKey {
@@ -292,6 +498,7 @@ impl Route {
     }
 
     /// Only a run that is still healthy and sources that still stand count.
+    /// Memory asks here which of its candidates fit.
     pub fn snapshot(
         &self,
         visibility: String,
@@ -300,6 +507,28 @@ impl Route {
         deadline: At,
         sources: Vec<SourceRef>,
     ) -> (JudgmentScope, impl JudgmentOutlet + use<>) {
+        let (scope, judge, spent) = self.bare(visibility, revision, now, deadline, sources);
+        (scope, self.seen(judge, Module::Atropos, spent))
+    }
+
+    fn seen<J>(&self, judge: J, module: Module, spent: Spent) -> Seen<J> {
+        Seen {
+            judge,
+            witness: self.witness.clone(),
+            module,
+            route: self.provider.route().into(),
+            spent,
+        }
+    }
+
+    fn bare(
+        &self,
+        visibility: String,
+        revision: u64,
+        now: At,
+        deadline: At,
+        sources: Vec<SourceRef>,
+    ) -> (JudgmentScope, Detached, Spent) {
         let scope = JudgmentScope {
             owner: self.key.owner.clone(),
             visibility_scope: visibility,
@@ -308,7 +537,9 @@ impl Route {
             model_path: self.provider.model_path().into(),
             deadline,
         };
+        let spent = Spent::default();
         let host = Snapshot {
+            spent: spent.clone(),
             scope: scope.clone(),
             health: self.health.get().expect("bound before opening").clone(),
             observer: self.observer.clone(),
@@ -320,13 +551,14 @@ impl Route {
         };
         let runner = JudgmentRunner::new(Some(self.provider.clone()), Arc::new(host))
             .with_budget(self.budget.clone());
-        (scope, Detached(runner))
+        (scope, Detached(runner), spent)
     }
 }
 
 /// One question to the background model. Its metered gateway journals the
-/// charge and it never reports an outage, so there is nothing to record or stop.
+/// charge and it never reports an outage, so there is nothing to book or stop.
 struct Occasion {
+    spent: Spent,
     scope: JudgmentScope,
     seat: Arc<dyn Commit>,
     sources: Vec<SourceRef>,
@@ -341,7 +573,9 @@ impl JudgmentHost for Occasion {
         Box::pin(standing(self.seat.as_ref(), &self.sources))
     }
 
-    fn record(&self, _: &JudgmentScope, _: &JudgmentReceipt) {}
+    fn record(&self, _: &JudgmentScope, receipt: &JudgmentReceipt) {
+        self.spent.note(receipt);
+    }
 
     fn alert_and_stop(&self, _: &JudgmentScope) {}
 }
@@ -355,6 +589,7 @@ pub enum Judge {
         judge: Arc<dyn JudgmentProvider>,
         seat: Arc<dyn Commit>,
         owner: Owner,
+        witness: Option<Arc<Witness>>,
     },
 }
 
@@ -370,11 +605,17 @@ impl Judge {
         let after = |ms| At(now.0.saturating_add(ms));
         match self {
             Self::Dedicated(route) => {
-                let (scope, runner) =
-                    route.snapshot(visibility, now.0, now, after(10_000), sources);
-                (scope, Box::new(Patient(runner)))
+                let (scope, runner, spent) =
+                    route.bare(visibility, now.0, now, after(10_000), sources);
+                let judge = route.seen(Patient(runner), Module::Lachesis, spent);
+                (scope, Box::new(judge))
             }
-            Self::Model { judge, seat, owner } => {
+            Self::Model {
+                judge,
+                seat,
+                owner,
+                witness,
+            } => {
                 let scope = JudgmentScope {
                     owner: owner.clone(),
                     visibility_scope: visibility,
@@ -383,13 +624,22 @@ impl Judge {
                     model_path: judge.model_path().into(),
                     deadline: after(judge.time_limit_ms()),
                 };
+                let spent = Spent::default();
                 let host = Occasion {
+                    spent: spent.clone(),
                     scope: scope.clone(),
                     seat: seat.clone(),
                     sources,
                 };
                 let runner = JudgmentRunner::new(Some(judge.clone()), Arc::new(host));
-                (scope, Box::new(Patient(Detached(runner))))
+                let judge = Seen {
+                    judge: Patient(Detached(runner)),
+                    witness: witness.clone(),
+                    module: Module::Lachesis,
+                    route: judge.route().into(),
+                    spent,
+                };
+                (scope, Box::new(judge))
             }
         }
     }
@@ -466,6 +716,100 @@ mod tests {
         assert_eq!(answers, Ok(yes.to_vec()));
         let seen = slot.0.seen.lock().unwrap();
         assert_eq!(*seen, [vec![1, 2, 3], vec![1, 2, 3], vec![3], vec![3]]);
+    }
+
+    /// Keeps what it is told.
+    #[derive(Default)]
+    struct Told(Mutex<Vec<Observation>>);
+
+    impl Corpus for Told {
+        fn observe(&self, seen: Observation) {
+            self.0.lock().unwrap().push(seen);
+        }
+
+        fn signal(&self, _: psys_outlets::corpus::Signal) {}
+    }
+
+    /// Answers one question of each kind, or stops.
+    struct Answered(Answers);
+
+    impl JudgmentOutlet for Answered {
+        fn judge<'a>(&'a self, _: JudgmentBatchRequest, _: &'a Cancel) -> BoxFuture<'a, Answers> {
+            let answers = self.0.clone();
+            Box::pin(async { answers })
+        }
+    }
+
+    fn seen(told: &Arc<Told>, answers: Answers) -> Seen<Answered> {
+        let owner = Owner::new("desk", "person", "agent").unwrap();
+        let episode = Episode {
+            id: "session/1".into(),
+            owner,
+            module: Module::Icarus,
+            kind: psys_outlets::corpus::EpisodeKind::Conversation,
+            lineage: psys_outlets::corpus::Lineage::top(
+                "session/1",
+                psys_outlets::corpus::Origin::Person,
+            ),
+            at: At(0),
+        };
+        Seen {
+            judge: Answered(answers),
+            witness: Some(Arc::new(Witness::new(told.clone(), episode, "run-1"))),
+            module: Module::Lachesis,
+            route: "asked-route".into(),
+            spent: Spent::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn every_judgment_is_told_with_its_route_and_passed_on_unchanged() {
+        let told = Arc::new(Told::default());
+        let answers = Ok(vec![
+            Ok(Judgment::Noul { yes: 0.9 }),
+            Err(FallbackReason::LowConfidence),
+            Ok(Judgment::Refused),
+        ]);
+        let judge = seen(&told, answers.clone());
+        judge.spent.0.lock().unwrap().push((
+            vec![1],
+            JudgmentUsage {
+                tokens: psys_outlets::model::Usage {
+                    route: Some("real-route".into()),
+                    model: Some("real-model".into()),
+                    ..Default::default()
+                },
+                cost_micros: None,
+            },
+        ));
+        let cancel = Cancel::default();
+        assert_eq!(judge.judge(batch(At(9)), &cancel).await, answers);
+        assert_eq!(judge.judge(batch(At(9)), &cancel).await, answers);
+        let told = told.0.lock().unwrap();
+        let steps: Vec<_> = told.iter().flat_map(|seen| &seen.steps).collect();
+        let positions: Vec<_> = steps.iter().map(|step| step.address.position).collect();
+        assert_eq!(positions, [0, 1, 2, 3, 4, 5]);
+        let outcomes: Vec<_> = steps[..3].iter().map(|step| step.outcome).collect();
+        assert_eq!(outcomes, [Outcome::Done, Outcome::Unsure, Outcome::Blocked]);
+        let called = |at: usize| {
+            let call = steps[at].call.as_ref().unwrap();
+            (call.route().to_owned(), call.model().to_owned())
+        };
+        assert_eq!(called(0), ("real-route".into(), "real-model".into()));
+        // No send says anything about this one, so it has what was asked.
+        assert_eq!(called(1), ("asked-route".into(), "judge".into()));
+        assert!(steps.iter().all(|step| step.module == Module::Lachesis));
+    }
+
+    #[tokio::test]
+    async fn a_stopped_judgment_is_told_as_cut() {
+        let told = Arc::new(Told::default());
+        let judge = seen(&told, Err(JudgmentError::Cancelled));
+        let answers = judge.judge(batch(At(9)), &Cancel::default()).await;
+        assert_eq!(answers, Err(JudgmentError::Cancelled));
+        let told = told.0.lock().unwrap();
+        assert!(told[0].steps.iter().all(|s| s.outcome == Outcome::Cut));
+        assert_eq!(told[0].steps.len(), 3);
     }
 
     #[tokio::test(start_paused = true)]

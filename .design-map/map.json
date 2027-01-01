@@ -118,7 +118,9 @@
       "live_paths": [
         "crates/storage/",
         "crates/seat-pg/",
-        "crates/recall-pg/"
+        "crates/recall-pg/",
+        "crates/corpus/",
+        "crates/corpus-pg/"
       ],
       "ignore_paths": []
     },
@@ -4808,9 +4810,17 @@
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
+        "crates/corpus/",
+        "crates/corpus-pg/",
         "crates/outlets/",
         "crates/storage/",
-        "crates/seat-pg/"
+        "crates/contract/",
+        "crates/kit/",
+        "crates/record/",
+        "crates/runtime/",
+        "crates/model/",
+        "apps/psyche-core/",
+        "scripts/ci/"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -4821,7 +4831,9 @@
         "실행 중인 에이전트가 학습용 DB를 읽는 경로는 0건이다 (test)",
         "`feedback`을 선언하지 않은 제품도 그대로 돌아간다 (test)"
       ],
-      "issues": []
+      "issues": [
+        686
+      ]
     },
     {
       "id": "mnemosyne/original-stores",

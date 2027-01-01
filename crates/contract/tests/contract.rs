@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use psys_contract::{Conduct, Contract, Feature, Unreadable};
+use psys_contract::{Conduct, Contract, Feature, Feedback, Unreadable};
 use semver::Version;
 
 /// A folder of its own for one test, removed with the value.
@@ -100,6 +100,24 @@ fn a_product_file_alone_is_a_contract() {
     let contract = Folder::new(&[("product.yaml", PRODUCT)]).read().unwrap();
     assert!(contract.features.is_empty() && contract.agents.is_empty());
     assert_eq!((contract.world, contract.texts.every_agent), (None, None));
+}
+
+#[test]
+fn a_product_chooses_how_it_learns_what_people_think() {
+    let read = |block: &str| {
+        let product = format!("{PRODUCT}{block}");
+        Folder::new(&[("product.yaml", &product)]).read().unwrap()
+    };
+    let feedback = |signals, explicit| Feedback { signals, explicit };
+    assert_eq!(read("").feedback, feedback(true, false));
+    let rated = read("feedback: {explicit: true}\n").feedback;
+    assert_eq!(rated, feedback(true, true));
+    let quiet = read("feedback: {signals: false}\n").feedback;
+    assert_eq!(quiet, feedback(false, false));
+    let wrong = format!("{PRODUCT}feedback: {{stars: true}}\n");
+    let (files, text) = refused(&[("product.yaml", &wrong)]);
+    assert_eq!(files, ["product.yaml"]);
+    assert!(text.contains("stars"), "{text}");
 }
 
 #[test]

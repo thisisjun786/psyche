@@ -85,6 +85,7 @@ fn receipt() -> Receipt {
         cost_usd: None,
         http_status: None,
         retry_after_ms: None,
+        route: None,
     }
 }
 #[path = "support/cases.rs"]
@@ -658,6 +659,27 @@ async fn fork_keeps_affinity_and_cut_positions_without_recovery_data() {
     );
     assert!(child.read().iter().all(|l| !l.0.contains("checkpoint")));
     assert_eq!(db.history(&fork).unwrap(), db.history(&key()).unwrap());
+}
+
+#[tokio::test]
+async fn a_trace_names_the_first_home_of_every_line() {
+    let folder = Folder::new("trace");
+    let db = Sessions::at(&folder.0);
+    let session = start(&db).await;
+    let first = db.trace(&key()).unwrap();
+    assert_eq!(first.inherited, 0);
+    assert_eq!(first.items, session.items().unwrap());
+    let fork = db.fork(&key(), 11, "branch").await.unwrap();
+    let copied = db.trace(&fork).unwrap();
+    assert_eq!(copied.inherited, 11);
+    let (own, other) = (&first.items[1], &copied.items[1]);
+    assert_eq!(copied.source(other, 0), first.source(own, 0));
+    assert!(db.modified(&key()).unwrap().0 > 0);
+    let missing = SessionKey {
+        name: "missing".into(),
+        ..key()
+    };
+    assert!(db.modified(&missing).is_err() && db.trace(&missing).is_err());
 }
 
 #[tokio::test]

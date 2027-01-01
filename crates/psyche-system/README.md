@@ -22,6 +22,7 @@ psyche-system = "=0.0.1-alpha.1"
 | `clotho` | `psys-world` | **Clotho** runs the field agents live and work in: spaces that watch for change, a simulated village and a room for advice |
 | `mnemosyne` | `psys-storage` | **Mnemosyne** keeps the database schemas, backups and large files |
 | `ledger_pg` | `psys-ledger-pg` | The PostgreSQL adapter for the one ledger, its receipts and withdrawals |
+| `corpus` | `psys-corpus` | **Mnemosyne** collects what agents did and how people took it, to teach models later |
 | `themis` | `psys-method` | **Themis** selects reviewed methods and pins their versions |
 | `rhea` | `psys-model` | **Rhea** carries model calls to the provider and account the core chose |
 
@@ -32,7 +33,7 @@ The names of `0.0.1-alpha.1` still work and go away in `0.1.0`. `pieria`, `moira
 Each module is the whole package under a shorter name, so its own guide applies.
 Depend on a single `psys-*` package instead when you need only that part. Worker
 programs and the parts of memory search stay separate: `psys-tools`,
-`psys-recall-pg` and `psys-embed`.
+`psys-recall-pg` and `psys-embed`. So does `psys-corpus-pg`, the PostgreSQL store of `corpus`.
 
 ```rust
 use psyche_system::{lachesis::Definition, themis::Library};

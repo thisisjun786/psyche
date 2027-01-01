@@ -27,6 +27,10 @@ const BACKEND: [&str; 2] = [
     include_str!("../migrations/backend/002.sql"),
 ];
 
+/// What is collected to teach models later. Append only. It names no table of
+/// another schema, so an installation without it is complete.
+const CORPUS: [&str; 1] = [include_str!("../migrations/corpus/001.sql")];
+
 /// Withdraw source `$2` of seat `$1` with everything made from it. The caller
 /// holds the seat row. Returns how many sources this call withdrew.
 pub const WITHDRAW: &str = include_str!("../migrations/withdraw.sql");
@@ -48,6 +52,8 @@ pub enum Error {
     Fleet,
     #[error("the PostgreSQL backend schema is newer than this version or incomplete")]
     Backend,
+    #[error("the PostgreSQL corpus schema is newer than this version or incomplete")]
+    Corpus,
     #[error("this login does not exist, or row security cannot hold it to one store")]
     Login,
     #[error(transparent)]
@@ -193,6 +199,48 @@ pub async fn grant_backend(tx: &Transaction<'_>, store: &str, role: &str) -> Res
          GRANT SELECT, INSERT, UPDATE, DELETE ON psyche_backend.rows TO {role};
          GRANT SELECT, INSERT ON psyche_backend.links TO {role};
          GRANT SELECT, DELETE ON psyche_backend.restored TO {role}"
+    ))
+    .await?;
+    Ok(())
+}
+
+/// Bring the tables of collected training data up to this version. Concurrent
+/// callers wait for each other. Nothing changes until the caller commits.
+///
+/// # Errors
+/// [`Error::Corpus`] if a newer version made the tables.
+pub async fn install_corpus(tx: &Transaction<'_>) -> Result<(), Error> {
+    tx.batch_execute(
+        "SELECT pg_advisory_xact_lock(1886615909, 1668248176);
+         CREATE SCHEMA IF NOT EXISTS psyche_corpus;
+         CREATE TABLE IF NOT EXISTS psyche_corpus.migrations (version integer PRIMARY KEY)",
+    )
+    .await?;
+    let current = upgrade(tx, "psyche_corpus", &CORPUS).await?;
+    current.then_some(()).ok_or(Error::Corpus)
+}
+
+/// Let an existing login add to the corpus. It cannot read back what it or
+/// anybody else added, only how far a stream was recorded. Repeat it on a
+/// restored database, since a backup grants no access.
+///
+/// # Errors
+/// [`Error::Login`] for a login that does not exist or that row security cannot
+/// hold: a superuser, one with `BYPASSRLS`, and the owner of the tables.
+pub async fn grant_corpus(tx: &Transaction<'_>, role: &str) -> Result<(), Error> {
+    let sql = "SELECT pg_catalog.quote_ident(r.rolname) FROM pg_catalog.pg_roles r
+        WHERE r.rolname=$1 AND NOT r.rolsuper AND NOT r.rolbypassrls AND NOT EXISTS (
+            SELECT FROM pg_catalog.pg_class c
+            WHERE c.relnamespace='psyche_corpus'::regnamespace
+              AND pg_catalog.pg_has_role(r.oid,c.relowner,'MEMBER'))";
+    let row = tx.query_opt(sql, &[&role]).await?;
+    let role: String = row.ok_or(Error::Login)?.get(0);
+    tx.batch_execute(&format!(
+        "GRANT USAGE ON SCHEMA psyche_corpus TO {role};
+         GRANT INSERT ON psyche_corpus.scopes, psyche_corpus.blobs, psyche_corpus.episodes,
+             psyche_corpus.steps, psyche_corpus.refs, psyche_corpus.signals TO {role};
+         GRANT EXECUTE ON FUNCTION psyche_corpus.reached(text),
+             psyche_corpus.differing(bytea[],bytea[]) TO {role}"
     ))
     .await?;
     Ok(())

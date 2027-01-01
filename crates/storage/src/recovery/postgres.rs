@@ -180,7 +180,7 @@ impl Plan {
     pub(super) async fn check_inventory(&self, db: &Transaction<'_>) -> Result<()> {
         let listed = self.tables.iter().map(|t| t.name.as_str());
         let mut expected: std::collections::BTreeSet<_> = listed
-            .filter(|name| !super::BACKEND.contains(name))
+            .filter(|name| !super::BACKEND.contains(name) && !super::CORPUS.contains(name))
             .collect();
         // The host reapplies migrations and binds local logins on the target.
         // Registered product data itself must be present in the sealed plan.
@@ -193,7 +193,8 @@ impl Plan {
         // Every engine can rebuild its projection from the seat and the journal.
         // A restored lease would hand out fencing numbers for a second time, so
         // the hub starts empty and its machines join again. `registered` adds the
-        // tables of the backend parts itself when they hold anything.
+        // tables of the backend parts and of the corpus itself when they hold
+        // anything.
         for row in db
             .query(
                 "SELECT n.nspname||'.'||c.relname,
@@ -206,7 +207,8 @@ impl Plan {
                  AND d.objid=c.oid AND d.refclassid='pg_class'::regclass
                  AND d.refobjsubid>0 AND d.deptype IN ('a','i'))))
              AND n.nspname !~ '^pg_'
-             AND n.nspname NOT IN ('information_schema', 'psyche_fleet', 'psyche_backend')
+             AND n.nspname NOT IN ('information_schema', 'psyche_fleet', 'psyche_backend',
+                                   'psyche_corpus')
              AND n.nspname <> ALL($1::text[])",
                 &[&crate::schema::derived()],
             )
@@ -326,10 +328,12 @@ impl Plan {
         {
             crate::schema::install_backend(tx)
                 .await
-                .map_err(|error| match error {
-                    crate::schema::Error::Database(error) => error.into(),
-                    error => Error::Mismatch(error.to_string()),
-                })?;
+                .map_err(not_installed)?;
+        }
+        if archives_corpus(manifest) {
+            crate::schema::install_corpus(tx)
+                .await
+                .map_err(not_installed)?;
         }
         self.registered(tx, "ACCESS EXCLUSIVE", Some(manifest))
             .await
@@ -389,6 +393,22 @@ impl Plan {
             ))
             .await?;
             plan.tables.extend(super::BACKEND.map(|name| Table {
+                name: name.to_owned(),
+                role: None,
+                registered: false,
+            }));
+        }
+        let populated = has_corpus_rows(tx).await?;
+        if manifest.is_some() && populated {
+            return Err(Error::Occupied);
+        }
+        if populated || manifest.is_some_and(archives_corpus) {
+            tx.batch_execute(&format!(
+                "LOCK TABLE {} IN {mode} MODE NOWAIT",
+                super::CORPUS.join(",")
+            ))
+            .await?;
+            plan.tables.extend(super::CORPUS.map(|name| Table {
                 name: name.to_owned(),
                 role: None,
                 registered: false,
@@ -624,6 +644,33 @@ async fn has_backend_rows(tx: &Transaction<'_>) -> Result<bool> {
     let found = tx.query_one(sql, &[]).await?.get(0);
     see_every_store(tx, false).await?;
     Ok(found)
+}
+
+fn not_installed(error: crate::schema::Error) -> Error {
+    match error {
+        crate::schema::Error::Database(error) => error.into(),
+        error => Error::Mismatch(error.to_string()),
+    }
+}
+
+fn archives_corpus(manifest: &super::archive::Manifest) -> bool {
+    let mut names = manifest.tables.iter().map(|table| table.name.as_str());
+    names.any(|name| super::CORPUS.contains(&name))
+}
+
+pub(super) async fn has_corpus_tables(tx: &Transaction<'_>) -> Result<bool> {
+    let sql = "SELECT to_regclass('psyche_corpus.datasets') IS NOT NULL";
+    Ok(tx.query_one(sql, &[]).await?.get(0))
+}
+
+// A signal can arrive before its episode, and a dataset can outlive it.
+async fn has_corpus_rows(tx: &Transaction<'_>) -> Result<bool> {
+    if !has_corpus_tables(tx).await? {
+        return Ok(false);
+    }
+    let rows = super::CORPUS.map(|table| format!("EXISTS (SELECT FROM {table})"));
+    let sql = format!("SELECT {}", rows.join(" OR "));
+    Ok(tx.query_one(&*sql, &[]).await?.get(0))
 }
 
 // A link names a source that the seat knows, and no record outlives its source.

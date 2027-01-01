@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The contracts between Icarus and what is plugged into it. Shapes only: nothing here does input or output.
 #![forbid(unsafe_code)]
+pub use corpus::Corpus;
 pub use embed::{Embed, Embedding, PortError, Space, Use};
 pub use psys_types::{At, Cancel, Json, Owner};
 pub use relevance::{Focus, Relevance, RelevanceRequest};
@@ -19,6 +20,7 @@ pub mod commit;
 #[cfg(feature = "projections")]
 pub mod conduct;
 pub mod contract;
+pub mod corpus;
 pub mod delayed;
 pub mod delivery;
 pub mod driver_seat_test;

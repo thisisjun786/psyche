@@ -170,6 +170,11 @@ Look for open decisions that have waited too long:
                                Warns after 183 days about decisions of this folder.
                                Changes nothing. A warning still exits 0
 
+Rate the last answer of a conversation, if PostgreSQL keeps its records:
+  psyche feedback good|bad [WORDS] [--session ID] [--sessions DIR]
+                               The latest conversation unless --session names one.
+                               Rating it again replaces the earlier rating
+
 Run only:
   --wait-engines               Wait for the selected engines before exiting
   --jsonl                      Stream events instead of printing the answer text
@@ -342,11 +347,11 @@ fn session_name(s: String) -> Result<String, &'static str> {
     Ok(s)
 }
 
-const COMMANDS: [&str; 30] = [
+const COMMANDS: [&str; 31] = [
     "chat", "run", "rpc", "t3", "telegram", "sessions", "resume", "fork", "cache", "login",
     "logout", "accounts", "key", "hub", "models", "start", "stop", "status", "migrate", "backup",
     "verify", "restore", "update", "rollback", "world", "advise", "doctor", "fleet", "worker",
-    "space",
+    "space", "feedback",
 ];
 
 /// The help for a command line that asks for it. A person asks before anything

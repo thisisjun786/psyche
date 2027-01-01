@@ -38,10 +38,7 @@ impl Route {
     }
 
     pub fn name(&self) -> &'static str {
-        match self.service() {
-            Some(service) => service.name(),
-            None => self.provider().map_or(GATEWAY, Provider::name),
-        }
+        self.endpoint().map_or(GATEWAY, Endpoint::name)
     }
 
     pub fn service(&self) -> Option<&Service> {

@@ -57,10 +57,19 @@ impl Endpoint {
         }
     }
 
+    /// What receipts and the journal call this connection.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Http(_) => crate::protocol::GATEWAY,
+            Self::Subscription(subscription) => subscription.provider.name(),
+            Self::Service(service) => service.name(),
+        }
+    }
+
     /// Opening sends nothing and starts no process.
     pub fn open(&self, affinity: &str) -> Result<Gateway, ModelError> {
         let clock = Arc::new(crate::live::Wall);
-        match self {
+        let gateway = match self {
             Self::Http(connection) => {
                 Gateway::open_connection(connection, affinity.into(), clock, |_| {})
             }
@@ -68,7 +77,8 @@ impl Endpoint {
                 Gateway::open_subscription(subscription, affinity.into(), clock, |_| {})
             }
             Self::Service(service) => service.open(affinity),
-        }
+        };
+        Ok(gateway?.named(self.name()))
     }
 
     /// The address and key. A subscription is configured with neither.

@@ -163,6 +163,8 @@ pub(crate) struct Selected {
     /// Only a folder bound to PostgreSQL has a durable recall index.
     pub index: Option<RecallIndex>,
     pub views: Views,
+    /// Where to collect, unless the owner turned that off.
+    pub corpus: Option<crate::corpus::Place>,
 }
 
 pub(crate) async fn select_for_chat(
@@ -187,6 +189,7 @@ pub(crate) async fn select_for_chat(
                 .ok_or_else(|| Failure::new(Exit::Config, INVALID))
         })
         .transpose()?;
+    let collects = crate::live::switch_or(crate::corpus::SETTING, true)?;
     let ledger = recovery(config.is_some())?;
     fs::DirBuilder::new()
         .recursive(true)
@@ -233,6 +236,7 @@ pub(crate) async fn select_for_chat(
             policy: None,
             index: None,
             views: Views::memory(),
+            corpus: None,
         });
     };
     // The address of the managed server is no secret, only a private folder.
@@ -286,6 +290,10 @@ pub(crate) async fn select_for_chat(
     // others from it.
     gate.unlock().map_err(unavailable)?;
     let views = Views::postgres(&config, seat.product_seat_id());
+    let corpus = collects.then(|| crate::corpus::Place {
+        config: config.clone(),
+        seat: journal.id.clone(),
+    });
     let index = RecallIndex::new(config, journal.id.clone(), seat.product_seat_id(), gate)?;
     // An enrolled seat refuses withdrawal without a log, including when
     // both host settings were omitted. The seat checks enrollment under lock.
@@ -302,6 +310,7 @@ pub(crate) async fn select_for_chat(
         policy,
         index: Some(index),
         views,
+        corpus,
     })
 }
 

@@ -36,6 +36,8 @@ pub struct Contract {
     /// External tool servers by name. The core starts or contacts them, and its
     /// own approval still decides about each call.
     pub mcp_servers: BTreeMap<String, ToolServer>,
+    /// How the product learns what people think of its work.
+    pub feedback: Feedback,
     /// Sorted by id.
     pub agents: Vec<AgentEntry>,
     pub world: Option<Setting>,
@@ -52,6 +54,27 @@ pub enum Feature {
     World,
     /// Agents can call their tools from a short program.
     CodeMode,
+}
+
+/// What is kept about how people take the work. A product that says nothing keeps
+/// what shows by itself and asks nobody.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Feedback {
+    /// What shows while people work, such as an approval, a correction or a
+    /// check that passed.
+    pub signals: bool,
+    /// A person can call an answer good or bad and say why in a few words.
+    pub explicit: bool,
+}
+
+impl Default for Feedback {
+    fn default() -> Self {
+        Self {
+            signals: true,
+            explicit: false,
+        }
+    }
 }
 
 /// A server that offers tools over the Model Context Protocol. It has either a

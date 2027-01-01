@@ -43,6 +43,25 @@ pub struct SessionInfo {
     pub damaged: bool,
 }
 
+/// A journal as it stands, for a reader that follows it line by line and needs
+/// no words. Withdrawn lines are in it like any other.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trace {
+    pub items: Vec<Item>,
+    /// Lines up to here were copied from another conversation by a fork.
+    pub inherited: u64,
+    key: SessionKey,
+    origins: Vec<(u64, String)>,
+}
+
+impl Trace {
+    /// The source of one part of an item, as every other reader names it.
+    #[must_use]
+    pub fn source(&self, item: &Item, part: usize) -> SourceRef {
+        crate::past::source_of(&self.key, &self.origins, item.seq, part, item.revision)
+    }
+}
+
 // One prefix byte, two hex digits per byte, and a full u64 recovery suffix.
 const MAX_NAME: usize = (255 - "s.jsonl.torn.".len() - 20) / 2;
 
@@ -173,6 +192,29 @@ impl Sessions {
         }
         Ok(journal)
     }
+    /// # Errors
+    /// If the journal is missing or damaged.
+    pub fn trace(&self, key: &SessionKey) -> Result<Trace, StoreError> {
+        let journal = self.journal(key)?;
+        Ok(Trace {
+            inherited: journal.origins.last().map_or(0, |(end, _)| *end),
+            items: journal.items,
+            key: key.clone(),
+            origins: journal.origins,
+        })
+    }
+
+    /// When something was last written to this journal. It reads no line.
+    ///
+    /// # Errors
+    /// If the journal is missing.
+    pub fn modified(&self, key: &SessionKey) -> io::Result<At> {
+        let time = fs::metadata(self.path(key))?.modified()?;
+        let since = time.duration_since(std::time::UNIX_EPOCH);
+        let ms = since.unwrap_or_default().as_millis();
+        Ok(At(u64::try_from(ms).unwrap_or(u64::MAX)))
+    }
+
     fn items(&self, key: &SessionKey) -> Result<Vec<Item>, StoreError> {
         Ok(self.journal(key)?.items)
     }

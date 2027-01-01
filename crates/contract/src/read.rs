@@ -11,7 +11,9 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_norway::Value;
 
-use super::{AgentEntry, Conduct, Contract, FORMAT, Feature, Methods, Setting, Texts, ToolServer};
+use super::{
+    AgentEntry, Conduct, Contract, FORMAT, Feature, Feedback, Methods, Setting, Texts, ToolServer,
+};
 
 const DUTIES: [&str; 5] = ["define", "provide", "permit", "commit", "stop"];
 const PRODUCT: &str = "product.yaml";
@@ -61,6 +63,8 @@ struct Product {
     schemas: BTreeMap<String, Vec<String>>,
     #[serde(default, deserialize_with = "read_names")]
     mcp_servers: BTreeMap<String, ToolServer>,
+    #[serde(default)]
+    feedback: Feedback,
 }
 
 // YAML mappings reject duplicate keys and preserve scalar types before conversion.
@@ -155,6 +159,7 @@ impl Reader<'_> {
             core: product.core,
             schemas: product.schemas,
             mcp_servers: product.mcp_servers,
+            feedback: product.feedback,
             agents,
             world,
             texts,

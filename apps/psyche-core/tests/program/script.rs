@@ -246,6 +246,7 @@ impl Journal {
             },
             &current,
             Usage {
+                route: None,
                 model: Some("served".into()),
                 account: Some("test".into()),
                 input: Some(64),

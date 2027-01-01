@@ -11,7 +11,7 @@ when the product reads the folder again. The host applies those changes.
 
 | File | Contents |
 | --- | --- |
-| `product.yaml` | `format` (`unstable-1`), `name`, `made_for` and optional `features` (`feelings`, `world`, `code_mode`), `schemas`, [`mcp_servers`](#external-tool-servers) and [`core`](#declare-a-core) |
+| `product.yaml` | `format` (`unstable-1`), `name`, `made_for` and optional `features` (`feelings`, `world`, `code_mode`), `schemas`, [`feedback`](#learn-what-people-think), [`mcp_servers`](#external-tool-servers) and [`core`](#declare-a-core) |
 | `agents/<id>.yaml` | One `AgentEntry` with optional `name`, `specialty`, `voice`, `personality`, `preferences`, `conduct`, `model`, `effort`, `timezone`, `color`, `domains`, `kits` and the procedure fields below |
 | `world.yaml` | A `Setting` with `setting` and optional `places`. Psyche Core shows it only while the `world` feature is on and Clotho is selected |
 | [texts/every-agent.md](example/texts/every-agent.md) | Instructions for every agent of the product |
@@ -146,6 +146,22 @@ stable across upgrades. Core checks the full history even when the declaration
 is empty and creates the tables on `psyche migrate`,
 `psyche start` and restore. Storage
 validates the SQL and adds the `seat bigint` and `source text` columns.
+
+## Learn what people think
+
+```yaml
+feedback:
+  signals: true
+  explicit: true
+```
+
+- **`signals`** keeps what shows while people work, such as an approval, a correction or a
+  check that passed. It is on unless you turn it off.
+- **`explicit`** lets a person call an answer good or bad and say why in a few words. It is
+  off unless you turn it on.
+
+Leave the block out and the product runs as before. Both go to the
+[training collection](../corpus/README.md), which no running agent reads.
 
 ## External tool servers
 

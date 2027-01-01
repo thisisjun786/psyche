@@ -36,6 +36,22 @@ const MEMORIES: &str = "psyche_seat.memories";
 /// Schedules, deliveries and approvals, then the sources that they came from.
 /// An installation has them only if a product keeps them in PostgreSQL.
 const BACKEND: [&str; 2] = ["psyche_backend.rows", "psyche_backend.links"];
+/// What is collected to teach models later, in the order of its references. An
+/// installation has them only if it collects.
+const CORPUS: [&str; 7] = [
+    "psyche_corpus.scopes",
+    "psyche_corpus.blobs",
+    "psyche_corpus.episodes",
+    "psyche_corpus.steps",
+    "psyche_corpus.refs",
+    "psyche_corpus.signals",
+    "psyche_corpus.datasets",
+];
+
+/// Tables that an archive names only if they hold something.
+fn optional(name: &str) -> bool {
+    name == MEMORIES || BACKEND.contains(&name) || CORPUS.contains(&name)
+}
 
 type Result<T> = std::result::Result<T, Error>;
 

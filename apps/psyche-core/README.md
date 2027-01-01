@@ -504,6 +504,27 @@ or tool result. Local socket authentication without a password avoids that.
 Keep `engines.postgres` with the sessions folder when moving or restoring
 it. A copied folder shares the same memory. Use only one copy.
 
+#### Collecting for training
+
+With PostgreSQL, Psyche also collects what the agent and its engines did and how you
+took it, in the schema `psyche_corpus` of the same database. It is there to train a model
+later. It sends no extra model request, an answer never waits for it, and no running
+agent reads it. Your words stay in the journal and the collection points to them. Only
+the prompts of background judgments are copied, because no journal has them.
+
+- `PSYCHE_CORPUS=off` stops it. What was collected stays.
+- `psyche feedback good` or `psyche feedback bad too long` rates the last answer, with
+  `--session ID` for another conversation. A later rating replaces the earlier one. A
+  product loaded through `PSYCHE_PRODUCT` allows it with
+  [`feedback`](../../crates/contract/README.md#learn-what-people-think).
+- `psyche doctor` says so if the collection takes nothing or falls behind. The next
+  conversation brings it up to date.
+- With the file seat nothing is collected.
+
+The collection uses the login of the database, which owns its tables. What keeps an agent
+out is that Psyche has no code path that reads it. To separate the login as well, see
+[the package](../../crates/corpus-pg/README.md#write).
+
 ### Model settings
 
 A worker computer without keys can use the accounts of another one. Run

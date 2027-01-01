@@ -20,6 +20,8 @@ exceptions = [
     { crate = "psys-behavior", allow = ["AGPL-3.0-only"] },
     { crate = "psys-cognition", allow = ["AGPL-3.0-only"] },
     { crate = "psys-contract", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-corpus", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-corpus-pg", allow = ["AGPL-3.0-only"] },
     { crate = "psys-embed", allow = ["AGPL-3.0-only"] },
     { crate = "psys-fleet", allow = ["AGPL-3.0-only"] },
     { crate = "psys-kit", allow = ["AGPL-3.0-only"] },

@@ -169,6 +169,7 @@ pub(crate) struct Product {
     setting: Option<Setting>,
     /// External tool servers the product declares.
     pub mcp_servers: std::collections::BTreeMap<String, psys_contract::ToolServer>,
+    feedback: psys_contract::Feedback,
 }
 
 /// Where the agent starts, for the instructions that stay fixed. What it learns about itself
@@ -362,6 +363,7 @@ impl Product {
             rules: contract.texts.every_agent.unwrap_or_default(),
             setting: contract.world,
             mcp_servers: contract.mcp_servers,
+            feedback: contract.feedback,
         };
         // Offline commands and work records share the same owner. Validate
         // the selection even when no session plug will be installed.
@@ -409,6 +411,15 @@ impl Product {
                 "You are {}, a {} agent.",
                 agent.name, agent.product
             ))
+    }
+
+    /// How people rate the work. Anybody can rate the presets in the binary. Any
+    /// other product asks for it in its contract.
+    pub fn feedback(&self) -> psys_contract::Feedback {
+        psys_contract::Feedback {
+            explicit: self.bundled || self.feedback.explicit,
+            ..self.feedback
+        }
     }
 
     /// Which parts of Lachesis are on besides the rules. The product declares

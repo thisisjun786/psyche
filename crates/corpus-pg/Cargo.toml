@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "psys-corpus-pg"
+description = "PostgreSQL store for collected agent trajectories, with exports for training"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["postgres", "agent", "training", "dataset", "trajectory"]
+categories = ["artificial-intelligence", "database"]
+publish = true
+
+[dependencies]
+psys-corpus.workspace = true
+psys-outlets.workspace = true
+psys-storage.workspace = true
+psys-types.workspace = true
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+tokio-postgres = { version = "0.7.18", features = ["with-serde_json-1"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

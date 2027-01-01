@@ -1,0 +1,402 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Needs a disposable PostgreSQL 18 in `PSYCHE_RECOVERY_TEST_URL`.
+use psys_corpus::{
+    Batch, Fault, Store,
+    export::{Criteria, Found, Originals, Reason},
+};
+use psys_corpus_pg::{Archive, PgCorpus};
+use psys_outlets::{At, BoxFuture, Owner, corpus::*, outlets::SourceRef};
+use psys_types::Json;
+use std::{
+    collections::HashMap,
+    sync::atomic::{AtomicU32, Ordering},
+    time::SystemTime,
+};
+use tokio_postgres::{Client, Config, NoTls};
+
+static NEXT: AtomicU32 = AtomicU32::new(0);
+
+async fn connect(config: &Config) -> Client {
+    let (client, driver) = config.connect(NoTls).await.unwrap();
+    tokio::spawn(driver);
+    client
+}
+
+/// Runs in a database of its own, with a login of the same name that owns nothing.
+async fn database<F: Future<Output = ()> + Send + 'static>(test: impl FnOnce(Config, String) -> F) {
+    let url = std::env::var("PSYCHE_RECOVERY_TEST_URL").expect("disposable PostgreSQL 18");
+    let mut config: Config = url.parse().unwrap();
+    let admin = connect(&config).await;
+    let stamp = SystemTime::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+    let name = format!("corpus_{stamp}_{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    for sql in [
+        format!("CREATE DATABASE {name}"),
+        format!("CREATE ROLE {name} LOGIN"),
+    ] {
+        admin.batch_execute(&sql).await.unwrap();
+    }
+    config.dbname(&name);
+    let result = tokio::spawn(test(config, name.clone())).await;
+    for sql in [
+        format!("DROP DATABASE {name} WITH (FORCE)"),
+        format!("DROP ROLE {name}"),
+    ] {
+        admin.batch_execute(&sql).await.unwrap();
+    }
+    result.unwrap();
+}
+
+fn owner(person: &str) -> Owner {
+    Owner::new("desk", person, "agent").unwrap()
+}
+
+fn step(episode: &str, position: u64, kind: StepKind, route: Option<&str>) -> Step {
+    let line = SourceRef {
+        id: format!("line/{episode}/{position}/0"),
+        revision: 1,
+    };
+    Step {
+        address: Address {
+            stream: episode.into(),
+            position,
+            revision: 1,
+        },
+        module: Module::Icarus,
+        kind,
+        turn: Some(position / 10),
+        call: route.map(|route| Called::new(Some(route), Some("some-model"))),
+        outcome: Outcome::Done,
+        body: Json(r#"{"chars":3}"#.into()),
+        refs: vec![Reference {
+            role: "words".into(),
+            target: Target::Original(Original::Session, line),
+        }],
+        at: At(1_000 + position),
+    }
+}
+
+fn seen(id: &str, person: &str, lineage: Lineage, steps: Vec<Step>) -> Observation {
+    Observation {
+        episode: Episode {
+            id: id.into(),
+            owner: owner(person),
+            module: Module::Icarus,
+            kind: EpisodeKind::Conversation,
+            lineage,
+            at: At(1_000),
+        },
+        steps,
+    }
+}
+
+fn talk(id: &str, route: &str) -> Observation {
+    let steps = vec![
+        step(id, 1, StepKind::Words, None),
+        step(id, 2, StepKind::Model, Some(route)),
+        step(id, 3, StepKind::Answer, None),
+    ];
+    seen(id, "person", Lineage::top(id, Origin::Person), steps)
+}
+
+fn batch(observations: Vec<Observation>) -> Batch {
+    Batch {
+        observations,
+        signals: Vec::new(),
+    }
+}
+
+/// Every address has words, apart from what is said here.
+#[derive(Default)]
+struct Shelf(HashMap<String, Found>);
+
+impl Originals for Shelf {
+    fn find<'a>(&'a self, _: Original, source: &'a SourceRef) -> BoxFuture<'a, Found> {
+        let other = || Found::Text(format!("words at {}", source.id));
+        let found = self.0.get(&source.id).cloned().unwrap_or_else(other);
+        Box::pin(async { found })
+    }
+}
+
+async fn count(db: &Client, table: &str) -> i64 {
+    let sql = format!("SELECT count(*) FROM psyche_corpus.{table}");
+    db.query_one(&*sql, &[]).await.unwrap().get(0)
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn the_same_step_goes_in_once_and_a_changed_one_is_noticed() {
+    database(|config, _| async move {
+        let corpus = PgCorpus::new(config.clone());
+        let mut first = talk("a", "codex");
+        first.steps[0].refs.push(Reference {
+            role: "prompt".into(),
+            target: Target::Text("long \0 text".into()),
+        });
+        let mut again = first.clone();
+        again.steps[2].body = Json(r#"{"chars":4, "nul":"\u0000"}"#.into());
+        let kept = corpus.keep(&batch(vec![first.clone()])).await.unwrap();
+        assert_eq!((kept.added, kept.known, kept.differs), (3, 0, 0));
+        let kept = corpus
+            .keep(&batch(vec![first.clone(), again]))
+            .await
+            .unwrap();
+        assert_eq!((kept.added, kept.known, kept.differs), (0, 6, 1));
+        assert_eq!(corpus.reached("a").await.unwrap().unwrap().position, 3);
+        assert_eq!(corpus.reached("b").await.unwrap(), None);
+        // The text of a second step is there already.
+        let mut other = talk("b", "codex");
+        other.steps[0].refs.clone_from(&first.steps[0].refs);
+        corpus.keep(&batch(vec![other])).await.unwrap();
+        let db = connect(&config).await;
+        assert_eq!(count(&db, "blobs").await, 1);
+        let mut archive = Archive::open(&config).await.unwrap();
+        let export = archive
+            .export(&Criteria::default(), &Shelf::default())
+            .await;
+        let words = &export.unwrap().examples[0].steps[0].words;
+        assert_eq!(words[1].as_deref(), Some("long \0 text"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn a_row_that_can_never_go_in_says_so() {
+    database(|config, _| async move {
+        let corpus = PgCorpus::new(config.clone());
+        // The port asks for a route, and so does the table.
+        let bad = step("a", 1, StepKind::Model, None);
+        let bad = seen("a", "person", Lineage::top("a", Origin::Person), vec![bad]);
+        let refused = corpus.keep(&batch(vec![bad])).await;
+        assert!(matches!(refused, Err(Fault::Refused(_))), "{refused:?}");
+        corpus.keep(&batch(vec![talk("a", "codex")])).await.unwrap();
+        let mut nowhere = config;
+        nowhere.dbname("no_such_database");
+        let gone = PgCorpus::new(nowhere).reached("a").await;
+        assert!(matches!(gone, Err(Fault::Unavailable(_))), "{gone:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn a_login_of_an_agent_adds_and_reads_nothing() {
+    database(|config, name| async move {
+        let mut archive = Archive::open(&config).await.unwrap();
+        let mut own = config.clone();
+        own.user(&name);
+        let agent = connect(&own).await;
+        let tables = [
+            "scopes",
+            "blobs",
+            "episodes",
+            "steps",
+            "refs",
+            "signals",
+            "datasets",
+            "migrations",
+        ];
+        let blind = async |when: &str| {
+            for table in tables {
+                let sql = format!("SELECT * FROM psyche_corpus.{table}");
+                let read = agent.query(&*sql, &[]).await;
+                assert!(read.is_err(), "{table} can be read {when}");
+            }
+        };
+        blind("before the grant").await;
+        archive.grant(&name).await.unwrap();
+        let corpus = PgCorpus::granted(own);
+        let mut told = batch(vec![talk("a", "codex")]);
+        told.signals
+            .push(Signal::feedback("a", None, true, None, At(5)));
+        told.observations[0].steps[0].refs.push(Reference {
+            role: "prompt".into(),
+            target: Target::Text("text".into()),
+        });
+        assert_eq!(corpus.keep(&told).await.unwrap().added, 4);
+        assert_eq!(corpus.keep(&told).await.unwrap().known, 4);
+        assert_eq!(corpus.reached("a").await.unwrap().unwrap().position, 3);
+        blind("after the grant").await;
+        for sql in [
+            "UPDATE psyche_corpus.signals SET good=false",
+            "DELETE FROM psyche_corpus.steps",
+            "INSERT INTO psyche_corpus.scopes VALUES ('\\x00','a','b','c') RETURNING *",
+        ] {
+            assert!(agent.batch_execute(sql).await.is_err(), "{sql}");
+        }
+        // Row security holds nobody who is above it.
+        let above = config.get_user().unwrap();
+        assert!(archive.grant(above).await.is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn one_collection_gives_each_set_of_criteria_its_own_result() {
+    database(|config, _| async move {
+        let corpus = PgCorpus::new(config.clone());
+        let mut mixed = talk("b", "codex");
+        mixed
+            .steps
+            .push(step("b", 11, StepKind::Model, Some("stencil")));
+        mixed.steps.push(step("b", 12, StepKind::Answer, None));
+        let all = batch(vec![talk("a", "stencil"), mixed]);
+        corpus.keep(&all).await.unwrap();
+        let mut archive = Archive::open(&config).await.unwrap();
+        let originals = Shelf::default();
+        let every = Criteria::default();
+        let only = Criteria {
+            routes: Some(["codex".to_owned()].into()),
+            ..Criteria::default()
+        };
+        let whole = archive.export(&every, &originals).await.unwrap();
+        let part = archive.export(&only, &originals).await.unwrap();
+        assert_eq!((whole.examples.len(), whole.steps()), (2, 8));
+        // The whole turn stays out if the route of its call is not allowed.
+        assert_eq!((part.examples.len(), part.steps()), (1, 3));
+        assert_eq!(part.left_out[&Reason::Route], 5);
+        assert_eq!(archive.export(&every, &originals).await.unwrap(), whole);
+        let first = archive.freeze("set", &every, &whole).await.unwrap();
+        let second = archive.freeze("set", &only, &part).await.unwrap();
+        assert_eq!((first.version, second.version), (1, 2));
+        assert_ne!(first.fingerprint, second.fingerprint);
+        let db = connect(&config).await;
+        assert_eq!(count(&db, "steps").await, 8);
+        let mut lines = Vec::new();
+        part.write(&mut lines).unwrap();
+        let line: serde_json::Value = serde_json::from_slice(&lines).unwrap();
+        assert_eq!(line["steps"][1]["route"], "codex");
+        assert_eq!(line["steps"][0]["refs"][0]["words"], "words at line/b/1/0");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn a_deleted_original_leaves_the_record_and_an_empty_address() {
+    database(|config, _| async move {
+        let corpus = PgCorpus::new(config.clone());
+        corpus.keep(&batch(vec![talk("a", "codex")])).await.unwrap();
+        let mut archive = Archive::open(&config).await.unwrap();
+        let originals = Shelf(HashMap::from([
+            ("line/a/1/0".to_owned(), Found::Gone),
+            ("line/a/3/0".to_owned(), Found::Changed),
+        ]));
+        let export = archive.export(&Criteria::default(), &originals).await;
+        let export = export.unwrap();
+        assert_eq!(export.steps(), 1);
+        assert_eq!(export.left_out[&Reason::Gone], 1);
+        assert_eq!(export.left_out[&Reason::Changed], 1);
+        let db = connect(&config).await;
+        assert_eq!(count(&db, "steps").await, 3);
+        assert_eq!(count(&db, "refs").await, 3);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn a_replay_links_to_the_work_of_a_person_and_stays_apart_from_it() {
+    database(|config, _| async move {
+        let corpus = PgCorpus::new(config.clone());
+        let first = talk("a", "codex");
+        let mut again = talk("b", "codex");
+        again.episode.lineage = first.episode.lineage.replayed("a");
+        let mut child = talk("c", "codex");
+        child.episode.lineage = Lineage {
+            origin: Origin::Agent,
+            ..first.episode.lineage.clone()
+        };
+        let apart = talk("d", "codex");
+        corpus
+            .keep(&batch(vec![first, again, child, apart]))
+            .await
+            .unwrap();
+        let mut archive = Archive::open(&config).await.unwrap();
+        let originals = Shelf::default();
+        let ids = |export: &psys_corpus::export::Export| -> Vec<_> {
+            let examples = export.examples.iter();
+            examples.map(|one| one.episode.id.clone()).collect()
+        };
+        let people = archive.export(&Criteria::default(), &originals).await;
+        assert_eq!(ids(&people.unwrap()), ["a", "c", "d"]);
+        let replays = Criteria {
+            origins: [Origin::Replay].into(),
+            generation: 1,
+            ..Criteria::default()
+        };
+        let replays = archive.export(&replays, &originals).await.unwrap();
+        assert_eq!(ids(&replays), ["b"]);
+        let lineage = &replays.examples[0].episode.lineage;
+        assert_eq!(lineage.replay_of.as_deref(), Some("a"));
+        // The whole lineage goes at once, and nothing else does.
+        let gone = archive.forget_root("a").await.unwrap();
+        assert_eq!((gone.episodes, gone.steps), (3, 9));
+        let left = archive.export(&Criteria::default(), &originals).await;
+        assert_eq!(ids(&left.unwrap()), ["d"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn deleting_one_person_leaves_the_others_and_their_texts() {
+    database(|config, _| async move {
+        let corpus = PgCorpus::new(config.clone());
+        let text = |text: &str| Reference {
+            role: "prompt".into(),
+            target: Target::Text(text.into()),
+        };
+        let mut mine = talk("a", "codex");
+        mine.steps[0].refs.extend([text("shared"), text("mine")]);
+        let mut yours = talk("b", "codex");
+        yours.episode.owner = owner("other");
+        yours.steps[0].refs.push(text("shared"));
+        let mut both = batch(vec![mine, yours]);
+        both.signals = ["a", "b"]
+            .map(|id| Signal::feedback(id, None, true, None, At(1)))
+            .into();
+        corpus.keep(&both).await.unwrap();
+        let mut archive = Archive::open(&config).await.unwrap();
+        let gone = archive.forget_owner(&owner("person")).await.unwrap();
+        assert_eq!((gone.episodes, gone.steps, gone.signals), (1, 3, 1));
+        let db = connect(&config).await;
+        for (table, left) in [
+            ("scopes", 1),
+            ("episodes", 1),
+            ("steps", 3),
+            ("refs", 4),
+            ("blobs", 1),
+            ("signals", 1),
+        ] {
+            assert_eq!(count(&db, table).await, left, "{table}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn the_last_rating_counts_and_one_can_come_before_its_episode() {
+    database(|config, _| async move {
+        let corpus = PgCorpus::new(config.clone());
+        let about = talk("a", "codex").steps[2].address.clone();
+        let rate =
+            |good, reason, at| Signal::feedback("a", Some(about.clone()), good, reason, At(at));
+        let early = Batch {
+            signals: vec![rate(true, None, 1), rate(false, Some("too long"), 2)],
+            ..Batch::default()
+        };
+        corpus.keep(&early).await.unwrap();
+        corpus.keep(&batch(vec![talk("a", "codex")])).await.unwrap();
+        let mut archive = Archive::open(&config).await.unwrap();
+        let export = archive
+            .export(&Criteria::default(), &Shelf::default())
+            .await;
+        let example = export.unwrap().examples.remove(0);
+        assert_eq!(example.signals, [rate(false, Some("too long"), 2)]);
+        assert_eq!(example.json()["signals"][0]["step"], 2);
+    })
+    .await;
+}

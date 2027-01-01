@@ -1,0 +1,580 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Collects what happened in this folder to teach models later, and takes the
+//! ratings of a person. It follows the journals, the ledger and the receipts,
+//! so it asks no model anything and a conversation never waits for it.
+use crate::{
+    cli::Exit,
+    config,
+    live::Wall,
+    pieria::Product,
+    program::{Backend as _, Failure},
+    seat,
+};
+use psys_corpus::{
+    Batch, Collector, Fault, Store, Worker,
+    journal::{Session, episode_id},
+    seat as ledger,
+};
+use psys_corpus_pg::PgCorpus;
+use psys_model::Clock as _;
+use psys_outlets::{
+    Cancel, Owner,
+    commit::RecordReader,
+    corpus::{Address, Lineage, Origin, Signal},
+};
+use psys_runtime::drive::receipts::FileReceipts;
+use psys_session_journal::{Sessions, Trace};
+use psys_types::{At, Entry, SessionKey};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    io::Write,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{sync::watch, time};
+use tokio_postgres::Config;
+
+pub(crate) const SETTING: &str = "PSYCHE_CORPUS";
+const EVERY: Duration = Duration::from_secs(60);
+const LAST: Duration = Duration::from_secs(2);
+/// Steps in one transaction, so that a long history never holds one for long.
+const PAGE: usize = 128;
+/// How deep a task can stand below its conversation before its root is its own.
+const DEPTH: usize = 16;
+
+/// Where a folder that is bound to PostgreSQL collects.
+#[derive(Clone)]
+pub(crate) struct Place {
+    pub config: Config,
+    /// The ledger of the folder.
+    pub seat: String,
+}
+
+/// The engines that write to the ledger here, each with the owner it writes for.
+pub(crate) type Streams = BTreeSet<(String, [String; 3])>;
+
+pub(crate) fn stream(engine: &str, owner: &Owner) -> (String, [String; 3]) {
+    let parts = [owner.product(), owner.person(), owner.agent()];
+    (engine.into(), parts.map(str::to_owned))
+}
+
+/// Everything that one session needs to collect.
+pub(crate) struct Collection {
+    pub collector: Collector,
+    worker: Worker,
+    store: Arc<PgCorpus>,
+    place: Place,
+}
+
+impl Collection {
+    pub fn new(place: Place) -> Self {
+        let (collector, worker) = Collector::new();
+        Self {
+            collector,
+            worker,
+            store: Arc::new(PgCorpus::new(place.config.clone())),
+            place,
+        }
+    }
+
+    /// For the judgments of this conversation, which no record has.
+    pub fn witness(&self, key: &SessionKey) -> Arc<psys_kit::judgments::Witness> {
+        use psys_outlets::corpus::{Episode, EpisodeKind, Module};
+        let id = episode_id(&self.place.seat, key);
+        let now = Wall.now();
+        // The journal can be the later one to arrive. Both say the same about
+        // a conversation that a person opened.
+        let episode = Episode {
+            lineage: Lineage::top(&id, Origin::Person),
+            owner: key.owner.clone(),
+            module: Module::Icarus,
+            kind: EpisodeKind::Conversation,
+            at: now,
+            id,
+        };
+        let process = format!("{}-{}", now.0, std::process::id());
+        let corpus = Arc::new(self.collector.clone());
+        Arc::new(psys_kit::judgments::Witness::new(corpus, episode, &process))
+    }
+
+    /// Follow this folder until `cancel`: at the start, after every turn and now
+    /// and then. A failure is said once and never holds up a conversation.
+    pub async fn keep(self, source: Source, mut wakes: watch::Receiver<()>, cancel: Cancel) {
+        let Self {
+            collector,
+            worker,
+            store,
+            place,
+        } = self;
+        let ended = Cancel::default();
+        let asked = worker.run(store.as_ref(), &ended);
+        let mut tail = Tail {
+            collector,
+            store: store.clone(),
+            seat: place.seat,
+            source,
+            read: HashMap::new(),
+            lineages: HashMap::new(),
+        };
+        // A conversation that waits for its engines at the end never cancels. It
+        // lets go of the wakes, and a round that hangs gets a short time then.
+        let mut open = wakes.clone();
+        let over = async {
+            while open.changed().await.is_ok() {}
+            time::sleep(LAST).await;
+        };
+        let follow = async {
+            let mut over = std::pin::pin!(over);
+            let mut said = false;
+            loop {
+                let done = tokio::select! {
+                    () = cancel.cancelled() => break,
+                    () = &mut over => break,
+                    done = tail.follow(None) => done,
+                };
+                if let Err(cause) = &done
+                    && !said
+                {
+                    let (Fault::Unavailable(why) | Fault::Refused(why)) = cause;
+                    crate::report()(&format!("the collection for training is behind ({why})"));
+                }
+                said = done.is_err();
+                tokio::select! {
+                    () = cancel.cancelled() => break,
+                    woken = wakes.changed() => if woken.is_err() { break },
+                    () = time::sleep(EVERY) => {}
+                }
+            }
+            // The last turn of this conversation belongs in it too. Older ones
+            // that are still open come the next time.
+            let current = tail.source.current.clone();
+            let _ = time::timeout(LAST, tail.follow(Some(&current))).await;
+            ended.cancel();
+        };
+        // Once `follow` is over, what waits gets the same short time.
+        let finish = async {
+            follow.await;
+            time::sleep(LAST).await;
+        };
+        tokio::select! {
+            () = asked => {}
+            () = finish => {}
+        }
+    }
+}
+
+/// The records of one folder.
+pub(crate) struct Source {
+    pub sessions: Sessions,
+    pub current: SessionKey,
+    pub ledger: Arc<dyn RecordReader>,
+    pub receipts: FileReceipts,
+    pub streams: Streams,
+    /// Whether the product wants to learn how people take its work.
+    pub signals: bool,
+}
+
+struct Tail {
+    collector: Collector,
+    store: Arc<PgCorpus>,
+    seat: String,
+    source: Source,
+    /// When each journal was last written to as it was read.
+    read: HashMap<SessionKey, At>,
+    lineages: HashMap<SessionKey, Lineage>,
+}
+
+type Done = Result<(), Fault>;
+
+impl Tail {
+    /// Bring everything up to date, or only this session and what the engines
+    /// did. One journal that cannot be read holds up no other.
+    async fn follow(&mut self, only: Option<&SessionKey>) -> Done {
+        let mut owners = HashSet::from([self.source.current.owner.clone()]);
+        let mut keys = match only {
+            Some(key) => vec![key.clone()],
+            None => self.keys(&owners),
+        };
+        let mut seen: HashSet<_> = keys.iter().cloned().collect();
+        while let Some(key) = keys.pop() {
+            for child in self.session(&key).await? {
+                if seen.insert(child.clone()) {
+                    keys.push(child);
+                }
+            }
+        }
+        for (engine, [product, person, agent]) in self.source.streams.clone() {
+            if let Some(owner) = Owner::new(&product, &person, &agent) {
+                self.decisions(&engine, &owner).await?;
+                owners.insert(owner);
+            }
+        }
+        for owner in &owners {
+            self.calls(owner).await?;
+        }
+        Ok(())
+    }
+
+    /// The oldest first, so that the newest is taken from the end.
+    fn keys(&self, owners: &HashSet<Owner>) -> Vec<SessionKey> {
+        let sessions = &self.source.sessions;
+        let keys = owners.iter().filter_map(|owner| sessions.keys(owner).ok());
+        let mut keys: Vec<_> = keys.flatten().collect();
+        keys.sort_by_cached_key(|key| sessions.modified(key).unwrap_or(At(0)));
+        keys
+    }
+
+    /// Record the new lines of one session. Returns the tasks it gave away.
+    async fn session(&mut self, key: &SessionKey) -> Result<Vec<SessionKey>, Fault> {
+        let Ok(modified) = self.source.sessions.modified(key) else {
+            return Ok(Vec::new());
+        };
+        if self.read.get(key) == Some(&modified) {
+            return Ok(Vec::new());
+        }
+        let stream = episode_id(&self.seat, key);
+        let reached = self.store.reached(&stream).await?;
+        // Recorded well after its last line, so there is nothing new in it.
+        let settled = |at: At| at.0 > modified.0.saturating_add(SETTLED_MS);
+        if *key != self.source.current && reached.is_some_and(|last| settled(last.recorded)) {
+            self.read.insert(key.clone(), modified);
+            return Ok(Vec::new());
+        }
+        let Some(trace) = self.trace(key).await else {
+            // Damaged. Another turn can repair it, and its time changes then.
+            self.read.insert(key.clone(), modified);
+            return Ok(Vec::new());
+        };
+        let parent = self.parent(&trace).await;
+        let source = |item: &psys_types::Item, part| trace.source(item, part);
+        let session = Session {
+            seat: &self.seat,
+            key,
+            items: &trace.items,
+            inherited: trace.inherited,
+            parent: parent.as_ref(),
+            source: &source,
+        };
+        let mut after = reached.map(|last| last.position);
+        loop {
+            let mut batch = session.since(after, PAGE);
+            let steps = batch.observations.iter().flat_map(|seen| &seen.steps);
+            let Some(last) = steps.map(|step| step.address.position).max() else {
+                break;
+            };
+            if !self.source.signals {
+                batch.signals.clear();
+            }
+            self.collector.keep(self.store.as_ref(), batch).await?;
+            after = Some(last);
+        }
+        self.read.insert(key.clone(), modified);
+        let children = trace.items.iter().filter_map(|item| match &item.event {
+            Entry::ChildStarted(child) => Some(child.child.clone()),
+            _ => None,
+        });
+        Ok(children.collect())
+    }
+
+    // Reading and checking a long journal takes a while, and the conversation
+    // runs on the same threads.
+    async fn trace(&self, key: &SessionKey) -> Option<Trace> {
+        let (sessions, key) = (self.source.sessions.clone(), key.clone());
+        let read = tokio::task::spawn_blocking(move || sessions.trace(&key));
+        read.await.ok()?.ok()
+    }
+
+    /// The lineage of the conversation above this task, up to the first one.
+    async fn parent(&mut self, trace: &Trace) -> Option<Lineage> {
+        let above = |trace: &Trace| match trace.items.first().map(|item| &item.event) {
+            Some(Entry::Opened(opening)) => {
+                let parent = opening.parent.as_ref();
+                parent.map(|parent| parent.parent.clone())
+            }
+            _ => None,
+        };
+        let first = above(trace)?;
+        if let Some(known) = self.lineages.get(&first) {
+            return Some(known.clone());
+        }
+        let mut root = first.clone();
+        for _ in 0..DEPTH {
+            let Some(trace) = self.trace(&root).await else {
+                break;
+            };
+            match above(&trace) {
+                Some(next) => root = next,
+                None => break,
+            }
+        }
+        let lineage = Lineage::top(&episode_id(&self.seat, &root), Origin::Person);
+        self.lineages.insert(first, lineage.clone());
+        Some(lineage)
+    }
+
+    async fn decisions(&self, engine: &str, owner: &Owner) -> Done {
+        let stream = ledger::Stream {
+            seat: &self.seat,
+            engine,
+            owner,
+        };
+        let name = stream.decisions();
+        let away = |cause: psys_outlets::commit::Unsure| Fault::Unavailable(cause.0);
+        let reached = self.store.reached(&name).await?;
+        let mut after = reached.map_or(0, |last| last.position);
+        loop {
+            let reader = &self.source.ledger;
+            let done = reader.done(engine, owner, after, PAGE).await;
+            let done = done.map_err(away)?;
+            let Some((last, _)) = done.last() else {
+                return Ok(());
+            };
+            let mut records = Vec::new();
+            let mut from = after;
+            loop {
+                let page = reader.read(engine, owner, from, PAGE).await.map_err(away)?;
+                let Some(end) = page.last().map(|record| record.seq) else {
+                    break;
+                };
+                records.extend(page.into_iter().filter(|record| record.seq <= *last));
+                if end >= *last {
+                    break;
+                }
+                from = end;
+            }
+            let mut batch = stream.finished(&done, &records, Wall.now());
+            if !self.source.signals {
+                batch.signals.clear();
+            }
+            self.collector.keep(self.store.as_ref(), batch).await?;
+            after = *last;
+        }
+    }
+
+    async fn calls(&self, owner: &Owner) -> Done {
+        let reached = self
+            .store
+            .reached(&ledger::receipts(&self.seat, owner))
+            .await?;
+        let mut after = reached.map_or(0, |last| last.position);
+        loop {
+            let Ok(attempts) = self.source.receipts.after(owner, after, PAGE) else {
+                return Ok(());
+            };
+            let Some((last, _)) = attempts.last() else {
+                return Ok(());
+            };
+            after = *last;
+            let observations = attempts.iter().map(|(line, attempt)| {
+                let stream = ledger::Stream {
+                    seat: &self.seat,
+                    engine: &attempt.engine,
+                    owner,
+                };
+                stream.asked(&attempt.step, *line, &attempt.receipt)
+            });
+            let batch = Batch {
+                observations: observations.collect(),
+                signals: Vec::new(),
+            };
+            self.collector.keep(self.store.as_ref(), batch).await?;
+        }
+    }
+}
+
+/// Clocks of a file system and a database on one computer are this close.
+const SETTLED_MS: u64 = 10_000;
+
+const USAGE: &str =
+    "expected psyche feedback good or bad, then a few words, with --session ID and --sessions DIR";
+
+#[derive(Debug, PartialEq, Eq)]
+struct Rating {
+    good: bool,
+    reason: Option<String>,
+    session: Option<String>,
+    sessions: Option<PathBuf>,
+}
+
+fn parse(args: &[String]) -> Result<Rating, &'static str> {
+    let mut args = args.iter().skip(1);
+    let good = match args.next().map(String::as_str) {
+        Some("good") => true,
+        Some("bad") => false,
+        _ => return Err(USAGE),
+    };
+    let (mut words, mut session, mut sessions) = (Vec::new(), None, None);
+    while let Some(arg) = args.next() {
+        let mut value = || {
+            let value = args.next().filter(|value| !value.trim().is_empty());
+            value.cloned().ok_or(USAGE)
+        };
+        match arg.as_str() {
+            "--session" => session = Some(value()?),
+            "--sessions" => sessions = Some(PathBuf::from(value()?)),
+            flag if flag.starts_with("--") => return Err(USAGE),
+            word => words.push(word),
+        }
+    }
+    let reason = words.join(" ");
+    Ok(Rating {
+        good,
+        reason: (!reason.trim().is_empty()).then_some(reason),
+        session,
+        sessions,
+    })
+}
+
+fn folder(given: Option<PathBuf>) -> Result<PathBuf, Failure> {
+    match given {
+        Some(dir) => Ok(dir),
+        None => Ok(config::home()
+            .map_err(|e| Failure::new(Exit::Config, e))?
+            .join("sessions")),
+    }
+}
+
+/// `psyche feedback`: rates the last answer of a conversation.
+///
+/// # Errors
+/// Returns the reason the rating was not stored.
+pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
+    let rating = parse(args).map_err(|e| Failure::new(Exit::Usage, e))?;
+    let product = Product::load()?;
+    if !product.feedback().explicit {
+        let why = "this product does not ask for ratings (feedback in product.yaml)";
+        return Err(Failure::new(Exit::Config, why));
+    }
+    let dir = folder(rating.sessions)?;
+    let sessions = Sessions::at(&dir);
+    let app = crate::live::App::command();
+    let rows = app.list(&dir)?;
+    let id = crate::listing::resolve(&rows, rating.session.as_deref())
+        .map_err(|e| Failure::new(Exit::Session, e))?;
+    let key = crate::index::session(&product.owner, id);
+    let unread = |_| Failure::new(Exit::Session, "cannot read this conversation");
+    let trace = sessions.trace(&key).map_err(unread)?;
+    let answers = trace.items.iter().rev();
+    let answer = answers
+        .filter(|item| item.seq > trace.inherited)
+        .find(|item| matches!(item.event, Entry::Answer { .. }));
+    let Some(answer) = answer else {
+        return Err(Failure::new(
+            Exit::Session,
+            "there is no answer to rate yet",
+        ));
+    };
+    let rt = runtime()?;
+    let stored = rt.block_on(async {
+        let Some(place) = place(&dir).await? else {
+            let why = format!(
+                "ratings are collected in PostgreSQL. Set {}=managed and {SETTING}=on",
+                crate::database::SETTING
+            );
+            return Err(Failure::new(Exit::Config, why));
+        };
+        let episode = episode_id(&place.1.seat, &key);
+        let about = Address {
+            stream: episode.clone(),
+            position: answer.seq,
+            revision: answer.revision,
+        };
+        let now = Wall.now();
+        let reason = rating.reason.as_deref();
+        let signal = Signal::feedback(&episode, Some(about), rating.good, reason, now);
+        let batch = Batch {
+            signals: vec![signal],
+            ..Batch::default()
+        };
+        let store = PgCorpus::new(place.1.config.clone());
+        let failed = |fault| match fault {
+            Fault::Unavailable(why) | Fault::Refused(why) => Failure::new(Exit::Session, why),
+        };
+        store.keep(&batch).await.map_err(failed)
+    });
+    stored?;
+    writeln!(out, "Thank you. The last answer of {id} is rated {}.", {
+        if rating.good { "good" } else { "bad" }
+    })?;
+    Ok(Exit::Success)
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime, Failure> {
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
+    Ok(builder.worker_threads(2).enable_all().build()?)
+}
+
+/// The place of a folder, with the seat that keeps its database running.
+async fn place(dir: &Path) -> Result<Option<(Arc<dyn psys_kit::seat::CoreSeat>, Place)>, Failure> {
+    let setting = std::env::var_os(crate::database::SETTING);
+    let selected = seat::select_for_chat(dir, setting.as_deref(), &mut Vec::new()).await?;
+    Ok(selected.corpus.map(|place| (selected.seat, place)))
+}
+
+/// What `psyche doctor` says about the collection, if there is anything to say.
+pub(crate) async fn overdue(place: &Place, dir: &Path, owner: &Owner) -> Option<String> {
+    let sessions = Sessions::at(dir);
+    let keys = sessions.keys(owner).ok()?;
+    let newest = keys
+        .into_iter()
+        .filter_map(|key| Some((sessions.modified(&key).ok()?, key)))
+        .max_by_key(|(at, _)| *at)?;
+    let (written, key) = newest;
+    let store = PgCorpus::new(place.config.clone());
+    let reached = match store.reached(&episode_id(&place.seat, &key)).await {
+        Ok(reached) => reached,
+        Err(Fault::Unavailable(why) | Fault::Refused(why)) => {
+            return Some(format!("the collection for training takes nothing ({why})"));
+        }
+    };
+    let now = Wall.now();
+    let waited = now.0.saturating_sub(written.0);
+    let missing = reached.is_none_or(|last| last.recorded < written);
+    (missing && waited > LATE_MS).then(|| {
+        "the collection for training is behind the last conversation. The next one brings it up to date"
+            .into()
+    })
+}
+
+/// A session that is open brings its lines over at least once in this time.
+const LATE_MS: u64 = 10 * 60 * 1000;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rating_is_good_or_bad_with_a_few_words() {
+        let args = |words: &[&str]| words.iter().map(|w| (*w).into()).collect::<Vec<String>>();
+        let rating = parse(&args(&[
+            "feedback",
+            "bad",
+            "too",
+            "long",
+            "--session",
+            "s1",
+        ]));
+        let expected = Rating {
+            good: false,
+            reason: Some("too long".into()),
+            session: Some("s1".into()),
+            sessions: None,
+        };
+        assert_eq!(rating, Ok(expected));
+        assert!(
+            parse(&args(&["feedback", "good"]))
+                .unwrap()
+                .reason
+                .is_none()
+        );
+        for wrong in [
+            &["feedback"][..],
+            &["feedback", "fine"],
+            &["feedback", "good", "--session"],
+            &["feedback", "good", "--what"],
+        ] {
+            assert_eq!(parse(&args(wrong)), Err(USAGE), "{wrong:?}");
+        }
+    }
+}

@@ -63,6 +63,7 @@ fn measurement(usage: Usage) -> Measurement {
 
 fn counts() -> Usage {
     Usage {
+        route: Some("script-route".into()),
         model: Some("actual".into()),
         account: Some("pool".into()),
         input: Some(17),
@@ -212,6 +213,33 @@ async fn a_routed_kind_uses_only_its_own_connection_and_shares_the_receipts() {
 }
 
 struct Full;
+
+#[tokio::test(start_paused = true)]
+async fn a_reader_goes_on_after_the_last_line_and_waits_for_a_whole_one() {
+    use std::io::Write;
+    let dir = fresh();
+    let replies = vec![Reply::Retry, Reply::Answer];
+    run(dir.path(), 0, replies, &Cancel::default()).await;
+    let files = FileReceipts::at(dir.path());
+    let rows = files.read(&owner()).unwrap().attempts;
+    let numbered = |from: u64| files.after(&owner(), from, 9).unwrap();
+    assert_eq!(numbered(0), [(1, rows[0].clone()), (2, rows[1].clone())]);
+    assert_eq!(files.after(&owner(), 0, 1).unwrap(), numbered(0)[..1]);
+    assert_eq!(rows[1].receipt.route.as_deref(), Some("script-route"));
+    // A damaged line keeps its number, and half a line has none yet.
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(files.path(&owner()))
+        .unwrap();
+    let line = serde_json::to_string(&rows[1]).unwrap();
+    write!(file, "damaged\n{line}\n{line}").unwrap();
+    assert_eq!(numbered(2), [(4, rows[1].clone())]);
+    assert!(numbered(4).is_empty());
+    writeln!(file).unwrap();
+    assert_eq!(numbered(4), [(5, rows[1].clone())]);
+    let nobody = FileReceipts::at(fresh().path().join("none"));
+    assert!(nobody.after(&owner(), 0, 9).unwrap().is_empty());
+}
 
 #[tokio::test(start_paused = true)]
 async fn rejected_counts_survive_shortening_only_in_the_audit_log() {

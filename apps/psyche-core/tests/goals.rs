@@ -703,3 +703,25 @@ fn a_step_with_a_long_name_still_has_a_child_of_its_own() {
     let told = gateway.requests()[1]["input"].to_string();
     assert!(told.contains("Work for placement-of-work"), "{told}");
 }
+
+#[test]
+fn one_of_two_goals_that_closes_is_news_too() {
+    let scene = Scene::new();
+    let gateway = Gateway::new(vec![answer(), answer(), answer()]);
+    let mut rpc = scene.open(&gateway, "one", false);
+    for name in ["quay", "desk"] {
+        assert!(goal(&mut rpc, simple(name, "sweep")).0);
+    }
+    turn(&mut rpc, "Go on.");
+    let mut other = scene.open(&gateway, "two", false);
+    assert!(goal(&mut other, json!({"close":{"goal":"desk"}})).0);
+    other.finish(0);
+    turn(&mut rpc, "And now?");
+    turn(&mut rpc, "Good night.");
+    rpc.finish(0);
+    let requests = gateway.requests();
+    let count = |at: usize, part: &str| requests[at]["input"].to_string().matches(part).count();
+    // The goal that is left is told once more, without the other one.
+    assert_eq!([0, 1, 2].map(|at| count(at, "Goal quay:")), [2, 3, 3]);
+    assert_eq!([0, 1, 2].map(|at| count(at, "Goal desk:")), [1, 1, 1]);
+}

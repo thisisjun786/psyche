@@ -97,9 +97,9 @@ pub(crate) fn news(items: &[Item], text: &str) -> bool {
     if last.is_none() && text == GONE {
         return false;
     }
-    // A command told the same state under other words.
-    let boards = text.split_once("\n\n").map_or(text, |(_, boards)| boards);
-    !last.is_some_and(|last| last.contains(boards.trim_end()))
+    // Every note ends with the state of all goals. A goal that is missing now is
+    // news as well, so a part of the last note is not enough.
+    !last.is_some_and(|last| last.trim_end().ends_with(text.trim_end()))
 }
 
 /// Whether the person did something here, unlike a note of the state alone.
@@ -306,10 +306,10 @@ impl Goals {
         let ledger = open.get(&name).ok_or("The goal is no longer open.")?;
         let text = board(&name, ledger.ledger(), desk.map()?.as_ref());
         let note = format!(
-            "The person {said}\n\n{text}\nOnly the person starts a step, records its evidence or \
-             accepts the goal, with `/goal`. To prove a line, run its command yourself with \
-             `shell`, then tell them that exact command or the file. A child you delegate to \
-             under the name `{name}:STEP` of a running step gets that step alone."
+            "The person {said}\n\nTo prove a line of {name}, run its command yourself with `shell`, \
+             then tell them that exact command or the file. A child you delegate to under the \
+             name `{name}:STEP` of a running step gets that step alone.\n\n{}",
+            self.told(desk)
         );
         Ok((text, Some(note)))
     }

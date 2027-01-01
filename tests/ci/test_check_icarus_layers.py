@@ -347,11 +347,13 @@ def test_self_contained_crates_use_no_other_workspace_crate(workspace: Path, nam
     assert any(f"{package(name)} -> psys-types" in error for error in errors)
 
 
-def test_methods_use_the_shared_types_and_nothing_else(workspace: Path) -> None:
+def test_methods_use_the_contracts_and_nothing_else(workspace: Path) -> None:
     crate(workspace / "crates/method", "psys-method")
     add(workspace, "method", "psys-types.workspace = true")
-    assert check_icarus_layers.check_repo(workspace) == []
     add(workspace, "method", 'psys-outlets = { path = "../outlets" }')
+    assert check_icarus_layers.check_repo(workspace) == []
+    crate(workspace / "crates/harness", "psys-harness")
+    add(workspace, "method", 'psys-harness = { path = "../harness" }')
     errors = check_icarus_layers.check_repo(workspace)
-    assert any("psys-method -> psys-outlets" in error for error in errors)
-    assert not any("psys-method -> psys-types" in error for error in errors)
+    assert any("psys-method -> psys-harness" in error for error in errors)
+    assert not any("psys-method -> psys-outlets" in error for error in errors)

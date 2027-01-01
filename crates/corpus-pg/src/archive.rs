@@ -179,9 +179,11 @@ async fn forget(
     which: &str,
     value: &(dyn tokio_postgres::types::ToSql + Sync),
 ) -> Result<Gone, Fault> {
-    // No writer adds to an episode while it goes.
-    let lock = "LOCK TABLE psyche_corpus.episodes, psyche_corpus.steps, psyche_corpus.refs,
-        psyche_corpus.blobs, psyche_corpus.signals IN SHARE ROW EXCLUSIVE MODE";
+    // No writer adds to an episode while it goes. Writers take the tables in this
+    // order too, so neither side holds what the other needs next.
+    let lock = "LOCK TABLE psyche_corpus.scopes, psyche_corpus.blobs, psyche_corpus.episodes,
+        psyche_corpus.steps, psyche_corpus.refs, psyche_corpus.signals
+        IN SHARE ROW EXCLUSIVE MODE";
     tx.batch_execute(lock).await.map_err(|e| fault(&e))?;
     let episodes = format!("SELECT id FROM psyche_corpus.episodes WHERE {which}");
     let steps = format!("SELECT id FROM psyche_corpus.steps WHERE episode IN ({episodes})");

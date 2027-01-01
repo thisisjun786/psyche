@@ -106,7 +106,7 @@ fn read(git: impl Fn(&[&str]) -> Command, ids: &[&str]) -> Result<Vec<Option<Poi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::recovery::forge::{command, git};
+    use crate::forge::{command, git};
 
     #[test]
     fn more_pointers_than_a_pipe_holds_are_all_found() {

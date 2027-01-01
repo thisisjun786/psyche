@@ -406,6 +406,29 @@ async fn the_last_rating_counts_and_one_can_come_before_its_episode() {
     .await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires PostgreSQL"]
+async fn deleting_and_collecting_at_once_never_wait_in_a_ring() {
+    database(|config, _| async move {
+        let store = PgCorpus::new(config.clone());
+        let sent = batch(vec![talk("1", "direct")]);
+        store.keep(&sent).await.unwrap();
+        let mut archive = Archive::open(&config).await.unwrap();
+        let collect = async {
+            for _ in 0..100 {
+                store.keep(&sent).await.unwrap();
+            }
+        };
+        let delete = async {
+            for _ in 0..100 {
+                archive.forget_owner(&owner("person")).await.unwrap();
+            }
+        };
+        tokio::join!(collect, delete);
+    })
+    .await;
+}
+
 async fn held_back(source: Config, trial: Config, installed: bool) {
     let dir = tempfile::tempdir().unwrap();
     let (mut db, mut clean) = (connect(&source).await, connect(&trial).await);

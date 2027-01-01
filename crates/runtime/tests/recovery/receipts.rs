@@ -6,7 +6,7 @@ use psys_outlets::{
     wire::{front, wire},
 };
 use psys_runtime::{
-    drive::receipts::{Attempt, FileReceipts, Outlet, Recorded, Source},
+    drive::receipts::{Attempt, FileReceipts, Mark, Outlet, Recorded, Source},
     host::private::PrivateHost,
 };
 use std::{fs, sync::Mutex};
@@ -222,9 +222,13 @@ async fn a_reader_goes_on_after_the_last_line_and_waits_for_a_whole_one() {
     run(dir.path(), 0, replies, &Cancel::default()).await;
     let files = FileReceipts::at(dir.path());
     let rows = files.read(&owner()).unwrap().attempts;
-    let numbered = |from: u64| files.after(&owner(), from, 9).unwrap();
+    let numbered = |from| files.after(&owner(), &mut Mark::behind(from), 9).unwrap();
     assert_eq!(numbered(0), [(1, rows[0].clone()), (2, rows[1].clone())]);
-    assert_eq!(files.after(&owner(), 0, 1).unwrap(), numbered(0)[..1]);
+    let mut mark = Mark::default();
+    let mut next = |limit| files.after(&owner(), &mut mark, limit).unwrap();
+    assert_eq!(next(1), numbered(0)[..1]);
+    assert_eq!(next(9), numbered(0)[1..]);
+    assert!(next(9).is_empty());
     assert_eq!(rows[1].receipt.route.as_deref(), Some("script-route"));
     // A damaged line keeps its number, and half a line has none yet.
     let mut file = fs::OpenOptions::new()
@@ -234,11 +238,18 @@ async fn a_reader_goes_on_after_the_last_line_and_waits_for_a_whole_one() {
     let line = serde_json::to_string(&rows[1]).unwrap();
     write!(file, "damaged\n{line}\n{line}").unwrap();
     assert_eq!(numbered(2), [(4, rows[1].clone())]);
+    assert_eq!(next(9), numbered(2));
     assert!(numbered(4).is_empty());
     writeln!(file).unwrap();
     assert_eq!(numbered(4), [(5, rows[1].clone())]);
+    assert_eq!(next(9), numbered(4));
     let nobody = FileReceipts::at(fresh().path().join("none"));
-    assert!(nobody.after(&owner(), 0, 9).unwrap().is_empty());
+    assert!(
+        nobody
+            .after(&owner(), &mut Mark::default(), 9)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test(start_paused = true)]

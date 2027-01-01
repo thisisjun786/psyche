@@ -9,8 +9,9 @@ use psys::{
 };
 use psys_ledger_pg::PostgresSeat;
 use psys_storage::{
+    forge::Forge,
     large_files::LargeFiles,
-    recovery::{Backups, Error, Ledger, Plan, Role, forge::Forge},
+    recovery::{Backups, Error, Ledger, Plan, Role},
 };
 use serde::Deserialize;
 use std::{
@@ -142,8 +143,13 @@ impl Settings {
         }
     }
 
+    fn forge(&self, log: &Ledger) -> Result<Forge> {
+        let root = psys::git::backed_up(&self.data).map_err(|e| e.1)?;
+        Ok(Forge::new(root, log.clone()))
+    }
+
     pub fn backups(&self, log: Ledger) -> Result<Backups> {
-        let forge = Forge::new(self.data.join("git"), log.clone());
+        let forge = self.forge(&log)?;
         Ok(Backups::open(
             &self.backups,
             self.plan()?.with_forge(&forge),
@@ -177,9 +183,7 @@ impl Settings {
                 }
                 Ledger::create_tracked(&self.ledger, &checkpoint)?
             };
-            let plan = self
-                .plan()?
-                .with_forge(&Forge::new(self.data.join("git"), log.clone()));
+            let plan = self.plan()?.with_forge(&self.forge(&log)?);
             plan.check_registration(&mut source).await?;
             // From here on a withdrawal also removes the copies in the
             // product's other tables, in the same transaction.

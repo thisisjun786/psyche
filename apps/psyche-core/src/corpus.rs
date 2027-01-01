@@ -11,7 +11,7 @@ use crate::{
     seat,
 };
 use psys_corpus::{
-    Batch, Collector, Fault, Store, Worker,
+    Batch, Collector, Fault, Reached, Store, Worker,
     journal::{Session, episode_id},
     seat as ledger,
 };
@@ -20,13 +20,13 @@ use psys_model::Clock as _;
 use psys_outlets::{
     Cancel, Owner,
     commit::RecordReader,
-    corpus::{Address, Lineage, Origin, Signal},
+    corpus::{Address, Episode, EpisodeKind, Lineage, Module, Origin, Signal},
 };
-use psys_runtime::drive::receipts::FileReceipts;
+use psys_runtime::drive::receipts::{FileReceipts, Mark};
 use psys_session_journal::{Sessions, Trace};
-use psys_types::{At, Entry, SessionKey};
+use psys_types::{At, Entry, Item, SessionKey};
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     io::Write,
     path::{Path, PathBuf},
     sync::Arc,
@@ -78,24 +78,41 @@ impl Collection {
         }
     }
 
-    /// For the judgments of this conversation, which no record has.
-    pub fn witness(&self, key: &SessionKey) -> Arc<psys_kit::judgments::Witness> {
-        use psys_outlets::corpus::{Episode, EpisodeKind, Module};
+    /// For the judgments of this conversation, which no record has. `items` are
+    /// the lines of its journal so far.
+    pub fn witness(
+        &self,
+        key: &SessionKey,
+        items: &[Item],
+        sessions: &Sessions,
+    ) -> Arc<psys_kit::judgments::Witness> {
         let id = episode_id(&self.place.seat, key);
-        let now = Wall.now();
-        // The journal can be the later one to arrive. Both say the same about
-        // a conversation that a person opened.
-        let episode = Episode {
-            lineage: Lineage::top(&id, Origin::Person),
-            owner: key.owner.clone(),
-            module: Module::Icarus,
-            kind: EpisodeKind::Conversation,
-            at: now,
-            id,
+        let told = episode_of(sessions, &self.place.seat, key, items);
+        let (seat, key, sessions) = (self.place.seat.clone(), key.clone(), sessions.clone());
+        // The first episode that arrives stays, so it has to be that of the
+        // journal. The one of a new conversation has only a few lines by then.
+        let find = move || {
+            let read = || {
+                let trace = sessions.trace(&key).ok()?;
+                episode_of(&sessions, &seat, &key, &trace.items)
+            };
+            told.clone().or_else(read).unwrap_or_else(|| {
+                let id = episode_id(&seat, &key);
+                Episode {
+                    lineage: Lineage::top(&id, Origin::Person),
+                    owner: key.owner.clone(),
+                    module: Module::Icarus,
+                    kind: EpisodeKind::Conversation,
+                    at: Wall.now(),
+                    id,
+                }
+            })
         };
-        let process = format!("{}-{}", now.0, std::process::id());
+        let process = format!("{}-{}", Wall.now().0, std::process::id());
         let corpus = Arc::new(self.collector.clone());
-        Arc::new(psys_kit::judgments::Witness::new(corpus, episode, &process))
+        Arc::new(psys_kit::judgments::Witness::new(
+            corpus, &id, find, &process,
+        ))
     }
 
     /// Follow this folder until `cancel`: at the start, after every turn and now
@@ -109,6 +126,7 @@ impl Collection {
         } = self;
         let ended = Cancel::default();
         let asked = worker.run(store.as_ref(), &ended);
+        let finished = Finished::at(&source.dir);
         let mut tail = Tail {
             collector,
             store: store.clone(),
@@ -116,6 +134,8 @@ impl Collection {
             source,
             read: HashMap::new(),
             lineages: HashMap::new(),
+            receipts: HashMap::new(),
+            finished,
         };
         // A conversation that waits for its engines at the end never cancels. It
         // lets go of the wakes, and a round that hangs gets a short time then.
@@ -140,6 +160,7 @@ impl Collection {
                     crate::report()(&format!("the collection for training is behind ({why})"));
                 }
                 said = done.is_err();
+                tail.finished.save();
                 tokio::select! {
                     () = cancel.cancelled() => break,
                     woken = wakes.changed() => if woken.is_err() { break },
@@ -150,6 +171,7 @@ impl Collection {
             // that are still open come the next time.
             let current = tail.source.current.clone();
             let _ = time::timeout(LAST, tail.follow(Some(&current))).await;
+            tail.finished.save();
             ended.cancel();
         };
         // Once `follow` is over, what waits gets the same short time.
@@ -166,10 +188,11 @@ impl Collection {
 
 /// The records of one folder.
 pub(crate) struct Source {
+    pub dir: PathBuf,
     pub sessions: Sessions,
     pub current: SessionKey,
     pub ledger: Arc<dyn RecordReader>,
-    pub receipts: FileReceipts,
+    pub receipts: Arc<FileReceipts>,
     pub streams: Streams,
     /// Whether the product wants to learn how people take its work.
     pub signals: bool,
@@ -183,6 +206,8 @@ struct Tail {
     /// When each journal was last written to as it was read.
     read: HashMap<SessionKey, At>,
     lineages: HashMap<SessionKey, Lineage>,
+    receipts: HashMap<Owner, Mark>,
+    finished: Finished,
 }
 
 type Done = Result<(), Fault>;
@@ -235,9 +260,7 @@ impl Tail {
         }
         let stream = episode_id(&self.seat, key);
         let reached = self.store.reached(&stream).await?;
-        // Recorded well after its last line, so there is nothing new in it.
-        let settled = |at: At| at.0 > modified.0.saturating_add(SETTLED_MS);
-        if *key != self.source.current && reached.is_some_and(|last| settled(last.recorded)) {
+        if *key != self.source.current && self.finished.has(&stream, modified, reached) {
             self.read.insert(key.clone(), modified);
             return Ok(Vec::new());
         }
@@ -269,6 +292,7 @@ impl Tail {
             self.collector.keep(self.store.as_ref(), batch).await?;
             after = Some(last);
         }
+        self.finished.note(stream, modified, after);
         self.read.insert(key.clone(), modified);
         let children = trace.items.iter().filter_map(|item| match &item.event {
             Entry::ChildStarted(child) => Some(child.child.clone()),
@@ -285,30 +309,16 @@ impl Tail {
         read.await.ok()?.ok()
     }
 
-    /// The lineage of the conversation above this task, up to the first one.
+    /// The lineage of the conversation above this task.
     async fn parent(&mut self, trace: &Trace) -> Option<Lineage> {
-        let above = |trace: &Trace| match trace.items.first().map(|item| &item.event) {
-            Some(Entry::Opened(opening)) => {
-                let parent = opening.parent.as_ref();
-                parent.map(|parent| parent.parent.clone())
-            }
-            _ => None,
-        };
-        let first = above(trace)?;
+        let first = above(&trace.items)?;
         if let Some(known) = self.lineages.get(&first) {
             return Some(known.clone());
         }
-        let mut root = first.clone();
-        for _ in 0..DEPTH {
-            let Some(trace) = self.trace(&root).await else {
-                break;
-            };
-            match above(&trace) {
-                Some(next) => root = next,
-                None => break,
-            }
-        }
-        let lineage = Lineage::top(&episode_id(&self.seat, &root), Origin::Person);
+        let (sessions, seat) = (self.source.sessions.clone(), self.seat.clone());
+        let key = first.clone();
+        let read = tokio::task::spawn_blocking(move || lineage(&sessions, &seat, key));
+        let lineage = read.await.ok()?;
         self.lineages.insert(first, lineage.clone());
         Some(lineage)
     }
@@ -352,20 +362,24 @@ impl Tail {
         }
     }
 
-    async fn calls(&self, owner: &Owner) -> Done {
-        let reached = self
-            .store
-            .reached(&ledger::receipts(&self.seat, owner))
-            .await?;
-        let mut after = reached.map_or(0, |last| last.position);
+    async fn calls(&mut self, owner: &Owner) -> Done {
+        let name = ledger::receipts(&self.seat, owner);
+        let mut mark = match self.receipts.get(owner) {
+            Some(mark) => *mark,
+            None => {
+                let reached = self.store.reached(&name).await?;
+                Mark::behind(reached.map_or(0, |last| last.position))
+            }
+        };
         loop {
-            let Ok(attempts) = self.source.receipts.after(owner, after, PAGE) else {
+            let (receipts, of) = (self.source.receipts.clone(), owner.clone());
+            let read = tokio::task::spawn_blocking(move || {
+                let attempts = receipts.after(&of, &mut mark, PAGE);
+                attempts.map(|attempts| (attempts, mark))
+            });
+            let Ok(Ok((attempts, next))) = read.await else {
                 return Ok(());
             };
-            let Some((last, _)) = attempts.last() else {
-                return Ok(());
-            };
-            after = *last;
             let observations = attempts.iter().map(|(line, attempt)| {
                 let stream = ledger::Stream {
                     seat: &self.seat,
@@ -378,13 +392,95 @@ impl Tail {
                 observations: observations.collect(),
                 signals: Vec::new(),
             };
-            self.collector.keep(self.store.as_ref(), batch).await?;
+            let more = !attempts.is_empty();
+            if more {
+                self.collector.keep(self.store.as_ref(), batch).await?;
+            }
+            mark = next;
+            self.receipts.insert(owner.clone(), mark);
+            if !more {
+                return Ok(());
+            }
         }
     }
 }
 
-/// Clocks of a file system and a database on one computer are this close.
-const SETTLED_MS: u64 = 10_000;
+/// The session that gave this one its task, if it is one.
+fn above(items: &[Item]) -> Option<SessionKey> {
+    match items.first().map(|item| &item.event) {
+        Some(Entry::Opened(opening)) => opening.parent.as_ref().map(|link| link.parent.clone()),
+        _ => None,
+    }
+}
+
+/// The lineage of the conversation at the top of `key`.
+fn lineage(sessions: &Sessions, seat: &str, key: SessionKey) -> Lineage {
+    let mut root = key;
+    for _ in 0..DEPTH {
+        let trace = sessions.trace(&root).ok();
+        match trace.and_then(|trace| above(&trace.items)) {
+            Some(next) => root = next,
+            None => break,
+        }
+    }
+    Lineage::top(&episode_id(seat, &root), Origin::Person)
+}
+
+fn episode_of(
+    sessions: &Sessions,
+    seat: &str,
+    key: &SessionKey,
+    items: &[Item],
+) -> Option<Episode> {
+    let parent = above(items).map(|above| lineage(sessions, seat, above));
+    psys_corpus::journal::episode(seat, key, items, parent.as_ref())
+}
+
+/// Which journals are in the collection to their last line, so that the next
+/// start reads only what changed. Losing it costs time and nothing else.
+#[derive(Default)]
+struct Finished {
+    path: PathBuf,
+    /// When each was last written to, and the last of its lines that is a step.
+    all: BTreeMap<String, (u64, Option<u64>)>,
+    changed: bool,
+}
+
+impl Finished {
+    fn at(dir: &Path) -> Self {
+        let path = dir.join("corpus.finished");
+        let all = std::fs::read(&path).ok();
+        let all = all.and_then(|text| serde_json::from_slice(&text).ok());
+        Self {
+            all: all.unwrap_or_default(),
+            path,
+            changed: false,
+        }
+    }
+
+    /// The store is asked too, because it can come from an older backup.
+    fn has(&self, stream: &str, modified: At, reached: Option<Reached>) -> bool {
+        let position = reached.map(|last| last.position);
+        self.all.get(stream) == Some(&(modified.0, position))
+    }
+
+    fn note(&mut self, stream: String, modified: At, position: Option<u64>) {
+        let now = (modified.0, position);
+        self.changed |= self.all.insert(stream, now) != Some(now);
+    }
+
+    fn save(&mut self) {
+        if !std::mem::take(&mut self.changed) {
+            return;
+        }
+        let part = self.path.with_extension(format!("{}", std::process::id()));
+        let text = serde_json::to_vec(&self.all).unwrap_or_default();
+        let done = std::fs::write(&part, text).and_then(|()| std::fs::rename(&part, &self.path));
+        if done.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
+    }
+}
 
 const USAGE: &str =
     "expected psyche feedback good or bad, then a few words, with --session ID and --sessions DIR";
@@ -528,9 +624,9 @@ pub(crate) async fn overdue(place: &Place, dir: &Path, owner: &Owner) -> Option<
             return Some(format!("the collection for training takes nothing ({why})"));
         }
     };
-    let now = Wall.now();
-    let waited = now.0.saturating_sub(written.0);
-    let missing = reached.is_none_or(|last| last.recorded < written);
+    let waited = Wall.now().0.saturating_sub(written.0);
+    let stream = episode_id(&place.seat, &key);
+    let missing = !Finished::at(dir).has(&stream, written, reached);
     (missing && waited > LATE_MS).then(|| {
         "the collection for training is behind the last conversation. The next one brings it up to date"
             .into()
@@ -543,6 +639,29 @@ const LATE_MS: u64 = 10 * 60 * 1000;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_journal_that_was_read_half_is_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let reached = |position| {
+            Some(Reached {
+                position,
+                // Long after the last line, as in a later start.
+                recorded: At(u64::MAX),
+            })
+        };
+        let mut finished = Finished::at(dir.path());
+        // The store has the first page and nothing says that it was the last.
+        assert!(!finished.has("s", At(5), reached(128)));
+        finished.note("s".into(), At(5), Some(300));
+        finished.save();
+        let again = Finished::at(dir.path());
+        assert!(again.has("s", At(5), reached(300)));
+        // A store from an older backup, and a journal that went on.
+        assert!(!again.has("s", At(5), reached(128)));
+        assert!(!again.has("s", At(6), reached(300)));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 
     #[test]
     fn a_rating_is_good_or_bad_with_a_few_words() {

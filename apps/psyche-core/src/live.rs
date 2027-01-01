@@ -1068,6 +1068,9 @@ impl Backend for App {
                 tools.extend(crate::memory::tools());
             }
             tools.push(crate::status::tool());
+            if crate::git::in_use() {
+                tools.push(psys_kit::forge::tool());
+            }
             if own_side {
                 tools.push(crate::pieria::persona::tool());
             }
@@ -1259,8 +1262,12 @@ impl Backend for App {
                     Approvals::Workspace => {
                         // Memory takes only the person's exact words of this
                         // turn and keeps them here, so it needs no question.
+                        // The Git server is on this computer too, and a merge
+                        // has rules of its own.
                         let folder = Path::new(&opening.grant.folder);
-                        Some(hands::Workspace::at(folder)?.with_local(&crate::memory::TOOLS))
+                        let [correct, remember] = crate::memory::TOOLS;
+                        let local = [correct, remember, psys_kit::forge::TOOL];
+                        Some(hands::Workspace::at(folder)?.with_local(&local))
                     }
                 },
                 external.read_only(),
@@ -1275,7 +1282,9 @@ impl Backend for App {
         let windows = windows.through(routes.chat.as_ref());
         let tiers = Arc::new(tiers::Tiers::open(dir, &key, routes, &affinity)?);
         let collection = corpus.map(crate::corpus::Collection::new);
-        let witness = collection.as_ref().map(|all| all.witness(&key));
+        let witness = collection
+            .as_ref()
+            .map(|all| all.witness(&key, &items, &db));
         let judgments = dedicated.map(|gateway| {
             Arc::new(judgments::route(
                 gateway,
@@ -1468,6 +1477,16 @@ impl Backend for App {
                 let connections = connections.clone();
                 Arc::new(move || connections.now().provider())
             })),
+        );
+        let hands = psys_kit::forge::wrap(
+            hands,
+            db.clone(),
+            key.clone(),
+            Arc::new(crate::git::agent::Desk::new(
+                format!("{}/{}", product.agent.id, key.name),
+                opening.grant.folder.clone().into(),
+                reach == Reach::Full,
+            )),
         );
         // A saved session's programs start in the folder it recorded.
         let external = if opening.grant.folder == folder.path {
@@ -2129,7 +2148,8 @@ impl Backend for App {
                 sessions: db.clone(),
                 current: key.clone(),
                 ledger: seat.clone(),
-                receipts: psys_runtime::drive::receipts::FileReceipts::at(dir),
+                receipts: Arc::new(psys_runtime::drive::receipts::FileReceipts::at(dir)),
+                dir: dir.into(),
                 streams,
                 signals: product.feedback().signals,
             };

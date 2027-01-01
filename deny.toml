@@ -26,6 +26,7 @@ exceptions = [
     { crate = "psys-corpus-pg", allow = ["AGPL-3.0-only"] },
     { crate = "psys-embed", allow = ["AGPL-3.0-only"] },
     { crate = "psys-fleet", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-git-sync", allow = ["AGPL-3.0-only"] },
     { crate = "psys-kit", allow = ["AGPL-3.0-only"] },
     { crate = "psys-ledger-pg", allow = ["AGPL-3.0-only"] },
     { crate = "psys-loop", allow = ["AGPL-3.0-only"] },

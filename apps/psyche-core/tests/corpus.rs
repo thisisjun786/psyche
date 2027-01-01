@@ -122,6 +122,12 @@ async fn a_conversation_is_collected_once_and_can_be_rated() {
         assert!(number(&db, decided).await > 0);
         let words = "SELECT count(*) FROM psyche_corpus.steps WHERE body::text LIKE '%Captain%'";
         assert_eq!(number(&db, words).await, 0);
+        // The journal was read to its last line, and nothing came after that.
+        let finished = fs::read(home.join("sessions/corpus.finished")).unwrap();
+        let finished: serde_json::Value = serde_json::from_slice(&finished).unwrap();
+        let (_, last) = finished.as_object().unwrap().iter().next().unwrap();
+        let end = "SELECT max(position) FROM psyche_corpus.steps WHERE stream LIKE 'session/%'";
+        assert_eq!(last[1], number(&db, end).await);
         // The next turn adds its own steps and repeats none.
         let second = talk(psyche(home, &gateway, &url), "And now?");
         assert!(second.status.success(), "{second:?}");

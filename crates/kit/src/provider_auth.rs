@@ -5,19 +5,13 @@
 //! answer to that exact call, whatever else the session allows. The product
 //! implements [`SignIns`] and keeps every credential to itself: the arguments
 //! have no place for one, and only the product's own words come back.
-use crate::{
-    actions::{Local, gone},
-    evidence,
-};
+use crate::served::{self, Serves};
 use psys_outlets::BoxFuture;
 use psys_session_journal::{
-    Begun, Sessions,
-    tools::{
-        Effect, Gone, Identity, Launched, Pending, Release, Reopened, Running, Stopped, Survivors,
-        Tools,
-    },
+    Sessions,
+    tools::{Effect, Tools},
 };
-use psys_types::{Act, ActResult, Json, Kind, SessionKey, Tool};
+use psys_types::{ActResult, Json, Kind, SessionKey, Tool};
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
@@ -170,143 +164,29 @@ pub fn wrap(
     key: SessionKey,
     sign_ins: Arc<dyn SignIns>,
 ) -> Arc<dyn Tools> {
-    Arc::new(AuthTools {
-        tools,
-        sessions,
-        key,
-        sign_ins,
-    })
+    served::wrap(tools, sessions, key, TOOL, Arc::new(Served(sign_ins)))
 }
 
-struct AuthTools {
-    tools: Arc<dyn Tools>,
-    sessions: Sessions,
-    key: SessionKey,
-    sign_ins: Arc<dyn SignIns>,
-}
+struct Served(Arc<dyn SignIns>);
 
-impl AuthTools {
-    /// What a launch without a process was asked to do, if it was this tool.
-    fn recorded(&self, act: &Gone<'_>) -> Option<Request> {
-        let receipt = act.receipt();
-        let id = Act {
-            id: receipt.act,
-            rev: receipt.revision,
-            kind: Kind::Outward,
-        };
-        let entries = self.sessions.current(&self.key).ok()?;
-        let (_, tool, args) = evidence::proposal(&entries.items, receipt.run, &id)?;
-        (tool == TOOL).then(|| parse(args).ok()).flatten()
-    }
-}
-
-impl Tools for AuthTools {
-    fn prerequisites(&self, begun: &Begun) -> Option<Vec<u64>> {
-        if begun.call().tool == TOOL {
-            return Some(Vec::new());
-        }
-        self.tools.prerequisites(begun)
+impl Serves for Served {
+    fn kind(&self, args: &str) -> Kind {
+        kind(args)
     }
 
-    fn launch(&self, begun: Begun) -> BoxFuture<'_, Result<Box<dyn Pending>, String>> {
-        if begun.call().tool != TOOL {
-            return self.tools.launch(begun);
-        }
-        Box::pin(async move {
-            let call = begun.call();
-            if begun.session() != &self.key || call.act.kind != kind(&call.args) {
-                return Err("invalid sign-in authorization".into());
+    fn act(&self, args: &str) -> Result<BoxFuture<'static, ActResult>, String> {
+        let (request, sign_ins) = (parse(args)?, self.0.clone());
+        Ok(Box::pin(async move {
+            match sign_ins.act(&request).await {
+                Ok(text) => ActResult::Completed(text),
+                Err(cause) => ActResult::Failed(cause),
             }
-            let request = parse(&call.args)?;
-            let sign_ins = self.sign_ins.clone();
-            let local = Local::reserve()?;
-            Ok(Box::new(Waiting {
-                expected: Launched {
-                    run: begun.run(),
-                    act: call.act.id,
-                    revision: call.act.rev,
-                    identity: local.identity(),
-                },
-                work: Work {
-                    _local: local,
-                    // Nothing runs before the release polls it.
-                    result: Some(Box::pin(async move {
-                        match sign_ins.act(&request).await {
-                            Ok(text) => ActResult::Completed(text),
-                            Err(cause) => ActResult::Failed(cause),
-                        }
-                    })),
-                },
-            }) as Box<dyn Pending>)
-        })
+        }))
     }
 
-    fn reopen<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Reopened> {
-        if identity.pid != 0 {
-            return self.tools.reopen(identity);
-        }
-        Box::pin(async move { gone(identity) })
-    }
-
-    fn survivors<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Survivors> {
-        if identity.pid != 0 {
-            return self.tools.survivors(identity);
-        }
-        Box::pin(async move { matches!(gone(identity), Reopened::Gone).then(Vec::new) })
-    }
-
-    fn check<'a>(&'a self, act: Gone<'a>) -> BoxFuture<'a, Effect> {
-        if act.receipt().identity.pid != 0 || act.session() != &self.key {
-            return self.tools.check(act);
-        }
-        match self.recorded(&act) {
-            Some(request) => Box::pin(async move { self.sign_ins.effect(&request).await }),
-            None => self.tools.check(act),
-        }
-    }
-}
-
-struct Waiting {
-    expected: Launched,
-    work: Work,
-}
-
-impl Pending for Waiting {
-    fn identity(&self) -> Identity {
-        self.expected.identity.clone()
-    }
-
-    fn release(self: Box<Self>, permit: Release<'_>) -> Option<Box<dyn Running>> {
-        (permit.receipt() == &self.expected).then(|| Box::new(self.work) as Box<dyn Running>)
-    }
-}
-
-struct Work {
-    _local: Local,
-    result: Option<BoxFuture<'static, ActResult>>,
-}
-
-impl Running for Work {
-    fn finish(&mut self) -> BoxFuture<'_, ActResult> {
-        Box::pin(async move {
-            // A cancelled wait keeps the work for the next one, or for a stop.
-            let Some(result) = &mut self.result else {
-                return ActResult::Unknown;
-            };
-            let result = result.await;
-            self.result = None;
-            result
-        })
-    }
-
-    fn stop(self: Box<Self>) -> BoxFuture<'static, Stopped> {
-        drop(self);
-        Box::pin(async {
-            Stopped {
-                gone: true,
-                text: String::new(),
-            }
-        })
+    fn effect<'a>(&'a self, args: &str) -> Option<BoxFuture<'a, Effect>> {
+        let request = parse(args).ok()?;
+        Some(Box::pin(async move { self.0.effect(&request).await }))
     }
 }
 
@@ -318,7 +198,7 @@ mod tests {
         hands::{PlanMode, classify, classify_call, live_gate, worker_tool},
     };
     use psys_permission::{Answer, Decision};
-    use psys_types::{Call, RunId};
+    use psys_types::{Act, Call, RunId};
 
     const CHANGES: [&str; 6] = [
         r#"{"action":"login","provider":"chatgpt"}"#,

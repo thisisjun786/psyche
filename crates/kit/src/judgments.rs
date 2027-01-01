@@ -41,20 +41,28 @@ pub trait JudgmentObserver: Send + Sync {
 /// came back with doubt or without an answer. No record has them otherwise.
 pub struct Witness {
     corpus: Arc<dyn Corpus>,
-    episode: Episode,
+    find: Box<dyn Fn() -> Episode + Send + Sync>,
+    episode: OnceLock<Episode>,
     stream: String,
     next: AtomicU64,
 }
 
 impl Witness {
     /// `process` is a name that no other run of a program has, because a
-    /// judgment that is asked again is another one.
+    /// judgment that is asked again is another one. `find` tells the episode `id`
+    /// at the first judgment, when the journal of a new conversation has begun.
     #[must_use]
-    pub fn new(corpus: Arc<dyn Corpus>, episode: Episode, process: &str) -> Self {
+    pub fn new(
+        corpus: Arc<dyn Corpus>,
+        id: &str,
+        find: impl Fn() -> Episode + Send + Sync + 'static,
+        process: &str,
+    ) -> Self {
         Self {
-            stream: format!("judgment/{process}/{}", episode.id),
+            stream: format!("judgment/{process}/{id}"),
             corpus,
-            episode,
+            find: Box::new(find),
+            episode: OnceLock::new(),
             next: AtomicU64::new(0),
         }
     }
@@ -183,7 +191,7 @@ impl<J> Seen<J> {
             witness.step(self.module, question, Ok(answer), called)
         });
         witness.corpus.observe(Observation {
-            episode: witness.episode.clone(),
+            episode: witness.episode.get_or_init(&witness.find).clone(),
             steps: steps.collect(),
         });
     }
@@ -755,7 +763,12 @@ mod tests {
         };
         Seen {
             judge: Answered(answers),
-            witness: Some(Arc::new(Witness::new(told.clone(), episode, "run-1"))),
+            witness: Some(Arc::new(Witness::new(
+                told.clone(),
+                "session/1",
+                move || episode.clone(),
+                "run-1",
+            ))),
             module: Module::Lachesis,
             route: "asked-route".into(),
             spent: Spent::default(),

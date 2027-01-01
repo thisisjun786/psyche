@@ -62,6 +62,11 @@ Usage:
   psyche -h, --help                     Show this help, also after a command
   psyche -V, --version                  Show the version
 
+Keep repositories on this computer (psyche git --help tells more):
+  psyche git create|clone|push|issue|pull|serve
+                                       Issues, checked merges and a server for git,
+                                       without any other host
+
 Give work to other computers (psyche fleet --help tells more):
   psyche fleet serve|invite|nodes|assign|jobs|stop
                                        Attach computers and queue programs for them
@@ -347,11 +352,11 @@ fn session_name(s: String) -> Result<String, &'static str> {
     Ok(s)
 }
 
-const COMMANDS: [&str; 31] = [
+const COMMANDS: [&str; 32] = [
     "chat", "run", "rpc", "t3", "telegram", "sessions", "resume", "fork", "cache", "login",
     "logout", "accounts", "key", "hub", "models", "start", "stop", "status", "migrate", "backup",
     "verify", "restore", "update", "rollback", "world", "advise", "doctor", "fleet", "worker",
-    "space", "feedback",
+    "space", "git", "feedback",
 ];
 
 /// The help for a command line that asks for it. A person asks before anything
@@ -366,6 +371,10 @@ pub fn help(args: &[String]) -> Option<&'static str> {
         // What follows -- belongs to the program of a job.
         let mut own = rest.iter().take_while(|arg| *arg != "--");
         return (rest.is_empty() || own.any(asks)).then_some(crate::fleet::HELP);
+    }
+    if command == "git" {
+        let mut own = rest.iter().take_while(|arg| *arg != "--");
+        return (rest.is_empty() || own.any(asks)).then_some(crate::git::HELP);
     }
     if command == "hub" {
         return rest.iter().any(asks).then_some(crate::hub::HELP);

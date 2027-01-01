@@ -68,6 +68,46 @@ fn refer(role: &'static str, target: Target) -> Reference {
     }
 }
 
+/// The episode of a session, from the line that opened it. A delegated task has
+/// the same root as the conversation it came from, whose lineage is `parent`.
+#[must_use]
+pub fn episode(
+    seat: &str,
+    key: &SessionKey,
+    items: &[Item],
+    parent: Option<&Lineage>,
+) -> Option<Episode> {
+    let id = episode_id(seat, key);
+    let first = items.first()?;
+    let delegated = matches!(&first.event, Entry::Opened(o) if o.parent.is_some());
+    let lineage = match parent {
+        Some(parent) => {
+            let origin = match parent.origin {
+                Origin::Person => Origin::Agent,
+                other => other,
+            };
+            Lineage {
+                origin,
+                ..parent.clone()
+            }
+        }
+        None if delegated => Lineage::top(&id, Origin::Agent),
+        None => Lineage::top(&id, Origin::Person),
+    };
+    Some(Episode {
+        owner: key.owner.clone(),
+        module: Module::Icarus,
+        kind: if delegated {
+            EpisodeKind::Delegation
+        } else {
+            EpisodeKind::Conversation
+        },
+        lineage,
+        at: first.at,
+        id,
+    })
+}
+
 /// A session as its journal tells it.
 pub struct Session<'a> {
     /// The ledger of its folder.
@@ -84,39 +124,10 @@ pub struct Session<'a> {
 }
 
 impl Session<'_> {
-    /// The episode of this session. A delegated task has the same root as the
-    /// conversation it came from.
+    /// The episode of this session.
     #[must_use]
     pub fn episode(&self) -> Option<Episode> {
-        let id = episode_id(self.seat, self.key);
-        let first = self.items.first()?;
-        let delegated = matches!(&first.event, Entry::Opened(o) if o.parent.is_some());
-        let lineage = match self.parent {
-            Some(parent) => {
-                let origin = match parent.origin {
-                    Origin::Person => Origin::Agent,
-                    other => other,
-                };
-                Lineage {
-                    origin,
-                    ..parent.clone()
-                }
-            }
-            None if delegated => Lineage::top(&id, Origin::Agent),
-            None => Lineage::top(&id, Origin::Person),
-        };
-        Some(Episode {
-            owner: self.key.owner.clone(),
-            module: Module::Icarus,
-            kind: if delegated {
-                EpisodeKind::Delegation
-            } else {
-                EpisodeKind::Conversation
-            },
-            lineage,
-            at: first.at,
-            id,
-        })
+        episode(self.seat, self.key, self.items, self.parent)
     }
 
     /// What came after line `after`, at most about `limit` steps.

@@ -39,7 +39,8 @@ this package and the recovery of Mnemosyne names the schema.
 - `freeze(name, export)` notes the criteria, counts and fingerprint under the next version
   of that name. The examples themselves are not stored again.
 - `forget_owner` deletes everything of one owner, and `forget_root` one lineage with the tasks
-  and replays below it. Text that somebody else still uses stays.
+  and replays below it. Text that somebody else still uses stays. A journal that still
+  exists is collected again, so delete it first or set `PSYCHE_CORPUS=off`.
 
 A backup holds the seven tables and a restore brings them back.
 

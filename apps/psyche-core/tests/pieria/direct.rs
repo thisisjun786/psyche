@@ -153,7 +153,7 @@ async fn a_direct_question_asks_no_judge_and_carries_what_applies_in_order() {
     let (_, owed) = turn.split_once("that is still open").unwrap();
     assert!(!owed.contains("Backup report"), "{turn}");
     rpc.close();
-    // Once a turn has ended, a judge reads what the message meant for later.
+    // Once a turn has ended, a judge reads the answer and what the message meant.
     assert!(judge.requests().iter().all(reading));
 }
 
@@ -172,7 +172,7 @@ fn a_request_to_stop_closes_the_room_without_any_model() {
         assert_eq!(held["reason"], "contact_closed", "{held}");
         let room = rpc.ask(json!({"type":"contacts"}));
         assert_eq!(room["preference"], preference, "{room}");
-        assert!(judge.requests().is_empty());
+        assert!(judge.requests().iter().all(reviewing));
         rpc.close();
     }
 }

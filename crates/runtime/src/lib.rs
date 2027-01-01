@@ -19,7 +19,8 @@ pub use children::{
 pub use live::{
     ChildBrief, ChildCarry, ChildHands, Decision, Error, Event, EventKind, Events, How, Icarus,
     Live, Outline, Parts, Printed, Reason, Routes, SessionSeat, Shown, Status, Stopped,
-    SummaryModel, TASK_OUTPUT, TASK_STOP, WorkGuards, estimate_tokens, forget_message, task_tools,
+    SummaryModel, TASK_OUTPUT, TASK_STOP, WorkGuards, current_opening, estimate_tokens,
+    forget_message, task_tools,
 };
 
 // Both drivers ask before the reducer counts this failure. Five doublings

@@ -67,7 +67,8 @@ struct Ended<'a> {
 }
 
 fn ended(items: &[Item]) -> Vec<Ended<'_>> {
-    let (mut open, mut ended) = (HashMap::new(), Vec::new());
+    let (mut open, mut last) = (HashMap::new(), HashMap::new());
+    let mut ended: Vec<Ended<'_>> = Vec::new();
     for item in items {
         match &item.event {
             Entry::Answer { answer, .. } if answer.end == Some(Stop::Calls) => {
@@ -79,6 +80,7 @@ fn ended(items: &[Item]) -> Vec<Ended<'_>> {
             }
             Entry::ToolResult { id, how, .. } | Entry::LateTool { id, how, .. } => {
                 if let Some((tool, args)) = open.remove(&(item.run, id)) {
+                    last.insert((item.run, id), ended.len());
                     ended.push(Ended {
                         seq: item.seq,
                         run: item.run,
@@ -86,6 +88,9 @@ fn ended(items: &[Item]) -> Vec<Ended<'_>> {
                         args,
                         how: *how,
                     });
+                } else if let Some(at) = last.get(&(item.run, id)) {
+                    // The true end of this very call came in later.
+                    ended[*at].how = *how;
                 }
             }
             _ => {}
@@ -94,19 +99,14 @@ fn ended(items: &[Item]) -> Vec<Ended<'_>> {
     ended
 }
 
-/// Where a call ended that may or may not have happened. A later certain end of
-/// the same call settles it.
+/// Where a call ended that may or may not have happened. Another call with the
+/// same words says nothing about it.
 fn uncertain(items: &[Item]) -> BTreeSet<u64> {
-    let mut open = HashMap::new();
-    for call in ended(items) {
-        let same = (call.tool, call.args);
-        match call.how {
-            How::Unknown => _ = open.insert(same, call.seq),
-            How::Done | How::Failed => _ = open.remove(&same),
-            How::Blocked | How::Cut => {}
-        }
-    }
-    open.into_values().collect()
+    let ended = ended(items).into_iter();
+    ended
+        .filter(|call| call.how == How::Unknown)
+        .map(|call| call.seq)
+        .collect()
 }
 
 /// Whether the latest calls of the run were all this one, and all failed.
@@ -418,14 +418,35 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_outcome_counts_until_the_same_call_ends_for_certain() {
+    fn an_unknown_outcome_counts_until_that_very_call_ends_for_certain() {
         use How::*;
         let open = |calls: &[(u64, &str, &str, How)]| uncertain(&items(calls));
         assert_eq!(
             open(&[(1, "send", "a", Unknown), (1, "send", "b", Done)]),
             BTreeSet::from([2])
         );
-        assert!(open(&[(1, "send", "a", Unknown), (2, "send", "a", Done)]).is_empty());
+        // The second message does not show whether the first one went out.
+        assert_eq!(
+            open(&[(1, "send", "a", Unknown), (2, "send", "a", Done)]),
+            BTreeSet::from([2])
+        );
+        let mut late = items(&[(1, "send", "a", Unknown)]);
+        late.push(Item {
+            seq: 3,
+            revision: 1,
+            at: At(2),
+            run: RunId(1),
+            event: Entry::LateTool {
+                id: "same".into(),
+                text: String::new(),
+                how: Done,
+                view: 0..0,
+                from: vec![],
+                gaps: Vec::new(),
+                files: Vec::new(),
+            },
+        });
+        assert!(uncertain(&late).is_empty());
         assert!(open(&[(1, "send", "a", Failed), (1, "send", "b", Cut)]).is_empty());
     }
 }

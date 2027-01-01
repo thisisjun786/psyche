@@ -7,7 +7,9 @@ use psys_types::{Cancel, Entry, Item};
 #[path = "recovery.rs"]
 mod recovery;
 
-pub(super) fn current(original: &Opening, items: &[Item]) -> Opening {
+/// The settings that hold now, after every recorded change of the model.
+#[must_use]
+pub fn current(original: &Opening, items: &[Item]) -> Opening {
     let mut actual = original.clone();
     for item in items {
         if let Entry::ModelChanged {

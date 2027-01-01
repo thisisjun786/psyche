@@ -1426,7 +1426,11 @@ impl Backend for App {
             .world_at
             .map(|at| crate::clotho::Shift::to(At(at), Wall.now()))
             .unwrap_or_default();
-        let (judge, pass_judge) = judgments::judge(
+        let judgments::Judges {
+            judge,
+            pass: pass_judge,
+            adviser,
+        } = judgments::judge(
             judgments.clone(),
             (
                 &tiers,
@@ -1546,14 +1550,12 @@ impl Backend for App {
         let mut plugs = psys_outlets::outlets::Plugs::default();
         parts.seat = Some(seat.clone());
         let list = psys_kit::work_list::WorkList::new(db.clone(), key.clone(), &items);
-        // Without a judge of its own the product asks nobody about a step or an answer.
-        let placed = judgments.is_some() || pass_judge.is_some();
         let noted = Arc::new(noted::Noted::new(events.clone()));
         let advisor = psys_kit::advisor::Advisor::new(db.clone(), key.clone(), {
             let noted = noted.clone();
             move |run, text| noted.tell(run, text)
         });
-        let advisor = Arc::new(advisor.reviewed(placed.then(|| judge.clone())));
+        let advisor = Arc::new(advisor.reviewed(adviser.clone()));
         parts.advisor = Some(advisor.clone());
         parts.unfinished = Some({
             let (list, planning) = (list.clone(), planning.clone());
@@ -1666,8 +1668,8 @@ impl Backend for App {
                         .map_err(|e| format!("The journal cannot be read: {e:?}"))?;
                     Ok(entries.items)
                 }),
-                placer: placed.then(|| placing::Placer {
-                    judge: judge.clone(),
+                placer: adviser.map(|judge| placing::Placer {
+                    judge,
                     choose: connections.worker_model(),
                     opening: opening.clone(),
                 }),

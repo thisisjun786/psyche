@@ -5,7 +5,12 @@ use psys_cognition::mind::recall::TypedJudge;
 pub(crate) use psys_kit::judgments::{CONFIDENCE, Judge};
 use psys_kit::judgments::{Route, Witness};
 use psys_model::judgment::{FailoverJudge, JudgmentGateway};
-use psys_outlets::receipt::Receipts;
+use psys_outlets::{BoxFuture, judgment::JudgmentProvider, receipt::Receipts};
+use psys_types::{
+    Cancel,
+    judgment::{JudgmentQuestion, JudgmentResponse, ProviderError},
+};
+use std::num::NonZeroUsize;
 
 const OUTAGE: &str = "The judgment server (PSYCHE_JUDGMENT_URL) failed three times in a row. \
      The conversation goes on without it, and nothing is said unprompted \
@@ -56,29 +61,75 @@ pub(super) fn attach(route: &Arc<Route>, engine: Mind) -> Mind {
     })
 }
 
-/// The product's dedicated judge or, without one, the background model. An OMP
-/// Pass answers before the background model and is returned as well.
+/// Takes the place of the background model where its calls are not worth it.
+struct Nobody;
+
+impl JudgmentProvider for Nobody {
+    fn model_path(&self) -> &'static str {
+        "nobody"
+    }
+    fn batch_cap(&self) -> NonZeroUsize {
+        NonZeroUsize::MAX
+    }
+    fn send<'a>(
+        &'a self,
+        _: &'a [JudgmentQuestion],
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, JudgmentResponse> {
+        Box::pin(async {
+            JudgmentResponse {
+                answers: Err(ProviderError::Transient),
+                usage: None,
+            }
+        })
+    }
+}
+
+pub(super) struct Judges {
+    /// The product's dedicated judge or, without one, the background model. An
+    /// OMP Pass answers before the background model.
+    pub judge: Judge,
+    /// The OMP Pass in that judge.
+    pub pass: Option<Arc<FailoverJudge>>,
+    /// Who reads each answer and each step of a goal. The background model never
+    /// does, also not while the pass is away.
+    pub adviser: Option<Judge>,
+}
+
 pub(super) fn judge(
     dedicated: Option<Arc<Route>>,
     (tiers, opening, receipts): (&tiers::Tiers, &Opening, Receipts),
     seat: Arc<dyn Commit>,
     owner: psys_types::Owner,
     witness: Option<Arc<Witness>>,
-) -> (Judge, Option<Arc<FailoverJudge>>) {
+) -> Judges {
     if let Some(route) = dedicated {
-        return (Judge::Dedicated(route), None);
+        let judge = Judge::Dedicated(route);
+        return Judges {
+            adviser: Some(judge.clone()),
+            judge,
+            pass: None,
+        };
     }
     let usual = tiers.judge(&owner, &opening.model, opening.max_output);
-    let pass = crate::stencil::pass();
-    let pass = pass.and_then(|pass| pass.judge(usual.clone(), tiers.meter.clone(), receipts));
-    let judge = Judge::Model {
-        judge: match &pass {
+    let cloud = crate::stencil::pass();
+    let on_pass = |last| {
+        let cloud = cloud.as_ref()?;
+        cloud.judge(last, tiers.meter.clone(), receipts.clone())
+    };
+    let pass = on_pass(usual.clone());
+    let asking = |judge| Judge::Model {
+        judge,
+        seat: seat.clone(),
+        owner: owner.clone(),
+        witness: witness.clone(),
+    };
+    Judges {
+        judge: asking(match &pass {
             Some(pass) => pass.clone(),
             None => usual,
-        },
-        seat,
-        owner,
-        witness,
-    };
-    (judge, pass)
+        }),
+        adviser: on_pass(Arc::new(Nobody)).map(|judge| asking(judge)),
+        pass,
+    }
 }

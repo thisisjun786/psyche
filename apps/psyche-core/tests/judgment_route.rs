@@ -254,6 +254,8 @@ fn full_recall_uses_the_route_and_an_observer_measures_it() {
     for observed in [false, true] {
         let dir = folder();
         told(dir.path());
+        // The judge read the first answer as well.
+        let before = kept(dir.path(), "judgment");
         let (writer, judge) = (Gateway::new(vec![answer()]), healthy(0));
         let args = run("moirai", "second", "Which centimetres lengths?");
         let mut command = if observed {
@@ -273,7 +275,8 @@ fn full_recall_uses_the_route_and_an_observer_measures_it() {
         let receipts = if observed { judged.len() } else { 0 };
         assert_eq!(log.matches("RECEIPT true").count(), receipts, "{log}");
         // What each send used stays written down, also if no host listens.
-        assert_eq!(kept(dir.path(), "judgment"), judged.len(), "{log}");
+        let now = kept(dir.path(), "judgment");
+        assert_eq!(now - before, judged.len(), "{log}");
     }
 }
 

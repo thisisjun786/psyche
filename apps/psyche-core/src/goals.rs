@@ -686,7 +686,8 @@ impl Desk {
     async fn suggest(&self, name: &str, step: &str) -> Option<String> {
         let placer = self.placer.as_ref()?;
         let book = self.live(name).await.ok()?;
-        placer.suggest(name, book.ledger(), step).await
+        let items = (self.journal)().ok()?;
+        placer.suggest(name, book.ledger(), step, &items).await
     }
 
     /// Nothing is recorded while something is missing, so the step goes on.

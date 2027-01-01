@@ -10,7 +10,7 @@ use crate::completion::{
 };
 use psys_harness::{Ledger, State};
 use psys_runtime::{ChildModel, WorkerSpec};
-use psys_types::{Cancel, Opening};
+use psys_types::{Cancel, Item, Opening};
 use std::{collections::BTreeSet, fmt::Write as _, sync::Arc, time::Duration};
 
 /// The person waits for the answer to their command.
@@ -21,6 +21,7 @@ const OWN: &str = "own";
 pub(crate) struct Placer {
     pub judge: Judge,
     pub choose: Arc<ChildModel>,
+    /// As the conversation opened.
     pub opening: Opening,
 }
 
@@ -87,21 +88,29 @@ fn words(advice: &Advice<'_>, step: &str) -> Option<String> {
 
 impl Placer {
     /// One line about `step`, or none if the judge has no clear opinion.
-    pub async fn suggest(&self, goal: &str, ledger: &Ledger, step: &str) -> Option<String> {
+    pub async fn suggest(
+        &self,
+        goal: &str,
+        ledger: &Ledger,
+        step: &str,
+        items: &[Item],
+    ) -> Option<String> {
+        // The person may have changed the model since. Delegation asks the same way.
+        let opening = psys_runtime::current_opening(&self.opening, items);
         let roles: Vec<_> = routes::weights()
             .filter_map(|(role, work, tier)| {
                 let mut spec = WorkerSpec::new(role, work);
                 spec.role = Some(role.into());
-                let chosen = (self.choose)(&self.opening, &spec).ok()?;
+                let chosen = (self.choose)(&opening, &spec).ok()?;
                 // A role without a model of its own here adds no choice.
-                let other = chosen.connection.is_some() || chosen.model != self.opening.model;
+                let other = chosen.connection.is_some() || chosen.model != opening.model;
                 other.then_some((role, work, tier, chosen.model))
             })
             .collect();
         let own = Worker {
             id: OWN,
             role: "the model of this conversation, for any work",
-            model: &self.opening.model,
+            model: &opening.model,
             tier: Tier::Standard,
             cost: weight(Tier::Standard),
             external: false,

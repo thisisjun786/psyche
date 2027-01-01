@@ -38,7 +38,7 @@ fn check(agent: &AgentEntry, servers: &BTreeMap<String, ToolServer>) -> Result<(
     let tools = hands::tools(psys_tools::Access::Full);
     let known = |name: &str| {
         memory::TOOLS.contains(&name)
-            || name == psys_kit::status::STATUS
+            || [psys_kit::status::STATUS, psys_kit::persona::PERSONA].contains(&name)
             || tools.iter().any(|t| t.name == name)
             || external::known(name, servers)
     };

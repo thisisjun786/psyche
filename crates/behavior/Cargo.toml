@@ -1,6 +1,6 @@
 [package]
 name = "psys-behavior"
-description = "Pieria, the Psyche behavior engine: compiles an agent definition into instructions and turn evidence"
+description = "Lachesis, the Psyche behavior engine: compiles an agent definition into instructions and turn evidence"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

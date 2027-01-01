@@ -195,13 +195,18 @@ pub(crate) fn engine_names(
         return Ok(enabled);
     }
     for name in selection.split(',') {
-        // Clotho's name before Brand v1.1.
-        let name = if name == "cradle" { "clotho" } else { name };
+        // Two engines keep their names from before Brand v1.1 in code.
+        let selected = match name {
+            "lachesis" => "pieria",
+            "atropos" => "moirai",
+            "cradle" => "clotho",
+            name => name,
+        };
         let (engine, slot) = ENGINES
             .into_iter()
             .zip(&mut enabled)
-            .find(|(engine, _)| *engine == name)
-            .ok_or("use pieria, moirai, clotho or none alone for --engines or PSYCHE_ENGINES")?;
+            .find(|(engine, _)| *engine == selected)
+            .ok_or("use lachesis, atropos, clotho or none alone for --engines or PSYCHE_ENGINES")?;
         if slot.replace(engine).is_some() {
             return Err("duplicate engine in --engines or PSYCHE_ENGINES");
         }
@@ -287,7 +292,9 @@ mod tests {
             (Some("moirai,pieria"), None, vec!["pieria", "moirai"]),
             (None, Some("clotho"), vec!["clotho"]),
             (None, Some("cradle"), vec!["clotho"]),
-            (Some("clotho,pieria"), None, vec!["pieria", "clotho"]),
+            (Some("cradle,pieria"), None, vec!["pieria", "clotho"]),
+            (Some("clotho,lachesis"), None, vec!["pieria", "clotho"]),
+            (Some("atropos,pieria"), None, vec!["pieria", "moirai"]),
         ] {
             let result = engines_from(option, configured.map(std::ffi::OsStr::new));
             assert_eq!(result.unwrap(), expected);
@@ -301,6 +308,7 @@ mod tests {
             "unknown",
             "pieria,",
             "moirai,moirai",
+            "moirai,atropos",
             "none,pieria",
             "moirai,none",
         ] {

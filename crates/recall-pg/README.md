@@ -44,8 +44,10 @@ Migration 014 gives each owner its own embedding dimension. Existing rows keep t
 
 Migration 012 keeps peer entries outside search. The pool role should be a
 non-superuser without `BYPASSRLS`. Forced row security uses the authenticated
-owner and its agent as transaction-local settings. `peer_entries` selects one
-target in sequence order. The engine must recheck the seat and session access
+owner and its agent as transaction-local settings. `peer_entries` reads the
+traits and tastes of the person in sequence order. Rows about feelings, the
+relationship or the agent itself can remain from earlier versions and are never
+returned. The engine must recheck the seat and session access
 before delivery. Under the mark lock, a loss of the entry, a claim, a
 deduction or an original removes the whole entry and blocks delayed writes.
 An exact retirement leaves other revisions eligible.

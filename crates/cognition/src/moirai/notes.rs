@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::mind::{claim::Layer, workspace::WorkspaceScope};
+use crate::mind::{
+    claim::Layer,
+    workspace::{Withdrawn, WorkspaceScope},
+};
 use psys_outlets::{
     BoxFuture, Owner,
     commit::RecordReader,
@@ -121,6 +124,7 @@ pub struct Recall {
     seat: Arc<dyn RecordReader>,
     sessions: Arc<Mutex<Sessions>>,
     workspace: Option<WorkspaceScope>,
+    withdrawn: Option<Arc<Withdrawn>>,
 }
 
 impl Recall {
@@ -129,12 +133,27 @@ impl Recall {
             seat,
             sessions: Arc::default(),
             workspace: None,
+            withdrawn: None,
         }
     }
 
     /// Recall only facts told in this workspace or saved as personal.
     pub fn with_workspace(mut self, scope: WorkspaceScope) -> Self {
         self.workspace = Some(scope);
+        self
+    }
+
+    /// Leave out facts told in a message whose rule the person withdrew. See
+    /// [`Engine::with_withdrawn`](crate::mind::engine::Engine::with_withdrawn).
+    pub fn with_withdrawn(
+        self,
+        withdrew: impl Fn(&SourceRef) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.leaving_out(Arc::new(withdrew))
+    }
+
+    pub(crate) fn leaving_out(mut self, withdrew: Arc<Withdrawn>) -> Self {
+        self.withdrawn = Some(withdrew);
         self
     }
 
@@ -330,6 +349,12 @@ impl Recall {
                     continue;
                 };
                 if !personal && local.as_ref().is_some_and(|l| !l.contains(&place.line)) {
+                    continue;
+                }
+                let told = proposal.made_from.iter().find(|r| r.id == place.line);
+                if let (Some(withdrew), Some(line)) = (&self.withdrawn, told)
+                    && withdrew(line)
+                {
                     continue;
                 }
                 // Never reintroduce a corrected quote or repeat a delivered

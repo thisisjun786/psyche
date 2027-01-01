@@ -52,7 +52,7 @@ Psyche has three parts. **Pieria** is the host, **Moirai** groups the agent engi
 
 <sub>*RIYA stands for Routing Intelligence, Yielding Access.*</sub>
 
-The names are new. Commands, settings and code already say `clotho`, and only stored records and files still say `cradle` (Cradle). They still say `pieria` for Lachesis and `moirai` for Atropos until those are [renamed](docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names).
+The names are new. Screens and commands use them, and code already says `clotho`. Stored records and files still say `cradle` for Clotho, `pieria` for Lachesis and `moirai` for Atropos, and code still uses the last two ([why](docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names)).
 
 Each product has one core. It decides who the agent is, which engines to use, what to allow, what to keep as fact and what to show on screen. The **Core Slot** is the contract for connecting those parts. You will be able to replace Psyche Core with your own core without changing the engines.
 

@@ -265,6 +265,7 @@ pub struct Talk {
     pub moment: Mutex<Moment>,
     pub notes: Mutex<Vec<(String, Note)>>,
     pub switches: Mutex<Vec<Switched>>,
+    pub answered: Mutex<Option<String>>,
 }
 
 impl Talk {
@@ -288,6 +289,10 @@ impl Conversation for Talk {
 
     fn notes(&self) -> Result<Vec<(String, Note)>, String> {
         Ok(self.notes.lock().unwrap().clone())
+    }
+
+    fn answered(&self) -> Result<Option<String>, String> {
+        Ok(self.answered.lock().unwrap().clone())
     }
 
     fn switches(&self, since: Option<&str>) -> Result<Vec<Switched>, String> {

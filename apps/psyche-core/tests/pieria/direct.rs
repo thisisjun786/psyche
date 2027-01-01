@@ -149,7 +149,10 @@ fn a_request_to_stop_closes_the_room_without_any_model() {
         let root = tempfile::tempdir().unwrap();
         // Neither model ever answers this message.
         let (writer, judge) = (writer(), Gateway::routed(100, |_| None));
-        let mut rpc = Rpc::open(judged(root.path(), &writer, &judge), "stop");
+        let mut command = judged(root.path(), &writer, &judge);
+        // The mood of an agent with feelings does ask a judge after a turn.
+        command.env("PSYCHE_FEELINGS", "off");
+        let mut rpc = Rpc::open(command, "stop");
         rpc.say(words);
         let held = rpc.ask(json!({"type":"check_in","text":"Hello"}));
         assert_eq!(held["reason"], "contact_closed", "{held}");

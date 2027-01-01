@@ -6,10 +6,7 @@
 use psys_outlets::{
     At, BoxFuture, Owner,
     commit::{Commit, Proposal, Step},
-    outlets::{
-        Cx, Heard, HeardIn, Note, Opening, OpeningIn, Plug, PlugError, Plugs, Required, Shortening,
-        ShorteningIn, SourceRef,
-    },
+    outlets::{Cx, Heard, HeardIn, Note, Plug, PlugError, Plugs, Required, SourceRef},
     run::{Asked, CallProfile, Private, Todo, Worker, WorkerError},
 };
 use psys_world::{
@@ -313,6 +310,9 @@ impl<W: Worker> Worker for Shifted<W> {
 pub(crate) trait Talks: Send + Sync {
     /// Notes this module left in any conversation with this character.
     fn told(&self) -> Result<Vec<Note>, String>;
+    /// Whether the open conversation still shows a note of this module. A
+    /// summary can take them away.
+    fn shown(&self) -> Result<bool, String>;
     /// End times of exchanges that ran with World enabled, without their content.
     fn ended(&self) -> Result<Vec<(SourceRef, At)>, String>;
     fn talking(&self) -> Result<bool, String>;
@@ -364,6 +364,7 @@ impl News for Outlook {
     }
 }
 
+/// The day, as a session opened with it before [`HEARD`] carried it.
 // Journals keep these names, so they stay as they were before Brand v1.1.
 pub(crate) const TODAY: &str = "cradle.today";
 pub(crate) const HEARD: &str = "cradle.heard";
@@ -374,9 +375,6 @@ pub(crate) const HEARD: &str = "cradle.heard";
 pub(crate) fn require(plugs: &mut Plugs) {
     // Unfinished runs in a journal are bound to this name.
     let required = Required::engine("Cradle").with_worker();
-    if plugs.opening.iter().any(|plug| plug.name() == TODAY) {
-        plugs.require(TODAY, required.clone());
-    }
     if plugs.heard.iter().any(|plug| plug.name() == HEARD) {
         plugs.require(HEARD, required);
     }
@@ -425,42 +423,6 @@ impl Talk {
     }
 }
 
-impl Talk {
-    async fn today(&self, cx: &Cx) -> Result<Vec<Note>, PlugError> {
-        let life = self.living.life().await.map_err(|e| PlugError(e.0))?;
-        let now = self.shift.there(cx.now);
-        let note = self.living.today(&life, now, &self.agent);
-        Ok(note.map(crate::note::background).into_iter().collect())
-    }
-}
-
-impl Plug<Opening> for Talk {
-    fn name(&self) -> &str {
-        TODAY
-    }
-    fn at<'a>(
-        &'a self,
-        _: &'a OpeningIn,
-        cx: &'a Cx,
-    ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
-        Box::pin(self.today(cx))
-    }
-}
-
-/// The day as it is at the cut replaces the one that the cut takes away.
-impl Plug<Shortening> for Talk {
-    fn name(&self) -> &str {
-        "cradle.shortening"
-    }
-    fn at<'a>(
-        &'a self,
-        _: &'a ShorteningIn,
-        cx: &'a Cx,
-    ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
-        Box::pin(self.today(cx))
-    }
-}
-
 impl Plug<Heard> for Talk {
     fn name(&self) -> &str {
         HEARD
@@ -468,14 +430,25 @@ impl Plug<Heard> for Talk {
     fn at<'a>(&'a self, _: &'a HeardIn, cx: &'a Cx) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
         Box::pin(async {
             let told = self.talks.told().map_err(PlugError)?;
-            let sources: Vec<_> = told.iter().flat_map(|note| note.from.clone()).collect();
+            let shown = self.talks.shown().map_err(PlugError)?;
+            let mut sources: Vec<_> = told.iter().flat_map(|note| note.from.clone()).collect();
             let life = self.living.life().await.map_err(|e| PlugError(e.0))?;
             let now = self.shift.there(cx.now);
-            let note = self
-                .living
-                .tell(&life, now, &self.agent, &sources)
-                .or_else(|| self.living.later(&life, now, &self.agent, &told));
-            Ok(note.map(crate::note::background).into_iter().collect())
+            // The day comes first, and gives the hour too.
+            let day = (!shown)
+                .then(|| self.living.today(&life, now, &self.agent))
+                .flatten();
+            sources.extend(day.iter().flat_map(|note| note.from.clone()));
+            let news = self.living.tell(&life, now, &self.agent, &sources);
+            let news = news.or_else(|| match day {
+                Some(_) => None,
+                None => self.living.later(&life, now, &self.agent, &told),
+            });
+            Ok(day
+                .into_iter()
+                .chain(news)
+                .map(crate::note::background)
+                .collect())
         })
     }
 }
@@ -547,6 +520,7 @@ mod tests {
     };
     use psys_runtime::drive::seat::FileSeat;
     use serde_json::json;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
     fn profile() -> CallProfile {
         CallProfile {
@@ -662,10 +636,13 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct Ledger(std::sync::Mutex<Vec<Note>>);
+    struct Ledger(std::sync::Mutex<Vec<Note>>, AtomicBool);
     impl Talks for Ledger {
         fn told(&self) -> Result<Vec<Note>, String> {
             Ok(self.0.lock().unwrap().clone())
+        }
+        fn shown(&self) -> Result<bool, String> {
+            Ok(!self.1.load(Relaxed) && !self.0.lock().unwrap().is_empty())
         }
         fn ended(&self) -> Result<Vec<(SourceRef, At)>, String> {
             let id = "talk/first".into();
@@ -763,20 +740,16 @@ mod tests {
             deadline: At(1000),
             cancel: Cancel::default(),
         };
-        let opening = OpeningIn {
-            owner: person("a"),
-            session: "second".into(),
-        };
         let heard = HeardIn {
             owner: person("a"),
             session: "second".into(),
             words: "Good morning.".into(),
         };
         let a = talk("a").unwrap();
-        let today = Plug::<Opening>::at(&a, &opening, &cx).await.unwrap();
-        assert!(today[0].text.contains("Waters the roses."));
         let news = Plug::<Heard>::at(&a, &heard, &cx).await.unwrap();
-        assert!(news[0].text.contains("Dropped: Map the garden. It rained."));
+        assert_eq!(news.len(), 2);
+        assert!(news[0].text.contains("Waters the roses."));
+        assert!(news[1].text.contains("Dropped: Map the garden. It rained."));
         talks.0.lock().unwrap().extend(news);
         let again = Plug::<Heard>::at(&talk("a").unwrap(), &heard, &cx).await;
         assert_eq!(again.unwrap(), [], "told twice");
@@ -793,7 +766,11 @@ mod tests {
                 .text
                 .contains("Now it is 1970-01-01 Thursday 13:00 there.")
         );
-        let reopened = Plug::<Opening>::at(&a, &opening, &late).await.unwrap();
+        // A summary took the day away. It comes back, but no old news does.
+        talks.1.store(true, Relaxed);
+        let reopened = Plug::<Heard>::at(&a, &heard, &late).await.unwrap();
+        talks.1.store(false, Relaxed);
+        assert_eq!(reopened.len(), 1);
         // Nothing was due since, so they are where they were.
         assert!(
             reopened[0]

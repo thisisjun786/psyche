@@ -207,7 +207,6 @@ impl Edits {
                 },
                 learned_at,
                 fiction: old.fiction,
-                always: old.always && !old.fiction,
                 evidence: vec![Quote {
                     line: Ref::from(&line.source),
                     start: 0,

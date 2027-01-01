@@ -136,8 +136,10 @@ fn a_switch_without_its_engine_asks_for_the_engine() {
     for engine in [false, true] {
         let mut command = command(root.path(), &writer);
         if engine {
-            // The engine runs, and nobody asked for the features.
-            command.env("PSYCHE_ENGINES", "pieria");
+            // The engine runs, and the features are off.
+            command
+                .env("PSYCHE_ENGINES", "pieria")
+                .env("PSYCHE_ADAPTATION", "off");
         } else {
             command
                 .env("PSYCHE_ENGINES", "none")
@@ -147,14 +149,14 @@ fn a_switch_without_its_engine_asks_for_the_engine() {
         }
         let mut rpc = Rpc::open(command, "off");
         for (request, switch) in requests.iter().zip([
-            "Set PSYCHE_ADAPTATION",
+            "Unset PSYCHE_ADAPTATION",
             "Set PSYCHE_CONTACTS",
             "Set PSYCHE_DECISIONS",
         ]) {
             let refused = rpc.ask(request.clone());
             let cause = refused["cause"].as_str().unwrap();
             assert_eq!(
-                cause.contains("Add pieria to --engines"),
+                cause.contains("Add lachesis to --engines"),
                 !engine,
                 "{cause}"
             );

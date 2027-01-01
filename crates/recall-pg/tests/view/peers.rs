@@ -15,6 +15,10 @@ fn entry(observer: &str, target: &str, n: u64) -> PeerEntry {
     .unwrap()
 }
 
+fn key(owner: &Owner) -> String {
+    json!([owner.product(), owner.person(), owner.agent()]).to_string()
+}
+
 async fn entries(view: &PgView, owner: &Owner, target: &str) -> Vec<(u64, PeerEntry)> {
     view.peer_entries(owner, target).await.unwrap().unwrap()
 }
@@ -59,12 +63,41 @@ async fn peers_are_private_ordered_and_outside_search() {
         let agent = o.agent();
         let first = (5, entry(agent, o.person(), 5));
         let last = (15, entry(agent, o.person(), 15));
-        let own = (10, entry(agent, agent, 10));
-        let rows = vec![last.clone(), own.clone(), first.clone()];
+        let rows = vec![last.clone(), first.clone()];
         assert!(project(&v, o, Mark::default(), &batch, rows.clone()).await);
         assert!(!project(&v, o, Mark::default(), &batch, rows).await);
         assert_eq!(entries(&v, o, o.person()).await, [first, last]);
-        assert_eq!(entries(&v, o, agent).await, [own]);
+        // Rows that an earlier version projected stay in the table unread.
+        let mut db = pool.get().await.unwrap();
+        let tx = db.transaction().await.unwrap();
+        tx.query_one(
+            "SELECT set_config('psyche_atropos.owner',$1,true),
+                    set_config('psyche_atropos.observer',$2,true)",
+            &[&key(o), &agent],
+        )
+        .await
+        .unwrap();
+        for (seq, target, kind) in [
+            (11_i64, o.person(), "feeling"),
+            (12, o.person(), "relationship"),
+            (13, agent, "taste"),
+        ] {
+            let copied = tx
+                .execute(
+                    "INSERT INTO psyche_atropos.peer_entries
+                         (owner,seq,observer,target,kind,topic,text,confidence,learned_at,evidence,sources)
+                     SELECT owner,$1,observer,$2,$3,topic,text,confidence,learned_at,evidence,sources
+                     FROM psyche_atropos.peer_entries WHERE owner=$4 AND seq=5",
+                    &[&seq, &target, &kind, &key(o)],
+                )
+                .await
+                .unwrap();
+            assert_eq!(copied, 1);
+        }
+        tx.commit().await.unwrap();
+        drop(db);
+        assert_eq!(entries(&v, o, o.person()).await.len(), 2);
+        assert!(entries(&v, o, agent).await.is_empty());
         assert!(entries(&v, o, "unknown").await.is_empty());
         assert!(
             v.by_words(o, "oolong", Scope::default(), 10)
@@ -100,7 +133,7 @@ async fn peers_are_private_ordered_and_outside_search() {
         ("", 0),
         (r#"SET LOCAL psyche_atropos.owner='["p","peers","a"]'"#, 0),
         ("SET LOCAL psyche_atropos.observer='b'", 0),
-        ("SET LOCAL psyche_atropos.observer='a'", 3),
+        ("SET LOCAL psyche_atropos.observer='a'", 5),
         ("SET LOCAL psyche_atropos.owner=''", 0),
     ] {
         if !settings.is_empty() {

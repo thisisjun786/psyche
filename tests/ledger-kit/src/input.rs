@@ -233,7 +233,6 @@ impl Fixture {
             held_utc_offset_min: None,
             learned_at: moment(c.learned_at),
             fiction: false,
-            always: false,
             evidence: c
                 .evidence
                 .iter()
@@ -303,7 +302,6 @@ impl Fixture {
                 held_utc_offset_min: None,
                 learned_at: moment(0),
                 fiction: false,
-                always: false,
                 evidence: vec![],
                 derived_from: vec![],
                 replaces: None,

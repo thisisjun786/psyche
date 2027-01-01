@@ -284,9 +284,8 @@ impl Engine {
                     if live {
                         joint |= super::link::joint_link(&row)?;
                         if row.proposal.kind == super::kind::PEER {
-                            let entry = super::peer::PeerEntry::decode(owner, &row.proposal)
-                                .ok_or_else(|| super::error("invalid peer entry"))?;
-                            peers.push((row.seq, entry));
+                            let entry = super::peer::PeerEntry::stored(owner, &row.proposal)?;
+                            peers.extend(entry.map(|entry| (row.seq, entry)));
                         }
                         append(batch, owner, row)?;
                     } else {

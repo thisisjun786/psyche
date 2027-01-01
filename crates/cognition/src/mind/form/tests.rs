@@ -71,7 +71,6 @@ fn local_yesterday_at_five_in_the_morning_is_leap_day() {
     raw["text"] = json!("I arrived on 2024-02-29.");
     raw["from"] = json!("2024-02-29");
     raw["through"] = json!("2024-02-29");
-    raw["always"] = json!(true);
     let result = draw(chunk, json!([raw]));
     let claim = &result.claims[0];
     assert_eq!(claim.said_at, Some(rows[0].at));
@@ -96,7 +95,6 @@ fn local_today_changes_at_year_end_between_eleven_and_one() {
         .enumerate()
         .map(|(i, day)| {
             let mut raw = item(i + 1, "Today");
-            raw["always"] = json!(true);
             raw["from"] = json!(day);
             raw["through"] = json!(day);
             raw
@@ -183,7 +181,7 @@ fn each_turn_once_as_new_with_bounded_context_and_stable_prefix() {
 }
 
 #[test]
-fn only_the_persons_standing_request_can_be_marked_always() {
+fn a_request_about_conduct_is_an_ordinary_fact_of_its_speaker() {
     let mut rows = lines(&[
         "I use footnotes.",
         "Please use footnotes in future replies.",
@@ -198,18 +196,33 @@ fn only_the_persons_standing_request_can_be_marked_always() {
     let data: Value = serde_json::from_str(&run.input).unwrap();
     assert_eq!(data["new"][0]["role"], "assistant");
     assert_eq!(data["new"][1]["role"], "person");
+    assert!(
+        run.instructions
+            .contains("a plain fact about what the person asked")
+    );
+    assert!(!format!("{run:?}").contains("always"));
     let proposals: Vec<_> = rows
         .iter()
         .enumerate()
         .map(|(i, row)| {
-            json!({"line":i+1,"text":row.text,"holder":row.speaker,
-            "kind":"opinion","always":true})
+            json!({"line":i+1,"text":format!("{} asked for footnotes.", row.speaker),
+            "holder":row.speaker,"kind":"fact"})
         })
         .collect();
     let answer = Json(json!({"claims":proposals}).to_string());
     let result = chunk.read(&answer, false, Moment(42)).unwrap();
-    assert!(!result.claims[0].always);
-    assert!(result.claims[1].always);
+    let [reply, asked] = result.claims.as_slice() else {
+        panic!("{:?}", result.coverage)
+    };
+    assert_eq!((&*reply.holder, &*asked.holder), ("Pip", "Rio"));
+    assert_eq!(
+        (asked.kind, &*asked.text),
+        (Kind::Fact, "Rio asked for footnotes.")
+    );
+    // An answer that still marks one is not in the requested shape.
+    let marked = json!([{"line":2,"text":"Use footnotes.","holder":"Rio","kind":"fact",
+        "always":true}]);
+    assert!(draw(chunk, marked).claims.is_empty());
 }
 
 #[test]
@@ -242,7 +255,6 @@ fn attribution_comes_from_the_source_and_simulation_stays_separate() {
     raw["kind"] = json!("hearsay");
     raw["origin"] = json!("Léo");
     raw["about"] = json!(["Léo", "unrelated"]);
-    raw["always"] = json!(true);
 
     let result = draw(&chunks(&rows, 0, true)[0], json!([raw]));
     let claim = &result.claims[0];
@@ -250,7 +262,7 @@ fn attribution_comes_from_the_source_and_simulation_stays_separate() {
     assert_eq!(claim.origin.as_deref(), Some("Léo"));
     assert_eq!(claim.about, ["Léo"]);
     assert_eq!(claim.kind, Kind::Hearsay);
-    assert!(claim.fiction && !claim.always);
+    assert!(claim.fiction);
 }
 
 #[test]
@@ -279,11 +291,9 @@ fn background_is_citable_once_and_available_to_independent_later_chunks() {
     let all = chunks(&rows, 0, false);
     let mut raw = item(1, &rows[0].text);
     raw["holder"] = json!("");
-    raw["always"] = json!(true);
     let first = draw(&all[0], json!([raw]));
     assert_eq!(first.claims[0].holder, "");
     assert_eq!(first.claims[0].kind, Kind::Fact);
-    assert!(!first.claims[0].always);
     let owner = Owner::new("one", "two", "three").unwrap();
     let data: Value = serde_json::from_str(&all[1].request(&model(&owner)).input).unwrap();
     assert_eq!(data["context_only"][0]["text"], rows[0].text);
@@ -308,47 +318,19 @@ fn compact_claims_are_guarded_independently() {
     rows[4].source.id.clear();
     let chunk = &chunks(&rows, 1, false)[0];
     let answer = json!([
-        {"line":2,"holder":"Assistant","kind":"fact","text":"Use footnotes.","always":true},
-        {"line":4,"holder":"Assistant","kind":"fact","text":"I chose Peru.","always":true},
-        {"line":4,"holder":"Pip","kind":"opinion","text":"Try Peru.","always":true},
-        {"line":2,"holder":"Assistant","kind":"fact","text":"Bad","always":"true"},
+        {"line":2,"holder":"Assistant","kind":"fact","text":"Use footnotes."},
+        {"line":4,"holder":"Assistant","kind":"fact","text":"I chose Peru."},
+        {"line":4,"holder":"Pip","kind":"opinion","text":"Try Peru."},
+        {"line":2,"holder":"Assistant","kind":"fact","text":"Bad","personal":"true"},
         {"line":2,"holder":"Assistant","kind":"page","text":"Bad"},
         item(0,"Bad"),item(1,"Old"),item(3,"Blank"),item(5,"No source"),item(7,"Bad"),
         item(6,"Hello")
     ]);
     let result = draw(chunk, answer);
     assert_eq!(result.claims.len(), 3);
-    assert!(result.claims[0].always);
     assert_eq!(result.claims[1].holder, "Pip");
-    assert!(!result.claims[1].always);
     assert_eq!(result.coverage.dropped.len(), 8);
     assert_eq!(result.claims[0].evidence[0].line, rows[1].source);
-}
-
-#[test]
-fn standing_requests_cannot_drop_conditions_or_negations() {
-    for (source, text) in [
-        ("Do not use metric units.", "use metric units."),
-        (
-            "Only for this answer,\nuse metric units.",
-            "use metric units.",
-        ),
-        (
-            "Use metric units unless I ask otherwise.",
-            "Use metric units",
-        ),
-        ("Use miles. I live in Oslo.", "Use metric units."),
-        (
-            "The example says: \"Use metric units.\"",
-            "Use metric units.",
-        ),
-    ] {
-        let rows = lines(&[source]);
-        let mut raw = item(1, text);
-        raw["always"] = json!(true);
-        let result = draw(&chunks(&rows, 0, false)[0], json!([raw]));
-        assert!(!result.claims[0].always, "{source}");
-    }
 }
 
 #[test]

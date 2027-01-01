@@ -81,7 +81,10 @@ fn concurrent_retirement_invalidates_a_listing_even_at_the_same_mark() {
 #[test]
 fn shared_retirement_during_the_last_seat_check_blocks_the_opening_note() {
     use psys_outlets::outlets::{Cx, OpeningIn};
-    let f = setup(Kind::Fact);
+    let f = setup_with(Kind::Reading, |claim| {
+        claim.holder = owner().agent().into();
+        claim.about = vec!["Ada".into()];
+    });
     let (_, view) = f.follow();
     let mut reader = seat::Seat::open(&f.dir);
     reader.pending_first = true;

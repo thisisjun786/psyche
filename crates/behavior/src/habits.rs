@@ -6,6 +6,10 @@
 //! it is proposed as a rule, and only the person approves it. One the person
 //! says lasts, as in "From now on", holds in every case of its scope until they
 //! change or withdraw it. A request for one time only is never kept.
+//!
+//! How far a rule reaches follows its [`Kind`]. Tone holds in every project of
+//! this agent. A method belongs to its project and to every agent that works
+//! there. Anything unclear stays with this agent in this project.
 use crate::{
     adaptation::{
         Case, Core, Correction, Kind, Origin, Rule, Scope, Status, Verdict, mistaken, restated,
@@ -13,13 +17,15 @@ use crate::{
     host::{Conversation, Host, Judges, Said, Store},
     judge::CANDIDATE_LIMIT,
     log::{ATTEMPTS, BUSY, Log, Row, record},
-    speech, wording,
+    speech,
+    voice::{Rules, Voice},
+    wording,
 };
 use psys_outlets::{
     BoxFuture,
-    outlets::{Cx, Heard, HeardIn, Plug, PlugError},
+    outlets::{Cx, Heard, HeardIn, Outlet, Plug, PlugError},
 };
-use psys_types::{Cancel, Note, Seen, SessionKey, SourceRef};
+use psys_types::{Cancel, Note, Owner, Seen, SessionKey, SourceRef};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -38,8 +44,14 @@ const ADVICE: &str = "pieria_advice";
 const SWITCH: &str = "pieria_switch";
 /// Marks a message whose correction the person withdrew.
 const DROPPED: &str = "pieria_dropped";
+/// Marks a message whose preference was offered as a rule. It is asked once.
+const ASKED: &str = "pieria_asked";
+/// How far a question about a rule has come.
+const OFFER: &str = "pieria_offer";
 /// Names the notes about corrections.
 pub const NOTE: &str = "pieria.corrections";
+/// The person's rules about how the agent speaks. They bind like any other.
+pub const TONE: &str = "pieria.tone";
 const APPLIES: &str = "A correction from the person. Follow it in this and every later answer until they change it. A later correction wins";
 const HINT: &str = "Learned from the person's recent corrections. Use it only if it fits this message. Their own words win";
 const NOTE_CHARS: usize = 8_000;
@@ -52,6 +64,11 @@ const HINT_CHARS: usize = 400;
 const EXCERPT: usize = 120;
 /// How much the judge reads from each end of a long message.
 const PASSAGE: usize = 1_000;
+/// A question the agent does not put to the person is dropped after this many
+/// messages.
+const OFFERS: u8 = 3;
+const ASK: &str = "Ask the person once, at a fitting moment in this answer, whether to keep this as a standing rule. Quote it word for word inside one yes or no question. It is no rule yet, so do not follow or announce it as one";
+const ASK_WHICH: &str = "Two requests from the person may not both hold. Ask once, at a fitting moment in this answer, which one holds. Quote both word for word with their numbers";
 const ONCE: &str = "This asks for one time only, so it was not kept as a correction.";
 
 /// What the person decided about a rule.
@@ -90,6 +107,9 @@ pub struct RuleView {
     pub state: State,
     /// Whether it applies to the current case.
     pub applies: bool,
+    /// Counts the approved wordings of this rule. Absent before an approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<u32>,
     /// What a judge made of a proposed rule. It approves nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub advice: Option<Verdict>,
@@ -102,6 +122,16 @@ pub struct Listing {
     pub case: String,
     pub recipient: String,
     pub rules: Vec<RuleView>,
+}
+
+/// Something the person likes that keeps coming back, as the memory module
+/// reports it. It stays a memory. Lachesis only asks once whether to make it a
+/// rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Taste {
+    pub text: String,
+    /// The separate messages that said it.
+    pub from: Vec<SourceRef>,
 }
 
 /// One recent correction, as a [`Learner`] reads it.
@@ -177,6 +207,13 @@ struct SavedCorrection {
     /// A command that classified a correction the person said would last.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     lasting: bool,
+    /// The only project it holds in. Tone has none, and neither has a row of an
+    /// earlier version, which holds wherever it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project: Option<String>,
+    /// Kept in the stream that the agents of a project share.
+    #[serde(skip)]
+    shared: bool,
 }
 
 impl SavedCorrection {
@@ -200,6 +237,68 @@ struct SavedRule {
     rule: String,
     recipient: String,
     standing: Standing,
+    /// Its own words, once it was offered from a taste or approved. A row of an
+    /// earlier version leans on its corrections alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    words: Option<Words>,
+}
+
+/// A question about a rule, beside the last message it was given with.
+#[derive(Clone, Serialize, Deserialize)]
+struct SavedOffer {
+    rule: String,
+    times: u8,
+    beside: String,
+    /// The conversation that asks. No other one asks as well or reads a yes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session: Option<String>,
+    /// The agent has asked, so nobody asks again.
+    done: bool,
+}
+
+/// Which rule a message was offered as, so that withdrawing the rule also keeps
+/// the taste behind it out of recall.
+#[derive(Serialize, Deserialize)]
+struct SavedAsked {
+    rule: String,
+}
+
+/// How a decision words its rule.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wording {
+    /// As it stands.
+    Kept,
+    /// Fixed by an approval, if enough corrections still stand behind it.
+    Approved,
+    /// Fixed without counting corrections. An earlier version recorded the
+    /// approval without words, or the person picked this rule over another.
+    Settled,
+}
+
+/// An approved rule as an original of its own. It outlives the corrections
+/// behind it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Words {
+    task: String,
+    /// The recipient it was made for.
+    home: String,
+    kind: Kind,
+    text: String,
+    /// Zero before the first approval.
+    version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project: Option<String>,
+}
+
+/// The current decision about a rule for one recipient, and its row.
+#[derive(Clone)]
+struct Decided {
+    seq: u64,
+    standing: Standing,
+    words: Option<Words>,
+    /// The messages an offered taste came from. An approved rule needs none.
+    from: Vec<SourceRef>,
+    shared: bool,
 }
 
 /// A judge's view of one proposed rule. It decides nothing.
@@ -209,6 +308,12 @@ struct SavedAdvice {
     /// Names what it was asked about. See [`Book::basis`].
     basis: String,
     advice: Verdict,
+    /// The rules it conflicts with.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    against: Vec<String>,
+    /// Each project asks for itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project: Option<String>,
 }
 
 /// What the agent took for the wrong kind of work, in the person's words.
@@ -222,17 +327,24 @@ struct SavedSwitch {
 }
 
 /// The current decision per rule and recipient, with its row.
-type Decided = BTreeMap<(String, String), (u64, Standing)>;
+type Decisions = BTreeMap<(String, String), Decided>;
 
 #[derive(Default)]
 struct Book {
     latest: u64,
+    /// The last row of the stream that the project's agents share.
+    shared: u64,
     case: Option<(u64, Place)>,
     /// See [`SavedCase::since`].
     since: Option<String>,
     corrections: Vec<(u64, SavedCorrection, SourceRef)>,
     /// The current decision per rule and recipient. Notes cite its row.
-    standing: Decided,
+    standing: Decisions,
+    /// Rules whose words stand without any correction, oldest first.
+    alone: Vec<SavedCorrection>,
+    /// Messages whose preference was already offered as a rule.
+    asked: BTreeMap<String, (String, SourceRef)>,
+    offers: BTreeMap<String, (u64, SavedOffer, bool)>,
     advice: BTreeMap<String, (u64, SavedAdvice)>,
     /// Each with the two messages it came from.
     switches: Vec<(u64, SavedSwitch, Vec<SourceRef>)>,
@@ -286,9 +398,25 @@ fn only_quoted(message: &str, change: &str) -> bool {
     found.peek().is_some() && found.all(|line| line.trim_start().starts_with('>'))
 }
 
+/// Where the records of this conversation belong. Without one, everything
+/// stays with the session's own agent and holds wherever it works.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reach {
+    /// The agent that owns its tone and its unclear requests. Two agents that
+    /// share a session owner need separate ones.
+    pub agent: Owner,
+    /// The project of this conversation, by a stable name without its path.
+    /// Every agent of the same product and person that works in it shares its
+    /// work rules.
+    pub project: Option<String>,
+}
+
 /// The corrections of one conversation, kept in the core's seat.
 pub struct Habits {
     log: Log,
+    /// The stream that the agents of this project share.
+    shared: Option<Log>,
+    project: Option<String>,
     talk: Arc<dyn Conversation>,
     key: SessionKey,
     repetitions: usize,
@@ -304,6 +432,58 @@ pub struct Habits {
     forked: AtomicBool,
     /// Messages whose requests are kept for good here, as of the last read.
     kept: Mutex<BTreeSet<String>>,
+    /// Messages whose requests the person withdrew, as of the last read.
+    gone: Mutex<BTreeSet<String>>,
+}
+
+/// A plug of another engine that asks [`Habits::withdrew`]. It answers from the
+/// current decisions, also right after another process changed them.
+pub struct Fresh<P> {
+    pub rules: Arc<Habits>,
+    pub plug: P,
+}
+
+impl<O: Outlet, P: Plug<O>> Plug<O> for Fresh<P> {
+    fn name(&self) -> &str {
+        self.plug.name()
+    }
+
+    fn at<'a>(&'a self, input: &'a O::In, cx: &'a Cx) -> BoxFuture<'a, Result<O::Out, PlugError>> {
+        Box::pin(async move {
+            let fresh = self.rules.refresh().await;
+            fresh.map_err(|cause| PlugError(cause.into()))?;
+            self.plug.at(input, cx).await
+        })
+    }
+}
+
+/// Whether the text puts this wording into a question, or right behind one.
+fn asks_about(text: &str, wording: &str) -> bool {
+    const CLOSE: [char; 7] = ['"', '\'', '\u{201d}', '\u{2019}', '」', '』', '`'];
+    const OPEN: [char; 11] = [
+        '"', '\'', '\u{201c}', '\u{2018}', '「', '『', '`', ':', '-', '*', ' ',
+    ];
+    text.match_indices(wording).any(|(at, _)| {
+        let before = text[..at].trim_end_matches(OPEN);
+        let rest = &text[at + wording.len()..];
+        // A full stop inside the quotation ends no sentence of the agent.
+        let inside = rest.trim_start_matches(['.', '!']);
+        let rest = if inside.starts_with(CLOSE) {
+            inside
+        } else {
+            rest
+        };
+        let mut chars = rest.char_indices();
+        let end = chars.find_map(|(i, c)| match c {
+            '?' | '？' => Some(true),
+            '.' | '!' | '。' | '！' => {
+                let next = rest[i + c.len_utf8()..].chars().next();
+                next.is_none_or(|n| !n.is_alphanumeric()).then_some(false)
+            }
+            _ => None,
+        });
+        end == Some(true) || before.ends_with(['?', '？'])
+    })
 }
 
 /// One review at a time, so that none pays for the same question twice. A
@@ -344,6 +524,8 @@ impl Habits {
                 host,
                 owner: key.owner.clone(),
             },
+            shared: None,
+            project: None,
             talk,
             key,
             repetitions,
@@ -354,7 +536,60 @@ impl Habits {
             compared: Mutex::default(),
             forked: AtomicBool::new(false),
             kept: Mutex::default(),
+            gone: Mutex::default(),
         }
+    }
+
+    /// Say which agent and project this conversation belongs to. Call it before
+    /// [`Habits::open`].
+    pub fn with_reach(mut self, reach: Reach) -> Self {
+        let Reach { agent, project } = reach;
+        self.shared = project.as_ref().and_then(|project| {
+            let name = format!("project/{project}");
+            let owner = Owner::new(agent.product(), agent.person(), &name)?;
+            Some(Log {
+                owner,
+                ..self.log.clone()
+            })
+        });
+        self.log.owner = agent;
+        self.project = project;
+        self
+    }
+
+    /// Which stream a correction of this kind goes to, and the only project it
+    /// holds in.
+    fn belongs(&self, kind: Kind) -> (bool, Option<String>) {
+        match kind {
+            Kind::Tone | Kind::Greeting | Kind::Personal => (false, None),
+            Kind::Method if self.shared.is_some() => (true, self.project.clone()),
+            Kind::Method | Kind::Promise | Kind::Ambiguous => (false, self.project.clone()),
+        }
+    }
+
+    async fn write(
+        &self,
+        book: &Book,
+        shared: bool,
+        rows: Vec<Row>,
+    ) -> Result<Option<Vec<u64>>, &'static str> {
+        match &self.shared {
+            Some(log) if shared => log.append(book.shared, rows).await,
+            _ => self.log.append(book.latest, rows).await,
+        }
+    }
+
+    /// Whether the person withdrew the request in this message here. Another
+    /// engine that remembers the message must not bring it back. Call it after
+    /// [`Habits::open`].
+    pub fn withdrew(&self, message: &SourceRef) -> bool {
+        lock(&self.gone).contains(&message.id)
+    }
+
+    /// Read again what [`Habits::withdrew`] tells, since another process may have
+    /// changed it. [`Fresh`] does so before another engine speaks.
+    pub async fn refresh(&self) -> Result<(), &'static str> {
+        self.load().await.map(drop)
     }
 
     /// Whether a request in this message is kept here for later sessions, or
@@ -378,28 +613,59 @@ impl Habits {
             latest: read.latest,
             ..Book::default()
         };
-        let mut kept = BTreeSet::new();
-        for row in read.rows {
+        let mut rows: Vec<_> = read.rows.into_iter().map(|row| (row, false)).collect();
+        if let Some(log) = &self.shared {
+            let read = log.read().await?;
+            book.shared = read.latest;
+            rows.extend(read.rows.into_iter().map(|row| (row, true)));
+            rows.sort_by_key(|(row, _)| row.seq);
+        }
+        // Another project's rows stay in the log and out of this conversation.
+        let here = |project: &Option<String>| project.is_none() || *project == self.project;
+        let mut elsewhere = vec![];
+        let mut gone = BTreeSet::new();
+        for (row, shared) in rows {
             let text = &row.proposal.body.0;
             match row.proposal.kind.as_str() {
                 CORRECTION => {
-                    let saved = serde_json::from_str(text).map_err(|_| DAMAGED)?;
+                    let mut saved: SavedCorrection =
+                        serde_json::from_str(text).map_err(|_| DAMAGED)?;
+                    saved.shared = shared;
                     let [source] = row.proposal.made_from.as_slice() else {
                         return Err(DAMAGED);
                     };
-                    book.corrections.push((row.seq, saved, source.clone()));
+                    let found = (row.seq, saved, source.clone());
+                    if here(&found.1.project) {
+                        book.corrections.push(found);
+                    } else {
+                        elsewhere.push(found);
+                    }
                 }
                 RULE => {
                     let saved: SavedRule = serde_json::from_str(text).map_err(|_| DAMAGED)?;
+                    let decided = Decided {
+                        seq: row.seq,
+                        standing: saved.standing,
+                        words: saved.words,
+                        from: row.proposal.made_from.clone(),
+                        shared,
+                    };
+                    let old = book.standing.insert((saved.rule, saved.recipient), decided);
+                    book.stale.extend(old.map(|old| old.seq));
+                }
+                OFFER => {
+                    let saved: SavedOffer = serde_json::from_str(text).map_err(|_| DAMAGED)?;
                     let old = book
-                        .standing
-                        .insert((saved.rule, saved.recipient), (row.seq, saved.standing));
-                    book.stale.extend(old.map(|(seq, _)| seq));
+                        .offers
+                        .insert(saved.rule.clone(), (row.seq, saved, shared));
+                    book.stale.extend(old.map(|(seq, ..)| seq));
                 }
                 ADVICE => {
                     let saved: SavedAdvice = serde_json::from_str(text).map_err(|_| DAMAGED)?;
-                    let old = book.advice.insert(saved.rule.clone(), (row.seq, saved));
-                    book.stale.extend(old.map(|(seq, _)| seq));
+                    if here(&saved.project) {
+                        let old = book.advice.insert(saved.rule.clone(), (row.seq, saved));
+                        book.stale.extend(old.map(|(seq, _)| seq));
+                    }
                 }
                 SWITCH => {
                     let saved = serde_json::from_str(text).map_err(|_| DAMAGED)?;
@@ -414,39 +680,73 @@ impl Habits {
                         book.stale.extend(old.map(|(seq, _)| seq));
                     }
                 }
-                DROPPED => kept.extend(row.proposal.made_from.into_iter().map(|s| s.id)),
+                DROPPED => gone.extend(row.proposal.made_from.into_iter().map(|s| s.id)),
+                ASKED => {
+                    let saved: SavedAsked = serde_json::from_str(text).map_err(|_| DAMAGED)?;
+                    let from = row.proposal.made_from.into_iter();
+                    let from = from.map(|s| (s.id.clone(), (saved.rule.clone(), s)));
+                    book.asked.extend(from);
+                }
                 _ => {}
             }
         }
         let Book {
             corrections,
             standing,
-            advice,
             stale,
+            alone,
             ..
         } = &mut book;
         // A correction and its first decision row are saved together.
-        corrections.retain(|(seq, c, _)| {
+        let decision = |c: &SavedCorrection| {
             let home = (c.rule.clone(), c.place.recipient.clone());
-            let stands = standing
-                .get(&home)
-                .is_some_and(|(_, s)| *s != Standing::Withdrawn);
-            if !stands {
-                stale.push(*seq);
-            }
-            stands
-        });
-        let decided = |c: &SavedCorrection| {
-            let home = (c.rule.clone(), c.place.recipient.clone());
-            standing
-                .get(&home)
-                .is_some_and(|(_, s)| *s != Standing::Noted)
+            standing.get(&home).map(|decided| decided.standing)
         };
-        let ours = corrections
-            .iter()
-            .filter(|(_, c, _)| c.lasts() || decided(c));
+        for some in [&mut *corrections, &mut elsewhere] {
+            some.retain(|(seq, c, _)| {
+                let stands = decision(c).is_some_and(|s| s != Standing::Withdrawn);
+                if !stands {
+                    stale.push(*seq);
+                }
+                stands
+            });
+        }
+        let decided = |c: &SavedCorrection| decision(c).is_some_and(|s| s != Standing::Noted);
+        let ours = corrections.iter().chain(&elsewhere);
+        let ours = ours.filter(|(_, c, _)| c.lasts() || decided(c));
+        let mut kept = gone.clone();
         kept.extend(ours.map(|(_, _, from)| from.id.clone()));
+        // The person may have asked again for what they once withdrew.
+        gone.retain(|id| !corrections.iter().any(|(_, _, from)| from.id == *id));
         *lock(&self.kept) = kept;
+        *lock(&self.gone) = gone;
+        let backed: BTreeSet<_> = corrections.iter().map(|(_, c, _)| &c.rule).collect();
+        for ((rule, to), decided) in standing.iter() {
+            if let Some(words) = &decided.words
+                && decided.standing != Standing::Withdrawn
+                && *to == words.home
+                && here(&words.project)
+                && !backed.contains(rule)
+            {
+                alone.push(SavedCorrection {
+                    rule: rule.clone(),
+                    place: Place {
+                        task: words.task.clone(),
+                        // It belongs to no single case.
+                        case: String::new(),
+                        recipient: words.home.clone(),
+                    },
+                    kind: words.kind,
+                    origin: Origin::Direct,
+                    change: words.text.clone(),
+                    heard: false,
+                    lasting: false,
+                    project: words.project.clone(),
+                    shared: decided.shared,
+                });
+            }
+        }
+        let advice = &mut book.advice;
         // Advice holds only for the corrections it compared.
         let advice = std::mem::take(advice);
         for (rule, (seq, saved)) in advice {
@@ -475,6 +775,7 @@ impl Habits {
     /// conversation with it.
     pub async fn open(&self) -> Result<(), &'static str> {
         self.log.start().await?;
+        self.keep_approved().await?;
         // A fork carries on the conversation, so it carries on the case too.
         let parent = self.talk.parent();
         self.forked.store(parent.is_some(), Ordering::Relaxed);
@@ -498,6 +799,24 @@ impl Habits {
             self.save_case(&book, place, since).await?;
         }
         Err(BUSY)
+    }
+
+    /// Give each approval of an earlier version its own words, so that it
+    /// outlives the messages behind it.
+    async fn keep_approved(&self) -> Result<(), &'static str> {
+        let book = self.load().await?;
+        for (at, decided) in &book.standing {
+            if decided.standing == Standing::Approved
+                && decided.words.is_none()
+                && let Some(rule) = book.rule(&at.0)
+                && rule.place.recipient == at.1
+            {
+                let at = (rule.rule.clone(), at.1.clone());
+                self.stand(&at, Standing::Approved, Wording::Settled)
+                    .await?;
+            }
+        }
+        Ok(())
     }
 
     async fn place_of(
@@ -579,16 +898,17 @@ impl Habits {
     /// recipient, also in later conversations, until they change or withdraw
     /// it. Returns whether the message held one.
     pub async fn hear(&self, source: SourceRef, message: &str) -> Result<bool, &'static str> {
+        let answered = self.consent(message).await?;
         if !speech::correction(message) {
-            return Ok(false);
+            return Ok(answered);
         }
-        let own: Vec<_> = message
-            .lines()
-            .filter(|line| !line.trim_start().starts_with('>'))
-            .flat_map(str::split_whitespace)
-            .collect();
-        let change = self.checked(&own.join(" "), 500)?;
-        let class = (Kind::Ambiguous, Origin::Direct);
+        let change = self.checked(&speech::lasting(message), 500)?;
+        let kind = if speech::tone(&change) {
+            Kind::Tone
+        } else {
+            Kind::Ambiguous
+        };
+        let class = (kind, Origin::Direct);
         self.save(source, change, class, (true, false)).await?;
         Ok(true)
     }
@@ -634,6 +954,7 @@ impl Habits {
         (heard, lasting): (bool, bool),
     ) -> Result<(), &'static str> {
         let wording = wording::key(&change);
+        let (shared, project) = self.belongs(kind);
         for _ in 0..ATTEMPTS {
             let book = self.load().await?;
             let (_, place) = book.case.as_ref().ok_or("Set the case first.")?;
@@ -641,6 +962,8 @@ impl Habits {
                 c.place.task == place.task
                     && c.place.recipient == place.recipient
                     && c.kind == kind
+                    && c.shared == shared
+                    && (c.project.is_none() || c.project == project)
                     && wording::key(&c.change) == wording
             });
             if same.clone().any(|(_, c, from)| {
@@ -649,9 +972,20 @@ impl Habits {
                 return Ok(());
             }
             let known = same.map(|(_, c, _)| c.rule.clone()).next();
+            // An approved rule may have outlived its corrections.
+            let known = known.or_else(|| {
+                let mut alone = book.alone.iter().filter(|c| {
+                    c.place.task == place.task
+                        && c.place.recipient == place.recipient
+                        && c.kind == kind
+                        && c.shared == shared
+                        && wording::key(&c.change) == wording
+                });
+                alone.next().map(|c| c.rule.clone())
+            });
             let rule = known.unwrap_or_else(|| {
                 // Never derive the name from the text, which can be forgotten.
-                let seed = format!("{}/{}", source.id, book.latest);
+                let seed = format!("{}/{}", source.id, book.latest.max(book.shared));
                 base16ct::lower::encode_string(&Sha256::digest(seed))[..8].into()
             });
             let row = SavedCorrection {
@@ -662,6 +996,8 @@ impl Habits {
                 change: change.clone(),
                 heard,
                 lasting,
+                project: project.clone(),
+                shared,
             };
             let mut rows = vec![Row::new(CORRECTION, &row).from(source.clone())];
             let home = (rule, place.recipient.clone());
@@ -673,10 +1009,11 @@ impl Habits {
                         rule: home.0,
                         recipient: home.1,
                         standing: Standing::Noted,
+                        words: None,
                     },
                 ));
             }
-            if self.log.append(book.latest, rows).await?.is_some() {
+            if self.write(&book, shared, rows).await?.is_some() {
                 return Ok(());
             }
         }
@@ -719,6 +1056,8 @@ impl Habits {
                 .iter()
                 .filter(|old| {
                     old.kind == rule.kind
+                        && old.shared == rule.shared
+                        && old.project == rule.project
                         && old.place.task == rule.place.task
                         && old.place.recipient == rule.place.recipient
                         && book.undecided(old)
@@ -789,9 +1128,10 @@ impl Habits {
                 rule: from.into(),
                 recipient: new.place.recipient.clone(),
                 standing: Standing::Withdrawn,
+                words: None,
             };
             rows.push(Row::new(RULE, &gone));
-            if self.log.append(book.latest, rows).await?.is_some() {
+            if self.write(&book, new.shared, rows).await?.is_some() {
                 return self.settled().await.map(drop);
             }
         }
@@ -833,13 +1173,23 @@ impl Habits {
                     self.judges.min_confidence(),
                     cancel,
                 );
-                asked.await.map(|found| (found.verdict, found.answered))
+                asked.await.map(|found| {
+                    let against = found.conflicts.into_iter().filter_map(|text| {
+                        let other = book.rules().find(|c| book.wording(c) == text)?;
+                        Some(other.rule.clone())
+                    });
+                    (found.verdict, against.collect(), found.answered)
+                })
             };
-            let Ok((advice, true)) = found else { continue };
+            let Ok((advice, against, true)) = found else {
+                continue;
+            };
             let row = SavedAdvice {
                 rule: rule.rule.clone(),
                 basis,
                 advice,
+                against,
+                project: self.project.clone(),
             };
             for _ in 0..ATTEMPTS {
                 let latest = self.load().await?;
@@ -979,39 +1329,298 @@ impl Habits {
         Ok(())
     }
 
-    /// Commit the new decision before erasing the one it replaces.
-    async fn stand(&self, at: &(String, String), standing: Standing) -> Result<(), &'static str> {
+    /// Commit the new decision before erasing the one it replaces. The words
+    /// come from the rows it is written against.
+    async fn stand(
+        &self,
+        at: &(String, String),
+        standing: Standing,
+        wording: Wording,
+    ) -> Result<(), &'static str> {
         for _ in 0..ATTEMPTS {
             let book = self.load().await?;
-            if book.rule(&at.0).is_none() {
+            let Some(rule) = book.rule(&at.0) else {
                 return Err("No such rule.");
-            }
+            };
             let old = book.standing.get(at);
-            if old.is_some_and(|(_, s)| *s == standing) {
+            let kept = old.and_then(|old| old.words.clone());
+            // Count the cases alone, whatever was decided before. Words of its
+            // own were repeated or approved before.
+            if wording == Wording::Approved && kept.is_none() {
+                let undecided = BTreeMap::new();
+                let found = book.weigh(&undecided, &self.key, self.repetitions, &rule.place, rule);
+                if !found.propose {
+                    return Err("This correction has not been repeated in enough separate cases.");
+                }
+            }
+            let ruled = kept.as_ref().is_some_and(|words| words.version > 0);
+            let words = match wording {
+                Wording::Kept => kept,
+                Wording::Approved | Wording::Settled => Some(book.approved(rule)),
+            };
+            if old.is_some_and(|old| old.standing == standing && old.words == words) {
                 return Ok(());
             }
+            // An offered taste still belongs to its messages. An approved rule
+            // is an original of its own.
+            let from = old.map(|old| old.from.clone()).filter(|_| {
+                standing != Standing::Withdrawn && words.as_ref().is_some_and(|w| w.version == 0)
+            });
             let row = SavedRule {
                 rule: at.0.clone(),
                 recipient: at.1.clone(),
                 standing,
+                words: words.filter(|_| standing != Standing::Withdrawn),
             };
-            let mut rows = vec![Row::new(RULE, &row)];
+            let mut row = Row::new(RULE, &row);
+            if wording != Wording::Kept
+                && let Some((_, source)) = book.newest(rule)
+            {
+                // A message that is forgotten meanwhile gives no words.
+                row = row.based_on(source.clone());
+            }
+            let mut rows = vec![from.into_iter().flatten().fold(row, Row::from)];
             if standing == Standing::Withdrawn {
                 // The corrections are erased, but their messages stay.
                 let gone = book
                     .corrections
                     .iter()
                     .filter(|(_, c, _)| c.rule == at.0 && c.place.recipient == at.1);
-                rows.extend(gone.map(|(_, _, from)| Row::new(DROPPED, &()).from(from.clone())));
+                let gone = gone.map(|(_, _, from)| from);
+                // A taste that never became a rule stays a memory.
+                let tastes = book
+                    .asked
+                    .values()
+                    .filter(|(name, _)| ruled && *name == at.0);
+                let gone = gone.chain(tastes.map(|(_, from)| from));
+                rows.extend(gone.map(|from| Row::new(DROPPED, &()).from(from.clone())));
             }
-            if self.log.append(book.latest, rows).await?.is_some() {
-                if let Some((seq, _)) = old {
-                    self.log.retire(*seq).await?;
+            if self.write(&book, rule.shared, rows).await?.is_some() {
+                if let Some(old) = old {
+                    self.log.retire(old.seq).await?;
                 }
                 return Ok(());
             }
         }
         Err(BUSY)
+    }
+
+    /// Offer what the person likes and keeps saying as a rule, once. The memory
+    /// engine counts, and the person decides. Call it in the background.
+    pub async fn offer(&self, tastes: &[Taste]) -> Result<(), &'static str> {
+        for taste in tastes {
+            let Ok(text) = self.checked(&taste.text, 500) else {
+                continue;
+            };
+            if text.is_empty() || taste.from.is_empty() || speech::once(&text) {
+                continue;
+            }
+            let kind = if speech::tone(&text) {
+                Kind::Tone
+            } else {
+                Kind::Ambiguous
+            };
+            let (shared, project) = self.belongs(kind);
+            for _ in 0..ATTEMPTS {
+                let book = self.settled().await?;
+                let (_, place) = book.case.as_ref().ok_or("Set the case first.")?;
+                let same = wording::key(&text);
+                if taste.from.iter().any(|s| book.asked.contains_key(&s.id))
+                    || book.rules().any(|c| wording::key(book.wording(c)) == same)
+                {
+                    break;
+                }
+                let seed = format!("{}/{}", taste.from[0].id, book.latest);
+                let row = SavedRule {
+                    rule: base16ct::lower::encode_string(&Sha256::digest(seed))[..8].into(),
+                    recipient: place.recipient.clone(),
+                    standing: Standing::Noted,
+                    words: Some(Words {
+                        task: place.task.clone(),
+                        home: place.recipient.clone(),
+                        kind,
+                        text: text.clone(),
+                        version: 0,
+                        project: project.clone(),
+                    }),
+                };
+                let asked = SavedAsked {
+                    rule: row.rule.clone(),
+                };
+                let row = taste
+                    .from
+                    .iter()
+                    .cloned()
+                    .fold(Row::new(RULE, &row), Row::from);
+                let from = taste.from.iter().cloned();
+                let asked = from.map(|source| Row::new(ASKED, &asked).from(source));
+                let rows = [row].into_iter().chain(asked).collect();
+                if self.write(&book, shared, rows).await?.is_some() {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Read the person's answer to a question about a rule. It counts only if
+    /// the agent's last answer asked about the quoted rule here. Any other reply
+    /// decides nothing, and nobody asks again.
+    async fn consent(&self, message: &str) -> Result<bool, &'static str> {
+        let flat = |text: &str| -> String {
+            let words: Vec<_> = text.split_whitespace().collect();
+            words.join(" ").to_lowercase()
+        };
+        let book = self.load().await?;
+        let here = |offer: &SavedOffer| offer.session.as_ref() == Some(&self.key.name);
+        let open = book.offers.values();
+        let mut open = open.filter(|(_, offer, _)| !offer.done && here(offer));
+        if open.clone().next().is_none() {
+            return Ok(false);
+        }
+        let asked = self.talk.answered();
+        let asked = asked.map_err(|_| "Cannot read this conversation.")?;
+        let asked = flat(&asked.unwrap_or_default());
+        let quoted = open.find_map(|(_, offer, _)| {
+            let rule = book.rule(&offer.rule)?;
+            let wording = flat(book.wording(rule));
+            let quoted = match book.rival(rule) {
+                Some(other) => {
+                    asked.contains(['?', '？'])
+                        && asked.contains(&wording)
+                        && asked.contains(&flat(book.wording(other)))
+                }
+                None => asks_about(&asked, &wording),
+            };
+            quoted.then_some((offer, rule))
+        });
+        let Some((offer, rule)) = quoted else {
+            return Ok(false);
+        };
+        let done = SavedOffer {
+            done: true,
+            ..offer.clone()
+        };
+        self.offered(&done).await?;
+        if let Some(other) = book.rival(rule) {
+            let Some(first) = speech::first(message) else {
+                return Ok(false);
+            };
+            let (winner, loser) = if first { (rule, other) } else { (other, rule) };
+            // The pick approves it. Until now it may have held in its own case
+            // only, and then a new conversation would follow neither.
+            let at = (winner.rule.clone(), winner.place.recipient.clone());
+            let held = book.standing.get(&at).map(|old| old.standing);
+            if held != Some(Standing::Approved) {
+                self.stand(&at, Standing::Approved, Wording::Settled)
+                    .await?;
+            }
+            self.decide(&loser.rule, Decision::Suspend, None).await?;
+            return Ok(true);
+        }
+        match speech::yes(message) {
+            Some(true) => self.decide(&rule.rule, Decision::Approve, None).await?,
+            // A taste goes back to being one. A correction holds in its case.
+            Some(false) if book.newest(rule).is_none() => {
+                self.decide(&rule.rule, Decision::Withdraw, None).await?
+            }
+            _ => return Ok(false),
+        };
+        Ok(true)
+    }
+
+    /// Record how far a question has come, unless the rule is gone or another
+    /// session has moved it on.
+    async fn offered(&self, offer: &SavedOffer) -> Result<Option<u64>, &'static str> {
+        for _ in 0..ATTEMPTS {
+            let book = self.load().await?;
+            let Some(rule) = book.rule(&offer.rule) else {
+                return Ok(None);
+            };
+            let old = book.offers.get(&offer.rule);
+            if old.is_some_and(|(_, old, _)| old.done || old.times > offer.times) {
+                return Ok(None);
+            }
+            let row = vec![Row::new(OFFER, offer)];
+            if let Some(seqs) = self.write(&book, rule.shared, row).await? {
+                if let Some((seq, ..)) = old {
+                    self.log.retire(*seq).await?;
+                }
+                return Ok(seqs.first().copied());
+            }
+        }
+        Err(BUSY)
+    }
+
+    /// The one question the agent may put to the person beside this message.
+    async fn question(&self, book: &Book) -> Result<Option<(Note, Kind)>, String> {
+        // Never open a conversation with it, or ask where no answer can be read.
+        if self.talk.answered()?.is_none() {
+            return Ok(None);
+        }
+        let Some(beside) = self.talk.latest()? else {
+            return Ok(None);
+        };
+        let Some((case, place)) = &book.case else {
+            return Ok(None);
+        };
+        let open = |rule: &&SavedCorrection| {
+            let asked = book.offers.get(&rule.rule);
+            let offered = book.newest(rule).is_none();
+            let left = asked.is_none_or(|(_, offer, _)| {
+                !offer.done
+                    && offer.session.as_ref() == Some(&self.key.name)
+                    && (offer.times < OFFERS || offer.beside == beside.id)
+            });
+            left && book.undecided(rule)
+                && rule.place.recipient == place.recipient
+                && (offered
+                    || book
+                        .evaluate(&self.key, self.repetitions, &rule.place, rule)
+                        .propose)
+        };
+        let Some(rule) = book.rules().find(open) else {
+            return Ok(None);
+        };
+        let row = match book.offers.get(&rule.rule) {
+            Some((seq, offer, _)) if offer.beside == beside.id => Some(*seq),
+            old => {
+                let offer = SavedOffer {
+                    rule: rule.rule.clone(),
+                    times: old.map_or(0, |(_, offer, _)| offer.times) + 1,
+                    beside: beside.id.clone(),
+                    session: Some(self.key.name.clone()),
+                    done: false,
+                };
+                self.offered(&offer).await?
+            }
+        };
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let text = match book.rival(rule) {
+            Some(other) => format!(
+                "{ASK_WHICH}: 1. {} 2. {}",
+                book.wording(rule),
+                book.wording(other)
+            ),
+            None => format!("{ASK}: {}", book.wording(rule)),
+        };
+        // It quotes the rule, so it leaves with the messages behind it.
+        let mut from: Vec<_> = book
+            .cited(rule)
+            .chain([record(row), record(*case)])
+            .collect();
+        if let Some(other) = book.rival(rule) {
+            from.extend(book.cited(other));
+        }
+        from.push(beside);
+        let note = Note {
+            text,
+            from,
+            seen: Seen::ModelOnly,
+        };
+        Ok(Some((note, rule.kind)))
     }
 
     pub async fn decide(
@@ -1021,50 +1630,53 @@ impl Habits {
         recipient: Option<&str>,
     ) -> Result<Listing, &'static str> {
         let book = self.load().await?;
-        let (_, first, _) = book
-            .corrections
-            .iter()
-            .find(|(_, c, _)| c.rule == rule)
-            .ok_or("No such rule.")?;
+        let first = book.rule(rule).ok_or("No such rule.")?;
         let home = first.place.recipient.clone();
         let at = (
             rule.to_owned(),
             recipient.map_or(home.clone(), |r| r.trim().to_owned()),
         );
-        let standing = match decision {
+        let words = book.standing.get(&at).and_then(|old| old.words.as_ref());
+        let (standing, wording) = match decision {
             Decision::Withdraw => {
+                // Approvals for others lean on the rule, so they end first.
+                let others = book.standing.iter().filter(|((name, to), old)| {
+                    at.1 == home
+                        && *name == at.0
+                        && *to != home
+                        && old.standing != Standing::Withdrawn
+                });
+                for (other, _) in others {
+                    self.stand(other, Standing::Withdrawn, Wording::Kept)
+                        .await?;
+                }
                 // Nothing applies from this row on, even if this process
                 // stops before the corrections themselves are erased.
-                self.stand(&at, Standing::Withdrawn).await?;
+                self.stand(&at, Standing::Withdrawn, Wording::Kept).await?;
                 self.settled().await?;
                 return self.list().await;
             }
-            Decision::Suspend => Standing::Conflict,
-            Decision::Resume => Standing::Noted,
-            Decision::Approve if at.1 == home => {
-                // Count the cases alone, whatever was decided before.
-                let undecided = BTreeMap::new();
-                let found =
-                    book.weigh(&undecided, &self.key, self.repetitions, &first.place, first);
-                if !found.propose {
-                    return Err("This correction has not been repeated in enough separate cases.");
-                }
-                Standing::Approved
+            Decision::Suspend => (Standing::Conflict, Wording::Kept),
+            // The person approved it before the conflict.
+            Decision::Resume if words.is_some_and(|w| w.version > 0) => {
+                (Standing::Approved, Wording::Kept)
             }
+            Decision::Resume => (Standing::Noted, Wording::Kept),
+            Decision::Approve if at.1 == home => (Standing::Approved, Wording::Approved),
             Decision::Approve => {
                 if first.kind != Kind::Method {
                     return Err("Only a method can be approved for someone else.");
                 }
-                if book.standing.get(&(at.0.clone(), home)).map(|(_, s)| *s)
-                    != Some(Standing::Approved)
-                {
+                let home = book.standing.get(&(at.0.clone(), home));
+                if home.map(|home| home.standing) != Some(Standing::Approved) {
                     return Err("Approve the rule for its own recipient first.");
                 }
                 self.checked(&at.1, 100)?;
-                Standing::Approved
+                // Its text stays in one place, with the rule itself.
+                (Standing::Approved, Wording::Kept)
             }
         };
-        self.stand(&at, standing).await?;
+        self.stand(&at, standing, wording).await?;
         self.list().await
     }
 
@@ -1079,7 +1691,7 @@ impl Habits {
                 let standing = |to: &str| {
                     book.standing
                         .get(&(c.rule.clone(), to.to_owned()))
-                        .map(|(_, s)| *s)
+                        .map(|decided| decided.standing)
                 };
                 let state = match (standing(&c.place.recipient), standing(&place.recipient)) {
                     (Some(Standing::Conflict), _) | (_, Some(Standing::Conflict)) => {
@@ -1099,6 +1711,7 @@ impl Habits {
                     cases: home.basis.len() as u64,
                     state,
                     applies: here.apply,
+                    version: book.words(c).map(|w| w.version).filter(|v| *v > 0),
                     advice: book
                         .advice
                         .get(&c.rule)
@@ -1127,7 +1740,17 @@ impl Habits {
         Ok(shown.into_iter().map(|(_, note)| note.text).collect())
     }
 
-    async fn notes(&self) -> Result<Vec<Note>, String> {
+    /// What work may read beside the latest message.
+    pub async fn rules(&self) -> Result<Rules, String> {
+        self.notes(false).await.map(Rules::new)
+    }
+
+    /// How the agent was asked to speak. No work reads it.
+    pub async fn voice(&self) -> Result<Voice, String> {
+        self.notes(true).await.map(Voice::new)
+    }
+
+    async fn notes(&self, tone: bool) -> Result<Vec<Note>, String> {
         let book = self.settled().await?;
         let Some((case, place)) = &book.case else {
             return Ok(vec![]);
@@ -1138,7 +1761,7 @@ impl Habits {
         let mut said = BTreeSet::new();
         let mut left = NOTE_CHARS;
         // Saying a correction again makes it the latest one.
-        let mut rules: Vec<_> = book.rules().collect();
+        let mut rules: Vec<_> = book.rules().filter(|c| c.kind.speaks() == tone).collect();
         rules.sort_by_key(|rule| {
             let said = |(_, c, _): &(u64, SavedCorrection, SourceRef)| {
                 c.rule == rule.rule && c.origin == Origin::Direct
@@ -1165,15 +1788,18 @@ impl Habits {
                 break;
             };
             left = rest;
-            let mut from = found.basis;
+            // An approved rule stands on its own row, whatever is forgotten.
+            let own = book.words(rule).is_some_and(|w| w.version > 0);
+            let mut from = if own { vec![] } else { found.basis };
             // The note quotes the latest wording, so it falls with it too.
-            from.extend(book.newest(rule).map(|(_, source)| source.clone()));
+            let newest = book.newest(rule).filter(|_| !own);
+            from.extend(newest.map(|(_, source)| source.clone()));
             from.sort();
             from.dedup();
             from.push(record(*case));
             for to in BTreeSet::from([&rule.place.recipient, &place.recipient]) {
-                if let Some((seq, _)) = book.standing.get(&(rule.rule.clone(), to.clone())) {
-                    from.push(record(*seq));
+                if let Some(decided) = book.standing.get(&(rule.rule.clone(), to.clone())) {
+                    from.push(record(decided.seq));
                 }
             }
             from.extend(beside.clone());
@@ -1182,6 +1808,16 @@ impl Habits {
                 from,
                 seen: Seen::ModelOnly,
             });
+        }
+        if let Some((note, kind)) = self.question(&book).await?
+            && kind.speaks() == tone
+        {
+            // First in line, so that the rules that hold have the last word.
+            notes.push(note);
+        }
+        if tone {
+            notes.reverse();
+            return Ok(notes);
         }
         // Prepared after an earlier turn, for the same task and recipient.
         // Nothing is asked now.
@@ -1250,6 +1886,29 @@ impl Habits {
 /// its task and nothing about the person.
 pub struct Corrections(pub Arc<Habits>);
 
+/// The person's rules about how the agent speaks, beside each of their messages.
+pub struct Tone(pub Arc<Habits>);
+
+impl Plug<Heard> for Tone {
+    fn name(&self) -> &str {
+        TONE
+    }
+
+    fn at<'a>(
+        &'a self,
+        input: &'a HeardIn,
+        _: &'a Cx,
+    ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+        Box::pin(async move {
+            if input.owner != self.0.key.owner || input.session != self.0.key.name {
+                return Ok(vec![]);
+            }
+            let voice = self.0.voice().await.map_err(PlugError)?;
+            Ok(voice.into_notes())
+        })
+    }
+}
+
 impl Plug<Heard> for Corrections {
     fn name(&self) -> &str {
         NOTE
@@ -1264,7 +1923,8 @@ impl Plug<Heard> for Corrections {
             if input.owner != self.0.key.owner || input.session != self.0.key.name {
                 return Ok(vec![]);
             }
-            self.0.notes().await.map_err(PlugError)
+            let rules = self.0.rules().await.map_err(PlugError)?;
+            Ok(rules.into_notes())
         })
     }
 }
@@ -1278,7 +1938,48 @@ impl Book {
     /// The latest words the person used for a rule. Older ones differ only in
     /// ways that do not change what they ask for.
     fn wording<'a>(&'a self, of: &'a SavedCorrection) -> &'a str {
-        self.newest(of).map_or(&of.change, |(c, _)| &c.change)
+        match self.words(of) {
+            Some(words) if words.version > 0 => &words.text,
+            _ => self.newest(of).map_or(&of.change, |(c, _)| &c.change),
+        }
+    }
+
+    /// The rule's own words, if it was offered or approved.
+    fn words(&self, of: &SavedCorrection) -> Option<&Words> {
+        let home = (of.rule.clone(), of.place.recipient.clone());
+        self.standing.get(&home)?.words.as_ref()
+    }
+
+    /// The words an approval fixes now, with the next version if they changed.
+    fn approved(&self, of: &SavedCorrection) -> Words {
+        let newest = self.newest(of).map_or(&of.change, |(c, _)| &c.change);
+        let old = self.words(of);
+        let version = old.map_or(0, |w| w.version);
+        let same = version > 0 && old.is_some_and(|w| w.text == *newest);
+        Words {
+            task: of.place.task.clone(),
+            home: of.place.recipient.clone(),
+            kind: of.kind,
+            text: newest.clone(),
+            version: if same { version } else { version + 1 },
+            project: of.project.clone(),
+        }
+    }
+
+    /// The other rule that a judge found in conflict with this proposal.
+    fn rival(&self, of: &SavedCorrection) -> Option<&SavedCorrection> {
+        let (_, saved) = self.advice.get(&of.rule)?;
+        let mut against = saved.against.iter().filter_map(|name| self.rule(name));
+        against.find(|_| saved.advice == Verdict::Conflict)
+    }
+
+    /// What a note about this rule leaves with.
+    fn cited(&self, of: &SavedCorrection) -> impl Iterator<Item = SourceRef> {
+        let home = (of.rule.clone(), of.place.recipient.clone());
+        let row = self.standing.get(&home).map(|decided| record(decided.seq));
+        let own = self.words(of).is_some_and(|w| w.version > 0);
+        let newest = self.newest(of).filter(|_| !own);
+        row.into_iter().chain(newest.map(|(_, from)| from.clone()))
     }
 
     /// The correction that gives a rule its wording, and its message.
@@ -1306,7 +2007,7 @@ impl Book {
             .standing
             .iter()
             .filter(|((rule, _), _)| *rule == of.rule);
-        decided.all(|(_, (_, standing))| *standing == Standing::Noted)
+        decided.all(|(_, decided)| decided.standing == Standing::Noted)
     }
 
     /// The decisions behind what this message corrected for this task and
@@ -1322,8 +2023,8 @@ impl Book {
         let decided: Option<Vec<_>> = said
             .map(|(_, c, _)| {
                 let home = (c.rule.clone(), c.place.recipient.clone());
-                let (seq, standing) = self.standing.get(&home)?;
-                (*standing != Standing::Conflict).then_some(*seq)
+                let decided = self.standing.get(&home)?;
+                (decided.standing != Standing::Conflict).then_some(decided.seq)
             })
             .collect();
         decided.filter(|rows| !rows.is_empty())
@@ -1373,6 +2074,7 @@ impl Book {
         self.corrections
             .iter()
             .map(|(_, c, _)| c)
+            .chain(&self.alone)
             .filter(move |c| seen.insert(&c.rule))
     }
 
@@ -1424,13 +2126,13 @@ impl Book {
 
     fn decided<'a>(
         &'a self,
-        standing: &'a Decided,
+        standing: &'a Decisions,
         key: &'a SessionKey,
     ) -> Vec<(Rule<'a>, Status)> {
         standing
             .iter()
-            .filter_map(|((name, to), (_, standing))| {
-                let status = match standing {
+            .filter_map(|((name, to), decided)| {
+                let status = match decided.standing {
                     Standing::Noted => return None,
                     Standing::Approved => Status::Approved,
                     Standing::Conflict => Status::Conflict,
@@ -1445,7 +2147,7 @@ impl Book {
     /// Someone else's audience needs its own approval first.
     fn original_case(
         &self,
-        standing: &Decided,
+        standing: &Decisions,
         target: Rule<'_>,
         source: &SourceRef,
     ) -> Option<&str> {
@@ -1454,7 +2156,7 @@ impl Book {
             let visible = c.place.recipient == to
                 || standing
                     .get(&(c.rule.clone(), to.to_owned()))
-                    .is_some_and(|(_, s)| *s == Standing::Approved);
+                    .is_some_and(|decided| decided.standing == Standing::Approved);
             (from == source
                 && visible
                 && self.wording(c) == target.change
@@ -1466,7 +2168,7 @@ impl Book {
     /// Rebuild the engine's snapshot from the rows that stand right now.
     fn weigh(
         &self,
-        standing: &Decided,
+        standing: &Decisions,
         key: &SessionKey,
         repetitions: usize,
         place: &Place,

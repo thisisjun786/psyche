@@ -16,7 +16,7 @@ pub(crate) struct Selection {
 
 fn class(plug: &str) -> u8 {
     match plug {
-        habits::NOTE => 0,
+        habits::NOTE | habits::TONE => 0,
         contacts::NOTE => 1,
         _ => 2,
     }
@@ -27,7 +27,7 @@ fn priority(plug: &str, note: &Note, rank: usize) -> Priority {
     match plug {
         // The plug offers current corrections only and says them again beside
         // each message. A new one there replaces the same words further up.
-        habits::NOTE => Priority::Correction {
+        habits::NOTE | habits::TONE => Priority::Correction {
             subject: note.text.clone(),
             version: u64::from(rank < usize::MAX),
         },
@@ -160,7 +160,7 @@ mod tests {
             note("folder", "Guide changed", "folder"),
             note("pieria.commitments", "Report at noon", "record:9"),
             note("pieria.corrections", "Use dots", "record:2"),
-            note("pieria.corrections", "Use commas", "record:1"),
+            note("pieria.tone", "Speak plainly", "record:1"),
             note("cradle.heard", &"c".repeat(400), "world"),
         ]
     }

@@ -20,6 +20,7 @@ pub mod hands;
 pub mod judgments;
 pub mod look_back;
 pub mod outline;
+pub mod persona;
 pub mod provider_auth;
 pub mod seat;
 pub mod seat_test;

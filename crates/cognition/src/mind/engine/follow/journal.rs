@@ -284,15 +284,14 @@ mod tests {
     }
 
     #[test]
-    fn only_the_owners_own_words_can_become_a_standing_request() {
-        use crate::mind::form::chunks;
+    fn only_the_owners_own_words_count_as_the_persons() {
         let owner = Owner::new("p", "Vexa", "A").unwrap();
         let text = "Please use footnotes in future replies.";
         let said = |by| What::Said {
             by,
             text: text.into(),
         };
-        for (what, always) in [
+        for (what, person) in [
             (said(By::Person), true),
             (said(By::Agent), false),
             (said(By::Other("Mina".into())), false),
@@ -324,15 +323,8 @@ mod tests {
                 }],
             };
             let rows = convert(&owner, owner.person(), Moment(0), stretch, &mut 0).unwrap();
-            let chunk = &chunks(&rows, 0, false)[0];
-            let answer = Json(
-                serde_json::json!({"claims":[{"line":1,"text":text,
-                    "holder":rows[0].speaker,"kind":"opinion","always":true}]})
-                .to_string(),
-            );
-            let formed = chunk.read(&answer, false, Moment(50)).unwrap();
-            assert_eq!(formed.claims[0].always, always, "{what:?}");
-            assert_eq!(formed.claims[0].text, text);
+            assert_eq!(rows[0].person, person, "{what:?}");
+            assert_eq!(rows[0].text, text);
         }
     }
 }

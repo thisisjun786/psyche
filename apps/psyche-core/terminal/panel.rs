@@ -253,8 +253,8 @@ fn clotho(view: &ClothoView, now: Duration) -> Vec<Line> {
 /// A village that is off leaves no trace, not even its name.
 fn engines(view: &Engines, now: Duration) -> Vec<(&'static str, Vec<Line>)> {
     let mut rows = vec![
-        ("Moirai", moirai(view.moirai.as_deref(), now)),
-        ("Pieria", pieria(view.pieria.as_deref())),
+        ("Atropos", moirai(view.moirai.as_deref(), now)),
+        ("Lachesis", pieria(view.pieria.as_deref())),
     ];
     let village = view.cradle.as_deref();
     rows.extend(village.map(|view| ("Clotho", clotho(view, now))));

@@ -89,7 +89,7 @@ strategy opens a session. The step keys, receipts and recall format stay fixed.
 Clone one `Recall` into the opening, heard, shortening and ended Outlets.
 Shortening chooses the standing facts again for a history that is cut. Opening returns
 standing facts, the newest six within the size limit. Everything saved with
-`remember` is standing, so many later facts can push out an older request.
+`remember` is standing, so many later facts can push out an older one.
 Heard ignores common words and matches whole words or the
 first two Hangul syllables. It omits facts already supplied.
 Ended suggests looking for work after a session. Record the model-only notes

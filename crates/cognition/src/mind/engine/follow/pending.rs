@@ -253,7 +253,6 @@ mod tests {
             held_utc_offset_min: None,
             learned_at: Moment(1),
             fiction: false,
-            always: false,
             evidence: vec![Quote {
                 line: Ref {
                     id: format!("line-{holder}-{object}"),

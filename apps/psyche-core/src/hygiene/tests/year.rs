@@ -326,7 +326,8 @@ async fn live(url: String) {
     assert_eq!(rank.at, moment(year.at(LAST)));
     assert_eq!(rank.audit.selection, Selection::Selected);
 
-    // A standing request is given before anyone asks.
+    // Lachesis holds a standing request. Memory finds it, and does not say it
+    // before anyone asks.
     let input = OpeningIn {
         owner: owner(),
         session: "opening".into(),
@@ -335,7 +336,9 @@ async fn live(url: String) {
     let opening = Plug::<OpeningNote>::at(&year.engine, &input, &now).await;
     let opening = opening.unwrap();
     let standing = |n: &psys_types::Note| n.text.contains("metric units");
-    assert!(opening.iter().any(standing), "{opening:?}");
+    assert!(!opening.iter().any(standing), "{opening:?}");
+    let units = year.ask(LAST, "Which metric units to answer in?").await;
+    assert!(units.contains("metric units"), "{units}");
 
     nothing_leaks(&year, &url).await;
     review(&questions, &year, &bank, &boat).await;

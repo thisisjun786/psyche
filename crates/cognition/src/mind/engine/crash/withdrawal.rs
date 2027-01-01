@@ -60,9 +60,67 @@ fn save_claim(seat: &Seat, worker: &Engine, key: &str, claim: &crate::mind::clai
 }
 
 #[test]
+fn a_short_fact_from_a_withdrawn_message_is_left_out_whatever_is_set_first() {
+    use crate::moirai::Remember;
+    use psys_outlets::{
+        outlets::{Opening, OpeningIn, SourceRef},
+        past::{By, Line, What},
+    };
+
+    let (_dir, seat, worker) = setup();
+    let facts = Remember::new(seat.clone());
+    for (id, text) in [("rule", "Answer in one line."), ("home", "I live in Oslo.")] {
+        let line = Line {
+            source: SourceRef {
+                id: id.into(),
+                revision: 1,
+            },
+            of: None,
+            at: At(5),
+            utc_offset_min: None,
+            what: What::Said {
+                by: By::Person,
+                text: text.into(),
+            },
+        };
+        block(facts.keep(&owner(), &line, text, NOW)).unwrap();
+    }
+    let opening = |worker: Engine| {
+        let input = OpeningIn {
+            owner: owner(),
+            session: "new".into(),
+        };
+        let cx = Cx {
+            now: NOW,
+            utc_offset_min: None,
+            deadline: At(4000),
+            cancel: Cancel::default(),
+        };
+        let notes = block(Plug::<Opening>::at(&worker, &input, &cx)).unwrap();
+        notes.into_iter().map(|note| note.text).collect::<String>()
+    };
+    let withdrew = |line: &SourceRef| line.id == "rule";
+    let plain = opening(worker.clone().with_short_facts());
+    assert!(
+        plain.contains("one line") && plain.contains("Oslo"),
+        "{plain}"
+    );
+    for worker in [
+        worker.clone().with_short_facts().with_withdrawn(withdrew),
+        worker.with_withdrawn(withdrew).with_short_facts(),
+    ] {
+        let note = opening(worker);
+        assert!(
+            !note.contains("one line") && note.contains("Oslo"),
+            "{note}"
+        );
+    }
+}
+
+#[test]
 fn corrected_short_fact_retires_paraphrases_and_their_dependents_before_selection() {
     use crate::{
-        mind::claim::{Claim, Ref},
+        mind::claim::{Claim, Kind, Ref},
         moirai::{FactPlace, Remember},
     };
     use psys_outlets::{
@@ -74,7 +132,10 @@ fn corrected_short_fact_retires_paraphrases_and_their_dependents_before_selectio
     let worker = worker.with_short_facts();
     advance(&seat, &worker);
     let mut claim: Claim = serde_json::from_str(&snapshot(&seat).rows[0].proposal.body.0).unwrap();
-    claim.always = true;
+    // An opening shows impressions of the person without a question.
+    claim.kind = Kind::Reading;
+    claim.holder = owner().agent().into();
+    claim.about = vec![owner().person().into()];
     claim.text = "Use Oslo for local weather".into();
     let location = save_claim(&seat, &worker, "weather", &claim);
     let mut derived = claim.clone();
@@ -272,7 +333,7 @@ fn private_batches_do_not_stall_or_enter_later_thoughts() {
 }
 
 #[test]
-fn opening_excludes_standing_requests_with_a_private_ancestor() {
+fn opening_excludes_impressions_with_a_private_ancestor() {
     use crate::mind::claim::{Claim, Kind, Ref, Visibility};
     use psys_outlets::outlets::OpeningIn;
 
@@ -285,15 +346,18 @@ fn opening_excludes_standing_requests_with_a_private_ancestor() {
     private.text = "Private basis".into();
     let parent = save_claim(&seat, &worker, "basis", &private);
     let mut child = original.clone();
-    child.kind = Kind::Fact;
-    child.always = true;
-    child.text = "Hidden request".into();
+    let impression = |claim: &mut Claim, text: &str| {
+        claim.kind = Kind::Reading;
+        claim.holder = owner().agent().into();
+        claim.about = vec![owner().person().into()];
+        claim.text = text.into();
+    };
+    impression(&mut child, "Hidden impression");
     child.evidence.clear();
     child.derived_from = vec![Ref::from(&super::super::record(parent))];
     let restricted = save_claim(&seat, &worker, "derived", &child);
     let mut visible = original;
-    visible.always = true;
-    visible.text = "Public request".into();
+    impression(&mut visible, "Public impression");
     let shown = save_claim(&seat, &worker, "public", &visible);
     let input = OpeningIn {
         owner: owner(),
@@ -308,8 +372,8 @@ fn opening_excludes_standing_requests_with_a_private_ancestor() {
     let notes = block(worker.opening(&input, &cx, 4096)).unwrap();
     assert_eq!(notes.len(), 1);
     let note = &notes[0];
-    assert!(note.text.contains("Public request"), "{}", note.text);
-    assert!(!note.text.contains("Hidden request"), "{}", note.text);
+    assert!(note.text.contains("Public impression"), "{}", note.text);
+    assert!(!note.text.contains("Hidden impression"), "{}", note.text);
     assert!(note.from.contains(&super::super::record(shown)));
     for n in [parent, restricted] {
         assert!(!note.from.contains(&super::super::record(n)));
@@ -327,17 +391,15 @@ fn opening_counts_whole_unicode_entries_and_only_marks_delivered_ranges() {
     claim.holder = owner().agent().into();
     claim.about = vec![owner().person().into()];
     claim.text = "도시를 좋아한다".into();
-    let reading = super::super::ledger::claim_record(&claim);
-    claim.kind = Kind::Fact;
-    claim.text = "오슬로에 산다".into();
-    claim.always = true;
-    let always = super::super::ledger::claim_record(&claim);
+    let first = super::super::ledger::claim_record(&claim);
+    claim.text = "오슬로가 편하다".into();
+    let second = super::super::ledger::claim_record(&claim);
     let step = block(worker.ledger(&owner())).unwrap().step(
         &owner(),
         "think/1/example/1".into(),
         claim.rests_on(),
     );
-    write(&seat, step, vec![reading, always]);
+    write(&seat, step, vec![first, second]);
     let input = |session: &str| OpeningIn {
         owner: owner(),
         session: session.into(),
@@ -350,8 +412,8 @@ fn opening_counts_whole_unicode_entries_and_only_marks_delivered_ranges() {
     };
     let full = block(Plug::<Opening>::at(&worker, &input("full"), &cx)).unwrap();
     let data: serde_json::Value = serde_json::from_str(&full[0].text).unwrap();
-    assert_eq!(data["memory_data"][0]["text"], "오슬로에 산다");
-    assert_eq!(data["memory_data"][1]["text"], "도시를 좋아한다");
+    assert_eq!(data["memory_data"][0]["text"], "도시를 좋아한다");
+    assert_eq!(data["memory_data"][1]["text"], "오슬로가 편하다");
     let budget = full[0].text.chars().count();
     assert_eq!(
         block(worker.opening(&input("exact"), &cx, budget)).unwrap(),

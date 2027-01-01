@@ -72,12 +72,11 @@ confirmed that the space owner spoke that line.
 All marked lines in a space must have the same nonempty speaker label.
 The CLI keeps this label separate from the permanent owner ID. It uses
 the label in claims and to select readings about the owner for the
-opening. A standing request from the owner can appear there.
-A null speaker cannot be marked.
+opening. A null speaker cannot be marked.
 
 Omitting `person` means `false`, including for lines in older ledgers.
 An unmarked line never gets the `person` role, even with the same name.
-It can produce searchable claims but cannot create a standing request.
+It can still produce searchable claims.
 Replaying a stored ID with a changed marker fails. Existing claims are
 not relabeled.
 
@@ -180,7 +179,7 @@ model with a small context. It reports
 heard ranges separately. Live sessions retain visible ranges across turns
 and encode ranges in the note. The CLI uses the instant in `--now` or
 the current time without supplying a local calendar offset to recall.
-The opening and ranked results use the same instant, including before 1970.
+The ranked results use that instant, including before 1970.
 
 `--recall-ms` sets a positive deadline per recall pass, defaulting to
 1500 ms. Fitting the token budget can take multiple passes. Loading,

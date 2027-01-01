@@ -365,9 +365,6 @@ pub(super) fn proposals(
             continue;
         }
         claim.fiction |= rows().any(|k| k.claim.fiction && parents.contains(&record(k.seq)));
-        if claim.fiction {
-            claim.always = false;
-        }
         output.push(claim_record(&claim));
     }
     for verdict in offer.verdicts {

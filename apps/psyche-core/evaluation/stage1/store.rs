@@ -7,7 +7,7 @@ use psys_cognition::mind::{
     claim::{Claim, Moment, Ref},
     engine::{
         Engine, NAME, kind,
-        peer::{Audience, Dreamer, Experience, Target},
+        peer::{Audience, Dreamer, Experience},
     },
     recall::MemoryView,
 };
@@ -159,13 +159,12 @@ impl Store {
             for m in group {
                 let id = source(m.id);
                 if let Some(p) = &mut policy {
-                    p.sessions.insert(session.clone(), true);
+                    p.sessions.insert(session.clone());
                     p.experiences.insert(
                         Ref::from(&id),
                         Experience {
                             id: m.id.into(),
                             reason: 0..m.text.len(),
-                            target: Target::Person,
                         },
                     );
                 }
@@ -424,9 +423,6 @@ impl Store {
             .await
             .map_err(|e| e.0)?;
         let Some(cards) = cards else { return Ok(false) };
-        if !cards.observer.entries.is_empty() {
-            return Err("person card reached observer".into());
-        }
         match cards.person.entries.as_slice() {
             [] => Ok(false),
             [(_, entry)]

@@ -817,7 +817,6 @@ async fn a_meeting_can_be_interpreted_privately_while_world_is_off() {
         text: event.what.clone(),
         about: event.with.clone(),
         fiction: true,
-        always: false,
         said_at: Some(Moment(event.occurred.try_into().unwrap())),
         learned_at: Moment(event.learned.try_into().unwrap()),
         held: Span::default(),
@@ -870,7 +869,7 @@ async fn a_meeting_can_be_interpreted_privately_while_world_is_off() {
     let [reading] = <[_; 1]>::try_from(offer.claims).unwrap();
     assert_eq!(reading.kind, Kind::Reading);
     assert_eq!(reading.holder, "kite");
-    assert!(reading.fiction && !reading.always);
+    assert!(reading.fiction);
     assert!(reading.visible_to("kite") && !reading.visible_to(other));
     assert_eq!(
         reading.rests_on(),

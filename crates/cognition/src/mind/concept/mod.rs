@@ -185,7 +185,6 @@ impl<'a> Proposals<'a> {
             said_at: None,
             utc_offset_min: source.offset(held),
             held_utc_offset_min: None,
-            always: false,
             evidence: vec![],
             derived_from: basis,
             replaces: None,

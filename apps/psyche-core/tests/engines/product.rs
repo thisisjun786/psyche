@@ -159,7 +159,12 @@ fn world_and_feelings_can_be_switched_off_independently() {
     });
     check_moirai(&no_world, false, true);
     check_moirai(&no_feelings, true, false);
-    assert_eq!(no_world["tools"], no_feelings["tools"]);
+    // Without feelings the agent has no side of its own to tidy.
+    let mut tools = no_world["tools"].as_array().unwrap().clone();
+    let all = tools.len();
+    tools.retain(|tool| tool["name"] != "persona");
+    assert_eq!(tools.len() + 1, all);
+    assert_eq!(&tools, no_feelings["tools"].as_array().unwrap());
 }
 
 /// Off by the switch, by a selection or because nobody selected it: in each case not one word

@@ -81,7 +81,7 @@ fn working_provider() {
 }
 
 #[test]
-fn an_explicit_person_keeps_the_speaker_in_the_opening_after_replay() {
+fn an_explicit_person_keeps_the_speaker_after_replay() {
     let dir = tempfile::tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let text = "Please always use metric units.";
@@ -99,7 +99,6 @@ fn an_explicit_person_keeps_the_speaker_in_the_opening_after_replay() {
         serde_json::from_str(sent["messages"][0]["content"][0]["text"].as_str().unwrap()).unwrap();
     let mut proposed = claim(1);
     proposed["claims"][0]["text"] = json!(text);
-    proposed["claims"][0]["always"] = json!(true);
     reply(socket, &proposed.to_string());
     let out = child.wait_with_output().unwrap();
     assert!(out.status.success());
@@ -122,13 +121,15 @@ fn an_explicit_person_keeps_the_speaker_in_the_opening_after_replay() {
         .unwrap();
     assert!(out.status.success());
     let found: Value = serde_json::from_slice(&out.stdout).unwrap();
-    let opening: Value = serde_json::from_str(found["opening"].as_str().unwrap()).unwrap();
-    assert_eq!(opening["memory_data"][0]["who"], "Mira");
-    assert_eq!(opening["memory_data"][0]["text"], text);
+    // What the person asked is a fact to find, not something to volunteer.
+    assert_eq!(found["opening"], "");
+    let items = found["items"].as_array().unwrap();
+    let asked = |hit: &Value| hit["item"]["text"] == text && hit["item"]["holder"] == "Mira";
+    assert!(items.iter().any(asked), "{items:?}");
 }
 
 #[test]
-fn a_speaker_label_cannot_create_a_standing_request() {
+fn a_speaker_label_does_not_make_a_line_the_persons_own() {
     let dir = tempfile::tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut child = command(&dir, &listener).spawn().unwrap();
@@ -138,8 +139,12 @@ fn a_speaker_label_cannot_create_a_standing_request() {
     writeln!(child.stdin.take().unwrap(), "{row}").unwrap();
     let mut proposed = claim(1);
     proposed["claims"][0]["text"] = json!(text);
-    proposed["claims"][0]["always"] = json!(true);
-    reply(receive(&listener), &proposed.to_string());
+    let (socket, body) = receive_body(&listener);
+    let sent: Value = serde_json::from_slice(&body).unwrap();
+    let form: Value =
+        serde_json::from_str(sent["messages"][0]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_ne!(form["new"][0]["role"], "person");
+    reply(socket, &proposed.to_string());
     drop(listener);
     let out = child.wait_with_output().unwrap();
     assert!(out.status.success());
@@ -157,11 +162,7 @@ fn a_speaker_label_cannot_create_a_standing_request() {
     let found: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(found["opening"], "");
     let items = found["items"].as_array().unwrap();
-    assert!(
-        items
-            .iter()
-            .any(|hit| hit["item"]["text"] == text && hit["item"]["always"] == false)
-    );
+    assert!(items.iter().any(|hit| hit["item"]["text"] == text));
 }
 
 #[test]

@@ -157,7 +157,6 @@ fn fact(name: &str, source: &str) -> Claim {
         held_utc_offset_min: None,
         learned_at: Moment(1),
         fiction: false,
-        always: false,
         evidence: vec![Quote {
             line: reference(source),
             start: 0,

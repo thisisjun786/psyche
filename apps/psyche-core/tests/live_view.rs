@@ -362,7 +362,7 @@ fn an_engine_that_keeps_giving_up_brings_one_line_and_nothing_else_does() {
     std::fs::write(&seat, state.to_string()).unwrap();
 
     let mut core = Core::open(root.path(), &gateway, "moirai,pieria");
-    let line = "Moirai gave up on its last 2 steps";
+    let line = "Atropos gave up on its last 2 steps";
     let seen = core.ask(&json!({"type":"debug","id":1}));
     assert!(
         seen["advisory"].as_str().unwrap().starts_with(line),

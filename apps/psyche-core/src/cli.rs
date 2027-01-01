@@ -123,11 +123,9 @@ GAIA is the foundation engines: Mnemosyne handles storage, Larnax selects method
 and RIYA is the built-in model gateway.
 
 Optional engines for chat and run:
-  --engines NAME[,NAME...]     Select from pieria (Lachesis), moirai (Atropos)
-                               and clotho. Type the lower-case names. The first
-                               two stay until those engines are renamed in code,
-                               and cradle still selects clotho.
-                               Overrides PSYCHE_ENGINES (default: pieria,moirai)
+  --engines NAME[,NAME...]     Select from lachesis, atropos and clotho
+                               (pieria, moirai and cradle still work)
+                               Overrides PSYCHE_ENGINES (default: lachesis,atropos)
   --engines none               Disable all three optional engines
 
 INPUT for chat and run combines these parts in command-line order:
@@ -204,7 +202,7 @@ Ask 'Forget my locker number' or 'Forget the file note.txt' in this session.
 Use /history in chat to choose an exact user message, then /forget SEQ.
 Chat also accepts /model [NAME], /effort [LEVEL], /compact [NOTE] and /exit. In the
 full screen, type / to choose from every command, or /help to list them.
-With PSYCHE_ADAPTATION set, chat accepts /case, /correct, /rules and /rule.
+Unless PSYCHE_ADAPTATION=off, chat accepts /case, /correct, /rules and /rule.
 With PSYCHE_CONTACTS set, /contacts shows or changes how agents may reach you.
 With PSYCHE_DECISIONS=on, /undecided and /decide keep and settle open decisions.
 RPC reserves stdin for protocol requests.

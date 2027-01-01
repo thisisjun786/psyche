@@ -1021,11 +1021,12 @@ impl Bridge {
                 Event::Mode { id, mode }
             }
             Request::Skills { .. } => {
-                let (skills, skipped) = self.workflow()?.skills();
+                let (skills, left_out) = self.workflow()?.skills();
                 Event::Skills {
                     id,
                     skills,
-                    skipped,
+                    skipped: left_out.len() as u64,
+                    left_out,
                 }
             }
             // `send` has taken the message off. It goes in after the skill.

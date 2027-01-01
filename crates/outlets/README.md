@@ -77,6 +77,13 @@ can be read back through it. [`psys-corpus`](../corpus/README.md) implements it.
   [Daedalus](../harness/README.md) runs the steps on it. The core implements `EvidenceChecker` and looks for
   itself, whatever a worker reports.
 
+## Judge a tool call
+
+The `catalog` feature holds [`catalog`](src/catalog.rs), the names of the file, shell
+and web tools and the arguments of their calls. The gate of a core reads a call with it
+before anything runs, also in a core that brings its own tools and leaves
+[`psys-tools`](../tools/README.md) out.
+
 ## Keep a view of the ledger
 
 The `projections` feature holds what the engines rebuild from the ledger.

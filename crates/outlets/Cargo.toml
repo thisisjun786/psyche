@@ -21,6 +21,8 @@ projections = ["dep:serde", "dep:serde_json", "serde/derive", "serde_json/float_
 rows = ["dep:base16ct", "dep:serde", "dep:serde_json", "dep:sha2"]
 # What a piece of work gets before it starts, and how it is proved.
 envelopes = ["dep:base16ct", "dep:serde", "dep:serde_json", "dep:sha2", "serde/derive"]
+# The names and arguments of the file, shell and web tools.
+catalog = ["dep:serde", "dep:serde_json", "serde/derive"]
 # Write a JSON schema as a short signature.
 signatures = ["dep:serde_json"]
 # Replay a journal, encode its requests and account for their usage.

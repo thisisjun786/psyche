@@ -3,9 +3,11 @@
 #![doc = include_str!("../README.md")]
 
 pub mod approval;
+#[cfg(feature = "channel")]
 pub mod channel;
 pub mod clock;
 mod cron;
+#[cfg(feature = "channel")]
 pub mod delivery;
 mod restored;
 pub mod store;
@@ -13,6 +15,9 @@ pub mod store;
 use approval::Ending;
 use psys_outlets::rows::RowError;
 pub use restored::Restored;
+
+/// Where the delivery ledger lists what is still to be sent.
+const OPEN: &str = "delivery/open/";
 
 /// Why nothing happened. Only [`Error::Unsure`] leaves that open.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

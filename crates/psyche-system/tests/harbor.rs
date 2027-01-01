@@ -26,6 +26,7 @@ use psyche_system::{
         store::StoreError,
         thinking::Protocol,
     },
+    packs,
     pieria::Definition,
     record::Sessions,
     riya::{Clock, Connection, Gateway},
@@ -66,7 +67,7 @@ fn instructions(root: &Path) -> String {
     let contract = Contract::read(&folder, &VERSION.parse().unwrap()).unwrap();
 
     let chosen = contract.packs.iter().map(String::as_str);
-    let packs = Packs::choose(&[&psys_pack_coding::PACK], chosen).unwrap();
+    let packs = Packs::choose(&[&packs::coding::PACK], chosen).unwrap();
     let methods = Library::new(&packs).unwrap();
     let method = methods.select("coding", "tdd").unwrap();
     let agent = &contract.agents[0];

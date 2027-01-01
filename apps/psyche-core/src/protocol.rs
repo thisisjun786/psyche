@@ -400,6 +400,15 @@ pub struct SkillView {
     pub project: bool,
 }
 
+/// A folder among the project's skills that holds no valid one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LeftOut {
+    /// Relative to the working folder.
+    pub folder: String,
+    pub why: String,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CorrectionOrigin {
@@ -1102,8 +1111,11 @@ pub enum Event {
     Skills {
         id: u64,
         skills: Vec<SkillView>,
-        /// Project folders that hold no valid skill.
+        /// How many project folders hold no valid skill.
         skipped: u64,
+        /// Those folders, each with the reason.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        left_out: Vec<LeftOut>,
     },
     /// The model has the skill from its next answer on.
     SkillAdded {

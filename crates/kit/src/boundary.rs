@@ -8,7 +8,7 @@
 //! The check reads a call. It cannot see what a program does once it runs. Use
 //! a sandbox where that matters.
 use crate::hands::worker_tool;
-use psys_tools::catalog::{self, Action};
+use psys_outlets::catalog::{self, Action};
 use psys_types::{Call, Kind};
 use std::io;
 use std::path::{Path, PathBuf};

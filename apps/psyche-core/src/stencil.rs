@@ -69,7 +69,9 @@ pub(crate) fn pass() -> Option<&'static Pass> {
             None
         });
         // A key that this refused must not serve the web tools either.
-        psys_kit::hands::use_web(pass.as_ref().map(Pass::web).unwrap_or_default());
+        // A session then says where the receipts go.
+        let web = pass.as_ref().map(|pass| pass.web(Arc::new(|_| {})));
+        psys_kit::hands::use_web(web.unwrap_or_default());
         pass
     };
     PASS.get_or_init(read).as_ref()
@@ -158,20 +160,22 @@ impl Pass {
     }
 
     /// Scores lines, paths and earlier turns. `None` if the owner turned that off.
-    pub fn relevance(&self) -> Option<Arc<dyn Relevance>> {
+    /// Each send leaves its receipt with `receipts`.
+    pub fn relevance(&self, receipts: Receipts) -> Option<Arc<dyn Relevance>> {
         if !self.spotlight {
             return None;
         }
         let clock = Arc::new(crate::live::Wall);
-        let spotlight = self.cloud.spotlight(clock, Arc::new(|_| {})).ok()?;
+        let spotlight = self.cloud.spotlight(clock, receipts).ok()?;
         Some(Arc::new(spotlight))
     }
 
-    fn web(&self) -> WebAccess {
+    /// What the web and file tools use.
+    pub fn web(&self, receipts: Receipts) -> WebAccess {
         let search = || psys_tools::StencilSearch::with_key(self.hidden());
         WebAccess {
             search: self.search.then(search).flatten(),
-            relevance: self.relevance(),
+            relevance: self.relevance(receipts),
         }
     }
 }

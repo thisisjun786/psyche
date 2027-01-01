@@ -855,9 +855,10 @@ impl Session {
                 id,
                 skills,
                 skipped,
+                left_out,
             } => {
                 if self.shown(id) != Some(Reply::Skills) {
-                    for line in skill_lines(&skills, skipped) {
+                    for line in skill_lines(&skills, skipped, &left_out) {
                         self.log.notice(line);
                     }
                 }

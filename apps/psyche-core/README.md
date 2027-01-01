@@ -182,6 +182,7 @@ In `chat` and the full screen, switch without leaving the conversation:
 /plan off      return to ordinary permissions
 /skills        list the skills you can ask for
 /skill tdd     give one to the model
+/skill tdd Fix the failing test.   the same, with your message
 /map           show the folder's design map
 /goal          show the open goals of the project
 ```
@@ -226,8 +227,11 @@ leaves the mode to `--mode`. It does not open a single playbook such as
 A project can add its own skills to the working folder, each in a folder with
 the skill's name. They load only when you name them. One with the name of a
 skill of a pack replaces it in that folder, and `/skills` and the reply mark it
-`(project)`. It can never end plan mode. Links within the folder work. A link
-out of it and a file over 64 KiB are skipped.
+`(project)`. `--skill` finds them in the folder you run it in. The model is also
+told where the skill's folder is, so a page can name files beside it. A skill of
+a project can never end plan mode. Links within the folder work. A link out of
+it and a file over 64 KiB are skipped. `/skills` names each skipped folder and
+says why.
 
 ```text
 .agents/skills/deploy/SKILL.md
@@ -1790,6 +1794,11 @@ shows that conversation and its children. Add `--jsonl` to inspect each attempt.
 keep their reported counts for inspection and are excluded from totals
 and misses. A question mark indicates a missing count. `cost_usd` holds the
 price the gateway reported for an engine call, or null without one.
+
+Searches through OpenGateway and lines scored by Spotlight leave one receipt for
+each send, also if it failed. `psyche cache` without `--session` lists them
+after the engines, and `--jsonl` marks them `lane_usage`. No total includes
+them, because other models at other prices did that work.
 
 ## Continuing after a forced end
 

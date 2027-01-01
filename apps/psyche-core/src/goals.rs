@@ -371,12 +371,32 @@ impl Desk {
     }
 
     fn map(&self) -> Result<Option<DesignMap>, String> {
-        if !crate::map::present(&self.folder) {
+        // A conversation in a deeper folder goes on with the same cards.
+        let top = self.top();
+        let here = self.folder.canonicalize().unwrap_or(self.folder.clone());
+        let up = here.ancestors().take_while(|dir| dir.starts_with(&top));
+        let Some(folder) = up.into_iter().find(|dir| crate::map::present(dir)) else {
             return Ok(None);
-        }
-        let map = DesignMap::load(&Files(&self.folder));
+        };
+        let map = DesignMap::load(&Files(folder));
         map.map(Some)
             .map_err(|e| format!("The design map does not pass its checks: {e}"))
+    }
+
+    fn top(&self) -> PathBuf {
+        psys_kit::project::top(&self.folder)
+    }
+
+    /// Where a file that the person named is, from the top of the checkout. Any
+    /// conversation finds it there, whatever folder it runs in.
+    fn place(&self, named: &str) -> String {
+        let top = self.top();
+        let here = self.folder.join(named).canonicalize();
+        let place = here.ok().and_then(|path| {
+            let place = path.strip_prefix(&top).ok()?;
+            place.to_str().map(ToOwned::to_owned)
+        });
+        place.unwrap_or_else(|| named.into())
     }
 
     async fn book(&self, name: &str) -> Result<Book, String> {
@@ -593,7 +613,7 @@ impl Desk {
     ) -> Result<(Reports, Vec<String>), String> {
         let (mut reports, mut missing) = (Reports::default(), Vec::new());
         let named = shown.files.iter().filter_map(|file| file.split_once('='));
-        let named: BTreeMap<_, _> = named.collect();
+        let named: BTreeMap<_, _> = named.map(|(n, path)| (n, self.place(path))).collect();
         let mut plain = shown.files.iter().filter(|file| !file.contains('='));
         for slot in &of.gives {
             match named.get(slot.name.as_str()) {
@@ -612,7 +632,8 @@ impl Desk {
                     "--run COMMAND, after the command ran here",
                 ),
                 Proof::File => {
-                    let bytes = plain.next().map(|path| self.file(path)).transpose()?;
+                    let bytes = plain.next().map(|path| self.file(&self.place(path)));
+                    let bytes = bytes.transpose()?;
                     let found = bytes.map(|bytes| line.file(Some(&bytes)));
                     (found, "--file PATH")
                 }
@@ -664,7 +685,9 @@ impl Desk {
                 Entry::ToolResult { id, how, .. } if calls.remove(id) => match how {
                     How::Done => found = Some((true, id.clone())),
                     How::Failed => found = Some((false, id.clone())),
-                    How::Blocked | How::Cut | How::Unknown => {}
+                    // Nobody knows what the last run would have shown.
+                    How::Cut | How::Unknown => found = None,
+                    How::Blocked => {}
                 },
                 _ => {}
             }
@@ -680,7 +703,8 @@ impl Desk {
     }
 
     fn file(&self, path: &str) -> Result<Vec<u8>, String> {
-        let files = Files(&self.folder);
+        let top = self.top();
+        let files = Files(&top);
         files
             .bytes(path)
             .map_err(|e| format!("Cannot read {path}: {e}. Nothing was recorded."))?

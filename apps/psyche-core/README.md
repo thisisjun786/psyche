@@ -417,7 +417,8 @@ a card needs its own kind of evidence:
 | nothing | `--seen`, once you looked yourself |
 
 Psyche looks up the run and the file itself, and records nothing while something
-is missing. A goal with all its evidence stays open until you accept it. The
+is missing. Name a file from the folder of the conversation or from the top of
+the repository. A run that was cut off proves nothing, even after one that passed. A goal with all its evidence stays open until you accept it. The
 state of a card is the one in the map, and `/goal` shows the same.
 
 You can close a goal at any time. `/goal` then lists what was never delivered,

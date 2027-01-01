@@ -71,12 +71,16 @@ impl Scene {
 
     /// The default agent, or the one whose calls all wait for an answer.
     fn open(&self, gateway: &Gateway, session: &str, asks: bool) -> Rpc {
+        self.open_in("", gateway, session, asks)
+    }
+
+    fn open_in(&self, within: &str, gateway: &Gateway, session: &str, asks: bool) -> Rpc {
         let mut command = support::binary();
         if !asks {
             command.env_remove("PSYCHE_PRESET");
         }
         command
-            .current_dir(&self.work)
+            .current_dir(self.work.join(within))
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("HOME", self.home.path())
             .env("PSYCHE_FORMAT", "openai-responses")
@@ -755,5 +759,75 @@ fn another_call_with_the_same_id_proves_nothing_for_a_command() {
         let again = json!({"again":{"goal":"quay","step":"sweep"}});
         assert!(goal(&mut rpc, again).0);
     }
+    rpc.finish(0);
+}
+
+#[test]
+fn a_conversation_in_a_deeper_folder_finishes_the_same_goal() {
+    let scene = Scene::new();
+    fs::write(scene.work.join("apps/desk/offer.md"), "# Offer\n").unwrap();
+    let gateway = Gateway::new(vec![shell("check", "test -e offer.md"), answer()]);
+    let mut rpc = scene.open(&gateway, "top", false);
+    let (ok, text) = goal(&mut rpc, json!({"open":{"name":"quay","cards":[FIRST]}}));
+    assert!(ok, "{text}");
+    let step = json!({"id":"write","task":"Write","done_when":["It is there (file)","So is the map (file)"]});
+    let open = json!({"open":{"name":"letter","goal":"An offer","steps":[step]}});
+    assert!(goal(&mut rpc, open).0);
+    assert!(goal(&mut rpc, begin("letter", "write")).0);
+    let before = goal(&mut rpc, json!("status")).1;
+    rpc.finish(0);
+
+    let mut rpc = scene.open_in("apps/desk", &gateway, "deeper", false);
+    assert_eq!(goal(&mut rpc, json!("status")).1, before);
+    // A file is named from here or from the top of the project.
+    let files = ["offer.md", ".design-map/map.json"];
+    let done = json!({"goal":"letter","step":"write","files":files});
+    let (ok, text) = goal(&mut rpc, json!({"done":done}));
+    assert!(ok, "{text}");
+    assert!(goal(&mut rpc, begin("quay", FIRST)).0);
+    turn(&mut rpc, "Check it.");
+    let done = json!({"goal":"quay","step":FIRST,"run":"test -e offer.md"});
+    assert!(goal(&mut rpc, json!({"done":done})).0);
+    let (ok, text) = goal(&mut rpc, json!({"accept":{"goal":"quay"}}));
+    assert!(ok, "{text}");
+    rpc.finish(0);
+}
+
+#[test]
+fn a_run_that_was_cut_takes_back_what_the_one_before_it_showed() {
+    let scene = Scene::new();
+    let command = "if [ -e slow ]; then sleep 60; fi";
+    let gateway = Gateway::new(vec![
+        shell("first", command),
+        answer(),
+        // The stop leaves no time for an answer.
+        shell("second", command),
+        shell("third", command),
+        answer(),
+    ]);
+    let mut rpc = scene.open(&gateway, "job", false);
+    let step = json!({"id":"sweep","task":"Sweep","done_when":["It works (test)"]});
+    let open = json!({"open":{"name":"quay","goal":"Berths","steps":[step]}});
+    assert!(goal(&mut rpc, open).0);
+    assert!(goal(&mut rpc, begin("quay", "sweep")).0);
+    turn(&mut rpc, "Check it.");
+    fs::write(scene.work.join("slow"), "").unwrap();
+    rpc.send(json!({"type":"prompt","id":IDS.fetch_add(1, Relaxed),"text":"Again."}));
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let run = loop {
+        let event = rpc.next_event(deadline);
+        if event["type"] == "tool_started" {
+            break event["run"].clone();
+        }
+    };
+    rpc.send(json!({"type":"stop","id":IDS.fetch_add(1, Relaxed),"run":run}));
+    while rpc.next_event(deadline)["type"] != "stopped" {}
+    let done = json!({"done":{"goal":"quay","step":"sweep","run":command}});
+    let (ok, text) = goal(&mut rpc, done.clone());
+    assert!(!ok && text.contains("No run of"), "{text}");
+    fs::remove_file(scene.work.join("slow")).unwrap();
+    turn(&mut rpc, "And now?");
+    let (ok, text) = goal(&mut rpc, done);
+    assert!(ok, "{text}");
     rpc.finish(0);
 }

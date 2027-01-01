@@ -29,7 +29,7 @@ from scripts.ci import psyche_lanes
         ([".agents/skills/store-migration/SKILL.md"], False, False, False, False, False, False),
         (["crates/method/AGENTS.md"], False, False, False, False, False, False),
         (["crates/permission/README.md"], True, False, False, False, False, True),
-        (["crates/record/README.md"], True, False, False, False, False, False),
+        (["crates/record/README.md"], True, False, False, True, False, False),
         (["apps/psyche-core/README.md"], True, False, False, False, False, False),
         (["crates/storage/README.md"], True, False, True, True, False, False),
         (["docs/decisions/0008-licence-boundary.md"], False, False, False, False, False, True),

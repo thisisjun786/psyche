@@ -493,7 +493,7 @@ impl Directory {
             };
             Ok(((), vec![row(DECIDED, &decided, now)?]))
         });
-        Ok(made.await?.1)
+        made.await.map(|(_, done)| done)
     }
 
     /// Two were taken for one. Give these accounts an entry of their own, and

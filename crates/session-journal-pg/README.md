@@ -11,7 +11,7 @@ use psys_session_journal_pg::PgJournals;
 
 # fn open() -> Result<(), psys_outlets::store::StoreError> {
 let config = "host=/run/postgresql dbname=psyche".parse().unwrap();
-let journals = PgJournals::open(config, "installation-1", "/home/ada/sessions", None)?;
+let journals = PgJournals::open(config, "installation-1", "/var/lib/psyche/sessions", None)?;
 let moved = journals.import_files()?;
 println!("{} conversations came in from files", moved.sessions);
 let sessions = journals.sessions();

@@ -237,7 +237,7 @@ impl Sessions {
         // journal it copied, so the next look at the list finds it.
         while !waiting.is_empty() {
             for holder in waiting {
-                self.clear_copy(&holder, &roots, &first)?;
+                self.clear_copy(&holder, &roots, first)?;
                 done.insert(holder.name);
             }
             waiting = self.keys(&key.owner)?;

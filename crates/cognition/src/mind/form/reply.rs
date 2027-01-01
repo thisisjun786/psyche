@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! What the agent's own words may support. The prompt asks for the same, but a
+//! small model still turns an explanation into something the person said, or
+//! keeps it as a fact. Nothing is lost here: every original stays searchable.
+use super::{Chunk, Reason};
+use crate::mind::{claim::Kind, korean::last_sound, subject};
+
+/// The agent, as a statement about it may begin.
+const AGENT: &[&str] = &["assistant", "agent", "ai", "i", "we"];
+const AGENT_KO: &[&str] = &[
+    "어시스턴트",
+    "에이전트",
+    "비서",
+    "나",
+    "저",
+    "내",
+    "제",
+    "ai",
+];
+
+/// Verbs of saying and looking. They tell about a reply, not about work.
+const REPORTS: &[&str] = &[
+    "added",
+    "advised",
+    "answered",
+    "asked",
+    "checked",
+    "clarified",
+    "confirmed",
+    "described",
+    "explained",
+    "greeted",
+    "informed",
+    "listed",
+    "mentioned",
+    "noted",
+    "observed",
+    "offered",
+    "outlined",
+    "pointed",
+    "presented",
+    "proposed",
+    "recalled",
+    "recommended",
+    "replied",
+    "reported",
+    "responded",
+    "said",
+    "showed",
+    "stated",
+    "suggested",
+    "summarized",
+    "told",
+    "warned",
+];
+const REPORTS_KO: &[&str] = &[
+    "설명", "안내", "보고", "말했", "말함", "답변", "답했", "대답", "언급", "제안", "추천", "권장",
+    "주장", "알렸", "알려", "밝혔", "소개", "요약", "제시", "덧붙", "강조", "전했", "확인", "점검",
+    "회상", "조회", "물었", "인사",
+];
+/// What follows a verb of saying that was written as a noun: "설명을 했다".
+const LIGHT_KO: &[&str] = &["했다", "하였다", "함", "드렸다", "주었다", "줬다"];
+
+/// Past forms that do not end in "ed".
+const DONE: &[&str] = &[
+    "became", "began", "bought", "broke", "brought", "built", "chose", "cut", "did", "drew",
+    "found", "gave", "got", "kept", "left", "made", "paid", "put", "ran", "rebuilt", "sent", "set",
+    "split", "took", "won", "wrote",
+];
+const PROMISES: &[&str] = &[
+    "agreed",
+    "agrees",
+    "committed",
+    "commits",
+    "intends",
+    "plans",
+    "promised",
+    "promises",
+    "will",
+];
+const PROMISES_KO: &[&str] = &[
+    "약속했",
+    "약속함",
+    "겠다고",
+    "기로 했",
+    "기로 함",
+    "기로 합의",
+    "하겠습니다",
+    "드리겠습니다",
+    "두겠습니다",
+    "놓겠습니다",
+    "할게",
+];
+
+/// How somebody takes up an offer or confirms what was just said.
+const ACCEPTS: &[&str] = &[
+    "accepted",
+    "agreed",
+    "approved",
+    "confirmed",
+    "correct",
+    "lgtm",
+    "ok",
+    "okay",
+    "right",
+    "sure",
+    "yeah",
+    "yep",
+    "yes",
+    "네",
+    "넵",
+    "예",
+    "응",
+    "웅",
+    "ㅇㅇ",
+    "ㅇㅋ",
+    "ㄱㄱ",
+    "그래",
+    "좋아",
+    "좋아요",
+    "좋습니다",
+    "좋네",
+    "맞아",
+    "맞아요",
+    "맞습니다",
+    "오케이",
+    "승인",
+    "동의",
+    "진행해",
+    "진행해줘",
+    "진행하자",
+    "진행",
+    "그렇게",
+    "그러자",
+    "하자",
+    "해줘",
+    "고고",
+];
+const ACCEPT_PHRASES: &[&str] = &["do it", "do that", "go ahead", "go for it", "sounds good"];
+
+fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Whether a reply of the person takes up what stands right before it. A
+/// question does not, even when it opens with "yes".
+fn accepts(text: &str) -> bool {
+    let end = text
+        .find(['.', '!', '?', '\n', '\u{ff1f}', '\u{3002}'])
+        .unwrap_or(text.len());
+    if text[end..].starts_with(['?', '\u{ff1f}']) {
+        return false;
+    }
+    let words = words(text);
+    let opening = words.iter().take(3).cloned().collect::<Vec<_>>().join(" ");
+    words
+        .first()
+        .is_some_and(|word| ACCEPTS.contains(&word.as_str()))
+        || ACCEPT_PHRASES.iter().any(|p| opening.starts_with(p))
+}
+
+/// What a sentence says that the agent did, as far as its words tell.
+#[derive(Debug, PartialEq, Eq)]
+enum Act {
+    Promised,
+    Done,
+    /// It only said or looked something up.
+    Reported,
+    Unknown,
+}
+
+fn act(text: &str, agent: &str) -> Act {
+    let words = words(text);
+    let agent = agent.to_lowercase();
+    if PROMISES_KO.iter().any(|promise| text.contains(promise)) {
+        return Act::Promised;
+    }
+    let first = usize::from(words.first().is_some_and(|word| word == "the"));
+    if let Some(subject) = words.get(first) {
+        let bare = subject.split('\'').next().unwrap_or(subject);
+        if AGENT.contains(&bare) || bare == agent {
+            let rest = &words[first + 1..];
+            if subject.ends_with("'ll") {
+                return Act::Promised;
+            }
+            let verb = rest.iter().find(|word| {
+                !word.ends_with("ly")
+                    && !["also", "already", "has", "have", "had", "just", "then"]
+                        .contains(&word.as_str())
+            });
+            if let Some(verb) = verb.map(String::as_str) {
+                if PROMISES.contains(&verb) {
+                    return Act::Promised;
+                }
+                if REPORTS.contains(&verb) {
+                    return Act::Reported;
+                }
+                if verb.ends_with("ed") || DONE.contains(&verb) {
+                    return Act::Done;
+                }
+            }
+        }
+    }
+    let Some(last) = words.last() else {
+        return Act::Unknown;
+    };
+    let reports = |word: &str| REPORTS_KO.iter().any(|stem| word.contains(stem));
+    let before = words.len().checked_sub(2).map(|at| words[at].as_str());
+    if reports(last) || LIGHT_KO.contains(&last.as_str()) && before.is_some_and(reports) {
+        return Act::Reported;
+    }
+    // "로그인 오류를 고쳤다". With another subject it is a state, not an act.
+    let past = last.ends_with('함')
+        || last.ends_with("완료")
+        || last.ends_with('다') && last.chars().any(|c| last_sound(c) == Some(20));
+    let named = subject::korean(&words[0])
+        .is_some_and(|(name, _)| AGENT_KO.contains(&name) || name == agent);
+    let other = (0..words.len() - 1).any(|at| {
+        subject::korean(&words[at])
+            .is_some_and(|(_, within)| !(within && subject::describes(&words[at + 1..])))
+    });
+    let object = words.iter().any(|word| word.ends_with(['을', '를']));
+    if past && (named || object && !other) {
+        Act::Done
+    } else {
+        Act::Unknown
+    }
+}
+
+impl Chunk<'_> {
+    /// Refuse a statement that the agent's line `i` cannot support on its own:
+    /// one about the person, and a general explanation or report. Kept are work
+    /// it did, promises and what the person then accepted.
+    pub(super) fn warranted(&self, i: usize, kind: Kind, text: &str) -> Result<(), Reason> {
+        let line = &self.lines[i];
+        let agent = self.lens.agent();
+        if line.person || agent.is_empty() || line.speaker != agent {
+            return Ok(());
+        }
+        let here = |line: &&crate::mind::ports::Said| line.session == self.lines[i].session;
+        let people = self.lines.iter().filter(here).filter(|line| line.person);
+        if subject::person(text, people.map(|line| line.speaker.as_str())) {
+            return Err(Reason::PersonFromReply);
+        }
+        if self.fiction || !matches!(kind, Kind::Fact | Kind::Hearsay | Kind::Event) {
+            return Ok(());
+        }
+        let answer = self.lines[i + 1..]
+            .iter()
+            .take_while(here)
+            .find(|line| line.person);
+        if answer.is_some_and(|line| accepts(&line.text)) {
+            return Ok(());
+        }
+        let worked = || {
+            self.lines[..i]
+                .iter()
+                .rev()
+                .take_while(here)
+                .take_while(|line| !line.person)
+                .any(|line| line.action() && !line.lookup())
+        };
+        let act = act(text, agent);
+        let stands = match kind {
+            Kind::Hearsay => act == Act::Promised,
+            Kind::Event => act != Act::Reported,
+            _ => match act {
+                Act::Promised | Act::Done => true,
+                Act::Reported => false,
+                Act::Unknown => worked(),
+            },
+        };
+        if stands {
+            Ok(())
+        } else {
+            Err(Reason::GeneralReply)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn work_and_promises_differ_from_explanations_and_reports() {
+        for (text, expected) in [
+            ("Vexa fixed the login bug.", Act::Done),
+            ("The assistant has already sent the invoice.", Act::Done),
+            ("I'll send the list tomorrow.", Act::Promised),
+            (
+                "The assistant will check the logs on Friday.",
+                Act::Promised,
+            ),
+            (
+                "The assistant explained that there is no UI.",
+                Act::Reported,
+            ),
+            ("There is no UI for this.", Act::Unknown),
+            ("로그인 오류를 수정했다.", Act::Done),
+            ("어시스턴트는 예약을 취소했다.", Act::Done),
+            (
+                "어시스턴트가 내일까지 목록을 보내겠다고 했다.",
+                Act::Promised,
+            ),
+            ("어시스턴트는 UI가 없다고 설명했다.", Act::Reported),
+            ("회상 상태를 보고했다.", Act::Reported),
+            ("회상이 정상으로 동작했다.", Act::Unknown),
+            ("라케시스는 행동 규칙을 맡는다.", Act::Unknown),
+        ] {
+            assert_eq!(act(text, "Vexa"), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn only_a_plain_yes_takes_up_an_offer() {
+        for text in [
+            "응 그렇게 해줘",
+            "네, 진행해 주세요.",
+            "Yes.",
+            "Go ahead with B",
+        ] {
+            assert!(accepts(text), "{text}");
+        }
+        for text in ["그래?", "어디 있어", "No.", "그건 아니야", "What about B?"] {
+            assert!(!accepts(text), "{text}");
+        }
+    }
+}

@@ -194,6 +194,19 @@ and the note then lists its entries from oldest to newest with their dates.
   `Engine::with_heard_chars` only for messages of a running conversation.
 - Tool results are neither search results nor context. A fact drawn from one
   stays and still names it in `Note.from`.
+- One copy of what was said is enough. A statement and the original it was drawn
+  from never stand side by side. The original stands if only it mentions a part
+  of the question, or if it is about as short and leaves no part out. The person's
+  own words also stand where they rank first. Otherwise the statement does. A change
+  or a dispute is always shown as statements.
+- A greeting, a goodbye or a command such as `/exit` asks for nothing, so it
+  brings no note along. The live note leaves such lines out too. A direct
+  search still finds them.
+- A live note follows the breadth of the question: 8 entries and 2 more for each
+  part of it, up to 24, and 24 for a list, a count or a period. At most a third
+  only explain another entry. Each reply of the agent takes up to 400
+  characters, except the one a question asks about. `Limits::items` and
+  `Limits::reply_chars` set other numbers.
 - `Query::once`, which the live plug sets, tells each thing once while its note
   is in the conversation. `moirai_ranges` then also names the records whose
   statements the note shows, so a host that restores the retained notes needs

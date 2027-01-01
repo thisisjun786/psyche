@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! What a message of a running conversation brings along.
+use super::*;
+
+fn live<'a>(o: &'a Owner, question: &'a str) -> Query<'a> {
+    let mut q = Query::new(o, question, Moment(1_000));
+    q.once = true;
+    q.limits = q.limits.live(question, o.agent(), false);
+    q
+}
+
+fn rows(found: &Recall) -> Vec<Value> {
+    let Some(note) = &found.note else {
+        return vec![];
+    };
+    let json: Value = serde_json::from_str(&note.text).unwrap();
+    json["memory_data"].as_array().unwrap().clone()
+}
+
+fn by(n: u64, speaker: &str, text: &str) -> Said {
+    Said {
+        speaker: speaker.into(),
+        person: speaker == "reader",
+        ..line(n, text)
+    }
+}
+
+fn of(line: &Said, text: &str) -> Claim {
+    let mut claim = claim(line.place, text);
+    claim.holder.clone_from(&line.speaker);
+    claim.evidence[0].end = line.text.len().try_into().unwrap();
+    claim
+}
+
+#[test]
+fn an_original_and_what_was_drawn_from_it_never_stand_side_by_side() {
+    // Both speakers, short and up to 2 KB, with one or several statements each.
+    let mut lines = Vec::new();
+    let mut claims = Vec::new();
+    for n in 1..=8_u64 {
+        let speaker = if n % 2 == 0 { "a" } else { "reader" };
+        let more = "회상 경로는 네 갈래로 나뉜다. ".repeat(if n > 4 { 60 } else { 0 });
+        let line = by(
+            n * 10,
+            speaker,
+            &format!("아트로포스 회상 {n}번 상태는 정상이다. {more}"),
+        );
+        for part in 0..n % 3 + 1 {
+            let text = format!("아트로포스 {n}번 요약 {part}");
+            claims.push((n * 10 + part, of(&line, &text)));
+        }
+        lines.push(line);
+    }
+    let view = load(lines.clone(), claims.clone());
+    let o = owner("a");
+    for once in [true, false] {
+        for question in [
+            "아트로포스 이상한점없냐",
+            "아트로포스 회상 상태",
+            "아트로포스 요약",
+        ] {
+            let mut q = live(&o, question);
+            q.once = once;
+            let shown = rows(&run(recall(&view, &q)).unwrap());
+            assert!(!shown.is_empty());
+            for line in &lines {
+                let n = line.place / 10;
+                let stamp = |row: &&Value| row["said"] == shown_at(line);
+                let same: Vec<_> = shown.iter().filter(stamp).collect();
+                let original = same.iter().any(|row| row["original"].is_string());
+                let statement = same.iter().any(|row| row["fact"].is_string());
+                assert!(!(original && statement), "{question} {n}: {same:?}");
+            }
+        }
+    }
+}
+
+fn shown_at(line: &Said) -> Value {
+    hints::timestamp(line.at, line.utc_offset_min).into()
+}
+
+#[test]
+fn what_was_told_in_other_words_does_not_return_as_its_original() {
+    let reply = by(
+        1,
+        "a",
+        &format!("포트 설정은 {}", "길게 설명한 내용이다. ".repeat(60)),
+    );
+    let fact = of(&reply, "포트를 8123으로 바꿨다");
+    let view = load(vec![reply.clone()], vec![(1, fact)]);
+    let o = owner("a");
+    let mut q = live(&o, "포트");
+    let first = run(recall(&view, &q)).unwrap();
+    assert_eq!(rows(&first).len(), 1);
+    assert!(rows(&first)[0]["fact"].is_string());
+    q.given = &first.delivered;
+    assert_eq!(run(recall(&view, &q)).unwrap().note, None);
+}
+
+#[test]
+fn greetings_and_commands_take_no_place_in_a_live_note() {
+    let small = ["헬로", "/exit", "여기까지 할게", "안녕!", "뭐하니"];
+    let mut lines: Vec<_> = (1..)
+        .zip(small)
+        .map(|(n, text)| by(n, "reader", text))
+        .collect();
+    lines.push(by(6, "reader", "헬로 월드 예제는 examples 폴더에 있어"));
+    let view = load(lines, vec![]);
+    let o = owner("a");
+    // By words, by meaning and as the turns around a match.
+    let mut q = live(&o, "헬로 안녕 예제 어디 있지");
+    q.vector = &[0., 1.];
+    let shown = rows(&run(recall(&view, &q)).unwrap());
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0]["original"].as_str().unwrap().contains("examples"));
+    // A direct search still finds each of them.
+    q.once = false;
+    assert_eq!(rows(&run(recall(&view, &q)).unwrap()).len(), 6);
+}
+
+#[test]
+fn a_short_question_brings_a_few_short_entries() {
+    // The live case: dozens of matches by one name, most of them long replies.
+    let long = "아트로포스는 대화에서 기억을 뽑는다. ".repeat(90);
+    let lines: Vec<_> = (1..=60)
+        .map(|n| {
+            let speaker = if n % 3 == 0 { "reader" } else { "a" };
+            let text = if speaker == "a" { &*long } else { "" };
+            by(n * 10, speaker, &format!("아트로포스 기록 {n}. {text}"))
+        })
+        .collect();
+    let view = load(lines, vec![]);
+    let o = owner("a");
+    let q = live(&o, "아트로포스 이상한점없냐");
+    let found = run(recall(&view, &q)).unwrap();
+    let shown = rows(&found);
+    assert!((6..=12).contains(&shown.len()), "{}", shown.len());
+    for row in shown.iter().filter(|row| row["who"] == "a") {
+        assert!(row["original"].as_str().unwrap().chars().count() <= 400);
+    }
+    assert!(found.note.unwrap().text.chars().count() < 7_000);
+    // The name still reaches everything when the question asks for everything.
+    let wide = live(&o, "아트로포스 기록을 전부 순서대로 알려줘");
+    let wide = rows(&run(recall(&view, &wide)).unwrap());
+    assert!(wide.len() > shown.len(), "{}", wide.len());
+}
+
+#[test]
+fn what_an_earlier_version_laid_in_the_persons_mouth_is_not_recalled() {
+    let reply = by(1, "a", "아트로포스에는 아직 화면이 없습니다.");
+    let wrong = of(&reply, "사용자는 아트로포스에 화면이 없다고 설명했다.");
+    let request = by(5, "reader", "아트로포스에 화면을 달아 줘");
+    let right = of(&request, "사용자는 아트로포스 화면을 요청했다.");
+    let view = load(vec![reply, request], vec![(1, wrong), (5, right)]);
+    let o = owner("a");
+    let found = run(recall(&view, &live(&o, "아트로포스 화면"))).unwrap();
+    let hits: Vec<_> = found.ranking.hits.iter().map(|hit| &hit.item).collect();
+    assert!(!hits.contains(&&Item::Claim(1)) && hits.contains(&&Item::Claim(5)));
+    assert!(!found.note.unwrap().text.contains("설명했다"));
+}

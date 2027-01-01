@@ -4,6 +4,7 @@
 mod batch;
 mod calendar;
 mod evidence;
+mod reply;
 mod request;
 mod source;
 #[cfg(test)]
@@ -39,6 +40,10 @@ pub enum Reason {
     MissingSource,
     InvalidClaim,
     WrongSpeaker,
+    /// It says something about the person, but the agent said it.
+    PersonFromReply,
+    /// The agent only explained or reported. It did, promised or agreed nothing.
+    GeneralReply,
 }
 
 #[derive(Clone, Debug, Serialize)]

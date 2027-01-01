@@ -22,6 +22,12 @@ pub struct Limits {
     pub zoom_around: usize,
     /// Never more than three eighths of the note.
     pub zoom_chars: usize,
+    /// Entries of the whole note. `None` leaves only its size as the limit,
+    /// except that a live note follows the breadth of the question.
+    pub items: Option<usize>,
+    /// For each of the agent's replies, except the one a question asks about.
+    /// `None` gives them the shares above, except in a live note.
+    pub reply_chars: Option<usize>,
 }
 
 impl Default for Limits {
@@ -34,11 +40,36 @@ impl Default for Limits {
             zoom_sessions: 5,
             zoom_around: 2,
             zoom_chars: 12_000,
+            items: None,
+            reply_chars: None,
         }
     }
 }
 
+/// Entries of a live note for a question about many things or a period.
+const WIDE: usize = 24;
+/// Entries of a live note for the shortest question, and for each of its parts.
+const NARROW: usize = 8;
+const EACH: usize = 2;
+/// What one of the agent's own replies may take of a live note.
+const REPLY: usize = 400;
+
 impl Limits {
+    /// The limits of a note that a message brings along unasked. A short message
+    /// matches dozens of lines by one word, and each long reply among them would
+    /// cost more than all the rest. What the host set stays.
+    pub(in crate::mind) fn live(mut self, question: &str, agent: &str, period: bool) -> Self {
+        let wide = period || wording::gathers(question, agent);
+        let parts = wording::subjects(question).len();
+        self.items.get_or_insert(if wide {
+            WIDE
+        } else {
+            WIDE.min(NARROW + EACH * parts)
+        });
+        self.reply_chars.get_or_insert(REPLY);
+        self
+    }
+
     pub(super) fn zooms(&self) -> bool {
         self.zoom_sessions > 0 && self.zoom_around > 0 && self.zoom_chars > 0
     }

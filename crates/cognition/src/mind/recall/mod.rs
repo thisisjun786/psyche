@@ -45,6 +45,7 @@ pub use rank::{Path, Ranked, Ranking, Status};
 
 use super::{
     claim::{Moment, Quote, Ref, number, record},
+    idle::idle,
     ports::{Item, Judge, Said, Scope, View},
 };
 use evidence::Evidence;
@@ -148,9 +149,10 @@ impl<'a> Query<'a> {
     }
 
     /// Whether the line was said, not printed by a tool, within the period and
-    /// cutoff in question.
+    /// cutoff in question. A running conversation is not told of a greeting.
     fn covers(&self, line: &Said) -> bool {
         !line.action()
+            && !(self.once && idle(&line.text, &[self.owner.agent(), self.owner.person()]))
             && self.scope.known_by.is_none_or(|cut| line.at <= cut)
             && self.scope.within.is_none_or(|s| {
                 s.from.is_none_or(|t| t <= line.at) && s.to.is_none_or(|t| line.at < t)
@@ -186,7 +188,7 @@ pub struct Recall {
 /// the best matches found so far still make a smaller note. Failure to verify
 /// evidence aborts delivery. Hosts must also check Note.from on later reuse.
 pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure> {
-    let view = &spoken::Spoken::new(view);
+    let view = &spoken::Spoken::new(view, query.once);
     let start = super::now();
     let budget = query.timeout;
     let deadline = start

@@ -16,8 +16,9 @@ use super::{
 };
 use crate::mind::{
     claim::{Claim, Kind, Moment, Quote, Ref, number},
+    idle::idle,
     ports::{Embed, EmbeddingSpace, Judge, Mark, Use, View},
-    recall::{Limits, Path, Query, RankAudit, Status, Withdrawals, or_spare, recall, until},
+    recall::{Limits, Path, Query, RankAudit, Status, Withdrawals, hints, or_spare, recall, until},
 };
 use psys_outlets::{
     BoxFuture, Cancel, Owner,
@@ -155,7 +156,13 @@ impl Engine {
         limit: usize,
     ) -> Result<Vec<Note>, PlugError> {
         let limit = limit.min(self.recall_chars);
+        // A greeting or a command asks for nothing. Corrections still arrive.
+        let idle = matches!(input, Request::Heard(i)
+            if idle(&i.words, &[i.owner.agent(), i.owner.person(), self.person_label(&i.owner)]));
         let Some(facts) = &self.short_facts else {
+            if idle {
+                return Ok(vec![]);
+            }
             return self.notes(input, cx, limit, vec![], &[]).await;
         };
         let (owner, session, words) = match input {
@@ -169,7 +176,7 @@ impl Engine {
             return Ok(vec![]);
         };
         let used = delivery.notes.chars();
-        if used < limit {
+        if used < limit && !idle {
             let mut covered = Vec::new();
             for (source, start, end) in delivery.covered.drain(..) {
                 covered.push(Quote {
@@ -316,7 +323,7 @@ impl Engine {
                             .recallable_at(owner, &ids, None)
                             .await
                             .map_err(|e| PlugError(e.0))?;
-                        rows.retain(|row| !row.looked_up());
+                        rows.retain(|row| !row.looked_up() && !row.misattributed(owner));
                         // A comparison with a statement left out is no dispute here.
                         let mut pairs = pairs.clone();
                         let ids: HashSet<_> = rows.iter().map(|r| r.seq).collect();
@@ -366,7 +373,8 @@ impl Engine {
                         query.once = true;
                         query.usage = habits.as_ref().map(|habits| &habits.usage);
                         query.chars = chars;
-                        query.limits = self.recall_limits;
+                        let period = hints(&i.words, query.now).time.is_some();
+                        query.limits = self.recall_limits.live(&i.words, owner.agent(), period);
                         query.cancel = cx.cancel.clone();
                         query.seat = Some(&seat);
                         let typed = self

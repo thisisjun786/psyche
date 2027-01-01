@@ -7,7 +7,7 @@ use super::{
     limits::{excerpt, original, shortened},
     pages::Excerpt,
     record, sequence,
-    window::told,
+    window::{adds, told},
     wording,
     zoom::Turn,
 };
@@ -530,12 +530,19 @@ fn preview(limits: &Limits, brief: Option<&str>, line: &Said) -> usize {
 
 struct Pack<'a> {
     question: &'a str,
+    agent: &'a str,
     /// Whose replies start short, if the answer is spread over conversations.
     brief: Option<&'a str>,
     /// The best matching reply, if the question is about what the agent said.
     asked: Option<Ref>,
     chars: usize,
     limits: Limits,
+    /// How many more statements and originals fit, and how many of them may be
+    /// there only to explain another.
+    items: usize,
+    aside: usize,
+    /// Whether the current step only adds such context.
+    explains: bool,
     /// Long originals shown beyond a preview so far.
     long: usize,
     left: usize,
@@ -570,6 +577,20 @@ impl Pack<'_> {
 
     fn preview(&self, line: &Said) -> usize {
         preview(&self.limits, self.brief, line)
+    }
+
+    /// Show a statement, or a change or dispute as one entry.
+    fn statement(&mut self, place: Place, value: &Value) -> bool {
+        let shown = self.items > 0 && self.push(place, value);
+        self.items -= usize::from(shown);
+        shown
+    }
+
+    /// The most that an original may take, whatever its turn allows.
+    fn allowance(&self, line: &Said, cap: usize) -> usize {
+        let limited = reply(Some(self.agent), line) && self.asked.as_ref() != Some(&line.source);
+        let most = self.limits.reply_chars.filter(|_| limited);
+        most.map_or(cap, |most| cap.min(most))
     }
 
     /// Show an original that ranked on its own. The first few long ones may
@@ -621,7 +642,10 @@ impl Pack<'_> {
     }
 
     fn fit(&mut self, data: &Evidence, line: &Said, cap: usize) -> bool {
-        let kept = data.excerpt(line, self.question, cap);
+        if self.items == 0 || self.explains && self.aside == 0 {
+            return false;
+        }
+        let kept = data.excerpt(line, self.question, self.allowance(line, cap));
         if kept.as_ref().is_some_and(Vec::is_empty) {
             return false;
         }
@@ -633,6 +657,8 @@ impl Pack<'_> {
         if !self.push(place, &data.quoted(line, kept.as_deref())) {
             return false;
         }
+        self.items -= 1;
+        self.aside -= usize::from(self.explains);
         if let Some(kept) = kept {
             let spans = original(&data.ranges[&line.source], &kept);
             self.cut
@@ -654,7 +680,8 @@ impl Pack<'_> {
         cut.sort_unstable();
         for (_, at, id) in cut {
             let line = &data.lines[&id];
-            let kept = data.excerpt(line, self.question, self.limits.full_chars);
+            let most = self.allowance(line, self.limits.full_chars);
+            let kept = data.excerpt(line, self.question, most);
             let text = data.quoted(line, kept.as_deref()).to_string();
             let old = self.entries[at].text.chars().count();
             let Some(more) = text.chars().count().checked_sub(old) else {
@@ -720,7 +747,9 @@ impl Pack<'_> {
         groups: &[Group],
         shown: &BTreeSet<u64>,
         protected: &BTreeSet<&Ref>,
+        stated: &BTreeSet<&Ref>,
     ) {
+        self.explains = true;
         let share = self.limits.zoom_share(self.chars);
         // Context must not use up what the next matches need, nor they its own.
         let ahead = self.ahead.min(self.left / 2);
@@ -735,7 +764,11 @@ impl Pack<'_> {
             .flat_map(|group| &group.lines)
             .collect();
         for turn in turns {
-            if protected.contains(&turn.line) || sides.contains(&turn.line) {
+            // What a statement is still to say does not go first as context.
+            if protected.contains(&turn.line)
+                || sides.contains(&turn.line)
+                || stated.contains(&turn.line)
+            {
                 continue;
             }
             // Turns beside a match that did not fit would only be noise.
@@ -766,6 +799,7 @@ impl Pack<'_> {
         self.around = (first..self.entries.len(), self.left - self.held);
         self.held = 0;
         self.ahead = ahead;
+        self.explains = false;
     }
 }
 
@@ -774,6 +808,37 @@ fn cites(row: &Kept, line: &Ref) -> bool {
 }
 
 impl Evidence {
+    /// Whether an original has to stand for a statement drawn from it. Either
+    /// only it mentions a part of the question, or it is about as short and
+    /// leaves no part out. What the statement alone can say, such as a date that
+    /// was worked out, its state or its source, outweighs both.
+    fn outweighs(&self, line: &Said, claim: &Claim, question: &str) -> bool {
+        const DAY: i64 = 86_400_000;
+        let said = said(claim).0;
+        let dated = claim.held.to.is_some()
+            || (claim.held.from).is_some_and(|from| from.0.abs_diff(said) > DAY.unsigned_abs());
+        let most = SHORT.max(claim.text.chars().count() * 2);
+        let short = line.text.chars().nth(most).is_none();
+        let marked =
+            claim.confidence.is_some() || claim.revision_state.is_some() || claim.origin.is_some();
+        !(dated || marked || line.speaker == claim.holder && covers(&claim.text, line))
+            && (adds(question, &claim.text, &line.text)
+                || short && !adds(question, &line.text, &claim.text))
+    }
+
+    /// Whether the note shows how this statement leads on to another source.
+    /// That line quotes its words.
+    fn connects(&self, id: u64, claim: &Claim) -> bool {
+        let own = |item: &Item| match item {
+            Item::Claim(other) => *other == id,
+            Item::Said(line) => claim.evidence.iter().any(|q| &q.line == line),
+        };
+        let lines = self.links.lines.iter();
+        lines
+            .map(|line| line.iter().map(|step| &step.item))
+            .any(|mut items| items.clone().any(|item| *item == Item::Claim(id)) && !items.all(own))
+    }
+
     /// A statement that repeats the whole turn takes its place.
     fn restated(&self, line: &Said) -> bool {
         self.claims.values().any(|row| {
@@ -782,6 +847,64 @@ impl Evidence {
                 && covers(&row.claim.text, line)
         })
     }
+}
+
+impl Group {
+    /// The one statement of this group, if it was drawn from what somebody said
+    /// and decides nothing between several.
+    fn plain<'a>(&self, data: &'a Evidence) -> Option<&'a Claim> {
+        let [id] = self.claims.as_slice() else {
+            return None;
+        };
+        let claim = &data.claims[id].claim;
+        (!self.change && !self.disputed && extracted(claim) && !data.covered.contains(id))
+            .then_some(claim)
+    }
+}
+
+/// Whether a claim restates its originals, rather than interpreting them.
+fn extracted(claim: &Claim) -> bool {
+    !matches!(claim.kind, Kind::Reading | Kind::Page)
+        && claim.derived_from.is_empty()
+        && !claim.evidence.is_empty()
+}
+
+/// An original that costs no more than a statement about it, in characters.
+const SHORT: usize = 200;
+
+/// The originals that a plain statement says in fewer words. The person's own
+/// words may go first by rank, and the statement then adds nothing. Any other
+/// original leaves its turn to the statement, unless it outweighs it.
+fn stated<'a>(
+    data: &'a Evidence,
+    query: &Query<'_>,
+    order: &mut Vec<&'a Group>,
+    linked: usize,
+) -> BTreeSet<&'a Ref> {
+    let mut at = linked;
+    while at < order.len() {
+        let group = order[at];
+        if group.claims.is_empty()
+            && let Some(line) = group.lines.first().and_then(|id| data.lines.get(id))
+            && !line.person
+            && let Some(later) = (at + 1..order.len()).find(|&next| {
+                order[next].plain(data).is_some_and(|claim| {
+                    claim.evidence.iter().any(|q| q.line == line.source)
+                        && !data.outweighs(line, claim, query.question)
+                })
+            })
+        {
+            let statement = order.remove(later);
+            order.insert(at, statement);
+            at += 1;
+        }
+        at += 1;
+    }
+    order
+        .iter()
+        .filter_map(|group| group.plain(data))
+        .flat_map(|claim| claim.evidence.iter().map(|q| &q.line))
+        .collect()
 }
 
 /// The best matching reply of the agent and its place in the order. One side
@@ -893,6 +1016,10 @@ pub(super) fn select(
     let brief = wording::gathers(query.question, agent).then_some(agent);
     let mut pack = Pack {
         question: query.question,
+        agent,
+        items: query.limits.items.unwrap_or(usize::MAX),
+        aside: query.limits.items.map_or(usize::MAX, |items| items / 3),
+        explains: false,
         brief,
         asked: None,
         chars,
@@ -947,12 +1074,14 @@ pub(super) fn select(
     }
     let groups = data.groups(ranking);
     let mut centers = Vec::new();
+    let mut repeated = BTreeSet::<u64>::new();
     let mut context = Vec::new();
     // The best answers go first, then the conversation around them. Everything
     // else shares what they leave.
-    let (order, linked) = arrange(data, query, &groups, pack.left, brief);
+    let (mut order, linked) = arrange(data, query, &groups, pack.left, brief);
     data.confirm(&order[..linked]);
     let data = &*data;
+    let stated = stated(data, query, &mut order, linked);
     let mut protected: BTreeSet<_> = paged.iter().collect();
     let lead = linked + query.limits.full_items.clamp(1, groups.len().max(1));
     // A few long originals must not push the matches right behind them out.
@@ -988,7 +1117,7 @@ pub(super) fn select(
         }
         if index == lead {
             pack.ahead = needs.iter().skip(lead).sum();
-            pack.zoom(data, turns, &groups, &shown, &protected);
+            pack.zoom(data, turns, &groups, &shown, &protected, &stated);
         }
         if index >= lead {
             pack.ahead = needs.iter().skip(index + 1).sum();
@@ -1012,6 +1141,29 @@ pub(super) fn select(
             if group.claims.iter().all(|id| data.covered.contains(id)) {
                 continue;
             }
+            // One copy of what was said is enough. If its original is there
+            // already, or has to be, the statement would only repeat it.
+            if let Some(claim) = group.plain(data) {
+                let single = claim.evidence.len() == 1 && !data.connects(group.claims[0], claim);
+                let whole = claim.evidence.iter().all(|q| {
+                    pack.lines.contains(&q.line)
+                        || single
+                            && !protected.contains(&q.line)
+                            && data.lines.get(&q.line).is_some_and(|line| {
+                                data.outweighs(line, claim, query.question) && pack.hit(data, line)
+                            })
+                });
+                if whole {
+                    pack.from.insert((&record(group.claims[0])).into());
+                    repeated.extend(&group.claims);
+                    let lines = claim
+                        .evidence
+                        .iter()
+                        .filter_map(|q| data.lines.get(&q.line));
+                    centers.extend(lines);
+                    continue;
+                }
+            }
             // Extraction keeps statements short. An imported one can still be
             // long, and its shortened original then stands in for it.
             let value = group.value(data);
@@ -1033,7 +1185,7 @@ pub(super) fn select(
                 }
                 continue;
             }
-            if long || !pack.push(group.place(data), &value) {
+            if long || !pack.statement(group.place(data), &value) {
                 if group.change || group.disputed {
                     protected.extend(&group.lines);
                 } else if group.claims.len() > 1 {
@@ -1065,7 +1217,9 @@ pub(super) fn select(
                             && Some(line.at) == c.said_at
                         {
                             pack.lines.insert(q.line.clone());
-                        } else if line.speaker == c.holder && covers(&c.text, line) {
+                        } else if extracted(c) && !pack.lines.contains(&q.line)
+                            || line.speaker == c.holder && covers(&c.text, line)
+                        {
                             protected.insert(&q.line);
                         }
                     }
@@ -1080,8 +1234,9 @@ pub(super) fn select(
     }
     pack.ahead = 0;
     if groups.len() <= lead {
-        pack.zoom(data, turns, &groups, &shown, &protected);
+        pack.zoom(data, turns, &groups, &shown, &protected, &stated);
     }
+    pack.explains = true;
     for source in context {
         if !protected.contains(source)
             && let Some(line) = data.lines.get(source)
@@ -1111,6 +1266,7 @@ pub(super) fn select(
             audit.selection = match &hit.item {
                 Item::Claim(id) if shown.contains(id) => Selection::Selected,
                 Item::Said(id) if pack.lines.contains(id) => Selection::Selected,
+                Item::Claim(id) if repeated.contains(id) => Selection::Suppressed,
                 Item::Said(id) if protected.contains(id) => Selection::Suppressed,
                 item if data.superseded(item) => Selection::Suppressed,
                 _ => Selection::ExcludedByBudget,
@@ -1153,7 +1309,10 @@ pub(super) fn select(
         // A statement stays in the conversation with its note, also when its
         // original does not.
         let fresh = shown.iter().filter(|id| !data.covered.contains(id));
-        delivered.extend(fresh.map(|id| told(*id, &data.claims[id].claim.text)));
+        // One that gave way to its original is no news later either.
+        let told_by_original = repeated.iter().filter(|id| !data.covered.contains(id));
+        let all = fresh.chain(told_by_original);
+        delivered.extend(all.map(|id| told(*id, &data.claims[id].claim.text)));
     }
     let entries: Vec<_> = pack.entries.into_iter().map(|e| e.text).collect();
     Some((

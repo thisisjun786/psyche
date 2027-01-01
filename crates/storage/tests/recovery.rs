@@ -219,7 +219,7 @@ async fn check_replay(mut source: Client, mut target: Client, dir: Temp) {
     log.confirm(review).unwrap();
     assert!(matches!(
         log.dispatch("sent-after-backup", send),
-        Err(Error::AlreadyStarted)
+        Err(Error::AlreadyDelivered)
     ));
     log.dispatch("send", send).unwrap();
     assert_eq!(sent.load(Ordering::SeqCst), 1);

@@ -179,8 +179,9 @@ impl Channels {
     /// Send one delivery from the ledger, once.
     ///
     /// If an earlier attempt may have arrived, this looks for it first. It sends
-    /// again only when the channel is certain that it did not. Otherwise the
-    /// delivery stays [`State::Unknown`]. Words that were withdrawn end it as
+    /// again only when the channel is certain that it did not. An attempt counts
+    /// also if only the store's ledger of attempts knows of it. Otherwise the
+    /// delivery stays [`State::Uncertain`]. Words that were withdrawn end it as
     /// [`State::Cancelled`] and changed ones as [`State::Altered`], both unsent.
     /// Dropping this future midway leaves the delivery in flight, which
     /// [`Deliveries::recover`] turns into unknown.
@@ -189,7 +190,7 @@ impl Channels {
     /// Fails if the delivery cannot be sent now, or the store fails.
     pub async fn deliver(&self, store: &dyn Store, id: &str, now: At) -> Result<Delivery, Error> {
         let ledger = Deliveries::new(store);
-        let mut delivery = ledger.get(id).await?.ok_or(Error::NoSuch)?;
+        let mut delivery = ledger.caught_up(id, now).await?;
         let Some(message) = delivery.message.clone() else {
             return Ok(delivery);
         };
@@ -199,14 +200,14 @@ impl Channels {
             .get(name)
             .ok_or_else(|| Error::NoChannel(name.clone()))?;
         let mut words = self.words(&message).await?;
-        if matches!(delivery.state, State::Unknown { .. }) {
+        if matches!(delivery.state, State::Uncertain { .. }) {
             let known = match &words {
                 Words::Ready(whole) => whole,
                 Words::Withdrawn | Words::Altered => &message,
             };
             let found = sender.look_up(id, known).await;
             delivery = ledger.resolve(id, delivery.attempts, found, now).await?;
-            if delivery.state != State::Pending {
+            if delivery.state != State::Planned {
                 return Ok(delivery);
             }
             // They can be withdrawn or changed while the channel looks.

@@ -235,10 +235,10 @@ async fn a_mail_goes_out_once_with_a_receipt_and_a_copy() {
     message.reply_to = Some("<earlier@example.org>".into());
     message.place.topic = Some("<first@example.org>".into());
     let ledger = Ledger::with(settings, &message).await;
-    let State::Confirmed(receipt) = ledger.deliver(1).await else {
+    let State::Delivered(receipt) = ledger.deliver(1).await else {
         panic!("not confirmed");
     };
-    assert!(matches!(ledger.deliver(2).await, State::Confirmed(_)));
+    assert!(matches!(ledger.deliver(2).await, State::Delivered(_)));
     let came = world.came.lock().unwrap();
     assert_eq!(came.len(), 1);
     for part in [
@@ -269,9 +269,9 @@ async fn a_lost_answer_is_looked_up_and_never_sent_again() {
     let (world, settings) = account(Takes::Silently, true).await;
     let ledger = Ledger::with(settings, &letter("Three jars")).await;
     let state = ledger.deliver(1).await;
-    assert!(matches!(state, State::Unknown { .. }), "{state:?}");
+    assert!(matches!(state, State::Uncertain { .. }), "{state:?}");
     let state = ledger.deliver(2).await;
-    assert!(matches!(state, State::Confirmed(_)), "{state:?}");
+    assert!(matches!(state, State::Delivered(_)), "{state:?}");
     assert_eq!(world.came.lock().unwrap().len(), 1, "sent twice");
 }
 
@@ -283,7 +283,7 @@ async fn a_newer_server_is_understood_too() {
         let ledger = Ledger::with(settings, &letter("Three jars")).await;
         ledger.deliver(1).await;
         let state = ledger.deliver(2).await;
-        assert_eq!(matches!(state, State::Confirmed(_)), arrived, "{state:?}");
+        assert_eq!(matches!(state, State::Delivered(_)), arrived, "{state:?}");
         assert_eq!(world.came.lock().unwrap().len(), 1);
     }
 }
@@ -294,7 +294,7 @@ async fn a_message_that_is_not_in_the_folder_stays_unknown() {
     let ledger = Ledger::with(settings, &letter("Three jars")).await;
     for now in 1..4 {
         let state = ledger.deliver(now).await;
-        assert!(matches!(state, State::Unknown { .. }), "{state:?}");
+        assert!(matches!(state, State::Uncertain { .. }), "{state:?}");
     }
     assert_eq!(world.came.lock().unwrap().len(), 1, "sent without proof");
 
@@ -304,7 +304,7 @@ async fn a_message_that_is_not_in_the_folder_stays_unknown() {
     let ledger = Ledger::with(settings, &letter("Three jars")).await;
     for now in 1..3 {
         let state = ledger.deliver(now).await;
-        assert!(matches!(state, State::Unknown { .. }), "{state:?}");
+        assert!(matches!(state, State::Uncertain { .. }), "{state:?}");
     }
     assert_eq!(world.came.lock().unwrap().len(), 1);
 }
@@ -326,7 +326,7 @@ async fn a_refusal_is_certain_and_says_whether_to_try_again() {
         if let Some(retry) = retry_ms {
             *world.takes.lock().unwrap() = Takes::Well;
             let state = ledger.deliver(retry).await;
-            assert!(matches!(state, State::Confirmed(_)), "{state:?}");
+            assert!(matches!(state, State::Delivered(_)), "{state:?}");
             assert_eq!(world.came.lock().unwrap().len(), 1);
         }
     }
@@ -386,10 +386,10 @@ async fn a_mail_is_found_after_its_words_were_withdrawn() {
     let mut ledger = Ledger::with(settings, &message).await;
     let words = Arc::new(Words(Mutex::new(Some("Three jars".into()))));
     ledger.channels.set_payloads(words.clone());
-    assert!(matches!(ledger.deliver(1).await, State::Unknown { .. }));
+    assert!(matches!(ledger.deliver(1).await, State::Uncertain { .. }));
     *words.0.lock().unwrap() = None;
     let state = ledger.deliver(2).await;
-    assert!(matches!(state, State::Confirmed(_)), "{state:?}");
+    assert!(matches!(state, State::Delivered(_)), "{state:?}");
     assert_eq!(world.came.lock().unwrap().len(), 1);
 }
 

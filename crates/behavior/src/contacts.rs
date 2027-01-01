@@ -553,10 +553,7 @@ pub(crate) async fn race<T>(
 /// whether these statements with a time are promises. A restart loses them.
 #[derive(Clone, Default)]
 struct Unread {
-    /// Words of the person, with the promises that stood when they came, and the
-    /// statements in `said` that may be one. A later promise cannot be what they
-    /// meant.
-    words: Vec<(String, Vec<String>)>,
+    words: Vec<Words>,
     said: Vec<(Spoken, Saying)>,
     /// Statements that were ever in `said`. An answer is read more than once.
     known: Vec<String>,
@@ -569,6 +566,17 @@ impl Unread {
     }
 }
 
+/// Words of the person that may call a promise off.
+#[derive(Clone, PartialEq)]
+struct Words {
+    text: String,
+    /// What they can mean, the latest first: promises that stood when they came
+    /// and statements in `said` that may be one. A later promise is never meant.
+    then: Vec<String>,
+    /// They call one off for sure. Only which one is open.
+    plain: bool,
+}
+
 /// What a promise is booked with beside its words and its time.
 #[derive(Clone)]
 struct Saying {
@@ -576,6 +584,8 @@ struct Saying {
     asked: String,
     name: String,
     from: Vec<SourceRef>,
+    /// The latest promise when it was said.
+    after: u64,
 }
 
 const UNKNOWN: &str = "No such promise.";
@@ -951,22 +961,16 @@ impl Room {
     pub async fn heard(&self, words: &str) -> Result<bool, &'static str> {
         let intent = intent(words);
         if let Some(named) = cancels(words) {
-            // It also means a promise that no judge has recognized yet.
-            self.unread().said.clear();
-            self.call_off(named).await?;
+            self.call_off(words, named).await?;
         } else if matches!(intent, Intent::Reply | Intent::Unclear)
             && words.chars().count() <= TEXT_CHARS
             && self.checked(words).is_ok()
         {
             let ledger = self.load().await?.ledger;
-            let open = self.own_words(&ledger);
-            let mut open: Vec<_> = open.iter().map(|p| p.promise.clone()).collect();
-            let mut unread = self.unread();
-            open.extend(unread.said.iter().map(|(_, saying)| saying.name.clone()));
-            if !open.is_empty() {
-                unread.words.push((words.into(), open));
-                Unread::latest(&mut unread.words, UNREAD);
-            }
+            let here = |p: &SavedPromise| p.session.as_ref() == Some(&self.key.name);
+            let mut then = self.targets(&ledger, here, |_| true);
+            then.truncate(UNREAD);
+            self.ask_later(words, then, false);
         }
         match intent {
             Intent::Stop => {
@@ -1040,11 +1044,14 @@ impl Room {
         let Some(source) = from.first() else {
             return Ok(0);
         };
+        let after = self.load().await?.ledger.accepted;
+        let after = after.into_values().max().unwrap_or_default();
         let name = |at: usize, due: At| format!("spoken/{}/{}/{at}", source.id, due.0);
         let saying = |at: usize, one: &Spoken| Saying {
             asked: asked.into(),
             name: name(at, one.due),
             from: from.to_vec(),
+            after,
         };
         let mut booked = 0;
         for (at, one) in spoken(answer, said, offset).into_iter().enumerate() {
@@ -1120,7 +1127,6 @@ impl Room {
     pub async fn after_turn(&self, cancel: &Cancel) -> Result<bool, &'static str> {
         let unread = self.unread().clone();
         let ledger = self.load().await?.ledger;
-        let open = self.own_words(&ledger);
         let said = unread.said.iter().map(|(one, _)| {
             format!(
                 "An AI agent wrote this to the person. Does the agent promise here to come back to \
@@ -1130,15 +1136,18 @@ impl Room {
                 one.text
             )
         });
-        // The latest first. What no judge has read yet came after the others.
-        let waits = (unread.said.iter().rev()).map(|(one, s)| (&s.name, &one.text));
-        let named: Vec<_> = waits
-            .chain(open.iter().map(|p| (&p.promise, &p.text)))
-            .collect();
+        let open = |name: &str| ledger.open().find(|p| p.promise == name);
+        let text = |name: &str| {
+            let waits = unread.said.iter().find(|(_, s)| s.name == name);
+            waits
+                .map(|(one, _)| one.text.as_str())
+                .or_else(|| open(name).map(|p| p.text.as_str()))
+        };
         let pairs: Vec<_> = (unread.words.iter().enumerate())
-            .flat_map(|(at, (words, then))| {
-                let stood = named.iter().filter(|(name, _)| then.contains(name));
-                stood.map(move |(name, text)| (at, words, *name, *text))
+            .filter(|(_, words)| !words.plain)
+            .flat_map(|(at, words)| {
+                let then = words.then.iter().map(String::as_str);
+                then.filter_map(move |name| Some((at, &words.text, name, text(name)?)))
             })
             .collect();
         let off = pairs.iter().map(|(_, words, _, text)| {
@@ -1150,7 +1159,7 @@ impl Room {
             )
         });
         let checks: Vec<_> = said.chain(off).map(|ask| (ask, Primitive::Noul)).collect();
-        let mut booked = false;
+        let mut answers = vec![];
         if !checks.is_empty() {
             let said = unread.said.iter().flat_map(|(_, s)| s.from.clone());
             let promises = (pairs.iter()).filter_map(|(_, _, name, _)| ledger.accepted.get(*name));
@@ -1164,42 +1173,34 @@ impl Room {
                 min_confidence: self.judges.min_confidence(),
                 cancel,
             };
-            let Ok((answers, None)) = stage.ask(checks).await else {
-                return Ok(false);
+            let Ok((found, None)) = stage.ask(checks).await else {
+                return self.unanswered(&unread).await;
             };
-            let (said, off) = answers.split_at(unread.said.len());
-            let said = unread.said.iter().zip(said);
-            let said: Vec<_> = said.filter(|(_, a)| agreed(a)).map(|(s, _)| s).collect();
-            // Each message calls off the latest promise that it means.
-            let (mut done, mut ended) = (None, BTreeSet::new());
-            for ((at, _, name, _), _) in pairs.iter().zip(off).filter(|(_, a)| agreed(a)) {
-                let promised = ledger.accepted.contains_key(*name)
-                    || said.iter().any(|(_, saying)| saying.name == **name);
-                if promised && done != Some(*at) {
-                    done = Some(*at);
-                    ended.insert(name.as_str());
-                }
+            answers = found;
+        }
+        let mut booked = false;
+        let (said, off) = answers.split_at(unread.said.len());
+        let said = unread.said.iter().zip(said);
+        let said: Vec<_> = said.filter(|(_, a)| agreed(a)).map(|(s, _)| s).collect();
+        let off = pairs.iter().zip(off).filter(|(_, a)| agreed(a));
+        let off: BTreeSet<_> = off.map(|((at, _, name, _), _)| (*at, *name)).collect();
+        // Each message calls off the latest promise that it means.
+        let mut ended = BTreeSet::new();
+        for (at, words) in unread.words.iter().enumerate() {
+            let meant = words.then.iter().map(String::as_str).find(|name| {
+                (open(name).is_some() || said.iter().any(|(_, s)| s.name == *name))
+                    && (off.contains(&(at, name)) || words.plain && !ended.contains(name))
+            });
+            ended.extend(meant);
+        }
+        for (one, saying) in said {
+            // Nothing to book if the person has called it off already.
+            if !ended.remove(saying.name.as_str()) {
+                booked |= self.book(one.clone(), saying).await?;
             }
-            for (one, saying) in said {
-                // Nothing to book if the person has called it off already.
-                if ended.remove(saying.name.as_str()) {
-                    continue;
-                }
-                // The person may have called it off while the judge was reading.
-                let stands = self
-                    .unread()
-                    .said
-                    .iter()
-                    .any(|(_, now)| now.name == saying.name);
-                booked |= stands && self.book(one.clone(), saying).await?;
-            }
-            for name in ended {
-                match self.cancel(name).await {
-                    // It was posted or withdrawn while the judge was reading.
-                    Err(POSTED | UNKNOWN) => {}
-                    done => drop(done?),
-                }
-            }
+        }
+        for name in ended {
+            self.end(name).await?;
         }
         let mut left = self.unread();
         left.words.retain(|words| !unread.words.contains(words));
@@ -1216,16 +1217,67 @@ impl Room {
         self.unread.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What this agent has promised in its own words in this conversation and
-    /// not yet kept, the latest first.
-    fn own_words<'a>(&self, ledger: &'a Ledger) -> Vec<&'a SavedPromise> {
-        let mine = |p: &&SavedPromise| {
-            p.spoken && p.agent == self.agent.agent() && p.session.as_ref() == Some(&self.key.name)
-        };
-        let mut open: Vec<_> = ledger.open().filter(mine).collect();
-        open.sort_by_key(|p| std::cmp::Reverse(ledger.accepted[&p.promise]));
-        open.truncate(UNREAD);
-        open
+    /// Without a judge nobody knows which statements were promises. A plain
+    /// cancellation must still hold, so it ends the booked promise that it can
+    /// mean, and the statements after that one are not read again.
+    async fn unanswered(&self, unread: &Unread) -> Result<bool, &'static str> {
+        let ledger = self.load().await?.ledger;
+        for words in unread.words.iter().filter(|words| words.plain) {
+            let booked = |name: &&String| ledger.open().any(|p| p.promise == **name);
+            if let Some(name) = words.then.iter().find(booked) {
+                self.end(name).await?;
+            }
+            let after = words.then.iter().take_while(|name| !booked(name));
+            let after: Vec<_> = after.collect();
+            let mut left = self.unread();
+            left.words.retain(|other| other != words);
+            left.said.retain(|(_, one)| !after.contains(&&one.name));
+        }
+        Ok(false)
+    }
+
+    /// What words of the person can call off, the latest first and this
+    /// conversation before others: promises this agent spoke that `may` be
+    /// meant, and statements here whose text `says` so.
+    fn targets(
+        &self,
+        ledger: &Ledger,
+        may: impl Fn(&SavedPromise) -> bool,
+        says: impl Fn(&str) -> bool,
+    ) -> Vec<String> {
+        let mine = |p: &&SavedPromise| p.spoken && p.agent == self.agent.agent() && may(p);
+        let booked = ledger.open().filter(mine).map(|p| {
+            let here = p.session.as_ref() == Some(&self.key.name);
+            ((here, ledger.accepted[&p.promise], 0), p.promise.clone())
+        });
+        let unread = self.unread();
+        let waits = unread.said.iter().enumerate();
+        let waits = waits.filter(|(_, (one, _))| says(&one.text));
+        let waits = waits.map(|(at, (_, s))| ((true, s.after, at + 1), s.name.clone()));
+        let mut all: Vec<_> = booked.chain(waits).collect();
+        all.sort_by_key(|(order, _)| std::cmp::Reverse(*order));
+        all.into_iter().map(|(_, name)| name).collect()
+    }
+
+    /// Leave the words for [`Room::after_turn`], if they can mean anything.
+    fn ask_later(&self, words: &str, then: Vec<String>, plain: bool) {
+        if !then.is_empty() {
+            let mut unread = self.unread();
+            unread.words.push(Words {
+                text: words.into(),
+                then,
+                plain,
+            });
+            Unread::latest(&mut unread.words, UNREAD);
+        }
+    }
+
+    /// Cancel a promise, unless it was posted or withdrawn in the meantime.
+    async fn end(&self, promise: &str) -> Result<(), &'static str> {
+        match self.cancel(promise).await {
+            Err(POSTED | UNKNOWN) => Ok(()),
+            done => done.map(drop),
+        }
     }
 
     /// Cancel a promise that is not posted yet, so that it never is.
@@ -1252,23 +1304,25 @@ impl Room {
 
     /// Cancel the latest promise this agent spoke, one of this conversation
     /// first. Without a name for it, only one that its last answer here made.
-    async fn call_off(&self, named: bool) -> Result<(), &'static str> {
+    /// If that may be a statement no judge has read yet, it is settled after
+    /// the turn.
+    async fn call_off(&self, words: &str, named: bool) -> Result<(), &'static str> {
         let answered = self.talk.answered();
         let answered = answered.map_err(|_| "Cannot read this conversation.")?;
         let answered = answered.unwrap_or_default();
         let ledger = self.load().await?.ledger;
-        let here = |p: &SavedPromise| p.session.as_ref() == Some(&self.key.name);
-        let open = ledger.open().filter(|p| {
+        let may = |p: &SavedPromise| {
             let said = p.text.lines().next().unwrap_or_default();
-            p.spoken
-                && p.agent == self.agent.agent()
-                && (named || (here(p) && answered.contains(said)))
-        });
-        let latest = open.max_by_key(|p| (here(p), ledger.accepted[&p.promise]));
-        if let Some(promise) = latest {
-            self.cancel(&promise.promise).await?;
+            named || (p.session.as_ref() == Some(&self.key.name) && answered.contains(said))
+        };
+        let then = self.targets(&ledger, may, |text| named || answered.contains(text));
+        match then.first() {
+            Some(latest) if ledger.open().any(|p| p.promise == *latest) => self.end(latest).await,
+            _ => {
+                self.ask_later(words, then, true);
+                Ok(())
+            }
         }
-        Ok(())
     }
 
     /// Queue a check-in. The judge weighs it when a contact next fits.

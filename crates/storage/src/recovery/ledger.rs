@@ -190,7 +190,7 @@ impl Locked {
     }
 
     /// Reserve the next attempt at the act `key` and return its number.
-    pub fn start(&mut self, key: &str) -> Result<u32> {
+    fn start(&mut self, key: &str) -> Result<u32> {
         let key = digest(key.as_bytes());
         let number = match self.standing(key)? {
             None => 1,

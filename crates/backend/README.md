@@ -19,7 +19,9 @@ open. For another database a product implements the methods of the trait.
 
 A restored backup is older than what happened after it. Give [`Restored`](src/restored.rs)
 to the store, and the first opening makes sure that nothing is sent, woken or
-permitted for a second time.
+permitted for a second time. The records come back, and only the ledger of
+[attempts](../outlets/src/delivery.rs) is never wound back. A store that has one
+(`PgStore::open_with_ledger`, `SharedStore::with_attempts`) asks it before every send.
 
 ## Clock
 
@@ -62,10 +64,10 @@ with `Channels`. A filter keeps a message from being saved at all.
 example.
 
 ```text
-Pending ──claim──▶ InFlight ──▶ Confirmed { receipt }
-   ▲                  ├───────▶ Failed { reason, retry_ms }
-   │                  └───────▶ Unknown { reason } ──other content──▶ Altered { reason }
-   ├── certainly did not arrive ────┘
+Planned ──claim──▶ Dispatching ──▶ Delivered { receipt }
+   ▲                  ├──────────▶ Failed { reason, retry_ms }
+   │                  └──────────▶ Uncertain { reason } ──other content──▶ Altered { reason }
+   ├── certainly did not arrive ───────┘
    └──cancel──▶ Cancelled
 ```
 

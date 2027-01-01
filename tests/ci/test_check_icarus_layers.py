@@ -320,7 +320,7 @@ def test_the_list_itself_cannot_give_the_kit_an_engine(
         f"{owner} -> psys-world: remove this edge from ALLOWED. A product brings its own engines."]
 
 
-@pytest.mark.parametrize("name", ["masking", "contract", "method", "storage", "mock-gateway"])
+@pytest.mark.parametrize("name", ["masking", "contract", "storage", "mock-gateway"])
 def test_self_contained_crates_use_no_other_workspace_crate(workspace: Path, name: str) -> None:
     if name != "masking":
         crate(workspace / "crates" / name, f"psys-{name}")
@@ -328,3 +328,12 @@ def test_self_contained_crates_use_no_other_workspace_crate(workspace: Path, nam
     add(workspace, name, "psys-types.workspace = true")
     errors = check_icarus_layers.check_repo(workspace)
     assert any(f"psys-{name} -> psys-types" in error for error in errors)
+
+
+def test_methods_use_the_shared_types_and_nothing_else(workspace: Path) -> None:
+    crate(workspace / "crates/method", "psys-method")
+    add(workspace, "method", "psys-types.workspace = true")
+    assert check_icarus_layers.check_repo(workspace) == []
+    add(workspace, "method", "psys-outlets.workspace = true")
+    errors = check_icarus_layers.check_repo(workspace)
+    assert any("psys-method -> psys-outlets" in error for error in errors)

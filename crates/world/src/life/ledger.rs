@@ -516,6 +516,9 @@ pub struct Side {
     /// told once to whoever keeps their voice, and nothing here reads it again.
     #[serde(default, alias = "manner", skip_serializing_if = "Option::is_none")]
     pub spoke: Option<String>,
+    /// What this showed them about themselves for good, rarely. It is told once like `spoke`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub took: Option<String>,
     /// What they said about their own life. Bedtime must not contradict it.
     pub told: Vec<String>,
     pub heard: Vec<Heard>,
@@ -675,6 +678,10 @@ pub struct Finished {
     pub what: Option<String>,
     /// Who spoke how to the other.
     pub spoke: Vec<(AgentId, String)>,
+    /// What each took from it about themselves.
+    pub took: Vec<(AgentId, String)>,
+    /// They talked turn by turn and did not just pass each other.
+    pub held: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

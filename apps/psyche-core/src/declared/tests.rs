@@ -183,11 +183,22 @@ fn a_space_keeps_what_its_author_declared() {
 }
 
 #[test]
-fn declared_check_ins_open_the_contact_room_and_nothing_else_does() {
-    assert!(contacts(&[]).is_none());
-    assert!(contacts(&full().rhythm.check_ins).is_some());
+fn declared_check_ins_and_watched_work_open_the_contact_room_and_nothing_else_does() {
+    let room = contacts(&full()).unwrap();
+    assert!(room.check_ins());
     let silent =
         core(json!({"engines":{"required":["lachesis"]},"behavior":["rules_and_intervention"]}));
     assert!(silent.behavior.contains(&Behavior::RulesAndIntervention));
-    assert!(contacts(&silent.rhythm.check_ins).is_none());
+    assert!(contacts(&silent).is_none());
+    // News may come from watched work, and that opens no other contact.
+    let mut watching = silent;
+    watching.spaces = vec![full().spaces[1].clone()];
+    assert!(
+        contacts(&watching).is_none(),
+        "a room is asked and watches nothing"
+    );
+    watching.spaces[0].protocol = Way::Observe;
+    assert!(!contacts(&watching).unwrap().check_ins());
+    watching.spaces[0].reality = Reality::Fiction;
+    assert!(contacts(&watching).is_none());
 }

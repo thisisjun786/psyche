@@ -57,7 +57,7 @@ pub(super) fn side() -> Value {
     let number = json!({"type":"integer"});
     let heard = object(json!({"about":number,"text":text}));
     object(
-        json!({"spoke":optional(text.clone()),"told":list(text.clone()),"heard":list(heard),
+        json!({"spoke":optional(text.clone()),"took":optional(text.clone()),"told":list(text.clone()),"heard":list(heard),
         "matters":crate::life::bond::matters_schema()}),
     )
 }

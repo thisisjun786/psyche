@@ -2944,7 +2944,7 @@
         "0005",
         "0012"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "작업실에서 중요한 변화를 찾으면 바로 알릴지, 쉬는 시간에 말할지, 묶어 둘지 라케시스가 정한다. \"아침에 한 번만\"이라고 하면 그 리듬을 익힌다.",
       "must_keep": [
@@ -2958,7 +2958,7 @@
         "보내지 않은 알림을 기록 없이 버려 사용자가 물어도 찾을 수 없는 구현",
         "약속한 보고까지 큐에서 심사해 늦추는 구현"
       ],
-      "current_gap": "약속·마감·실수 예방의 먼저 말 걸기(`speak_first`)와 연락 한도는 있다. 도메인 알림 큐와 말로 정한 리듬의 학습은 아직 없다.",
+      "current_gap": "큐, 말로 정한 리듬, 반응 학습이 열린 대화 안에서 돈다. 대화가 닫혀 있는 동안 텔레그램으로 먼저 보내는 길은 아직 없고 실제 모델로 잰 기록도 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -2983,7 +2983,14 @@
         "직접 예약과 약속한 보고는 큐의 판단으로 늦어지는 일이 0건이다 (test)",
         "보내지 않은 알림도 남아 있어 사용자가 물으면 답할 수 있다 (test)"
       ],
-      "issues": []
+      "issues": [
+        662
+      ],
+      "proof": {
+        "commit": "2b1a8fd8e04f0bf90e9d6b61de90d4627eef1414",
+        "checked_at": "2027-01-01",
+        "evidence": "Like news is told, bundled or held with its reason. Spoken rhythms and feedback change the next decision, and promised reports keep their time. Workspace: 4796 of 4796 passed. Scripted judge only."
+      }
     },
     {
       "id": "moirai/hindsight-recall",
@@ -3855,7 +3862,7 @@
         "0006",
         "0012"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "에이전트는 작업실에서 자료의 변화를 살피고 일상에서는 이웃과 지낸다. 생활 구역을 꺼도 작업실은 그대로 돌고, 어디서나 같은 한 사람이다.",
       "must_keep": [
@@ -3871,7 +3878,7 @@
         "경쟁식 자문방(`psyche advise`)을 늘리거나 10건 재시험에 비용을 더 쓰는 구현",
         "도구 실행, 고정 검증 절차, 시각 예약을 클로토 안에 다시 만드는 구현"
       ],
-      "current_gap": "커널·네 진행 방식·`Voices`와 생활 구역은 돈다. 도메인 구역은 `Observer` 부품만 있고 코어에 잇지 않았다. 현장의 말투는 아직 `cradle.json`에서 온다.",
+      "current_gap": "두 구역이 한 커널에서 돈다. 말투와 기분은 라케시스에서만 오고 `cradle.json`의 글은 제품이 소개하지 않은 이웃의 출발점으로만 쓴다.",
       "evidence": [
         "review-concordia",
         "review-generative-agents",
@@ -3932,7 +3939,12 @@
       ],
       "issues": [
         602
-      ]
+      ],
+      "proof": {
+        "commit": "2b1a8fd8e04f0bf90e9d6b61de90d4627eef1414",
+        "checked_at": "2027-01-01",
+        "evidence": "Both zones run in one kernel with their own switch and withdrawal, voices come from Lachesis alone, and stories reach neither work nor news. Workspace: 4796 of 4796 passed. Scripted model only."
+      }
     },
     {
       "id": "cradle/domain-field-observation",
@@ -3948,7 +3960,7 @@
         "0005",
         "0012"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "맡은 분야의 자료가 바뀌면 에이전트가 조용히 보드에 모아 둔다. 쓸 만한 것은 원본 링크와 함께 기억으로 올라가 다음 질문에 바로 쓰인다.",
       "must_keep": [
@@ -3964,7 +3976,7 @@
         "보드의 모든 내용을 걸러 내지 않고 브레인으로 옮기는 구현",
         "바뀐 것이 없는데도 정해진 시각마다 모델을 부르는 구현"
       ],
-      "current_gap": "`crates/world`에 모델 없이 변화를 보는 `Observer`가 있다. Value 배경 모델과 Flex 제출·조회·취소 포트(`outlets::delayed`)가 있다. 코어 연결, 임시 보드, 브레인 승격, 2단 배경 실행은 아직 없다.",
+      "current_gap": "대화 폴더의 문서를 살펴 보드, 기억, 다음 대화까지 잇는다. 웹 페이지 같은 다른 원본은 아직 잇지 않았고 실제 모델로 잰 품질 기록은 없다.",
       "evidence": [
         "cradle-multi-space-products",
         "cradle-multi-space-boundary-audit",
@@ -4004,7 +4016,14 @@
         "빠른 배경 모델과 지연 배치를 따로 고를 수 있고, 배치가 늦거나 실패해도 대화와 평소 관찰은 계속된다 (test)",
         "관찰 전부터 대화에서 회상까지 한 번 이어지고 답에 외부 원본의 주소가 남는다 (test)"
       ],
-      "issues": []
+      "issues": [
+        661
+      ],
+      "proof": {
+        "commit": "2b1a8fd8e04f0bf90e9d6b61de90d4627eef1414",
+        "checked_at": "2027-01-01",
+        "evidence": "The real binary carries a changed document from the board to recall with its address, keeps both dates, and loses all of it on forget. Workspace: 4796 of 4796 passed. Scripted model only."
+      }
     },
     {
       "id": "mnemosyne/pg-single-backup",

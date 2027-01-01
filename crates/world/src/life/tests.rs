@@ -32,6 +32,7 @@ fn a_body_reads_back_as_it_was_recorded() {
         sides: vec![Side {
             agent: "reed".into(),
             spoke: None,
+            took: None,
             told: vec![],
             heard: vec![],
             matters: vec![MatterMove::Settle {

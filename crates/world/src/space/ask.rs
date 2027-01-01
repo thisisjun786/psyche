@@ -83,9 +83,13 @@ pub(super) struct Request<'a> {
     pub input: Value,
 }
 
+/// Comes before how familiar two are where they work.
+const AT_WORK: &str = "How you talk with the others here. It shapes only the wording of say. What you conclude, how strictly you check, what you object to and every deadline stay as they would be with a stranger.";
+
 /// How someone is, as far as this space may know. Closeness, mood and tone never reach work, so
-/// a real space is given the perspective alone.
-fn persona(reality: Reality, voice: &Voice) -> String {
+/// a real space is given the perspective alone. Only where people `talk` with each other do they
+/// also sound as familiar as they have become.
+fn persona(reality: Reality, voice: &Voice, talk: bool) -> String {
     let mut own = Vec::new();
     if !voice.perspective.trim().is_empty() {
         own.push(voice.perspective.clone());
@@ -100,6 +104,15 @@ fn persona(reality: Reality, voice: &Voice) -> String {
             if !how.is_empty() {
                 own.push(format!("Toward {to}: {}", how.join(" ")));
             }
+        }
+    }
+    if reality == Reality::Real && talk {
+        let known = voice.toward.iter();
+        let known =
+            known.filter_map(|(to, how)| Some(format!("With {to}: {}", how.at_work.as_ref()?)));
+        let known: Vec<_> = known.collect();
+        if !known.is_empty() {
+            own.push(format!("{AT_WORK}\n{}", known.join("\n")));
         }
     }
     own.join("\n")
@@ -119,7 +132,9 @@ pub(super) fn run(
     let mut instructions = rules.to_owned();
     if let Some(agent) = request.agent {
         instructions.push_str(&format!("\n\nYou are {agent}."));
-        let own = request.voice.map(|voice| persona(reality, voice));
+        let own = request
+            .voice
+            .map(|voice| persona(reality, voice, request.task == TURN));
         if let Some(own) = own.filter(|own| !own.is_empty()) {
             instructions.push_str(&format!("\n{own}"));
         }

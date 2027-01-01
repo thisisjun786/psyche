@@ -341,6 +341,7 @@ fn hearsay_and_an_outsider_cannot_move_an_agreement() {
     close.sides.push(Side {
         agent: "reed".into(),
         spoke: None,
+        took: None,
         told: vec![],
         matters: vec![],
         heard: vec![Heard {

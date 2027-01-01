@@ -375,6 +375,21 @@ fn due(low: &str, now: At, offset: Option<i32>) -> Option<At> {
     (at.0 > now.0 && at.0 - now.0 <= FARTHEST).then_some(at)
 }
 
+fn unit(word: &str) -> Option<u64> {
+    match word.trim_end_matches('s') {
+        "minute" | "min" => Some(MINUTE),
+        "hour" | "hr" => Some(HOUR),
+        "day" => Some(DAY),
+        "week" => Some(7 * DAY),
+        _ => None,
+    }
+}
+
+/// How long "30 minutes" or "an hour and a half" is, at the start of `words`.
+pub(crate) fn length(words: &[&str]) -> Option<u64> {
+    span(words, unit)
+}
+
 /// "in 20 minutes" and "20분 뒤에".
 fn relative(low: &str) -> Vec<u64> {
     let mut found = vec![];
@@ -382,13 +397,6 @@ fn relative(low: &str) -> Vec<u64> {
         .split(|c: char| c.is_whitespace() || ",()".contains(c))
         .filter(|w| !w.is_empty())
         .collect();
-    let unit = |word: &str| match word.trim_end_matches('s') {
-        "minute" | "min" => Some(MINUTE),
-        "hour" | "hr" => Some(HOUR),
-        "day" => Some(DAY),
-        "week" => Some(7 * DAY),
-        _ => None,
-    };
     for (at, word) in words.iter().enumerate() {
         if *word != "in" {
             continue;
@@ -434,7 +442,7 @@ fn relative(low: &str) -> Vec<u64> {
 
 /// The last "20분" or "두시간" in `text`: what stands before it, its count and
 /// its unit.
-fn counted(text: &str) -> Option<(&str, u64, u64)> {
+pub(crate) fn counted(text: &str) -> Option<(&str, u64, u64)> {
     const UNITS: [(&str, u64); 5] = [
         ("분", MINUTE),
         ("시간", HOUR),
@@ -915,7 +923,7 @@ fn days(low: &str, today: i64) -> Option<Option<(i64, bool)>> {
 }
 
 /// Minutes after midnight, and whether morning or afternoon is certain.
-fn clock(low: &str) -> Vec<(i64, bool)> {
+pub(crate) fn clock(low: &str) -> Vec<(i64, bool)> {
     let mut found = vec![];
     let chars: Vec<char> = low.chars().collect();
     let night = ["tonight", "tomorrow night", "at night", "밤"]

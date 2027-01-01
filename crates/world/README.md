@@ -29,7 +29,7 @@ or an `Observer`. Every space has
 
 | Protocol | What happens |
 | --- | --- |
-| `Observe` | Notices that the surroundings changed. It has no way to ask a model |
+| `Observe` | Notices that the surroundings changed. An `Observer` has no way to ask a model. A `Board` also reads what changed |
 | `BlindRound` | Everyone answers alone from their own evidence, then the evidence is compared |
 | `Turns` | One speaks after another, up to a limit |
 | `DraftCritiqueRevise` | Everyone drafts alone, hears notes on the draft and revises it alone |
@@ -46,9 +46,26 @@ the final word to the core. `Advice::of` reads nothing from a fictional space.
 
 `space::alone` asks one model with all of the evidence, so that a core can
 compare a room with it at the same cost. `psyche advise pair` does. No further
-competing room is added. Real spaces grow as a domain zone that watches with `Observer`
+competing room is added. Real spaces grow as a domain zone that watches
 ([0012](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#clotho-is-one-living-field)),
 which Psyche Core connects for a declared space with the protocol `observe`.
+
+## The board
+
+`space::board::Board` watches like an `Observer` and keeps what changed. A core implements
+`Materials`, which names each original and the version of its text. What was there at the first look is
+the baseline. A new version is pinned with its exact text, and then one cheap call says what it is
+about, which sentences are worth keeping and whether something needs a longer look. Code keeps only
+quotes that stand in the text. `with_per_day` caps the calls.
+
+Each record is made from the original itself: `external/<id>` for all of its versions and
+`external/<id>/<space>/<number>` for one, because each space counts for itself. So a memory or a notice can cite the original and never
+Clotho's words. Withdrawing the first takes everything back, and it is not gathered again.
+`Reader` shows the board to others, and `Board::on_landed` tells them when to look.
+
+`space::research::Research` hands the open questions to a provider that answers hours later, through
+`psys_outlets::delayed`. A hand-in whose end is unknown is never sent again by itself. The answer
+lies beside the original like everything else.
 
 Every worker follows its stream through `src/stream.rs`. A wake asks the seat what
 is new and what was withdrawn, and reads the past again only when something in it
@@ -66,11 +83,14 @@ report but the end. A restart in the middle reads again, and the last
 scene may be told again under the same `scene.id`. A `Voice` names in `sources` what it
 rests on. Once one of these is withdrawn, the voice is read again before the next request.
 What shaped only mood or closeness is named in `feelings`, and withdrawing it takes back
-no line that was spoken. A real space is given the
-`perspective` only. Without `with_voices` people have only their names.
+no line that was spoken. Judging in a real space is given the
+`perspective` only. While colleagues talk in turns there, they also hear `Toward::at_work`, the manner
+of people who know each other well, and nothing of why. Without `with_voices` people have only their names.
 
 How two spoke is a report, not a change. Whoever keeps the voices decides what
-becomes of it. `Ended::of` reads it back from a stored record.
+becomes of it. The same goes for `took`, what someone says a talk showed them about
+themselves. `held` says whether they really talked and did not just pass each other.
+`Ended::of` reads it back from a stored record.
 
 ## Driving a world
 

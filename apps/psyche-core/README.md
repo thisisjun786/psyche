@@ -377,7 +377,8 @@ behavior parts, check-ins and spaces it runs. Psyche Core then starts exactly th
 
 What a space does follows from its `protocol`. `observe` notices which files in the folder of
 the conversation changed, by name, size and time, without opening one or asking a model.
-It needs an agent with the `read` tool. The other protocols take questions from
+It needs an agent with the `read` tool. A real one also [reads what changed](#a-space-that-watches-your-documents).
+The other protocols take questions from
 `$PSYCHE_HOME/spaces/<id>.json`, a list in the format of
 [the advisory room](#asking-the-advisory-room) with an optional `at` in Unix milliseconds.
 The product's agents are the members, so it needs two or more, and they speak with their voice
@@ -392,6 +393,35 @@ psyche space forget harbor server-move-1a2b3c4d
 
 The first command prints what the space recorded, one JSON line each. The second withdraws one
 question with everything made from it. A room's result is a proposal and changes nothing.
+
+### A space that watches your documents
+
+A product that declares a space with `reality: real` and `protocol: observe` has an agent that
+follows the documents in the folder of the conversation. Without such a space nothing below runs.
+
+- **What it reads.** Files ending in `md`, `markdown`, `txt`, `rst`, `adoc`, `org`, `tex`, `csv`,
+  `tsv` or `html`, the first 64 KB of each and 1,000 files at most. What lay there before is the
+  starting point and no news. A deleted file is not reported. Your exclusions apply.
+- **The quick look.** The [background model](#model-settings) reads each changed document
+  once and notes what it is about, 100 times a day at most. While nothing changes, no model is called.
+- **The long look.** A question that needs more thinking goes to CoralBricks as a delayed batch, which
+  answers within hours for less, eight times a day at most. `PSYCHE_RESEARCH_MODEL` chooses its
+  model or `off`. Without a CoralBricks key there is none. Nothing waits for it.
+- **Memory.** Sentences that stand word for word in the document join the memory of this project,
+  with the document as their source. After a change the new words answer, and the old ones stay
+  as what was true until then.
+- **News.** Lachesis decides whether you hear of a change now, later with other news or only when
+  you ask. Say when you want it, as in "summarize it for me every 30 minutes" or "no more of these",
+  and how you take the news teaches it too. Without `PSYCHE_CONTACTS` it speaks up eight times a day at most,
+  not counting times that you named. `PSYCHE_CONTACTS=off` ends all of it. If no judge answers,
+  news waits for a time that you named or until you ask.
+
+```sh
+psyche space forget watch notes/plan.md
+```
+
+This withdraws the document itself by its address, and with it what the space kept, the memories and
+the news. The file stays where it is and is not read again. `/forget` in a conversation is for messages.
 
 ## External tool servers
 

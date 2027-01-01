@@ -47,7 +47,10 @@ impl Fold for Noticed {
     fn add(&mut self, record: Record) -> Result<(), WorkerError> {
         let body = super::body(&self.space, &record)?;
         self.made = true;
-        self.last = body["sight"].as_str().map(str::to_owned);
+        // A board writes into the same stream and says nothing about the surroundings.
+        if let Some(sight) = body["sight"].as_str() {
+            self.last = Some(sight.into());
+        }
         Ok(())
     }
 }

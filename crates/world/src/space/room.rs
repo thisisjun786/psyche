@@ -251,6 +251,8 @@ impl Room {
                 record: record.clone(),
                 what: what.clone(),
                 spoke: vec![],
+                took: vec![],
+                held: false,
             };
             self.voices.end(&ended).await?;
         }

@@ -666,6 +666,7 @@ fn a_completed_meeting_reopens_what_is_left_of_the_day() {
     let side = |id: &str| Side {
         agent: id.into(),
         spoke: None,
+        took: None,
         told: vec![],
         heard: vec![],
         matters: vec![],

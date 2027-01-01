@@ -104,7 +104,7 @@ impl Bench {
             Arc::new(MemoryView::default()),
             "fixture".into(),
         )
-        .with_workspace(scope(&self.db, folder.to_str().unwrap()).unwrap())
+        .with_workspace(scope(&self.db, folder.to_str().unwrap(), None).unwrap())
     }
 
     /// Extract every ended conversation. The scripted model labels the habit.

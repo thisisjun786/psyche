@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What a declared space that only observes may watch: the folder of the conversation. It sees
-//! names, sizes and times and never opens a file.
+//! What a declared space that observes sees of the folder of the conversation: names, sizes and
+//! times. [`super::documents`] reads what people wrote there.
 use psys_kit::exclusions::Exclusions;
 use psys_outlets::{At, BoxFuture, run::WorkerError};
 use psys_world::space::{Sight, Surroundings};
@@ -21,7 +21,7 @@ const NAMED: usize = 20;
 const MADE: [&str; 2] = ["target", "node_modules"];
 
 /// Size and time of each file, by its path in the folder.
-type Files = BTreeMap<String, (u64, u128)>;
+pub(super) type Files = BTreeMap<String, (u64, u128)>;
 
 pub(crate) struct Folder {
     root: PathBuf,
@@ -93,7 +93,7 @@ impl Folder {
 }
 
 /// `None` if the folder is too large or cannot be read.
-fn list(root: &Path) -> Option<Files> {
+pub(super) fn list(root: &Path) -> Option<Files> {
     let mut files = Files::new();
     let mut open = vec![root.to_path_buf()];
     let mut entries = 0;

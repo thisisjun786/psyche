@@ -4,7 +4,7 @@
 use psys_outlets::budget::{Allowance, Charge, Completion, Deferred, Settle, Task};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     io::{self, BufRead, BufReader, Write},
     num::NonZeroU64,
@@ -94,6 +94,14 @@ enum Record {
         charge: Charge,
         completion: Completion,
     },
+    /// What an earlier send cost, known only after its receipt.
+    Late {
+        task: Task,
+        at: u64,
+        /// Names the send without saying what it was.
+        send: String,
+        charge: Charge,
+    },
 }
 
 /// Only typed admissions and receipts can enter a recovery set. Keep their
@@ -144,6 +152,8 @@ struct Ledger {
     judgment: Slot,
     reserved: bool,
     failures: BTreeMap<Task, u64>,
+    /// The sends whose late price is counted.
+    settled: BTreeSet<String>,
     window_seconds: Option<NonZeroU64>,
     window: u64,
     writable: bool,
@@ -209,6 +219,22 @@ impl Ledger {
                 let lifetime = self.tasks.entry(task).or_default();
                 lifetime.count_call();
                 lifetime.add_usage(charge);
+            }
+            Record::Late {
+                task,
+                at,
+                send,
+                charge,
+            } => {
+                if !self.settled.insert(send) {
+                    return Ok(());
+                }
+                self.advance(at);
+                if task != Task::Foreground {
+                    self.slot(task).used.add_usage(charge);
+                    self.total.add_usage(charge);
+                }
+                self.tasks.entry(task).or_default().add_usage(charge);
             }
             _ => return Err(io::ErrorKind::InvalidData.into()),
         }
@@ -295,6 +321,7 @@ impl Budget {
             judgment: Slot::default(),
             reserved: false,
             failures: BTreeMap::new(),
+            settled: BTreeSet::new(),
             window_seconds: limits.window_seconds,
             window: 0,
             writable: true,
@@ -351,6 +378,33 @@ impl Budget {
             completion,
         })?;
         Ok(true)
+    }
+
+    /// Count what a send cost whose receipt came before its price, such as a delayed batch. It
+    /// is spent already, so nothing is admitted here and no call is counted. It weighs on the
+    /// window in which it became known. `send` is a digest that names the send, and telling its
+    /// price again, as after a crash, changes nothing.
+    pub fn settle_late(&self, task: Task, send: String, charge: Charge) {
+        let at = SystemTime::now().duration_since(UNIX_EPOCH);
+        let at = at.unwrap_or_default().as_secs();
+        let mut ledger = self.ledger.lock().unwrap();
+        if ledger.settled.contains(&send) {
+            return;
+        }
+        let record = Record::Late {
+            task,
+            at,
+            send,
+            charge,
+        };
+        if ledger.append(record).is_err() {
+            ledger.uncertain = true;
+        }
+    }
+
+    /// Whether [`Self::settle_late`] knows the price of this send.
+    pub fn is_settled(&self, send: &str) -> bool {
+        self.ledger.lock().unwrap().settled.contains(send)
     }
 
     /// Bind the judgment route before starting workers. Reserve half of each

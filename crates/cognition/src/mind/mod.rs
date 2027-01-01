@@ -7,6 +7,7 @@ pub mod concept;
 pub mod decision;
 pub mod edit;
 pub mod engine;
+pub mod external;
 pub mod form;
 pub mod hygiene;
 pub mod hypothesis;

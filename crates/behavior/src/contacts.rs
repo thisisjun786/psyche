@@ -461,6 +461,8 @@ struct Book {
     latest: u64,
     book: initiative::Contacts,
     preference: Preference,
+    /// When the person last said so.
+    preferred: At,
     waiting: BTreeMap<u64, Waiting>,
     /// Texts that will never be sent.
     stale: BTreeSet<u64>,
@@ -533,7 +535,10 @@ impl Wake {
 }
 
 /// `Some` if `first` ends no later than `second`.
-async fn race<T>(first: impl Future<Output = T>, second: impl Future<Output = ()>) -> Option<T> {
+pub(crate) async fn race<T>(
+    first: impl Future<Output = T>,
+    second: impl Future<Output = ()>,
+) -> Option<T> {
     let (mut first, mut second) = (pin!(first), pin!(second));
     poll_fn(|cx| match first.as_mut().poll(cx) {
         Poll::Ready(value) => Poll::Ready(Some(value)),
@@ -603,7 +608,11 @@ impl Room {
         self.policy.quiet_at(self.log.host.as_ref(), now)
     }
 
-    fn clock(&self, at: At) -> String {
+    pub(crate) fn offset(&self, at: At) -> Option<i32> {
+        self.policy.offset(self.log.host.as_ref(), at)
+    }
+
+    pub(crate) fn clock(&self, at: At) -> String {
         self.policy.clock(self.log.host.as_ref(), at)
     }
 
@@ -631,6 +640,7 @@ impl Room {
                 first_gap_ms: self.policy.first_gap_ms,
             }),
             preference: Preference::Open,
+            preferred: At(0),
             waiting: BTreeMap::new(),
             stale: BTreeSet::new(),
             ledger: Ledger::default(),
@@ -652,6 +662,7 @@ impl Room {
                 }
                 PREFERENCE => {
                     room.preference = read::<SavedPreference>(text)?.preference;
+                    room.preferred = at;
                     room.book.preference(&self.agent, room.preference);
                     if room.preference != Preference::Open {
                         // Opening the room again never revives these.
@@ -1207,6 +1218,51 @@ impl Room {
                 source: Some((source.id.clone(), source.revision)),
             };
             Ok((Some(Row::new(CONTACT, &row)), Ok(made)))
+        })
+        .await
+    }
+
+    /// Whether a contact that is decided on elsewhere may be made now. `named` is when the person
+    /// asked for news at this very time. Such a wish outlives an earlier call for quiet and is not
+    /// out of the blue, so it spends nothing of the limit. Nothing overrides a stop or the night.
+    fn admitted(&self, room: &Book, named: Option<At>) -> Result<(), Held> {
+        let now = self.now();
+        let asked = named.is_some_and(|at| at > room.preferred);
+        if self.quiet_at(now) {
+            return Err(held("quiet_hours"));
+        }
+        match room.preference {
+            Preference::Open => {}
+            Preference::Quiet if asked => {}
+            _ => return Err(held("contact_closed")),
+        }
+        let free = || room.book.next(&self.agent).is_some_and(|at| at <= now);
+        if named.is_none() && !free() {
+            return Err(held("limit"));
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn admits(&self, named: Option<At>) -> Result<Result<(), Held>, &'static str> {
+        Ok(self.admitted(&self.load().await?, named))
+    }
+
+    /// Count such a contact right before it is said.
+    pub(crate) async fn announce(
+        &self,
+        named: Option<At>,
+    ) -> Result<Result<(), Held>, &'static str> {
+        self.commit(|room| {
+            if let Err(held) = self.admitted(room, named) {
+                return Ok((None, Err(held)));
+            }
+            let row = SavedContact {
+                agent: self.agent.agent().into(),
+                check_in: None,
+                source: None,
+            };
+            let row = named.is_none().then(|| Row::new(CONTACT, &row));
+            Ok((row, Ok(())))
         })
         .await
     }

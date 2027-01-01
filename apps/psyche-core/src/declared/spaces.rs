@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Opens the declared spaces and gives each what it runs on: the folder to an observer, and to
 //! a room its members, their voices from Lachesis and the questions that wait for it.
-use super::{VILLAGE, config, folder::Folder, open, owner, question::Questions, space};
+use super::{
+    VILLAGE, config, documents::Documents, folder::Folder, open, owner, question::Questions, space,
+};
 use crate::{pieria::people::Cast, program::Failure};
 use psys_contract::core::Space;
 use psys_kit::exclusions::Exclusions;
@@ -12,12 +14,23 @@ use psys_outlets::{
 };
 use psys_world::{
     life::ledger::Rules,
-    space::{Kernel, Observer, Protocol, Room},
+    space::{self as world, Kernel, Observer, Protocol, Reality, Room, board::Board},
 };
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use tokio::sync::Notify;
+
+/// What was attached besides the village, which has a worker of its own.
+#[derive(Default)]
+pub(crate) struct Attached {
+    /// How many spaces have something to do here.
+    pub running: usize,
+    /// Those that watch real work, each with its stream.
+    /// The bell rings when something landed on its board.
+    pub watching: Vec<(world::Space, Owner, Arc<Notify>)>,
+}
 
 pub(crate) struct Ground<'a> {
     pub seat: Arc<dyn Commit>,
@@ -34,15 +47,14 @@ pub(crate) struct Ground<'a> {
 }
 
 impl Ground<'_> {
-    /// Each space gets its own stream, and its first record says what it is. Returns how many
-    /// have something to do here besides the village, which has a worker of its own.
+    /// Each space gets its own stream, and its first record says what it is.
     pub async fn attach(
         &self,
         kernel: &mut Kernel,
         spaces: &[Space],
         now: At,
-    ) -> Result<usize, Failure> {
-        let mut running = 0;
+    ) -> Result<Attached, Failure> {
+        let mut all = Attached::default();
         for declared in spaces {
             let id = &declared.id;
             let owner = owner(id, self.home)?;
@@ -61,8 +73,22 @@ impl Ground<'_> {
                     continue;
                 };
                 let around = Arc::new(Folder::new(folder, self.exclusions.clone()));
-                let worker = Observer::new(space.clone(), stream, seat, around);
-                kernel.attach(space, true, owner, worker.map_err(refused)?)
+                let watch = Observer::new(space.clone(), stream.clone(), seat.clone(), around);
+                let watch = watch.map_err(refused)?;
+                if space.reality() == Reality::Fiction {
+                    // Nothing that is real enters a story as its material.
+                    kernel.attach(space, true, owner, watch)
+                } else {
+                    let found = Arc::new(Documents::new(folder, self.exclusions.clone()));
+                    let profile = self.profile.clone();
+                    let (at, of) = (space.clone(), stream.clone());
+                    let board = Board::new(at, of, seat, watch, found, profile);
+                    let bell = Arc::new(Notify::new());
+                    all.watching.push((space.clone(), stream, bell.clone()));
+                    let board = board.map_err(refused)?;
+                    let board = board.on_landed(move || bell.notify_one());
+                    kernel.attach(space, true, owner, board)
+                }
             } else {
                 let members = self.members.clone();
                 let questions = Questions::new(&self.files, id, self.home.clone(), members.clone());
@@ -78,9 +104,9 @@ impl Ground<'_> {
                 )
             };
             attached.map_err(refused)?;
-            running += 1;
+            all.running += 1;
         }
-        Ok(running)
+        Ok(all)
     }
 }
 

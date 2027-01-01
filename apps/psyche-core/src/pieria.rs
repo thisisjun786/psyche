@@ -17,6 +17,7 @@ use std::{env, fs, path::Path};
 pub(crate) mod contacts;
 pub(crate) mod evidence;
 pub(crate) mod host;
+pub(crate) mod notices;
 pub(crate) mod people;
 pub(crate) mod persona;
 pub(crate) mod questions;
@@ -468,8 +469,8 @@ impl Product {
         if env::var_os("PSYCHE_CONTACTS").is_none() {
             // Promises belong to the same part as the rules.
             let promises = core.behavior.contains(&Part::RulesAndIntervention);
-            switches.contacts = declared::contacts(&core.rhythm.check_ins)
-                .or_else(|| promises.then(Policy::promises_only));
+            switches.contacts =
+                declared::contacts(core).or_else(|| promises.then(Policy::promises_only));
         }
         Ok(switches)
     }

@@ -20,6 +20,7 @@ use psys_types::At;
 use psys_world::space::{self, Missed, Protocol};
 use std::{collections::BTreeMap, env};
 
+pub(crate) mod documents;
 pub(crate) mod folder;
 pub(crate) mod question;
 pub(crate) mod rhythm;
@@ -114,6 +115,12 @@ impl Declared {
         };
         this.settle(&BTreeMap::new())?;
         Ok(this)
+    }
+
+    /// Whether a space watches real work, also one that is off now. What it found before is in
+    /// the memory.
+    pub fn watches(&self) -> bool {
+        watches(&self.core)
     }
 
     /// The spaces that are on.
@@ -220,6 +227,15 @@ async fn opening(
     }
 }
 
+/// Whether the ledger knows this space as real.
+pub(crate) async fn is_real(seat: &dyn Commit, owner: &Owner) -> Result<bool, Unsure> {
+    let last = opening(seat, EngineId::Clotho.name(), owner).await?;
+    Ok(matches!(
+        last,
+        Some((_, canon::Event::SpaceOpened(opened))) if opened.reality == canon::Reality::Real
+    ))
+}
+
 /// Put down what a space is before anything happens in it. Doing it again changes nothing.
 pub(crate) async fn open(
     seat: &dyn Commit,
@@ -274,17 +290,28 @@ pub(crate) async fn open(
     Err(failed())
 }
 
-/// The policy for check-ins that only the product declares: each at its own rhythm and no
-/// other contact of that kind.
-pub(crate) fn contacts(check_ins: &[CheckIn]) -> Option<psys_behavior::contacts::Policy> {
-    if check_ins.is_empty() {
+fn watches(core: &CoreDeclaration) -> bool {
+    use psys_contract::core::Protocol as Way;
+    let mut all = core.spaces.iter();
+    all.any(|space| (space.reality, space.protocol) == (Reality::Real, Way::Observe))
+}
+
+/// News from a watched space within a day, where nobody set a policy. What the person asked to
+/// hear at a time of their own is not counted.
+const NEWS: u32 = 8;
+
+/// The policy for what only the product declares: check-ins, each at its own rhythm, and news
+/// from the work that a space watches. No other contact of that kind.
+pub(crate) fn contacts(core: &CoreDeclaration) -> Option<psys_behavior::contacts::Policy> {
+    let (check_ins, news) = (&core.rhythm.check_ins, watches(core));
+    if check_ins.is_empty() && !news {
         return None;
     }
     let daily = |one: &CheckIn| 24_u32.div_ceil(one.every_hours.get());
-    let cap: u32 = check_ins.iter().map(daily).sum();
+    let cap = check_ins.iter().map(daily).sum::<u32>() + if news { NEWS } else { 0 };
     let policy = serde_json::json!({
         "cap":cap,"window_ms":24 * 60 * 60 * 1000_u64,"first_gap_ms":10 * 60 * 1000_u64,
-        "check_ins":true
+        "check_ins":!check_ins.is_empty()
     });
     psys_behavior::contacts::Policy::parse(&policy.to_string())
 }

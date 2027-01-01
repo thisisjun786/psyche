@@ -213,7 +213,15 @@ fn the_declared_spaces_run_with_the_people_of_the_product() {
     assert_eq!(advice["body"]["answer"], "Leave on the 15th.");
     assert!(desk.iter().all(|r| r["body"]["reality"] == "real"));
     let watch = kept(home, &gateway, "watch");
-    assert_eq!(watch.last().unwrap()["kind"], "space_change", "{watch:?}");
+    assert!(
+        watch.iter().any(|r| r["kind"] == "space_change"),
+        "{watch:?}"
+    );
+    // What lay there before anyone watched is no news.
+    assert!(
+        watch.iter().all(|r| r["kind"] != "space_material"),
+        "{watch:?}"
+    );
     assert!(kept(home, &gateway, "attic").is_empty());
 
     // Withdrawing the question takes all of it along.
@@ -237,6 +245,36 @@ fn the_declared_spaces_run_with_the_people_of_the_product() {
     assert!(!turned.status.success());
     let why = String::from_utf8_lossy(&turned.stderr).into_owned();
     assert!(why.contains("desk"), "{why}");
+}
+
+#[test]
+fn a_question_of_a_fictional_space_can_be_withdrawn_as_well() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let fiction = SPACES.replace("desk, reality: real", "desk, reality: fiction");
+    product(home, &fiction);
+    fs::create_dir(home.join("spaces")).unwrap();
+    let question = json!([{"id":"move","question":"Do we leave the old server?",
+        "evidence":[{"id":"contract","text":FEE},{"id":"load","text":LOAD}]}]);
+    fs::write(home.join("spaces/desk.json"), question.to_string()).unwrap();
+    let (gateway, _) = gateway();
+    let output = run(home, &gateway, &[]);
+    assert!(output.status.success(), "{output:?}");
+    let desk = kept(home, &gateway, "desk");
+    let mut matters = desk.iter().filter_map(|r| r["body"]["matter"].as_str());
+    let matter = matters.next().unwrap();
+    let forget = |matter: &str| {
+        let words = ["space", "forget", "desk", matter];
+        psyche(home, &gateway).args(words).output().unwrap()
+    };
+    let forgot = forget(matter);
+    assert!(forgot.status.success(), "{forgot:?}");
+    let unknown = forget("nothing");
+    let why = String::from_utf8_lossy(&unknown.stderr).into_owned();
+    assert!(
+        !unknown.status.success() && why.contains("no such question"),
+        "{why}"
+    );
 }
 
 #[test]

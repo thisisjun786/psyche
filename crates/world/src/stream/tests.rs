@@ -2,6 +2,7 @@
 //! Reading on from the last look is compared with the plain way: ask the seat for all of it.
 use super::*;
 use crate::support::{Dice, Seat, src};
+use psys_outlets::commit::Commit;
 use psys_outlets::{
     At, BoxFuture, Json,
     commit::{Proposal, RecordReader, Step, StepKey},

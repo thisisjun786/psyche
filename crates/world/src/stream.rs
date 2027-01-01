@@ -3,7 +3,7 @@
 //! through here. A wake pays for what is new and not for how long the past is.
 use psys_outlets::{
     Owner,
-    commit::{Commit, Record, Unsure},
+    commit::{Record, RecordReader, Unsure},
     outlets::SourceRef,
     run::WorkerError,
 };
@@ -87,7 +87,7 @@ impl<T: Fold> Stream<T> {
     }
 
     /// The stream as it stands. The same as reading all of it from the start.
-    pub(crate) async fn read(&self, seat: &dyn Commit) -> Result<Seen<T>, WorkerError> {
+    pub(crate) async fn read(&self, seat: &dyn RecordReader) -> Result<Seen<T>, WorkerError> {
         let held = self.held().take();
         let mut reading = held.unwrap_or_else(|| self.fresh(0));
         let result = self.follow(seat, &mut reading).await;
@@ -96,7 +96,11 @@ impl<T: Fold> Stream<T> {
         seen
     }
 
-    async fn follow(&self, seat: &dyn Commit, reading: &mut Reading<T>) -> Result<(), WorkerError> {
+    async fn follow(
+        &self,
+        seat: &dyn RecordReader,
+        reading: &mut Reading<T>,
+    ) -> Result<(), WorkerError> {
         let mut again = false;
         loop {
             let read = self.advance(seat, reading).await;
@@ -130,7 +134,7 @@ impl<T: Fold> Stream<T> {
     /// costs this one nothing. Tells whether it started over.
     async fn forget(
         &self,
-        seat: &dyn Commit,
+        seat: &dyn RecordReader,
         reading: &mut Reading<T>,
     ) -> Result<bool, WorkerError> {
         let mut again = false;
@@ -162,7 +166,7 @@ impl<T: Fold> Stream<T> {
     /// Reads what was finished since the last look.
     async fn advance(
         &self,
-        seat: &dyn Commit,
+        seat: &dyn RecordReader,
         reading: &mut Reading<T>,
     ) -> Result<(), WorkerError> {
         let disorder = || WorkerError(format!("unordered records of {}", self.engine));

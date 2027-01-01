@@ -38,6 +38,7 @@ fn apology() -> (String, Ms, Body) {
     let side = |agent: &str, other: &str| Side {
         agent: agent.into(),
         spoke: None,
+        took: None,
         told: vec![],
         heard: vec![],
         matters: vec![if agent == "kite" {

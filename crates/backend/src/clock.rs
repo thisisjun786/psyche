@@ -9,7 +9,7 @@ use crate::{
     Error, again,
     cron::Cron,
     named,
-    store::{Change, Store, list, read},
+    store::{Change, Store, clear, list, read},
 };
 use psys_types::At;
 use serde::{Deserialize, Serialize};
@@ -137,20 +137,13 @@ fn unsigned(ms: i64) -> u64 {
 }
 
 impl When {
-    fn cron(&self) -> Result<Option<Cron>, Error> {
-        match self {
-            Self::Cron { expression, zone } => Cron::parse(expression, zone).map(Some),
-            _ => Ok(None),
-        }
-    }
-
     /// The first slot after `ms`.
     fn after(&self, ms: u64) -> Result<Option<u64>, Error> {
         Ok(match self {
-            Self::Cron { .. } => match self.cron()? {
-                Some(cron) => cron.next(signed(ms)?)?.map(unsigned),
-                None => None,
-            },
+            Self::Cron { expression, zone } => {
+                let cron = Cron::parse(expression, zone)?;
+                cron.next(signed(ms)?)?.map(unsigned)
+            }
             Self::Every { every_ms, from_ms } if ms >= *from_ms => {
                 let passed = (ms - from_ms) / (*every_ms).max(1) + 1;
                 passed
@@ -165,10 +158,8 @@ impl When {
     /// The number of slots from `first`, itself a slot, through `last`, and the latest `keep`.
     fn between(&self, first: u64, last: u64, keep: usize) -> Result<(u64, Vec<u64>), Error> {
         match self {
-            Self::Cron { .. } => {
-                let Some(cron) = self.cron()? else {
-                    return Ok((0, vec![]));
-                };
+            Self::Cron { expression, zone } => {
+                let cron = Cron::parse(expression, zone)?;
                 let (count, kept) = cron.between(signed(first)?, signed(last)?, keep)?;
                 Ok((count, kept.into_iter().map(unsigned).collect()))
             }
@@ -472,14 +463,6 @@ impl<'a> Clock<'a> {
     /// # Errors
     /// Fails if the store does.
     pub async fn finish(&self, fire: &str) -> Result<(), Error> {
-        let key = format!("{FIRES}{fire}");
-        let once = async || match self.store.get(&key).await? {
-            Some(row) => {
-                let change = Change::remove(key.clone(), row.version);
-                self.store.commit(vec![change]).await
-            }
-            None => Ok(()),
-        };
-        again!(once())
+        clear(self.store, &format!("{FIRES}{fire}")).await
     }
 }

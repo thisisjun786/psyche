@@ -2,7 +2,10 @@
 //! The ChatGPT subscription through a scripted `codex` client. Nothing here
 //! signs in, reads a credential or reaches a provider.
 #![cfg(unix)]
+#[allow(dead_code)]
+mod ahead;
 
+use ahead::RESET;
 use psys_model::{Clock, Gateway, Provider, SignIn, Subscription, subscription_diagnostic};
 use psys_outlets::{
     Cancel,
@@ -21,8 +24,6 @@ use std::{
 };
 
 const MODEL: &str = "gpt-6.2-sol";
-/// 2100-01-01 in seconds.
-const FUTURE: u64 = 4_102_444_800;
 const CREDENTIAL: &str = "credential-marker";
 
 struct Still;
@@ -161,7 +162,7 @@ fn request() -> Request {
 
 fn window(percent: u64) -> Value {
     json!({"limitId":"codex","primary":
-        {"usedPercent":percent,"windowDurationMins":300,"resetsAt":FUTURE}})
+        {"usedPercent":percent,"windowDurationMins":300,"resetsAt":*RESET}})
 }
 
 fn limited() -> Value {
@@ -450,7 +451,7 @@ async fn a_reached_limit_moves_to_the_next_sign_in_and_then_stops() {
         unreachable!()
     };
     let resumes = subscription_diagnostic(reason).unwrap().resumes;
-    assert_eq!(resumes, Some(At(FUTURE * 1000)));
+    assert_eq!(resumes, Some(At(*RESET * 1000)));
     let asked = fixture.asked().len();
     let launched = fixture.log("launch").len();
     // Another session and another process stop without asking anyone.
@@ -541,7 +542,7 @@ async fn close_to_a_limit_every_request_checks_first() {
 #[tokio::test]
 async fn a_limit_on_one_model_leaves_the_others_open() {
     let other = json!({"rateLimitsByLimitId": {"side": {"limitId": "side", "limitName": "GPT-6-Luna",
-        "primary": {"usedPercent": 100, "windowDurationMins": 300, "resetsAt": FUTURE}}}});
+        "primary": {"usedPercent": 100, "windowDurationMins": 300, "resetsAt": *RESET}}}});
     let fixture =
         Fixture::new(json!({"first": {"limits_extra": other, "replies": [{"text": "x"}]}}));
     let gateway = fixture.open(&["first"]);

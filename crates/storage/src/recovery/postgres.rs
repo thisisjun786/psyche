@@ -9,7 +9,7 @@ use tokio::{
 use tokio_postgres::{Transaction, error::SqlState};
 
 /// Stores whose programs have to settle what the backup left open.
-pub(super) const RESTORED: &str = "psyche_backend.restored";
+pub(crate) const RESTORED: &str = "psyche_backend.restored";
 
 pub(super) async fn configure(tx: &Transaction<'_>) -> Result<()> {
     tx.batch_execute("SET LOCAL search_path=pg_catalog; SET LOCAL row_security=off;
@@ -203,11 +203,11 @@ fn odd(name: &str) -> Error {
 /// A later version can keep something in these stores that this one would leave out
 /// of a backup. So every table there, and every version, has to be a known one.
 pub(super) async fn check_known(db: &Transaction<'_>) -> Result<()> {
-    for store in super::known() {
+    for store in crate::schema::STORES {
         let schema = store.schema;
         let found = tables(db, &[schema], true).await?;
         for (name, plain) in &found {
-            if !store.tables.contains(&name.as_str()) {
+            if !store.tables.contains(&name.as_str()) && !store.local.contains(&name.as_str()) {
                 return Err(Error::Mismatch(format!("unregistered table {name}")));
             }
             if !plain {
@@ -225,7 +225,7 @@ pub(super) async fn check_known(db: &Transaction<'_>) -> Result<()> {
             )
             .await?
             .try_get(0)?;
-        if usize::try_from(newest).is_ok_and(|newest| newest > store.versions) {
+        if usize::try_from(newest).is_ok_and(|newest| newest > store.versions()) {
             return Err(Error::Mismatch(format!(
                 "{schema} is newer than this version"
             )));
@@ -269,7 +269,7 @@ impl Plan {
         // the hub starts empty and its machines join again. `check_known` looks at the
         // stores that `registered` adds itself when they hold anything.
         check_known(db).await?;
-        let stores = super::known().into_iter().map(|store| store.schema);
+        let stores = crate::schema::STORES.iter().map(|store| store.schema);
         let elsewhere: Vec<_> = crate::schema::derived().into_iter().chain(stores).collect();
         for (name, plain) in tables(db, &elsewhere, false).await? {
             let name = name.as_str();
@@ -377,23 +377,10 @@ impl Plan {
         // Report the unsupported version before touching either relation.
         configure(tx).await?;
         self.lock_tables(tx, "ACCESS EXCLUSIVE").await?;
-        if manifest.has_any(&super::BACKEND) {
-            crate::schema::install_backend(tx).await.map_err(refused)?;
-        }
-        if manifest.has_any(&super::CORPUS) {
-            crate::schema::install_corpus(tx).await.map_err(refused)?;
-        }
-        if manifest.has_any(&super::CAPTURE) {
-            crate::schema::install_capture(tx).await.map_err(refused)?;
-        }
-        if manifest.has_any(&super::SESSIONS) {
-            crate::schema::install_session(tx).await.map_err(refused)?;
-        }
-        if manifest.has_any(&super::INGEST) {
-            crate::schema::install_ingest(tx).await.map_err(refused)?;
-        }
-        if manifest.has_any(&[super::FILES]) {
-            crate::schema::install_files(tx).await.map_err(refused)?;
+        for store in crate::schema::STORES {
+            if manifest.has_any(store.tables) {
+                store.install(tx).await.map_err(refused)?;
+            }
         }
         if manifest.has_any(&super::FORGE) {
             crate::forge::install(tx).await?;
@@ -443,14 +430,14 @@ impl Plan {
         if manifest.is_some() && populated {
             return Err(Error::Occupied);
         }
-        if populated || manifest.is_some_and(|m| m.has_any(&super::BACKEND)) {
+        if populated || manifest.is_some_and(|m| m.has_any(super::BACKEND)) {
             tx.batch_execute(&format!(
                 "LOCK TABLE {} IN {mode} MODE NOWAIT",
                 super::BACKEND.join(",")
             ))
             .await?;
-            plan.tables.extend(super::BACKEND.map(|name| Table {
-                name: name.to_owned(),
+            plan.tables.extend(super::BACKEND.iter().map(|name| Table {
+                name: (*name).to_owned(),
                 role: None,
                 registered: false,
             }));
@@ -474,7 +461,7 @@ impl Plan {
                 registered: false,
             }));
         }
-        for store in super::OPTIONAL {
+        for store in crate::schema::optional() {
             // Hold writers out of empty tables too. They would fill them during an
             // upgrade, after the backup left them out.
             let populated =
@@ -713,7 +700,7 @@ pub(super) async fn lock_found(tx: &Transaction<'_>, tables: &[&str], mode: &str
 }
 
 /// Nobody installs this store until this transaction ends.
-pub(super) async fn keep_out(tx: &Transaction<'_>, store: &super::Optional) -> Result<()> {
+pub(super) async fn keep_out(tx: &Transaction<'_>, store: &crate::schema::Store) -> Result<()> {
     tx.batch_execute(store.lock).await?;
     if has_tables(tx, store.tables).await? {
         // Someone did, just before. This transaction cannot see their rows.
@@ -786,7 +773,7 @@ async fn guard_sessions(tx: &Transaction<'_>, on: bool) -> Result<()> {
 /// would refuse them. `check_backend_records` looks at the result instead.
 async fn guard_backend(tx: &Transaction<'_>, on: bool) -> Result<()> {
     let force = if on { "FORCE" } else { "NO FORCE" };
-    for table in super::BACKEND.into_iter().chain([RESTORED]) {
+    for table in super::BACKEND.iter().chain([&RESTORED]) {
         let sql = format!("ALTER TABLE {table} {force} ROW LEVEL SECURITY");
         tx.batch_execute(&sql).await?;
     }
@@ -802,7 +789,7 @@ pub(super) async fn has_backend_tables(tx: &Transaction<'_>) -> Result<bool> {
     if has_tables(tx, &super::BACKEND[1..]).await? {
         return Ok(true);
     }
-    if has_tables(tx, &super::BACKEND).await? && has_rows(tx, &super::BACKEND[..1]).await? {
+    if has_tables(tx, super::BACKEND).await? && has_rows(tx, &super::BACKEND[..1]).await? {
         return Err(Error::Mismatch(
             "psyche_backend is at an earlier version; open its records once to bring them up to date"
                 .into(),

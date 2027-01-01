@@ -210,6 +210,7 @@ fn lines(name: &str, plan: &Written) -> Vec<Json> {
                     child: key(NAMES[*other]),
                     grant: grant(&folder),
                     carry: None,
+                    brief: None,
                 })));
                 events.push(Some(Entry::ChildSettled(ChildSettled {
                     call_id: id,

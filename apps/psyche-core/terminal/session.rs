@@ -866,7 +866,7 @@ impl Session {
             Event::SkillAdded { skill, project, .. } => {
                 self.log.notice(skill_added(&skill, project));
             }
-            Event::Map { text, .. } => self.log.notice(text),
+            Event::Map { text, .. } | Event::Goal { text, .. } => self.log.notice(text),
             Event::Contacts { id, .. } | Event::Rules { id, .. } | Event::Undecided { id, .. }
                 if self.asked.iter().any(|(asked, _)| *asked == id) =>
             {

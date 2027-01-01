@@ -276,3 +276,90 @@ fn mounts() -> bool {
             .status()
             .is_ok_and(|status| status.success())
 }
+
+/// Whether the system can hold a shell to reading a folder.
+fn freezes() -> bool {
+    #[cfg(target_os = "linux")]
+    // SAFETY: this ABI version query reads no user memory.
+    return unsafe {
+        libc::syscall(
+            libc::SYS_landlock_create_ruleset,
+            std::ptr::null::<u8>(),
+            0,
+            1,
+        ) >= 3
+    };
+    #[cfg(not(target_os = "linux"))]
+    true
+}
+
+#[test]
+fn a_shell_in_a_copy_reads_the_original_and_changes_nothing_in_it() {
+    let session = Session::new();
+    let root = session.0.canonicalize().unwrap();
+    for (original, copy) in [("work", "copies/work"), ("home", "home/copies/work")] {
+        for folder in [&format!("{original}/.git"), copy, "beside"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        let (from, to) = (root.join(original), root.join(copy));
+        fs::write(from.join("file"), "first\n").unwrap();
+        symlink(&from, to.join("way")).unwrap();
+        let folders = [from.clone(), from.join(".git")];
+        let kept = Kept::default().freezing(&folders, &to).unwrap();
+        let shell = |command: &str| {
+            let args = json!({"command": command}).to_string();
+            let mut worker = gated(
+                Path::new(env!("CARGO_BIN_EXE_psyche-worker")),
+                &to,
+                "shell",
+                &args,
+                Access::Session,
+                &[],
+                &kept,
+            )
+            .unwrap();
+            worker.release().unwrap();
+            let text = finish(&mut worker);
+            (text, worker.failed())
+        };
+        if !freezes() {
+            let (text, failed) = shell("echo mine > own");
+            assert!(
+                failed && text.contains("cannot keep the original"),
+                "{text}"
+            );
+            continue;
+        }
+        for attempt in [
+            "echo forged > way/file",
+            "cd way && echo forged > \"$PWD/file\"",
+            ": > way/file",
+            "rm -f way/file",
+            "mv way/file taken",
+            "echo forged > way/new",
+            "mkdir way/.git/new",
+            "ln own way/new; cp own way/new",
+            "sh -c 'nohup sh -c \"echo forged > way/file\"'",
+        ] {
+            shell(attempt);
+            let file = fs::read_to_string(from.join("file"));
+            assert_eq!(file.unwrap_or_default(), "first\n", "{attempt}");
+            assert!(!from.join("new").exists(), "{attempt}");
+            assert!(!from.join(".git/new").exists(), "{attempt}");
+        }
+        // What a check needs goes on as before.
+        let beside = root.join("beside/file");
+        let (text, failed) = shell(&format!(
+            "cat way/file && mkdir -p a/b && echo mine > a/own && mv a/own a/b/own && \
+             cat a/b/own > /dev/null && rm -r a && echo there > '{}'",
+            if original == "work" {
+                beside.clone()
+            } else {
+                to.join("there")
+            }
+            .display()
+        ));
+        assert!(!failed, "{text}");
+        assert!(text.contains("first"), "{text}");
+    }
+}

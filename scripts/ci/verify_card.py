@@ -43,7 +43,7 @@ def main():
     files = changed_files_from_git("HEAD^1", "HEAD")
     if files is None:
         raise RuntimeError("Cannot identify changed files")
-    result = subprocess.run(["cargo", "run", "--locked", "--quiet", "-p", "psys-method",
+    result = subprocess.run(["cargo", "run", "--locked", "--quiet", "-p", "psys-harness",
                              "--bin", "psyche-design-map", "--", "check"], capture_output=True, text=True)
     url = "{GITHUB_SERVER_URL}/{GITHUB_REPOSITORY}/actions/runs/{GITHUB_RUN_ID}".format_map(os.environ)
     body = card(pr["head"]["sha"], url, files, result)

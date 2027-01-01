@@ -173,6 +173,9 @@ pub(super) fn encode_child_started(x: &ChildStarted) -> Value {
     if let Some(route) = &x.route {
         v["route"] = encode_route(route);
     }
+    if let Some(brief) = &x.brief {
+        v["brief"] = json!(brief);
+    }
     v
 }
 
@@ -216,6 +219,7 @@ pub(super) fn decode_child_started(v: &Value) -> Result<ChildStarted, StoreError
             .map(|carry| string(carry).map(Json))
             .transpose()?,
         route: v.get("route").map(decode_route).transpose()?,
+        brief: v.get("brief").map(string).transpose()?,
     })
 }
 
@@ -293,6 +297,7 @@ mod tests {
             },
             carry: None,
             route: None,
+            brief: None,
         }
     }
 
@@ -331,6 +336,16 @@ mod tests {
         }
         let mut damaged = old;
         damaged["carry"] = json!({"b": 1});
+        assert_eq!(decode_child_started(&damaged), Err(DAMAGED));
+    }
+
+    #[test]
+    fn a_child_start_keeps_the_brief_word_for_word() {
+        let mut start = started();
+        start.brief = Some("Check the \"rope\"\nStop when it breaks".into());
+        round_trip(&start, encode_child_started, decode_child_started);
+        let mut damaged = encode_child_started(&start);
+        damaged["brief"] = json!(["a"]);
         assert_eq!(decode_child_started(&damaged), Err(DAMAGED));
     }
 

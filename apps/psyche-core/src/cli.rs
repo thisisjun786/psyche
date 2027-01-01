@@ -548,14 +548,8 @@ fn skill_instructions(name: &str) -> Result<String, &'static str> {
     )?;
     let skill = psys_method::Library::new(&product.packs)
         .and_then(|library| library.on_request("conversation", name))
-        .map_err(|_| "unknown or unavailable Larnax skill")?;
-    let name = &skill.summary().name;
-    let layer = skill.layer();
-    let hash = base16ct::lower::encode_string(&skill.hash());
-    Ok(format!(
-        "Larnax skill {name} ({layer:?}, {hash})\n{}",
-        skill.body()
-    ))
+        .map_err(|_| "unknown or unavailable Themis skill")?;
+    Ok(skill.instructions())
 }
 
 fn allowed_tools(value: &str) -> Result<Vec<String>, &'static str> {
@@ -1016,7 +1010,7 @@ mod tests {
                 .select("conversation", name)
                 .unwrap();
             format!(
-                "Larnax skill {name} (Official, {})\n{}",
+                "Themis skill {name} (Official, {})\n{}",
                 base16ct::lower::encode_string(&skill.hash()),
                 skill.body()
             )

@@ -758,7 +758,7 @@ fn refused(packs: &Packs, agent: &str, error: &MethodError) -> Failure {
     }
     config(&match error {
         MethodError::Unknown(..) => format!("agent {agent}: {error}"),
-        _ => format!("agent {agent}: invalid Larnax procedure"),
+        _ => format!("agent {agent}: invalid Themis procedure"),
     })
 }
 

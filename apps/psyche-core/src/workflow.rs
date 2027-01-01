@@ -294,7 +294,7 @@ mod tests {
             assert_eq!(skill.shadowed(), [Layer::Official]);
         }
         let text = library.on_request(DOMAIN, "deploy").unwrap().instructions();
-        assert!(text.starts_with("Larnax skill deploy (Team, "), "{text}");
+        assert!(text.starts_with("Themis skill deploy (Team, "), "{text}");
         assert!(text.ends_with(")\nCheck the staging host."), "{text}");
 
         // However many there are, each one is offered.

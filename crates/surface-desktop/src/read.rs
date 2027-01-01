@@ -185,7 +185,7 @@ impl Raw {
     /// Leaves out groups without a name and the words of a button that are its name already.
     pub fn elements(&self) -> Vec<Element> {
         let mut elements: Vec<Element> = Vec::new();
-        // For each element above: its depth there, its depth here and its name.
+        // For each element above: its depth there, its depth here and its name, if the text shows it.
         let mut above: Vec<(usize, usize, String)> = Vec::new();
         for raw in &self.elements {
             while above.last().is_some_and(|(depth, ..)| *depth >= raw.depth) {
@@ -210,7 +210,12 @@ impl Raw {
                 }
                 continue;
             }
-            above.push((raw.depth, depth, element.name.clone()));
+            let shown = if names_itself(&element.role) {
+                element.name.clone()
+            } else {
+                String::new()
+            };
+            above.push((raw.depth, depth, shown));
             elements.push(element);
         }
         elements
@@ -281,6 +286,14 @@ impl Raw {
     }
 }
 
+/// Whether the name of an element stands on it, even with other elements inside.
+fn names_itself(role: &str) -> bool {
+    matches!(
+        role,
+        "button" | "link" | "checkbox" | "radio" | "switch" | "tab" | "menuitem"
+    )
+}
+
 /// The words on the screen, one line for each element that shows some.
 ///
 /// Fields and controls show their own even with other elements inside, such as
@@ -298,9 +311,7 @@ pub fn text(elements: &[Element]) -> String {
         }
         let (shown, own) = match (&*element.role, &element.value) {
             ("textbox" | "searchbox" | "combobox", Some(value)) => (value, true),
-            ("button" | "link" | "checkbox" | "radio" | "switch" | "tab" | "menuitem", _) => {
-                (&element.name, true)
-            }
+            (role, _) if names_itself(role) => (&element.name, true),
             _ => (&element.name, false),
         };
         let next = elements.get(at + 1);
@@ -384,6 +395,21 @@ mod tests {
             text(&raw.elements()),
             "See the plan today\nthe plan\nSend\nSee"
         );
+    }
+
+    #[test]
+    fn a_group_keeps_the_words_inside_that_are_its_name() {
+        let raw: Raw = serde_json::from_value(json!({"elements": [
+            {"id": "1", "depth": 0, "role": "AXGroup", "title": "Payment complete"},
+            {"id": "2", "depth": 1, "role": "AXStaticText", "value": "Payment complete"},
+            {"id": "3", "depth": 1, "role": "AXButton", "title": "Done"},
+            {"id": "4", "depth": 2, "role": "AXGroup"},
+            {"id": "5", "depth": 3, "role": "AXStaticText", "value": "Done"},
+        ]}))
+        .unwrap();
+        let elements = raw.elements();
+        assert_eq!(elements.len(), 3, "a button repeats nothing");
+        assert_eq!(text(&elements), "Payment complete\nDone");
     }
 
     #[test]

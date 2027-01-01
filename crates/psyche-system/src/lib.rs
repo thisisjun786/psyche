@@ -20,6 +20,14 @@ pub use psys_model as rhea;
 pub use psys_runtime as icarus;
 pub use psys_storage as mnemosyne;
 pub use psys_world as clotho;
+/// Sees and operates screens.
+pub mod theia {
+    pub use psys_surface as surface;
+    #[cfg(feature = "surface-browser")]
+    pub use psys_surface_browser as surface_browser;
+    #[cfg(feature = "surface-desktop")]
+    pub use psys_surface_desktop as surface_desktop;
+}
 
 // The stores: the journal of Icarus and the one ledger in PostgreSQL.
 pub use psys_ledger_pg as ledger_pg;

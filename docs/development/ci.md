@@ -120,6 +120,8 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 | --- | --- |
 | `psys-types`, `psys-masking`, `psys-contract`, `psys-fleet`, `psys-mock-gateway` | None |
 | `psys-storage` | `psys-contract` |
+| `psys-surface` | `psys-outlets` |
+| `psys-surface-browser`, `psys-surface-desktop` | `psys-outlets`, `psys-surface` |
 | `psys-loop`, `psys-outlets`, `psys-method` | `psys-types` |
 | `psys-permission`, `psys-model`, `psys-behavior`, `psys-cognition`, `psys-world` | `psys-types`, `psys-outlets` |
 | `psys-session-journal` | Also `psys-permission`, `psys-masking` |
@@ -135,7 +137,7 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 | `psyche-system` | The contracts, `psys-permission`, `psys-session-journal`, `psys-kit`, `psys-backend`, `psys-fleet`, `psys-ledger-pg` and every module that has code, which it only re-exports. Its tests also use `psys-mock-gateway` |
 
 `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`,
-`psys-storage`, `psys-method` and `psys-runtime` never depend on one
+`psys-storage`, `psys-method`, `psys-surface` and `psys-runtime` never depend on one
 another. The check also refuses an entry in `ALLOWED` that would join two of
 them, or give `psys-kit` or `psys-second-core` any of them but the runtime. `psys-types` and `psys-loop` take no external libraries.
 

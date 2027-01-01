@@ -36,17 +36,21 @@ ALLOWED = {
     "psys-method": {"psys-types"},
     "psys-storage": {"psys-contract"},
     "psys-fleet": set(),
+    "psys-surface": {"psys-outlets"},
+    "psys-surface-browser": {"psys-outlets", "psys-surface"},
+    "psys-surface-desktop": {"psys-outlets", "psys-surface"},
     "psys-mock-gateway": set(),
     "psys-mind-cli": {"psys-outlets", "psys-model", "psys-runtime", "psys-cognition", "psys-embed", "psys-recall-pg"},
     "psys-kit": {"psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-session-journal", "psys-runtime", "psys-tools"},
     "psys-backend": {"psys-types", "psys-outlets", "psys-permission"},
     "psys-second-core": {"psys-fleet", "psys-types", "psys-outlets", "psys-session-journal", "psys-runtime", "psys-kit", "psys-backend"},
-    "psyche-system": {"psys-fleet", "psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-backend", "psys-kit", "psys-session-journal", "psys-ledger-pg", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-model"},
+    "psyche-system": {"psys-fleet", "psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-backend", "psys-kit", "psys-session-journal", "psys-ledger-pg", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-model", "psys-surface", "psys-surface-browser", "psys-surface-desktop"},
     "psys": {"psys-fleet", "psys-backend", "psys-kit", "psys-types", "psys-outlets", "psys-model", "psys-model-relay", "psys-session-journal", "psys-permission", "psys-runtime", "psys-ledger-pg", "psys-tools", "psys-cognition", "psys-behavior", "psys-world", "psys-contract", "psys-method", "psys-storage", "psys-embed", "psys-recall-pg"},
 }
 REQUIRED = {"psys-types", "psys-loop", "psys-outlets", "psys-permission", "psys-model", "psys-session-journal"}
 # These never see one another. Adding such an edge to ALLOWED is an error too.
-SEPARATE = {"psys-behavior", "psys-cognition", "psys-world", "psys-model", "psys-storage", "psys-method", "psys-runtime"}
+SEPARATE = {"psys-behavior", "psys-cognition", "psys-world", "psys-model", "psys-storage", "psys-method", "psys-runtime",
+            "psys-surface"}
 # A product with engines of its own uses the kit unchanged, and the second core
 # proves it. Neither may bring one of these engines along.
 WITHOUT_ENGINES = {"psys-kit", "psys-second-core"}

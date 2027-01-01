@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// A form for the tests. It writes what reaches it into its own status line.
+import AppKit
+
+@MainActor
+final class Form: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableViewDataSource {
+    let window = NSWindow(
+        contentRect: NSRect(x: 200, y: 200, width: 480, height: 560), styleMask: [.titled, .closable, .miniaturizable],
+        backing: .buffered, defer: false)
+    let status = NSTextField(labelWithString: "Nothing yet")
+    let typed = NSTextField(labelWithString: "City changed 0 times")
+    let city = NSTextField(string: "Seoul")
+    let account = NSTextField(string: "")
+    let secret = NSSecureTextField(string: "")
+    let size = NSPopUpButton()
+    let notes = NSTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 60))
+    var changes = 0
+
+    func applicationDidFinishLaunching(_: Notification) {
+        window.title = "Order"
+        let gift = NSButton(checkboxWithTitle: "Gift", target: nil, action: nil)
+        let send = NSButton(title: "Send", target: self, action: #selector(sendOrder))
+        let locked = NSButton(title: "Locked", target: self, action: #selector(sendOrder))
+        locked.isEnabled = false
+        let ask = NSButton(title: "Cancel order", target: self, action: #selector(askBeside))
+        let block = NSButton(title: "Ask first", target: self, action: #selector(askAndWait))
+        let enter = NSButton(title: "Sign in", target: self, action: #selector(signIn))
+        size.addItems(withTitles: ["Small", "Large"])
+        size.setAccessibilityLabel("Size")
+        city.setAccessibilityLabel("City")
+        city.delegate = self
+        account.setAccessibilityLabel("Account")
+        secret.setAccessibilityLabel("Password")
+        notes.setAccessibilityLabel("Notes")
+        let paper = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 60))
+        paper.documentView = notes
+        let table = NSTableView()
+        table.addTableColumn(NSTableColumn(identifier: .init("item")))
+        table.dataSource = self
+        let rows = NSScrollView()
+        rows.documentView = table
+        let stack = NSStackView(views: [
+            status, typed, city, size, gift, send, locked, ask, block, account, secret, enter, paper, rows,
+        ])
+        stack.orientation = .vertical
+        for (view, height) in [(paper, 60.0), (rows, 90.0)] {
+            view.heightAnchor.constraint(equalToConstant: height).isActive = true
+            view.widthAnchor.constraint(equalToConstant: 420).isActive = true
+        }
+        window.contentView = stack
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        print("ready")
+        fflush(stdout)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool { true }
+    func numberOfRows(in _: NSTableView) -> Int { 500 }
+    func tableView(_: NSTableView, objectValueFor _: NSTableColumn?, row: Int) -> Any? { "Item \(row)" }
+
+    func controlTextDidChange(_: Notification) {
+        changes += 1
+        typed.stringValue = "City changed \(changes) times"
+    }
+
+    @objc func sendOrder() {
+        status.stringValue = "Sent \(city.stringValue), \(size.titleOfSelectedItem ?? "")"
+    }
+
+    @objc func signIn() {
+        status.stringValue = secret.stringValue == "open sesame" ? "Hello \(account.stringValue)" : "Wrong password"
+    }
+
+    func question() -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = "Really cancel?"
+        alert.addButton(withTitle: "Yes")
+        alert.addButton(withTitle: "Cancel")
+        return alert
+    }
+
+    @objc func askBeside() {
+        question().beginSheetModal(for: window) { [self] answer in
+            status.stringValue = answer == .alertFirstButtonReturn ? "Cancelled" : "Kept"
+        }
+    }
+
+    /// Stands still until somebody answers, as many older apps do.
+    @objc func askAndWait() {
+        status.stringValue = question().runModal() == .alertFirstButtonReturn ? "Cancelled" : "Kept"
+    }
+}
+
+// Moves the pointer a little, as the person would.
+if CommandLine.arguments.contains("--person") {
+    let to = CGPoint(x: 40, y: 40)
+    CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: to, mouseButton: .left)?
+        .post(tap: .cghidEventTap)
+    Thread.sleep(forTimeInterval: 0.2)
+    exit(0)
+}
+
+let form = Form()
+NSApplication.shared.setActivationPolicy(.regular)
+NSApplication.shared.delegate = form
+NSApplication.shared.run()

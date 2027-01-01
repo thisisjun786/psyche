@@ -50,7 +50,7 @@ psyche
 | **Gaia** | **Mnemosyne** | Keeps and recovers what the core commits |
 | | **Themis** | Finds, assembles and pins the right method for a job. Was Larnax |
 | | **Rhea** | Carries each call to the model and account the core chose, and brings back the answer and what was used. Was RIYA |
-| | **Theia** | Sees and operates screens. *Planned* |
+| | **Theia** | Sees and operates screens |
 | | **Phoebe** | Joins the computers you designate to one hub |
 | | **Tethys** | Brings messages in and sends them out with proof of delivery |
 
@@ -93,7 +93,7 @@ Psyche keeps a session going, and joining several computers is its job too. One 
 | **Psyche Core** | [`apps/psyche-core/`](apps/psyche-core/README.md) provides the `psyche` command. |
 | **Phoebe**, several servers | Partly built. A [hub](crates/fleet/README.md) gives programs to the workers you designate, and a [model relay](crates/model-relay/README.md) lends them your accounts. One command serves both, and one invitation is enough. Automatic placement and approvals from remote workers are planned for `0.0.2`. |
 | **Tethys** | Partly built. [`crates/backend/`](crates/backend/README.md) has the contract for messengers and the delivery ledger, and Psyche Core connects Telegram. Reading messages in without sending is planned. |
-| **Theia** | [Planned](crates/surface/README.md). |
+| **Theia** | Partly built. [`crates/surface/`](crates/surface/README.md) has the contract, and [`crates/surface-browser/`](crates/surface-browser/README.md) reads and operates browser pages. [`crates/surface-desktop/`](crates/surface-desktop/README.md) does the same with the windows of a Mac, through a signed app of your product. Psyche Core does not use them yet. Captures are planned. |
 | **Daedalus** | Planned as a module. Today the [design map](crates/method/README.md#design-map) and the workflows of Psyche Core do parts of its work. |
 | **Terminal** | The [Psyche Terminal guide](terminal/README.md) covers `psyche-terminal`, the full-screen interface for Psyche Core. |
 

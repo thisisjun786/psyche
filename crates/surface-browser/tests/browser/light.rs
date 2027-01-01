@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! A light browser with one scripted page. It knows a part of the protocol, as
+//! small DevTools browsers do: no accessibility tree and no world beside the page.
+use futures_util::{SinkExt, StreamExt};
+use psys_surface::Hands;
+use serde_json::{Value, json};
+use std::{
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
+use tokio_tungstenite::{accept_async, tungstenite::Message};
+
+#[derive(Default)]
+pub struct State {
+    address: String,
+    loads: u32,
+    city: String,
+    all: bool,
+    said: String,
+    cookies: Vec<Value>,
+    /// Handles on elements that nobody has released.
+    pub handles: u32,
+    /// Commands that it heard, in their order.
+    pub heard: Vec<String>,
+    /// Take this command and end the connection without an answer.
+    pub die_at: Option<&'static str>,
+    /// The person starts to type while this command is answered.
+    pub person_at: Option<(&'static str, Hands)>,
+}
+
+pub type Light = Arc<Mutex<State>>;
+
+pub async fn serve() -> (SocketAddr, Light) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let light = Light::default();
+    let state = light.clone();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            tokio::spawn(answer(stream, address, state.clone()));
+        }
+    });
+    (address, light)
+}
+
+async fn answer(mut stream: TcpStream, address: SocketAddr, state: Light) {
+    let mut start = [0; 32];
+    let read = stream.peek(&mut start).await.unwrap_or_default();
+    if start[..read].starts_with(b"GET /json/version ") {
+        // Close with nothing unread, or the answer may be lost.
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            match stream.read_u8().await {
+                Ok(byte) => request.push(byte),
+                Err(_) => return,
+            }
+        }
+        let body = json!({"webSocketDebuggerUrl": format!("ws://{address}/session")}).to_string();
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+        stream.write_all((head + &body).as_bytes()).await.ok();
+        return;
+    }
+    let Ok(mut socket) = accept_async(stream).await else {
+        return;
+    };
+    while let Some(Ok(message)) = socket.next().await {
+        let Ok(command) = serde_json::from_slice::<Value>(&message.into_data()) else {
+            return;
+        };
+        let method = command["method"].as_str().unwrap();
+        let reply = {
+            let mut state = state.lock().unwrap();
+            state.heard.push(method.into());
+            if state.die_at == Some(method) {
+                return;
+            }
+            if let Some((at, hands)) = &state.person_at
+                && *at == method
+            {
+                hands.person();
+            }
+            state.reply(method, &command["params"])
+        };
+        let mut reply = match reply {
+            Some(result) => json!({"result": result}),
+            None => json!({"error": {"code": -32601, "message": "no such method"}}),
+        };
+        reply["id"] = command["id"].clone();
+        reply["sessionId"] = command["sessionId"].clone();
+        if socket.send(Message::text(reply.to_string())).await.is_err() {
+            return;
+        }
+    }
+}
+
+impl State {
+    fn reply(&mut self, method: &str, params: &Value) -> Option<Value> {
+        let value = |value: Value| Some(json!({"result": {"value": value}}));
+        match method {
+            "Target.createTarget" => Some(json!({"targetId": "T"})),
+            "Target.attachToTarget" => Some(json!({"sessionId": "S"})),
+            "Page.getFrameTree" => {
+                let loader = format!("LID-{:010}", self.loads);
+                Some(json!({"frameTree": {"frame": {"id": "F", "loaderId": loader}}}))
+            }
+            "Page.navigate" => {
+                *self = Self {
+                    address: params["url"].as_str()?.into(),
+                    loads: self.loads + 1,
+                    city: "Seoul".into(),
+                    said: "Nothing yet".into(),
+                    cookies: std::mem::take(&mut self.cookies),
+                    heard: std::mem::take(&mut self.heard),
+                    person_at: self.person_at.take(),
+                    ..Self::default()
+                };
+                Some(json!({"frameId": "F"}))
+            }
+            "Runtime.evaluate" => value(json!({
+                "address": self.address, "title": "Order", "state": "complete", "drawn": 0,
+                "text": format!("Order\n{}", self.said), "markup": null, "view": null,
+            })),
+            "DOM.getDocument" => {
+                let text = |text: &str| json!([{"nodeName": "#text", "nodeValue": text}]);
+                Some(json!({"root": {"nodeName": "#document", "children": [
+                    {"nodeName": "H1", "backendNodeId": 4, "children": text("Order")},
+                    {"nodeName": "INPUT", "backendNodeId": 5, "attributes": ["placeholder", "City", "value", self.city]},
+                    {"nodeName": "BUTTON", "backendNodeId": 6, "children": text("Send")},
+                ]}}))
+            }
+            "DOM.getContentQuads" => {
+                let top = params["backendNodeId"].as_i64()? * 20;
+                let low = top + 20;
+                Some(json!({"quads": [[0, top, 90, top, 90, low, 0, low]]}))
+            }
+            "Page.getLayoutMetrics" => Some(
+                json!({"cssLayoutViewport": {"clientWidth": 800, "clientHeight": 600, "pageX": 0, "pageY": 0}}),
+            ),
+            "DOM.resolveNode" => {
+                self.handles += 1;
+                Some(json!({"object": {"objectId": params["backendNodeId"]}}))
+            }
+            "Runtime.releaseObjectGroup" => {
+                self.handles = 0;
+                Some(json!({}))
+            }
+            "Runtime.callFunctionOn" => {
+                self.all = params["arguments"][0]["value"] == true;
+                value(json!(""))
+            }
+            "Input.insertText" => {
+                if self.all {
+                    self.city.clear();
+                }
+                self.city += params["text"].as_str()?;
+                Some(json!({}))
+            }
+            "Input.dispatchMouseEvent" => {
+                if params["type"] == "mouseReleased" && params["y"].as_f64()? > 120.0 {
+                    self.said = format!("Sent {}", self.city);
+                }
+                Some(json!({}))
+            }
+            "Storage.getCookies" => Some(json!({"cookies": self.cookies})),
+            "Storage.setCookies" => {
+                self.cookies
+                    .extend(params["cookies"].as_array()?.iter().cloned());
+                Some(json!({}))
+            }
+            _ => None,
+        }
+    }
+}

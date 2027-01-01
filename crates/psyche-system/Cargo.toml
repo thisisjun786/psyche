@@ -12,6 +12,12 @@ keywords = ["agent", "llm", "memory", "runtime", "psyche"]
 categories = ["artificial-intelligence", "asynchronous"]
 publish = true
 
+[features]
+# Theia for browser pages. It brings a client for the DevTools protocol.
+surface-browser = ["dep:psys-surface-browser"]
+# Theia for the windows of a desktop.
+surface-desktop = ["dep:psys-surface-desktop"]
+
 [dependencies]
 psys-backend.workspace = true
 psys-behavior.workspace = true
@@ -27,6 +33,9 @@ psys-permission.workspace = true
 psys-runtime.workspace = true
 psys-session-journal.workspace = true
 psys-storage.workspace = true
+psys-surface.workspace = true
+psys-surface-browser = { workspace = true, optional = true }
+psys-surface-desktop = { workspace = true, optional = true }
 psys-types.workspace = true
 psys-world.workspace = true
 

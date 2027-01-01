@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import ApplicationServices
+import Foundation
+import Testing
+
+@testable import PsycheSurface
+
+@Suite struct InputTests {
+    @Test func nothingLeavesOnceThePersonHasTakenOver() throws {
+        let person = Person { _ in }
+        let input = Input(person, since: person.count)
+        try input.may()
+        person.noticed()
+        #expect(throws: Fail.yielded(begun: true)) { try input.may() }
+        // The asking side had not heard of it yet.
+        #expect(throws: Fail.yielded(begun: false)) { try Input(person, since: 0).may() }
+        try Input(person, since: person.count).may()
+    }
+
+    @Test func aMovingPointerIsToldOnce() {
+        let person = Person { _ in }
+        for _ in 0..<100 { person.noticed() }
+        #expect(person.count <= 3)
+        #expect(person.count >= 1)
+    }
+
+    @Test func textIsCutBetweenCharactersOnly() {
+        let family = "👨‍👩‍👧‍👦"
+        let text = String(repeating: "가", count: 19) + family + "\n끝\t"
+        let pieces = Keys.pieces(text)
+        #expect(pieces.joined() == text)
+        #expect(pieces == [String(repeating: "가", count: 19), family, "\n", "끝", "\t"])
+        #expect(Keys.pieces("") == [])
+    }
+
+    @Test @MainActor func aKeyIsFoundByWhatItGives() throws {
+        #expect(Keys.stroke("Enter", with: [])?.code == 36)
+        #expect(Keys.stroke("Entr", with: []) == nil)
+        #expect(Keys.stroke("", with: []) == nil)
+        let small = try #require(Keys.stroke("s", with: [.meta]))
+        let large = try #require(Keys.stroke("S", with: [.meta]))
+        #expect(small == large)
+        #expect(small.flags == .maskCommand)
+        #expect(Keys.stroke("S", with: [])?.flags == .maskShift)
+        #expect(Keys.stroke("가", with: [])?.text == "가")
+    }
+
+    @Test func aNameIsGivenOnceAndEndsWithItsElement() throws {
+        var names = Names()
+        let (a, b) = (Node.app(1), Node.app(2))
+        let first = names.name([a, b], in: 7)
+        #expect(names.name([a, b], in: 7) == first)
+        #expect(try names.find(first[0], in: 7) == a)
+        #expect(throws: Fail.gone) { try names.find(first[0], in: 8) }
+        _ = names.name([b], in: 7)
+        #expect(throws: Fail.gone) { try names.find(first[0], in: 7) }
+        #expect(names.name([a, b], in: 7)[0] != first[0])
+        // Another run of the app knows none of these.
+        var later = Names()
+        _ = later.name([a, b], in: 7)
+        #expect(throws: Fail.gone) { try later.find(first[1], in: 7) }
+    }
+
+    @Test func actsAreReadAsTheOtherSideWritesThem() throws {
+        func read(_ text: String) throws -> Act { try JSONDecoder().decode(Act.self, from: Data(text.utf8)) }
+        guard case .click(.element("a.1.2"), .right, 2) = try read(
+            #"{"act":"click","at":{"element":"a.1.2"},"button":"right","count":2}"#)
+        else { return #expect(Bool(false), "click") }
+        guard case .scroll(.point(3, 4), 0, 9) = try read(
+            #"{"act":"scroll","at":{"point":{"x":3.0,"y":4.0}},"right":0.0,"down":9.0}"#)
+        else { return #expect(Bool(false), "scroll") }
+        guard case .foreign("navigate") = try read(#"{"act":"navigate","address":"https://example.com"}"#)
+        else { return #expect(Bool(false), "navigate") }
+    }
+}

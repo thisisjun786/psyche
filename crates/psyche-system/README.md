@@ -23,6 +23,7 @@ psyche-system = "=0.0.1-alpha.1"
 | `mnemosyne` | `psys-storage` | **Mnemosyne** keeps the database schemas, backups and large files |
 | `ledger_pg` | `psys-ledger-pg` | The PostgreSQL adapter for the one ledger, its receipts and withdrawals |
 | `themis` | `psys-method` | **Themis** selects reviewed methods and pins their versions |
+| `theia::surface` | `psys-surface` | **Theia**: the contract for seeing and operating a screen. The feature `surface-browser` adds `theia::surface_browser` from `psys-surface-browser` for browser pages, and `surface-desktop` adds `theia::surface_desktop` from `psys-surface-desktop` for the windows of a desktop |
 | `rhea` | `psys-model` | **Rhea** carries model calls to the provider and account the core chose |
 
 The names of `0.0.1-alpha.1` still work and go away in `0.1.0`. `pieria`, `moirai`,

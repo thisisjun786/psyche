@@ -1,0 +1,415 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import AppKit
+import ApplicationServices
+
+/// The way out for every input. It stops as soon as the person takes over.
+final class Input {
+    private let person: Person
+    private let since: UInt64
+    /// Whether anything has left.
+    private(set) var begun = false
+
+    init(_ person: Person, since: UInt64) {
+        (self.person, self.since) = (person, since)
+    }
+
+    /// Asked right before each input.
+    func may() throws(Fail) {
+        guard person.count == since else { throw .yielded(begun: begun) }
+        begun = true
+    }
+
+    func perform(_ action: String, on node: Node) throws(Fail) {
+        try may()
+        try Self.check(node.perform(action))
+    }
+
+    /// Whether the element took the value.
+    func set(_ name: String, _ value: CFTypeRef, on node: Node) throws(Fail) -> Bool {
+        try may()
+        let answer = node.set(name, value)
+        switch answer {
+        case .success: return true
+        case .attributeUnsupported, .illegalArgument, .notImplemented, .noValue: return false
+        default:
+            try Self.check(answer)
+            return false
+        }
+    }
+
+    private static func check(_ answer: AXError) throws(Fail) {
+        switch answer {
+        case .success: return
+        case .invalidUIElement: throw .gone
+        case .apiDisabled: throw notAllowed
+        case .actionUnsupported, .attributeUnsupported, .notImplemented, .illegalArgument:
+            throw .refused("the element does not do this")
+        // An app answers late when it is busy with what it was just told.
+        default: throw .unknown("the app gave no clear answer (\(answer.rawValue))")
+        }
+    }
+
+    /// Sends events to one app, or to whatever the system picks.
+    func post(_ events: [CGEvent?], to pid: pid_t?) throws(Fail) {
+        try may()
+        for case let event? in events {
+            event.setIntegerValueField(.eventSourceUserData, value: ownInput)
+            if let pid { event.postToPid(pid) } else { event.post(tap: .cghidEventTap) }
+        }
+    }
+}
+
+extension Desktop {
+    func operate(_ act: Act, in number: Int?, since: UInt64) async throws -> ActDone {
+        let window = try number.map { number throws(Fail) in try open(number) }
+        if window == nil, !AXIsProcessTrusted() { throw notAllowed }
+        let input = Input(person, since: since)
+        let scope = Scope(number: number ?? 0, window: window)
+        do {
+            switch act {
+            case .click(let at, let button, let count):
+                try await click(at, button, count, scope, input)
+            case .type(let text, let into, let replace):
+                let field = try into.map { name throws(Fail) in try names.find(name, in: scope.number) }
+                try await type(text, into: field, replace: replace, scope, input)
+            case .press(let key, let modifiers):
+                guard let stroke = await Keys.stroke(key, with: modifiers) else {
+                    throw Fail.refused("there is no key \(key)")
+                }
+                let pid = try await keyboard(scope, input)
+                try strike(stroke, pid, input)
+            case .scroll(let at, let right, let down):
+                try await scroll(at, right: right, down: down, scope, input)
+            case .choose(let from, let option):
+                try await choose(option, from: try names.find(from, in: scope.number), input)
+            case .answer(let accept, let text):
+                try await answer(accept, text, scope, input)
+            case .foreign(let name):
+                throw Fail.unsupported(name)
+            }
+        } catch Fail.unknown(let why) {
+            // A button that opens a dialog often answers only once the dialog is closed.
+            guard let dialog = openDialog(scope) else { throw Fail.unknown(why) }
+            return ActDone(dialog: dialog)
+        } catch Fail.late {
+            throw input.begun ? Fail.unknown("the app stopped answering") : Fail.late
+        }
+        return ActDone(dialog: openDialog(scope))
+    }
+
+    struct Scope {
+        /// Zero is the whole desktop.
+        var number: Int
+        var window: Node?
+    }
+
+    private func top(_ scope: Scope) throws(Fail) -> Node? {
+        if let window = scope.window { return window }
+        return try front()?.node("AXFocusedWindow")
+    }
+
+    private func openDialog(_ scope: Scope) -> RawDialog? {
+        try? top(scope).flatMap { try dialog(over: $0) }?.told
+    }
+
+    // MARK: Bringing forward
+
+    /// Puts the window and its app in front.
+    func bringForward(_ window: Node, _ input: Input) async throws {
+        let app = Node.app(window.pid)
+        if try window.truth("AXMinimized") { _ = try input.set("AXMinimized", kCFBooleanFalse, on: window) }
+        if window.can("AXRaise") { try input.perform("AXRaise", on: window) }
+        _ = try input.set("AXMain", kCFBooleanTrue, on: window)
+        if try !app.truth("AXFrontmost") { _ = try input.set("AXFrontmost", kCFBooleanTrue, on: app) }
+        for _ in 0..<40 {
+            if try app.truth("AXFrontmost") { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        throw Fail.refused("\(name(window.pid)) does not come to the front")
+    }
+
+    /// The app that takes the keys. `nil` leaves it to the system, which then
+    /// also hears its own shortcuts.
+    private func keyboard(_ scope: Scope, _ input: Input) async throws -> pid_t? {
+        guard let window = scope.window else { return nil }
+        let app = Node.app(window.pid)
+        let focused = try app.node("AXFocusedWindow")
+        let sheet = try dialog(over: window)?.node
+        if try !app.truth("AXFrontmost") || (focused != window && focused != sheet) {
+            try await bringForward(window, input)
+        }
+        return window.pid
+    }
+
+    // MARK: Pointer
+
+    private func click(_ at: Act.Target, _ button: Act.Button, _ count: Int, _ scope: Scope, _ input: Input)
+        async throws
+    {
+        guard (1...3).contains(count) else { throw Fail.refused("a click has one to three parts") }
+        if case .element(let name) = at {
+            let node = try names.find(name, in: scope.number)
+            if try node.get("AXEnabled") as? Bool == false { throw Fail.refused("the element is disabled") }
+            // This needs no pointer and works behind other windows.
+            if button == .left, count == 1, node.can("AXPress") {
+                return try input.perform("AXPress", on: node)
+            }
+        }
+        let point = try await reach(at, scope, input)
+        let (down, up, which): (CGEventType, CGEventType, CGMouseButton) =
+            switch button {
+            case .left: (.leftMouseDown, .leftMouseUp, .left)
+            case .middle: (.otherMouseDown, .otherMouseUp, .center)
+            case .right: (.rightMouseDown, .rightMouseUp, .right)
+            }
+        try input.post([mouse(.mouseMoved, point, which)], to: nil)
+        try await Task.sleep(for: .milliseconds(20))
+        for nth in 1...count {
+            let pair = [mouse(down, point, which), mouse(up, point, which)]
+            for event in pair { event?.setIntegerValueField(.mouseEventClickState, value: Int64(nth)) }
+            // The release leaves with the press, so no button ever stays down.
+            try input.post(pair, to: nil)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    private func mouse(_ type: CGEventType, _ point: CGPoint, _ button: CGMouseButton) -> CGEvent? {
+        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button)
+    }
+
+    private func scroll(_ at: Act.Target?, right: Double, down: Double, _ scope: Scope, _ input: Input) async throws {
+        let middle: Act.Target
+        if let at {
+            middle = at
+        } else {
+            let frame = try scope.window.map { window throws(Fail) in try window.frame() } ?? nil
+            let size = frame?.size ?? CGDisplayBounds(CGMainDisplayID()).size
+            middle = .point(size.width / 2, size.height / 2)
+        }
+        let point = try await reach(middle, scope, input)
+        try input.post([mouse(.mouseMoved, point, .left)], to: nil)
+        try await Task.sleep(for: .milliseconds(20))
+        let wheel = CGEvent(
+            scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: pixels(-down), wheel2: pixels(-right),
+            wheel3: 0)
+        wheel?.location = point
+        try input.post([wheel], to: nil)
+    }
+
+    private func pixels(_ value: Double) -> Int32 {
+        Int32(exactly: value.rounded()) ?? (value < 0 ? .min : value > 0 ? .max : 0)
+    }
+
+    /// The point on the screen to put the pointer on, with nothing foreign above it.
+    private func reach(_ at: Act.Target, _ scope: Scope, _ input: Input) async throws -> CGPoint {
+        var target: Node?
+        if case .element(let name) = at {
+            let node = try names.find(name, in: scope.number)
+            if node.can("AXScrollToVisible") { try input.perform("AXScrollToVisible", on: node) }
+            target = node
+        }
+        let owner = try target.map { node throws(Fail) in try window(of: node) } ?? scope.window
+        for attempt in 0..<2 {
+            let point: CGPoint
+            switch at {
+            case .element:
+                guard let frame = try target?.frame(), !frame.isEmpty else { throw Fail.hidden }
+                point = CGPoint(x: frame.midX, y: frame.midY)
+            case .point(let x, let y):
+                guard x.isFinite, y.isFinite else { throw Fail.refused("this is no point") }
+                let origin = try scope.window?.frame()?.origin ?? .zero
+                point = CGPoint(x: origin.x + x, y: origin.y + y)
+            }
+            guard let owner else { return point }
+            guard let over = try stranger(at: point, to: owner) else { return point }
+            if attempt == 1 { throw Fail.covered(over) }
+            try await bringForward(owner, input)
+            // The window server needs a moment to put it on top.
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        throw Fail.hidden
+    }
+
+    private func window(of node: Node) throws(Fail) -> Node? {
+        if try node.text("AXRole") == "AXWindow" { return node }
+        return try node.node("AXWindow")
+    }
+
+    /// What lies at this point, if it belongs to another window than `owner`.
+    private func stranger(at point: CGPoint, to owner: Node) throws -> String? {
+        var ref: AXUIElement?
+        let answer = AXUIElementCopyElementAtPosition(
+            AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &ref)
+        guard answer == .success, let ref else { return "nothing of this window is there" }
+        let hit = Node(ref: ref)
+        if hit.pid == owner.pid {
+            // Menus and the bar of menus belong to the app and to no window.
+            guard let window = try window(of: hit), window != owner else { return nil }
+            if try window.node("AXParent") == owner { return nil }
+            return try window.text("AXTitle") ?? "another window"
+        }
+        return name(hit.pid)
+    }
+
+    // MARK: Keyboard
+
+    private func strike(_ stroke: Keys.Stroke, _ pid: pid_t?, _ input: Input) throws(Fail) {
+        let pair = [true, false].map { down in
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: stroke.code, keyDown: down)
+            event?.flags = stroke.flags
+            if let text = stroke.text { write(text, on: event) }
+            return event
+        }
+        try input.post(pair, to: pid)
+    }
+
+    private func write(_ text: String, on event: CGEvent?) {
+        let units = Array(text.utf16)
+        event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+    }
+
+    private func type(_ text: String, into: Node?, replace: Bool, _ scope: Scope, _ input: Input) async throws {
+        let app = scope.window.map { Node.app($0.pid) } ?? front()
+        guard let field = try into ?? app?.node("AXFocusedUIElement") else {
+            guard !replace else { throw Fail.refused("nothing has the focus") }
+            return try await typeKeys(text, scope, input)
+        }
+        if into != nil {
+            if try field.get("AXEnabled") as? Bool == false { throw Fail.refused("the field is locked") }
+            try await focus(field, input)
+        }
+        let length = try field.get("AXNumberOfCharacters") as? Int
+        if let length, replace || into != nil {
+            var range = CFRange(location: replace ? 0 : length, length: replace ? length : 0)
+            if let value = AXValueCreate(.cfRange, &range) {
+                _ = try input.set("AXSelectedTextRange", value, on: field)
+            }
+        }
+        if length != nil, field.settable("AXSelectedText") {
+            let before = try contents(field)
+            // The text goes in as it is, whatever keyboard the person has chosen.
+            if try input.set("AXSelectedText", text as CFString, on: field) {
+                if text.isEmpty || (replace && before.text == text) { return }
+                for _ in 0..<40 {
+                    if try contents(field) != before { return }
+                    try await Task.sleep(for: .milliseconds(25))
+                }
+                throw Fail.unknown("the field took the text and shows no change")
+            }
+        }
+        if replace {
+            if length == nil {
+                guard let all = await Keys.stroke("a", with: [.meta]) else { throw Fail.unsupported("type") }
+                try strike(all, try await keyboard(scope, input), input)
+            }
+            if text.isEmpty {
+                guard let delete = await Keys.stroke("Delete", with: []) else { throw Fail.unsupported("type") }
+                return try strike(delete, try await keyboard(scope, input), input)
+            }
+        }
+        try await typeKeys(text, scope, input)
+    }
+
+    private struct Contents: Equatable {
+        var text: String?
+        var length: Int?
+    }
+
+    private func contents(_ field: Node) throws(Fail) -> Contents {
+        Contents(text: try field.text("AXValue"), length: try field.get("AXNumberOfCharacters") as? Int)
+    }
+
+    /// Puts the cursor in a field and makes sure that it is there, so that no
+    /// text ever lands in another one.
+    private func focus(_ field: Node, _ input: Input) async throws {
+        for attempt in 0..<2 {
+            if try field.truth("AXFocused") { return }
+            _ = try input.set("AXFocused", kCFBooleanTrue, on: field)
+            for _ in 0..<20 {
+                if try field.truth("AXFocused") { return }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            if attempt == 0, let window = try window(of: field) { try await bringForward(window, input) }
+        }
+        throw Fail.refused("the field does not take the cursor")
+    }
+
+    private func typeKeys(_ text: String, _ scope: Scope, _ input: Input) async throws {
+        let pid = try await keyboard(scope, input)
+        for piece in Keys.pieces(text) {
+            let named = ["\n": "Enter", "\t": "Tab"][piece]
+            let stroke =
+                if let named { await Keys.stroke(named, with: []) } else {
+                    Keys.Stroke(code: 0, flags: [], text: piece)
+                }
+            if let stroke { try strike(stroke, pid, input) }
+            try await Task.sleep(for: .milliseconds(8))
+        }
+    }
+
+    // MARK: Lists and dialogs
+
+    private func choose(_ option: String, from list: Node, _ input: Input) async throws {
+        let role = try list.text("AXRole")
+        guard role == "AXPopUpButton" || role == "AXMenuButton" else {
+            throw Fail.refused("this is not a list of options")
+        }
+        if try list.get("AXEnabled") as? Bool == false { throw Fail.refused("the list is locked") }
+        var menu = try self.menu(of: list)
+        if menu == nil {
+            do {
+                try input.perform("AXPress", on: list)
+            } catch Fail.unknown {
+                // The app is busy with the open menu. Whether it is there is asked next.
+            }
+            for _ in 0..<80 where menu == nil {
+                try await Task.sleep(for: .milliseconds(25))
+                menu = try self.menu(of: list)
+            }
+        }
+        guard let menu else { throw Fail.unknown("no options have appeared") }
+        let wanted = option.trimmingCharacters(in: .whitespaces)
+        var labels: [String] = []
+        for item in try menu.nodes("AXChildren") {
+            let label = (try item.text("AXTitle") ?? "").trimmingCharacters(in: .whitespaces)
+            guard label == wanted else {
+                if !label.isEmpty { labels.append(label) }
+                continue
+            }
+            if try item.get("AXEnabled") as? Bool == false {
+                _ = menu.perform("AXCancel")
+                throw Fail.refused("the option is locked")
+            }
+            return try input.perform("AXPress", on: item)
+        }
+        _ = menu.perform("AXCancel")
+        throw Fail.refused("no such option. There are: \(labels.joined(separator: ", "))")
+    }
+
+    private func menu(of list: Node) throws(Fail) -> Node? {
+        for holder in [list, Node.app(list.pid)] {
+            for child in try holder.nodes("AXChildren") where try child.text("AXRole") == "AXMenu" { return child }
+        }
+        return nil
+    }
+
+    private func answer(_ accept: Bool, _ text: String?, _ scope: Scope, _ input: Input) async throws {
+        guard let window = try top(scope), let (node, _) = try dialog(over: window) else {
+            throw Fail.refused("no dialog is open")
+        }
+        guard let button = try node.node(accept ? "AXDefaultButton" : "AXCancelButton") else {
+            throw Fail.refused("the dialog names no button for this. Click the one you mean")
+        }
+        if let text {
+            var next = [node]
+            var field: Node?
+            while field == nil, let node = next.popLast() {
+                if try node.text("AXRole") == "AXTextField" { field = node }
+                next += try node.nodes("AXChildren").reversed()
+            }
+            guard let field else { throw Fail.refused("the dialog has no field for text") }
+            try await type(text, into: field, replace: true, scope, input)
+        }
+        try input.perform("AXPress", on: button)
+    }
+}

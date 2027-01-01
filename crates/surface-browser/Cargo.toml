@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "psys-surface-browser"
+description = "See and operate browser pages over the Chrome DevTools Protocol, without a model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "browser", "cdp", "chromium", "automation"]
+categories = ["web-programming", "accessibility"]
+publish = true
+
+[dependencies]
+base64 = "0.23.1"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+psys-outlets.workspace = true
+psys-surface.workspace = true
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls-webpki-roots-no-provider"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+# A light browser may answer with the nested document tree.
+serde_json = { version = "1", features = ["unbounded_depth"] }
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws-lc-rs", "tls12"] }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+webpki-roots = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread"] }

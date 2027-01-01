@@ -135,7 +135,7 @@ fn session<'a>(key: &'a SessionKey, items: &'a [Item]) -> Session<'a> {
 #[test]
 fn a_journal_becomes_steps_with_addresses_and_without_words() {
     let (key, items) = (key("talk"), conversation());
-    let batch = session(&key, &items).since(None, 100);
+    let batch = session(&key, &items).pages(None, 100).next().unwrap();
     let steps = &batch.observations[0].steps;
     let kinds: Vec<_> = steps.iter().map(|step| step.kind).collect();
     use StepKind::*;
@@ -168,15 +168,25 @@ fn a_journal_becomes_steps_with_addresses_and_without_words() {
 fn reading_goes_on_after_the_last_line_and_ends_up_the_same() {
     let (key, items) = (key("talk"), conversation());
     let talk = session(&key, &items);
-    let whole = talk.since(None, 100).observations.remove(0).steps;
-    let mut parts = Vec::new();
-    while let Some(next) = talk
-        .since(parts.last().map(|step: &Step| step.address.position), 3)
+    let whole = talk
+        .pages(None, 100)
+        .next()
+        .unwrap()
         .observations
-        .pop()
+        .remove(0)
+        .steps;
+    let steps =
+        |batch: psys_corpus::Batch| batch.observations.into_iter().flat_map(|seen| seen.steps);
+    let pages: Vec<Vec<Step>> = talk.pages(None, 3).map(|b| steps(b).collect()).collect();
+    assert!(pages.iter().all(|page| page.len() <= 3));
+    assert_eq!(pages.concat(), whole);
+    // So does one that starts again after each page.
+    let mut parts: Vec<Step> = Vec::new();
+    while let Some(next) = talk
+        .pages(parts.last().map(|step| step.address.position), 3)
+        .next()
     {
-        assert!(next.steps.len() <= 3);
-        parts.extend(next.steps);
+        parts.extend(steps(next));
     }
     assert_eq!(parts, whole);
 }
@@ -188,7 +198,13 @@ fn lines_of_a_fork_stay_steps_of_the_first_conversation() {
         inherited: 6,
         ..session(&key, &items)
     };
-    let steps = fork.since(None, 100).observations.remove(0).steps;
+    let steps = fork
+        .pages(None, 100)
+        .next()
+        .unwrap()
+        .observations
+        .remove(0)
+        .steps;
     let positions: Vec<_> = steps.iter().map(|step| step.address.position).collect();
     assert_eq!(positions, [7, 8]);
 }

@@ -30,7 +30,7 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | --- | --- | --- | --- |
 | Pieria, the kernel | **Core Slot** | Core Slot | The contract for a product's core, the assembly kit, permission checks, the clock and the approval relay. |
 | Pieria, the kernel | **Icarus** | Icarus | Runs sessions, model calls, tools, compaction and child sessions. |
-| Pieria, the kernel | **Daedalus** | None | Planned. Design maps are read in `crates/method/src/design_map/`, and Psyche Core runs workflows itself. |
+| Pieria, the kernel | **Daedalus** | Daedalus | Keeps the ledger of a goal, its steps and their evidence in [`crates/harness/`](../../crates/harness/README.md). Psyche Core uses it for local file work. Design maps are still read in `crates/method/src/design_map/`. |
 | Moirai, the agent engine | **Lachesis** | Pieria | Compiles product definitions into instructions and supplies context to Icarus. |
 | Moirai, the agent engine | **Atropos** | Moirai | Records and recalls memories, tracks sources and ranks evidence in `crates/cognition/src/mind/` and `crates/cognition/src/moirai/`. |
 | Moirai, the agent engine | **Clotho** | Clotho, and Cradle in stored records and files | Runs separate spaces under one kernel in `crates/world/src/space/`, among them daily life and drawing through `crates/world/src/life/` and `crates/world/src/draw/`. |
@@ -48,12 +48,13 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | Contracts | `psys-types`, `psys-outlets` | Only a lower contract |
 | Modules of Moirai and Gaia | `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`, `psys-embed`, `psys-storage`, `psys-method`, `psys-capture`, `psys-corpus` | Contracts, never another of these modules or the runtime |
 | Runtime and adapters | `psys-runtime` with its helper crates, `psys-ledger-pg`, `psys-recall-pg`, `psys-capture-pg`, `psys-corpus-pg` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage. `psys-ledger-pg` also keeps the hub's ledger for `psys-fleet` and the rows of `psys-backend`, which it knows only by the contract `outlets::rows` |
+| Harness | `psys-harness` | Contracts, never the runtime or a module of Moirai or Gaia |
 | Several computers | `psys-fleet` | No other Psyche package |
 | Other Git hosts | `psys-git-sync` | No other Psyche package |
 | Hub | `psys-model-relay` | Contracts and Rhea in `psys-model` |
 | Assembly | `psys-kit`, `psys-backend` | Contracts, the runtime and its helper crates. They name no engine. `psys-backend` uses only the contracts and `psys-permission` |
 | Applications | `psys`, `psys-second-core`, `psys-mind-cli` | Everything they assemble |
-| Umbrella | `psyche-system` | Contracts, the assembly kit, `psys-fleet`, `psys-git-sync`, the runtime, `psys-ledger-pg` and every engine. It only re-exports them, and no other package uses it |
+| Umbrella | `psyche-system` | Contracts, the assembly kit, `psys-fleet`, `psys-git-sync`, the runtime, the harness, `psys-ledger-pg` and every engine. It only re-exports them, and no other package uses it |
 
 [The layer check](ci.md#the-crates) lists the exact edges of every package. Inside the kernel, use goes one way: `permission → Icarus → kit`, so each part may be used only by those to its right.
 
@@ -73,7 +74,7 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 
 ## How work in steps runs
 
-This is the shape that Daedalus and Themis are built to. Psyche Core's workflows follow parts of it today.
+`psys-harness` runs steps this way. Themis does not write required steps and output formats into its methods yet.
 
 1. **Run a step.** A step starts when the steps it depends on have their evidence. One state machine holds the state of every step.
 2. **Stop and pick up again.** A stop ends the running step. After a crash, work goes on from the last step with evidence. A step with an outside act and no receipt is `outcome_unknown`, and it is [checked before it is tried again](../decisions/0004-check-before-retry.md).
@@ -107,11 +108,12 @@ The **Core Slot** is the contract a product core implements to connect the engin
 
 Shared schemas and the module graph live in [`contracts/`](../../contracts/README.md). The [Psyche Terminal guide](../../terminal/README.md) covers the `psyche-terminal` command included with Psyche Core.
 
-## Icarus runtime workspace crates
+## Kernel workspace crates
 
 | Package | Folder | Owner | Licence | Purpose |
 | --- | --- | --- | --- | --- |
 | `psys-runtime` | [`crates/runtime/`](../../crates/runtime/README.md) | Icarus | AGPL-3.0-only | Combines the loop, Outlets, journal, permissions and tools. It holds [child sessions](../../crates/runtime/src/children/README.md) and [compaction](../../crates/runtime/src/compact/README.md) |
+| `psys-harness` | [`crates/harness/`](../../crates/harness/README.md) | Daedalus | AGPL-3.0-only | The only state machine for the steps of a goal: doors and envelopes, evidence, skipped steps, the slice a worker gets and the goal ledger |
 | `psys-types` | [`crates/types/`](../../crates/types/README.md) | Core Slot | AGPL-3.0-only | Shared identities, calls, journal entries, child recovery and model data |
 | `psys-loop` | [`crates/loop/`](../../crates/loop/README.md) | Icarus | AGPL-3.0-only | State transitions for run events and host effects |
 | `psys-session-journal` | [`crates/record/`](../../crates/record/README.md) | Icarus | AGPL-3.0-only | The session journal of Icarus: files, crash recovery and durable approval records. It was `psys-record` in `0.0.1-alpha.1` |

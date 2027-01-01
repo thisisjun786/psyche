@@ -69,6 +69,7 @@
       "alias": "Daedalus (Pieria · L1)",
       "role": "여러 단계 작업의 원장·의존성·유일한 단계 상태 기계·증거 자리를 맡는다. 수락 가능까지만 알리고 목표는 코어가 닫는다",
       "live_paths": [
+        "crates/harness/",
         "crates/method/src/design_map/"
       ],
       "ignore_paths": []
@@ -2464,7 +2465,7 @@
         "0003",
         "0013"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "\"조사만 해 줘\"와 \"끝까지 만들어 줘\"가 처음부터 다른 권한과 멈출 지점을 갖고 출발한다.",
       "must_keep": [
@@ -2478,7 +2479,7 @@
         "하위 작업이 원래 목표와 멈출 조건을 모른 채 지시 한 줄만 받는 구현",
         "도어를 열 때마다 승인 확인을 새로 붙여 평소 코딩을 늦추는 구현"
       ],
-      "current_gap": "네 도어 `dw`·`du`·`dg`·`dc`는 공용 타입 `Door`이고 코어가 읽기 전용 모드를 켠다. 옛 이름도 열린다. 봉투의 형식과 상속 규칙은 `outlets::envelope`에 있지만 아직 아무도 쓰지 않는다.",
+      "current_gap": "봉투 형식과 상속 규칙은 `outlets::envelope`에 있고 `crates/harness`가 쓴다. 도구 실행과는 아직 잇지 않았다. 프시케 코어의 도어는 지금도 읽기 전용 모드를 쓰고, 확인용 임시 사본은 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -2492,6 +2493,7 @@
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
+        "crates/harness/",
         "crates/method/",
         "crates/types/",
         "crates/contract/",
@@ -2506,7 +2508,9 @@
         "실행 도어로 시작한 평소 코딩 작업에 추가 확인은 0건이다 (test)",
         "완료 기준의 파일 증거와 시험 증거를 서로 바꿔 내면 통과하지 않는다 (test)"
       ],
-      "issues": []
+      "issues": [
+        691
+      ]
     },
     {
       "id": "daedalus/map-and-goal-ledger",
@@ -2522,7 +2526,7 @@
         "0005",
         "0013"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "큰 목표를 며칠에 걸쳐 진행해도 어떤 카드가 끝났고 무엇이 남았는지 원장 하나로 바로 안다.",
       "must_keep": [
@@ -2535,7 +2539,7 @@
         "증거가 차면 원장이 스스로 목표를 완료로 바꾸는 구현",
         "지도와 원장에 상태를 따로 적어 서로 어긋나는 구현"
       ],
-      "current_gap": "지도를 읽고 고치는 코드는 `crates/method/src/design_map/`에 있다. 목표 원장은 없고 바깥 도구가 대신한다.",
+      "current_gap": "목표 원장과 카드 대조는 `crates/harness`에 있다. 지도 코드는 아직 `crates/method`에 있고, 지도 파일을 원장에 넣어 주는 명령은 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -2545,6 +2549,7 @@
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
+        "crates/harness/",
         "crates/method/",
         "crates/seat-pg/",
         "apps/psyche-core/"
@@ -2556,7 +2561,9 @@
         "세션을 끝내고 다른 세션에서 열어도 진행과 증거가 같다 (test)",
         "카드의 상태를 바꾸면 지도와 원장이 같은 값을 보여 준다 (test)"
       ],
-      "issues": []
+      "issues": [
+        692
+      ]
     },
     {
       "id": "daedalus/step-state-machine",
@@ -2573,7 +2580,7 @@
         "0005",
         "0013"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "다섯 단계 작업이 셋째에서 끊겨도 앞의 둘은 다시 하지 않고, 결과를 모르는 발송은 확인부터 한다.",
       "must_keep": [
@@ -2587,7 +2594,7 @@
         "재시작할 때 모든 단계를 처음부터 다시 하거나 끊긴 단계를 성공으로 보는 구현",
         "프시케 코어의 작업 흐름과 새 상태 기계를 나란히 남겨 두 곳이 다르게 판단하는 구현"
       ],
-      "current_gap": "프시케 코어의 `workflow.rs`에 한 대용 단계 실행이 있다. 어느 코어나 쓰는 공용 부품이 아니고 워커 작업과도 이어지지 않는다.",
+      "current_gap": "단계 판단은 `crates/harness` 하나가 한다. second-core와 프시케 코어의 파일 작업이 쓴다. 대화 중 목표를 여는 명령과 원격 워커 작업은 아직 잇지 않았다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -2601,6 +2608,7 @@
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
+        "crates/harness/",
         "apps/psyche-core/",
         "crates/outlets/",
         "crates/runtime/",
@@ -2614,7 +2622,14 @@
         "중단을 누르면 실행 중인 단계가 끝난 것이 확인된 뒤에만 멈춤으로 바뀐다 (test)",
         "second-core와 프시케 코어가 같은 상태 기계로 서로 다른 순서의 작업을 끝낸다 (test)"
       ],
-      "issues": []
+      "issues": [
+        690
+      ],
+      "proof": {
+        "commit": "5bf38f6747fa7d3efcd213e2b039c8f8f3b7aef7",
+        "checked_at": "2027-01-01",
+        "evidence": "20 psys-harness tests, 138 of psys-outlets, 29 of second-core and psyche-system, 28 of Psyche Core's file work passed. voyage.rs kills its process in step three and goes on."
+      }
     },
     {
       "id": "pieria/role-prompt-assembly",
@@ -5229,7 +5244,7 @@
         "0003",
         "0013"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "검수 단계를 건너뛴 보고서가 오면 무엇을 왜 건너뛰었는지 먼저 보이고, 꼭 필요한 단계면 수락되지 않는다.",
       "must_keep": [
@@ -5242,7 +5257,7 @@
         "모델이 건너뛴 사실을 말해 줄 때만 알 수 있는 구현",
         "건너뛸 수 없는 단계까지 이유만 적으면 통과시키는 구현"
       ],
-      "current_gap": "플레이북에 단계 순서는 있지만 필수 여부가 형식으로 없다. 건너뛴 단계를 기록하는 자리도 없다.",
+      "current_gap": "건너뛴 이유와 필수 여부는 `crates/harness`가 기록하고 판단한다. 어느 단계가 필수인지 테미스의 방법에 적는 형식은 아직 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -5252,6 +5267,7 @@
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
+        "crates/harness/",
         "crates/method/",
         "crates/outlets/",
         "apps/psyche-core/"
@@ -5263,7 +5279,9 @@
         "모델이 말하지 않아도 증거가 없는 단계는 건너뛴 것으로 드러난다 (test)",
         "모든 단계를 마친 평소 작업에는 추가 확인이 0건이다 (test)"
       ],
-      "issues": []
+      "issues": [
+        693
+      ]
     },
     {
       "id": "larnax/handed-output",
@@ -5278,7 +5296,7 @@
         "0003",
         "0013"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "조사 단계가 넘긴 표에 출처 칸이 비어 있으면 글쓰기 단계가 시작되기 전에 어느 칸인지 알려 준다.",
       "must_keep": [
@@ -5291,7 +5309,7 @@
         "앞 단계의 긴 대화를 통째로 넘기고 다음 단계가 알아서 찾게 하는 구현",
         "형식만 맞으면 내용 확인 없이 완료로 보는 구현"
       ],
-      "current_gap": "키트의 필수 확인은 통과 여부만 본다. 단계 사이에 넘기는 결과물의 형식을 적는 곳이 없다.",
+      "current_gap": "빠진 칸 확인과 다음 단계 전달은 `crates/harness`가 한다. 넘길 형식을 테미스의 방법에 적고 검증하는 일은 아직 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -5301,6 +5319,7 @@
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
+        "crates/harness/",
         "crates/method/",
         "crates/outlets/",
         "apps/psyche-core/"
@@ -5311,7 +5330,9 @@
         "형식이 맞는 결과물은 이름과 판본으로 다음 단계에 전해지고 대화 전체는 넘어가지 않는다 (test)",
         "형식은 맞고 내용 확인이 실패하면 두 결과가 따로 기록된다 (test)"
       ],
-      "issues": []
+      "issues": [
+        694
+      ]
     },
     {
       "id": "larnax/scenario-studio",

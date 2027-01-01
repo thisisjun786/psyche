@@ -25,6 +25,7 @@ pub mod delayed;
 pub mod delivery;
 pub mod driver_seat_test;
 pub mod embed;
+#[cfg(feature = "envelopes")]
 pub mod envelope;
 #[cfg(any(feature = "host", test))]
 pub mod host;

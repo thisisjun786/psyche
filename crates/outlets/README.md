@@ -69,9 +69,10 @@ can be read back through it. [`psys-corpus`](../corpus/README.md) implements it.
   deliveries, messages and approvals on one side and the store on the other.
   `RowStore` saves changes together or not at all. `Settle` is what the parts do
   once with rows that came back from a backup.
-- [`envelope`](src/envelope.rs) is what a piece of work gets before it starts: its
-  goal, scope, criteria and when to stop. `Envelope::part` refuses a part that could
-  do more than the whole. The core implements `EvidenceChecker` and looks for
+- The `envelopes` feature holds [`envelope`](src/envelope.rs), what a piece of work
+  gets before it starts: its door, goal, scope, criteria and when to stop.
+  `Envelope::piece` refuses a piece that could do more than the whole.
+  [Daedalus](../harness/README.md) runs the steps on it. The core implements `EvidenceChecker` and looks for
   itself, whatever a worker reports.
 
 ## Keep a view of the ledger

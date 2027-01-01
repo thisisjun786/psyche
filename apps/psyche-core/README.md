@@ -2080,6 +2080,9 @@ recipe and records a private copy. It rechecks the full chain of required
 files before starting a task and before publishing its result. Each
 worker receives only its direct inputs.
 
+The [shared step machine](../../crates/harness/README.md) decides which step
+runs next and what its ending is worth.
+
 Keep the output directory private. Workers must only prepare local files
 and honor the stop signal. Call `stop.cancel()` and await the run for
 confirmation. Resume with the same owner, work ID, goal and directory

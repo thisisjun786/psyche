@@ -280,17 +280,14 @@ impl Tail {
             source: &source,
         };
         let mut after = reached.map(|last| last.position);
-        loop {
-            let mut batch = session.since(after, PAGE);
+        for mut batch in session.pages(after, PAGE) {
             let steps = batch.observations.iter().flat_map(|seen| &seen.steps);
-            let Some(last) = steps.map(|step| step.address.position).max() else {
-                break;
-            };
+            let last = steps.map(|step| step.address.position).max();
             if !self.source.signals {
                 batch.signals.clear();
             }
             self.collector.keep(self.store.as_ref(), batch).await?;
-            after = Some(last);
+            after = last.or(after);
         }
         self.finished.note(stream, modified, after);
         self.read.insert(key.clone(), modified);

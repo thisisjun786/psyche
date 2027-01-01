@@ -7,8 +7,8 @@ use psys_outlets::corpus::{
     Reaction, Reference, Signal, Step, StepKind, Target,
 };
 use psys_types::{
-    Block, ChildHow, Delivery, Entry, FileRef, How, Item, Json, QuestionWhy, Receipt, Reset,
-    SessionKey, SourceRef, Stop,
+    Block, ChildHow, Delivery, Entry, FileRef, How, Item, Json, QuestionId, QuestionWhy, Receipt,
+    Reset, RunId, SessionKey, SourceRef, Stop,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -108,6 +108,74 @@ pub fn episode(
     })
 }
 
+/// The steps of a session, page by page.
+pub struct Pages<'a> {
+    session: &'a Session<'a>,
+    rest: std::slice::Iter<'a, Item>,
+    after: u64,
+    limit: usize,
+    /// The tool of each call so far.
+    tools: HashMap<String, String>,
+    /// Where each question so far was asked, by its run and id.
+    questions: HashMap<(RunId, QuestionId), Address>,
+}
+
+impl Iterator for Pages<'_> {
+    type Item = Batch;
+
+    fn next(&mut self) -> Option<Batch> {
+        let session = self.session;
+        let episode = session.episode()?;
+        let mut signals = Vec::new();
+        let mut steps = Vec::new();
+        while steps.len() < self.limit {
+            let Some(item) = self.rest.next() else {
+                break;
+            };
+            match &item.event {
+                Entry::Answer { answer, .. } => {
+                    for block in &answer.blocks {
+                        if let Block::Call { id, tool, .. } = block {
+                            self.tools.insert(id.clone(), tool.clone());
+                        }
+                    }
+                }
+                Entry::Question { id, .. } => {
+                    self.questions
+                        .insert((item.run, *id), session.address(item));
+                }
+                _ => {}
+            }
+            if item.seq <= self.after {
+                continue;
+            }
+            if let Entry::QuestionClosed { id, yes } = &item.event {
+                let reaction = if *yes {
+                    Reaction::Accepted
+                } else {
+                    Reaction::Rejected
+                };
+                signals.push(Signal {
+                    id: format!("{}#{}", episode.id, item.seq),
+                    revision: item.revision,
+                    episode: episode.id.clone(),
+                    step: self.questions.get(&(item.run, *id)).cloned(),
+                    reaction,
+                    at: item.at,
+                });
+            }
+            steps.extend(session.step(item, &self.tools));
+        }
+        if steps.is_empty() {
+            return None;
+        }
+        Some(Batch {
+            observations: vec![Observation { episode, steps }],
+            signals,
+        })
+    }
+}
+
 /// A session as its journal tells it.
 pub struct Session<'a> {
     /// The ledger of its folder.
@@ -130,58 +198,18 @@ impl Session<'_> {
         episode(self.seat, self.key, self.items, self.parent)
     }
 
-    /// What came after line `after`, at most about `limit` steps.
+    /// What came after line `after`, in pages of about `limit` steps. All pages
+    /// together walk the journal once.
     #[must_use]
-    pub fn since(&self, after: Option<u64>, limit: usize) -> Batch {
-        let Some(episode) = self.episode() else {
-            return Batch::default();
-        };
-        let after = after.unwrap_or(0).max(self.inherited);
-        let mut tools = HashMap::new();
-        let mut questions = HashMap::new();
-        let mut batch = Batch::default();
-        let mut steps = Vec::new();
-        for item in self.items {
-            match &item.event {
-                Entry::Answer { answer, .. } => {
-                    for block in &answer.blocks {
-                        if let Block::Call { id, tool, .. } = block {
-                            tools.insert(id.clone(), tool.clone());
-                        }
-                    }
-                }
-                Entry::Question { id, .. } => {
-                    questions.insert((item.run, *id), self.address(item));
-                }
-                _ => {}
-            }
-            if item.seq <= after {
-                continue;
-            }
-            if steps.len() >= limit {
-                break;
-            }
-            if let Entry::QuestionClosed { id, yes } = &item.event {
-                let reaction = if *yes {
-                    Reaction::Accepted
-                } else {
-                    Reaction::Rejected
-                };
-                batch.signals.push(Signal {
-                    id: format!("{}#{}", episode.id, item.seq),
-                    revision: item.revision,
-                    episode: episode.id.clone(),
-                    step: questions.get(&(item.run, *id)).cloned(),
-                    reaction,
-                    at: item.at,
-                });
-            }
-            steps.extend(self.step(item, &tools));
+    pub fn pages(&self, after: Option<u64>, limit: usize) -> Pages<'_> {
+        Pages {
+            session: self,
+            rest: self.items.iter(),
+            after: after.unwrap_or(0).max(self.inherited),
+            limit,
+            tools: HashMap::new(),
+            questions: HashMap::new(),
         }
-        if !steps.is_empty() {
-            batch.observations.push(Observation { episode, steps });
-        }
-        batch
     }
 
     fn address(&self, item: &Item) -> Address {

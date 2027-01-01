@@ -444,10 +444,19 @@ fn count_of(word: &str) -> Option<u64> {
 
 /// "at 3pm", "tomorrow at 09:30", "내일 오전 9시", "15시 30분에".
 fn absolute(low: &str, now: At, offset: Option<i32>) -> Option<At> {
-    let offset = i64::from(offset?) * MINUTE as i64;
+    let named = zone(low)?;
+    let person = offset.map(i64::from);
+    let day = |offset: i64| (now.0 as i64 + offset * MINUTE as i64).div_euclid(DAY as i64);
+    let offset = named.or(person)?;
+    let today = day(offset);
+    let days = days(low, today)?;
+    // "Tomorrow" is clear only where both clocks show the same day.
+    if days.is_some() && person.map(day) != Some(today) {
+        return None;
+    }
+    let offset = offset * MINUTE as i64;
     let local = now.0 as i64 + offset;
-    let midnight = local.div_euclid(DAY as i64) * DAY as i64;
-    let days = days(low, midnight / DAY as i64)?;
+    let midnight = today * DAY as i64;
     let mut clocks = clock(low);
     let first = clocks.pop()?;
     if !clocks.is_empty() {
@@ -474,6 +483,152 @@ fn absolute(low: &str, now: At, offset: Option<i32>) -> Option<At> {
         due += DAY as i64;
     }
     u64::try_from(due - offset).ok().map(At)
+}
+
+/// The minutes ahead of UTC that a sentence names beside its time, `Some(None)`
+/// if it names no zone, `None` if the zone has no fixed offset here.
+fn zone(low: &str) -> Option<Option<i64>> {
+    const FIXED: [(&str, i64); 6] = [
+        ("utc", 0),
+        ("gmt", 0),
+        ("kst", 540),
+        ("jst", 540),
+        ("한국시간", 540),
+        ("서울시간", 540),
+    ];
+    // Summer time or several countries share these.
+    const OTHER: [&str; 24] = [
+        "est", "edt", "cst", "cdt", "mst", "mdt", "pst", "pdt", "akst", "akdt", "hst", "cet",
+        "cest", "bst", "ist", "eet", "eest", "wet", "west", "msk", "aest", "aedt", "sgt", "hkt",
+    ];
+    const SHORT: [&str; 4] = ["et", "ct", "mt", "pt"];
+    const REGIONS: [&str; 7] = [
+        "asia/",
+        "america/",
+        "europe/",
+        "africa/",
+        "australia/",
+        "pacific/",
+        "etc/",
+    ];
+    const PLACES: [&str; 24] = [
+        "미국",
+        "뉴욕",
+        "동부",
+        "서부",
+        "태평양",
+        "캘리포니아",
+        "캐나다",
+        "하와이",
+        "일본",
+        "도쿄",
+        "중국",
+        "베이징",
+        "홍콩",
+        "대만",
+        "싱가포르",
+        "베트남",
+        "태국",
+        "인도",
+        "호주",
+        "시드니",
+        "영국",
+        "런던",
+        "유럽",
+        "독일",
+    ];
+    let digit = |c: char| c.is_ascii_digit();
+    let words: Vec<&str> = low
+        .split(|c: char| c.is_whitespace() || ",()!?".contains(c))
+        .map(|word| word.trim_end_matches('.'))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let packed: String = low.split_whitespace().collect();
+    if PLACES
+        .iter()
+        .any(|place| packed.contains(&format!("{place}시간")))
+        || packed.contains("표준시")
+        || packed.contains("현지시")
+    {
+        return None;
+    }
+    let mut found: Vec<i64> = vec![];
+    for (name, minutes) in &FIXED[4..] {
+        found.extend(packed.contains(name).then_some(*minutes));
+    }
+    // "9am", "15:00", or the "pm" of "3 pm".
+    let clock = |word: &str| word.starts_with(digit) || ["am", "pm", "a.m", "p.m"].contains(&word);
+    for (at, word) in words.iter().enumerate() {
+        let after_clock = at > 0 && clock(words[at - 1]);
+        // "15:00Z", "15:00UTC" and "15:00+09:00" have the zone attached.
+        let bare = word.trim_start_matches(|c: char| digit(c) || c == ':');
+        let attached = bare.len() < word.len() && word.contains(':');
+        let bare = if attached { bare } else { word };
+        if attached && bare == "z" {
+            found.push(0);
+            continue;
+        }
+        if (attached && bare.starts_with(['+', '-']) && bare[1..].starts_with(digit))
+            || OTHER.contains(&bare)
+            || (after_clock && SHORT.contains(&bare))
+            || REGIONS.iter().any(|region| bare.starts_with(region))
+        {
+            return None;
+        }
+        // "3pm Seoul time" and "3pm Eastern", but "3pm your time".
+        if after_clock {
+            let near = &words[at..words.len().min(at + 3)];
+            let place = near
+                .iter()
+                .position(|word| *word == "time")
+                .filter(|at| *at > 0);
+            if ["eastern", "pacific", "central", "mountain"].contains(word)
+                || place.is_some_and(|at| !["your", "local", "our"].contains(&near[at - 1]))
+            {
+                return None;
+            }
+        }
+        for (name, minutes) in &FIXED[..4] {
+            let Some(rest) = bare.strip_prefix(name) else {
+                continue;
+            };
+            // "UTC+9", "UTC +09:00", "UTC로".
+            let shift = if rest.is_empty() {
+                words
+                    .get(at + 1)
+                    .filter(|next| next.starts_with(['+', '-']))
+                    .copied()
+                    .unwrap_or("")
+            } else {
+                rest
+            };
+            if shift.is_empty() || !shift.is_ascii() {
+                found.push(*minutes);
+            } else if *minutes == 0 {
+                found.push(shifted(shift)?);
+            } else {
+                return None;
+            }
+        }
+    }
+    found.dedup();
+    match found.as_slice() {
+        [] => Some(None),
+        [one] => Some(Some(*one)),
+        _ => None,
+    }
+}
+
+/// "+9", "-3:30" or "+09:00" in minutes.
+fn shifted(text: &str) -> Option<i64> {
+    let (sign, rest) = match text.split_at_checked(1)? {
+        ("+", rest) => (1, rest),
+        ("-", rest) => (-1, rest),
+        _ => return None,
+    };
+    let (hours, minutes) = rest.split_once(':').unwrap_or((rest, "0"));
+    let (hours, minutes) = (hours.parse::<u8>().ok()?, minutes.parse::<u8>().ok()?);
+    (hours <= 14 && minutes < 60).then(|| sign * (i64::from(hours) * 60 + i64::from(minutes)))
 }
 
 /// A calendar date, a feast or a repetition. None of them is read here, and
@@ -641,6 +796,13 @@ fn clock(low: &str) -> Vec<(i64, bool)> {
         while at < chars.len() && chars[at].is_ascii_digit() {
             at += 1;
         }
+        // The shift of a zone, as in "+05:30", is no time.
+        if start > 0 && ['+', '-'].contains(&chars[start - 1]) {
+            while at < chars.len() && (chars[at].is_ascii_digit() || chars[at] == ':') {
+                at += 1;
+            }
+            continue;
+        }
         let number = |from: usize, to: usize| -> Option<i64> {
             let text: String = chars[from..to].iter().collect();
             text.parse().ok()
@@ -775,6 +937,53 @@ mod tests {
         ] {
             assert_eq!(one(answer), Some(minutes), "{answer}");
         }
+    }
+
+    #[test]
+    fn a_named_time_zone_wins_over_the_one_of_the_person() {
+        let at = |answer: &str, offset| {
+            let found = spoken(answer, At(NOON), offset);
+            found
+                .first()
+                .map(|s| (s.due.0 as i64 - NOON as i64) / MINUTE as i64)
+        };
+        // 12:00 UTC is 07:00 for the person.
+        for (answer, minutes) in [
+            ("I'll remind you at 3pm.", 8 * 60),
+            ("I'll remind you at 3pm your time.", 8 * 60),
+            ("I'll remind you at 3pm UTC.", 180),
+            ("I'll remind you at 3 pm (GMT).", 180),
+            ("I'll remind you at 15:00Z.", 180),
+            ("I'll remind you at 15:30 UTC to call Alice.", 210),
+            ("I'll remind you at 3pm UTC-3.", 360),
+            ("I'll remind you at 23:30 UTC +05:30.", 360),
+            ("I'll remind you at 11pm KST.", 120),
+            ("I'll remind you tomorrow at 9am UTC.", 21 * 60),
+            ("한국 시간으로 오후 11시에 알려드릴게요.", 120),
+            ("오후 3시(UTC)에 알려줄게.", 180),
+            ("I'll remind you at 3pm to spend time with Sam.", 8 * 60),
+        ] {
+            assert_eq!(at(answer, Some(-300)), Some(minutes), "{answer}");
+        }
+        assert_eq!(at("I'll remind you at 3pm UTC.", None), Some(180));
+        for answer in [
+            "I'll remind you at 3pm EST.",
+            "I'll remind you at 3pm PT.",
+            "I'll remind you at 3pm Eastern.",
+            "I'll remind you at 3pm New York time.",
+            "I'll remind you at 15:00+09:00.",
+            "I'll remind you at 15:00 Europe/Berlin.",
+            "I'll remind you at 3pm UTC or GMT+2.",
+            "I'll remind you at 3pm UTC+99.",
+            "미국 시간으로 오후 3시에 알려줄게.",
+        ] {
+            assert_eq!(at(answer, Some(-300)), None, "{answer}");
+        }
+        // It is already tomorrow in Seoul at 20:00 UTC, and not for the person.
+        let late = At(NOON + 8 * HOUR);
+        let answer = "I'll remind you tomorrow at 9am KST.";
+        assert!(spoken(answer, late, Some(-300)).is_empty());
+        assert!(spoken(answer, At(NOON), None).is_empty());
     }
 
     #[test]

@@ -9,6 +9,7 @@ use psys_outlets::{
     delayed::{Delayed, DelayedError, DelayedWork, Progress, Ticket},
 };
 use psys_world::space::research::Plan;
+use sha2::{Digest, Sha256};
 use std::{ffi::OsString, sync::Arc};
 
 /// `off`, or a model of the provider. Unset takes the provider's ordinary one.
@@ -106,7 +107,8 @@ impl<D: Delayed> Delayed for Metered<D> {
             if let Ok(Progress::Done { usage, .. } | Progress::Failed { usage, .. }) = &seen {
                 // What it cost is known only now. It was admitted when it was handed in.
                 let charge = Charge::measured(usage, None, None);
-                self.budget.settle_late(Task::World, charge);
+                let send = base16ct::lower::encode_string(&Sha256::digest(ticket.0.as_bytes()));
+                self.budget.settle_late(Task::World, send, charge);
             }
             seen
         })
@@ -220,7 +222,10 @@ mod tests {
                 Arc::new(Budget::open(&path, limits).unwrap())
             },
         };
-        assert_eq!(metered.budget.totals(Task::World).tokens, 120, "kept");
+        // The answer was not written down before a crash, so the same one is fetched again.
+        block(metered.look(&ticket, &cancel)).unwrap();
+        block(metered.look(&ticket, &cancel)).unwrap();
+        assert_eq!(metered.budget.totals(Task::World).tokens, 120, "once");
         let later = Err(DelayedError::Later { after_ms: None });
         assert_eq!(block(metered.submit(&work, &cancel)), later);
         assert_eq!(

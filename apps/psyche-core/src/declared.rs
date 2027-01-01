@@ -227,6 +227,15 @@ async fn opening(
     }
 }
 
+/// Whether the ledger knows this space as real.
+pub(crate) async fn is_real(seat: &dyn Commit, owner: &Owner) -> Result<bool, Unsure> {
+    let last = opening(seat, EngineId::Clotho.name(), owner).await?;
+    Ok(matches!(
+        last,
+        Some((_, canon::Event::SpaceOpened(opened))) if opened.reality == canon::Reality::Real
+    ))
+}
+
 /// Put down what a space is before anything happens in it. Doing it again changes nothing.
 pub(crate) async fn open(
     seat: &dyn Commit,

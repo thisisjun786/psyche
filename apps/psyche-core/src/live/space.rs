@@ -57,6 +57,11 @@ async fn forget_original(
     matter: &str,
 ) -> Result<usize, Failure> {
     let unread = |_| Failure::new(Exit::Session, "engine storage unavailable");
+    // Only a real space has a board. Anything else is asked about its questions.
+    let known = declared::is_real(seat.as_ref(), owner).await;
+    if !known.map_err(|_| Failure::new(Exit::Session, "engine storage unavailable"))? {
+        return Ok(0);
+    }
     let real = world::Space::new(space, world::Reality::Real, world::Protocol::Observe);
     let real = real.map_err(|e| Failure::new(Exit::Usage, e.0))?;
     let board = Reader::new(real, owner.clone(), seat.clone());

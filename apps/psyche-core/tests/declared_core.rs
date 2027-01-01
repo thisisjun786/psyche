@@ -248,6 +248,36 @@ fn the_declared_spaces_run_with_the_people_of_the_product() {
 }
 
 #[test]
+fn a_question_of_a_fictional_space_can_be_withdrawn_as_well() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let fiction = SPACES.replace("desk, reality: real", "desk, reality: fiction");
+    product(home, &fiction);
+    fs::create_dir(home.join("spaces")).unwrap();
+    let question = json!([{"id":"move","question":"Do we leave the old server?",
+        "evidence":[{"id":"contract","text":FEE},{"id":"load","text":LOAD}]}]);
+    fs::write(home.join("spaces/desk.json"), question.to_string()).unwrap();
+    let (gateway, _) = gateway();
+    let output = run(home, &gateway, &[]);
+    assert!(output.status.success(), "{output:?}");
+    let desk = kept(home, &gateway, "desk");
+    let mut matters = desk.iter().filter_map(|r| r["body"]["matter"].as_str());
+    let matter = matters.next().unwrap();
+    let forget = |matter: &str| {
+        let words = ["space", "forget", "desk", matter];
+        psyche(home, &gateway).args(words).output().unwrap()
+    };
+    let forgot = forget(matter);
+    assert!(forgot.status.success(), "{forgot:?}");
+    let unknown = forget("nothing");
+    let why = String::from_utf8_lossy(&unknown.stderr).into_owned();
+    assert!(
+        !unknown.status.success() && why.contains("no such question"),
+        "{why}"
+    );
+}
+
+#[test]
 fn a_missing_engine_or_a_switch_that_names_nothing_stops_the_start() {
     let dir = tempfile::tempdir().unwrap();
     product(dir.path(), SPACES);

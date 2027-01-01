@@ -64,7 +64,8 @@ impl Screen {
             Until::Loaded => true,
             Until::Address(part) => raw.address.contains(part),
             Until::Text(words) => text(&raw.elements()).contains(words),
-            Until::NoText(words) => !text(&raw.elements()).contains(words),
+            // The words may still stand in a part that did not answer.
+            Until::NoText(words) => raw.unread.is_empty() && !text(&raw.elements()).contains(words),
         })
     }
 }

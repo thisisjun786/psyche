@@ -213,6 +213,20 @@ async fn a_picture_is_taken_out_of_the_outbox() {
 }
 
 #[tokio::test]
+async fn words_are_not_gone_while_a_part_does_not_answer() {
+    let (app, desktop) = script::open().await;
+    let screen = desktop.whole();
+    let gone = Until::NoText("Uploading".into());
+    app.form.lock().await.unread = vec!["Mail, which does not answer".into()];
+    let unsure = screen.wait(&gone, Duration::from_millis(500)).await;
+    assert_eq!(unsure, Err(Error::Late));
+    // What can be read still counts.
+    shows(&screen, "Nothing yet").await;
+    app.form.lock().await.unread.clear();
+    screen.wait(&gone, SOON).await.unwrap();
+}
+
+#[tokio::test]
 async fn an_app_of_another_version_is_refused() {
     let (_app, stream) = script::start(2);
     let (from, to) = split(stream);

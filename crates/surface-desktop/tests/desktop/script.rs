@@ -20,6 +20,8 @@ pub struct Form {
     pub acts: Vec<Value>,
     pub person: u64,
     pub picture: Option<PathBuf>,
+    /// Parts of the screen that do not answer.
+    pub unread: Vec<String>,
     /// Take the next act and never answer it.
     pub silent: bool,
 }
@@ -116,7 +118,7 @@ impl Form {
         let mut secret = field(6, "Password", &"•".repeat(self.secret.len()));
         secret["subrole"] = "AXSecureTextField".into();
         json!({
-            "title": "Order", "scrolled": 490, "view": {"width": 480.0, "height": 560.0},
+            "title": "Order", "scrolled": 490, "unread": self.unread, "view": {"width": 480.0, "height": 560.0},
             "dialog": self.dialog.then(|| json!({"kind": "sheet", "message": "Really cancel?"})),
             "picture": self.picture.as_ref().filter(|_| picture),
             "elements": [

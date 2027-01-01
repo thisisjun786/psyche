@@ -11,7 +11,7 @@ pub struct Raw {
     pub address: String,
     elements: Vec<RawElement>,
     scrolled: usize,
-    unread: Vec<String>,
+    pub unread: Vec<String>,
     view: Option<Size>,
     dialog: Option<Dialog>,
     pub picture: Option<String>,

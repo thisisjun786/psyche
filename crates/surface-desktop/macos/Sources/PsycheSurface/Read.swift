@@ -8,6 +8,10 @@ struct Walk {
         "AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXTitleUIElement", "AXPlaceholderValue",
         "AXValue", "AXEnabled", "AXFocused", "AXSelected", "AXExpanded", "AXSize", "AXChildren",
     ]
+    /// Without one of these, words or whole elements are missing.
+    private static let telling: Set = [
+        "AXRole", "AXTitle", "AXDescription", "AXTitleUIElement", "AXPlaceholderValue", "AXValue", "AXChildren",
+    ]
     private(set) var nodes: [Node] = []
     private(set) var elements: [RawElement] = []
     private(set) var scrolled = 0
@@ -26,7 +30,8 @@ struct Walk {
         while let (node, depth) = next.popLast() {
             guard seen.insert(node).inserted else { continue }
             do {
-                let values = try node.get(Self.asked)
+                let (values, late) = try node.read(Self.asked)
+                if !late.isDisjoint(with: Self.telling) { silent("a part of \(app)") }
                 guard let role = string(values["AXRole"]) else { continue }
                 let element = raw(role, depth, values)
                 // Columns show the cells of the rows once more.

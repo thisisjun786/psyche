@@ -99,6 +99,17 @@ import Testing
         #expect(!valid)
     }
 
+    @Test func aValueThatComesTooLateIsNotAMissingOne() throws {
+        func failed(_ error: AXError) throws -> CFTypeRef {
+            var error = error
+            return try #require(AXValueCreate(.axError, &error))
+        }
+        let values = [try failed(.cannotComplete), try failed(.attributeUnsupported), "Order" as CFString, kCFNull!]
+        let (found, late) = Node.sort(["AXChildren", "AXValue", "AXTitle", "AXURL"], values)
+        #expect(late == ["AXChildren"])
+        #expect(Array(found.keys) == ["AXTitle"])
+    }
+
     @Test func anAppThatDoesNotAnswerIsNamedOnce() {
         var walk = Walk()
         walk.silent("Mail")

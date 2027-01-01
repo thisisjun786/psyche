@@ -38,26 +38,42 @@ struct Node: Hashable {
 
     /// Several values in one question. A missing one is left out.
     func get(_ names: [String]) throws(Fail) -> [String: CFTypeRef] {
+        let (found, late) = try read(names)
+        guard late.isEmpty else { throw .late }
+        return found
+    }
+
+    /// The same, with the names of those that the app was too late to tell.
+    func read(_ names: [String]) throws(Fail) -> (found: [String: CFTypeRef], late: Set<String>) {
         var values: CFArray?
         switch AXUIElementCopyMultipleAttributeValues(ref, names as CFArray, [], &values) {
         case .success: break
         case .invalidUIElement: throw .gone
         case .cannotComplete: throw .late
         case .apiDisabled: throw notAllowed
-        default: return [:]
+        default: return ([:], [])
         }
+        return Self.sort(names, values as? [CFTypeRef] ?? [])
+    }
+
+    /// An error stands in the place of its value.
+    static func sort(_ names: [String], _ values: [CFTypeRef]) -> (found: [String: CFTypeRef], late: Set<String>) {
         var found: [String: CFTypeRef] = [:]
-        for (name, value) in zip(names, values as? [CFTypeRef] ?? []) {
+        var late: Set<String> = []
+        for (name, value) in zip(names, values) {
             let type = CFGetTypeID(value)
             if type == CFNullGetTypeID() { continue }
-            if type == AXValueGetTypeID(),
-                AXValueGetType(unsafeDowncast(value, to: AXValue.self)) == .axError
-            {
-                continue
+            if type == AXValueGetTypeID() {
+                let value = unsafeDowncast(value, to: AXValue.self)
+                if AXValueGetType(value) == .axError {
+                    var error = AXError.success
+                    if AXValueGetValue(value, .axError, &error), error == .cannotComplete { late.insert(name) }
+                    continue
+                }
             }
             found[name] = value
         }
-        return found
+        return (found, late)
     }
 
     func text(_ name: String) throws(Fail) -> String? { string(try get(name)) }

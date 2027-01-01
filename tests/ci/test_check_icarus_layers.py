@@ -99,6 +99,16 @@ def test_core_can_select_the_postgres_seat(workspace: Path) -> None:
     assert check_icarus_layers.check_repo(workspace) == []
 
 
+def test_the_ledger_meets_the_backend_parts_only_in_its_tests(workspace: Path) -> None:
+    crate(workspace / "crates/backend", "psys-backend")
+    dep = 'psys-backend = { path = "../backend" }'
+    crate(workspace / "crates/seat-pg", "psys-ledger-pg", "[dev-dependencies]\n" + dep)
+    assert check_icarus_layers.check_repo(workspace) == []
+    crate(workspace / "crates/seat-pg", "psys-ledger-pg", dep)
+    errors = check_icarus_layers.check_repo(workspace)
+    assert any("psys-ledger-pg -> psys-backend (normal)" in error for error in errors)
+
+
 @pytest.mark.parametrize("owner,peer", [
     ("runtime", "seat-pg"),
     ("model", "seat-pg"),

@@ -17,7 +17,7 @@ base16ct = { version = "1", features = ["alloc"] }
 hmac = "0.13"
 # The system's time zones, or the bundled ones on a server without them.
 jiff = { version = "1", default-features = false, features = ["std", "tz-fat", "tzdb-bundle-always", "tzdb-zoneinfo"] }
-psys-outlets.workspace = true
+psys-outlets = { workspace = true, features = ["rows"] }
 psys-permission.workspace = true
 psys-types.workspace = true
 serde = { version = "1", features = ["derive"] }

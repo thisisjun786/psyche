@@ -46,13 +46,11 @@ fn place(known: &[Known], dated: Option<i64>, sent: Option<i64>, now: i64) -> Pl
             _ => Place::At(now.max(latest.at)),
         };
     };
-    // Several changes can carry the same date.
-    if let Some(same) = known.iter().find(|k| k.at == at && k.same) {
-        return Place::Same(same.number);
-    }
-    match known.iter().rev().find(|k| k.at <= at) {
-        Some(before) if before.same => Place::Same(before.number),
-        _ => Place::At(at),
+    // Several changes can carry the same date. The same words at another date are a
+    // change of their own, since an edit between the two can still arrive.
+    match known.iter().find(|k| k.at == at && k.same) {
+        Some(same) => Place::Same(same.number),
+        None => Place::At(at),
     }
 }
 
@@ -486,7 +484,7 @@ mod tests {
             (&edited, Some(9), sent, Place::At(9)),
             // An old page that arrives late says nothing new if it has a date.
             (&back, Some(1), sent, Place::Same(1)),
-            (&back, Some(4), sent, Place::Same(1)),
+            (&back, Some(4), sent, Place::At(4)),
             (&back, None, sent, Place::At(50)),
             (&gone, None, sent, Place::At(50)),
             (&only_gone, None, sent, Place::At(1)),

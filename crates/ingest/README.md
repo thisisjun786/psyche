@@ -17,7 +17,8 @@ its own when it brings a heavy dependency or needs one operating system.
 ## What is kept
 
 - **Every version.** An edit or a deletion at the source adds a version. Earlier ones
-  stay readable, and a message that comes again unchanged adds nothing.
+  stay readable, and a message that comes again unchanged adds nothing. The same words
+  with a new `revised_ms` are an edit.
 - **Order of the source.** A dated edit that arrives late takes its place in the
   history and does not replace a newer state. An undated difference is the newest state.
 - **What was covered.** A page lists the parts of its span that nobody read, so an

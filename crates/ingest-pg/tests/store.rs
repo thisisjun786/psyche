@@ -277,6 +277,18 @@ async fn a_late_state_takes_its_place_and_does_not_replace_the_latest() {
         texts(&store, found[1].id).await,
         ["one", "two", "three", "three again"]
     );
+    // Edited and changed back, and the edit between the two comes last.
+    let events = vec![
+        dated("c", 10, "one"),
+        dated("c", 30, "one"),
+        dated("c", 20, "two"),
+        dated("c", 30, "one"),
+    ];
+    assert_eq!(keep(&store, events, 60).await, taken(3, 1, 0));
+    let found = page(&store, "inbox", 0, 100).await.messages;
+    let back = found.iter().find(|m| &*m.message == "c").unwrap();
+    assert_eq!(content(&back.latest.state).text, "one");
+    assert_eq!(texts(&store, back.id).await, ["one", "two", "one"]);
     lab.end().await;
 }
 

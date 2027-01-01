@@ -90,7 +90,6 @@ fn claim(n: u64, text: &str) -> Claim {
         held_utc_offset_min: None,
         learned_at: source.at,
         fiction: false,
-        always: false,
         evidence: vec![Quote {
             line: source.source,
             start: 0,

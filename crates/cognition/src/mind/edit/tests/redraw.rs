@@ -75,40 +75,18 @@ fn redraw_after(words: &str, withdraw: bool) -> (Fixture, Engine, Arc<MemoryView
 }
 
 #[test]
-fn opening_keeps_the_standing_request_while_comparison_is_offline() {
-    check_standing_request(true);
-}
-
-#[test]
-fn opening_ignores_the_retired_verdict_after_a_revision_without_withdrawal() {
-    check_standing_request(false);
-}
-
-fn check_standing_request(withdraw: bool) {
-    use psys_outlets::outlets::{Cx, OpeningIn};
-    let (f, engine, _, corrected) = redraw_after("Use metric units.", withdraw);
-    let Some(Todo::Ask(step, _)) = block(engine.next(&owner(), At(60))).unwrap() else {
-        panic!()
-    };
-    write(&*f.seat, &step.key.0, engine.give_up(&step));
-    let notes = block(engine.opening(
-        &OpeningIn {
-            owner: owner(),
-            session: "next".into(),
-        },
-        &Cx {
-            now: At(70),
-            utc_offset_min: None,
-            deadline: At(3000),
-            cancel: Cancel::default(),
-        },
-        32000,
-    ))
-    .unwrap();
-    assert_eq!(notes.len(), 1);
-    assert!(notes[0].text.contains("Use metric units."));
-    assert!(!notes[0].text.contains("I live in Oslo."));
-    assert!(notes[0].from.contains(&record(corrected)));
+fn an_opening_takes_no_side_while_a_redrawn_comparison_is_offline() {
+    for withdraw in [true, false] {
+        let (f, engine, _, corrected) = redraw_after("Use metric units.", withdraw);
+        let Some(Todo::Ask(step, _)) = block(engine.next(&owner(), At(60))).unwrap() else {
+            panic!()
+        };
+        write(&*f.seat, &step.key.0, engine.give_up(&step));
+        // The verdict that made the correction news has fallen or is retired.
+        assert!(opening::open_at(&engine, 16000, 70).is_empty());
+        let rows = f.list().claims;
+        assert!(rows.iter().any(|row| row.seq == corrected));
+    }
 }
 
 #[test]

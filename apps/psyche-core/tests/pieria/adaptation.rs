@@ -267,7 +267,7 @@ fn a_judge_reviews_a_repeated_correction_but_only_the_person_approves_it() {
         let root = tempfile::tempdir().unwrap();
         let writer = judging(move |_, _| json!({ "yes": yes }));
         let mut command = command_to(root.path(), &writer.base_url());
-        command.env("PSYCHE_ADAPTATION", "2").env(
+        command.env("PSYCHE_FEELINGS", "off").env(
             "PSYCHE_CALL_KINDS",
             r#"{"background":{"thinking":"medium"}}"#,
         );
@@ -395,7 +395,9 @@ fn forgetting_the_message_takes_its_correction_along() {
 #[test]
 fn without_the_switch_nothing_is_kept() {
     let desk = Desk::new();
-    let mut rpc = Rpc::open(command(desk.root.path(), &desk.writer), "books");
+    let mut command = command(desk.root.path(), &desk.writer);
+    command.env("PSYCHE_ADAPTATION", "off");
+    let mut rpc = Rpc::open(command, "books");
     let seq = rpc.say("The totals are hard to read.");
     for request in [
         json!({"type":"rules"}),
@@ -554,8 +556,8 @@ fn a_lasting_request_reaches_the_next_session_and_a_single_one_does_not() {
     assert!(!request.to_string().contains("French"));
 }
 
-/// Moirai keeps the standing request as evidence, and Pieria alone gives it to
-/// the model. With Pieria's corrections off, Moirai goes on showing it.
+/// Atropos keeps the standing request as evidence, and Lachesis alone gives it to
+/// the model. A withdrawn one comes back from neither.
 #[test]
 fn a_rule_that_both_engines_know_reaches_the_model_once() {
     const RULE: &str = "From now on, put commas in every total.";
@@ -574,9 +576,13 @@ fn a_rule_that_both_engines_know_reaches_the_model_once() {
             .filter(|l| l["text"] == RULE || l["text"] == EARLIER || l["text"] == TASTE);
         let claims: Vec<_> = known
             .map(|line| {
-                let always = line["text"] != TASTE;
+                let kind = if line["text"] == TASTE {
+                    "opinion"
+                } else {
+                    "fact"
+                };
                 json!({"line":line["line"],"text":line["text"],"holder":line["speaker"],
-                    "kind":if always { "fact" } else { "opinion" },"always":always})
+                    "kind":kind})
             })
             .collect();
         Reply::Raw(message(&json!({
@@ -592,7 +598,7 @@ fn a_rule_that_both_engines_know_reaches_the_model_once() {
             .env("PSYCHE_ADAPTATION", adaptation);
         Rpc::open(command, session)
     };
-    // Corrections were off, so only Moirai knows this request.
+    // Corrections were off, so only Atropos knows this request.
     let mut rpc = open("before", "off");
     rpc.say(EARLIER);
     rpc.close();
@@ -605,7 +611,7 @@ fn a_rule_that_both_engines_know_reaches_the_model_once() {
     let stored = || {
         let rows = std::fs::read_to_string(root.path().join("sessions/engines.json"));
         let rows = rows.unwrap_or_default();
-        rows.contains("always") && rows.contains(TASTE) && rows.contains(EARLIER)
+        rows.contains(TASTE) && rows.contains(EARLIER)
     };
     let end = Instant::now() + Duration::from_secs(20);
     while !stored() {
@@ -623,20 +629,24 @@ fn a_rule_that_both_engines_know_reaches_the_model_once() {
     let both = sent("third", "2", "Hello again.");
     assert_eq!(both.matches(RULE).count(), 1, "{both}");
     assert!(both.contains(&format!("): {RULE}")), "{both}");
-    assert_eq!(both.matches(EARLIER).count(), 1, "{both}");
+    // Memory never volunteers a request. It answers when it is asked about one.
+    assert!(!both.contains(EARLIER), "{both}");
     let alone = sent("fourth", "off", "Hello again.");
-    assert_eq!(alone.matches(RULE).count(), 1, "{alone}");
-    assert!(!alone.contains("A correction from the person"), "{alone}");
+    assert!(!alone.contains(RULE), "{alone}");
+    let asked = sent("asked", "2", "Did I want you to answer in one paragraph?");
+    assert!(asked.contains(EARLIER), "{asked}");
     // Tastes and the conversation around them are recalled as before.
     let taste = sent("fifth", "2", "Which cafes do I love?");
     assert!(taste.contains(TASTE), "{taste}");
-    // Moirai never brings back what the person withdrew.
+    // Atropos never brings back what the person withdrew.
     let mut rpc = open("sixth", "2");
     let rules = rpc.ask(json!({"type":"rules"}));
     decide(&mut rpc, &rules["rules"][0], "withdraw", None);
     rpc.close();
     let after = sent("seventh", "2", "Hello again.");
-    assert!(!after.contains(RULE) && after.contains(EARLIER), "{after}");
+    assert!(!after.contains(RULE), "{after}");
+    let after = sent("eighth", "2", "Do I want commas in every total?");
+    assert!(!after.contains(RULE), "{after}");
 }
 
 /// Larnax records the switch, Pieria learns from the answer to it after the
@@ -677,7 +687,7 @@ fn a_wrong_kind_of_work_is_noticed_after_the_turn_and_noted_beside_later_message
     let open = || {
         let mut command = command_to(root.path(), &writer.base_url());
         command
-            .env("PSYCHE_ADAPTATION", "2")
+            .env("PSYCHE_FEELINGS", "off")
             .env("PSYCHE_PRESET", "companion");
         Rpc::open(command, "desk")
     };

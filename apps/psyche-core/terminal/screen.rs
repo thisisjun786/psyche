@@ -1879,15 +1879,15 @@ mod tests {
             tell(
                 &mut screen,
                 json!({"type":"debug","id":90,
-                    "advisory":format!("Moirai has failed {n} times in a row (model busy).")}),
+                    "advisory":format!("Atropos has failed {n} times in a row (model busy).")}),
             );
         }
         let wide = shown(&mut screen, 160, 40);
-        assert_eq!(wide.matches("Moirai has failed").count(), 2, "{wide}");
+        assert_eq!(wide.matches("Atropos has failed").count(), 2, "{wide}");
         assert!(wide.contains("failed 2 times") && wide.contains("failed 4 times"));
         tell(&mut screen, json!({"type":"debug","id":91}));
         let well = shown(&mut screen, 160, 40);
-        assert_eq!(well.matches("Moirai has failed").count(), 1, "{well}");
+        assert_eq!(well.matches("Atropos has failed").count(), 1, "{well}");
     }
 
     #[test]
@@ -2091,7 +2091,7 @@ mod tests {
             "running",
             "3 done, 1 pending",
             "form, 12.3k in, 340 out",
-            "Pieria   active \u{b7} 2 rules",
+            "Lachesis active \u{b7} 2 rules",
             "corrections  1 to approve",
             "check-ins    open",
             "last  Use commas",
@@ -2101,12 +2101,12 @@ mod tests {
         for name in ["Icarus", "Larnax", "RIYA", "Clotho", "Cradle"] {
             assert!(!wide.contains(name));
         }
-        assert!(shown(&mut screen, 90, 28).contains("Moirai   \u{25cf} running \u{b7} 3 done"));
+        assert!(shown(&mut screen, 90, 28).contains("Atropos  \u{25cf} running \u{b7} 3 done"));
         let short = shown(&mut screen, 90, 8);
-        assert!(short.contains("Working with 2 agents") && !short.contains("Moirai"));
+        assert!(short.contains("Working with 2 agents") && !short.contains("Atropos"));
         enter(&mut screen, "/debug off");
-        assert!(!shown(&mut screen, 160, 40).contains("Moirai"));
-        assert!(!shown(&mut screen, 90, 28).contains("Moirai"));
+        assert!(!shown(&mut screen, 160, 40).contains("Atropos"));
+        assert!(!shown(&mut screen, 90, 28).contains("Atropos"));
         // A core that cannot answer is asked again later, without a message.
         screen.session.now += std::time::Duration::from_secs(3);
         let look = screen.session.upkeep(true).unwrap();

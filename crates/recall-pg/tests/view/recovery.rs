@@ -139,7 +139,9 @@ impl Fixture {
             made_from: vec![source("letter")],
             body: Json(
                 serde_json::to_string(&Claim {
-                    always: true,
+                    kind: Kind::Reading,
+                    holder: owner.agent().into(),
+                    about: vec![owner.person().into()],
                     ..fact("Depot", "letter")
                 })
                 .unwrap(),

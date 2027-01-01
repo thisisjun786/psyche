@@ -62,7 +62,6 @@ fn location(city: &str) -> Claim {
         held_utc_offset_min: None,
         learned_at: Moment(0),
         fiction: false,
-        always: false,
         evidence: vec![],
         derived_from: vec![],
         replaces: None,

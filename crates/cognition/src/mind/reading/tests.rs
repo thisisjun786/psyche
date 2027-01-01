@@ -29,7 +29,6 @@ fn row(seq: u64, kind: Kind, text: &str) -> Kept {
             held_utc_offset_min: None,
             fiction: false,
             relation: None,
-            always: false,
             evidence: vec![Quote {
                 line: Ref {
                     id: format!("line{seq}"),
@@ -201,7 +200,7 @@ fn without_reading_the_misunderstanding_stands() {
             why: Why::Reread
         })
     );
-    assert!(!c.always && c.relation.is_none() && c.evidence.is_empty());
+    assert!(c.relation.is_none() && c.evidence.is_empty());
     assert_eq!(
         c.rests_on(),
         [record(1), record(2), record(3)]
@@ -291,7 +290,7 @@ fn untrusted_siblings_cannot_promote_replace_or_launder_evidence() {
     for (field, value) in [
         ("kind", json!("fact")),
         ("holder", json!("B")),
-        ("always", json!(true)),
+        ("personal", json!(true)),
         ("sources", json!([3, 999])),
         ("sources", json!([1])),
         ("sources", json!([3, 2])),

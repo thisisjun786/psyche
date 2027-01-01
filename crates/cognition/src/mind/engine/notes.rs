@@ -3,7 +3,7 @@
 //! the snapshot on replay, withdrawal or compaction.
 mod opening;
 mod personal;
-pub use personal::Personal;
+pub use personal::{Personal, Recurring};
 mod request;
 #[cfg(test)]
 mod tests;
@@ -42,8 +42,6 @@ pub struct PathCounts {
     pub embed_failed: usize,
     /// Notes served without vectors because the model changed or was unknown.
     pub embedding_mismatch: usize,
-    /// Standing requests left out for lack of space across completed openings.
-    pub opening_omitted: usize,
 }
 
 type Visible = HashMap<(Owner, String), Arc<Vec<Quote>>>;
@@ -101,28 +99,17 @@ impl Engine {
         self
     }
 
-    /// Select whole opening entries, always claims first. The character
-    /// budget includes serialized provenance ranges and cannot raise the cap.
+    /// Select whole opening entries: impressions of the person, then what
+    /// changed since the last conversation. The character budget includes
+    /// serialized provenance ranges and cannot raise the cap.
     pub async fn opening(
         &self,
         input: &OpeningIn,
         cx: &Cx,
         max_chars: usize,
     ) -> Result<Vec<Note>, PlugError> {
-        self.opening_at(input, cx, max_chars, moment(cx.now)).await
-    }
-
-    /// Select memories at a historical instant, including before 1970.
-    /// The host clock in `cx` still controls the time budget.
-    pub async fn opening_at(
-        &self,
-        input: &OpeningIn,
-        cx: &Cx,
-        max_chars: usize,
-        as_of: Moment,
-    ) -> Result<Vec<Note>, PlugError> {
         self.notes(
-            Request::Opening(input, as_of),
+            Request::Opening(input),
             cx,
             max_chars.min(Self::OPENING_CHARS).min(self.recall_chars),
             vec![],
@@ -144,7 +131,7 @@ impl Engine {
             return self.notes(input, cx, limit, vec![], &[]).await;
         };
         let (owner, session, words) = match input {
-            Request::Opening(i, _) => (&i.owner, &i.session, None),
+            Request::Opening(i) => (&i.owner, &i.session, None),
             Request::Heard(i) => (&i.owner, &i.session, Some(i.words.as_str())),
         };
         let Some(mut delivery) = facts
@@ -184,7 +171,7 @@ impl Engine {
             return Ok(vec![]);
         }
         let (owner, session, limit) = match input {
-            Request::Opening(i, _) => (&i.owner, &i.session, Opening::LIMIT_MS),
+            Request::Opening(i) => (&i.owner, &i.session, Opening::LIMIT_MS),
             Request::Heard(i) => (&i.owner, &i.session, Heard::LIMIT_MS),
         };
         let limit = Duration::from_millis(limit.min(cx.deadline.0.saturating_sub(cx.now.0)));
@@ -243,13 +230,12 @@ impl Engine {
                 .pairs_at(owner, mark)
                 .await
                 .map_err(|e| PlugError(e.0))?;
-            let mut omitted = 0;
             let mut contested = None;
             let mut ranks = vec![];
             let habits = self.usage.as_ref().map(|ledger| ledger.habits(owner));
             let result = async {
                 let answer = match input {
-                    Request::Opening(_, now) => {
+                    Request::Opening(_) => {
                         let ledger = self.ledger(owner).await.map_err(|e| PlugError(e.0))?;
                         if ledger.withdrawal != mark.withdrawal {
                             self.remember(owner, ledger);
@@ -286,23 +272,17 @@ impl Engine {
                             .filter(|r| r.proposal.kind == super::kind::CLAIM)
                             .map(|r| r.seq)
                             .collect();
-                        // Filter inherited restrictions before standing requests
-                        // can participate in comparisons or consume the budget.
-                        let scoped = self.workspace.as_ref().map(|s| s.view(self.view.clone()));
-                        let view = match &scoped {
-                            Some(view) => view.as_ref(),
-                            None => self.view.as_ref(),
-                        };
-                        let mut rows = view
+                        // Filter before anything can take part in a comparison
+                        // or consume the budget.
+                        let mut rows = self
+                            .offered(self.view.clone())
                             .recallable_at(owner, &ids, None)
                             .await
                             .map_err(|e| PlugError(e.0))?;
-                        // A comparison waiting elsewhere is not a dispute here.
+                        // A comparison with a statement left out is no dispute here.
                         let mut pairs = pairs.clone();
-                        if scoped.is_some() {
-                            let ids: HashSet<_> = rows.iter().map(|r| r.seq).collect();
-                            pairs.0.retain(|(a, b)| ids.contains(a) && ids.contains(b));
-                        }
+                        let ids: HashSet<_> = rows.iter().map(|r| r.seq).collect();
+                        pairs.0.retain(|(a, b)| ids.contains(a) && ids.contains(b));
                         // Both user edits and background comparisons can
                         // supersede an observation underlying an interpretation.
                         let replaced = rows
@@ -316,33 +296,13 @@ impl Engine {
                             .collect();
                         let invalid = crate::mind::edit::dependents(prefix, replaced);
                         rows.retain(|r| !invalid.contains(&record(r.seq)));
-                        // Keep the person's standing request even while its redrawn
-                        // predecessor awaits comparison.
                         pairs.mark(&mut rows);
-                        for &(earlier, later) in &pairs.0 {
-                            if rows.iter().any(|r| {
-                                r.seq == later
-                                    && r.claim.always
-                                    && (r.claim.held.to.is_some_and(|end| end <= now)
-                                        || r.claim.held.from.is_some_and(|start| start > now))
-                            }) {
-                                continue;
-                            }
-                            rows.retain(|r| r.seq != earlier);
-                        }
-                        // Last, so that a request still retires what it replaced.
-                        if let Some(keeps) = &self.host_rules {
-                            rows.retain(|r| {
-                                !r.claim.always
-                                    || !r.claim.evidence.iter().any(|q| keeps(&(&q.line).into()))
-                            });
-                        }
+                        let earlier: HashSet<_> = pairs.0.iter().map(|(a, _)| *a).collect();
+                        rows.retain(|r| !earlier.contains(&r.seq));
                         // An impression nobody used for long waits for a question.
                         if let Some(habits) = &habits {
                             rows.retain(|r| {
-                                r.claim.always
-                                    || r.claim.kind != Kind::Reading
-                                    || !habits.archived.contains(&r.seq)
+                                r.claim.kind != Kind::Reading || !habits.archived.contains(&r.seq)
                             });
                         }
                         let candidates = opening::candidates(
@@ -350,16 +310,14 @@ impl Engine {
                             last,
                             &rows,
                             prefix,
-                            now,
                         )?;
                         let words = self
                             .words(owner, &runs, &opening::cited(&candidates))
                             .await
                             .map_err(|e| PlugError(e.0))?;
-                        let selection = opening::select(candidates, &words, visible, chars, now)?;
+                        let selection = opening::select(candidates, &words, visible, chars)?;
                         self.remember(owner, ledger);
-                        omitted = selection.omitted;
-                        selection.note
+                        selection
                     }
                     Request::Heard(i) => {
                         let mut query = Query::new(owner, &i.words, moment(cx.now));
@@ -386,10 +344,7 @@ impl Engine {
                         let view = self
                             .combined(pairs.clone(), invalid)
                             .map_err(|e| PlugError(e.0))?;
-                        let view: Arc<dyn View> = match &self.workspace {
-                            Some(scope) => scope.view(view),
-                            None => view,
-                        };
+                        let view = self.offered(view);
                         self.sessions
                             .recall(view.as_ref(), query, by, &mut contested, &mut ranks)
                             .await?
@@ -420,14 +375,6 @@ impl Engine {
             .await;
             match result {
                 Ok(Some(notes)) => {
-                    if omitted > 0 {
-                        let mut counts = self
-                            .sessions
-                            .counts
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner);
-                        counts.opening_omitted = counts.opening_omitted.saturating_add(omitted);
-                    }
                     if let Some(pair) = contested.filter(|_| !notes.is_empty()) {
                         self.notice(owner, pair);
                     }
@@ -516,7 +463,8 @@ impl Engine {
         deadline: Instant,
     ) -> Result<bool, PlugError> {
         let retired = self.retired(owner).map_err(|e| PlugError(e.0))?;
-        if note.from.iter().any(|source| retired.contains(source)) {
+        // The person can withdraw a rule while its words are being selected.
+        if note.from.iter().any(|source| retired.contains(source)) || self.withdrew(&note.from) {
             return Ok(true);
         }
         let current = self.view.mark(owner).await.map_err(|e| PlugError(e.0))?;
@@ -625,7 +573,7 @@ impl Engine {
 
 #[derive(Clone, Copy)]
 enum Request<'a> {
-    Opening(&'a OpeningIn, Moment),
+    Opening(&'a OpeningIn),
     Heard(&'a HeardIn),
 }
 
@@ -639,11 +587,7 @@ impl Plug<Opening> for Engine {
         input: &'a OpeningIn,
         cx: &'a Cx,
     ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
-        Box::pin(self.live_notes(
-            Request::Opening(input, moment(cx.now)),
-            cx,
-            Self::OPENING_CHARS,
-        ))
+        Box::pin(self.live_notes(Request::Opening(input), cx, Self::OPENING_CHARS))
     }
 }
 
@@ -665,7 +609,7 @@ impl Plug<Shortening> for Engine {
                 owner: input.owner.clone(),
                 session: input.session.clone(),
             };
-            let request = Request::Opening(&input, moment(cx.now));
+            let request = Request::Opening(&input);
             self.live_notes(request, cx, crate::moirai::KEPT_CHARS)
                 .await
         })

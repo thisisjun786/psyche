@@ -113,7 +113,6 @@ async fn drive(pg: bool) {
             held_utc_offset_min: None,
             learned_at: Moment(1),
             fiction: false,
-            always: false,
             evidence: ids
                 .iter()
                 .map(|line| Quote {

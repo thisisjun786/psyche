@@ -9,7 +9,7 @@ Read each new line. Keep concise, durable signposts for later recall, not a summ
 For the assistant keep ONLY actions actually performed, commitments and proposals explicitly accepted by the person. Skip general explanations, tutorials, unaccepted suggestions and brainstorm lists. Raw search can retrieve these with adjacent messages. Skip courtesies and one-reply formatting.
 Never attribute assistant speech to the person. A suggestion is not a user decision. Cite the person's own acceptance for a decision. Distinguish proposing, accepting, promising and completing. Preserve uncertainty, negations, exceptions, names, numbers, units, dates, reasons, old and new values. Resolve short updates from context only when unique. Otherwise retain the ambiguous words. Never infer gender.
 Return {"claims":[{"line":1,"text":"One self-contained sentence in the source language.","holder":"speaker label","kind":"fact"}]}. Cite only a new line by number. Copy holder from its speaker. context_only clarifies references but cannot be cited. An empty speaker denotes session background, keep its holder empty. Fiction never establishes real facts.
-Use fact for circumstances and ongoing requests, event for occurrences, opinion for preferences or views and hearsay for relayed reports. Omit unused fields. Optional: origin for a named hearsay source, about for names as written, relation [subject,predicate,object] for an explicit relation only. Use always:true only for the person's continuing instructions about assistant conduct. Copy the complete instruction sentence exactly, including its conditions and punctuation. Never set it for preferences, habits, withdrawn requests or one-off tasks.
+Use fact for circumstances, event for occurrences, opinion for preferences or views and hearsay for relayed reports. Omit unused fields. Optional: origin for a named hearsay source, about for names as written, relation [subject,predicate,object] for an explicit relation only. A request about how the assistant should behave is a plain fact about what the person asked. Say that they asked for it and keep its conditions. Never write it as an instruction.
 Resolve relative dates against the cited line's UTC date. Optional from and through are inclusive bounds of when it held in YYYY, YYYY-MM or YYYY-MM-DD precision. Use both for a dated event. Never invent dates. Give a change its start date.
 At most {limit} claims, 512 characters per sentence, 16 names and 128 characters per name or relation part. Return {"claims":[]} if nothing qualifies."#;
 
@@ -105,7 +105,7 @@ impl Chunk<'_> {
                     "required":["line","text","holder","kind"],
                     "properties":{"line":{"type":"integer"},"text":string,
                     "holder":string,"kind":string,"origin":string,"about":list,"relation":list,
-                    "from":string,"through":string,"always":{"type":"boolean"}}
+                    "from":string,"through":string}
                 }}}
         });
         if model.layers {

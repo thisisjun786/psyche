@@ -2,7 +2,7 @@
 //! The live driver owns the writer. Only its public feed and visible history reach the pipe.
 use crate::guides::Snapshot;
 use crate::live::switch::{Switch, Via};
-use crate::pieria::questions;
+use crate::pieria::{persona::Behaving, questions};
 use crate::program::{Connection, Failure};
 use crate::protocol::{self, Event, Outcome, Request, Role, Tally, VisibleMessage, WorkMode};
 use crate::session::Input;
@@ -65,6 +65,7 @@ pub struct Bridge {
     journal: Journal,
     pump: JoinHandle<()>,
     adaptation: Option<Arc<psys_behavior::habits::Habits>>,
+    behaving: Option<Arc<Behaving>>,
     contacts: Option<Arc<crate::pieria::contacts::Contacts>>,
     questions: Option<Arc<questions::Questions>>,
     off: crate::pieria::Off,
@@ -95,6 +96,7 @@ pub(crate) struct Opened {
     /// The state of a withdrawal that an earlier process began.
     pub removal: Option<String>,
     pub adaptation: Option<Arc<psys_behavior::habits::Habits>>,
+    pub behaving: Option<Arc<Behaving>>,
     pub contacts: Option<Arc<crate::pieria::contacts::Contacts>>,
     pub questions: Option<Arc<questions::Questions>>,
     pub off: crate::pieria::Off,
@@ -581,6 +583,7 @@ impl Bridge {
             notice,
             removal,
             adaptation,
+            behaving,
             contacts,
             questions,
             off,
@@ -656,7 +659,7 @@ impl Bridge {
             }
         };
         if first {
-            rt.block_on(hear(adaptation.as_ref(), &journal));
+            rt.block_on(hear(behaving.as_deref(), &journal));
         }
         let mut projection = Projection::new(journal.clone());
         let mut spent = Tally::default();
@@ -706,7 +709,7 @@ impl Bridge {
         let cancel = background.cancel.clone();
         let stop_at_end = first && !background.wait;
         let health = live.health();
-        let learner = adaptation.clone();
+        let learner = behaving.clone();
         let tally = Arc::new(Mutex::new(spent));
         let (spent, turns) = (tally.clone(), watch.turns.clone());
         let feed = events.clone();
@@ -789,6 +792,7 @@ impl Bridge {
             journal,
             pump,
             adaptation,
+            behaving,
             contacts,
             questions,
             off,
@@ -1130,8 +1134,8 @@ impl Bridge {
     }
 
     fn learn(&self) {
-        if let Some(rules) = &self.adaptation {
-            learn(rules, &self.background.cancel);
+        if let Some(behaving) = &self.behaving {
+            learn(behaving, &self.background.cancel);
         }
     }
 
@@ -1180,6 +1184,14 @@ impl Bridge {
         // Cancel waiting check-ins before the message goes anywhere.
         let mut closed = None;
         if let Some(room) = &self.contacts {
+            // The review of the last turn may still be about to book the very
+            // promise that these words call off.
+            if let Some(behaving) = &self.behaving
+                && psys_behavior::promise::cancels(&text).is_some()
+                && let Err(cause) = behaving.keep_word().await
+            {
+                eprintln!("psyche: cannot book what the last answer promised ({cause})");
+            }
             let result = match room.room.heard(&text).await {
                 Ok(true) => room.view(id).await.map(Some),
                 Ok(false) => Ok(None),
@@ -1220,7 +1232,7 @@ impl Bridge {
         });
         events.extend(closed);
         // The message itself steers this answer. The record steers later ones.
-        if hear(self.adaptation.as_ref(), &self.journal).await
+        if hear(self.behaving.as_deref(), &self.journal).await
             && let Some(rules) = &self.adaptation
         {
             if let Ok(list) = rules.list().await {
@@ -1235,11 +1247,11 @@ impl Bridge {
 
 /// Learn from the corrections in the background. No turn waits for it, and
 /// what it finds is used from the next message on.
-fn learn(rules: &Arc<psys_behavior::habits::Habits>, cancel: &psys_types::Cancel) {
+fn learn(rules: &Arc<Behaving>, cancel: &psys_types::Cancel) {
     let (rules, cancel) = (rules.clone(), cancel.clone());
     tokio::spawn(async move {
         if let Err(cause) = rules.after_turn(&cancel).await {
-            eprintln!("psyche: cannot review the corrections ({cause})");
+            eprintln!("psyche: cannot review the last turn ({cause})");
         }
     });
 }
@@ -1256,8 +1268,8 @@ fn listed(id: u64, list: psys_behavior::habits::Listing) -> Event {
 
 /// Keep a lasting correction from the latest message. The message is already
 /// accepted, so a failure here is reported and costs only the record.
-async fn hear(adaptation: Option<&Arc<psys_behavior::habits::Habits>>, journal: &Journal) -> bool {
-    let Some(rules) = adaptation else {
+async fn hear(behaving: Option<&Behaving>, journal: &Journal) -> bool {
+    let Some(rules) = behaving else {
         return false;
     };
     let key = &journal.key;
@@ -1277,7 +1289,7 @@ async fn hear(adaptation: Option<&Arc<psys_behavior::habits::Habits>>, journal: 
         return false;
     };
     let source = psys_kit::evidence::source(key, item, &entries.origins);
-    match rules.hear(source, text).await {
+    match rules.engine.heard(&source, text).await {
         Ok(kept) => kept,
         Err(cause) => {
             eprintln!("psyche: a correction in the message was not kept ({cause})");

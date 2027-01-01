@@ -24,7 +24,6 @@ fn say(seq: u64, text: &str) -> Kept {
             held_utc_offset_min: None,
             learned_at: Moment(1),
             fiction: false,
-            always: false,
             evidence: vec![Quote {
                 line: Ref {
                     id: format!("line-{seq}"),

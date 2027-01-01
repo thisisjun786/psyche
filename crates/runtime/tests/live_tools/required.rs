@@ -226,10 +226,10 @@ async fn conversation(
 #[tokio::test]
 async fn missing_memory_and_broken_active_world_block_text_and_outward_actions_until_repair() {
     // The last one is a product's own engine. The runtime has never heard of it.
-    for (name, module) in [
-        ("moirai.heard", "Moirai"),
-        ("cradle.heard", "Cradle"),
-        ("acme.heard", "Acme"),
+    for (name, module, shown) in [
+        ("moirai.heard", "Moirai", "Atropos"),
+        ("cradle.heard", "Cradle", "Clotho"),
+        ("acme.heard", "Acme", "Acme"),
     ] {
         let plug = Some((name, module));
         let dir = tempfile::tempdir().unwrap();
@@ -242,8 +242,6 @@ async fn missing_memory_and_broken_active_world_block_text_and_outward_actions_u
                 .iter()
                 .any(|e| matches!(e, EventKind::Text(_) | EventKind::Ended { .. }))
         );
-        // The journal keeps the name it always had. People read the current one.
-        let shown = if module == "Cradle" { "Clotho" } else { module };
         assert!(matches!(seen.last(), Some(EventKind::Failure(cause)) if cause.contains(shown)));
         let journal = fs::read_to_string(&path).unwrap();
         assert!(!journal.contains("private error details"));

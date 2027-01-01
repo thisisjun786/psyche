@@ -6,12 +6,15 @@
 //! The host names the workspace of an original line. Nothing is copied and no
 //! second store exists, so withdrawing a line removes it from both layers.
 //! An unknown origin and an unlabeled statement stay hidden elsewhere.
+//!
+//! The same filter leaves out messages that hold a rule the person withdrew,
+//! in every workspace, with everything drawn from them.
 use super::{
     claim::{Kind, Layer, Moment, Quote, Ref, RevisionState, Span, Standing, Verdict, Why},
     ports::{Batch, Edition, Hit, Item, Kept, Mark, PeerRows, Said, Scope, View},
     recall::{Interval, sequence},
 };
-use psys_outlets::{BoxFuture, Owner, commit::Unsure};
+use psys_outlets::{BoxFuture, Owner, commit::Unsure, outlets::SourceRef, past::Of};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     io,
@@ -114,18 +117,19 @@ impl WorkspaceScope {
 
     /// Limit one recall to this workspace and the personal layer.
     pub(crate) fn view(&self, base: Arc<dyn View>) -> Arc<Scoped> {
-        Arc::new(Scoped {
-            base,
-            scope: self.clone(),
-            seen: Mutex::default(),
-        })
+        Scoped::new(base, Some(self.clone()), None)
     }
 }
+
+/// Whether this message holds a rule that the person withdrew.
+pub(crate) type Withdrawn = dyn Fn(&SourceRef) -> bool + Send + Sync;
 
 /// Answers are stable while the view serves one recall.
 #[derive(Default)]
 struct Seen {
     lines: HashMap<String, bool>,
+    /// Lines of withdrawn rules, which no layer makes readable.
+    withdrawn: HashSet<String>,
     /// The evidence of each readable claim or verdict, or nothing for a
     /// hidden one.
     claims: HashMap<u64, Option<Vec<Quote>>>,
@@ -136,7 +140,9 @@ struct Seen {
 
 pub(crate) struct Scoped {
     base: Arc<dyn View>,
-    scope: WorkspaceScope,
+    /// `None` reads every workspace.
+    scope: Option<WorkspaceScope>,
+    withdrawn: Option<Arc<Withdrawn>>,
     seen: Mutex<Seen>,
 }
 
@@ -151,6 +157,23 @@ struct Successor {
 type Reply<'a, T> = BoxFuture<'a, Result<T, Unsure>>;
 
 impl Scoped {
+    pub(crate) fn new(
+        base: Arc<dyn View>,
+        scope: Option<WorkspaceScope>,
+        withdrawn: Option<Arc<Withdrawn>>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            base,
+            scope,
+            withdrawn,
+            seen: Mutex::default(),
+        })
+    }
+
+    fn withdrew(&self, line: &SourceRef) -> bool {
+        self.withdrawn.as_ref().is_some_and(|rule| rule(line))
+    }
+
     fn seen(&self) -> MutexGuard<'_, Seen> {
         self.seen.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -161,14 +184,22 @@ impl Scoped {
         lines: impl IntoIterator<Item = &Ref>,
     ) -> Result<(), Unsure> {
         let unknown: BTreeSet<_> = {
-            let seen = self.seen();
-            lines
-                .into_iter()
-                .filter(|line| !seen.lines.contains_key(&line.id))
-                .map(|line| line.id.clone())
-                .collect()
+            let mut seen = self.seen();
+            let mut unknown = BTreeSet::new();
+            for line in lines {
+                if self.withdrew(&line.into()) {
+                    seen.withdrawn.insert(line.id.clone());
+                    seen.lines.insert(line.id.clone(), false);
+                } else if !seen.lines.contains_key(&line.id) {
+                    unknown.insert(line.id.clone());
+                }
+            }
+            unknown
         };
-        let local = self.scope.local(owner, unknown.clone()).await?;
+        let local = match &self.scope {
+            Some(scope) => scope.local(owner, unknown.clone()).await?,
+            None => unknown.iter().cloned().collect(),
+        };
         let mut seen = self.seen();
         for line in unknown {
             let here = local.contains(&line);
@@ -178,9 +209,10 @@ impl Scoped {
     }
 
     /// The claims this workspace may read. A direct statement needs all of
-    /// its lines here or the personal layer. Anything made from other claims
-    /// needs every one of them, however it is labeled. A page also names the
-    /// verdicts it reports, and those need both of their claims.
+    /// its lines here or the personal layer, and none that holds a withdrawn
+    /// rule. Anything made from other claims needs every one of them, however
+    /// it is labeled. A page also names the verdicts it reports, and those
+    /// need both of their claims.
     pub(crate) async fn admit(
         &self,
         owner: &Owner,
@@ -248,8 +280,11 @@ impl Scoped {
             let here = |quote: &Quote| seen.lines.get(&quote.line.id) == Some(&true);
             let direct = claim.derived_from.is_empty();
             let allowed = if direct {
-                claim.layer == Layer::Personal
-                    || !claim.evidence.is_empty() && claim.evidence.iter().all(here)
+                let gone = |quote: &Quote| seen.withdrawn.contains(&quote.line.id);
+                !claim.evidence.iter().any(gone)
+                    && (self.scope.is_none()
+                        || claim.layer == Layer::Personal
+                        || !claim.evidence.is_empty() && claim.evidence.iter().all(here))
             } else {
                 let parents: Option<Vec<_>> = claim
                     .derived_from
@@ -263,7 +298,7 @@ impl Scoped {
             };
             seen.claims
                 .insert(id, allowed.then(|| claim.evidence.clone()));
-            if direct && claim.layer == Layer::Personal {
+            if allowed && direct && claim.layer == Layer::Personal {
                 for quote in &claim.evidence {
                     let excerpt = (quote.clone(), claim.text.clone());
                     let known = seen.excerpts.entry(quote.line.clone()).or_default();
@@ -647,7 +682,8 @@ impl View for Scoped {
         })
     }
     /// Lines from elsewhere appear only as the literal words of a personal
-    /// statement already read through this view, and without neighbors.
+    /// statement already read through this view, and without neighbors. A
+    /// copy of a withdrawn rule is the same words under another identity.
     fn lines<'a>(&'a self, o: &'a Owner, q: &'a [Ref], around: usize) -> Reply<'a, Vec<Said>> {
         Box::pin(async move {
             self.locate(o, q).await?;
@@ -662,11 +698,16 @@ impl View for Scoped {
             } else {
                 self.base.lines(o, &here, around).await?
             };
+            let copied = |line: &Said| match &line.of {
+                Some(Of::Copy(source) | Of::Relay(source)) => self.withdrew(source),
+                None => false,
+            };
             self.locate(o, found.iter().map(|line| &line.source))
                 .await?;
             let excerpts: HashMap<_, _> = {
                 let seen = self.seen();
-                found.retain(|line| seen.lines.get(&line.source.id) == Some(&true));
+                found
+                    .retain(|line| seen.lines.get(&line.source.id) == Some(&true) && !copied(line));
                 away.iter()
                     .filter_map(|line| Some((line, seen.excerpts.get(line)?.clone())))
                     .collect()
@@ -676,6 +717,9 @@ impl View for Scoped {
                 return Ok(found);
             }
             for line in self.base.lines(o, &away, 0).await? {
+                if copied(&line) {
+                    continue;
+                }
                 let quotes: Vec<_> = excerpts
                     .get(&line.source)
                     .into_iter()

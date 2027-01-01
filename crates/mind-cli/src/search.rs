@@ -34,7 +34,6 @@ fn status(s: &Status) -> &'static str {
 async fn opening(
     seat: &Arc<Seat>,
     engine: &Engine,
-    now: Moment,
     limit: usize,
 ) -> Result<(Vec<Note>, String, Vec<Quote>)> {
     let input = OpeningIn {
@@ -54,7 +53,7 @@ async fn opening(
     // character interval, but only the serialized token count decides fit.
     for _ in 0..(2 + Engine::OPENING_CHARS.ilog2()) {
         let notes = engine
-            .opening_at(&input, &cx, chars, now)
+            .opening(&input, &cx, chars)
             .await
             .map_err(|_| anyhow!("opening failed"))?;
         let size = notes.iter().map(|n| n.text.chars().count()).sum::<usize>();
@@ -71,7 +70,7 @@ async fn opening(
             break;
         }
         // Opening publishes the ranges it returns. A discarded trial must
-        // not hide standing requests from the next selection.
+        // not hide entries from the next selection.
         engine.restore(&input.owner, &input.session, &[]);
         chars = low.midpoint(high);
     }
@@ -156,7 +155,7 @@ async fn memories(
     let encoder = tiktoken_rs::o200k_base_singleton();
     let recall_start = Instant::now();
     let engine = seat.engine(view, String::new());
-    let (notes, first, mut given) = opening(seat, &engine, query.now, limit).await?;
+    let (notes, first, mut given) = opening(seat, &engine, limit).await?;
     let view = engine
         .recall_view(&seat.owner)
         .await
@@ -332,7 +331,6 @@ async fn search_shows_the_same_pending_pair_as_heard() -> Result<()> {
             held_utc_offset_min: None,
             learned_at: Moment(1),
             fiction: false,
-            always: false,
             evidence: vec![Quote {
                 line: crate::ledger::reference(id.into()),
                 start: 0,

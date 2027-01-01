@@ -216,7 +216,7 @@ async fn only_active_resident_agents_receive_village_notes() {
             let names: Vec<_> = saved.iter().map(|(name, _)| name).collect();
             let failed = failures(root, "first");
             assert_eq!(saved.len(), 2, "saved {names:?}, failed plugs {failed:?}");
-            assert_eq!(saved[0].0, "cradle.today");
+            assert_eq!(saved[0].0, "cradle.heard");
             assert!(saved[0].1.text.contains("Waters the roses."));
             assert_eq!(saved[1].0, "cradle.heard");
             assert!(saved[1].1.text.contains("Dropped: Map the garden."));
@@ -349,6 +349,31 @@ async fn reopening_preserves_bytes_and_another_session_knows_what_was_told() {
     let ((hour, rest), (first_hour, first_rest)) = (opened_at(today), opened_at(first_today));
     assert_eq!((name, rest), (first_name, first_rest));
     assert!(hour >= first_hour, "{hour} is before {first_hour}");
+}
+
+#[tokio::test]
+async fn the_village_waits_for_a_casual_message_and_returns_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("cradle.json"), morning(root).await.to_string()).unwrap();
+    let say = |words: &str| {
+        let gateway = Gateway::new(vec![answer()]);
+        finish(
+            run(root, &gateway, "first").args(["--engines", "cradle"]),
+            words,
+        );
+        gateway.requests()[0]["input"].to_string()
+    };
+    let working = say("Fix the bug in parser.rs");
+    assert!(!working.contains("Waters the roses."), "{working}");
+    assert!(notes(root, "first").is_empty());
+    let casual = say("How was your morning?");
+    assert!(casual.contains("Waters the roses."), "{casual}");
+    assert!(casual.contains("Dropped: Map the garden."), "{casual}");
+    let told = notes(root, "first");
+    assert_eq!(told.len(), 2);
+    say("That sounds nice.");
+    assert_eq!(notes(root, "first"), told, "told twice");
 }
 
 /// The hour a village note was given at, and the note without it.

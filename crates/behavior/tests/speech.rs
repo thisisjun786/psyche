@@ -323,3 +323,27 @@ fn lasting_corrections() {
         assert!(!correction(text), "{text}");
     }
 }
+
+#[test]
+fn a_call_or_the_name_of_a_thing_is_no_form_of_address() {
+    use psys_behavior::speech::address;
+    for words in [
+        "Call me next week.",
+        "Call me early tomorrow",
+        "Call me this Friday",
+        "이 함수를 헬퍼라고 불러줘",
+        "이건 헬퍼라고 불러줘",
+        "그 변수는 total이라고 불러줘",
+    ] {
+        assert_eq!(address(words), None, "{words}");
+    }
+    for (words, name) in [
+        ("Call me Jo", "Jo"),
+        ("나를 준이라고 불러줘", "준"),
+        ("앞으로는 준이라고 불러줘", "준"),
+        ("준이라고 불러줘", "준"),
+    ] {
+        let found = address(words).and_then(|found| found.name);
+        assert_eq!(found.as_deref(), Some(name), "{words}");
+    }
+}

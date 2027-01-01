@@ -12,7 +12,7 @@ use psys_outlets::{
     outlets::{Seen, SourceRef},
 };
 
-const ALWAYS: [&str; 2] = ["Use metric units.", "Keep replies short."];
+const SHORT: [&str; 2] = ["Prefers metric units.", "Likes short replies."];
 
 #[test]
 fn only_fitting_opening_notes_suppress_heard_ranges() -> Result<()> {
@@ -42,9 +42,8 @@ fn only_fitting_opening_notes_suppress_heard_ranges() -> Result<()> {
 
 async fn fixture(
     readings: usize,
-    always: &[&str],
+    short: &[&str],
     lines: usize,
-    until: Option<Moment>,
 ) -> Result<(tempfile::TempDir, Arc<Seat>, Arc<dyn View>)> {
     let dir = tempfile::tempdir()?;
     let mut ledger = Ledger::open(dir.path(), "notes")?;
@@ -61,7 +60,7 @@ async fn fixture(
             &format!("{} {i}", "봄날의 산책 ".repeat(12)),
         );
     }
-    for (i, text) in always.iter().enumerate() {
+    for (i, text) in short.iter().enumerate() {
         add(format!("a{i}"), text);
     }
     for i in 0..lines {
@@ -84,31 +83,26 @@ async fn fixture(
     let view = Arc::new(MemoryView::default());
     view.apply(&owner, &batch).await.unwrap();
     let seat = Arc::new(Seat::new(ledger)?);
-    if readings + always.len() > 0 {
+    if readings + short.len() > 0 {
         let mut proposals = Vec::new();
-        for (i, (line, _)) in batch.said.iter().take(readings + always.len()).enumerate() {
-            let standing = i >= readings;
+        for (line, _) in batch.said.iter().take(readings + short.len()) {
             let claim = Claim {
                 confidence: None,
                 visibility: Default::default(),
                 layer: Default::default(),
                 revision_state: None,
-                kind: if standing { Kind::Fact } else { Kind::Reading },
+                kind: Kind::Reading,
                 holder: owner.agent().into(),
                 origin: None,
                 text: line.text.clone(),
                 relation: None,
                 about: vec![owner.person().into()],
-                held: Span {
-                    from: None,
-                    to: until,
-                },
+                held: Span::default(),
                 said_at: None,
                 utc_offset_min: None,
                 held_utc_offset_min: None,
                 learned_at: line.at,
                 fiction: false,
-                always: standing,
                 evidence: vec![Quote {
                     line: line.source.clone(),
                     start: 0,
@@ -162,14 +156,12 @@ async fn search(seat: &Arc<Seat>, view: &Arc<dyn View>, limit: usize) -> Result<
 }
 
 #[tokio::test]
-async fn oversized_opening_keeps_standing_requests_before_readings() -> Result<()> {
-    let (_dir, seat, view) = fixture(10, &ALWAYS, 5, None).await?;
+async fn an_oversized_opening_keeps_whole_entries_and_leaves_room_for_matches() -> Result<()> {
+    let (_dir, seat, view) = fixture(10, &SHORT, 5).await?;
     let out = search(&seat, &view, 1024).await?;
     let note: Value = serde_json::from_str(out["opening"].as_str().unwrap())?;
     let entries = note["memory_data"].as_array().unwrap();
-    assert_eq!(entries[0]["text"], ALWAYS[0]);
-    assert_eq!(entries[1]["text"], ALWAYS[1]);
-    assert!(entries.len() < 12);
+    assert!(!entries.is_empty() && entries.len() < 12);
     assert_eq!(
         entries.len(),
         note["moirai_ranges"].as_array().unwrap().len()
@@ -180,7 +172,7 @@ async fn oversized_opening_keeps_standing_requests_before_readings() -> Result<(
 
 #[tokio::test]
 async fn fitting_opening_is_byte_identical() -> Result<()> {
-    let (_dir, seat, view) = fixture(0, &ALWAYS, 2, None).await?;
+    let (_dir, seat, view) = fixture(0, &SHORT, 2).await?;
     let engine = seat.engine(view.clone(), String::new());
     let input = OpeningIn {
         owner: seat.owner.clone(),
@@ -207,7 +199,7 @@ async fn fitting_opening_is_byte_identical() -> Result<()> {
 
 #[tokio::test]
 async fn empty_opening_leaves_the_entire_budget_for_matches() -> Result<()> {
-    let (_dir, seat, view) = fixture(0, &[], 100, None).await?;
+    let (_dir, seat, view) = fixture(0, &[], 100).await?;
     for limit in [4096, 12_288, 32_768] {
         let out = search(&seat, &view, limit).await?;
         assert_eq!(out["opening"], "");
@@ -215,20 +207,6 @@ async fn empty_opening_leaves_the_entire_budget_for_matches() -> Result<()> {
         let spent = usize::try_from(out["heard_tokens"].as_u64().unwrap())?;
         // A complete matching row, including JSON framing, costs about 420 tokens.
         assert!(limit - spent < 450, "{spent} of {limit} tokens");
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn pre_epoch_opening_uses_the_recall_instant() -> Result<()> {
-    let (_dir, seat, view) = fixture(0, &ALWAYS, 0, Some(Moment(0))).await?;
-    for (at, expected) in [(-1, true), (0, false)] {
-        let query = recall::Query::new(&seat.owner, "metric", Moment(at));
-        let out = memories(&seat, view.clone(), query, 4096).await?;
-        assert_eq!(
-            out["opening"].as_str().unwrap().contains(ALWAYS[0]),
-            expected
-        );
     }
     Ok(())
 }

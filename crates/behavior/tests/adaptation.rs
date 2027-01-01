@@ -71,7 +71,6 @@ fn only_distinct_direct_cases_and_original_identities_count() {
         });
     }
     let core = Core {
-        decisions: &[(rule, Status::Approved)],
         repetitions: 1,
         ..snapshot(&records)
     };
@@ -224,8 +223,9 @@ fn restored_summaries_cannot_revive_blocked_rules_or_missing_revisions() {
             ..core
         };
         let result = resumed.evaluate(next, rule);
+        // The approval is an original of its own and outlives a forgotten one.
         assert_eq!(result.basis, [&source("a")]);
-        assert!(!result.apply && !result.propose);
+        assert!(result.apply && !result.propose);
         let denied = Core {
             decisions: &[],
             ..core
@@ -271,11 +271,13 @@ fn only_a_method_can_reach_another_explicitly_approved_audience() {
         let evaluation = core.evaluate(case, original);
         assert_eq!(evaluation.apply, kind == Kind::Method);
         assert!(!evaluation.propose);
-        let denied = Core {
-            original_case: &|_, src| (src.id == "a").then_some("first"),
-            ..core
-        };
-        assert!(!denied.evaluate(case, original).apply);
+        for decisions in [
+            &[(original, Status::Approved)][..],
+            &[(target, Status::Approved)][..],
+        ] {
+            let denied = Core { decisions, ..core };
+            assert!(!denied.evaluate(case, original).apply);
+        }
     }
 }
 
@@ -310,11 +312,7 @@ fn rejected_or_changed_latest_revision_never_falls_back_to_an_older_correction()
             let result = pending.evaluate(here, rule);
             assert_eq!(result.basis, [&source("b")]);
             assert!(!result.apply && !result.propose);
-            let approved = Core {
-                decisions: &[(rule, Status::Approved)],
-                ..pending
-            };
-            assert!(!approved.evaluate(later, rule).apply);
+            assert!(!pending.evaluate(later, rule).apply);
             records.reverse();
         }
     }

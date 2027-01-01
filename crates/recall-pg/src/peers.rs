@@ -27,11 +27,13 @@ impl PgView {
         let mut client = self.pool.get().await.map_err(unsure)?;
         let tx = client.transaction().await.map_err(unsure)?;
         scope(&tx, &owner, observer).await?;
+        // Rows of retired kinds can remain from an earlier version.
         let rows = tx
             .query(
                 "SELECT seq,to_jsonb(p) - ARRAY['owner','seq','sources']
                  FROM psyche_atropos.peer_entries p
-                 WHERE owner=$1 AND observer=$2 AND target=$3 ORDER BY seq",
+                 WHERE owner=$1 AND observer=$2 AND target=$3 AND target<>observer
+                       AND kind IN ('trait','taste') ORDER BY seq",
                 &[&owner, &observer, &target],
             )
             .await

@@ -36,10 +36,19 @@ impl Case<'_> {
 pub enum Kind {
     /// How a kind of work is done. The only kind that can reach others.
     Method,
+    /// How the agent speaks to the person, in every project.
+    Tone,
     Greeting,
     Personal,
     Promise,
     Ambiguous,
+}
+
+impl Kind {
+    /// Whether it shapes only how the agent speaks, never its work.
+    pub fn speaks(self) -> bool {
+        matches!(self, Self::Tone | Self::Greeting)
+    }
 }
 
 /// Approval covers this exact change, kind, owner, audience and task class.
@@ -131,7 +140,6 @@ impl<'a> Core<'a> {
         }
 
         // Crossing audiences requires independent approval for both scopes.
-        // Revalidate the originals for the destination even after approval.
         if !local && !(approved && target_approved) {
             return Evaluation::default();
         }
@@ -157,7 +165,9 @@ impl<'a> Core<'a> {
         }
         let repeated = self.repeated(cases.len());
         Evaluation {
-            apply: (local && (lasting || cases.contains_key(case.id))) || (repeated && approved),
+            // An approved rule is an original of its own. It outlives the
+            // corrections that prompted it.
+            apply: approved || (local && (lasting || cases.contains_key(case.id))),
             propose: repeated && !approved,
             basis: cases.into_values().map(|(_, source)| source).collect(),
         }

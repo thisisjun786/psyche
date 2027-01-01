@@ -220,7 +220,6 @@ impl Draft<'_> {
             held_utc_offset_min: None,
             learned_at: now,
             fiction: self.fiction,
-            always: false,
             evidence: vec![],
             derived_from,
             replaces: self.previous.map(|p| Replaces {

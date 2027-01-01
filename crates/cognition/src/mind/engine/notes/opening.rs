@@ -6,73 +6,7 @@ use crate::mind::{
 };
 use psys_outlets::commit::Record;
 use serde_json::json;
-use std::{
-    cmp::Reverse,
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
-};
-
-fn reported(row: &Kept) -> Moment {
-    row.claim.said_at.unwrap_or(row.claim.learned_at)
-}
-
-// Collapse connected retellings, not just adjacent pairs. Never report a
-// second copy when the first was already delivered in this session.
-fn requests(rows: &[Kept], now: Moment, holder: &str) -> BTreeSet<u64> {
-    let live: BTreeMap<_, _> = rows
-        .iter()
-        .filter(|r| {
-            r.claim.always
-                && r.claim.visible_to(holder)
-                && r.claim.held.to.is_none_or(|end| now < end)
-                && r.replaced_by.is_none()
-                && !r.claim.fiction
-                && !r.claim.text.trim().is_empty()
-        })
-        .map(|r| (r.seq, r))
-        .collect();
-    let priority = |row: &Kept| {
-        (
-            row.claim.held.from.is_none_or(|start| start <= now),
-            reported(row),
-            row.seq,
-        )
-    };
-    let mut selected = BTreeSet::new();
-    let mut seen = BTreeSet::new();
-    for &row in live.values() {
-        if !seen.insert(row.seq) {
-            continue;
-        }
-        let mut newest = row;
-        let mut stack = vec![row];
-        while let Some(peer) = stack.pop() {
-            if priority(peer) > priority(newest) {
-                newest = peer;
-            }
-            for id in &peer.repeats {
-                if let Some(&next) = live.get(id)
-                    && seen.insert(*id)
-                {
-                    stack.push(next);
-                }
-            }
-        }
-        if !newest
-            .undecided
-            .iter()
-            .filter_map(|id| live.get(id))
-            .any(|other| priority(other) > priority(newest))
-        {
-            selected.insert(newest.seq);
-        }
-    }
-    selected
-}
-
-pub(super) struct Selection {
-    pub note: Option<(Note, Vec<Quote>)>,
-    pub omitted: usize,
-}
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// A claim that an opening may show, in the order of showing.
 pub(super) struct Candidate<'a> {
@@ -87,7 +21,6 @@ pub(super) fn candidates<'a>(
     last: Option<Moment>,
     rows: &'a [Kept],
     ledger: &'a [Record],
-    now: Moment,
 ) -> Result<Vec<Candidate<'a>>, PlugError> {
     let mut changes = BTreeMap::<Ref, Vec<_>>::new();
     let mut claims = BTreeMap::new();
@@ -110,7 +43,6 @@ pub(super) fn candidates<'a>(
             _ => {}
         }
     }
-    let standing = requests(rows, now, agent);
     let mut candidates = Vec::new();
     for row in rows {
         let c = &row.claim;
@@ -125,25 +57,16 @@ pub(super) fn candidates<'a>(
                 || edges.iter().any(|(_, _, learned_at)| *learned_at > cut)
         });
         if row.replaced_by.is_some()
-            || (c.always && !standing.contains(&row.seq))
             || c.fiction
             || c.text.trim().is_empty()
             || !c.visible_to(agent)
-            || !(c.always || (reading && c.about.iter().any(|name| name == person)) || changed)
+            || !((reading && c.about.iter().any(|name| name == person)) || changed)
         {
             continue;
         }
         candidates.push(Candidate { row, source, edges });
     }
-    candidates.sort_by_key(|Candidate { row, .. }| {
-        (
-            !row.claim.always,
-            row.claim.always && row.claim.held.from.is_some_and(|start| now < start),
-            Reverse(row.claim.always.then(|| reported(row))),
-            row.claim.kind != Kind::Reading,
-            row.seq,
-        )
-    });
+    candidates.sort_by_key(|c| (c.row.claim.kind != Kind::Reading, c.row.seq));
     Ok(candidates)
 }
 
@@ -164,14 +87,11 @@ pub(super) fn select(
     lines: &HashMap<Ref, String>,
     given: &[Quote],
     chars: usize,
-    now: Moment,
-) -> Result<Selection, PlugError> {
+) -> Result<Option<(Note, Vec<Quote>)>, PlugError> {
     let mut entries = Vec::new();
     let mut from = Vec::new();
     let mut indices = BTreeMap::new();
     let mut ranges = Vec::new();
-    let mut wording = HashSet::new();
-    let mut missing = Vec::new();
     let mut left = chars.saturating_sub(r#"{"memory_data":[],"moirai_ranges":[]}"#.len());
     for Candidate { row, source, edges } in candidates {
         let c = &row.claim;
@@ -192,18 +112,6 @@ pub(super) fn select(
                 start: 0,
                 end,
             });
-        if c.always
-            && !wording.insert((
-                &c.holder,
-                &c.text,
-                c.held.from,
-                c.held.to,
-                &c.origin,
-                c.kind,
-            ))
-        {
-            continue;
-        }
         if given.contains(&range) {
             continue;
         }
@@ -212,34 +120,8 @@ pub(super) fn select(
             .as_ref()
             .map(|r| r.why)
             .or_else(|| edges.first().map(|(_, why, _)| *why));
-        let mut value = if c.always {
-            let mut value = json!({"who":c.holder,"text":c.text});
-            if c.kind != Kind::Fact {
-                value["kind"] = json!(c.kind);
-            }
-            if let Some(origin) = &c.origin {
-                value["origin"] = json!(origin);
-            }
-            if let Some(change) = change {
-                value["change"] = json!(change);
-            }
-            if let Some(start) = c.held.from {
-                value["held"]["from"] = json!(start);
-                if now < start {
-                    value["future"] = json!(true);
-                }
-            }
-            if let Some(end) = c.held.to {
-                value["held"]["to"] = json!(end);
-            }
-            if !row.undecided.is_empty() {
-                value["disputed"] = json!(true);
-            }
-            value
-        } else {
-            json!({"kind":c.kind,"who":c.holder,"origin":c.origin,"text":c.text,
-                "held":c.held,"said":c.said_at,"change":change,"disputed":!row.undecided.is_empty()})
-        };
+        let mut value = json!({"kind":c.kind,"who":c.holder,"origin":c.origin,"text":c.text,
+            "held":c.held,"said":c.said_at,"change":change,"disputed":!row.undecided.is_empty()});
         if let Some(offset) = c.utc_offset_min
             && (c.held != Default::default() || !value["said"].is_null())
         {
@@ -266,18 +148,10 @@ pub(super) fn select(
         let cost = value.to_string().chars().count()
             + json!([index, range.start, range.end]).to_string().len()
             + 2 * usize::from(!entries.is_empty());
-        let notice = if !c.always && !missing.is_empty() {
-            notice_size(missing.len()).min(left)
-        } else {
-            0
-        };
-        let Some(remaining) = left.checked_sub(cost + notice) else {
-            if c.always {
-                missing.push(record(row.seq));
-            }
+        let Some(remaining) = left.checked_sub(cost) else {
             continue;
         };
-        left = remaining + notice;
+        left = remaining;
         entries.push(value);
         ranges.push(range);
         for source in sources {
@@ -285,32 +159,13 @@ pub(super) fn select(
             from.push(source);
         }
     }
-    let omitted = missing.len();
-    let mut body = json!({"memory_data":entries,"moirai_ranges":[]});
-    if !missing.is_empty() && notice_size(missing.len()) <= left {
-        body["more_requests"] = json!(missing.len());
-        if from.is_empty() {
-            // A notice has sources, but delivers no words.
-            from = missing;
-        }
-    }
     if from.is_empty() {
-        return Ok(Selection {
-            note: None,
-            omitted,
-        });
+        return Ok(None);
     }
     let note = Note {
-        text: body.to_string(),
+        text: json!({"memory_data":entries,"moirai_ranges":[]}).to_string(),
         from,
         seen: Seen::ModelOnly,
     };
-    Ok(Selection {
-        note: Some((request::encode(note, &ranges)?, ranges)),
-        omitted,
-    })
-}
-
-fn notice_size(count: usize) -> usize {
-    r#","more_requests":"#.len() + count.to_string().len()
+    Ok(Some((request::encode(note, &ranges)?, ranges)))
 }

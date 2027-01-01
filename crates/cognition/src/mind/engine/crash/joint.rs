@@ -36,7 +36,6 @@ fn joint_proposals() {
             held_utc_offset_min: None,
             learned_at: Moment(5),
             fiction: false,
-            always: false,
             evidence: lines
                 .iter()
                 .map(|&(id, words)| Quote {

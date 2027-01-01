@@ -156,7 +156,7 @@ fn statement(line: &Value) -> Option<Value> {
     };
     Some(
         json!({"line":line["line"],"text":text,"holder":line["speaker"],
-        "kind":kind,"about":about,"always":text.starts_with("Always")}),
+        "kind":kind,"about":about}),
     )
 }
 
@@ -390,6 +390,13 @@ fn late_handoffs_of_a_long_backlog_hide_no_use() {
     let usage = row.usage;
     let counts = [usage.exposures, usage.confirmed, usage.handoffs];
     assert_eq!(counts, [RUNS; 3]);
+}
+
+#[test]
+fn only_a_claim_stored_as_a_standing_request_is_kept_for_good() {
+    assert!(standing(r#"{"text":"Use metric units.","always":true}"#));
+    assert!(!standing(r#"{"text":"Use metric units.","always":false}"#));
+    assert!(!standing(r#"{"text":"They always run."}"#));
 }
 
 async fn claims(seat: &dyn CoreSeat) -> Vec<Claim> {

@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-mod answer;
 use super::*;
 use crate::mind::{
     claim::{Confidence, Moment, Ref},
     edit::{Correction, Edits},
-    engine::peer::{Audience, Dreamer, Experience, Facet, Target},
+    engine::{
+        peer::{Audience, Dreamer, Experience, Facet},
+        record,
+    },
     recall::MemoryView,
 };
 use psys_outlets::{
     BoxFuture, Cancel, Json,
-    commit::{Refusal, Step},
+    commit::{Proposal, Refusal, Step, StepKey},
     outlets::SourceRef,
     past::{By, Line, Of, Past, Stretch, What},
     run::Private,
@@ -69,7 +71,6 @@ impl Case {
         let seat = Arc::new(Seat::open(&dir.0));
         block(seat.start(NAME)).unwrap();
         let mut policy = Dreamer::new(owner(), NOW);
-        policy.feelings = true;
         let past = Journal(
             [
                 "I like tea for its scent.",
@@ -82,13 +83,12 @@ impl Case {
             .enumerate()
             .map(|(i, text)| {
                 let talk = stretch(i, text);
-                policy.sessions.insert(talk.session.clone(), true);
+                policy.sessions.insert(talk.session.clone());
                 policy.experiences.insert(
                     Ref::from(&talk.lines[0].source),
                     Experience {
                         id: i as u64,
                         reason: 0..text.len(),
-                        target: Target::Person,
                     },
                 );
                 talk
@@ -287,7 +287,7 @@ fn copies_relays_repeated_experiences_and_visits_cannot_create_a_pattern() {
     case.policy.experiences.values_mut().last().unwrap().id = 0;
     let engine = case.open();
     case.draw(&engine);
-    case.deduce(&engine, "feeling");
+    case.deduce(&engine, "taste");
     assert!(block(engine.next(&owner(), NOW)).unwrap().is_none());
     assert!(case.entries(&engine).is_empty());
     for event in case.policy.experiences.values_mut() {
@@ -327,7 +327,7 @@ fn direct_correction_fences_a_late_induction() {
     let engine = case.open();
     case.draw(&engine);
     for _ in 0..2 {
-        case.deduce(&engine, "feeling");
+        case.deduce(&engine, "taste");
     }
     let (step, run) = case.ask(&engine);
     let Claimed::Yours(lease) = block(case.seat.claim(step.clone(), NOW, HOLD, 3)).unwrap() else {
@@ -339,7 +339,7 @@ fn direct_correction_fences_a_late_induction() {
             &[Asked {
                 run: &run,
                 answer: &Json(
-                    json!({"patterns":[{"text":"Happy","confidence":"high"}]}).to_string(),
+                    json!({"patterns":[{"text":"Enjoys tea.","confidence":"high"}]}).to_string(),
                 ),
             }],
         )
@@ -407,45 +407,21 @@ fn correcting_one_of_three_reasons_does_not_resurrect_an_old_taste() {
 }
 
 #[test]
-fn observation_switch_limits_receipts_and_a_session_loss_keeps_unrelated_cards() {
+fn a_session_that_loses_its_permission_takes_only_its_own_cards() {
     let mut case = Case::new(4);
-    for event in case.policy.experiences.values_mut().take(2) {
-        event.target = Target::Observer;
-    }
-    case.policy
-        .sessions
-        .values_mut()
-        .for_each(|allow| *allow = false);
     let engine = case.open();
     case.draw(&engine);
-    for _ in 0..2 {
-        case.deduce(&engine, "feeling");
+    for topic in ["tea", "tea", "cake", "cake"] {
+        case.settle(
+            &engine,
+            "moirai_deduce",
+            json!({"observations":[{"kind":"taste","topic":topic,"text":"Likes it."}]}),
+        );
     }
-    case.induce(&engine, "Feels welcome.");
-    assert!(block(engine.next(&owner(), NOW)).unwrap().is_none());
-    let cards = block(engine.peer_cards(&owner(), Audience::Answer, Moment(1000)))
-        .unwrap()
-        .unwrap();
-    assert_eq!(cards.observer.entries.len(), 1);
-    assert!(cards.person.entries.is_empty());
-    assert_eq!(
-        snapshot(&case.seat)
-            .done
-            .iter()
-            .filter(|(_, k)| k.0.starts_with("deduce/"))
-            .count(),
-        2
-    );
-    case.policy
-        .sessions
-        .values_mut()
-        .for_each(|allow| *allow = true);
-    let engine = case.open();
-    for _ in 0..2 {
-        case.deduce(&engine, "relationship");
+    for text in ["Enjoys cake.", "Enjoys tea."] {
+        case.induce(&engine, text);
     }
-    case.induce(&engine, "Shares interests.");
-    assert_eq!(case.entries(&engine).len(), 1);
+    assert_eq!(case.entries(&engine).len(), 2);
     case.policy.sessions.remove("chat-2");
     let cards = block(
         case.open()
@@ -453,8 +429,8 @@ fn observation_switch_limits_receipts_and_a_session_loss_keeps_unrelated_cards()
     )
     .unwrap()
     .unwrap();
-    assert_eq!(cards.observer.entries[0].1.text, "Feels welcome.");
-    assert!(cards.person.entries.is_empty());
+    let left: Vec<_> = cards.person.entries.iter().map(|(_, e)| &*e.text).collect();
+    assert_eq!(left, ["Enjoys tea."]);
     assert!(!cards.sessions.contains(&"chat-2".to_owned()));
 }
 
@@ -464,19 +440,22 @@ fn independent_observers_can_disagree_about_the_same_words() {
     let first = case.open();
     case.draw(&first);
     for _ in 0..2 {
-        case.deduce(&first, "feeling");
+        case.deduce(&first, "taste");
     }
-    case.induce(&first, "Feels calm.");
+    case.induce(&first, "Drinks it to calm down.");
     case.policy.owner = Owner::new("app", "Nia", "second").unwrap();
     let second = case.open();
     case.draw(&second);
     for _ in 0..2 {
-        case.deduce(&second, "feeling");
+        case.deduce(&second, "taste");
     }
-    case.induce(&second, "Feels excited.");
-    assert_eq!(case.entries(&second)[0].1.text, "Feels excited.");
+    case.induce(&second, "Drinks it to wake up.");
+    assert_eq!(case.entries(&second)[0].1.text, "Drinks it to wake up.");
     case.policy.owner = owner();
-    assert_eq!(case.entries(&case.open())[0].1.text, "Feels calm.");
+    assert_eq!(
+        case.entries(&case.open())[0].1.text,
+        "Drinks it to calm down."
+    );
 }
 
 #[test]
@@ -515,7 +494,7 @@ fn an_empty_reassessment_retires_the_prior_pattern_only_from_that_time() {
         case.deduce(&engine, "taste");
     }
     case.induce(&engine, "Enjoys tea.");
-    case.policy.sessions.insert("chat-2".into(), true);
+    case.policy.sessions.insert("chat-2".into());
     case.policy.now = At(1010);
     let engine = case.open();
     case.deduce(&engine, "taste");
@@ -558,7 +537,6 @@ fn a_changed_reason_reopens_only_its_own_deduction() {
 
 #[test]
 fn repeat_chains_are_one_experience_even_with_different_wording() {
-    use super::super::record;
     use crate::mind::claim::{Standing, Verdict};
     let mut case = Case::new(4);
     // The middle two claims are unavailable as direct witnesses.
@@ -583,7 +561,7 @@ fn repeat_chains_are_one_experience_even_with_different_wording() {
         let Claimed::Yours(lease) = block(case.seat.claim(step, NOW, HOLD, 3)).unwrap() else {
             panic!()
         };
-        let proposal = psys_outlets::commit::Proposal {
+        let proposal = Proposal {
             kind: kind::VERDICT.into(),
             at: NOW,
             body: Json(json!(verdict).to_string()),
@@ -610,13 +588,12 @@ fn an_authorized_correction_and_a_new_experience_can_reverse_a_taste() {
     let revision = case.entries(&engine)[0].0;
     let mut add = |id: usize, text: &str| {
         let talk = stretch(id, text);
-        case.policy.sessions.insert(talk.session.clone(), true);
+        case.policy.sessions.insert(talk.session.clone());
         case.policy.experiences.insert(
             Ref::from(&talk.lines[0].source),
             Experience {
                 id: id as u64,
                 reason: 0..text.len(),
-                target: Target::Person,
             },
         );
         case.past.0.push(talk);
@@ -680,7 +657,7 @@ fn citing_two_experiences_together_does_not_make_them_repeats() {
     let Claimed::Yours(lease) = block(case.seat.claim(step, NOW, HOLD, 3)).unwrap() else {
         panic!()
     };
-    let proposal = psys_outlets::commit::Proposal {
+    let proposal = Proposal {
         kind: kind::CLAIM.into(),
         at: NOW,
         body: Json(json!(joint).to_string()),
@@ -695,4 +672,314 @@ fn citing_two_experiences_together_does_not_make_them_repeats() {
     }
     case.induce(&engine, "Enjoys tea.");
     assert_eq!(case.entries(&engine)[0].1.evidence.len(), 2);
+}
+
+#[test]
+fn a_correction_or_a_withdrawal_drops_the_card() {
+    for correct in [true, false] {
+        let mut case = Case::new(2);
+        let engine = case.open();
+        case.draw(&engine);
+        for _ in 0..2 {
+            case.deduce(&engine, "taste");
+        }
+        case.induce(&engine, "Enjoys tea.");
+        let seen = case.entries(&engine)[0].0;
+        if correct {
+            let correction = stretch(9, "I was joking.");
+            case.past.0.push(correction.clone());
+            block(Edits(case.seat.clone()).correct(
+                &owner(),
+                &case.past,
+                Correction {
+                    seq: 1,
+                    seen,
+                    stretch: &correction.source,
+                    held: None,
+                    now: At(1001),
+                },
+            ))
+            .unwrap();
+        } else {
+            case.seat.withdraw("line-1");
+        }
+        assert!(case.entries(&engine).is_empty());
+        assert!(case.entries(&case.open()).is_empty());
+    }
+}
+
+#[test]
+fn only_a_trait_or_a_taste_can_be_asked_for_or_saved() {
+    let case = Case::new(1);
+    let engine = case.open();
+    case.draw(&engine);
+    let (step, run) = case.ask(&engine);
+    let schema: serde_json::Value = serde_json::from_str(&run.shape.schema.0).unwrap();
+    assert_eq!(
+        schema["properties"]["observations"]["items"]["properties"]["kind"]["enum"],
+        json!(["trait", "taste"])
+    );
+    for kind in ["feeling", "relationship"] {
+        let answer = json!({"observations":[{"kind":kind,"topic":"tea","text":"Close."}]});
+        let answer = Json(answer.to_string());
+        let asked = Asked {
+            run: &run,
+            answer: &answer,
+        };
+        assert!(engine.read(&step, &[asked]).is_err());
+    }
+}
+
+/// Write what an earlier version left on the receipt stream.
+fn earlier(case: &Case, key: &str, kind: &str, body: serde_json::Value, basis: Vec<SourceRef>) {
+    let step = Step {
+        owner: owner(),
+        engine: NAME.into(),
+        seen: None,
+        key: StepKey(key.into()),
+        basis: basis.clone(),
+    };
+    let Claimed::Yours(lease) = block(case.seat.claim(step, NOW, HOLD, 3)).unwrap() else {
+        panic!()
+    };
+    let row = Proposal {
+        at: NOW,
+        kind: kind.into(),
+        body: Json(body.to_string()),
+        made_from: basis,
+    };
+    assert!(matches!(
+        block(case.seat.commit(lease, vec![row])).unwrap(),
+        Committed::Written(_)
+    ));
+}
+
+#[test]
+fn moods_closeness_and_self_views_of_an_earlier_version_are_passed_over() {
+    let case = Case::new(2);
+    let engine = case.open();
+    case.draw(&engine);
+    let claims: Vec<_> = snapshot(&case.seat)
+        .rows
+        .into_iter()
+        .filter(|r| r.proposal.kind == kind::CLAIM)
+        .map(|r| r.seq)
+        .collect();
+    for (target, facet) in [
+        ("Nia", "feeling"),
+        ("Nia", "relationship"),
+        ("agent", "trait"),
+        ("agent", "feeling"),
+    ] {
+        let supports: Vec<_> = claims
+            .iter()
+            .enumerate()
+            .map(|(i, claim)| {
+                let line = source(format!("line-{i}"));
+                let mut support = json!({"claim":claim,"deduction":0,"line":Ref::from(&line),
+                    "session":format!("chat-{i}"),"reason":"I like tea","experience":i});
+                let mut basis = vec![record(*claim), line];
+                basis.sort();
+                earlier(
+                    &case,
+                    &format!("deduce/1/{target}/{facet}/{i}/0"),
+                    kind::DEDUCTION,
+                    json!({"target":target,"support":support,
+                        "observation":{"kind":facet,"topic":"tea","text":"Warm."}}),
+                    basis.clone(),
+                );
+                let seq = snapshot(&case.seat).rows.last().unwrap().seq;
+                support["deduction"] = json!(seq);
+                basis.push(record(seq));
+                (support, basis)
+            })
+            .collect();
+        let (supports, basis): (Vec<_>, Vec<_>) = supports.into_iter().unzip();
+        let mut basis = basis.concat();
+        basis.sort();
+        earlier(
+            &case,
+            &format!("induce/1/{target}/{facet}/0"),
+            kind::PEER,
+            json!({"observer":"agent","target":target,"kind":facet,"topic":"tea",
+                "text":"Feels close.","confidence":"high","learned_at":1000,"evidence":supports}),
+            basis,
+        );
+    }
+    // Nothing old stops replay, dreaming or a card, in a clean process too.
+    let engine = case.open();
+    assert!(case.entries(&engine).is_empty());
+    for _ in 0..2 {
+        case.deduce(&engine, "taste");
+    }
+    case.induce(&engine, "Enjoys tea.");
+    for engine in [engine, case.open()] {
+        block(engine.follow(&owner(), &Cancel::default())).unwrap();
+        assert!(block(engine.next(&owner(), NOW)).unwrap().is_none());
+        let entries = case.entries(&engine);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].1.text, "Enjoys tea.");
+    }
+    // A damaged record is still an error, not an old one.
+    earlier(
+        &case,
+        "induce/1/broken/0",
+        kind::PEER,
+        json!({"observer":"agent","target":"Nia","kind":"taste"}),
+        vec![source("line-0".into())],
+    );
+    assert!(block(case.open().follow(&owner(), &Cancel::default())).is_err());
+}
+
+#[test]
+fn a_receipt_that_settled_only_the_trait_leaves_just_the_taste_to_ask() {
+    let case = Case::new(1);
+    let engine = case.open();
+    case.draw(&engine);
+    let (step, _) = case.ask(&engine);
+    let (key, attempt) = step.key.0.rsplit_once('/').unwrap();
+    earlier(
+        &case,
+        &format!("{key}/traits/{attempt}"),
+        kind::LEFT_OUT,
+        json!({"deductions":[]}),
+        step.basis.clone(),
+    );
+    let engine = case.open();
+    let (_, run) = case.ask(&engine);
+    let schema: serde_json::Value = serde_json::from_str(&run.shape.schema.0).unwrap();
+    assert_eq!(
+        schema["properties"]["observations"]["items"]["properties"]["kind"]["enum"],
+        json!(["taste"])
+    );
+    case.deduce(&engine, "taste");
+    assert!(block(case.open().next(&owner(), NOW)).unwrap().is_none());
+}
+
+fn world(case: &mut Case) -> Vec<u64> {
+    let world = Owner::new("app", "Nia", "world").unwrap();
+    block(case.seat.start("world")).unwrap();
+    (0..2)
+        .map(|i| {
+            let step = Step {
+                owner: world.clone(),
+                engine: "world".into(),
+                seen: None,
+                key: StepKey(format!("meet/{i}")),
+                basis: vec![],
+            };
+            let Claimed::Yours(lease) = block(case.seat.claim(step, NOW, HOLD, 3)).unwrap() else {
+                panic!()
+            };
+            let what = "Shared tea at the garden.";
+            let row = Proposal {
+                at: At(1),
+                kind: "life_close".into(),
+                made_from: vec![],
+                body: Json(json!({"kind":"close","what":what}).to_string()),
+            };
+            let Committed::Written(ids) = block(case.seat.commit(lease, vec![row])).unwrap() else {
+                panic!()
+            };
+            case.policy.witnessed(
+                Ref::from(&case.past.0[i].lines[0].source),
+                ids[0],
+                At(1),
+                what.into(),
+            );
+            ids[0]
+        })
+        .collect()
+}
+
+#[test]
+fn withdrawing_a_line_keeps_the_world_event_and_removing_a_session_hides_the_card() {
+    let mut case = Case::new(2);
+    world(&mut case);
+    let world = Owner::new("app", "Nia", "world").unwrap();
+    let events = || block(case.seat.read("world", &world, 0, 10)).unwrap();
+    let before = events();
+    let engine = case.open();
+    case.draw(&engine);
+    for _ in 0..2 {
+        assert!(
+            case.ask(&engine)
+                .1
+                .input
+                .contains("Shared tea at the garden.")
+        );
+        case.deduce(&engine, "taste");
+    }
+    case.induce(&engine, "Enjoys sharing tea.");
+    let entry = &case.entries(&engine)[0].1;
+    let events_cited: Vec<_> = entry.evidence.iter().map(|e| e.world_record).collect();
+    assert_eq!(events_cited[0], Some(before[0].seq));
+    let mut removed = case.policy.clone();
+    removed.sessions.clear();
+    let hidden = case.open().with_dreamer(removed);
+    assert!(case.entries(&hidden).is_empty());
+    case.seat.withdraw("line-0");
+    assert!(case.entries(&case.open()).is_empty());
+    assert_eq!(before, events());
+}
+
+#[test]
+fn a_world_event_withdrawn_in_flight_fences_the_deduction() {
+    let mut case = Case::new(2);
+    let ids = world(&mut case);
+    let engine = case.open();
+    case.draw(&engine);
+    let who = owner();
+    let (step, run) = case.ask(&engine);
+    let writer = crate::mind::authority::Role::Past.writer(case.seat.as_ref(), &who);
+    let Claimed::Yours(lease) = block(writer.claim(step.clone(), NOW, HOLD, 3)).unwrap() else {
+        panic!()
+    };
+    for id in &ids {
+        case.seat.withdraw(&format!("record:{id}"));
+    }
+    let answer = Json(
+        json!({"observations": [
+            {"kind":"taste","topic":"tea","text":"Enjoyed the garden."}
+        ]})
+        .to_string(),
+    );
+    let rows = engine
+        .read(
+            &step,
+            &[Asked {
+                run: &run,
+                answer: &answer,
+            }],
+        )
+        .unwrap();
+    let result = block(writer.commit(lease, rows)).unwrap();
+    assert_eq!(result, Committed::Refused(Refusal::Withdrawn));
+}
+
+#[test]
+fn withdrawing_a_world_event_erases_what_was_derived_from_it() {
+    let mut case = Case::new(2);
+    let ids = world(&mut case);
+    let engine = case.open();
+    case.draw(&engine);
+    for _ in 0..2 {
+        case.settle(
+            &engine,
+            "moirai_deduce",
+            json!({"observations":[{"kind":"trait","topic":"tea","text":"Enjoyed the garden."}]}),
+        );
+    }
+    case.induce(&engine, "Recalls the garden.");
+    for id in &ids {
+        case.seat.withdraw(&format!("record:{id}"));
+    }
+    assert!(case.entries(&case.open()).is_empty());
+    let left: Vec<_> = snapshot(&case.seat)
+        .rows
+        .into_iter()
+        .filter(|r| r.proposal.body.0.contains("the garden"))
+        .map(|r| (r.seq, r.proposal.kind, r.proposal.made_from))
+        .collect();
+    assert!(left.is_empty());
 }

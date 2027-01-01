@@ -36,7 +36,6 @@ fn fact(seq: u64, text: &str, labels: &[&str]) -> Kept {
             held_utc_offset_min: None,
             learned_at: Moment(7),
             fiction: false,
-            always: false,
             evidence: vec![Quote {
                 line: Ref {
                     id: format!("line-{seq}"),
@@ -87,7 +86,6 @@ fn schedule_and_mix_preference_have_no_identity_question() {
     let mut preference = link(3, ["Jonas", "always wants", "vocals dry, without reverb"]);
     preference.claim.text = "Jonas always wants the vocals dry, without reverb.".into();
     preference.claim.about = vec!["vocals".into(), "reverb".into()];
-    preference.claim.always = true;
     for kind in [Kind::Opinion, Kind::Fact] {
         preference.claim.kind = kind;
         let m = material(vec![schedule.clone(), preference.clone()]);

@@ -77,7 +77,6 @@ fn claim(line: &Said, text: &str, layer: Layer) -> Claim {
         held_utc_offset_min: None,
         learned_at: Moment(6),
         fiction: false,
-        always: false,
         evidence: vec![Quote {
             line: line.source.clone(),
             start: range.start as u32,

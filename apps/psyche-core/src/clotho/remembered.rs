@@ -77,7 +77,10 @@ impl Memories for Recollection {
             }
             let at = Moment(self.shift.here(at).0.cast_signed());
             let ready = self.ready.lock().unwrap_or_else(PoisonError::into_inner);
-            let known = ready.iter().filter(|one| one.holds(at));
+            // Work details and sensitive information stay out of the village.
+            let known = ready
+                .iter()
+                .filter(|one| one.holds(at) && psys_behavior::space::everyday(&one.text));
             Ok(Memory::gather(
                 known.map(|one| (one.source.clone(), one.text.clone())),
             ))

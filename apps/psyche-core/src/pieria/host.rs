@@ -14,7 +14,7 @@ use psys_outlets::{
     judgment::{JudgmentOutlet, JudgmentScope},
 };
 use psys_record::Sessions;
-use psys_types::{At, Block, Entry, Item, Note, SessionKey, SourceRef};
+use psys_types::{At, Block, Entry, Item, Note, SessionKey, SourceRef, Stop};
 use std::time::Duration;
 
 /// How much of the conversation the judge reads.
@@ -53,12 +53,72 @@ pub(crate) struct Talk {
     pub exclusions: Exclusions,
 }
 
+/// The agent's last answer and the person's words before it.
+pub(crate) struct Exchange {
+    pub answer: String,
+    pub at: At,
+    pub asked: String,
+    /// The answer first.
+    pub sources: Vec<SourceRef>,
+}
+
 fn unreadable(cause: impl std::fmt::Debug) -> String {
     format!("cannot read this conversation: {cause:?}")
 }
 
 fn words(item: &&Item) -> bool {
     matches!(item.event, Entry::Words(_))
+}
+
+impl Talk {
+    /// The last answer, if its turn ended with it. Withdrawn lines are left
+    /// out, and so is an answer without words.
+    pub fn exchange(&self) -> Result<Option<Exchange>, String> {
+        let items = self.db.history(&self.key).map_err(unreadable)?;
+        let entries = self.db.entries(&self.key).map_err(unreadable)?;
+        let source = |item| psys_kit::evidence::source(&self.key, item, &entries.origins);
+        let standing = |item: &&Item| !entries.withdrawn.contains(&item.seq);
+        let mut back = items.iter().rev().filter(standing);
+        let found = back.by_ref().find_map(|item| {
+            let Entry::Answer { answer, .. } = &item.event else {
+                return None;
+            };
+            let whole = matches!(answer.end, Some(Stop::Done) | None);
+            let text = answer.blocks.iter().filter_map(|block| match block {
+                Block::Text(text) => Some(text.as_str()),
+                _ => None,
+            });
+            let text: String = text.collect();
+            (!text.trim().is_empty()).then_some((item, text, whole))
+        });
+        // An answer that was cut off, held back or is still being worked on was
+        // never given. An older one is no longer what the person replies to.
+        let given = |run| {
+            entries.items.iter().any(|item| {
+                item.run == run
+                    && matches!(&item.event, Entry::Ended { why, .. } if why == "Answer")
+            })
+        };
+        let Some((item, answer, _)) = found.filter(|(item, _, whole)| *whole && given(item.run))
+        else {
+            return Ok(None);
+        };
+        let mut said = Exchange {
+            answer,
+            at: item.at,
+            asked: String::new(),
+            sources: vec![source(item)],
+        };
+        let asked = back.find_map(|item| match &item.event {
+            Entry::Words(message) => Some((item, message.text.clone())),
+            _ => None,
+        });
+        if let Some((item, text)) = asked {
+            said.asked = self.exclusions.receipt(text).unwrap_or_default();
+            said.sources.push(source(item));
+        }
+        Ok(Some(said))
+    }
 }
 
 impl Conversation for Talk {
@@ -71,6 +131,10 @@ impl Conversation for Talk {
         let entries = self.db.current(&self.key).map_err(unreadable)?;
         let last = entries.items.iter().rfind(words);
         Ok(last.map(|item| psys_kit::evidence::source(&self.key, item, &entries.origins)))
+    }
+
+    fn answered(&self) -> Result<Option<String>, String> {
+        Ok(self.exchange()?.map(|said| said.answer))
     }
 
     fn notes(&self) -> Result<Vec<(String, Note)>, String> {

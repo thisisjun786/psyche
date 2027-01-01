@@ -2154,6 +2154,7 @@ dependencies = [
 name = "psys"
 version = "0.0.1-alpha.1"
 dependencies = [
+ "axum",
  "base16ct",
  "base64 0.23.1",
  "crossterm",
@@ -2272,6 +2273,7 @@ dependencies = [
  "axum",
  "base16ct",
  "getrandom 0.4.4",
+ "hmac",
  "proptest",
  "rcgen",
  "reqwest",

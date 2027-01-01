@@ -20,6 +20,17 @@ request and decides whether to try again.
 4. Make tokens with `Grants::issue`. It works on the folder, so another process of the
    same computer can do it. No HTTP request can.
 
+## Serve the jobs of a hub
+
+A host that already gives jobs to workers can answer their model calls in the same server. Call
+`answer` for each request to `/riya/v1/` with the grant you found for its token, or `None`. You then
+have three duties: check the address with `bind::allowed` and each peer with `bind::private`, call
+`Relay::stop_token` when a token ends, and call `Relay::close` before the server stops.
+
+[`psyche fleet serve`](../../apps/psyche-core/README.md#let-jobs-use-your-model-accounts) does this
+with the passes of [`psys-fleet`](../fleet/README.md#offer-more-at-the-same-address). The two
+packages do not depend on each other.
+
 ## What a token allows
 
 A token is 256 random bits. The hub stores only its SHA-256, and with it the worker,

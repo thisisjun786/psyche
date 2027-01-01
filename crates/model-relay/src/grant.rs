@@ -43,7 +43,10 @@ struct Kept {
 pub struct TokenId(String);
 
 impl TokenId {
-    fn of(token: &str) -> Self {
+    /// Also for a host that checks tokens itself. Any text that names one
+    /// token alone will do.
+    #[must_use]
+    pub fn of(token: &str) -> Self {
         Self(base16ct::lower::encode_string(&Sha256::digest(token)))
     }
 

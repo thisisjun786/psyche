@@ -990,6 +990,14 @@ async fn another_deletion_cancels_the_waiting_piece_before_the_next_send() {
         .unwrap();
     wait_for_piece(&talk, 1).await;
     assert!(talk.last_request().contains(CODE));
+    // Fill every ordinary queue slot while the model holds the request.
+    for _ in 0..64 {
+        tokio::select! {
+            biased;
+            _ = talk.live.compact_next(String::new()) => panic!("unexpected command reply"),
+            _ = std::future::ready(()) => {}
+        }
+    }
     timeout(Duration::from_secs(2), talk.live.forget(source(second)))
         .await
         .expect("forget waited for the model")

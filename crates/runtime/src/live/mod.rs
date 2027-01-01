@@ -909,7 +909,13 @@ impl Live {
     /// Withdraw at the seat first, then record the source revision in this session.
     /// Repeat on reopen if completion was uncertain.
     pub async fn forget(&self, source: psys_types::SourceRef) -> Result<(), Error> {
-        self.request(|r| Command::Forget(source, r)).await
+        // Like a stop, a withdrawal must reach a waiting model call even
+        // when ordinary commands are using every slot.
+        let (send, recv) = oneshot::channel();
+        self.tx
+            .send((Command::Forget(source, send), None))
+            .map_err(|_| Error::Closed)?;
+        recv.await.map_err(|_| Error::Closed)?
     }
     pub async fn take_back(&self, id: MessageId) -> Result<Status, Error> {
         self.request(|reply| Command::TakeBack(id, reply)).await

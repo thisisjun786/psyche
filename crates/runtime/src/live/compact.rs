@@ -38,7 +38,8 @@ fn extract(messages: &[ConversationItem]) -> String {
             if text.trim().is_empty() {
                 continue;
             }
-            let most = remaining.min(256);
+            let framing = label.len() + 2 + usize::from(!excerpts.is_empty());
+            let most = (remaining - framing).min(256);
             // A failed call names its cause last.
             let part = if matches!(block, Block::Result { error: true, .. }) {
                 &text[text.ceil_char_boundary(text.len().saturating_sub(most))..]
@@ -46,7 +47,7 @@ fn extract(messages: &[ConversationItem]) -> String {
                 &text[..text.floor_char_boundary(most)]
             };
             excerpts.push(format!("{label}: {part}"));
-            remaining = remaining.saturating_sub(part.len() + label.len() + 3);
+            remaining -= framing + part.len();
             if remaining < 16 {
                 break 'history;
             }

@@ -23,7 +23,6 @@ use tokio_postgres::{Client, Config, Transaction};
 pub mod backend;
 mod claim;
 mod finish;
-pub mod fleet;
 mod local;
 pub use local::local_config;
 mod projection;

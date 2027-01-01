@@ -52,7 +52,7 @@ impl EmbedProtocol {
 /// An embedding model behind an API. Its vectors have length one.
 #[derive(Clone)]
 pub struct RemoteEmbed {
-    route: Route,
+    pub(super) route: Route,
     protocol: EmbedProtocol,
     dims: usize,
     sized: bool,
@@ -98,7 +98,7 @@ impl RemoteEmbed {
         self.route.route_key(Lane::Embed, self.protocol.name())
     }
 
-    fn path(&self) -> String {
+    pub(super) fn path(&self) -> String {
         match self.protocol {
             EmbedProtocol::Cohere => "v2/embed".into(),
             EmbedProtocol::Gemini => format!("v1beta/{}:batchEmbedContents", self.gemini()),
@@ -111,7 +111,7 @@ impl RemoteEmbed {
         format!("models/{}", model.strip_prefix("models/").unwrap_or(model))
     }
 
-    fn body(&self, texts: &[String], purpose: Use) -> Value {
+    pub(super) fn body(&self, texts: &[String], purpose: Use) -> Value {
         let model = &self.route.model;
         let pick = |stored: &'static str, asked: &'static str| match purpose {
             Use::Stored => stored,
@@ -244,7 +244,7 @@ impl RemoteEmbed {
         Ok(vectors)
     }
 
-    fn bill(&self, attempt: &mut Attempt, body: &Value) {
+    pub(super) fn bill(&self, attempt: &mut Attempt, body: &Value) {
         match self.protocol {
             EmbedProtocol::OpenAi | EmbedProtocol::Voyage | EmbedProtocol::Jina => {
                 let usage = &body["usage"];
@@ -259,7 +259,7 @@ impl RemoteEmbed {
         }
     }
 
-    fn read(
+    pub(super) fn read(
         &self,
         attempt: &mut Attempt,
         body: &Value,

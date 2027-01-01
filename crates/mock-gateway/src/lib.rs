@@ -87,6 +87,7 @@ pub enum Embed {
     Fail,
     Unknown,
 }
+type Answer = Arc<dyn Fn(&Request) -> Reply + Send + Sync>;
 type SerialEmbedder = Box<dyn Fn(&Value, &str) -> Embed + Send>;
 type ConcurrentEmbedder = Arc<dyn Fn(&Value, &str) -> Embed + Send + Sync>;
 
@@ -103,6 +104,8 @@ struct Shared {
     embedding_usage: Arc<Mutex<Option<Value>>>,
     /// A whole `/embeddings` answer, instead of one from the embedder.
     embedding_reply: Arc<Mutex<Option<Value>>>,
+    /// Decides the whole answer to an `/embeddings` request.
+    embedding_answer: Arc<Mutex<Option<Answer>>>,
     embedding_requests: Arc<Mutex<Vec<Request>>>,
     quotas: Arc<Mutex<Option<Value>>>,
     quota_requests: Arc<Mutex<Vec<Request>>>,
@@ -229,6 +232,10 @@ impl MockGateway {
     pub fn embedding_reply(&self, body: Value) {
         *self.shared.embedding_reply.lock().unwrap() = Some(body);
     }
+    /// Answer every `/embeddings` request with what this makes of it.
+    pub fn embeddings_answered(&self, answer: impl Fn(&Request) -> Reply + Send + Sync + 'static) {
+        *self.shared.embedding_answer.lock().unwrap() = Some(Arc::new(answer));
+    }
     /// Every `/embeddings` request, answered or failed, in the order it came.
     pub fn embedding_requests(&self) -> Vec<Request> {
         self.shared.embedding_requests.lock().unwrap().clone()
@@ -266,6 +273,11 @@ fn handle_conn(
     };
     if req.path.ends_with("/embeddings") {
         state.embedding_requests.lock().unwrap().push(req.clone());
+        let answer = state.embedding_answer.lock().unwrap().clone();
+        if let Some(answer) = answer {
+            let _ = write_reply(socket, answer(&req));
+            return;
+        }
         if let Some(body) = &*state.embedding_reply.lock().unwrap() {
             let _ = write_reply(socket, Reply::Status(200, body.to_string()));
             return;

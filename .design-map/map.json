@@ -4733,6 +4733,76 @@
       ]
     },
     {
+      "id": "riya/opengateway-korean-embedding",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "first-release",
+      "engine": "riya",
+      "title": "OpenGateway 한국어 임베딩 선택 연동 · 장애 시 로컬·키워드로 계속",
+      "en_title": "Optional OpenGateway Korean embeddings with a fail-open fallback",
+      "refs": [],
+      "adrs": [
+        "0001",
+        "0005",
+        "0008",
+        "0010"
+      ],
+      "status": "in_progress",
+      "dialogue": "aligned",
+      "scene": "키를 넣은 사용자가 한국어로 옛 대화를 묻는다. 뜻으로 찾던 중 서비스가 끊겨도 키워드로 계속 찾고, 돌아오면 빠진 벡터만 채운다.",
+      "must_keep": [
+        "키가 없으면 아무것도 보내지 않고 로컬 all-MiniLM-L6-v2를 그대로 쓴다",
+        "세션을 열 때 원격과 로컬 중 하나를 고르고, 한 저장소에 모델이나 차원이 다른 벡터를 섞지 않는다",
+        "실행 중 장애는 키워드 회상으로 잇고 쿨다운 뒤 빠진 벡터를 채운다(Fail-open)",
+        "키는 로그·결과·오류에 드러내지 않고, 남이 읽을 수 있는 키 파일은 거부한다"
+      ],
+      "not_enough": [
+        "장애 때 로컬 384차원 벡터를 원격 벡터 저장소에 몰래 넣는 구현",
+        "짧은 장애마다 색인을 로컬로 다시 만들었다가 원격으로 또 만드는 구현",
+        "새 크레이트·계층 간선을 만들거나 엔진이 OpenGateway를 직접 아는 구현"
+      ],
+      "current_gap": "연결·선택·폴백·소유자별 차원을 구현하고 모의 서버와 PostgreSQL 18로 시험했다. 한국어 회상 품질의 짝비교와 이 연결 코드의 실제 API 확인은 남았다.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "연결 자리",
+          "line": "어댑터는 `crates/model/src/lanes/opengateway.rs`, 선택과 키는 `apps/psyche-core/src/opengateway.rs`에 둔다. 엔진은 `Embed` 포트만 안다."
+        },
+        {
+          "name": "차원",
+          "line": "서비스는 2048·4096만 받는다. 저장 공간이 절반이고 halfvec 색인 상한 4,000 안에 드는 2048을 기본으로 한다."
+        },
+        {
+          "name": "소유자별 차원",
+          "line": "PostgreSQL 회상 색인은 DB가 아니라 소유자마다 모델과 차원을 묶는다. 다른 차원의 쓰기는 거부하고 모델을 바꾸면 그 소유자만 다시 만든다."
+        },
+        {
+          "name": "장애 때 색인 유지",
+          "line": "이미 원격 벡터를 담은 색인은 서비스가 없어도 지우지 않고 키워드로 찾는다. 나머지는 그 세션에 로컬 모델을 쓴다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/model/",
+        "crates/recall-pg/",
+        "crates/storage/",
+        "crates/mock-gateway/",
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "2048·4096 벡터가 배치로 나뉘어도 순서대로 오고 질문에만 지시문이 붙는다 (test)",
+        "401·403·404·429·500·시간 초과·깨진 응답에도 세션이 이어지고 쿨다운 동안 더 보내지 않는다 (test)",
+        "메모리 색인과 PostgreSQL에서 384·2048·4096 벡터가 한 소유자 안에 섞이지 않는다 (test)",
+        "장애 동안 원격 색인이 그대로 남고 복구 뒤 빠진 벡터만 채운다 (test)",
+        "키 파일이 0644이면 거부하고 키를 어디에도 드러내지 않는다 (test)",
+        "같은 한국어 질문으로 로컬과 원격의 회상 품질을 짝비교한다 (test)"
+      ],
+      "issues": [
+        637
+      ]
+    },
+    {
       "id": "pillar/safety-isolation",
       "kind": "pillar",
       "tier": "P0",

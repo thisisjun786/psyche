@@ -126,6 +126,9 @@ impl PgView {
             reconcile_stretches(&tx, &owner, delta).await?;
         }
         let (docs, vectors) = self.encode(b, journal)?;
+        if !vectors.is_empty() {
+            self.settle_width(&tx, &owner).await?;
+        }
         tx.execute(
             &*include_str!("insert.sql").replace("@vector@", &self.vector_schema),
             &[&owner, &docs, &vectors, &self.dims],

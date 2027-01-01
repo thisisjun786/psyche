@@ -55,7 +55,7 @@ impl PgView {
         self
     }
 
-    /// The width of an installed index, or `None` before the first install.
+    /// The first width of an installed index, or `None` before the first install.
     pub async fn installed(pool: &Pool) -> Result<Option<i32>, Unsure> {
         let mut client = pool.get().await.map_err(unsure)?;
         schema::recall_dims(&mut client).await.map_err(unsure)
@@ -83,7 +83,8 @@ impl PgView {
         client.query(&stmt, args).await.map_err(unsure)
     }
 
-    /// Initialize once per database. All owners use the same embedding dimension.
+    /// Initialize once per database. This view reads and writes vectors of `dims`
+    /// numbers. Each owner keeps the width of its first vector until cleared.
     pub async fn new(pool: Pool, dims: i32) -> Result<Self, Unsure> {
         let mut client = pool.get().await.map_err(unsure)?;
         let tx = client.transaction().await.map_err(unsure)?;

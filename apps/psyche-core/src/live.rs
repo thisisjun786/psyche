@@ -1110,6 +1110,11 @@ impl Backend for App {
         {
             hidden.push(key.to_owned());
         }
+        if let Some(service) = crate::opengateway::service()
+            && config::mask_credential(service.hidden())
+        {
+            hidden.push(service.hidden().to_owned());
+        }
         let setting = std::env::var_os(crate::database::SETTING);
         let named = options
             .session
@@ -1637,26 +1642,44 @@ impl Backend for App {
             let workspace = crate::memory::workspace::scope(&db, &opening.grant.folder)
                 .ok_or_else(|| Failure::new(Exit::Session, "session has no folder"))?;
             if switch_or("PSYCHE_MIND", true)? {
-                let models = match &self.models {
-                    Some(models) => models.clone(),
+                let own = |remote| {
                     // A typed judge takes the place of the local one.
-                    None => {
-                        let local = RecallModels::local(judgments.is_none())?;
-                        match crate::stencil::pass().zip(pass_judge) {
-                            Some((pass, judge)) => pass.rerank(local, judge),
-                            None => local,
-                        }
-                    }
+                    let local = RecallModels::local(judgments.is_none(), remote)?;
+                    Ok::<_, Failure>(match crate::stencil::pass().zip(pass_judge.clone()) {
+                        Some((pass, judge)) => pass.rerank(local, judge),
+                        None => local,
+                    })
                 };
                 // Without PostgreSQL the index lives in this process.
-                let kept = durable.as_ref().and_then(|index| {
-                    match rt.block_on(index.attach(&key.owner, models.embed.as_deref())) {
-                        Ok(view) => Some((index, view)),
-                        Err(cause) => {
-                            eprintln!("psyche: {cause}. This session builds its own in memory");
-                            None
-                        }
+                let attach = |models: &RecallModels| {
+                    let index = durable.as_ref()?;
+                    let view = rt.block_on(index.attach(&key.owner, models.embed.as_deref()));
+                    Some(view.map(|view| (index, view)))
+                };
+                let remote = match &self.models {
+                    Some(_) => None,
+                    None => rt.block_on(crate::opengateway::chosen(durable.as_deref(), &key.owner)),
+                };
+                let chosen = remote.is_some();
+                let mut models = match &self.models {
+                    Some(models) => models.clone(),
+                    None => own(remote)?,
+                };
+                let mut kept = attach(&models);
+                if chosen && matches!(kept, Some(Err(crate::recall::IN_USE))) {
+                    // An open session still uses the local model. Join its index
+                    // instead of sending every memory for one of our own.
+                    let local = own(None)?;
+                    if let Some(Ok(joined)) = attach(&local) {
+                        (models, kept) = (local, Some(Ok(joined)));
                     }
+                }
+                let kept = kept.and_then(|kept| {
+                    let cause = kept.as_ref().err().copied();
+                    if let Some(cause) = cause {
+                        eprintln!("psyche: {cause}. This session builds its own in memory");
+                    }
+                    kept.ok()
                 });
                 let view: Arc<dyn View> = match &kept {
                     Some((_, view)) => view.clone(),

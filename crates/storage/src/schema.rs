@@ -44,8 +44,6 @@ pub enum Error {
     Fleet,
     #[error("the PostgreSQL backend schema is newer than this version or incomplete")]
     Backend,
-    #[error("embedding dimension differs from existing view")]
-    Dimensions,
     #[error(transparent)]
     Database(#[from] tokio_postgres::Error),
 }
@@ -314,8 +312,8 @@ pub async fn recall_dims(
     Ok(None)
 }
 
-/// Install or upgrade the recall view. One database keeps one embedding width
-/// from its first vector on.
+/// Install or upgrade the recall view. `dims` is the width of owners that have
+/// vectors and named none. Only the first installation stores it.
 pub async fn install_recall(tx: &Transaction<'_>, dims: i32) -> Result<Recall, Error> {
     tx.batch_execute(
         "SELECT pg_catalog.pg_advisory_xact_lock(733621904);
@@ -359,23 +357,11 @@ pub async fn install_recall(tx: &Transaction<'_>, dims: i32) -> Result<Recall, E
         tx.batch_execute(include_str!("../migrations/recall/013_atropos.sql"))
             .await?;
     }
-    let stored: i32 = tx
-        .query_one("SELECT dims FROM psyche_atropos.config", &[])
-        .await?
-        .get(0);
-    // An index without a single vector has not committed to a width yet.
-    if dims != stored
-        && tx
-            .execute(
-                "UPDATE psyche_atropos.config SET dims=$1
-                 WHERE NOT EXISTS (SELECT FROM psyche_atropos.docs WHERE embedding IS NOT NULL)
-                 AND NOT EXISTS (SELECT FROM psyche_atropos.marks WHERE embedding_model IS NOT NULL)",
-                &[&dims],
-            )
-            .await?
-            != 1
-    {
-        return Err(Error::Dimensions);
+    let own_widths = "EXISTS(SELECT FROM pg_catalog.pg_attribute
+        WHERE attrelid='psyche_atropos.marks'::regclass AND attname='embedding_dims' AND NOT attisdropped)";
+    if !holds(tx, own_widths).await? {
+        tx.batch_execute(include_str!("../migrations/recall/014_owner_width.sql"))
+            .await?;
     }
     Ok(Recall {
         vector_schema,

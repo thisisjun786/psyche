@@ -8,7 +8,7 @@ use psys_cognition::mind::{
     engine::Engine,
     ports::{Embed, EmbeddingSpace, Mark, View},
 };
-use psys_outlets::{commit::Commit, past::Past, run::WorkerError};
+use psys_outlets::{commit::Commit, embed::Space, past::Past, run::WorkerError};
 use psys_recall_pg::PgView;
 use psys_record::Sessions;
 use psys_types::{Owner, Unsure};
@@ -18,7 +18,7 @@ use tokio_postgres::{Config, NoTls};
 const WAIT: Duration = Duration::from_secs(8);
 /// A lookup searches by meaning, words, links and time at once.
 const CONNECTIONS: usize = 4;
-/// The width of the default model. The first vector can still settle on another.
+/// The width of the default model. A folder's first vector can still settle on another.
 const WIDTH: i32 = 384;
 
 /// Where this folder's durable memories are. The number scopes every query and
@@ -38,9 +38,8 @@ pub(crate) struct RecallIndex {
 }
 
 const UNAVAILABLE: &str = "the PostgreSQL recall index is not available";
-const OTHER_WIDTH: &str =
-    "the PostgreSQL recall index holds vectors of another size than this embedding model";
-const IN_USE: &str = "another session uses the PostgreSQL recall index with another model";
+pub(crate) const IN_USE: &str =
+    "another session uses the PostgreSQL recall index with another model";
 
 fn unavailable(_: impl Sized) -> &'static str {
     UNAVAILABLE
@@ -111,6 +110,13 @@ impl RecallIndex {
             .with_journal(self.journal.clone()))
     }
 
+    /// The model that this folder's vectors come from. `None` also if the index
+    /// cannot tell.
+    pub async fn space(&self, owner: &Owner) -> Option<Space> {
+        let dims = PgView::installed(&self.pool).await.ok()??;
+        self.view(dims).await.ok()?.bound(owner).await.ok()?
+    }
+
     /// Open the index for recall with this model, or say why it cannot serve.
     pub async fn attach(
         &self,
@@ -136,11 +142,7 @@ impl RecallIndex {
             Some(embed) => i32::try_from(embed.dims()).map_err(unavailable)?,
             None => stored.unwrap_or(WIDTH),
         };
-        let view = match self.view(dims).await {
-            Ok(view) => view,
-            Err(_) if stored.is_some_and(|stored| stored != dims) => return Err(OTHER_WIDTH),
-            Err(_) => return Err(UNAVAILABLE),
-        };
+        let view = self.view(dims).await.map_err(unavailable)?;
         if let Some(embed) = embed {
             let bind = || view.bind_embedding(owner, embed.name(), embed.dims());
             // Vectors of two models cannot be compared. Start this owner over.

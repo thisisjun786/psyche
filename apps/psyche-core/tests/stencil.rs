@@ -673,7 +673,7 @@ async fn spotlight_scores_every_line_of_one_request() {
             "state":{"task":"Fix the build","commands":["cargo build"],
                 "said":"It still fails.","intent":"Find the first error"},
             "source":"cargo build","items":["Compiling a","error[E0308]","Compiling b"],
-            "questions":{"line":{"probe":"Is this line needed to fix it?"}},"thinking":"low",
+            "questions":{"line":{"probe":"Is this line needed to fix it?"}},"thinking":"med",
         })
     );
     {

@@ -19,6 +19,9 @@ use std::{sync::Arc, time::Duration};
 /// The service takes no larger body.
 const MAX_BODY: usize = (1 << 20) - 1;
 const MAX_REPLY: usize = 8 << 20;
+/// How hard the service thinks about each item. `low` answers no sooner in
+/// practice, and its best lines are often the wrong ones.
+const THINKING: &str = "med";
 /// Reading everything is better than waiting longer for advice.
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -63,7 +66,7 @@ impl Spotlight {
                 "said":focus.said,"intent":focus.intent,
             },
             "source":request.source,"items":request.items,
-            "questions":{"line":{"probe":probe}},"thinking":"low",
+            "questions":{"line":{"probe":probe}},"thinking":THINKING,
         })
         .to_string();
         if body.len() > MAX_BODY {

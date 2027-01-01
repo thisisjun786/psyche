@@ -12,7 +12,7 @@ use psys_runtime::{
     drive::{Driver, DriverSeat, Outcome, Runner},
     host::private::PrivateHost,
 };
-use psys_types::{At, BudgetStop, CallProfile, Cancel, Committed, Owner, Refusal};
+use psys_types::{At, BudgetStop, CallProfile, Cancel, Committed, Owner, Refusal, Usage};
 use serde_json::json;
 use std::{
     fs::File,
@@ -38,6 +38,8 @@ pub(super) struct Walk {
     pub seat: Arc<dyn DriverSeat>,
     pub host: Arc<PrivateHost>,
     pub cancel: Cancel,
+    /// What the provider reported for each send, in order.
+    pub usage: Vec<Usage>,
     /// The end of the last claim that a try of this process left behind.
     leased: u64,
     counted: bool,
@@ -60,6 +62,7 @@ impl Walk {
             seat,
             host,
             cancel: Cancel::default(),
+            usage: vec![],
             leased: 0,
             counted: false,
         }
@@ -98,6 +101,7 @@ impl Walk {
             };
             let name = self.name;
             let work = driver.work(worker, now, &self.cancel).await;
+            self.usage.extend(work.usage);
             if work.lost_receipts != 0 {
                 eprintln!(
                     "psyche: missing {} usage receipts for {name}",

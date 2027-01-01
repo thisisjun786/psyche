@@ -28,7 +28,7 @@ pub mod chatgpt {
 }
 /// Provider keys kept by the operating system.
 pub mod keychain {
-    pub use crate::live::keychain::{Entry, KeychainError};
+    pub use crate::live::keychain::{Entry, KeychainError, listed};
 }
 pub use live::{
     ClientLogin, ClientStep, Clock, Connection, Cutoff, DevicePrompt, Gateway, GrokSession,

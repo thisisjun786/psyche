@@ -135,6 +135,16 @@ fn a_working_folder_shows_a_large_file_and_its_history_keeps_three_lines() {
         here.git(&["clone", "other", "copy"]);
         assert_eq!(here.holds("copy/film"), named(&second));
         assert_eq!(staged().count(), 1, "the folder still has it");
+        // Git can end lines as on Windows, also those that stand for a file.
+        here.commit("copy", ".gitattributes", "film text eol=crlf\n");
+        let third = film(10);
+        here.commit("copy", "film", &third);
+        here.git(&["push", "copy"]);
+        here.git(&["clone", "other", "windows"]);
+        assert_eq!(here.holds("windows/film"), named(&third));
+        here.plain("windows", &["checkout", "-q", "HEAD~1"]);
+        assert_eq!(here.holds("windows/film"), named(&second));
+        assert_eq!(here.plain("windows", &["status", "--porcelain"]), "");
         here.git(&["push", "work"]);
         // Old and new come back, here and in a new folder.
         here.plain("work", &["checkout", "-q", "HEAD~1"]);

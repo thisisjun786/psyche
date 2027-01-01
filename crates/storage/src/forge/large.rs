@@ -304,7 +304,7 @@ impl Forge {
             if name.is_empty() || !about.is_file() || about.len() > pointer::LONGEST {
                 continue;
             }
-            let pointer = Pointer::parse(&fs::read(&path)?);
+            let pointer = Pointer::checked_out(&fs::read(&path)?);
             let Some(pointer) = pointer.filter(|pointer| pointer.stored().is_some()) else {
                 continue;
             };

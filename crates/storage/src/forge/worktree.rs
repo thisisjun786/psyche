@@ -168,7 +168,7 @@ impl Worktree {
     }
 
     fn pointer(&self, bytes: &[u8]) -> Option<(&Large, Pointer)> {
-        let pointer = Pointer::parse(bytes).filter(|pointer| pointer.stored().is_some())?;
+        let pointer = Pointer::checked_out(bytes).filter(|pointer| pointer.stored().is_some())?;
         Some((self.forge.large.as_ref()?, pointer))
     }
 

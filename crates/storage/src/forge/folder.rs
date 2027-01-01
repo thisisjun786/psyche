@@ -180,7 +180,7 @@ impl Filter<'_> {
         };
         let mut start = Vec::new();
         content.by_ref().take(LONGEST + 1).read_to_end(&mut start)?;
-        let Some(pointer) = Pointer::parse(&start) else {
+        let Some(pointer) = Pointer::checked_out(&start) else {
             return Ok(None);
         };
         if pointer.stored().is_none() {

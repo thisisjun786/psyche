@@ -265,6 +265,9 @@ fn a_crash_repeats_only_the_step_it_hit() {
     let lost = ledger.start("write", same).unwrap();
     let mut next = reopened(&ledger);
     assert_eq!(next.states(), ledger.states());
+    // Whoever opens it again knows what the running step was started with.
+    assert_eq!(next.assignment("write").as_ref(), Some(&lost));
+    assert_eq!(next.assignment("research"), None);
     assert_eq!(next.recover().unwrap(), ["write"]);
     assert_eq!(next.state("research"), Some(State::Done));
     assert_eq!(next.ready(), ["write"]);

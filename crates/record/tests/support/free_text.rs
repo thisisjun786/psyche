@@ -66,6 +66,7 @@ fn events(format: Format, text: &str, grant: &ChildGrant) -> Vec<Entry> {
             grant: grant.clone(),
             carry: None,
             route: None,
+            brief: Some(text.into()),
         }),
         Entry::ChildSettled(ChildSettled {
             call_id: "c".into(),

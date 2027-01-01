@@ -138,6 +138,24 @@ fn opened(after: &[Item], run: RunId, call: &str) -> bool {
     result == Some(How::Done)
 }
 
+/// The kit that a conversation opened last, if it did since `items` begin.
+#[must_use]
+pub fn current(items: &[Item]) -> Option<String> {
+    items.iter().enumerate().rev().find_map(|(at, item)| {
+        let Entry::Answer { answer, .. } = &item.event else {
+            return None;
+        };
+        answer.blocks.iter().rev().find_map(|block| match block {
+            Block::Call { id, tool, args, .. }
+                if tool == OPEN && opened(&items[at..], item.run, id) =>
+            {
+                asked(&args.0)
+            }
+            _ => None,
+        })
+    })
+}
+
 /// Every change of context in one conversation, in order. A withdrawn line is
 /// left out and no other line takes its place.
 #[must_use]

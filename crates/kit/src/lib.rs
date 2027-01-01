@@ -11,6 +11,8 @@ pub mod children;
 #[cfg(feature = "tools")]
 pub mod code_mode;
 pub mod contexts;
+#[cfg(feature = "tools")]
+pub mod copies;
 pub mod core;
 pub mod engines;
 pub mod evidence;

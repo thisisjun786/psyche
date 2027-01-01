@@ -56,11 +56,12 @@ impl Driver {
                 let Some(spec) = &call.spec else {
                     return Vec::new();
                 };
+                let told = call.start.brief.as_deref().unwrap_or(&spec.task);
                 let cited = call.context.iter().filter_map(|i| {
                     let Entry::Words(m) = &i.event else {
                         return None;
                     };
-                    (!psys_session_journal::quotes(&spec.task, [m.text.as_str()]).is_empty())
+                    (!psys_session_journal::quotes(told, [m.text.as_str()]).is_empty())
                         .then(|| self.session.line_source(i, 0))
                 });
                 cited.collect()
@@ -123,7 +124,10 @@ impl Driver {
             link,
             dedicated: worker.is_some(),
             kit: kit.is_some(),
-            task: task.prompt(),
+            task: match &start.brief {
+                Some(brief) => task.preface() + brief,
+                None => task.prompt(),
+            },
             script: None,
             origin: Default::default(),
             sources,

@@ -60,6 +60,8 @@ fn step(v: &Value, id: &str, above: &[Step]) -> Parsed<Step> {
         return fault("acts outside and has no (receipt) line".into());
     }
     Ok(Step {
+        // The core names the method itself when it takes the steps of one.
+        skills: Vec::new(),
         id: id.into(),
         task: text(&v["task"])?,
         needs,

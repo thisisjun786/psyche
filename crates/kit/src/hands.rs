@@ -20,7 +20,7 @@ use psys_runtime::{Reason, WorkerMode, WorkerSpec};
 use psys_types::{Call, Kind, SessionKey};
 use std::collections::BTreeSet;
 use std::sync::{
-    Arc,
+    Arc, Mutex, PoisonError,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -99,22 +99,55 @@ pub fn reversible(call: &Call, reason: Reason) -> bool {
 /// between runs. While it is on, the gate allows nothing but reads, also in
 /// child sessions and for tools that `allow` names. A child that asks for no
 /// change may start, since its own calls meet the same gate.
+///
+/// With [`PlanMode::probe`] the session itself still only reads. A child may
+/// run commands and change files if it works in a [disposable copy](crate::copies).
 #[derive(Clone, Default)]
-pub struct PlanMode(Arc<AtomicBool>);
+pub struct PlanMode(Arc<Limit>);
+
+#[derive(Default)]
+struct Limit {
+    on: AtomicBool,
+    probe: AtomicBool,
+    /// The children whose tools are bound to a copy.
+    copied: Mutex<BTreeSet<String>>,
+}
 
 impl PlanMode {
     #[must_use]
     pub fn new(on: bool) -> Self {
-        Self(Arc::new(on.into()))
+        let mode = Self::default();
+        mode.set(on);
+        mode
     }
 
     #[must_use]
     pub fn on(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.0.on.load(Ordering::Acquire)
     }
 
     pub fn set(&self, on: bool) {
-        self.0.store(on, Ordering::Release);
+        // Never leave a moment that allows more than both settings do.
+        self.0.probe.store(false, Ordering::Release);
+        self.0.on.store(on, Ordering::Release);
+    }
+
+    /// Plan, and let children try things out in a copy.
+    pub fn probe(&self) {
+        self.0.on.store(true, Ordering::Release);
+        self.0.probe.store(true, Ordering::Release);
+    }
+
+    /// The tools of this child are bound to a copy from now on.
+    #[cfg(feature = "tools")]
+    pub(crate) fn in_copy(&self, child: &SessionKey) {
+        let mut copied = self.0.copied.lock().unwrap_or_else(PoisonError::into_inner);
+        copied.insert(child.name.clone());
+    }
+
+    fn has_copy(&self, child: &SessionKey) -> bool {
+        let copied = self.0.copied.lock().unwrap_or_else(PoisonError::into_inner);
+        copied.contains(&child.name)
     }
 
     /// Whether work with this reach runs in plan mode. It does unless the work
@@ -125,8 +158,15 @@ impl PlanMode {
     }
 
     /// How far the work of this session reaches now.
-    fn reach(&self) -> Reach {
-        if self.on() { Reach::Look } else { Reach::Act }
+    #[must_use]
+    pub fn reach(&self) -> Reach {
+        if !self.on() {
+            Reach::Act
+        } else if self.0.probe.load(Ordering::Acquire) {
+            Reach::Probe
+        } else {
+            Reach::Look
+        }
     }
 }
 
@@ -138,6 +178,13 @@ fn only_looks(call: &Call) -> bool {
             spec.mode != Some(WorkerMode::Edit)
                 && (spec.tools.iter().flatten()).all(|tool| classify(tool) == Kind::Read)
         })
+}
+
+/// Whether this starts a worker with tools that could stand in a copy.
+fn works(call: &Call) -> bool {
+    call.act.kind == Kind::Child
+        && WorkerSpec::parse(&call.args)
+            .is_some_and(|spec| spec.tools.iter().flatten().all(|tool| worker_tool(tool)))
 }
 
 struct Policy {
@@ -159,19 +206,30 @@ impl Policy {
         (self.allow.iter()).any(|name| name == "all" || *name == call.tool || *name == named)
     }
 
-    /// Whether nothing the person says could allow this call now.
-    fn barred(&self, call: &Call) -> bool {
-        // A tool that is no read may do anything.
-        let act = match call.act.kind {
-            Kind::Read => envelope::Act::Read,
-            Kind::Outward | Kind::Child => envelope::Act::Outward,
+    /// Whether nothing the person says could allow this call now. `copied` is
+    /// for a call that runs in a disposable copy.
+    fn barred(&self, call: &Call, copied: bool) -> bool {
+        let act = match (call.act.kind, call.tool.as_str()) {
+            (Kind::Read, _) => envelope::Act::Read,
+            (Kind::Outward, "shell") => envelope::Act::Command,
+            (Kind::Outward, "write" | "edit") => envelope::Act::Write,
+            // Another tool that is no read may do anything.
+            (Kind::Outward | Kind::Child, _) => envelope::Act::Outward,
         };
-        let program = call.tool == psys_runtime::CODE_TOOL;
+        let reach = self.plan.reach();
+        let runs = match reach.place(act) {
+            Place::Here => true,
+            Place::Copy => copied,
+            Place::Nowhere => false,
+        };
+        let starts = call.tool == psys_runtime::CODE_TOOL
+            || only_looks(call)
+            || reach == Reach::Probe && works(call);
         self.tools
             .as_ref()
             .is_some_and(|tools| !tools.contains(&call.tool))
             || call.act.kind != self.read_only.kind(&call.tool, &call.args)
-            || (self.plan.reach().place(act) != Place::Here && !program && !only_looks(call))
+            || !runs && !starts
     }
 
     fn stays(&self, call: &Call) -> bool {
@@ -214,16 +272,32 @@ impl Rules for Policy {
             .parent
             .as_ref()
             .is_none_or(|parent| key.owner == parent.owner);
-        if !known || self.barred(call) {
+        if !known || self.barred(call, self.plan.has_copy(key)) {
             return Some(false);
         }
         (call.act.kind == Kind::Read || self.listed(call)).then_some(true)
     }
 
     fn may(&self, key: &SessionKey, call: &Call, said_yes: bool) -> Option<bool> {
+        self.judge(key, call, said_yes, self.plan.has_copy(key))
+    }
+
+    /// The parent only reads through a door that checks, and may still let its
+    /// child try something out in the copy.
+    fn may_lend(&self, parent: &SessionKey, child: &SessionKey, call: &Call) -> Option<bool> {
+        let copied = self.plan.has_copy(child);
+        match self.judge(parent, call, false, copied) {
+            None if self.standing_grant(parent, call) => self.judge(parent, call, true, copied),
+            other => other,
+        }
+    }
+}
+
+impl Policy {
+    fn judge(&self, key: &SessionKey, call: &Call, said_yes: bool, copied: bool) -> Option<bool> {
         // A program can only propose calls, and each one comes here by itself.
         let program = call.tool == psys_runtime::CODE_TOOL;
-        if self.barred(call) {
+        if self.barred(call, copied) {
             return Some(false);
         }
         if let Some(parent) = &self.parent
@@ -378,6 +452,38 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[cfg(feature = "tools")]
+    #[test]
+    fn a_door_that_checks_lets_only_a_child_in_a_copy_change_things() {
+        let temp = tempfile::tempdir().unwrap();
+        let [parent, copied, other] = ["parent", "copied", "other"].map(crate::fixture::key);
+        let run = RunId(1);
+        let plan = PlanMode::default();
+        plan.probe();
+        plan.in_copy(&copied);
+        let whole = Some(Workspace::at(temp.path()).unwrap());
+        let gate = live_gate(parent.clone(), vec![], plan.clone(), None, whole);
+        let allowed = |decision| matches!(decision, Decision::Allowed(_));
+        for (tool, args) in FREE {
+            let here = gate.decide(&parent, run, call(tool, args), None);
+            assert_eq!(allowed(here), matches!(tool, "read" | "delegate"), "{tool}");
+            let inside = gate.decide_child(&parent, &copied, run, call(tool, args));
+            assert_eq!(allowed(inside), worker_tool(tool), "{tool}");
+            let outside = gate.decide_child(&parent, &other, run, call(tool, args));
+            assert_eq!(allowed(outside), catalog::is_read(tool), "{tool}");
+        }
+        for rest in ["", r#","mode":"edit""#, r#","tools":["shell"]"#] {
+            let args = format!(r#"{{"name":"probe","task":"try it"{rest}}}"#);
+            let started = gate.decide(&parent, run, call("delegate", &args), None);
+            assert!(allowed(started), "{args}");
+        }
+        // Plain planning takes the copy's rights away too.
+        plan.set(true);
+        let (tool, args) = ("shell", r#"{"command":"cargo test"}"#);
+        let now = gate.decide_child(&parent, &copied, run, call(tool, args));
+        assert!(matches!(now, Decision::Denied));
     }
 
     #[test]

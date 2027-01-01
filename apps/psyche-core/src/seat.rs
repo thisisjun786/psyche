@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+use std::borrow::Cow;
+
 use psys_kit::engines::{Engine, Engines, Kinds};
 use psys_runtime::{Module, drive::seat::FileSeat};
 #[cfg(test)]
@@ -50,6 +52,17 @@ pub(crate) fn engines() -> Engines {
                 Exact("artifact"),
                 Exact("give_up"),
             ],
+        ),
+        // The ledger of a goal, and what the core accepted of it.
+        engine(
+            psys_harness::ENGINE,
+            Module::Engine(Cow::Borrowed("Daedalus")),
+            &[Exact(psys_harness::KIND)],
+        ),
+        engine(
+            crate::goals::ENGINE,
+            Module::Icarus,
+            &[Exact(crate::goals::ACCEPTED), Exact(crate::goals::CLOSED)],
         ),
         engine(
             "pieria",

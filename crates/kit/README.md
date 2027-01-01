@@ -12,7 +12,7 @@ The kit names no engine and depends on none, nor on a model gateway. The
 [`psys-second-core`](../second-core/README.md) is a small core built this way.
 
 The feature `tools`, which is on by default, brings [`psys-tools`](../tools/README.md): the
-session's own tools and their worker, `slots`, `code_mode`, `outline`, `outbound` and the
+session's own tools and their worker, `slots`, `copies`, `code_mode`, `outline`, `outbound` and the
 client in `external`. Turn it off for a core that has no such tools or brings its own. The
 gates, plan mode and the check for a wipe work the same without it.
 
@@ -91,6 +91,7 @@ for the person go through [`Report`](src/lib.rs) and hold no conversation text.
 | [`forget`](src/forget.rs) | Find the message a person wants withdrawn and follow an interrupted withdrawal |
 | [`hands`](src/hands.rs), [`children`](src/children.rs) | Bind the session's and each child's tools to a trusted worker program, switch plan mode, read workers' receipts |
 | [`node`](src/node.rs) | Measure a worker computer: its system, memory, disk and graphics cards (NVIDIA, AMD on Linux, Apple silicon), and how busy it is now |
+| [`copies`](src/copies.rs) | Give a child that tries something out a disposable copy of the folder, while the session only reads the original and a command in the copy cannot change it |
 | [`slots`](src/slots.rs) | Give each job on a worker computer [a place of its own](#a-place-for-each-job) |
 | [`judgments`](src/judgments.rs) | Ask a judge for advice without letting it stop a conversation. A `Witness` hands each answer to the [training collection](../corpus/README.md) |
 | [`glance`](src/glance.rs) | Name what a tool call works on in a few words for a status line, such as `node --test` or the file it edits. It leaves out environment values and anything that could be a credential |

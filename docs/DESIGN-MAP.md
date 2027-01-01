@@ -146,7 +146,7 @@
 
 통합 원장과 세션·수집·캡처 원문 저장소, 대용량 파일을 최대한 오래 보관하고 한 시점으로 복원한다
 
-- **Live paths:** `crates/storage/`, `crates/seat-pg/`, `crates/recall-pg/`, `crates/capture-pg/`, `crates/ingest-pg/`
+- **Live paths:** `crates/storage/`, `crates/seat-pg/`, `crates/session-journal-pg/`, `crates/recall-pg/`, `crates/capture-pg/`, `crates/ingest-pg/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |

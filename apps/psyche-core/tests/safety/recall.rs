@@ -8,14 +8,18 @@ use crate::{
 };
 use psys::{cli, live::App, models::RecallModels, program};
 use psys_cognition::mind::ports::{Embed, PortError, Use};
+use psys_mock_gateway::{MockGateway, Reply};
 use psys_outlets::{BoxFuture, Cancel};
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::Write,
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
 };
 
 const QUESTION: &str = "Any tips to keep the kitchen clean?";
@@ -330,11 +334,138 @@ async fn folders_and_models_in_one_database_stay_apart() {
         fs::write(&session, saved).unwrap();
         home.find("back", "second", MEMORY);
 
-        // Another width cannot share the database. Recall still works.
+        // So does a model of another width, in the same database.
         let (_, log) = home.find("four", "wide", MEMORY);
-        assert!(log.contains(NOTICE), "{log}");
-        let (_, log) = home.find("five", "second", MEMORY);
+        assert!(log.contains(&format!("STORED {MEMORY}")), "{log}");
+        assert!(!log.contains(NOTICE), "{log}");
+        assert_eq!(source.versions(OTHER).await, kept);
+        let (_, log) = other.find("five", "first", OTHER);
         assert!(!log.contains("STORED"), "{log}");
+        let (_, log) = home.find("six", "second", MEMORY);
+        assert!(log.contains(&format!("STORED {MEMORY}")), "{log}");
+    })
+    .await;
+}
+
+/// A service whose vectors put the memory beside the question, until it is down.
+fn service(down: &Arc<AtomicBool>) -> MockGateway {
+    let server = MockGateway::answering(|_| Reply::Status(404, String::new()));
+    let down = down.clone();
+    server.embeddings_answered(move |request| {
+        if down.load(Relaxed) {
+            return Reply::Status(503, String::new());
+        }
+        psys_mock_gateway::lanes::opengateway(request, |text| {
+            let near = text.ends_with(QUESTION) || text == MEMORY;
+            [if near { 1.0 } else { -1.0 }, 0.0]
+        })
+    });
+    server
+}
+
+/// How often the service was asked for the vector of the memory.
+fn stored(service: &MockGateway) -> usize {
+    let sent = service.embedding_requests();
+    let texts = sent.iter().flat_map(|r| r.body["input"].as_array());
+    texts.flatten().filter(|text| *text == MEMORY).count()
+}
+
+impl Home<'_> {
+    /// Ask in a new conversation, through the shipped command.
+    fn ask_remote(&self, session: &str, service: &MockGateway) -> (String, String) {
+        let gateway = Gateway::routed(1000, |_| Some(answer("DONE")));
+        let mut command = binary();
+        self.command(&mut command, &gateway);
+        let output = command
+            .env("OPENGATEWAY_API_KEY", "opengateway-secret-0001")
+            .env("OPENGATEWAY_BASE_URL", service.base_url())
+            .env("PSYCHE_JUDGE_MODEL", "off")
+            .args(arguments("run", session, "moirai", &[QUESTION]))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{log}");
+        let requests = gateway.requests();
+        let chat = |r: &&Value| r["text"]["format"].is_null();
+        let chat = requests.iter().find(chat).unwrap();
+        (chat["input"].to_string(), log)
+    }
+
+    fn find_remote(&self, session: &str, service: &MockGateway) -> String {
+        for attempt in 0..3 {
+            let (sent, log) = self.ask_remote(&format!("{session}-{attempt}"), service);
+            if sent.contains(MEMORY) {
+                return log;
+            }
+        }
+        panic!("the service never found the memory");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires PSYCHE_RECOVERY_TEST_URL for disposable local PostgreSQL 18 with pgvector"]
+async fn an_index_of_the_service_outlives_an_outage_and_joins_an_open_session() {
+    postgres::databases(|source, _| async move {
+        let home = Home::new(&source, &[MEMORY]);
+        home.find("local", "first", MEMORY);
+        let down = Arc::new(AtomicBool::new(false));
+        let service = service(&down);
+
+        // While another session uses the local index, this one joins it. No
+        // memory is sent for an index of its own.
+        let gateway = Gateway::routed(1000, |_| Some(answer("DONE")));
+        let mut command = binary();
+        home.command(&mut command, &gateway);
+        let mut open = command
+            .env("PSYCHE_EMBED_MODEL", "off")
+            .env("PSYCHE_JUDGE_MODEL", "off")
+            .env("PSYCHE_ENGINES", "moirai")
+            .args(["rpc", "--model", "fixture", "--session", "open"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut told = BufReader::new(open.stdout.take().unwrap());
+        let line = json!({"type":"prompt","id":1,"text":"Good morning."});
+        writeln!(open.stdin.as_mut().unwrap(), "{line}").unwrap();
+        let mut seen = String::new();
+        while !seen.contains("DONE") {
+            assert_ne!(told.read_line(&mut seen).unwrap(), 0, "{seen}");
+        }
+        let (_, log) = home.ask_remote("joined", &service);
+        assert!(!log.contains(NOTICE), "{log}");
+        assert_eq!(stored(&service), 0);
+        drop(open.stdin.take());
+        let mut rest = String::new();
+        told.read_to_string(&mut rest).unwrap();
+        assert!(open.wait().unwrap().success());
+
+        // Alone, it starts the folder over with the wider vectors.
+        let log = home.find_remote("remote", &service);
+        assert!(!log.contains(NOTICE), "{log}");
+        assert_eq!(stored(&service), 1);
+        let kept = source.versions(MEMORY).await;
+        let sizes = "SELECT DISTINCT dims FROM psyche_atropos.docs WHERE dims IS NOT NULL";
+        let sizes = source.db.query(sizes, &[]).await.unwrap();
+        let sizes: Vec<i32> = sizes.iter().map(|row| row.get(0)).collect();
+        assert_eq!(sizes, [2048]);
+
+        // An outage leaves those vectors alone and the next session uses them.
+        down.store(true, Relaxed);
+        let (_, log) = home.ask_remote("outage", &service);
+        assert!(log.contains("found by words until it answers"), "{log}");
+        assert!(!log.contains(NOTICE), "{log}");
+        assert_eq!(source.versions(MEMORY).await, kept);
+        down.store(false, Relaxed);
+        home.find_remote("back", &service);
+        assert_eq!(stored(&service), 1);
+        assert_eq!(source.versions(MEMORY).await, kept);
+        // What was said during the outage has its vector now.
+        let lacking = "SELECT count(*) FROM psyche_atropos.docs
+            WHERE embedding IS NULL AND NOT fallen AND body->>'session' LIKE '%outage%'";
+        let lacking: i64 = source.db.query_one(lacking, &[]).await.unwrap().get(0);
+        assert_eq!(lacking, 0);
     })
     .await;
 }

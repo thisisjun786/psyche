@@ -1921,7 +1921,8 @@ another person's or agent's words never arrive.
 
 Atropos finds memories by words, links and time. Two local models add search
 by meaning and rerank the best matches. They run on the CPU and send nothing
-anywhere. Download them once, about 183 MB:
+anywhere. With a key, [OpenGateway](#opengateway) takes the place of the
+embedding model. Download the local ones once, about 183 MB:
 
 ```sh
 psyche models fetch
@@ -1952,25 +1953,62 @@ The background worker does the rest, and words find those memories until then.
 Atropos reaches a model only through the `Embed` and `Judge` ports. A host can
 pass its own implementation, for example a client for a remote embedding
 endpoint, to [`App::with_recall_models`](src/live.rs). That replaces the
-settings above. Core has no remote provider itself, and such a client sends
-memory text to its endpoint.
+settings above and OpenGateway. Such a client sends memory text to its endpoint.
 
 The [PostgreSQL index](../../crates/recall-pg/README.md) needs the `vector`
 extension, which the managed server includes. Session folders that share a
-database have separate rows. The first session with another model of the same
-vector size embeds the folder again. A session builds its own index in memory,
+database have separate rows and can use different models. The first session with
+another model, or another vector size, embeds the folder again. A session builds its own index in memory,
 and says so on stderr, in these cases:
 
 - The extension or the index is not available.
-- The database already holds vectors of another size. To change the size, close
-  all sessions and drop the `psyche_atropos` schema. The next open builds it again.
-- Another open session uses the index with another model.
+- Another open session uses the index with another model. One that chose
+  OpenGateway instead joins an index of the local model.
 
 Forgetting a message erases it from this index before Psyche confirms the
 removal, also when the session does not use memory. Backups leave the index out.
 
 Both defaults are trained on English. Their build needs the ONNX Runtime
 archive described in the [model guide](../../crates/embed/README.md#reproduce).
+
+### OpenGateway
+
+OpenGateway serves `sionic-ai/comsat-embed-ko-8b-preview`, an embedding model
+trained for Korean search. Without a key nothing is sent there and the local model
+works as before. The first of these holds the key:
+
+1. `PSYCHE_KEY_OPENGATEWAY` or `OPENGATEWAY_API_KEY`, as the key itself or a
+   `RIYA_FILE:` or `RIYA_KEYCHAIN:` reference
+2. The file `~/.config/psyche/opengateway.key`, which only you may read (`chmod 600`)
+3. The keychain account `opengateway`, only with `PSYCHE_OPENGATEWAY_KEYCHAIN=1`
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `OPENGATEWAY_BASE_URL` | `https://apis.opengateway.ai` | Another server, with or without a final `/v1` |
+| `PSYCHE_OPENGATEWAY_MODEL` | `sionic-ai/comsat-embed-ko-8b-preview` | Another model there |
+| `PSYCHE_OPENGATEWAY_DIMENSIONS` | 2048 | Numbers in a vector, 2048 or 4096. The larger takes twice the room |
+
+A key sends the text of your memories and questions to OpenGateway. Set
+`PSYCHE_EMBED_MODEL` to a local model or `off` to keep them here despite a key.
+These requests do not count toward the budgets of Psyche. With the file seat, each
+session embeds earlier conversations again, so prefer `PSYCHE_SEAT_POSTGRES`,
+which sends each memory once.
+
+Opening a session asks the service with one word and waits at most three seconds.
+Its vectors cannot be compared with those of the local model, so the answer decides
+for the whole session:
+
+- It answers. The session uses it. A PostgreSQL index of the local model starts
+  over, unless another open session still uses that index. Then this one joins it.
+- It does not answer. The session uses the local model and says so on stderr. A
+  PostgreSQL index that already holds vectors of OpenGateway stays as it is, and
+  words find memories until the service is back.
+
+If the service fails later, words still find memories, and the next update of the
+index adds the missing vectors. After a refused key or an unknown model Psyche asks
+again after six hours, after other failures when the service says or in one minute.
+A question waits at most 450 ms for its vector. Keep the key in the file if some of
+your sessions do not see the setting. Otherwise each change embeds the folder again.
 
 ### Memory worker
 

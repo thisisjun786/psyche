@@ -82,6 +82,7 @@ impl Mode {
                 Event::Ready { .. }
                 | Event::Error { .. }
                 | Event::Stopped { .. }
+                | Event::Advice { .. }
                 | Event::PrivacyNotice { .. } => lines::display(event, err),
                 _ => Ok(()),
             },

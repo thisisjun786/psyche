@@ -11,6 +11,8 @@ mod current;
 #[cfg(any(test, feature = "evaluation-clock"))]
 mod evaluation;
 pub(crate) mod judgments;
+pub(crate) mod noted;
+pub(crate) mod placing;
 mod routes;
 mod spare;
 pub(crate) mod switch;
@@ -1411,7 +1413,11 @@ impl Backend for App {
             .unwrap_or_default();
         let savings = crate::accessory::savings(dir, &key);
         let refusals = crate::stencil::refusals(savings.clone());
-        let (judge, pass_judge) = judgments::judge(
+        let judgments::Judges {
+            judge,
+            pass: pass_judge,
+            adviser,
+        } = judgments::judge(
             judgments.clone(),
             (
                 &tiers,
@@ -1540,6 +1546,13 @@ impl Backend for App {
         let mut plugs = psys_outlets::outlets::Plugs::default();
         parts.seat = Some(seat.clone());
         let list = psys_kit::work_list::WorkList::new(db.clone(), key.clone(), &items);
+        let noted = Arc::new(noted::Noted::new(events.clone()));
+        let advisor = psys_kit::advisor::Advisor::new(db.clone(), key.clone(), {
+            let noted = noted.clone();
+            move |run, about, text| noted.tell(run, about, text)
+        });
+        let advisor = Arc::new(advisor.reviewed(adviser.clone()));
+        parts.advisor = Some(advisor.clone());
         parts.unfinished = Some({
             let (list, planning) = (list.clone(), planning.clone());
             Arc::new(move |cx| {
@@ -1651,6 +1664,11 @@ impl Backend for App {
                         .entries(&key)
                         .map_err(|e| format!("The journal cannot be read: {e:?}"))?;
                     Ok(entries.items)
+                }),
+                placer: adviser.map(|judge| placing::Placer {
+                    judge,
+                    choose: connections.worker_model(),
+                    opening: opening.clone(),
                 }),
                 worker: {
                     let dir = dir.to_path_buf();
@@ -2503,6 +2521,8 @@ impl Backend for App {
                 resumed,
                 first: with_words,
                 background,
+                advisor,
+                noted,
                 pending_folder: update,
                 meter: tiers.meter.clone(),
                 exclusions,

@@ -579,6 +579,7 @@ impl Session {
             Event::CompactPlanned { .. } => self.log.notice(COMPACT_LINE),
             Event::TaskEnded { task, outcome } => self.log.notice(task_line(&task, outcome)),
             Event::Shortened { .. } => self.log.notice("Earlier messages summarized."),
+            Event::Advice { text, .. } => self.log.notice(text),
             Event::PrivacyNotice { id, scope } => {
                 // The composer contains the raw input. Never echo it into the transcript.
                 self.sending.take_if(|sent| sent.id == id);

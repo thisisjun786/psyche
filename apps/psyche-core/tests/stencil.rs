@@ -493,14 +493,18 @@ async fn independent_questions_travel_together_and_keep_their_order() {
         let (owner, asked, cancel) = (&owner, &asked, &cancel);
         async move {
             let reader = (owner, "x");
-            judge
+            let answers = judge
                 .batch_judge(reader, asked, within, standing, cancel)
-                .await
+                .await?
+                .into_iter();
+            let owned = answers.map(|(answer, model)| (answer, model.to_owned()));
+            Some(owned.collect::<Vec<_>>())
         }
     };
     let answers = ask(judge, standing).await.unwrap();
     assert_eq!(answers.len(), 40);
-    for (n, answer) in answers.iter().enumerate() {
+    for (n, (answer, model)) in answers.iter().enumerate() {
+        assert_eq!(model, JEV);
         let expected = if n % 2 == 1 { 0.9 } else { 0.1 };
         assert_eq!(*answer, Judgment::Noul { yes: expected });
     }

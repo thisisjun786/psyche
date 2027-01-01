@@ -2,10 +2,17 @@
 //! Needs a disposable PostgreSQL 18 in `PSYCHE_RECOVERY_TEST_URL`.
 use psys_corpus::{
     Batch, Fault, Store,
-    export::{Criteria, Found, Originals, Reason},
+    dataset::{Format, Split},
+    export::{Criteria, Export, Found, Originals, Reason},
+    hex, replay, sha256,
 };
 use psys_corpus_pg::{Archive, PgCorpus};
-use psys_outlets::{At, BoxFuture, Owner, corpus::*, outlets::SourceRef};
+use psys_outlets::{
+    At, BoxFuture, Cancel, Owner, PortError,
+    corpus::*,
+    outlets::SourceRef,
+    rerank::{Ranked, Rerank},
+};
 use psys_storage::{
     large_files::LargeFiles,
     recovery::{Ledger, Plan},
@@ -342,6 +349,340 @@ async fn a_replay_links_to_the_work_of_a_person_and_stays_apart_from_it() {
         assert_eq!(ids(&left.unwrap()), ["d"]);
     })
     .await;
+}
+
+/// What each module has to tell, with the kind of step that is usual for it.
+const TOLD: [(Module, StepKind); 12] = [
+    (Module::Product, StepKind::Stage),
+    (Module::Icarus, StepKind::Tool),
+    (Module::Daedalus, StepKind::Stage),
+    (Module::Clotho, StepKind::Decision),
+    (Module::Lachesis, StepKind::Judgment),
+    (Module::Atropos, StepKind::Decision),
+    (Module::Mnemosyne, StepKind::Stage),
+    (Module::Themis, StepKind::Judgment),
+    (Module::Rhea, StepKind::Embedding),
+    (Module::Theia, StepKind::Screen),
+    (Module::Phoebe, StepKind::Stage),
+    (Module::Tethys, StepKind::Message),
+];
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn all_twelve_modules_come_back_as_they_were_told() {
+    database(|config, _| async move {
+        let modules: std::collections::BTreeSet<_> = TOLD.iter().map(|told| told.0).collect();
+        assert_eq!(modules, Module::ALL.iter().copied().collect());
+        let told = TOLD.iter().map(|(module, kind)| {
+            let id = module.name();
+            let mut one = step(id, 1, *kind, kind.asks_a_model().then_some("local"));
+            one.module = *module;
+            let mut seen = seen(id, "person", Lineage::top(id, Origin::Person), vec![one]);
+            seen.episode.module = *module;
+            seen
+        });
+        let told: Vec<_> = told.collect();
+        let corpus = PgCorpus::new(config.clone());
+        let kept = corpus.keep(&batch(told.clone())).await.unwrap();
+        assert_eq!((kept.added, kept.differs), (12, 0));
+        let mut archive = Archive::open(&config).await.unwrap();
+        let all = everything(&mut archive).await;
+        assert_eq!(all.examples.len(), 12);
+        for seen in &told {
+            let back = all.examples.iter().find(|one| one.episode == seen.episode);
+            assert_eq!(back.unwrap().steps[0].step, seen.steps[0]);
+            // One module alone can be taken out as well.
+            let criteria = Criteria {
+                modules: [seen.episode.module].into(),
+                ..Criteria::default()
+            };
+            let one = archive.export(&criteria, &Shelf::default()).await.unwrap();
+            assert_eq!(one.steps(), 1);
+        }
+        // The table asks an embedding and a ranking for who answered as well.
+        let db = connect(&config).await;
+        let nameless = "UPDATE psyche_corpus.steps SET model=NULL WHERE kind='embedding'";
+        assert!(db.batch_execute(nameless).await.is_err());
+    })
+    .await;
+}
+
+fn text(role: &'static str, text: &str) -> Reference {
+    Reference {
+        role: role.into(),
+        target: Target::Text(text.into()),
+    }
+}
+
+/// The documents of a ranking with their scores.
+fn ranking(episode: &str, position: u64, documents: &[(&str, f64)]) -> Step {
+    let mut step = step(episode, position, StepKind::Ranking, Some("local"));
+    step.module = Module::Rhea;
+    step.turn = None;
+    let scores: Vec<_> = documents.iter().map(|(_, score)| score).collect();
+    step.body = Json(serde_json::json!({"scores": scores, "asked_by": "atropos"}).to_string());
+    step.refs = vec![text("query", "where are the keys")];
+    step.refs
+        .extend(documents.iter().map(|(words, _)| text("candidate", words)));
+    step
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn a_file_for_training_is_written_down_with_what_is_in_it() {
+    database(|config, _| async move {
+        let corpus = PgCorpus::new(config.clone());
+        let mut all = Vec::new();
+        for n in 0..60 {
+            let id = format!("talk-{n}");
+            let mut told = talk(&id, "deepseek");
+            let drop = [("in the hall", 2.0), ("on the moon", -1.0)];
+            told.steps.push(ranking(&id, 4, &drop));
+            all.push(told);
+        }
+        // Their answers may teach nobody else. They are collected like any other.
+        all.push(talk("closed", "codex"));
+        let mut hidden = talk("hidden", "pool");
+        hidden.steps[1].call = Some(Called::new(Some("pool"), Some("openai/gpt-6.2-sol")));
+        all.push(hidden);
+        // This one gave its work to the closed one.
+        let mut gave = talk("gave", "deepseek");
+        gave.steps[2].kind = StepKind::Stage;
+        gave.steps[2].body = Json(r#"{"stage":"delegated","episode":"closed"}"#.into());
+        all.push(gave);
+        // And the request of this one is not the one in its receipt.
+        let mut forged = talk("forged", "deepseek");
+        let front = hex(&sha256(b"the request"));
+        forged.steps[1].body = Json(format!(r#"{{"front_len":11,"front":"{front}"}}"#));
+        forged.steps[1].refs = vec![text("prompt", "the Request")];
+        all.push(forged);
+        corpus.keep(&batch(all)).await.unwrap();
+        let mut shelf = Shelf::default();
+        shelf.0.insert("line/talk-7/1/0".into(), Found::Gone);
+
+        let db = connect(&config).await;
+        let before = count(&db, "steps").await;
+        let mut archive = Archive::open(&config).await.unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        for format in Format::ALL {
+            // Somebody who asks for everything gets no closed answer either.
+            let criteria = Criteria {
+                learnable: false,
+                ..format.criteria()
+            };
+            let first = archive.bundle("set", format, &criteria, &shelf, folder.path());
+            let (note, files) = first.await.unwrap();
+            let other = tempfile::tempdir().unwrap();
+            let (again, same) = archive
+                .bundle("set", format, &criteria, &shelf, other.path())
+                .await
+                .unwrap();
+            assert_eq!(files, same);
+            assert_eq!(again.version, note.version + 1);
+            let row = db
+                .query_one(
+                    "SELECT format, contents, criteria, fingerprint, steps
+                     FROM psyche_corpus.datasets WHERE name='set' AND version=$1",
+                    &[&note.version],
+                )
+                .await
+                .unwrap();
+            assert_eq!(row.get::<_, &str>(0), format.name());
+            let contents: serde_json::Value = row.get(1);
+            let noted: serde_json::Value = row.get(2);
+            assert_eq!(noted["learnable"], true);
+            assert_eq!(row.get::<_, Vec<u8>>(3), files.fingerprint());
+            assert_eq!(row.get::<_, i64>(4), i64::try_from(note.steps).unwrap());
+            for (split, said) in Split::ALL.iter().zip(contents["files"].as_array().unwrap()) {
+                let name = said["name"].as_str().unwrap();
+                assert_eq!(name, files.file_name(*split));
+                let bytes = std::fs::read(folder.path().join(name)).unwrap();
+                assert_eq!(said["sha256"], hex(&sha256(&bytes)));
+                assert_eq!(said["records"], files.file(*split).records);
+                let text = String::from_utf8(bytes).unwrap();
+                for out in ["closed", "hidden", "gave", "forged"] {
+                    assert!(!text.contains(&format!("\"{out}\"")), "{format:?} {out}");
+                }
+                assert!(!text.contains("line/talk-7/1/0"));
+            }
+            // Nothing is ever written over, and no version is without its files.
+            std::fs::remove_file(folder.path().join(files.file_name(Split::Train))).unwrap();
+            let versions = count(&db, "datasets").await;
+            let refused = archive.bundle("set", format, &criteria, &shelf, folder.path());
+            assert!(refused.await.is_err());
+            assert_eq!(count(&db, "datasets").await, versions);
+            let left = |split| folder.path().join(files.file_name(split)).exists();
+            assert_eq!(Split::ALL.map(left), [false, true]);
+            if format == Format::Atif {
+                assert_eq!(note.left_out["route"], 9);
+                assert_eq!(note.left_out["front"], 3);
+                assert_eq!(note.left_out["gone"], 1);
+            }
+            if format == Format::Reranker {
+                let records: u64 = Split::ALL.iter().map(|s| files.file(*s).records).sum();
+                assert_eq!(records, 60);
+                assert!(files.file(Split::Holdout).records > 0);
+            }
+        }
+        // The collection is what it was.
+        assert_eq!(count(&db, "steps").await, before);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn a_kept_text_that_was_changed_by_hand_stays_out() {
+    database(|config, _| async move {
+        let corpus = PgCorpus::new(config.clone());
+        let documents = [("in the hall", 2.0), ("on the moon", -1.0)];
+        let steps = vec![ranking("a", 1, &documents)];
+        let a = seen("a", "person", Lineage::top("a", Origin::Person), steps);
+        corpus.keep(&batch(vec![a])).await.unwrap();
+        let db = connect(&config).await;
+        db.batch_execute(
+            "UPDATE psyche_corpus.blobs SET content='in the sea' WHERE content='in the hall'",
+        )
+        .await
+        .unwrap();
+        let mut archive = Archive::open(&config).await.unwrap();
+        let export = everything(&mut archive).await;
+        assert!(export.examples.is_empty());
+        assert_eq!(export.left_out[&Reason::Altered], 1);
+    })
+    .await;
+}
+
+/// A model of this computer that always gives the same order and asks nobody.
+struct Longest;
+
+impl Rerank for Longest {
+    fn name(&self) -> &str {
+        "longest"
+    }
+    fn cap(&self) -> usize {
+        32
+    }
+    fn reads(&self, _: &str, _: &[String]) -> bool {
+        true
+    }
+    fn rerank<'a>(
+        &'a self,
+        _: &'a str,
+        documents: &'a [String],
+        _: Option<usize>,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<Ranked>, PortError>> {
+        let places = documents.iter().enumerate();
+        let ranked = places.map(|(index, text)| Ranked {
+            index,
+            score: text.len() as f32,
+        });
+        let ranked = ranked.collect();
+        Box::pin(async { Ok(ranked) })
+    }
+}
+
+/// Every row of the ledger and the bytes it takes, table by table.
+async fn ledger(db: &Client) -> Vec<(String, i64, String)> {
+    let sql = "SELECT tablename::text FROM pg_tables WHERE schemaname='psyche_seat' ORDER BY 1";
+    let mut all = Vec::new();
+    for row in db.query(sql, &[]).await.unwrap() {
+        let table: String = row.get(0);
+        let sql = format!(
+            "SELECT pg_total_relation_size('psyche_seat.{table}'),
+                coalesce(md5(string_agg(t::text || xmin || ctid, ',' ORDER BY ctid)), '')
+             FROM psyche_seat.{table} t"
+        );
+        let row = db.query_one(&*sql, &[]).await.unwrap();
+        all.push((table, row.get(0), row.get(1)));
+    }
+    all
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn rankings_run_again_become_replays_and_the_ledger_stays_as_it_is() {
+    database(|config, _| async move {
+        let mut db = connect(&config).await;
+        let tx = db.transaction().await.unwrap();
+        schema::install(&tx).await.unwrap();
+        tx.commit().await.unwrap();
+        db.batch_execute(
+            "INSERT INTO psyche_seat.seats (name, last_record) VALUES ('pilot', 1);
+             INSERT INTO psyche_seat.records
+                (seat,seq,engine,owner,key,kind,at_ms,body,parents,revisions)
+             SELECT id,1,'moirai','{desk,person,agent}','a','mind_claim',5,'{}','{}','{}'
+             FROM psyche_seat.seats",
+        )
+        .await
+        .unwrap();
+        let corpus = PgCorpus::new(config.clone());
+        // Five conversations in which recall dropped something.
+        let told = (0..5).map(|n| {
+            let id = format!("talk-{n}");
+            let long = if n % 2 == 0 { 3.0 } else { -3.0 };
+            let documents = [("in the hall", 0.5), ("under the red flower pot", long)];
+            let steps = vec![ranking(&id, 1, &documents)];
+            seen(&id, "person", Lineage::top(&id, Origin::Person), steps)
+        });
+        corpus.keep(&batch(told.collect())).await.unwrap();
+        let before = ledger(&db).await;
+        assert!(before.len() > 3 && before.iter().any(|(_, size, _)| *size > 0));
+
+        let mut archive = Archive::open(&config).await.unwrap();
+        let export = everything(&mut archive).await;
+        let run = replay::Rerun {
+            name: "pilot",
+            model: &Longest,
+            route: "local",
+            now: At(9_000),
+        };
+        // A run that was cut short begins again and adds nothing twice.
+        for added in [1, 0] {
+            for example in &export.examples {
+                let again = run.rank(example, &Cancel::default()).await.unwrap();
+                assert_eq!(corpus.keep(&again).await.unwrap().added, 2 * added);
+            }
+        }
+        assert_eq!(ledger(&db).await, before);
+
+        let rows = db
+            .query(
+                "SELECT e.origin, e.replay_of, e.generation, e.root, s.kind, s.route, s.model,
+                        g.kind, e.id
+                 FROM psyche_corpus.episodes e
+                 JOIN psyche_corpus.steps s ON s.episode=e.id
+                 JOIN psyche_corpus.signals g ON g.step=s.id
+                 WHERE e.replay_of IS NOT NULL ORDER BY e.replay_of",
+                &[],
+            )
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 5);
+        for (n, row) in rows.iter().enumerate() {
+            let text = |at: usize| row.get::<_, String>(at);
+            let id = format!("talk-{n}");
+            assert_eq!((text(0), text(1)), ("replay".into(), id.clone()));
+            assert_eq!((row.get::<_, i32>(2), text(3)), (1, id.clone()));
+            assert_eq!(text(4), "ranking");
+            assert_eq!((text(5), text(6)), ("local".into(), "longest".into()));
+            let same = if n % 2 == 0 { "verified" } else { "rejected" };
+            assert_eq!(text(7), same);
+            assert_ne!(text(8), id);
+        }
+        // No text was kept a second time, and real use alone is what it was.
+        assert_eq!(count(&db, "blobs").await, 3);
+        let mut same = export;
+        same.left_out.insert(Reason::Origin, 5);
+        assert_eq!(everything(&mut archive).await, same);
+    })
+    .await;
+}
+
+async fn everything(archive: &mut Archive) -> Export {
+    let (criteria, shelf) = (Criteria::default(), Shelf::default());
+    archive.export(&criteria, &shelf).await.unwrap()
 }
 
 #[tokio::test]

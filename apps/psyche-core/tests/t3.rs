@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#[path = "support/database.rs"]
+mod database;
 #[cfg(target_os = "linux")]
 #[path = "support/process.rs"]
 mod process;
@@ -308,6 +310,57 @@ fn each_protocol_binds_approval_to_one_act_and_denies_shell() {
         assert!(!root.path().join("work/outside").exists());
         assert!(!server.requests()[0]["tools"].to_string().contains("shell"));
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires PostgreSQL"]
+async fn work_over_t3_and_its_approvals_are_collected() {
+    database::database("t3", |url| async move {
+        let (root, address) = (tempfile::tempdir().unwrap(), url.clone());
+        let work = move || {
+            let server = Gateway::new(vec![
+                write("refused"),
+                text("denied"),
+                write("agreed"),
+                text("saved"),
+            ]);
+            let mut program = support::binary();
+            program.env("PSYCHE_SEAT_POSTGRES", address);
+            let home = root.path();
+            let none = json!({"elicitation":{}});
+            let mut c = Client::launch(program, home, &server, "acp", none, KEY);
+            let s = c.open(3, root.path());
+            for (id, file, allow, end) in [
+                (4, "refused", false, "denied"),
+                (5, "agreed", true, "saved"),
+            ] {
+                c.prompt(id, &s, file);
+                let question = c.question(file);
+                c.decide(&question, allow);
+                c.finished(id, end);
+            }
+        };
+        tokio::task::spawn_blocking(work).await.unwrap();
+        let db = database::connect(&url).await;
+        let count = async |test: &str| {
+            let sql = format!(
+                "SELECT count(*) FROM psyche_corpus.steps s
+                 JOIN psyche_corpus.episodes e ON e.id=s.episode
+                 WHERE e.kind='conversation' AND {test}"
+            );
+            database::number(&db, &sql).await
+        };
+        assert_eq!(count("s.kind='words'").await, 2);
+        assert_eq!(count("s.kind='answer'").await, 4);
+        assert_eq!(count("s.kind='model' AND s.route='gateway'").await, 4);
+        assert_eq!(count("s.kind='tool' AND s.outcome='done'").await, 1);
+        assert_eq!(count("s.kind='tool' AND s.outcome='blocked'").await, 1);
+        // What the person decided about each act.
+        let decided = "s.body->>'stage'='question_closed' AND s.body->>'yes'=";
+        assert_eq!(count(&format!("{decided}'true'")).await, 1);
+        assert_eq!(count(&format!("{decided}'false'")).await, 1);
+    })
+    .await;
 }
 
 /// What T3 Code 0.1.18 sends back when a person presses Approve on the form of

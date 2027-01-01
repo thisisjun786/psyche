@@ -9,7 +9,7 @@ use crate::{
     draw::memory,
     space::Reality,
     stream::{Seen, Stream},
-    voices::{Ended, Minds, Scene, Spoke, Voices, Voicing},
+    voices::{Ended, Minds, Scene, Spoke, Took, Voices, Voicing},
 };
 use psys_outlets::{
     At, BoxFuture, Json, Owner,
@@ -553,11 +553,17 @@ fn told(ended: &Finished) -> Ended {
         toward: if from == a { b } else { a }.clone(),
         how: how.clone(),
     };
+    let took = |(agent, text): &(AgentId, String)| Took {
+        agent: agent.clone(),
+        text: text.clone(),
+    };
     Ended {
         scene: village(ended.meeting.clone(), ended.agents.to_vec()),
         record: source(ended.record),
         what: ended.what.clone(),
         spoke: ended.spoke.iter().map(spoke).collect(),
+        took: ended.took.iter().map(took).collect(),
+        held: ended.held,
     }
 }
 
@@ -571,6 +577,7 @@ impl Ended {
             return Some(planned);
         }
         let body = super::body(record).ok()??;
+        let held = matches!(body, Body::Close(_));
         let (meeting, what, sides) = match body {
             Body::Close(close) => (close.meeting, close.what, close.sides),
             Body::Chat(chat) => (chat.meeting, chat.what, vec![]),
@@ -581,10 +588,14 @@ impl Ended {
             agents: [a.to_owned(), b.to_owned()],
             record: record.seq,
             what,
+            took: (sides.iter())
+                .filter_map(|side| Some((side.agent.clone(), side.took.clone()?)))
+                .collect(),
             spoke: sides
                 .into_iter()
                 .filter_map(|side| Some((side.agent, side.spoke?)))
                 .collect(),
+            held,
             meeting: meeting.clone(),
         }))
     }

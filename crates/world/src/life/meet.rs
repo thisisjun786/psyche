@@ -52,6 +52,8 @@ pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>) {
                 record: entry.seq,
                 what: c.what.clone(),
                 spoke: vec![],
+                took: vec![],
+                held: false,
             });
         }
         Body::Turn(t) => {
@@ -71,12 +73,15 @@ pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>) {
                 .take_if(|r| r.open.meeting == c.meeting && r.open.at == c.at);
             if let Some(running) = running {
                 let spoke = |side: &Side| Some((side.agent.clone(), side.spoke.clone()?));
+                let took = |side: &Side| Some((side.agent.clone(), side.took.clone()?));
                 life.ended = Some(Finished {
                     meeting: c.meeting.clone(),
                     agents: running.open.encounter.agents,
                     record: entry.seq,
                     what: c.what.clone(),
                     spoke: c.sides.iter().filter_map(spoke).collect(),
+                    took: c.sides.iter().filter_map(took).collect(),
+                    held: true,
                 });
             }
         }

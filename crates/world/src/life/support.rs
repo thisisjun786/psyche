@@ -94,6 +94,7 @@ pub fn minds() -> Minds {
                 let toward = Toward {
                     closeness: Some(closeness.into()),
                     spoke: None,
+                    at_work: None,
                 };
                 (to.into(), toward)
             })

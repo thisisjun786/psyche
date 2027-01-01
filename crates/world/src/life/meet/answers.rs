@@ -347,6 +347,8 @@ pub(super) fn side(
     Ok(Side {
         agent: agent.clone(),
         spoke: text(&v["spoke"]).filter(|t| bond::text_ok(t) && !quotes(t, &r.turns)),
+        took: text(&v["took"])
+            .filter(|t| bond::text_ok(t) && !quotes(t, &r.turns) && !unsaid(setting, r, agent, t)),
         told: items(&v["told"])
             .filter_map(text)
             .filter(|note| !unsaid(setting, r, agent, note))

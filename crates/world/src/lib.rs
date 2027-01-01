@@ -22,4 +22,4 @@ mod voices;
 pub use context::{Memories, Memory};
 pub use draw::World;
 pub use schedule::*;
-pub use voices::{Ended, Scene, Spoke, Toward, Voice, Voices};
+pub use voices::{Ended, Scene, Spoke, Took, Toward, Voice, Voices};

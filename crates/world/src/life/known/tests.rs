@@ -89,6 +89,7 @@ fn retelling_keeps_the_original_time_but_only_the_tellers_version() {
     let side = |id: &str, heard| Side {
         agent: id.into(),
         spoke: None,
+        took: None,
         heard,
         told: vec![],
         matters: vec![],
@@ -171,6 +172,7 @@ fn a_day_keeps_its_own_verdicts_meetings_and_words_until_the_next_waking() {
     let side = |id: &str, told: &str| Side {
         agent: id.into(),
         spoke: None,
+        took: None,
         told: vec![told.into()],
         heard: vec![],
         matters: vec![],

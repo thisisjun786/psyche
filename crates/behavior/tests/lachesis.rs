@@ -1153,10 +1153,13 @@ fn a_space_meets_the_same_agent_that_talks_with_the_person() {
         assert!(mara.perspective.starts_with("Keeps books."));
         assert!(mara.perspective.contains("I like short answers"));
         assert!(!mara.sources.is_empty() && mara.feelings.is_empty());
-        assert_eq!(mara.tone, "Dry. Clearly glad today.");
+        // The outlet of every other place, with the mood she brings along.
+        let voice =
+            |own: &str| format!("You are speaking in a space that you share with others.\n{own}");
+        assert_eq!(mara.tone, voice("Dry. You feel clearly glad."));
         assert_eq!(mara.toward["ivo"].closeness.as_deref(), Some("A rival."));
         // Her good day is not his.
-        assert_eq!(ivo.tone, "Dry.");
+        assert_eq!(ivo.tone, voice("Dry."));
         assert!(ivo.toward.is_empty());
 
         // How they spoke holds in one direction, toward one person, and once for each scene.
@@ -1191,10 +1194,147 @@ fn a_space_meets_the_same_agent_that_talks_with_the_person() {
         assert_eq!(desk.seat.count(), before);
         let plain = off.present(&agents).await.unwrap();
         assert_eq!(
-            (&*plain[0].perspective, &*plain[0].tone),
-            ("Keeps books.", "Dry.")
+            (&plain[0].perspective, &plain[0].tone),
+            (&"Keeps books.".to_owned(), &voice("Dry."))
         );
         assert_eq!(plain[0].toward["ivo"].spoke, None);
+    });
+}
+
+#[test]
+fn a_talk_among_agents_changes_mood_closeness_and_rarely_who_they_are() {
+    use psys_behavior::people::{Lived, People};
+    use psys_outlets::{conduct, judgment::*};
+    block(async {
+        let desk = Desk::new();
+        let agents = ["mara".to_owned(), "ivo".to_owned()];
+        // It was good for both. Mara learned what she likes, and nothing excuses late work.
+        let judge = Script::new(|q| {
+            let yes = ["gladden", "closer to", "a taste"];
+            let yes = yes.iter().any(|word| q.prompt.contains(word)) && !q.prompt.contains("late");
+            Ok(Judgment::Noul {
+                yes: f32::from(u8::from(yes)),
+            })
+        });
+        let people = |parts, judge: &Script| {
+            let views = Arc::new(MemoryProjection::new(EngineId::Lachesis));
+            let home = Owner::new("desk", "sam", "mara").unwrap();
+            let all = People::new(desk.store(), desk.host(), views, home, parts, [].into());
+            all.with_judges(Arc::new(judge.clone()))
+        };
+        let on = conduct::Parts {
+            rules: false,
+            growth: true,
+            feelings: true,
+        };
+        let all = people(on, &judge);
+        let cancel = Cancel::default();
+        let live = async |all: &People, n: u64, took: &str| {
+            let scene = line(&format!("scene/{n}"));
+            let took = [("mara".to_owned(), took.to_owned())];
+            let lived = Lived {
+                scene: &scene,
+                agents: &agents,
+                what: "They mended a clock together.",
+                took: &took,
+            };
+            all.lived(lived, &cancel).await.unwrap();
+        };
+        // Nobody to judge, or a part that is off, leaves everyone as they are.
+        live(&people(on, &Script::away()), 1, "I like old clocks.").await;
+        live(
+            &people(conduct::Parts::default(), &judge),
+            1,
+            "I like old clocks.",
+        )
+        .await;
+        assert!(desk.rows("lachesis_shift").is_empty());
+        // Told twice, it counts once.
+        live(&all, 1, "I like old clocks.").await;
+        live(&all, 1, "I like old clocks.").await;
+        assert_eq!(
+            desk.rows("lachesis_shift").len(),
+            4,
+            "a mood and a step each"
+        );
+        assert_eq!(desk.rows("lachesis_growth").len(), 1);
+        // Neither closeness nor character jumps with a second talk on the same day.
+        live(&all, 2, "I like rain.").await;
+        assert_eq!(desk.rows("lachesis_shift").len(), 6, "moods alone");
+        assert_eq!(desk.rows("lachesis_growth").len(), 1);
+        desk.clock.pass(2 * DAY);
+        live(&all, 3, "I need not mind when work is late.").await;
+        assert_eq!(desk.rows("lachesis_growth").len(), 1);
+
+        // She is the same one in conversation, and her taste outlives the mood.
+        let agent = Agent::open(&desk, "one", &Script::away(), settings("mara", None)).await;
+        let persona = agent.engine.persona.clone().unwrap();
+        desk.clock.pass(30 * DAY);
+        assert!(
+            persona.rules().await.unwrap().notes()[0]
+                .text
+                .contains("old clocks")
+        );
+        // Closeness grew toward each other and not toward the person.
+        let state = persona.state(At(NOON)).await.unwrap();
+        assert_eq!(format!("{:?}", state.closeness), "Closeness(New)");
+        // A forgotten scene takes the words it brought, and leaves how it felt.
+        let felt = desk.rows("lachesis_shift").len();
+        desk.seat.withdraw_source("scene/1").await.unwrap();
+        assert!(desk.rows("lachesis_growth").is_empty());
+        assert_eq!(desk.rows("lachesis_shift").len(), felt);
+    });
+}
+
+#[test]
+fn colleagues_who_grew_close_sound_it_at_work_without_saying_why() {
+    use psys_behavior::people::{Lived, People};
+    use psys_outlets::{conduct, judgment::*};
+    block(async {
+        let desk = Desk::new();
+        let agents = ["mara".to_owned(), "ivo".to_owned()];
+        let judge = Script::new(|q| {
+            let yes = q.prompt.contains("closer to") && q.prompt.contains("\"mara\" clearly");
+            Ok(Judgment::Noul {
+                yes: f32::from(u8::from(yes)),
+            })
+        });
+        let views = Arc::new(MemoryProjection::new(EngineId::Lachesis));
+        let home = Owner::new("desk", "sam", "mara").unwrap();
+        let on = conduct::Parts {
+            rules: false,
+            growth: true,
+            feelings: true,
+        };
+        let people = People::new(desk.store(), desk.host(), views, home, on, [].into());
+        let people = people.with_judges(Arc::new(judge));
+        let at_work = async || {
+            let all = people.present(&agents).await.unwrap();
+            let of = |from: &str, to: &str| {
+                let one = all.iter().find(|one| one.agent == from)?;
+                one.toward.get(to)?.at_work.clone()
+            };
+            (of("mara", "ivo"), of("ivo", "mara"))
+        };
+        assert_eq!(at_work().await, (None, None));
+        let mut talks = 0;
+        while at_work().await.0.is_none() {
+            talks += 1;
+            assert!(talks < 50, "they never grew familiar");
+            let scene = line(&format!("scene/{talks}"));
+            let lived = Lived {
+                scene: &scene,
+                agents: &agents,
+                what: "They hid the baker's hat.",
+                took: &[],
+            };
+            people.lived(lived, &Cancel::default()).await.unwrap();
+            desk.clock.pass(7 * 60 * MINUTE);
+        }
+        assert!(talks > 1, "one talk makes nobody familiar");
+        let (mara, ivo) = at_work().await;
+        assert!(!mara.unwrap().contains("hat"));
+        assert_eq!(ivo, None, "only she feels so");
     });
 }
 

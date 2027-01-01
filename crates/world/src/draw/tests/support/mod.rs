@@ -47,6 +47,9 @@ pub struct Told {
 }
 impl Told {
     pub fn new(people: &[(&str, &str)]) -> Arc<Self> {
+        Self::with(people, true)
+    }
+    pub fn with(people: &[(&str, &str)], familiar: bool) -> Arc<Self> {
         let voice = |(id, perspective): &(&str, &str)| Voice {
             agent: (*id).into(),
             perspective: (*perspective).into(),
@@ -56,6 +59,7 @@ impl Told {
                 Toward {
                     closeness: Some(format!("{id}-closeness")),
                     spoke: Some(format!("{id}-spoke")),
+                    at_work: familiar.then(|| format!("{id}-at-work")),
                 },
             )]
             .into(),

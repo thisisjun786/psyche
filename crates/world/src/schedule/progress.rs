@@ -58,6 +58,8 @@ pub(crate) fn ended(record: &Record) -> Result<Option<Ended>, WorkerError> {
                 })
             })
             .collect(),
+        took: vec![],
+        held: true,
     }))
 }
 

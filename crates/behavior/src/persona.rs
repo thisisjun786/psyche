@@ -32,8 +32,8 @@ use std::{
 const CLOSER: &str = "pieria_closer";
 const OWED: &str = "pieria_owed";
 /// Closeness grows with time together, not with the number of messages.
-const APART_MS: u64 = 6 * 60 * 60 * 1000;
-const OWN_CHARS: usize = 200;
+pub(crate) const APART_MS: u64 = 6 * 60 * 60 * 1000;
+pub(crate) const OWN_CHARS: usize = 200;
 /// The latest of the agent's own preferences and insights that it reads.
 const OWN_SHOWN: usize = 12;
 const DAMAGED: &str = "Persona records are damaged.";
@@ -799,7 +799,7 @@ fn moods(shades: &[Shade], message: &SourceRef, since: Option<At>) -> Vec<Row> {
 
 /// A change of mood, or of closeness without a shade. Forgetting the message
 /// leaves how it felt, and keeps the message from counting twice.
-fn felt(shade: Option<Shade>, steps: i8, message: Option<&SourceRef>) -> Row {
+pub(crate) fn felt(shade: Option<Shade>, steps: i8, message: Option<&SourceRef>) -> Row {
     let shift = Event::Shift(Shift {
         feeling: shade.map_or(Feeling::Closeness, |_| Feeling::Mood),
         shade,
@@ -821,19 +821,22 @@ fn addressed(change: &Address, asked: bool) -> Row {
     }))
 }
 
+/// A mood in the words that every place uses.
+pub(crate) fn feeling((shade, strong): (Shade, bool)) -> String {
+    let shade = match shade {
+        Shade::Glad => "glad",
+        Shade::Low => "low",
+        Shade::Tense => "tense",
+        Shade::Concerned => "concerned for the person",
+    };
+    let much = if strong { "clearly" } else { "a little" };
+    format!("You feel {much} {shade}.")
+}
+
 /// The state in words, one sentence each.
 fn manner(state: &State) -> Vec<String> {
     let mut lines: Vec<String> = vec![];
-    if let Some((shade, strong)) = state.mood.shade() {
-        let shade = match shade {
-            Shade::Glad => "glad",
-            Shade::Low => "low",
-            Shade::Tense => "tense",
-            Shade::Concerned => "concerned for the person",
-        };
-        let much = if strong { "clearly" } else { "a little" };
-        lines.push(format!("You feel {much} {shade}."));
-    }
+    lines.extend(state.mood.shade().map(feeling));
     lines.extend(
         match state.closeness.band() {
             Band::Strained => Some("Things are strained between you. Be considerate."),

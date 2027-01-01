@@ -745,6 +745,43 @@ fn how_someone_feels_and_sounds_never_reaches_work() {
 }
 
 #[test]
+fn familiar_colleagues_sound_it_while_they_talk_and_judge_as_strangers_do() {
+    const MANNER: &str = "How you talk with the others here.";
+    let protocols = [
+        Protocol::BlindRound,
+        Protocol::Turns { limit: 4 },
+        Protocol::DraftCritiqueRevise,
+    ];
+    for protocol in protocols {
+        let run = |familiar: bool| {
+            let place = start(&["space/any"]);
+            let any = space("any", Reality::Real, protocol);
+            let who = &[("ada", "Reads the small print."), ("ben", "Counts first.")];
+            let voices = Told::with(who, familiar);
+            let any = room(&place.1, any, vec![matter("move")]).with_voices(voices);
+            drive(&place.1, &any, NOON, &reply)
+        };
+        let (near, far) = (run(true), run(false));
+        assert_eq!(near.len(), far.len());
+        for (near, far) in near.iter().zip(&far) {
+            assert_eq!(near.input, far.input);
+            assert!(!far.instructions.contains(MANNER));
+            if near.label != "space_turn" {
+                // Opinions, drafts, critique and the decision keep every byte.
+                assert_eq!(near.instructions, far.instructions, "{}", near.label);
+                continue;
+            }
+            // A turn differs by the manner alone, and the task that follows stays the same.
+            let at = near.instructions.find(MANNER).unwrap();
+            let (front, rest) = near.instructions.split_at(at);
+            let (manner, task) = rest.split_once("\n\n").unwrap();
+            assert!(manner.contains("-at-work") && !manner.contains("-closeness"));
+            assert_eq!(format!("{}\n\n{task}", front.trim_end()), far.instructions);
+        }
+    }
+}
+
+#[test]
 fn a_dialogue_ends_when_everyone_is_done_or_at_its_limit() {
     for (done, turns) in [(false, 5), (true, 2)] {
         let place = start(&["space/talk"]);

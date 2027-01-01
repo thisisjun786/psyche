@@ -125,6 +125,7 @@ impl Voices for Counting {
                 Toward {
                     closeness: Some("Tonewarm.".into()),
                     spoke: Some("Tonedry.".into()),
+                    at_work: None,
                 },
             )]
             .into(),

@@ -28,7 +28,8 @@ pub struct Voice {
     pub perspective: String,
     /// How they sound. It shows in a fictional space only.
     pub tone: String,
-    /// Where they stand with the others in the scene. It shows in a fictional space only.
+    /// Where they stand with the others in the scene. It shows in a fictional space only, but
+    /// for [`Toward::at_work`].
     pub toward: BTreeMap<AgentId, Toward>,
     /// What can be withdrawn of the perspective. Once one of these is, the voice is read again.
     pub sources: Vec<SourceRef>,
@@ -42,6 +43,10 @@ pub struct Toward {
     pub closeness: Option<String>,
     /// How they have spoken to them until now, described and never quoted.
     pub spoke: Option<String>,
+    /// How to talk with them while working together, if they have grown familiar. It may shape
+    /// the wording of a turn in a real space, and nothing that weighs, writes or decides.
+    /// It tells nothing of what made them familiar.
+    pub at_work: Option<String>,
 }
 
 /// What a finished scene hands back. Lachesis and Atropos decide what becomes of it.
@@ -53,6 +58,17 @@ pub struct Ended {
     /// What happened, as everyone there would tell it. Absent when no account was usable.
     pub what: Option<String>,
     pub spoke: Vec<Spoke>,
+    pub took: Vec<Took>,
+    /// They talked with each other turn by turn. A passing exchange and the end of a room's
+    /// matter are not held, and change nobody.
+    pub held: bool,
+}
+
+/// What one says a scene showed them about themselves. A report as well, in their own words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Took {
+    pub agent: AgentId,
+    pub text: String,
 }
 
 /// How one spoke to another by the end. A report about the scene, never a change by itself.

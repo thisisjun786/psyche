@@ -365,6 +365,7 @@ fn each_goes_on_speaking_to_the_other_as_they_last_did() {
         .map(|id| Side {
             agent: id.into(),
             spoke: (id == "kite").then(|| "Polite.".into()),
+            took: None,
             told: vec![],
             heard: vec![],
             matters: vec![],

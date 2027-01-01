@@ -122,7 +122,8 @@ another service. `GitHub` and the plain-Git `Branches` are included.
 ## What forgetting leaves behind
 
 A withdrawal removes the text in one transaction from the seat's records and
-memories, the registered product tables and the registered copies. Recall
+memories, the registered product tables, the registered copies and the schedules,
+deliveries, approvals and waiting messages that were tied to the source. Recall
 erases its documents and index entries on its next synchronization, and Icarus
 removes the text from its session journals. A query, a logical dump or a new
 backup made after that no longer contains it. A restore of an older backup
@@ -171,8 +172,10 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
    records. Never reuse a projection from the previous database.
    A backup ignores the [three views](#one-ledger-and-three-views), and clearing a copy drops them.
    It ignores `psyche_fleet` too. The hub starts empty after a restore, and its
-   computers join again. The same holds for `psyche_backend`, since a restored
-   delivery would go out for a second time.
+   computers join again. If `psyche_backend` holds schedules, deliveries or approvals,
+   the backup holds them too. The restore marks their stores, and the
+   [first opening](../seat-pg/README.md#schedules-deliveries-and-approvals) makes sure
+   that nothing goes out for a second time.
    Install the complete plan with `plan.protect_copies(&mut db).await?`
    after product migration and again after restoring a fresh target, before
    admitting writers. It checks existing copies and installs triggers to

@@ -1022,7 +1022,9 @@ mod tests {
                     .unwrap();
                 let schema: i32 = row.get(0);
                 let changed: bool = row.get(1);
-                assert_eq!(schema == 8, changed, "half-migrated");
+                // `tests/update.sh` gives the later version one more migration.
+                let ours = psys_storage::schema::versions().len();
+                assert_eq!(schema as usize > ours, changed, "half-migrated");
                 changed
             });
             (

@@ -255,6 +255,13 @@ impl Plan {
         if !self.tables.iter().any(|t| t.name == super::MEMORIES) {
             names = format!("{names},{}", super::MEMORIES);
         }
+        if postgres::has_backend_tables(tx).await? {
+            for table in super::BACKEND.into_iter().chain([postgres::RESTORED]) {
+                if !self.tables.iter().any(|t| t.name == table) {
+                    names = format!("{names},{table}");
+                }
+            }
+        }
         tx.batch_execute(&format!("TRUNCATE {names} RESTART IDENTITY"))
             .await?;
         // The projections repeat the words of the emptied records.

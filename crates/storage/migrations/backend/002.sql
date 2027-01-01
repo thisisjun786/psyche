@@ -35,7 +35,7 @@ $$;
 
 -- What a record is about: the same for every row of one schedule, delivery,
 -- approval or waiting message. NULL for a row that holds no words, such as the
--- cursor of a channel or the ID of a message that was seen.
+-- cursor of a messenger or the ID of a message that was seen.
 CREATE FUNCTION psyche_backend.subject(key text) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path = pg_catalog AS $$
     SELECT CASE

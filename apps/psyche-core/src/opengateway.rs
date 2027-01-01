@@ -22,7 +22,7 @@ const KEYS: Keys = Keys {
     file: ".config/psyche/opengateway.key",
     keychain: "PSYCHE_OPENGATEWAY_KEYCHAIN",
 };
-const ACCOUNT: &str = "opengateway";
+pub(crate) const ACCOUNT: &str = "opengateway";
 const URL: &str = "OPENGATEWAY_BASE_URL";
 const MODEL: &str = "PSYCHE_OPENGATEWAY_MODEL";
 const DIMENSIONS: &str = "PSYCHE_OPENGATEWAY_DIMENSIONS";

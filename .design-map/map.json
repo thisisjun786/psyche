@@ -1177,7 +1177,12 @@
         "0006",
         "0013"
       ],
-      "status": "planned",
+      "status": "verified",
+      "proof": {
+        "commit": "ff6368feebc7d9a8dc47b0a291fba3ac75d1ecb6",
+        "checked_at": "2027-01-02",
+        "evidence": "All 5083 workspace tests passed, one only on repeat (20 of 20). Without features: psyche-system 4, second-core 24, kit 185, backend 24. 17 assemblies built. tests/ci 1632, one on repeat."
+      },
       "dialogue": "aligned",
       "scene": "제품이 화면 모듈만 빼거나 기억 모듈만 바꿔도 나머지는 고치지 않고 그대로 빌드되고 돌아간다.",
       "must_keep": [

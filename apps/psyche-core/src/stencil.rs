@@ -35,6 +35,8 @@ const ACCOUNT: &str = "stencil";
 const JUDGMENT: &str = "PSYCHE_STENCIL_JUDGMENT";
 const SPOTLIGHT: &str = "PSYCHE_STENCIL_SPOTLIGHT";
 const SEARCH: &str = "PSYCHE_STENCIL_SEARCH";
+/// Conversations with the writing models of the pass.
+const CHAT: &str = "PSYCHE_STENCIL_CHAT";
 /// How long recall may wait for the pass, in milliseconds.
 const WAIT: &str = "PSYCHE_STENCIL_WAIT_MS";
 const USUAL_WAIT: Duration = Duration::from_millis(1200);
@@ -45,6 +47,7 @@ pub(crate) struct Pass {
     judgment: bool,
     spotlight: bool,
     search: bool,
+    chat: bool,
     wait: Duration,
 }
 
@@ -104,6 +107,7 @@ impl Pass {
             judgment: on(JUDGMENT),
             spotlight: on(SPOTLIGHT),
             search: on(SEARCH),
+            chat: on(CHAT),
             wait: wait
                 .filter(|ms| (1..=60_000).contains(ms))
                 .map_or(USUAL_WAIT, Duration::from_millis),
@@ -113,6 +117,11 @@ impl Pass {
     /// The key itself, to keep out of everything this program shows.
     pub fn hidden(&self) -> &str {
         self.cloud.hidden()
+    }
+
+    /// Where the writing models answer. `None` if the owner turned that off.
+    pub fn chat(&self) -> Option<&Cloud> {
+        self.chat.then_some(&self.cloud)
     }
 
     /// `usual` behind the pass. `None` if the owner turned judgments off.

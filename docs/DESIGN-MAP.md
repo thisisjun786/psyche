@@ -168,7 +168,7 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | `riya/product-neutral-ui-adapter` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 역할을 정하지 않는 공급자·모델 어댑터 | 한 제품은 모델 설정을 숨기고 모델을 고정한다. 다른 제품은 모두 보여 준다. 둘 다 같은 RIYA 어댑터를 수정 없이 쓴다. |
 | `riya/remote-worker-model-proxy` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 원격 워커를 위한 사설망 모델 중계 | 빌드 서버에는 로그인도 키도 없다. 그래도 그 서버의 에이전트는 사설망으로 허브에 물어 내 구독과 API 키로 답을 받고, 사용량은 허브 한 곳에 모인다. |
 | `riya/omp-pass-stencil-accessory` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | OMP Pass(Stencil Cloud) 선택 연동 · 보조 기능은 장애 시 기본 경로로 | 긴 빌드 기록에서 핵심 줄만 골라 읽던 중 Stencil 한도가 끝난다. 작업은 멈추지 않고 원래 방식으로 이어지고, 접힌 원문도 다시 볼 수 있다. |
-| `riya/opengateway-korean-embedding` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | OpenGateway 한국어 임베딩 선택 연동 · 장애 시 로컬·키워드로 계속 | 키를 넣은 사용자가 한국어로 옛 대화를 묻는다. 뜻으로 찾던 중 서비스가 끊겨도 키워드로 계속 찾고, 돌아오면 빠진 벡터만 채운다. |
+| `riya/opengateway-korean-embedding` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | OpenGateway 한국어 임베딩 선택 연동 · 장애 시 로컬·키워드로 계속 | 키를 넣은 사용자가 한국어로 옛 대화를 묻는다. 서비스가 끊겨도 이 컴퓨터의 작은 색인이 뜻으로 계속 찾고, 돌아오면 원격의 빈칸만 채운다. |
 
 ### 횡단 개념 · 원칙 (Platform Pillars) — `pillar`
 

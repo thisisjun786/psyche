@@ -88,7 +88,8 @@ pub(crate) fn root(url: &str) -> &str {
         .trim_end_matches('/')
 }
 
-/// The shared gateway, or `None` when `PSYCHE_GATEWAY` names a subscription.
+/// The shared gateway, or `None` when `PSYCHE_GATEWAY` names a subscription or
+/// an optional service.
 ///
 /// # Errors
 /// Names the wrong setting without repeating its value.
@@ -98,6 +99,9 @@ pub fn gateway() -> Result<Option<Gateway>, &'static str> {
 
 fn gateway_from(lookup: impl Fn(&str) -> Option<String>) -> Result<Option<Gateway>, &'static str> {
     if crate::subscription::selected(&lookup)?.is_some() {
+        return Ok(None);
+    }
+    if lookup("PSYCHE_GATEWAY").is_some_and(|name| crate::cloud::title_of(&name).is_some()) {
         return Ok(None);
     }
     const INVALID_ROOT: &str = "missing or invalid ICARUS_BASE_URL";

@@ -11,9 +11,10 @@ mod current;
 mod evaluation;
 pub(crate) mod judgments;
 mod routes;
+mod spare;
 pub(crate) mod switch;
 mod tiers;
-use crate::calls::Calls;
+use crate::calls::{Calls, Endpoint};
 use psys_cognition::mind::{
     engine::{
         Engine as Mind,
@@ -737,7 +738,11 @@ fn settings(
     let (effort, thinking) = match (&options.effort, calls.chat_thinking()) {
         (Some(effort), _) => (effort.clone(), None),
         (None, Some(chosen)) => chosen,
-        (None, None) => (product.agent.effort.clone().unwrap_or_default(), None),
+        (None, None) => {
+            let own = product.agent.effort.clone();
+            let usual = || subscription::chat_effort(calls.chat_provider(), &model.model).into();
+            (own.unwrap_or_else(usual), None)
+        }
     };
     if let Some(names) = &product.agent.tools {
         tools.retain(|tool| names.contains(&tool.name));
@@ -1078,6 +1083,12 @@ impl Backend for App {
                 // The model can belong to another provider than the settings.
                 if let Some(format) = calls.chat_format() {
                     opening.format = format;
+                }
+                // A short name of its own model means the same one.
+                if let Some(Endpoint::Service(service)) = calls.chat_endpoint()
+                    && let Some(name) = service.serves(&opening.model)
+                {
+                    opening.model = name.into();
                 }
                 for absent in rt.block_on(external.offer(&mut opening, items)) {
                     eprintln!("psyche: tool server {absent}");

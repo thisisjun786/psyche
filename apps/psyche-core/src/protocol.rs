@@ -541,7 +541,7 @@ pub fn provider_title(provider: &str) -> &str {
     }
     match psys_model::Provider::parse(provider) {
         Some(known) => crate::subscription::title(known),
-        None => provider,
+        None => crate::cloud::title_of(provider).unwrap_or(provider),
     }
 }
 

@@ -53,12 +53,15 @@ pub(crate) fn saved(settings: &Subscription) -> Option<Vec<Offered>> {
 }
 
 fn known(provider: Provider) -> Vec<Offered> {
-    let names = windows::names(provider);
-    let offered = |id: &str| Offered {
-        id: id.into(),
+    offered(windows::names(provider).collect::<Vec<_>>().as_slice())
+}
+
+fn offered(names: &[&str]) -> Vec<Offered> {
+    let offered = |id: &&str| Offered {
+        id: (*id).into(),
         efforts: None,
     };
-    names.map(offered).collect()
+    names.iter().map(offered).collect()
 }
 
 /// Everything `look` needs once the request has been taken.
@@ -104,10 +107,25 @@ impl Look {
                     models: Vec::new(),
                 }
             } else {
-                self.route(&self.switch.through(settings), false).await
+                let calls = self.switch.through(Endpoint::Subscription(settings));
+                self.route(&calls, false).await
             });
         }
-        if active.is_some()
+        for service in self.switch.services() {
+            if here.name() == service.name() {
+                continue;
+            }
+            let calls = self.switch.through(Endpoint::Service(service.clone()));
+            let mut route = self.route(&calls, false).await;
+            if self.switch.pinned() {
+                route.provider = None;
+                route.source = ModelSource::Unlisted;
+                route.models.clear();
+                route.setting = Some(format!("PSYCHE_GATEWAY={}", service.name()));
+            }
+            routes.push(route);
+        }
+        if here.name() != GATEWAY
             && !self.switch.pinned()
             && let Some(address) = self.switch.address()
         {
@@ -123,14 +141,22 @@ impl Look {
             Some(Endpoint::Subscription(settings)) => Some(settings),
             _ => None,
         };
+        let service = match calls.chat_endpoint() {
+            Some(Endpoint::Service(service)) => Some(service),
+            _ => None,
+        };
         let own = calls.chat_model().map(str::to_owned).or_else(|| {
             let model = env::var("PSYCHE_MODEL").ok()?;
             // The setting can name a model of another provider.
             let makers = windows::makers(&model);
-            let fits = settings.is_none_or(|s| makers.is_some_and(|m| m.contains(&s.provider)));
+            let fits = match service {
+                Some(service) => service.serves(&model) == Some(&*model),
+                None => settings.is_none_or(|s| makers.is_some_and(|m| m.contains(&s.provider))),
+            };
             fits.then_some(model)
         });
         let first = settings.map(|s| subscription::chat_model(s.provider).0);
+        let first = first.or(service.map(|service| service.chat_model()));
         // Any name opens a connection to ask for its list.
         let first = first.unwrap_or(&self.now.model);
         let example = now.clone().or(own.clone());
@@ -140,6 +166,7 @@ impl Look {
                 Some(models) => (models, ModelSource::Listed),
                 None => (known(settings.provider), ModelSource::Known),
             },
+            None if let Some(service) = service => (offered(service.models()), ModelSource::Known),
             None => {
                 let route = if active {
                     Some(self.switch.now())
@@ -181,6 +208,11 @@ impl Look {
         });
         let (name, accounts, provider) = match settings {
             Some(s) => (title(s.provider), accounts(s), s.provider.name()),
+            None if let Some(service) = service => {
+                let name = service.name();
+                let title = crate::cloud::title_of(name).unwrap_or(name);
+                (title.into(), Vec::new(), name)
+            }
             None => {
                 let label = match calls.chat_endpoint() {
                     Some(Endpoint::Http(connection)) => Some(connection.account.clone()),

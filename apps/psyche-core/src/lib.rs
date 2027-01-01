@@ -8,6 +8,7 @@ mod calls;
 mod catalog;
 pub mod cli;
 mod clotho;
+mod cloud;
 pub mod completion;
 pub mod config;
 mod contexts;

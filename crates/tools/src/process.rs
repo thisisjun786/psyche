@@ -175,10 +175,14 @@ impl Process {
         // The host's own settings hold gateway keys and database addresses.
         for (name, _) in std::env::vars_os() {
             let bytes = name.as_encoded_bytes();
-            if [&b"PSYCHE_"[..], b"ICARUS_", b"RIYA_", b"STENCIL_"]
-                .iter()
-                .any(|prefix| bytes.starts_with(prefix))
-            {
+            let own: [&[u8]; 5] = [
+                b"PSYCHE_",
+                b"ICARUS_",
+                b"RIYA_",
+                b"STENCIL_",
+                b"CORALBRICKS_",
+            ];
+            if own.iter().any(|prefix| bytes.starts_with(prefix)) {
                 command.env_remove(name);
             }
         }

@@ -19,6 +19,7 @@ pub mod commit;
 #[cfg(feature = "projections")]
 pub mod conduct;
 pub mod contract;
+pub mod delayed;
 pub mod delivery;
 pub mod driver_seat_test;
 pub mod embed;

@@ -146,7 +146,7 @@
 
 통합 원장과 세션·수집·캡처 원문 저장소, 대용량 파일을 최대한 오래 보관하고 한 시점으로 복원한다
 
-- **Live paths:** `crates/storage/`, `crates/seat-pg/`, `crates/recall-pg/`, `crates/capture-pg/`
+- **Live paths:** `crates/storage/`, `crates/seat-pg/`, `crates/recall-pg/`, `crates/capture-pg/`, `crates/ingest-pg/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -196,7 +196,7 @@
 
 모델 없이 정해진 규칙으로 화면을 보고 조작하며 기기 감각이 들어오는 입구다. 사람이 입력하면 바로 양보한다
 
-- **Live paths:** `crates/surface/`, `crates/surface-browser/`, `crates/capture/`, `crates/capture-pg/`
+- **Live paths:** `crates/surface/`, `crates/surface-browser/`, `crates/capture/`, `crates/capture-pg/`, `crates/connector-runner/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -216,7 +216,7 @@
 
 직접 대화하는 채널과 읽기 전용 수집을 나눠 메시지를 들이고 내보내며 전달을 증명한다
 
-- **Live paths:** `crates/channel/`, `crates/channel-telegram/`, `crates/channel-mail/`, `crates/backend/src/channel.rs`, `crates/backend/src/delivery.rs`
+- **Live paths:** `crates/channel/`, `crates/channel-telegram/`, `crates/channel-mail/`, `crates/backend/src/channel.rs`, `crates/backend/src/delivery.rs`, `crates/ingest/`, `crates/ingest-pg/`, `crates/connector-runner/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |

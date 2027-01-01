@@ -22,6 +22,9 @@ pub use kept::location as open_location;
 pub use stencil::StencilSearch;
 #[doc(hidden)]
 pub use tree::Background;
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub use tree::{SlotProcess, slot_processes};
 
 /// Where the host names its own search service for the worker of `web_search`.
 pub const SEARCH_URL: &str = "PSYCHE_WEB_SEARCH_URL";

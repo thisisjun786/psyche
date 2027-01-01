@@ -192,7 +192,9 @@ impl Core {
         parts.plugs = Dispatcher::new(plugs(&notebook, &tide))
             .map_err(|_| Failure("invalid plug registration".into()))?;
 
-        let mut opening = opening(&key, dir, settings.model);
+        // A grant names the real folder, and macOS reaches its temporary one through a link.
+        let folder = dir.canonicalize().map_err(failure)?;
+        let mut opening = opening(&key, &folder, settings.model);
         let saved = match first(recorded.as_ref()) {
             Some(Entry::Opened(saved)) => Some(saved),
             _ => None,

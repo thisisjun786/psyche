@@ -360,12 +360,18 @@ mod tests {
         Some((output.status.code().unwrap(), text))
     }
 
+    /// Bash 3.2 and the BSD tools of macOS refuse some forms that Linux takes.
+    fn runs_here(command: &str) -> bool {
+        cfg!(target_os = "linux") || !(command.contains("|&") || command.contains("/dev/null -e"))
+    }
+
     #[test]
     fn a_failure_before_the_last_stage_is_the_result() {
         for (command, code) in [
             ("false | cat", 1),
             ("sh -c 'exit 101' 2>&1 | tail -5", 101),
             ("cd / && sh -c 'exit 7' |& tail -n 3 # the end", 7),
+            ("cd / && sh -c 'exit 7' 2>&1 | tail -n 3 # the end", 7),
             ("sh -c 'exit 3' | cat | cat;\n", 3),
             ("2>/dev/null sh -c 'exit 3' | cat", 3),
             // These parentheses define no function of the shell.
@@ -378,9 +384,13 @@ mod tests {
             // This `q` is text, not the command that ends `sed`.
             ("sh -c 'exit 8' | sed 's/quiet/q/'", 8),
             ("sh -c 'exit 8' | sed -n -e p /dev/null -e 's/a/b/'", 8),
+            ("sh -c 'exit 8' | sed -n -e p -e 's/a/b/' /dev/null", 8),
             ("git -C / -c a.b=log no-such-verb 2>/dev/null | cat", 1),
             ("false | grep -c x || false; (exit 9) | cat", 9),
         ] {
+            if !runs_here(command) {
+                continue;
+            }
             let Some((status, text)) = run(command) else {
                 return;
             };
@@ -399,7 +409,7 @@ mod tests {
             ("false | cat || true", 0),
             ("true || false | cat", 0),
             ("echo a | grep b | wc -l > /dev/null", 0),
-            ("echo a | env LC_ALL=C /bin/grep b | cat", 0),
+            ("echo a | env LC_ALL=C /usr/bin/grep b | cat", 0),
             ("echo a | env -u LC_ALL grep b | cat", 0),
             ("echo /dev/null | xargs -n 1 grep b | cat", 0),
             ("echo a | 2>/dev/null grep b | cat", 0),

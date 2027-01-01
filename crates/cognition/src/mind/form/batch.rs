@@ -10,7 +10,10 @@ const TOKENS: usize = 16_384;
 const BUDGET: usize = (TOKENS - 1024) * 4;
 // Budget roughly 64 output tokens per compact claim. Each new line
 // needs room for at least one claim even when its input is very short.
-const MAX_NEW_LINES: usize = TOKENS / 64;
+pub(super) const MAX_NEW_LINES: usize = TOKENS / 64;
+/// How many lines before the new ones a request shows, and how long one may be.
+const LEAD: usize = 2;
+const LEAD_BYTES: usize = 2048;
 
 fn overhead(row: &Said) -> usize {
     100 + size(&row.speaker)
@@ -54,6 +57,42 @@ impl Chunk<'_> {
             fiction,
             fragment: fragment.clone(),
             lens: lens.clone(),
+        }
+    }
+
+    /// Put the lines that came just before this first chunk in front of it. They
+    /// were read already and only clarify what "do that" refers to. At most two
+    /// of them, so that an extraction costs no more than it did.
+    pub(crate) fn lead(&self, before: &[Said]) -> Vec<Said> {
+        debug_assert_eq!(self.new.start, 0);
+        let new = self.new_lines();
+        let mut used: usize = new.iter().map(|row| cost(row, &self.lens)).sum();
+        let mut lead = Vec::new();
+        for row in before.iter().rev().filter(|row| self.lens.shows(row)) {
+            used += cost(row, &self.lens);
+            if lead.len() == LEAD
+                || row.session != new[0].session
+                || self.lens.text(row, &row.text).len() > LEAD_BYTES
+                || used > BUDGET
+            {
+                break;
+            }
+            lead.push(row.clone());
+        }
+        lead.reverse();
+        lead
+    }
+
+    /// This first chunk in a snapshot that has `lead` more lines in front.
+    pub(crate) fn behind<'a>(&self, snapshot: &'a [Said], lead: usize) -> Chunk<'a> {
+        Chunk {
+            lines: snapshot,
+            context: 0,
+            background: None,
+            new: lead..lead + self.new.end,
+            fiction: self.fiction,
+            fragment: None,
+            lens: self.lens.clone(),
         }
     }
 
@@ -165,10 +204,10 @@ pub(crate) fn grouped_chunks<'a>(
         let mut context = start;
         let mut shown = 0;
         for row in lines[..start].iter().rev() {
-            if shown == 2
+            if shown == LEAD
                 || row.session != first.session
                 || leaf(context - 1) != leaf(start)
-                || lens.shows(row) && lens.text(row, &row.text).len() > 2048
+                || lens.shows(row) && lens.text(row, &row.text).len() > LEAD_BYTES
                 || used + cost(row, lens) > BUDGET
             {
                 break;

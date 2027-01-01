@@ -60,7 +60,7 @@ pub(super) fn bundle(
         item["id"] = json!(line.source.id);
         item["revision"] = json!(line.source.revision);
         item["at"] = json!(line.at.0);
-        item["date"] = json!(day(line.at));
+        item["date"] = json!(day(line.at, line.utc_offset_min));
         lines.push(item);
     }
     Ok(json!({"session":stretch.session,"lines":lines,"kept":kept}))

@@ -3,7 +3,7 @@ use super::{
     Engine, HashMap, HashSet, Moment, Owner, PAGE, Ref, Said, SourceRef, Talk, WorkerError,
     running, unsure,
 };
-use crate::mind::ports::ACTION;
+use crate::mind::ports::{ACTION, SHELL_LOOKUP};
 use psys_outlets::{
     Cancel,
     past::{By, GroupedStretch, Stretch, What},
@@ -12,8 +12,8 @@ use psys_outlets::{
 #[derive(Clone)]
 pub(super) struct Position {
     pub(super) session: String,
-    start: u64,
-    end: u64,
+    pub(super) start: u64,
+    pub(super) end: u64,
     pub(super) lines: std::sync::Arc<[Ref]>,
 }
 
@@ -74,8 +74,15 @@ pub(super) fn convert(
                 (speaker, text)
             }
             What::Did {
-                tool, how, text, ..
-            } => (format!("{ACTION}{tool}:{how:?}"), text),
+                tool,
+                args,
+                how,
+                text,
+            } => {
+                let only_looked = tool == "shell" && only_looks(&args.0);
+                let tool = if only_looked { SHELL_LOOKUP } else { &tool };
+                (format!("{ACTION}{tool}:{how:?}"), text)
+            }
             What::Noted { .. } => continue,
         };
         lines.push(Said {
@@ -94,6 +101,67 @@ pub(super) fn convert(
             .ok_or_else(|| WorkerError("session too long".into()))?;
     }
     Ok(lines)
+}
+
+/// Whether every program of a shell command only prints what is stored, as in
+/// `cd app && rg -n "a|b" src | head`. Any other program may have done
+/// something worth remembering, so doubt keeps the result.
+fn only_looks(args: &str) -> bool {
+    const PROGRAMS: [&str; 23] = [
+        "bat", "cat", "cd", "cut", "du", "fd", "file", "find", "grep", "egrep", "fgrep", "head",
+        "less", "ls", "pwd", "rg", "sed", "sort", "stat", "tail", "tree", "uniq", "wc",
+    ];
+    /// With these, `find` and `fd` act on what they find.
+    const ACTS: [&str; 9] = [
+        "-delete",
+        "-exec",
+        "-execdir",
+        "-ok",
+        "-okdir",
+        "-x",
+        "-X",
+        "--exec",
+        "--exec-batch",
+    ];
+    let args = serde_json::from_str::<serde_json::Value>(args).ok();
+    let Some(command) = args.as_ref().and_then(|args| args["command"].as_str()) else {
+        return false;
+    };
+    // A command inside another one could do anything.
+    if command.contains('`') || command.contains("$(") || command.contains("<(") {
+        return false;
+    }
+    let mut programs = vec![String::new()];
+    let mut quote = None;
+    for c in command.chars() {
+        let last = programs.last_mut().expect("one program at least");
+        match (quote, c) {
+            (Some(open), _) if open == c => quote = None,
+            // Keep quoted words out of the way of the separators.
+            (Some(_), _) => last.push('_'),
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '|' | ';' | '&' | '\n') => programs.push(String::new()),
+            (None, _) => last.push(c),
+        }
+    }
+    let mut looked = false;
+    for program in &programs {
+        // `2>&1` leaves a bare number behind.
+        let mut words = program.split_whitespace();
+        let Some(name) = words.next().filter(|word| *word != "1") else {
+            continue;
+        };
+        let acts = words.any(|word| match name {
+            "find" | "fd" => ACTS.contains(&word),
+            "sed" => word.starts_with("-i") || word.starts_with("--in-place"),
+            _ => false,
+        });
+        if acts || !PROGRAMS.contains(&name) {
+            return false;
+        }
+        looked |= !matches!(name, "cd" | "pwd");
+    }
+    looked
 }
 
 impl Engine {
@@ -281,6 +349,30 @@ mod tests {
         assert_eq!(lines[1].text, " 없음\n");
         assert_eq!(lines[1].source.revision, 2);
         assert_eq!((lines[0].place, lines[1].place, place), (5, 6, 7));
+    }
+
+    #[test]
+    fn a_shell_command_is_a_lookup_only_if_every_program_just_prints() {
+        for (command, looked) in [
+            ("grep -rn 'a|b && c' src", true),
+            (
+                "cd app && rg -n \"fn (a|b)\" . 2>/dev/null | head -50",
+                true,
+            ),
+            ("find . -name '*.rs' 2>&1 | wc -l", true),
+            ("cat Cargo.toml; ls -la\nsed -n '1,80p' src/lib.rs", true),
+            ("find . -name '*.tmp' -delete", false),
+            ("sed -i s/a/b/ src/lib.rs", false),
+            ("grep -rl old src | xargs sed s/old/new/", false),
+            ("cargo test && cat report.txt", false),
+            ("cat $(make report)", false),
+            ("cd app", false),
+            ("", false),
+        ] {
+            let args = serde_json::json!({ "command": command }).to_string();
+            assert_eq!(only_looks(&args), looked, "{command}");
+        }
+        assert!(!only_looks("not json"));
     }
 
     #[test]

@@ -274,7 +274,7 @@ impl Remember {
         correcting: Option<Correcting>,
     ) -> Result<StepKey, WorkerError> {
         let (start, end) = span(line, quote)?;
-        let date = day(line.at);
+        let date = day(line.at, line.utc_offset_min);
         if date.len() != 10 {
             return Err(WorkerError("invalid memory date".into()));
         }

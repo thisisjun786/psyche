@@ -87,6 +87,9 @@ pub struct Query<'a> {
     pub utc_offset_min: Option<i32>,
     pub scope: Scope,
     pub vector: &'a [f32],
+    /// A text less similar to `vector` than this is no match by meaning. Nearest
+    /// does not mean near: without it a greeting finds the whole memory.
+    pub floor: Option<f32>,
     pub seeds: &'a [Item],
     /// UTF-8 ranges still visible in this request, after compaction.
     pub given: &'a [Quote],
@@ -128,6 +131,7 @@ impl<'a> Query<'a> {
                 ..Scope::default()
             },
             vector: &[],
+            floor: None,
             seeds: &[],
             given: &[],
             once: false,

@@ -138,7 +138,14 @@ pub(super) async fn search(view: &dyn View, q: &Query<'_>, deadline: Instant) ->
         (Path::Links, view.by_links(o, q.seeds, &hint.names, s, n)),
     ];
     if !q.vector.is_empty() {
-        paths.push((Path::Meaning, view.by_meaning(o, q.vector, s, n)));
+        let near = async move {
+            let mut hits = view.by_meaning(o, q.vector, s, n).await?;
+            if let Some(floor) = q.floor {
+                hits.retain(|hit| hit.score >= floor);
+            }
+            Ok(hits)
+        };
+        paths.push((Path::Meaning, Box::pin(near)));
     }
     if let Some(span) = hint.time {
         let closest = view.by_time(o, span, s, n);

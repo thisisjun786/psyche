@@ -112,3 +112,58 @@ fn a_told_record_stays_told_and_a_new_revision_does_not() {
     assert!(answer.note.unwrap().text.contains("flower"));
     assert!(answer.delivered.iter().any(|q| q.line == record(1)));
 }
+
+#[test]
+fn a_rest_of_nothing_but_marks_is_no_piece() {
+    let text = "orchid. lily! 🎉";
+    let view = load(vec![line(1, text)], vec![(1, claim(1, text))]);
+    let o = owner("a");
+    let mut q = Query::new(&o, "orchid lily", Moment(0));
+    // Only ". " and "! 🎉" are left, and the emoji says something.
+    let given = [range(1, 0, 6), range(1, 8, 12)];
+    q.given = &given;
+    let result = run(recall(&view, &q)).unwrap();
+    assert_eq!(result.delivered, [range(1, 12, 18)]);
+    assert!(!result.note.unwrap().text.contains("\". "));
+
+    let text = "orchid. lily.";
+    let view = load(vec![line(1, text)], vec![(1, claim(1, text))]);
+    let result = run(recall(&view, &q)).unwrap();
+    assert_eq!(result.delivered, []);
+    assert!(result.note.is_none(), "{:?}", result.note);
+
+    // An original that nobody has seen stays as it is.
+    let view = load(vec![line(2, "…?")], vec![]);
+    let found = ask(&view, "…?");
+    assert!(found.delivered.is_empty() || found.delivered == [range(2, 0, 4)]);
+}
+
+#[test]
+fn a_greeting_finds_nothing_that_is_merely_nearest() {
+    // Lines lie at a cosine of 0.8 from the question, and statements at 0.6.
+    let view = load(
+        (1..20)
+            .map(|n| line(n, &format!("Orchid {n} blooms")))
+            .collect(),
+        vec![(1, claim(1, "Mira likes flowers"))],
+    );
+    let o = owner("a");
+    let mut q = Query::new(&o, "hello", Moment(0));
+    q.vector = &[0.6, 0.8];
+    assert!(run(recall(&view, &q)).unwrap().note.is_some());
+    q.floor = Some(0.7);
+    let found = run(recall(&view, &q)).unwrap();
+    assert_eq!(found.ranking.paths[&Path::Meaning], Status::Complete);
+    assert!(
+        found
+            .ranking
+            .hits
+            .iter()
+            .all(|hit| matches!(hit.item, Item::Said(_)))
+    );
+    q.floor = Some(0.9);
+    assert!(run(recall(&view, &q)).unwrap().note.is_none());
+    // The words of a question still find their text.
+    q.question = "Which orchid blooms?";
+    assert!(run(recall(&view, &q)).unwrap().note.is_some());
+}

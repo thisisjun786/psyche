@@ -71,6 +71,13 @@ pub trait Embed: Send + Sync {
     /// Names the model and everything else that changes its vectors.
     fn name(&self) -> &str;
     fn dims(&self) -> usize;
+
+    /// The cosine below which a stored text has nothing to do with a question.
+    /// Each model has its own. `None` if nobody has measured it.
+    fn floor(&self) -> Option<f32> {
+        None
+    }
+
     fn embed<'a>(
         &'a self,
         texts: &'a [String],

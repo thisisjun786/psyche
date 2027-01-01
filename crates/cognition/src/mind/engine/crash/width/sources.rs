@@ -3,7 +3,7 @@
 //! worker and plugs.
 use super::*;
 use crate::mind::{
-    claim::{Layer, Ref},
+    claim::{Layer, Quote, Ref},
     engine::ExtractSourceFilter::{self, All, PersonAndActions, PersonOnly},
     workspace::{Workspace, WorkspaceScope, Workspaces},
 };
@@ -254,6 +254,100 @@ fn tool_output_is_never_recalled_and_does_not_crowd_out_what_was_said() {
     assert!(note.contains("set in the build file"), "{note}");
     assert!(!note.contains("drwxr"), "{note}");
     assert!(!note.contains("tool:"), "{note}");
+}
+
+/// Several turns of work in which searches outnumber everything that was said.
+fn searching() -> Stretch {
+    let said = |by, text: &str| What::Said {
+        by,
+        text: text.into(),
+    };
+    let did = |tool: &str, args: Value, text: String| What::Did {
+        tool: tool.into(),
+        args: Json(args.to_string()),
+        how: How::Done,
+        text,
+    };
+    let mut lines = vec![said(By::Person, TASTE), said(By::Person, PROJECT)];
+    for n in 0..40 {
+        // Short enough that a model would draw a statement from each.
+        let hit = format!("src/port{n}.rs: Aurora build port {n}");
+        lines.push(match n % 4 {
+            0 => did("grep", json!({"pattern":"port"}), hit),
+            1 => did("find", json!({"pattern":"port"}), hit),
+            2 => did("read", json!({"path":"src/port.rs"}), hit),
+            _ => did("shell", json!({"command":"rg 'port' | head"}), hit),
+        });
+    }
+    lines.push(did(
+        "shell",
+        json!({"command":"find target"}),
+        "target/debug/build/aurora/port.o".into(),
+    ));
+    lines.push(did("restart", json!({}), ACT.into()));
+    lines.push(said(By::Agent, "I moved the Aurora build to port 8123."));
+    talk(lines)
+}
+
+#[test]
+fn searches_are_not_extracted_and_leave_the_places_to_what_was_decided() {
+    const QUESTION: &str = "Which port does the Aurora build use?";
+    let (_dir, seat) = started();
+    let talk = searching();
+    let engine = worker(&seat, &talk, ExtractSourceFilter::default(), "alpha");
+    let requests = settle(&seat, &engine);
+    assert_eq!(requests.len(), 1);
+    assert!(!requests[0].input.contains("tool:grep"), "{requests:?}");
+    assert!(!requests[0].input.contains("src/port"), "{requests:?}");
+    assert!(!requests[0].input.contains("target/debug"), "{requests:?}");
+    let mut kept = texts(&seat);
+    kept.sort_unstable();
+    let moved = "I moved the Aurora build to port 8123.";
+    assert_eq!(kept, [ACT, TASTE, moved, PROJECT]);
+    let note = asked(&engine, QUESTION);
+    assert!(note.contains(PROJECT) && note.contains("I moved the Aurora build"));
+    assert!(!note.contains("src/port"), "{note}");
+
+    // An earlier version had drawn a statement from every search.
+    let (_dir, seat) = started();
+    let old = worker(&seat, &talk, All, "alpha");
+    settle(&seat, &old);
+    let drawn = texts(&seat);
+    assert!(drawn.iter().filter(|t| t.starts_with("src/port")).count() >= 30);
+    let engine = worker(&seat, &talk, ExtractSourceFilter::default(), "alpha");
+    let before = claims(&seat).len();
+    assert!(settle(&seat, &engine).is_empty(), "nothing is read twice");
+    assert_eq!(claims(&seat).len(), before, "no record is erased");
+    let note = asked(&engine, QUESTION);
+    assert!(note.contains(PROJECT) && note.contains("I moved the Aurora build"));
+    assert!(!note.contains("src/port"), "{note}");
+    assert!(!opened(&engine).contains("src/port"));
+}
+
+#[test]
+fn a_result_that_this_conversation_still_shows_does_not_come_back_in_other_words() {
+    const QUESTION: &str = "Did Aurora restart on port 8123?";
+    let (_dir, seat) = started();
+    let talk = talk(vec![What::Did {
+        tool: "restart".into(),
+        args: Json("{}".into()),
+        how: How::Done,
+        text: ACT.into(),
+    }]);
+    let engine = worker(&seat, &talk, ExtractSourceFilter::default(), "alpha");
+    settle(&seat, &engine);
+    assert!(asked(&engine, QUESTION).contains(ACT));
+    // Only the start of the result fitted into the request.
+    let shown = Quote {
+        line: Ref::from(&talk.lines[0].source),
+        start: 0,
+        end: 6,
+    };
+    engine.show(&owner(), "asked", &[], std::slice::from_ref(&shown));
+    assert_eq!(asked(&engine, QUESTION), "");
+    // Another conversation does not show it.
+    engine.show(&owner(), "asked", &[], &[]);
+    assert!(asked(&engine, QUESTION).contains(ACT));
 }
 
 fn heard(engine: &Engine, words: &str) -> Vec<Note> {

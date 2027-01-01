@@ -8,11 +8,16 @@ use std::{borrow::Cow, str::FromStr, sync::Arc};
 /// searchable, whatever is chosen here.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ExtractSourceFilter {
-    /// Every line in full.
+    /// Every line in full except what a tool merely looked up, such as a
+    /// search, a listing or a file, and the build output that other tools
+    /// list. Neither is a memory. What came of it stands in the words and
+    /// actions around it.
     #[default]
+    WithoutLookups,
+    /// Every line in full.
     All,
-    /// Every line in full except the agent's own replies, which are shortened
-    /// to about 40 tokens. The end of a reply is kept as well as its opening,
+    /// Like `WithoutLookups`, with the agent's own replies shortened to about
+    /// 40 tokens. The end of a reply is kept as well as its opening,
     /// so that "yes, do that" still has something to refer to.
     PersonAndActions,
     /// Only what the person said. Actions, replies and other speakers are left out.
@@ -22,7 +27,8 @@ pub enum ExtractSourceFilter {
 }
 
 impl ExtractSourceFilter {
-    pub const EVERY: [Self; 4] = [
+    pub const EVERY: [Self; 5] = [
+        Self::WithoutLookups,
         Self::All,
         Self::PersonAndActions,
         Self::PersonOnly,
@@ -32,6 +38,7 @@ impl ExtractSourceFilter {
     /// The stable name used in settings and in extraction step keys.
     pub fn name(self) -> &'static str {
         match self {
+            Self::WithoutLookups => "without_lookups",
             Self::All => "all",
             Self::PersonAndActions => "person_and_actions",
             Self::PersonOnly => "person_only",
@@ -47,7 +54,7 @@ impl FromStr for ExtractSourceFilter {
         Self::EVERY
             .into_iter()
             .find(|filter| filter.name() == name)
-            .ok_or("must be all, person_and_actions, person_only or none")
+            .ok_or("must be without_lookups, all, person_and_actions, person_only or none")
     }
 }
 
@@ -110,6 +117,40 @@ fn shorten(text: &str) -> Cow<'_, str> {
     format!("{}{CUT}{}", head.trim_end(), tail.trim_start()).into()
 }
 
+/// Whether an output line only lists something that a build or an install
+/// generated: a path alone, or a path in front of a match, as in
+/// `target/debug/build/x.rs:3:use y`. A message that names one is kept, since
+/// it can hold the cause of a failure.
+fn generated(line: &str) -> bool {
+    const FOLDERS: [&str; 5] = [
+        "target/debug/",
+        "target/release/",
+        "node_modules/",
+        "__pycache__/",
+        ".git/objects/",
+    ];
+    let line = line.trim();
+    let path = match line.split_once(':') {
+        Some((path, rest)) if rest.starts_with(|c: char| c.is_ascii_digit()) => path,
+        _ => line,
+    };
+    if path.contains(char::is_whitespace) {
+        return false;
+    }
+    FOLDERS.iter().any(|folder| {
+        path.match_indices(folder)
+            .any(|(at, _)| at == 0 || path[..at].ends_with('/'))
+    })
+}
+
+fn without_generated(text: &str) -> Cow<'_, str> {
+    if !text.lines().any(generated) {
+        return text.into();
+    }
+    let kept = text.split_inclusive('\n').filter(|line| !generated(line));
+    kept.collect::<String>().into()
+}
+
 /// A filter bound to the agent whose replies it shortens.
 #[derive(Clone, Default)]
 pub(crate) struct Lens {
@@ -127,7 +168,14 @@ impl Lens {
 
     pub fn shows(&self, row: &Said) -> bool {
         match self.filter {
-            ExtractSourceFilter::All | ExtractSourceFilter::PersonAndActions => true,
+            // A result of nothing but listed build output says nothing either.
+            ExtractSourceFilter::WithoutLookups | ExtractSourceFilter::PersonAndActions => {
+                !row.lookup()
+                    && !(row.action()
+                        && !row.text.trim().is_empty()
+                        && row.text.lines().all(generated))
+            }
+            ExtractSourceFilter::All => true,
             ExtractSourceFilter::PersonOnly => row.person,
             ExtractSourceFilter::None => false,
         }
@@ -140,6 +188,8 @@ impl Lens {
             && *row.speaker == *self.agent
         {
             shorten(text)
+        } else if self.filter != ExtractSourceFilter::All && row.action() {
+            without_generated(text)
         } else {
             text.into()
         }

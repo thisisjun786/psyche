@@ -31,6 +31,12 @@ CPU in the same process. Each session processes one unpadded row at a time.
 Cancellation stops the next row and discards partial results. A running row
 can finish. Results preserve input order.
 
+`floor` is the cosine below which a stored text has nothing to do with a
+question: 0.35 for KoEn-E5-Tiny, 0.55 for BGE and 0.25 for MiniLM-L6. They come
+from a small hand-made set of greetings, small talk, questions and notes, where
+unrelated notes stayed mostly below and related ones mostly above. MiniLM-L12
+has none, because nobody has measured it.
+
 Vectors have 384 dimensions and unit length. Rebuild the index when changing
 models, even at equal dimensions. BGE uses the first token and adds the
 publisher's query instruction for `Use::Asked`. The MiniLM encoders average

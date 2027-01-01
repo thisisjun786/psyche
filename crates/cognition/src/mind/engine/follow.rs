@@ -168,6 +168,28 @@ impl Engine {
         Ok(talks)
     }
 
+    /// The run that came right before this one in the same conversation.
+    pub(super) fn run_before(
+        &self,
+        owner: &Owner,
+        ended: &[(SourceRef, At)],
+        run: &SourceRef,
+    ) -> Result<Option<(SourceRef, At)>, WorkerError> {
+        let saved = self.progress(owner)?;
+        let Some(here) = saved.stretches.get(run) else {
+            return Ok(None);
+        };
+        let earlier = ended.iter().filter_map(|run| {
+            let there = saved.stretches.get(&run.0)?;
+            let before =
+                there.session == here.session && !there.lines.is_empty() && there.end <= here.start;
+            before.then_some((there.end, run))
+        });
+        Ok(earlier
+            .max_by_key(|(end, _)| *end)
+            .map(|(_, run)| run.clone()))
+    }
+
     /// A withdrawal applies to every revision of an identity.
     async fn fallen_ids(&self, sources: &[SourceRef]) -> Result<HashSet<String>, WorkerError> {
         let mut fallen = HashSet::new();

@@ -316,6 +316,7 @@ impl Engine {
                             .recallable_at(owner, &ids, None)
                             .await
                             .map_err(|e| PlugError(e.0))?;
+                        rows.retain(|row| !row.looked_up());
                         // A comparison with a statement left out is no dispute here.
                         let mut pairs = pairs.clone();
                         let ids: HashSet<_> = rows.iter().map(|r| r.seq).collect();
@@ -360,6 +361,7 @@ impl Engine {
                         let mut query = Query::new(owner, &i.words, moment(cx.now));
                         query.utc_offset_min = cx.utc_offset_min;
                         query.vector = &question.vector;
+                        query.floor = question.floor;
                         query.given = visible;
                         query.once = true;
                         query.usage = habits.as_ref().map(|habits| &habits.usage);
@@ -623,6 +625,7 @@ impl Engine {
         match or_spare(main, spare).await {
             Ok(vector) => Question {
                 vector,
+                floor: self.embed.as_ref().and_then(|embed| embed.floor()),
                 shadow: false,
             },
             Err(Some(vector)) => {
@@ -631,6 +634,7 @@ impl Engine {
                 });
                 Question {
                     vector,
+                    floor: self.shadow.as_ref().and_then(|embed| embed.floor()),
                     shadow: true,
                 }
             }
@@ -651,6 +655,7 @@ impl Engine {
 #[derive(Default)]
 struct Question {
     vector: Vec<f32>,
+    floor: Option<f32>,
     shadow: bool,
 }
 

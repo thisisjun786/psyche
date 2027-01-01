@@ -26,12 +26,40 @@ pub struct Said {
 /// What the speaker of a tool result starts with. The name of the tool and how
 /// it ended follow.
 pub(crate) const ACTION: &str = "tool:";
+/// The tool name of a shell command that only looked something up.
+pub(crate) const SHELL_LOOKUP: &str = "shell lookup";
+
+/// Whether a speaker, or the holder of a statement drawn from its words, is a
+/// tool that only shows what is already stored: a search, a listing, a file or
+/// an earlier part of this conversation. What mattered in it is in what was
+/// said and done next.
+pub(crate) fn lookup(speaker: &str) -> bool {
+    const LOOKUPS: [&str; 8] = [
+        "engine_status",
+        "find",
+        "glob",
+        "grep",
+        "look_back",
+        "ls",
+        "read",
+        SHELL_LOOKUP,
+    ];
+    let named = speaker.strip_prefix(ACTION);
+    let tool = named.and_then(|rest| rest.rsplit_once(':'));
+    tool.is_some_and(|(tool, _)| LOOKUPS.iter().any(|name| tool.eq_ignore_ascii_case(name)))
+}
 
 impl Said {
     /// Whether a tool printed this. The person's own words never count.
     #[must_use]
     pub fn action(&self) -> bool {
         !self.person && self.speaker.starts_with(ACTION)
+    }
+
+    /// Whether a tool only looked this up. See [`lookup`].
+    #[must_use]
+    pub fn lookup(&self) -> bool {
+        !self.person && lookup(&self.speaker)
     }
 
     /// Resolve a locally computed passage or a legacy quote only against
@@ -207,6 +235,15 @@ pub struct Kept {
     pub undecided: Vec<u64>,
     /// Claims that say the same again.
     pub repeats: Vec<u64>,
+}
+
+impl Kept {
+    /// Whether this was drawn from what a tool merely looked up. The holder of
+    /// an extracted statement is always the speaker of its line.
+    #[must_use]
+    pub fn looked_up(&self) -> bool {
+        self.claim.derived_from.is_empty() && lookup(&self.claim.holder)
+    }
 }
 
 /// A snapshot must include both cursors. Withdrawals apply even before `known_by`.

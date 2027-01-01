@@ -21,6 +21,9 @@ pub(crate) struct Model {
     pub weights: &'static str,
     /// Where the repository keeps the weights.
     pub file: &'static str,
+    /// See `Embed::floor`. Measured with greetings and small talk against
+    /// stored notes on other matters, and with questions about those notes.
+    pub floor: Option<f32>,
 }
 
 impl Model {
@@ -51,6 +54,7 @@ const MODELS: &[Model] = &[
         weights: "d463c9b1c29f3202d510e2836265d60f9e6e6dd518c5930ba865700646489bd4",
         // The publisher's only int8 export. ONNX Runtime also runs it on x86-64.
         file: "onnx/model_qint8_arm64.onnx",
+        floor: Some(0.35),
     },
     Model {
         id: "BAAI/bge-small-en-v1.5",
@@ -60,6 +64,7 @@ const MODELS: &[Model] = &[
         tokenizer: BERT,
         weights: "828e1496d7fabb79cfa4dcd84fa38625c0d3d21da474a00f08db0f559940cf35",
         file: ONNX,
+        floor: Some(0.55),
     },
     Model {
         id: "sentence-transformers/all-MiniLM-L6-v2",
@@ -69,6 +74,7 @@ const MODELS: &[Model] = &[
         tokenizer: MINI,
         weights: "6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452",
         file: ONNX,
+        floor: Some(0.25),
     },
     Model {
         id: "sentence-transformers/all-MiniLM-L12-v2",
@@ -78,6 +84,7 @@ const MODELS: &[Model] = &[
         tokenizer: MINI,
         weights: "84c56795d395593cbee215e2d635a8f0ad3199ae99f99299c44cf1eaecff3ad4",
         file: ONNX,
+        floor: None,
     },
     Model {
         id: "hindsight-ai/hs-rerank-1",
@@ -87,6 +94,7 @@ const MODELS: &[Model] = &[
         tokenizer: "609d8f4c067cd3950f88594c5a802616cea245823836ef5848ee4fc40aab5b6f",
         weights: "c866580692c6bf274b11ca622db4329f4cbfd6f08f96af964badc31d748ef243",
         file: ONNX,
+        floor: None,
     },
     Model {
         id: "cross-encoder/ms-marco-MiniLM-L6-v2",
@@ -96,6 +104,7 @@ const MODELS: &[Model] = &[
         tokenizer: BERT,
         weights: "5d3e70fd0c9ff14b9b5169a51e957b7a9c74897afd0a35ce4bd318150c1d4d4a",
         file: ONNX,
+        floor: None,
     },
 ];
 

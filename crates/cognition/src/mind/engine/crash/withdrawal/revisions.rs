@@ -188,7 +188,11 @@ fn revised_tail_invalidates_only_its_fact_and_joint_reading_before_redraw_and_on
         check(&fresh);
         let (step, run) = ask(&worker);
         assert_eq!(run.label, "form_draw");
-        assert!(!run.input.contains("Oslo") && run.input.contains("dogs"));
+        // The line before it was read already and only gives context.
+        let input: serde_json::Value = serde_json::from_str(&run.input).unwrap();
+        let (new, context) = (&input["new"], input["context_only"].to_string());
+        assert!(!new.to_string().contains("Oslo") && new.to_string().contains("dogs"));
+        assert!(context.contains("Oslo") && !context.contains("cats"));
         write(&seat, step.clone(), redraw::draw(&worker, &step, &run));
         let (_, run) = ask(&worker);
         assert_eq!(run.label, "moirai_summary");

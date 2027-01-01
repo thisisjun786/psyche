@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a tool printed is no memory. A listing or a file shares words with
 //! almost any question about the same project, and its bytes are large. Search
-//! what was said and what was learned. Statements drawn from a tool result
-//! stay, without the result itself.
+//! what was said and what was learned. Statements drawn from what a tool did
+//! stay, without the result itself. Those drawn from a mere lookup, which
+//! earlier versions extracted, leave as well: they quote files that can be read
+//! again and would take the places of what the person said.
 use crate::mind::{
     claim::{Moment, Ref, Span, Verdict},
     ports::{Batch, Hit, Item, Kept, Mark, Said, Scope, View},
@@ -20,6 +22,8 @@ pub(super) struct Spoken<'v> {
     base: &'v dyn View,
     /// Whether each line met so far is a tool result.
     actions: Mutex<HashMap<Ref, bool>>,
+    /// Whether each statement met so far came from a lookup.
+    lookups: Mutex<HashMap<u64, bool>>,
 }
 
 type Reply<'a, T> = BoxFuture<'a, Result<T, Unsure>>;
@@ -29,6 +33,7 @@ impl<'v> Spoken<'v> {
         Self {
             base,
             actions: Mutex::default(),
+            lookups: Mutex::default(),
         }
     }
 
@@ -58,6 +63,22 @@ impl<'v> Spoken<'v> {
             } else {
                 self.base.lines(owner, &unknown, 0).await?
             };
+            let unread: Vec<_> = {
+                let lookups = self.lookups.lock().unwrap_or_else(PoisonError::into_inner);
+                hits.iter()
+                    .filter_map(|hit| match &hit.item {
+                        Item::Claim(seq) if !lookups.contains_key(seq) => Some(*seq),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            let claims = if unread.is_empty() {
+                vec![]
+            } else {
+                self.base.claims_at(owner, &unread, None).await?
+            };
+            let mut lookups = self.lookups.lock().unwrap_or_else(PoisonError::into_inner);
+            lookups.extend(claims.iter().map(|row| (row.seq, row.looked_up())));
             let mut actions = self.actions.lock().unwrap_or_else(PoisonError::into_inner);
             for line in lines {
                 let action = line.action();
@@ -65,13 +86,13 @@ impl<'v> Spoken<'v> {
             }
             hits.retain(|hit| match &hit.item {
                 Item::Said(line) => actions.get(line) != Some(&true),
-                Item::Claim(_) => true,
+                Item::Claim(seq) => lookups.get(seq) != Some(&true),
             });
             if last || hits.len() >= limit {
                 hits.truncate(limit);
                 return Ok(hits);
             }
-            drop(actions);
+            drop((actions, lookups));
             ask = ask.saturating_mul(4);
         }
     }

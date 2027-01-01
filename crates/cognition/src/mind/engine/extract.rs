@@ -101,6 +101,9 @@ pub(super) struct Coverage {
     pub snapshot: Arc<[Said]>,
     #[serde(skip)]
     start: usize,
+    /// The earlier run that supplied the context, if another one did.
+    #[serde(skip)]
+    from: Option<SourceRef>,
     #[serde(skip)]
     kept: Vec<(Ref, String)>,
     #[serde(default)]
@@ -169,6 +172,7 @@ impl Engine {
             return Ok(work);
         }
         let lens = Lens::new(self.sources, owner.agent());
+        let every: Vec<_> = ended.clone();
         ended.retain(|(source, _)| !ledger.exhausted.contains(source));
         // The talks the last wave finished come first, then those for this wave. Double from
         // there, so a long finished history takes few passes over the journals.
@@ -293,9 +297,11 @@ impl Engine {
                 }
                 continue;
             }
-            let lines: Arc<[Said]> = std::mem::take(&mut talk.lines)
-                .into_iter()
+            let all = std::mem::take(&mut talk.lines);
+            let lines: Arc<[Said]> = all
+                .iter()
                 .filter(|l| !covered.contains(&l.source))
+                .cloned()
                 .collect();
             for (index, chunk) in form::grouped_chunks(&lines, 0, false, &groups_for(&lines), &lens)
                 .iter()
@@ -316,11 +322,24 @@ impl Engine {
                 {
                     continue;
                 }
-                let draw = Coverage {
+                let mut draw = Coverage {
                     snapshot: lines.clone(),
                     ..Default::default()
                 };
-                work.push(self.draw(ledger, owner, &talk, &draw, subject, chunk)?);
+                let (mut lead, mut from) = (Vec::new(), None);
+                if index == 0 && chunk.fragment.is_none() {
+                    (lead, from) = self.before(owner, &every, &talk, &all, &lines[0]).await?;
+                    lead = chunk.lead(&lead);
+                }
+                if lead.is_empty() {
+                    work.push(self.draw(ledger, owner, &talk, &draw, subject, chunk)?);
+                } else {
+                    draw.start = lead.len();
+                    draw.from = from;
+                    draw.snapshot = lead.into_iter().chain(lines.iter().cloned()).collect();
+                    let chunk = chunk.behind(&draw.snapshot, draw.start);
+                    work.push(self.draw(ledger, owner, &talk, &draw, subject, &chunk)?);
+                }
                 if work.len() == width {
                     return Ok(work);
                 }
@@ -333,6 +352,44 @@ impl Engine {
             }
         }
         Ok(work)
+    }
+
+    /// The lines right before the first one that is still to be read: earlier
+    /// ones of its run, or else the run before it in the same conversation, which
+    /// is returned with them. None across a compaction, whose summary replaced
+    /// them, and none that were withdrawn.
+    async fn before(
+        &self,
+        owner: &Owner,
+        ended: &[(SourceRef, psys_outlets::At)],
+        talk: &super::follow::Talk,
+        lines: &[Said],
+        first: &Said,
+    ) -> Result<(Vec<Said>, Option<SourceRef>), WorkerError> {
+        let cut = |talk: &super::follow::Talk, line: &Said| {
+            talk.groups
+                .get(&line.place)
+                .map(|(group, _)| group.after_cut)
+        };
+        let here = cut(talk, first);
+        let at = lines.iter().position(|line| line.source == first.source);
+        let earlier = &lines[..at.unwrap_or_default()];
+        if !earlier.is_empty() {
+            let same = earlier.iter().filter(|line| cut(talk, line) == here);
+            return Ok((same.cloned().collect(), None));
+        }
+        let Some(run) = self.run_before(owner, ended, &talk.source)? else {
+            return Ok(Default::default());
+        };
+        let Some(mut last) = self.standing_talks(owner, &[run]).await?.pop() else {
+            return Ok(Default::default());
+        };
+        let mut lines = std::mem::take(&mut last.lines);
+        if !last.groups.is_empty() {
+            lines.sort_by_key(|line| last.groups[&line.place].0.exchange);
+        }
+        lines.retain(|line| cut(&last, line) == here);
+        Ok((lines, Some(last.source)))
     }
 
     fn draw(
@@ -348,6 +405,7 @@ impl Engine {
         let context: Vec<_> = chunk.context_lines().map(|l| l.source.clone()).collect();
         let ids: Vec<_> = chunk.new_lines().iter().map(|l| l.source.clone()).collect();
         let mut basis = vec![talk.source.clone()];
+        basis.extend(draw.from.clone());
         basis.extend(context.iter().chain(&ids).map(SourceRef::from));
         let step = ledger.step(owner, format!("form/{VERSION}/{subject}"), basis);
         let coverage = Arc::new(Coverage {
@@ -362,6 +420,7 @@ impl Engine {
             partial: chunk.partial(),
             snapshot: lines.clone(),
             start: draw.start,
+            from: draw.from.clone(),
             kept: draw.kept.clone(),
             joint: vec![],
             undrawn: vec![],

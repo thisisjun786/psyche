@@ -42,6 +42,10 @@ impl Embed for LocalEmbed {
         DIMS
     }
 
+    fn floor(&self) -> Option<f32> {
+        self.0.model.floor
+    }
+
     fn embed<'a>(
         &'a self,
         texts: &'a [String],

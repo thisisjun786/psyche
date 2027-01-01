@@ -7,7 +7,7 @@ use crate::recall::MemoryStore;
 use psys_cognition::mind::{
     claim::{Claim, Moment, Ref},
     engine::{self, Engine},
-    external::documents::Documents,
+    external::{arrivals::Arrivals, documents::Documents},
     hygiene::{LastRank, Memory, Opening, Retention, Signal},
     page::Page,
     ports::Item,
@@ -598,6 +598,8 @@ pub(crate) struct Tended {
     past: Arc<dyn Past>,
     hygiene: Option<Arc<Hygiene>>,
     documents: Option<Documents>,
+    /// One for each store of originals that it learns from.
+    arrivals: Vec<Arrivals>,
     /// Somebody was told that the documents have to wait.
     waiting: AtomicBool,
     rest: Mutex<Rest>,
@@ -616,6 +618,7 @@ impl Tended {
             past,
             hygiene,
             documents: None,
+            arrivals: vec![],
             waiting: AtomicBool::new(false),
             rest: Mutex::new(Rest {
                 since: started.0,
@@ -630,12 +633,20 @@ impl Tended {
         self
     }
 
+    /// Also learns from messages and screens, after the conversations.
+    pub fn with_arrivals(mut self, arrivals: Vec<Arrivals>) -> Self {
+        self.arrivals = arrivals;
+        self
+    }
+
     /// The conversations go on without the documents. Each later look tries them again, and the
     /// first failure of a conversation is told.
     fn or_later<T: Default>(&self, result: Result<T, WorkerError>) -> T {
         result.unwrap_or_else(|WorkerError(cause)| {
             if !self.waiting.swap(true, Ordering::Relaxed) {
-                crate::report()(&format!("research documents wait to be learned ({cause})"));
+                crate::report()(&format!(
+                    "documents or messages wait to be learned ({cause})"
+                ));
             }
             T::default()
         })
@@ -691,6 +702,9 @@ impl Worker for Tended {
             if let Some(documents) = &self.documents {
                 self.or_later(documents.settle(owner, now).await);
             }
+            for arrivals in &self.arrivals {
+                self.or_later(arrivals.settle(owner, now).await);
+            }
             if let Some(todo) = self.engine.next(owner, now).await? {
                 return Ok(Some(todo));
             }
@@ -704,6 +718,11 @@ impl Worker for Tended {
                 && let Some(todo) = self.or_later(documents.next(owner, now).await)
             {
                 return Ok(Some(todo));
+            }
+            for arrivals in &self.arrivals {
+                if let Some(todo) = self.or_later(arrivals.next(owner, now).await) {
+                    return Ok(Some(todo));
+                }
             }
             self.page(owner, now).await
         })
@@ -721,13 +740,18 @@ impl Worker for Tended {
             };
             let upkeep = self.hygiene.as_ref().and_then(|h| h.wake_at());
             let documents = self.documents.as_ref().and_then(Documents::wake_at);
-            Ok(page.into_iter().chain(upkeep).chain(documents).min())
+            let arrivals = self.arrivals.iter().filter_map(Arrivals::wake_at);
+            let learning = documents.into_iter().chain(arrivals);
+            Ok(page.into_iter().chain(upkeep).chain(learning).min())
         })
     }
 
     fn read(&self, step: &Step, asked: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {
         if Documents::owns(step) {
             return Documents::read(asked);
+        }
+        if Arrivals::owns(step) {
+            return Arrivals::read(asked);
         }
         self.engine.read(step, asked)
     }
@@ -737,7 +761,7 @@ impl Worker for Tended {
     }
 
     fn give_up(&self, step: &Step) -> Vec<Proposal> {
-        if Documents::owns(step) {
+        if Documents::owns(step) || Arrivals::owns(step) {
             // The next version brings what this one could not.
             return vec![];
         }

@@ -44,6 +44,7 @@ pub fn classify(name: &str) -> Kind {
                 | crate::look_back::LOOK_BACK
                 // The conversation asked for it, and a repeat changes nothing.
                 | crate::look_back::delete::DELETE_MESSAGES
+                | crate::originals::TOOL
                 | crate::persona::PERSONA
                 | crate::status::STATUS
                 | crate::work_list::LIST
@@ -57,14 +58,15 @@ pub fn classify(name: &str) -> Kind {
     }
 }
 
-/// The kind of one call. [`provider_auth`](crate::provider_auth) and
-/// [`forge`](crate::forge) both read and act, so their arguments decide. By name
+/// The kind of one call. [`provider_auth`](crate::provider_auth),
+/// [`forge`](crate::forge) and [`browser`](crate::browser) read and act, so their arguments decide. By name
 /// alone they act.
 #[must_use]
 pub fn classify_call(name: &str, args: &str) -> Kind {
     match name {
         crate::provider_auth::TOOL => crate::provider_auth::kind(args),
         crate::forge::TOOL => crate::forge::kind(args),
+        crate::browser::TOOL => crate::browser::kind(args),
         _ => classify(name),
     }
 }

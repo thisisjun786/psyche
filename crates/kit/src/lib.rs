@@ -6,6 +6,7 @@ pub mod actions;
 pub mod assembly;
 pub mod background;
 pub mod boundary;
+pub mod browser;
 pub mod children;
 #[cfg(feature = "tools")]
 pub mod code_mode;
@@ -22,6 +23,7 @@ pub mod hands;
 pub mod judgments;
 pub mod look_back;
 pub mod node;
+pub mod originals;
 #[cfg(feature = "tools")]
 pub mod outline;
 pub mod persona;

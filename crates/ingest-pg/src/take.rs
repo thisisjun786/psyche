@@ -132,6 +132,10 @@ impl PgIngest {
                 return Err(Error::Moved);
             }
         }
+        // Two accounts can take a round at once. Without turns a reader could pass the
+        // number of the slower one.
+        let turn = "SELECT pg_advisory_xact_lock(1768842611, hashtext($1))";
+        tx.execute(turn, &[&self.holder]).await.map_err(failed)?;
         let account = id;
         let mut round = Round {
             tx: &tx,

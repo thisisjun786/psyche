@@ -47,7 +47,7 @@ module, and the two halves of Tethys and Theia stand below theirs.
 | `embed` | `embed` | Embedding and reranking models of Rhea on this computer |
 | `surface` | `theia::surface` | **Theia**: the contract for seeing and operating a screen |
 | `surface-browser` | `theia::surface_browser` | Browser pages over the DevTools protocol. Brings `surface` |
-| `capture` | `theia::capture` | The originals of what was on a screen or heard, and the contract of their store |
+| `capture` | `theia::capture` | The originals of what was on a screen or heard, and the contract of their store. Brings `connector-runner` |
 | `fleet` | `phoebe` | **Phoebe**: a hub, the workers that connect to it, and the leases of their jobs |
 | `channel` | `tethys::channel`, `backend::channel`, `backend::delivery` | **Tethys**: the contract for the messengers and mail an agent talks through, and the ledger of deliveries |
 | `channel-telegram`, `channel-mail` | `tethys::channel_telegram`, `tethys::channel_mail` | Telegram, and mail that is sent over SMTP and looked up in the Sent folder. Each brings `channel` |

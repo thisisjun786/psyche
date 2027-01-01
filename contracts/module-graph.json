@@ -78,7 +78,8 @@
     "capture": {
       "path": "crates/capture",
       "allowed_dependencies": [
-        "contracts"
+        "contracts",
+        "connector-runner"
       ]
     },
     "connector-runner": {
@@ -167,7 +168,12 @@
         "postgres-seat",
         "fleet",
         "git-sync",
-        "channel-adapters"
+        "channel-adapters",
+        "connector-runner",
+        "ingest",
+        "postgres-ingest",
+        "capture",
+        "surface"
       ]
     },
     "apps": {
@@ -210,6 +216,7 @@
         "crates/session-journal-pg",
         "crates/capture-pg"
       ],
+      "allowed_dev_dependencies": ["connector-runner"],
       "allowed_dependencies": [
         "contracts",
         "capture",

@@ -4,8 +4,8 @@
 > [Psyche modules](../../docs/development/modules.md)
 
 What was on a person's screen and what their devices heard, kept as it was. This
-package has the shapes and the `Store` contract, and reads and writes nothing
-itself. [`psys-capture-pg`](../capture-pg/README.md) keeps them in PostgreSQL. It
+package has the shapes, the `Store` contract and a [`Recorder`](#a-recorder).
+[`psys-capture-pg`](../capture-pg/README.md) keeps them in PostgreSQL. It
 belongs to [Theia](../surface/README.md). Its store, `capture`, is one of the three
 stores of originals of [Mnemosyne](../storage/README.md).
 
@@ -30,6 +30,30 @@ recordings are `FileRef`s, and the large-file store has their bytes.
   originals. An hour with the device off has neither. `missed` lists such gaps.
 - **Deleting is plain.** `Delete` takes IDs or a span of time. It leaves no mark and
   follows no links.
+
+## A recorder
+
+`Recorder` runs a program of the owner once for each round, as
+[`psys-connector-runner`](../connector-runner/README.md) describes. `call` is `record`, and
+`cursor` is what the last round returned:
+
+```json
+{"v":1,"call":"record","input":{"device":"laptop","cursor":null}}
+```
+
+The items are originals and the time that was covered, in milliseconds since the epoch:
+
+```json
+{"v":1,"item":{"kind":"original","capture":"screen","id":"a1","from_ms":1000,"until_ms":2000,"app":"Mail","title":"Inbox","text":"Lunch at noon","detail":{"monitor":1},"files":[{"name":"shot.png","media_type":"image/png","path":"1.png"}]}}
+{"v":1,"item":{"kind":"covered","capture":"screen","from_ms":0,"until_ms":2000}}
+{"v":1,"done":{"cursor":"17","more":false}}
+```
+
+- `capture` is `window`, `screen`, `sound` or `share`. Only `id`, `capture` and `from_ms` are needed.
+- The program writes a file into the folder it starts in and gives its bare name as `path`.
+- A round is kept whole with its cursor, or not at all. The next one then reads the same again.
+
+## Spans
 
 ```rust
 use psys_capture::{Span, covered, missed, site};

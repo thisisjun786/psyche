@@ -40,7 +40,7 @@ ALLOWED = {
     "psys-ingest": {"psys-connector-runner"},
     "psys-ingest-pg": {"psys-ingest", "psys-storage"},
     "psys-embed": {"psys-outlets"},
-    "psys-capture": {"psys-types", "psys-outlets"},
+    "psys-capture": {"psys-types", "psys-outlets", "psys-connector-runner"},
     "psys-capture-pg": {"psys-types", "psys-outlets", "psys-capture", "psys-storage"},
     "psys-masking": set(),
     "psys-contract": set(),
@@ -62,7 +62,7 @@ ALLOWED = {
     "psys-backend": {"psys-types", "psys-outlets", "psys-permission", "psys-channel"},
     "psys-second-core": {"psys-harness", "psys-types", "psys-outlets", "psys-session-journal", "psys-runtime", "psys-kit", "psys-backend"},
     "psyche-system": {"psys-tools", "psys-embed", "psys-model-relay", "psys-capture-pg", "psys-corpus-pg", "psys-ingest-pg", "psys-recall-pg", "psys-corpus", "psys-channel", "psys-channel-telegram", "psys-channel-mail", "psys-harness", "psys-capture", "psys-fleet", "psys-fleet-pg", "psys-git-sync", "psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-backend", "psys-kit", "psys-session-journal", "psys-session-journal-pg", "psys-ledger-pg", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-model", "psys-surface", "psys-surface-browser", "psys-connector-runner", "psys-ingest"},
-    "psys": {"psys-channel-telegram", "psys-harness", "psys-fleet", "psys-git-sync", "psys-backend", "psys-kit", "psys-types", "psys-outlets", "psys-model", "psys-model-relay", "psys-session-journal", "psys-session-journal-pg", "psys-permission", "psys-runtime", "psys-ledger-pg", "psys-tools", "psys-cognition", "psys-behavior", "psys-world", "psys-contract", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-storage", "psys-embed", "psys-recall-pg", "psys-corpus", "psys-corpus-pg"},
+    "psys": {"psys-channel-telegram", "psys-channel-mail", "psys-connector-runner", "psys-ingest", "psys-ingest-pg", "psys-capture", "psys-capture-pg", "psys-surface", "psys-surface-browser", "psys-harness", "psys-fleet", "psys-git-sync", "psys-backend", "psys-kit", "psys-types", "psys-outlets", "psys-model", "psys-model-relay", "psys-session-journal", "psys-session-journal-pg", "psys-permission", "psys-runtime", "psys-ledger-pg", "psys-tools", "psys-cognition", "psys-behavior", "psys-world", "psys-contract", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-storage", "psys-embed", "psys-recall-pg", "psys-corpus", "psys-corpus-pg"},
 }
 REQUIRED = {"psys-types", "psys-loop", "psys-outlets", "psys-permission", "psys-model", "psys-session-journal"}
 # The packages of each module. Those of two modules never see one another, not even in
@@ -115,6 +115,7 @@ DEV_ONLY = {"psys": {"psys-mock-gateway"}, "psyche-system": {"psys-mock-gateway"
             "psys-ledger-pg": {"psys-backend"},
             # The example in its guide runs a connector.
             "psys-ingest-pg": {"psys-connector-runner"},
+            "psys-capture-pg": {"psys-connector-runner"},
             "psys-pack-coding": {"psys-types"},
             # Moving work needs a store, and `packs:` needs methods. Only the tests of the second core supply them.
             "psys-second-core": {"psys-fleet", "psys-contract", "psys-storage", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-git-sync"}}

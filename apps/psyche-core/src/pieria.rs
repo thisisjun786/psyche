@@ -797,6 +797,7 @@ fn check_names(
             psys_kit::originals::TOOL,
             psys_kit::browser::TOOL,
             psys_kit::desktop::TOOL,
+            psys_kit::scenario::TOOL,
         ])
         .collect();
     if let Some((field, name)) = agent.declared_tools().find(|(_, name)| {

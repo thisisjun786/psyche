@@ -809,6 +809,7 @@ fn known_tools(
             psys_kit::originals::TOOL,
             psys_kit::browser::TOOL,
             psys_kit::desktop::TOOL,
+            psys_kit::scenario::TOOL,
             psys_kit::persona::PERSONA,
             psys_kit::contexts::OPEN,
             psys_runtime::CODE_TOOL,
@@ -1133,6 +1134,7 @@ impl Backend for App {
                 .map_err(|cause| Failure::new(Exit::Config, cause))
         };
         let external = connect(&folder.path)?;
+        let scenarios = !bridged && std::env::var_os(crate::scenarios::INSIDE).is_none();
         let prepare = |items: &[Item], addition_bytes, via: Option<&str>| {
             let model = match recorded(items) {
                 Some(saved) => saved.model,
@@ -1162,6 +1164,9 @@ impl Backend for App {
             }
             if connected.desktop.is_some() {
                 tools.push(psys_kit::desktop::tool());
+            }
+            if scenarios {
+                tools.push(psys_kit::scenario::tool());
             }
             if own_side {
                 tools.push(crate::pieria::persona::tool());
@@ -1359,7 +1364,8 @@ impl Backend for App {
                         // turn and keeps them here, so it needs no question.
                         // The Git server is on this computer too, and a merge
                         // has rules of its own. The person set the browser and the
-                        // desktop up for the agent to use.
+                        // desktop up for the agent to use. A scenario approves
+                        // nothing, and an agreement in it is asked anyway.
                         let folder = Path::new(&opening.grant.folder);
                         let [correct, remember] = crate::memory::TOOLS;
                         let local = [
@@ -1368,6 +1374,7 @@ impl Backend for App {
                             psys_kit::forge::TOOL,
                             psys_kit::browser::TOOL,
                             psys_kit::desktop::TOOL,
+                            psys_kit::scenario::TOOL,
                         ];
                         Some(hands::Workspace::at(folder)?.with_local(&local))
                     }
@@ -1605,6 +1612,21 @@ impl Backend for App {
         let seen = stores.as_ref().and_then(|stores| stores.capture.clone());
         let screens = crate::screens::Screens::new(&connected, seen, &product.agent.id);
         let hands = screens.wrap(hands, &db, &key);
+        let scenarios = crate::scenarios::Scenarios::open(&crate::scenarios::Here {
+            product: &product,
+            connected: &connected,
+            approvals,
+            sessions: dir,
+            folder: opening.grant.folder.clone().into(),
+            model: (opening.model.clone(), opening.effort.clone()),
+        })?;
+        let scenarios = Arc::new(scenarios);
+        let hands = psys_kit::scenario::wrap(
+            hands,
+            db.clone(),
+            key.clone(),
+            Arc::new(crate::scenarios::Desk(scenarios.clone())),
+        );
         // A saved session's programs start in the folder it recorded.
         let external = if opening.grant.folder == folder.path {
             external
@@ -1697,7 +1719,8 @@ impl Backend for App {
         } else {
             None
         };
-        let working = product.works(matches!(start, Start::Run(_)));
+        let once = matches!(start, Start::Run(_));
+        let working = product.works(once);
         let postman = crate::pieria::reports::Postman::new(dir, &key, events.clone());
         let postman = Arc::new(postman);
         let engine = pieria
@@ -2233,6 +2256,10 @@ impl Backend for App {
         };
         if let Some(collector) = collector {
             let run = collector.run(&background.wake, background.cancel.clone());
+            background.beside(rt.spawn(run));
+        }
+        if !bridged && !once {
+            let run = scenarios.watch(postman.events.clone(), background.cancel.clone());
             background.beside(rt.spawn(run));
         }
         let erasing = seat.clone();

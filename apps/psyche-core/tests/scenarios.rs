@@ -1,0 +1,489 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The installed program with a scenario: made, tried, turned on and agreed to in a conversation,
+//! and run when it is due. The mail server is a real socket that takes letters.
+#[path = "stop_work/rpc.rs"]
+#[expect(dead_code)]
+mod rpc;
+#[expect(dead_code)]
+mod support;
+
+use psys_backend::store::SharedStore;
+use psys_outlets::rows::{Change, RowStore as _};
+use psys_types::Format;
+use rpc::{Rpc, reply};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{BufRead as _, BufReader, Write as _},
+    net::TcpListener,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use support::Gateway;
+
+/// Letters that came. With `answers` off it never says whether it took one.
+fn post(answers: bool) -> (u16, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let came = Arc::new(Mutex::new(Vec::new()));
+    let all = came.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().map_while(Result::ok) {
+            let mut out = stream.try_clone().unwrap();
+            let mut lines = BufReader::new(stream).lines().map_while(Result::ok);
+            let _ = out.write_all(b"220 test\r\n");
+            while let Some(line) = lines.next() {
+                let answer = match line.split_whitespace().next().unwrap_or_default() {
+                    "DATA" => "354 go on",
+                    "QUIT" => "221 bye",
+                    _ => "250 fine",
+                };
+                let _ = out.write_all(format!("{answer}\r\n").as_bytes());
+                if answer.starts_with("354") {
+                    let letter: Vec<_> = lines.by_ref().take_while(|line| line != ".").collect();
+                    all.lock().unwrap().push(letter.join("\n"));
+                    if !answers {
+                        // Nobody hears more until the program is gone.
+                        for _ in lines.by_ref() {}
+                        break;
+                    }
+                    let _ = out.write_all(b"250 taken\r\n");
+                }
+            }
+        }
+    });
+    (port, came)
+}
+
+struct Here {
+    temp: tempfile::TempDir,
+    came: Arc<Mutex<Vec<String>>>,
+}
+
+fn answer(text: &str) -> String {
+    reply(Format::Responses, None).replace("fresh-answer", text)
+}
+
+/// The conversation asks for `calls` in turn. The steps answer by what they are asked.
+fn gateway(mut calls: Vec<Value>, requests: usize) -> Gateway {
+    calls.reverse();
+    let mut judged = 0;
+    Gateway::routed(requests, move |bytes| {
+        let text = String::from_utf8_lossy(bytes);
+        if text.contains("Judge whether") {
+            judged += 1;
+            return Some(answer(if judged == 1 {
+                "NO. One is missing."
+            } else {
+                "YES."
+            }));
+        }
+        if text.contains("The step: Count") && !text.contains("function_call_output") {
+            let args = json!({"command":"echo counted >> count; sleep 3"});
+            return Some(reply(Format::Responses, Some(("count", "shell", args))));
+        }
+        if text.contains("You do one step of a scenario") {
+            return Some(answer(if text.contains("The step: Shorten") {
+                "Two ferries leave."
+            } else {
+                "08:00 ferry, 17:00 ferry"
+            }));
+        }
+        Some(match calls.pop() {
+            Some(mut call) => {
+                if call["run"] == "THE LAST ONE" {
+                    let from = text.rfind("weekly@now-").unwrap();
+                    let run = text[from..].split(['\\', '"']).next().unwrap();
+                    call["run"] = json!(run);
+                }
+                let id = format!("call-{}", calls.len());
+                reply(Format::Responses, Some((&*id, "scenario", call)))
+            }
+            None => answer("Good."),
+        })
+    })
+}
+
+fn delivery() -> Value {
+    json!({"to":["me@desk.example"],"content":{"from":["short"]}})
+}
+
+fn weekly(schedule: Option<Value>) -> Value {
+    let mut scenario = json!({"id":"weekly","name":"Ferries of the week",
+        "connections":["mail"],"tools":["read","mail.send"],
+        "steps":[
+            {"id":"send","task":"Send it.","uses":"mail.send","needs":["short"],"delivery":delivery()},
+            {"id":"times","task":"Read ferries.txt.","uses":"read"},
+            {"id":"short","task":"Shorten the list.","needs":["times"],"gives":["digest"]}
+        ],
+        "until":[{"artifact":"digest"}]});
+    if let Some(schedule) = schedule {
+        scenario["schedule"] = schedule;
+    }
+    json!({"do":"save","scenario":scenario})
+}
+
+impl Here {
+    fn new(answers: bool) -> Self {
+        let (port, came) = post(answers);
+        let here = Self {
+            temp: tempfile::tempdir().unwrap(),
+            came,
+        };
+        fs::create_dir(here.root().join("work")).unwrap();
+        fs::write(here.root().join("work/ferries.txt"), "08:00\n17:00\n").unwrap();
+        let mail = json!({"mail":{"from":"agent@desk.example",
+            "smtp":{"host":"127.0.0.1","port":port,"security":"plain"}}});
+        fs::write(here.root().join("connections.json"), mail.to_string()).unwrap();
+        here
+    }
+
+    fn root(&self) -> &Path {
+        self.temp.path()
+    }
+
+    fn command(&self, gateway: &Gateway) -> Command {
+        let mut command = support::binary();
+        command
+            .current_dir(self.root().join("work"))
+            // What a new installation does, where ordinary work needs no question.
+            .env_remove("PSYCHE_PRESET")
+            .env("PSYCHE_HOME", self.root())
+            .env("PSYCHE_FORMAT", Format::Responses.name())
+            .env("ICARUS_BASE_URL", gateway.base_url())
+            .env("ICARUS_API_KEY", "fixture-only");
+        command
+    }
+
+    fn talk(&self, gateway: &Gateway) -> Rpc {
+        let mut command = self.command(gateway);
+        command
+            .env("PSYCHE_ENGINES", "none")
+            .args(["rpc", "--model", "fixture"]);
+        let rpc = Rpc::spawn(&mut command);
+        rpc.until("ready");
+        rpc
+    }
+
+    fn scenario(&self, gateway: &Gateway, args: &[&str]) -> Command {
+        let mut command = self.command(gateway);
+        command
+            .env("PSYCHE_MODEL", "fixture")
+            .arg("scenario")
+            .args(args);
+        command
+    }
+
+    fn letters(&self) -> Vec<String> {
+        self.came.lock().unwrap().clone()
+    }
+
+    fn until_letter(&self) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while self.letters().is_empty() {
+            assert!(Instant::now() < end, "no letter came");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn store(&self) -> PathBuf {
+        let sessions = fs::read_dir(self.root().join("sessions")).unwrap();
+        let mut folders = sessions.map(|entry| entry.unwrap().path());
+        let ours = |path: &PathBuf| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("scenarios-")
+        };
+        folders.find(ours).unwrap()
+    }
+
+    /// Let the clock come to the next slot without waiting for it.
+    fn come_due(&self) {
+        let store = SharedStore::at(self.store());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let key = "clock/schedule/weekly";
+            let row = store.get(key).await.unwrap().unwrap();
+            let mut schedule: Value = serde_json::from_str(&row.body).unwrap();
+            schedule["next_ms"] = json!(60_000);
+            schedule["last_ms"] = Value::Null;
+            let change = Change::put(key.into(), row.version, &schedule).unwrap();
+            store.commit(vec![change]).await.unwrap();
+        });
+    }
+}
+
+/// What the model was told for each call.
+fn told(gateway: &Gateway) -> Vec<Value> {
+    let asked = gateway.requests();
+    let last = asked.iter().rfind(|request| {
+        !request
+            .to_string()
+            .contains("You do one step of a scenario")
+    });
+    let items = last.unwrap()["input"].as_array().unwrap().iter();
+    items
+        .filter(|item| item["type"] == "function_call_output")
+        .map(|item| {
+            let text = item["output"].as_str().unwrap();
+            let text = text.lines().filter(|line| !line.starts_with("<<<"));
+            let text = &*text.collect::<Vec<_>>().join("\n");
+            serde_json::from_str(text).unwrap_or_else(|_| json!(text))
+        })
+        .collect()
+}
+
+fn agree() -> Value {
+    json!({"do":"agree","id":"weekly","step":"send","delivery":delivery()})
+}
+
+fn allow(rpc: &mut Rpc) -> Value {
+    let asked = rpc.until("permission");
+    rpc.send(
+        json!({"type":"decision","id":9,"run":asked["run"],"act":asked["act"],
+        "revision":asked["revision"],"permission":asked["permission"],"allow":true}),
+    );
+    rpc.until("decision");
+    asked
+}
+
+#[test]
+fn a_scenario_is_tried_turned_on_and_delivers_only_what_the_person_agreed_to() {
+    let here = Here::new(true);
+    let calls = vec![
+        json!({"do":"on","id":"weekly"}),
+        weekly(None),
+        json!({"do":"on","id":"weekly"}),
+        json!({"do":"try","id":"weekly"}),
+        json!({"do":"on","id":"weekly"}),
+        json!({"do":"start","id":"weekly"}),
+        agree(),
+        json!({"do":"start","run":"THE LAST ONE"}),
+        json!({"do":"show","id":"weekly"}),
+    ];
+    // Ten for the conversation, two for the try and two for the run.
+    let gateway = gateway(calls, 14);
+    let mut rpc = here.talk(&gateway);
+    rpc.prompt("Send me the ferries every week.");
+    let asked = allow(&mut rpc);
+    // It waited for the person, and everything before ran without a question.
+    assert!(here.letters().is_empty());
+    assert_eq!(asked["tool"], "scenario");
+    let shown = asked["arguments"].as_str().unwrap();
+    assert!(shown.contains("me@desk.example"), "{shown}");
+    rpc.until("done");
+
+    let told: [Value; 9] = told(&gateway).try_into().unwrap();
+    let [none, saved, untried, tried, on, waits, agreed, ran, all] = told;
+    assert!(none.to_string().contains("no scenario"), "{none}");
+    assert_eq!(saved["problems"], json!([]));
+    assert!(untried.to_string().contains("never tried"), "{untried}");
+    assert_eq!(tried["passed"], true, "{tried}");
+    let steps = tried["steps"].as_array().unwrap();
+    assert_eq!(steps[0]["result"]["found"], "08:00 ferry, 17:00 ferry");
+    assert_eq!(steps[2]["result"]["withheld"]["tool"], "mail.send");
+    assert_eq!(on["waits_for_the_person"], json!(["send"]));
+    assert_eq!(waits["standing"]["waiting"]["step"], "send", "{waits}");
+    assert_eq!(agreed["agreed"], "send");
+    assert_eq!(ran["standing"], "finished", "{ran}");
+    assert_eq!(all["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(all["waits_for_the_person"], json!([]));
+    let [letter] = here.letters().try_into().unwrap();
+    assert!(
+        letter.contains("me@desk.example") && letter.contains("Two ferries leave."),
+        "{letter}"
+    );
+
+    // A step gets the results before it, changes nothing and makes no scenarios of its own.
+    let requests = gateway.requests();
+    let steps = requests.iter().map(Value::to_string);
+    let steps: Vec<_> = steps
+        .filter(|text| text.contains("You do one step"))
+        .collect();
+    assert_eq!(steps.len(), 4);
+    assert!(
+        steps[1].contains("The result of the step times:\\n08:00 ferry"),
+        "{}",
+        steps[1]
+    );
+    assert!(
+        steps
+            .iter()
+            .all(|text| !text.contains(r#""name":"scenario""#))
+    );
+}
+
+#[test]
+fn a_due_scenario_runs_once_and_an_open_conversation_tells_the_person() {
+    let here = Here::new(true);
+    let weekdays = json!({"expression":"0 7 * * 5","zone":"Asia/Seoul"});
+    let calls = vec![
+        weekly(Some(weekdays)),
+        json!({"do":"try","id":"weekly"}),
+        json!({"do":"on","id":"weekly"}),
+        agree(),
+    ];
+    let first = gateway(calls, 7);
+    let mut rpc = here.talk(&first);
+    rpc.prompt("Every Friday.");
+    allow(&mut rpc);
+    rpc.until("done");
+    rpc.finish(0);
+    let told = told(&first);
+    assert!(
+        told[2]["next"].as_str().unwrap().ends_with("22:00:00Z"),
+        "{}",
+        told[2]
+    );
+
+    // Nothing is due yet.
+    let quiet = gateway(vec![], 1);
+    let none = here.scenario(&quiet, &["due"]).output().unwrap();
+    assert!(none.status.success() && none.stdout.is_empty(), "{none:?}");
+
+    here.come_due();
+    let second = gateway(vec![], 2);
+    let rpc = here.talk(&second);
+    let report = rpc.until("report");
+    let text = report["text"].as_str().unwrap();
+    assert!(text.contains("Ferries of the week is done"), "{text}");
+    assert_eq!(here.letters().len(), 1);
+    rpc.finish(0);
+    let none = here.scenario(&quiet, &["due"]).output().unwrap();
+    assert!(none.status.success() && none.stdout.is_empty(), "{none:?}");
+    assert_eq!(here.letters().len(), 1);
+    assert!(quiet.requests().is_empty());
+
+    // Off is off, also for a slot that was handed out before.
+    let off = gateway(vec![json!({"do":"off","id":"weekly"})], 2);
+    let mut rpc = here.talk(&off);
+    here.come_due();
+    rpc.prompt("No more.");
+    rpc.until("done");
+    rpc.finish(0);
+    let none = here.scenario(&quiet, &["due"]).output().unwrap();
+    assert!(none.status.success() && none.stdout.is_empty(), "{none:?}");
+    assert_eq!(here.letters().len(), 1);
+}
+
+#[test]
+fn a_letter_with_an_unknown_end_is_not_sent_again() {
+    let here = Here::new(false);
+    let calls = vec![
+        weekly(None),
+        json!({"do":"try","id":"weekly"}),
+        json!({"do":"on","id":"weekly"}),
+        agree(),
+    ];
+    let first = gateway(calls, 7);
+    let mut rpc = here.talk(&first);
+    rpc.prompt("Make it.");
+    allow(&mut rpc);
+    rpc.until("done");
+    rpc.finish(0);
+
+    let second = gateway(vec![], 2);
+    let mut start = here.scenario(&second, &["start", "weekly"]);
+    let mut start = start.stdout(Stdio::null()).spawn().unwrap();
+    here.until_letter();
+    start.kill().unwrap();
+    start.wait().unwrap();
+
+    let third = gateway(vec![json!({"do":"show","id":"weekly"})], 2);
+    let mut rpc = here.talk(&third);
+    rpc.prompt("How did it go?");
+    rpc.until("done");
+    rpc.finish(0);
+    let [all] = told(&third).try_into().unwrap();
+    let run = all["runs"][0]["run"].as_str().unwrap();
+    assert_eq!(all["runs"][0]["standing"], "running", "{all}");
+    let again = here
+        .scenario(&third, &["start", "--run", run])
+        .output()
+        .unwrap();
+    assert!(again.status.success(), "{again:?}");
+    let run: Value = serde_json::from_slice(&again.stdout).unwrap();
+    assert_eq!(run["standing"]["waiting"]["step"], "send", "{run}");
+    assert_eq!(here.letters().len(), 1);
+}
+
+fn made(here: &Here, scenario: Value, requests: usize) {
+    let calls = vec![
+        json!({"do":"save","scenario":scenario}),
+        json!({"do":"try","id":"weekly"}),
+        json!({"do":"on","id":"weekly"}),
+    ];
+    let gateway = gateway(calls, 4 + requests);
+    let mut rpc = here.talk(&gateway);
+    rpc.prompt("Make it.");
+    rpc.until("done");
+    rpc.finish(0);
+    let told = told(&gateway);
+    assert_eq!(told[2]["on"], "weekly", "{told:?}");
+}
+
+#[test]
+fn a_result_that_does_not_hold_yet_is_made_again() {
+    let here = Here::new(true);
+    made(
+        &here,
+        json!({"id":"weekly","name":"Ferries",
+            "steps":[{"id":"short","task":"Shorten the list.","gives":["digest"]}],
+            "until":[{"judgment":"Every ferry is there."}]}),
+        1,
+    );
+    let gateway = gateway(vec![], 4);
+    let ran = here
+        .scenario(&gateway, &["start", "weekly"])
+        .output()
+        .unwrap();
+    let run: Value = serde_json::from_slice(&ran.stdout).unwrap();
+    assert_eq!(run["standing"], "finished", "{run}");
+    assert_eq!(gateway.requests().len(), 4);
+}
+
+#[test]
+fn a_step_that_was_cut_off_while_it_changed_something_waits_for_a_look() {
+    let here = Here::new(true);
+    made(
+        &here,
+        json!({"id":"weekly","name":"Count","tools":["shell"],
+            "steps":[{"id":"count","task":"Count the ferries.","uses":"shell","gives":["count"]}],
+            "until":[{"artifact":"count"}]}),
+        0,
+    );
+    let counted = || fs::read_to_string(here.root().join("work/count")).unwrap_or_default();
+    let first = gateway(vec![], 2);
+    let mut start = here.scenario(&first, &["start", "weekly"]);
+    let mut start = start.stdout(Stdio::null()).spawn().unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    while counted().is_empty() {
+        assert!(Instant::now() < end, "the step did not start");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    start.kill().unwrap();
+    start.wait().unwrap();
+
+    let show = gateway(vec![json!({"do":"show","id":"weekly"})], 2);
+    let mut rpc = here.talk(&show);
+    rpc.prompt("How far is it?");
+    rpc.until("done");
+    rpc.finish(0);
+    let [all] = told(&show).try_into().unwrap();
+    let id = all["runs"][0]["run"].as_str().unwrap();
+    let second = gateway(vec![], 6);
+    let again = || {
+        let args = ["start", "--run", id];
+        let ran = here.scenario(&second, &args).output().unwrap();
+        serde_json::from_slice::<Value>(&ran.stdout).unwrap()
+    };
+    let waits = again();
+    assert_eq!(waits["standing"]["waiting"]["step"], "count", "{waits}");
+    assert_eq!(counted().lines().count(), 1);
+    // Someone looked and asked for it again.
+    assert_eq!(again()["standing"], "finished");
+    assert_eq!(counted().lines().count(), 2);
+}

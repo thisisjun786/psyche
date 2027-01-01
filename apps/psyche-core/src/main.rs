@@ -190,6 +190,12 @@ fn start() -> Result<Exit, Failure> {
         return psys::mail::execute(&args, &mut io::stdout().lock());
     }
     with_sign_in(&args)?;
+    if args.first().is_some_and(|first| first == "scenario") {
+        if !psys::scenarios::command::looks(&args) {
+            connected()?;
+        }
+        return psys::scenarios::command::execute(&args, &mut io::stdout());
+    }
     if args.first().is_some_and(|first| first == "world") {
         connected()?;
         return psys::live::world::execute(

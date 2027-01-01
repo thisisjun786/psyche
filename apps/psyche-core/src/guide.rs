@@ -56,6 +56,8 @@ const SOURCES: &[Source] = &[
         None, &["Open a goal"]),
     ("tools", "tool servers, mail, screens, browser, desktop, programs",
         None, &["External tool servers", "Accounts, screens, a browser and the desktop", "Programs that call tools"]),
+    ("scenarios", "work that repeats without you",
+        None, &["Work that repeats without you"]),
     ("tools/output", "why long tool output is shortened",
         None, &["Shorter tool output"]),
     ("products", "presets and products of your own",

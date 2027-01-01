@@ -7,7 +7,7 @@
 //!
 //! The check reads a call. It cannot see what a program does once it runs. Use
 //! a sandbox where that matters.
-use crate::hands::worker_tool;
+use crate::hands::{personal, worker_tool};
 use psys_outlets::catalog::{self, Action};
 use psys_types::{Call, Kind};
 use std::io;
@@ -68,7 +68,8 @@ impl Workspace {
     #[must_use]
     pub fn crossing(&self, call: &Call) -> Option<Crossing> {
         if !worker_tool(&call.tool) {
-            let asks = call.act.kind == Kind::Outward && !self.local.contains(&call.tool);
+            let local = self.local.contains(&call.tool) && !personal(&call.tool, &call.args);
+            let asks = call.act.kind == Kind::Outward && !local;
             return asks.then_some(Crossing::Engine);
         }
         // The worker refuses arguments it cannot parse before it does anything.

@@ -106,6 +106,7 @@ for the person go through [`Report`](src/lib.rs) and hold no conversation text.
 | [`originals`](src/originals.rs) | Let the model open the originals behind a memory, search the messages and screens that are kept, and delete them when asked. The product owns the stores and answers the tool |
 | [`browser`](src/browser.rs) | Let the model look at web pages and operate them. The product implements `Serves`. Looking is a read, and opening a page or acting on it goes out |
 | [`desktop`](src/desktop.rs) | Let the model see the windows of this computer and operate them. The product implements `Serves` over its signed app. Looking is a read, and acting goes out |
+| [`scenario`](src/scenario.rs) | Let the model make, try and turn on steps that repeat without the person. The product implements `Serves` over the Scenario Studio of Themis and runs the steps. An agreement to a delivery needs the person's answer to that exact call |
 | [`provider_auth`](src/provider_auth.rs) | Let the model look at the person's provider sign-ins, and propose to sign in, sign out, pin or order them. The product implements `SignIns`. Every change needs the person's answer to that exact call, and no credential passes through |
 | [`seat`](src/seat.rs) | `CoreSeat`, the storage that all of the above share |
 | [`seat_test`](src/seat_test.rs) | Hide a seat's concrete type to test a core against the interface alone |

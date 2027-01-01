@@ -116,7 +116,7 @@ impl Dreamer {
         if let Some(named) = self.experiences.get(&quote.line) {
             return Some(named.clone());
         }
-        self.every.then(|| Experience {
+        self.every.then_some(Experience {
             id: seq,
             reason: quote.start as usize..quote.end as usize,
         })

@@ -60,8 +60,8 @@ pub fn classify(name: &str) -> Kind {
 }
 
 /// The kind of one call. [`provider_auth`](crate::provider_auth), [`forge`](crate::forge),
-/// [`browser`](crate::browser) and [`desktop`](crate::desktop) read and act, so their arguments
-/// decide. By name alone they act.
+/// [`browser`](crate::browser), [`desktop`](crate::desktop) and [`scenario`](crate::scenario) read
+/// and act, so their arguments decide. By name alone they act.
 #[must_use]
 pub fn classify_call(name: &str, args: &str) -> Kind {
     match name {
@@ -69,8 +69,17 @@ pub fn classify_call(name: &str, args: &str) -> Kind {
         crate::forge::TOOL => crate::forge::kind(args),
         crate::browser::TOOL => crate::browser::kind(args),
         crate::desktop::TOOL => crate::desktop::kind(args),
+        crate::scenario::TOOL => crate::scenario::kind(args),
         _ => classify(name),
     }
+}
+
+/// Whether only the person's own answer to exactly this call allows it, whatever the launcher or
+/// the session allows: a change to a sign-in, and an agreement in their name.
+#[must_use]
+pub fn personal(name: &str, args: &str) -> bool {
+    name == crate::provider_auth::TOOL && crate::provider_auth::kind(args) == Kind::Outward
+        || name == crate::scenario::TOOL && crate::scenario::agrees(args)
 }
 
 /// Whether swapping each pair of this `edit` gives an inverse the worker could
@@ -255,8 +264,7 @@ impl Rules for Policy {
                 .is_none_or(|tools| tools.contains(&call.tool))
             && self.parent.as_ref().is_some_and(|parent| {
                 key.owner == parent.owner
-                    // Every change to a sign-in needs an answer of its own.
-                    && call.tool != crate::provider_auth::TOOL
+                    && !personal(&call.tool, &call.args)
                     && (key == parent || worker_tool(&call.tool))
                     && classify(&call.tool) == Kind::Outward
                     && call.act.kind == Kind::Outward

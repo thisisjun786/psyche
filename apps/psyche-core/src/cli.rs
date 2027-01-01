@@ -194,6 +194,13 @@ Keep messages, mail and screens that connections.json in the home folder names:
   psyche mail send TO SUBJECT [--id NAME]
                                Send standard input. The same NAME never goes twice
 
+Run what you made in a conversation to repeat without you:
+  psyche scenario [list]       One JSON line per scenario
+  psyche scenario start ID | start --run RUN
+                               Run one now, or go on with a run that waits
+  psyche scenario due | watch  Run what is due, once or again and again. A
+                               conversation does so by itself while it is open
+
 Look for open decisions that have waited too long:
   psyche doctor [--sessions DIR]
                                Warns after 183 days about decisions of this folder.
@@ -380,7 +387,7 @@ fn session_name(s: String) -> Result<String, &'static str> {
     Ok(s)
 }
 
-const COMMANDS: [&str; 37] = [
+const COMMANDS: [&str; 38] = [
     "guide",
     "chat",
     "run",
@@ -418,6 +425,7 @@ const COMMANDS: [&str; 37] = [
     "mail",
     "feedback",
     "corpus",
+    "scenario",
 ];
 
 /// The help for a command line that asks for it. A person asks before anything

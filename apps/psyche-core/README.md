@@ -1269,6 +1269,41 @@ The agent has the same through its `originals` tool, and also deletes originals 
 What was learned from them stays. A mail goes through the delivery ledger: the same `--id` never goes
 out twice, also after a restore.
 
+### Work that repeats without you
+
+Ask for something you want again and again, such as "send me the open orders every Friday at five". The
+agent makes a *scenario* of it with the tool `scenario`: steps in the order they need, a schedule in your
+time zone if it has one, and what shows that a run is finished. Themis keeps it, and nobody has to write
+code.
+
+1. **Try.** Steps that read or think run, and they cannot change anything. Steps that would write, send
+   or act are only shown, with what they would have sent and to whom.
+2. **Turn on.** Only the version that was tried can be turned on. A later change waits until it is tried
+   and turned on itself, and the earlier version goes on.
+3. **Agree.** A mail waits until you agree to who gets what. The question shows the exact recipients and
+   content, and only your own answer counts, also with `--allow all`. It covers every later run until the
+   schedule, the step or a step before it changes. You can also let one waiting run go ahead once, or
+   take an agreement back.
+
+Each step is a conversation of its own that sees its task and the results of the steps it needs. It uses
+the model of the conversation that runs it. With `PSYCHE_APPROVALS=every` a step that writes or runs a
+command waits for your answer in each run. Limits on rounds, minutes or tokens apply only if you set
+them.
+
+While a conversation is open, it runs what is due and tells you how it ended. Slots that passed while
+nothing was open are made up for once. On a computer without an open conversation, use the command:
+
+```sh
+psyche scenario                        # every scenario and when it runs next
+psyche scenario start weekly           # run one now
+psyche scenario start --run RUN        # go on with a run that waits or failed
+psyche scenario watch                  # run what is due until you stop it
+```
+
+A run is written down before each step. After a crash, steps that only read run again. A step that may
+have changed files waits until someone looked and starts the run again. A mail with an unknown end is
+looked up in the Sent folder, and an act outside without a receipt is repeated only if you say so.
+
 ### Who is who
 
 `psyche directory` keeps which accounts belong to one person, team, organization

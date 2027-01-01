@@ -45,6 +45,7 @@ psys-pack-general = { workspace = true, optional = true }
 psys-permission.workspace = true
 psys-runtime.workspace = true
 psys-session-journal.workspace = true
+psys-session-journal-pg.workspace = true
 psys-storage.workspace = true
 psys-surface.workspace = true
 psys-surface-browser = { workspace = true, optional = true }

@@ -7,7 +7,7 @@ use crate::{
     program::Failure,
 };
 use psys_outlets::store::StoreError;
-use psys_session_journal::{Session, Sessions};
+use psys_session_journal::Session;
 use psys_types::{Entry, Owner, RunId, SessionKey};
 use std::{collections::HashSet, path::Path};
 
@@ -46,7 +46,7 @@ fn failure(error: StoreError) -> Failure {
 /// Returns a failure if the directory cannot be read.
 pub fn list(owner: &Owner, dir: &Path) -> Result<Vec<Row>, Failure> {
     crate::recovery_sessions::ready(dir)?;
-    let rows = Sessions::at(dir).overview(owner).map_err(failure)?;
+    let rows = crate::journals::of(dir)?.overview(owner).map_err(failure)?;
     Ok(rows
         .into_iter()
         .map(|row| Row {
@@ -75,7 +75,7 @@ pub(crate) fn children(
     selected: Option<&str>,
 ) -> Result<Vec<crate::listing::ChildUsage>, Failure> {
     crate::recovery_sessions::ready(dir)?;
-    let db = Sessions::at(dir);
+    let db = crate::journals::of(dir)?;
     // Usage and family ties are never withdrawn, so no other session matters.
     let items = |key: &SessionKey| db.current(key).map(|all| all.items).map_err(failure);
     let started: Option<HashSet<_>> = match selected {
@@ -119,7 +119,7 @@ pub(crate) fn children(
 /// Fails on an unavailable or unsettled source or an occupied destination.
 pub fn fork(owner: &Owner, dir: &Path, from: &str, to: &str) -> Result<(), Failure> {
     crate::recovery_sessions::ready(dir)?;
-    let sessions = Sessions::at(dir);
+    let sessions = crate::journals::of(dir)?;
     let source = session(owner, from);
     let store = sessions
         .resume(&source)
@@ -153,7 +153,7 @@ pub fn fork(owner: &Owner, dir: &Path, from: &str, to: &str) -> Result<(), Failu
 /// Returns a failure if the journal cannot be read or validated.
 pub fn receipts(owner: &Owner, dir: &Path, name: &str) -> Result<Vec<CacheReceipt>, Failure> {
     crate::recovery_sessions::ready(dir)?;
-    let items = Sessions::at(dir)
+    let items = crate::journals::of(dir)?
         .current(&session(owner, name))
         .map_err(failure)?
         .items;

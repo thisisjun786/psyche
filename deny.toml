@@ -49,6 +49,7 @@ exceptions = [
     { crate = "psys-recall-pg", allow = ["AGPL-3.0-only"] },
     { crate = "psys-runtime", allow = ["AGPL-3.0-only"] },
     { crate = "psys-session-journal", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-session-journal-pg", allow = ["AGPL-3.0-only"] },
     { crate = "psys-storage", allow = ["AGPL-3.0-only"] },
     { crate = "psys-surface", allow = ["AGPL-3.0-only"] },
     { crate = "psys-surface-browser", allow = ["AGPL-3.0-only"] },

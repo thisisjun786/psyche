@@ -8,7 +8,7 @@ use crate::{
     files::{Vault, named},
     sessions::Temporary,
 };
-use psys_outlets::store::Purge;
+use psys_outlets::store::{Library, Purge};
 use psys_types::SourceRef;
 use std::{collections::HashSet, fs, sync::Weak, thread};
 
@@ -40,7 +40,35 @@ impl Purge for Eraser {
                 journal.check_path()?;
                 journal.fence = Some(fence);
                 journal.after = lines.len() as u64;
+                journal.edited = false;
                 Ok(lines)
+            })
+            .await
+        })
+    }
+
+    fn edited<'a>(
+        &'a self,
+        writer: &'a Writer,
+    ) -> BoxFuture<'a, Result<Option<Vec<Json>>, StoreError>> {
+        Box::pin(async move {
+            let handle = self.0.upgrade().ok_or(StoreError::Taken)?;
+            // Nearly every time nothing changed, and that needs no other thread.
+            if handle.try_lock().is_ok_and(|journal| !journal.edited) {
+                return Ok(None);
+            }
+            let (key, fence) = (writer.key().clone(), writer.fence());
+            pool::run(handle, move |journal| {
+                if !journal.edited {
+                    return Ok(None);
+                }
+                if journal.fence != Some(fence) || journal.key.as_ref() != Some(&key) {
+                    return Err(StoreError::Taken);
+                }
+                journal.check_path()?;
+                let (lines, _) = read_only(&journal.path, &key, None)?;
+                journal.edited = false;
+                Ok(Some(lines))
             })
             .await
         })
@@ -50,7 +78,7 @@ impl Purge for Eraser {
 impl FileStore {
     pub(crate) fn in_directory(
         mut self,
-        sessions: &Sessions,
+        library: Option<&Arc<dyn Library>>,
         key: &SessionKey,
         guard: Option<DirectoryLock>,
     ) -> Self {
@@ -62,7 +90,7 @@ impl FileStore {
         journal.root_guard = guard;
         journal.key = Some(key.clone());
         let root = journal.path.ancestors().nth(2).expect("session root");
-        journal.directory = Some(Sessions::at(root).with_library(sessions.library.clone()));
+        journal.directory = Some(Sessions::at(root).with_library(library.cloned()));
         self
     }
 }
@@ -256,7 +284,7 @@ impl Journal {
         Ok(())
     }
 
-    fn replace(&mut self, snapshot: &Snapshot) -> Result<(), StoreError> {
+    pub(super) fn replace(&mut self, snapshot: &Snapshot) -> Result<(), StoreError> {
         self.check_path()?;
         check_regular(&self.path)?;
         let temp = Temporary::path(&self.path);

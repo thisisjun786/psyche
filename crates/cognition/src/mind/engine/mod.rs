@@ -270,7 +270,7 @@ impl Engine {
 
     /// Keep the editable locations used by hosts with remember and correct tools.
     pub fn with_short_facts(mut self) -> Self {
-        let mut facts = crate::moirai::Recall::new(self.seat.clone());
+        let mut facts = crate::moirai::Recall::new(self.seat.clone()).with_past(self.past.clone());
         if let Some(scope) = &self.workspace {
             facts = facts.with_workspace(scope.clone());
         }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #[allow(dead_code)]
 pub mod ahead;
+#[allow(dead_code)]
+pub mod stored;
 
 use serde_json::Value;
 use std::fs::File;

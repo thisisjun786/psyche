@@ -11,6 +11,7 @@ use psys_outlets::{
         Cx, Declaration, Ended, EndedIn, Heard, HeardIn, Look, Note, Opening, OpeningIn, Outlet,
         Plug, PlugError, Plugs, Required, Seen, Shortening, ShorteningIn, SourceRef,
     },
+    past::Past,
 };
 use serde_json::{Value, json};
 use std::{
@@ -123,6 +124,7 @@ type Sessions = HashMap<(Owner, String), Arc<Mutex<Session>>>;
 pub struct Recall {
     seat: Arc<dyn RecordReader>,
     sessions: Arc<Mutex<Sessions>>,
+    past: Option<Arc<dyn Past>>,
     workspace: Option<WorkspaceScope>,
     withdrawn: Option<Arc<Withdrawn>>,
 }
@@ -132,9 +134,16 @@ impl Recall {
         Self {
             seat,
             sessions: Arc::default(),
+            past: None,
             workspace: None,
             withdrawn: None,
         }
+    }
+
+    /// Leave out facts that quote a message deleted from these conversations.
+    pub fn with_past(mut self, past: Arc<dyn Past>) -> Self {
+        self.past = Some(past);
+        self
     }
 
     /// Recall only facts told in this workspace or saved as personal.
@@ -247,6 +256,21 @@ impl Recall {
             .filter_map(super::told::replaced)
             .collect();
         replaced.extend(super::drawing::approved_ranges(&records).map_err(|e| PlugError(e.0))?);
+        // A fact repeats the words of its line, so it goes with them.
+        let gone: HashSet<_> = match &self.past {
+            None => HashSet::new(),
+            Some(past) => {
+                let lines: HashSet<_> = records
+                    .iter()
+                    .filter(|row| row.proposal.kind == "memory")
+                    .flat_map(|row| &row.proposal.made_from)
+                    .cloned()
+                    .collect();
+                let lines: Vec<_> = lines.into_iter().collect();
+                let gone = past.gone(owner, &lines).await;
+                gone.map_err(|e| PlugError(e.0))?.into_iter().collect()
+            }
+        };
         // Facts name the line they quote. Settle their origin before the lock.
         let local = match &self.workspace {
             None => None,
@@ -355,6 +379,9 @@ impl Recall {
                 if let (Some(withdrew), Some(line)) = (&self.withdrawn, told)
                     && withdrew(line)
                 {
+                    continue;
+                }
+                if told.is_some_and(|line| gone.contains(line)) {
                     continue;
                 }
                 // Never reintroduce a corrected quote or repeat a delivered

@@ -65,7 +65,7 @@ struct Brought {
 
 struct World {
     db: Sessions,
-    open: BTreeMap<String, Session<FileStore>>,
+    open: BTreeMap<String, Session<SessionStore>>,
     /// The lines that each conversation holds, its own and inherited ones.
     held: BTreeMap<String, Vec<usize>>,
     lines: Vec<Brought>,
@@ -74,7 +74,7 @@ struct World {
 }
 
 impl World {
-    async fn session(&mut self, name: &str) -> &mut Session<FileStore> {
+    async fn session(&mut self, name: &str) -> &mut Session<SessionStore> {
         if !self.open.contains_key(name) {
             let session = if self.held.contains_key(name) {
                 resume(&self.db, name).await

@@ -78,6 +78,14 @@ pub(super) fn line_source(session: &str, seq: u64, part: usize, revision: u64) -
     }
 }
 
+/// What a source names without its part. An answer changes as a whole.
+pub(super) fn entry_of(source: &SourceRef) -> &str {
+    source
+        .id
+        .rsplit_once('/')
+        .map_or(&source.id, |(entry, _)| entry)
+}
+
 /// The source of one part of an item, under the session that first recorded it.
 pub(super) fn source_of(
     key: &SessionKey,
@@ -237,6 +245,7 @@ fn stretches(
     key: &SessionKey,
     journal: Journal,
     fallen: &HashSet<SourceRef>,
+    cleared: &HashSet<String>,
     readable_through: &HashMap<String, u64>,
 ) -> Result<Vec<(GroupedStretch, At)>, Unsure> {
     let mut runs = HashMap::new();
@@ -299,6 +308,7 @@ fn stretches(
                     lines: vec![],
                 },
             });
+        let deleted = crate::cleared(&item);
         let mut add = |part: usize, what: What| {
             // Publish at Ended even if a pending tool never returns. Count
             // a later addition separately from any subsequent withdrawal.
@@ -310,7 +320,10 @@ fn stretches(
                 What::Noted { from, .. } => from.as_slice(),
                 _ => &[],
             };
+            // A note quotes what it cites, so it goes with a deleted line.
             if unavailable
+                || deleted
+                || dependencies.iter().any(|s| cleared.contains(entry_of(s)))
                 || dependencies
                     .iter()
                     .chain([&source])
@@ -456,6 +469,7 @@ impl Sessions {
             .outlined(owner, full)
             .map_err(|e| Unsure(format!("cannot read session: {e:?}")))?;
         let mut fallen = HashSet::new();
+        let mut cleared = HashSet::new();
         // Only trust copies covered by the same snapshots that supplied withdrawals.
         let mut readable_through = HashMap::new();
         for (key, journal) in &journals {
@@ -463,6 +477,7 @@ impl Sessions {
                 readable_through.insert(key.name.clone(), last);
             }
             fallen.extend(withdrawals(&journal.items));
+            cleared.extend(journal.cleared(key));
         }
         spread(&journals, &mut fallen);
         let mut history = Vec::new();
@@ -473,7 +488,7 @@ impl Sessions {
                 continue;
             }
             let journal = Arc::unwrap_or_clone(journal);
-            if let Ok(runs) = stretches(&key, journal, &fallen, &readable_through) {
+            if let Ok(runs) = stretches(&key, journal, &fallen, &cleared, &readable_through) {
                 history.extend(runs);
             }
         }
@@ -486,6 +501,16 @@ impl Sessions {
 }
 
 impl Past for Sessions {
+    fn gone<'a>(
+        &'a self,
+        owner: &'a Owner,
+        sources: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+        Box::pin(async move {
+            self.deleted(owner, sources)
+                .map_err(|e| Unsure(format!("cannot read session: {e:?}")))
+        })
+    }
     fn ended<'a>(
         &'a self,
         owner: &'a Owner,

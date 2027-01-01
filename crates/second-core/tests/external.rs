@@ -121,6 +121,6 @@ fn the_keeper_decides_about_each_call_of_an_external_tool() {
         assert_eq!(body["tools"].to_string(), sent[0]["tools"].to_string());
         assert_eq!(body["system"].to_string(), sent[0]["system"].to_string());
     }
-    // The two of the kit stand beside the one that looks back.
-    assert_eq!(sent[0]["tools"].as_array().unwrap().len(), 3);
+    // The two of the kit stand beside the ones that look back and delete.
+    assert_eq!(sent[0]["tools"].as_array().unwrap().len(), 4);
 }

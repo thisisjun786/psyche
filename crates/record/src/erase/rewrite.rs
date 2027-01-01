@@ -480,7 +480,7 @@ impl Quotes {
 }
 
 /// A repeated read is compared by the fingerprint of its arguments.
-fn reprint(act: &mut Value) -> Option<()> {
+pub(crate) fn reprint(act: &mut Value) -> Option<()> {
     if act["kind"] != "read" {
         return Some(());
     }

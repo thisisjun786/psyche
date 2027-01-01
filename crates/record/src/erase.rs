@@ -15,7 +15,7 @@ use std::{
 
 mod rewrite;
 mod token;
-pub(crate) use rewrite::{Codes, Snapshot, scope};
+pub(crate) use rewrite::{Codes, Snapshot, reprint, scope};
 use token::Token;
 
 /// Every token a journal stores, with the number of withdrawals the journal
@@ -759,6 +759,47 @@ impl<S: Store> Session<S> {
                 ..Copies::read(&lines)?
             };
         }
+        self.adopt(lines, restored);
+        self.failed = None;
+        Ok(())
+    }
+
+    /// Take over what was deleted from the stored journal since this session read
+    /// it, so that the next request holds none of it. Returns whether anything was.
+    ///
+    /// # Errors
+    /// Fails if the store cannot tell. The session then ends as after a failed write.
+    pub async fn take_edits(&mut self) -> Result<bool, StoreError> {
+        if let Some(error) = &self.failed {
+            return Err(error.clone());
+        }
+        let Some(purge) = self.writer.purge() else {
+            return Ok(false);
+        };
+        let taken = purge.edited(&self.writer).await.and_then(|lines| {
+            let Some(mut lines) = lines else {
+                return Ok(None);
+            };
+            // An opening can still wait for its first write.
+            let waiting = self.lines.get(lines.len()..).ok_or(StoreError::Taken)?;
+            lines.extend_from_slice(waiting);
+            let restored = crate::validate(self.key(), &lines)?;
+            Ok(Some((lines, restored)))
+        });
+        match taken {
+            Ok(None) => Ok(false),
+            Ok(Some((lines, restored))) => {
+                self.adopt(lines, restored);
+                Ok(true)
+            }
+            Err(error) => {
+                self.failed = Some(error.clone());
+                Err(error)
+            }
+        }
+    }
+
+    fn adopt(&mut self, lines: Vec<Json>, restored: crate::Validated) {
         self.lines = lines;
         let last = self.items.last().map_or(0, |item| item.seq);
         let kept = restored.items.get(..self.items.len());
@@ -773,9 +814,48 @@ impl<S: Store> Session<S> {
                 *value = None;
             }
         }
-        self.failed = None;
-        Ok(())
     }
+}
+
+/// What [`sweep`] changed in one journal.
+pub struct Swept {
+    /// Its place in the list that was given.
+    pub journal: usize,
+    /// All lines. Earlier ones keep their place, and new markers come last.
+    pub lines: Vec<Json>,
+}
+
+/// Apply confirmed withdrawals to every journal of one owner, for a store that
+/// keeps them elsewhere than in files. The first journal asked for it. Write all
+/// of the result in one transaction, in which the journals were read as well.
+///
+/// # Errors
+/// Fails on a journal that cannot be read. Nothing may be written then.
+pub fn sweep(
+    journals: Vec<(SessionKey, Vec<Json>)>,
+    fallen: &[SourceRef],
+) -> Result<Vec<Swept>, StoreError> {
+    let fallen = fallen.iter().map(|source| source.id.clone()).collect();
+    let mut snapshots = Vec::with_capacity(journals.len());
+    for (key, lines) in journals {
+        let batches = vec![lines.len()];
+        snapshots.push(Snapshot::new(key, lines, batches)?);
+    }
+    let mut copies = Copies::default();
+    let mut codes = Codes::new();
+    for snapshot in &mut snapshots {
+        snapshot.collect(&fallen, &mut copies, &mut codes)?;
+    }
+    let all: Vec<_> = snapshots.iter().collect();
+    let scopes = scope(&all, &copies, &codes);
+    let mut swept = Vec::new();
+    for (journal, (mut snapshot, copies)) in snapshots.into_iter().zip(scopes).enumerate() {
+        if snapshot.rewrite(&copies, journal == 0)? {
+            let lines = snapshot.lines;
+            swept.push(Swept { journal, lines });
+        }
+    }
+    Ok(swept)
 }
 
 #[cfg(test)]

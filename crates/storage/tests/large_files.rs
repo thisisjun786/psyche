@@ -225,10 +225,15 @@ async fn a_signed_address_moves_one_object_in_one_direction() {
     let head = http.head(down.url.clone()).send().await.unwrap();
     assert_eq!(head.headers()[header::CONTENT_LENGTH], "200000");
 
-    // A damaged object breaks the download off instead of completing it.
+    // A damaged object breaks the download off instead of completing it. That can come before the
+    // head of the answer is out, so the request itself may be what fails.
     let path = dir.path().join("files").join(object.sha256.to_string());
     fs::write(&path, &wrong).unwrap();
-    assert!(get(&down.url).await.bytes().await.is_err());
+    let broken = match http.get(down.url.clone()).send().await {
+        Ok(answer) => answer.bytes().await.is_err(),
+        Err(_) => true,
+    };
+    assert!(broken);
     fs::write(&path, b"short").unwrap();
     assert!(get(&down.url).await.status().is_server_error());
 }

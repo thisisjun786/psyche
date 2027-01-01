@@ -20,7 +20,6 @@ use psys_outlets::{
     commit::{Proposal, Step},
     run::{Asked, Private, Todo, Worker, WorkerError},
 };
-use psys_session_journal::Sessions;
 use psys_types::{At, CallKind, Cancel, Owner};
 use psys_world::life::{
     Guest, Living, Said,
@@ -423,6 +422,7 @@ pub fn execute(
         seat,
         policy,
         views,
+        db,
         ..
     } = rt.block_on(crate::seat::select_for_chat(
         &dir,
@@ -442,7 +442,7 @@ pub fn execute(
     let memories = remembers(&product)?.then(|| {
         let mind = super::memory_engine(
             seat.clone(),
-            Arc::new(Sessions::at(&dir)),
+            Arc::new(db.clone()),
             Arc::new(psys_cognition::mind::recall::MemoryView::default()),
             // It only reads and never asks a model.
             String::new(),
@@ -450,7 +450,7 @@ pub fn execute(
         Arc::new(Recollection::new(mind, product.owner.clone(), shift))
     });
     let talks = JournalTalks {
-        db: Sessions::at(&dir),
+        db,
         key,
         // Nobody talks through this process.
         writer: Weak::new(),

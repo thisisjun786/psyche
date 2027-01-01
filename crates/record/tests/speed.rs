@@ -5,7 +5,7 @@
 #![cfg(unix)]
 use psys_outlets::media::{Attachment, LIMIT, attach};
 use psys_permission::{Gate, Rules};
-use psys_session_journal::{FileStore, Session, Sessions};
+use psys_session_journal::{Session, SessionStore, Sessions};
 use psys_types::*;
 use std::{
     path::Path,
@@ -51,7 +51,7 @@ fn file(seed: u64, len: usize) -> Attachment {
     attach(&format!("{seed}.pdf"), noise(seed, len)).unwrap()
 }
 
-async fn session(db: &Sessions, name: &str) -> Session<FileStore> {
+async fn session(db: &Sessions, name: &str) -> Session<SessionStore> {
     let gate = Gate::new(Box::new(Deny));
     let store = db.create(&key(name)).unwrap();
     let mut session = Session::open(key(name), RunId(1), &gate, store)
@@ -89,7 +89,7 @@ async fn session(db: &Sessions, name: &str) -> Session<FileStore> {
     session
 }
 
-async fn resume(db: &Sessions, name: &str) -> Session<FileStore> {
+async fn resume(db: &Sessions, name: &str) -> Session<SessionStore> {
     let gate = Gate::new(Box::new(Deny));
     let store = db.resume(&key(name)).unwrap();
     Session::open(key(name), RunId(1), &gate, store)
@@ -98,7 +98,7 @@ async fn resume(db: &Sessions, name: &str) -> Session<FileStore> {
 }
 
 /// Exchanges with a tool result of 4 KB each, and a file in every tenth.
-async fn talk(session: &mut Session<FileStore>, of: u64) -> Vec<SourceRef> {
+async fn talk(session: &mut Session<SessionStore>, of: u64) -> Vec<SourceRef> {
     let log = "warning: unused import in crates/record/src/files.rs\n".repeat(80);
     let mut batch = Vec::new();
     let mut holds = Vec::new();

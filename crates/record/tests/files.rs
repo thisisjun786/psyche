@@ -8,7 +8,7 @@ mod originals;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use psys_outlets::{media::Attachment, store::StoreError};
 use psys_permission::{Gate, Rules};
-use psys_session_journal::{FileStore, Session, Sessions, WITHDRAWN};
+use psys_session_journal::{FileStore, Session, SessionStore, Sessions, WITHDRAWN};
 use psys_types::*;
 use std::{
     fs,
@@ -60,7 +60,7 @@ fn opening() -> Entry {
     }))
 }
 
-async fn create(db: &Sessions, name: &str) -> Session<FileStore> {
+async fn create(db: &Sessions, name: &str) -> Session<SessionStore> {
     let gate = Gate::new(Box::new(Deny));
     let store = db.create(&key(name)).unwrap();
     let mut session = Session::open(key(name), RunId(1), &gate, store)
@@ -70,7 +70,7 @@ async fn create(db: &Sessions, name: &str) -> Session<FileStore> {
     session
 }
 
-async fn resume(db: &Sessions, name: &str) -> Session<FileStore> {
+async fn resume(db: &Sessions, name: &str) -> Session<SessionStore> {
     let gate = Gate::new(Box::new(Deny));
     let store = db.resume(&key(name)).unwrap();
     Session::open(key(name), RunId(1), &gate, store)
@@ -83,7 +83,7 @@ fn attachment(name: &str, bytes: &[u8]) -> Attachment {
 }
 
 /// Say something about a file and end the exchange.
-async fn say(session: &mut Session<FileStore>, text: &str, file: Attachment) -> SourceRef {
+async fn say(session: &mut Session<SessionStore>, text: &str, file: Attachment) -> SourceRef {
     let (files, hold) = session.files().unwrap().put(vec![file]).await.unwrap();
     let id = MessageId(session.read().len() as u64 + 1);
     let items = session
@@ -343,7 +343,7 @@ async fn a_path_cannot_stand_in_for_a_hash() {
 
 /// Let a tool return a file, or repeat one from `from`.
 async fn returned(
-    session: &mut Session<FileStore>,
+    session: &mut Session<SessionStore>,
     tool: &str,
     file: Attachment,
     from: Vec<SourceRef>,
@@ -355,7 +355,7 @@ async fn returned(
 }
 
 async fn result_of(
-    session: &mut Session<FileStore>,
+    session: &mut Session<SessionStore>,
     tool: &str,
     files: Vec<FileRef>,
     from: Vec<SourceRef>,

@@ -142,7 +142,7 @@ async fn an_interrupted_run_still_requires_cradle_in_a_fork() {
 
 async fn before_arrival(
     root: &Path,
-) -> psys_session_journal::Session<psys_session_journal::FileStore> {
+) -> psys_session_journal::Session<psys_session_journal::SessionStore> {
     let db = Sessions::at(root.join("sessions"));
     let source = key("source");
     let first = Gateway::new(vec![answer()]);

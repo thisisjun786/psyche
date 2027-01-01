@@ -14,13 +14,14 @@ use serde_json::{Value, json};
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
 };
+use tokio_postgres::types::ToSql;
 
 const QUESTION: &str = "Any tips to keep the kitchen clean?";
 const MEMORY: &str = "We installed a granite countertop near the sink.";
@@ -211,22 +212,6 @@ impl<'a> Home<'a> {
         panic!("{model} never found the memory: {logs}");
     }
 
-    /// The journal in which the person said this, before any note repeats it.
-    fn session(&self, text: &str) -> PathBuf {
-        let mut folders = vec![self.dir.path().join("sessions")];
-        while let Some(folder) = folders.pop() {
-            for entry in fs::read_dir(folder).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    folders.push(path);
-                } else if fs::read_to_string(&path).is_ok_and(|s| s.contains(text)) {
-                    return path;
-                }
-            }
-        }
-        panic!("no session holds {text}");
-    }
-
     /// Withdraw through an open session instead of a single command.
     fn forget_live(&self, session: &str, request: &str) -> String {
         let gateway = Gateway::routed(1000, |_| Some(answer("DONE")));
@@ -341,7 +326,18 @@ async fn a_reopened_folder_searches_the_kept_index_and_forgets_with_it() {
 async fn folders_and_models_in_one_database_stay_apart() {
     postgres::databases(|source, _| async move {
         let home = Home::new(&source, &[MEMORY]);
-        let session = home.session(MEMORY);
+        // The line in which the person said this, before any note repeats it.
+        let said = "SELECT l.session,l.seq,l.body FROM psyche_session.lines l
+            WHERE l.body LIKE '%' || $1 || '%' ORDER BY l.session,l.seq LIMIT 1";
+        let said = source.db.query_one(said, &[&MEMORY]).await.unwrap();
+        let (session, seq): (i64, i64) = (said.get(0), said.get(1));
+        let write = async |body: &str| {
+            let sql = "WITH line AS (UPDATE psyche_session.lines SET body=$3
+                    WHERE session=$1 AND seq=$2)
+                UPDATE psyche_session.sessions SET edition=edition+1 WHERE id=$1";
+            let params: [&(dyn ToSql + Sync); 3] = [&session, &seq, &body];
+            assert_eq!(source.db.execute(sql, &params).await.unwrap(), 1);
+        };
         home.find("one", "first", MEMORY);
 
         // The same person in another folder has another journal.
@@ -358,10 +354,9 @@ async fn folders_and_models_in_one_database_stay_apart() {
         assert_eq!(source.versions(OTHER).await, kept);
 
         // A session that cannot be read leaves the index and returns repaired.
-        let saved = fs::read(&session).unwrap();
-        fs::write(&session, b"damaged\n").unwrap();
+        write("damaged").await;
         assert!(!home.ask("lost", "second").0.contains(MEMORY));
-        fs::write(&session, saved).unwrap();
+        write(said.get(2)).await;
         home.find("back", "second", MEMORY);
 
         // So does a model of another width, in the same database.

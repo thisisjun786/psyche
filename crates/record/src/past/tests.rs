@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use crate::{FileStore, Session};
+use crate::{Session, SessionStore};
 use psys_permission::{Gate, Rules};
 use std::{
     fs::{self, File},
@@ -45,7 +45,7 @@ fn source(id: &str) -> SourceRef {
 }
 
 /// One ended run holding a note that cites `cited`.
-async fn session(db: &Sessions, name: &str, cited: &str) -> Session<FileStore> {
+async fn session(db: &Sessions, name: &str, cited: &str) -> Session<SessionStore> {
     let gate = Gate::new(Box::new(Deny));
     let file = db.create(&key(name)).unwrap();
     let mut s = Session::open(key(name), RunId(1), &gate, file)

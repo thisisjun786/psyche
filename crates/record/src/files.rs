@@ -9,7 +9,7 @@ use crate::{
     sessions::Temporary,
 };
 use base64::{Engine, engine::general_purpose};
-use psys_outlets::store::{Hold, Library, StoreError};
+use psys_outlets::store::{Files, Hold, Library, StoreError};
 use psys_types::{Entry, FileRef, Json, Message, Owner};
 use sha2::{Digest, Sha256};
 use std::{
@@ -75,9 +75,11 @@ pub(crate) fn named(lines: &[Json]) -> Result<HashSet<String>, StoreError> {
     Ok(found)
 }
 
+#[derive(Debug)]
 pub(crate) struct Vault(PathBuf, Option<Shelf>);
 
 /// The place of one owner in the library.
+#[derive(Debug)]
 pub(crate) struct Shelf {
     library: Arc<dyn Library>,
     owner: Owner,
@@ -224,6 +226,16 @@ impl Vault {
         self
     }
 
+    pub fn folder(&self) -> &Path {
+        &self.0
+    }
+
+    /// The part of the library that is this owner's.
+    pub fn library(&self) -> Option<Arc<dyn Files>> {
+        let Shelf { library, owner } = self.1.as_ref()?;
+        Some(library.of(owner))
+    }
+
     pub fn exists(&self) -> bool {
         self.0.is_dir()
     }
@@ -281,6 +293,12 @@ impl Vault {
         {
             use std::os::unix::fs::DirBuilderExt;
             folder.mode(0o700);
+        }
+        // A store that keeps its journals elsewhere makes no folder for an owner.
+        folder.recursive(true);
+        if let Some(owner) = self.0.parent().filter(|owner| !owner.is_dir()) {
+            folder.create(owner).map_err(unsure)?;
+            sync_parent(owner).map_err(unsure)?;
         }
         match folder.create(&self.0) {
             Err(e) if e.kind() != io::ErrorKind::AlreadyExists => Err(unsure(e)),

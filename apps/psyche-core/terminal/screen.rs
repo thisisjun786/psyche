@@ -1673,6 +1673,28 @@ mod tests {
     }
 
     #[test]
+    fn a_worker_on_another_model_shows_which_one() {
+        use serde_json::json;
+        let mut screen = busy();
+        assert!(!shown(&mut screen, 160, 40).contains("claude"));
+        tell(
+            &mut screen,
+            json!({"type":"child_started","seq":7,"run":"r","call":"z","name":"critic","task":"Read it",
+                "model":"claude-opus-5-6"}),
+        );
+        // Beside the name where it fits, and otherwise above the task.
+        let wide = shown(&mut screen, 220, 40);
+        let narrow = shown(&mut screen, 160, 40);
+        assert!(
+            wide.contains("critic \u{b7} claude-opus-5-6")
+                || wide.contains("claude-opus-5-6 \u{b7} Read it"),
+            "{wide}"
+        );
+        assert!(narrow.contains("claude-opus-5-6"), "{narrow}");
+        assert!(narrow.contains("critic") && narrow.contains("mapper  Thinking"));
+    }
+
+    #[test]
     fn one_line_tells_what_a_run_does_and_leaves_with_the_answer() {
         use serde_json::json;
         let mut screen = busy();

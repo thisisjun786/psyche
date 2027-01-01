@@ -85,7 +85,7 @@ impl Driver {
         if !parts.early_summary || self.early.is_some() {
             return Ok(None);
         }
-        let Some(window) = parts.window(self.session.key(), &request.model) else {
+        let Some(window) = self.app.window(self.session.key(), &request.model) else {
             return Ok(None);
         };
         let items = self.session.items()?;
@@ -230,7 +230,6 @@ impl Driver {
             });
         let Some(window) = self
             .app
-            .parts
             .window(self.session.key(), &request.model)
             .filter(|_| !changed)
         else {
@@ -281,7 +280,6 @@ impl Driver {
         // Like a cut planned now, shorten results only if the tail is long.
         let window = self
             .app
-            .parts
             .window(self.session.key(), &model)
             .unwrap_or(u64::MAX);
         let shrink = self.after(reduction.cut())? > window / 2;

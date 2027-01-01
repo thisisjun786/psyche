@@ -2,9 +2,15 @@
 //! What a parent asks of one worker. A spec only narrows the parent's grant.
 //! It never names authority the parent does not already hold.
 use super::script::CODE_TOOL;
-use psys_types::{ChildGrant, Format, Json, Kind, Opening, Tool};
+use psys_outlets::model::{Answering, Diagnostic, Model};
+use psys_types::{
+    Cancel, ChildGrant, ChildRoute, Format, Json, Kind, ModelError, Opening, Request, Tool, Wire,
+};
 use serde::{Deserialize, Serialize};
-use std::path::{Component, Path};
+use std::{
+    path::{Component, Path},
+    sync::Arc,
+};
 
 pub(crate) const NAME: &str = "delegate";
 const MAX_LABEL: usize = 48;
@@ -96,11 +102,53 @@ pub struct WorkerModel {
     pub model: String,
     pub effort: String,
     pub thinking: Option<Json>,
+    /// The host's name for another connection, which `Parts::child_connection`
+    /// opens. `None` uses the parent's.
+    pub connection: Option<String>,
 }
 
-/// Resolve the hints of a spec against the parent's current opening. `None`
-/// keeps the parent's settings, so an unknown name never fails the work.
-pub type ChildModel = dyn Fn(&Opening, &WorkerSpec) -> Option<WorkerModel> + Send + Sync;
+/// Resolve the hints of a spec against the parent's current opening. A reason
+/// keeps the parent's settings, so an unknown name never fails the work. The
+/// parent then reads that reason beside the result.
+pub type ChildModel =
+    dyn Fn(&Opening, &WorkerSpec) -> Result<WorkerModel, &'static str> + Send + Sync;
+
+/// A connection of its own for a child.
+#[derive(Clone)]
+pub struct ChildConnection {
+    pub model: Arc<dyn Model>,
+    /// Total context tokens of the child's model there, if known.
+    pub window: Option<u64>,
+}
+
+/// Open the connection that a recorded route names, also after a restart. A
+/// reason says why the child cannot use it now. It never moves to another one.
+pub type ChildConnections =
+    dyn Fn(&ChildRoute) -> Result<ChildConnection, &'static str> + Send + Sync;
+
+/// Stands in for a connection that is gone, so the child ends with the reason.
+pub(crate) struct Gone(pub &'static str);
+
+impl Model for Gone {
+    fn wire(&self, _: &Request) -> Result<Wire, ModelError> {
+        Err(ModelError::Fatal(self.0.into()))
+    }
+
+    fn diagnostic(&self, _: &ModelError) -> Option<Diagnostic> {
+        Some(Diagnostic {
+            text: self.0,
+            resumes: None,
+        })
+    }
+
+    fn send<'a>(
+        &'a self,
+        _: &'a Wire,
+        _: &'a Cancel,
+    ) -> psys_outlets::BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
+        Box::pin(async { Err(ModelError::Fatal(self.0.into())) })
+    }
+}
 
 fn specified<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
@@ -236,7 +284,7 @@ pub fn delegate_tool() -> Tool {
                 "folder":{"type":"string","minLength":1},
                 "mode":{"type":"string","enum":["read_only","edit"],"description":"read_only leaves only tools that change nothing. Omit to inherit."},
                 "tools":{"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
-                "model":label("A model the person named for this work. An unavailable one falls back to yours."),
+                "model":label("A model that suits this work. The result says if it fell back to yours."),
                 "effort":label("Thinking effort, such as low or high. Omit to keep yours."),
                 "resume":label("The session or name of a finished child of this conversation. It continues with its own history, folder, tools and model. The task is the next message to it."),
                 "background":{"type":"boolean","description":"Keep working meanwhile. The result arrives as a message."}

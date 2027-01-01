@@ -1439,13 +1439,18 @@ async fn withdrawal_after_manual_shortening_rebuilds_from_surviving_history() {
         &e.kind, EventKind::Used(r) if r.reset == Some(Reset::Withdrawn)
     )));
     let sent = model.sent.lock().unwrap();
-    assert_eq!(sent.len(), 2);
-    let wire = std::str::from_utf8(&sent[1].bytes).unwrap();
-    assert!(!wire.contains("tainted handoff"));
-    assert!(!wire.contains(&note.text));
-    let summary = common::input(&sent[1]);
-    assert!(summary.contains("original question"));
-    assert!(summary.contains("reply 1"));
+    assert_eq!(sent.len(), 3);
+    for wire in &sent[1..] {
+        let text = std::str::from_utf8(&wire.bytes).unwrap();
+        assert!(!text.contains("tainted handoff"));
+        assert!(!text.contains(&note.text));
+    }
+    let prompt = std::str::from_utf8(&sent[1].bytes).unwrap();
+    assert!(prompt.contains("original question"));
+    assert!(prompt.contains("reply 1"));
+    assert!(!prompt.contains(r#""next""#));
+    assert_eq!(common::input(&sent[2]), "reply 2");
+    assert!(std::str::from_utf8(&sent[2].bytes).unwrap().contains("next"));
 }
 
 #[tokio::test]

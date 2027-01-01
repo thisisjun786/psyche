@@ -165,6 +165,9 @@ fn start() -> Result<Exit, Failure> {
     if args.first().is_some_and(|first| first == "feedback") {
         return psys::corpus::execute(&args, &mut io::stdout().lock());
     }
+    if args.first().is_some_and(|first| first == "corpus") {
+        return psys::corpus::command::execute(&args, &mut io::stdout().lock());
+    }
     if args.first().is_some_and(|first| first == "doctor") {
         return psys::doctor::execute(&args, &mut io::stdout().lock());
     }

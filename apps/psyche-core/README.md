@@ -588,13 +588,23 @@ With PostgreSQL, Psyche also collects what the agent and its engines did and how
 took it, in the schema `psyche_corpus` of the same database. It is there to train a model
 later. It sends no extra model request, an answer never waits for it, and no running
 agent reads it. Your words stay in the journal and the collection points to them. Only
-the prompts of background judgments are copied, because no journal has them.
+the prompts of background judgments and the questions and candidates of memory search are
+copied, because no journal has them. Once you delete the message that such a copy was made
+from, no export takes the copy.
 
 - `PSYCHE_CORPUS=off` stops it. What was collected stays.
 - `psyche feedback good` or `psyche feedback bad too long` rates the last answer, with
   `--session ID` for another conversation. A later rating replaces the earlier one. A
   product loaded through `PSYCHE_PRODUCT` allows it with
   [`feedback`](../../crates/contract/README.md#learn-what-people-think).
+- `psyche corpus export sft DIR` writes files for training and notes their checksums.
+  `atif`, `dpo` and `reranker` are the other formats. Answers of providers that let no other
+  model learn from them [stay out](../../crates/corpus/README.md#files-for-training), and so
+  does what you deleted.
+- `psyche corpus replay` lets the local reranking model order again what recall ordered
+  earlier. It needs `psyche models fetch`, asks nobody outside and changes no memory.
+- `psyche corpus forget SESSION` or `--all` deletes what was collected. A conversation that
+  still exists is collected again, so delete it first or turn the collection off.
 - `psyche doctor` says so if the collection takes nothing or falls behind. The next
   conversation brings it up to date.
 - With the file seat nothing is collected.

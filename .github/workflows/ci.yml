@@ -412,6 +412,8 @@ jobs:
         run: |
           cargo test --locked -p psys-corpus-pg --test corpus -- --ignored
           cargo test --locked -p psys --test corpus -- --ignored
+          cargo test --locked -p psys --test recall_models -- --exact --ignored what_recall_asks_its_models_is_collected_and_can_be_run_again
+          cargo test --locked -p psys --test t3 -- --exact --ignored work_over_t3_and_its_approvals_are_collected
       - name: Check sparse pages, withdrawal plans and competing writers
         run: cargo test --locked -p psys-ledger-pg --test measure -- --ignored --nocapture --test-threads=1
       - name: Keep, restore and separate the messages that were read in

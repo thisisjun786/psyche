@@ -29,7 +29,10 @@ pub(crate) const BACKEND: [&str; 2] = [
 
 /// What is collected to teach models later. Append only. It names no table of
 /// another schema, so an installation without it is complete.
-const CORPUS: [&str; 1] = [include_str!("../migrations/corpus/001.sql")];
+pub(crate) const CORPUS: [&str; 2] = [
+    include_str!("../migrations/corpus/001.sql"),
+    include_str!("../migrations/corpus/002.sql"),
+];
 /// Held while the tables of the corpus are installed, and by an upgrade that found none.
 pub(crate) const CORPUS_LOCK: &str = "SELECT pg_advisory_xact_lock(1886615909, 1668248176)";
 

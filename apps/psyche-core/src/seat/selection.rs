@@ -187,6 +187,8 @@ pub(crate) struct Selected {
     pub views: Views,
     /// Where to collect, unless the owner turned that off.
     pub corpus: Option<crate::corpus::Place>,
+    /// Where the collection stands, also while nothing is added to it.
+    pub place: Option<crate::corpus::Place>,
     /// The conversations, in the same place as the engine records. Over PostgreSQL
     /// their new originals go to the large-file store, which records who holds them.
     pub db: Sessions,
@@ -263,6 +265,7 @@ pub(crate) async fn select_for_chat(
             index: None,
             views: Views::memory(),
             corpus: None,
+            place: None,
             db: Sessions::at(dir),
         });
     };
@@ -329,10 +332,11 @@ pub(crate) async fn select_for_chat(
     let db = opening.await.map_err(unavailable)??;
     let db = db.with_library(Some(library));
     let views = Views::postgres(&config, seat.product_seat_id());
-    let corpus = collects.then(|| crate::corpus::Place {
+    let place = crate::corpus::Place {
         config: config.clone(),
         seat: journal.id.clone(),
-    });
+    };
+    let corpus = collects.then(|| place.clone());
     let index = RecallIndex::new(config, journal.id.clone(), seat.product_seat_id(), gate)?;
     // An enrolled seat refuses withdrawal without a log, including when
     // both host settings were omitted. The seat checks enrollment under lock.
@@ -350,6 +354,7 @@ pub(crate) async fn select_for_chat(
         index: Some(index),
         views,
         corpus,
+        place: Some(place),
         db,
     })
 }

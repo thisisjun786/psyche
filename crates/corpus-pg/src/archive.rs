@@ -3,7 +3,9 @@
 use crate::{Session, connect, fault, install, rows, schema_fault};
 use psys_corpus::{
     Fault,
-    export::{Criteria, Export, Originals},
+    dataset::{Bundle, Format},
+    export::{Criteria, Export, Fronts, Originals, Seen, barred},
+    sha256,
 };
 use psys_outlets::{
     At, Owner,
@@ -14,8 +16,8 @@ use psys_outlets::{
 };
 use psys_storage::{pg, schema};
 use psys_types::Json;
-use serde_json::{Map, Value};
-use std::collections::HashMap;
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeSet, HashMap};
 use tokio_postgres::{Config, IsolationLevel, Transaction};
 
 /// Takes rows out and deletes them.
@@ -26,6 +28,10 @@ pub struct Archive(Session);
 pub struct Dataset {
     pub name: String,
     pub version: i32,
+    /// `episodes`, or the name of a [`Format`].
+    pub format: String,
+    /// The name, count and SHA-256 of each file, if there are files.
+    pub contents: Value,
     pub criteria: Value,
     pub episodes: u64,
     pub steps: u64,
@@ -80,14 +86,59 @@ impl Archive {
             WHERE cardinality($1::bytea[])=0 OR e.scope=ANY($1)
             ORDER BY e.started_at, e.id COLLATE \"C\"";
         let episodes = tx.query(sql, &[&owners]).await.map_err(|e| fault(&e))?;
+        // A task can be for another agent than the one that gave it away.
+        let barred = if criteria.chooses_models() {
+            refused(&tx, criteria).await?
+        } else {
+            BTreeSet::new()
+        };
         let mut export = Export::default();
         for row in episodes {
             let id: String = row.get(0);
-            let seen = observation(&tx, &id).await?;
-            let signals = signals(&tx, &id).await?;
-            export.take(criteria, seen, signals, originals).await;
+            let (observation, altered) = observation(&tx, &id).await?;
+            let seen = Seen {
+                observation,
+                signals: signals(&tx, &id).await?,
+                altered,
+                barred: barred.clone(),
+            };
+            export.take(criteria, seen, originals).await;
         }
         Ok(export)
+    }
+
+    /// Make the files of `format` and write down what they are, under the next
+    /// version of this name. [`Bundle::save`] puts them in a folder.
+    ///
+    /// Answers of a provider that lets no other model learn from them stay out,
+    /// whatever `criteria` say. [`Format::criteria`] is the usual choice.
+    ///
+    /// # Errors
+    /// Like [`export`](Self::export) and [`freeze`](Self::freeze).
+    pub async fn bundle(
+        &mut self,
+        name: &str,
+        format: Format,
+        criteria: &Criteria,
+        originals: &dyn Originals,
+    ) -> Result<(Dataset, Bundle), Fault> {
+        let criteria = Criteria {
+            learnable: true,
+            ..criteria.clone()
+        };
+        let export = self.export(&criteria, originals).await?;
+        let unfit = |why: psys_corpus::dataset::Unfit| Fault::Refused(why.0);
+        let bundle = Bundle::new(format, &export).map_err(unfit)?;
+        let mut contents = bundle.contents();
+        let Fronts { checked, unchecked } = export.fronts;
+        contents["fronts"] = json!({"checked": checked, "unchecked": unchecked});
+        let dataset = Dataset {
+            format: format.name().into(),
+            contents,
+            fingerprint: bundle.fingerprint().to_vec(),
+            ..described(name, &criteria, &export)
+        };
+        Ok((self.note(dataset).await?, bundle))
     }
 
     /// Write down what an export was, under the next version of this name.
@@ -100,33 +151,30 @@ impl Archive {
         criteria: &Criteria,
         export: &Export,
     ) -> Result<Dataset, Fault> {
-        let left_out = export.left_out.iter();
-        let left_out: Map<_, _> = left_out
-            .map(|(reason, count)| (reason.name().to_owned(), (*count).into()))
-            .collect();
-        let mut dataset = Dataset {
-            name: rows::clean(name),
-            version: 0,
-            criteria: criteria.json(),
-            episodes: export.examples.len() as u64,
-            steps: export.steps(),
-            left_out: left_out.into(),
-            fingerprint: export.fingerprint().to_vec(),
-        };
+        self.note(described(name, criteria, export)).await
+    }
+
+    async fn note(&mut self, mut dataset: Dataset) -> Result<Dataset, Fault> {
         let tx = self.0.client.transaction().await.map_err(|e| fault(&e))?;
         // Two that freeze at once take one number after the other.
         let lock = "LOCK TABLE psyche_corpus.datasets IN SHARE ROW EXCLUSIVE MODE";
         tx.batch_execute(lock).await.map_err(|e| fault(&e))?;
         let sql = "INSERT INTO psyche_corpus.datasets
-            (name,version,criteria,episodes,steps,left_out,fingerprint)
-            SELECT $1, coalesce(max(version),0)+1, $2, $3, $4, $5, $6
+            (name,version,criteria,episodes,steps,left_out,fingerprint,format,contents)
+            SELECT $1, coalesce(max(version),0)+1, $2, $3, $4, $5, $6, $7, $8
             FROM psyche_corpus.datasets WHERE name=$1
             RETURNING version";
         let (episodes, steps) = (pg::bits(dataset.episodes), pg::bits(dataset.steps));
         let (criteria, left_out) = (&dataset.criteria, &dataset.left_out);
         let (name, print) = (&dataset.name, &dataset.fingerprint);
+        let (format, contents) = (&dataset.format, &dataset.contents);
         let row = tx
-            .query_one(sql, &[name, criteria, &episodes, &steps, left_out, print])
+            .query_one(
+                sql,
+                &[
+                    name, criteria, &episodes, &steps, left_out, print, format, contents,
+                ],
+            )
             .await;
         dataset.version = row.map_err(|e| fault(&e))?.get(0);
         tx.commit().await.map_err(|e| fault(&e))?;
@@ -173,6 +221,56 @@ impl Archive {
     }
 }
 
+fn described(name: &str, criteria: &Criteria, export: &Export) -> Dataset {
+    let left_out = export.left_out.iter();
+    let left_out: Map<_, _> = left_out
+        .map(|(reason, count)| (reason.name().to_owned(), (*count).into()))
+        .collect();
+    Dataset {
+        name: rows::clean(name),
+        version: 0,
+        format: "episodes".into(),
+        contents: json!({}),
+        criteria: criteria.json(),
+        episodes: export.examples.len() as u64,
+        steps: export.steps(),
+        left_out: left_out.into(),
+        fingerprint: export.fingerprint().to_vec(),
+    }
+}
+
+// Every episode with an answer that may not be used, here or in a task below it.
+async fn refused(tx: &Transaction<'_>, criteria: &Criteria) -> Result<BTreeSet<String>, Fault> {
+    // One step for each connection and model of an episode is enough.
+    let sql = "SELECT DISTINCT episode,route,model,body->>'asked_model'
+        FROM psyche_corpus.steps WHERE kind='model'";
+    let calls = tx.query(sql, &[]).await.map_err(|e| fault(&e))?;
+    let refused = calls.iter().filter(|row| {
+        let asked = json!({"asked_model": row.get::<_, Option<String>>(3)});
+        !criteria.allows(&Step {
+            address: Address {
+                stream: String::new(),
+                position: 0,
+                revision: 0,
+            },
+            module: Module::Icarus,
+            kind: StepKind::Model,
+            turn: None,
+            call: Some(Called::new(row.get(1), row.get(2))),
+            outcome: Outcome::Done,
+            body: Json(asked.to_string()),
+            refs: Vec::new(),
+            at: At(0),
+        })
+    });
+    let refused = refused.map(|row| row.get(0)).collect();
+    let sql = "SELECT DISTINCT episode,body->>'episode' FROM psyche_corpus.steps
+        WHERE kind='stage' AND body->>'stage'='delegated' AND body->>'episode' IS NOT NULL";
+    let given = tx.query(sql, &[]).await.map_err(|e| fault(&e))?;
+    let given: Vec<_> = given.iter().map(|row| (row.get(0), row.get(1))).collect();
+    Ok(barred(refused, &given))
+}
+
 // Plain deletes from the leaves to the root. Text that other steps use stays.
 async fn forget(
     tx: &Transaction<'_>,
@@ -210,7 +308,11 @@ async fn forget(
 
 const MS: &str = "(extract(epoch FROM";
 
-async fn observation(tx: &Transaction<'_>, id: &str) -> Result<Observation, Fault> {
+/// An episode, and its steps with a text that is no longer the one put in.
+async fn observation(
+    tx: &Transaction<'_>,
+    id: &str,
+) -> Result<(Observation, BTreeSet<Address>), Fault> {
     let sql = format!(
         "SELECT s.product,s.person,s.agent,e.module,e.kind,e.origin,e.generation,e.replay_of,
                 e.root,e.job,{MS} e.started_at)*1000)::bigint
@@ -235,12 +337,18 @@ async fn observation(tx: &Transaction<'_>, id: &str) -> Result<Observation, Faul
         })
     };
     let episode = episode().ok_or_else(|| unreadable("episode"))?;
-    let sql = "SELECT r.step,r.role,r.store,r.address,r.revision,b.content
+    let sql = "SELECT r.step,r.role,r.store,r.address,r.revision,b.content,r.blob
         FROM psyche_corpus.refs r JOIN psyche_corpus.steps s ON s.id=r.step
         LEFT JOIN psyche_corpus.blobs b ON b.sha256=r.blob
         WHERE s.episode=$1 ORDER BY r.step,r.ordinal";
     let mut refs: HashMap<Vec<u8>, Vec<Reference>> = HashMap::new();
+    let mut changed: BTreeSet<Vec<u8>> = BTreeSet::new();
     for row in tx.query(sql, &[&id]).await.map_err(|e| fault(&e))? {
+        let (text, hash): (Option<&[u8]>, Option<&[u8]>) = (row.get(5), row.get(6));
+        if text.is_some_and(|text| Some(&sha256(text)[..]) != hash) {
+            changed.insert(row.get(0));
+            continue;
+        }
         let target = rows::read_target(row.get(2), row.get(3), row.get(4), row.get(5));
         refs.entry(row.get(0)).or_default().push(Reference {
             role: row.get::<_, String>(1).into(),
@@ -253,7 +361,7 @@ async fn observation(tx: &Transaction<'_>, id: &str) -> Result<Observation, Faul
          FROM psyche_corpus.steps WHERE episode=$1
          ORDER BY at, stream COLLATE \"C\", position, revision"
     );
-    let mut steps = Vec::new();
+    let (mut steps, mut altered) = (Vec::new(), BTreeSet::new());
     for row in tx.query(&*sql, &[&id]).await.map_err(|e| fault(&e))? {
         let called = |route: &str| Called::new(Some(route), row.get(8));
         let step = || {
@@ -275,9 +383,12 @@ async fn observation(tx: &Transaction<'_>, id: &str) -> Result<Observation, Faul
         };
         let mut step = step().ok_or_else(|| unreadable("step"))?;
         step.refs = refs.remove(row.get::<_, &[u8]>(0)).unwrap_or_default();
+        if changed.contains(row.get::<_, &[u8]>(0)) {
+            altered.insert(step.address.clone());
+        }
         steps.push(step);
     }
-    Ok(Observation { episode, steps })
+    Ok((Observation { episode, steps }, altered))
 }
 
 async fn signals(tx: &Transaction<'_>, id: &str) -> Result<Vec<Signal>, Fault> {

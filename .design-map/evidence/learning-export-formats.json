@@ -1,0 +1,10 @@
+{
+  "ref": "ATIF v2.0",
+  "kind": "Specification and JSON Schema",
+  "date": "2027-01-02",
+  "finding": "ATIF v2.0 was released on 2026-12-18. A trajectories document is JSON Lines: one meta record, then a trajectory record and its numbered steps. A tool call is an action inside the step of the agent and holds its own output. Fields that it does not name go under a namespaced extensions key. Its schema refuses unknown fields.",
+  "takeaway": "One trajectory per episode, a call with its result as one action, and lineage and ratings in extensions.",
+  "avoid": "Do not write the message, tool_calls and observation fields of version 1.",
+  "limit": "The schema checks one line at a time. Order, contiguous step numbers and unique action names have tests of their own.",
+  "url": "https://atif.harborframework.com/spec/v2.0.md"
+}

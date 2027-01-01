@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Journals and ledgers as they are, turned into steps.
 use psys_corpus::{
-    journal::{Session, episode_id, session_of},
+    journal::{Session, episode_id, original, session_of},
     seat::Stream,
 };
 use psys_outlets::corpus::{Step, *};
@@ -315,4 +315,45 @@ fn a_call_of_an_engine_belongs_to_the_step_it_was_made_for() {
     assert_eq!(asked.episode.id, done.observations[0].episode.id);
     assert_eq!(asked.steps[0].module, Module::Clotho);
     assert_eq!(asked.steps[0].call.as_ref().unwrap().route(), "stencil");
+}
+
+#[test]
+fn an_original_is_named_after_the_store_it_stands_in() {
+    let sources = [
+        ("line/{}/1/0", Original::Session),
+        ("record:1", Original::Record),
+        ("capture:1", Original::Capture),
+        ("git:notes/tides.md/7@0a1b", Original::Git),
+        ("slack:C1/2", Original::Ingest),
+    ];
+    for (id, store) in sources {
+        let source = SourceRef {
+            id: id.into(),
+            revision: 3,
+        };
+        let here = SourceRef {
+            id: format!("seat/{id}"),
+            revision: 3,
+        };
+        assert_eq!(original(&source, "seat"), Target::Original(store, here));
+        assert_eq!(Original::parse(store.name()), Some(store));
+    }
+    // What an engine made from a document in Git says so.
+    let owner = Owner::new("desk", "person", "agent").unwrap();
+    let stream = Stream {
+        seat: "seat",
+        engine: "moirai",
+        owner: &owner,
+    };
+    let document = SourceRef {
+        id: "git:notes/tides.md/7@0a1b".into(),
+        revision: 1,
+    };
+    let records = [record(1, "learn/1", "mind_claim", vec![document])];
+    let batch = stream.finished(&[(1, StepKey("learn/1".into()))], &records, At(5));
+    let made_from = &batch.observations[0].steps[0].refs[1];
+    assert!(matches!(
+        &made_from.target,
+        Target::Original(Original::Git, _)
+    ));
 }

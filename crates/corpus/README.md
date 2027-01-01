@@ -29,11 +29,17 @@ Most of the collection comes from records that exist anyway:
 | Session journal | `journal::Session` | Model calls, tools, compactions and stages of a conversation or a delegated task, with approvals, refusals and corrections as signals |
 | Ledger | `seat::Stream::finished` | What Atropos, Lachesis and Clotho decided, also to stay silent, to doubt or to drop a candidate |
 | Receipts of engine calls | `seat::Stream::asked` | The calls made for those decisions |
-| Judgments | `psys_kit::judgments::Witness` | Every question put to a judge with its prompt, answer, route and model. No record has them otherwise |
+| Judgments | `psys_kit::judgments::Witness` | Every question put to a judge with its prompt, answer, route and model, and what it was made from. No record has them otherwise |
+| Models of recall | `Witness::tell`, called by Psyche Core | Each embedding with its model, count and size, and each ranking with the question, the candidates and their scores |
 
 The reader of a record goes on after the last number that the store has, so a
-restart leaves nothing out and adds nothing twice. Only judgments and signals that
-pass through the queue can be dropped.
+restart leaves nothing out and adds nothing twice. Only what passes through the queue
+can be dropped: judgments, embeddings, rankings and signals.
+
+Work over T3 is in the journal like any other, with each approval and refusal. All twelve
+modules can use the port. A screen that Theia operates is a `screen` step and a message or
+voice that Tethys carries is a `message`. Psyche Core has those as tool calls of its
+journal, so it hands over no second step for them.
 
 ## What a step is
 
@@ -43,8 +49,12 @@ pass through the queue can be dropped.
 - It holds short facts such as counts and names. Words stay where they are and `refs`
   has their address in the session, the ledger or the file store. Only text that is
   stored nowhere else, such as the prompt of a judgment, is kept, once per content.
-- A model call and a judgment always name a `route` and a `model`. A record that lacks
-  one gets `unrecorded`.
+- A model call, a judgment, an embedding and a ranking always name a `route` and a `model`.
+  A record that lacks one gets `unrecorded`, such as a model that the host handed over
+  without saying how it is reached.
+- A ranking has the references `query`, `candidate` for each document in order, and
+  `made_from`. Its body has `scores` in the same order, and `chosen` with places in that
+  order if the asker says which ones it used.
 - An episode has `origin`, `generation`, `replay_of`, `root` and `job` from its first
   day. `Lineage::replayed` links another run to the work it repeats.
 
@@ -60,4 +70,34 @@ A model call over a route that is not allowed leaves out its whole turn, because
 follows came from its answer.
 
 `Originals` reads the words at an address. The host implements it over its own journals
-and files.
+and files. Its `prompt` makes the request of a model call again, for which
+`journal::front` reads a journal. If that request does not begin with what the receipt has
+the hash of, the whole turn stays out as `front`. Calls that nobody could compare are taken
+and counted in `Export::fronts` as unchecked.
+
+## Files for training
+
+`dataset::Bundle::new(format, export)` makes a file for training and one to hold out.
+
+| Format | One line |
+| --- | --- |
+| `Atif` | [Agent Trajectory Interchange Format 2.0](https://atif.harborframework.com/spec/v2.0), with a line for the file, each trajectory and each step |
+| `Sft` | `prompt` and `completion` as chat messages, for each whole turn and each judgment |
+| `Dpo` | `prompt`, `chosen` and `rejected`, from two answers to the same prompt in one lineage that were taken well and badly |
+| `Reranker` | `query` with its `positive` and `negative` documents |
+
+- Everything of one `root` goes to the same side, and about 5% of the roots are held out. The
+  side depends on the hash of the root alone, so a later export keeps it.
+- A file never has an answer of a provider whose terms let no other model learn from it. At
+  present these are OpenAI, Anthropic, Google and xAI. `terms::restricted` looks at the
+  connection and at the model, because a gateway can have any model behind it. A model
+  without a name counts as one of these. A turn that read the result of such a task stays
+  out as well. All of it stays in the collection.
+- `Bundle::save` never writes over a file.
+
+## Run again
+
+`replay::Rerun` gives the documents of each ranking to another model, such as one of this
+computer. What comes out is a new episode with `origin=replay`, `replay_of`, the next
+`generation` and the same `root`, and a signal that says whether the best document stayed
+the best. It can write to nothing but a `Store`.

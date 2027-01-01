@@ -36,7 +36,7 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | Moirai, the agent engine | **Clotho** | Clotho, and Cradle in stored records and files | Runs separate spaces under one kernel in `crates/world/src/space/`, among them daily life and drawing through `crates/world/src/life/` and `crates/world/src/draw/`. |
 | Gaia, the foundation engine | **Mnemosyne** | Mnemosyne | Owns every database table and migration, including those of products, with backup, restore, deletion, the bundled PostgreSQL build and large files. |
 | Gaia, the foundation engine | **Themis** | Larnax | Selects reviewed methods and pins a version for each run. Hosts supply the tools and verify results. |
-| Gaia, the foundation engine | **Rhea** | RIYA | The [built-in gateway](../../model-gateway/README.md) in `psys-model` calls OpenAI-compatible providers and signed-in subscriptions. `psys-model-relay` lends them to worker computers. The mock server supplies scripted replies for tests. |
+| Gaia, the foundation engine | **Rhea** | RIYA | The [built-in gateway](../../model-gateway/README.md) in `psys-model` calls OpenAI-compatible providers and signed-in subscriptions. `psys-model-relay` lends them to worker computers. `psys-embed` runs embedding and reranking models on this computer. The mock server supplies scripted replies for tests. |
 | Gaia, the foundation engine | **Theia** | None | Planned. [`crates/surface/`](../../crates/surface/README.md) says what will live there. |
 | Gaia, the foundation engine | **Phoebe** | `fleet` | A hub, the workers that connect out to it, leases and confirmed stops. |
 | Gaia, the foundation engine | **Tethys** | `channel`, `delivery` | The contract for messengers and the delivery ledger in `psys-backend`. Reading messages in without sending is planned. |
@@ -46,8 +46,8 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | Layer | Packages | May use |
 | --- | --- | --- |
 | Contracts | `psys-types`, `psys-outlets` | Only a lower contract |
-| Modules of Moirai and Gaia | `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`, `psys-storage`, `psys-method` | Contracts, never another of these modules or the runtime |
-| Runtime and adapters | `psys-runtime` with its helper crates, `psys-seat-pg`, `psys-recall-pg`, `psys-embed` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage. `psys-seat-pg` also keeps the hub's ledger for `psys-fleet` and the records of `psys-backend` |
+| Modules of Moirai and Gaia | `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`, `psys-embed`, `psys-storage`, `psys-method` | Contracts, never another of these modules or the runtime |
+| Runtime and adapters | `psys-runtime` with its helper crates, `psys-seat-pg`, `psys-recall-pg` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage. `psys-seat-pg` also keeps the hub's ledger for `psys-fleet` and the records of `psys-backend` |
 | Several computers | `psys-fleet` | No other Psyche package |
 | Hub | `psys-model-relay` | Contracts and Rhea in `psys-model` |
 | Assembly | `psys-kit`, `psys-backend` | Contracts, the runtime and its helper crates. They name no engine. `psys-backend` uses only the contracts and `psys-permission` |
@@ -128,7 +128,7 @@ Code that only the runtime uses is a module of `psys-runtime`. Two small package
 | `psys-cognition` | [`crates/cognition/`](../../crates/cognition/README.md) | Atropos | AGPL-3.0-only | Atropos memory ledger, worker, ontology and recall |
 | `psys-mind-cli` | [`crates/mind-cli/`](../../crates/mind-cli/README.md) | Atropos | AGPL-3.0-only | The `psyche-mind` command for working with a local memory ledger |
 | `psys-recall-pg` | [`crates/recall-pg/`](../../crates/recall-pg/README.md) | Atropos, Mnemosyne | AGPL-3.0-only | PostgreSQL and pgvector recall store for Atropos |
-| `psys-embed` | [`crates/embed/`](../../crates/embed/README.md) | Atropos | AGPL-3.0-only | Embeds and reranks text on this computer for recall |
+| `psys-embed` | [`crates/embed/`](../../crates/embed/README.md) | Rhea | AGPL-3.0-only | Runs embedding and reranking models on this computer |
 | `psys-world` | [`crates/world/`](../../crates/world/README.md) | Clotho | AGPL-3.0-only | Clotho kernel for spaces, rooms, simulation and drawing worker |
 | `psys-storage` | [`crates/storage/`](../../crates/storage/README.md) | Mnemosyne | AGPL-3.0-only | Mnemosyne storage and recovery, large files, moving a job between computers, and Git sync with merge checks |
 | `psys-seat-pg` | [`crates/seat-pg/`](../../crates/seat-pg/README.md) | Mnemosyne | AGPL-3.0-only | PostgreSQL adapter for the canonical ledger, its receipts and withdrawals. Will be `psys-ledger-pg` |

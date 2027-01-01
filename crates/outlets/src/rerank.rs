@@ -20,6 +20,12 @@ pub trait Rerank: Send + Sync {
     /// The most documents one call accepts.
     fn cap(&self) -> usize;
 
+    /// Whether this model can compare these documents with the query. Scores of
+    /// a model that does not know their language are worse than none, so the
+    /// caller then keeps its own order. There is no default, so that a wrapper
+    /// cannot lose the answer of the model inside it.
+    fn reads(&self, query: &str, documents: &[String]) -> bool;
+
     /// The best document first. `top` asks for only that many. An answer
     /// always has exactly the number that was asked for.
     fn rerank<'a>(

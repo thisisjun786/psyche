@@ -1,16 +1,18 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Local CPU models
 
-`psys-embed` implements `psys_cognition::mind::ports::{Embed, Judge}`.
-`LocalJudge` also implements `Rerank`, the contract it shares with the
-[remote rerankers](../model/README.md#embed-rerank-and-image-lanes).
+`psys-embed` is the local half of Rhea. It uses no engine. `LocalEmbed`
+implements `Embed` and `LocalJudge` implements `Rerank`, the contracts of
+[`psys-outlets`](../outlets/README.md) that the
+[remote models](../model/README.md#embed-rerank-and-image-lanes) share.
+`RankJudge` in [`psys-cognition`](../cognition/README.md) lets recall use either reranker.
 The defaults are `exp-models/dragonkue-KoEn-E5-Tiny`, an int8 encoder for
 Korean and English, and `cross-encoder/ms-marco-MiniLM-L6-v2`. They need the
 least disk space in their role. The other models below remain available by ID.
 `PREVIOUS_EMBED` names the earlier default, `sentence-transformers/all-MiniLM-L6-v2`.
 
-The default judge was trained on English. `LocalJudge::reads` is false when a
-question or passage has letters outside the Latin script, such as Hangul, and
+The default judge was trained on English. Its `Rerank::reads` is false when a
+query or document has letters outside the Latin script, such as Hangul, and
 recall then keeps its own order. It cannot tell other languages in Latin script
 from English. hs-rerank-1 reads every script.
 
@@ -36,7 +38,7 @@ token representations and use the same input format for both purposes.
 KoEn-E5-Tiny averages as well and puts `query: ` before `Use::Asked` and
 `passage: ` before `Use::Stored`, as it was trained. MiniLM encoders truncate at
 256 tokens, BGE and KoEn-E5-Tiny at 512. Judges return raw
-logits in input order. Higher scores mean greater relevance. Both cap each pair at 512
+logits, the best document first. Higher scores mean greater relevance. Both cap each pair at 512
 tokens including special tokens, trimming the longer side first. This limits
 the usable context of hs-rerank-1, whose publisher supports 8,192 tokens.
 

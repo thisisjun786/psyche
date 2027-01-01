@@ -126,7 +126,8 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 | `psys-runtime` | The contracts, `psys-loop`, `psys-permission`, `psys-record` |
 | `psys-tools` | The contracts, `psys-contract` and `psys-record` |
 | `psys-seat-pg` | The contracts, `psys-storage`, `psys-fleet` and `psys-backend` |
-| `psys-recall-pg`, `psys-embed` | `psys-outlets`, `psys-cognition`. `psys-recall-pg` also uses `psys-storage` |
+| `psys-embed` | `psys-outlets` |
+| `psys-recall-pg` | `psys-outlets`, `psys-cognition` and `psys-storage` |
 | `psys-model-relay` | The contracts and `psys-model` |
 | `psys-kit` | The contracts, `psys-contract`, `psys-permission`, `psys-record`, `psys-runtime` and `psys-tools`. Its tests also use `psys-world` |
 | `psys-backend` | The contracts and `psys-permission` |
@@ -135,7 +136,7 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 | `psyche-system` | The contracts, `psys-permission`, `psys-record`, `psys-kit`, `psys-backend`, `psys-fleet` and every module that has code, which it only re-exports. Its tests also use `psys-mock-gateway` |
 
 `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`,
-`psys-storage`, `psys-method` and `psys-runtime` never depend on one
+`psys-embed`, `psys-storage`, `psys-method` and `psys-runtime` never depend on one
 another. The check also refuses an entry in `ALLOWED` that would join two of
 them, or give `psys-kit` or `psys-second-core` any of them but the runtime. `psys-types` and `psys-loop` take no external libraries.
 

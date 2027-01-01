@@ -6,6 +6,7 @@ use crate::models::RecallModels;
 use crate::pieria::{Approvals, Product};
 use crate::program::{Backend, Failure, Folder, Start};
 use crate::{bridge::Bridge, config, hands, index, input, listing, session, subscription};
+pub(crate) mod books;
 mod current;
 #[cfg(any(test, feature = "evaluation-clock"))]
 mod evaluation;
@@ -39,7 +40,6 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::{Arc, OnceLock, mpsc::SyncSender};
 use std::time::{SystemTime, UNIX_EPOCH};
-pub(crate) use tiers::budget_name;
 
 // Policy comes from the trusted launcher, never model output or the work folder.
 // Bind exact, original journal revisions. A missing or retired witness grants nothing.
@@ -1371,7 +1371,7 @@ impl Backend for App {
         };
         let affinity = affinity(dir, &opening.affinity.name)?;
         let windows = windows.through(routes.chat.as_ref());
-        let tiers = Arc::new(tiers::Tiers::open(dir, &key, routes, &affinity)?);
+        let tiers = Arc::new(tiers::Tiers::open(dir, routes, &affinity)?);
         let collection = corpus.map(crate::corpus::Collection::new);
         let witness = collection
             .as_ref()
@@ -1379,7 +1379,7 @@ impl Backend for App {
         let recalled = witness.clone().map(crate::corpus::recall::Recall);
         let judgments = dedicated.map(|gateway| {
             Arc::new(judgments::route(
-                gateway,
+                (gateway, crate::accessory::receipts(dir, &key.owner)),
                 &key,
                 &tiers,
                 self.judgments.clone(),
@@ -1425,7 +1425,11 @@ impl Backend for App {
             .unwrap_or_default();
         let (judge, pass_judge) = judgments::judge(
             judgments.clone(),
-            (&tiers, &opening),
+            (
+                &tiers,
+                &opening,
+                crate::accessory::receipts(dir, &key.owner),
+            ),
             seat.clone(),
             key.owner.clone(),
             witness,
@@ -1520,7 +1524,7 @@ impl Backend for App {
         parts.context_window = windows.setting;
         let worker = hands::hands(key.clone(), &opening.grant.folder, dir, reach)?;
         parts.child_hands = Some(hands::children(&opening.grant, dir, reach)?);
-        parts.child_tools = hands::worker_tool;
+        parts.child_tools = psys_kit::hands::child_tool;
         if psys_kit::code_mode::offered(&opening) {
             hands::code_mode(&mut parts)?;
         }
@@ -1624,29 +1628,45 @@ impl Backend for App {
             );
             parts.child_hands = Some(hands::copying(plain, dir, reach, copies)?);
         }
+        // Programs were bound above, and they hold their results whole.
+        parts.child_hands =
+            (parts.child_hands.take()).map(|bind| psys_kit::look_back::children(bind, db.clone()));
         let goals = Arc::new(if bridged {
             crate::goals::Goals::default()
         } else {
-            let (db, key) = (db.clone(), key.clone());
+            let (db, children, key) = (db.clone(), db.clone(), key.clone());
             let folder = std::path::PathBuf::from(&opening.grant.folder);
             // Every conversation of the project reads the same pages.
             let project = psys_kit::project::top(&folder);
-            let packs = product.packs.clone();
+            let methods = product.methods();
             crate::goals::Goals::new(crate::goals::Desk {
                 seat: seat.clone(),
                 owner: key.owner.clone(),
                 folder,
                 pages: {
-                    let (packs, project) = (packs.clone(), project.clone());
-                    Box::new(move |name| crate::workflow::page(&packs, &project, name))
+                    let (methods, project) = (methods.clone(), project.clone());
+                    Box::new(move |name| crate::workflow::page(&methods, &project, name))
                 },
-                methods: Box::new(move |name| crate::workflow::steps(&packs, &project, name)),
+                methods: Box::new(move |name| crate::workflow::steps(&methods, &project, name)),
                 journal: Box::new(move || {
                     let entries = db
                         .entries(&key)
                         .map_err(|e| format!("The journal cannot be read: {e:?}"))?;
                     Ok(entries.items)
                 }),
+                worker: {
+                    let dir = dir.to_path_buf();
+                    Box::new(move |child| {
+                        let unread = |e: &dyn std::fmt::Debug| {
+                            format!("The journal of a child cannot be read: {e:?}")
+                        };
+                        if psys_kit::children::in_copy(&dir, child).map_err(|e| unread(&e))? {
+                            return Ok(None);
+                        }
+                        let entries = children.entries(child).map_err(|e| unread(&e))?;
+                        Ok(Some(entries.items))
+                    })
+                },
                 now: || Wall.now(),
             })
         });
@@ -1656,17 +1676,6 @@ impl Backend for App {
             None
         });
         let goal_note = goal_note.filter(|text| crate::goals::news(&items, text));
-        if !bridged {
-            let (planning, goals) = (planning.clone(), goals.clone());
-            parts.child_brief = Some(Arc::new(move |items, spec| {
-                let (planning, goals, contexts) =
-                    (planning.clone(), goals.clone(), contexts.clone());
-                Box::pin(async move {
-                    let kit = |kind: &str| contexts.page(kind);
-                    crate::door::brief(items, spec, &planning, &goals, &kit).await
-                })
-            }));
-        }
         parts.hands = Some(external.wrap(hands, key.clone()));
         let pieria_error = |cause: &str| Failure::new(Exit::Session, cause);
         let desk: Arc<dyn psys_behavior::host::Host> =
@@ -1724,6 +1733,26 @@ impl Backend for App {
                 Ok(engine)
             })
             .transpose()?;
+        if !bridged {
+            let (planning, goals) = (planning.clone(), goals.clone());
+            let engine = engine.clone();
+            parts.child_brief = Some(Arc::new(move |items, spec| {
+                let (planning, goals, contexts) =
+                    (planning.clone(), goals.clone(), contexts.clone());
+                let engine = engine.clone();
+                Box::pin(async move {
+                    let rules = match &engine {
+                        Some(engine) => engine.held().await.unwrap_or_else(|cause| {
+                            eprintln!("psyche: A child starts without the rules. {cause}");
+                            Default::default()
+                        }),
+                        None => Default::default(),
+                    };
+                    let kit = |kind: &str| contexts.page(kind);
+                    crate::door::brief(items, spec, &planning, &goals, &rules, &kit).await
+                })
+            }));
+        }
         let adaptation = engine.as_ref().and_then(|engine| engine.habits.clone());
         if let Some(rules) = &adaptation {
             // Nothing else fills it.
@@ -2122,7 +2151,6 @@ impl Backend for App {
             crate::seat::engines(),
             crate::report(),
         );
-        background.window_seconds = tiers.budget.window_seconds();
         background.outlive_outage = outlive_outage;
         let watch = Arc::new(crate::debug::Watch {
             activities: background.activities(),
@@ -2293,7 +2321,14 @@ impl Backend for App {
         let told = Arc::new(tokio::sync::Notify::new());
         let later = match attached.watching.is_empty() {
             true => None,
-            false => crate::clotho::later::plan(crate::cloud::services(), &tiers.budget)?,
+            false => {
+                let books = (
+                    tiers.meter.clone(),
+                    tiers.receipts.clone(),
+                    key.owner.clone(),
+                );
+                crate::clotho::later::plan(crate::cloud::services(), books)?
+            }
         };
         for (space, owner, landed) in attached.watching {
             use psys_world::space::{board::Reader, research::Research};
@@ -2324,7 +2359,7 @@ impl Backend for App {
                 owner: key.owner.clone(),
                 person: product.introduction(),
                 profile: tiers.profile(CallKind::Reaction),
-                host: tiers.memory(),
+                host: tiers.beside_steps(&key.owner),
                 events: events.clone(),
                 told,
             };
@@ -2420,7 +2455,7 @@ impl Backend for App {
             .then(|| crate::workflow::Workflow {
                 plan: planning,
                 folder: work_folder.into(),
-                packs: product.packs.clone(),
+                methods: product.methods(),
                 goals,
             });
         let erase = durable.map(|index| (index, erasing));
@@ -2435,7 +2470,7 @@ impl Backend for App {
                 first: with_words,
                 background,
                 pending_folder: update,
-                budget: tiers.budget.clone(),
+                meter: tiers.meter.clone(),
                 exclusions,
                 notice,
                 removal,

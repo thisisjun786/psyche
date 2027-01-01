@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Every attempt, on disk before it is sent and again when it ends.
 //!
-//! An attempt without an end after a restart stays unknown and keeps its
-//! reservation. The file holds public labels and counts only.
+//! An attempt without an end after a restart stays unknown. Under a token cap it
+//! keeps its reservation. The file holds public labels and counts only.
 use crate::grant::{LONGEST_HOURS, TokenId, now_ms};
 use psys_model::relay::{Record, State};
 use serde::{Deserialize, Serialize};
@@ -63,7 +63,7 @@ impl Entries {
         Ok(entries)
     }
 
-    /// Reserved and settled tokens together.
+    /// The reported tokens, and under a cap the reserved ones.
     fn spent(&self, token: &TokenId) -> u64 {
         let entries = self.0.values().filter(|entry| entry.token == *token);
         entries

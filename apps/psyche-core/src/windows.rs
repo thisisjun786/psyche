@@ -64,7 +64,7 @@ const KNOWN: &[(u64, &[&str])] = &[
             "deepseek-v4.1-flash-value",
         ],
     ),
-    (CLAUDE_PLAN, &["claude-haiku-4-5"]),
+    (200_000, &["claude-haiku-4-5"]),
 ];
 
 /// Known models of one provider, the latest first. Its plan may lack some.
@@ -102,18 +102,24 @@ pub(crate) fn makers(model: &str) -> Option<&'static [Provider]> {
     }
 }
 
-/// Not every Claude plan includes the long window of the same model.
-const CLAUDE_PLAN: u64 = 200_000;
+/// The ending that asks the official Claude client for the long window.
+const LONG: &str = "[1m]";
 
 fn known(model: &str, subscription: Option<Provider>) -> Option<u64> {
-    if subscription == Some(Provider::Claude) {
-        return Some(CLAUDE_PLAN);
-    }
     // A gateway can put the provider before the name.
     let name = model.rsplit('/').next().unwrap_or(model);
+    if name.ends_with(LONG) {
+        return Some(1_000_000);
+    }
+    let claude = subscription == Some(Provider::Claude);
+    let same = |known: &&str| {
+        // The client resolves a short name to the current model.
+        let family = known.strip_prefix("claude-").filter(|_| claude);
+        *known == name || family.and_then(|rest| rest.split('-').next()) == Some(name)
+    };
     KNOWN
         .iter()
-        .find(|(_, names)| names.contains(&name))
+        .find(|(_, names)| names.iter().any(&same))
         .map(|(window, _)| *window)
 }
 
@@ -214,8 +220,17 @@ mod tests {
             assert_eq!(unset(model, None), size, "{model}");
             assert_eq!(set("4096").unwrap().of(model), Some(4096));
         }
-        for model in ["claude-opus-5-6", "opus"] {
-            assert_eq!(unset(model, Some(Provider::Claude)), Some(200_000));
+        // A subscription has the window of the model and no smaller one.
+        for (model, size) in [
+            ("claude-opus-5-6", Some(1_000_000)),
+            ("claude-sonnet-4-6[1m]", Some(1_000_000)),
+            ("opus", Some(1_000_000)),
+            ("haiku", Some(1_000_000)),
+            ("opus[1m]", Some(1_000_000)),
+            ("claude-haiku-4-5", Some(200_000)),
+            ("claude-next", None),
+        ] {
+            assert_eq!(unset(model, Some(Provider::Claude)), size, "{model}");
         }
         assert_eq!(unset("gpt-6.2-sol", Some(Provider::Codex)), Some(272_000));
         for bad in ["", "0", "-1", "many"] {

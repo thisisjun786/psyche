@@ -247,7 +247,7 @@ pub fn grant(worker: &str, accounts: &[&str]) -> Grant {
         run: "run-1".into(),
         models: vec![MODEL.into()],
         accounts: accounts.iter().map(|&name| name.into()).collect(),
-        max_tokens: 1_000_000,
+        max_tokens: None,
         max_concurrent: 4,
         expires_at_ms: now() + 60_000,
     }

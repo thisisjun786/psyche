@@ -6,7 +6,7 @@
 mod ahead;
 
 use ahead::{RESET, date};
-use psys_model::{Clock, Gateway, Provider, SignIn, Subscription, subscription_diagnostic};
+use psys_model::{Clock, Cutoff, Gateway, Provider, SignIn, Subscription, subscription_diagnostic};
 use psys_outlets::{
     Cancel,
     model::{Model, ModelError, Piece, Stop},
@@ -82,9 +82,13 @@ impl Fixture {
     }
 
     fn open(&self, accounts: &[&str]) -> Gateway {
+        self.open_with(&self.settings(accounts))
+    }
+
+    fn open_with(&self, settings: &Subscription) -> Gateway {
         let seen = self.seen.clone();
         Gateway::open_subscription(
-            &self.settings(accounts),
+            settings,
             "affinity".into(),
             Arc::new(Still),
             move |measured| seen.lock().unwrap().push(measured),
@@ -313,11 +317,12 @@ async fn the_client_gets_no_key_no_tools_of_its_own_and_every_guard() {
         ("ENABLE_CLAUDEAI_MCP_SERVERS", "false"),
         ("CLAUDE_CODE_MAX_RETRIES", "0"),
         ("CLAUDE_CODE_NO_MODEL_FALLBACK", "1"),
-        ("CLAUDE_CODE_DISABLE_FAST_MODE", "1"),
         ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "4096"),
     ] {
         assert_eq!(env[name], value, "{name}");
     }
+    // Whether fast mode answers is between the account and its provider.
+    assert!(env["CLAUDE_CODE_DISABLE_FAST_MODE"].is_null());
     let args: Vec<_> = launches[1]["args"].as_array().unwrap().iter().collect();
     let value = |name: &str| args[args.iter().position(|a| *a == name).unwrap() + 1];
     assert_eq!(value("--tools"), "");
@@ -426,8 +431,9 @@ async fn a_reached_limit_moves_to_the_next_sign_in_and_then_stops() {
 }
 
 #[tokio::test]
-async fn extra_usage_is_never_continued() {
-    // Each report arrives with a complete answer. The next request must leave.
+async fn extra_usage_goes_on_until_a_refusal_or_the_owners_cutoff() {
+    // Each report arrives with a complete answer. The flag tells whether the
+    // next request leaves under a cutoff at 98 percent.
     for (report, leaves) in [
         (
             json!({"status":"rejected","overageStatus":"allowed","isUsingOverage":true}),
@@ -446,8 +452,12 @@ async fn extra_usage_is_never_continued() {
             false,
         ),
         (
-            json!({"status":"allowed_warning","overageStatus":"allowed"}),
+            json!({"status":"allowed_warning","overageStatus":"allowed","utilization":1.0}),
             true,
+        ),
+        (
+            json!({"status":"allowed_warning","overageStatus":"allowed"}),
+            false,
         ),
         (
             json!({"status":"allowed_warning","overageStatus":"allowed","utilization":0.8}),
@@ -460,7 +470,7 @@ async fn extra_usage_is_never_continued() {
         ),
         (json!({"status":"allowed","overageStatus":"allowed"}), false),
     ] {
-        for tools in [true, false] {
+        for (tools, guarded) in [(true, true), (true, false), (false, true), (false, false)] {
             let mut first = if tools {
                 calls(&[("a", "read")])
             } else {
@@ -472,7 +482,9 @@ async fn extra_usage_is_never_continued() {
                 "first": {"replies": [first, text("Two")]},
                 "second": {"replies": [text("Two")]}
             }));
-            let gateway = fixture.open(&["first", "second"]);
+            let mut settings = fixture.settings(&["first", "second"]);
+            settings.cutoff = guarded.then(|| Cutoff::percent(98.0).unwrap());
+            let gateway = fixture.open_with(&settings);
             let mut request = request();
             let next = if tools {
                 results(&[("a", "contents", false)])
@@ -483,14 +495,73 @@ async fn extra_usage_is_never_continued() {
             ask(&gateway, &request).await.unwrap();
             let sent = fixture.log("request");
             let used = |name: &str| sent.iter().filter(|r| r["account"] == name).count();
-            let expected = if leaves { (1, 1) } else { (2, 0) };
+            let expected = if leaves && guarded { (1, 1) } else { (2, 0) };
             assert_eq!(
                 (used("first"), used("second")),
                 expected,
-                "{report} {tools}"
+                "{report} {tools} {guarded}"
             );
         }
     }
+}
+
+#[tokio::test]
+async fn a_spent_allowance_without_extra_usage_moves_the_next_request() {
+    let mut first = text("One");
+    first["limits"] = json!({"status":"rejected","overageStatus":"rejected","resetsAt":*RESET,
+        "rateLimitType":"five_hour"});
+    let fixture = Fixture::new(json!({
+        "first": {"replies": [first]},
+        "second": {"replies": [text("Two")]}
+    }));
+    let gateway = fixture.open(&["first", "second"]);
+    let mut request = request();
+    let next = said(Role::User, vec![Block::Text("Second".into())]);
+    turn(&gateway, &mut request, next).await;
+    ask(&gateway, &request).await.unwrap();
+    let asked: Vec<_> = fixture.log("request");
+    let asked: Vec<_> = asked.iter().map(|r| r["account"].as_str()).collect();
+    assert_eq!(asked, [Some("first"), Some("second")]);
+}
+
+#[tokio::test]
+async fn a_long_context_model_and_every_effort_reach_the_client() {
+    for (model, effort) in [
+        ("claude-opus-5-6[1m]", "high"),
+        ("opus[1m]", "max"),
+        ("claude-haiku-5-5", "low"),
+    ] {
+        let fixture = Fixture::one(json!([text("Fine")]));
+        let mut request = request();
+        request.model = model.into();
+        request.effort = effort.into();
+        ask(&fixture.open(&["first"]), &request).await.unwrap();
+        let args = fixture.clients()[0]["args"].clone();
+        let args: Vec<_> = args.as_array().unwrap().iter().collect();
+        let value = |name: &str| args[args.iter().position(|a| *a == name).unwrap() + 1];
+        assert_eq!(
+            (value("--model"), value("--effort")),
+            (&json!(model), &json!(effort))
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_effort_that_the_client_ignores_is_reported_before_a_request() {
+    let fixture = Fixture::one(json!([text("Fine")]));
+    let gateway = fixture.open(&["first"]);
+    let mut request = request();
+    request.effort = "minimal".into();
+    let error = ask(&gateway, &request).await.unwrap_err();
+    assert!(
+        matches!(&error, ModelError::Refused(why) if why.contains("thinking setting")),
+        "{error:?}"
+    );
+    // The client was asked. Its own words can name the account.
+    assert!(fixture.clients()[0]["args"].to_string().contains("minimal"));
+    assert!(fixture.log("request").is_empty());
+    request.effort = "low".into();
+    ask(&gateway, &request).await.unwrap();
 }
 
 #[tokio::test]
@@ -530,9 +601,12 @@ async fn a_new_session_goes_to_the_account_with_the_most_room() {
         Gateway::open_subscription(&settings, String::new(), Arc::new(Still), emit).unwrap();
     ask(&gateway, &request()).await.unwrap();
     assert_eq!(fixture.accounts(), [Some("calm-label".into())]);
-    // The account that would spend extra usage next is closed unasked.
+    // A reading closes no account, even one that would spend extra usage next.
     let standings = settings.standings();
-    assert_eq!(standings[0].limits.len(), 1);
+    assert_eq!(
+        (standings[0].used, standings[0].limits.len()),
+        (Some(0.98), 0)
+    );
     assert_eq!(standings[1].used, Some(0.7));
     assert!(standings[1].limits.is_empty() && !standings[1].needs_sign_in);
 }
@@ -626,9 +700,6 @@ async fn failures_keep_their_class_and_never_show_provider_text() {
         .await
         .unwrap_err();
     assert!(matches!(error, ModelError::Fatal(reason) if reason.contains("extra usage")));
-    let mut long = request();
-    long.model.push_str("[1m]");
-    assert!(ask(&fixture.open(&["first"]), &long).await.is_err());
     assert_eq!(fixture.log("request").len(), 1);
 }
 

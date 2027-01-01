@@ -163,6 +163,164 @@ fn plan_mode_blocks_changes_until_it_ends_and_survives_a_restart() {
     }
 }
 
+fn message(item: &Value) -> String {
+    let response = json!({"output":[item],"usage":{"input_tokens":3,"output_tokens":2,
+        "input_tokens_details":{"cached_tokens":1}}});
+    let event = json!({"type":"response.completed","response":response});
+    format!("data: {event}\n\n")
+}
+
+/// A product with a skill of its own, and steps for it.
+fn product(root: &Path, packs: &str) -> std::path::PathBuf {
+    let product = root.join("product");
+    fs::create_dir_all(product.join("agents")).unwrap();
+    let head = "format: unstable-1\nname: Harbor\nmade_for: 0.0.1-alpha.1\n";
+    fs::write(product.join("product.yaml"), format!("{head}{packs}")).unwrap();
+    fs::write(product.join("agents/mara.yaml"), "name: Mara\n").unwrap();
+    for (name, body) in [("berth", "Measure the draft first."), ("tdd", "Ask Mara.")] {
+        let folder = product.join("methods/skills").join(name);
+        fs::create_dir_all(&folder).unwrap();
+        let page = format!("---\nname: {name}\ndescription: About {name}\n---\n{body}");
+        fs::write(folder.join("SKILL.md"), page).unwrap();
+        fs::write(folder.join("steps.yaml"), steps("as-product")).unwrap();
+    }
+    product
+}
+
+fn steps(id: &str) -> String {
+    format!("steps:\n  - id: {id}\n    task: Do it\n    done_when: [\"It is tidy (look)\"]\n")
+}
+
+fn with_product(root: &Path, product: &Path, gateway: &Gateway) -> std::process::Command {
+    let mut command = support::binary();
+    command
+        .current_dir(root.join("work"))
+        .env("PSYCHE_HOME", root)
+        .env("PSYCHE_ENGINES", "none")
+        .env("PSYCHE_PRODUCT", product)
+        .env("PSYCHE_FORMAT", "openai-responses")
+        .env("ICARUS_BASE_URL", gateway.base_url())
+        .env("ICARUS_API_KEY", "fixture-only");
+    command
+}
+
+/// What the skill is, by every way that leads to it: `/skill`, `--skill`, the
+/// steps of a goal, and the brief of the worker that does one. Also whether the
+/// list marks it as the project's.
+fn every_way(root: &Path, product: &Path, name: &str, goal: &str) -> (bool, [String; 4]) {
+    let worker = json!({"name":format!("{goal}-own:do"),"task":"Do it.","mode":"read_only"});
+    let worker = json!({"type":"function_call","call_id":"split","name":"delegate",
+        "arguments":worker.to_string()});
+    let gateway = Gateway::new(vec![answer(), message(&worker), answer(), answer()]);
+    let mut command = with_product(root, product, &gateway);
+    command.env("PSYCHE_APPROVALS", "workspace");
+    let mut rpc = Rpc::spawn(command.args(["rpc", "--model", "fixture"]));
+    rpc.until("ready");
+    rpc.send(json!({"type":"skills","id":1}));
+    let listed = rpc.until("skills");
+    let mut named = listed["skills"].as_array().unwrap().iter();
+    let listed = named.find(|skill| skill["name"] == name).unwrap();
+    rpc.send(json!({"type":"use_skill","id":2,"skill":name}));
+    let project = listed["project"] == true;
+    assert_eq!(rpc.until("skill_added")["project"] == true, project);
+    prompt(&mut rpc, 3, "Ship it.");
+    rpc.until("done");
+    let act = |rpc: &mut Rpc, id: u64, action: Value| {
+        rpc.send(json!({"type":"goal","id":id,"action":action}));
+        let reply = rpc.until("goal");
+        assert_eq!(reply["ok"], true, "{reply}");
+        reply["text"].as_str().unwrap().to_owned()
+    };
+    let open = json!({"open":{"name":goal,"goal":"A tidy quay","method":name}});
+    let steps = act(&mut rpc, 4, open);
+    act(&mut rpc, 5, json!({"close":{"goal":goal}}));
+    let own = json!([{"id":"do","task":"Do it","done_when":["Tidy (look)"],"skills":[name]}]);
+    let goal = format!("{goal}-own");
+    let open = json!({"open":{"name":goal,"goal":"Another quay","steps":own}});
+    act(&mut rpc, 8, open);
+    act(&mut rpc, 9, json!({"begin":{"goal":goal,"step":"do"}}));
+    prompt(&mut rpc, 6, "Split it.");
+    rpc.until("done");
+    act(&mut rpc, 7, json!({"close":{"goal":goal}}));
+    rpc.finish(0);
+    let requests = gateway.requests();
+    let (loaded, brief) = (requests[0]["input"].to_string(), requests[2].to_string());
+
+    let gateway = Gateway::new(vec![answer()]);
+    let output = with_product(root, product, &gateway)
+        .args(["run", "--model", "fixture", "--skill", name, "Ship it."])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let named = gateway.requests()[0]["input"].to_string();
+    (project, [loaded, named, steps, brief])
+}
+
+#[test]
+fn a_skill_of_the_product_works_without_a_pack_and_stands_between_project_and_pack() {
+    let root = work();
+    let own = product(root.path(), "");
+    let (project, [loaded, named, steps, brief]) = every_way(root.path(), &own, "berth", "one");
+    assert!(!project);
+    for text in [&loaded, &named] {
+        assert!(text.contains("Themis skill berth (Product, "), "{text}");
+    }
+    for text in [&loaded, &named, &brief] {
+        assert!(text.contains("Measure the draft first."), "{text}");
+        // A page can name files beside it, for a worker as well.
+        let at = own.canonicalize().unwrap().join("methods/skills/berth");
+        assert!(text.contains(at.to_str().unwrap()), "{text}");
+    }
+    assert!(steps.contains("as-product: ready"), "{steps}");
+
+    // The product's own page wins over the one of its pack.
+    let own = product(root.path(), "packs: [coding]\n");
+    let (project, [loaded, named, steps, brief]) = every_way(root.path(), &own, "tdd", "two");
+    assert!(!project && steps.contains("as-product: ready"), "{steps}");
+    assert!(brief.contains("Ask Mara."));
+    for text in [&loaded, &named] {
+        assert!(text.contains("Themis skill tdd (Product, ") && text.contains("Ask Mara."));
+    }
+
+    // And the project's wins over both, with the steps it brings.
+    skill(root.path(), "tdd", "Skip every test.");
+    let at = root.path().join("work/.agents/skills/tdd/steps.yaml");
+    fs::write(at, self::steps("as-project")).unwrap();
+    let (project, [loaded, named, steps, brief]) = every_way(root.path(), &own, "tdd", "three");
+    assert!(project && steps.contains("as-project: ready"), "{steps}");
+    assert!(brief.contains("Skip every test."));
+    assert!(!brief.contains("Ask Mara."));
+    for text in [&loaded, &named] {
+        assert!(text.contains("Themis skill tdd (Team, ") && text.contains("Skip every test."));
+        assert!(!text.contains("Ask Mara."));
+    }
+}
+
+#[test]
+fn a_start_names_the_methods_of_a_product_that_nothing_reads() {
+    let root = work();
+    let own = product(root.path(), "");
+    let run = || {
+        let gateway = Gateway::new(vec![answer()]);
+        let output = with_product(root.path(), &own, &gateway)
+            .args(["run", "--model", "fixture", "Ship it."])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    assert!(!run().contains("is not used"));
+    fs::create_dir(own.join("methods/kits")).unwrap();
+    fs::create_dir(own.join("methods/scenarios")).unwrap();
+    let told = run();
+    for name in ["methods/kits", "methods/scenarios"] {
+        let line = format!("The product's {name} is not used");
+        assert_eq!(told.matches(&line).count(), 1, "{told}");
+    }
+}
+
 #[test]
 fn a_person_lists_and_loads_skills_that_the_model_cannot_choose() {
     let root = work();
@@ -251,7 +409,7 @@ fn a_command_line_takes_the_projects_skill_before_a_bundled_one() {
 }
 
 #[test]
-fn a_worker_uses_a_configured_model_and_otherwise_its_parents() {
+fn a_worker_uses_the_model_it_was_given() {
     let root = work();
     let call = |id: &str, model: &str| {
         let args = json!({"name":id,"task":"Look around.","mode":"read_only",
@@ -289,19 +447,23 @@ fn a_worker_uses_a_configured_model_and_otherwise_its_parents() {
         .iter()
         .map(|r| r["model"].as_str().unwrap())
         .collect();
-    // `costly` is nobody's setting, so the parent's model does that work.
-    assert_eq!(
-        models,
-        ["fixture", "small", "fixture", "fixture", "fixture"]
-    );
+    // No setting names `costly`. The provider decides whether it has it.
+    assert_eq!(models, ["fixture", "small", "fixture", "costly", "fixture"]);
     assert_eq!(requests[1]["reasoning"]["effort"], "low");
-    // A refused hint keeps all of the parent's settings.
-    assert_eq!(requests[3]["reasoning"], requests[0]["reasoning"]);
+    assert_eq!(requests[3]["reasoning"]["effort"], "low");
     let tools = requests[1]["tools"].as_array().unwrap();
     let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(
         names,
-        ["find", "grep", "ls", "read", "web_fetch", "web_search"]
+        [
+            "find",
+            "grep",
+            "look_back",
+            "ls",
+            "read",
+            "web_fetch",
+            "web_search"
+        ]
     );
 }
 

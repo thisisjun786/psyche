@@ -39,29 +39,28 @@ impl Protocol {
 
 pub const EFFORTS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
-/// Anthropic refuses a smaller explicit budget.
-const MESSAGES_MINIMUM: u32 = 1024;
-
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Thinking {
     /// Send no setting. The provider decides.
     Default,
     Off,
-    /// One of [`EFFORTS`]. Providers may support only some of them.
+    /// Often one of [`EFFORTS`]. The provider says whether its model takes it.
     Effort(String),
     BudgetTokens(u32),
 }
 
 impl Thinking {
-    /// Read `default`, `off` or an effort level.
+    /// Read `default`, `off` or an effort level. A level that Psyche has not
+    /// heard of is read too, because a provider may add one at any time.
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
         match name {
             "default" => Some(Self::Default),
-            "off" => Some(Self::Off),
-            level => EFFORTS
-                .contains(&level)
-                .then(|| Self::Effort(level.to_owned())),
+            "off" | "none" => Some(Self::Off),
+            level => {
+                let word = !level.is_empty() && !level.contains(char::is_whitespace);
+                word.then(|| Self::Effort(level.to_owned()))
+            }
         }
     }
 
@@ -79,33 +78,6 @@ impl Thinking {
                 ))),
             ),
         }
-    }
-
-    /// Check before any request that the protocol can carry this setting.
-    pub fn check(&self, protocol: Protocol, max_output: u32) -> Result<(), String> {
-        let Self::BudgetTokens(tokens) = *self else {
-            return Ok(());
-        };
-        if tokens == 0 {
-            return Err("budget_tokens must be positive. Use \"off\" to disable thinking".into());
-        }
-        if protocol == Protocol::Responses {
-            return Err(
-                "openai-responses accepts only effort levels, not budget_tokens. Set an effort level or use anthropic-messages or openai-chat"
-                    .into(),
-            );
-        }
-        if protocol == Protocol::Messages && tokens < MESSAGES_MINIMUM {
-            return Err(format!(
-                "anthropic-messages requires at least {MESSAGES_MINIMUM} budget_tokens"
-            ));
-        }
-        if tokens >= max_output {
-            return Err(format!(
-                "budget_tokens ({tokens}) must be less than max_output_tokens ({max_output})"
-            ));
-        }
-        Ok(())
     }
 }
 
@@ -135,44 +107,23 @@ pub fn instructions_come_last(model: &str) -> bool {
     gpt(model).is_some_and(|version| version >= (6, 2))
 }
 
-/// Settings that Anthropic documents as an error for a model. A probe on the
-/// route knows better than this list, and an unknown model passes.
-///
-/// # Errors
-/// Fails if the Messages API refuses the setting for this model.
-pub fn check_claude(
-    model: &str,
-    effort: &str,
-    thinking: Option<&Json>,
-) -> Result<(), &'static str> {
-    let Some((family, version)) = claude(model) else {
-        return Ok(());
-    };
-    let always = match family {
+/// Whether Anthropic documents that this model cannot stop thinking. This is for
+/// defaults that nobody chose. A chosen setting is sent as it is.
+#[must_use]
+pub fn always_thinks(model: &str) -> bool {
+    claude(model).is_some_and(|(family, version)| match family {
         "fable" | "mythos" => true,
         "opus" | "sonnet" => ((5, 5)..(6, 0)).contains(&version),
         _ => false,
-    };
-    #[derive(serde::Deserialize)]
-    struct Kind {
-        r#type: String,
-    }
-    let object = thinking.and_then(|raw| serde_json::from_str::<Kind>(&raw.0).ok());
-    if effort == "none" || object.is_some_and(|object| object.r#type == "disabled") {
-        return if always { Err(ALWAYS_THINKS) } else { Ok(()) };
-    }
-    if budget(thinking).is_some() && version >= (4, 7) {
-        return Err(NO_BUDGET);
-    }
-    Ok(())
+    })
 }
 
-/// Shown for a request that was not sent.
-pub const ALWAYS_THINKS: &str =
-    "This Claude model cannot turn thinking off. Use low or default instead.";
-/// Shown for a request that was not sent.
-pub const NO_BUDGET: &str =
-    "This Claude model does not accept a thinking token budget. Use an effort level instead.";
+/// Whether Anthropic documents that this model takes effort levels and no token
+/// budget. This is for defaults, as in [`always_thinks`].
+#[must_use]
+pub fn only_levels(model: &str) -> bool {
+    claude(model).is_some_and(|(_, version)| version >= (4, 7))
+}
 
 /// An explicit token budget in a recorded thinking object.
 #[must_use]
@@ -191,60 +142,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_budget_needs_a_protocol_that_carries_it_and_room_for_an_answer() {
-        use Protocol::*;
-        for (tokens, protocol, limit, refusal) in [
-            (0, Messages, 4096, Some("positive")),
-            (0, Chat, 4096, Some("positive")),
-            (2048, Responses, 4096, Some("only effort levels")),
-            (1023, Messages, 4096, Some("at least 1024")),
-            (4096, Messages, 4096, Some("less than max_output_tokens")),
-            (5000, Chat, 4096, Some("less than max_output_tokens")),
-            (4095, Messages, 4096, None),
-            (1, Chat, 4096, None),
+    fn claude_defaults_follow_the_published_table() {
+        // Model, whether it always thinks, whether it takes only levels.
+        for (model, always, levels) in [
+            ("claude-fable-5-2", true, true),
+            ("claude-mythos-5", true, true),
+            ("claude-mythos-preview", false, false),
+            ("claude-opus-5-6", true, true),
+            ("us.anthropic.claude-sonnet-5-6", true, true),
+            ("anthropic/claude-opus-5.5", true, true),
+            ("claude-opus-5-6[1m]", true, true),
+            ("claude-haiku-5-5", false, true),
+            ("claude-opus-5", false, true),
+            ("claude-opus-5-20260601", false, true),
+            ("claude-opus-4-8", false, true),
+            ("claude-opus-4-7", false, true),
+            ("claude-opus-4-6", false, false),
+            ("claude-haiku-4-5-20251001", false, false),
+            ("deepseek-flash-latest", false, false),
         ] {
-            let result = Thinking::BudgetTokens(tokens).check(protocol, limit);
-            match refusal {
-                None => assert_eq!(result, Ok(())),
-                Some(reason) => assert!(result.unwrap_err().contains(reason)),
-            }
-        }
-        for protocol in [Messages, Responses, Chat] {
-            for name in ["default", "off", "low", "max"] {
-                let setting = Thinking::parse(name).unwrap();
-                assert_eq!(setting.check(protocol, 1), Ok(()));
-            }
-        }
-    }
-
-    #[test]
-    fn claude_settings_follow_the_published_table() {
-        let object = Thinking::BudgetTokens(2048).settings().1;
-        let disabled = Some(Json(r#"{"type":"disabled"}"#.into()));
-        // Model, whether thinking can be off, whether it takes a budget.
-        for (model, off, budget) in [
-            ("claude-fable-5-2", false, false),
-            ("claude-mythos-5", false, false),
-            ("claude-mythos-preview", true, true),
-            ("claude-opus-5-6", false, false),
-            ("us.anthropic.claude-sonnet-5-6", false, false),
-            ("anthropic/claude-opus-5.5", false, false),
-            ("claude-opus-5-6[1m]", false, false),
-            ("claude-haiku-5-5", true, false),
-            ("claude-opus-5", true, false),
-            ("claude-opus-5-20260601", true, false),
-            ("claude-opus-4-8", true, false),
-            ("claude-opus-4-7", true, false),
-            ("claude-opus-4-6", true, true),
-            ("claude-haiku-4-5-20251001", true, true),
-            ("deepseek-flash-latest", true, true),
-        ] {
-            assert_eq!(check_claude(model, "none", None).is_ok(), off, "{model}");
-            let object_off = check_claude(model, "", disabled.as_ref());
-            assert_eq!(object_off.is_ok(), off, "{model}");
-            let refused = check_claude(model, "", object.as_ref());
-            assert_eq!(refused.is_ok(), budget, "{model}");
-            assert_eq!(check_claude(model, "low", None), Ok(()), "{model}");
+            assert_eq!(always_thinks(model), always, "{model}");
+            assert_eq!(only_levels(model), levels, "{model}");
         }
     }
 
@@ -266,10 +184,14 @@ mod tests {
     }
 
     #[test]
-    fn only_known_levels_and_exact_protocol_names_are_read() {
-        for name in ["none", "High", "", "extreme"] {
+    fn any_level_and_only_exact_protocol_names_are_read() {
+        for name in ["", " ", "very high"] {
             assert_eq!(Thinking::parse(name), None);
         }
+        for name in ["max", "extreme"] {
+            assert_eq!(Thinking::parse(name), Some(Thinking::Effort(name.into())));
+        }
+        assert_eq!(Thinking::parse("none"), Some(Thinking::Off));
         for protocol in [Protocol::Messages, Protocol::Responses, Protocol::Chat] {
             assert_eq!(Protocol::parse(protocol.name()), Some(protocol));
         }

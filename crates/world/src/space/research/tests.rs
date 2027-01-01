@@ -54,6 +54,7 @@ impl Delayed for Slow {
     }
 }
 
+const DAY: u64 = 24 * HOUR;
 const QUESTION: &str = "Is berth 4 deep enough?";
 
 fn open_question(seat: &Seat, desk: &Arc<Desk>, id: &str) {
@@ -65,12 +66,11 @@ fn open_question(seat: &Seat, desk: &Arc<Desk>, id: &str) {
     });
 }
 
-fn research(seat: &Seat, provider: &Arc<Slow>, per_day: usize) -> Research {
+fn research(seat: &Seat, provider: &Arc<Slow>) -> Research {
     let plan = Plan {
         model: "deep".into(),
         effort: "high".into(),
         max_output: 100,
-        per_day,
     };
     let seat = Arc::new(seat.clone());
     Research::new(lab(), owner(), seat, provider.clone(), plan)
@@ -97,7 +97,7 @@ fn a_question_waits_for_hours_and_its_answer_lies_beside_the_original() {
     open_question(seat, &desk, "ferry");
     slow.submits.lock().unwrap().push_back(ticket("t1"));
     let start = 1_000_000;
-    let next = go(&research(seat, &slow, 3), start).unwrap();
+    let next = go(&research(seat, &slow), start).unwrap();
     assert!(next > start);
     let handed = slow.handed.lock().unwrap()[0].clone();
     assert_eq!(handed.model, "deep");
@@ -105,7 +105,7 @@ fn a_question_waits_for_hours_and_its_answer_lies_beside_the_original() {
 
     // The batch is late. Meanwhile the board goes on.
     slow.looks.lock().unwrap().push_back(Ok(Progress::Queued));
-    go(&research(seat, &slow, 3), next);
+    go(&research(seat, &slow), next);
     desk.write("crane", "The crane is new.");
     assert_eq!(
         work(seat, &board(seat, &desk), &|_| grasped(json!([]))).len(),
@@ -118,9 +118,9 @@ fn a_question_waits_for_hours_and_its_answer_lies_beside_the_original() {
     };
     slow.looks.lock().unwrap().push_back(Ok(done));
     // Another process goes on with the same ticket.
-    assert_eq!(go(&research(seat, &slow, 3), next + HOUR), None);
+    assert_eq!(go(&research(seat, &slow), next + HOUR), None);
     assert_eq!(*slow.forgotten.lock().unwrap(), ["t1"]);
-    assert_eq!(go(&research(seat, &slow, 3), next + 2 * HOUR), None);
+    assert_eq!(go(&research(seat, &slow), next + 2 * HOUR), None);
     let pinned = block(reader(seat).pinned()).unwrap();
     let answer = pinned[0].answer.as_ref().unwrap();
     assert_eq!(answer.1, "Deep enough at high water.");
@@ -139,24 +139,24 @@ fn a_hand_in_that_may_have_arrived_is_never_repeated() {
     let lost = Err(DelayedError::Unknown);
     slow.submits.lock().unwrap().push_back(lost);
     for now in [1, HOUR, 2 * DAY] {
-        go(&research(seat, &slow, 3), now);
+        go(&research(seat, &slow), now);
     }
     assert_eq!(slow.handed.lock().unwrap().len(), 1);
 
     // The process died between the hand-in and the ticket.
     open_question(seat, &desk, "crane");
-    let cut = research(seat, &slow, 3);
+    let cut = research(seat, &slow);
     let place = ("crane".to_owned(), 1, 1);
     let begun = cut.write(&place, "begun", json!({}), vec![], vec![], At(3 * DAY));
     assert!(block(begun).unwrap() == Noted::Now);
     for now in [3 * DAY + 1, 3 * DAY + HOUR, 9 * DAY] {
-        go(&research(seat, &slow, 3), now);
+        go(&research(seat, &slow), now);
     }
     assert_eq!(slow.handed.lock().unwrap().len(), 1);
 }
 
 #[test]
-fn a_busy_provider_is_asked_again_and_the_day_has_a_limit() {
+fn a_busy_provider_is_asked_again_and_no_day_has_a_limit() {
     let place = place();
     let (seat, desk, slow) = (
         &place.1,
@@ -169,21 +169,19 @@ fn a_busy_provider_is_asked_again_and_the_day_has_a_limit() {
         after_ms: Some(500),
     });
     slow.submits.lock().unwrap().extend([busy, ticket("t1")]);
-    assert_eq!(go(&research(seat, &slow, 2), 1_000), Some(1_500));
-    assert_eq!(go(&research(seat, &slow, 2), 1_400), Some(1_500));
-    go(&research(seat, &slow, 2), 1_500);
+    assert_eq!(go(&research(seat, &slow), 1_000), Some(1_500));
+    assert_eq!(go(&research(seat, &slow), 1_400), Some(1_500));
+    go(&research(seat, &slow), 1_500);
     assert_eq!(slow.handed.lock().unwrap().len(), 2);
-    // Two hand-ins are all that this day has.
-    open_question(seat, &desk, "crane");
-    slow.looks
-        .lock()
-        .unwrap()
-        .extend([Ok(Progress::Queued), Ok(Progress::Queued)]);
-    go(&research(seat, &slow, 2), 2_000);
-    assert_eq!(slow.handed.lock().unwrap().len(), 2);
-    slow.submits.lock().unwrap().push_back(ticket("t2"));
-    go(&research(seat, &slow, 2), 2_000 + DAY);
-    assert_eq!(slow.handed.lock().unwrap().len(), 3);
+    // Many more on the same day are all handed in.
+    let ids: Vec<_> = (0..20).map(|n| format!("crane{n}")).collect();
+    for id in &ids {
+        open_question(seat, &desk, id);
+        slow.submits.lock().unwrap().push_back(ticket(id));
+    }
+    slow.looks.lock().unwrap().push_back(Ok(Progress::Queued));
+    go(&research(seat, &slow), 2_000);
+    assert_eq!(slow.handed.lock().unwrap().len(), 22);
 }
 
 #[test]
@@ -197,10 +195,10 @@ fn forgetting_an_original_forgets_it_at_the_provider_too() {
     work(seat, &board(seat, &desk), &|_| panic!());
     open_question(seat, &desk, "ferry");
     slow.submits.lock().unwrap().push_back(ticket("t1"));
-    go(&research(seat, &slow, 2), 1_000);
+    go(&research(seat, &slow), 1_000);
     place.withdraw("external/ferry");
     // It is not even looked at.
-    assert_eq!(go(&research(seat, &slow, 2), 2_000), None);
+    assert_eq!(go(&research(seat, &slow), 2_000), None);
     assert_eq!(*slow.forgotten.lock().unwrap(), ["t1"]);
     let rows = block(psys_outlets::commit::RecordReader::read(
         seat,
@@ -227,7 +225,7 @@ fn a_provider_that_asks_for_time_gets_it_however_often_the_board_looks() {
     work(seat, &board(seat, &desk), &|_| panic!());
     open_question(seat, &desk, "ferry");
     slow.submits.lock().unwrap().push_back(ticket("t1"));
-    let research = research(seat, &slow, 2);
+    let research = research(seat, &slow);
     let start = 1_000;
     go(&research, start);
     let busy = Err(DelayedError::Later {
@@ -260,7 +258,7 @@ fn the_provider_keeps_an_answer_until_its_record_stands() {
     work(seat, &board(seat, &desk), &|_| panic!());
     open_question(seat, &desk, "ferry");
     slow.submits.lock().unwrap().push_back(ticket("t1"));
-    go(&research(seat, &slow, 2), 1_000);
+    go(&research(seat, &slow), 1_000);
     // Another process claimed the record of the answer and was cut off there.
     let from = block(reader(seat).sources("ferry")).unwrap();
     let step = Step {
@@ -279,9 +277,9 @@ fn the_provider_keeps_an_answer_until_its_record_stands() {
         })
     };
     slow.looks.lock().unwrap().extend([done(), done()]);
-    let again = go(&research(seat, &slow, 2), 3_000).unwrap();
+    let again = go(&research(seat, &slow), 3_000).unwrap();
     assert!(slow.forgotten.lock().unwrap().is_empty());
-    assert_eq!(go(&research(seat, &slow, 2), again), None);
+    assert_eq!(go(&research(seat, &slow), again), None);
     assert_eq!(*slow.forgotten.lock().unwrap(), ["t1"]);
     let pinned = block(reader(seat).pinned()).unwrap();
     assert_eq!(pinned[0].answer.as_ref().unwrap().1, "Deep enough.");

@@ -13,8 +13,8 @@ use psys_harness::{
     Why,
 };
 use psys_outlets::commit::{Claimed, Commit, Committed, Proposal, Step as Seat, StepKey};
-use psys_runtime::MAX_CHILD_NAME;
-use psys_types::{At, Block, Door, Entry, How, Item, Json, Owner};
+use psys_runtime::{MAX_CHILD_NAME, WorkerSpec};
+use psys_types::{At, Block, Door, Entry, How, Item, Json, Owner, SessionKey};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -34,6 +34,7 @@ const GONE: &str = "No goal is open in this project any more.";
 const HELP: &str = "Start one with /goal open NAME CARD... for cards of the design map.";
 
 type Read = dyn Fn() -> Result<Vec<Item>, String> + Send + Sync;
+type Worker = dyn Fn(&SessionKey) -> Result<Option<Vec<Item>>, String> + Send + Sync;
 type Methods = dyn Fn(&str) -> Result<Vec<Step>, String> + Send + Sync;
 type Pages = dyn Fn(&str) -> Result<Page, String> + Send + Sync;
 
@@ -48,6 +49,9 @@ pub(crate) struct Desk {
     pub pages: Box<Pages>,
     /// This conversation's journal, for the runs that prove something.
     pub journal: Box<Read>,
+    /// The journal of a child of this conversation. `None` for one that worked in
+    /// a disposable copy, because what ran there shows nothing about the project.
+    pub worker: Box<Worker>,
     pub now: fn() -> At,
 }
 
@@ -107,6 +111,102 @@ pub(crate) fn acted(note: &str) -> bool {
     note.starts_with("The person ")
 }
 
+/// The step that the name of a child stands for, and its goal if the name has one.
+fn meant(name: &str) -> (Option<&str>, &str) {
+    match name.split_once(':') {
+        Some((goal, step)) => (Some(goal), step),
+        None => (None, name),
+    }
+}
+
+/// How the newest run of a command ended, and when. A run that nobody saw end
+/// shows nothing, and takes back what an earlier one showed.
+struct Run {
+    at: At,
+    shown: Option<(bool, String)>,
+}
+
+/// The newest run of exactly this command in the part of a journal from `since`
+/// up to `until`.
+fn newest(items: &[Item], command: &str, since: At, until: Option<At>) -> Option<Run> {
+    let runs = |args: &str| {
+        let args = serde_json::from_str::<serde_json::Value>(args).unwrap_or_default();
+        args["command"].as_str().map(str::trim) == Some(command)
+    };
+    let mut calls = BTreeSet::new();
+    let mut found = None;
+    let within = |item: &&Item| item.at >= since && until.is_none_or(|until| item.at < until);
+    for item in items.iter().filter(within) {
+        match &item.event {
+            Entry::Answer { answer, .. } => {
+                for block in &answer.blocks {
+                    let Block::Call { id, tool, args, .. } = block else {
+                        continue;
+                    };
+                    // A provider may use the ID of an earlier call again.
+                    if tool == "shell" && runs(&args.0) {
+                        calls.insert(id);
+                    } else {
+                        calls.remove(id);
+                    }
+                }
+            }
+            Entry::ToolResult { id, how, .. } if calls.remove(id) => {
+                let shown = match how {
+                    How::Done => Some((true, id.clone())),
+                    How::Failed => Some((false, id.clone())),
+                    // Nobody knows what the last run would have shown.
+                    How::Cut | How::Unknown => None,
+                    How::Blocked => continue,
+                };
+                found = Some(Run { at: item.at, shown });
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// One stretch of work of a child, by the call that started or continued it.
+struct Stretch<'a> {
+    child: &'a SessionKey,
+    spec: Option<WorkerSpec>,
+    from: At,
+    /// When the same child went on with something else.
+    until: Option<At>,
+}
+
+/// Every stretch that the children of this conversation worked.
+fn stretches(items: &[Item]) -> Vec<Stretch<'_>> {
+    let mut calls = BTreeMap::new();
+    let mut all: Vec<Stretch<'_>> = Vec::new();
+    for item in items {
+        match &item.event {
+            Entry::Answer { answer, .. } => {
+                calls.extend(answer.blocks.iter().filter_map(|block| match block {
+                    Block::Call { id, tool, args, .. } => Some((id, (tool, args))),
+                    _ => None,
+                }));
+            }
+            Entry::ChildStarted(start) => {
+                if let Some(last) = all.iter_mut().rfind(|one| *one.child == start.child) {
+                    last.until = Some(item.at);
+                }
+                let call = calls.get(&start.call_id);
+                let call = call.filter(|(tool, _)| *tool == "delegate");
+                all.push(Stretch {
+                    child: &start.child,
+                    spec: call.and_then(|(_, args)| WorkerSpec::parse(&args.0)),
+                    from: item.at,
+                    until: None,
+                });
+            }
+            _ => {}
+        }
+    }
+    all
+}
+
 impl Goals {
     pub fn new(desk: Desk) -> Self {
         Self {
@@ -130,10 +230,7 @@ impl Goals {
         };
         // Another conversation may have gone on since. Work that is no step of a
         // goal must not fail because the goals cannot be read.
-        let (goal, step) = match name.split_once(':') {
-            Some((goal, step)) => (Some(goal), step),
-            None => (None, name),
-        };
+        let (goal, step) = meant(name);
         let fits = |open: &BTreeMap<String, Ledger>| -> Vec<(String, Running)> {
             let open = open
                 .iter()
@@ -306,9 +403,10 @@ impl Goals {
         let ledger = open.get(&name).ok_or("The goal is no longer open.")?;
         let text = board(&name, ledger.ledger(), desk.map()?.as_ref());
         let note = format!(
-            "The person {said}\n\nTo prove a line of {name}, run its command yourself with `shell`, \
+            "The person {said}\n\nTo prove a line of {name}, run its command with `shell`, \
              then tell them that exact command or the file. A child you delegate to under the \
-             name `{name}:STEP` of a running step gets that step alone.\n\n{}",
+             name `{name}:STEP` of a running step gets that step alone, and a command that it \
+             runs counts as well.\n\n{}",
             self.told(desk)
         );
         Ok((text, Some(note)))
@@ -588,7 +686,7 @@ impl Desk {
             .ok_or("There is no such step.")?;
         let since = book.started(step).unwrap_or(At(0));
         let run = (shown.run.as_deref())
-            .map(|command| self.looked_up(command, since))
+            .map(|command| self.looked_up(command, (name, step), since))
             .transpose()?;
         let (reports, missing) = self.reports(of, shown, run.as_ref())?;
         if !missing.is_empty() {
@@ -630,11 +728,11 @@ impl Desk {
             let (found, how) = match line.proof {
                 Proof::Test => (
                     run.map(|(passed, run)| line.tested(*passed, run)),
-                    "--run COMMAND, after the command ran here",
+                    "--run COMMAND, after it ran here or in a child of this step",
                 ),
                 Proof::Check => (
                     run.map(|(passed, run)| line.found(verdict(*passed), run)),
-                    "--run COMMAND, after the command ran here",
+                    "--run COMMAND, after it ran here or in a child of this step",
                 ),
                 Proof::File => {
                     let bytes = plain.next().map(|path| self.file(&self.place(path)));
@@ -663,48 +761,56 @@ impl Desk {
         Ok((reports, missing))
     }
 
-    /// The newest finished run of exactly this command since the step started.
-    fn looked_up(&self, command: &str, since: At) -> Result<(bool, String), String> {
+    /// The newest finished run of exactly this command since the step started,
+    /// by this conversation or by a child that it gave the step. Only what a
+    /// journal recorded of the command counts, never what a child says about it.
+    fn looked_up(
+        &self,
+        command: &str,
+        (goal, step): (&str, &str),
+        since: At,
+    ) -> Result<(bool, String), String> {
+        let command = command.trim();
         let items = (self.journal)()?;
-        let runs = |args: &str| {
-            let args = serde_json::from_str::<serde_json::Value>(args).unwrap_or_default();
-            args["command"].as_str().map(str::trim) == Some(command.trim())
+        let mut last = newest(&items, command, since, None).map(|run| (run, String::new()));
+        let mut copied = false;
+        // A name that fits several running goals starts no child, so the step
+        // alone is enough.
+        let named = |spec: &WorkerSpec| {
+            let (of, name) = meant(&spec.name);
+            name == step && of.is_none_or(|of| of == goal)
         };
-        let mut calls = BTreeSet::new();
-        let mut found = None;
-        for item in items.iter().filter(|item| item.at >= since) {
-            match &item.event {
-                Entry::Answer { answer, .. } => {
-                    for block in &answer.blocks {
-                        let Block::Call { id, tool, args, .. } = block else {
-                            continue;
-                        };
-                        // A provider may use the ID of an earlier call again.
-                        if tool == "shell" && runs(&args.0) {
-                            calls.insert(id);
-                        } else {
-                            calls.remove(id);
-                        }
-                    }
-                }
-                Entry::ToolResult { id, how, .. } if calls.remove(id) => match how {
-                    How::Done => found = Some((true, id.clone())),
-                    How::Failed => found = Some((false, id.clone())),
-                    // Nobody knows what the last run would have shown.
-                    How::Cut | How::Unknown => found = None,
-                    How::Blocked => {}
-                },
-                _ => {}
+        for stretch in stretches(&items) {
+            let Some(spec) = stretch.spec.filter(named).filter(|_| stretch.from >= since) else {
+                continue;
+            };
+            let Some(own) = (self.worker)(stretch.child)? else {
+                copied = true;
+                continue;
+            };
+            let Some(run) = newest(&own, command, stretch.from, stretch.until) else {
+                continue;
+            };
+            if last.as_ref().is_none_or(|(last, _)| last.at <= run.at) {
+                let folder = spec.folder.filter(|folder| folder != ".");
+                let folder = folder.map(|folder| format!(" in {folder}"));
+                let by = format!(", by the child {}{}", spec.name, folder.unwrap_or_default());
+                last = Some((run, by));
             }
         }
-        let (passed, id) = found.ok_or_else(|| {
+        let shown = last.and_then(|(run, by)| run.shown.map(|(passed, id)| (passed, id, by)));
+        let (passed, id, by) = shown.ok_or_else(|| {
+            let copied = match copied {
+                true => " A run in a disposable copy does not count.",
+                false => "",
+            };
             format!(
-                "No run of `{}` finished in this conversation since the step started. Nothing was \
-                 recorded. Ask the agent to run it, then repeat the command.",
-                command.trim()
+                "No run of `{command}` finished in this conversation or in a child of {step} since \
+                 the step started.{copied} Nothing was recorded. Ask the agent to run it, then \
+                 repeat the command."
             )
         })?;
-        Ok((passed, format!("{} ({id})", command.trim())))
+        Ok((passed, format!("{command} ({id}{by})")))
     }
 
     fn file(&self, path: &str) -> Result<Vec<u8>, String> {

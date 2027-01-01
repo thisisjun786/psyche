@@ -181,13 +181,13 @@ fn a_place_that_joins_later_brings_no_news_by_joining() {
 }
 
 #[test]
-fn a_day_has_a_limit_of_questions_and_what_is_left_waits() {
+fn each_step_rings_for_whoever_reads_the_board() {
     let place = place();
     let seat = &place.1;
     let desk = Arc::new(Desk::default());
     let rang = Arc::new(Mutex::new(0));
     let bell = rang.clone();
-    let board = board(seat, &desk).with_per_day(2);
+    let board = board(seat, &desk);
     let board = board.on_landed(move || *bell.lock().unwrap() += 1);
     work(seat, &board, &|_| panic!());
     for id in ["a", "b", "c"] {
@@ -195,15 +195,9 @@ fn a_day_has_a_limit_of_questions_and_what_is_left_waits() {
     }
     let before = *rang.lock().unwrap();
     let asked = work(seat, &board, &|_| grasped(json!([])));
-    assert_eq!(asked.len(), 2);
-    // Three were gathered and two were read, and each told the reader of the board.
-    assert_eq!(*rang.lock().unwrap() - before, 5);
-    let pinned = block(reader(seat).pinned()).unwrap();
-    assert_eq!(pinned.iter().filter(|one| one.grasp.is_none()).count(), 1);
-    let soon = block(board.next(&owner(), At(DAY))).unwrap();
-    assert!(soon.is_none(), "still the same day");
-    let next = block(board.next(&owner(), At(10 + DAY))).unwrap();
-    assert!(matches!(next, Some(Todo::Ask(..))));
+    // Three were gathered and three were read.
+    assert_eq!(asked.len(), 3);
+    assert_eq!(*rang.lock().unwrap() - before, 6);
 }
 
 #[test]

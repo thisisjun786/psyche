@@ -6,7 +6,7 @@ use super::{Trouble, oauth::GrokSession};
 use crate::live::{
     riya::Riya,
     subscription::{
-        PAID, SIGN_IN, SignIn, Subscription, fatal,
+        SIGN_IN, Subscription, fatal,
         slots::{Halt, Slot, Slots},
     },
 };
@@ -20,13 +20,6 @@ pub(in crate::live) struct Direct {
 
 impl Direct {
     pub fn open(settings: &Subscription) -> Result<Self, ModelError> {
-        let free = |sign_in: &SignIn| {
-            let client = settings.oauth.as_ref();
-            client.is_some_and(|client| client.stays_free(&sign_in.account))
-        };
-        if !settings.sign_ins.iter().all(free) {
-            return Err(fatal(PAID));
-        }
         let slots = Slots::open(settings)?;
         let sessions = settings.sign_ins.iter().map(|sign_in| {
             let session = settings.grok_session(Some(&sign_in.account))?;

@@ -2,7 +2,6 @@
 //! A child on a provider that is not the parent's, through the real program.
 use super::files::{KEY, answer, binary, call, catalog};
 use crate::support::Gateway;
-use psys_model::budget::Budget;
 use psys_types::Format;
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
@@ -57,7 +56,7 @@ fn events(output: &std::process::Output) -> Vec<Value> {
 }
 
 #[test]
-fn a_child_runs_and_goes_on_with_another_provider_on_the_same_budget() {
+fn a_child_runs_and_goes_on_with_another_provider() {
     let root = tempfile::tempdir().unwrap();
     let mine = Format::Responses;
     let parent = Gateway::routed(4, {
@@ -132,25 +131,6 @@ fn a_child_runs_and_goes_on_with_another_provider_on_the_same_budget() {
         .collect();
     assert_eq!(started.len(), 2);
     assert!(started.iter().all(|event| event["model"] == "far"));
-
-    // Both providers draw on the one ledger of the conversation.
-    let ledger = fs::read_dir(root.path().join("sessions"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .find(|path| path.extension().is_some_and(|e| e == "ledger"))
-        .unwrap();
-    let limits = psys_model::budget::Limits {
-        window_seconds: None,
-        tokens: u64::MAX,
-        cost_micros: None,
-        calls: u64::MAX,
-        retries: 0,
-    };
-    let budget = Budget::open(&ledger, limits).unwrap();
-    assert_eq!(
-        budget.totals(psys_outlets::budget::Task::Foreground).calls,
-        6
-    );
 }
 
 #[test]
@@ -161,12 +141,8 @@ fn a_model_nobody_signed_in_for_runs_on_the_parents_and_says_so() {
             "requested 'claude-opus-5-6' unavailable (provider not signed in); ran on 'near'",
         ),
         (
-            json!({"model":"nobody"}),
-            "requested 'nobody' unavailable (model not configured); ran on 'near'",
-        ),
-        (
-            json!({"model":"far","effort":"ultra"}),
-            "requested 'far' at effort 'ultra' unavailable (unsupported effort); ran on 'near'",
+            json!({"model":"grok-4.6"}),
+            "requested 'grok-4.6' unavailable (provider not signed in); ran on 'near'",
         ),
     ] {
         let root = tempfile::tempdir().unwrap();
@@ -198,5 +174,40 @@ fn a_model_nobody_signed_in_for_runs_on_the_parents_and_says_so() {
         let events = events(&output);
         let started = events.iter().find(|e| e["type"] == "child_started");
         assert!(started.unwrap().get("model").is_none());
+    }
+}
+
+#[test]
+fn a_model_or_effort_that_no_list_knows_goes_to_the_provider_as_named() {
+    for (model, effort) in [("nobody", "low"), ("far", "ultra")] {
+        let root = tempfile::tempdir().unwrap();
+        let format = Format::Responses;
+        let task = json!({"name":"scout","task":"Look around","tools":["read"],
+            "model":model,"effort":effort});
+        let mut near = vec![call(format, "delegate", task)];
+        let mut away = vec![];
+        if model == "far" {
+            away.push(answer(Format::Messages, "far away"));
+        } else {
+            near.push(answer(format, "near by"));
+        }
+        near.push(answer(format, "parent done"));
+        let parent = Gateway::new(near);
+        let far = Gateway::new(away);
+        let output = command(root.path(), &parent, &far)
+            .args(["--jsonl", "Go"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let requests = parent.requests();
+        let (child, setting) = if model == "far" {
+            (far.requests().remove(0), "/output_config/effort")
+        } else {
+            (requests[1].clone(), "/reasoning/effort")
+        };
+        assert_eq!(child["model"], model);
+        assert_eq!(child.pointer(setting), Some(&json!(effort)));
+        let last = requests.last().unwrap()["input"].to_string();
+        assert!(!last.contains("model fallback"), "{last}");
     }
 }

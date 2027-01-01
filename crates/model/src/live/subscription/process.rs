@@ -136,7 +136,18 @@ pub(super) struct Process {
 impl Process {
     /// `watch` sees every line as it arrives, even while nobody reads.
     pub fn spawn(
+        command: Command,
+        scratch: TempDir,
+        watch: impl Fn(&str) + Send + 'static,
+    ) -> io::Result<Self> {
+        // Provider diagnostics can name the account. Keep none of them.
+        Self::spawn_noting(command, Stdio::null(), scratch, watch)
+    }
+
+    /// Like [`Self::spawn`], with a place for what the client warns about.
+    pub fn spawn_noting(
         mut command: Command,
+        notes: Stdio,
         scratch: TempDir,
         watch: impl Fn(&str) + Send + 'static,
     ) -> io::Result<Self> {
@@ -149,8 +160,7 @@ impl Process {
             .current_dir(scratch.path())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            // Provider diagnostics can name the account. Keep none of them.
-            .stderr(Stdio::null())
+            .stderr(notes)
             .spawn()?;
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();

@@ -826,6 +826,9 @@ fn a_yes_to_another_question_or_in_another_window_approves_nothing() {
         habits.offer(&[taste()]).await.unwrap();
         *one.talk.answered.lock().unwrap() = Some("Hello!".into());
         assert_eq!(one.say("Sum this").await.len(), 1);
+        // A worker has nobody to ask, so it gets the rule and not the question.
+        assert_eq!(one.engine.rules().await.unwrap().notes().len(), 1);
+        assert!(one.engine.held().await.unwrap().notes().is_empty());
         // The question belongs to this conversation. No other one asks too.
         let two = Agent::open(&desk, "two", &Script::away(), settings("ada", None)).await;
         *two.talk.answered.lock().unwrap() = Some("Hello!".into());
@@ -849,6 +852,8 @@ fn a_yes_to_another_question_or_in_another_window_approves_nothing() {
         one.say("Yes").await;
         let rules = habits.list().await.unwrap().rules;
         assert!(rules[0].applies);
+        let held = one.engine.held().await.unwrap();
+        assert!(held.notes()[0].text.contains("I like tables with units"));
         // Withdrawing the rule also keeps the taste behind it out of recall.
         assert!(!habits.withdrew(&line("old/1")));
         habits

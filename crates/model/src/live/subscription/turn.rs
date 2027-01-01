@@ -60,6 +60,8 @@ pub(super) enum Thinking {
     Unset,
     Off,
     Budget(u64),
+    /// An object that no client has an option for.
+    Other,
 }
 
 pub(super) struct Turn<'a> {
@@ -142,6 +144,16 @@ impl<'a> Message<'a> {
 }
 
 impl<'a> Turn<'a> {
+    /// The thinking setting for a client whose only option is one level. The
+    /// client judges the word. The error is a setting that is no level at all.
+    pub fn level(&self) -> Result<Option<&str>, ()> {
+        match (&self.thinking, self.effort.as_deref()) {
+            (Thinking::Unset, effort) => Ok(effort),
+            (Thinking::Off, None) => Ok(Some("none")),
+            _ => Err(()),
+        }
+    }
+
     pub fn read(plain: &'a [u8], format: Format) -> Result<Self, ModelError> {
         match format {
             Format::Messages => Self::parse(plain),
@@ -162,10 +174,11 @@ impl<'a> Turn<'a> {
             .collect();
         let thinking = match &body.thinking {
             Some(object) if object["type"] == "disabled" => Thinking::Off,
-            Some(object) => match object["budget_tokens"].as_u64() {
-                Some(tokens) => Thinking::Budget(tokens),
-                None => Thinking::Unset,
-            },
+            // The provider decides, as it does without the setting.
+            Some(object) if object["type"] == "adaptive" => Thinking::Unset,
+            Some(object) => object["budget_tokens"]
+                .as_u64()
+                .map_or(Thinking::Other, Thinking::Budget),
             None => Thinking::Unset,
         };
         let schema = &body.output_config["format"]["schema"];

@@ -579,9 +579,7 @@ mod tests {
         let plan = env
             .plan(Format::Responses, "shared", "", None, opening.max_output)
             .unwrap();
-        let tiers = tiers::Tiers::open(dir.path(), &key("talk"), plan, "a")
-            .ok()
-            .unwrap();
+        let tiers = tiers::Tiers::open(dir.path(), plan, "a").ok().unwrap();
         let mut switch = Switch::new(
             (env.clone(), env),
             Arc::new(tiers),

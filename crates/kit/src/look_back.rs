@@ -17,6 +17,7 @@ use psys_outlets::{
     media::{Absent, describe, placeholder},
     replay,
 };
+use psys_runtime::ChildHands;
 use psys_session_journal::{
     Begun, Entries, Sessions, SummaryTrace,
     tools::{Effect, Gone, Identity, Pending, Reopened, Tools},
@@ -104,6 +105,12 @@ pub fn wrap(tools: Arc<dyn Tools>, sessions: Sessions, key: SessionKey) -> Arc<d
         let result = answer(entries, &key, asked).unwrap_or_else(ActResult::Failed);
         attached(result, |file| sessions.holds(&key, file))
     })
+}
+
+/// Serve [`LOOK_BACK`] to each child as well, for its own journal alone.
+#[must_use]
+pub fn children(bind: Arc<ChildHands>, sessions: Sessions) -> Arc<ChildHands> {
+    Arc::new(move |key, grant| Ok(wrap(bind(key, grant)?, sessions.clone(), key.clone())))
 }
 
 /// Serve [`LOOK_BACK`] in a product without any other tools.

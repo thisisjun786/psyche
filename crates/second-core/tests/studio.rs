@@ -213,7 +213,10 @@ async fn a_weekly_scenario_keeps_its_agreement_and_stops_at_the_next_slot_once_o
         cards: Vec::new(),
     };
     core.turn_on(weekly("clients", "me@desk.example")).await;
-    core.turn_on(weekly("suppliers", "us@desk.example")).await;
+    // One with a limit and one without any run alike.
+    let mut suppliers = weekly("suppliers", "us@desk.example");
+    suppliers.limits = Limits::default();
+    core.turn_on(suppliers).await;
     // Trying and turning on sent nothing.
     assert!(core.arrived().is_empty());
 

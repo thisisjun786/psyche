@@ -13,7 +13,7 @@ pub use wire::DecisionProtocol;
 pub(crate) use wire::same_model;
 
 use crate::{
-    lanes::{Attempt, address, key_header, refused_unbilled, same_record, secret},
+    lanes::{Attempt, address, key_header, refused_unbilled, secret},
     live::{Clock, http_client},
     stencil,
 };
@@ -21,8 +21,7 @@ use psys_outlets::{
     At, BoxFuture, Cancel, Owner,
     budget::{Allowance, Task},
     capability::{
-        Capability, InvalidRoute, Lane, Output, Record, RouteKey, RouteKind, Subject, Trial,
-        Trouble, public_name,
+        InvalidRoute, Lane, Output, RouteKey, RouteKind, Subject, Trial, Trouble, public_name,
     },
     judgment::*,
     receipt::{Outcome, Receipts},
@@ -73,7 +72,6 @@ pub struct JudgmentGateway {
     /// Whether Stencil Cloud serves this route.
     stencil: bool,
     budget: Option<Arc<dyn Allowance>>,
-    record: Option<Arc<Record>>,
     ledger: Option<Ledger>,
     failures: Arc<AtomicU8>,
 }
@@ -156,7 +154,6 @@ impl JudgmentGateway {
             pictures: &PICTURES,
             stencil: false,
             budget: None,
-            record: None,
             ledger: None,
             failures: Arc::default(),
         })
@@ -166,14 +163,6 @@ impl JudgmentGateway {
     #[must_use]
     pub const fn waiting(mut self, wait: Duration) -> Self {
         self.wait = wait;
-        self
-    }
-
-    /// Send only what this record verifies for this exact route. Anything else
-    /// is unsupported and stays here.
-    #[must_use]
-    pub fn verified(mut self, record: Arc<Record>) -> Self {
-        self.record = Some(record);
         self
     }
 
@@ -193,7 +182,6 @@ impl JudgmentGateway {
     /// [`FailoverJudge`] and leave the runner's unset.
     #[must_use]
     pub fn metered(mut self, budget: Arc<dyn Allowance>) -> Self {
-        budget.reserve_judgments();
         self.budget = Some(budget);
         self
     }
@@ -228,19 +216,6 @@ impl JudgmentGateway {
         self.stencil = true;
         self.pictures = pictures;
         self
-    }
-
-    fn permits(&self, questions: &[JudgmentQuestion]) -> bool {
-        let Some(record) = &self.record else {
-            return true;
-        };
-        let options: Vec<_> = questions
-            .iter()
-            .map(|question| Capability::of(&question.primitive))
-            .collect();
-        self.route_key()
-            .is_ok_and(|here| same_record(record, &here))
-            && record.allow(&options).is_ok()
     }
 
     /// No judgment settings means no provider. A partial route is an error.
@@ -425,7 +400,7 @@ impl JudgmentGateway {
         let boxes = questions
             .iter()
             .any(|q| matches!(q.primitive, Primitive::Box { .. }));
-        if boxes && !self.vision || !self.permits(questions) {
+        if boxes && !self.vision {
             return failed(ProviderError::Unsupported);
         }
         let deadline = Duration::from_millis(questions[0].scope.deadline.0);
@@ -583,7 +558,6 @@ impl Subject for JudgmentGateway {
             let owner = Owner::new("probe", "probe", "probe").ok_or(Trouble::Refused)?;
             // A trial says nothing about the health of ordinary sends.
             let subject = Self {
-                record: None,
                 failures: Arc::default(),
                 wait: self.wait.max(TRIAL_WAIT),
                 ..self.clone()

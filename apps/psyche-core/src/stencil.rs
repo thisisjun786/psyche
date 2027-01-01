@@ -134,8 +134,11 @@ impl Pass {
         &self,
         usual: Arc<dyn JudgmentProvider>,
         budget: Arc<dyn Allowance>,
+        receipts: Receipts,
     ) -> Option<Arc<FailoverJudge>> {
         let judge = self.judgment.then(|| self.cloud.judge(usual))?.ok()?;
+        let clock = Arc::new(crate::live::Wall);
+        let judge = judge.reporting(ACCOUNT, clock, receipts);
         Some(Arc::new(judge.metered(budget)))
     }
 

@@ -23,6 +23,20 @@ pub(crate) struct Model {
     pub file: &'static str,
 }
 
+impl Model {
+    /// Whether it knows the script of the query and of every document.
+    pub fn reads(&self, query: &str, documents: &[String]) -> bool {
+        !self.english || !foreign(query) && !documents.iter().any(|text| foreign(text))
+    }
+}
+
+/// Whether a text has a letter that English and its names do not use, such as
+/// one of Hangul. Accents, signs and emoji are fine.
+fn foreign(text: &str) -> bool {
+    let latin = |c| matches!(c, '\0'..='\u{24f}' | '\u{1e00}'..='\u{1eff}');
+    text.chars().any(|c| c.is_alphabetic() && !latin(c))
+}
+
 const ONNX: &str = "onnx/model.onnx";
 const BERT: &str = "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66";
 const MINI: &str = "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037";
@@ -87,4 +101,31 @@ const MODELS: &[Model] = &[
 
 pub(crate) fn lookup(id: &str) -> Result<&'static Model, Error> {
     MODELS.iter().find(|m| m.id == id).ok_or(Error::Model)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_letters_of_another_script_are_foreign() {
+        for text in ["Where is Zoë's café? 🍊 5 µm, 100 €", ""] {
+            assert!(!foreign(text), "{text}");
+        }
+        for text in ["고양이", "the 고양이 sleeps", "ねこ", "кот", "猫"] {
+            assert!(foreign(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_english_judge_reads_no_korean_question_or_document() {
+        let judge = lookup(crate::DEFAULT_JUDGE).unwrap();
+        let english = ["The spare keys are in the drawer.".to_owned()];
+        let mixed = [english[0].clone(), "열쇠는 서랍에 있다.".into()];
+        assert!(judge.reads("Where are the keys?", &english));
+        assert!(!judge.reads("열쇠는 어디에 있어?", &english));
+        assert!(!judge.reads("Where are the keys?", &mixed));
+        let every = lookup("hindsight-ai/hs-rerank-1").unwrap();
+        assert!(every.reads("열쇠는 어디에 있어?", &mixed));
+    }
 }

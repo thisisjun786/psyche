@@ -94,6 +94,13 @@ fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Gateway {
+    fn complete(&self, id: i64) {
+        if let Err(error) = self.state().complete(id) {
+            self.bot
+                .log(&format!("cannot finish Telegram update {id}: {error}"));
+        }
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         lock(&self.state)
     }
@@ -322,6 +329,8 @@ async fn poll(gateway: &Gateway, allowed: &BTreeSet<i64>, chats: &Mutex<Chats>) 
         return Failure::new(Exit::Failed, "Telegram sent an unreadable answer");
     };
     gateway.state().serve(me.id);
+    let waiting = gateway.state().waiting();
+    dispatch(gateway, chats, allowed, &me, waiting);
     gateway.ready.notify_one();
     let menu: Vec<Value> = route::MENU
         .iter()
@@ -340,7 +349,7 @@ async fn poll(gateway: &Gateway, allowed: &BTreeSet<i64>, chats: &Mutex<Chats>) 
     pause.reset();
     loop {
         let offset = gateway.state().offset();
-        let updates = match bot.updates(offset).await {
+        let updates = match bot.update_batch(offset).await {
             Ok(updates) => updates,
             Err(error @ Error::Refused(401 | 404, _)) => return refused(&error),
             Err(error) => {
@@ -357,20 +366,34 @@ async fn poll(gateway: &Gateway, allowed: &BTreeSet<i64>, chats: &Mutex<Chats>) 
             }
         };
         pause.reset();
-        let Some(last) = updates.iter().map(|(number, _)| *number).max() else {
-            continue;
-        };
-        let received = gateway.state().received(last);
-        if let Err(error) = received {
-            // Acting now could repeat the messages after a restart.
-            bot.log(&format!("cannot write telegram/state.json: {error}"));
-            tokio::time::sleep(FLUSH).await;
-            continue;
-        }
-        for (_, update) in updates {
-            if let Some((scope, message)) = update.and_then(|update| admit(update, allowed, &me)) {
-                lock(chats).deliver(scope, message);
+        let received = gateway.state().received(updates);
+        match received {
+            Ok(batch) => dispatch(gateway, chats, allowed, &me, batch),
+            Err(error) => {
+                // Neither dispatch nor acknowledge a batch we could lose.
+                bot.log(&format!("cannot write telegram/state.json: {error}"));
+                tokio::time::sleep(FLUSH).await;
             }
+        }
+    }
+}
+
+/// Recheck the current allowed users on restart, before handing anything to a worker.
+fn dispatch(
+    gateway: &Gateway,
+    chats: &Mutex<Chats>,
+    allowed: &BTreeSet<i64>,
+    me: &User,
+    batch: Vec<(i64, Value)>,
+) {
+    for (id, raw) in batch {
+        let admitted = serde_json::from_value(raw)
+            .ok()
+            .and_then(|update| admit(update, allowed, me));
+        if let Some((scope, message)) = admitted {
+            lock(chats).deliver(scope, Some(id), message);
+        } else {
+            gateway.complete(id);
         }
     }
 }
@@ -417,18 +440,18 @@ fn admit(update: Update, allowed: &BTreeSet<i64>, me: &User) -> Option<(Scope, I
     if message.sticker.is_some() {
         return Some((scope, Inbound::Sticker));
     }
-    (!text.is_empty()).then_some((scope, Inbound::Text(text)))
+    (!text.is_empty()).then_some((scope, Inbound::Text(route::Command::read(&text))))
 }
 
 struct Chats {
     gateway: Arc<Gateway>,
-    open: HashMap<Scope, UnboundedSender<Inbound>>,
+    open: HashMap<Scope, UnboundedSender<(Option<i64>, Inbound)>>,
     workers: JoinSet<()>,
 }
 
 impl Chats {
-    fn deliver(&mut self, scope: Scope, message: Inbound) {
-        let mut message = Some(message);
+    fn deliver(&mut self, scope: Scope, id: Option<i64>, message: Inbound) {
+        let mut message = Some((id, message));
         if let Some(worker) = self.open.get(&scope) {
             message = message.and_then(|message| worker.send(message).err().map(|lost| lost.0));
         }

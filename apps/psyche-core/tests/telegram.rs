@@ -299,7 +299,7 @@ impl Shared {
                     "description": "Too Many Requests", "parameters": {"retry_after": 1}});
                 (429, busy)
             }
-            "sendMessage" => {
+            "sendMessage" | "sendVoice" | "sendDocument" => {
                 ok(json!({"message_id": 1000 + self.next.fetch_add(1, Ordering::SeqCst)}))
             }
             _ => ok(json!(true)),

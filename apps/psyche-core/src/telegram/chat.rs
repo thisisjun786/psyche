@@ -34,6 +34,7 @@ use tokio::{
     time::Instant,
 };
 
+const SILENT: &str = "No speech service is set up on this computer, so answers come as text.";
 const LISTED: usize = 10;
 /// Tool lines and characters in the progress message.
 const STEPS: usize = 6;
@@ -43,7 +44,7 @@ const ACTION: usize = 3000;
 const PREVIEW: usize = 1200;
 
 pub enum Inbound {
-    Text(String),
+    Text(Command),
     File(Sent),
     /// A picture of a kind that only Telegram shows.
     Sticker,
@@ -98,9 +99,12 @@ pub enum Job {
     Refresh,
 }
 
+/// An update waiting for Core has not started. Keep its number until dispatch.
+type Queued = (Option<i64>, Job);
+
 /// The jobs that take the place of the first one, once they are here.
-async fn arrived(jobs: &mut VecDeque<Job>) -> Vec<Job> {
-    match jobs.front_mut() {
+async fn arrived(jobs: &mut VecDeque<Queued>) -> Vec<Job> {
+    match jobs.front_mut().map(|(_, job)| job) {
         Some(Job::Wait { jobs, .. }) => jobs.await.unwrap_or_default(),
         _ => std::future::pending().await,
     }
@@ -125,6 +129,7 @@ impl Job {
 
 /// A job that Core has not answered yet, with the run it was meant for.
 struct Asked {
+    update: Option<i64>,
     id: u64,
     job: Job,
     run: Option<String>,
@@ -195,7 +200,7 @@ pub struct Worker {
     lives: UnboundedSender<(u64, Life)>,
     generation: u64,
     next: u64,
-    jobs: VecDeque<Job>,
+    jobs: VecDeque<Queued>,
     live: Live,
     /// Processes that are still ending, by session.
     ending: Vec<(String, JoinHandle<()>)>,
@@ -209,7 +214,11 @@ pub struct Worker {
 }
 
 /// Serve one conversation until the gateway closes `inbound`.
-pub async fn run(gateway: Arc<Gateway>, scope: Scope, mut inbound: UnboundedReceiver<Inbound>) {
+pub async fn run(
+    gateway: Arc<Gateway>,
+    scope: Scope,
+    mut inbound: UnboundedReceiver<(Option<i64>, Inbound)>,
+) {
     let (out, queue) = unbounded_channel();
     let sender = tokio::spawn(outbox::run(gateway.clone(), scope, queue));
     let (lives, mut events) = unbounded_channel();
@@ -233,7 +242,7 @@ pub async fn run(gateway: Arc<Gateway>, scope: Scope, mut inbound: UnboundedRece
         let idle = worker.used + worker.gateway.idle;
         tokio::select! {
             message = inbound.recv() => match message {
-                Some(message) => worker.hear(message).await,
+                Some((id, message)) => worker.hear(id, message).await,
                 None => break,
             },
             Some((generation, life)) = events.recv() => {
@@ -243,10 +252,12 @@ pub async fn run(gateway: Arc<Gateway>, scope: Scope, mut inbound: UnboundedRece
                 }
             }
             jobs = arrived(&mut worker.jobs) => {
-                worker.jobs.pop_front();
+                if let Some((Some(id), _)) = worker.jobs.pop_front() {
+                    worker.gateway.complete(id);
+                }
                 for job in jobs.into_iter().rev() {
                     let job = worker.settled(job);
-                    worker.jobs.push_front(job);
+                    worker.jobs.push_front((None, job));
                 }
                 worker.used = Instant::now();
                 worker.typing();
@@ -411,7 +422,10 @@ impl Worker {
     /// that work.
     fn engaged(&self) -> bool {
         let sent = self.live.sent.iter().map(|sent| &sent.job);
-        self.live.run.is_some() || sent.chain(&self.jobs).any(Job::works)
+        self.live.run.is_some()
+            || sent
+                .chain(self.jobs.iter().map(|(_, job)| job))
+                .any(Job::works)
     }
 
     fn idle(&self) -> bool {
@@ -484,17 +498,23 @@ impl Worker {
 
     /// Send the next job once Core has answered the last one.
     fn pump(&mut self) {
-        if matches!(self.jobs.front(), None | Some(Job::Wait { .. })) {
+        if matches!(
+            self.jobs.front().map(|(_, job)| job),
+            None | Some(Job::Wait { .. })
+        ) {
             return;
         }
         if self.live.core.is_none() {
             self.open();
         }
         while self.live.ready && self.live.sent.is_none() && self.live.stopping.is_none() {
-            let wait = |job: &mut Job| !matches!(job, Job::Wait { .. });
-            let Some(job) = self.jobs.pop_front_if(wait) else {
+            let wait = |(_, job): &mut Queued| !matches!(job, Job::Wait { .. });
+            let Some((update, job)) = self.jobs.pop_front_if(wait) else {
                 return;
             };
+            if !self.start(update) {
+                continue;
+            }
             let id = self.id();
             let run = self.live.run.clone();
             let request = match (&job, &run) {
@@ -550,61 +570,108 @@ impl Worker {
             };
             match request {
                 Ok(request) => {
-                    self.live.sent = Some(Asked { id, job, run });
+                    self.live.sent = Some(Asked {
+                        update,
+                        id,
+                        job,
+                        run,
+                    });
                     self.request(request);
                 }
-                Err("unknown command") => self.note("Unknown command. See /help."),
-                Err(why) => self.note(why),
+                Err(why) => {
+                    self.note(if why == "unknown command" {
+                        "Unknown command. See /help."
+                    } else {
+                        why
+                    });
+                    if let Some(id) = update {
+                        self.gateway.complete(id);
+                    }
+                }
             }
         }
     }
 
-    async fn hear(&mut self, message: Inbound) {
-        // A picture that nobody showed to the bot keeps no session open.
-        if !matches!(&message, Inbound::File(sent) if !sent.addressed) {
-            self.used = Instant::now();
-        }
-        match message {
-            Inbound::File(sent) => self.file(sent),
-            Inbound::Sticker => self.note("Psyche does not read stickers."),
-            Inbound::Hold(jobs) => self.jobs.push_back(Job::Wait { jobs, works: false }),
-            Inbound::Press { id, token, allow } => self.press(id, &token, allow),
-            Inbound::Text(text) => match Command::read(&text) {
-                Command::New => self.new_session(),
-                Command::Stop => self.stop(),
-                Command::Sessions => self.list().await,
-                Command::Resume(chosen) if chosen.is_empty() => self.list().await,
-                Command::Resume(chosen) => self.resume(&chosen).await,
-                Command::Status => self.status(),
-                Command::SetHome => self.set_home(),
-                Command::Help => self.note(help()),
-                Command::Unknown => self.note("Unknown command. See /help."),
-                Command::Voice(wish) => self.voice(wish),
-                Command::Say(text) => self.words(text),
-                Command::Follow(text) => self.queue(Job::Say(text, When::Follow)),
-                Command::Line(line) => self.jobs.push_back(Job::Line(line)),
-            },
+    fn start(&self, update: Option<i64>) -> bool {
+        let Some(id) = update else { return true };
+        match self.gateway.state().start(id) {
+            Ok(started) => started,
+            Err(error) => {
+                self.gateway
+                    .bot
+                    .log(&format!("cannot start Telegram update {id}: {error}"));
+                false
+            }
         }
     }
 
-    fn queue(&mut self, job: Job) {
-        self.jobs.push_back(job);
+    async fn hear(&mut self, update: Option<i64>, message: Inbound) {
+        if !matches!(&message, Inbound::File(sent) if !sent.addressed) {
+            self.used = Instant::now();
+            if update.is_some() {
+                self.post(Out::Contact);
+            }
+        }
+        // A prompt can wait behind a file, a report or another request. Claim
+        // it only when pump can actually hand it to Core.
+        match message {
+            Inbound::Text(Command::Say(text)) => return self.words(update, text),
+            Inbound::Text(Command::Follow(text)) => {
+                return self.queue(update, Job::Say(text, When::Follow));
+            }
+            Inbound::Text(Command::Line(line)) => {
+                return self.jobs.push_back((update, Job::Line(line)));
+            }
+            Inbound::Text(Command::Voice(wish)) => return self.voice(update, wish),
+            _ if !self.start(update) => return,
+            Inbound::File(sent) => return self.file(update, sent),
+            Inbound::Sticker => self.note("Psyche does not read stickers."),
+            Inbound::Hold(jobs) => self
+                .jobs
+                .push_back((None, Job::Wait { jobs, works: false })),
+            Inbound::Press { id, token, allow } => self.press(id, &token, allow),
+            Inbound::Text(Command::New) => self.new_session(),
+            Inbound::Text(Command::Stop) => self.stop(),
+            Inbound::Text(Command::Sessions) => self.list().await,
+            Inbound::Text(Command::Resume(chosen)) if chosen.is_empty() => self.list().await,
+            Inbound::Text(Command::Resume(chosen)) => self.resume(&chosen).await,
+            Inbound::Text(Command::Status) => self.status(),
+            Inbound::Text(Command::SetHome) => self.set_home(),
+            Inbound::Text(Command::Help) => self.note(help()),
+            Inbound::Text(Command::Unknown) => self.note("Unknown command. See /help."),
+        }
+        if let Some(id) = update {
+            self.gateway.complete(id);
+        }
+    }
+
+    fn queue(&mut self, update: Option<i64>, job: Job) {
+        self.jobs.push_back((update, job));
         self.post(Out::Typing(self.live.asks.is_empty()));
     }
 
-    fn words(&mut self, text: String) {
-        self.queue(if self.engaged() {
-            Job::Say(text, When::Interrupt)
-        } else {
-            Job::Fresh(text)
-        });
+    fn words(&mut self, update: Option<i64>, text: String) {
+        self.queue(
+            update,
+            if self.engaged() {
+                Job::Say(text, When::Interrupt)
+            } else {
+                Job::Fresh(text)
+            },
+        );
     }
 
-    fn voice(&mut self, wish: Voice) {
-        const SILENT: &str =
-            "No speech service is set up on this computer, so answers come as text.";
+    fn voice(&mut self, update: Option<i64>, wish: Voice) {
         let speaks = self.gateway.voice.speaks();
         match wish {
+            Voice::Once(text) => {
+                if speaks {
+                    return self.queue(update, Job::Aloud(text));
+                }
+                self.note(SILENT);
+                return self.words(update, text);
+            }
+            _ if !self.start(update) => return,
             Voice::Show => {
                 let aloud = self.gateway.state().aloud(self.scope);
                 let mut text = String::from(match (aloud, speaks) {
@@ -635,15 +702,10 @@ impl Worker {
                     (Ok(()), true) => format!("Saved. {SILENT}"),
                 });
             }
-            Voice::Once(text) => {
-                if speaks {
-                    self.queue(Job::Aloud(text));
-                } else {
-                    self.note(SILENT);
-                    self.words(text);
-                }
-            }
             Voice::Unknown => self.note("Use /voice text, /voice audio or /voice MESSAGE."),
+        }
+        if let Some(id) = update {
+            self.gateway.complete(id);
         }
     }
 
@@ -656,10 +718,15 @@ impl Worker {
     }
 
     /// Load a file beside the conversation. Its message keeps its place.
-    fn file(&mut self, sent: Sent) {
+    fn file(&mut self, update: Option<i64>, sent: Sent) {
         let sent = match (&self.album, sent.album.clone()) {
             (Some((open, more)), Some(album)) if *open == album => match more.send(sent) {
-                Ok(()) => return,
+                Ok(()) => {
+                    if let Some(id) = update {
+                        self.gateway.complete(id);
+                    }
+                    return;
+                }
                 // The album is complete, and this one is late.
                 Err(late) => late.0,
             },
@@ -668,6 +735,9 @@ impl Worker {
         // Only another picture of the same album can still name the bot.
         self.early.retain(|early| early.album == sent.album);
         if !sent.addressed {
+            if let Some(id) = update {
+                self.gateway.complete(id);
+            }
             return self.early.push(sent);
         }
         let (more, rest) = unbounded_channel();
@@ -693,17 +763,20 @@ impl Worker {
             }
             let _ = done.send(jobs);
         });
-        self.queue(Job::Wait { jobs, works: true });
+        self.queue(update, Job::Wait { jobs, works: true });
     }
 
     /// Drop what waits, and say how much. A report that is about to arrive is no
     /// work, and what comes after it still waits for its record.
     fn drop_jobs(&mut self) -> usize {
         let before = self.jobs.len();
-        let report = |job: &Job| matches!(job, Job::Wait { works: false, .. });
-        let reports = self.jobs.iter().filter(|job| report(job)).count();
-        self.jobs.retain(report);
-        before - reports
+        self.jobs.retain(|(update, job)| {
+            if let Some(id) = update {
+                self.gateway.complete(*id);
+            }
+            matches!(job, Job::Wait { works: false, .. })
+        });
+        before - self.jobs.len()
     }
 
     fn new_session(&mut self) {
@@ -804,7 +877,7 @@ impl Worker {
         });
         self.note(format!("Continuing {id}\n{}", row.map_or("", title)));
         // Unfinished work and its questions come back now.
-        self.jobs.push_back(Job::Refresh);
+        self.jobs.push_back((None, Job::Refresh));
     }
 
     fn status(&self) {
@@ -958,16 +1031,20 @@ impl Worker {
             Some(id) => self.live.sent.take_if(|sent| sent.id == id),
             None => None,
         };
+        if let Some(id) = sent.as_ref().and_then(|asked| asked.update) {
+            self.gateway.complete(id);
+        }
         let replied = sent.is_some();
         match event {
             Event::Ready { version, .. } => {
                 if version != 1 {
+                    self.drop_jobs();
                     self.jobs.clear();
                     self.leave(End::Now, "Closed");
                     return self.say("The installed psyche speaks another protocol version.");
                 }
                 self.live.ready = true;
-                self.jobs.push_front(Job::Refresh);
+                self.jobs.push_front((None, Job::Refresh));
             }
             Event::Status {
                 run, model, effort, ..
@@ -1221,7 +1298,7 @@ impl Worker {
             }) = sent
             && meant != self.live.run
         {
-            return self.jobs.push_front(job);
+            return self.jobs.push_front((None, job));
         }
         self.say(format!("Error: {}", visible(cause)));
         if let Some(run) = run {
@@ -1238,7 +1315,9 @@ impl Worker {
         let lost = if opened {
             0
         } else {
-            std::mem::take(&mut self.jobs).len()
+            let lost = self.drop_jobs();
+            self.jobs.clear();
+            lost
         };
         self.live.core = None;
         self.leave(End::Now, "Closed");

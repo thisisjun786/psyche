@@ -266,6 +266,10 @@ pub(crate) fn ready_providers(
 /// This opens no connection and starts no client. Codex comes after ChatGPT,
 /// because both use one sign-in.
 pub(crate) fn discovered(lookup: Lookup) -> Vec<Subscription> {
+    discovered_with(lookup, &antigravity_in_keychain)
+}
+
+fn discovered_with(lookup: Lookup, in_keychain: &dyn Fn() -> bool) -> Vec<Subscription> {
     const ORDER: [Provider; 6] = [
         Provider::Claude,
         Provider::ChatGpt,
@@ -277,20 +281,29 @@ pub(crate) fn discovered(lookup: Lookup) -> Vec<Subscription> {
     let here = |provider| {
         let settings = settings(provider, lookup).ok()?;
         // A Codex sign-in alone does not mean that its client is here.
-        let found = present(&settings, lookup);
+        let found = present_with(&settings, lookup, in_keychain);
         (found && (provider != Provider::Codex || installed(&settings))).then_some(settings)
     };
     ORDER.into_iter().filter_map(here).collect()
 }
 
-/// Whether any account of this provider is signed in, as far as files tell.
+/// Whether any account of this provider is signed in, as far as files and the
+/// names in the macOS login keychain tell.
 fn present(settings: &Subscription, lookup: Lookup) -> bool {
+    present_with(settings, lookup, &antigravity_in_keychain)
+}
+
+fn present_with(settings: &Subscription, lookup: Lookup, in_keychain: &dyn Fn() -> bool) -> bool {
     let mut sign_ins = settings.sign_ins.iter();
     match settings.provider {
         // A person who names an account knows that it is signed in.
         Provider::Antigravity => {
             named(settings.provider, lookup).unwrap_or(false)
                 || sign_ins.any(|one| antigravity_signed_in(one, lookup))
+                // It outlives a client that was removed.
+                || settings.sign_ins.iter().any(|one| one.directory.is_none())
+                    && installed(settings)
+                    && in_keychain()
         }
         Provider::GrokDirect if settings.oauth.is_none() => false,
         _ => sign_ins.any(|one| signed_in(settings, one, lookup) == Some(true)),
@@ -313,7 +326,7 @@ pub(crate) fn installed(settings: &Subscription) -> bool {
 }
 
 /// The client leaves a token file unless a system keyring holds the sign-in.
-/// Only the file's name is read. A keyring cannot be asked without a prompt.
+/// Only the file's name is read.
 fn antigravity_signed_in(sign_in: &SignIn, lookup: Lookup) -> bool {
     let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     let usual = || Some(folder(&lookup(name).ok()??)?.join(".gemini"));
@@ -329,6 +342,15 @@ fn antigravity_signed_in(sign_in: &SignIn, lookup: Lookup) -> bool {
             name.to_string_lossy()
                 .starts_with("antigravity-oauth-token")
         })
+}
+
+/// Whether the client left its sign-in for the usual folder in the macOS login
+/// keychain. Only the names of the item are compared, which needs no prompt.
+/// Version 1.6 added the second account name.
+fn antigravity_in_keychain() -> bool {
+    ["antigravity", "antigravity-unified"]
+        .iter()
+        .any(|account| psys_model::keychain::listed("gemini", account))
 }
 
 /// What stands in the way of a request to this provider, as far as earlier
@@ -1645,6 +1667,41 @@ mod tests {
         assert!(missing(Provider::Antigravity).contains("PSYCHE_ANTIGRAVITY_BIN"));
         let device = ["login", "antigravity", "--device"].map(String::from);
         assert!(login(&device).is_err());
+    }
+
+    #[test]
+    fn an_antigravity_sign_in_without_a_file_is_found_only_with_its_client() {
+        let home = tempfile::tempdir().unwrap();
+        let client = std::env::current_exe().unwrap();
+        let missing = home.path().join("missing");
+        let found = |client: &Path, list: Option<Value>, held: bool| {
+            let lookup = |key: &str| {
+                Ok(match key {
+                    "HOME" | "USERPROFILE" | "PSYCHE_HOME" => home.path().to_str().map(Into::into),
+                    "PSYCHE_ANTIGRAVITY_BIN" => client.to_str().map(Into::into),
+                    SETTING => list.as_ref().map(ToString::to_string),
+                    _ => None,
+                })
+            };
+            discovered_with(&lookup, &|| held)
+                .iter()
+                .any(|one| one.provider == Provider::Antigravity)
+        };
+        assert!(found(&client, None, true));
+        assert!(!found(&client, None, false), "nobody signed in");
+        assert!(!found(&missing, None, true), "no client");
+        assert!(!found(&missing, None, false));
+        // What the client leaves in its folder without a sign-in says nothing.
+        let folder = home.path().join(".gemini/antigravity-cli");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("settings.json"), "{}").unwrap();
+        assert!(!found(&client, None, false));
+        // A list for another provider changes nothing here.
+        let other = json!({"claude":[{"account":"a"}]});
+        assert!(found(&client, Some(other), true));
+        // The file is still enough.
+        std::fs::write(folder.join("antigravity-oauth-token-unified"), "").unwrap();
+        assert!(found(&client, None, false));
     }
 
     #[test]

@@ -99,7 +99,9 @@ Unless you set `PSYCHE_GATEWAY`, Psyche looks for the sign-ins of all the offici
 clients below and for the HTTP gateway in your settings. It reads only local files for
 that and sends nothing. `psyche accounts` and `/accounts` list them, and `/model`
 offers the models of each. The client of Antigravity can keep its sign-in in a system
-keyring. Psyche does not ask the keyring, so name the account in
+keyring. On macOS Psyche looks for the name of that item in the login keychain if the
+client is installed. It never reads the item, so no dialog opens. Other keyrings are not
+asked, and neither is one for an account with its own `config_dir`. Name the account in
 `PSYCHE_SUBSCRIPTIONS` in that case.
 
 Choosing a model of another provider takes effect with the next answer. Messages and

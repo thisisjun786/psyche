@@ -4,6 +4,7 @@
 use crate::cli::{Input, Options};
 use crate::guides::Snapshot;
 use psys_kit::forget::{Files, Part};
+use psys_outlets::media::{self, Attachment};
 use psys_types::Instructions;
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -45,37 +46,77 @@ fn append(message: &mut String, source: impl Read) -> io::Result<()> {
     result.map(|_| ())
 }
 
+/// The words of a first message, and the files that they came with.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct First {
+    pub text: String,
+    pub files: Vec<Attachment>,
+}
+
+/// Enough to tell a document from a text.
+const HEAD: u64 = 64;
+
+/// A file that no text can hold becomes an attachment, and the message keeps a
+/// line in its place. Any other file is included as the text it is.
+fn include(first: &mut First, path: &Path, mut file: File) -> io::Result<()> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let mut bytes = Vec::new();
+    file.by_ref().take(HEAD).read_to_end(&mut bytes)?;
+    if Attachment::read(&name, bytes.as_slice()).is_none() {
+        let result = append(&mut first.text, bytes.as_slice().chain(file));
+        return result.map_err(|cause| match media::promised(&name) {
+            Some(kind) if cause.kind() == io::ErrorKind::InvalidData => io::Error::new(
+                cause.kind(),
+                format!("not a known kind of {} file", kind.label()),
+            ),
+            _ => cause,
+        });
+    }
+    let attached: u64 = first.files.iter().map(|f| f.bytes.len() as u64).sum();
+    let room = media::LIMIT - attached;
+    file.take(room + 1 - bytes.len() as u64)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > room {
+        return Err(invalid("attached files exceed 45 MiB"));
+    }
+    let attachment = Attachment::read(&name, bytes)
+        .ok_or_else(|| invalid("the file changed while it was read"))?;
+    let line = format!("[attached: {}]", attachment.name);
+    first.files.push(attachment);
+    append(&mut first.text, line.as_bytes())
+}
+
 /// `None` means chat started without any input arguments. Preserve the exact
 /// contents of each part, counting the inserted newlines against the limit.
 pub fn first_message(
     parts: &[Input],
     cwd: &Path,
     mut stdin: impl Read,
-) -> io::Result<Option<String>> {
+) -> io::Result<Option<First>> {
     if parts.is_empty() {
         return Ok(None);
     }
-    let mut message = String::new();
+    let mut first = First::default();
     for (index, part) in parts.iter().enumerate() {
         if index != 0 {
-            if message.len() == MAX_BYTES {
+            if first.text.len() == MAX_BYTES {
                 let cause = invalid(TOO_LARGE);
                 return Err(match part {
                     Input::File(path) => file_error(path, cause),
                     _ => cause,
                 });
             }
-            message.push('\n');
+            first.text.push('\n');
         }
         match part {
             Input::File(path) => open_input(cwd, path)
-                .and_then(|file| append(&mut message, file))
+                .and_then(|file| include(&mut first, path, file))
                 .map_err(|cause| file_error(path, cause))?,
-            Input::Stdin => append(&mut message, &mut stdin)?,
-            Input::Text(text) => append(&mut message, text.as_bytes())?,
+            Input::Stdin => append(&mut first.text, &mut stdin)?,
+            Input::Text(text) => append(&mut first.text, text.as_bytes())?,
         }
     }
-    if message.trim().is_empty() {
+    if first.text.trim().is_empty() {
         let cause = invalid("first message cannot be blank");
         for part in parts {
             if let Input::File(path) = part {
@@ -84,7 +125,7 @@ pub fn first_message(
         }
         return Err(cause);
     }
-    Ok(Some(message))
+    Ok(Some(first))
 }
 
 /// Only CLI options can replace or extend the default fixed instructions.
@@ -135,6 +176,50 @@ pub fn opening_notes(initial: &Snapshot) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn first_message(parts: &[Input], cwd: &Path, stdin: impl Read) -> io::Result<Option<String>> {
+        super::first_message(parts, cwd, stdin).map(|first| first.map(|first| first.text))
+    }
+
+    #[test]
+    fn a_document_is_attached_and_leaves_its_line_in_the_text() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("report.pdf"), b"%PDF-1.7\n\xff\x00 end").unwrap();
+        fs::write(dir.path().join("notes.md"), "%PDF notes").unwrap();
+        let parts = [
+            Input::File("report.pdf".into()),
+            Input::File("notes.md".into()),
+            Input::Text("Compare them.".into()),
+        ];
+        let first = super::first_message(&parts, dir.path(), io::empty());
+        let first = first.unwrap().unwrap();
+        assert_eq!(
+            first.text,
+            "[attached: report.pdf]\n%PDF notes\nCompare them."
+        );
+        let [file] = &first.files[..] else {
+            panic!("{first:?}");
+        };
+        assert_eq!(file.mime, "application/pdf");
+        assert_eq!(&*file.bytes, b"%PDF-1.7\n\xff\x00 end");
+    }
+
+    #[test]
+    fn a_file_that_is_too_large_or_not_what_its_name_says_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("large.pdf");
+        fs::write(&path, b"%PDF-1.7").unwrap();
+        let file = File::options().write(true).open(&path).unwrap();
+        file.set_len(media::LIMIT + 1).unwrap();
+        let read = |name: &str| first_message(&[Input::File(name.into())], dir.path(), io::empty());
+        let error = read("large.pdf").unwrap_err().to_string();
+        assert!(error.contains("45 MiB"), "{error}");
+        file.set_len(media::LIMIT).unwrap();
+        assert!(read("large.pdf").is_ok());
+        fs::write(dir.path().join("broken.png"), [0xff, 0, 1]).unwrap();
+        let error = read("broken.png").unwrap_err().to_string();
+        assert!(error.contains("image"), "{error}");
+    }
 
     #[test]
     fn preserves_order_and_whitespace_across_sources() {

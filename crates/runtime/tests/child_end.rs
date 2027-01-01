@@ -147,6 +147,7 @@ async fn seed(path: &Path, wake: bool) -> Session<FileStore> {
             id: MessageId(18),
             delivery: Delivery::Immediate,
             text: "Any news?".into(),
+            files: vec![],
         }));
     }
     session.record_batch(entries).await.unwrap();

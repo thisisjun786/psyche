@@ -1,0 +1,10 @@
+{
+  "ref": "conversation-media-routes",
+  "kind": "Provider documents and source review",
+  "date": "2027-01-01",
+  "finding": "Claude Messages takes pictures and PDF as Base64 blocks and 10 MB for one picture. OpenAI Responses takes input_file, and input_audio only with GPT-6.3 Astra. Google documents pictures and WAV for its Chat Completions endpoint, but PDF only for its own API. deepnoodle-ai/decide PR 102 refuses a new file the model cannot read and turns past ones into text.",
+  "takeaway": "List exact types per route, default to none, and refuse before recording.",
+  "avoid": "Do not infer support on an unconfirmed route or keep a refused file in the conversation.",
+  "question": "Which live routes accept each documented type, and how close are the token estimates?",
+  "limit": "Official documents only. No live provider was called. The Chat Completions shape of a PDF and the limits of the official clients are unconfirmed."
+}

@@ -24,6 +24,7 @@ async fn record(db: &psys_record::Sessions, key: &SessionKey, text: &str) -> Str
                 id: MessageId(1),
                 delivery: Delivery::Immediate,
                 text: text.into(),
+                files: vec![],
             }),
             Entry::Placed(MessageId(1)),
             Entry::Ended {

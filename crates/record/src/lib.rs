@@ -12,6 +12,7 @@ mod erase;
 mod events;
 mod family;
 mod file;
+mod files;
 mod past;
 mod pieces;
 pub mod publication;
@@ -385,6 +386,12 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
 impl<S: Store> Session<S> {
     pub fn key(&self) -> &SessionKey {
         self.writer.key()
+    }
+    /// Where the originals of attached files are. `None` if this store keeps
+    /// no such place.
+    #[must_use]
+    pub fn files(&self) -> Option<std::sync::Arc<dyn psys_outlets::store::Files>> {
+        self.writer.files().cloned()
     }
     pub fn run(&self) -> RunId {
         self.run

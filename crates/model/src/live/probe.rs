@@ -59,8 +59,27 @@ impl Gateway {
             }
         };
         let (model, options) = demands(self.format, bytes);
+        match self.registered(records, &model) {
+            Some(record) => record.allow(&options),
+            None => Err(Refusal {
+                lane: Lane::Text,
+                option: options.into_iter().next().unwrap_or(Capability::Answer),
+                reason: Reason::Unregistered,
+            }),
+        }
+    }
+
+    /// Whether the records prove that this model can do that here.
+    pub(super) fn proves(&self, model: &str, option: &Capability) -> bool {
+        let records = self.verified.as_deref().map_or(&[][..], Vec::as_slice);
+        self.registered(records, model)
+            .is_some_and(|record| record.allow(std::slice::from_ref(option)).is_ok())
+    }
+
+    /// The record of this model on this route.
+    fn registered<'a>(&self, records: &'a [Arc<Record>], model: &str) -> Option<&'a Record> {
         let here = self.place().ok();
-        let record = records.iter().find(|record| {
+        let found = records.iter().find(|record| {
             let route = &record.current.route;
             // An update of the client only warns, so its version is left out.
             let recorded = (route.route_kind, route.api_protocol.as_str());
@@ -70,14 +89,7 @@ impl Gateway {
                     recorded == (*kind, *protocol) && route.provider_or_endpoint == *place
                 })
         });
-        match record {
-            Some(record) => record.allow(&options),
-            None => Err(Refusal {
-                lane: Lane::Text,
-                option: options.into_iter().next().unwrap_or(Capability::Answer),
-                reason: Reason::Unregistered,
-            }),
-        }
+        found.map(|record| &**record)
     }
 
     pub(super) fn admits(&self, wire: &Wire) -> Result<(), ModelError> {
@@ -178,7 +190,7 @@ impl Gateway {
                         }
                     }
                 }
-                Piece::Block(Block::Image { .. } | Block::Result { .. }) => {}
+                Piece::Block(Block::Media { .. } | Block::Result { .. }) => {}
                 Piece::End(Stop::Done | Stop::Calls) => break,
                 Piece::End(Stop::Refused | Stop::CutOff) => return Err(Trouble::Inconclusive),
             }

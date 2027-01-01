@@ -15,8 +15,8 @@ use psys_model::{
         ThinkingData, UsageData,
     },
 };
-use psys_outlets::{budget::Charge, model::Model};
-use psys_types::{Cancel, ModelError, Piece, Wire};
+use psys_outlets::{budget::Charge, media, model::Model};
+use psys_types::{Cancel, FileRef, ModelError, Piece, Wire};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -173,28 +173,46 @@ impl Shape {
     /// Two bytes of a request for each token is more than prompts need in
     /// practice. The provider's own count replaces it at the end.
     fn reserve(&self, plain: &str) -> u64 {
-        let (pictures, encoded) = pictures(plain);
+        let (files, encoded) = files(plain);
         let text = plain.len().saturating_sub(encoded).div_ceil(2);
         let input = u64::try_from(text).unwrap_or(u64::MAX);
-        let input = input.saturating_add(pictures.saturating_mul(PICTURE));
+        let input = input.saturating_add(files);
         input.saturating_add(self.max_tokens.unwrap_or(OUTPUT))
     }
 }
 
-/// How many pictures a request carries, and the bytes that encode them. Their
-/// size says nothing about their tokens.
-fn pictures(plain: &str) -> (u64, usize) {
+/// Tokens to reserve for the files of a request, and the bytes that encode
+/// them. Their size in Base64 says nothing about their tokens.
+fn files(plain: &str) -> (u64, usize) {
+    fn tokens(mime: &str, encoded: usize) -> u64 {
+        if mime.starts_with("image/") {
+            return PICTURE;
+        }
+        media::estimate(&FileRef {
+            sha256: String::new(),
+            size: encoded as u64 / 4 * 3,
+            mime: mime.into(),
+            name: String::new(),
+        })
+    }
+    /// The type of a data URL that holds a file.
+    fn data(text: &str) -> Option<&str> {
+        let (mime, _) = text.strip_prefix("data:")?.split_once(";base64,")?;
+        media::Kind::of(mime).map(|_| mime)
+    }
     fn walk(value: &Value, found: &mut (u64, usize)) {
         match value {
-            Value::String(text) if text.starts_with("data:image/") => {
-                *found = (found.0 + 1, found.1 + text.len());
+            Value::String(text) => {
+                if let Some(mime) = data(text) {
+                    *found = (found.0 + tokens(mime, text.len()), found.1 + text.len());
+                }
             }
             Value::Array(items) => items.iter().for_each(|item| walk(item, found)),
             Value::Object(fields) => {
-                if fields.contains_key("media_type")
+                if let Some(Value::String(mime)) = fields.get("media_type")
                     && let Some(Value::String(data)) = fields.get("data")
                 {
-                    *found = (found.0 + 1, found.1 + data.len());
+                    *found = (found.0 + tokens(mime, data.len()), found.1 + data.len());
                 } else {
                     fields.values().for_each(|field| walk(field, found));
                 }
@@ -721,6 +739,21 @@ async fn converse(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_document_or_recording_reserves_far_less_than_its_bytes() {
+        let data = "A".repeat(4_000_000);
+        let pdf = json!({"type":"base64","media_type":"application/pdf","data":data});
+        for file in [
+            json!({"type":"document","source":pdf}),
+            json!({"type":"input_file","file_data":format!("data:application/pdf;base64,{data}")}),
+            json!({"type":"input_audio","audio_url":format!("data:audio/mpeg;base64,{data}")}),
+        ] {
+            let request = json!({"model":"m","max_tokens":100,"messages":[file]}).to_string();
+            let reserved = Shape::read(&request).unwrap().reserve(&request);
+            assert!((6_000..200_000).contains(&reserved), "{reserved}");
+        }
+    }
 
     #[test]
     fn a_picture_reserves_its_tokens_and_not_its_bytes() {

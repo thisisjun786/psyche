@@ -331,6 +331,12 @@ behind its `requests` feature.
    preserves the previous bytes through the last complete message, including
    that message boundary. An identical retry can pass this check.
 
+`Model::reads` names the file types the route of a model takes.
+[`live/reading.rs`](src/live/reading.rs) lists a pair of route and type only
+when the provider documents it or a test of the client covers it. Every other
+pair counts as unsupported. The host fills in the Base64 of a file right before
+`Model::wire`, so a receipt and a journal hold only its hash.
+
 For a private run, `replay::private_request` builds a request from the run's
 instructions, input and answer schema. It uses lane affinity. The optional
 read-only lookups default to an empty list.

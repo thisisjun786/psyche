@@ -21,6 +21,11 @@ pub(crate) fn is_google(root: &str) -> bool {
     root.strip_suffix("/v1").unwrap_or(root).ends_with(GOOGLE)
 }
 
+/// Gateways speak the same protocol, but take other files.
+fn is_openai(root: &str) -> bool {
+    reqwest::Url::parse(root).is_ok_and(|url| url.host_str() == Some("api.openai.com"))
+}
+
 /// References say where RIYA finds a key. They are never external gateway
 /// credentials themselves.
 pub(crate) fn is_reference(credential: &str) -> bool {
@@ -92,6 +97,10 @@ pub(super) struct Riya {
     pub stencil: bool,
     /// Whether an effort level is the only thinking setting the provider takes.
     pub effort_only: bool,
+    /// Whether this is Google's own endpoint.
+    pub google: bool,
+    /// Whether this is OpenAI's own endpoint.
+    pub openai: bool,
 }
 
 impl Riya {
@@ -110,6 +119,8 @@ impl Riya {
             grok: false,
             stencil: false,
             effort_only: is_google(base),
+            google: is_google(base),
+            openai: is_openai(base),
         }
     }
 }

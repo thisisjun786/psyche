@@ -4,6 +4,7 @@
 use crate::boundary::Workspace;
 use crate::hands::{self, Coding};
 use psys_outlets::BoxFuture;
+use psys_outlets::media::Reads;
 use psys_outlets::model::{
     Affinity, Answering, Block, Diagnostic, Model, ModelError, Receipt, Request, Wire,
 };
@@ -77,6 +78,10 @@ impl<M: Model> Model for ChildGuidance<M> {
             }
         }
         self.gateway.wire_after(&child, prior)
+    }
+
+    fn reads(&self, model: &str) -> Reads {
+        self.gateway.reads(model)
     }
 
     fn diagnostic(&self, error: &ModelError) -> Option<Diagnostic> {

@@ -56,6 +56,7 @@ fn talk(dice: &mut Dice) -> Vec<Item> {
             id,
             text: dice.words(),
             delivery: Delivery::Immediate,
+            files: vec![],
         }));
         events.push(Entry::Placed(id));
         if dice.roll(3) == 0 {
@@ -179,6 +180,7 @@ fn an_answer_names_everything_its_turn_has_read() {
             id: MessageId(id),
             text: words.into(),
             delivery: Delivery::Immediate,
+            files: vec![],
         })
     };
     let items = journal(vec![
@@ -218,7 +220,12 @@ fn meaning_counts_more_than_age() {
         let text = "w".repeat(30);
         let delivery = Delivery::Immediate;
         [
-            Entry::Words(Message { id, text, delivery }),
+            Entry::Words(Message {
+                id,
+                text,
+                delivery,
+                files: vec![],
+            }),
             Entry::Placed(id),
         ]
     });

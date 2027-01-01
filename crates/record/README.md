@@ -80,6 +80,24 @@ the completed run to `Past`.
 The host checks for newly fallen sources before sending. Independent
 conversation and approval decisions survive erasure.
 
+## Files of a conversation
+
+`Session::files()` keeps the files of a message. `put` stores the original as
+`files/<sha256>` beside the owner's journals and returns a `Hold`, which the
+writer commits once the message is recorded. The journal keeps only the hash,
+size, type and name of a file. `load` checks the hash and returns `None` for
+a missing or changed original.
+
+All sessions of an owner share one copy, so a fork needs none of its own. A
+purge clears the files of a withdrawn message with its text in every journal
+first. It then deletes each original that no journal names any more. After a
+crash in between, the next open finishes the work. Nothing is deleted while
+one of the owner's journals cannot be read, because it may name the file.
+
+`Sessions::backup` carries every original that a message still names. A
+restore leaves out the files of messages withdrawn since. A `FileStore` opened
+on its own path has no place for files and refuses them.
+
 ## Erasing withdrawn text
 
 After the seat confirms a withdrawal, the host records the marker and calls

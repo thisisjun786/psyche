@@ -65,6 +65,9 @@ impl Snapshot {
             let notes = match &item.event {
                 Entry::Words(m) if mark(&line) => {
                     copies.remember_message(&m.text);
+                    copies
+                        .files
+                        .extend(m.files.iter().map(|file| file.sha256.clone()));
                     let stated = std::mem::take(&mut copies.codes);
                     codes.entry(line.id).or_default().extend(stated);
                     continue;
@@ -266,7 +269,10 @@ impl Snapshot {
                     edited.insert(line_of(&own(seq, 1).id).to_owned());
                 }
                 match &mut item.event {
-                    Entry::Words(m) if self.losses.contains_key(&seq) => m.text = WITHDRAWN.into(),
+                    Entry::Words(m) if self.losses.contains_key(&seq) => {
+                        m.text = WITHDRAWN.into();
+                        m.files.clear();
+                    }
                     Entry::Words(m) if child => {
                         copies.redact_reply(&mut m.text);
                     }

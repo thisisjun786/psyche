@@ -167,7 +167,10 @@ impl Sessions {
             };
             let depends = |from: &[SourceRef]| from.iter().any(|s| fallen.contains(s));
             match &mut item.event {
-                Entry::Words(m) if lost(0) => m.text.clear(),
+                Entry::Words(m) if lost(0) => {
+                    m.text.clear();
+                    m.files.clear();
+                }
                 Entry::Note(_, n) if lost(0) || depends(&n.from) => n.text.clear(),
                 Entry::ToolResult {
                     text,

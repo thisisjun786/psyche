@@ -121,6 +121,7 @@ impl Home {
                     id,
                     delivery: Delivery::Immediate,
                     text: m.text.into(),
+                    files: vec![],
                 };
                 session
                     .record_batch_at(

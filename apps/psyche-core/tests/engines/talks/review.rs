@@ -178,6 +178,7 @@ async fn a_legacy_fork_keeps_the_dependency_without_creating_a_visit() {
             id: psys_types::MessageId(session.read().len() as u64 + 1),
             delivery: psys_types::Delivery::Immediate,
             text: "Review the orchard".into(),
+            files: vec![],
         }))
         .await
         .unwrap();

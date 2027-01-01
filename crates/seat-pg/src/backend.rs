@@ -27,7 +27,11 @@ use psys_backend::{
 use psys_outlets::BoxFuture;
 use psys_storage::schema;
 use psys_types::At;
-use std::{collections::BTreeSet, time::SystemTime};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::{Arc, LazyLock, Mutex as Lock, PoisonError, Weak},
+    time::SystemTime,
+};
 use tokio::sync::Mutex;
 use tokio_postgres::{Config, GenericClient, Transaction, error::SqlState};
 
@@ -477,12 +481,27 @@ impl Store for PgStore {
 /// A refused change takes back only itself, and the transaction goes on. If the
 /// future of a change is dropped midway, roll the whole transaction back.
 ///
-/// Calls on one store take turns. Use one store for each transaction, and run no
-/// statement of the product while a change is being saved: a refused change would
-/// take that statement back too.
+/// Calls on the stores of one transaction take turns. Run no statement of the
+/// product while a change is being saved: a refused change would take that
+/// statement back too.
 pub struct TxStore<'a> {
-    tx: Mutex<&'a Transaction<'a>>,
+    tx: &'a Transaction<'a>,
+    turn: Arc<Mutex<()>>,
     name: &'a str,
+}
+
+/// The chosen store and the savepoint belong to the transaction, so its stores
+/// share one turn. No other transaction has this address while one is borrowed.
+fn turn(tx: &Transaction<'_>) -> Arc<Mutex<()>> {
+    static TURNS: LazyLock<Lock<HashMap<usize, Weak<Mutex<()>>>>> = LazyLock::new(Lock::default);
+    let mut turns = TURNS.lock().unwrap_or_else(PoisonError::into_inner);
+    turns.retain(|_, turn| turn.strong_count() > 0);
+    let place = turns.entry(std::ptr::from_ref(tx).addr()).or_default();
+    place.upgrade().unwrap_or_else(|| {
+        let turn = Arc::default();
+        *place = Arc::downgrade(&turn);
+        turn
+    })
 }
 
 impl<'a> TxStore<'a> {
@@ -492,7 +511,8 @@ impl<'a> TxStore<'a> {
     #[must_use]
     pub fn new(tx: &'a Transaction<'a>, name: &'a str) -> Self {
         Self {
-            tx: Mutex::new(tx),
+            tx,
+            turn: turn(tx),
             name,
         }
     }
@@ -515,11 +535,11 @@ impl<'a> TxStore<'a> {
         &self,
         work: impl AsyncFnOnce(&Transaction<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let tx = self.tx.lock().await;
-        choose(&tx, self.name).await?;
+        let (_turn, tx) = (self.turn.lock().await, self.tx);
+        choose(tx, self.name).await?;
         let run = |sql| tx.batch_execute(sql);
         run("SAVEPOINT psyche_backend").await.map_err(failed)?;
-        let saved = work(&tx).await;
+        let saved = work(tx).await;
         let end = if saved.is_ok() {
             "RELEASE psyche_backend"
         } else {
@@ -533,17 +553,17 @@ impl<'a> TxStore<'a> {
 impl Store for TxStore<'_> {
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Row>, Error>> {
         Box::pin(async move {
-            let tx = self.tx.lock().await;
-            choose(&tx, self.name).await?;
-            get(*tx, self.name, key).await
+            let (_turn, tx) = (self.turn.lock().await, self.tx);
+            choose(tx, self.name).await?;
+            get(tx, self.name, key).await
         })
     }
 
     fn scan<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<(String, Row)>, Error>> {
         Box::pin(async move {
-            let tx = self.tx.lock().await;
-            choose(&tx, self.name).await?;
-            scan(*tx, self.name, prefix).await
+            let (_turn, tx) = (self.turn.lock().await, self.tx);
+            choose(tx, self.name).await?;
+            scan(tx, self.name, prefix).await
         })
     }
 

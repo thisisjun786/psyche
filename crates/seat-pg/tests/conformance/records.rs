@@ -133,6 +133,38 @@ async fn a_login_without_rights_on_the_schema_uses_the_store_it_was_granted() {
 
 #[tokio::test]
 #[ignore = "requires an isolated PostgreSQL test database"]
+async fn stores_that_share_a_transaction_take_turns() {
+    let lab = Lab::new().await;
+    PgStore::migrate(lab.config.clone()).await.unwrap();
+    let (role, app) = lab.login("app").await;
+    for store in ["one", "two"] {
+        PgStore::grant(lab.config.clone(), store, &role)
+            .await
+            .unwrap();
+    }
+    let mut db = connect(&app).await;
+    let tx = db.transaction().await.unwrap();
+    let (one, two) = (TxStore::new(&tx, "one"), TxStore::new(&tx, "two"));
+    for round in 0..50 {
+        let key = format!("a/{round}");
+        let (a, refused, b) = tokio::join!(
+            one.commit(vec![change(&key, 0, Some("1"))]),
+            two.commit(vec![change("nothing", 7, Some("2"))]),
+            two.commit(vec![change(&key, 0, Some("2"))]),
+        );
+        assert_eq!((a, refused, b), (Ok(()), Err(Error::Conflict), Ok(())));
+        let (a, b, all) = tokio::join!(one.get(&key), two.get(&key), one.scan("a/"));
+        assert_eq!(a.unwrap().unwrap().body, "1", "round {round}");
+        assert_eq!(b.unwrap().unwrap().body, "2", "round {round}");
+        assert_eq!(all.unwrap().len(), round + 1);
+    }
+    tx.commit().await.unwrap();
+    drop(db);
+    lab.end(&[&role]).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
 async fn no_login_reads_or_changes_the_store_of_another() {
     let lab = Lab::new().await;
     // The owner of the tables is an ordinary login here, as on a managed server.
@@ -535,6 +567,9 @@ async fn a_backup_brings_the_records_back_without_doing_anything_twice() {
     // The backup is older than all of this.
     seat.withdraw("letter").await.unwrap();
     ledger.claim("free-open", NOW).await.unwrap();
+    plan.capture(&mut db, &files, &folder.join("after"), &log)
+        .await
+        .unwrap();
 
     restored(&target_db, folder, &plan, &log, "with").await;
     let db = connect(&target_db).await;
@@ -617,6 +652,23 @@ async fn a_backup_brings_the_records_back_without_doing_anything_twice() {
     }
     let third = Lab::new().await;
     restored(&third.config, folder, &plan, &log, "without").await;
+    // A backup from after the withdrawal keeps the IDs taken as well.
+    let fourth = Lab::new().await;
+    let sql = format!("ALTER DATABASE {} OWNER TO {owner}", fourth.database);
+    lab.admin.batch_execute(&sql).await.unwrap();
+    let mut fourth_db = fourth.config.clone();
+    fourth_db.user(&owner);
+    restored(&fourth_db, folder, &plan, &log, "after").await;
+    let store = PgStore::open(fourth_db, "one").await.unwrap();
+    let ledger = Deliveries::new(&store);
+    assert!(ledger.get("free-open").await.unwrap().is_some());
+    let again = ledger.enqueue("direct-open", &words, NOW).await;
+    assert!(matches!(again, Err(Error::Invalid(_))));
+    // New links to a withdrawn source are refused again, too.
+    let tied = store.made_from(Subject::Delivery("new"), number, "letter");
+    assert!(matches!(tied.await, Err(Error::Invalid(_))));
+    drop(store);
+    fourth.close().await;
     drop((seat, full, db, other, reopened));
     third.close().await;
     target.close().await;

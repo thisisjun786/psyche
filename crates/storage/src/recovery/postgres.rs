@@ -423,7 +423,7 @@ impl Plan {
         if backend {
             // COPY refuses to fill a table whose policy binds the writer. The
             // owner is free of it until the import is complete.
-            force_backend_policy(tx, false).await?;
+            guard_backend(tx, false).await?;
         }
         for (t, part) in self.tables.iter().zip(&manifest.tables) {
             if t.schema(tx).await? != part.schema {
@@ -548,7 +548,7 @@ impl Plan {
                  ON CONFLICT DO NOTHING"
             ))
             .await?;
-            force_backend_policy(tx, true).await?;
+            guard_backend(tx, true).await?;
         }
         Ok(())
     }
@@ -592,12 +592,18 @@ async fn see_every_store(tx: &Transaction<'_>, on: bool) -> Result<()> {
     Ok(())
 }
 
-async fn force_backend_policy(tx: &Transaction<'_>, on: bool) -> Result<()> {
+/// The policies and the check of a new link, off during an import. The links of
+/// withdrawn sources are in a backup to keep their IDs taken, and that check
+/// would refuse them. `check_backend_records` looks at the result instead.
+async fn guard_backend(tx: &Transaction<'_>, on: bool) -> Result<()> {
     let force = if on { "FORCE" } else { "NO FORCE" };
     for table in super::BACKEND.into_iter().chain([RESTORED]) {
         let sql = format!("ALTER TABLE {table} {force} ROW LEVEL SECURITY");
         tx.batch_execute(&sql).await?;
     }
+    let enable = if on { "ENABLE" } else { "DISABLE" };
+    let sql = format!("ALTER TABLE psyche_backend.links {enable} TRIGGER require_source");
+    tx.batch_execute(&sql).await?;
     Ok(())
 }
 

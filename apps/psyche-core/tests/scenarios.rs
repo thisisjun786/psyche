@@ -7,9 +7,12 @@ mod rpc;
 #[expect(dead_code)]
 mod support;
 
-use psys_backend::store::SharedStore;
+use psys_backend::{
+    delivery::{Deliveries, Receipt, Sent},
+    store::SharedStore,
+};
 use psys_outlets::rows::{Change, RowStore as _};
-use psys_types::Format;
+use psys_types::{At, Format};
 use rpc::{Rpc, reply};
 use serde_json::{Value, json};
 use std::{
@@ -196,15 +199,47 @@ impl Here {
     }
 
     fn store(&self) -> PathBuf {
+        self.folder("scenarios-")
+    }
+
+    fn folder(&self, start: &str) -> PathBuf {
         let sessions = fs::read_dir(self.root().join("sessions")).unwrap();
         let mut folders = sessions.map(|entry| entry.unwrap().path());
         let ours = |path: &PathBuf| {
             path.file_name()
                 .unwrap()
                 .to_string_lossy()
-                .starts_with("scenarios-")
+                .starts_with(start)
         };
         folders.find(ours).unwrap()
+    }
+
+    /// A receipt for the letter that was cut off comes late.
+    async fn arrived(&self) {
+        let store = SharedStore::at(self.folder("reports-"));
+        let ledger = Deliveries::new(&store);
+        let [letter] = ledger.open().await.unwrap().try_into().unwrap();
+        let receipt = Receipt {
+            message: "late".into(),
+            at_ms: 1,
+        };
+        let sent = Sent::Delivered(receipt);
+        let ended = ledger.settle(&letter.id, letter.attempts, sent, At(1));
+        ended.await.unwrap();
+    }
+
+    /// The run has used this much of its time.
+    fn worked(&self, id: &str, ms: u64) {
+        let store = SharedStore::at(self.store().join("runs"));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let key = format!("studio/run/{id}");
+            let row = store.get(&key).await.unwrap().unwrap();
+            let mut progress: Value = serde_json::from_str(&row.body).unwrap();
+            progress["worked_ms"] = json!(ms);
+            let change = Change::put(key, row.version, &progress).unwrap();
+            store.commit(vec![change]).await.unwrap();
+        });
     }
 
     /// Let the clock come to the next slot without waiting for it.
@@ -434,6 +469,70 @@ fn a_letter_with_an_unknown_end_is_not_sent_again() {
     assert_eq!(here.letters().len(), 2);
 }
 
+#[test]
+fn a_run_that_goes_on_sends_no_letter_the_person_took_back_and_keeps_its_time_limit() {
+    let here = Here::new(false);
+    let to = json!({"to":["me@desk.example","you@desk.example"],"content":{"from":["short"]}});
+    let agree = json!({"do":"agree","id":"weekly","step":"send","delivery":to});
+    let mut scenario = weekly(None);
+    scenario["scenario"]["steps"][0]["delivery"] = to;
+    scenario["scenario"]["limits"] = json!({"minutes":1});
+    let calls = vec![
+        scenario,
+        json!({"do":"try","id":"weekly"}),
+        json!({"do":"on","id":"weekly"}),
+        agree.clone(),
+    ];
+    let first = gateway(calls, 7);
+    let mut rpc = here.talk(&first);
+    rpc.prompt("Make it.");
+    allow(&mut rpc);
+    rpc.until("done");
+    rpc.finish(0);
+    let second = gateway(vec![], 2);
+    let mut start = here.scenario(&second, &["start", "weekly"]);
+    let mut start = start.stdout(Stdio::null()).spawn().unwrap();
+    here.until_letter();
+    start.kill().unwrap();
+    start.wait().unwrap();
+
+    // The first letter turns out to have arrived, and the person wants no more of them.
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(here.arrived());
+    let back = json!({"do":"take_back","id":"weekly","step":"send"});
+    let third = gateway(vec![back, json!({"do":"show","id":"weekly"})], 3);
+    let mut rpc = here.talk(&third);
+    rpc.prompt("No more letters.");
+    rpc.until("done");
+    rpc.finish(0);
+    let id = told(&third)[1]["runs"][0]["run"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let go_on = |gateway: &Gateway| -> Value {
+        let ran = here.scenario(gateway, &["start", "--run", &id]).output();
+        serde_json::from_slice(&ran.unwrap().stdout).unwrap()
+    };
+    let run = go_on(&third);
+    let waiting = &run["standing"]["waiting"];
+    assert_eq!(waiting["step"], "send", "{run}");
+    assert!(waiting["why"].to_string().contains("not agreed"), "{run}");
+    assert_eq!(here.letters().len(), 1);
+
+    // With a new agreement the second one goes out. Its server never answers.
+    let fourth = gateway(vec![agree], 2);
+    let mut rpc = here.talk(&fourth);
+    rpc.prompt("Send them after all.");
+    allow(&mut rpc);
+    rpc.until("done");
+    rpc.finish(0);
+    here.worked(&id, 59_000);
+    let run = go_on(&fourth);
+    let why = run["standing"]["ended"]["why"].as_str().unwrap();
+    assert!(why.contains("limit"), "{run}");
+    assert_eq!(here.letters().len(), 2);
+}
+
 fn made(here: &Here, scenario: Value, requests: usize) {
     let calls = vec![
         json!({"do":"save","scenario":scenario}),
@@ -612,16 +711,7 @@ fn the_time_limit_of_a_scenario_covers_the_judgment_of_its_result() {
     let id = run["run"].as_str().unwrap();
 
     // Most of the minute is gone, and the next judgment hangs.
-    let store = SharedStore::at(here.store().join("runs"));
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    rt.block_on(async {
-        let key = format!("studio/run/{id}");
-        let row = store.get(&key).await.unwrap().unwrap();
-        let mut progress: Value = serde_json::from_str(&row.body).unwrap();
-        progress["worked_ms"] = json!(59_000);
-        let change = Change::put(key, row.version, &progress).unwrap();
-        store.commit(vec![change]).await.unwrap();
-    });
+    here.worked(id, 59_000);
     let second = Gateway::routed(1, |_| {
         std::thread::sleep(Duration::from_secs(5));
         Some(answer("YES."))

@@ -280,10 +280,18 @@ impl Scenarios {
                            to repeat it";
                 return Ok(waits(&id, why));
             }
-            match self.send(progress, &step).await {
+            let (ended, took) = self.within(progress, self.send(progress, &step)).await;
+            progress.worked_ms += took;
+            let Some(ended) = ended else {
+                let why = LIMIT.into();
+                return Ok(Next::Over(Standing::Ended { why }));
+            };
+            match ended {
                 Ended::Done(text) => {
                     let reports = reports(&step, &text, Some(&progress.id));
                     ledger.settle(&id, Some(reports)).map_err(failed)?;
+                    // A yes covers one act.
+                    progress.approved.remove(&id);
                     progress.results.insert(id, text);
                 }
                 Ended::Failed(_) => {
@@ -519,25 +527,48 @@ impl Scenarios {
             };
             let subject = progress.definition().name.clone();
             let letter = Outbound::text(place, text.clone()).with_subject(subject);
+            // What is known about a letter that may be out already. This sends nothing.
+            let known = async {
+                let Some(old) = ledger.get(&id).await? else {
+                    return Ok(None);
+                };
+                // Whoever drove this run before has ended, and nobody else sends it.
+                if old.state == Sent::Dispatching {
+                    let reason = "the run was cut off while it was sent".into();
+                    let lost = psys_backend::delivery::Sent::Unknown { reason };
+                    ledger.settle(&id, old.attempts, lost, now).await?;
+                }
+                channels.look(&store, &id, now).await.map(Some)
+            };
+            let known = match known.await {
+                Ok(known) => known.map(|letter| letter.state),
+                Err(error) => return Ended::Unknown(format!("{to}: {error}")),
+            };
+            let goes = match &known {
+                None | Some(Sent::Planned) => true,
+                Some(Sent::Failed { retry_ms, .. }) => retry_ms.is_some(),
+                Some(_) => false,
+            };
+            if goes {
+                // The person can take the agreement back between two letters.
+                match self.holds(progress, step).await {
+                    Ok(None) => {}
+                    Ok(Some(why)) => return Ended::Unknown(format!("{to}: {why}")),
+                    Err(why) => return Ended::Unknown(format!("{to}: {why}")),
+                }
+            }
             let sent = async {
-                match ledger.get(&id).await? {
+                match known {
+                    Some(state) if !goes => return Ok(state),
                     None => {
                         ledger.enqueue(&id, &letter, now).await?;
                     }
-                    // Whoever drove this run before has ended, and nobody else sends it.
-                    Some(lost) if lost.state == Sent::Dispatching => {
-                        let reason = "the run was cut off while it was sent".into();
-                        let lost_end = psys_backend::delivery::Sent::Unknown { reason };
-                        ledger.settle(&id, lost.attempts, lost_end, now).await?;
-                    }
                     Some(_) => {}
                 }
-                match channels.deliver(&store, &id, now).await {
-                    Err(psys_backend::Error::Finished) => ledger.caught_up(&id, now).await,
-                    sent => sent,
-                }
+                let sent = channels.deliver(&store, &id, now).await;
+                sent.map(|delivery| delivery.state)
             };
-            match sent.await.map(|delivery| delivery.state) {
+            match sent.await {
                 Ok(Sent::Delivered(_)) => {}
                 Ok(Sent::Failed { reason, .. } | Sent::Altered { reason }) => {
                     return Ended::Failed(format!("{to}: {reason}"));

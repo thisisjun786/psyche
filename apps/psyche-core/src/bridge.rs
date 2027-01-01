@@ -1220,7 +1220,8 @@ impl Bridge {
         };
         let room = &contacts.room;
         // It can have been called off since it fell due.
-        let promise = match self.journal.active(&self.live, u64::MAX)? {
+        let active = self.journal.active(&self.live, u64::MAX);
+        let promise = match active.inspect_err(|_| due.busy())? {
             Some(_) => None,
             None => room.begin(&due.promise).await.unwrap_or_else(|cause| {
                 eprintln!("psyche: cannot start promised work ({cause})");
@@ -1232,33 +1233,39 @@ impl Bridge {
             return Ok(vec![]);
         };
         if let Some(workflow) = &self.workflow {
-            workflow
-                .follow_goals(&self.live, &self.journal.entries()?)
-                .await;
+            let entries = self.journal.entries().inspect_err(|_| {
+                room.rest();
+                due.busy();
+            })?;
+            workflow.follow_goals(&self.live, &entries).await;
         }
+        // It may be in the journal. Nobody will say how it ended.
+        let unknown = || {
+            room.rest();
+            let (_, end) = tokio::sync::oneshot::channel();
+            due.started(end);
+        };
         let said = self.live.say_with(&due.words, vec![], Delivery::Immediate);
         let message = match said.await {
             Ok(message) => message,
             Err(error) => {
-                room.rest();
                 if !matches!(
                     error,
                     Error::Store(_) | Error::Unavailable(_) | Error::Closed
                 ) {
+                    room.rest();
                     due.busy();
                     return Ok(vec![]);
                 }
-                // It may be in the journal. Nobody will say how it ended.
-                let (_, unknown) = tokio::sync::oneshot::channel();
-                due.started(unknown);
+                unknown();
                 return Err(error);
             }
         };
-        let (run, _) = self
-            .journal
-            .latest()?
-            .filter(|(_, latest)| *latest == message)
-            .ok_or(Error::Invalid("missing arrival"))?;
+        let latest = self.journal.latest().inspect_err(|_| unknown())?;
+        let Some((run, _)) = latest.filter(|(_, latest)| *latest == message) else {
+            unknown();
+            return Err(Error::Invalid("missing arrival"));
+        };
         due.started(contacts.postman.turn().watch(run));
         Ok(vec![
             Event::PromiseStarted {

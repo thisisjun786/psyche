@@ -430,12 +430,12 @@ impl Sends for Screen {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use psys_backend::store::Store;
     use std::sync::mpsc::{Receiver, sync_channel};
 
-    fn postman(dir: &Path, session: &str) -> (Arc<Postman>, Receiver<Input>) {
+    pub fn postman(dir: &Path, session: &str) -> (Arc<Postman>, Receiver<Input>) {
         let (events, seen) = sync_channel(4);
         let owner = Owner::new("desk", "local", "core").unwrap();
         let postman = Postman {

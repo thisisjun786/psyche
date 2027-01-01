@@ -148,9 +148,17 @@ fn works_english(low: &str) -> Option<bool> {
     for (at, word) in words.iter().enumerate() {
         let before = at.checked_sub(1).map(|at| words[at]);
         let next = words.get(at + 1).copied();
-        // "I'll check in" and "check back with you" only make contact.
+        // "I'll check in" and "check back with you" only make contact. "I'll check
+        // in 10 minutes" says when.
+        let object = words.get(at + 2).is_some_and(|word| {
+            [
+                "on", "a", "an", "half", "about", "one", "two", "three", "five", "ten",
+            ]
+            .contains(word)
+                || word.starts_with(|c: char| c.is_ascii_digit())
+        });
         let contact = *word == "check"
-            && (next == Some("in") && words.get(at + 2) != Some(&"on")
+            && (next == Some("in") && !object
                 || next == Some("back") && words.get(at + 2) == Some(&"with"));
         let going = before == Some("to") && at > 1 && words[at - 2] == "going";
         // "Tell you to check", "let you know to check".
@@ -1446,6 +1454,8 @@ mod tests {
                 "",
             ),
             ("I'll report back at 3pm.", ""),
+            ("I'll check in 10 minutes and ping you.", ""),
+            ("I'll check in an hour and let you know.", ""),
             (
                 "I'll let you know in 10 minutes whether the build passed.",
                 "",
@@ -1464,6 +1474,7 @@ mod tests {
             ("I'll tell you to check the oven in 20 minutes.", ""),
             ("I'll let you know at 3pm.", ""),
             ("I'll check in with you in an hour.", ""),
+            ("I'll check in in 10 minutes.", ""),
             ("I'll ask you again in an hour.", ""),
             (
                 "I'll remind you in 1 minute.",

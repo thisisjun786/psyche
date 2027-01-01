@@ -190,6 +190,8 @@ pub(crate) struct Turns {
     pub turn: Turn,
     /// Promises whose turn runs here.
     running: Mutex<BTreeSet<String>>,
+    /// The client of this conversation takes no turns. Reports still come here.
+    declined: Arc<AtomicBool>,
 }
 
 impl Turns {
@@ -203,7 +205,7 @@ impl Postman {
     /// it, or, once that is closed, the home chat of a running gateway or else the
     /// next one that is open. What a chat promised stays with that chat.
     fn takes(&self, promise: &Promised) -> bool {
-        if !self.stays {
+        if !self.stays || self.turns.declined.load(Ordering::Relaxed) {
             return false;
         }
         if promise.origin.is_some() {
@@ -270,6 +272,7 @@ impl Postman {
             promise: promise.promise.clone(),
             told: Mutex::new(Some(told)),
             gone: gone.clone(),
+            declined: self.turns.declined.clone(),
         };
         let mut channels = Channels::default();
         channels.add_sender(Arc::new(starter))?;
@@ -456,8 +459,10 @@ struct Starter {
     promise: String,
     /// Told once the turn runs. Dropped if it never does.
     told: Mutex<Option<oneshot::Sender<()>>>,
-    /// This conversation takes no turns.
+    /// Nobody reads the events of this conversation any more.
     gone: Arc<AtomicBool>,
+    /// See [`Turns`].
+    declined: Arc<AtomicBool>,
 }
 
 impl Starter {
@@ -508,7 +513,8 @@ impl Sends for Starter {
                 Ok(Some(end)) if read => end,
                 Ok(None) => return refused("the conversation is busy"),
                 _ => {
-                    self.gone.store(true, Ordering::Relaxed);
+                    let flag = if read { &self.declined } else { &self.gone };
+                    flag.store(true, Ordering::Relaxed);
                     return refused("nobody takes turns here");
                 }
             };
@@ -541,5 +547,68 @@ impl Sends for Starter {
 impl From<Due> for Request {
     fn from(due: Due) -> Self {
         Self::Due { due }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pieria::reports::tests::postman;
+
+    fn promise() -> Promised {
+        Promised {
+            promise: "p".into(),
+            agent: "core".into(),
+            due_ms: 1,
+            text: "I'll check the build".into(),
+            session: Some("one".into()),
+            origin: None,
+            notify: true,
+            spoken: true,
+            kind: psys_behavior::promise::Kind::Action,
+        }
+    }
+
+    /// Claim the turn in `postman` and say whether nobody reads there any more.
+    async fn claim(postman: &Arc<Postman>) -> bool {
+        assert!(matches!(
+            postman.before(&promise()).await.unwrap(),
+            Before::Free
+        ));
+        let gone = Arc::new(AtomicBool::new(false));
+        let starter = Starter {
+            postman: postman.clone(),
+            promise: "p".into(),
+            told: Mutex::default(),
+            gone: gone.clone(),
+            declined: postman.turns.declined.clone(),
+        };
+        let mut channels = Channels::default();
+        channels.add_sender(Arc::new(starter)).unwrap();
+        let (id, now) = (Mail::id("p"), Wall.now());
+        let sent = channels.deliver(&postman.mail.store, &id, now).await;
+        assert!(matches!(sent.unwrap().state, State::Failed { .. }));
+        gone.load(Ordering::Relaxed)
+    }
+
+    #[tokio::test]
+    async fn a_client_that_takes_no_turns_still_gets_reports_and_leaves_the_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let (one, seen) = postman(dir.path(), "one");
+        assert!(one.takes(&promise()));
+        let client = std::thread::spawn(move || {
+            assert!(matches!(seen.recv().unwrap(), Input::Due(_)));
+            seen
+        });
+        // It reads on, so the other contacts must go on as well.
+        assert!(!claim(&one).await);
+        assert!(!one.takes(&promise()));
+
+        // Nothing began, so another conversation is free to start it.
+        drop(client.join().unwrap());
+        let (two, seen) = postman(dir.path(), "two");
+        assert!(two.takes(&promise()));
+        drop(seen);
+        assert!(claim(&two).await);
     }
 }

@@ -15,10 +15,16 @@ pub(crate) mod backup;
 mod changed_tests;
 #[cfg(unix)]
 mod files;
+#[cfg(unix)]
+pub mod folder;
 mod history;
 #[cfg(unix)]
 mod issues;
 mod large;
+#[cfg(unix)]
+mod lfs;
+#[cfg(unix)]
+pub mod lfs_agent;
 #[cfg(unix)]
 mod passes;
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -44,6 +50,8 @@ pub use files::{Change, Entry, Text};
 #[cfg(unix)]
 pub use issues::{Issue, Remark};
 pub use large::Threshold;
+#[cfg(unix)]
+pub use lfs::Hub;
 #[cfg(unix)]
 pub use passes::Caller;
 #[cfg(unix)]
@@ -358,7 +366,8 @@ impl Forge {
     }
 
     /// Export a standalone copy, on `branch` or the trunk, with the large files
-    /// themselves in place of their pointers. The core must authorize releasing
+    /// themselves in place of their pointers. Those of Git LFS stay pointers until
+    /// its client runs, see [`lfs_agent`]. The core must authorize releasing
     /// the bytes.
     #[cfg(unix)]
     pub async fn clone_into(

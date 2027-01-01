@@ -4,7 +4,7 @@ use psys_backend::{
     Error,
     channel::{self, Author, Batch, Channels, Inbound, Outbound, Place, Receives, Sends},
     delivery::{Deliveries, Found, Receipt, Sent, State},
-    store::{Change, FileStore, Row, Store},
+    store::{Change, FileStore, Row, RowError, Store},
 };
 use psys_outlets::BoxFuture;
 use psys_types::At;
@@ -411,12 +411,12 @@ impl Product {
     }
 }
 
-fn lost(error: rusqlite::Error) -> Error {
-    Error::Unsure(error.to_string())
+fn lost(error: rusqlite::Error) -> RowError {
+    RowError::Unsure(error.to_string())
 }
 
 impl Store for Product {
-    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Row>, Error>> {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Row>, RowError>> {
         Box::pin(async move {
             let db = self.0.lock().unwrap();
             db.query_row(
@@ -434,7 +434,7 @@ impl Store for Product {
             .map_err(lost)
         })
     }
-    fn scan<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<(String, Row)>, Error>> {
+    fn scan<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<(String, Row)>, RowError>> {
         Box::pin(async move {
             let db = self.0.lock().unwrap();
             let sql = "SELECT key, version, body FROM parts WHERE substr(key,1,length(?1))=?1 ORDER BY key";
@@ -452,7 +452,7 @@ impl Store for Product {
             rows.map_err(lost)?.collect::<Result<_, _>>().map_err(lost)
         })
     }
-    fn commit(&self, changes: Vec<Change>) -> BoxFuture<'_, Result<(), Error>> {
+    fn commit(&self, changes: Vec<Change>) -> BoxFuture<'_, Result<(), RowError>> {
         Box::pin(async move {
             let db = self.0.lock().unwrap();
             db.execute_batch("SAVEPOINT part").map_err(lost)?;
@@ -475,7 +475,7 @@ impl Store for Product {
                 if done.map_err(lost)? != 1 {
                     db.execute_batch("ROLLBACK TO part; RELEASE part")
                         .map_err(lost)?;
-                    return Err(Error::Conflict);
+                    return Err(RowError::Conflict);
                 }
             }
             db.execute_batch("RELEASE part").map_err(lost)

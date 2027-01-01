@@ -28,7 +28,7 @@ ALLOWED = {
     "psys-behavior": {"psys-types", "psys-outlets"},
     "psys-session-journal": {"psys-types", "psys-outlets", "psys-permission", "psys-masking"},
     "psys-tools": {"psys-types", "psys-outlets", "psys-session-journal", "psys-contract"},
-    "psys-ledger-pg": {"psys-types", "psys-outlets", "psys-storage", "psys-fleet", "psys-backend"},
+    "psys-ledger-pg": {"psys-types", "psys-outlets", "psys-storage", "psys-fleet"},
     "psys-recall-pg": {"psys-outlets", "psys-cognition", "psys-storage"},
     "psys-embed": {"psys-outlets"},
     "psys-capture": {"psys-types", "psys-outlets"},
@@ -56,6 +56,8 @@ SEPARATE = {"psys-behavior", "psys-cognition", "psys-world", "psys-model", "psys
 WITHOUT_ENGINES = {"psys-kit", "psys-second-core"}
 # Tests may use these. A normal or build dependency on them is still an error.
 DEV_ONLY = {"psys": {"psys-mock-gateway"}, "psyche-system": {"psys-mock-gateway"}, "psys-kit": {"psys-world"},
+            # The store knows only rows. Its tests fill them with the real parts.
+            "psys-ledger-pg": {"psys-backend"},
             "psys-pack-coding": {"psys-types"},
             # Moving work needs a store, and `packs:` needs methods. Only the tests of the second core supply them.
             "psys-second-core": {"psys-contract", "psys-storage", "psys-method", "psys-pack-coding", "psys-pack-general"}}

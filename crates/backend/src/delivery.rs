@@ -18,12 +18,8 @@
 //!   together with a notice in [`Deliveries::notices`]. Write the notice's key into
 //!   the journal under a unique key, and only then call [`Deliveries::noted`].
 //!   After a crash the same notice comes again, and the unique key drops it.
-use crate::{
-    Error, again,
-    channel::{Outbound, sha256},
-    named,
-    store::{Change, Store, list, read},
-};
+use crate::{Error, channel::Outbound};
+use psys_outlets::rows::{Change, RowError, RowStore as Store, again, list, named, read, sha256};
 use psys_types::At;
 use serde::{Deserialize, Serialize};
 
@@ -191,7 +187,7 @@ impl<'a> Deliveries<'a> {
             self.store.commit(changes).await?;
             Ok(delivery)
         };
-        again!(once())
+        again!(Error, once())
     }
 
     /// # Errors
@@ -255,7 +251,7 @@ impl<'a> Deliveries<'a> {
             self.store.commit(changes).await?;
             Ok(delivery)
         };
-        again!(once())
+        again!(Error, once())
     }
 
     /// Take the right to send once. Only one caller gets it.
@@ -461,6 +457,22 @@ impl<'a> Deliveries<'a> {
         Ok(unknown)
     }
 
+    /// After a restore: each message that was still to be sent may have gone out
+    /// since the backup, by one more attempt whose result nobody knows.
+    pub(crate) async fn settle_restored(&self, now: At) -> Result<(), Error> {
+        for delivery in self.open().await? {
+            let at = match delivery.state {
+                State::Pending => now,
+                State::Failed {
+                    retry_ms: Some(at), ..
+                } => At(at.max(now.0)),
+                _ => continue,
+            };
+            self.claim(&delivery.id, at).await?;
+        }
+        self.recover(now).await.map(drop)
+    }
+
     /// Ends that the product has not written to its journal yet.
     ///
     /// # Errors
@@ -485,7 +497,7 @@ impl<'a> Deliveries<'a> {
             }
             _ => Ok(()),
         };
-        again!(once())
+        Ok(again!(RowError, once())?)
     }
 
     /// Drop deliveries that ended before `before` and are in the journal. Their
@@ -510,6 +522,6 @@ impl<'a> Deliveries<'a> {
             }
             self.store.commit(changes).await
         };
-        again!(once())
+        Ok(again!(RowError, once())?)
     }
 }

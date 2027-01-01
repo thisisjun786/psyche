@@ -3,7 +3,7 @@
 use psys_backend::{
     Error,
     approval::{Ending, Event, Missed, Question, Relay, SurfaceKeys, Vote},
-    store::{Change, FileStore, Row, Store},
+    store::{Change, FileStore, Row, RowError, Store},
 };
 use psys_outlets::BoxFuture;
 use psys_permission::{Decision, Gate, Rules};
@@ -317,13 +317,13 @@ async fn a_surface_that_falls_behind_is_told_so() {
 /// A store whose first reply takes longer than the later ones.
 struct Distant(FileStore, AtomicBool);
 impl Store for Distant {
-    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Row>, Error>> {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Row>, RowError>> {
         self.0.get(key)
     }
-    fn scan<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<(String, Row)>, Error>> {
+    fn scan<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<(String, Row)>, RowError>> {
         self.0.scan(prefix)
     }
-    fn commit(&self, changes: Vec<Change>) -> BoxFuture<'_, Result<(), Error>> {
+    fn commit(&self, changes: Vec<Change>) -> BoxFuture<'_, Result<(), RowError>> {
         Box::pin(async move {
             self.0.commit(changes).await?;
             if !self.1.swap(true, Ordering::Relaxed) {

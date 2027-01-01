@@ -395,3 +395,44 @@ fn a_session_finds_by_remote_meaning_and_goes_on_without_it() {
     assert!(sent.contains(MEMORY), "{sent}");
     assert!(working.embedding_requests().len() > before);
 }
+
+#[tokio::test]
+async fn one_refused_part_costs_only_its_own_texts() {
+    let refuse = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let refusing = refuse.clone();
+    let server = server(move |request| {
+        let texts = request.body["input"].as_array().unwrap();
+        let bad = texts.iter().any(|text| text == "#70");
+        if bad && refusing.load(std::sync::atomic::Ordering::SeqCst) {
+            return Reply::Status(400, String::new());
+        }
+        mock::opengateway(request, counted)
+    });
+    let (service, _) = service(&server, None);
+    let none = Cancel::default();
+    let texts: Vec<_> = (0..150).map(|n| format!("#{n}")).collect();
+    let mut found = vec![None; texts.len()];
+    let mut keep = |place: usize, vector: Vec<f32>| found[place] = Some(vector);
+    let error = service.embed_each(&texts, &none, &mut keep).await;
+    assert!(error.is_err());
+    assert_eq!(server.embedding_requests().len(), 3);
+    for (place, vector) in found.iter().enumerate() {
+        // The second of three parts holds 64 to 127.
+        assert_eq!(vector.is_none(), (64..128).contains(&place), "{place}");
+        if let Some(vector) = vector {
+            let [x, y] = counted(&texts[place]);
+            assert!((vector[0] - x).abs() < 1e-5 && (vector[1] - y).abs() < 1e-5);
+        }
+    }
+
+    // Asking again for what is missing sends nothing else.
+    refuse.store(false, std::sync::atomic::Ordering::SeqCst);
+    let missing = &texts[64..128];
+    let mut count = 0;
+    let mut keep = |_, _| count += 1;
+    service.embed_each(missing, &none, &mut keep).await.unwrap();
+    assert_eq!(count, 64);
+    let sent = server.embedding_requests();
+    assert_eq!(sent.len(), 4);
+    assert_eq!(sent[3].body["input"], json!(missing));
+}

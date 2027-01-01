@@ -425,7 +425,8 @@ fn load(dir: &File, name: &CStr, reach: Reach) -> io::Result<Original> {
 }
 
 /// Whole lines up to the most that a scorer takes at once, and how to go on.
-/// Nothing if not even one line fits, or if that much is not all text.
+/// Nothing if that much is not all text, or if the ordinary page is longer:
+/// a file without scores must still show all of that page.
 fn long_page(
     reader: &mut impl BufRead,
     offset: usize,
@@ -438,6 +439,9 @@ fn long_page(
     if more {
         page.truncate(page.rfind('\n')? + 1);
         let lines = page.bytes().filter(|&b| b == b'\n').count();
+        if lines < limit.unwrap_or(DEFAULT_LIMIT) {
+            return None;
+        }
         page.push_str(&note(offset.saturating_add(lines)));
     }
     Some(page).filter(|page| !page.is_empty())
@@ -1461,6 +1465,7 @@ mod tests {
             .collect();
         fs::write(&file, &text).unwrap();
         let (mut offset, mut all, mut pages) = (1, String::new(), 0);
+        // Every page holds more than an ordinary one.
         loop {
             let page = long(offset, None).unwrap();
             assert!(page.len() <= excerpt::MOST);
@@ -1476,6 +1481,28 @@ mod tests {
         assert!(all == text && pages == 3, "{pages}");
         assert_eq!(long(5, Some(7)), read(&file, 5, 7));
         assert!(long(9001, None).is_err());
+        // Without scores the same lines and the same next offset remain.
+        for (offset, limit) in [
+            (1, None),
+            (5, Some(7)),
+            (3000, None),
+            (8000, None),
+            (1, Some(5000)),
+        ] {
+            let mut about = serde_json::json!({"path":file,"about":"a","offset":offset});
+            if let Some(limit) = limit {
+                about["limit"] = limit.into();
+            }
+            let page = long(offset, limit).unwrap();
+            let page = psys_tools::spotlight::ordinary(&about.to_string(), &page).unwrap_or(page);
+            let plain = read(&file, offset, limit.unwrap_or(DEFAULT_LIMIT)).unwrap();
+            assert!(page == plain, "{offset} {limit:?}");
+        }
+        // Lines so long that an ordinary page is more than one score takes.
+        fs::write(&file, format!("{}\n", "y".repeat(200)).repeat(3000)).unwrap();
+        let plain = read(&file, 1, DEFAULT_LIMIT).unwrap();
+        assert!(plain.len() > excerpt::MOST && plain.ends_with("[next offset: 2001]"));
+        assert_eq!(long(1, None).unwrap(), plain);
 
         // No line that fits, or something else than text behind the usual page.
         fs::write(&file, "x".repeat(excerpt::MOST + 1) + "\nlast").unwrap();

@@ -123,9 +123,21 @@ pub fn bind(ledger: &Ledger, embed: &dyn Embed) -> Result<()> {
     let stored: String = ledger
         .db
         .query_row("SELECT name FROM identity WHERE k=2", [], |r| r.get(0))?;
+    // Only the default changed, not the owner's choice. The ledger keeps vectors
+    // by model and its view is built anew for each process, so it can move on. A
+    // database holds the vectors themselves.
+    if stored == psys_embed::PREVIOUS_EMBED
+        && embed.name() == psys_embed::DEFAULT_EMBED
+        && env::var_os(DATABASE).is_none()
+    {
+        ledger
+            .db
+            .execute("UPDATE identity SET name=?1 WHERE k=2", [embed.name()])?;
+        return Ok(());
+    }
     ensure!(
         stored == embed.name(),
-        "embedding model changed; select a separate space"
+        "embedding model changed; set PSYCHE_EMBED_MODEL={stored} or select a separate space"
     );
     Ok(())
 }

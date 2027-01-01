@@ -76,11 +76,16 @@ pub fn ordinary(args: &str, text: &str) -> Option<String> {
         return None;
     };
     let limit = limit.unwrap_or(DEFAULT_LIMIT);
-    if text.len() < SHORT || text.len() > MOST {
+    // A worker that reads further never returns more than a scorer takes.
+    if text.len() > MOST {
         return None;
     }
     let end = lines(text).get(limit)?.start;
-    let page = format!("{}[next offset: {}]", &text[..end], offset + limit);
+    let page = format!(
+        "{}[next offset: {}]",
+        &text[..end],
+        offset.saturating_add(limit)
+    );
     (page != text).then_some(page)
 }
 
@@ -109,9 +114,16 @@ pub async fn fold(
     let Some(scorer) = scorer else {
         return subject.is_none().then_some(first);
     };
+    if subject.is_some() && text.len() > MOST {
+        return opening(scorer, (tool, args), text, focus, cancel).await;
+    }
     let left = psys_types::output::kept(&(0..text.len()), &first);
     if left < SHORT || !matches!(kind, Source::Other | Source::Known(Kind::Log)) {
-        return Some(first);
+        // Many short lines can be more than an ordinary page of a file.
+        return ordinary(args, text)
+            .filter(|_| subject.is_some())
+            .is_none()
+            .then_some(first);
     }
     let asked = Asked::of(text, &first, kind != Source::Other);
     if left <= MOST {
@@ -144,6 +156,30 @@ pub async fn fold(
         return Some(asked.fold(text, &by_place(asked.items.len()), room..=room, true));
     }
     Some(first)
+}
+
+/// An ordinary page of a file can be longer than a scorer takes. Its opening is
+/// scored, and the rest is left out up to the last line, which says where to go
+/// on. Without scores the page stays as it is.
+async fn opening(
+    scorer: &dyn Relevance,
+    call: (&str, &str),
+    text: &str,
+    focus: &Focus,
+    cancel: &Cancel,
+) -> Option<Vec<Range<usize>>> {
+    let end = text[..text.floor_char_boundary(MOST)].rfind('\n')? + 1;
+    let part = Box::pin(fold(Some(scorer), call, &text[..end], focus, cancel));
+    let mut gaps = part.await?;
+    let last = lines(text).pop()?.start;
+    if last > end {
+        // Two gaps never touch.
+        let from = gaps
+            .pop_if(|gap| gap.end == end)
+            .map_or(end, |gap| gap.start);
+        gaps.push(from..last);
+    }
+    Some(gaps)
 }
 
 /// The paths that `find` listed with the ones that seem to matter first, or

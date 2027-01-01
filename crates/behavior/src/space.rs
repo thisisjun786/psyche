@@ -37,6 +37,8 @@ impl Happening {
 /// A space's own notes about its life, held back while the person works.
 pub struct Offstage<P> {
     pub plug: P,
+    /// The whole run is work, whatever the words of its message sound like.
+    pub working: bool,
 }
 
 impl<P: Plug<Heard>> Plug<Heard> for Offstage<P> {
@@ -50,7 +52,11 @@ impl<P: Plug<Heard>> Plug<Heard> for Offstage<P> {
         cx: &'a Cx,
     ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
         Box::pin(async move {
-            let focus = focus(&input.words);
+            let focus = if self.working {
+                Focus::Work
+            } else {
+                focus(&input.words)
+            };
             // Ask nothing of the space for a message it may not enter.
             if focus == Focus::Work {
                 return Ok(vec![]);
@@ -251,6 +257,51 @@ mod tests {
         ] {
             assert!(!everyday(text), "{text}");
         }
+    }
+
+    #[test]
+    fn a_working_run_hears_nothing_of_a_space_whatever_its_words() {
+        struct Rain;
+        impl Plug<Heard> for Rain {
+            fn name(&self) -> &str {
+                "rain"
+            }
+            fn at<'a>(
+                &'a self,
+                _: &'a HeardIn,
+                _: &'a Cx,
+            ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+                let note = Note {
+                    text: "[fiction] It rained in the village".into(),
+                    from: vec![],
+                    seen: psys_types::Seen::ModelOnly,
+                };
+                Box::pin(async { Ok(vec![note]) })
+            }
+        }
+        let told = |working, words: &str| {
+            let input = HeardIn {
+                owner: psys_types::Owner::new("desk", "sam", "ada").unwrap(),
+                session: "one".into(),
+                words: words.into(),
+            };
+            let cx = Cx {
+                now: psys_types::At(0),
+                utc_offset_min: None,
+                deadline: psys_types::At(u64::MAX),
+                cancel: Default::default(),
+            };
+            let plug = Offstage {
+                plug: Rain,
+                working,
+            };
+            let notes = psys_outlets::seat_test::block(plug.at(&input, &cx));
+            notes.unwrap().len()
+        };
+        for words in ["Plan the garden party", "오늘 일정 정리해 줘"] {
+            assert_eq!((told(false, words), told(true, words)), (1, 0), "{words}");
+        }
+        assert_eq!(told(false, "Fix the bug in parser.rs"), 0);
     }
 
     #[test]

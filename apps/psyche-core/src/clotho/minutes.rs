@@ -30,6 +30,12 @@ pub(crate) fn words(end: &End) -> Option<String> {
     let text = match end {
         End::Advice(advice) => {
             let mut text = format!("The room proposes: {}", advice.answer.trim());
+            // Without them a qualified answer would read as a plain yes.
+            let conditions = advice.conditions.iter().map(|one| one.claim.trim());
+            let conditions: Vec<_> = conditions.collect();
+            if !conditions.is_empty() {
+                text.push_str(&format!("\nOn condition: {}", conditions.join(" / ")));
+            }
             let open = advice.disputes.iter().map(|one| one.about.trim());
             let open: Vec<_> = open
                 .chain(advice.unknowns.iter().map(|one| one.trim()))
@@ -117,14 +123,19 @@ impl Rounds {
 mod tests {
     use super::*;
     use psys_outlets::{At, outlets::SourceRef};
-    use psys_world::space::{Advice, Dispute};
+    use psys_world::space::{Advice, Dispute, Point};
 
     #[test]
     fn a_conclusion_is_told_as_a_proposal_with_what_is_still_open() {
         let advice = Advice {
             answer: "Leave on the 15th.".into(),
             points: vec![],
-            conditions: vec![],
+            conditions: vec![Point {
+                claim: "Only once the contract has ended".into(),
+                evidence: vec![],
+                quote: None,
+                grounded: false,
+            }],
             disputes: vec![Dispute {
                 about: "Whether the fee is negotiable".into(),
                 positions: vec![],
@@ -147,6 +158,7 @@ mod tests {
         assert_eq!(
             told.text,
             "The room proposes: Leave on the 15th.\n\
+             On condition: Only once the contract has ended\n\
              Still open: Whether the fee is negotiable / The new price"
         );
         assert_eq!(told.address, "psyche space desk");

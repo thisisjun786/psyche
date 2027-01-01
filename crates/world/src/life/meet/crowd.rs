@@ -303,6 +303,13 @@ fn everyone_remembers_a_group_talk_and_none_of_it_counts_as_said_in_private() {
             .iter()
             .all(|id| order.iter().any(|by| by == id))
     );
+    // Each account can name the record that Reed spoke about.
+    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &Minds::default()).unwrap();
+    for run in &runs.others {
+        let turns = input(run)["scene"]["turns"].clone();
+        let named = |turn: &Value| turn["words"]["mentions"] == json!([77]);
+        assert!(turns.as_array().unwrap().iter().any(named), "{turns}");
+    }
     let side = json!({"took":null,"told":["I was at the pier."],
         "heard":[{"about":77,"text":"Reed mended a net."}],
         "matters":{"held":[],"new":[]},"spoke":"Like an old friend."});

@@ -32,7 +32,9 @@ pub(super) fn runs(
     common["turns"] = turns
         .map(|t| {
             let words = t.words.as_ref();
-            let words = words.map(|w| json!({"say":w.say,"does":w.does,"leaves":w.leaves}));
+            let words = words.map(
+                |w| json!({"say":w.say,"does":w.does,"mentions":w.mentions,"leaves":w.leaves}),
+            );
             json!({"n":t.n,"agent":t.agent,"words":words})
         })
         .collect();

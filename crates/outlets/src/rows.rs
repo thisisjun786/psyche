@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Rows that the clock, the deliveries, the channels and the approvals of a
+//! Rows that the clock, the deliveries, the messages and the approvals of a
 //! product share with the store that keeps them.
 //!
 //! A part says what its rows mean and a store keeps them. Neither needs the

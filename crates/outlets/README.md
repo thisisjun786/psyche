@@ -60,7 +60,7 @@ share, so that neither depends on the other. Engines do not need it.
 ## Keep rows and prove work
 
 - The `rows` feature holds [`rows`](src/rows.rs), the contract between the clock,
-  deliveries, channels and approvals on one side and the store on the other.
+  deliveries, messages and approvals on one side and the store on the other.
   `RowStore` saves changes together or not at all. `Settle` is what the parts do
   once with rows that came back from a backup.
 - [`envelope`](src/envelope.rs) is what a piece of work gets before it starts: its

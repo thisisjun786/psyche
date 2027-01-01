@@ -1549,7 +1549,7 @@ impl Backend for App {
         let noted = Arc::new(noted::Noted::new(events.clone()));
         let advisor = psys_kit::advisor::Advisor::new(db.clone(), key.clone(), {
             let noted = noted.clone();
-            move |run, text| noted.tell(run, text)
+            move |run, about, text| noted.tell(run, about, text)
         });
         let advisor = Arc::new(advisor.reviewed(adviser.clone()));
         parts.advisor = Some(advisor.clone());

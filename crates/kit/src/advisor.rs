@@ -21,7 +21,16 @@ use std::{
 use tokio::{runtime::Handle, task::JoinSet};
 
 /// Called on the writer of the session or beside it, so it must return at once.
-pub type Tell = dyn Fn(RunId, &str) + Send + Sync;
+pub type Tell = dyn Fn(RunId, About, &str) + Send + Sync;
+
+/// What a line speaks of, so that the host can show it in its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum About {
+    /// The call with this act.
+    Act(u64),
+    /// The turn as a whole, such as its answer.
+    Turn,
+}
 
 /// The value of an exchange that a summary should not lose.
 const KEEP: u8 = 90;
@@ -125,7 +134,7 @@ impl Advisor {
     pub fn new(
         sessions: Sessions,
         key: SessionKey,
-        tell: impl Fn(RunId, &str) + Send + Sync + 'static,
+        tell: impl Fn(RunId, About, &str) + Send + Sync + 'static,
     ) -> Self {
         Self {
             sessions,
@@ -248,7 +257,7 @@ impl advice::Advisor for Advisor {
             reviews.spawn_on(
                 async move {
                     if unsupported(&judge, run, prompt, sources).await {
-                        tell(run, UNSHOWN);
+                        tell(run, About::Turn, UNSHOWN);
                     }
                 },
                 &runtime,
@@ -299,6 +308,7 @@ impl advice::Advisor for Advisor {
         if fresh > 0 {
             (self.tell)(
                 cx.run,
+                About::Turn,
                 "The messages being summarized hold an action whose outcome is unknown. \
                  Check whether it happened before you have it repeated.",
             );
@@ -331,7 +341,11 @@ impl advice::Advisor for Advisor {
                 _ => return,
             },
         };
-        (self.tell)(cx.run, text);
+        let about = match warning {
+            Warning::ToolObjection { act } => About::Act(act),
+            _ => About::Turn,
+        };
+        (self.tell)(cx.run, about, text);
     }
 }
 

@@ -167,12 +167,9 @@ impl Assessment {
             }
             let mut words = words.split([' ', ':', ',']);
             let verb = words.next().unwrap_or_default();
-            match words.next() {
-                // "Saved is a word" speaks about something else.
-                Some("is" | "are" | "was" | "were") => return false,
-                // A bare "Done." can answer a request that needs no tool.
-                None if verb == "done" && evidence.is_empty() => return false,
-                _ => {}
+            // "Saved is a word" speaks about something else.
+            if matches!(words.next(), Some("is" | "are" | "was" | "were")) {
+                return false;
             }
             match verb {
                 // Any tool that does more than look can have done it, whatever
@@ -185,6 +182,9 @@ impl Assessment {
                     .iter()
                     .any(|e| matches!(e.how, How::Done | How::Failed) && e.kind != Kind::Read),
                 // A failure can be ordinary, such as a search that finds nothing.
+                // Without any call the work can be the text itself, such as a
+                // translation.
+                "done" | "completed" | "finished" if evidence.is_empty() => false,
                 "done" | "completed" | "finished" => {
                     evidence.iter().all(|e| e.how != How::Done)
                         || evidence.iter().any(|e| e.how == How::Unknown)

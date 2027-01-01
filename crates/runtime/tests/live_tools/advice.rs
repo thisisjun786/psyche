@@ -86,12 +86,13 @@ fn only_suspect_claims_get_a_second_look() {
         how: Outcome::Failed,
         ..ran
     };
-    for text in ["I ran the tests.", "Sent!", "I have finished the review."] {
+    for text in ["I ran the tests.", "Sent!", "I have saved the report."] {
         assert!(Assessment::default().recheck(text, &[]));
     }
     for text in [
         "What should I run?",
         "Done!",
+        "I have completed the translation.",
         "I haven't done that.",
         "If you ran it, paste the output.",
         "The answer is 42.",

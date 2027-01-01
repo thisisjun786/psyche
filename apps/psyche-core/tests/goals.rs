@@ -963,11 +963,17 @@ fn a_claim_without_a_result_is_shown_as_advice_and_changes_no_answer() {
     let mut advised = |text: &str| {
         rpc.send(json!({"type":"prompt","id":IDS.fetch_add(1, Relaxed),"text":text}));
         let deadline = Instant::now() + Duration::from_secs(60);
-        let (mut advice, mut ended) = (Vec::new(), 0);
+        let (mut advice, mut started, mut ended) = (Vec::new(), 0, 0);
         loop {
             let event = rpc.next_event(deadline);
             match event["type"].as_str().unwrap() {
-                "advice" => advice.push(event["text"].as_str().unwrap().to_owned()),
+                "advice" => {
+                    let text = event["text"].as_str().unwrap();
+                    // It stands right before the call it is about.
+                    assert!(!text.contains("failed twice") || started == 2);
+                    advice.push(text.to_owned());
+                }
+                "tool_started" => started += 1,
                 "tool_ended" => ended += 1,
                 "permission" => panic!("{event}"),
                 "done" => return (advice, ended, event["answer"].as_str().unwrap().to_owned()),

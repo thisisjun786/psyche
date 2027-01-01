@@ -5,9 +5,10 @@ use super::super::*;
 use psys_cognition::mind::{
     claim::{Moment, Ref},
     ports::{Batch, Embed, Item, Mark, RankJudge, Said, Use, View},
-    recall::{MemoryView, Status, recall},
+    recall::{MemoryView, Status, Support, recall},
 };
 use psys_embed::{DEFAULT_EMBED, DEFAULT_JUDGE, LocalEmbed, LocalJudge, PREVIOUS_JUDGE};
+use psys_mock_gateway::{MockGateway, Reply};
 use psys_outlets::{Owner, budget, receipt::LaneReceipt};
 use serde::Deserialize;
 use std::{path::PathBuf, sync::Mutex, time::Instant};
@@ -245,6 +246,7 @@ impl JudgmentProvider for Free {
     }
 }
 
+/// Each question is capped as a whole, see [`Capped`].
 impl Allowance for Free {
     fn admit(
         self: Arc<Self>,
@@ -258,12 +260,69 @@ impl Allowance for Free {
     }
 }
 
-type Book = Arc<Mutex<Vec<LaneReceipt>>>;
+/// The most sends that one question leads to, retries among them.
+const TRIES: usize = 3;
+
+/// Every send of all runs, and how many there may be.
+struct Book {
+    most: usize,
+    sends: Mutex<Vec<LaneReceipt>>,
+}
+
+impl Book {
+    fn new(most: usize) -> Arc<Self> {
+        let sends = Mutex::default();
+        Arc::new(Self { most, sends })
+    }
+
+    /// Two runs with one send for each question, and a quarter more for retries.
+    fn of(cases: &[Case]) -> Arc<Self> {
+        Self::new(cases.len() * 5 / 2 + TRIES)
+    }
+}
+
+/// Ends the whole comparison before a question that could pass the cap. The
+/// pass stops asking its allowance once a reply says that nobody is billed, and
+/// its receipts name no cost, so this counts every send instead.
+struct Capped {
+    judge: Arc<dyn Judge>,
+    book: Arc<Book>,
+}
+
+impl Judge for Capped {
+    fn score<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a [String],
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<f32>, PortError>> {
+        panic!("recall always sends its context")
+    }
+
+    fn candidate_limit(&self) -> usize {
+        self.judge.candidate_limit()
+    }
+
+    fn reads(&self, question: &str, passages: &[Passage]) -> bool {
+        self.judge.reads(question, passages)
+    }
+
+    fn score_recall<'a>(
+        &'a self,
+        query: &'a Query<'_>,
+        passages: &'a [Passage],
+        sources: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<RecallScore>, PortError>> {
+        let sent = self.book.sends.lock().unwrap().len();
+        assert!(sent + TRIES <= self.book.most, "the cap ended the run");
+        self.judge.score_recall(query, passages, sources)
+    }
+}
 
 /// As a session puts it together. A pass of its own knows no earlier answer.
-fn behind(pass: &Pass, local: Option<Arc<dyn Judge>>, book: &Book) -> Arc<dyn Judge> {
-    let book = book.clone();
-    let receipts = Arc::new(move |receipt| book.lock().unwrap().push(receipt));
+fn behind(pass: &Pass, local: Option<Arc<dyn Judge>>, book: &Arc<Book>) -> Arc<dyn Judge> {
+    let sends = book.clone();
+    let receipts = Arc::new(move |receipt| sends.sends.lock().unwrap().push(receipt));
     let judge = pass
         .judge(Arc::new(Free), Arc::new(Free), receipts)
         .unwrap();
@@ -271,11 +330,51 @@ fn behind(pass: &Pass, local: Option<Arc<dyn Judge>>, book: &Book) -> Arc<dyn Ju
         judge: local,
         ..RecallModels::default()
     };
-    pass.rerank(models, judge, None).judge.unwrap()
+    Arc::new(Capped {
+        judge: pass.rerank(models, judge, None).judge.unwrap(),
+        book: book.clone(),
+    })
+}
+
+/// Retries count too, and another run shares what is left.
+#[tokio::test]
+async fn the_cap_ends_every_run_before_it_is_passed() {
+    let server = MockGateway::answering(|_| Reply::Status(503, "{}".into()));
+    let pass = || {
+        let url = server.base_url();
+        let set = [(KEYS[1], super::VALUE), ("STENCIL_CLOUD_URL", &*url)];
+        super::read(&set).ok().unwrap().unwrap()
+    };
+    let book = Book::new(TRIES);
+    let ask = |judge: Arc<dyn Judge>| {
+        tokio::spawn(async move {
+            let owner = Owner::new("a", "b", "c").unwrap();
+            let passages = [Passage {
+                text: "The cat sleeps.".into(),
+                support: Support::Itself,
+            }];
+            let mut query = Query::new(&owner, "Who sleeps?", Moment(1));
+            query.score_by = Some(Instant::now() + std::time::Duration::from_secs(5));
+            judge.score_recall(&query, &passages, &[]).await.is_ok()
+        })
+    };
+    assert!(!ask(behind(&pass(), None, &book)).await.unwrap());
+    let sent = server.requests().len();
+    assert!((2..=TRIES).contains(&sent), "{sent}");
+    assert_eq!(book.sends.lock().unwrap().len(), sent);
+    for _ in 0..2 {
+        assert!(
+            ask(behind(&pass(), None, &book))
+                .await
+                .unwrap_err()
+                .is_panic()
+        );
+    }
+    assert_eq!(server.requests().len(), sent);
 }
 
 /// `PAIRED_QUESTIONS` asks only the first few, for a trial. With a key the real
-/// pass gets at most two requests for each question, and three tries each.
+/// pass gets two requests for each question, and [`Capped`] bounds the retries.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs the local models and the previous reranker in PSYCHE_EMBED_CACHE, and asks the OMP Pass if it has a key"]
 async fn the_pass_and_the_local_model_order_the_same_memories() {
@@ -304,7 +403,7 @@ async fn the_pass_and_the_local_model_order_the_same_memories() {
     let away = behind(
         &away.ok().unwrap().unwrap(),
         Some(own.clone()),
-        &Book::default(),
+        &Book::of(cases),
     );
     let offline = bench.run(Some(&*away), true).await;
     report(
@@ -325,7 +424,7 @@ async fn the_pass_and_the_local_model_order_the_same_memories() {
         println!("the real pass was not asked, because there is no key");
         return;
     };
-    let book = Book::default();
+    let book = Book::of(cases);
     let cloud = bench.run(Some(&*behind(&pass, None, &book)), true).await;
     report("the pass alone", cases, &cloud);
     println!("  against the local model {:?}", against(&cloud, &alone));
@@ -335,7 +434,7 @@ async fn the_pass_and_the_local_model_order_the_same_memories() {
         .await;
     report("the pass, then the local model", cases, &both);
     println!("  against the local model {:?}", against(&both, &alone));
-    let book = book.lock().unwrap();
+    let book = book.sends.lock().unwrap();
     let costs: Vec<f64> = (book.iter())
         .filter_map(|one| one.cost_usd.as_ref()?.parse().ok())
         .collect();

@@ -25,6 +25,7 @@ pub mod delayed;
 pub mod delivery;
 pub mod driver_seat_test;
 pub mod embed;
+pub mod envelope;
 #[cfg(any(feature = "host", test))]
 pub mod host;
 #[cfg(feature = "requests")]
@@ -47,6 +48,8 @@ pub mod relevance;
 pub mod replay;
 pub mod rerank;
 pub mod retry;
+#[cfg(feature = "rows")]
+pub mod rows;
 pub mod run;
 pub mod script;
 pub mod seat;

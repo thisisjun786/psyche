@@ -12,12 +12,13 @@ pub use archive::{Archive, Dataset, Gone};
 
 use psys_corpus::{Batch, Fault, Kept, Reached, Store, step_id};
 use psys_outlets::{At, BoxFuture, corpus::Target};
-use psys_storage::schema;
-use std::{collections::BTreeMap, time::Duration};
-use tokio::{sync::Mutex, task::JoinHandle, time::timeout};
-use tokio_postgres::{Client, Config, NoTls, Transaction};
-
-const WAIT: Duration = Duration::from_secs(8);
+use psys_storage::{
+    pg::{self, Session},
+    schema,
+};
+use std::collections::BTreeMap;
+use tokio::sync::Mutex;
+use tokio_postgres::{Client, Config, Transaction};
 
 /// One connection of its own. It opens at the first use and again after a
 /// failure, so a database that is down costs the host nothing.
@@ -26,17 +27,6 @@ pub struct PgCorpus {
     session: Mutex<Option<Session>>,
     /// The schema is somebody else's to install.
     granted: bool,
-}
-
-pub(crate) struct Session {
-    pub client: Client,
-    driver: JoinHandle<Result<(), tokio_postgres::Error>>,
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.driver.abort();
-    }
 }
 
 // The code alone. A message can quote what was to be stored.
@@ -61,20 +51,11 @@ pub(crate) fn schema_fault(error: schema::Error) -> Fault {
 }
 
 pub(crate) async fn connect(config: &Config) -> Result<Session, Fault> {
-    let open = async {
-        let (client, connection) = config.connect(NoTls).await.map_err(|e| fault(&e))?;
-        let session = Session {
-            client,
-            driver: tokio::spawn(connection),
-        };
-        let limits = "SET lock_timeout='3s'; SET statement_timeout='20s';
-            SET idle_in_transaction_session_timeout='30s'";
-        let set = session.client.batch_execute(limits).await;
-        set.map_err(|e| fault(&e))?;
-        Ok(session)
-    };
-    let late = |_| Fault::Unavailable("the corpus database does not answer".into());
-    timeout(WAIT, open).await.map_err(late)?
+    let session = pg::connect(config).await;
+    let session = session.map_err(|e| Fault::Unavailable(e.to_string()))?;
+    let set = session.batch_execute("SET statement_timeout='20s'").await;
+    set.map_err(|e| fault(&e))?;
+    Ok(session)
 }
 
 async fn install(client: &mut Client) -> Result<(), Fault> {
@@ -88,7 +69,7 @@ impl PgCorpus {
     /// version.
     #[must_use]
     pub fn new(mut config: Config) -> Self {
-        config.connect_timeout(WAIT);
+        config.connect_timeout(pg::WAIT);
         Self {
             config,
             session: Mutex::default(),
@@ -148,8 +129,8 @@ impl Store for PgCorpus {
             let row = row.map_err(|e| fault(&e))?;
             let (position, recorded): (Option<i64>, Option<i64>) = (row.get(0), row.get(1));
             Ok(position.zip(recorded).map(|(position, recorded)| Reached {
-                position: rows::number(position),
-                recorded: At(rows::number(recorded)),
+                position: pg::number(position),
+                recorded: At(pg::number(recorded)),
             }))
         }))
     }
@@ -209,7 +190,7 @@ async fn add(tx: &Transaction<'_>, batch: &Batch) -> Result<Kept, Fault> {
                 &lineage.replay_of.as_deref().map(rows::clean),
                 &rows::clean(&lineage.root),
                 &lineage.job.as_deref().map(rows::clean),
-                &rows::bits(episode.at.0),
+                &pg::bits(episode.at.0),
             ],
         )
         .await?;
@@ -229,18 +210,18 @@ async fn add(tx: &Transaction<'_>, batch: &Batch) -> Result<Kept, Fault> {
                 &[
                     &&id[..],
                     &rows::clean(&step.address.stream),
-                    &rows::bits(step.address.position),
-                    &rows::bits(step.address.revision),
+                    &pg::bits(step.address.position),
+                    &pg::bits(step.address.revision),
                     &rows::clean(&seen.episode.id),
                     &step.module.name(),
                     &step.kind.name(),
-                    &step.turn.map(rows::bits),
+                    &step.turn.map(pg::bits),
                     &step.call.as_ref().map(|call| rows::clean(call.route())),
                     &step.call.as_ref().map(|call| rows::clean(call.model())),
                     &step.outcome.name(),
                     &rows::body(&step.body)?,
                     &&print[..],
-                    &rows::bits(step.at.0),
+                    &pg::bits(step.at.0),
                 ],
             )
             .await?;
@@ -277,7 +258,7 @@ async fn add(tx: &Transaction<'_>, batch: &Batch) -> Result<Kept, Fault> {
     if !known.0.is_empty() {
         let sql = "SELECT psyche_corpus.differing($1,$2)";
         let row = tx.query_one(sql, &[&known.0, &known.1]).await;
-        kept.differs = rows::number(row.map_err(|e| fault(&e))?.get(0));
+        kept.differs = pg::number(row.map_err(|e| fault(&e))?.get(0));
         kept.known = known.0.len() as u64;
     }
     for signal in &batch.signals {
@@ -290,13 +271,13 @@ async fn add(tx: &Transaction<'_>, batch: &Batch) -> Result<Kept, Fault> {
             sql,
             &[
                 &rows::clean(&signal.id),
-                &rows::bits(signal.revision),
+                &pg::bits(signal.revision),
                 &rows::clean(&signal.episode),
                 &step.as_ref().map(|id| &id[..]),
                 &signal.reaction.name(),
                 &good,
                 &reason.map(rows::clean),
-                &rows::bits(signal.at.0),
+                &pg::bits(signal.at.0),
             ],
         )
         .await?;

@@ -63,6 +63,17 @@ share, so that neither depends on the other. Engines do not need it.
 (`observe`) and how a person took it (`signal`). Neither waits or fails, and nothing
 can be read back through it. [`psys-corpus`](../corpus/README.md) implements it.
 
+## Keep rows and prove work
+
+- The `rows` feature holds [`rows`](src/rows.rs), the contract between the clock,
+  deliveries, messages and approvals on one side and the store on the other.
+  `RowStore` saves changes together or not at all. `Settle` is what the parts do
+  once with rows that came back from a backup.
+- [`envelope`](src/envelope.rs) is what a piece of work gets before it starts: its
+  goal, scope, criteria and when to stop. `Envelope::part` refuses a part that could
+  do more than the whole. The core implements `EvidenceChecker` and looks for
+  itself, whatever a worker reports.
+
 ## Keep a view of the ledger
 
 The `projections` feature holds what the engines rebuild from the ledger.

@@ -12,7 +12,7 @@ use psys_outlets::{
         Reference, Signal, Step, StepKind,
     },
 };
-use psys_storage::schema;
+use psys_storage::{pg, schema};
 use psys_types::Json;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -122,7 +122,7 @@ impl Archive {
             SELECT $1, coalesce(max(version),0)+1, $2, $3, $4, $5, $6
             FROM psyche_corpus.datasets WHERE name=$1
             RETURNING version";
-        let (episodes, steps) = (rows::bits(dataset.episodes), rows::bits(dataset.steps));
+        let (episodes, steps) = (pg::bits(dataset.episodes), pg::bits(dataset.steps));
         let (criteria, left_out) = (&dataset.criteria, &dataset.left_out);
         let (name, print) = (&dataset.name, &dataset.fingerprint);
         let row = tx
@@ -229,7 +229,7 @@ async fn observation(tx: &Transaction<'_>, id: &str) -> Result<Observation, Faul
                 root: row.get(8),
                 job: row.get(9),
             },
-            at: At(rows::number(row.get(10))),
+            at: At(pg::number(row.get(10))),
         })
     };
     let episode = episode().ok_or_else(|| unreadable("episode"))?;
@@ -258,17 +258,17 @@ async fn observation(tx: &Transaction<'_>, id: &str) -> Result<Observation, Faul
             Some(Step {
                 address: Address {
                     stream: row.get(1),
-                    position: rows::number(row.get(2)),
-                    revision: rows::number(row.get(3)),
+                    position: pg::number(row.get(2)),
+                    revision: pg::number(row.get(3)),
                 },
                 module: Module::parse(row.get(4))?,
                 kind: StepKind::parse(row.get(5))?,
-                turn: row.get::<_, Option<i64>>(6).map(rows::number),
+                turn: row.get::<_, Option<i64>>(6).map(pg::number),
                 call: row.get::<_, Option<&str>>(7).map(called),
                 outcome: Outcome::parse(row.get(9))?,
                 body: Json(row.get::<_, Value>(10).to_string()),
                 refs: Vec::new(),
-                at: At(rows::number(row.get(11))),
+                at: At(pg::number(row.get(11))),
             })
         };
         let mut step = step().ok_or_else(|| unreadable("step"))?;
@@ -290,8 +290,8 @@ async fn signals(tx: &Transaction<'_>, id: &str) -> Result<Vec<Signal>, Fault> {
         let stream: Option<String> = row.get(7);
         let step = stream.map(|stream| Address {
             stream,
-            position: rows::number(row.get(8)),
-            revision: rows::number(row.get(9)),
+            position: pg::number(row.get(8)),
+            revision: pg::number(row.get(9)),
         });
         // It is about a step that never arrived.
         if row.get::<_, bool>(6) && step.is_none() {
@@ -300,11 +300,11 @@ async fn signals(tx: &Transaction<'_>, id: &str) -> Result<Vec<Signal>, Fault> {
         let reaction = rows::read_reaction(row.get(2), row.get(3), row.get(4));
         Some(reaction.map(|reaction| Signal {
             id: row.get(0),
-            revision: rows::number(row.get(1)),
+            revision: pg::number(row.get(1)),
             episode: id.into(),
             step,
             reaction,
-            at: At(rows::number(row.get(5))),
+            at: At(pg::number(row.get(5))),
         }))
     };
     let signals = rows.iter().filter_map(signal);

@@ -14,15 +14,6 @@ pub fn clean(text: &str) -> String {
     text.replace('\0', "\u{fffd}")
 }
 
-// A number that does not fit is kept as the bits it has, as the ledger does.
-pub fn bits(number: u64) -> i64 {
-    i64::from_be_bytes(number.to_be_bytes())
-}
-
-pub fn number(bits: i64) -> u64 {
-    u64::from_be_bytes(bits.to_be_bytes())
-}
-
 pub fn scope(owner: &Owner) -> [u8; 32] {
     let parts = [owner.product(), owner.person(), owner.agent()];
     let mut bytes = Vec::new();
@@ -63,7 +54,12 @@ pub fn target(target: &Target) -> Columns {
     match target {
         Target::Original(store, source) => {
             let id = clean(&source.id);
-            (store.name(), id, bits(source.revision), None)
+            (
+                store.name(),
+                id,
+                psys_storage::pg::bits(source.revision),
+                None,
+            )
         }
         Target::Text(text) => {
             let hash = sha256(text.as_bytes());
@@ -83,7 +79,7 @@ pub fn read_target(
     if let Some(content) = content {
         return String::from_utf8(content).ok().map(Target::Text);
     }
-    let revision = number(revision);
+    let revision = psys_storage::pg::number(revision);
     Some(Target::Original(
         Original::parse(store)?,
         SourceRef { id, revision },

@@ -1591,8 +1591,10 @@ impl Backend for App {
             working,
         );
         let mut mind = None;
-        // Only a product that watches something has memories from outside of every conversation.
-        let originals = (declared.as_ref()).is_some_and(|declared| declared.watches());
+        // Only what somebody watches or keeps in Git brings memories from outside of every
+        // conversation.
+        let learning = moirai && crate::git::in_use();
+        let originals = learning || (declared.as_ref()).is_some_and(|declared| declared.watches());
         let originals = originals.then(|| {
             let seat = seat.clone();
             Arc::new(psys_cognition::mind::external::Originals::new(seat))
@@ -2022,7 +2024,20 @@ impl Backend for App {
         let minds = mind.is_some();
         if let Some((engine, models)) = mind {
             let engine = models.stopping(engine, background.cancel.clone());
-            let engine = crate::hygiene::Tended::new(engine, past, hygiene, Wall.now());
+            let learned = originals.clone().filter(|_| learning).map(|originals| {
+                let library = crate::git::learned::Library::new(exclusions.clone());
+                let cancel = background.cancel.clone();
+                let hearing = library.clone().hear(&background.wake, cancel);
+                background.beside(rt.spawn(hearing));
+                psys_cognition::mind::external::documents::Documents::new(
+                    originals,
+                    library,
+                    crate::memory::workspace::SHARED.into(),
+                    tiers.profile(CallKind::Extract),
+                )
+            });
+            let engine = crate::hygiene::Tended::new(engine, past, hygiene, Wall.now())
+                .with_documents(learned);
             background.start(&rt, tiers.memory(), seat.clone(), key.owner.clone(), engine);
         } else if moirai {
             let memory =

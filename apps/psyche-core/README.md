@@ -338,6 +338,12 @@ There are four more repositories from the start: `desk` for files you share with
 leave behind, `inbox` for what has no place yet and `research` for long documents. Each version of a research
 document keeps its number and commit, so a memory can name the exact one it came from.
 
+**What research says is remembered.** While a conversation with the `atropos` engine is open, each new version of a document in a
+`research` repository is read in the background with the model that draws memories, and its statements can be recalled
+in every project. A memory names its source, such as `git:research/ferry.md/2@COMMIT`, and `psyche git source` prints
+that exact text. Documents are only ever read: correcting a memory changes nothing in Git, nor does `psyche git unlearn`, which
+forgets what came from one version or, with `--all`, from the document for good.
+
 **An agent** gets the `forge` tool once there are repositories. It opens issues, makes a working folder, pushes a
 branch and takes it through review and merge. In a folder where edits ask nothing, this asks nothing
 either. It cannot change the main branch of a program without a pull request.

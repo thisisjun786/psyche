@@ -149,6 +149,19 @@ When a version replaces a sentence, the old one keeps the time it held, so a que
 finds it. Withdrawing the original removes all of its claims. Wrap the host's `Past` in
 `WithOriginals` so that evidence can be read back.
 
+### Long documents in versions
+
+`mind::external::documents::Documents` learns from documents that somebody keeps in versions, such as research
+in Git. The host implements `Library`, which lists versions after a number and opens the text of one. It has no way to
+write. `Documents` is no worker of its own: the host's worker calls `settle` before and `next` after the engine's own
+work, and hands it the steps that it `owns`.
+
+- Every version is read once, in order. So each memory names the version that said it, and an older one stays as history.
+- A long text goes out in parts of 24 KB, up to 384 KB. Parts that the version before already had are not sent again.
+- The model only points at sentences. Code keeps those that the text really has. Line breaks do not count.
+- A deleted document ends what it said and costs no request. Within 24 hours at most 100 requests go out, and the rest waits.
+- Withdrawing one version or the whole document removes what came from it, and it is not read again.
+
 ## What a recalled note shows
 
 `mind::recall` ranks memories first. Rank and space decide what a note holds,

@@ -41,9 +41,6 @@
       "path": "crates/cognition",
       "allowed_dependencies": [
         "contracts"
-      ],
-      "additional_paths": [
-        "crates/embed"
       ]
     },
     "world-engine": {
@@ -113,6 +110,7 @@
     "icarus": {
       "path": "crates/runtime",
       "additional_paths": [
+        "crates/embed",
         "crates/loop",
         "crates/model",
         "crates/model-relay",

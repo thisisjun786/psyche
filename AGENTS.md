@@ -46,8 +46,9 @@ These three only group modules. The module is the unit that is replaced, owns re
 | Runtime orchestration, compaction and child sessions (Icarus) | `crates/runtime/`, `crates/loop/`, `crates/outlets/`, `crates/types/` |
 | Session journal, permissions, model calls, tools | `crates/record/`, `crates/permission/`, `crates/model/`, `crates/tools/` |
 | Model calls of worker computers through the hub (Rhea) | `crates/model-relay/`, `crates/model/src/relay.rs` |
+| Embedding and reranking models on this computer (Rhea) | `crates/embed/` |
 | Agent instructions and behavior plugs (Lachesis) | `crates/behavior/` |
-| Memory, recall, embeddings and PG recall store (Atropos) | `crates/cognition/` (`crates/cognition/src/mind/`, `crates/cognition/src/moirai/`), `crates/recall-pg/`, `crates/embed/` |
+| Memory, recall and PG recall store (Atropos) | `crates/cognition/` (`crates/cognition/src/mind/`, `crates/cognition/src/moirai/`), `crates/recall-pg/` |
 | The living field: domain zone, daily life and world simulation (Clotho) | `crates/world/` (`crates/world/src/life/`, `crates/world/src/draw/`) |
 | Git server: repositories, issues, pull requests, checks (Mnemosyne) | `crates/storage/src/forge/`, `apps/psyche-core/src/git/` |
 | Git sync with GitHub or another host, and merging there | `crates/git-sync/` |

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use futures_lite::future::block_on;
-use psys_cognition::mind::ports::{Embed, Judge, Use};
 use psys_embed::{LocalEmbed, LocalJudge};
-use psys_outlets::Cancel;
+use psys_outlets::{Cancel, Embed, Ranked, Rerank, Use};
 use std::{path::PathBuf, time::Instant};
 
 const QUESTION: &str = "Where did the team leave the spare keys?";
@@ -73,15 +72,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     (first, second)
                 }
                 Case::Score(model) => {
-                    let one =
-                        block_on(model.score(QUESTION, &texts[..1], &cancel)).map_err(|e| e.0)?;
+                    let one = block_on(model.rerank(QUESTION, &texts[..1], None, &cancel))
+                        .map_err(|e| e.0)?;
                     let first = start.elapsed();
-                    let rows = block_on(model.score(QUESTION, &texts, &cancel)).map_err(|e| e.0)?;
+                    let rows =
+                        block_on(model.rerank(QUESTION, &texts, None, &cancel)).map_err(|e| e.0)?;
                     let second = start.elapsed() - first;
+                    let score = |ranking: &[Ranked], index| {
+                        let place = ranking.iter().find(|place| place.index == index);
+                        place.expect("every document has a place").score
+                    };
+                    let (first_text, second_text) = (score(&rows, 0), score(&rows, 1));
                     assert_eq!(rows.len(), texts.len());
                     assert_eq!(one.len(), 1);
                     assert!(
-                        (one[0] - rows[0]).abs() < 1e-4 && rows[0] > rows[1],
+                        (one[0].score - first_text).abs() < 1e-4 && first_text > second_text,
                         "{name}"
                     );
                     (first, second)

@@ -94,8 +94,7 @@
         "crates/cognition/src/mind/",
         "crates/cognition/src/moirai/",
         "crates/mind-cli/",
-        "crates/recall-pg/",
-        "crates/embed/"
+        "crates/recall-pg/"
       ],
       "ignore_paths": []
     },
@@ -145,6 +144,7 @@
         "model-gateway/",
         "crates/model/",
         "crates/model-relay/",
+        "crates/embed/",
         "crates/mock-gateway/"
       ],
       "ignore_paths": []

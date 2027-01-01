@@ -183,8 +183,13 @@ async fn two_drivers_never_start_the_same_step() {
     let other = Book::begin(shared.clone(), owner(), "sand", voyage(false), NOW).await;
     assert_eq!(other.unwrap().ledger().events().len(), 1);
 
-    // A stop is saved like any other change, and the next driver sees it.
-    one.change(NOW, |ledger| Ok(ledger.stop())).await.unwrap();
+    // Two events of one change are saved together, and the next driver sees both.
+    let both = one.change(NOW, |ledger| {
+        ledger.start("draw", none)?;
+        Ok(ledger.stop())
+    });
+    both.await.unwrap();
     let read = Book::open(shared, owner(), "sandbank").await.unwrap();
+    assert_eq!(read.ledger().events(), one.ledger().events());
     assert_eq!(read.ledger().halt(), Halt::Stopping);
 }

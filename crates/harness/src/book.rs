@@ -97,12 +97,12 @@ impl Book {
                 if of != work {
                     continue;
                 }
-                // A batch has the number of its first event.
-                if at.parse::<usize>().map_or(true, |at| at > events.len()) {
+                // One record holds one change, under the number of its first event.
+                if at.parse() != Ok(events.len()) {
                     return Err(BookError::Damaged("an event is missing".into()));
                 }
-                let event = serde_json::from_str(&record.proposal.body.0);
-                events.push(event.map_err(|e| BookError::Damaged(e.to_string()))?);
+                let change: Result<Vec<Event>, _> = serde_json::from_str(&record.proposal.body.0);
+                events.extend(change.map_err(|e| BookError::Damaged(e.to_string()))?);
             }
         }
         if events.is_empty() {
@@ -144,16 +144,13 @@ impl Book {
         if fresh.is_empty() {
             return Ok(());
         }
-        let proposals = fresh.iter().map(|event| {
-            Ok(Proposal {
-                kind: KIND.into(),
-                at: now,
-                body: Json(serde_json::to_string(event)?),
-                made_from: Vec::new(),
-            })
-        });
-        let proposals: Result<Vec<_>, serde_json::Error> = proposals.collect();
-        let proposals = proposals.map_err(|e| BookError::Damaged(e.to_string()))?;
+        let body = serde_json::to_string(fresh).map_err(|e| BookError::Damaged(e.to_string()))?;
+        let change = Proposal {
+            kind: KIND.into(),
+            at: now,
+            body: Json(body),
+            made_from: Vec::new(),
+        };
         // Two drivers at the same place ask for the same key, and one gets it.
         let step = Step {
             engine: ENGINE.into(),
@@ -171,7 +168,7 @@ impl Book {
         };
         let written = claim
             .commit_with(self.seat.as_ref(), |seat, claim| {
-                seat.commit(claim, proposals)
+                seat.commit(claim, vec![change])
             })
             .await;
         match written.map_err(unsure)? {

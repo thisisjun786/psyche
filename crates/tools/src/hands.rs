@@ -290,8 +290,11 @@ impl Tools for Hands {
             let settings = cloud.and_then(StencilSearch::settings);
             let reader = self.reader(call);
             let search = match (&own, &settings) {
-                // The outline of the session chooses the lines of a file.
-                _ if reader.is_some() || call.tool == "read" && self.relevance.is_some() => {
+                // Only an outline can choose the lines of a file. A program, or
+                // a session without `look_back`, has none and gets one page.
+                _ if reader.is_some()
+                    || call.tool == "read" && begun.outlined() && self.relevance.is_some() =>
+                {
                     &[(excerpt::LONG, "1")]
                 }
                 (Some(own), _) => own.as_slice(),

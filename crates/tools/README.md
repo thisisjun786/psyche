@@ -68,9 +68,9 @@ names the next offset. In a log of many megabytes, find the place with `grep` fi
 and give its line as `offset`.
 
 Without a scorer, without its answer, in a session that has withdrawn something,
-or if a single line is longer than 256 KiB, the call returns the ordinary page. A
-`run_code` program is never scored and gets all the text that was read. Only
-UTF-8 text can be read at all, so PDF, sound and video files are refused as before.
+without `look_back`, inside a `run_code` program, or if a single line is longer than
+256 KiB, the call returns the ordinary page. Only UTF-8 text can be read at all, so
+PDF, sound and video files are refused as before.
 
 ## Kept paths
 

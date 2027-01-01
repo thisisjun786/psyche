@@ -4716,7 +4716,8 @@
       "live_paths": [
         "crates/outlets/",
         "crates/model/",
-        "crates/runtime/",
+        "crates/record/",
+          "crates/runtime/",
         "crates/tools/",
         "crates/kit/",
         "crates/mock-gateway/",

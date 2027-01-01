@@ -10,6 +10,7 @@ public final class Host: Sendable {
     private let input: FileHandle
     private let line: Line
     private let desktop: Desktop
+    private let person: Person
     private let credentials: (any CredentialSource)?
 
     public init(
@@ -20,7 +21,8 @@ public final class Host: Sendable {
         self.input = input
         self.line = line
         self.credentials = credentials
-        desktop = Desktop(outbox: outbox, person: Person { line.send(PersonNews(count: $0)) })
+        person = Person { line.send(PersonNews(count: $0)) }
+        desktop = Desktop(outbox: outbox, person: person)
     }
 
     /// Answers until the other side closes the connection. The main run loop
@@ -58,6 +60,7 @@ public final class Host: Sendable {
         queue.finish()
         // What was asked before is still done, and nobody hears about it.
         await worker.value
+        person.stop()
     }
 
     /// Splits at line feeds only. Text inside a request may hold other line separators.

@@ -12,6 +12,9 @@ final class Person: @unchecked Sendable {
         var count: UInt64 = 0
         var last = ContinuousClock.now - .seconds(1)
         var watching = false
+        var stopped = false
+        /// The loop that hears the events, while it runs.
+        var loop: CFRunLoop?
     }
     private let lock = NSLock()
     private var state = State()
@@ -30,14 +33,27 @@ final class Person: @unchecked Sendable {
     func watch() {
         guard Permissions.current.person,
             lock.withLock({
-                defer { state.watching = true }
-                return !state.watching
+                guard !state.watching, !state.stopped else { return false }
+                state.watching = true
+                return true
             })
         else { return }
         let thread = Thread { [self] in listen() }
         thread.name = "psyche.person"
         thread.qualityOfService = .userInteractive
         thread.start()
+    }
+
+    /// Ends the listening for good. Without it the tap outlives its host.
+    func stop() {
+        let loop = lock.withLock {
+            state.stopped = true
+            return state.loop
+        }
+        guard let loop else { return }
+        // A block also ends a loop that is only about to run.
+        CFRunLoopPerformBlock(loop, CFRunLoopMode.defaultMode.rawValue) { CFRunLoopStop(loop) }
+        CFRunLoopWakeUp(loop)
     }
 
     private func listen() {
@@ -60,10 +76,22 @@ final class Person: @unchecked Sendable {
                 }, userInfo: me)
         else { return }
         self.tap = tap
-        let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
-        CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
-        CFRunLoopRun()
+        attend(to: tap)
+        self.tap = nil
+    }
+
+    /// Hears what arrives at this port until `stop`, and closes it.
+    func attend(to port: CFMachPort) {
+        defer { CFMachPortInvalidate(port) }
+        let source = CFMachPortCreateRunLoopSource(nil, port, 0)
+        CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
+        let wanted = lock.withLock {
+            if !state.stopped { state.loop = CFRunLoopGetCurrent() }
+            return !state.stopped
+        }
+        if wanted { CFRunLoopRun() }
+        lock.withLock { state.loop = nil }
     }
 
     private func heard(_ type: CGEventType, _ event: CGEvent) {

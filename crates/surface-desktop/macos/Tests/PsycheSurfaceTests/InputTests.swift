@@ -77,6 +77,26 @@ import Testing
         #expect(names.window(second) == nil)
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func listeningEndsWithItsHost(stoppedFirst: Bool) async {
+        let person = Person { _ in }
+        if stoppedFirst { person.stop() }
+        let valid = await withCheckedContinuation { done in
+            Thread {
+                let port = CFMachPortCreate(nil, { _, _, _, _ in }, nil, nil)!
+                if !stoppedFirst {
+                    // Runs once the loop hears the port.
+                    CFRunLoopPerformBlock(CFRunLoopGetCurrent(), CFRunLoopMode.defaultMode.rawValue) {
+                        Thread { person.stop() }.start()
+                    }
+                }
+                person.attend(to: port)
+                done.resume(returning: CFMachPortIsValid(port))
+            }.start()
+        }
+        #expect(!valid)
+    }
+
     @Test func anAppThatDoesNotAnswerIsNamedOnce() {
         var walk = Walk()
         walk.silent("Mail")

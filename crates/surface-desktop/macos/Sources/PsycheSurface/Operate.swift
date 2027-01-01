@@ -287,7 +287,12 @@ extension Desktop {
         }
         if into != nil {
             if try field.get("AXEnabled") as? Bool == false { throw Fail.refused("the field is locked") }
-            try await focus(field, input)
+            if scope.window == nil {
+                // The next key of the whole desktop goes to the app in front, such as Enter after a password.
+                _ = try await keyboard(for: field, scope, input)
+            } else {
+                try await focus(field, input)
+            }
         }
         let length = try field.get("AXNumberOfCharacters") as? Int
         var placed = false

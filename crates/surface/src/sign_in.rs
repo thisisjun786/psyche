@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::{Act, Done, ElementId, Error, Lease, Look, Surface, Target};
 use psys_outlets::BoxFuture;
-use std::fmt;
+use std::{fmt, ops::Range};
 
 /// What a sign-in form asks for.
 #[derive(Clone, Eq, PartialEq)]
@@ -38,6 +38,7 @@ pub struct SignInForm {
 impl SignInForm {
     /// Takes the only secret field, which has the state `protected`, the text
     /// field right before it, and the first button after it that can be pressed.
+    /// All of them are in the same window, dialog or page.
     /// A form with two secret fields sets a new password and is no sign-in.
     ///
     /// Buttons beside the field, such as one that shows the password, can come
@@ -51,13 +52,14 @@ impl SignInForm {
         };
         let role = |at: &usize, roles: &[&str]| roles.contains(&&*look.elements[*at].role);
         let id = |at: usize| look.elements[at].id.clone();
+        let form = around(look, secret);
         Some(Self {
-            account: (0..secret)
+            account: (form.start..secret)
                 .rev()
                 .find(|at| role(at, &["textbox", "combobox", "searchbox"]))
                 .map(id),
             secret: id(secret),
-            send: (secret + 1..look.elements.len())
+            send: (secret + 1..form.end)
                 .find(|at| role(at, &["button"]) && !has(*at, "disabled"))
                 .map(id),
         })
@@ -112,4 +114,30 @@ impl SignInForm {
         }
         Ok(done)
     }
+}
+
+/// The elements of the innermost window, dialog or page around this one.
+fn around(look: &Look, at: usize) -> Range<usize> {
+    const HOLDERS: [&str; 6] = [
+        "window",
+        "dialog",
+        "alertdialog",
+        "document",
+        "RootWebArea",
+        "Iframe",
+    ];
+    let mut depth = look.elements[at].depth;
+    for start in (0..at).rev() {
+        let element = &look.elements[start];
+        if element.depth >= depth {
+            continue;
+        }
+        depth = element.depth;
+        if HOLDERS.contains(&&*element.role) {
+            let after = look.elements[at..].iter();
+            let inside = after.take_while(|next| next.depth > depth).count();
+            return start..at + inside;
+        }
+    }
+    0..look.elements.len()
 }

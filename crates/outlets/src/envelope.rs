@@ -1,9 +1,100 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What a piece of work is allowed to touch and when it stops. It is fixed
-//! before the work starts and holds no memory and no approval.
-use crate::{Criterion, Route};
+//! What a piece of work is given before it starts, and what the core found when it
+//! looked for the proof. Daedalus runs the steps and Themis brings the methods. They
+//! meet only in these shapes, and the core joins the two. An envelope holds no memory
+//! and no approval, because every worker below reads it.
+use crate::BoxFuture;
 use psys_types::Door;
 use serde::{Deserialize, Serialize};
+use std::fmt;
+
+mod route;
+pub use route::{Method, Route, Target};
+
+/// How a line is proved. One kind never stands in for another.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Proof {
+    /// A test that ran.
+    Test,
+    /// Another check by machine.
+    Check,
+    /// A file that is there and is not empty.
+    File,
+    /// What the receiver of an outward act confirmed.
+    Receipt,
+    /// Someone other than the maker looked at it.
+    Judgment,
+}
+
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+pub struct Criterion {
+    /// The whole line, with its ending.
+    pub text: String,
+    pub proof: Proof,
+}
+
+impl Criterion {
+    /// Read a `done_when` line. Its ending says how it is proved: `(test)`,
+    /// `(check)`, `(file)` or `(receipt)`. Any other line needs a judgment.
+    #[must_use]
+    pub fn read(line: &str) -> Self {
+        let line = line.trim();
+        let proof = [
+            ("(test)", Proof::Test),
+            ("(check)", Proof::Check),
+            ("(file)", Proof::File),
+            ("(receipt)", Proof::Receipt),
+        ]
+        .into_iter()
+        .find(|(ending, _)| line.ends_with(ending))
+        .map_or(Proof::Judgment, |(_, proof)| proof);
+        Self {
+            text: line.into(),
+            proof,
+        }
+    }
+
+    #[must_use]
+    pub fn met(&self, source: &str) -> Finding {
+        self.found(Verdict::Met, source)
+    }
+
+    #[must_use]
+    pub fn found(&self, verdict: Verdict, source: &str) -> Finding {
+        Finding {
+            criterion: self.clone(),
+            verdict,
+            source: source.into(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Met,
+    NotMet,
+    /// It could not be checked here. This is no failure of the work.
+    Undecided,
+}
+
+/// What the host saw about one line.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Finding {
+    pub criterion: Criterion,
+    pub verdict: Verdict,
+    /// The run, digest or receipt behind it. Without one a met line counts as unproved.
+    pub source: String,
+}
+
+/// The core's side. It looks for itself: a worker's report only says where.
+pub trait EvidenceChecker: Send + Sync {
+    /// `claim` is where the worker says the evidence is, such as a path, the name of
+    /// a test run or the ID of a delivery. [`Verdict::Undecided`] means that nobody can
+    /// tell now, so look again before anything is repeated.
+    fn check<'a>(&'a self, criterion: &'a Criterion, claim: &'a str) -> BoxFuture<'a, Finding>;
+}
 
 /// How far work may reach. A later one includes the earlier.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -67,7 +158,9 @@ impl Reach {
         }
     }
 
-    pub(crate) const fn says(self) -> &'static str {
+    /// The same in words, for the worker.
+    #[must_use]
+    pub const fn says(self) -> &'static str {
         match self {
             Self::Look => "Read and search only. Change nothing.",
             Self::Probe => "Run and change things only in the disposable copy. Send nothing out.",
@@ -118,13 +211,22 @@ impl Ask {
 }
 
 /// A request for more than there is to give.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Wider {
-    #[error("{asked:?} reaches further than {most:?}")]
     Reach { asked: Reach, most: Reach },
-    #[error("{0:?} lies outside the scope")]
     Scope(String),
 }
+
+impl fmt::Display for Wider {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Reach { asked, most } => write!(f, "{asked:?} reaches further than {most:?}"),
+            Self::Scope(name) => write!(f, "{name:?} lies outside the scope"),
+        }
+    }
+}
+
+impl std::error::Error for Wider {}
 
 impl Envelope {
     #[must_use]

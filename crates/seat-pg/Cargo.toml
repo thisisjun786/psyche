@@ -13,9 +13,8 @@ categories = ["artificial-intelligence", "database"]
 publish = true
 
 [dependencies]
-psys-backend.workspace = true
 psys-types.workspace = true
-psys-outlets = { workspace = true, features = ["projections"] }
+psys-outlets = { workspace = true, features = ["projections", "rows"] }
 psys-fleet.workspace = true
 psys-storage.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time"] }
@@ -23,5 +22,6 @@ serde_json = "1"
 tokio-postgres = "0.7.18"
 
 [dev-dependencies]
+psys-backend = { path = "../backend" }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "process", "io-util"] }

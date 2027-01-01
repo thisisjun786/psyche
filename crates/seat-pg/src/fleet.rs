@@ -12,18 +12,23 @@
 //!    It calls [`apply_in`] there to assign the job.
 //! 3. The product keeps its journal in another database. It takes receipts
 //!    from [`psys_fleet::hub::Hub::deliver`] and remembers their IDs.
-use super::{Session, begin, connect};
 use psys_fleet::{
     Applied, BoxFuture, Change, Error, Ledger, Rows, apply, ledger::Kind, records::Receipt,
 };
-use psys_storage::schema;
+use psys_storage::{
+    pg::{Session, Unavailable, begin, connect},
+    schema,
+};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use tokio_postgres::{Config, Transaction};
 
 fn failed(error: tokio_postgres::Error) -> Error {
-    // The driver's text can quote a record.
-    Error::Store(super::db(error).0)
+    store(error.into())
+}
+
+fn store(error: Unavailable) -> Error {
+    Error::Store(error.0)
 }
 
 /// What the product writes in the transaction of a transition.
@@ -90,7 +95,6 @@ impl FleetLedger {
     /// # Errors
     /// Fails if PostgreSQL cannot be reached or a newer version made the tables.
     pub async fn open(config: Config, hub: &str) -> Result<Self, Error> {
-        let store = |error: psys_types::Unsure| Error::Store(error.0);
         let mut session = connect(&config).await.map_err(store)?;
         let tx = begin(&mut session.client).await.map_err(store)?;
         install(&tx).await?;
@@ -110,9 +114,7 @@ impl FleetLedger {
     }
 
     async fn run(&self, session: &mut Session, change: &Change) -> Result<Applied, Error> {
-        let tx = begin(&mut session.client)
-            .await
-            .map_err(|error| Error::Store(error.0))?;
+        let tx = begin(&mut session.client).await.map_err(store)?;
         let applied = apply_in(&tx, &self.hub, change).await?;
         if let Some(journal) = &self.journal {
             for receipt in &applied.receipts {
@@ -138,9 +140,7 @@ impl Ledger for FleetLedger {
             // the dropped connection takes its transaction back.
             let mut session = match slot.take() {
                 Some(session) if !session.is_closed() => session,
-                _ => connect(&self.config)
-                    .await
-                    .map_err(|error| Error::Store(error.0))?,
+                _ => connect(&self.config).await.map_err(store)?,
             };
             let applied = self.run(&mut session, &change).await;
             // A refusal is an answer. After any other failure start afresh.

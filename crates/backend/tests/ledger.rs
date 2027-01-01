@@ -5,7 +5,7 @@ use psys_backend::{
     Error,
     channel::{Channels, Outbound, Payload, Payloads, Place, Sends},
     delivery::{Deliveries, Delivery, Found, Receipt, Sent, State},
-    store::{Change, Row, Store},
+    store::{Change, Row, RowError, Store},
 };
 use psys_outlets::{BoxFuture, seat_test::block};
 use psys_types::At;
@@ -21,16 +21,16 @@ const NOW: At = At(1_000);
 struct Rows(Mutex<BTreeMap<String, Row>>);
 
 impl Store for Rows {
-    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Row>, Error>> {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Row>, RowError>> {
         Box::pin(async move { Ok(self.0.lock().unwrap().get(key).cloned()) })
     }
-    fn scan<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<(String, Row)>, Error>> {
+    fn scan<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<(String, Row)>, RowError>> {
         Box::pin(async move {
             let rows = self.0.lock().unwrap().clone().into_iter();
             Ok(rows.filter(|(key, _)| key.starts_with(prefix)).collect())
         })
     }
-    fn commit(&self, changes: Vec<Change>) -> BoxFuture<'_, Result<(), Error>> {
+    fn commit(&self, changes: Vec<Change>) -> BoxFuture<'_, Result<(), RowError>> {
         Box::pin(async move {
             let mut rows = self.0.lock().unwrap();
             let now = |key: &str| rows.get(key).map_or(0, |row| row.version);
@@ -38,7 +38,7 @@ impl Store for Rows {
                 .iter()
                 .any(|change| now(&change.key) != change.expect)
             {
-                return Err(Error::Conflict);
+                return Err(RowError::Conflict);
             }
             for change in changes {
                 match change.body {

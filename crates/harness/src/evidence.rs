@@ -2,85 +2,9 @@
 //! What a step owes, what came back and how it ended. The host fills in what it
 //! saw itself. What a worker says about its own work is kept and proves nothing.
 use crate::Step;
+use psys_outlets::envelope::{Criterion, Finding, Proof, Verdict};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-
-/// How a line is proved. One kind never stands in for another.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Proof {
-    /// A test that ran.
-    Test,
-    /// Another check by machine.
-    Check,
-    /// A file that is there and is not empty.
-    File,
-    /// What the receiver of an outward act confirmed.
-    Receipt,
-    /// Someone other than the maker looked at it.
-    Judgment,
-}
-
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-pub struct Criterion {
-    /// The whole line, with its ending.
-    pub text: String,
-    pub proof: Proof,
-}
-
-impl Criterion {
-    /// Read a `done_when` line. Its ending says how it is proved: `(test)`,
-    /// `(check)`, `(file)` or `(receipt)`. Any other line needs a judgment.
-    #[must_use]
-    pub fn read(line: &str) -> Self {
-        let line = line.trim();
-        let proof = [
-            ("(test)", Proof::Test),
-            ("(check)", Proof::Check),
-            ("(file)", Proof::File),
-            ("(receipt)", Proof::Receipt),
-        ]
-        .into_iter()
-        .find(|(ending, _)| line.ends_with(ending))
-        .map_or(Proof::Judgment, |(_, proof)| proof);
-        Self {
-            text: line.into(),
-            proof,
-        }
-    }
-
-    #[must_use]
-    pub fn met(&self, source: &str) -> Finding {
-        self.found(Verdict::Met, source)
-    }
-
-    #[must_use]
-    pub fn found(&self, verdict: Verdict, source: &str) -> Finding {
-        Finding {
-            criterion: self.clone(),
-            verdict,
-            source: source.into(),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Verdict {
-    Met,
-    NotMet,
-    /// It could not be checked here. This is no failure of the work.
-    Undecided,
-}
-
-/// What the host saw about one line.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct Finding {
-    pub criterion: Criterion,
-    pub verdict: Verdict,
-    /// The run, digest or receipt behind it. Without one a met line counts as unproved.
-    pub source: String,
-}
 
 /// An output that a step hands on, and the form it has to have.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

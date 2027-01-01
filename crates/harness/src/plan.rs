@@ -116,7 +116,7 @@ pub enum PlanError {
     Reach(String),
     #[error("no step works on these cards: {}", .0.join(", "))]
     Cards(Vec<String>),
-    #[error("no step proves: {}", .0.join("; "))]
+    #[error("no step that has to run proves: {}", .0.join("; "))]
     Lines(Vec<String>),
 }
 
@@ -182,12 +182,15 @@ impl Plan {
     }
 
     /// Every card has a step, and every line of a card and of the goal has a
-    /// step that owes its proof.
+    /// step that owes its proof and cannot be left out.
     fn covered(&self) -> Result<(), PlanError> {
         let mut by_card: BTreeMap<&str, BTreeSet<&Criterion>> = BTreeMap::new();
         for step in &self.steps {
             if let Some(card) = &step.card {
-                by_card.entry(card).or_default().extend(&step.criteria);
+                let owed = by_card.entry(card).or_default();
+                if !step.optional {
+                    owed.extend(&step.criteria);
+                }
             }
         }
         let missing: Vec<_> = self
@@ -210,7 +213,10 @@ impl Plan {
             .envelope
             .criteria
             .iter()
-            .filter(|c| !self.steps.iter().any(|step| step.criteria.contains(c)))
+            .filter(|c| {
+                let owes = |step: &Step| !step.optional && step.criteria.contains(c);
+                !self.steps.iter().any(owes)
+            })
             .map(|c| c.text.clone());
         let lines: Vec<_> = of_cards.chain(of_goal).collect();
         if lines.is_empty() {

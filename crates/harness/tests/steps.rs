@@ -434,6 +434,18 @@ fn a_card_without_a_step_is_named_first_and_its_state_is_read_from_the_evidence(
     let missing = PlanError::Lines(vec!["harbour/costs: It fits on one page (check)".into()]);
     assert_eq!(Ledger::new(plan).unwrap_err(), Refusal::Plan(missing));
 
+    // A step that may be left out cannot be the only one to prove a line.
+    let mut plan = cards();
+    plan.steps[2] = plan.steps[2].clone().optional();
+    let missing = PlanError::Lines(vec![
+        "harbour/costs: The total matches the table (test)".into(),
+    ]);
+    assert_eq!(Ledger::new(plan).unwrap_err(), Refusal::Plan(missing));
+    let mut plan = letter();
+    plan.envelope.criteria = plan.steps[3].criteria.clone();
+    let missing = PlanError::Lines(vec!["No typing errors are left".into()]);
+    assert_eq!(Ledger::new(plan).unwrap_err(), Refusal::Plan(missing));
+
     let mut ledger = Ledger::new(cards()).unwrap();
     assert!(!ledger.cards()[0].proved());
     run(&mut ledger, "research", Ending::Done, prices(GOOD));

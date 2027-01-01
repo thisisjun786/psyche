@@ -4,12 +4,12 @@
 use super::backend::{Lab, NOW, change, message};
 use crate::common::name;
 use psys_backend::{
-    Error,
+    Error, Restored,
     approval::{ActKind, Ending, Question, Relay, SurfaceKeys, Vote},
     channel::{Author, Batch, Channels, Inbound, handled, waiting},
     clock::{Clock, Misfire, Plan as Schedule, When},
     delivery::{Deliveries, Found, Receipt, Sent, State},
-    store::Store,
+    store::{RowError, Store},
 };
 use psys_ledger_pg::{
     PostgresSeat,
@@ -49,8 +49,8 @@ impl Lab {
     }
 }
 
-fn refused(result: Result<PgStore, Error>) -> bool {
-    matches!(result, Err(Error::Unsure(text)) if text.contains("PgStore::grant"))
+fn refused(result: Result<PgStore, RowError>) -> bool {
+    matches!(result, Err(RowError::Unsure(text)) if text.contains("PgStore::grant"))
 }
 
 #[tokio::test]
@@ -59,11 +59,14 @@ async fn a_login_without_rights_on_the_schema_uses_the_store_it_was_granted() {
     let lab = Lab::new().await;
     let (role, app) = lab.login("app").await;
     assert!(
-        refused(PgStore::open(app.clone(), "one").await),
+        refused(PgStore::open(app.clone(), "one", &Restored).await),
         "no tables"
     );
     PgStore::migrate(lab.config.clone()).await.unwrap();
-    assert!(refused(PgStore::open(app.clone(), "one").await), "no grant");
+    assert!(
+        refused(PgStore::open(app.clone(), "one", &Restored).await),
+        "no grant"
+    );
     for (store, login) in [
         ("one", "postgres"),
         ("one", "nobody at all"),
@@ -79,10 +82,10 @@ async fn a_login_without_rights_on_the_schema_uses_the_store_it_was_granted() {
             .unwrap();
     }
     assert!(
-        refused(PgStore::open(app.clone(), "two").await),
+        refused(PgStore::open(app.clone(), "two", &Restored).await),
         "another store"
     );
-    let store = PgStore::open(app.clone(), "one").await.unwrap();
+    let store = PgStore::open(app.clone(), "one", &Restored).await.unwrap();
     let ledger = Deliveries::new(&store);
     ledger.enqueue("first", &message("1"), NOW).await.unwrap();
     let attempt = ledger.claim("first", NOW).await.unwrap();
@@ -152,7 +155,7 @@ async fn stores_that_share_a_transaction_take_turns() {
             two.commit(vec![change("nothing", 7, Some("2"))]),
             two.commit(vec![change(&key, 0, Some("2"))]),
         );
-        assert_eq!((a, refused, b), (Ok(()), Err(Error::Conflict), Ok(())));
+        assert_eq!((a, refused, b), (Ok(()), Err(RowError::Conflict), Ok(())));
         let (a, b, all) = tokio::join!(one.get(&key), two.get(&key), one.scan("a/"));
         assert_eq!(a.unwrap().unwrap().body, "1", "round {round}");
         assert_eq!(b.unwrap().unwrap().body, "2", "round {round}");
@@ -178,8 +181,8 @@ async fn no_login_reads_or_changes_the_store_of_another() {
     PgStore::grant(owning.clone(), "theirs", &theirs)
         .await
         .unwrap();
-    let mine = PgStore::open(our.clone(), "ours").await.unwrap();
-    let other = PgStore::open(their, "theirs").await.unwrap();
+    let mine = PgStore::open(our.clone(), "ours", &Restored).await.unwrap();
+    let other = PgStore::open(their, "theirs", &Restored).await.unwrap();
     for (store, text) in [(&mine, "mine"), (&other, "secret")] {
         store
             .commit(vec![change("a", 0, Some(text))])
@@ -216,7 +219,7 @@ async fn no_login_reads_or_changes_the_store_of_another() {
     // The policies bind the owner as well, until it names a store.
     let db = connect(&owning).await;
     assert_eq!(count(&db, "SELECT FROM psyche_backend.rows").await, 0);
-    let owners = PgStore::open(owning, "ours").await.unwrap();
+    let owners = PgStore::open(owning, "ours", &Restored).await.unwrap();
     assert_eq!(owners.scan("").await.unwrap().len(), 1);
     assert_eq!(other.get("a").await.unwrap().unwrap().body, "secret");
     drop((mine, other, owners, db));
@@ -326,7 +329,7 @@ async fn fill(store: &Arc<PgStore>, id: &str, act: u64) {
         .unwrap();
 }
 
-async fn tie(store: &PgStore, id: &str, act: u64, seat: i64, source: &str) -> Result<(), Error> {
+async fn tie(store: &PgStore, id: &str, act: u64, seat: i64, source: &str) -> Result<(), RowError> {
     let card = question(act).card_id();
     let deliveries = ["open", "done", "flying"].map(|kind| format!("{id}-{kind}"));
     for delivery in &deliveries {
@@ -374,7 +377,7 @@ async fn a_withdrawal_removes_every_record_made_from_the_source() {
     PgStore::grant(lab.config.clone(), "one", &role)
         .await
         .unwrap();
-    let store = Arc::new(PgStore::open(app, "one").await.unwrap());
+    let store = Arc::new(PgStore::open(app, "one", &Restored).await.unwrap());
     let seat = PostgresSeat::open(lab.config.clone(), "main")
         .await
         .unwrap();
@@ -386,7 +389,7 @@ async fn a_withdrawal_removes_every_record_made_from_the_source() {
     let unknown = store
         .made_from(Subject::Delivery("x"), number, "never registered")
         .await;
-    assert!(matches!(unknown, Err(Error::Invalid(_))));
+    assert!(matches!(unknown, Err(RowError::Invalid(_))));
     // Tied before the records are made, as the contract asks.
     tie(&store, "direct", 1, number, "letter").await.unwrap();
     tie(&store, "derived", 2, number, &summary).await.unwrap();
@@ -525,8 +528,14 @@ async fn a_backup_brings_the_records_back_without_doing_anything_twice() {
     let manifest = std::fs::read_to_string(folder.join("without/manifest")).unwrap();
     assert!(!manifest.contains("psyche_backend"));
 
-    let store = Arc::new(PgStore::open(source_db.clone(), "one").await.unwrap());
-    let other = PgStore::open(source_db.clone(), "two").await.unwrap();
+    let store = Arc::new(
+        PgStore::open(source_db.clone(), "one", &Restored)
+            .await
+            .unwrap(),
+    );
+    let other = PgStore::open(source_db.clone(), "two", &Restored)
+        .await
+        .unwrap();
     other.commit(vec![change("a", 0, Some("1"))]).await.unwrap();
     seat.register_source(&source("letter")).await.unwrap();
     tie(&store, "direct", 1, number, "letter").await.unwrap();
@@ -592,8 +601,8 @@ async fn a_backup_brings_the_records_back_without_doing_anything_twice() {
 
     // Two programs open the store at the same moment.
     let (store, second) = tokio::join!(
-        PgStore::open(target_db.clone(), "one"),
-        PgStore::open(target_db.clone(), "one"),
+        PgStore::open(target_db.clone(), "one", &Restored),
+        PgStore::open(target_db.clone(), "one", &Restored),
     );
     let (store, _second) = (Arc::new(store.unwrap()), second.unwrap());
     let ledger = Deliveries::new(store.as_ref());
@@ -630,10 +639,14 @@ async fn a_backup_brings_the_records_back_without_doing_anything_twice() {
     let words = message("private words");
     let again = ledger.enqueue("direct-open", &words, NOW).await;
     assert!(matches!(again, Err(Error::Invalid(_))));
-    let other = PgStore::open(target_db.clone(), "two").await.unwrap();
+    let other = PgStore::open(target_db.clone(), "two", &Restored)
+        .await
+        .unwrap();
     assert_eq!(other.scan("").await.unwrap().len(), 1);
     // Settled once. A later opening leaves what is under way alone.
-    let reopened = PgStore::open(target_db.clone(), "one").await.unwrap();
+    let reopened = PgStore::open(target_db.clone(), "one", &Restored)
+        .await
+        .unwrap();
     let flying = Deliveries::new(&reopened).get("free-open").await.unwrap();
     assert_eq!(flying.unwrap().state, State::InFlight);
 
@@ -659,14 +672,14 @@ async fn a_backup_brings_the_records_back_without_doing_anything_twice() {
     let mut fourth_db = fourth.config.clone();
     fourth_db.user(&owner);
     restored(&fourth_db, folder, &plan, &log, "after").await;
-    let store = PgStore::open(fourth_db, "one").await.unwrap();
+    let store = PgStore::open(fourth_db, "one", &Restored).await.unwrap();
     let ledger = Deliveries::new(&store);
     assert!(ledger.get("free-open").await.unwrap().is_some());
     let again = ledger.enqueue("direct-open", &words, NOW).await;
     assert!(matches!(again, Err(Error::Invalid(_))));
     // New links to a withdrawn source are refused again, too.
     let tied = store.made_from(Subject::Delivery("new"), number, "letter");
-    assert!(matches!(tied.await, Err(Error::Invalid(_))));
+    assert!(matches!(tied.await, Err(RowError::Invalid(_))));
     drop(store);
     fourth.close().await;
     drop((seat, full, db, other, reopened));

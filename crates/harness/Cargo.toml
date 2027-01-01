@@ -14,7 +14,7 @@ publish = true
 
 [dependencies]
 base16ct = { version = "1", features = ["alloc"] }
-psys-outlets.workspace = true
+psys-outlets = { workspace = true, features = ["envelopes"] }
 psys-types = { workspace = true, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

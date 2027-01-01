@@ -433,7 +433,7 @@ fn an_older_backup_restores_every_view_and_sends_no_promise_twice() {
          CREATE SCHEMA psyche_recall; CREATE TABLE psyche_recall.docs (owner text)",
     );
     // A restored delivery would go out again, so a backup leaves this store out.
-    let open = PgStore::open(db.config.clone(), "app");
+    let open = PgStore::open(db.config.clone(), "app", &psys_backend::Restored);
     db.runtime.block_on(open).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let log = Ledger::create(dir.path()).unwrap();

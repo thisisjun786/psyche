@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A door fixes how far work reaches, and a piece never reaches further.
-use psys_harness::{
-    Act, Ask, Criterion, Door, Ending, Envelope, Ledger, Method, Page, Place, Plan, Proof, Reach,
-    Reports, Route, Slot, Step, Target, Wider,
+use psys_outlets::envelope::{
+    Act, Ask, Criterion, Envelope, Method, Place, Proof, Reach, Route, Target, Wider,
 };
+use psys_types::Door;
 
 #[test]
 fn every_door_goes_with_every_target_and_each_method_has_one_door() {
@@ -127,61 +127,4 @@ fn the_ending_of_a_line_says_how_it_is_proved() {
     ] {
         assert_eq!(Criterion::read(line).proof, proof, "{line}");
     }
-}
-
-#[test]
-fn a_worker_gets_its_own_piece_and_nothing_of_the_others() {
-    let plan = Plan {
-        envelope: whole(Method::Change),
-        cards: vec![],
-        steps: vec![
-            Step::new("look", "List the worn parts").gives(Slot::form("parts", &["part"])),
-            Step::new("order", "Order the parts")
-                .needs(&["look"])
-                .gives(Slot::file("order"))
-                .done_when("Every worn part is on the order (check)"),
-            Step::new("secret", "Plan the surprise party").gives(Slot::file("cake")),
-        ],
-    };
-    let mut ledger = Ledger::new(plan).unwrap();
-    ledger.start("look", |_| None).unwrap();
-    let handed = Slot::form("parts", &["part"]).inspect(br#"{"part": "hook"}"#);
-    let digest = handed.digest.clone();
-    let reports = Reports {
-        handed: vec![handed],
-        said: Some("I also saw a seagull".into()),
-        ..Reports::default()
-    };
-    ledger.end("look", 1, Ending::Done, reports).unwrap();
-    let assignment = ledger
-        .start("order", |input| Some(input.digest.clone()))
-        .unwrap();
-    let page = |name: &str| Page {
-        name: name.into(),
-        revision: "r1".into(),
-        text: format!("How to {name}"),
-    };
-    let ask = Ask::new(Route::method(Method::Write, Some(Target::Transaction)));
-    let slice = ledger.slice(&assignment, ask).unwrap();
-    let three = vec![page("a"), page("b"), page("c")];
-    assert!(slice.clone().with(None, three).is_err());
-    let slice = slice
-        .with(Some(page("purchasing")), vec![page("compare")])
-        .unwrap();
-    let text = slice.text();
-    for part in [
-        "Order the parts",
-        "This is one piece of: Repair the crane",
-        &format!("parts from look ({digest})"),
-        "Every worn part is on the order (check)",
-        "the crane moves by itself",
-        "# purchasing (r1)",
-        "How to compare",
-    ] {
-        assert!(text.contains(part), "{part} is missing:\n{text}");
-    }
-    for other in ["surprise", "cake", "seagull", "worn parts"] {
-        assert!(!text.contains(other), "{other} leaked:\n{text}");
-    }
-    assert_eq!(text, slice.text());
 }

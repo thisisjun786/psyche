@@ -11,12 +11,15 @@ import each other. The core takes a method from Themis and passes it on.
 
 | Part | What it does |
 | --- | --- |
-| [`Route`](src/route.rs) | Four doors (`dw`, `du`, `dg`, `dc`), seven targets and nine methods. The older names of the doors are still read |
-| [`Envelope`](src/envelope.rs) | The goal, the scope, the evidence it owes and when to stop. A piece of the work never reaches further than the whole |
+| [`Route`](../outlets/src/envelope/route.rs) | Four doors (`dw`, `du`, `dg`, `dc`), seven targets and nine methods. The older names of the doors are still read |
+| [`Envelope`](../outlets/src/envelope.rs) | The goal, the scope, the evidence it owes and when to stop. A piece of the work never reaches further than the whole |
 | [`Ledger`](src/ledger.rs) | The only state machine for steps. Its state comes from its events alone |
 | [`Reports`, `Outcome`](src/evidence.rs) | What a step tells when it ends, and what that is worth |
 | [`Slice`](src/slice.rs) | What one worker gets: its piece, its inputs by name and digest, one kit and at most two skills |
 | [`Book`](src/book.rs) | Saves a ledger in the core's own commit seat, so another session or computer can go on |
+
+Routes and envelopes live in `psys-outlets`, so that Themis and a core can use
+them without this package. They are exported here as well.
 
 ## Run a goal
 
@@ -65,7 +68,8 @@ assert!(!ledger.standing().can_be_accepted());
   result that fails its check is `NotMet`.
 - **A skipped step stays visible.** It keeps its reason and never reads as
   passed. One reported as done that left nothing behind shows as skipped. Only a
-  step that the method calls optional lets the next one go on.
+  step that the method calls optional lets the next one go on, and a plan whose goal
+  or card rests on such a step alone is refused.
 - **Changed input counts.** A result made from something that has changed since
   is made again. An act that already went out is not. It shows as `Outdated`.
 - **An outward act without a receipt is unknown.** Look for it and call

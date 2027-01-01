@@ -76,8 +76,12 @@ const PROMISES: &[&str] = &[
     "plans",
     "promised",
     "promises",
+    "shall",
     "will",
+    "won't",
 ];
+/// The same after a form of "to be": "is going to send it".
+const PROMISING: &[&str] = &["committed", "going", "planning"];
 const PROMISES_KO: &[&str] = &[
     "약속했",
     "약속함",
@@ -154,7 +158,8 @@ const REFUSES: &[&str] = &[
 const ACCEPT_PHRASES: &[&str] = &["do it", "do that", "go ahead", "go for it", "sounds good"];
 
 fn words(text: &str) -> Vec<String> {
-    text.split(|c: char| !c.is_alphanumeric() && c != '\'')
+    text.replace('\u{2019}', "'")
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
         .filter(|word| !word.is_empty())
         .map(str::to_lowercase)
         .collect()
@@ -208,6 +213,27 @@ fn past(word: &str) -> bool {
         && !["있었", "없었"].iter().any(|state| stem.ends_with(state))
 }
 
+/// Whether the words after the subject announce an act: "is also going to send".
+/// "is going well" and "is planning the trip" tell of a state.
+fn promising(subject: &str, rest: &[String]) -> bool {
+    let short = ["'m", "'s", "'re"].iter().any(|be| subject.ends_with(be));
+    let filler = |word: &&String| {
+        word.ends_with("ly") || ["also", "not", "now", "still"].contains(&word.as_str())
+    };
+    let mut rest = rest.iter().skip_while(filler);
+    if !short
+        && !rest
+            .next()
+            .is_some_and(|be| ["am", "is", "are"].contains(&be.as_str()))
+    {
+        return false;
+    }
+    let mut rest = rest.skip_while(filler);
+    let verb = rest.next().map(String::as_str);
+    let to = rest.next().map(String::as_str) == Some("to");
+    to && verb.is_some_and(|verb| PROMISING.contains(&verb))
+}
+
 fn act(text: &str, agent: &str) -> Act {
     let words = words(text);
     let agent = agent.to_lowercase();
@@ -220,6 +246,9 @@ fn act(text: &str, agent: &str) -> Act {
         if AGENT.contains(&bare) || bare == agent {
             let rest = &words[first + 1..];
             if subject.ends_with("'ll") {
+                return Act::Promised;
+            }
+            if promising(subject, rest) {
                 return Act::Promised;
             }
             let at = rest.iter().position(|word| {
@@ -349,6 +378,20 @@ mod tests {
                 "The assistant will check the logs on Friday.",
                 Act::Promised,
             ),
+            (
+                "The assistant is going to send the report tomorrow.",
+                Act::Promised,
+            ),
+            ("I'm also going to send the list.", Act::Promised),
+            ("I\u{2019}ll send the list.", Act::Promised),
+            ("Vexa is not going to delete the logs.", Act::Promised),
+            (
+                "The assistant is planning to split the file.",
+                Act::Promised,
+            ),
+            ("The assistant won't touch the logs.", Act::Promised),
+            ("The assistant is going well.", Act::Unknown),
+            ("The report is going to be late.", Act::Unknown),
             (
                 "The assistant explained that there is no UI.",
                 Act::Reported,

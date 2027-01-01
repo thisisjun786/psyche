@@ -25,6 +25,7 @@ psys-capture.workspace = true
 psys-cognition.workspace = true
 psys-contract.workspace = true
 psys-fleet = { workspace = true, features = ["full"] }
+psys-git-sync.workspace = true
 psys-kit.workspace = true
 psys-ledger-pg.workspace = true
 psys-method.workspace = true

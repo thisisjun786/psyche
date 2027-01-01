@@ -13,7 +13,10 @@ pub fn arms(declared: &[String], tools: &[&str]) -> BTreeMap<&'static str, Strin
         instructions: "",
     };
     let packs = Packs::choose(&[&psys_pack_coding::PACK], ["coding"]).unwrap();
-    let matched = code.pin(&packs, declared, tools).unwrap().unwrap_or_default();
+    let matched = code
+        .pin(&packs, declared, tools)
+        .unwrap()
+        .unwrap_or_default();
     // D deliberately ignores relevance, but never changes the actual grants.
     let mut combined = code
         .pin(&packs, &["coding".into()], &["read", "edit", "shell"])

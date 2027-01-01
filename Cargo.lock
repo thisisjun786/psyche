@@ -2134,6 +2134,7 @@ dependencies = [
  "psys-cognition",
  "psys-contract",
  "psys-fleet",
+ "psys-git-sync",
  "psys-kit",
  "psys-ledger-pg",
  "psys-method",
@@ -2171,6 +2172,7 @@ dependencies = [
  "psys-contract",
  "psys-embed",
  "psys-fleet",
+ "psys-git-sync",
  "psys-kit",
  "psys-ledger-pg",
  "psys-method",
@@ -2326,6 +2328,21 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "webpki-roots",
+]
+
+[[package]]
+name = "psys-git-sync"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "axum",
+ "reqwest",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]
@@ -2548,6 +2565,7 @@ dependencies = [
  "psys-backend",
  "psys-contract",
  "psys-fleet",
+ "psys-git-sync",
  "psys-kit",
  "psys-method",
  "psys-outlets",
@@ -2588,6 +2606,7 @@ dependencies = [
  "base16ct",
  "base64 0.23.1",
  "chrono",
+ "flate2",
  "futures-util",
  "hmac",
  "psys-contract",

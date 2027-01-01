@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Installation recovery for the PostgreSQL seat and registered product tables.
 //! Only the trusted registration supplies SQL identifiers. Archive contents are data.
-mod archive;
+pub(crate) mod archive;
 mod backups;
 mod copies;
 mod databases;
 pub use backups::Backups;
 pub use databases::Databases;
-pub mod forge;
-mod ledger;
-mod postgres;
+pub(crate) mod ledger;
+pub(crate) mod postgres;
 mod publication;
 mod review;
 mod sequences;
@@ -27,8 +26,9 @@ use std::{
 };
 use tokio_postgres::{Client, IsolationLevel, Transaction};
 
-const DISPOSABLE: [&str; 3] = [
+const DISPOSABLE: [&str; 4] = [
     "psyche_seat.restore_receipt",
+    "psyche_forge.passes",
     "psyche_links.generations",
     "psyche_links.edges",
 ];
@@ -36,6 +36,17 @@ const MEMORIES: &str = "psyche_seat.memories";
 /// Schedules, deliveries and approvals, then the sources that they came from.
 /// An installation has them only if a product keeps them in PostgreSQL.
 const BACKEND: [&str; 2] = ["psyche_backend.rows", "psyche_backend.links"];
+/// What the Git server adds to the repositories, in foreign-key order. A backup
+/// has these once the server was opened, and an older one has none.
+const FORGE: [&str; 7] = [
+    "psyche_forge.areas",
+    "psyche_forge.items",
+    "psyche_forge.pulls",
+    "psyche_forge.remarks",
+    "psyche_forge.checks",
+    "psyche_forge.verdicts",
+    "psyche_forge.versions",
+];
 
 /// What devices captured, and when. An installation has them only if its owner
 /// turned capture on.
@@ -46,7 +57,7 @@ fn optional(name: &str) -> bool {
     name == MEMORIES || BACKEND.contains(&name) || CAPTURE.contains(&name)
 }
 
-type Result<T> = std::result::Result<T, Error>;
+pub(crate) type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -94,23 +105,23 @@ pub enum Role {
 }
 
 #[derive(Clone)]
-struct Table {
-    name: String,
-    role: Option<Role>,
-    registered: bool,
+pub(crate) struct Table {
+    pub(crate) name: String,
+    pub(crate) role: Option<Role>,
+    pub(crate) registered: bool,
 }
 
 #[derive(Clone)]
 pub struct Plan {
     set_id: Option<String>,
-    tables: Vec<Table>,
-    forge: Option<forge::Forge>,
+    pub(crate) tables: Vec<Table>,
+    pub(crate) forge: Option<crate::forge::Forge>,
     sessions: Option<std::sync::Arc<dyn Sessions>>,
 }
 
-struct Scratch(PathBuf);
+pub(crate) struct Scratch(pub(crate) PathBuf);
 impl Scratch {
-    fn new(root: &Path) -> Result<Self> {
+    pub(crate) fn new(root: &Path) -> Result<Self> {
         Self::create(root.join(format!(".stage-{}", uuid::Uuid::new_v4())))
     }
 

@@ -52,6 +52,7 @@ psys-pack-coding.workspace = true
 psys-pack-general.workspace = true
 psys-fleet = { workspace = true, features = ["full"] }
 psys-backend.workspace = true
+psys-git-sync.workspace = true
 psys-kit.workspace = true
 psys-model.workspace = true
 psys-model-relay.workspace = true

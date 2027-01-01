@@ -473,3 +473,37 @@ fn a_conversation_at_its_limit_stops_and_never_changes_its_model() {
     assert_eq!(pass.requests().len(), 1);
     assert!(bricks.requests().is_empty());
 }
+
+#[test]
+fn a_shell_command_never_sees_the_keys_of_the_services() {
+    let root = tempfile::tempdir().unwrap();
+    let mut asked = 0;
+    let bricks = MockGateway::start(vec![]);
+    let pass = MockGateway::answering(move |request| {
+        asked += 1;
+        if asked > 1 {
+            return chat(&request.body["model"], "DONE");
+        }
+        let args = json!({"command":"echo ran; env"});
+        Reply::Calls(vec![("call_1".into(), "shell".into(), args)])
+    });
+    let mut command = command(root.path(), &["--model", "glm-5.4"]);
+    on_pass(&mut command, &pass);
+    on_coral(&mut command, &bricks);
+    let output = command
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("CORALBRICKS_API_KEY", CORAL)
+        .env("PROJECT_SETTING", "kept")
+        .args(["--engines", "none", "--allow", "all", "Show it"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let seen = pass.requests()[1].body["messages"].to_string();
+    assert!(
+        seen.contains("ran") && seen.contains("PROJECT_SETTING=kept"),
+        "{seen}"
+    );
+    for hidden in [CORAL, PASS, "CORALBRICKS_", "STENCIL_"] {
+        assert!(!seen.contains(hidden), "{hidden} in {seen}");
+    }
+}

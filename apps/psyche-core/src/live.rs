@@ -1719,9 +1719,11 @@ impl Backend for App {
         } else {
             None
         };
-        let once = matches!(start, Start::Run(_));
-        let working = product.works(once);
-        let postman = crate::pieria::reports::Postman::new(dir, &key, events.clone());
+        let working = product.works(matches!(start, Start::Run(_)));
+        let mut postman =
+            crate::pieria::reports::Postman::new(dir, &key, db.clone(), events.clone());
+        // One command ends with its own turn.
+        postman.stays = outlive_outage;
         let postman = Arc::new(postman);
         let engine = pieria
             .then(|| -> Result<_, Failure> {
@@ -2258,7 +2260,7 @@ impl Backend for App {
             let run = collector.run(&background.wake, background.cancel.clone());
             background.beside(rt.spawn(run));
         }
-        if !bridged && !once {
+        if !bridged && outlive_outage {
             let run = scenarios.watch(postman.events.clone(), background.cancel.clone());
             background.beside(rt.spawn(run));
         }

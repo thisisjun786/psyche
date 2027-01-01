@@ -10,6 +10,8 @@ mod contacts;
 mod direct;
 #[path = "pieria/extras.rs"]
 mod extras;
+#[path = "pieria/promised_work.rs"]
+mod promised_work;
 
 use psys_mock_gateway::{MockGateway, Reply};
 use serde_json::{Value, json};

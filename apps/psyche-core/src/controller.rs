@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Keep the caller's view of pending work. The runtime remains authoritative.
-use crate::protocol::{Event, Request};
+use crate::protocol::{Event, Request, When};
 use std::collections::BTreeSet;
 
 #[derive(Default)]
 pub struct Controller {
     active: Option<String>,
+    /// The active run was started by Psyche to keep a promise.
+    own: bool,
     pending: BTreeSet<(u64, u64, String)>,
 }
 
@@ -39,8 +41,9 @@ impl Controller {
     pub fn observe(&mut self, event: &Event) {
         match event {
             // Words can open a run before the previous run's end is delivered.
-            Event::Accepted { run, .. } => {
+            Event::Accepted { id, run, .. } => {
                 if self.active() != Some(run) {
+                    self.own = *id == 0;
                     self.active = Some(run.clone());
                     self.pending.clear();
                 }
@@ -77,6 +80,21 @@ impl Controller {
                 self.pending.clear();
             }
             _ => {}
+        }
+    }
+
+    /// A caller can send a message before it hears of a run that no request
+    /// started. The message then joins that run.
+    pub fn joined(&self, request: Request) -> Request {
+        match (request, &self.active) {
+            (Request::Prompt { id, text, files }, Some(run)) if self.own => Request::Words {
+                id,
+                run: run.clone(),
+                when: When::Interrupt,
+                text,
+                files,
+            },
+            (request, _) => request,
         }
     }
 

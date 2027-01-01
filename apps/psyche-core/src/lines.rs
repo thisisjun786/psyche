@@ -914,6 +914,9 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
                 writeln!(out, "{}", Safe(&line))?;
             }
         }
+        Event::PromiseStarted { text, .. } => {
+            writeln!(out, "{}", Safe(&started_line(text)))?;
+        }
         Event::Report { agent, text, .. } => {
             writeln!(out, "Report from {}: {}", Safe(agent), Safe(text))?;
         }
@@ -941,6 +944,12 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
     out.flush()
 }
 
+/// What the person reads when promised work starts.
+pub fn started_line(text: &str) -> String {
+    let said = text.lines().next().unwrap_or_default();
+    format!("Now due, and started: {said}")
+}
+
 /// What the person reads when a promise is booked: what and when, and where.
 pub fn booked_lines(due_ms: u64, text: &str, arrives: Arrives) -> [String; 2] {
     let offset = psys_session_journal::utc_offset_min(psys_types::At(due_ms));
@@ -958,6 +967,9 @@ pub fn booked_lines(due_ms: u64, text: &str, arrives: Arrives) -> [String; 2] {
     let place = match arrives {
         Arrives::Origin => "It comes to this chat.",
         Arrives::Home => "It comes to your Telegram home chat.",
+        Arrives::HereOrHome => {
+            "It comes to this conversation, or to your Telegram home chat if this one is closed then."
+        }
         Arrives::Conversation => {
             "It comes to an open conversation, or to the next one you open. To get it on Telegram, run psyche telegram and send /sethome in the chat you want."
         }

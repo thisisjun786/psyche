@@ -640,21 +640,28 @@ impl Desk {
     /// The newest finished run of exactly this command since the step started.
     fn looked_up(&self, command: &str, since: At) -> Result<(bool, String), String> {
         let items = (self.journal)()?;
+        let runs = |args: &str| {
+            let args = serde_json::from_str::<serde_json::Value>(args).unwrap_or_default();
+            args["command"].as_str().map(str::trim) == Some(command.trim())
+        };
         let mut calls = BTreeSet::new();
         let mut found = None;
         for item in items.iter().filter(|item| item.at >= since) {
             match &item.event {
                 Entry::Answer { answer, .. } => {
-                    calls.extend(answer.blocks.iter().filter_map(|block| match block {
-                        Block::Call { id, tool, args, .. } if tool == "shell" => {
-                            let args: serde_json::Value = serde_json::from_str(&args.0).ok()?;
-                            let ran = args["command"].as_str()?.trim() == command.trim();
-                            ran.then(|| id.clone())
+                    for block in &answer.blocks {
+                        let Block::Call { id, tool, args, .. } = block else {
+                            continue;
+                        };
+                        // A provider may use the ID of an earlier call again.
+                        if tool == "shell" && runs(&args.0) {
+                            calls.insert(id);
+                        } else {
+                            calls.remove(id);
                         }
-                        _ => None,
-                    }));
+                    }
                 }
-                Entry::ToolResult { id, how, .. } if calls.contains(id) => match how {
+                Entry::ToolResult { id, how, .. } if calls.remove(id) => match how {
                     How::Done => found = Some((true, id.clone())),
                     How::Failed => found = Some((false, id.clone())),
                     How::Blocked | How::Cut | How::Unknown => {}

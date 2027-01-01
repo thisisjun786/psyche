@@ -725,3 +725,35 @@ fn one_of_two_goals_that_closes_is_news_too() {
     assert_eq!([0, 1, 2].map(|at| count(at, "Goal quay:")), [2, 3, 3]);
     assert_eq!([0, 1, 2].map(|at| count(at, "Goal desk:")), [1, 1, 1]);
 }
+
+#[test]
+fn another_call_with_the_same_id_proves_nothing_for_a_command() {
+    let scene = Scene::new();
+    let gateway = Gateway::new(vec![
+        shell("same", "test -e assigned"),
+        call("same", "read", json!({"path":"crane.txt"})),
+        answer(),
+        shell("same", "test -e assigned"),
+        shell("same", "test -e crane.txt"),
+        answer(),
+    ]);
+    let mut rpc = scene.open(&gateway, "job", false);
+    let step = json!({"id":"sweep","task":"Assign","done_when":["It is there (test)"]});
+    let open = json!({"open":{"name":"quay","goal":"Berths","steps":[step]}});
+    assert!(goal(&mut rpc, open).0);
+    for words in ["Try it.", "And once more."] {
+        assert!(goal(&mut rpc, begin("quay", "sweep")).0);
+        let (_, ended) = turn(&mut rpc, words);
+        assert_eq!(
+            outcomes(&ended),
+            [("same", "failed"), ("same", "done")],
+            "{words}"
+        );
+        let done = json!({"goal":"quay","step":"sweep","run":"test -e assigned"});
+        let (ok, text) = goal(&mut rpc, json!({"done":done}));
+        assert!(ok && text.contains("sweep: failed"), "{text}");
+        let again = json!({"again":{"goal":"quay","step":"sweep"}});
+        assert!(goal(&mut rpc, again).0);
+    }
+    rpc.finish(0);
+}

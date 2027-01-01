@@ -13,7 +13,7 @@ use psys_surface::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -48,6 +48,9 @@ const READ: &str = r"(markup => {
       page_width: page.scrollWidth, page_height: page.scrollHeight },
   };
 })";
+
+/// Whether an element that holds a frame can be seen in its own document.
+const SHOWN: &str = "function() { return this.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true }); }";
 
 /// The name of that world. The browser makes it once for each document.
 const WORLD: &str = "psyche";
@@ -266,6 +269,47 @@ impl Page {
         Ok(document["object"]["objectId"].take())
     }
 
+    /// The frames in the page that a person can see. A frame counts as seen where
+    /// the browser cannot tell.
+    async fn shown<'a>(&self, frames: &'a [Frame]) -> Result<Vec<&'a Frame>, Fail> {
+        let mut shown = Vec::new();
+        let mut hidden = HashSet::new();
+        // Frames come after the one that holds them.
+        for frame in frames {
+            let Some(parent) = &frame.parent else {
+                continue;
+            };
+            let seen = !hidden.contains(parent)
+                && match self.holder_shown(&frame.id, parent).await {
+                    Ok(seen) => seen,
+                    Err(Fail::Refused { .. } | Fail::Unsupported(_)) => true,
+                    Err(fail) => return Err(fail),
+                };
+            if seen {
+                shown.push(frame);
+            } else {
+                hidden.insert(&frame.id);
+            }
+        }
+        Ok(shown)
+    }
+
+    async fn holder_shown(&self, frame: &str, parent: &str) -> Result<bool, Fail> {
+        let owner = json!({"frameId": frame});
+        let owner = self.ask("DOM.getFrameOwner", owner).await?;
+        let handles = Handles::look(self);
+        let mut params =
+            json!({"backendNodeId": owner["backendNodeId"], "objectGroup": handles.group});
+        if let Some(world) = self.world(parent).await? {
+            params["executionContextId"] = world.into();
+        }
+        let holder = self.ask("DOM.resolveNode", params).await?;
+        let params = json!({"objectId": holder["object"]["objectId"],
+            "functionDeclaration": SHOWN, "returnByValue": true});
+        let seen = result(self.ask("Runtime.callFunctionOn", params).await?)?;
+        Ok(seen != false)
+    }
+
     async fn read_frame(&self, frame: &Frame, markup: bool) -> Result<Value, Fail> {
         let script = format!("{READ}({markup})");
         // Only a frame may need a handle.
@@ -285,7 +329,8 @@ impl Page {
         let mut words = text(&first["text"]);
         let mut drawn = first["drawn"].as_u64().unwrap_or_default();
         let mut inner = HashMap::new();
-        for frame in &frames[1..] {
+        let shown = self.shown(&frames).await?;
+        for frame in &shown {
             // A frame can go while the page stays. It is then listed as missed below.
             match self.read_frame(frame, false).await {
                 Ok(read) => {
@@ -302,7 +347,7 @@ impl Page {
                 Err(fail) => return Err(fail),
             }
         }
-        for frame in &frames[1..] {
+        for frame in &shown {
             if let Some(text) = inner.get(&*frame.id).filter(|text| !text.is_empty()) {
                 words.push('\n');
                 words.push_str(text);
@@ -562,7 +607,10 @@ impl Page {
             Until::NoText(words) => (words, true),
         };
         let mut found = text(&read["text"]).contains(words);
-        for frame in &frames[1..] {
+        if found {
+            return Ok(!absent);
+        }
+        for frame in self.shown(&frames).await? {
             if found {
                 break;
             }

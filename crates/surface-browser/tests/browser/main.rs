@@ -267,6 +267,29 @@ async fn a_look_reads_frames_and_shadow_parts_and_names_the_rest() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_frame_that_nobody_sees_has_no_words() {
+    let site = site::serve().await;
+    let Some(browser) = chrome(None).await else {
+        return;
+    };
+    let page = browser.open().await.unwrap();
+    let lease = page.hands().take("Mara").unwrap();
+    let seen = visit(&page, &lease, &format!("http://{site}/hidden")).await;
+    // One is inside of a frame that is hidden itself.
+    assert_eq!(seen.text.matches("Inner words").count(), 1, "{}", seen.text);
+    for words in ["Lift", "Cookies", "Nothing yet"] {
+        assert!(!seen.text.contains(words), "{words} in {}", seen.text);
+    }
+    let hide = click(find(&seen, "button", "Hide"));
+    page.act(&lease, &hide).await.unwrap();
+    let gone = Until::NoText("Inner words".into());
+    page.wait(&gone, SOON).await.unwrap();
+    let inner = Until::Text("Inner words".into());
+    let waited = page.wait(&inner, Duration::from_millis(500)).await;
+    assert_eq!(waited, Err(Error::Late));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_form_is_filled_with_every_kind_of_input() {
     let site = site::serve().await;
     let Some(browser) = chrome(None).await else {

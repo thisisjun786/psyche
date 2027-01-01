@@ -48,6 +48,11 @@ const LAYERS: &str = r#"<!doctype html><title>Layers</title>
 <a href='#saved'><span role="img" aria-label="Disk" style="pointer-events: none">D</span></a>
 <button onclick="veil.remove()">Lift</button>"#;
 
+const HIDDEN: &str = r#"<!doctype html><title>Hidden</title><iframe id="menu" src="/inner"></iframe>
+<div hidden><iframe src="/layers"></iframe></div>
+<iframe src="/order" style="visibility: hidden"></iframe>
+<button onclick="menu.style.display = 'none'">Hide</button>"#;
+
 pub async fn serve() -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -75,6 +80,7 @@ async fn answer(mut stream: TcpStream, port: u16) {
         "/parts" => ("", PARTS.replace("PORT", &port.to_string())),
         "/form" => ("", FORM.into()),
         "/layers" => ("", LAYERS.into()),
+        "/hidden" => ("", HIDDEN.into()),
         "/inner" => (
             "",
             "<p>Inner words</p><button onclick='this.textContent=\"Pressed\"'>Inner</button><input aria-label=Inside value=old>"

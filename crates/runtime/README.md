@@ -143,7 +143,7 @@ before executing. Test each Plug with `psys_outlets::plug_test::broken`, as
 Plug through this dispatcher in a Tokio test. `tests/swap.rs` shows that
 memory, feelings and a world can each be left out or exchanged alone.
 
-Borrow the current `psys_record::Session`, dispatcher and cancellation
+Borrow the current `psys_session_journal::Session`, dispatcher and cancellation
 flag in `SessionOutlets`. For creation resolve `session::opening_batch`
 before creating a file and pass the result to `Session::record_batch`.
 A required failure returns the list to the caller. On resume

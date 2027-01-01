@@ -105,7 +105,7 @@ impl Scene {
     }
 
     fn items(&self, session: &str) -> Vec<Item> {
-        let sessions = psys_record::Sessions::at(self.root().join("home/sessions"));
+        let sessions = psys_session_journal::Sessions::at(self.root().join("home/sessions"));
         sessions.entries(&key(session)).unwrap().items
     }
 
@@ -240,7 +240,7 @@ fn a_saved_session_keeps_the_tools_it_opened_with() {
         .build()
         .unwrap();
     runtime.block_on(async {
-        let store = |path: &Path| psys_record::FileStore::open(path).unwrap();
+        let store = |path: &Path| psys_session_journal::FileStore::open(path).unwrap();
         let mut lines = store(path).open(key("work")).await.unwrap().lines;
         let mut opening: Value = serde_json::from_str(&lines[0].0).unwrap();
         let data = &mut opening["item"]["data"];

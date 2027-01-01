@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psys_record::Store;
+use psys_session_journal::Store;
 use serde_json::{Value, json};
 
 async fn open(db: &Sessions) -> Session<FileStore> {

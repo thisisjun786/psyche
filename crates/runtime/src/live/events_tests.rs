@@ -8,7 +8,7 @@ use psys_outlets::{
     store::{Opened, StoreError, Writer},
 };
 use psys_permission::{Gate, Rules};
-use psys_record::{Begun, Session, tools::*};
+use psys_session_journal::{Begun, Session, tools::*};
 use psys_types::{
     ActResult, Call, Cancel, ChildGrant, Delivery, Format, Json, Kind, Lane, Limits, ModelError,
     Opening, Owner, Piece, Request, RunId, SessionKey, SourceRef, Stop, Tool, Unsure, Wire,
@@ -355,9 +355,9 @@ impl Running for ToolRun {
             ActResult::Completed(output)
         })
     }
-    fn stop(self: Box<Self>) -> BoxFuture<'static, psys_record::tools::Stopped> {
+    fn stop(self: Box<Self>) -> BoxFuture<'static, psys_session_journal::tools::Stopped> {
         Box::pin(async {
-            psys_record::tools::Stopped {
+            psys_session_journal::tools::Stopped {
                 gone: true,
                 text: String::new(),
             }

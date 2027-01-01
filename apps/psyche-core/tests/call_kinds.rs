@@ -279,7 +279,7 @@ fn a_separate_summary_provider_never_receives_items_bound_to_the_chat() {
         owner: owner(),
         name: "long".into(),
     };
-    let entries = psys_record::Sessions::at(root.join("sessions"))
+    let entries = psys_session_journal::Sessions::at(root.join("sessions"))
         .entries(&key)
         .unwrap();
     let formats: Vec<_> = entries
@@ -391,7 +391,7 @@ fn an_invalid_table_stops_the_start_before_a_session_or_request_exists() {
         owner: owner(),
         name: "never".into(),
     };
-    let sessions = psys_record::Sessions::at(dir.path().join("sessions"));
+    let sessions = psys_session_journal::Sessions::at(dir.path().join("sessions"));
     assert!(sessions.entries(&key).is_err());
 }
 

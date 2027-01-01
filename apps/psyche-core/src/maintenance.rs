@@ -7,7 +7,7 @@ use psys::{
     product,
     program::Failure,
 };
-use psys_seat_pg::PostgresSeat;
+use psys_ledger_pg::PostgresSeat;
 use psys_storage::{
     forge::Forge,
     large_files::LargeFiles,

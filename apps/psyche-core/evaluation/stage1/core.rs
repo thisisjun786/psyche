@@ -5,7 +5,7 @@
 use super::*;
 use crate::experiential::{BASE, EFFORT, MODEL};
 use psys_outlets::past::{Past, What};
-use psys_record::{Session, Sessions};
+use psys_session_journal::{Session, Sessions};
 use psys_types::*;
 use std::{
     collections::{BTreeMap, BTreeSet},

@@ -13,10 +13,10 @@ use psys_outlets::{
     store::StoreError,
 };
 use psys_permission::{Gate, Rules};
-use psys_record::{Begun, FileStore, tools::*};
 use psys_runtime::{
     EventKind, Events, How, Icarus, Live, Parts, Reason, delegate_tool, task_tools,
 };
+use psys_session_journal::{Begun, FileStore, tools::*};
 use psys_types::*;
 use serde_json::{Value, json};
 use std::{

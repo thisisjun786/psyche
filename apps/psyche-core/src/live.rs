@@ -29,8 +29,8 @@ use psys_model::{Clock, Gateway};
 use psys_outlets::commit::Commit;
 use psys_outlets::store::{Opened, StoreError, Writer};
 use psys_outlets::{BoxFuture, Store};
-use psys_record::{FileStore, Session, Sessions};
 use psys_runtime::{How, Icarus, Module, Parts, host::dispatch::Dispatcher};
+use psys_session_journal::{FileStore, Session, Sessions};
 use psys_types::{
     At, CallKind, ChildGrant, Delivery, Entry, Item, Json, Lane, Limits, Note, Opening, RunId,
     SessionKey, SourceRef,
@@ -1193,7 +1193,7 @@ impl Backend for App {
             .then(|| crate::map::on_open(&items, folder.path.as_ref()))
             .flatten();
         let pending_answer = items.last().is_some_and(|item| {
-            psys_record::publication::Publication::pending(journal.read(), item.run)
+            psys_session_journal::publication::Publication::pending(journal.read(), item.run)
         });
         drop(journal);
         let resumed = !items.is_empty();

@@ -255,7 +255,7 @@ fn badge(route: &ModelRoute) -> Line {
         RouteState::LimitReached => {
             let resets = route
                 .resets_ms
-                .and_then(|at| psys_record::local_time(At(at)));
+                .and_then(|at| psys_session_journal::local_time(At(at)));
             // The offset says nothing to a person at this computer.
             let resets = resets.as_deref().and_then(|time| time.rsplit_once(' '));
             let resets = resets.map_or_else(String::new, |(time, _)| format!(", resets {time}"));

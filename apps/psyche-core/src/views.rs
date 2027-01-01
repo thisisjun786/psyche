@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The views of Lachesis and Clotho beside the seat that this process uses. They stand in
 //! PostgreSQL if the ledger does and in memory otherwise, and both hold the same rows.
+use psys_ledger_pg::PgProjection;
 use psys_outlets::{
     BoxFuture, Cancel, Owner,
     commit::{RecordReader, Unsure},
     projection::{self, Batch, Mark, MemoryProjection, ProjectionStore, Section},
     stream::{EngineId, Scope, StreamKind},
 };
-use psys_seat_pg::PgProjection;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::{OnceCell, watch};
 use tokio_postgres::Config;

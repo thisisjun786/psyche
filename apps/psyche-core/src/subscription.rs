@@ -10,7 +10,7 @@ use psys_model::{
     adapter::{Account, Adapter, RiyaAdapter, State},
     chatgpt::{AuthError, codex_signed_in},
 };
-use psys_record::tools::Effect;
+use psys_session_journal::tools::Effect;
 use psys_types::{At, Cancel, ModelError};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -1017,7 +1017,7 @@ fn describe(standing: &Account) -> String {
         parts.push("sign in again".to_owned());
     }
     for limit in &standing.limits {
-        let time = psys_record::local_time(At(limit.resets_at)).unwrap_or_default();
+        let time = psys_session_journal::local_time(At(limit.resets_at)).unwrap_or_default();
         let family = limit.family.as_ref();
         let scope = family.map_or_else(String::new, |family| format!(" for {family}"));
         parts.push(format!("limit reached{scope}, resets {time}"));

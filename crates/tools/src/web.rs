@@ -513,6 +513,22 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "sends one search to Stencil Cloud with the key in STENCIL_API_KEY"]
+    fn the_real_pass_answers_a_search() {
+        let key = std::env::var(psys_tools::stencil::KEY).unwrap();
+        let cloud = Some(("https://cloud.stencil.so/v1/search", key.as_str()));
+        let query = "Rust programming language official website";
+        let (found, pause) = search_or(query, None, cloud, |_| {
+            panic!("the public search had to answer")
+        });
+        let found = found.unwrap();
+        assert!(!found.contains(&key), "a result repeats the key");
+        assert!(found.contains("rust-lang.org"), "{found}");
+        assert_eq!(pause, None);
+        println!("{} bytes of results", found.len());
+    }
+
+    #[test]
     fn every_failure_of_stencil_ends_with_the_public_search() {
         let hours = 6 * 3600;
         for (status, extra, body, pause) in [

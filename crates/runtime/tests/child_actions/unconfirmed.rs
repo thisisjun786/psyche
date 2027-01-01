@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use psys_outlets::outlets::{Cx, Plug, PlugError, Plugs, Stopped as StoppedOutlet, StoppedIn};
-use psys_record::Sessions;
 use psys_runtime::{Error, Stopped as Report, host::dispatch::Dispatcher};
+use psys_session_journal::Sessions;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use tokio::sync::Notify;
 

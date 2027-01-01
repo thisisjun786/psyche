@@ -10,7 +10,7 @@ use psys_behavior::{
 use psys_cognition::mind::engine::Engine as Mind;
 use psys_kit::{persona::PERSONA, seat::CoreSeat};
 use psys_outlets::outlets::Cx;
-use psys_record::tools::Tools;
+use psys_session_journal::tools::Tools;
 use psys_types::{ActResult, At, Cancel, Json, Owner, Tool};
 use serde_json::{Value, json};
 use std::sync::{Arc, OnceLock};

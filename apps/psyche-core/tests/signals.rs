@@ -114,7 +114,9 @@ fn scene(mode: &str, name: &str, exit: i32) {
     assert_eq!(status.code(), Some(exit));
     assert_eq!(gateway.requests().len(), 1);
     let owner = psys_types::Owner::new("psyche", "local", "core").unwrap();
-    let rows = psys_record::Sessions::at(records).list(&owner).unwrap();
+    let rows = psys_session_journal::Sessions::at(records)
+        .list(&owner)
+        .unwrap();
     assert_eq!(rows[0].ended.as_deref(), Some("Stopped"));
 }
 

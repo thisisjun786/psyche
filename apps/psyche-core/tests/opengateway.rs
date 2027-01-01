@@ -384,61 +384,215 @@ fn quality(places: &[usize]) -> f64 {
     sum / places.len() as f64
 }
 
-#[tokio::test]
-async fn the_same_korean_questions_compare_local_and_remote_recall_in_pairs() {
-    let server = server(|request| mock::opengateway(request, |text| seen(text, true)));
-    let (remote, _) = service(&server, None);
-    let none = Cancel::default();
-    let questions: Vec<_> = PAIRS.iter().map(|pair| pair.0.to_owned()).collect();
-    let memories: Vec<_> = PAIRS.iter().map(|pair| pair.1.to_owned()).collect();
+/// On how many questions the service did better, the same and worse.
+fn against(service: &[usize], local: &[usize]) -> [usize; 3] {
+    let mut counts = [0; 3];
+    for (service, local) in service.iter().zip(local) {
+        let kind = match service.cmp(local) {
+            std::cmp::Ordering::Less => 0,
+            std::cmp::Ordering::Equal => 1,
+            std::cmp::Ordering::Greater => 2,
+        };
+        counts[kind] += 1;
+    }
+    counts
+}
 
-    // One set of memories, in the main index of the service and the local shadow.
+/// One set of memories, in the main index of the service and the local shadow.
+/// The answer to each question is the memory in the same place. Returns the
+/// places of the answers by the service and by the local model.
+async fn compared(
+    remote: &OpenGateway,
+    local: &dyn Embed,
+    memories: &[String],
+    questions: &[String],
+) -> [Vec<usize>; 2] {
+    let none = Cancel::default();
     let (view, owner) = (MemoryView::default(), Owner::new("p", "o", "a").unwrap());
     let bound = [
         view.bind_embedding(&owner, remote.name(), remote.dims())
             .await,
-        view.bind_shadow(&owner, Local.name(), Local.dims()).await,
+        view.bind_shadow(&owner, local.name(), local.dims()).await,
     ];
     assert_eq!(bound, [const { Ok(EmbeddingSpace::Compatible) }; 2]);
-    let stored = remote.embed(&memories, Use::Stored, &none).await.unwrap();
+    let stored = remote.embed(memories, Use::Stored, &none).await.unwrap();
     let mut batch = Batch::default();
     batch.upto.record = 1;
     for (at, (text, vector)) in memories.iter().zip(stored).enumerate() {
         batch.said.push((said(&at.to_string(), text), vector));
     }
     view.apply(&owner, &batch).await.unwrap();
-    let stored = Local.embed(&memories, Use::Stored, &none).await.unwrap();
+    let stored = local.embed(memories, Use::Stored, &none).await.unwrap();
     let sources = batch.said.iter().map(|(line, _)| line.source.clone());
     let stored: Vec<_> = sources.map(Item::Said).zip(stored).collect();
     assert!(view.fill_shadow(&owner, batch.upto, &stored).await.unwrap());
 
-    let (scope, limit) = (Scope::default(), PAIRS.len());
-    let [mut by_service, mut by_local] = [vec![], vec![]];
-    for question in &questions {
-        let asked = std::slice::from_ref(question);
-        let vector = remote.embed(asked, Use::Asked, &none).await.unwrap();
-        let hits = view.by_meaning(&owner, &vector[0], scope, limit).await;
-        by_service.push(hits.unwrap());
-        let vector = Local.embed(asked, Use::Asked, &none).await.unwrap();
-        let hits = view.by_shadow(&owner, &vector[0], scope, limit).await;
-        by_local.push(hits.unwrap());
+    let (scope, limit) = (Scope::default(), memories.len());
+    let by_service = remote.embed(questions, Use::Asked, &none).await.unwrap();
+    let by_local = local.embed(questions, Use::Asked, &none).await.unwrap();
+    let [mut service_hits, mut local_hits] = [vec![], vec![]];
+    for (service, local) in by_service.iter().zip(&by_local) {
+        let hits = view.by_meaning(&owner, service, scope, limit).await;
+        service_hits.push(hits.unwrap());
+        let hits = view.by_shadow(&owner, local, scope, limit).await;
+        local_hits.push(hits.unwrap());
     }
-    let (by_service, by_local) = (places(&by_service), places(&by_local));
+    [places(&service_hits), places(&local_hits)]
+}
+
+#[tokio::test]
+async fn the_same_korean_questions_compare_local_and_remote_recall_in_pairs() {
+    let server = server(|request| mock::opengateway(request, |text| seen(text, true)));
+    let (remote, _) = service(&server, None);
+    let questions: Vec<_> = PAIRS.iter().map(|pair| pair.0.to_owned()).collect();
+    let memories: Vec<_> = PAIRS.iter().map(|pair| pair.1.to_owned()).collect();
+
+    let [by_service, by_local] = compared(&remote, &Local, &memories, &questions).await;
     assert_eq!(by_service, [1, 1, 1, 2]);
     assert_eq!(by_local, [2, 1, 3, 1]);
     // Question by question, so one that gets worse cannot hide in the mean.
-    let pairs = by_service.iter().zip(&by_local);
-    let (mut better, mut same, mut worse) = (0, 0, 0);
-    for (service, local) in pairs {
-        match service.cmp(local) {
-            std::cmp::Ordering::Less => better += 1,
-            std::cmp::Ordering::Equal => same += 1,
-            std::cmp::Ordering::Greater => worse += 1,
-        }
-    }
-    assert_eq!((better, same, worse), (2, 1, 1));
+    assert_eq!(against(&by_service, &by_local), [2, 1, 1]);
     assert!((quality(&by_service) - 0.875).abs() < 1e-9);
     assert!((quality(&by_local) - 17.0 / 24.0).abs() < 1e-9);
+}
+
+/// Everyday Korean memories and a question for each that shares few words with
+/// its answer. They were written before either real model saw them.
+const REAL: [(&str, &str); 24] = [
+    ("우리 집 고양이 이름은 보리다.", "반려동물을 뭐라고 불러?"),
+    (
+        "지난주에 부산에서 회를 먹었다.",
+        "여행 가서 무슨 음식을 먹었지?",
+    ),
+    (
+        "프로젝트 마감은 다음 주 금요일이다.",
+        "언제까지 일을 끝내야 해?",
+    ),
+    (
+        "자전거 자물쇠 번호를 바꿨다.",
+        "두 바퀴 탈것의 비밀번호를 새로 정했던가?",
+    ),
+    (
+        "땅콩을 먹으면 목이 붓고 숨이 차다.",
+        "내가 피해야 하는 음식이 뭐야?",
+    ),
+    (
+        "엄마 생신은 음력 구월 초사흘이다.",
+        "어머니께 선물을 언제 드려야 하지?",
+    ),
+    (
+        "거실 전등이 깜빡거려서 기사님을 불렀다.",
+        "집에 고장 난 조명이 있었나?",
+    ),
+    (
+        "회사는 판교역 2번 출구 앞 건물 7층이다.",
+        "출근하는 곳이 어디야?",
+    ),
+    (
+        "매일 아침 여섯 시에 한강을 따라 달린다.",
+        "내가 하는 운동이 뭐지?",
+    ),
+    (
+        "첫째가 올해 초등학교에 들어갔다.",
+        "우리 아이는 몇 학년이야?",
+    ),
+    (
+        "커피를 끊고 보리차만 마시기로 했다.",
+        "요즘 카페인은 어떻게 하고 있지?",
+    ),
+    (
+        "노트북 화면에 금이 가서 수리를 맡겼다.",
+        "컴퓨터는 지금 어디에 있어?",
+    ),
+    (
+        "전세 계약이 내년 오월에 끝난다.",
+        "이사는 언제쯤 준비해야 할까?",
+    ),
+    (
+        "민수는 매운 음식을 전혀 못 먹는다.",
+        "민수랑 떡볶이집에 가도 될까?",
+    ),
+    (
+        "비행기는 토요일 새벽 다섯 시에 뜬다.",
+        "공항에 몇 시까지 가야 해?",
+    ),
+    (
+        "적금 통장에 매달 삼십만 원씩 넣는다.",
+        "저축은 얼마나 하고 있어?",
+    ),
+    (
+        "허리가 아파서 물리치료를 받는 중이다.",
+        "병원에는 왜 다니지?",
+    ),
+    (
+        "지수는 바이올린을 십 년 넘게 켰다.",
+        "악기를 다룰 줄 아는 친구가 누구야?",
+    ),
+    ("냉장고에 우유와 달걀이 떨어졌다.", "장 볼 때 뭘 사야 하지?"),
+    (
+        "면접은 화요일 오후로 미뤄졌다.",
+        "채용 일정이 어떻게 바뀌었어?",
+    ),
+    ("할아버지는 젊을 때 배를 타셨다.", "조부님 직업이 뭐였지?"),
+    (
+        "베란다에 심은 토마토가 빨갛게 익었다.",
+        "기르는 식물은 잘 자라?",
+    ),
+    (
+        "현관 비밀번호는 경비실에만 알려 줬다.",
+        "문 여는 번호를 아는 사람이 있어?",
+    ),
+    (
+        "요즘은 잠들기 전에 추리 소설을 읽는다.",
+        "밤에 주로 뭘 하며 쉬어?",
+    ),
+];
+
+/// Both real models on the same questions, then one lookup as a session makes it.
+#[tokio::test]
+#[ignore = "sends three requests to OpenGateway with OPENGATEWAY_API_KEY and needs the local model in PSYCHE_EMBED_CACHE"]
+async fn the_real_models_compare_on_the_same_korean_questions() {
+    let book = Book::default();
+    let sink = book.clone();
+    let settings = OpenGatewaySettings {
+        key: std::env::var("OPENGATEWAY_API_KEY").unwrap(),
+        url: None,
+        model: None,
+        dims: None,
+    };
+    let receipts = Arc::new(move |receipt| sink.lock().unwrap().push(receipt));
+    let remote = OpenGateway::open(settings, Arc::new(Still), receipts);
+    let remote = remote.ok().unwrap();
+    let cache = std::env::var_os("PSYCHE_EMBED_CACHE").unwrap();
+    let local = psys_embed::LocalEmbed::open(Path::new(&cache), psys_embed::DEFAULT_EMBED);
+    let local = local.ok().unwrap();
+    assert_eq!((remote.dims(), local.dims()), (2048, 384));
+
+    let memories = REAL.map(|(memory, _)| memory.to_owned());
+    let questions = REAL.map(|(_, question)| question.to_owned());
+    let [by_service, by_local] = compared(&remote, &local, &memories, &questions).await;
+    for (name, places) in [("service", &by_service), ("local", &by_local)] {
+        let first = places.iter().filter(|place| **place == 1).count();
+        let five = places.iter().filter(|place| **place <= 5).count();
+        let all = places.len();
+        println!(
+            "{name}: first {first}/{all}, in five {five}/{all}, mean reciprocal place {:.3}, {places:?}",
+            quality(places)
+        );
+    }
+    println!("better, same, worse: {:?}", against(&by_service, &by_local));
+    let started = Instant::now();
+    let none = Cancel::default();
+    let one = remote.embed(&questions[..1], Use::Asked, &none);
+    let one = one.await.map(|rows| rows[0].len());
+    println!("one lookup: {one:?} after {:?}", started.elapsed());
+    for receipt in book.lock().unwrap().iter() {
+        println!(
+            "{:?} input {:?} cost {:?}",
+            receipt.outcome, receipt.input_tokens, receipt.cost_usd
+        );
+    }
+    assert!(quality(&by_service) >= quality(&by_local));
 }
 
 fn done() -> String {

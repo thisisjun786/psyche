@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use std::process::Command;
 
-use psys_seat_pg::PostgresSeat;
+use psys_ledger_pg::PostgresSeat;
 use psys_storage::{
     forge::{Forge, Kind},
     large_files::Sha256,

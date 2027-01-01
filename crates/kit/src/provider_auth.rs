@@ -7,7 +7,7 @@
 //! have no place for one, and only the product's own words come back.
 use crate::served::{self, Serves};
 use psys_outlets::BoxFuture;
-use psys_record::{
+use psys_session_journal::{
     Sessions,
     tools::{Effect, Tools},
 };

@@ -3,7 +3,7 @@
 //! installation keeps itself. The product owns the server and implements
 //! [`Serves`]. This module says what the model may ask and what only looks.
 use crate::served::{self, Serves};
-use psys_record::{Sessions, tools::Tools};
+use psys_session_journal::{Sessions, tools::Tools};
 use psys_types::{Json, Kind, SessionKey, Tool};
 use serde_json::{Value, json};
 use std::sync::Arc;

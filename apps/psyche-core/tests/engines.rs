@@ -13,8 +13,8 @@ mod workspaces;
 
 use psys_outlets::commit::Commit;
 use psys_outlets::commit::RecordReader;
-use psys_record::Sessions;
 use psys_runtime::drive::seat::FileSeat;
+use psys_session_journal::Sessions;
 use psys_types::{Entry, Owner, Seen, SessionKey};
 use serde_json::{Value, json};
 use std::{

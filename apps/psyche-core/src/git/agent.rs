@@ -4,7 +4,7 @@ use super::{Server, failed};
 use crate::program::Failure;
 use psys_kit::served::Serves;
 use psys_outlets::BoxFuture;
-use psys_record::tools::Effect;
+use psys_session_journal::tools::Effect;
 use psys_storage::forge::{Ask, Caller};
 use psys_types::{ActResult, Kind};
 use serde::Deserialize;

@@ -4,9 +4,9 @@
 use crate::live::budget_name;
 use crate::{cli::Exit, program::Failure, seat};
 use psys_kit::exclusions;
+use psys_ledger_pg::Journal;
 use psys_model::budget::Snapshot as BudgetSnapshot;
-use psys_record::JournalBackup;
-use psys_seat_pg::Journal;
+use psys_session_journal::JournalBackup;
 use psys_storage::recovery::{Error, Sessions};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -187,7 +187,7 @@ impl Sessions for RecoverySessions {
         if binding.is_some() {
             regular(&marker)?;
         }
-        let journals = psys_record::Sessions::at(&self.path)
+        let journals = psys_session_journal::Sessions::at(&self.path)
             .backup_journals()
             .map_err(|_| invalid())?;
         let backup = Backup {
@@ -255,7 +255,7 @@ impl Sessions for RecoverySessions {
                 .filter(|(seat, _)| seat == id)
                 .map(|(_, source)| source.clone())
                 .collect();
-            psys_record::Sessions::at(dest)
+            psys_session_journal::Sessions::at(dest)
                 .restore_journals(journals, &fallen)
                 .map_err(|_| invalid())?;
         }

@@ -9,8 +9,8 @@ use psys_method::{
     format::Tier,
 };
 use psys_outlets::thinking::EFFORTS;
-use psys_record::tools::Tools;
 use psys_runtime::{ChildModel, Worker};
+use psys_session_journal::tools::Tools;
 use psys_types::{Opening, Tool};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 

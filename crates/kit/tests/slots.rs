@@ -6,7 +6,7 @@ use psys_kit::hands::slot_hands;
 use psys_kit::outbound::Outbound;
 use psys_kit::slots::{Finished, Keep, Slot, SlotError, Slots};
 use psys_permission::{Decision, Gate, Rules};
-use psys_record::{Session, Sessions};
+use psys_session_journal::{Session, Sessions};
 use psys_tools::catalog::WORKER_HELLO;
 use psys_types::{Act, Call, Kind, Owner, RunId, SessionKey};
 use std::fs;

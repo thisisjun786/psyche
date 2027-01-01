@@ -2,7 +2,7 @@
 use super::{stream::Report, workers::Workers, *};
 use crate::host::session::SessionOutlets;
 use psys_loop::{Do, Event as Input, Run, State, Why};
-use psys_record::Session;
+use psys_session_journal::Session;
 use psys_types::{ActResult, Cancel, ChildHow, ChildSettled, Entry, QuestionWhy};
 use std::{
     collections::{HashMap, VecDeque},
@@ -48,7 +48,7 @@ pub(super) struct Driver {
     /// Scores for the turns that the next cut replaces.
     pub(super) quotes: Option<compact::Quotes>,
     /// What the parent of a child session has withdrawn.
-    pub(super) parent_filter: Option<psys_record::WithdrawalFilter>,
+    pub(super) parent_filter: Option<psys_session_journal::WithdrawalFilter>,
     /// A request that has no room left and waits for `early`.
     pub(super) waiting: Option<u64>,
     /// The person asked for a summary before the next answer, with this focus.

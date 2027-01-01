@@ -2,7 +2,7 @@
 //! The worker gate controls both the first preview and durable replay.
 use super::{Error, EventKind, Publication, driver::Driver};
 use psys_loop::Why;
-use psys_record::publication::{DISCARDED, PENDING, RELEASED};
+use psys_session_journal::publication::{DISCARDED, PENDING, RELEASED};
 use psys_types::Entry;
 
 impl Driver {

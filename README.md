@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/assets/psyche/psyche-system.svg" alt="Psyche System on three axes. Pieria is the kernel, with the core slot and Icarus. Moirai groups the agent engines Clotho, Lachesis and Atropos. Gaia groups the foundation engines Mnemosyne, Larnax and RIYA." width="100%"></p>
+<p align="center"><img src="docs/assets/psyche/hero.svg" alt="Psyche System: one kernel, two engines and twelve modules. Moirai, the agent engines: Clotho, Lachesis and Atropos. Pieria, the kernel: Core Slot, Icarus and Daedalus. Gaia, the foundation engines: Mnemosyne, Themis, Rhea, Theia, Phoebe and Tethys." width="100%"></p>
 
 <p align="center"><b>Everything an agent needs to run. How it works is up to you.</b></p>
 
@@ -33,7 +33,7 @@ psyche
 
 ## How it fits together
 
-<p align="center"><img src="docs/assets/psyche/structure.svg" alt="Structure of the Psyche System. On the left, Pieria is the kernel. It holds the core slot, filled by Psyche Core until you swap in your own, and the shared runtime Icarus. On the right, the Moirai agent engines Clotho, Lachesis and Atropos rest on the Icarus runtime. Below them are the Gaia foundation engines Mnemosyne, Larnax and RIYA." width="100%"></p>
+<p align="center"><img src="docs/assets/psyche/structure.svg" alt="Structure of the Psyche System. On the left, Pieria is the kernel. It holds the Core Slot, filled by Psyche Core by default, the agent runtime Icarus and the agent harness Daedalus. On the right are the two engines. Moirai, the agent engines, has Clotho for the living field and spaces, Lachesis for behavior, judgment and voice, and Atropos for memory and cognition. Gaia, the foundation engines, has Mnemosyne for canonical storage and ledger, Themis for verified standards and methods, Rhea for the model gateway, Theia for screen perception and control, Phoebe for multi-node and device placement, and Tethys for the message gateway." width="100%"></p>
 
 **Psyche proposes. Core commits.** The engines think and act. The core decides what they may use, checks what comes back and makes it a record. When an engine stops, identity, permissions and records are still there.
 
@@ -54,7 +54,7 @@ psyche
 | | **Phoebe** | Joins the computers you designate to one hub |
 | | **Tethys** | Brings messages in and sends them out with proof of delivery |
 
-The names are new, and the pictures on this page still show the earlier ones. Code, settings and stored records keep older names where something reads them: `cradle` for Clotho, `pieria` for Lachesis, `moirai` for Atropos, `larnax` for Themis and `riya` for Rhea ([why](docs/decisions/0013-twelve-modules-three-axes-four-layers.md#the-names)).
+The names are new. Code, settings and stored records keep older names where something reads them: `cradle` for Clotho, `pieria` for Lachesis, `moirai` for Atropos, `larnax` for Themis and `riya` for Rhea ([why](docs/decisions/0013-twelve-modules-three-axes-four-layers.md#the-names)).
 
 Each product has one core. It decides who the agent is, which engines to use, what to allow, what to keep as fact and what to show on screen. The **Core Slot** is the contract for connecting those parts. You will be able to replace Psyche Core with your own core without changing the engines.
 

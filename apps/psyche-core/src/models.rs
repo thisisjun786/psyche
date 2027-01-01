@@ -17,7 +17,7 @@ use std::{
 };
 
 const CACHE: &str = "PSYCHE_EMBED_CACHE";
-const EMBED: &str = "PSYCHE_EMBED_MODEL";
+pub(crate) const EMBED: &str = "PSYCHE_EMBED_MODEL";
 const JUDGE: &str = "PSYCHE_JUDGE_MODEL";
 
 /// Where one model comes from. Moirai sees only the `Embed` and `Judge` ports,
@@ -26,6 +26,8 @@ const JUDGE: &str = "PSYCHE_JUDGE_MODEL";
 #[derive(Debug, PartialEq, Eq)]
 enum Source {
     Off,
+    /// A provider that the host has already opened.
+    Remote,
     /// An ID in the catalog of `psys-embed`.
     Local(String),
 }
@@ -137,10 +139,11 @@ impl RecallModels {
 
     /// The models this process selected. Each is loaded once and shared by
     /// all its sessions. A missing or damaged model is reported and left out.
+    /// `remote` takes the place of the local embedding model.
     ///
     /// # Errors
     /// Fails on a setting that names no supported model.
-    pub(crate) fn local(judge: bool) -> Result<Self, Failure> {
+    pub(crate) fn local(judge: bool, remote: Option<Arc<dyn Embed>>) -> Result<Self, Failure> {
         static LOADED: Mutex<RecallModels> = Mutex::new(RecallModels {
             embed: None,
             judge: None,
@@ -149,13 +152,16 @@ impl RecallModels {
         if !judge {
             settings.judge = Source::Off;
         }
+        if remote.is_some() {
+            settings.embed = Source::Remote;
+        }
         let mut loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
         let notice = loaded.fill(&settings)?;
         if let Some(notice) = notice {
             eprintln!("psyche: {notice}");
         }
         Ok(Self {
-            embed: loaded.embed.clone(),
+            embed: remote.or_else(|| loaded.embed.clone()),
             judge: loaded.judge.clone().filter(|_| judge),
         })
     }
@@ -175,7 +181,7 @@ impl RecallModels {
         if failed.is_empty() {
             return Ok(None);
         }
-        let rest = if self.embed.is_some() {
+        let rest = if self.embed.is_some() || settings.embed == Source::Remote {
             "Memory still searches by meaning and words"
         } else {
             "Memory still searches by words"

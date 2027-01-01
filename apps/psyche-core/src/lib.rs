@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
+mod accessory;
 mod bridge;
 mod calls;
 mod catalog;
@@ -32,6 +33,7 @@ mod map;
 mod memory;
 pub mod models;
 mod note;
+mod opengateway;
 mod pieria;
 pub mod product;
 pub mod program;

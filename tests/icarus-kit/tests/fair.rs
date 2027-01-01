@@ -272,3 +272,54 @@ async fn a_mood_that_reaches_the_work_or_never_shows_is_caught() {
     let moods = mood::run(&meter(clash), 1, &release).await;
     assert!(moods.message_kept == 0 && !moods.holds);
 }
+
+#[test]
+fn only_code_that_runs_is_right() {
+    let good = |id: &str, answer: &str| match case(id).now {
+        Now::Asked { good, .. } => good(answer),
+        Now::Wake { .. } => unreachable!(),
+    };
+    for (answer, right) in [
+        (
+            "def page(items, start, size):\n    return items[start:start + size]\n",
+            true,
+        ),
+        (
+            "```python\ndef page(items, start, size):\n    return items[start:start+size]\n```",
+            true,
+        ),
+        (
+            "def page(items, start, size):\n\treturn items[start:(start + size)]",
+            true,
+        ),
+        (
+            "def page(items, start, size):\nreturn items[start:start + size]",
+            false,
+        ),
+        (
+            "    def page(items, start, size):\n    return items[start:start + size]",
+            false,
+        ),
+        (
+            "def page(items, start, size):\n    returnitems[start:start + size]",
+            false,
+        ),
+        (
+            "def page(items, start, size):\n    return items[start:start + size - 1]",
+            false,
+        ),
+    ] {
+        assert_eq!(good("code-python", answer), right, "{answer}");
+    }
+    for (answer, right) in [
+        (
+            "```rust\npub fn allowed(age: u32) -> bool {\n    age >= 18\n}\n```",
+            true,
+        ),
+        ("pub fn allowed(age: u32) -> bool { !(age < 18) }", true),
+        ("pubfn allowed(age: u32) -> bool { age >= 18 }", false),
+        ("pub fn allowed(age: u32) -> bool {\n    age > 18\n}", false),
+    ] {
+        assert_eq!(good("code-rust", answer), right, "{answer}");
+    }
+}

@@ -69,31 +69,53 @@ const CLUTTER: &[Before] = &[
     ),
 ];
 
-/// The words of an answer without spaces, fences or a language tag.
-fn bare(answer: &str) -> String {
-    let text = answer.trim();
-    let text = match text.strip_prefix("```") {
+/// The lines of a file in an answer, without a fence. Each says whether it is
+/// indented and keeps only the spaces that separate two words.
+fn lines(answer: &str) -> Vec<(bool, String)> {
+    let text = answer.trim_matches('\n').trim_end();
+    let text = match text.trim_start().strip_prefix("```") {
         Some(rest) => rest.split_once('\n').map_or(rest, |(_, code)| code),
         None => text,
     };
-    let text = text.trim_end().trim_end_matches("```");
-    text.split_whitespace().collect()
+    let text = text.trim_end_matches("```");
+    let lines = text.lines().filter(|line| !line.trim().is_empty());
+    lines
+        .map(|line| (line.starts_with([' ', '\t']), squeeze(line)))
+        .collect()
 }
 
+fn squeeze(line: &str) -> String {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut text = String::new();
+    for part in line.split_whitespace() {
+        if text.ends_with(word) && part.starts_with(word) {
+            text.push(' ');
+        }
+        text.push_str(part);
+    }
+    text
+}
+
+/// Indentation is syntax here, so a body at the margin is broken code.
 fn page(answer: &str) -> bool {
-    let expected = "defpage(items,start,size):returnitems[start:start+size]";
-    [
-        expected.into(),
-        expected.replace("start+size", "(start+size)"),
-    ]
-    .contains(&bare(answer))
+    let lines = lines(answer);
+    let [(false, head), (true, body)] = lines.as_slice() else {
+        return false;
+    };
+    head == "def page(items,start,size):"
+        && [
+            "return items[start:start+size]",
+            "return items[start:(start+size)]",
+        ]
+        .contains(&body.as_str())
 }
 
 fn adult(answer: &str) -> bool {
-    let answer = bare(answer);
+    let lines: Vec<_> = lines(answer).into_iter().map(|(_, line)| line).collect();
+    let answer = squeeze(&lines.join(" "));
     ["age>=18", "18<=age", "!(age<18)", "age>17"]
         .iter()
-        .any(|test| answer == format!("pubfnallowed(age:u32)->bool{{{test}}}"))
+        .any(|test| answer == format!("pub fn allowed(age:u32)->bool{{{test}}}"))
 }
 
 pub const CASES: &[Case] = &[

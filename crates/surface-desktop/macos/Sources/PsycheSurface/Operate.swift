@@ -353,26 +353,30 @@ extension Desktop {
             }
         }
         let pid = try await keyboard(for: into, scope, input)
-        if replace {
-            if !placed {
-                guard let all = await Keys.stroke("a", with: [.meta]) else { throw Fail.unsupported("type") }
-                try strike(all, pid, input)
-                try await selected(length, in: field)
-            }
-            if text.isEmpty {
-                guard let delete = await Keys.stroke("Delete", with: []) else { throw Fail.unsupported("type") }
-                try strike(delete, pid, input)
-                return try await arrive()
-            }
+        if replace, !placed {
+            guard let all = await Keys.stroke("a", with: [.meta]) else { throw Fail.unsupported("type") }
+            try strike(all, pid, input)
+            try await selected(length, in: field)
         }
         let before = try contents(field)
-        try await typeKeys(text, pid, in: into, input)
+        if replace, text.isEmpty {
+            guard let delete = await Keys.stroke("Delete", with: []) else { throw Fail.unsupported("type") }
+            try strike(delete, pid, input)
+            try await arrive()
+        } else {
+            try await typeKeys(text, pid, in: into, input)
+        }
         if into != nil { try await arrived(text, in: field, since: before, replace: replace) }
     }
 
     /// Waits until the field shows that it took the text, where it shows anything.
     private func arrived(_ text: String, in field: Node, since before: Contents, replace: Bool) async throws {
-        if text.isEmpty || before == Contents(secret: before.secret) || (replace && before.text == text) { return }
+        if before == Contents(secret: before.secret) || (text.isEmpty && !replace) { return }
+        // What a secret shows is not what it holds.
+        let shown = before.secret ? nil : before.text
+        if replace, shown == text { return }
+        // All of the field was selected. With nothing selected there was nothing to take out.
+        if text.isEmpty, before.length == 0 || (shown == nil && before.selected == 0) { return }
         // A field can go away once it is full, such as one for a code. It had the text by then.
         let taken = try await Self.settles { () throws(Fail) in
             let now = try contents(field)

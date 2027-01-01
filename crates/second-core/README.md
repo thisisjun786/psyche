@@ -17,7 +17,7 @@ gateway in this repository. The caller supplies a `Model`.
 | Rights of each engine | `engines` in [`lib.rs`](src/lib.rs) |
 | An engine with a worker and a Plug | [`notebook.rs`](src/notebook.rs) |
 | Programs over the keeper's files, run in [its own worker](src/bin/harbour-worker.rs) | `Desk` in [`lib.rs`](src/lib.rs) |
-| Its own [manual](../kit/src/guide.rs), which the model looks things up in | [`manual.rs`](src/manual.rs) |
+| Its own [manual](../kit/src/guide.rs), which the model looks things up in | [`MANUAL.md`](MANUAL.md) |
 | An engine that follows a schedule | [`tide.rs`](src/tide.rs) |
 | Work of several steps on the [shared step machine](../harness/README.md) | [`tests/voyage.rs`](tests/voyage.rs) |
 | Boats that work as [workers](../fleet/README.md) on other computers | [`tests/outpost.rs`](tests/outpost.rs) |
@@ -49,7 +49,7 @@ gateway in this repository. The caller supplies a `Model`.
   one ([test](tests/methods.rs)).
 - A weekly [scenario](../method/README.md#scenario-studio) sends what was agreed, asks about the rest and
   stops at the next slot once it is off ([test](tests/studio.rs)). Only these two tests use Themis.
-- The source stays within 1,050 lines and names no part of Psyche Core.
+- The source stays within 1,000 lines and names no part of Psyche Core.
 
 The tests script the model provider and read the exact bytes it would receive.
 They call no live model.

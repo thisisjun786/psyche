@@ -23,7 +23,7 @@ done
 temp=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/design-map.XXXXXXXX")
 trap 'rm -rf "$temp"' EXIT
 
-cli=(cargo run --locked --quiet -p psys-method --bin psyche-design-map --)
+cli=(cargo run --locked --quiet -p psys-harness --bin psyche-design-map --)
 "${cli[@]}" check --dir "$root"
 # A shallow checkout cannot tell whether a proof names a real commit, so ask its origin.
 if [[ $(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null) == true ]]; then

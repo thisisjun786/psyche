@@ -97,6 +97,9 @@ impl Controller {
             Request::Map { action, .. } if self.active.is_some() && action.adds() => {
                 Err("A run is in progress.")
             }
+            Request::Goal { action, .. } if self.active.is_some() && action.adds() => {
+                Err("A run is in progress.")
+            }
             Request::Words { run, .. }
             | Request::Stop { run, .. }
             | Request::Decision { run, .. }

@@ -1052,7 +1052,10 @@ impl Backend for App {
             Approvals::Workspace => Reach::Workspace,
             Approvals::Every => Reach::Confined,
         };
-        let contexts = crate::contexts::Contexts::new(&product.packs, &product.agent)?;
+        let contexts = Arc::new(crate::contexts::Contexts::new(
+            &product.packs,
+            &product.agent,
+        )?);
         // A client that fixes its own tools gets none of the others.
         let servers = if bridged {
             Vec::new()
@@ -1253,15 +1256,17 @@ impl Backend for App {
             ));
         }
         // Only host note names select policy. No model or note text can grant access.
-        let mode = options.mode.or_else(|| {
-            items.iter().rev().find_map(|item| match &item.event {
-                Entry::Note(name, _) if name == "mode-plan" => Some(WorkMode::Plan),
-                Entry::Note(name, _) if name == "mode-default" => Some(WorkMode::Default),
-                _ => None,
-            })
-        });
-        let plan = mode == Some(WorkMode::Plan);
+        use psys_harness::Reach as Standing;
+        let standing = match options.mode {
+            Some(WorkMode::Plan) => Standing::Look,
+            Some(WorkMode::Default) => Standing::Act,
+            None => crate::door::standing(&items).reach,
+        };
+        let plan = standing != Standing::Act;
         let planning = psys_kit::hands::PlanMode::new(plan);
+        if standing == Standing::Probe {
+            planning.probe();
+        }
         let allowed = contexts.allowed(&product.agent);
         let unattended_shell = !plan
             && matches!(start, Start::Run(_))
@@ -1539,6 +1544,61 @@ impl Backend for App {
         };
         if !bridged {
             external.serve_programs(&mut parts);
+            // Only a child that the model delegates to gets a copy, never a program.
+            let plain = parts.child_hands.clone().expect("bound above");
+            let copies = psys_kit::copies::Copies::new(
+                // Nothing is made before a child needs one, so no folder of
+                // Psyche's own is needed to open a session.
+                config::home()
+                    .unwrap_or_else(|_| dir.to_path_buf())
+                    .join("copies"),
+                &affinity,
+                planning.clone(),
+            );
+            parts.child_hands = Some(hands::copying(plain, dir, reach, copies)?);
+        }
+        let goals = Arc::new(if bridged {
+            crate::goals::Goals::default()
+        } else {
+            let (db, key) = (db.clone(), key.clone());
+            let folder = std::path::PathBuf::from(&opening.grant.folder);
+            // Every conversation of the project reads the same pages.
+            let project = psys_kit::project::top(&folder);
+            let packs = product.packs.clone();
+            crate::goals::Goals::new(crate::goals::Desk {
+                seat: seat.clone(),
+                owner: key.owner.clone(),
+                folder,
+                pages: {
+                    let (packs, project) = (packs.clone(), project.clone());
+                    Box::new(move |name| crate::workflow::page(&packs, &project, name))
+                },
+                methods: Box::new(move |name| crate::workflow::steps(&packs, &project, name)),
+                journal: Box::new(move || {
+                    let entries = db
+                        .entries(&key)
+                        .map_err(|e| format!("The journal cannot be read: {e:?}"))?;
+                    Ok(entries.items)
+                }),
+                now: || Wall.now(),
+            })
+        });
+        // A goal that cannot be read must not keep the conversation closed.
+        let goal_note = rt.block_on(goals.load()).unwrap_or_else(|cause| {
+            eprintln!("psyche: The open goals cannot be read. {cause}");
+            None
+        });
+        let goal_note = goal_note.filter(|text| crate::goals::news(&items, text));
+        if !bridged {
+            let (planning, goals) = (planning.clone(), goals.clone());
+            parts.child_brief = Some(Arc::new(move |items, spec| {
+                let (planning, goals, contexts) =
+                    (planning.clone(), goals.clone(), contexts.clone());
+                Box::pin(async move {
+                    let kit = |kind: &str| contexts.page(kind);
+                    crate::door::brief(items, spec, &planning, &goals, &kit).await
+                })
+            }));
         }
         parts.hands = Some(external.wrap(hands, key.clone()));
         let pieria_error = |cause: &str| Failure::new(Exit::Session, cause);
@@ -2012,6 +2072,10 @@ impl Backend for App {
         if !active && let Some(text) = map_note {
             notes.push((crate::map::NOTE, text));
         }
+        // An unfinished turn goes on with what it knows. `/goal` tells it more.
+        if !active && let Some(text) = goal_note {
+            notes.push((crate::goals::NOTE, text));
+        }
         // The files of this message are refused or saved by the open session.
         let attachments = if with_words {
             std::mem::take(&mut folder.attachments)
@@ -2271,6 +2335,7 @@ impl Backend for App {
                 plan: planning,
                 folder: work_folder.into(),
                 packs: product.packs.clone(),
+                goals,
             });
         let erase = durable.map(|index| (index, erasing));
         Bridge::new(

@@ -2,7 +2,6 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
-pub mod manual;
 pub mod notebook;
 pub mod tide;
 
@@ -196,6 +195,7 @@ impl Core {
         // A grant names the real folder, and macOS reaches its temporary one through a link.
         let folder = dir.canonicalize().map_err(failure)?;
         let mut opening = opening(&key, &folder, settings.model);
+        guide::offer(&mut opening, &manual());
         let saved = match first(recorded.as_ref()) {
             Some(Entry::Opened(saved)) => Some(saved),
             _ => None,
@@ -227,7 +227,7 @@ impl Core {
             None => look_back::alone(sessions.clone(), key.clone()),
         };
         let hands = look_back::delete::wrap(hands, sessions.clone(), key.clone());
-        let hands = guide::wrap(hands, Arc::new(manual::manual()));
+        let hands = guide::wrap(hands, manual());
         parts.hands = Some(external.wrap(hands, key.clone()));
         parts.classify = hands::classify;
         let read_only = external.read_only();
@@ -432,6 +432,12 @@ fn plugs(notebook: &Notebook, tide: &Tide) -> Plugs {
     assembly::assemble(plugs, instructions, Vec::new())
 }
 
+/// How the harbour log works, for the keeper who asks it.
+fn manual() -> Arc<guide::Manual> {
+    let manual = guide::Manual::new("Harbour log", env!("CARGO_PKG_VERSION"));
+    Arc::new(manual.with("facts", "my memory", include_str!("../MANUAL.md").into()))
+}
+
 fn usable(tool: &str) -> bool {
     matches!(tool, "read" | "write")
 }
@@ -464,18 +470,13 @@ fn opening(key: &SessionKey, dir: &Path, model: String) -> Opening {
         lane: Lane("chat".into()),
         fixed: String::new(),
         tail: String::new(),
-        tools: vec![
-            look_back::tool(),
-            look_back::delete::tool(),
-            manual::manual().tool(),
-        ],
+        tools: vec![look_back::tool(), look_back::delete::tool()],
         shape: None,
         grant: ChildGrant {
             folder: dir.display().to_string(),
             tools: vec![
                 look_back::LOOK_BACK.into(),
                 look_back::delete::DELETE_MESSAGES.into(),
-                guide::GUIDE.into(),
             ],
             limits: Limits {
                 turns: 8,

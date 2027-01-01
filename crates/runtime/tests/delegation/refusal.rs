@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 #[path = "../common/paused.rs"]
 mod paused;
 
-async fn finish(parts: Parts, settings: Opening) {
+pub(super) async fn finish(parts: Parts, settings: Opening) {
     finish_with(parts, settings, How::Create).await;
 }
 

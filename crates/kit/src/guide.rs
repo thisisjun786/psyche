@@ -4,7 +4,7 @@
 //! program already carries, such as the help of its commands, so that no second
 //! copy can go stale.
 use psys_session_journal::tools::Tools;
-use psys_types::{ActResult, Json, Tool};
+use psys_types::{ActResult, Json, Opening, Tool};
 use serde_json::{Value, json};
 use std::{fmt::Write, sync::Arc};
 
@@ -32,6 +32,22 @@ pub struct Manual {
 }
 
 impl Manual {
+    #[must_use]
+    pub fn new(product: &'static str, version: &'static str) -> Self {
+        Self {
+            product,
+            version,
+            beyond: "",
+            topics: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn with(mut self, name: &'static str, about: &'static str, text: String) -> Self {
+        self.topics.push(Topic { name, about, text });
+        self
+    }
+
     /// The same bytes whatever the topics are, so a new version keeps the
     /// provider's cache of an older conversation.
     #[must_use]
@@ -103,6 +119,12 @@ impl Manual {
     }
 }
 
+/// Give a new session the tool. A saved one keeps the tools it opened with.
+pub fn offer(opening: &mut Opening, manual: &Manual) {
+    opening.tools.push(manual.tool());
+    opening.grant.tools.push(GUIDE.into());
+}
+
 /// Serve [`GUIDE`] beside the session's other tools. It is a read.
 #[must_use]
 pub fn wrap(tools: Arc<dyn Tools>, manual: Arc<Manual>) -> Arc<dyn Tools> {
@@ -171,16 +193,9 @@ mod tests {
     use super::*;
 
     fn manual() -> Manual {
-        Manual {
-            product: "Harbor",
-            version: "1.2.3",
-            beyond: "Call berths for who is in.",
-            topics: vec![Topic {
-                name: "lamps",
-                about: "the lamps",
-                text: "Lamps burn oil.\n\n".into(),
-            }],
-        }
+        let mut manual = Manual::new("Harbor", "1.2.3");
+        manual.beyond = "Call berths for who is in.";
+        manual.with("lamps", "the lamps", "Lamps burn oil.\n\n".into())
     }
 
     #[test]

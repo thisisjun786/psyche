@@ -2,18 +2,22 @@
 //! Plan mode and skills that the person switches inside an open conversation.
 //! Both arrive as host notes at the end of the journal, so the recorded
 //! opening keeps its bytes. Neither can grant a permission.
+use crate::door::note_name;
+use crate::goals::Goals;
 use crate::lines::door_skills;
-use crate::protocol::{MapAction, SkillView, WorkMode};
+use crate::protocol::{GoalAction, MapAction, SkillView, WorkMode};
+use psys_harness::Page;
 use psys_kit::hands::PlanMode;
 use psys_method::pack::Packs;
 use psys_method::{Asset, Layer, Library, Package, Publisher};
-use psys_outlets::envelope::Reach;
+use psys_outlets::envelope::{Reach, Step};
 use psys_runtime::{Error, Live};
-use psys_types::{Door, Note, Seen};
+use psys_types::{Door, Item, Note, Seen};
 use rustix::fs::{Mode, OFlags};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Reviewed skills of the project, one folder each.
 const SKILLS: &str = ".agents/skills";
@@ -43,6 +47,7 @@ pub(crate) struct Workflow {
     pub folder: PathBuf,
     /// The packs of the product that this session runs.
     pub packs: Packs,
+    pub goals: Arc<Goals>,
 }
 
 impl Workflow {
@@ -56,7 +61,9 @@ impl Workflow {
 
     /// The caller has checked that no run is active.
     pub async fn set_mode(&self, live: &Live, mode: WorkMode) -> Result<(), Error> {
-        if mode == self.mode() {
+        // A door that checks may try things out in a copy. Plan mode may not.
+        let probing = self.plan.reach() == Reach::Probe;
+        if mode == self.mode() && !probing {
             return Ok(());
         }
         // Restrict before the note and release only after it. After a failed
@@ -134,12 +141,62 @@ impl Workflow {
             _ => self.mode(),
         };
         let changed = mode != self.mode();
-        self.set_mode(live, mode).await?;
+        if changed {
+            self.set_mode(live, mode).await?;
+        }
+        if let Some((door, _)) = door {
+            self.open_door(live, door).await?;
+        }
         Ok(Added {
             name: name.into(),
             project,
             mode: changed.then_some(mode),
         })
+    }
+
+    /// Write the envelope down, so that the same one is there after a restart.
+    async fn open_door(&self, live: &Live, door: Door) -> Result<(), Error> {
+        let reach = Reach::of(door);
+        // A door that only looks narrows at once. The copy of one that checks
+        // waits until the journal says so.
+        if reach == Reach::Look {
+            self.plan.set(true);
+        }
+        let now = match reach {
+            Reach::Act => self.plan.reach(),
+            reach => reach,
+        };
+        add(live, note_name(door), crate::door::note(door, now)).await?;
+        if reach == Reach::Probe {
+            self.plan.probe();
+        }
+        Ok(())
+    }
+
+    pub async fn goal(&self, live: &Live, action: GoalAction) -> (bool, String) {
+        let mut reply = self.goals.act(action).await;
+        if let Some(note) = reply.note.take()
+            && add(live, crate::goals::NOTE, note).await.is_err()
+        {
+            reply.text.push_str("\n\nThe model was not told.");
+        }
+        (reply.ok, reply.text)
+    }
+
+    /// Tell the model what changed about the goals since it last heard of them.
+    /// The person's words go through either way.
+    pub async fn follow_goals(&self, live: &Live, items: &[Item]) {
+        let told = match self.goals.load().await {
+            Ok(Some(text)) if crate::goals::news(items, &text) => {
+                let added = add(live, crate::goals::NOTE, text).await;
+                added.map_err(|e| e.to_string())
+            }
+            Ok(_) => Ok(()),
+            Err(cause) => Err(cause),
+        };
+        if let Err(cause) = told {
+            eprintln!("psyche: The open goals cannot be read. {cause}");
+        }
     }
 
     pub async fn map(&self, live: &Live, action: MapAction) -> (bool, String) {
@@ -168,6 +225,43 @@ async fn add(live: &Live, name: &str, text: String) -> Result<(), Error> {
         seen: Seen::ModelOnly,
     };
     live.add_note(name.into(), note).await
+}
+
+/// The page of a skill, for whoever does a step with it.
+pub(crate) fn page(packs: &Packs, folder: &Path, name: &str) -> Result<Page, String> {
+    let method = library(packs, folder)
+        .0
+        .on_request(DOMAIN, name)
+        .map_err(|_| format!("There is no skill {name}. Use /skills to list them."))?;
+    Ok(Page {
+        name: name.into(),
+        revision: revision(method.body()),
+        text: method.body().into(),
+    })
+}
+
+/// A short name for exactly this text.
+pub(crate) fn revision(text: &str) -> String {
+    psys_harness::digest(text.as_bytes())
+        .chars()
+        .take(12)
+        .collect()
+}
+
+/// The steps that a method brings, for a goal. The project's own page wins here
+/// too, and it has none.
+pub(crate) fn steps(packs: &Packs, folder: &Path, name: &str) -> Result<Vec<Step>, String> {
+    let library = library(packs, folder).0;
+    let method = library
+        .on_request(DOMAIN, name)
+        .map_err(|_| format!("There is no skill {name}. Use /skills to list them."))?;
+    match method.steps() {
+        Ok(steps) if steps.is_empty() => Err(format!("The skill {name} brings no steps.")),
+        Ok(steps) => Ok(steps),
+        Err(error) => Err(format!(
+            "The skill {name} cannot be used for a goal: {error}"
+        )),
+    }
 }
 
 /// The skills of the chosen packs and the project's own, which win over one of
@@ -272,6 +366,7 @@ mod tests {
             plan: PlanMode::default(),
             folder: dir.path().join("work"),
             packs: crate::packs::choose(&["coding".into()]).unwrap(),
+            goals: Arc::default(),
         };
         let (skills, skipped) = workflow.skills();
         let project: Vec<_> = skills.iter().filter(|s| s.project).collect();

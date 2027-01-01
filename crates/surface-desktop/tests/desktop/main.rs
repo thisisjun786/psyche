@@ -193,6 +193,25 @@ async fn a_product_that_sees_the_person_stops_the_act_under_way() {
 }
 
 #[tokio::test]
+async fn an_act_stops_even_when_another_agent_has_the_keyboard_by_then() {
+    let (app, desktop) = script::open().await;
+    let screen = desktop.window(WindowId(1));
+    let city = find(&look(&screen).await, "textbox", "City").clone();
+    let lease = desktop.hands().take("Mara").unwrap();
+    app.form.lock().await.slow = true;
+    let typing = enter(&city, "a long text");
+    let mut act = std::pin::pin!(screen.act(&lease, &typing));
+    let short = Duration::from_millis(60);
+    assert!(tokio::time::timeout(short, &mut act).await.is_err());
+    // The person paused, and the next agent began before this act was asked again.
+    desktop.hands().person();
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    let _next = desktop.hands().take("Ben").unwrap();
+    assert!(matches!(act.await, Err(Error::Yielded { .. })));
+    assert_eq!(app.form.lock().await.stops.len(), 1);
+}
+
+#[tokio::test]
 async fn an_act_that_nobody_waits_for_stops_in_the_app() {
     let (app, desktop) = script::open().await;
     let screen = desktop.window(WindowId(1));

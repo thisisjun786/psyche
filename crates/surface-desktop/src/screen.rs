@@ -48,7 +48,8 @@ impl Screen {
         lease
             .check(&self.hands)
             .map_err(|why| Error::Yielded { why, begun: false })?;
-        let ended = || lease.taken_over();
+        // Each yes renews the lease, so nobody else gets it while this act runs.
+        let ended = || lease.check(&self.hands).is_err();
         let done = self.link.act(ask, params, limit, ended).await;
         done.map_err(Fail::of_acting)
     }

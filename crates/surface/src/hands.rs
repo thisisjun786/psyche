@@ -136,14 +136,6 @@ impl Lease {
             }
         }
     }
-
-    /// Whether the person took over since this lease began. It renews nothing.
-    /// A screen asks it while an act is under way, to stop what has not left yet.
-    #[must_use]
-    pub fn taken_over(&self) -> bool {
-        let state = self.hands.state();
-        state.turn == self.turn && state.held.is_none()
-    }
 }
 
 impl Drop for Lease {

@@ -21,9 +21,7 @@ fn of_two_agents_only_one_gets_the_keyboard() {
 fn the_person_ends_a_lease_at_once_and_keeps_the_keyboard_while_typing() {
     let hands = Hands::new(LONG, LONG);
     let lease = hands.take("Mara").unwrap();
-    assert!(!lease.taken_over());
     hands.person();
-    assert!(lease.taken_over());
     assert_eq!(lease.check(&hands), Err(Lost::Person));
     assert_eq!(hands.take("Mara").unwrap_err(), Busy::Person);
 

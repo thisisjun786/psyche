@@ -73,10 +73,56 @@ pub trait Transport: Send + Sync {
     fn send(&self, message: &Message) -> io::Result<()>;
 }
 
+/// Where one delivery stands. These are the five states that a delivery ledger
+/// keeps, and a restored backup takes none of them back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// The attempt with this number may go out.
+    Planned,
+    /// It was begun, and nobody has recorded an end. It may still be under way.
+    Dispatching,
+    /// It may have arrived. Look for it or ask a person before another attempt.
+    Uncertain,
+    /// It arrived, with the sender's words for the proof. They can be empty.
+    Delivered(String),
+    /// It certainly did not arrive.
+    Failed,
+}
+
+/// The newest attempt of a delivery, or the one that arrived.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Standing {
+    /// Attempts count from 1.
+    pub attempt: u32,
+    pub stage: Stage,
+}
+
+/// The delivery ledger of a store whose own rows a backup can take back. It keeps
+/// one entry for each attempt, and a later attempt never replaces an earlier one.
+///
+/// An error says that the ledger could not be read or written. Nothing may be
+/// sent on it.
+pub trait Attempts: Send + Sync {
+    /// `None` if the ledger knows no attempt. A delivery that arrived stays so,
+    /// whatever later attempts did.
+    fn standing<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<Standing>, Unsure>>;
+    /// Record that an attempt goes out now, before it does. Refuses unless the
+    /// earlier ones certainly failed or [`Stage::Planned`] allows this one.
+    fn begin<'a>(&'a self, id: &'a str, attempt: u32) -> BoxFuture<'a, Result<(), Unsure>>;
+    /// Record what became of an attempt, also of one that was never begun here.
+    fn record<'a>(
+        &'a self,
+        id: &'a str,
+        attempt: u32,
+        stage: Stage,
+    ) -> BoxFuture<'a, Result<(), Unsure>>;
+}
+
 /// Receipts that outlive the process and a restored backup.
 pub trait Receipts: Send + Sync {
-    /// Record `key`, then call `send` at most once. A key that was recorded
-    /// before never sends again, whatever became of it.
+    /// Record `key`, then call `send` at most once. A key that was begun before
+    /// never sends again, whatever became of it. Answer [`Sent::Before`] only if
+    /// that attempt is known to have arrived.
     ///
     /// # Errors
     /// Nothing was sent, and the same key may be tried again.

@@ -255,7 +255,7 @@ async fn a_delivery_stands_exactly_if_the_products_row_does() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(still.state, State::Pending);
+    assert_eq!(still.state, State::Planned);
     tx.commit().await.unwrap();
     let ledger = Deliveries::new(&store);
     assert_eq!(ledger.claim("goal-7", NOW).await, Err(Error::Finished));
@@ -298,7 +298,7 @@ async fn programs_that_share_a_store_send_once_and_never_after_a_cancel() {
                             };
                             let sent = Sent::Delivered(receipt);
                             let done = ledger.settle(&id, attempt.number, sent, NOW).await;
-                            assert!(matches!(done.unwrap().state, State::Confirmed(_)));
+                            assert!(matches!(done.unwrap().state, State::Delivered(_)));
                             (1, 0)
                         }
                         Err(Error::InFlight | Error::Finished) => (0, 0),

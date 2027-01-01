@@ -540,7 +540,7 @@ struct Harbor {
     silent: bool,
     sent: Mutex<Vec<Message>>,
     cut: bool,
-    receipts: Mutex<BTreeSet<String>>,
+    receipts: Mutex<BTreeMap<String, Sent>>,
 }
 
 impl Judge for Harbor {
@@ -570,10 +570,15 @@ impl Transport for Harbor {
 
 impl Receipts for Harbor {
     fn once(&self, key: &str, send: &mut dyn FnMut() -> io::Result<()>) -> Result<Sent, Unsure> {
-        if !self.receipts.lock().unwrap().insert(key.into()) {
-            return Ok(Sent::Before);
+        if let Some(earlier) = self.receipts.lock().unwrap().get(key) {
+            return Ok(*earlier);
         }
-        Ok(send().map_or(Sent::Unconfirmed, |()| Sent::Now))
+        let (now, later) = match send() {
+            Ok(()) => (Sent::Now, Sent::Before),
+            Err(_) => (Sent::Unconfirmed, Sent::Unconfirmed),
+        };
+        self.receipts.lock().unwrap().insert(key.into(), later);
+        Ok(now)
     }
 }
 
@@ -619,11 +624,16 @@ fn a_retry_never_reaches_the_person_twice() {
             ..Harbor::default()
         };
         let first = hand(&harbor, Due::Promise(message("report")));
-        let expected = if cut { Sent::Unconfirmed } else { Sent::Now };
+        // One that began is not one that arrived.
+        let (expected, later) = if cut {
+            (Sent::Unconfirmed, Sent::Unconfirmed)
+        } else {
+            (Sent::Now, Sent::Before)
+        };
         assert_eq!(first, Outcome::Message(expected));
         for _ in 0..3 {
             let again = hand(&harbor, Due::Promise(message("report")));
-            assert_eq!(again, Outcome::Message(Sent::Before));
+            assert_eq!(again, Outcome::Message(later));
         }
         assert_eq!(harbor.sent.lock().unwrap().len(), 1);
     }

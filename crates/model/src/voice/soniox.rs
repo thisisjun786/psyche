@@ -9,7 +9,10 @@ use psys_outlets::{
 use reqwest::{Method, header::CONTENT_TYPE};
 use serde_json::{Value, json};
 use std::time::Duration;
-use tokio::{sync::oneshot, time::Instant};
+use tokio::{
+    sync::oneshot::{self, error::TryRecvError},
+    time::Instant,
+};
 
 const URL: &str = "https://api.soniox.com";
 const KEYS: [&str; 2] = ["PSYCHE_KEY_SONIOX", "SONIOX_API_KEY"];
@@ -75,13 +78,25 @@ impl SonioxListen {
         let call = form::upload(call, &[], file, &request.audio)?;
         let reply = self.line.send(call, MAX_JSON).await?;
         let uploaded = id(&reply.json())?;
-        let mut job = None;
-        let done = tokio::select! {
-            biased;
-            _ = &mut left => Err(VoiceError::Cancelled),
-            done = tokio::time::timeout_at(limit, self.written(&request, &uploaded, &mut job)) => {
-                done.unwrap_or(Err(VoiceError::TimedOut))
+        // Like the upload, this is not cut off: a job whose name never arrived
+        // could not be deleted.
+        let job = if left.try_recv() == Err(TryRecvError::Empty) {
+            self.begin(&request, &uploaded).await
+        } else {
+            Err(VoiceError::Cancelled)
+        };
+        let (job, done) = match job {
+            Ok(job) => {
+                let done = tokio::select! {
+                    biased;
+                    _ = &mut left => Err(VoiceError::Cancelled),
+                    done = tokio::time::timeout_at(limit, self.written(&job)) => {
+                        done.unwrap_or(Err(VoiceError::TimedOut))
+                    }
+                };
+                (Some(job), done)
             }
+            Err(error) => (None, Err(error)),
         };
         // A queued job without its file fails by itself.
         let cleaning = tokio::spawn(async move {
@@ -96,12 +111,11 @@ impl SonioxListen {
         done
     }
 
-    async fn written(
+    async fn begin(
         &self,
         request: &TranscriptionRequest,
         uploaded: &str,
-        job: &mut Option<String>,
-    ) -> Done {
+    ) -> Result<String, VoiceError> {
         let mut body = json!({
             "model":self.line.model,
             "file_id":uploaded,
@@ -114,7 +128,10 @@ impl SonioxListen {
         let call = call
             .header(CONTENT_TYPE, "application/json")
             .body(body.to_string());
-        let job = &**job.insert(id(&self.line.send(call, MAX_JSON).await?.json())?);
+        id(&self.line.send(call, MAX_JSON).await?.json())
+    }
+
+    async fn written(&self, job: &str) -> Done {
         let state = loop {
             tokio::time::sleep(self.pause).await;
             let call = self.line.bearer(Method::GET, &[JOBS, job]);

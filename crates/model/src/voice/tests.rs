@@ -604,3 +604,26 @@ async fn a_failing_deletion_does_not_hold_the_transcript_back() {
     // All tries together would take over twenty seconds.
     assert!(started.elapsed() < Duration::from_secs(10));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_while_the_job_begins_still_deletes_the_job() {
+    let cancel = Cancel::default();
+    let stop = cancel.clone();
+    let server = Server::start(move |asked| {
+        if asked.line == "POST /v1/transcriptions" {
+            // The caller leaves before this answer arrives.
+            stop.cancel();
+            std::thread::sleep(Duration::from_millis(100));
+            return ok(&json!({"id":JOB,"status":"queued"}));
+        }
+        ok(&json!({"id":FILE}))
+    })
+    .await;
+    let ears = soniox(&server);
+    let heard = ears.transcribe(&recording(&[], true), &cancel).await;
+    assert_eq!(heard, Err(VoiceError::Cancelled));
+    server.hears(&format!("DELETE /v1/files/{FILE}")).await;
+    server
+        .hears(&format!("DELETE /v1/transcriptions/{JOB}"))
+        .await;
+}

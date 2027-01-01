@@ -114,8 +114,8 @@ keeps it for later jobs, up to 20 GiB unless --cache says otherwise. The hub let
 go of the files when you forget the job.
 
 The hub keeps its computers and jobs in a file. With PSYCHE_SEAT_POSTGRES it keeps
-them in that PostgreSQL database, and takes those of the file along. Give every
-psyche fleet command the same setting.
+them in that PostgreSQL database, and takes those of the file along. Keep the
+setting from then on.
 ";
 
 const LISTEN: &str = "127.0.0.1:7433";

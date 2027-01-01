@@ -34,16 +34,23 @@ pub fn agrees(args: &str) -> bool {
     what(args).is_some_and(|name| name == "agree")
 }
 
-#[must_use]
-pub fn tool() -> Tool {
-    let names: Vec<_> = LOOKS.into_iter().chain(ACTS).collect();
-    let words = |about: &str| json!({"type":"array","items":{"type":"string"},"description":about});
-    let delivery = json!({"type":"object","additionalProperties":false,"required":["to","content"],
-    "description":"Only for a step that sends.",
+fn words(about: &str) -> Value {
+    json!({"type":"array","items":{"type":"string"},"description":about})
+}
+
+fn delivery() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["to","content"],
+    "description":"Who gets what, for a step that sends.",
     "properties":{
         "to":words("Addresses."),
         "content":{"type":"object","description":"{\"exactly\":TEXT}, or {\"from\":[STEP]} to send the results of these steps."}
-    }});
+    }})
+}
+
+/// What `save` takes, as a schema. It comes with `list`, because every conversation pays for the
+/// words of its tools and few make a scenario.
+#[must_use]
+pub fn form() -> Value {
     let step = json!({"type":"object","additionalProperties":false,"required":["id","task"],
     "properties":{
         "id":{"type":"string"},
@@ -51,52 +58,55 @@ pub fn tool() -> Tool {
         "uses":{"type":"string","description":"The one tool it works with. Without it the step only thinks."},
         "needs":words("Steps that end first."),
         "gives":words("Names of what it leaves."),
-        "delivery":delivery
+        "delivery":delivery()
     }});
+    json!({"type":"object","additionalProperties":false,
+    "required":["id","name","steps","until"],
+    "properties":{
+        "id":{"type":"string","description":"ASCII letters, digits, '.', '_' and '-'. It stays."},
+        "name":{"type":"string"},
+        "schedule":{"type":"object","additionalProperties":false,"required":["expression","zone"],
+            "description":"Left out, it runs only when started.",
+            "properties":{
+                "expression":{"type":"string","description":"Cron: minute hour day month weekday."},
+                "zone":{"type":"string","description":"IANA time zone of the person."}
+            }},
+        "connections":words("Connections it needs, from can_use."),
+        "tools":words("Every tool that a step uses, from can_use."),
+        "packs":words("Packs it needs, from can_use."),
+        "steps":{"type":"array","items":step},
+        "until":{"type":"array","items":{"type":"object"},
+            "description":"A run is finished when all hold: {\"artifact\":NAME} that a step gives, or {\"judgment\":STATEMENT} to check."},
+        "limits":{"type":"object","additionalProperties":false,
+            "description":"Only if the person wants one.",
+            "properties":{
+                "rounds":{"type":"integer","minimum":0},
+                "minutes":{"type":"integer","minimum":0},
+                "tokens":{"type":"integer","minimum":0}
+            }}
+    }})
+}
+
+#[must_use]
+pub fn tool() -> Tool {
+    let names: Vec<_> = LOOKS.into_iter().chain(ACTS).collect();
     Tool {
         name: TOOL.into(),
         about: "Make something the person wants done again and again, and run it without them. \
-            save keeps a scenario or a new version of one. try goes through it: steps that read \
-            or think run, and steps that would write, send or act are only shown. Show the person \
-            what it found before you turn it on. on needs a try of the same version and starts \
-            its schedule, off ends that, and start runs it now or goes on with a run that waits. \
-            list shows every scenario with what can be used here, and show one with its last \
-            runs. A delivery waits until the person agrees to who gets what. agree asks them: \
-            name the step with the same delivery for every later run, or a waiting run for once."
+            list comes first: it shows every scenario, what can be used here and the form that \
+            save takes. try goes through a scenario, and steps that would write, send or act are \
+            only shown. Show the person what it found before you turn it on. on starts its \
+            schedule, off ends that, and start runs it now or goes on with a run that waits. \
+            agree asks the person to let a step send, for every later run or a waiting one."
             .into(),
         schema: Json(
             json!({"type":"object","additionalProperties":false,"required":["do"],"properties":{
                 "do":{"type":"string","enum":names},
                 "id":{"type":"string","description":"The scenario."},
+                "scenario":{"type":"object","description":"For save."},
                 "step":{"type":"string","description":"For agree and take_back."},
-                "delivery":delivery,
-                "run":{"type":"string","description":"For start and agree: a run that waits."},
-                "scenario":{"type":"object","additionalProperties":false,
-                    "required":["id","name","steps","until"],
-                    "description":"For save.",
-                    "properties":{
-                        "id":{"type":"string","description":"ASCII letters, digits, '.', '_' and '-'. It stays."},
-                        "name":{"type":"string"},
-                        "schedule":{"type":"object","additionalProperties":false,"required":["expression","zone"],
-                            "description":"Left out, it runs only when started.",
-                            "properties":{
-                                "expression":{"type":"string","description":"Cron: minute hour day month weekday."},
-                                "zone":{"type":"string","description":"IANA time zone of the person."}
-                            }},
-                        "connections":words("Connections it needs, from list."),
-                        "tools":words("Every tool that a step uses, from list."),
-                        "packs":words("Packs it needs, from list."),
-                        "steps":{"type":"array","items":step},
-                        "until":{"type":"array","items":{"type":"object"},
-                            "description":"A run is finished when all hold: {\"artifact\":NAME} that a step gives, or {\"judgment\":STATEMENT} to check."},
-                        "limits":{"type":"object","additionalProperties":false,
-                            "description":"Only if the person wants one.",
-                            "properties":{
-                                "rounds":{"type":"integer","minimum":0},
-                                "minutes":{"type":"integer","minimum":0},
-                                "tokens":{"type":"integer","minimum":0}
-                            }}
-                    }}
+                "delivery":{"type":"object","description":"For agree, as the step has it."},
+                "run":{"type":"string","description":"A run that waits."}
             }})
             .to_string(),
         ),

@@ -300,7 +300,7 @@ waits until you decide with `retry`, `abandon` or `ended`. `psyche fleet stop` s
 `stopping` until every process of the job is confirmed to be gone. `psyche fleet --help` lists
 the other commands, including `rotate` and `revoke`.
 
-The hub keeps its computers and jobs in the file `fleet/hub.db`. If `PSYCHE_SEAT_POSTGRES` is
+The hub keeps its computers and jobs in a file, `hub.db` in the `fleet` folder of the Psyche home. If `PSYCHE_SEAT_POSTGRES` is
 [set](#engine-storage), it keeps them in that database instead, also for several hubs at once. The first command with the setting
 takes the records of the file along and renames it to `hub.db.moved`. Use the same setting for every `psyche fleet` command.
 One without it then stops and says where the records are. Database backups leave them out, so after a restore the hub starts empty

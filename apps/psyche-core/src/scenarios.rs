@@ -426,6 +426,10 @@ impl Scenarios {
 
     /// Run everything that is due. `told` gets the end of each run.
     pub async fn due(&self, told: &Told) -> Result<(), String> {
+        // Looking would already make the store, and most people have no scenario.
+        if !self.locks.with_file_name("log.jsonl").exists() {
+            return Ok(());
+        }
         let clock = Clock::new(&self.store);
         clock.poll(Wall.now()).await.map_err(failed)?;
         for fire in clock.unfinished().await.map_err(failed)? {
@@ -521,7 +525,8 @@ impl Scenarios {
         Ok(json!({"scenarios":scenarios.collect::<Vec<_>>(),
             "can_use":{"connections":self.available.connections,"tools":tools,
                 "packs":self.available.packs,
-                "servers":"A tool of a connected server is named as your own tools show it."}}))
+                "servers":"A tool of a connected server is named as your own tools show it."},
+            "form":psys_kit::scenario::form()}))
     }
 
     async fn one(&self, id: &str) -> Result<Value, String> {

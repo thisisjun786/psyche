@@ -122,8 +122,8 @@ Shared schemas and the module graph live in [`contracts/`](../../contracts/READM
 | `psys-types` | [`crates/types/`](../../crates/types/README.md) | Core Slot | AGPL-3.0-only | Shared identities, calls, journal entries, child recovery and model data |
 | `psys-loop` | [`crates/loop/`](../../crates/loop/README.md) | Icarus | AGPL-3.0-only | State transitions for run events and host effects |
 | `psys-session-journal` | [`crates/record/`](../../crates/record/README.md) | Icarus | AGPL-3.0-only | The session journal of Icarus: the port of its stores, the file store, deletion, crash recovery and durable approval records. It was `psys-record` in `0.0.1-alpha.1` |
-| `psys-model` | [`crates/model/`](../../crates/model/README.md) | Rhea | AGPL-3.0-only | Rhea transport, subscriptions, stream collection, the budget ledger and judgments |
-| `psys-model-relay` | [`crates/model-relay/`](../../crates/model-relay/README.md) | Rhea | AGPL-3.0-only | Answers model calls of worker computers on a private network, with short-lived tokens, budgets and receipts |
+| `psys-model` | [`crates/model/`](../../crates/model/README.md) | Rhea | AGPL-3.0-only | Rhea transport, subscriptions, stream collection, usage counts and judgments |
+| `psys-model-relay` | [`crates/model-relay/`](../../crates/model-relay/README.md) | Rhea | AGPL-3.0-only | Answers model calls of worker computers on a private network, with short-lived tokens and receipts |
 | `psys-tools` | [`crates/tools/`](../../crates/tools/README.md) | Icarus | AGPL-3.0-only | Tool runner and `psyche-worker` helper |
 | `psys-masking` | [`crates/masking/`](../../crates/masking/README.md) | Icarus | AGPL-3.0-only | The default text policy, which passes text through unchanged |
 

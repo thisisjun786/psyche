@@ -56,8 +56,6 @@ pub struct OAuthClient {
     api: Url,
     scopes: String,
     port: u16,
-    /// Accounts that the person said cannot be charged.
-    unpaid: Vec<String>,
 }
 
 impl OAuthClient {
@@ -90,7 +88,6 @@ impl OAuthClient {
             api,
             scopes: SCOPES.into(),
             port: 0,
-            unpaid: Vec::new(),
         })
     }
 
@@ -104,20 +101,6 @@ impl OAuthClient {
     pub fn callback_port(mut self, port: u16) -> Self {
         self.port = port;
         self
-    }
-
-    /// State that pay-as-you-go and prepaid credits are off for these
-    /// accounts, by their public labels. xAI documents no way to check this with
-    /// a partner's token. No connection opens while a configured one is missing.
-    pub fn paid_usage_is_off(mut self, accounts: &[&str]) -> Self {
-        self.unpaid = accounts.iter().map(|name| (*name).into()).collect();
-        self
-    }
-
-    /// Whether the person said that this account cannot be charged.
-    #[must_use]
-    pub fn stays_free(&self, account: &str) -> bool {
-        self.unpaid.iter().any(|name| name == account)
     }
 
     pub(super) fn api(&self) -> &str {

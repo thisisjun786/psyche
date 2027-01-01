@@ -3,9 +3,11 @@
 //! whether it drives a client or speaks HTTP. It knows no provider.
 //!
 //! A conversation keeps its sign-in while that one is open. A new one goes to
-//! the pinned sign-in, then the chosen order, then the most room left. A
-//! reached limit closes a sign-in until it resets. A failed sign-in has no
-//! reset: it is tried last until it answers again.
+//! the pinned sign-in, then the chosen order, then the most room left. Only a
+//! limit for which the provider refused closes a sign-in, until it resets. A
+//! reading of what is used chooses between sign-ins and closes none, unless the
+//! owner set a [`Cutoff`]. A failed sign-in has no reset: it is tried last until
+//! it answers again.
 use super::{Cutoff, SignIn, Subscription, clock, exhausted, fatal};
 use crate::live::failure::malformed;
 use psys_outlets::BoxFuture;
@@ -25,7 +27,7 @@ use std::{
 
 const HOUR: u64 = 60 * 60 * 1000;
 /// The form of the file that [`Known`] describes.
-const REVISION: u8 = 1;
+const REVISION: u8 = 2;
 /// The shortest subscription window, for a limit without a reset time.
 const WINDOW: u64 = 5 * HOUR;
 /// No window is longer than a month, so a later reset was misread.
@@ -86,14 +88,14 @@ fn readable<'de, D: serde::Deserializer<'de>>(
 /// What a connection learned about a sign-in, before or after a request.
 #[cfg_attr(test, derive(Clone, Debug))]
 pub(in crate::live) enum Report {
-    /// The room left in one window.
+    /// The room left in one window. It closes the sign-in only at a [`Cutoff`].
     Headroom {
         name: String,
         window: Window,
         /// Whether the provider would continue past the limit for money.
         payable: bool,
     },
-    /// The provider refused for a limit or began to charge extra usage.
+    /// The provider refused for a limit.
     RateLimit {
         family: Option<String>,
         reset_at: Option<u64>,
@@ -128,10 +130,11 @@ struct Known {
     limits: BTreeMap<String, u64>,
     #[serde(deserialize_with = "readable")]
     windows: BTreeMap<String, Window>,
-    /// The windows past whose end the account pays. The [`Cutoff`] closes
-    /// these when somebody asks, so a new setting counts at once.
+    /// The windows past whose end the account pays. A [`Cutoff`] closes these
+    /// when somebody asks, so a new setting counts at once.
     payable: BTreeSet<String>,
-    /// 0 in a file that recorded a cutoff as if it were a reached limit.
+    /// Below 2 in a file whose limits can come from a reading or from paid
+    /// extra usage instead of a refusal.
     revision: u8,
     read_at: u64,
     signed_out: bool,
@@ -148,13 +151,14 @@ fn covers(family: &str, model: &str) -> bool {
 
 impl Known {
     /// Every closed model family and when it opens again.
-    fn closed(&self, now: u64, cutoff: Cutoff) -> BTreeMap<String, u64> {
+    fn closed(&self, now: u64, cutoff: Option<Cutoff>) -> BTreeMap<String, u64> {
         let mut closed = self.limits.clone();
         for name in &self.payable {
-            if let Some(window) = self.windows.get(name)
+            if let Some(cutoff) = cutoff
+                && let Some(window) = self.windows.get(name)
                 && window.used >= cutoff.fraction()
-                && let Some(at) = window.reset_at
             {
+                let at = window.reset_at.unwrap_or(self.read_at + WINDOW);
                 let family = window.family.clone().unwrap_or_default();
                 let until = closed.entry(family).or_default();
                 *until = at.max(*until);
@@ -164,7 +168,7 @@ impl Known {
         closed
     }
 
-    fn limited(&self, model: &str, now: u64, cutoff: Cutoff) -> Option<u64> {
+    fn limited(&self, model: &str, now: u64, cutoff: Option<Cutoff>) -> Option<u64> {
         let closed = self.closed(now, cutoff).into_iter();
         closed
             .filter(|(family, _)| covers(family, model))
@@ -172,27 +176,14 @@ impl Known {
             .max()
     }
 
-    /// Tell an earlier cutoff from a limit that the provider reported: it ends
-    /// with a window that still had room. A refusal can look the same, so this
-    /// needs an account whose use is read again before anything is sent to it.
-    /// Only those have an owner. Other limits stay until they reset.
+    /// Earlier versions recorded a full window and the use of paid extra usage
+    /// as if the provider had refused. Nothing tells those from a refusal, and
+    /// a real limit is recorded again at the first one.
     fn upgrade(&mut self) {
-        if self.revision >= REVISION {
-            return;
+        if self.revision < REVISION {
+            self.limits.clear();
+            self.revision = REVISION;
         }
-        let windows = self.windows.iter().filter(|_| self.owner.is_some());
-        for (name, window) in windows {
-            let family = window.family.clone().unwrap_or_default();
-            if (0.95..1.0).contains(&window.used)
-                && window.reset_at.is_some()
-                && self.limits.get(&family).copied() == window.reset_at
-            {
-                self.limits.remove(&family);
-                self.payable.insert(name.clone());
-                self.read_at = 0;
-            }
-        }
-        self.revision = REVISION;
     }
 
     /// Replace times that nobody should have believed, from an earlier version
@@ -246,7 +237,7 @@ pub(in crate::live) struct Slot {
     pub checked: AtomicBool,
     file: Option<PathBuf>,
     known: Mutex<Known>,
-    cutoff: Cutoff,
+    cutoff: Option<Cutoff>,
     seats: Mutex<Seats>,
 }
 
@@ -395,6 +386,30 @@ impl Slot {
             .and_then(|window| window.reset_at)
     }
 
+    /// The full window that this model draws from, as model family and reset.
+    pub fn spent(&self, model: &str) -> Option<(Option<String>, Option<u64>)> {
+        let known = self.known();
+        known
+            .windows(model, clock::now())
+            .filter(|window| window.used >= 1.0)
+            .map(|window| (window.family.clone(), window.reset_at))
+            // One that covers every model comes before one of this model.
+            .max_by_key(|(family, reset_at)| (family.is_none(), *reset_at))
+    }
+
+    /// The provider refused this model for a limit without naming it. A full
+    /// window tells which one. Otherwise it may cover every model.
+    pub fn refused(&self, model: &str) {
+        let (family, reset_at) = self.spent(model).unwrap_or_default();
+        self.report(Report::RateLimit { family, reset_at });
+    }
+
+    /// Whether the owner wants this account left at a [`Cutoff`]. Only then is
+    /// its use read before a request.
+    pub const fn guarded(&self) -> bool {
+        self.cutoff.is_some()
+    }
+
     /// Name the account now signed in here. What was known about another one
     /// says nothing about its limits.
     pub fn belongs_to(&self, owner: &str) {
@@ -460,12 +475,6 @@ impl Slot {
                     return;
                 };
                 window.reset_at = window.reset_at.and_then(|at| believable(at, now));
-                let timed = window.reset_at.is_some_and(|at| at > now);
-                // Without a time to open again, a cutoff counts as a limit.
-                let early = payable && !timed && window.used >= self.cutoff.fraction();
-                if window.used >= 1.0 || early {
-                    limit(window.family.clone(), window.reset_at);
-                }
                 self.change(|known| {
                     if current(known) {
                         if payable {
@@ -691,7 +700,7 @@ impl Slots {
                 .filter(|(_, known)| now.saturating_sub(known.read_at) > FRESH);
             let reads = unread.map(|(i, _)| request.measure(&self.slots[*i]));
             all(reads.collect()).await;
-            // A reading can also show that a limit is already reached.
+            // A reading can also show a failed sign-in or reach a cutoff.
             ready = open();
             vacant(&mut ready);
         }

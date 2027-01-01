@@ -6,10 +6,10 @@ use psys_model::{
     capability::{Registration, RegistryError, standard},
 };
 use psys_outlets::{
-    BoxFuture, Cancel, Embed, PortError, Use,
+    BoxFuture, Cancel,
     capability::{
-        Capability, Change, Failure, Gate, Lane, Output, Reason, Record, RouteKey, RouteKind,
-        Subject, Trial, Trouble, Verdict,
+        Capability, Change, Failure, Lane, Output, Reason, Record, RouteKey, RouteKind, Subject,
+        Trial, Trouble, Verdict,
     },
     model::{Model, ModelError, Request},
     thinking::Protocol,
@@ -40,7 +40,7 @@ impl Clock for Still {
 type Alter = fn(&mut Registration);
 type Reply = fn(&Value) -> Result<Value, u16>;
 #[tokio::test]
-async fn unproven_options_reach_no_implementation_in_any_lane() {
+async fn a_record_says_what_no_probe_has_shown_in_any_lane() {
     let failing = [
         (Lane::Text, Capability::ThinkingBudget(2048)),
         (Lane::Embed, Capability::Dimensions(256)),
@@ -72,8 +72,6 @@ async fn unproven_options_reach_no_implementation_in_any_lane() {
         for known in &options {
             assert_eq!(record.verdict(known), Verdict::Verified, "{known:?}");
         }
-        let sends = AtomicUsize::new(0);
-        let send = |sends: &AtomicUsize| sends.fetch_add(1, Ordering::Relaxed);
         let mut failed = record.clone();
         failed.options.push(psys_outlets::capability::Tried {
             option: option.clone(),
@@ -83,63 +81,12 @@ async fn unproven_options_reach_no_implementation_in_any_lane() {
             (record.clone(), Reason::Unverified),
             (failed, Reason::Failed(Failure::WrongOutput)),
         ] {
-            let gate = Gate::new(&sends, Arc::new(record));
-            let refusal = gate
-                .admit(std::slice::from_ref(&option))
-                .map(|sends| send(sends))
-                .unwrap_err();
+            let refusal = record.allow(std::slice::from_ref(&option)).unwrap_err();
             assert_eq!((refusal.lane, &refusal.option), (lane, &option));
             assert_eq!(refusal.reason, reason);
-            assert_eq!(sends.load(Ordering::Relaxed), 0);
-            gate.admit(&options).map(|sends| send(sends)).unwrap();
-            assert_eq!(sends.swap(0, Ordering::Relaxed), 1);
+            assert_eq!(record.allow(&options), Ok(()));
         }
     }
-}
-
-struct Vectors(AtomicUsize);
-impl Embed for Vectors {
-    fn name(&self) -> &str {
-        MODEL
-    }
-    fn dims(&self) -> usize {
-        4
-    }
-    fn floor(&self) -> Option<f32> {
-        Some(0.4)
-    }
-    fn embed<'a>(
-        &'a self,
-        texts: &'a [String],
-        _purpose: Use,
-        _cancel: &'a Cancel,
-    ) -> BoxFuture<'a, Result<Vec<Vec<f32>>, PortError>> {
-        self.0.fetch_add(1, Ordering::Relaxed);
-        Box::pin(async { Ok(vec![vec![0.5; 4]; texts.len()]) })
-    }
-}
-
-#[tokio::test]
-async fn an_embedding_model_behind_a_gate_keeps_to_its_record() {
-    let folder = tempfile::tempdir().unwrap();
-    let (registry, _) = registry(folder.path());
-    let options = vec![Capability::EmbedStored, Capability::Dimensions(4)];
-    let record = registry
-        .register(
-            &registration(route(Lane::Embed), options),
-            &Able::default(),
-            &Cancel::default(),
-        )
-        .await
-        .unwrap();
-    let gate = Gate::new(Vectors(AtomicUsize::new(0)), Arc::new(record));
-    let (texts, cancel) = (["one".to_owned()], Cancel::default());
-    assert!(gate.embed(&texts, Use::Asked, &cancel).await.is_err());
-    assert_eq!(gate.floor(), Some(0.4));
-    let inner = |gate: &Gate<Vectors>| gate.admit(&[]).unwrap().0.load(Ordering::Relaxed);
-    assert_eq!(inner(&gate), 0);
-    assert!(gate.embed(&texts, Use::Stored, &cancel).await.is_ok());
-    assert_eq!(inner(&gate), 1);
 }
 
 #[tokio::test]
@@ -495,7 +442,7 @@ async fn probed(gateway: &Gateway, folder: &Path) -> Record {
 }
 
 #[tokio::test]
-async fn accepted_thinking_off_that_still_thinks_fails_and_is_never_sent() {
+async fn an_option_that_failed_its_probe_still_goes_out_unchanged() {
     let providers: [Reply; 3] = [
         // Counted, only billed, and streamed under another name.
         |_| Ok(said("391", 90, Some(80))),
@@ -519,25 +466,19 @@ async fn accepted_thinking_off_that_still_thinks_fails_and_is_never_sent() {
         assert_eq!(off["thinking"], json!({"type":"disabled"}));
 
         let before = provider.requests();
-        let bound = gateway.verified(vec![Arc::new(record)]);
-        let error = bound.wire(&request("none")).unwrap_err();
-        assert!(bound.diagnostic(&error).is_some());
-        // Bytes that another encoder made meet the same check.
-        let wire = gateway.wire(&request("none")).unwrap();
         let cancel = Cancel::default();
-        assert_eq!(bound.send(&wire, &cancel).await.err(), Some(error));
-        let refusal = bound.permits(&wire).unwrap_err();
-        assert_eq!(refusal.option, Capability::ThinkingOff);
-        assert_eq!(refusal.reason, Reason::Failed(Failure::StillThinking));
-        let mut other = request("");
-        other.model = "another-model".into();
-        let refusal = bound.permits(&gateway.wire(&other).unwrap()).unwrap_err();
-        assert_eq!(refusal.reason, Reason::Unregistered);
-        assert_eq!(provider.requests(), before);
-
-        let wire = bound.wire(&request("high")).unwrap();
-        assert!(bound.send(&wire, &cancel).await.is_ok());
-        assert_eq!(provider.requests(), before + 1);
+        // The same model that failed the probe, and one that nobody tried.
+        for (at, model) in [MODEL, "another-model"].into_iter().enumerate() {
+            let mut request = request("none");
+            request.model = model.into();
+            let wire = gateway.wire(&request).unwrap();
+            assert!(gateway.send(&wire, &cancel).await.is_ok());
+            assert_eq!(provider.requests(), before + at + 1);
+            let sent = provider.seen.lock().unwrap().pop().unwrap();
+            provider.seen.lock().unwrap().push(sent.clone());
+            assert_eq!(sent["model"], model);
+            assert_eq!(sent["thinking"], off["thinking"]);
+        }
     }
 }
 
@@ -585,7 +526,7 @@ async fn a_capable_provider_passes_and_a_refused_option_fails() {
 }
 
 #[tokio::test]
-async fn a_documented_claude_refusal_is_local_until_a_probe_asks() {
+async fn a_choice_that_a_claude_model_refuses_is_sent_and_its_refusal_is_shown() {
     let provider = Provider::start(|_| Err(400));
     let connection = Connection {
         protocol: Protocol::Messages,
@@ -602,70 +543,36 @@ async fn a_documented_claude_refusal_is_local_until_a_probe_asks() {
     budget.thinking = Some(Json(
         json!({"type":"enabled","budget_tokens":2048}).to_string(),
     ));
-    for refused in [&off, &budget] {
-        let error = gateway.wire(refused).unwrap_err();
-        assert!(gateway.diagnostic(&error).is_some());
+    let mut extreme = off.clone();
+    extreme.effort = "ultra".into();
+    for (request, field, expected) in [
+        (&off, "/thinking", json!({"type":"disabled"})),
+        (
+            &budget,
+            "/thinking",
+            json!({"type":"enabled","budget_tokens":2048}),
+        ),
+        (&extreme, "/output_config/effort", json!("ultra")),
+    ] {
+        let wire = gateway.wire(request).unwrap();
+        let cancel = Cancel::default();
+        let mut answer = gateway.send(&wire, &cancel).await.unwrap();
+        let mut last = None;
+        while let Some(item) = answer.next().await {
+            last = Some(item);
+        }
+        assert!(
+            matches!(last, Some(Err(ModelError::Refused(_)))),
+            "{last:?}"
+        );
+        let sent = provider.seen.lock().unwrap().pop().unwrap();
+        assert_eq!(sent.pointer(field), Some(&expected));
     }
-    // Bytes that another encoder made meet the same rule.
-    let mut wire = gateway.wire(&{
-        let mut plain = off.clone();
-        plain.effort = "low".into();
-        plain
-    });
-    let wire = wire.as_mut().unwrap();
-    let mut body: Value = serde_json::from_slice(&wire.bytes).unwrap();
-    body["thinking"] = json!({"type":"disabled"});
-    wire.bytes = body.to_string().into_bytes();
-    let cancel = Cancel::default();
-    let sent = gateway.send(wire, &cancel).await;
-    assert!(matches!(sent.err(), Some(ModelError::Fatal(_))));
-    assert_eq!(provider.requests(), 0);
-
-    // Only a probe takes the question to the provider.
+    // A probe asks the same way.
     let trial = Trial::Text(Box::new(off));
     let answer = gateway.ask(&trial, &Cancel::default()).await;
     assert!(matches!(answer, Err(Trouble::Refused)));
-    let sent = provider.seen.lock().unwrap().clone();
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0]["thinking"], json!({"type":"disabled"}));
-}
-
-#[tokio::test]
-async fn a_record_counts_only_on_its_own_route() {
-    let provider = Provider::start(|_| Ok(said("391", 3, Some(0))));
-    let folder = tempfile::tempdir().unwrap();
-    let gateway = provider.open();
-    let here = Arc::new(probed(&gateway, folder.path()).await);
-    assert_eq!(here.verdict(&Capability::ThinkingOff), Verdict::Verified);
-    let changes: [Alter; 3] = [
-        |m| m.route.route_kind = RouteKind::Cli,
-        |m| m.route.api_protocol = "anthropic-messages".into(),
-        |m| m.route.provider_or_endpoint = "other".into(),
-    ];
-    let wire = gateway.wire(&request("none")).unwrap();
-    for change in changes {
-        let mut model = registration(here.current.route.clone(), vec![]);
-        change(&mut model);
-        let mut elsewhere = (*here).clone();
-        elsewhere.current.route = model.route;
-        let elsewhere = Arc::new(elsewhere);
-        let bound = gateway.verified(vec![elsewhere.clone()]);
-        let refusal = bound.permits(&wire).unwrap_err();
-        assert_eq!(refusal.reason, Reason::Unregistered);
-
-        // The other route comes first and proves less.
-        let mut failed = (*elsewhere).clone();
-        for tried in &mut failed.options {
-            tried.verdict = Verdict::Failed(Failure::Rejected);
-        }
-        let both = gateway.verified(vec![Arc::new(failed), here.clone()]);
-        assert_eq!(both.permits(&wire), Ok(()));
-    }
-    // A client update changes no route.
-    let mut updated = (*here).clone();
-    updated.current.route.client_version = Some("2.0.0".into());
-    let bound = gateway.verified(vec![Arc::new(updated)]);
-    assert_eq!(bound.permits(&wire), Ok(()));
+    assert_eq!(provider.requests(), 1);
 }
 
 #[test]
@@ -787,15 +694,12 @@ mod client {
         assert_eq!(warnings.lock().unwrap().len(), 1);
         assert_eq!(client.launches().len(), 3);
 
-        let bound = gateway.verified(vec![Arc::new(stale)]);
-        assert!(matches!(
-            bound.wire(&request("none")),
-            Err(ModelError::Fatal(_))
-        ));
-        assert_eq!(client.launches().len(), 3);
-        let wire = bound.wire(&request("")).unwrap();
-        assert!(bound.send(&wire, &cancel).await.is_ok());
-        assert_eq!(client.launches().len(), 4);
+        // The failed option is sent again when somebody chooses it.
+        let wire = gateway.wire(&request("none")).unwrap();
+        assert!(gateway.send(&wire, &cancel).await.is_ok());
+        let launches = client.launches();
+        assert_eq!(launches.len(), 4);
+        assert_eq!(launches[3]["env"]["MAX_THINKING_TOKENS"], "0");
     }
 
     #[tokio::test]

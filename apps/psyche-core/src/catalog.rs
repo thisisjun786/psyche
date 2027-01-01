@@ -200,7 +200,7 @@ impl Look {
                     listed.is_none_or(|levels| levels.iter().any(|one| one == level))
                         && plan
                             .as_ref()
-                            .is_none_or(|plan| plan.takes(&plan.chat, &model.id, level, None))
+                            .is_none_or(|plan| plan.suits(&plan.chat, &model.id, level, None))
                 })
                 .map(str::to_owned)
                 .collect(),

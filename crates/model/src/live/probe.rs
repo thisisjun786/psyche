@@ -1,102 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Hold a [`Gateway`] to what its models have shown, and let a registry try
-//! them over the same route that later requests use.
+//! Let a registry try the models of a [`Gateway`] over the same route that
+//! other requests use. What a probe finds is information and stops no request.
 use super::{Gateway, Seen, subscription::Provider, transport::Carrier};
-use crate::capability::demands;
 use psys_outlets::{
     BoxFuture, Cancel,
     capability::{
-        Answered, Capability, InvalidRoute, Lane, Output, Reason, Record, Refusal, RouteKey,
-        RouteKind, Subject, Trial, Trouble,
+        Answered, InvalidRoute, Lane, Output, RouteKey, RouteKind, Subject, Trial, Trouble,
     },
-    model::{Block, Diagnostic, Format, Model, ModelError, Piece, Request, Stop, Wire},
-    thinking::{ALWAYS_THINKS, NO_BUDGET, Protocol},
+    model::{Block, Format, Model, ModelError, Piece, Request, Stop},
+    thinking::Protocol,
     usage::merge,
     wire::visible_text,
 };
 use psys_types::Usage;
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// Shown for every [`Refusal`]. The option follows in the error itself.
-const UNPROVEN: &str = "The model was not asked, because no probe has verified an option of this request. Choose another setting or probe the model again.";
-
-pub(super) fn diagnostic(reason: &str) -> Option<Diagnostic> {
-    let text = [UNPROVEN, ALWAYS_THINKS, NO_BUDGET]
-        .into_iter()
-        .find(|text| reason.starts_with(text))?;
-    Some(Diagnostic {
-        text,
-        resumes: None,
-    })
-}
-
 impl Gateway {
-    /// Allow only what these records verify, for exactly these models on this
-    /// route. Any other request fails before it opens a connection or starts a
-    /// client. The first record of a model on this route counts, also if it is
-    /// stale. Register again after the route changes and bind the new record.
-    #[must_use]
-    pub fn verified(&self, records: Vec<Arc<Record>>) -> Self {
-        let mut route = self.clone();
-        route.verified = Some(Arc::new(records));
-        route
-    }
-
-    /// Whether the bound records verify everything this request asks for.
-    /// Without records every request passes.
-    ///
-    /// # Errors
-    /// Names the first option that is not verified.
-    pub fn permits(&self, wire: &Wire) -> Result<(), Refusal> {
-        let Some(records) = &self.verified else {
-            return Ok(());
-        };
-        // Check the form that this route really reads.
-        let bytes = match &self.carrier {
-            Carrier::Subscription(_) => &wire.plain,
-            Carrier::Http(_) | Carrier::Direct(_) | Carrier::Grok(..) | Carrier::Hub(_) => {
-                &wire.bytes
-            }
-        };
-        let (model, options) = demands(self.format, bytes);
-        match self.registered(records, &model) {
-            Some(record) => record.allow(&options),
-            None => Err(Refusal {
-                lane: Lane::Text,
-                option: options.into_iter().next().unwrap_or(Capability::Answer),
-                reason: Reason::Unregistered,
-            }),
-        }
-    }
-
-    /// Whether the records prove that this model can do that here.
-    pub(super) fn proves(&self, model: &str, option: &Capability) -> bool {
-        let records = self.verified.as_deref().map_or(&[][..], Vec::as_slice);
-        self.registered(records, model)
-            .is_some_and(|record| record.allow(std::slice::from_ref(option)).is_ok())
-    }
-
-    /// The record of this model on this route.
-    fn registered<'a>(&self, records: &'a [Arc<Record>], model: &str) -> Option<&'a Record> {
-        let here = self.place().ok();
-        let found = records.iter().find(|record| {
-            let route = &record.current.route;
-            // An update of the client only warns, so its version is left out.
-            let recorded = (route.route_kind, route.api_protocol.as_str());
-            route.lane == Lane::Text
-                && route.model_id == model
-                && here.as_ref().is_some_and(|(kind, protocol, place)| {
-                    recorded == (*kind, *protocol) && route.provider_or_endpoint == *place
-                })
-        });
-        found.map(|record| &**record)
-    }
-
-    pub(super) fn admits(&self, wire: &Wire) -> Result<(), ModelError> {
-        self.permits(wire)
-            .map_err(|refusal| ModelError::Fatal(format!("{UNPROVEN} {refusal}")))
-    }
-
     /// The kind, protocol and public place of this route.
     fn place(&self) -> Result<(RouteKind, &'static str, String), InvalidRoute> {
         Ok(match &self.carrier {
@@ -162,10 +81,6 @@ impl Gateway {
     async fn answer(&self, request: &Request, cancel: &Cancel) -> Result<Answered, Trouble> {
         let witness = Arc::new(Mutex::new(Seen::default()));
         let mut route = self.clone();
-        // A trial asks for what is not verified yet. Its budget and
-        // measurements stay in force.
-        route.verified = None;
-        route.trial = true;
         route.previous = None;
         route.recorder.witness = Some(witness.clone());
         // The route cannot express this option, so no request can use it.

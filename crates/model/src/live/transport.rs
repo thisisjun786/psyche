@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{Clock, Recorder, SendGuard};
-use crate::budget::{Budget, Permit};
+use crate::meter::{Meter, Permit};
 use psys_types::{Format, Receipt, Request};
 use std::sync::Arc;
 use std::{collections::VecDeque, env, time::Duration};
@@ -8,10 +8,9 @@ use std::{collections::VecDeque, env, time::Duration};
 use psys_outlets::{
     BoxFuture, Cancel,
     budget::{Completion, Task},
-    capability::Record,
     media::Reads,
     model::{Answering, Diagnostic, Model, ModelError, Piece, Wire},
-    thinking::{self, Protocol},
+    thinking::Protocol,
     usage::{MeasuredModel, Measurement},
     wire::{self, Dialect},
 };
@@ -167,11 +166,7 @@ pub(super) struct Http {
 
 #[derive(Clone)]
 pub struct Gateway {
-    budget: Option<(Arc<Budget>, Task, String)>,
-    /// The records of the models this route may use. `None` checks nothing.
-    pub(super) verified: Option<Arc<Vec<Arc<Record>>>>,
-    /// A probe asks the provider even for what its documents rule out.
-    pub(super) trial: bool,
+    meter: Option<(Arc<Meter>, Task, String)>,
     pub(crate) previous: Option<Receipt>,
     pub(super) recorder: Recorder,
     pub(super) carrier: Carrier,
@@ -223,9 +218,7 @@ impl Model for Gateway {
             slots.remember(&request.model, account);
         }
         if let Carrier::Hub(hub) = &self.carrier {
-            let wire = hub.encode(request, self.format, &self.affinity, prior)?;
-            self.admits(&wire)?;
-            return Ok(wire);
+            return hub.encode(request, self.format, &self.affinity, prior);
         }
         let tag;
         let dialect = match &self.carrier {
@@ -241,24 +234,18 @@ impl Model for Gateway {
             Carrier::Http(_) => Dialect::Direct,
             Carrier::Grok(..) | Carrier::Subscription(_) | Carrier::Hub(_) => Dialect::Client,
             Carrier::Direct(lane) => {
-                crate::chatgpt::check_effort(&request.model, &request.effort)
-                    .map_err(|reason| ModelError::Fatal(reason.into()))?;
                 tag = lane.tag(&request.model);
                 Dialect::ChatGpt(&tag)
             }
         };
-        self.known(&request.model, &request.effort, request.thinking.as_ref())?;
-        let wire = wire::encode(request, self.format, &self.affinity, prior, dialect)?;
-        self.admits(&wire)?;
-        Ok(wire)
+        wire::encode(request, self.format, &self.affinity, prior, dialect)
     }
     fn reads(&self, model: &str) -> Reads {
         self.reading(model)
     }
     fn diagnostic(&self, error: &ModelError) -> Option<Diagnostic> {
         match error {
-            ModelError::Fatal(reason) => super::probe::diagnostic(reason)
-                .or_else(|| service_diagnostic(reason))
+            ModelError::Fatal(reason) => service_diagnostic(reason)
                 .or_else(|| hub_diagnostic(reason))
                 .or_else(|| subscription_diagnostic(reason)),
             ModelError::Refused(reason) => Some(refusal(reason)),
@@ -331,9 +318,7 @@ impl Gateway {
             Provider::ChatGpt => Carrier::Direct(Arc::new(subscription::direct(settings)?)),
         };
         Ok(Self {
-            budget: None,
-            verified: None,
-            trial: false,
+            meter: None,
             previous: None,
             route: None,
             carrier,
@@ -354,9 +339,7 @@ impl Gateway {
         emit: impl Fn(Measurement) + Send + Sync + 'static,
     ) -> Self {
         Self {
-            budget: None,
-            verified: None,
-            trial: false,
+            meter: None,
             previous: None,
             route: None,
             carrier: Carrier::Direct(Arc::new(lane)),
@@ -379,9 +362,9 @@ impl Gateway {
 
     /// Pin the route supplied by the core. Rebinding an engine's journal
     /// observer must never remove admission checks or accounting.
-    pub fn metered(&self, budget: Arc<Budget>, task: Task, model: &str) -> Self {
+    pub fn metered(&self, meter: Arc<Meter>, task: Task, model: &str) -> Self {
         let mut route = self.clone();
-        route.budget = Some((budget, task, model.to_owned()));
+        route.meter = Some((meter, task, model.to_owned()));
         route
     }
 
@@ -469,7 +452,7 @@ impl Gateway {
 
     fn chat_route(base: &str, account: String, key: &str) -> Result<Riya, ModelError> {
         if key.is_empty() {
-            return Err(ModelError::Fatal("Invalid RIYA route".into()));
+            return Err(ModelError::Fatal("Invalid Rhea route".into()));
         }
         Ok(Riya::new(base, account))
     }
@@ -502,9 +485,7 @@ impl Gateway {
         recorder: Recorder,
     ) -> Self {
         Self {
-            budget: None,
-            verified: None,
-            trial: false,
+            meter: None,
             previous: None,
             route: None,
             carrier,
@@ -535,7 +516,7 @@ impl Gateway {
         // Only an unset key falls back to the account's own keychain entry.
         let credential = if built_in && lookup("ICARUS_API_KEY").is_none() {
             riya::keychain::Entry::for_account(&read("RIYA_ACCOUNT")?)
-                .map_err(|why| ModelError::Fatal(format!("Invalid RIYA key: {why}")))?
+                .map_err(|why| ModelError::Fatal(format!("Invalid Rhea key: {why}")))?
                 .reference()
         } else {
             read("ICARUS_API_KEY")?
@@ -561,7 +542,7 @@ impl Gateway {
                          `psyche key set ACCOUNT`, set RIYA_ACCOUNT=ACCOUNT and unset ICARUS_API_KEY"
                     }
                     (Some("external"), true) => {
-                        "ICARUS_API_KEY is a RIYA key reference. Set PSYCHE_GATEWAY=RIYA to use \
+                        "ICARUS_API_KEY is a Rhea key reference. Set PSYCHE_GATEWAY=RIYA to use \
                          it, or give the external gateway its own key"
                     }
                     _ => "PSYCHE_GATEWAY must be external, RIYA, hub or a supported subscription",
@@ -626,9 +607,7 @@ impl Gateway {
         key.set_sensitive(true);
         let client = http(&parsed)?;
         Ok(Self {
-            budget: None,
-            verified: None,
-            trial: false,
+            meter: None,
             previous: None,
             route: None,
             carrier: Carrier::Http(Http {
@@ -644,32 +623,14 @@ impl Gateway {
         })
     }
 
-    /// Without a record, the provider's documents are the best knowledge.
-    fn known(
-        &self,
-        model: &str,
-        effort: &str,
-        object: Option<&psys_types::Json>,
-    ) -> Result<(), ModelError> {
-        if matches!(self.carrier, Carrier::Http(_))
-            && self.format == Format::Messages
-            && self.verified.is_none()
-            && !self.trial
-        {
-            thinking::check_claude(model, effort, object)
-                .map_err(|reason| ModelError::Fatal(reason.into()))?;
-        }
-        Ok(())
-    }
-
     pub(super) fn admit(&self, cancel: &Cancel) -> Result<Option<Permit>, ModelError> {
-        let Some((budget, task, _)) = &self.budget else {
+        let Some((meter, task, _)) = &self.meter else {
             return Ok(None);
         };
         if cancel.is_cancelled() {
             return Err(ModelError::Cancelled);
         }
-        budget
+        meter
             .begin(*task)
             .map(Some)
             .map_err(ModelError::BudgetDeferred)
@@ -680,29 +641,16 @@ impl Gateway {
         wire: &Wire,
         cancel: &'a Cancel,
     ) -> Result<Box<dyn Answering + 'a>, ModelError> {
-        // Again before any connection, client or budget: these bytes may come
-        // from another encoder.
-        self.admits(wire)?;
         #[derive(serde::Deserialize)]
-        struct Header<'a> {
+        struct Header {
             model: String,
-            #[serde(borrow, default)]
-            thinking: Option<&'a serde_json::value::RawValue>,
         }
-        let Header { model, thinking } =
-            serde_json::from_slice(&wire.bytes).map_err(|_| invalid_wire())?;
-        self.known(
-            &model,
-            "",
-            thinking
-                .map(|raw| psys_types::Json(raw.get().into()))
-                .as_ref(),
-        )?;
+        let Header { model } = serde_json::from_slice(&wire.bytes).map_err(|_| invalid_wire())?;
         if wire.ends.last().is_some_and(|&end| end > wire.plain.len()) {
             return Err(invalid_wire());
         }
         // Foreground requests replay the core's latest durable model choice.
-        if let Some((_, task, expected)) = &self.budget
+        if let Some((_, task, expected)) = &self.meter
             && *task != Task::Foreground
             && expected != &model
         {
@@ -739,7 +687,7 @@ impl Gateway {
         let (request, decoder) = match (&http.riya, self.format) {
             (Some(route), _) => {
                 if model.contains(char::is_control) {
-                    return Err(ModelError::Fatal("Invalid RIYA request".into()));
+                    return Err(ModelError::Fatal("Invalid Rhea request".into()));
                 }
                 let body = match route.effort_only {
                     true => effort_body(wire)?,

@@ -6,9 +6,6 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 
-pub const MOST_STEPS: usize = 64;
-pub const MOST_ROUNDS: u32 = 20;
-
 /// The steps of one familiar result and the order they need.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,6 +25,8 @@ pub struct Definition {
     pub packs: BTreeSet<String>,
     /// In any order.
     pub steps: Vec<Step>,
+    /// Without any, nothing but its end stops a run.
+    #[serde(default)]
     pub limits: Limits,
     /// A run is finished when all of them hold.
     pub until: Vec<Check>,
@@ -43,13 +42,25 @@ pub struct Schedule {
     pub zone: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// Where the person wants a run to stop. Zero means no limit, and so does a field
+/// that is left out. Ask [`Self::reached`] instead of comparing the numbers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Limits {
-    /// How often the steps may be gone through, from 1 to [`MOST_ROUNDS`].
+    /// How often the steps may be gone through.
     pub rounds: u32,
     pub minutes: u32,
     pub tokens: u64,
+}
+
+impl Limits {
+    /// Whether a run that has used this much has come to one of its limits.
+    #[must_use]
+    pub const fn reached(&self, used: &Self) -> bool {
+        (self.rounds > 0 && used.rounds >= self.rounds)
+            || (self.minutes > 0 && used.minutes >= self.minutes)
+            || (self.tokens > 0 && used.tokens >= self.tokens)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,12 +164,8 @@ impl fmt::Display for Part {
 pub enum Problem {
     #[error("{0} is blank")]
     Blank(String),
-    #[error("a scenario has 1 to {MOST_STEPS} steps, and this one has {0}")]
-    Steps(usize),
-    #[error("a scenario goes through its steps 1 to {MOST_ROUNDS} times, and this one {0}")]
-    Rounds(u32),
-    #[error("the limit of {0} is zero")]
-    Limit(String),
+    #[error("there are no steps")]
+    NoSteps,
     #[error("two steps are called {0:?}")]
     Twice(String),
     #[error("step {step:?} names step {names:?}, which is not there")]
@@ -246,17 +253,8 @@ impl Definition {
         {
             found.push(Problem::Blank("the schedule".into()));
         }
-        if !(1..=MOST_STEPS).contains(&self.steps.len()) {
-            found.push(Problem::Steps(self.steps.len()));
-        }
-        if !(1..=MOST_ROUNDS).contains(&self.limits.rounds) {
-            found.push(Problem::Rounds(self.limits.rounds));
-        }
-        if self.limits.minutes == 0 {
-            found.push(Problem::Limit("minutes".into()));
-        }
-        if self.limits.tokens == 0 {
-            found.push(Problem::Limit("tokens".into()));
+        if self.steps.is_empty() {
+            found.push(Problem::NoSteps);
         }
         let mut ids = BTreeSet::new();
         for step in &self.steps {

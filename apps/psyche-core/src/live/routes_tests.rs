@@ -34,7 +34,7 @@ fn kinds() -> (&'static str, String) {
 fn plan(lookup: &Lookup) -> Plan {
     Calls::read(lookup)
         .unwrap()
-        .plan_with(Format::Responses, "near", ("", None), 4096, None, false)
+        .plan_with(Format::Responses, None, false)
         .unwrap()
 }
 
@@ -138,7 +138,7 @@ fn the_catalog_lists_only_what_works_and_always_reads_the_same() {
 }
 
 #[test]
-fn a_hint_reaches_one_connection_or_says_why_not() {
+fn a_hint_reaches_one_connection_and_keeps_what_it_names() {
     let home = tempfile::tempdir().unwrap();
     let claude = sign_in(home.path(), ".claude", ".credentials.json", CLAUDE);
     let agy = sign_in(home.path(), ".gemini/antigravity-cli", AGY_TOKEN, "{}");
@@ -203,6 +203,31 @@ fn a_hint_reaches_one_connection_or_says_why_not() {
             (Some("far-e5707b/claude-opus-5-6"), None),
             (Some("far-e5707b"), "claude-opus-5-6", "", far),
         ),
+        // A level that the call names goes out as it is.
+        (
+            (Some("far-e5707b/claude-opus-5-6"), Some("off")),
+            (Some("far-e5707b"), "claude-opus-5-6", "none", far),
+        ),
+        (
+            (Some("claude/claude-sonnet-5-6"), Some("ultra")),
+            (Some("claude"), "claude-sonnet-5-6", "ultra", far),
+        ),
+        (
+            (Some("gemini-4-carbon"), Some("xhigh")),
+            (Some("antigravity"), "gemini-4-carbon", "xhigh", far),
+        ),
+        ((None, Some("ultra")), (None, "near", "ultra", near)),
+        // So does a model that no list knows: to its maker, to the connection
+        // that the call names or else to the conversation's own.
+        (
+            (Some("claude-opus-9"), Some("low")),
+            (Some("claude"), "claude-opus-9", "low", far),
+        ),
+        (
+            (Some("claude/new-model"), Some("low")),
+            (Some("claude"), "new-model", "low", far),
+        ),
+        ((Some("nobody"), None), (None, "nobody", "none", near)),
     ] {
         let (name, model_name, level, format) = expected;
         assert_eq!(
@@ -217,14 +242,9 @@ fn a_hint_reaches_one_connection_or_says_why_not() {
         );
     }
     for (model, effort, why) in [
-        (Some("nobody"), None, NOT_CONFIGURED),
-        (Some("claude/gpt-6.2-sol"), None, NOT_CONFIGURED),
         (Some("grok-4.6"), None, "provider not signed in"),
         (Some("gpt-6.2-sol"), None, "provider not signed in"),
-        (Some("claude-sonnet-5-6"), Some("ultra"), BAD_EFFORT),
-        (Some("far-e5707b/claude-opus-5-6"), Some("none"), BAD_EFFORT),
-        (None, Some("ultra"), BAD_EFFORT),
-        (Some("gemini-4-carbon"), Some("xhigh"), BAD_EFFORT),
+        (None, Some("more than that"), BAD_EFFORT),
     ] {
         assert_eq!(choose(model, effort).unwrap_err(), why, "{model:?}");
     }
@@ -312,7 +332,7 @@ fn a_recorded_name_never_leads_to_another_address() {
 }
 
 #[test]
-fn an_effort_that_the_client_refuses_never_reaches_it() {
+fn only_an_inherited_effort_gives_way_to_what_the_client_is_known_to_take() {
     let home = tempfile::tempdir().unwrap();
     let claude = sign_in(home.path(), ".claude", ".credentials.json", CLAUDE);
     let grok = sign_in(home.path(), ".grok", "auth.json", "{}");
@@ -330,8 +350,8 @@ fn an_effort_that_the_client_refuses_never_reaches_it() {
         assert_eq!(chosen.unwrap().effort, "", "{model}");
     }
     let asked = hint(Some("claude-opus-5-6"), Some("minimal"));
-    let refused = routes.choose(&plan, &opening(), &asked);
-    assert_eq!(refused.unwrap_err(), BAD_EFFORT);
+    let chosen = routes.choose(&plan, &opening(), &asked).unwrap();
+    assert_eq!(chosen.effort, "minimal");
 }
 
 /// Claude and Antigravity signed in, with a key for each optional service.
@@ -345,9 +365,7 @@ fn placed(home: &Path, extra: &[(&str, String)]) -> Routes {
 fn plan_with(services: &[crate::cloud::Service], lookup: &Lookup) -> Plan {
     let calls = Calls::read_with(lookup, services).unwrap();
     let format = calls.chat_format().unwrap_or(Format::Responses);
-    calls
-        .plan_with(format, "near", ("", None), 4096, None, false)
-        .unwrap()
+    calls.plan_with(format, None, false).unwrap()
 }
 
 #[test]

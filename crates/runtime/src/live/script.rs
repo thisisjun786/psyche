@@ -374,9 +374,11 @@ fn ending(failed: Option<&str>, output: String, batches: &[Vec<Settled<'_>>]) ->
 }
 
 impl Parts {
-    /// Whether a program may have this tool at all.
+    /// Whether a program may have this tool at all. It holds every result whole,
+    /// so it has nothing to look back at.
     fn program_may(&self, tool: &str) -> bool {
-        (self.child_tools)(tool) || (self.program_tools)(tool)
+        tool != psys_types::output::LOOK_BACK
+            && ((self.child_tools)(tool) || (self.program_tools)(tool))
     }
 }
 

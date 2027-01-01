@@ -10,8 +10,8 @@ use psys_method::kit;
 use psys_method::pack::Packs;
 use psys_method::studio::{
     Act, Available, Check, Clearance, Content, Definition, Delivery, Effect, Kept, Limits, Look,
-    Looked, MOST_STEPS, Part, Probe, Problem, Refused, Rehearsal, Run, Schedule, State, Step,
-    Studio, Tool, Trace, Traced, Trial, Why,
+    Looked, Part, Probe, Problem, Refused, Rehearsal, Run, Schedule, State, Step, Studio, Tool,
+    Trace, Traced, Trial, Why,
 };
 
 fn set(names: &[&str]) -> BTreeSet<String> {
@@ -478,15 +478,15 @@ fn a_definition_that_cannot_run_says_where() {
             d.steps.extend(more);
         })
     };
-    assert_eq!(many(MOST_STEPS), []);
-    assert_eq!(many(MOST_STEPS + 1), [Problem::Steps(65)]);
-    assert_eq!(found(&|d| d.limits.rounds = 20), []);
-    assert_eq!(found(&|d| d.limits.rounds = 21), [Problem::Rounds(21)]);
-    assert_eq!(found(&|d| d.limits.rounds = 0), [Problem::Rounds(0)]);
-    assert_eq!(
-        found(&|d| d.limits.tokens = 0),
-        [Problem::Limit("tokens".into())]
-    );
+    // Neither the number of steps nor a limit is a fault.
+    assert_eq!(many(200), []);
+    assert_eq!(found(&|d| d.limits.rounds = 1_000), []);
+    assert_eq!(found(&|d| d.limits = Limits::default()), []);
+    let empty = found(&|d| {
+        d.steps.clear();
+        d.until = vec![Check::Judgment("it is good".into())];
+    });
+    assert_eq!(empty, [Problem::NoSteps]);
     assert_eq!(found(&|d| d.until.clear()), [Problem::NoEnd]);
     assert_eq!(
         found(&|d| d.until = vec![Check::Artifact("film".into())]),
@@ -524,6 +524,48 @@ fn a_definition_that_cannot_run_says_where() {
         found(&|d| d.steps[0].delivery.as_mut().unwrap().to.clear()),
         [Problem::NoRecipient("send".into())]
     );
+}
+
+#[test]
+fn a_scenario_without_limits_loads_and_runs_until_its_end() {
+    /// The rounds a core goes through when the result is good in round `good`.
+    fn rounds(limits: &Limits, good: u32) -> u32 {
+        let mut used = Limits::default();
+        while used.rounds < good && !limits.reached(&used) {
+            used.rounds += 1;
+            used.minutes += 60;
+            used.tokens += 1_000_000;
+        }
+        used.rounds
+    }
+    let mut stored = serde_json::to_value(friday()).unwrap();
+    for limits in [
+        Some(serde_json::json!({"rounds":0,"minutes":0,"tokens":0})),
+        Some(serde_json::json!({})),
+        None,
+    ] {
+        let fields = stored.as_object_mut().unwrap();
+        fields.remove("limits");
+        fields.extend(limits.map(|limits| ("limits".into(), limits)));
+        let definition: Definition = serde_json::from_value(stored.clone()).unwrap();
+        assert_eq!(definition.limits, Limits::default());
+        let mut studio = Studio::default();
+        studio.draft(definition).unwrap();
+        let rehearsal = tried(&studio, "friday-mail");
+        studio.activate("friday-mail", &desk(), &rehearsal).unwrap();
+        let run = studio.begin("friday-mail", &desk()).unwrap();
+        // Zero neither ends a run before its first round nor at any later one.
+        assert_eq!(rounds(&run.version().definition.limits, 500), 500);
+    }
+    // A limit that the person set still holds.
+    let only = |rounds, minutes, tokens| Limits {
+        rounds,
+        minutes,
+        tokens,
+    };
+    assert_eq!(rounds(&only(3, 0, 0), 500), 3);
+    assert_eq!(rounds(&only(0, 120, 0), 500), 2);
+    assert_eq!(rounds(&only(0, 0, 4_000_000), 500), 4);
 }
 
 #[test]

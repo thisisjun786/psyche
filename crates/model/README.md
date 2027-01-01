@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # psys-model
 
-This crate sends model requests, collects streamed replies, meters them against
-a durable budget and answers judgments. [psys-outlets](../outlets/README.md)
+This crate sends model requests, collects streamed replies, counts the
+usage of each session and answers judgments. [psys-outlets](../outlets/README.md)
 holds the parts that need no provider: journal replay, encoding and usage.
 Icarus uses only those and never this crate. `Gateway` implements the [model Outlet](../outlets/src/model.rs).
 Set `PSYCHE_GATEWAY=RIYA` to send Responses requests through
@@ -11,8 +11,9 @@ The default `external` mode sends Messages or Responses to a separate gateway.
 
 A host can also choose a connection itself with `Gateway::open_connection`.
 It reads no environment settings. [`thinking`](../outlets/src/thinking.rs) describes the
-thinking setting and which protocol can carry it. Call `Thinking::check` at
-startup. The encoder still refuses a token budget for direct Responses.
+thinking setting and which protocol can carry it. A chosen setting goes out as it
+is, and the provider's refusal comes back as a readable error. Only a token budget
+on direct Responses fails in the encoder, because that protocol has no field for it.
 
 ## Official subscriptions
 
@@ -45,9 +46,16 @@ it implements `Ask` and tells each `Slot` what it learned as a `Report`.
   request.
 - **Thinking.** For Claude, off and a token budget travel as
   `MAX_THINKING_TOKENS`. Newer models can ignore both, which only a
-  [probe](#verified-capabilities) shows. The client would adjust a budget under
-  1024 or above the output limit, so Psyche refuses it.
-- **Limits.** `Report::RateLimit` closes a sign-in until its reset, also in later
+  [probe](#verified-capabilities) shows. An effort that a client does not know
+  goes to that client as well, and its refusal ends the request. The Claude client
+  would silently change a budget under 1024 or not below the output limit, and the
+  other clients have no setting for a budget, so those requests fail with the reason.
+- **Payment.** Every kind of plan, extra usage, credits and the `[1m]` models are used
+  as the account allows. Psyche turns no fast mode on or off for the Claude client.
+- **Limits.** Psyche sends until the provider refuses. Use that was only read, also
+  at 100%, helps to choose a sign-in and closes none. A provider's own statement that an
+  account without paid usage has reached its limit counts as a refusal.
+  `Report::RateLimit` closes a sign-in until its reset, also in later
   processes. If the provider limits only one model family, the others stay open.
   A limit on the whole account closes them all. `Report::AuthError` has no reset:
   the sign-in is tried last until it answers or the person signs in again. A
@@ -55,11 +63,14 @@ it implements `Ask` and tells each `Slot` what it learned as a `Report`.
   it stops with a fixed text and the first reset time, which
   `subscription_diagnostic` recognizes.
 
+`Subscription::cutoff` is the owner's own limit and `None` by default. With a
+`Cutoff`, Psyche reads the use before a request and leaves an account that could
+go on with paid usage at that percentage. A use that cannot be read stops nothing.
+
 Two things stay outside Psyche's control. The client adds the signed-in email
 address to each request to its own provider. If extra usage is enabled in the
-account, the provider can charge the one request that crosses a limit. Psyche
-closes a sign-in at 95% or at the first report of extra usage, whichever comes
-first. Only turning extra usage off in the account settings rules it out.
+account, the provider charges what goes past a limit. Only turning extra usage
+off in the account settings rules that out.
 
 ### The `codex` client
 
@@ -79,9 +90,8 @@ Requests use the Responses format, so a journal can continue over HTTP.
   request returns `TooLong` and Psyche shortens the conversation itself.
 - **A new client** gets the recorded conversation without encrypted reasoning,
   which belongs to the account that produced it.
-- **Limits.** Before the first request the client reports the account's plan and
-  allowance. Psyche sends nothing if they cannot be read. From 90% it asks again
-  before every request.
+- **Limits.** Plans that bill every request and accounts with credits work like any
+  other. The client reports the allowance with its answers.
 
 The client has no setting for the output limit, so `max_output` has no effect
 here. It always asks for strict structured answers. A schema with optional fields
@@ -99,9 +109,9 @@ limits above and differs in these ways:
 - **Tools.** The client runs with no tools. The run stops if it reports any. Psyche's
   tools travel as text, and calls come back as structured output that Psyche checks
   before release. With tools or a schema, text arrives when the answer is complete.
-- **Included usage only.** Before every request Psyche asks `grok agent stdio` for
-  the account's usage and opens no session there. It sends nothing if the reply is
-  unclear, the allowance is spent, or pay-as-you-go or prepaid credits are on.
+- **Limits.** A refusal names no reset, so Psyche then asks `grok agent stdio` for
+  the account's usage and opens no session there. It asks the same way to choose
+  between accounts and for a cutoff. Pay-as-you-go and prepaid credits stop nothing.
 - **Isolation.** The client gets a private home folder, the path of the person's
   sign-in file and `GROK_DISABLE_API_KEY_AUTH=1`. It never sees `XAI_API_KEY` or
   the person's own configuration, which can name a paid key. Cancelling sends
@@ -119,8 +129,7 @@ ID that xAI issued to it. Psyche contains no client ID and refuses the CLI's.
 `GrokSession` signs in with a browser and PKCE or with a device code. It keeps
 each account in one file that only its owner can read and renews it under a lock
 shared by all processes. A rejected bearer is renewed once before the account
-counts as signed out. xAI documents no usage check for this route, so the host must
-name with `paid_usage_is_off` every account that cannot be charged. xAI replaces
+counts as signed out. xAI documents no usage check for this route. It replaces
 the refresh token on use. If its reply is lost, that account needs a new sign-in.
 
 ### Antigravity
@@ -145,11 +154,13 @@ that your agreement with Google allows this use of the account.
   never a command of the client. One client serves later requests as above.
 - **Structured answers.** The protocol has no field for a schema. It goes into the
   instructions, and Psyche passes on only the JSON value of the answer.
-- **Limits.** `/usage` calls no model and is asked before the first request, every five
-  minutes and before every request from 90%. Gemini has its own limit beside the
-  one for Claude and GPT models. Psyche sends nothing if the report names no limit, because
-  the client could then be using an API key or a cloud project. If `useG1Credits` is on
-  in the client's settings, Psyche closes the sign-in at 95%.
+- **Limits.** `/usage` calls no model. Psyche asks it after a refusal for quota, because
+  the same words describe a busy server, to choose between accounts and for a cutoff.
+  Gemini has its own limit beside the one for Claude and GPT models. An account that
+  reports no limit works too. `useG1Credits` in the client's settings decides whether
+  the client goes on with paid credits.
+- **Thinking.** The level goes to the client as it was chosen. The client refuses one that
+  the model does not offer, and so does Psyche's error.
 
 The client offers no setting for the output limit, so `max_output` has no effect. It keeps
 the conversations in its own history, and may ask for a title, which appears in no receipt.
@@ -179,12 +190,11 @@ Choice, limits and stops are the ones described above.
   stay unknown and do not trigger another send of a valid answer.
 - **Refused tokens.** After a 401 the request is sent once more with a renewed
   sign-in. If that fails, the slot reports `AuthError`.
-- **Paid use.** Before a request without a reading from the last five minutes,
-  Psyche asks for the plan's usage. If that is unknown, nothing is sent. A slot
-  closes at 95% when the account has credits or might have them. An allowance
-  named after one model closes only that model. If a full one names no model and
-  credits could pay for it, the whole slot closes until it resets. No setting
-  falls back to an API key, including one stored beside the Codex sign-in.
+- **Limits.** The provider's refusal closes a slot until the reset it names. An
+  allowance of one model closes only that model. Psyche asks for the plan's usage only
+  to choose between accounts and for a cutoff. With a cutoff, a full allowance that
+  names no model closes the whole slot if credits could pay for it. No setting falls
+  back to an API key, including one stored beside the Codex sign-in.
 - **Output limit.** Every request sends `max_output` as `max_output_tokens`.
 - **History.** Encrypted reasoning is recorded with a digest of its account and
   replayed only there. Another account receives the conversation without it.
@@ -193,18 +203,18 @@ Tests use local servers and contact no provider.
 
 ## Verified capabilities
 
-A model's options come from what it did, not from what a provider or client
-accepts. [`capability::Registry`](src/capability.rs) keeps one file per
-registered model on this computer.
+A record shows what a model did with an option, not only what a provider or client
+accepts. It is information for a person or a product and stops no request: an option
+that is unverified or failed still goes out as it was chosen.
+[`capability::Registry`](src/capability.rs) keeps one file per registered model
+on this computer.
 
 1. Describe the connection with `Gateway::route_key` and pass a `Registration`
    to `Registry::register`. The first call sends one short request per option
    through that `Gateway`, within its budget. `capability::standard` lists the
    usual options of a lane. Add the exact budgets, sizes and counts you use.
-2. Bind the `Record` with `Gateway::verified`. A request for another model,
-   over another route than the recorded one or with an option that is
-   unverified or failed then ends before anything is sent. `Gateway::permits` names the option as a typed `Refusal`. Nothing is
-   dropped or replaced.
+2. Read the `Record` to show or suggest options. `Record::allow` names the first
+   one that is not proven as a typed `Refusal`, and `Record::offers` answers for one.
 3. On every later start call `register` again. It sends nothing, even if the
    first probe failed or was interrupted. If another process is still running
    that probe, it waits for the result.
@@ -229,12 +239,7 @@ unless the address or protocol changed. A verdict never moves to another address
 `max_output` is a ceiling that every request carries, so it is not an option
 here. Image trials read the returned pixels: an edit has to change the picture,
 a mask has to protect its side and every reference has to show. To add another
-implementation, provide [`Subject`](../outlets/src/capability.rs) and hold it in
-a `Gate`, which gives it out only for verified options.
-
-A text `Gateway` or a `JudgmentGateway` without records checks nothing. Psyche
-Core does not bind any yet. The embed, rerank and image lanes below send nothing
-but trials until a record is bound.
+implementation, provide [`Subject`](../outlets/src/capability.rs).
 
 A record holds the lane, route kind, protocol, client version, model, your name
 for it and the verdicts. An endpoint and the metadata appear only as SHA-256
@@ -260,7 +265,7 @@ adapter.connect("example", registration, Arc::new(gateway))?;
 | --- | --- | --- |
 | `accounts` | Nothing | Credential state, used allowance and reached limits |
 | `check_account` | Nothing, but may open the system keychain | The same for one account |
-| `models` | Nothing | Models of all lanes with proven options, withheld options and what went stale |
+| `models` | Nothing | Models of all lanes with proven options, options that are not proven and what went stale |
 | `check` | One small request, which may be billed | Whether the connection answers |
 | `reprobe` | One trial per option | The new result |
 
@@ -268,8 +273,7 @@ adapter.connect("example", registration, Arc::new(gateway))?;
   a key can be read or a sign-in has reported its allowance. The provider can
   still refuse it.
 - `connect` does not probe. Call `Registry::register` as before. After a
-  `reprobe`, call it again to get the `Record` for `Gateway::verified`. That
-  sends nothing.
+  `reprobe`, call it again to get the new `Record`. That sends nothing.
 - After a client update, call `connect` again with the new `route_key`. The entry
   then shows the change as stale.
 - No value or error adds a key, token, folder or readable address. Model names and
@@ -410,9 +414,7 @@ Each lane follows the same rules.
 
 - The key is a value, a `RIYA_FILE:` or a `RIYA_KEYCHAIN:` reference, read once.
   It is never forwarded to another host. Subscriptions serve text only.
-- `Route::verified` binds a capability record whose probe ran on this exact
-  route. Without it only a probe can send. A registration that moved to another
-  address needs `Registry::reprobe` before these lanes accept it.
+- Every option goes out as it was chosen, whether a probe has tried it or not.
 - The host's `Screen` can change or refuse each text. The runtime's screen passes
   text unchanged. No text is searched for the route's key, so a short local key
   such as `none` stops no ordinary text.
@@ -615,9 +617,8 @@ withdrawn question goes to nobody else. One batch can take
 several sends, so give the budget to `FailoverJudge::metered` and to the usual
 judge (`JudgmentGateway::metered`, or the `Gateway` of a `ModelJudge`). Leave
 `JudgmentRunner::with_budget` unset, because it admits a batch only once.
-`FailoverJudge::metered` keeps no half of the budget for judgments. After a reply
-with `stencil-billed-to: exempt`, further sends leave the budget alone until a
-reply says otherwise. The pass pays, so a reply without a price adds tokens and
+After a reply with `stencil-billed-to: exempt`,
+further sends leave the budget alone until a reply says otherwise. The pass pays, so a reply without a price adds tokens and
 calls but no unknown cost.
 
 `FailoverJudge` keeps the last 256 answered batches of its `Cloud` in memory. It

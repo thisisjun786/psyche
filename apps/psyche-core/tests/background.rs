@@ -149,7 +149,7 @@ struct Request {
 impl Request {
     fn accept(server: &TcpListener) -> Self {
         let deadline = Instant::now() + LIMIT;
-        let mut stream = loop {
+        let stream = loop {
             match server.accept() {
                 Ok((stream, _)) => break stream,
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {
@@ -159,6 +159,10 @@ impl Request {
                 Err(e) => panic!("{e}"),
             }
         };
+        Self::read(stream)
+    }
+
+    fn read(mut stream: std::net::TcpStream) -> Self {
         stream.set_nonblocking(false).unwrap();
         stream.set_read_timeout(Some(LIMIT)).unwrap();
         stream.set_write_timeout(Some(LIMIT)).unwrap();
@@ -414,9 +418,9 @@ fn failed_private_request(memory: Memory) {
 }
 
 #[test]
-fn riya_defers_pending_memory_across_restart_without_charging_chat_to_its_cap() {
+fn riya_memory_goes_on_after_a_restart_and_leaves_receipts() {
     for memory in [Memory::Mind, Memory::Legacy] {
-        riya_defers_pending_memory(memory);
+        riya_keeps_learning(memory);
     }
 }
 
@@ -426,7 +430,7 @@ fn chosen(memory: Memory) -> Command {
     command
 }
 
-fn riya_defers_pending_memory(selected: Memory) {
+fn riya_keeps_learning(selected: Memory) {
     let dir = seed();
     let root = dir.path();
     let key = root.join("test-key");
@@ -442,7 +446,6 @@ fn riya_defers_pending_memory(selected: Memory) {
             .env("PSYCHE_GATEWAY", "RIYA")
             .env("RIYA_ACCOUNT", "fixture")
             .env("PSYCHE_BACKGROUND_MODEL", "small")
-            .env("PSYCHE_BACKGROUND_TOKENS", "10")
             .env(
                 "ICARUS_BASE_URL",
                 format!("http://{}/v1", server.local_addr().unwrap()),
@@ -475,36 +478,36 @@ fn riya_defers_pending_memory(selected: Memory) {
             &format!("data: {data}\n\ndata: [DONE]\n\n"),
         );
     };
-    let run = start();
-    let mut chat = Request::accept(&server);
-    let mut memory = Request::accept(&server);
-    if !chat.body["response_format"].is_null() {
-        std::mem::swap(&mut chat, &mut memory);
-    }
-    assert_eq!(
-        memory.body["response_format"]["json_schema"]["name"],
-        selected.draw()
-    );
-    answer(chat, "interactive", "DONE");
-    answer(memory, "small", selected.nothing());
-    let deferred = |run: Run| {
+    let mut asked = 0;
+    for _ in 0..2 {
+        let before = asked;
+        let mut run = start();
+        while run.child.try_wait().unwrap().is_none() {
+            let Ok((stream, _)) = server.accept() else {
+                thread::sleep(Duration::from_millis(5));
+                continue;
+            };
+            let request = Request::read(stream);
+            let format = &request.body["response_format"];
+            if format.is_null() {
+                answer(request, "interactive", "DONE");
+            } else {
+                assert_eq!(format["json_schema"]["name"], selected.draw());
+                asked += 1;
+                answer(request, "small", selected.nothing());
+            }
+        }
         let stderr = run.success(LIMIT);
-        assert!(
-            stderr.contains("deferred by background budget (Tokens)"),
-            "{stderr}"
-        );
         assert!(!stderr.contains("missing"), "{stderr}");
-    };
-    deferred(run);
-    let resumed = start();
-    answer(Request::accept(&server), "interactive", "DONE");
-    deferred(resumed);
-    assert_eq!(server.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+        assert!(asked > before, "memory stopped: {stderr}");
+    }
     let files = psys_runtime::drive::receipts::FileReceipts::at(root.join("sessions"));
     let owner = Owner::new("psyche", "local", "core").unwrap();
     let report = files.read(&owner).unwrap();
-    assert_eq!(report.attempts.len(), 1);
-    assert_eq!(report.attempts[0].receipt.model, "small");
+    assert_eq!(report.attempts.len(), asked);
+    for attempt in report.attempts {
+        assert_eq!(attempt.receipt.model, "small");
+    }
 }
 
 /// A year of daily use. The index starts empty in every process, so the first

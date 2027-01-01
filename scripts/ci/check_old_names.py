@@ -57,7 +57,7 @@ RULES = [
     # See docs/development/modules.md for the engine names.
     Rule("engine", re.compile(r"(?i)\b(context|memory|brain|refine|refiner|goal|work|policy|dream) engine\b"),
          "name the domain or the module"),
-    Rule("shown name", re.compile(r'"[^"\n]*\b(?:Larnax (?:skill|procedure)|RIYA received a different model")'),
+    Rule("shown name", re.compile(r'"[^"\n]*\b(?:Larnax (?:skill|procedure|method|pack|kit|page)|RIYA (?:received|(?:chat |key )?(?:key|reference|request|route)\b))'),
          "a person reads this text: the modules are Themis and Rhea"),
     Rule("placeholder", re.compile(r"HERMES_SKILL_DIR|HERMES_SESSION_ID"),
          "use the skill directory and session ID supplied by the host"),

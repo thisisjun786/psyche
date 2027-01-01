@@ -4,10 +4,8 @@
 //! [`Registry::register`] sends trials only for a model it has never seen.
 //! Later calls compare the route, warn if it changed and send nothing. Only
 //! [`Registry::reprobe`] sends trials again.
-mod demand;
 mod suite;
 
-pub(crate) use demand::demands;
 use psys_outlets::{
     Cancel,
     capability::{

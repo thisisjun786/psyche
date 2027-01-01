@@ -53,7 +53,7 @@ pub(crate) fn load_key(reference: &str) -> Result<String, ModelError> {
     if let Some(entry) = keychain::Entry::from_reference(reference) {
         return entry
             .and_then(|entry| entry.key())
-            .map_err(|why| ModelError::Fatal(format!("Invalid RIYA key: {why}")));
+            .map_err(|why| ModelError::Fatal(format!("Invalid Rhea key: {why}")));
     }
     load_file(key_path(reference).unwrap_or_default())
 }
@@ -62,7 +62,7 @@ fn load_file(path: &str) -> Result<String, ModelError> {
     use std::{fs, io::Read, path::Path};
     let invalid = || {
         ModelError::Fatal(
-            "Invalid RIYA key file. RIYA_FILE: takes the absolute path of a readable file that holds only the key"
+            "Invalid Rhea key file. RIYA_FILE: takes the absolute path of a readable file that holds only the key"
                 .into(),
         )
     };
@@ -241,7 +241,7 @@ impl<'a> SendGuard<'a> {
         };
         if !same || (!event["account"].is_null() && event["account"] != billing.route.account) {
             return Err(ModelError::Fatal(
-                "RIYA received a different model or account".into(),
+                "Rhea received a different model or account".into(),
             ));
         }
         if event["model"].is_string() {

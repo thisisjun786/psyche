@@ -28,7 +28,7 @@ use std::{
 };
 use tokio::sync::{Notify, mpsc};
 
-/// Output tokens to reserve for a request that names no limit.
+/// Output tokens to reserve under a token cap for a request that names no limit.
 const OUTPUT: u64 = 32_768;
 /// Tokens to reserve for one picture. Providers scale larger ones down.
 const PICTURE: u64 = 5_000;
@@ -388,7 +388,7 @@ impl Relay {
         self.record(grant, attempt)
     }
 
-    /// Check an attempt against its grant, reserve its budget and send it.
+    /// Check an attempt against its grant and send it. Only a grant with a token cap reserves.
     pub(crate) fn admit(
         self: &Arc<Self>,
         token: TokenId,
@@ -415,7 +415,7 @@ impl Relay {
         if !grant.models.contains(&shape.model) {
             return Err(refuse(Refusal::ModelNotAllowed));
         }
-        let reserved = shape.reserve(plain);
+        let reserved = grant.max_tokens.map_or(0, |_| shape.reserve(plain));
         let key = Key::new(&grant.worker, &grant.run, &ask.attempt_id);
         let talk = Talk {
             route,
@@ -464,8 +464,9 @@ impl Relay {
         {
             return Err(refuse(Refusal::Busy));
         }
-        let spent = desk.ledger.spent(&token);
-        if spent.saturating_add(reserved) > grant.max_tokens {
+        if let Some(most) = grant.max_tokens
+            && desk.ledger.spent(&token).saturating_add(reserved) > most
+        {
             return Err(refuse(Refusal::Budget));
         }
         let ending = if client {
@@ -477,7 +478,7 @@ impl Relay {
         let lent = desk
             .talk(&talk, &upstream.gateway)
             .ok_or_else(|| refuse(Refusal::RouteNotAllowed))?;
-        // Nothing is sent before the reservation is on disk.
+        // Nothing is sent before the attempt is on disk.
         if desk.ledger.start(token.clone(), record.clone()).is_err() {
             (self.log)("the ledger cannot be written, so nothing was sent");
             return Err(refuse(Refusal::Unavailable));
@@ -694,7 +695,7 @@ async fn carry(
         if measured.rejected {
             0
         } else if charge.incomplete {
-            // Unknown is not zero. Keep the whole reservation.
+            // Unknown is not zero. Under a cap the whole reservation stays.
             charge.tokens.max(record.charged_tokens)
         } else {
             charge.tokens

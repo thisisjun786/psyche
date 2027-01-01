@@ -8,10 +8,10 @@ See the [Themis guide](LIBRARY-GUIDE.md) ([한국어](LIBRARY-GUIDE.ko.md)) to d
 
 ## Standalone library
 
-[`psys-method`](src/lib.rs) selects methods without a model or an application dependency. Start with one `Library` per agent and authorized scope. `Library::default()` is empty. `Library::new` takes its reviewed release from the [packs](#packs) a product chose. The host supplies any additional user or team packages. It controls file access, runs tests and tools, records the selected name, layer and hash with the run, and decides completion.
+[`psys-method`](src/lib.rs) selects methods without a model or an application dependency. Start with one `Library` per agent and authorized scope. `Library::default()` is empty. `Library::new` takes its reviewed release from the [packs](#packs) a product chose. The host supplies any additional user, team or product packages. It controls file access, runs tests and tools, records the selected name, layer and hash with the run, and decides completion.
 
 - [`Package::index`](src/package.rs) reads only the header of `SKILL.md` (or `skill.md` if absent). Give `Asset::deferred` a digest from the host manifest and a reader for that exact version. The catalog exposes only names and descriptions. The host can call `locate` for the layer, folder and filename. Selection reads the procedure. A resource opens on request and fails if its contents changed.
-- User, team, official and agent methods share that format. This is also their priority. User overrides always win and learning cannot shadow a release. A second normalized name in one published layer is an error.
+- User, team, product, official and agent methods share that format. This is also their priority. User overrides always win and learning cannot shadow a release. A second normalized name in one published layer is an error.
 - `Package::draft` freezes a candidate for testing. The host submits case results for its hash and domain through `Library::review`. Keep the results and replay them when restoring the library. Failures become required regression cases. `withdraw` rolls back that domain only. A permanent handoff exports just the requested agent files for independent review by the next owner.
 - A [kit](src/kit.rs) assembles a pinned skill with a scenario in the same domain, advice, tools and required checks. Only failed or missing requirements create blockers. Evidence must match the scenario and kit.
 
@@ -61,7 +61,7 @@ The [coding pack](../packs/psys-pack-coding/README.md) brings these:
   [code manifest](../packs/psys-pack-coding/kits/code/manifest.yaml), and `design-dialogue`, checked
   against the [design map kit](../packs/psys-pack-coding/kits/design-map/manifest.yaml).
 
-A user or team skill replaces a pack's skill of its name.
+A user, team or product skill replaces a pack's skill of its name.
 Append the requested revision to the turn history after the opening.
 
 ## Several kinds of work in one agent
@@ -98,12 +98,12 @@ A step is required unless it says `optional: true`. It needs only steps above it
 
 ## Scenario Studio
 
-[`studio`](src/studio/mod.rs) keeps the scenarios a person makes in conversation: steps without code, what each one waits for, limits, and what proves the end. A product shows them and saves each `Kept` as a row. The studio starts empty and runs nothing.
+[`studio`](src/studio/mod.rs) keeps the scenarios a person makes in conversation: steps without code, what each one waits for, limits if the person wants any, and what proves the end. A product shows them and saves each `Kept` as a row. The studio starts empty and runs nothing.
 
 | Need | Call |
 | --- | --- |
 | Keep a new scenario, or make one from a run that was accepted | `draft`, `from_run` |
-| Name everything to correct: a cycle, a limit, a connection, tool or pack that is not there | `validate` |
+| Name everything to correct: a cycle, a missing end, a connection, tool or pack that is not there | `validate` |
 | Show what it would do. Only steps that read or think reach the host's `Probe` | `dry_run` |
 | Turn on the version that was tried, replace it, turn it off | `activate`, `revise`, `retire` |
 | Record that a person agreed to the recipients and content of a regular delivery or a promised report | `agree`, `take_back` |
@@ -114,7 +114,8 @@ A step is required unless it says `optional: true`. It needs only steps above it
 - Where the product asks before a tool sends, an agreed delivery goes out without a question. Another recipient or other content returns `NeedsApproval`. So does a changed schedule, or a change to the delivery or to a step before it. Where the product asks nothing, an agreement adds no question.
 - The host says what each tool does. The studio hands a probe no tool that writes, sends or acts.
 - A revision waits until it is tried and turned on. The version that is on keeps running until then.
-- The core runs the steps, enforces the limits and keeps the clock. [One test](../second-core/tests/studio.rs) joins it with the shared clock, the delivery ledger and Daedalus.
+- A scenario has as many steps as it needs. A limit of zero, or one left out, is no limit. A core asks `Limits::reached` whether a run has come to one.
+- The core runs the steps, enforces the limits the person set and keeps the clock. [One test](../second-core/tests/studio.rs) joins it with the shared clock, the delivery ledger and Daedalus.
 
 ## Files for hosts
 

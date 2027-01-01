@@ -119,9 +119,9 @@ async fn a_worker_that_disconnects_stops_the_provider_before_and_during_thinking
             panic!("expected a start and an end");
         };
         assert_eq!(ended.state, State::Interrupted);
-        // Nobody knows what the provider used, so the reservation stays.
-        assert!(started.charged_tokens > 100);
-        assert_eq!(ended.charged_tokens, started.charged_tokens);
+        // Without a cap nothing was reserved, and an unknown use stays unknown.
+        assert_eq!((started.charged_tokens, ended.charged_tokens), (0, 0));
+        assert_eq!(ended.usage.output, None);
         assert_eq!(provider.asked(), 1);
         hub.stop().await;
     }
@@ -372,7 +372,7 @@ async fn an_expired_or_revoked_token_is_refused_while_other_workers_go_on() {
 }
 
 #[tokio::test]
-async fn concurrent_requests_cannot_reserve_more_than_the_budget() {
+async fn concurrent_requests_cannot_reserve_more_than_a_cap_that_the_owner_set() {
     let home = tempfile::tempdir().unwrap();
     let provider = Provider::start(vec![Reply::Silent, answer(12, 5), answer(12, 5)]).await;
     let hub = Hub::start(
@@ -386,7 +386,7 @@ async fn concurrent_requests_cannot_reserve_more_than_the_budget() {
 
     // Room for one reservation and one settled answer, not for two at once.
     let mut limited = grant("build", &["research"]);
-    limited.max_tokens = one * 2 - 1;
+    limited.max_tokens = Some(one * 2 - 1);
     let worker = hub.worker(limited).await;
     let first = worker
         .post(&worker.attempt("attempt-1"))
@@ -415,12 +415,39 @@ async fn concurrent_requests_cannot_reserve_more_than_the_budget() {
 
     // A settled answer gives back what it did not use.
     let mut limited = grant("gpu", &["research"]);
-    limited.max_tokens = one + 17;
+    limited.max_tokens = Some(one + 17);
     let worker = hub.worker(limited).await;
     assert_eq!(worker.ask().await.1, Ok(Stop::Done));
     assert_eq!(worker.ask().await.1, Ok(Stop::Done));
     assert!(worker.ask().await.1.is_err());
     assert_eq!(provider.asked(), 3);
+    hub.stop().await;
+}
+
+#[tokio::test]
+async fn a_grant_without_a_cap_serves_past_a_million_tokens_and_keeps_every_receipt() {
+    let home = tempfile::tempdir().unwrap();
+    let large = || answer(900_000, 5);
+    let replies = vec![large(), Reply::Silent, large(), large()];
+    let provider = Provider::start(replies).await;
+    let routes = vec![provider.route("research")];
+    let hub = Hub::start(home.path(), routes, Limits::default()).await;
+    let token = hub.issue(grant("build", &["research"]));
+    let worker = Worker::connect(hub.connection(&token.token), "talk").await;
+    assert_eq!(worker.ask().await.1, Ok(Stop::Done));
+    // A lost answer, whose use nobody knows, holds nothing back either.
+    let lost = worker.post(&worker.attempt("attempt-1")).send().await;
+    eventually("the second request", || provider.asked() == 2).await;
+    drop(lost);
+    eventually("its end", || last(home.path()).state == State::Interrupted).await;
+    for _ in 0..2 {
+        assert_eq!(worker.ask().await.1, Ok(Stop::Done));
+    }
+    let used = psys_model_relay::spent(home.path()).unwrap();
+    assert_eq!(used(&token.id), 3 * 900_005);
+    let ended = records(home.path()).into_iter();
+    let ended = ended.filter(|one| one.state == State::Completed);
+    assert!(ended.map(|one| one.charged_tokens).eq([900_005; 3]));
     hub.stop().await;
 }
 
@@ -459,7 +486,6 @@ async fn receipts_of_two_workers_add_up_to_what_the_hub_counted() {
     let used = psys_model_relay::spent(home.path()).unwrap();
     let first = build.record("attempt-1").await;
     assert_eq!(first.state, State::Interrupted);
-    assert!(first.charged_tokens > 100);
     let second = build.record("attempt-2").await;
     assert_eq!(
         used(&tokens[0].id),
@@ -721,9 +747,7 @@ async fn a_probe_through_the_hub_measures_thinking_and_holds_for_its_route_only(
         effort: "none".into(),
         ..request(MODEL)
     };
-    let bound = first.gateway.verified(vec![record.clone()]);
-    assert!(bound.wire(&off).is_ok());
-    let bound = second.gateway.verified(vec![record]);
-    assert!(bound.wire(&off).is_err());
+    assert!(first.gateway.wire(&off).is_ok());
+    assert!(second.gateway.wire(&off).is_ok());
     hub.stop().await;
 }

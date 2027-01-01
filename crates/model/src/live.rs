@@ -81,7 +81,7 @@ impl Thought {
 
 struct SendGuard<'a> {
     cancel: &'a psys_types::Cancel,
-    permit: Option<crate::budget::Permit>,
+    permit: Option<crate::meter::Permit>,
     completion: psys_outlets::budget::Completion,
     prompt: Option<u64>,
     rejected: bool,

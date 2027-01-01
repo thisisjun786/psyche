@@ -69,13 +69,12 @@ fn point(run: &Private) -> Json {
 impl Fixture {
     /// Does what the driver of the host does, each step as a process of its own. Returns what
     /// the model was sent and when to go on.
-    fn arrive(&self, store: &Arc<Store>, per_day: usize, now: At) -> (Vec<String>, Option<At>) {
+    fn arrive(&self, store: &Arc<Store>, now: At) -> (Vec<String>, Option<At>) {
         let mut sent = vec![];
         loop {
             let originals = Arc::new(Originals::new(self.seat.clone()));
             let profile = CallProfile::new("m", "low");
-            let arrivals = Arrivals::new(originals, store.clone(), "harbor".into(), profile)
-                .with_per_day(per_day);
+            let arrivals = Arrivals::new(originals, store.clone(), "harbor".into(), profile);
             block(arrivals.settle(&owner(), now)).unwrap();
             let Some(todo) = block(arrivals.next(&owner(), now)).unwrap() else {
                 return (sent, arrivals.wake_at());
@@ -127,7 +126,7 @@ fn messages_are_read_together_and_each_memory_leads_back_to_its_own() {
             mail(6, 3, 1, BERTH),
         ],
     ));
-    let (sent, wake) = f.arrive(&store, 100, At(9 * DAY));
+    let (sent, wake) = f.arrive(&store, At(9 * DAY));
     assert_eq!((sent.len(), wake), (1, None));
     let of = |message, version| OriginalRef::Ingest { message, version };
     assert_eq!(f.behind(MONDAY), [of(1, 1)]);
@@ -138,16 +137,16 @@ fn messages_are_read_together_and_each_memory_leads_back_to_its_own() {
         "{note}"
     );
     // Nothing is read twice.
-    assert!(f.arrive(&store, 100, At(10 * DAY)).0.is_empty());
+    assert!(f.arrive(&store, At(10 * DAY)).0.is_empty());
 }
 
 #[test]
 fn an_edit_takes_the_place_of_what_it_changed_and_a_deletion_ends_it() {
     let f = Fixture::new();
     let mut all = vec![mail(1, 7, 1, MONDAY), mail(2, 8, 1, BERTH)];
-    f.arrive(&Arc::new(Store("ingest", all.clone())), 100, At(9 * DAY));
+    f.arrive(&Arc::new(Store("ingest", all.clone())), At(9 * DAY));
     all.extend([mail(3, 7, 2, TUESDAY), mail(4, 8, 2, "")]);
-    let (sent, _) = f.arrive(&Arc::new(Store("ingest", all)), 100, At(10 * DAY));
+    let (sent, _) = f.arrive(&Arc::new(Store("ingest", all)), At(10 * DAY));
     assert_eq!(sent.len(), 1);
     let current = f.current();
     assert!(current.contains(&TUESDAY.to_owned()), "{current:?}");
@@ -166,7 +165,7 @@ fn the_same_words_of_two_people_are_both_remembered() {
     let mut other = mail(2, 2, 1, MONDAY);
     other.title = "Cy in Market".into();
     let store = Arc::new(Store("ingest", vec![mail(1, 1, 1, MONDAY), other]));
-    f.arrive(&store, 100, At(9 * DAY));
+    f.arrive(&store, At(9 * DAY));
     let mut behind = f.behind(MONDAY);
     behind.sort_by_key(ToString::to_string);
     let of = |message| OriginalRef::Ingest {
@@ -180,31 +179,30 @@ fn the_same_words_of_two_people_are_both_remembered() {
 fn a_screen_that_shows_the_same_again_is_remembered_once() {
     let f = Fixture::new();
     let mut all = vec![screen(1, MONDAY), screen(2, MONDAY)];
-    f.arrive(&Arc::new(Store("capture", all.clone())), 100, At(9 * DAY));
+    f.arrive(&Arc::new(Store("capture", all.clone())), At(9 * DAY));
     all.push(screen(3, &format!("{MONDAY} {BERTH}")));
-    f.arrive(&Arc::new(Store("capture", all)), 100, At(10 * DAY));
+    f.arrive(&Arc::new(Store("capture", all)), At(10 * DAY));
     let of = |id: &str| OriginalRef::Capture { id: id.into() };
     assert_eq!(f.behind(MONDAY), [of("mac/1")]);
     assert_eq!(f.behind(BERTH), [of("mac/3")]);
 }
 
 #[test]
-fn a_long_one_is_read_to_its_end_and_the_limits_hold_the_next_one_back() {
+fn a_long_one_is_read_to_its_end_and_a_few_words_after_it_wait_for_more() {
     let f = Fixture::new();
     let filler = "Ropes are cheap. ".repeat(2_000);
     let long = format!("{filler}{MONDAY} {filler}{BERTH}");
     let mut all = vec![mail(1, 1, 1, &long)];
     let now = At(9 * DAY);
-    let (sent, _) = f.arrive(&Arc::new(Store("ingest", all.clone())), 100, now);
+    let (sent, _) = f.arrive(&Arc::new(Store("ingest", all.clone())), now);
     assert!(sent.len() > 2, "{}", sent.len());
     assert_eq!((f.behind(MONDAY).len(), f.behind(BERTH).len()), (1, 1));
     all.push(mail(2, 2, 1, TUESDAY));
     let store = Arc::new(Store("ingest", all));
-    // A few words wait for more, and after the day's limit everything does.
+    // A few words wait for more, and nothing else holds them back.
     let soon = At(now.0 + 15 * 60 * 1000);
-    assert_eq!(f.arrive(&store, 100, now), (vec![], Some(soon)));
-    assert_eq!(f.arrive(&store, 2, soon), (vec![], Some(At(now.0 + DAY))));
-    assert_eq!(f.arrive(&store, 100, soon).0.len(), 1);
+    assert_eq!(f.arrive(&store, now), (vec![], Some(soon)));
+    assert_eq!(f.arrive(&store, soon).0.len(), 1);
     assert_eq!(f.behind(TUESDAY).len(), 1);
 }
 
@@ -213,12 +211,10 @@ fn a_memory_of_several_memories_leads_to_every_original_and_past_none_of_a_docum
     let f = Fixture::new();
     f.arrive(
         &Arc::new(Store("ingest", vec![mail(1, 1, 1, MONDAY)])),
-        100,
         At(9 * DAY),
     );
     f.arrive(
         &Arc::new(Store("capture", vec![screen(1, BERTH)])),
-        100,
         At(9 * DAY),
     );
     let claims = f.rows().into_iter();

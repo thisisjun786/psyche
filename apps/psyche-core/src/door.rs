@@ -4,6 +4,7 @@
 //! door, so the same envelope is there after a restart. Each child gets its own
 //! piece, and a request for more than there is starts nothing.
 use crate::goals::{Goals, Running};
+use psys_behavior::voice::Rules;
 use psys_harness::{Ask, Criterion, Envelope, Page, Reach, Route, Slice, Wider};
 use psys_kit::hands::{PlanMode, classify};
 use psys_runtime::{WorkerMode, WorkerSpec};
@@ -145,8 +146,18 @@ pub(crate) fn envelope(items: &[Item], reach: Reach) -> Option<Envelope> {
     Some(whole(door, reach, &goal(items, at)?))
 }
 
-/// The first message of a child: its piece of the goal or of the envelope.
-/// Without either the task stays as it is.
+/// The person's rules for the work, as a child reads them. How the agent speaks is
+/// no part of [`Rules`], so none of it gets here.
+fn held(rules: &Rules) -> Option<String> {
+    let rules: Vec<_> = rules.notes().iter().map(|note| note.text.trim()).collect();
+    (!rules.is_empty()).then(|| {
+        let rules = rules.join("\n\n");
+        format!("Rules of the conversation that gave you this task:\n\n{rules}")
+    })
+}
+
+/// The first message of a child: its piece of the goal or of the envelope, and the
+/// rules that hold for work. Without any of them the task stays as it is.
 ///
 /// # Errors
 /// Says what was asked for and is not there to give.
@@ -155,8 +166,10 @@ pub(crate) async fn brief(
     spec: &WorkerSpec,
     plan: &PlanMode,
     goals: &Goals,
+    rules: &Rules,
     kit: &(dyn Fn(&str) -> Option<Page> + Send + Sync),
 ) -> Result<Option<String>, String> {
+    let rules = held(rules);
     let reach = plan.reach();
     let changes = match spec.mode {
         Some(WorkerMode::ReadOnly) => false,
@@ -223,10 +236,14 @@ pub(crate) async fn brief(
                 let since = standing(items).door.map_or(0, |(_, at)| at);
                 (slice, opened(since), Vec::new())
             }
-            None => return Ok(None),
+            None => return Ok(rules.map(|rules| format!("{}\n\n{rules}", spec.task))),
         },
     };
-    Ok(Some(slice.with(kit, skills).text()))
+    let text = slice.with(kit, skills).text();
+    Ok(Some(match rules {
+        Some(rules) => format!("{}\n\n{rules}\n", text.trim_end()),
+        None => text,
+    }))
 }
 
 #[cfg(test)]
@@ -298,7 +315,7 @@ mod tests {
         ]);
         let look = PlanMode::new(true);
         let mut spec = WorkerSpec::new("gears", "Count the teeth");
-        let text = brief(&talk, &spec, &look, &goals, &|_| None)
+        let text = brief(&talk, &spec, &look, &goals, &Rules::default(), &|_| None)
             .await
             .unwrap()
             .unwrap();
@@ -312,11 +329,11 @@ mod tests {
             assert!(text.contains(part), "{part} is missing:\n{text}");
         }
         assert!(!text.contains("Good morning"), "{text}");
-        let again = brief(&talk, &spec, &look, &goals, &|_| None).await;
+        let again = brief(&talk, &spec, &look, &goals, &Rules::default(), &|_| None).await;
         assert_eq!(again, Ok(Some(text)));
 
         spec.mode = Some(WorkerMode::Edit);
-        let refused = brief(&talk, &spec, &look, &goals, &|_| None)
+        let refused = brief(&talk, &spec, &look, &goals, &Rules::default(), &|_| None)
             .await
             .unwrap_err();
         assert!(
@@ -325,18 +342,30 @@ mod tests {
         );
         spec.mode = None;
         spec.tools = Some(vec!["read".into(), "shell".into()]);
-        assert!(brief(&talk, &spec, &look, &goals, &|_| None).await.is_err());
+        assert!(
+            brief(&talk, &spec, &look, &goals, &Rules::default(), &|_| None)
+                .await
+                .is_err()
+        );
         // The same request fits a door that tries things out, in the copy.
         look.probe();
         let talk = items(&[("door-dc", ""), ("words", "Does the crane turn?")]);
-        let text = brief(&talk, &spec, &look, &goals, &|_| None)
+        let text = brief(&talk, &spec, &look, &goals, &Rules::default(), &|_| None)
             .await
             .unwrap()
             .unwrap();
         assert!(text.contains("only in the disposable copy"), "{text}");
         // Without a door nothing is added.
         assert_eq!(
-            brief(&[], &spec, &PlanMode::default(), &goals, &|_| None).await,
+            brief(
+                &[],
+                &spec,
+                &PlanMode::default(),
+                &goals,
+                &Rules::default(),
+                &|_| None
+            )
+            .await,
             Ok(None)
         );
     }

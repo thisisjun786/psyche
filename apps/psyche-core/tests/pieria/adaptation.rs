@@ -466,12 +466,14 @@ fn every_worker_is_the_same_plain_pair_of_hands() {
     let requests = writer.requests();
     assert_eq!(requests.len(), 6);
     let parent = requests[1].to_string();
-    for private in ["Dana", "cello", "old friends", CHANGE] {
+    for private in ["Dana", "cello", "old friends"] {
         assert!(parent.contains(private), "{private}");
         for worker in [&requests[2], &requests[4]] {
             assert!(!worker.to_string().contains(private), "{private} {worker}");
         }
     }
+    // What the person corrected about the work holds for whoever does it.
+    assert!(parent.contains(CHANGE) && requests[4].to_string().contains(CHANGE));
     assert_eq!(requests[2]["instructions"], requests[4]["instructions"]);
 }
 
@@ -932,4 +934,38 @@ async fn correcting_a_memory_by_tool_also_ends_the_rule_from_the_same_words() {
         json!({"old":place,"quote":"we use bun here"}),
     );
     assert_eq!(rules(), json!([]), "pnpm must not stand beside bun");
+}
+
+#[test]
+fn a_child_gets_the_rules_for_work_and_nothing_of_how_the_agent_speaks() {
+    let root = tempfile::tempdir().unwrap();
+    let task = json!({"name":"clerk","task":"Add up the invoices.","mode":"read_only"});
+    let call = json!({"type":"function_call","call_id":"split","name":"delegate",
+        "arguments":task.to_string()});
+    let mut replies = vec![answer(); 2];
+    replies.push(message(&call));
+    replies.extend(vec![answer(); 6]);
+    let writer = Gateway::new(replies);
+    let mut command = command(root.path(), &writer);
+    command
+        .env("PSYCHE_ADAPTATION", "2")
+        .env("PSYCHE_APPROVALS", "workspace");
+    let mut rpc = Rpc::open(command, "books");
+    let seq = rpc.say("The totals are hard to read.");
+    correct(&mut rpc, seq, "personal", "direct");
+    let seq = rpc.say("You sound like a form.");
+    let tone = "Speak like an old sailor.";
+    let rules =
+        rpc.ask(json!({"type":"correct","seq":seq,"kind":"tone","change":tone,"origin":"direct"}));
+    assert_eq!(rules["type"], "rules", "{rules}");
+    // No door is open and no goal, so the task would go out as it is.
+    rpc.say("Split the work.");
+    rpc.close();
+    let requests = writer.requests();
+    let asked = requests[2]["input"].to_string();
+    assert!(asked.contains(CHANGE) && asked.contains(tone), "{asked}");
+    let told = requests[3].to_string();
+    assert!(told.contains("Add up the invoices."), "{told}");
+    assert!(told.contains(CHANGE), "{told}");
+    assert!(!told.contains(tone), "{told}");
 }

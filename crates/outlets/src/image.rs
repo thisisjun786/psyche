@@ -4,7 +4,7 @@
 mod pixels;
 mod size;
 
-use crate::{BoxFuture, Cancel, budget::Deferred, capability::Refusal};
+use crate::{BoxFuture, Cancel, budget::Deferred};
 pub(crate) use pixels::Pixels;
 pub use pixels::{Mask, Polarity};
 pub use size::size;
@@ -227,8 +227,6 @@ pub enum ImageError {
     Invalid(&'static str),
     /// This provider cannot do what was asked. Nothing was sent.
     Unsupported(&'static str),
-    /// No probe has verified an option. Nothing was sent.
-    Unproven(Refusal),
     /// The budget is closed. Nothing was sent.
     Deferred(Deferred),
     /// The same request is open. Resume it, or close it to give up on it.
@@ -255,7 +253,6 @@ impl fmt::Display for ImageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Invalid(why) | Self::Unsupported(why) => why,
-            Self::Unproven(refusal) => return refusal.fmt(f),
             Self::Deferred(_) => "The budget is closed",
             Self::Open(_) => "The same image request is still open",
             Self::Storage => "The store of open image requests is unavailable",

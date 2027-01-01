@@ -160,7 +160,6 @@ pub struct Background {
     /// leaves its work pending and asks again later.
     pub outlive_outage: bool,
     pub live: Option<Live>,
-    pub window_seconds: Option<std::num::NonZeroU64>,
     engines: Engines,
     report: Report,
     jobs: Vec<JoinHandle<()>>,
@@ -177,7 +176,6 @@ impl Background {
             wait,
             outlive_outage: false,
             live: None,
-            window_seconds: None,
             engines,
             report,
             jobs: Vec::new(),
@@ -236,7 +234,6 @@ impl Background {
         let mut wakes = self.wake.subscribe();
         let report_wait = self.wait;
         let outlive_outage = self.outlive_outage;
-        let window = self.window_seconds;
         let (engines, report) = (self.engines.clone(), self.report.clone());
         let (cancel, all) = (Cancel::default(), self.cancel.clone());
         self.stops.push((worker.name().into(), cancel.clone()));
@@ -452,28 +449,12 @@ impl Background {
                         Outcome::BudgetDeferred(psys_types::BudgetStop::Busy) => {
                             ("background model busy", false)
                         }
-                        Outcome::BudgetDeferred(reason) => {
-                            report(&format!(
-                                "{} deferred by background budget ({reason:?}). Leaving work pending.",
-                                worker.name()
-                            ));
-                            let Some(seconds) =
-                                window.filter(|_| reason != psys_types::BudgetStop::Unconfirmed)
-                            else {
-                                return;
-                            };
-                            run.doing(Doing::Waiting(match reason {
-                                psys_types::BudgetStop::Retries => "paused after repeated failures",
-                                _ => "background budget used up",
-                            }));
-                            let width = seconds.get().saturating_mul(1000);
-                            let delay = width - clock().0 % width;
-                            tokio::select! {
-                                _ = cancel.cancelled() => return,
-                                _ = async { while wakes.changed().await.is_ok() {} } => return,
-                                _ = tokio::time::sleep(Duration::from_millis(delay)) => continue 'wake,
-                            }
+                        // Asked again like any other step. Nobody waits for it at the end.
+                        Outcome::BudgetDeferred(psys_types::BudgetStop::Retries) => {
+                            ("paused after repeated failures", true)
                         }
+                        // Only a limit that the product set itself can say this.
+                        Outcome::BudgetDeferred(_) => ("held back by the product's limit", true),
                         Outcome::LocalPolicyBlock => {
                             // Keep the foreground session available. Wait for new work
                             // instead of scheduling a provider retry for this request.

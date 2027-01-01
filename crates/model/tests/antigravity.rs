@@ -6,7 +6,9 @@
 mod ahead;
 
 use ahead::RESET;
-use psys_model::{Clock, Gateway, Provider, SignIn, Subscription, settle, subscription_diagnostic};
+use psys_model::{
+    Clock, Cutoff, Gateway, Provider, SignIn, Subscription, settle, subscription_diagnostic,
+};
 use psys_outlets::{
     Cancel,
     model::{Model, ModelError, Piece, Stop},
@@ -90,9 +92,16 @@ impl Fixture {
     }
 
     fn open(&self, accounts: &[&str]) -> Gateway {
+        self.open_until(accounts, None)
+    }
+
+    /// Like an owner who leaves accounts that could pay at this percentage.
+    fn open_until(&self, accounts: &[&str], cutoff: Option<f64>) -> Gateway {
+        let mut settings = self.settings(accounts);
+        settings.cutoff = cutoff.map(|percent| Cutoff::percent(percent).unwrap());
         let seen = self.seen.clone();
         Gateway::open_subscription(
-            &self.settings(accounts),
+            &settings,
             "affinity".into(),
             Arc::new(Still),
             move |measured| seen.lock().unwrap().push(measured),
@@ -569,7 +578,7 @@ async fn a_spent_plan_hands_over_and_the_last_one_stops_with_its_reset() {
     let quota =
         json!({"error": {"code": -32603, "message": "quota: buy more, person@example.invalid"}});
     let fixture = Fixture::new(json!({
-        "first": {"left": 0}, "second": {"replies": [{"text": ["Hello"]}, quota, quota]}
+        "first": {"left": 0, "replies": [quota]}, "second": {"replies": [{"text": ["Hello"]}, quota, quota]}
     }));
     let gateway = fixture.open(&["first", "second"]);
     let answer = ask(&gateway, &request()).await.unwrap();
@@ -581,14 +590,15 @@ async fn a_spent_plan_hands_over_and_the_last_one_stops_with_its_reset() {
     std::fs::write(fixture.path("second.left"), "0").unwrap();
     let error = ask(&gateway, &request()).await.err().unwrap();
     let (text, resumes) = stopped(error);
-    assert!(text.contains("Extra usage stays off"));
+    assert!(text.contains("reached its limit"));
     assert_eq!(resumes, Some(At(*RESET * 1000)));
-    assert!(
-        fixture
-            .log("request")
-            .iter()
-            .all(|r| r["account"] == "second")
-    );
+    // A refusal closes the first account until its reset, and nothing else did.
+    let sent = fixture.log("request");
+    let asked: Vec<_> = sent
+        .iter()
+        .map(|r| r["account"].as_str().unwrap())
+        .collect();
+    assert_eq!(asked, ["first", "second", "second", "second"]);
     // Another group of models has its own limit.
     let mut other = request();
     other.model = "claude-opus-5-5".into();
@@ -598,34 +608,46 @@ async fn a_spent_plan_hands_over_and_the_last_one_stops_with_its_reset() {
     ));
 }
 
-#[tokio::test]
-async fn paid_credits_and_unknown_plans_are_never_used() {
-    let fixture = Fixture::new(json!({"first": {"left": 2, "replies": [{"text": ["Hello"]}]}}));
+/// Let the client go on with paid credits past a limit.
+fn allow_credits(fixture: &Fixture) {
     let settings = fixture.path("first/antigravity-cli/settings.json");
     std::fs::write(settings, r#"{"useG1Credits": true}"#).unwrap();
-    let error = ask(&fixture.open(&["first"]), &request())
-        .await
-        .err()
-        .unwrap();
-    assert!(stopped(error).0.contains("reached its limit"));
-    assert!(fixture.log("request").is_empty());
-
-    // An API key or a cloud project has no plan to report.
-    let fixture = Fixture::new(json!({"first": {"usage_text": "### Session"}}));
-    let error = ask(&fixture.open(&["first"]), &request())
-        .await
-        .err()
-        .unwrap();
-    assert!(stopped(error).0.contains("does not manage"));
-    assert!(fixture.log("request").is_empty());
 }
 
 #[tokio::test]
-async fn close_to_a_limit_every_request_checks_first() {
+async fn paid_credits_and_unknown_plans_keep_no_request_back() {
+    for script in [
+        json!({"left": 2}),
+        json!({"left": 0}),
+        // An API key or a cloud project has no plan to report.
+        json!({"usage_text": "### Session"}),
+    ] {
+        let mut first = script.clone();
+        first["replies"] = json!([{"text": ["One"]}, {"text": ["Two"]}]);
+        let fixture = Fixture::new(json!({"first": first}));
+        allow_credits(&fixture);
+        ask(&fixture.open(&["first"]), &request()).await.unwrap();
+        // The limits are not even read before a request.
+        assert!(fixture.log("usage").is_empty());
+        // An owner's cutoff closes only what it can read.
+        let guarded = ask(&fixture.open_until(&["first"], Some(98.0)), &request()).await;
+        if script["left"].is_null() {
+            guarded.unwrap();
+        } else {
+            let (text, _) = stopped(guarded.err().unwrap());
+            assert!(text.contains("reached its limit"));
+            assert_eq!(fixture.log("request").len(), 1);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_cutoff_is_checked_before_every_request() {
     let fixture = Fixture::new(json!({
         "first": {"left": 5, "replies": [{"text": ["One"]}, {"text": ["Two"]}]}
     }));
-    let gateway = fixture.open(&["first"]);
+    allow_credits(&fixture);
+    let gateway = fixture.open_until(&["first"], Some(98.0));
     let mut request = request();
     let answer = ask(&gateway, &request).await.unwrap();
     record(&mut request, answer, user("Second"));
@@ -680,9 +702,12 @@ async fn failures_keep_their_class_and_never_show_provider_text() {
     unknown.model = "gemini-9".into();
     let mut level = request();
     level.effort = "max".into();
-    for refused in [unknown, level] {
+    for (refused, why) in [(unknown, "Unknown model"), (level, "thinking setting")] {
         let error = ask(&gateway, &refused).await.err().unwrap();
-        assert!(matches!(error, ModelError::Refused(_)), "{error:?}");
+        assert!(
+            matches!(&error, ModelError::Refused(text) if text.contains(why)),
+            "{error:?}"
+        );
     }
     assert_eq!(fixture.log("request").len(), 4);
 }

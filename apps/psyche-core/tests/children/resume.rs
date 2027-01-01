@@ -129,3 +129,42 @@ fn a_continued_child_sends_its_first_run_again_byte_for_byte_and_remembers() {
         assert_eq!(db.list(&owner).unwrap().len(), 2);
     }
 }
+
+/// A child of an earlier release holds every tool of its mode but `look_back`.
+#[test]
+fn a_child_from_before_workers_could_look_back_goes_on_in_its_mode() {
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    fs::create_dir(&work).unwrap();
+    let format = Format::Responses;
+    let old = ["find", "grep", "ls", "read", "web_fetch", "web_search"];
+    let mut asked = 0;
+    let gateway = Gateway::routed(6, move |bytes| {
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        asked += 1;
+        let task = match asked {
+            1 => json!({"name":"reader","task":"Look.","tools":old}),
+            4 => json!({"name":"reader","task":"Look again.","mode":"read_only",
+                "resume":between(&text, "[child session: ", "]")}),
+            _ => return Some(answer(format, "Done.")),
+        };
+        Some(call(format, "delegate", task))
+    });
+    for text in ["Look at it", "Ask the same helper again"] {
+        let output = binary()
+            .current_dir(&work)
+            .env("PSYCHE_HOME", root.path())
+            .env("ICARUS_BASE_URL", gateway.base_url())
+            .env("ICARUS_API_KEY", KEY)
+            .env("PSYCHE_FORMAT", format.name())
+            .args(["run", "--model", "fixture", "--session", "parent"])
+            .args(["--engines", "none", "--allow", "all", text])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+    let requests = gateway.requests();
+    assert_eq!(catalog(&requests[1]), old);
+    assert_eq!(catalog(&requests[4]), old);
+    assert!(requests[4].to_string().contains("Look again."));
+}

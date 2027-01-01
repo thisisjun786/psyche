@@ -2,7 +2,7 @@
 //! Send recorded Responses requests straight to the provider.
 use super::{
     AuthError, Endpoints,
-    account::{Account, Credential, UsageError, identity},
+    account::{Account, Credential, identity},
     limits::{Reading, spent},
 };
 use crate::live::{
@@ -212,14 +212,9 @@ impl Sending<'_> {
         *self.failure.lock().unwrap_or_else(PoisonError::into_inner) = failure;
     }
 
-    async fn read(slot: &Slot, account: &Account, by: &Credential) -> Result<Step<()>, Halt> {
-        match account.usage(by).await {
-            Ok(reading) => {
-                reading.tell(slot, &by.owner());
-                Ok(Step::Done(()))
-            }
-            Err(UsageError::Refused) => Ok(Step::Refused),
-            Err(UsageError::Unknown) => Err(later().into()),
+    async fn read(slot: &Slot, account: &Account, by: &Credential) {
+        if let Some(reading) = account.usage(by).await {
+            reading.tell(slot, &by.owner());
         }
     }
 
@@ -291,19 +286,12 @@ impl Sending<'_> {
                 .credential()
                 .await
                 .map_err(|error| unavailable(slot, error))?;
-            // An account with credits would pay for a request on a full plan,
-            // so never send while the plan's state is unknown.
             let owner = by.owner();
             slot.belongs_to(&owner);
-            if !slot.fresh(&owner) {
-                if let Step::Refused = Self::read(slot, account, &by).await? {
-                    account.refuse(&by).await;
-                    continue;
-                }
-                // Another sign-in replaced this one meanwhile.
-                if !slot.fresh(&owner) {
-                    return Err(later().into());
-                }
+            // Only an owner's cutoff needs the use before a request. Whether
+            // it can be read decides nothing: the request itself tells.
+            if slot.guarded() && !slot.fresh(&owner) {
+                Self::read(slot, account, &by).await;
             }
             if slot.limited(self.model).is_some() {
                 return Err(Halt::Exhausted);
@@ -326,7 +314,7 @@ impl Ask for Sending<'_> {
             if let Ok(account) = self.lane.account(slot)
                 && let Ok(by) = account.credential().await
             {
-                let _ = Self::read(slot, account, &by).await;
+                Self::read(slot, account, &by).await;
             }
         })
     }

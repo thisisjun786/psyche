@@ -441,7 +441,7 @@ fn a_tick_killed_during_a_model_call_goes_on_after_its_claim_ends() {
     let before = model.private.lock().unwrap().len();
     let lived: Value = serde_json::from_str(&records(home)).unwrap();
 
-    // Two kills in a row, so that what the first one left is settled before the second.
+    // Two kills in a row, so that the second starts from what the first one left.
     let later = noon + 2 * DAY;
     model.silent.store(true, Ordering::SeqCst);
     for kill in 1..=2 {
@@ -464,11 +464,6 @@ fn a_tick_killed_during_a_model_call_goes_on_after_its_claim_ends() {
         (&told["now"], &told["settled"]),
         (&later.into(), &json!(true))
     );
-    let warned = String::from_utf8(output.stderr).unwrap();
-    assert!(
-        warned.contains("was killed during a model call"),
-        "{warned}"
-    );
     // Nothing recorded before the kill changed, and each hour was lived once.
     let whole: Value = serde_json::from_str(&records(home)).unwrap();
     let old = lived["records"].as_array().unwrap();
@@ -480,10 +475,9 @@ fn a_tick_killed_during_a_model_call_goes_on_after_its_claim_ends() {
     assert_eq!(keys.len(), new.len());
     assert!(!records(home).contains("life_gap"));
 
-    // A command that ends by itself leaves nothing to settle.
+    // Nothing of the killed calls stands in the way of the next day.
     let output = tick(home, &model, Some(later + DAY));
     assert!(output.status.success(), "{output:?}");
-    assert!(!String::from_utf8(output.stderr).unwrap().contains("killed"));
 }
 
 #[test]

@@ -185,7 +185,7 @@ fn only_looks(call: &Call) -> bool {
 fn works(call: &Call) -> bool {
     call.act.kind == Kind::Child
         && WorkerSpec::parse(&call.args)
-            .is_some_and(|spec| spec.tools.iter().flatten().all(|tool| worker_tool(tool)))
+            .is_some_and(|spec| spec.tools.iter().flatten().all(|tool| child_tool(tool)))
 }
 
 struct Policy {
@@ -304,7 +304,7 @@ impl Policy {
         if let Some(parent) = &self.parent
             && key != parent
         {
-            if key.owner != parent.owner || !worker_tool(&call.tool) {
+            if key.owner != parent.owner || !child_tool(&call.tool) {
                 return Some(false);
             }
             if self.listed(call) {
@@ -365,8 +365,18 @@ pub fn external_gate(
     }))
 }
 
+/// A tool that the worker program runs.
 pub fn worker_tool(name: &str) -> bool {
     catalog::is_read(name) || matches!(name, "write" | "edit" | "shell")
+}
+
+/// What a delegated child may have: the worker's tools, and the one that reads
+/// back its own journal. Hand it to `Parts::child_tools` and serve the latter with
+/// [`look_back::children`](crate::look_back::children). With it the child's long
+/// results fold as the parent's do.
+#[must_use]
+pub fn child_tool(name: &str) -> bool {
+    worker_tool(name) || name == crate::look_back::LOOK_BACK
 }
 
 #[cfg(test)]

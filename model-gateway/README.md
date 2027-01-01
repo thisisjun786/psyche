@@ -317,10 +317,12 @@ psyche run --model gemini-4-neon --effort high "Say hello."
 ```
 
 `psyche login antigravity` runs `agy acp --login`. Skip it if the client is already signed
-in. Psyche only starts this official client and never reads its credential. Whether
-your agreement with Google allows using the account through another program is for you
-to check first. Psyche never chooses this route by itself. `/model` lists it once the
-client is signed in, and a conversation goes there only when you choose its model.
+in. Psyche only starts this official client and never reads its credential.
+
+Once the client is signed in, Psyche may choose this route by default, with Gemini 4 Neon
+(`gemini-4-neon`) as the main model. A model or gateway that you chose always comes first.
+Today's build does not include it in that automatic choice yet and looks only for ChatGPT
+and Claude. Until it does, set `PSYCHE_GATEWAY` as above or pick one of its models with `/model`.
 
 Models are the ones `agy models` lists, without the level at the end of the name. Use
 `--effort` for the level. Psyche refuses a level that the model does not offer.

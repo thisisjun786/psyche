@@ -84,12 +84,12 @@ Psyche keeps a session going, and joining several computers is its job too. One 
 | **Icarus** | Runs as Rust crates. [`crates/runtime/`](crates/runtime/README.md) drives conversations and engine work, with the loop, the journal, permissions, model calls and tools in crates beside it. |
 | **Lachesis** (was Pieria) | [`crates/behavior/`](crates/behavior/README.md) compiles product definitions into instructions and supplies context through Icarus Outlets. |
 | **Atropos** (was Moirai) | [`crates/cognition/`](crates/cognition/README.md) learns from ended conversations and recalls in later ones, as a Plug and a worker for Icarus. It also holds the ontology rules and the packing of memories. |
-| **Clotho** (was Cradle) | [`crates/world/`](crates/world/README.md) runs separate spaces, from the days of characters to a room that weighs evidence, as workers for Icarus. |
+| **Clotho** (was Cradle) | [`crates/world/`](crates/world/README.md) runs the field agents live and work in as separate spaces, from the days of characters to a room that weighs evidence, as workers for Icarus. The zone that watches a domain for change is not connected yet. |
 | **Mnemosyne** | [`crates/storage/`](crates/storage/README.md) holds recovery code, the database schema, migrations, large file store and the [build for the bundled PostgreSQL server](crates/storage/postgres/server/README.md) |
 | **Larnax** | [`crates/method/`](crates/method/README.md) selects reviewed methods and pins the chosen version for a run. |
 | **RIYA** | The [built-in gateway](model-gateway/README.md) calls providers and signed-in subscriptions directly. Turn it on with `PSYCHE_GATEWAY`. The default, `external`, sends OpenAI Responses or Anthropic Messages requests to the endpoint you set. |
 | **Psyche Core** | [`apps/psyche-core/`](apps/psyche-core/README.md) provides the `psyche` command. |
-| **Several servers** | Not built yet. Psyche runs on one computer today. The hub and workers are planned for `0.0.1`. |
+| **Several servers** | Partly built. A [hub](crates/fleet/README.md) gives programs to the workers you designate, and a [model relay](crates/model-relay/README.md) lends them your accounts. Joining the two is planned for `0.0.1`, automatic placement and approvals from remote workers for `0.0.2`. |
 | **Terminal** | The [Psyche Terminal guide](terminal/README.md) covers `psyche-terminal`, the full-screen interface for Psyche Core. |
 
 ## Why it is built this way

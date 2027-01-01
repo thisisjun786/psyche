@@ -64,6 +64,40 @@ fn output_never_shrinks_into_the_thinking_budget() {
 }
 
 #[test]
+fn files_leave_room_for_the_prompt_around_them_and_an_answer() {
+    let key = crate::live::events::equiv_tests::key("chat");
+    let opening = psys_types::Opening {
+        max_output: 32_768,
+        fixed: "a".repeat(40_000),
+        ..crate::live::events::equiv_tests::opening(&key, "/", vec![])
+    };
+    let item = |seq, event| Item {
+        seq,
+        revision: seq,
+        at: psys_types::At(0),
+        run: psys_types::RunId(1),
+        event,
+    };
+    let mut items = vec![item(1, Entry::Opened(Box::new(opening)))];
+    let room = |items: &[Item], window| room_for_files(&key, items, window).unwrap();
+    // 10,000 tokens of instructions, the margin and the least answer.
+    assert_eq!(room(&items, 100_000), 100_000 - 10_000 - 4_096 - 4_096);
+    assert_eq!(room(&items, 18_191), 0);
+    // The current model decides how much it thinks.
+    items.push(item(
+        2,
+        Entry::ModelChanged {
+            model: "other".into(),
+            format: psys_types::Format::Messages,
+            effort: String::new(),
+            thinking: request(0, Some(10_000)).thinking,
+            reason: String::new(),
+        },
+    ));
+    assert_eq!(room(&items, 100_000), 100_000 - 20_000 - 4_096 - 4_096);
+}
+
+#[test]
 fn shortening_leaves_room_for_the_full_output_only_in_a_large_window() {
     for (window, max_output, reserve) in [
         (200_000, 8_192, 16_384),

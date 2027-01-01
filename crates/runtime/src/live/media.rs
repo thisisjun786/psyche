@@ -2,7 +2,7 @@
 //! Files of the conversation. The journal and a prepared request hold only
 //! references. The originals join right before encoding, always in the same
 //! way, so that a repeated request has the same bytes after a restart.
-use super::{Error, driver::Driver};
+use super::{Error, compact, driver::Driver};
 use psys_outlets::{
     media::{Absent, Reads, admit, describe, estimate, placeholder},
     replay,
@@ -107,7 +107,11 @@ impl Driver {
             return Ok(None);
         }
         let (model, reads) = self.reads()?;
-        let window = self.app.window(self.session.key(), &model);
+        let key = self.session.key();
+        let room = match self.app.window(key, &model) {
+            Some(window) => Some(compact::room_for_files(key, self.session.items()?, window)?),
+            None => None,
+        };
         let carried = self.carried(reads)?;
         let mut held = size(&carried);
         let mut group = self.step_cost()?;
@@ -124,10 +128,10 @@ impl Driver {
             // No summary can part the results of one answer, and a person
             // cannot take back what a tool returned.
             let cost = files.iter().map(estimate).sum::<u64>() + group;
-            if window.is_some_and(|window| cost >= window) {
+            if room.is_some_and(|room| cost > room) {
                 let names: Vec<_> = files.iter().map(describe).collect();
                 return Err(format!(
-                    "{}: with the other files of this step it would fill the whole context of {model}. It was not attached. Use fewer files at once or a smaller part.",
+                    "{}: with the other files of this step it would leave no room for an answer in the context of {model}. It was not attached. Use fewer files at once or a smaller part.",
                     names.join(", ")
                 ));
             }

@@ -362,7 +362,8 @@ fn a_file_too_large_for_a_request_or_the_context_stays_out() {
     grow("first.png", PNG, 24 << 20);
     grow("second.png", PNG, 22 << 20);
     grow("huge.pdf", PDF, (45 << 20) + 1);
-    grow("long.pdf", PDF, 8 << 20);
+    // An estimated 80,000 tokens.
+    grow("long.pdf", PDF, 2 << 20);
     let sent = scene.turn(
         "work",
         MODEL,
@@ -387,14 +388,18 @@ fn a_file_too_large_for_a_request_or_the_context_stays_out() {
     assert_eq!(input.iter().map(pictures).sum::<usize>(), 1);
     assert_eq!(scene.originals().len(), 1);
 
-    let gateway = Gateway::new(vec![read("long.pdf"), text("Too long.")]);
-    let mut command = scene.command(&gateway);
-    command.env("PSYCHE_CONTEXT_WINDOW", "100000");
-    let args = ["run", "--session", "small", "--model", MODEL, "Read it."];
-    let out = command.args(args).output().unwrap();
-    assert!(out.status.success(), "{out:?}");
-    let sent = gateway.requests();
-    assert!(result(&sent[1]).contains("would fill the whole context of gpt-6.3-astra"));
+    // The file alone fits the first context, but not with an answer after it.
+    for (window, kept) in [("81920", false), ("140000", true)] {
+        let gateway = Gateway::new(vec![read("long.pdf"), text("Read.")]);
+        let mut command = scene.command(&gateway);
+        command.env("PSYCHE_CONTEXT_WINDOW", window);
+        let args = ["run", "--session", window, "--model", MODEL, "Read it."];
+        let out = command.args(args).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let sent = gateway.requests();
+        let full = "would leave no room for an answer in the context of gpt-6.3-astra";
+        assert_eq!(!result(&sent[1]).contains(full), kept, "{window}");
+    }
 }
 
 #[test]

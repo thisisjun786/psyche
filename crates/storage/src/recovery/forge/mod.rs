@@ -5,6 +5,7 @@ pub(super) mod backup;
 pub mod github;
 mod history;
 pub mod landing;
+mod large;
 #[cfg(unix)]
 pub(crate) mod pointer;
 #[cfg(unix)]
@@ -16,6 +17,7 @@ pub mod sync;
 mod worktree;
 
 use super::{Error, Ledger, Result, Scratch, digest, ledger::Locked};
+pub use large::Threshold;
 use std::collections::BTreeMap;
 use std::{
     fs,
@@ -31,6 +33,7 @@ pub use worktree::Worktree;
 pub struct Forge {
     root: PathBuf,
     log: Ledger,
+    large: Option<large::Large>,
 }
 
 /// One explicit outbound publication to a dedicated mirror.
@@ -210,7 +213,11 @@ impl Forge {
     }
 
     pub fn new(root: PathBuf, log: Ledger) -> Self {
-        Self { root, log }
+        Self {
+            root,
+            log,
+            large: None,
+        }
     }
     pub fn ledger(&self) -> &Ledger {
         &self.log
@@ -289,12 +296,19 @@ impl Forge {
         })
     }
 
-    /// Export a standalone copy. The core must authorize releasing the bytes.
+    /// Export a standalone copy, with the large files themselves in place of
+    /// their pointers. The core must authorize releasing the bytes.
     pub async fn clone_into(&self, db: &Client, repo: &str, dest: &Path) -> Result<()> {
         let guard = self.guard(db).await?;
         let tmp = Scratch::new(&self.root)?;
         let View { dir, .. } = self.view(db, repo, &guard, &tmp).await?;
-        clone(&dir, dest, "main")
+        clone(&dir, dest, "main")?;
+        let filled = self.fill(dest).await;
+        if filled.is_err() {
+            // A copy with pointers left in it would look complete.
+            fs::remove_dir_all(dest)?;
+        }
+        filled
     }
 
     /// Publish only local branches. A failed push has an uncertain outcome.

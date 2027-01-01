@@ -27,6 +27,9 @@ const BACKEND: [&str; 2] = [
     include_str!("../migrations/backend/002.sql"),
 ];
 
+/// Who holds which large file. Append only.
+const FILES: [&str; 1] = [include_str!("../migrations/files/001.sql")];
+
 /// Withdraw source `$2` of seat `$1` with everything made from it. The caller
 /// holds the seat row. Returns how many sources this call withdrew.
 pub const WITHDRAW: &str = include_str!("../migrations/withdraw.sql");
@@ -48,6 +51,8 @@ pub enum Error {
     Fleet,
     #[error("the PostgreSQL backend schema is newer than this version or incomplete")]
     Backend,
+    #[error("the PostgreSQL records of large files are newer than this version or incomplete")]
+    Files,
     #[error("this login does not exist, or row security cannot hold it to one store")]
     Login,
     #[error(transparent)]
@@ -147,6 +152,19 @@ pub async fn install_backend(tx: &Transaction<'_>) -> Result<(), Error> {
     .await?;
     let current = upgrade(tx, "psyche_backend", &BACKEND).await?;
     current.then_some(()).ok_or(Error::Backend)
+}
+
+/// Bring the records of large files up to this version. Concurrent callers wait
+/// for each other. Nothing changes until the caller commits.
+pub async fn install_files(tx: &Transaction<'_>) -> Result<(), Error> {
+    tx.batch_execute(
+        "SELECT pg_advisory_xact_lock(1886615909, 1718185075);
+         CREATE SCHEMA IF NOT EXISTS psyche_files;
+         CREATE TABLE IF NOT EXISTS psyche_files.migrations (version integer PRIMARY KEY)",
+    )
+    .await?;
+    let current = upgrade(tx, "psyche_files", &FILES).await?;
+    current.then_some(()).ok_or(Error::Files)
 }
 
 /// Whether the backend tables are at this version, without changing anything. A

@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Who holds a large file, in one table for every holder, and the pointers that the Forge commits for one.
+use super::*;
+use psys_storage::{
+    large_files::{
+        StoreError, TakeError,
+        catalog::{About, Catalog, CatalogError, Holder, Kind, pieces},
+    },
+    recovery::{
+        Backups,
+        forge::{Forge, Threshold, Worktree},
+    },
+};
+use std::{
+    collections::HashSet,
+    path::Path,
+    process::Command,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
+
+const WEEK: Duration = Duration::from_secs(7 * 24 * 3600);
+
+async fn catalog(db: &Client, root: &Path) -> Catalog {
+    let row = db.query_one("SELECT current_database()", &[]).await;
+    let mut config: Config = env::var("PSYCHE_RECOVERY_TEST_URL")
+        .unwrap()
+        .parse()
+        .unwrap();
+    config.dbname(row.unwrap().get::<_, &str>(0));
+    let files = Arc::new(LargeFiles::built_in(root.to_owned()));
+    Catalog::open(config, files).await.unwrap()
+}
+
+fn holder<'a>(kind: Kind, owner: &'a str, id: &'a str) -> Holder<'a> {
+    Holder { kind, owner, id }
+}
+
+async fn add(catalog: &Catalog, holder: Holder<'_>, bytes: &[u8]) -> Sha256 {
+    let about = About {
+        mime: "text/plain",
+        name: "a.txt",
+    };
+    let added = catalog.add(holder, about, &mut pieces(bytes.into())).await;
+    added.unwrap().0
+}
+
+async fn read(catalog: &Catalog, owner: &str, sha256: &Sha256) -> Result<Vec<u8>, CatalogError> {
+    let mut reading = catalog.read(owner, sha256).await?;
+    let mut bytes = vec![];
+    while let Some(piece) = reading.next().await? {
+        bytes.extend(piece);
+    }
+    Ok(bytes)
+}
+
+/// Let time pass for the rows and for the objects.
+async fn age(db: &Client, root: &Path, by: Duration) {
+    db.execute(
+        "UPDATE psyche_files.objects SET released=released-make_interval(secs=>$1)",
+        &[&by.as_secs_f64()],
+    )
+    .await
+    .unwrap();
+    for entry in fs::read_dir(root.join("files")).unwrap() {
+        let file = fs::File::options()
+            .write(true)
+            .open(entry.unwrap().path())
+            .unwrap();
+        file.set_modified(SystemTime::now() - by).unwrap();
+    }
+}
+
+fn kept(root: &Path) -> usize {
+    fs::read_dir(root.join("files")).unwrap().count()
+}
+
+#[tokio::test]
+async fn every_kind_of_holder_shares_one_copy_and_only_its_owner_reads_it() {
+    databases(|db, _, dir| async move {
+        let catalog = catalog(&db, &dir.0).await;
+        let kinds = [
+            Kind::Conversation,
+            Kind::Mail,
+            Kind::Capture,
+            Kind::Desk,
+            Kind::Run,
+            Kind::Forge,
+        ];
+        let mut found = HashSet::new();
+        for kind in kinds {
+            for id in ["1", "2"] {
+                found.insert(add(&catalog, holder(kind, "ann", id), b"one film").await);
+            }
+        }
+        assert_eq!((found.len(), kept(&dir.0)), (1, 1));
+        let sha256 = found.into_iter().next().unwrap();
+        assert_eq!(read(&catalog, "ann", &sha256).await.unwrap(), b"one film");
+        let other = read(&catalog, "bob", &sha256).await;
+        assert!(matches!(other, Err(CatalogError::NotHeld(_))));
+        // Bob sends the same film. Ann letting go of hers changes nothing for Bob.
+        add(&catalog, holder(Kind::Mail, "bob", "1"), b"one film").await;
+        for kind in kinds {
+            for id in ["1", "2"] {
+                catalog.keep(holder(kind, "ann", id), &[]).await.unwrap();
+            }
+        }
+        assert!(read(&catalog, "ann", &sha256).await.is_err());
+        assert_eq!(read(&catalog, "bob", &sha256).await.unwrap(), b"one film");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_row_follows_the_complete_file_and_never_stands_for_a_missing_one() {
+    databases(|db, _, dir| async move {
+        let catalog = catalog(&db, &dir.0).await;
+        let rows = async || {
+            let row = db
+                .query_one("SELECT count(*) FROM psyche_files.objects", &[])
+                .await;
+            row.unwrap().get::<_, i64>(0)
+        };
+        let chat = holder(Kind::Conversation, "ann", "chat");
+        let cut = [Ok(b"half".to_vec()), Err(())];
+        let stopped = catalog
+            .add(chat, About::default(), &mut futures_util::stream::iter(cut))
+            .await;
+        assert!(matches!(
+            stopped,
+            Err(CatalogError::Take(TakeError::Interrupted))
+        ));
+        let here = add(&catalog, chat, b"here").await;
+        // One missing object records none of them.
+        let gone = Sha256(sha2::Sha256::digest(b"gone").into());
+        let both = [(here, 4), (gone, 4)];
+        let run = holder(Kind::Run, "ann", "run");
+        let refused = catalog.record(run, About::default(), &both).await;
+        assert!(matches!(
+            refused,
+            Err(CatalogError::Bytes(StoreError::Missing(sha256))) if sha256 == gone
+        ));
+        assert!(
+            catalog
+                .record(run, About::default(), &[(here, 5)])
+                .await
+                .is_err()
+        );
+        assert_eq!(rows().await, 1);
+        // A recorded file that is gone or damaged fails at once.
+        let path = dir.0.join("files").join(here.to_string());
+        fs::write(&path, b"hErE").unwrap();
+        assert!(read(&catalog, "ann", &here).await.is_err());
+        fs::remove_file(path).unwrap();
+        let missing = read(&catalog, "ann", &here).await;
+        assert!(matches!(
+            missing,
+            Err(CatalogError::Bytes(StoreError::Missing(_)))
+        ));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_what_nobody_held_for_a_week_is_removed() {
+    databases(|db, _, dir| async move {
+        let catalog = catalog(&db, &dir.0).await;
+        let (chat, mail) = (
+            holder(Kind::Conversation, "ann", "chat"),
+            holder(Kind::Mail, "ann", "mail"),
+        );
+        let old = add(&catalog, chat, b"held, however old").await;
+        let shared = add(&catalog, chat, b"shared").await;
+        add(&catalog, mail, b"shared").await;
+        let released = add(&catalog, chat, b"released").await;
+        let product = add(&catalog, chat, b"a product points to it").await;
+        assert_eq!(catalog.keep(chat, &[old]).await.unwrap(), 3);
+        // An upload whose record never came.
+        let bytes: Arc<[u8]> = b"nobody"[..].into();
+        let files = catalog.files();
+        let (orphan, _) = files
+            .add(Bucket::Files, &mut pieces(bytes.clone()))
+            .await
+            .unwrap();
+        let held = HashSet::from([product]);
+
+        age(&db, &dir.0, WEEK - Duration::from_secs(60)).await;
+        assert!(catalog.collect(&held).await.unwrap().is_empty());
+        age(&db, &dir.0, WEEK + Duration::from_secs(60)).await;
+        let removed = catalog.collect(&held).await.unwrap();
+        assert_eq!(
+            HashSet::from_iter(removed),
+            HashSet::from([released, orphan])
+        );
+        assert_eq!(kept(&dir.0), 3);
+        for sha256 in [old, shared] {
+            read(&catalog, "ann", &sha256).await.unwrap();
+        }
+
+        // What someone took up again stays too.
+        let again = add(&catalog, chat, b"again").await;
+        catalog.keep(chat, &[old]).await.unwrap();
+        age(&db, &dir.0, WEEK * 2).await;
+        add(&catalog, chat, b"again").await;
+        assert!(catalog.collect(&held).await.unwrap().is_empty());
+        read(&catalog, "ann", &again).await.unwrap();
+        assert!(files.holds(Bucket::Files, &product, 22).await.unwrap());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_backup_carries_the_held_files_and_protects_what_products_point_to() {
+    databases(|mut db, mut target, dir| async move {
+        let (log, _, hashes) = seed(&mut db, &dir).await;
+        let catalog = catalog(&db, &dir.0.join("source")).await;
+        let chat = holder(Kind::Conversation, "ann", "chat");
+        let held = add(&catalog, chat, b"a recording").await;
+        let gone = add(&catalog, chat, b"let go").await;
+        catalog.keep(chat, &[held]).await.unwrap();
+        // No product names `psyche_files.objects`. The plan finds it.
+        let (set, dest) = (dir.0.join("set"), dir.0.join("restored"));
+        plan()
+            .capture(&mut db, catalog.files(), &set, &log)
+            .await
+            .unwrap();
+        plan()
+            .restore(&mut target, &set, &dest, &log)
+            .await
+            .unwrap();
+        let restored = self::catalog(&target, &dest).await;
+        let bytes = read(&restored, "ann", &held).await.unwrap();
+        assert_eq!(bytes, b"a recording");
+        assert!(read(&restored, "ann", &gone).await.is_err());
+
+        fs::create_dir(dir.0.join("sets")).unwrap();
+        let (often, two) = (1.try_into().unwrap(), 2.try_into().unwrap());
+        let backups = Backups::open(&dir.0.join("sets"), plan(), log, often, two);
+        age(&db, &dir.0.join("source"), WEEK * 2).await;
+        let removed = backups.unwrap().collect(&mut db, &catalog).await;
+        assert_eq!(removed.unwrap(), 1);
+        for sha256 in [held, hashes[0], hashes[1]] {
+            let path = dir.0.join("source/files").join(sha256.to_string());
+            assert!(path.exists(), "the product's own table protects it");
+        }
+    })
+    .await;
+}
+
+fn git(dir: &Path, args: &[&str]) -> Vec<u8> {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?} failed");
+    out.stdout
+}
+
+struct Repo {
+    forge: Forge,
+    catalog: Arc<Catalog>,
+    film: Vec<u8>,
+    sha256: Sha256,
+}
+
+/// A Forge that commits pointers from 1 MiB on, with one film to commit.
+async fn repo(db: &mut Client, target: &Client, dir: &Temp) -> Repo {
+    let (log, _, _) = seed(db, dir).await;
+    let catalog = Arc::new(catalog(db, &dir.0.join("source")).await);
+    Forge::prepare(db).await.unwrap();
+    Forge::prepare(target).await.unwrap();
+    let threshold = Threshold::mebibytes(1).unwrap();
+    let forge = Forge::new(dir.0.join("git"), log).with_large_files(catalog.clone(), threshold);
+    forge.create(db, "design").await.unwrap();
+    let film: Vec<u8> = (0..(1 << 20) + 1).map(|at| (at / 11) as u8).collect();
+    let sha256 = Sha256(sha2::Sha256::digest(&film).into());
+    Repo {
+        forge,
+        catalog,
+        film,
+        sha256,
+    }
+}
+
+async fn main(repo: &Repo, db: &Client) -> Worktree {
+    repo.forge
+        .checkout(db, "design", "main", None)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn history_keeps_three_lines_for_a_large_file_and_every_read_gives_its_bytes() {
+    databases(|mut db, mut target, dir| async move {
+        for (mebibytes, taken) in [(0, false), (1, true), (14, true), (15, false)] {
+            assert_eq!(Threshold::mebibytes(mebibytes).is_some(), taken);
+        }
+        assert_eq!(Threshold::default().bytes(), 8 << 20);
+        let repo = repo(&mut db, &target, &dir).await;
+        let (film, sha256) = (&repo.film, repo.sha256);
+        let mut work = main(&repo, &db).await;
+        let at_threshold = &film[..1 << 20];
+        work.write("film", film).unwrap();
+        work.write("small", at_threshold).unwrap();
+        fs::write(dir.0.join("outside"), film).unwrap();
+        work.write_file("same", &dir.0.join("outside")).unwrap();
+        assert_eq!(&work.read("film").await.unwrap(), film, "before the push");
+        let head = work.commit().unwrap();
+        work.push(&db).await.unwrap();
+
+        let clone = dir.0.join("clone");
+        repo.forge.clone_into(&db, "design", &clone).await.unwrap();
+        let text = format!("large-file 1\nsha256 {sha256}\nsize {}\n", film.len());
+        for name in ["film", "same"] {
+            let blob = git(&clone, &["cat-file", "blob", &format!("{head}:{name}")]);
+            assert_eq!(String::from_utf8(blob).unwrap(), text);
+            assert_eq!(&fs::read(clone.join(name)).unwrap(), film);
+            assert_eq!(&work.show(&head, name).await.unwrap(), film);
+        }
+        assert_eq!(
+            git(&clone, &["cat-file", "blob", &format!("{head}:small")]),
+            at_threshold
+        );
+        // Another checkout starts from the pointer.
+        let again = repo
+            .forge
+            .checkout(&db, "design", "other", Some("main"))
+            .await
+            .unwrap();
+        assert_eq!(&again.read("film").await.unwrap(), film);
+
+        // The history protects it, and a restore brings both back.
+        let source = dir.0.join("source");
+        age(&db, &source, WEEK * 2).await;
+        let removed = plan().collect(&mut db, &repo.catalog).await;
+        assert_eq!(removed.unwrap(), 0);
+        let (set, dest) = (dir.0.join("set"), dir.0.join("dest"));
+        let plan = plan().with_forge(&repo.forge);
+        let log = repo.forge.ledger();
+        plan.capture(&mut db, repo.catalog.files(), &set, log)
+            .await
+            .unwrap();
+        plan.restore(&mut target, &set, &dest, log).await.unwrap();
+        let restored = dest.join("files").join(sha256.to_string());
+        assert_eq!(&fs::read(restored).unwrap(), film);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_pointer_without_its_bytes_is_never_published_or_passed_off_as_the_file() {
+    databases(|mut db, target, dir| async move {
+        let repo = repo(&mut db, &target, &dir).await;
+        let mut work = main(&repo, &db).await;
+        // Someone commits the three lines by hand.
+        let gone = Sha256(sha2::Sha256::digest(b"gone").into());
+        let text = format!("large-file 1\nsha256 {gone}\nsize 4\n");
+        work.write("film", text.as_bytes()).unwrap();
+        work.commit().unwrap();
+        let refused = work.push(&db).await;
+        assert!(matches!(refused, Err(Error::Catalog(_))), "{refused:?}");
+        let published = main(&repo, &db).await;
+        assert!(published.read("film").await.is_err());
+
+        let mut work = main(&repo, &db).await;
+        work.write("film", &repo.film).unwrap();
+        let head = work.commit().unwrap();
+        work.push(&db).await.unwrap();
+        let path = dir.0.join("source/files").join(repo.sha256.to_string());
+        fs::remove_file(path).unwrap();
+        let fresh = main(&repo, &db).await;
+        assert!(fresh.read("film").await.is_err());
+        assert!(fresh.show(&head, "film").await.is_err());
+        let clone = dir.0.join("clone");
+        assert!(repo.forge.clone_into(&db, "design", &clone).await.is_err());
+        assert!(!clone.exists());
+    })
+    .await;
+}

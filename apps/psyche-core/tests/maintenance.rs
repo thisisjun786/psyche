@@ -367,8 +367,8 @@ case "$0" in */new) echo 'psyche 2.0' ;; *) exit 1 ;; esac
     assert!(log.pending_review().unwrap().is_some());
     let restored = Forge::new(dest.join("git"), log);
     let branch = restored.checkout(&db, "lab", "main", None).await.unwrap();
-    assert_eq!(branch.read("keep").unwrap(), b"the original");
-    assert!(branch.read("secret").is_err());
+    assert_eq!(branch.read("keep").await.unwrap(), b"the original");
+    assert!(branch.read("secret").await.is_err());
     failure(invoke(&restore), "new folder");
     drop(db);
     let changed = connect(&source).await;

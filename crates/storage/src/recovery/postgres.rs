@@ -44,10 +44,12 @@ pub(super) async fn check_records(tx: &Transaction<'_>) -> Result<()> {
 
 impl Table {
     pub(super) fn follows_source(&self) -> bool {
-        matches!(
-            self.role,
-            Some(Role::Conversation | Role::Derived | Role::Files)
-        )
+        // Its rows name holders, and a withdrawal leaves them to the holder.
+        self.name != super::FILES
+            && matches!(
+                self.role,
+                Some(Role::Conversation | Role::Derived | Role::Files)
+            )
     }
 
     pub fn path(&self, set: &Path) -> std::path::PathBuf {
@@ -180,7 +182,7 @@ impl Plan {
     pub(super) async fn check_inventory(&self, db: &Transaction<'_>) -> Result<()> {
         let listed = self.tables.iter().map(|t| t.name.as_str());
         let mut expected: std::collections::BTreeSet<_> = listed
-            .filter(|name| !super::BACKEND.contains(name))
+            .filter(|name| !super::BACKEND.contains(name) && *name != super::FILES)
             .collect();
         // The host reapplies migrations and binds local logins on the target.
         // Registered product data itself must be present in the sealed plan.
@@ -193,7 +195,7 @@ impl Plan {
         // Every engine can rebuild its projection from the seat and the journal.
         // A restored lease would hand out fencing numbers for a second time, so
         // the hub starts empty and its machines join again. `registered` adds the
-        // tables of the backend parts itself when they hold anything.
+        // tables of the backend parts and of large files itself when they hold anything.
         for row in db
             .query(
                 "SELECT n.nspname||'.'||c.relname,
@@ -206,7 +208,7 @@ impl Plan {
                  AND d.objid=c.oid AND d.refclassid='pg_class'::regclass
                  AND d.refobjsubid>0 AND d.deptype IN ('a','i'))))
              AND n.nspname !~ '^pg_'
-             AND n.nspname NOT IN ('information_schema', 'psyche_fleet', 'psyche_backend')
+             AND n.nspname NOT IN ('information_schema', 'psyche_fleet', 'psyche_backend', 'psyche_files')
              AND n.nspname <> ALL($1::text[])",
                 &[&crate::schema::derived()],
             )
@@ -331,6 +333,14 @@ impl Plan {
                     error => Error::Mismatch(error.to_string()),
                 })?;
         }
+        if manifest.tables.iter().any(|t| t.name == super::FILES) {
+            crate::schema::install_files(tx)
+                .await
+                .map_err(|error| match error {
+                    crate::schema::Error::Database(error) => error.into(),
+                    error => Error::Mismatch(error.to_string()),
+                })?;
+        }
         self.registered(tx, "ACCESS EXCLUSIVE", Some(manifest))
             .await
     }
@@ -393,6 +403,22 @@ impl Plan {
                 role: None,
                 registered: false,
             }));
+        }
+        let populated = has_files(tx).await?;
+        if manifest.is_some() && populated {
+            return Err(Error::Occupied);
+        }
+        if populated || manifest.is_some_and(|m| m.tables.iter().any(|t| t.name == super::FILES)) {
+            tx.batch_execute(&format!(
+                "LOCK TABLE {} IN {mode} MODE NOWAIT",
+                super::FILES
+            ))
+            .await?;
+            plan.tables.push(Table {
+                name: super::FILES.to_owned(),
+                role: Some(Role::Files),
+                registered: false,
+            });
         }
         Ok(plan)
     }
@@ -612,6 +638,19 @@ async fn guard_backend(tx: &Transaction<'_>, on: bool) -> Result<()> {
 pub(super) async fn has_backend_tables(tx: &Transaction<'_>) -> Result<bool> {
     let sql = "SELECT to_regclass('psyche_backend.links') IS NOT NULL";
     Ok(tx.query_one(sql, &[]).await?.get(0))
+}
+
+pub(super) async fn has_files_table(tx: &Transaction<'_>) -> Result<bool> {
+    let sql = "SELECT to_regclass($1) IS NOT NULL";
+    Ok(tx.query_one(sql, &[&super::FILES]).await?.get(0))
+}
+
+async fn has_files(tx: &Transaction<'_>) -> Result<bool> {
+    if !has_files_table(tx).await? {
+        return Ok(false);
+    }
+    let sql = format!("SELECT EXISTS (SELECT FROM {})", super::FILES);
+    Ok(tx.query_one(&*sql, &[]).await?.get(0))
 }
 
 async fn has_backend_rows(tx: &Transaction<'_>) -> Result<bool> {

@@ -52,8 +52,8 @@ async fn offline_review_and_revert_are_isolated_from_another_branch() {
         assert!(forge.review(&db, issue, &base, &head).await.is_err());
         a.revert(&head).unwrap();
         a.push(&db).await.unwrap();
-        assert_eq!(a.read("map").unwrap(), b"base");
-        assert_eq!(b.read("map").unwrap(), b"unfinished");
+        assert_eq!(a.read("map").await.unwrap(), b"base");
+        assert_eq!(b.read("map").await.unwrap(), b"unfinished");
         assert!(b.write("../escape", b"bad").is_err());
         assert!(
             b.write(&format!("{}file", "d/".repeat(129)), b"too deep")
@@ -167,7 +167,7 @@ async fn capture_pins_issues_reviews_git_and_files_and_rejects_mixed_sets() {
         fs::copy(bundle(&newer), &old).unwrap();
         assert!(plan.restore(&mut target, &set, &dest, log).await.is_err());
         assert!(!dest.exists());
-        assert_eq!(a.read("map").unwrap(), b"after");
+        assert_eq!(a.read("map").await.unwrap(), b"after");
         fs::write(old, good).unwrap();
         plan.restore(&mut target, &set, &dest, log).await.unwrap();
         let restored = Forge::new(dest.join("git"), log.clone());
@@ -176,7 +176,7 @@ async fn capture_pins_issues_reviews_git_and_files_and_rejects_mixed_sets() {
             .await
             .unwrap();
         assert_eq!(work.head().unwrap(), first);
-        assert_eq!(work.read("map").unwrap(), b"before");
+        assert_eq!(work.read("map").await.unwrap(), b"before");
         let note = target
             .query_one("SELECT title FROM product_docs.order", &[])
             .await
@@ -224,7 +224,7 @@ async fn withdrawals_scrub_old_objects_and_stale_worktrees_and_missing_ledger_bl
         plan.capture(&mut db, &files, &set, log).await.unwrap();
         log.withdraw(&log.id().to_string(), "one", "message")
             .unwrap();
-        assert!(a.read("copy").is_err());
+        assert!(a.read("copy").await.is_err());
         assert!(a.push(&db).await.is_err());
         let review = plan.restore(&mut target, &set, &dest, log).await.unwrap();
         assert!(!dest.join("files").join(hashes[0].to_string()).exists());
@@ -241,15 +241,15 @@ async fn withdrawals_scrub_old_objects_and_stale_worktrees_and_missing_ledger_bl
             .checkout(&target, "design", "main", None)
             .await
             .unwrap();
-        assert!(work.read("copy").is_err());
-        assert!(work.show(&old, "note").is_err());
+        assert!(work.read("copy").await.is_err());
+        assert!(work.show(&old, "note").await.is_err());
         assert!(work.diff(&base, &latest).is_err());
         assert!(work.revert(&latest).is_err());
-        assert_eq!(work.show(&base, "kept").unwrap(), b"independent");
+        assert_eq!(work.show(&base, "kept").await.unwrap(), b"independent");
         let clean = work.head().unwrap();
         assert!(!work.diff(&base, &clean).unwrap().contains("withdrawn"));
         work.revert(&clean).unwrap();
-        assert!(work.read("note").is_err());
+        assert!(work.read("note").await.is_err());
         let clone = dir.0.join("clone");
         restored
             .clone_into(&target, "design", &clone)
@@ -275,7 +275,7 @@ async fn withdrawals_scrub_old_objects_and_stale_worktrees_and_missing_ledger_bl
         );
         log.confirm(review).unwrap();
         fs::remove_file(dir.0.join("recovery.head")).unwrap();
-        assert!(work.read("kept").is_err());
+        assert!(work.read("kept").await.is_err());
         assert!(
             restored
                 .clone_into(&target, "design", &dir.0.join("blocked"))
@@ -366,11 +366,11 @@ async fn cross_repository_provenance_survives_a_restore_and_mirror_refresh() {
             .checkout(&target, "design", "main", None)
             .await
             .unwrap();
-        assert_eq!(design.read("independent").unwrap(), b"data");
+        assert_eq!(design.read("independent").await.unwrap(), b"data");
         let notes = live.checkout(&target, "notes", "main", None).await.unwrap();
-        assert!(notes.read("excerpt").is_err() && notes.read("copy").is_err());
-        assert!(notes.read("embedded").is_err());
-        assert_eq!(notes.read("public").unwrap(), b"preserved");
+        assert!(notes.read("excerpt").await.is_err() && notes.read("copy").await.is_err());
+        assert!(notes.read("embedded").await.is_err());
+        assert_eq!(notes.read("public").await.unwrap(), b"preserved");
         let row = target
             .query_one(
                 "SELECT head,visible_head FROM psyche_forge.reviews WHERE issue=$1",
@@ -396,19 +396,19 @@ async fn revert_cannot_synthesize_an_unlinked_copy_or_leave_conflicts() {
                 .await
                 .unwrap();
             let head = work.commit().unwrap();
-            assert_eq!(work.show(&head, "note").unwrap(), bytes.as_bytes());
+            assert_eq!(work.show(&head, "note").await.unwrap(), bytes.as_bytes());
             commits.push(head);
         }
-        let before = work.read("note").unwrap();
+        let before = work.read("note").await.unwrap();
         assert!(work.revert(&commits[1]).is_err());
-        assert_eq!(work.read("note").unwrap(), before);
+        assert_eq!(work.read("note").await.unwrap(), before);
         assert!(work.commit().is_err());
         work.push(&db).await.unwrap();
         let log = forge.ledger();
         log.withdraw(&log.id().to_string(), "one", "message")
             .unwrap();
         let clean = forge.checkout(&db, "design", "main", None).await.unwrap();
-        assert!(clean.read("note").is_err());
+        assert!(clean.read("note").await.is_err());
         assert!(clean.write("copy", &before).is_err());
     })
     .await;
@@ -462,7 +462,7 @@ async fn a_review_between_two_withdrawals_follows_the_surviving_commits() {
             .unwrap();
         assert_eq!(row.get::<_, String>(0), reviewed);
         assert_eq!(row.get::<_, String>(1), clean.head().unwrap());
-        assert!(clean.read("first").is_err() && clean.read("second").is_err());
+        assert!(clean.read("first").await.is_err() && clean.read("second").await.is_err());
     })
     .await;
 }

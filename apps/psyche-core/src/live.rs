@@ -842,10 +842,15 @@ impl Backend for App {
                     crate::forget::unreachable(cause, dir, Some(&key), true),
                 )
             })?;
-        let crate::seat::Selected { seat, index, .. } = selected;
+        let crate::seat::Selected {
+            seat,
+            index,
+            library,
+            ..
+        } = selected;
         let requested = psys_kit::forget::Requested::at(dir, &key);
         let connected = crate::seat::connected(dir);
-        let db = Sessions::at(dir);
+        let db = Sessions::at(dir).with_library(library);
         let store = match db.resume(&key) {
             Ok(store) => store,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(ask()),
@@ -986,6 +991,7 @@ impl Backend for App {
             policy,
             index: durable,
             views,
+            library,
         } = rt
             .block_on(crate::seat::select_for_chat(
                 dir,
@@ -1004,7 +1010,7 @@ impl Backend for App {
             let known = declared.known(seat.as_ref(), views.clotho.as_ref(), &product.owner);
             declared.settle(&rt.block_on(crate::seat::announced(known))?)?;
         }
-        let db = Sessions::at(dir);
+        let db = Sessions::at(dir).with_library(library);
         let name = options
             .session
             .clone()

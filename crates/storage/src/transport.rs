@@ -6,7 +6,7 @@
 //! every byte again and puts the job into a new folder, all of it or nothing.
 //! None of this decides who may have the job. The core does that first.
 use crate::large_files::{Bucket, LargeFiles, LargeFilesError, Sha256, StoreError, UsingGuard};
-use crate::recovery::forge::pointer::{LONGEST, Pointer};
+use crate::recovery::forge::pointer::{Form, LONGEST, Pointer};
 use crate::recovery::forge::snapshot;
 use psys_contract::handoff::{Attachment, Blob, Notes, Parcel, ParcelLimits, Refusal};
 use sha2::Digest as _;
@@ -320,7 +320,8 @@ async fn read_pointer(path: &Path) -> io::Result<Option<Pointer>> {
     if fs::metadata(path).await?.len() > LONGEST {
         return Ok(None);
     }
-    Ok(Pointer::parse(&fs::read(path).await?))
+    // A job carries Git LFS files. A pointer of our own travels as the text it is.
+    Ok(Pointer::parse(&fs::read(path).await?).filter(|pointer| pointer.form == Form::Lfs))
 }
 
 /// Make room for a file that the code only points to. Nothing else in the code
@@ -340,6 +341,7 @@ async fn pointed(work: &Path, file: &Attachment) -> Result<bool> {
 /// The place of Git LFS for these bytes in a restored checkout.
 async fn object(work: &Path, blob: &Blob) -> io::Result<PathBuf> {
     let pointer = Pointer {
+        form: Form::Lfs,
         sha256: blob.sha256.clone(),
         size: blob.size,
     };

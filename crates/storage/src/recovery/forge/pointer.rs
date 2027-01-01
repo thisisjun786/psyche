@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Files that Git only points to. Git LFS commits a few lines that name the
-//! bytes, and keeps the bytes themselves outside the history.
+//! Files that Git only points to. A commit holds three lines that name the
+//! bytes, and the bytes themselves stay outside the history. Psyche writes its
+//! own form and also reads the one of Git LFS.
 use super::{Error, output};
+use crate::large_files::Sha256;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -9,9 +11,23 @@ use std::process::Command;
 /// A pointer is never longer than this.
 pub(crate) const LONGEST: u64 = 1024;
 
+/// The first line of Psyche's own form.
+const OWN: &str = "large-file 1";
+const LFS: &str = "version https://git-lfs.github.com/spec/v1";
+
+/// Who wrote a pointer, and so where its bytes are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Form {
+    /// In the large-file store.
+    Own,
+    /// Where Git LFS keeps them.
+    Lfs,
+}
+
 /// What a pointer says about the bytes it stands for.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Pointer {
+    pub form: Form,
     pub sha256: String,
     pub size: u64,
 }
@@ -22,17 +38,43 @@ impl Pointer {
         if bytes.len() as u64 > LONGEST {
             return None;
         }
-        let mut lines = std::str::from_utf8(bytes).ok()?.lines();
-        if lines.next()? != "version https://git-lfs.github.com/spec/v1" {
-            return None;
-        }
-        let sha256 = lines.next()?.strip_prefix("oid sha256:")?;
+        let text = std::str::from_utf8(bytes).ok()?;
+        let mut lines = text.lines();
+        let (form, oid) = match lines.next()? {
+            OWN => (Form::Own, "sha256 "),
+            LFS => (Form::Lfs, "oid sha256:"),
+            _ => return None,
+        };
+        let sha256 = lines.next()?.strip_prefix(oid)?;
         let size = lines.next()?.strip_prefix("size ")?.parse().ok()?;
         let hex = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
-        (sha256.len() == 64 && sha256.bytes().all(hex)).then(|| Self {
+        let pointer = (sha256.len() == 64 && sha256.bytes().all(hex)).then(|| Self {
+            form,
             sha256: sha256.into(),
             size,
-        })
+        })?;
+        // A text that only starts like our own form, such as its description,
+        // is an ordinary file.
+        (form == Form::Lfs || pointer.text() == text).then_some(pointer)
+    }
+
+    pub fn own(sha256: &Sha256, size: u64) -> Self {
+        Self {
+            form: Form::Own,
+            sha256: sha256.to_string(),
+            size,
+        }
+    }
+
+    /// The three lines that Git commits in our own form.
+    pub fn text(&self) -> String {
+        format!("{OWN}\nsha256 {}\nsize {}\n", self.sha256, self.size)
+    }
+
+    /// The object of the large-file store behind a pointer of our own.
+    pub fn stored(&self) -> Option<(Sha256, u64)> {
+        let sha256 = self.sha256.parse().ok()?;
+        (self.form == Form::Own).then_some((sha256, self.size))
     }
 
     /// Where Git LFS looks for the bytes, such as to send them with a push.
@@ -106,6 +148,28 @@ fn read(git: impl Fn(&[&str]) -> Command, ids: &[&str]) -> Result<Vec<Option<Poi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pointer_has_exactly_three_lines_and_nothing_else_passes_for_one() {
+        let pointer = Pointer::own(&crate::recovery::digest(b"film"), 4);
+        let text = pointer.text();
+        assert_eq!(
+            text,
+            format!("large-file 1\nsha256 {}\nsize 4\n", pointer.sha256)
+        );
+        assert_eq!(Pointer::parse(text.as_bytes()), Some(pointer));
+        for other in [
+            format!("{text}\n"),
+            format!("{text}more\n"),
+            text.trim_end().to_owned(),
+            text.replace("size 4", "size 04"),
+            text.replace("large-file 1", "large-file 2"),
+            text.replace('\n', "\r\n"),
+            text.to_uppercase(),
+        ] {
+            assert_eq!(Pointer::parse(other.as_bytes()), None, "{other:?}");
+        }
+    }
     use crate::recovery::forge::{command, git};
 
     #[test]

@@ -888,6 +888,8 @@ async fn check_sequences(mut source: Client, mut target: Client, dir: Temp) {
 mod dependencies;
 #[path = "recovery/forge.rs"]
 mod forge;
+#[path = "recovery/large_files.rs"]
+mod large_files;
 #[path = "recovery/search.rs"]
 mod search;
 

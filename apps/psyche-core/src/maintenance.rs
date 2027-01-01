@@ -9,7 +9,7 @@ use psys::{
 };
 use psys_seat_pg::PostgresSeat;
 use psys_storage::{
-    large_files::LargeFiles,
+    large_files::{LargeFiles, catalog::Catalog},
     recovery::{Backups, Error, Ledger, Plan, Role, forge::Forge},
 };
 use serde::Deserialize;
@@ -21,6 +21,7 @@ use std::{
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
+    sync::Arc,
     time::Duration,
 };
 use tokio_postgres::{Client, Config, NoTls};
@@ -188,7 +189,7 @@ impl Settings {
             return Ok("enrolled; use backup due to run the schedule".into());
         }
         let mut sets = self.backups(self.ledger()?)?;
-        let files = LargeFiles::built_in(self.data.clone());
+        let files = Arc::new(psys::files::store(&self.data).map_err(|e| e.1)?);
         match args {
             ["backup", "list"] => Ok(sets.list()?.join("\n")),
             ["backup", mode @ ("due" | "run")] => {
@@ -196,6 +197,15 @@ impl Settings {
                 let mut source = client(&live).await?;
                 let overdue = *mode == "due" && sets.overdue()?;
                 let set = sets.run(&mut source, &files, *mode == "run").await?;
+                if set.is_some()
+                    && let Err(error) = collect(&sets, &live, &mut source, files).await
+                {
+                    // The set is good. The next one tries this again.
+                    writeln!(
+                        io::stderr(),
+                        "psyche: unused large files stay for now: {error}"
+                    )?;
+                }
                 if overdue {
                     writeln!(io::stderr(), "psyche: a backup was overdue; caught up now")?;
                 }
@@ -239,11 +249,34 @@ impl Settings {
                 }
                 let (_lease, mut target) = target(!dest.try_exists()?).await?;
                 sets.restore(&mut target, id, dest).await?;
+                if files.streamed().is_none() {
+                    // The set brought its files back to the folder. The external
+                    // store can have lost some since.
+                    LargeFiles::built_in(dest.to_owned())
+                        .copy_missing(&files)
+                        .await?;
+                }
                 Ok("restored; delivery paused. Run psyche restore inspect before enabling delivery".into())
             }
             _ => Err("invalid maintenance command; see psyche --help".into()),
         }
     }
+}
+
+/// Remove large files that nothing has named for a week.
+async fn collect(
+    sets: &Backups,
+    live: &Database,
+    source: &mut Client,
+    files: Arc<LargeFiles>,
+) -> Result<()> {
+    let sql = "SELECT to_regclass('psyche_files.objects') IS NOT NULL";
+    if source.query_one(sql, &[]).await?.get::<_, bool>(0) {
+        let config = Database::config(live.address()).map_err(|e| e.1)?;
+        let catalog = Catalog::open(config, files).await?;
+        sets.collect(source, &catalog).await?;
+    }
+    Ok(())
 }
 
 async fn source() -> Result<Database> {

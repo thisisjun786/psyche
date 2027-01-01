@@ -17,11 +17,12 @@ mod sessions;
 pub use sessions::Sessions;
 mod search;
 
-use crate::large_files::{LargeFiles, Sha256};
+use crate::large_files::{Bucket, LargeFiles, Sha256, catalog::Catalog};
 use crate::products::identifier;
 pub use ledger::{Checkpoint, Ledger, Review};
 use sha2::Digest;
 use std::{
+    collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
 };
@@ -36,6 +37,10 @@ const MEMORIES: &str = "psyche_seat.memories";
 /// Schedules, deliveries and approvals, then the sources that they came from.
 /// An installation has them only if a product keeps them in PostgreSQL.
 const BACKEND: [&str; 2] = ["psyche_backend.rows", "psyche_backend.links"];
+
+/// Who holds which large file. Every installation that keeps any has it in its
+/// plan without naming it.
+const FILES: &str = "psyche_files.objects";
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -62,6 +67,8 @@ pub enum Error {
     Io(#[from] io::Error),
     #[error(transparent)]
     File(#[from] crate::large_files::TakeError),
+    #[error(transparent)]
+    Catalog(#[from] crate::large_files::catalog::CatalogError),
     #[error(transparent)]
     Object(#[from] crate::large_files::LargeFilesError),
 }
@@ -231,6 +238,23 @@ impl Plan {
         Ok((tx, plan))
     }
 
+    /// Remove large files that nothing in the installation has named for a week.
+    /// The tables of this plan and of every registered product protect what
+    /// they point to.
+    pub async fn collect(&self, db: &mut Client, catalog: &Catalog) -> Result<usize> {
+        let (tx, mut plan) = self.snapshot(db, false).await?;
+        // The catalog looks at its own rows one by one.
+        plan.tables.retain(|table| table.name != FILES);
+        let mut held = HashSet::new();
+        for key in plan.objects(&tx).await?.keys() {
+            if let (Bucket::Files, sha256) = archive::object(key)? {
+                held.insert(sha256);
+            }
+        }
+        tx.commit().await?;
+        Ok(catalog.collect(&held).await?.len())
+    }
+
     /// A failed capture has no seal in the independent ledger and cannot be restored.
     pub async fn capture(
         &self,
@@ -301,7 +325,7 @@ impl Plan {
         // partially populated destination. Keep staging on its filesystem.
         let scratch = Scratch::beside(&dest, log.id())?;
         let staged = scratch.0.join("data");
-        self.restore_files(&tx, set, &staged).await?;
+        restored.restore_files(&tx, set, &staged).await?;
         self.restore_sessions(&tx, &manifest, &staged, &guard)
             .await?;
         crate::links::restore_dependencies(&tx).await?;
@@ -347,13 +371,13 @@ impl Plan {
         )?;
         let manifest = self.inspect(set, &guard.seals, true).await?;
         let trial = empty.transaction().await?;
-        self.restore_target(&trial, &manifest)
-            .await?
+        let restored = self.restore_target(&trial, &manifest).await?;
+        restored
             .load(&trial, set, &manifest, &guard, Some(&live))
             .await?;
         let trial_scratch = Scratch::new(set.parent().ok_or(Error::Occupied)?)?;
         let trial_files = trial_scratch.0.join("data");
-        self.restore_files(&trial, set, &trial_files).await?;
+        restored.restore_files(&trial, set, &trial_files).await?;
         self.restore_sessions(&trial, &manifest, &trial_files, &guard)
             .await?;
         crate::links::restore_dependencies(&trial).await?;

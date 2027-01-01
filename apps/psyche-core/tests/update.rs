@@ -334,8 +334,8 @@ async fn a_later_version_migrates_the_data_and_a_rollback_brings_both_back() {
     {
         let db = f.db("psyche").await;
         let branch = f.forge().checkout(&db, "lab", "main", None).await.unwrap();
-        assert_eq!(branch.read("keep").unwrap(), b"the original");
-        assert!(branch.read("secret").is_err());
+        assert_eq!(branch.read("keep").await.unwrap(), b"the original");
+        assert!(branch.read("secret").await.is_err());
         let bound = db
             .query_one("SELECT principal FROM psyche_product.access", &[])
             .await

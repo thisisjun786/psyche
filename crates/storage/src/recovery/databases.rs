@@ -262,6 +262,11 @@ impl Plan {
                 }
             }
         }
+        if postgres::has_files_table(tx).await?
+            && !self.tables.iter().any(|t| t.name == super::FILES)
+        {
+            names = format!("{names},{}", super::FILES);
+        }
         tx.batch_execute(&format!("TRUNCATE {names} RESTART IDENTITY"))
             .await?;
         // The projections repeat the words of the emptied records.

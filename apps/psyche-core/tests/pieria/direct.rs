@@ -125,6 +125,12 @@ async fn a_direct_question_asks_no_judge_and_carries_what_applies_in_order() {
     }
     // A kept promise is no longer owed.
     assert_eq!(rpc.wait("report")["promise"], "past");
+    // The report is shown before the room records that it arrived.
+    let end = Instant::now() + Duration::from_secs(20);
+    while rpc.ask(json!({"type":"contacts"}))["promised"] != 1 {
+        assert!(Instant::now() < end, "the report was never recorded");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let question = "Which centimetres?";
     rpc.say(question);
 

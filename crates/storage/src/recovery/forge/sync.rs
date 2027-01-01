@@ -26,6 +26,8 @@ pub enum SyncError {
     /// Someone's own operation. It is neither used nor ended.
     #[error("a merge, rebase or similar is under way: finish or abort it first")]
     UnderWay,
+    #[error("the work is already there, but no merge commit brought it in")]
+    NoMerge,
     #[error("changes on both sides touch {}", .0.join(", "))]
     Conflict(Vec<String>),
     #[error(transparent)]
@@ -264,7 +266,10 @@ impl Checkout {
         self.git(&["commit-tree", &tree, "-p", base, "-p", head, "-m", message])
     }
 
-    /// The commit that brought `head` into `base`, if `base` has it.
+    /// The merge that brought `head` into `base`, if `base` has it.
+    ///
+    /// # Errors
+    /// Fails if `base` has it without a merge, as no commit undoes that alone.
     pub(super) fn merge_of(&self, head: &str, base: &str) -> Result<Option<String>> {
         let out = self.run(&["merge-base", "--is-ancestor", head, base])?;
         match out.status.code() {
@@ -276,7 +281,14 @@ impl Checkout {
         let range = format!("{head}..{base}");
         let args = ["rev-list", "--first-parent", "--ancestry-path", &range];
         let path = self.git(&args)?;
-        Ok(Some(path.lines().last().unwrap_or(head).into()))
+        let Some(first) = path.lines().last() else {
+            return Err(SyncError::NoMerge);
+        };
+        // The branch itself stood on `head`, and this only came next.
+        if self.commit(&format!("{first}^1"))? == head {
+            return Err(SyncError::NoMerge);
+        }
+        Ok(Some(first.into()))
     }
 
     fn merged_tree(&self, base: &str, head: &str) -> Result<String> {

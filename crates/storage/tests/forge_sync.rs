@@ -411,6 +411,51 @@ async fn finished_work_is_merged_once_with_a_merge_commit() {
 }
 
 #[tokio::test]
+async fn work_that_arrived_without_a_merge_gets_no_receipt() {
+    let yard = Yard::new();
+    let ours = yard.clone_as("ours");
+    git(&ours, &["switch", "--quiet", "-c", "feat"]);
+    let head = commit(&ours, "tide.txt", "high\n");
+    git(
+        &ours,
+        &["push", "--quiet", "origin", "feat", "HEAD:refs/heads/main"],
+    );
+    let host = Branches {
+        checkout: open(&ours),
+        base: "main".into(),
+        runs: |_: &str| Vec::new(),
+    };
+    // Right after the fast-forward, and with a commit or a merge of others on top.
+    for step in 0..3 {
+        if step > 0 {
+            git(&ours, &["switch", "--quiet", "--detach", "origin/main"]);
+        }
+        if step == 1 {
+            commit(&ours, "other.txt", "other\n");
+        } else if step == 2 {
+            git(&ours, &["switch", "--quiet", "-c", "side"]);
+            commit(&ours, "side.txt", "side\n");
+            git(&ours, &["switch", "--quiet", "--detach", "origin/main"]);
+            git(&ours, &["merge", "--quiet", "--no-ff", "--no-edit", "side"]);
+        }
+        git(
+            &ours,
+            &["push", "--quiet", "origin", "HEAD:refs/heads/main"],
+        );
+        let before = git(&yard.origin(), &["rev-parse", "main"]);
+        let landed = land(&host, "feat", &head, &Required::Nothing).await;
+        match landed {
+            Err(NotLanded::Before(HostError::Refused(why))) => {
+                assert!(why.contains("no merge commit"), "{why}");
+            }
+            other => panic!("{step}: {other:?}"),
+        }
+        assert!(host.merge("feat", &head).await.is_err());
+        assert_eq!(git(&yard.origin(), &["rev-parse", "main"]), before);
+    }
+}
+
+#[tokio::test]
 async fn work_that_conflicts_or_is_refused_changes_nothing() {
     let yard = Yard::new();
     let (ours, theirs) = (yard.clone_as("ours"), yard.clone_as("theirs"));

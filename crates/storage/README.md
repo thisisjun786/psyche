@@ -116,7 +116,7 @@ that settles nothing. Look before pushing again.
 `landing::land` merges only if every required check passed on the exact
 commit named. A success on an earlier commit does not count, and a check that is
 still running is `Pending`, not failed. It always makes a merge commit, never a
-squash, and returns a receipt with the merged commit. Implement `Host` for
+squash, and returns a receipt with the merged commit. Work that reached the base without a merge gets none. Implement `Host` for
 another service. `GitHub` and the plain-Git `Branches` are included.
 
 ## What forgetting leaves behind

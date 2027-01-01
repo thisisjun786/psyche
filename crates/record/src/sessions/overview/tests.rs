@@ -3,6 +3,7 @@
 use super::*;
 use proptest::{collection::vec, option, prelude::*};
 use serde_json::json;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 fn owner() -> Owner {
     Owner::new("desk", "user", "agent").unwrap()

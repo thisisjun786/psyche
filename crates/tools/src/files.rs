@@ -1618,4 +1618,22 @@ mod tests {
         assert!(result.starts_with(&format!("{}\n{part}", notice())));
         assert!(result.ends_with('a'));
     }
+
+    /// No worker hands over a byte more than a request can carry.
+    #[test]
+    fn a_media_file_of_exactly_the_limit_is_whole_and_one_more_byte_is_refused() {
+        for (name, size) in [("fits", media::LIMIT), ("over", media::LIMIT + 1)] {
+            let path =
+                std::env::temp_dir().join(format!("psyche-{}-{name}.pdf", std::process::id()));
+            let mut file = File::create(&path).unwrap();
+            file.write_all(b"%PDF-1.7").unwrap();
+            file.set_len(size).unwrap();
+            let found = media_file(path.to_str().unwrap(), Reach::Any);
+            std::fs::remove_file(&path).unwrap();
+            match found {
+                Ok(bytes) => assert_eq!(bytes.unwrap().len() as u64, media::LIMIT, "{name}"),
+                Err(why) => assert!(size > media::LIMIT && why.contains("45 MiB"), "{why}"),
+            }
+        }
+    }
 }

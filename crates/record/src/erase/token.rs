@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use super::{BTreeSet, Deserialize, Digest, Serialize, Sha256, WITHDRAWN};
+use super::{Arc, BTreeMap, BTreeSet, Deserialize, Digest, Serialize, Sha256, WITHDRAWN};
+use std::cell::LazyCell;
 
 const LONG: usize = 256;
 const BASE: u64 = 1_000_003;
@@ -56,24 +57,31 @@ impl Token {
     }
 }
 
-/// Report every copy of each token. Tokens of one length share a pass over
-/// the text, and each candidate in that pass is hashed at most once.
+/// Report every copy of each token. Search for the words of a token as long
+/// as this sweep has them. A digest alone has to be compared at every place:
+/// tokens of one length share a pass over the text, and each candidate in that
+/// pass is hashed at most once.
 pub(super) fn collect<'a>(
     tokens: &'a BTreeSet<Token>,
+    words: &BTreeMap<Token, Arc<str>>,
     text: &str,
     hash: &mut impl FnMut(&str) -> [u8; 32],
     found: &mut impl FnMut(&'a Token, usize, usize),
 ) {
     // The set is sorted by length, then by digest.
-    let tokens: Vec<&Token> = tokens
+    let (known, tokens): (Vec<_>, Vec<_>) = tokens
         .iter()
         .skip_while(|t| t.0 == 0)
         .take_while(|t| t.0 <= text.len())
-        .collect();
-    if tokens.is_empty() {
-        return;
+        .partition(|t| words.contains_key(*t));
+    let edges = LazyCell::new(|| Edges::new(text));
+    for token in known {
+        overlapping(text, &words[token], |start, end| {
+            if edges.allow(start, end) {
+                found(token, start, end);
+            }
+        });
     }
-    let edges = Edges::new(text);
     for group in tokens.chunk_by(|a, b| a.0 == b.0) {
         same_length(group.to_vec(), text, &edges, hash, found);
     }

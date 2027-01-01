@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
+    cell::LazyCell,
     collections::{BTreeMap, BTreeSet},
     ops::Range,
     sync::{Arc, RwLock, RwLockReadGuard},
@@ -27,21 +28,30 @@ pub const WITHDRAWN: &str = psys_types::output::WITHDRAWN;
 /// Remove a result that repeats withdrawn lines. A slice of a line matches no
 /// comparison token, so nothing of the text can stay. Only the sources that
 /// are gone are kept, for the readers that check them.
-pub(crate) fn drop_quote(
-    (text, view, gaps, files): (
-        &mut String,
-        &mut Range<usize>,
-        &mut Vec<Range<usize>>,
-        &mut Vec<FileRef>,
-    ),
-    from: &mut Vec<SourceRef>,
-    gone: impl Fn(&SourceRef) -> bool,
-) {
-    *text = WITHDRAWN.into();
-    *view = 0..text.len();
-    gaps.clear();
-    files.clear();
-    from.retain(gone);
+pub(crate) fn drop_quote(event: &mut Entry, gone: impl Fn(&SourceRef) -> bool) {
+    if let Entry::ToolResult {
+        text,
+        view,
+        from,
+        gaps,
+        files,
+        ..
+    }
+    | Entry::LateTool {
+        text,
+        view,
+        from,
+        gaps,
+        files,
+        ..
+    } = event
+    {
+        *text = WITHDRAWN.into();
+        *view = 0..text.len();
+        gaps.clear();
+        files.clear();
+        from.retain(gone);
+    }
 }
 
 /// Mask each search whose result is wiped, and each without a result yet. The
@@ -78,10 +88,10 @@ pub(crate) struct Copies {
     /// in memory during a sweep. A stored digest of one could be guessed.
     #[serde(skip)]
     codes: BTreeSet<String>,
-    /// Tokens from text that this sweep removes. An earlier restatement does
-    /// not keep them.
+    /// The text that this sweep removes, by its token. An earlier restatement
+    /// does not keep such a token.
     #[serde(skip)]
-    fresh: BTreeSet<Token>,
+    fresh: BTreeMap<Token, Arc<str>>,
     /// Hashes of the files that go with withdrawn words. A saved tail that
     /// names one still holds the message.
     #[serde(skip)]
@@ -121,14 +131,11 @@ fn withdrawals(lines: &[Json]) -> usize {
 /// Where `text` repeats any of `originals` as whole words, as disjoint spans in
 /// order. A short message like "east" is not a copy inside "northeast".
 pub fn quotes<'a>(text: &str, originals: impl IntoIterator<Item = &'a str>) -> Vec<(usize, usize)> {
-    let mut edges = None;
+    let edges = LazyCell::new(|| token::Edges::new(text));
     let mut spans = Vec::new();
     for original in originals {
         token::overlapping(text, original, |start, end| {
-            if edges
-                .get_or_insert_with(|| token::Edges::new(text))
-                .allow(start, end)
-            {
+            if edges.allow(start, end) {
                 spans.push((start, end));
             }
         });
@@ -268,6 +275,7 @@ impl Copies {
         let mut stated = BTreeSet::new();
         token::collect(
             &self.tokens,
+            &self.fresh,
             text,
             &mut |input| Sha256::digest(input).into(),
             &mut |token, _, _| {
@@ -298,7 +306,7 @@ impl Copies {
     fn remember(&mut self, text: &str) {
         if !text.is_empty() && text != WITHDRAWN {
             let token = Token::new(text);
-            self.fresh.insert(token.clone());
+            self.fresh.insert(token.clone(), text.into());
             self.tokens.insert(token);
         }
     }
@@ -365,9 +373,13 @@ impl Copies {
         mut hash: impl FnMut(&str) -> [u8; 32],
     ) -> Vec<(usize, usize)> {
         let mut spans = Vec::new();
-        token::collect(&self.tokens, text, &mut hash, &mut |_, start, end| {
-            spans.push((start, end));
-        });
+        token::collect(
+            &self.tokens,
+            &self.fresh,
+            text,
+            &mut hash,
+            &mut |_, start, end| spans.push((start, end)),
+        );
         merge(spans)
     }
 
@@ -854,6 +866,8 @@ mod tests {
         for n in 0..40 {
             copies.remember(&format!("secret phrase {n:02}"));
         }
+        // Only what an earlier sweep removed has to be hashed.
+        copies.fresh.clear();
         let line = "test erase::case ... ok, secret phrase 07, secret phrase 40\n";
         let text = line.repeat(64);
         let mut hashed = 0;
@@ -870,6 +884,7 @@ mod tests {
         // One token alone costs the same as all forty.
         let mut one = Copies::default();
         one.remember("secret phrase 07");
+        one.fresh.clear();
         let mut alone = 0;
         assert_eq!(
             one.match_spans(&text, |candidate| {

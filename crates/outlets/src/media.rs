@@ -361,6 +361,7 @@ pub fn admit(messages: &mut [psys_types::ConversationItem], reads: Reads) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::{collection::vec, prelude::*};
     use psys_types::{ConversationItem, Role};
 
     fn file(name: &str, mime: &str, size: u64) -> FileRef {
@@ -497,5 +498,68 @@ mod tests {
         all.push(say(vec![pdf("next.pdf", 6)]));
         assert_eq!(admit(&mut all, reads), [(3, 0), (2, 1)]);
         assert_eq!(all[..3], before);
+    }
+
+    proptest! {
+        /// Against the plain rule: from the newest on, take files that the model
+        /// reads until one does not fit.
+        #[test]
+        fn a_request_never_exceeds_its_limit_and_a_later_message_moves_no_file(
+            sizes in vec((0..=LIMIT + 1, 0..5u8), 0..12),
+            split in 1..4usize,
+        ) {
+            let reads = Reads { image: 7 << 20, ..Reads::of(&["image/png", "application/pdf"]) };
+            let files: Vec<_> = sizes
+                .iter()
+                .map(|&(size, kind)| match kind {
+                    0 => file("a", "video/mp4", size),
+                    1 => file("a", "image/png", size),
+                    2 => file("a", "application/pdf", size),
+                    // Several of these fit, and some come to exactly the limit.
+                    3 => file("a", "application/pdf", LIMIT / 3),
+                    _ => file("a", "image/png", size % (8 << 20)),
+                })
+                .collect();
+            let media = |file: &FileRef| Block::Media { file: file.clone(), data: None };
+            let say = |files: &[FileRef]| ConversationItem {
+                role: Role::User,
+                blocks: files.iter().map(media).collect(),
+            };
+            let mut all: Vec<_> = files.chunks(split).map(say).collect();
+            let at = |(message, place): (usize, usize)| message * split + place;
+            let kept: Vec<_> = admit(&mut all, reads).into_iter().map(at).collect();
+
+            let readable = |file: &FileRef| {
+                file.mime != "video/mp4" && (file.mime != "image/png" || file.size <= reads.image)
+            };
+            let mut room = LIMIT;
+            let newest = files.iter().enumerate().rev().filter(|(_, file)| readable(file));
+            let plain: Vec<_> = newest
+                .map_while(|(at, file)| {
+                    room = room.checked_sub(file.size)?;
+                    Some(at)
+                })
+                .collect();
+            prop_assert_eq!(&kept, &plain);
+            for (at, block) in all.iter().flat_map(|message| &message.blocks).enumerate() {
+                prop_assert_eq!(matches!(block, Block::Media { .. }), kept.contains(&at));
+            }
+
+            // What the person may add is exactly what then stays beside it.
+            if let Some((new, held)) = files.split_last() {
+                let size: u64 = files[..held.len()]
+                    .iter()
+                    .enumerate()
+                    .filter(|(at, _)| kept.contains(at))
+                    .map(|(_, file)| file.size)
+                    .sum();
+                let fits = reads.check("m", std::slice::from_ref(new), size).is_ok();
+                prop_assert_eq!(fits, kept.contains(&held.len()));
+            }
+            // A second pass over the same request changes nothing.
+            let before = all.clone();
+            prop_assert_eq!(admit(&mut all, reads).len(), kept.len());
+            prop_assert_eq!(all, before);
+        }
     }
 }

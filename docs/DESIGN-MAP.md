@@ -3,13 +3,13 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 77 items — 대담 필요 0 · 겉핥기 0 · 구현 중 20 · 구현 전 4 · 검증됨 53
+- **Totals:** 77 items — 대담 필요 0 · 겉핥기 0 · 구현 중 17 · 구현 전 4 · 검증됨 56
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 0 | 8 | 2 | 23 | 33 |
+| P0 | 0 | 5 | 2 | 26 | 33 |
 | P1 | 0 | 10 | 1 | 30 | 41 |
 | P2 | 0 | 2 | 1 | 0 | 3 |
 
@@ -17,7 +17,7 @@
 
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
-| 0.0.1 · First release | 53 / 72 | 19 | 프시케가 단독으로 실행되는 첫 버전 |
+| 0.0.1 · First release | 56 / 72 | 16 | 프시케가 단독으로 실행되는 첫 버전 |
 | 0.0.2 · Second release | 0 / 1 | 1 | 여러 서버의 자동 배치와 원격 승인 전달을 잇는 버전 |
 | 0.1.0 · Next | 0 / 1 | 1 | 0.0.1 다음에 나오는 버전 |
 | Later | 0 / 3 | 3 | 하고 싶지만 아직 버전을 정하지 않은 일 |
@@ -44,7 +44,7 @@
 | `core-slot/hub-model-relay-integration` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 허브와 모델 중계를 하나로 잇기 | 빌드 서버를 한 번 초대하면 일을 받고 내 계정의 모델도 쓴다. 제거하면 둘 다 바로 끊긴다. |
 | `core-slot/shared-backend-primitives` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공용 시계·메신저 계약·원격 승인 전달 | 아침 보고를 정해진 시각에 깨우고 메신저로 한 번만 보낸다. 다른 서버의 에이전트가 승인을 물으면 사람의 화면까지 전하고 답을 돌려준다. |
 | `core-slot/fleet-auto-placement-and-approval` | P0 | 대담 완료 | `planned` | 0.0.2 · Second release | 워커 자동 배치와 원격 승인 전달 연결 | 그래픽카드가 필요한 일을 맡기면 알맞은 서버가 저절로 받고, 그 서버가 물은 승인은 내 화면에 떠서 답하면 이어진다. |
-| `core-slot/core-contract-five-parts` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 코어 계약 다섯 항목과 공용 부품 경계 | 코딩 도구를 만드는 사람이 규칙과 선호만 켜고 도메인 구역 하나를 등록한다. 동반자 앱은 기분과 마을까지 켠다. 엔진 코드는 둘 다 같다. |
+| `core-slot/core-contract-five-parts` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 코어 계약 다섯 항목과 공용 부품 경계 | 코딩 도구를 만드는 사람이 규칙과 선호만 켜고 도메인 구역 하나를 등록한다. 동반자 앱은 기분과 마을까지 켠다. 엔진 코드는 둘 다 같다. |
 
 ### 프시케 코어 (Psyche Core) — `module`
 
@@ -93,7 +93,7 @@
 | `pieria/behavior-adaptation` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 정정 학습 · 적용 범위와 담당 인격·실행 워커 분리 | 정산표 양식을 한 번 고치면 그 표만 바뀐다. 다른 정산에서도 같은 수정이 반복되면 승인을 받아 다음 정산에 적용한다. 워커에게는 사적인 대화를 넘기지 않는다. |
 | `pieria/public-persona-benchmark` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공개 대화·페르소나·먼저 말 걸기 벤치로 라케시스 평가 | 사용자가 몇 턴 전에 에이전트를 바로잡았다. 라케시스를 켜면 페르소나를 유지하고 정정을 따르며, 도움이 될 때만 먼저 말한다. |
 | `pieria/irreplaceable-role` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 라케시스만의 대체 불가능한 역할 재정의 | 같은 정정을 몇 번 받으면 승인된 습관으로 익히고, 약속이나 마감이 있을 때만 먼저 말을 건다. 확신이 없으면 조용히 있는다. |
-| `pieria/persona-affect-and-voice` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 인격·기분·친밀도와 단일 표현 창구 | 다툰 다음 날에는 말투가 조금 서먹하지만 맡긴 보고서는 같은 품질로 제때 온다. 대화에서도 작업실에서도 일상에서도 같은 한 사람이다. |
+| `pieria/persona-affect-and-voice` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 인격·기분·친밀도와 단일 표현 창구 | 다툰 다음 날에는 말투가 조금 서먹하지만 맡긴 보고서는 같은 품질로 제때 온다. 대화에서도 작업실에서도 일상에서도 같은 한 사람이다. |
 | `pieria/domain-alert-queue` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | 도메인 알림 큐 · 라케시스의 자율 판단 | 작업실에서 중요한 변화를 찾으면 바로 알릴지, 쉬는 시간에 말할지, 묶어 둘지 라케시스가 정한다. "아침에 한 번만"이라고 하면 그 리듬을 익힌다. |
 
 ### 아트로포스 (Atropos (Moirai · Cognition)) — `module`
@@ -139,7 +139,7 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | `mnemosyne/pg-single-backup` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 단일 Postgres 보관 · 동시점 복원 · 철회 부활 금지 | DB·벡터·대용량 파일을 한 시점으로 백업·복원하되, 이미 철회된 내용이 옛 백업을 덮어씌우며 다시 살아나지 않게 막는다. |
 | `mnemosyne/product-db-schema-extension` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 제품이 소유하는 PostgreSQL 스키마 | LINA가 자기 저장소에서 채널 테이블을 추가한다. 이전 백업을 복원해도 철회한 메시지는 계속 숨겨진다. |
 | `mnemosyne/local-git-forge` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 로컬 Git Forge와 특정 시점 복원 | 두 에이전트가 오프라인에서 각자의 워크트리로 변경을 검토한다. 장애가 나면 므네모시네가 데이터베이스, Git, 대용량 파일을 같은 시점으로 복원한다. |
-| `mnemosyne/three-engine-projections` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 정본 원장 하나와 세 엔진의 재구축 스키마 | 백업을 복원하면 기억, 승인한 규칙, 기분, 마을이 같은 시점으로 돌아온다. 이미 보낸 약속 보고는 다시 보내지 않는다. |
+| `mnemosyne/three-engine-projections` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 정본 원장 하나와 세 엔진의 재구축 스키마 | 백업을 복원하면 기억, 승인한 규칙, 기분, 마을이 같은 시점으로 돌아온다. 이미 보낸 약속 보고는 다시 보내지 않는다. |
 
 ### 라르낙스 (Larnax (Gaia · Method)) — `module`
 

@@ -10,7 +10,7 @@ use crate::{
 };
 use psys_outlets::store::Purge;
 use psys_types::SourceRef;
-use std::{collections::HashSet, fs, sync::Weak};
+use std::{collections::HashSet, fs, sync::Weak, thread};
 
 #[derive(Debug)]
 pub(super) struct Eraser(pub(super) Weak<Mutex<Journal>>);
@@ -63,7 +63,7 @@ impl FileStore {
     }
 }
 
-fn lock(file: &File) -> Result<(), StoreError> {
+pub(super) fn lock(file: &File) -> Result<(), StoreError> {
     file.try_lock().map_err(|error| match error {
         fs::TryLockError::WouldBlock => StoreError::Taken,
         fs::TryLockError::Error(e) => unsure(e),
@@ -102,14 +102,41 @@ fn check_regular(path: &Path) -> Result<(), StoreError> {
 
 fn read(path: &Path, key: &SessionKey) -> Result<Snapshot, StoreError> {
     check_regular(path)?;
-    let file = File::open(path).map_err(unsure)?;
-    let len = file.metadata().map_err(unsure)?.len();
     let mut batches = Vec::new();
-    let (lines, torn) = scan(file.take(len), key, None, Some(&mut batches))?;
+    let (lines, torn) = read_only(path, key, Some(&mut batches))?;
     if torn {
         return Err(unsure("A torn journal needs recovery before erasure."));
     }
     Snapshot::new(key.clone(), lines, batches)
+}
+
+/// Work on many journals at once, since a person waits for all of them. The
+/// results come in any order. Without more threads the caller does it all.
+fn together<T: Send, R: Send>(
+    journals: Vec<T>,
+    work: impl Fn(T) -> Result<R, StoreError> + Sync,
+) -> Result<Vec<R>, StoreError> {
+    let threads = thread::available_parallelism().map_or(1, usize::from);
+    let threads = threads.min(journals.len());
+    let queue = Mutex::new(journals.into_iter());
+    let next = || queue.lock().expect("no panic while it is held").next();
+    let worker = || {
+        std::iter::from_fn(next)
+            .map(&work)
+            .collect::<Result<Vec<_>, _>>()
+    };
+    thread::scope(|scope| {
+        let spawn = |_| thread::Builder::new().spawn_scoped(scope, worker).ok();
+        let helpers: Vec<_> = (1..threads).filter_map(spawn).collect();
+        let own = worker();
+        let others = helpers.into_iter().map(|helper| {
+            let done = helper.join();
+            done.unwrap_or_else(|_| Err(unsure("A journal reader panicked.")))
+        });
+        let parts: Vec<_> = std::iter::once(own).chain(others).collect();
+        let parts: Result<Vec<_>, _> = parts.into_iter().collect();
+        Ok(parts?.into_iter().flatten().collect())
+    })
 }
 
 impl Journal {
@@ -140,31 +167,35 @@ impl Journal {
             .map(|db| db.publication_lock(key))
             .transpose()?;
         if let Some(db) = &self.directory {
-            for other in db.keys(&key.owner)? {
-                if other == *key {
-                    continue;
-                }
+            let mut others = db.keys(&key.owner)?;
+            others.retain(|other| other != key);
+            siblings = together(others, |other| {
                 let path = db.path(&other);
-                let mut snapshot = read(&path, &other)?;
-                snapshot.collect(&fallen, &mut copies, &mut codes)?;
-                siblings.push((path, snapshot));
-            }
+                read(&path, &other).map(|snapshot| (path, snapshot))
+            })?;
+        }
+        for (_, snapshot) in &mut siblings {
+            snapshot.collect(&fallen, &mut copies, &mut codes)?;
         }
         let journals: Vec<&Snapshot> = std::iter::once(&main)
             .chain(siblings.iter().map(|(_, snapshot)| snapshot))
             .collect();
         let mut scopes = scope(&journals, &copies, &codes);
-        let siblings = siblings.into_iter().zip(scopes.split_off(1));
+        let siblings = siblings.into_iter().zip(scopes.split_off(1)).collect();
         let copies = &scopes[0];
         Self::check_tails(&self.path, copies)?;
+        let siblings = together(siblings, |((path, mut snapshot), copies)| {
+            let before = snapshot.lines.clone();
+            let rewritten = snapshot.rewrite(&copies, false)?;
+            let files = named(&snapshot.lines)?;
+            Ok((path, snapshot, copies, before, rewritten, files))
+        })?;
         // Do not take over a live sibling or run normal tail repair on its
         // behalf. Recheck the exact snapshot after acquiring its writer lock.
         let mut pending = Vec::new();
-        for ((path, mut snapshot), copies) in siblings {
-            let before = snapshot.lines.clone();
-            let rewritten = snapshot.rewrite(&copies, false)?;
+        for (path, snapshot, copies, before, rewritten, files) in siblings {
             if let Some(sweep) = &sweep {
-                live.extend(named(&snapshot.lines)?);
+                live.extend(files);
                 sweep.spare_tails(&path, &mut live)?;
             }
             if !rewritten {
@@ -222,7 +253,7 @@ impl Journal {
         self.check_path()?;
         check_regular(&self.path)?;
         let temp = Temporary::path(&self.path);
-        let mut options = File::options();
+        let mut options = private();
         options.create_new(true).read(true).append(true);
         #[cfg(unix)]
         {

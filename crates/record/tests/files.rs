@@ -2,6 +2,9 @@
 //! Originals of attached files stay beside the journals and go with the last
 //! message that names them.
 #![cfg(unix)]
+#[path = "support/originals.rs"]
+mod originals;
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 use psys_outlets::{media::Attachment, store::StoreError};
 use psys_permission::{Gate, Rules};
@@ -346,6 +349,18 @@ async fn returned(
     from: Vec<SourceRef>,
 ) -> SourceRef {
     let (files, hold) = session.files().unwrap().put(vec![file]).await.unwrap();
+    let source = result_of(session, tool, files, from, "[a file]").await;
+    hold.commit();
+    source
+}
+
+async fn result_of(
+    session: &mut Session<FileStore>,
+    tool: &str,
+    files: Vec<FileRef>,
+    from: Vec<SourceRef>,
+    text: &str,
+) -> SourceRef {
     let id = format!("call-{}", session.read().len());
     let call = Block::Call {
         id: id.clone(),
@@ -365,7 +380,7 @@ async fn returned(
     session.record(answer).await.unwrap();
     let result = Entry::ToolResult {
         id,
-        text: "[a file]".into(),
+        text: text.into(),
         how: How::Done,
         view: 0..usize::MAX,
         from,
@@ -373,7 +388,6 @@ async fn returned(
         files,
     };
     let item = session.record(result).await.unwrap();
-    hold.commit();
     session.line_source(&item, 0)
 }
 

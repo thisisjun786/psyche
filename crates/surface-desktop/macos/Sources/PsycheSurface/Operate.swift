@@ -370,7 +370,7 @@ extension Desktop {
             }
         }
         let before = try (contents(field), field.range("AXSelectedTextRange"))
-        try await typeKeys(text, pid, input)
+        try await typeKeys(text, pid, in: into, input)
         // A password shows nothing but where its cursor is.
         guard into != nil, !text.isEmpty, before.0 != Contents() || before.1 != nil else { return }
         _ = try await Self.settles { () throws(Fail) in
@@ -427,9 +427,19 @@ extension Desktop {
         throw Fail.refused("the field does not take the cursor")
     }
 
-    private func typeKeys(_ text: String, _ pid: pid_t?, _ input: Input) async throws {
+    /// With a named field, nothing of the text ever lands in another one.
+    private func typeKeys(_ text: String, _ pid: pid_t?, in field: Node? = nil, _ input: Input) async throws {
+        var moved = false
         for piece in Keys.pieces(text) {
+            // Tab and Enter can move the cursor on or send the form.
+            if moved, let field {
+                try await arrive()
+                guard (try? field.truth("AXFocused")) == true else {
+                    throw Fail.unknown("the cursor left the field before the end of the text")
+                }
+            }
             let named = ["\n": "Enter", "\t": "Tab"][piece]
+            moved = named != nil
             let stroke =
                 if let named { await Keys.stroke(named, with: []) } else {
                     Keys.Stroke(code: 0, flags: [], text: piece)

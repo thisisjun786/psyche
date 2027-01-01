@@ -176,6 +176,12 @@ async fn pointer_and_keys(mac: &Mac) {
         .await
         .unwrap();
     shows(&screen, "Sent , Small").await;
+
+    // A field that takes only keys. Tab leaves it, and the rest of the text goes nowhere else.
+    let secret = find(&first, "textbox", "Password");
+    let left = screen.act(&lease, &enter(secret, "one\tstray")).await;
+    assert!(left.unwrap_err().may_have_acted());
+    assert!(!look(&screen).await.text.contains("stray"));
 }
 
 /// Two windows of one app. What is meant for one never lands in the other.

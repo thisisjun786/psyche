@@ -74,6 +74,11 @@ struct Metered<D> {
     budget: Arc<Budget>,
 }
 
+/// The name of a hand-in in the ledger.
+fn send(ticket: &Ticket) -> String {
+    base16ct::lower::encode_string(&Sha256::digest(ticket.0.as_bytes()))
+}
+
 impl<D: Delayed> Delayed for Metered<D> {
     fn submit<'a>(
         &'a self,
@@ -115,8 +120,7 @@ impl<D: Delayed> Delayed for Metered<D> {
             if let Ok(Progress::Done { usage, .. } | Progress::Failed { usage, .. }) = &seen {
                 // What it cost is known only now. It was admitted when it was handed in.
                 let charge = Charge::measured(usage, None, None);
-                let send = base16ct::lower::encode_string(&Sha256::digest(ticket.0.as_bytes()));
-                self.budget.settle_late(Task::World, send, charge);
+                self.budget.settle_late(Task::World, send(ticket), charge);
             }
             seen
         })
@@ -135,7 +139,18 @@ impl<D: Delayed> Delayed for Metered<D> {
         ticket: &'a Ticket,
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<(), DelayedError>> {
-        self.provider.forget(ticket, cancel)
+        Box::pin(async move {
+            // The price goes with the work. Nobody asked for it yet if the original was withdrawn
+            // first, and the answer stays unread here.
+            if !self.budget.is_settled(&send(ticket)) {
+                // A price that cannot be had never keeps a withdrawn document there.
+                let seen = self.look(ticket, cancel).await;
+                if let Err(stop @ (DelayedError::Later { .. } | DelayedError::Cancelled)) = seen {
+                    return Err(stop);
+                }
+            }
+            self.provider.forget(ticket, cancel).await
+        })
     }
 }
 
@@ -241,6 +256,21 @@ mod tests {
             1,
             "nothing was sent"
         );
+    }
+
+    #[test]
+    fn work_that_is_forgotten_before_anyone_read_it_is_charged_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let metered = Metered {
+            provider: Provider::default(),
+            budget: budget(dir.path(), 1_000),
+        };
+        let cancel = Cancel::default();
+        let ticket = block(metered.submit(&DelayedWork::default(), &cancel)).unwrap();
+        block(metered.forget(&ticket, &cancel)).unwrap();
+        block(metered.forget(&ticket, &cancel)).unwrap();
+        let spent = metered.budget.totals(Task::World);
+        assert_eq!((spent.tokens, spent.calls), (120, 1));
     }
 
     #[test]

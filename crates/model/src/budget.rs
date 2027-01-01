@@ -402,6 +402,11 @@ impl Budget {
         }
     }
 
+    /// Whether [`Self::settle_late`] knows the price of this send.
+    pub fn is_settled(&self, send: &str) -> bool {
+        self.ledger.lock().unwrap().settled.contains(send)
+    }
+
     /// Bind the judgment route before starting workers. Reserve half of each
     /// window's calls, tokens and optional cost for judgments (rounding up).
     /// Without a route, ordinary workers retain the full session allowance.

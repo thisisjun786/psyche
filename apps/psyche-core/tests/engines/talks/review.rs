@@ -140,7 +140,9 @@ async fn an_interrupted_run_still_requires_cradle_in_a_fork() {
     }
 }
 
-async fn before_arrival(root: &Path) -> psys_record::Session<psys_record::FileStore> {
+async fn before_arrival(
+    root: &Path,
+) -> psys_session_journal::Session<psys_session_journal::FileStore> {
     let db = Sessions::at(root.join("sessions"));
     let source = key("source");
     let first = Gateway::new(vec![answer()]);
@@ -156,7 +158,7 @@ async fn before_arrival(root: &Path) -> psys_record::Session<psys_record::FileSt
         }
     }
     let file = db.resume(&source).unwrap();
-    let mut session = psys_record::Session::open(
+    let mut session = psys_session_journal::Session::open(
         source.clone(),
         psys_types::RunId(2),
         &psys_permission::Gate::new(Box::new(Deny)),

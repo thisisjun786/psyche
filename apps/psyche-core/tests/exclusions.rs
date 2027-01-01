@@ -2,7 +2,7 @@
 mod support;
 
 use psys_outlets::commit::RecordReader;
-use psys_record::Sessions;
+use psys_session_journal::Sessions;
 use psys_types::{Entry, Owner, SessionKey};
 use serde_json::{Value, json};
 use std::{path::Path, process::Output};

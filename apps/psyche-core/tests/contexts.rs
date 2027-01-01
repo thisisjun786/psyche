@@ -6,7 +6,7 @@ mod rpc;
 mod support;
 
 use psys_kit::contexts::{Switch, switches};
-use psys_record::Sessions;
+use psys_session_journal::Sessions;
 use psys_types::{Format, Owner};
 use rpc::{Rpc, reply};
 use serde_json::{Value, json};

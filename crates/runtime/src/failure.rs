@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Required parts of one live run, including its child sessions.
-use psys_record::arrival::{REQUIRES, required_engine};
+use psys_session_journal::arrival::{REQUIRES, required_engine};
 use psys_types::At;
 use std::borrow::Cow;
 use tokio::sync::watch;

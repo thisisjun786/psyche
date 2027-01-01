@@ -2,8 +2,8 @@
 use super::*;
 use psys_outlets::commit::RecordReader;
 use psys_outlets::store::StoreError;
-use psys_record::{FileStore, Session};
 use psys_runtime::{Error, EventKind, How, Icarus, Parts};
+use psys_session_journal::{FileStore, Session};
 use psys_types::{ChildGrant, Delivery, Entry, Format, Lane, Limits, Opening, RunId};
 use tokio::{sync::Notify, time::timeout};
 

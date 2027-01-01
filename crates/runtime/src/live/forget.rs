@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{driver::Driver, *};
 use crate::drive::seat::FileSeat;
-use psys_record::Session;
+use psys_session_journal::Session;
 use psys_types::{Block, Cancel, Entry, SourceRef, Unsure};
 
 mod waiting;
@@ -130,14 +130,14 @@ impl Driver {
         for item in self.session.items()? {
             match &item.event {
                 Entry::ToolResult { text, .. } | Entry::LateTool { text, .. }
-                    if text == psys_record::WITHDRAWN =>
+                    if text == psys_session_journal::WITHDRAWN =>
                 {
                     quoted.insert(item.seq);
                 }
                 Entry::Answer { answer, .. } => {
                     for block in &answer.blocks {
                         if let Block::Call { id, args, .. } = block
-                            && args.0 == psys_record::MASKED_ARGUMENTS
+                            && args.0 == psys_session_journal::MASKED_ARGUMENTS
                         {
                             searched.insert((item.seq, id.as_str()));
                         }
@@ -158,7 +158,7 @@ impl Driver {
                 EventKind::ToolOutput { text, .. }
                     if event.seq.is_some_and(|seq| quoted.contains(&seq)) =>
                 {
-                    *text = psys_record::WITHDRAWN.into();
+                    *text = psys_session_journal::WITHDRAWN.into();
                 }
                 EventKind::ToolStarted {
                     call_id,
@@ -167,7 +167,7 @@ impl Driver {
                 } if call.tool == psys_types::output::LOOK_BACK
                     && searched.contains(&(*proposed, call_id.as_str())) =>
                 {
-                    call.args = psys_record::MASKED_ARGUMENTS.into();
+                    call.args = psys_session_journal::MASKED_ARGUMENTS.into();
                 }
                 EventKind::ToolOutput { text, .. }
                 | EventKind::Progress { text }

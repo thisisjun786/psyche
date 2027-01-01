@@ -5,7 +5,7 @@ use psys_cognition::mind::claim::{Quote, Ref};
 use psys_outlets::BoxFuture;
 use psys_outlets::commit::RecordReader;
 use psys_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError};
-use psys_record::Sessions;
+use psys_session_journal::Sessions;
 use psys_types::{Note, SessionKey};
 use std::sync::Arc;
 

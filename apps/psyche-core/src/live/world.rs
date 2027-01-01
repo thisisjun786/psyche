@@ -20,7 +20,7 @@ use psys_outlets::{
     commit::{Proposal, Step},
     run::{Asked, Private, Todo, Worker, WorkerError},
 };
-use psys_record::Sessions;
+use psys_session_journal::Sessions;
 use psys_types::{At, CallKind, Cancel, Owner};
 use psys_world::life::{
     Guest, Living, Said,

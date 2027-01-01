@@ -4,7 +4,7 @@
 use super::dispatch::{Dispatcher, Failure, Notes, Report};
 use super::history::{Gone, known, survives};
 use psys_outlets::{Cancel, Json, outlets::*, store::StoreError};
-use psys_record::{Session, Store};
+use psys_session_journal::{Session, Store};
 use psys_types::{Call, Entry, Item, Kind, MessageId, Opening as Settings, SessionKey, Shortened};
 use std::collections::HashSet;
 
@@ -671,7 +671,7 @@ mod selection_tests {
     use psys_outlets::{BoxFuture, model::Request};
     use psys_outlets::{replay::replay, wire::wire};
     use psys_permission::{Gate, Rules};
-    use psys_record::FileStore;
+    use psys_session_journal::FileStore;
     use psys_types::{
         Block, ChildGrant, Delivery, Format, Lane, Limits, Message, Owner, Reset, RunId,
     };

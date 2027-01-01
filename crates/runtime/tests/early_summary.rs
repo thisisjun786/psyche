@@ -9,7 +9,6 @@ use psys_outlets::{
     store::StoreError,
 };
 use psys_permission::{Gate, Rules};
-use psys_record::{FileStore, Session};
 use psys_runtime::{
     EventKind, Events, How, Icarus, Live, Parts, SummaryModel,
     compact::{
@@ -18,6 +17,7 @@ use psys_runtime::{
     },
     drive::seat::FileSeat,
 };
+use psys_session_journal::{FileStore, Session};
 use psys_types::*;
 use std::{
     collections::{HashMap, VecDeque},

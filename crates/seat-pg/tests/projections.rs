@@ -2,6 +2,7 @@
 //! The views of Lachesis and Clotho in PostgreSQL, against the ones in memory.
 mod common;
 use common::{client, config, name};
+use psys_ledger_pg::{LedgerReceipts, PgProjection, PostgresSeat, backend::PgStore};
 use psys_outlets::{
     At, BoxFuture,
     canon::{Contact, Event, Feeling, Reality, Rule, RuleScope, SpaceOpened, Withdrawal},
@@ -16,7 +17,6 @@ use psys_outlets::{
     seat_test::{self, Bench as _},
     stream::{EngineId, Scope},
 };
-use psys_seat_pg::{LedgerReceipts, PgProjection, PostgresSeat, backend::PgStore};
 use psys_storage::{
     large_files::LargeFiles,
     recovery::{Error, Ledger, Plan},

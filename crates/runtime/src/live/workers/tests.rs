@@ -6,7 +6,7 @@ use psys_outlets::{
     store::{Opened, Writer},
 };
 use psys_permission::{Decision, Gate, Rules};
-use psys_record::tools::{Gone, Pending, Release, Running, Survivors};
+use psys_session_journal::tools::{Gone, Pending, Release, Running, Survivors};
 use psys_types::{Call, Kind, Owner};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Results that repeat lines of the journal, such as those of `look_back`.
 use super::*;
-use psys_record::{MASKED_ARGUMENTS, WITHDRAWN};
+use psys_session_journal::{MASKED_ARGUMENTS, WITHDRAWN};
 use psys_types::output::LOOK_BACK;
 
 fn asks(id: &str, tool: &str, args: &str) -> Entry {

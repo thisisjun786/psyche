@@ -904,7 +904,7 @@ async fn a_saved_answer_waits_only_for_engines_that_report() {
 
 #[tokio::test]
 async fn a_fork_of_an_unfinished_run_keeps_its_required_engines() {
-    use psys_record::Sessions;
+    use psys_session_journal::Sessions;
     let dir = tempfile::tempdir().unwrap();
     let sessions = Sessions::at(dir.path());
     drop(sessions.create(&key()).unwrap());
@@ -993,7 +993,7 @@ async fn words_record_which_world_they_depend_on() {
             .unwrap();
         live.say("go", Delivery::Immediate).await.unwrap();
         let _ = live.close().await;
-        let session = psys_record::Session::open(
+        let session = psys_session_journal::Session::open(
             key(),
             RunId(1),
             &Gate::new(Box::new(Policy { ask: false })),

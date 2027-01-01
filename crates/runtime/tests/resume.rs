@@ -9,8 +9,8 @@ use psys_outlets::{
     store::StoreError,
 };
 use psys_permission::{Gate, Rules};
-use psys_record::Sessions;
 use psys_runtime::{EventKind, How as Open, Icarus, Live, Parts, Worker};
+use psys_session_journal::Sessions;
 use psys_types::*;
 use serde_json::{Value, json};
 use std::{

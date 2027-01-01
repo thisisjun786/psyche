@@ -22,11 +22,11 @@ use psys_outlets::{
     store::StoreError,
 };
 use psys_permission::{Gate, Rules};
-use psys_record::FileStore;
 use psys_runtime::{
     Error, Event, EventKind, Events, How, Icarus, Live, Parts, Status, Stopped,
     drive::seat::FileSeat,
 };
+use psys_session_journal::FileStore;
 use psys_types::*;
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
@@ -650,7 +650,7 @@ async fn reopen_retry_waits_only_the_remaining_time() {
     for stored in [Some(7000), None] {
         let dir = tempfile::tempdir().unwrap();
         let gate = Gate::new(Box::new(Deny));
-        let mut session = psys_record::Session::open(
+        let mut session = psys_session_journal::Session::open(
             key(),
             RunId(1),
             &gate,
@@ -767,9 +767,14 @@ async fn provider_backoff_survives_a_cut_at_the_failed_reply() {
     assert!(prefix.contains(r#"\"event\":\"failed\""#));
     std::fs::write(&path, &prefix).unwrap();
     let gate = Gate::new(Box::new(Deny));
-    let saved = psys_record::Session::open(key(), RunId(1), &gate, FileStore::open(&path).unwrap())
-        .await
-        .unwrap();
+    let saved = psys_session_journal::Session::open(
+        key(),
+        RunId(1),
+        &gate,
+        FileStore::open(&path).unwrap(),
+    )
+    .await
+    .unwrap();
     let at = saved.items().unwrap().last().unwrap().at.0;
     drop(saved);
     let remaining = || {
@@ -1218,7 +1223,7 @@ async fn open_with_past_line(
     seat: Arc<FileSeat>,
 ) -> (Live, Events, psys_outlets::past::Stretch, SourceRef) {
     use psys_outlets::past::{Past, What};
-    use psys_record::Sessions;
+    use psys_session_journal::Sessions;
     let db = Sessions::at(dir.path().join("sessions"));
     let store = db.clone();
     let mut parts = Parts::new(model, Gate::new(Box::new(Deny)), move |k| {
@@ -1260,7 +1265,7 @@ async fn forget_original_past_line_changes_the_stretch_and_fences_learning() {
         commit::{Claimed, Commit},
         past::Past,
     };
-    use psys_record::Sessions;
+    use psys_session_journal::Sessions;
     let dir = tempfile::tempdir().unwrap();
     let seat = Arc::new(FileSeat::open(dir.path().join("seat")).unwrap());
     seat.start("reader").await.unwrap();
@@ -1473,7 +1478,7 @@ async fn compaction_preserves_original_outcomes_and_sourced_notes_without_plugs(
     let dir = tempfile::tempdir().unwrap();
     let gate = Gate::new(Box::new(Deny));
     let reopen = || {
-        psys_record::Session::open(
+        psys_session_journal::Session::open(
             key(),
             RunId(1),
             &gate,

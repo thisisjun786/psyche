@@ -81,9 +81,10 @@ async fn queued_stop_discards_heard_output_before_placement_and_model_launch() {
     live.close().await.unwrap();
 
     let store = FileStore::open(dir.path().join(key().name)).unwrap();
-    let saved = psys_record::Session::open(key(), RunId(2), &Gate::new(Box::new(Deny)), store)
-        .await
-        .unwrap();
+    let saved =
+        psys_session_journal::Session::open(key(), RunId(2), &Gate::new(Box::new(Deny)), store)
+            .await
+            .unwrap();
     let items = saved.items().unwrap();
     assert!(!items.iter().any(|i| i.run == RunId(1)
         && matches!(
@@ -170,9 +171,10 @@ async fn stop_during_model_result_validation_keeps_only_the_receipt() {
     assert_eq!(stopped, Ok(Stopped::Stopped));
     live.close().await.unwrap();
     let store = FileStore::open(dir.path().join(key().name)).unwrap();
-    let saved = psys_record::Session::open(key(), RunId(1), &Gate::new(Box::new(Deny)), store)
-        .await
-        .unwrap();
+    let saved =
+        psys_session_journal::Session::open(key(), RunId(1), &Gate::new(Box::new(Deny)), store)
+            .await
+            .unwrap();
     let items = saved.items().unwrap();
     assert!(items.iter().any(|i| matches!(&i.event,
         Entry::Ended { why, answer: None } if why == "Stopped")));

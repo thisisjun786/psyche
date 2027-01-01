@@ -71,13 +71,13 @@ The `projections` feature holds what the engines rebuild from the ledger.
   person's contacts, one relation or one space. Agent IDs that start with `@`
   are reserved for them.
 - [`projection`](src/projection.rs) turns records into rows. The file seat keeps
-  them with `MemoryProjection`, PostgreSQL with `psys_seat_pg::PgProjection`,
+  them with `MemoryProjection`, PostgreSQL with `psys_ledger_pg::PgProjection`,
   and one reducer serves both. [`canon::older`](src/canon/older.rs) reads the records of earlier
   versions into the same rows, so nothing stored has to be rewritten.
 - [`conduct`](src/conduct.rs) reads the rows of Lachesis as `Rules` for judging
   work and `Voice` for speaking.
 - [`delivery`](src/delivery.rs) hands over what is due, once. `Receipts` is
-  the log of what went out, such as `psys_seat_pg::LedgerReceipts`. The clock and
+  the log of what went out, such as `psys_ledger_pg::LedgerReceipts`. The clock and
   the messengers of [`psys-backend`](../backend/README.md) find what is due and can
   carry it. Muting is the business of a device or messenger.
 - [`projection_test`](src/projection_test.rs) checks a seat and a store against

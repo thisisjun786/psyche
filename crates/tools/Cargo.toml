@@ -20,7 +20,7 @@ path = "src/main.rs"
 psys-contract.workspace = true
 psys-types.workspace = true
 psys-outlets = { workspace = true, features = ["signatures"] }
-psys-record.workspace = true
+psys-session-journal.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 libc = "0.2.192"
 regex = "1.13.2"

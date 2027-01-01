@@ -304,11 +304,11 @@ async fn withdraw_quoted(reply: Answer, lines: &[String], lost: &str) {
         }
     }
     let root = tempfile::tempdir().unwrap();
-    let db = psys_record::Sessions::at(root.path());
+    let db = psys_session_journal::Sessions::at(root.path());
     let key = key("talk");
     let gate = psys_permission::Gate::new(Box::new(Deny));
     let store = db.create(&key).unwrap();
-    let mut session = psys_record::Session::open(key.clone(), RunId(1), &gate, store)
+    let mut session = psys_session_journal::Session::open(key.clone(), RunId(1), &gate, store)
         .await
         .unwrap();
     let id = MessageId(1);

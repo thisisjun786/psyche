@@ -9,7 +9,7 @@ use crate::{
     tree,
 };
 use psys_outlets::{BoxFuture, Relevance, media};
-use psys_record::{
+use psys_session_journal::{
     Begun,
     tools::{
         Effect, Gone, Identity, Launched, Output, Pending, Release, Reopened, Running, Stopped,
@@ -31,7 +31,7 @@ use tokio::sync::oneshot;
 ///
 /// ```compile_fail,E0308
 /// use psys_tools::Hands;
-/// use psys_record::tools::Tools;
+/// use psys_session_journal::tools::Tools;
 /// fn bypass(hands: &Hands, call: psys_types::Call) {
 ///     let _future = hands.launch(call);
 /// }
@@ -39,7 +39,7 @@ use tokio::sync::oneshot;
 ///
 /// ```compile_fail,E0382
 /// use psys_tools::Hands;
-/// use psys_record::{Begun, tools::Tools};
+/// use psys_session_journal::{Begun, tools::Tools};
 /// fn twice(hands: &Hands, begun: Begun) {
 ///     drop(hands.launch(begun));
 ///     drop(hands.launch(begun));
@@ -459,7 +459,7 @@ impl Tools for Hands {
     fn survivors<'a>(
         &'a self,
         identity: &'a Identity,
-    ) -> BoxFuture<'a, psys_record::tools::Survivors> {
+    ) -> BoxFuture<'a, psys_session_journal::tools::Survivors> {
         Box::pin(async move {
             let id = identity.clone();
             let (tx, rx) = oneshot::channel();

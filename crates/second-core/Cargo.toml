@@ -12,7 +12,7 @@ publish = false
 [dependencies]
 psys-kit.workspace = true
 psys-outlets = { workspace = true, features = ["requests"] }
-psys-record.workspace = true
+psys-session-journal.workspace = true
 psys-runtime.workspace = true
 psys-types.workspace = true
 serde = { version = "1", features = ["derive"] }

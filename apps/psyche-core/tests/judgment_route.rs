@@ -10,8 +10,8 @@ use psys::{
 };
 use psys_mock_gateway::{MockGateway, Reply, Request};
 use psys_outlets::judgment::JudgmentScope;
-use psys_record::Sessions;
 use psys_runtime::{drive::seat::FileSeat, judgment::JudgmentReceipt};
+use psys_session_journal::Sessions;
 use psys_types::{Entry, Owner, SessionKey};
 use serde_json::{Value, json};
 use std::{

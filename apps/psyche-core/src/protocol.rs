@@ -215,7 +215,7 @@ pub enum Request {
 pub enum Arrives {
     /// In the chat of the messenger where it was promised.
     Origin,
-    /// In the home channel of the messenger.
+    /// In the home chat of the messenger.
     Home,
     /// In a conversation that is open then, or else in the next one.
     Conversation,

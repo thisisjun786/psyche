@@ -533,8 +533,8 @@ impl Worker {
     fn set_home(&self) {
         let saved = self.gateway.state().set_home(self.scope);
         self.note(match saved {
-            Ok(()) => "This chat is now the home channel. Reports that are promised outside Telegram come here. What is promised in a chat comes back to that chat.",
-            Err(_) => "The home channel could not be saved. Try again.",
+            Ok(()) => "This is now the home chat. Reports that are promised outside Telegram come here. What is promised in a chat comes back to that chat.",
+            Err(_) => "The home chat could not be saved. Try again.",
         });
     }
 

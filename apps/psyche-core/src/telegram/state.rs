@@ -37,7 +37,7 @@ struct Saved {
 /// What other programs can see of the gateway.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Standing {
-    /// A chat is the home channel.
+    /// A chat is the home chat.
     pub home: bool,
     pub running: bool,
 }

@@ -814,7 +814,7 @@ pub fn booked_lines(due_ms: u64, text: &str, arrives: Arrives) -> [String; 2] {
     let said = text.lines().next().unwrap_or_default();
     let place = match arrives {
         Arrives::Origin => "It comes to this chat.",
-        Arrives::Home => "It comes to your Telegram home channel.",
+        Arrives::Home => "It comes to your Telegram home chat.",
         Arrives::Conversation => {
             "It comes to an open conversation, or to the next one you open. To get it on Telegram, run psyche telegram and send /sethome in the chat you want."
         }

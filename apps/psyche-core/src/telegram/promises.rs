@@ -38,7 +38,7 @@ use std::{
 };
 use tokio::sync::{oneshot, watch};
 
-/// How often to look for a new promise or another home channel.
+/// How often to look for a new promise or another home chat.
 const LOOK: Duration = Duration::from_secs(1);
 /// Look at everything this often, even if nothing seems to have changed.
 const SWEEP_MS: u64 = 5 * 60_000;
@@ -243,7 +243,7 @@ impl Courier {
                             next = next.min(at);
                             false
                         }
-                        // A new home channel brings us back.
+                        // A new home chat brings us back.
                         Next::Nowhere => false,
                     },
                     None => {
@@ -349,7 +349,7 @@ impl Courier {
         {
             return self.take_over(&ledger, &delivery, now).await;
         }
-        // The home channel can have changed since.
+        // The home chat can have changed since.
         let place = delivery.message.as_ref().map(|m| &m.place);
         let target = place.and_then(scope).unwrap_or(target);
         let due = match &delivery.state {
@@ -408,7 +408,7 @@ impl Courier {
     }
 
     /// A conversation began to show this report and ended. Nobody may open
-    /// another one, so the home channel gets it. By the rule for a person's own
+    /// another one, so the home chat gets it. By the rule for a person's own
     /// screen, a line that comes twice costs less than one that never comes.
     async fn take_over(
         &self,

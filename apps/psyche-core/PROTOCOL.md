@@ -273,7 +273,7 @@ the limits. Do not notify if `notify` is false, which only `notifications_off`
 causes. A report that the agent promised in its answer for a clear time is booked in
 the same way, once, and the person cancels it in plain words. A `promise_booked`
 event then says what was booked and where it will arrive. `arrives` is `origin` for the
-messenger chat that the session belongs to, `home` for the home channel of `psyche
+messenger chat that the session belongs to, `home` for the home chat of `psyche
 telegram`, or `conversation` for an open conversation or else the next one. A
 messenger gateway names its chat in `PSYCHE_ORIGIN`, and a session with an origin
 leaves its reports to that gateway. `report` counts as delivered once it was written to

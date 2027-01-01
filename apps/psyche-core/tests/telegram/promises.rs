@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Promised reports that arrive with no conversation open. They go back to the
-//! chat they were promised in, or to the home channel.
+//! chat they were promised in, or to the home chat.
 use super::*;
 use std::{
     process::ChildStdin,
@@ -160,10 +160,10 @@ fn a_spoken_promise_comes_back_to_its_topic_after_a_restart_and_can_be_answered(
     let root = tempfile::tempdir().unwrap();
     let telegram = Telegram::new();
     let model = agent();
-    // Nothing is set for contacts, and another chat is the home channel.
+    // Nothing is set for contacts, and another chat is the home chat.
     let psyche = start(root.path(), &telegram, &model);
     telegram.write(OWNER, &private(), "/sethome");
-    let (after, _) = telegram.text(0, "This chat is now the home channel");
+    let (after, _) = telegram.text(0, "This is now the home chat");
     telegram.write(OWNER, &topic(3), "Remind me about the tea");
     telegram.text(after, "remind you about the tea in 1 minute");
     booked(root.path(), 1);
@@ -200,14 +200,14 @@ fn a_promise_from_the_terminal_goes_to_the_home_channel_once_there_is_one() {
     assert!(reports(&telegram, "backup").is_empty());
 
     telegram.write(OWNER, &topic(4), "/sethome");
-    let (after, _) = telegram.text(0, "This chat is now the home channel");
+    let (after, _) = telegram.text(0, "This is now the home chat");
     let (after, call) = telegram.text(after, "The backup is done");
     assert_eq!(call["chat_id"], -70);
     assert_eq!(call["message_thread_id"], 4);
     telegram.write(OWNER, &topic(4), "Good");
     telegram.text(after, "arrived 1, unsure 0, failed 0");
 
-    // The home channel outlasts a restart, and an open terminal leaves it the
+    // The home chat outlasts a restart, and an open terminal leaves it the
     // report.
     psyche.stop();
     let psyche = start(root.path(), &telegram, &model);
@@ -254,7 +254,7 @@ fn a_busy_telegram_gets_the_report_later_and_a_blocked_chat_passes_it_home() {
     telegram.text(0, "arrived 1, unsure 0, failed 0");
     assert_eq!(reports(&telegram, "backup").len(), 3);
 
-    // Nobody can get it in this chat, and there is no home channel yet.
+    // Nobody can get it in this chat, and there is no home chat yet.
     *telegram.shared.fates.lock().unwrap() = vec![Fate::Forbidden];
     promise(
         root.path(),
@@ -268,7 +268,7 @@ fn a_busy_telegram_gets_the_report_later_and_a_blocked_chat_passes_it_home() {
     telegram.text(0, "arrived 0, unsure 0, failed 1");
 
     telegram.write(OWNER, &topic(2), "/sethome");
-    telegram.text(0, "This chat is now the home channel");
+    telegram.text(0, "This is now the home chat");
     *telegram.shared.fates.lock().unwrap() = vec![Fate::Forbidden];
     promise(
         root.path(),

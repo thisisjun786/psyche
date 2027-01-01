@@ -28,7 +28,7 @@ use std::{
 
 /// The gateway of a messenger names the chat of a session in this variable.
 pub(crate) const ORIGIN: &str = "PSYCHE_ORIGIN";
-/// The screen of an open conversation as a channel of the ledger.
+/// The screen of an open conversation under its name in the ledger.
 const SCREEN: &str = "screen";
 /// Look again this soon for a report that someone else delivers.
 const ELSEWHERE_MS: u64 = 15_000;

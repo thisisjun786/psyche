@@ -126,7 +126,7 @@ nothing is sent. The session keeps the file, and the copy from Telegram is delet
 If the agent promises to report back at a clear time, the report comes to the
 same chat or topic, also when the session has closed or the gateway was restarted
 meanwhile. Write `/sethome` in a private chat, a group or a topic to make it the home
-channel. Reports that were promised outside Telegram, such as in `psyche chat`, then
+chat. Reports that were promised outside Telegram, such as in `psyche chat`, then
 come there while the gateway runs. You can answer a report right away: the agent of
 that chat knows what it said. If the connection breaks while a report is on its
 way, Telegram cannot say whether it arrived. It is not sent twice, and the agent
@@ -743,7 +743,7 @@ If the agent itself promises something for a clear time, as in "I'll report back
 마" cancels it. A promise without a clear time books nothing, and neither does
 a one-shot `run`. Reports ignore quiet hours and limits. Only `notifications_off` shows
 them silently. Psyche says when it has booked one and where it will arrive: in the
-chat of a messenger where it was promised, in the [home channel](#work-from-telegram),
+chat of a messenger where it was promised, in the [home chat](#work-from-telegram),
 or in an open conversation. If none is open, the next one shows it.
 
 A promised report that is still open also stands beside each new message, so the

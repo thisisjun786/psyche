@@ -809,7 +809,7 @@ fn a_general_explanation_or_status_report_of_the_agent_is_no_memory() {
         "There is no UI for recall.",
         "The assistant explained how Lachesis works.",
     ] {
-        for kind in ["fact", "hearsay"] {
+        for kind in ["fact", "hearsay", "event"] {
             assert_eq!(
                 kept(&rows, 3, kind, text),
                 Err(Reason::GeneralReply),

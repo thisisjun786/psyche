@@ -323,7 +323,8 @@ impl Engine {
                             .recallable_at(owner, &ids, None)
                             .await
                             .map_err(|e| PlugError(e.0))?;
-                        rows.retain(|row| !row.looked_up() && !row.misattributed(owner));
+                        let names = [owner.agent(), owner.person(), self.person_label(owner)];
+                        rows.retain(|row| !row.looked_up() && !row.misattributed(owner, names));
                         // A comparison with a statement left out is no dispute here.
                         let mut pairs = pairs.clone();
                         let ids: HashSet<_> = rows.iter().map(|r| r.seq).collect();
@@ -371,6 +372,7 @@ impl Engine {
                         query.floor = question.floor;
                         query.given = visible;
                         query.once = true;
+                        query.person_label = self.person_label(owner);
                         query.usage = habits.as_ref().map(|habits| &habits.usage);
                         query.chars = chars;
                         let period = hints(&i.words, query.now).time.is_some();

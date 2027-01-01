@@ -98,11 +98,9 @@ const ACCEPTS: &[&str] = &[
     "agreed",
     "approved",
     "confirmed",
-    "correct",
     "lgtm",
     "ok",
     "okay",
-    "right",
     "sure",
     "yeah",
     "yep",
@@ -136,6 +134,23 @@ const ACCEPTS: &[&str] = &[
     "해줘",
     "고고",
 ];
+/// These accept only on their own. "Right now it fails" does not.
+const ALONE: &[&str] = &["correct", "exactly", "right"];
+/// "그렇게 하지 마" opens like a yes.
+const REFUSES: &[&str] = &[
+    "don't",
+    "no",
+    "not",
+    "never",
+    "마",
+    "말고",
+    "말자",
+    "마라",
+    "마세요",
+    "말아줘",
+    "아니",
+    "아니야",
+];
 const ACCEPT_PHRASES: &[&str] = &["do it", "do that", "go ahead", "go for it", "sounds good"];
 
 fn words(text: &str) -> Vec<String> {
@@ -154,11 +169,18 @@ fn accepts(text: &str) -> bool {
     if text[end..].starts_with(['?', '\u{ff1f}']) {
         return false;
     }
-    let words = words(text);
-    let opening = words.iter().take(3).cloned().collect::<Vec<_>>().join(" ");
-    words
-        .first()
-        .is_some_and(|word| ACCEPTS.contains(&word.as_str()))
+    let said = words(&text[..end]);
+    let has = |list: &[&str]| said.iter().any(|word| list.contains(&word.as_str()));
+    if has(REFUSES) {
+        return false;
+    }
+    let opening = said.iter().take(3).cloned().collect::<Vec<_>>().join(" ");
+    let clause = words(text[..end].split(',').next().unwrap_or_default());
+    let alone = matches!(clause.as_slice(), [word] if ALONE.contains(&word.as_str()));
+    alone
+        || said
+            .first()
+            .is_some_and(|word| ACCEPTS.contains(&word.as_str()))
         || ACCEPT_PHRASES.iter().any(|p| opening.starts_with(p))
 }
 
@@ -172,6 +194,18 @@ enum Act {
     /// It looked into something, which is work only if a tool ran.
     Looked,
     Unknown,
+}
+
+/// Whether a Korean verb ends in the past tense. "하고 있다" is a state and
+/// "하겠다" is still to come.
+fn past(word: &str) -> bool {
+    let Some(stem) = word.strip_suffix('다') else {
+        return false;
+    };
+    stem.chars()
+        .next_back()
+        .is_some_and(|c| last_sound(c) == Some(20) && !['있', '겠'].contains(&c))
+        && !["있었", "없었"].iter().any(|state| stem.ends_with(state))
 }
 
 fn act(text: &str, agent: &str) -> Act {
@@ -227,9 +261,8 @@ fn act(text: &str, agent: &str) -> Act {
         return Act::Looked;
     }
     // "로그인 오류를 고쳤다". With another subject it is a state, not an act.
-    let past = last.ends_with('함')
-        || last.ends_with("완료")
-        || last.ends_with('다') && last.chars().any(|c| last_sound(c) == Some(20));
+    let will = last.ends_with("겠다") && !last.ends_with("되겠다");
+    let past = last.ends_with('함') || last.ends_with("완료") || past(last);
     let named = subject::korean(&words[0])
         .is_some_and(|(name, _)| AGENT_KO.contains(&name) || name == agent);
     let other = (0..words.len() - 1).any(|at| {
@@ -237,7 +270,9 @@ fn act(text: &str, agent: &str) -> Act {
             .is_some_and(|(_, within)| !(within && subject::describes(&words[at + 1..])))
     });
     let object = words.iter().any(|word| word.ends_with(['을', '를']));
-    if past && (named || object && !other) {
+    if will && (named || !other) {
+        Act::Promised
+    } else if past && (named || object && !other) {
         Act::Done
     } else {
         Act::Unknown
@@ -278,14 +313,11 @@ impl Chunk<'_> {
                 .any(|line| line.action() && !line.lookup())
         };
         let act = act(text, agent);
-        let stands = match kind {
-            Kind::Hearsay => act == Act::Promised,
-            Kind::Event if act == Act::Unknown => true,
-            _ => match act {
-                Act::Promised | Act::Done => true,
-                Act::Reported => false,
-                Act::Looked | Act::Unknown => worked(),
-            },
+        let stands = match act {
+            Act::Promised | Act::Done => true,
+            Act::Reported => false,
+            // What somebody else reported is no result of the agent's work.
+            Act::Looked | Act::Unknown => kind != Kind::Hearsay && worked(),
         };
         if stands {
             Ok(())
@@ -330,6 +362,8 @@ mod tests {
             ),
             ("어시스턴트는 UI가 없다고 설명했다.", Act::Reported),
             ("회상 상태를 보고했다.", Act::Reported),
+            ("기억을 정리하고 있다.", Act::Unknown),
+            ("설정을 바꾸겠다.", Act::Promised),
             ("회상이 정상으로 동작했다.", Act::Unknown),
             ("라케시스는 행동 규칙을 맡는다.", Act::Unknown),
         ] {
@@ -343,6 +377,8 @@ mod tests {
             "응 그렇게 해줘",
             "네, 진행해 주세요.",
             "Yes.",
+            "Right.",
+            "Correct, go on",
             "Go ahead with B",
         ] {
             assert!(accepts(text), "{text}");

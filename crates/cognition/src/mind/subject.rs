@@ -163,7 +163,7 @@ fn spoken_of(tokens: &[&str], names: &[&str]) -> bool {
 impl Kept {
     /// Whether an earlier version drew a statement about the person from the
     /// agent's own words. The holder is always the speaker of the cited line.
-    pub(super) fn misattributed(&self, owner: &Owner) -> bool {
+    pub(super) fn misattributed(&self, owner: &Owner, names: [&str; 3]) -> bool {
         let claim = &self.claim;
         // An impression is the agent's own view of the person, and may be.
         !matches!(claim.kind, Kind::Reading | Kind::Page)
@@ -171,7 +171,10 @@ impl Kept {
             && !claim.evidence.is_empty()
             && claim.holder == owner.agent()
             && owner.agent() != owner.person()
-            && person(&claim.text, std::iter::once(owner.person()))
+            && person(
+                &claim.text,
+                names.into_iter().filter(|name| *name != owner.agent()),
+            )
     }
 }
 

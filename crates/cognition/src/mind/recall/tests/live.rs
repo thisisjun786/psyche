@@ -114,6 +114,12 @@ fn greetings_and_commands_take_no_place_in_a_live_note() {
     let shown = rows(&run(recall(&view, &q)).unwrap());
     assert_eq!(shown.len(), 1, "{shown:?}");
     assert!(shown[0]["original"].as_str().unwrap().contains("examples"));
+    // The host can call the person by another name.
+    let view_named = load(vec![by(1, "a", "안녕 준!")], vec![]);
+    let mut named = live(&o, "안녕 준 어디 있지");
+    assert!(run(recall(&view_named, &named)).unwrap().note.is_some());
+    named.person_label = "준";
+    assert_eq!(run(recall(&view_named, &named)).unwrap().note, None);
     // A direct search still finds each of them.
     q.once = false;
     assert_eq!(rows(&run(recall(&view, &q)).unwrap()).len(), 6);

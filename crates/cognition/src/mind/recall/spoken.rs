@@ -24,6 +24,7 @@ pub(super) struct Spoken<'v> {
     base: &'v dyn View,
     /// Also pass over greetings and commands.
     live: bool,
+    names: [&'v str; 3],
     /// Whether each line met so far is a tool result or, live, has no content.
     actions: Mutex<HashMap<Ref, bool>>,
     /// Whether each statement met so far came from a lookup.
@@ -33,10 +34,11 @@ pub(super) struct Spoken<'v> {
 type Reply<'a, T> = BoxFuture<'a, Result<T, Unsure>>;
 
 impl<'v> Spoken<'v> {
-    pub fn new(base: &'v dyn View, live: bool) -> Self {
+    pub fn new(base: &'v dyn View, live: bool, names: [&'v str; 3]) -> Self {
         Self {
             base,
             live,
+            names,
             actions: Mutex::default(),
             lookups: Mutex::default(),
         }
@@ -83,15 +85,15 @@ impl<'v> Spoken<'v> {
                 self.base.claims_at(owner, &unread, None).await?
             };
             let mut lookups = self.lookups.lock().unwrap_or_else(PoisonError::into_inner);
-            lookups.extend(
-                claims
-                    .iter()
-                    .map(|row| (row.seq, row.looked_up() || row.misattributed(owner))),
-            );
+            lookups.extend(claims.iter().map(|row| {
+                (
+                    row.seq,
+                    row.looked_up() || row.misattributed(owner, self.names),
+                )
+            }));
             let mut actions = self.actions.lock().unwrap_or_else(PoisonError::into_inner);
             for line in lines {
-                let names = [owner.agent(), owner.person()];
-                let action = line.action() || self.live && idle(&line.text, &names);
+                let action = line.action() || self.live && idle(&line.text, &self.names);
                 actions.insert(line.source, action);
             }
             hits.retain(|hit| match &hit.item {

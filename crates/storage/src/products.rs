@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Host-side registration of product-owned, source-linked PostgreSQL tables.
-use crate::recovery::Error;
-use sha2::{Digest, Sha256};
+use crate::recovery::{Error, digest};
 use std::collections::BTreeMap;
 use tokio_postgres::{Client, Transaction};
 
@@ -140,7 +139,7 @@ pub async fn migrate(
         }
         for (i, sql) in scripts.iter().enumerate() {
             let version = (i + 1) as i64;
-            let hash = base16ct::lower::encode_string(&Sha256::digest(sql.as_bytes()));
+            let hash = digest(sql.as_bytes()).to_string();
             if let Some(row) = history.get(i) {
                 if row.get::<_, &str>(0) != product
                     || row.get::<_, i64>(1) != version

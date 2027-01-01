@@ -146,16 +146,21 @@ impl Pass {
         models
     }
 
+    /// Scores lines, paths and earlier turns. `None` if the owner turned that off.
+    pub fn relevance(&self) -> Option<Arc<dyn Relevance>> {
+        if !self.spotlight {
+            return None;
+        }
+        let clock = Arc::new(crate::live::Wall);
+        let spotlight = self.cloud.spotlight(clock, Arc::new(|_| {})).ok()?;
+        Some(Arc::new(spotlight))
+    }
+
     fn web(&self) -> WebAccess {
-        let spotlight = || {
-            let clock = Arc::new(crate::live::Wall);
-            let spotlight = self.cloud.spotlight(clock, Arc::new(|_| {})).ok()?;
-            Some(Arc::new(spotlight) as Arc<dyn Relevance>)
-        };
         let search = || psys_tools::StencilSearch::with_key(self.hidden());
         WebAccess {
             search: self.search.then(search).flatten(),
-            relevance: self.spotlight.then(spotlight).flatten(),
+            relevance: self.relevance(),
         }
     }
 }

@@ -43,6 +43,10 @@ name = "encoding"
 required-features = ["requests"]
 
 [[test]]
+name = "projection"
+required-features = ["projections"]
+
+[[test]]
 name = "replay"
 required-features = ["requests"]
 

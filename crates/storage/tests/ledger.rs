@@ -131,3 +131,65 @@ fn first_enrollment_can_resume_only_before_any_event() {
     fs::remove_file(&checkpoint).unwrap();
     assert!(Ledger::create_tracked(&dir.0, &checkpoint).is_err());
 }
+
+/// The act may succeed, fail, or take the whole program down. Whatever happens
+/// around it, a key reaches the outside at most once.
+#[test]
+fn no_order_of_failures_and_restarts_sends_a_key_twice() {
+    // Each round waits for the disk most of the time, so they run side by side.
+    let blocked: u32 = std::thread::scope(|scope| {
+        let rounds: Vec<_> = (0..8)
+            .map(|seed| scope.spawn(move || attempts(seed)))
+            .collect();
+        rounds.into_iter().map(|round| round.join().unwrap()).sum()
+    });
+    assert!(blocked > 500, "{blocked}");
+}
+
+/// How often one random history asked for a key again.
+fn attempts(seed: u64) -> u32 {
+    // SplitMix64, so that a failure can be repeated from its seed.
+    let mut state = seed;
+    let mut below = |end: u64| {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut n = state;
+        n = (n ^ (n >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        n = (n ^ (n >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        (n ^ (n >> 31)) % end
+    };
+    let mut blocked = 0;
+    let dir = Temp::new();
+    let mut log = Ledger::create(&dir.0).unwrap();
+    let mut sent = std::collections::BTreeMap::<String, u32>::new();
+    for step in 0..150 {
+        let key = format!("promise\t{}\n", below(60));
+        let known = sent.contains_key(&key);
+        let mut calls = 0;
+        let how = below(5);
+        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            log.dispatch(&key, || {
+                calls += 1;
+                match how {
+                    0 => Err(std::io::Error::other("no reply")),
+                    1 => std::panic::resume_unwind(Box::new("the program ends")),
+                    _ => Ok(()),
+                }
+            })
+        }));
+        assert_eq!(calls, u32::from(!known), "seed {seed} step {step}");
+        if known {
+            blocked += 1;
+            assert!(matches!(done, Ok(Err(Error::AlreadyStarted))));
+        } else {
+            assert_eq!(matches!(done, Ok(Ok(()))), how > 1);
+        }
+        *sent.entry(key).or_default() += calls;
+        match below(6) {
+            0 => log = Ledger::open(&dir.0, log.checkpoint().unwrap()).unwrap(),
+            1 => log.withdraw(&log.id().to_string(), "seat", "talk").unwrap(),
+            _ => {}
+        }
+    }
+    assert!(sent.values().all(|calls| *calls == 1));
+    blocked
+}

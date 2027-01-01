@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The public test of a seat with its projections. A file seat in memory and
 //! PostgreSQL run the same ledger and have to end at the same [`EXPECTED`] rows.
+pub mod oracle;
 use crate::{
     At, Owner,
     canon::{

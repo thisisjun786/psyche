@@ -115,10 +115,10 @@ impl Decay {
         if halvings >= 31 {
             return 0;
         }
-        let start = i64::from(level) / (1_i64 << halvings);
+        // Wide enough for every level and time, also outside the usual range.
+        let start = i128::from(level) / (1_i128 << halvings);
         // Straight between two halvings.
-        let rest = i64::try_from(ms % half).unwrap_or_default();
-        let half = i64::try_from(half).unwrap_or(i64::MAX);
+        let (rest, half) = (i128::from(ms % half), i128::from(half));
         i32::try_from(start - start * rest / (2 * half)).unwrap_or_default()
     }
 }

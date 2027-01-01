@@ -16,9 +16,9 @@ pub use children::{
     WorkerReceipt, WorkerSpec, WorkerUsage, code_tool, delegate_tool, worker::Worker,
 };
 pub use live::{
-    ChildCarry, ChildHands, Decision, Error, Event, EventKind, Events, How, Icarus, Live, Parts,
-    Reason, Routes, SessionSeat, Status, Stopped, SummaryModel, TASK_OUTPUT, TASK_STOP, WorkGuards,
-    estimate_tokens, forget_message, task_tools,
+    ChildCarry, ChildHands, Decision, Error, Event, EventKind, Events, How, Icarus, Live, Outline,
+    Parts, Printed, Reason, Routes, SessionSeat, Shown, Status, Stopped, SummaryModel, TASK_OUTPUT,
+    TASK_STOP, WorkGuards, estimate_tokens, forget_message, task_tools,
 };
 
 // Both drivers ask before the reducer counts this failure. Five doublings

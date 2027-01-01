@@ -38,9 +38,9 @@ pub enum Kind {
 }
 
 static ERROR: LazyLock<Regex> = LazyLock::new(|| {
-    let words = r"(?i:\b(?:errors?|fail(?:s|ed|ure|ures|ing)?|panic(?:s|ked)?|fatal|\w*exception|traceback|abort(?:ed)?|assert\w*|undefined|unresolved|segmentation fault|core dumped|killed|denied|cannot|could not|unable to|not found|no such|timed? ?out)\b)";
+    let words = r"(?i:\b(?:errors?|fail(?:s|ed|ure|ures|ing)?|panic(?:s|ked)?|fatal|\w*exception|traceback|abort(?:ed)?|assert\w*|undefined|unresolved|segmentation fault|core dumped|killed|denied|warn(?:ings?)?|cannot|could not|unable to|not found|no such|timed? ?out)\b)";
     let codes = r"\b(?:[A-Z][A-Za-z]*Error|E\d{3,}|TS\d{3,}|FAIL)";
-    let others = r"오류|에러|실패|错误|失败|エラー|失敗|✗|✘|✖|❌";
+    let others = r"오류|에러|실패|错误|失败|エラー|失敗|✗|✘|✖|✕|❌";
     Regex::new(&format!("{words}|{codes}|{others}")).expect("a fixed expression")
 });
 static PASSED: LazyLock<Regex> = LazyLock::new(|| {
@@ -49,11 +49,25 @@ static PASSED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(r"^\s*(?:{rust}|{others})\s*$")).expect("a fixed expression")
 });
 
-/// Whether a line of a log can say what went wrong. The name of a test that
-/// passed may speak of errors all it likes.
+/// Whether a line of a log can say what went wrong or warns of it. The name of
+/// a test that passed may speak of errors all it likes.
 #[must_use]
 pub fn is_error(line: &str) -> bool {
     ERROR.is_match(line) && !PASSED.is_match(line)
+}
+
+static FAILED: LazyLock<Regex> = LazyLock::new(|| {
+    let marks = r"^\s*(?:FAIL(?:ED)?\b|--- FAIL|[✗✘✖✕×❌]|error(?:\[\w+\])?:|Traceback )";
+    let counts = r"\b[1-9]\d* (?:tests? )?(?:failed|failures?|failing|errors?)\b";
+    let others = r"test result: FAILED|\.\.\. FAILED|panicked at|BUILD FAIL|\berror TS\d";
+    Regex::new(&format!("{marks}|{counts}|{others}")).expect("a fixed expression")
+});
+
+/// Whether a build or a test run says that it failed. The shell can still end
+/// well, as in `cargo test; echo done`.
+pub(crate) fn failed(log: &str) -> bool {
+    log.lines()
+        .any(|line| FAILED.is_match(line) && !PASSED.is_match(line))
 }
 
 /// A rough count that is too high for prose rather than too low.
@@ -101,6 +115,12 @@ pub fn fold(kind: Kind, failed: bool, text: &str) -> Vec<Range<usize>> {
             }
         }
     }
+    show_errors(text, &lines, &mut shown);
+    gaps(text, &lines, shown)
+}
+
+/// Show every error with the explanation around it.
+pub(crate) fn show_errors(text: &str, lines: &[Range<usize>], shown: &mut [bool]) {
     let blank = |at: usize| text[lines[at].clone()].trim().is_empty();
     for (at, line) in lines.iter().enumerate() {
         if !is_error(&text[line.clone()]) {
@@ -113,7 +133,6 @@ pub fn fold(kind: Kind, failed: bool, text: &str) -> Vec<Range<usize>> {
             shown[next] = true;
         }
     }
-    gaps(text, &lines, shown)
 }
 
 /// The lines that every fold keeps.

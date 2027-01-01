@@ -15,7 +15,7 @@ use super::{
     moment, record,
 };
 use crate::mind::{
-    claim::{Claim, Kind, Moment, Quote, Ref},
+    claim::{Claim, Kind, Moment, Quote, Ref, number},
     ports::{Embed, EmbeddingSpace, Judge, Mark, Use, View},
     recall::{Limits, Path, Query, RankAudit, Status, Withdrawals, or_spare, recall, until},
 };
@@ -529,11 +529,7 @@ impl Engine {
         if current.withdrawal != mark.withdrawal || current.record < mark.record {
             return Ok(true);
         }
-        let ids: Vec<u64> = note
-            .from
-            .iter()
-            .filter_map(|r| r.id.strip_prefix("record:")?.parse().ok())
-            .collect();
+        let ids: Vec<u64> = note.from.iter().filter_map(|r| number(&r.id)).collect();
         if ids.is_empty() {
             return Ok(false);
         }

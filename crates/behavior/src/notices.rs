@@ -212,8 +212,8 @@ struct Feedback {
 struct Book {
     latest: u64,
     keys: BTreeSet<String>,
-    /// The newest version of each thing that there was news about, told or not.
-    versions: BTreeMap<String, u64>,
+    /// The newest version of each thing that there was news about, told or not, and its last news.
+    versions: BTreeMap<String, (u64, u64)>,
     /// Not told yet, the oldest first.
     open: BTreeMap<u64, Notice>,
     told: BTreeMap<u64, (String, At)>,
@@ -299,10 +299,10 @@ impl Notices {
                 NOTICE => {
                     let news: SavedNews = read(text)?;
                     book.keys.insert(news.key);
-                    let newest = book.versions.entry(news.about.clone()).or_default();
+                    let (newest, last) = book.versions.entry(news.about.clone()).or_default();
                     *newest = news.version.max(*newest);
                     // What it said before is no news any more.
-                    book.open.retain(|_, old| old.about != news.about);
+                    book.open.remove(&std::mem::replace(last, row.seq));
                     let notice = Notice {
                         seq: row.seq,
                         about: news.about,
@@ -403,7 +403,7 @@ impl Notices {
             let row = Row::new(NOTICE, &saved);
             let row = news.sources.iter().cloned().fold(row, Row::from);
             let newest = book.versions.get(&news.about);
-            let late = newest.is_some_and(|newest| *newest > news.version);
+            let late = newest.is_some_and(|(newest, _)| *newest > news.version);
             (!late && !book.keys.contains(&news.key)).then_some(row)
         })
         .await

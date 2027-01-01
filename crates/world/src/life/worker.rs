@@ -8,7 +8,7 @@ use crate::{
     context::{Brought, Keepsakes},
     draw::memory,
     space::Reality,
-    stream::{Seen, Stream},
+    stream::{Seen, Stream, number, source},
     voices::{Ended, Minds, Scene, Spoke, Took, Voices, Voicing},
 };
 use psys_outlets::{
@@ -164,10 +164,7 @@ impl Living {
     /// sources of the notes already given in earlier conversations.
     /// `now` is the hour of the conversation, which the world may not have reached yet.
     pub fn tell(&self, life: &Life, now: At, agent: &str, told: &[SourceRef]) -> Option<Note> {
-        let told: BTreeSet<Seq> = told
-            .iter()
-            .filter_map(|s| s.id.strip_prefix("record:")?.parse().ok())
-            .collect();
+        let told: BTreeSet<Seq> = told.iter().filter_map(number).collect();
         reach::tell(&self.setting, life, now.0, agent, &told)
     }
 
@@ -626,13 +623,6 @@ fn said(life: &Life, due: &Due) -> Vec<SourceRef> {
             running.records.iter().map(|seq| source(*seq)).collect()
         }
         _ => Vec::new(),
-    }
-}
-
-fn source(seq: Seq) -> SourceRef {
-    SourceRef {
-        id: format!("record:{seq}"),
-        revision: 1,
     }
 }
 

@@ -2,7 +2,6 @@
 //! Contact limits and backoff for one room. Pure, single-writer state. Share
 //! one book across all agents in a product. No method here executes an act or
 //! sends an external notification. [`crate::contacts`] keeps it durable.
-use crate::advice::Action;
 use psys_outlets::{At, Owner, outlets::SourceRef};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -209,46 +208,5 @@ impl Room {
         }
         self.recent.push_back(now);
         self.gap = limits.first_gap_ms.get().max(self.gap.saturating_mul(2));
-    }
-}
-
-/// Core view of one task's recorded owner. Opening a worker is a separate act.
-pub struct Responsibility<'a> {
-    task: &'a str,
-    owner: Owner,
-}
-
-impl<'a> Responsibility<'a> {
-    pub fn new(task: &'a str, owner: Owner) -> Self {
-        Self { task, owner }
-    }
-
-    pub fn owner(&self) -> &Owner {
-        &self.owner
-    }
-
-    /// Supply the currently registered target only after explicit core acceptance.
-    /// The writer must check the previous owner and confirm the exact assignment.
-    /// On an uncertain append, reload from the journal before retrying.
-    pub fn accept(
-        &mut self,
-        action: Action<'_>,
-        accepted: Option<&Owner>,
-        record: impl FnOnce(&str, &Owner, &Owner) -> bool,
-    ) -> bool {
-        let (Action::ProposeRegisteredDelegation(id), Some(target)) = (action, accepted) else {
-            return false;
-        };
-        if target.agent() != id
-            || target == &self.owner
-            || target.person() != self.owner.person()
-            || target.product() != self.owner.product()
-            || self.task.trim().is_empty()
-            || !record(self.task, &self.owner, target)
-        {
-            return false;
-        }
-        self.owner = target.clone();
-        true
     }
 }

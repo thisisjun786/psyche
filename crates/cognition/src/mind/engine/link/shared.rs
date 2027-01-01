@@ -3,6 +3,7 @@
 //! Work follows withdrawals and affected evidence, not the size of the journal.
 use super::{Lines, Link, Owner, Pairs, Record, RecordReader, WorkerError, error, kind};
 use crate::mind::{
+    claim::number,
     engine::{NAME, ledger::parts},
     ports::{Inspection, Mark, View},
 };
@@ -68,11 +69,7 @@ impl Pairs {
                     return Err(error("withdrawal during comparison lookup"));
                 }
                 after = cursor;
-                let Some(seq) = source
-                    .id
-                    .strip_prefix("record:")
-                    .and_then(|n| n.parse::<u64>().ok())
-                else {
+                let Some(seq) = number(&source.id) else {
                     continue;
                 };
                 if seq >= mark.record {
@@ -150,12 +147,11 @@ impl Pairs {
         if !pairs.0.is_empty() {
             let ids: Vec<_> = pairs.0.iter().map(|&(a, _)| a).collect();
             for (seq, v) in view.verdicts(owner, &ids).await.map_err(unsure)? {
-                if seq <= mark.record {
-                    let number = |id: &str| id.strip_prefix("record:")?.parse::<u64>().ok();
-                    if let (Some(a), Some(b)) = (number(&v.earlier.id), number(&v.later.id)) {
-                        pairs.0.remove(&(a, b));
-                        pairs.0.remove(&(b, a));
-                    }
+                if seq <= mark.record
+                    && let (Some(a), Some(b)) = (number(&v.earlier.id), number(&v.later.id))
+                {
+                    pairs.0.remove(&(a, b));
+                    pairs.0.remove(&(b, a));
                 }
             }
         }

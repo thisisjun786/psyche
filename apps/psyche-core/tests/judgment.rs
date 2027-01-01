@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Exercise both engine hooks against the same unconfigured Icarus runner.
-use psys_behavior::advice::suggest;
+use psys_behavior::advice::{Proactivity, Reason, speak_first};
 use psys_cognition::mind::{
     claim::{Moment, Ref},
     ports::{Batch, Mark, Said, View},
@@ -73,10 +73,18 @@ async fn missing_judgment_model_keeps_recall_and_abstains_on_action() {
     assert_eq!(fallback.ranking.hits, baseline.ranking.hits);
     assert_eq!(fallback.note, baseline.note);
     assert_eq!(
-        suggest(runner.as_ref(), scope, query.question, 0.7, &query.cancel)
-            .await
-            .unwrap(),
-        None
+        speak_first(
+            runner.as_ref(),
+            scope,
+            Proactivity::Balanced,
+            query.question,
+            0.7,
+            &query.cancel
+        )
+        .await
+        .unwrap()
+        .reason,
+        Reason::Unavailable
     );
     assert!(!query.cancel.is_cancelled());
 }

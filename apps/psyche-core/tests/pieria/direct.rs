@@ -228,6 +228,39 @@ fn an_outage_of_the_judge_never_stops_the_conversation() {
 }
 
 #[test]
+fn a_check_in_waits_for_another_judgment_that_is_on_its_way() {
+    let root = tempfile::tempdir().unwrap();
+    // The judge thinks about the mood after a turn until somebody wants to speak first.
+    let (asked, thinking) = channel();
+    let (go, wait) = channel::<()>();
+    let judge = Gateway::routed(100, move |request| {
+        let questions = serde_json::from_slice::<Value>(request).unwrap();
+        if questions["questions"].as_object().unwrap().len() > 2 {
+            asked.send(()).unwrap();
+            // Within the time that one judgment may take.
+            let _ = wait.recv_timeout(Duration::from_millis(900));
+        }
+        Some(ruling(request, true))
+    });
+    let writer = writer();
+    let mut command = judged(root.path(), &writer, &judge);
+    command.env("PSYCHE_JUDGMENT_WAIT_MS", "5000");
+    let mut rpc = Rpc::open(command, "taken");
+    rpc.say("Go on.");
+    thinking.recv_timeout(Duration::from_secs(20)).unwrap();
+    rpc.ask(json!({"type":"check_in","text":"Hello"}));
+    // Long enough to find the slot taken.
+    let dropped = rpc.until(
+        |e| e["type"] == "check_in_dropped",
+        Duration::from_millis(300),
+    );
+    assert_eq!(dropped, None);
+    go.send(()).unwrap();
+    rpc.wait("check_in");
+    rpc.close();
+}
+
+#[test]
 fn a_summary_that_loses_a_message_still_lets_the_next_one_through() {
     let root = tempfile::tempdir().unwrap();
     let writer = writer();

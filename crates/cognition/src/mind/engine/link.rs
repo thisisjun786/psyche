@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A link survives both endpoints. It routes a question, never a verdict.
 use super::{error, kind, ledger::Ledger};
-use crate::mind::claim::{Ref, Standing, Verdict, Why};
+use crate::mind::claim::{Ref, Standing, Verdict, Why, number};
 use crate::mind::ports::Kept;
 use psys_outlets::{
     At, Json, Owner,
@@ -240,11 +240,10 @@ impl Positions {
         let Standing::Replaces(reason) = verdict.standing else {
             return None;
         };
-        let number = |r: &Ref| r.id.strip_prefix("record:")?.parse::<u64>().ok();
-        let earlier = number(&verdict.earlier)?;
+        let earlier = number(&verdict.earlier.id)?;
         let link = Link {
             earlier,
-            later: number(&verdict.later)?,
+            later: number(&verdict.later.id)?,
             reason,
             joint: self.0.get(&earlier).cloned(),
         };

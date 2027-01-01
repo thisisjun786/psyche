@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::identity::{assertion, comparable, label};
 use super::*;
+use crate::mind::claim::record;
 
 #[derive(Clone, Copy)]
 pub(super) struct Candidate<'a> {
@@ -35,10 +36,7 @@ impl Candidate<'_> {
     pub fn basis(&self) -> Vec<Ref> {
         std::iter::once(self.row)
             .chain(self.other)
-            .map(|k| Ref {
-                id: format!("record:{}", k.seq),
-                revision: 1,
-            })
+            .map(|k| record(k.seq))
             .collect()
     }
 

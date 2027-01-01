@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "psys-fleet-pg"
+description = "PostgreSQL ledger for a hub and its workers, committed together with the product's own records"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "postgres", "worker", "lease", "fencing"]
+categories = ["database"]
+publish = true
+
+[dependencies]
+psys-fleet.workspace = true
+psys-storage.workspace = true
+tokio = { version = "1", features = ["sync"] }
+tokio-postgres = "0.7.18"
+
+[dev-dependencies]
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

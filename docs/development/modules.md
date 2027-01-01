@@ -6,7 +6,7 @@
 
 ## First public release
 
-The packages carry their public names and version `0.0.1-alpha.1`. On 2026-12-30, 22 packages were published on [crates.io](https://crates.io/crates/psyche-system) with that version. `psys-fleet`, `psys-backend`, `psys-model-relay`, `psys-surface`, `psys-surface-browser`, `psys-capture`, `psys-capture-pg` and `psys-git-sync` are newer than that upload and come with the next one. For what this page describes, build the [local commands](../../README.md#try-it) from this checkout.
+The packages carry their public names and version `0.0.1-alpha.1`. On 2026-12-30, 22 packages were published on [crates.io](https://crates.io/crates/psyche-system) with that version. `psys-fleet`, `psys-fleet-pg`, `psys-backend`, `psys-model-relay`, `psys-surface`, `psys-surface-browser`, `psys-capture`, `psys-capture-pg` and `psys-git-sync` are newer than that upload and come with the next one. For what this page describes, build the [local commands](../../README.md#try-it) from this checkout.
 
 | To get | Package |
 | --- | --- |
@@ -47,15 +47,15 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | --- | --- | --- |
 | Contracts | `psys-types`, `psys-outlets` | Only a lower contract |
 | Modules of Moirai and Gaia | `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`, `psys-embed`, `psys-storage`, `psys-method`, `psys-capture` | Contracts, never another of these modules or the runtime |
-| Runtime and adapters | `psys-runtime` with its helper crates, `psys-ledger-pg`, `psys-recall-pg`, `psys-capture-pg` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage. `psys-ledger-pg` also keeps the hub's ledger for `psys-fleet` and the rows of `psys-backend`, which it knows only by the contract `outlets::rows` |
+| Runtime and adapters | `psys-runtime` with its helper crates, `psys-ledger-pg`, `psys-recall-pg`, `psys-capture-pg` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage. `psys-ledger-pg` also keeps the rows of `psys-backend`, which it knows only by the contract `outlets::rows` |
 | Harness | `psys-harness` | Contracts, never the runtime or a module of Moirai or Gaia |
-| Several computers | `psys-fleet` | No other Psyche package |
+| Several computers | `psys-fleet`, `psys-fleet-pg` | `psys-fleet` uses no other Psyche package. Its PostgreSQL ledger uses only it and storage |
 | Screens | `psys-surface`, `psys-surface-browser` | `psys-outlets`. The browser also uses `psys-surface` |
 | Other Git hosts | `psys-git-sync` | No other Psyche package |
 | Hub | `psys-model-relay` | Contracts and Rhea in `psys-model` |
 | Assembly | `psys-kit`, `psys-backend` | Contracts, the runtime and its helper crates. They name no engine. `psys-backend` uses only the contracts and `psys-permission` |
 | Applications | `psys`, `psys-second-core`, `psys-mind-cli` | Everything they assemble |
-| Umbrella | `psyche-system` | Contracts, the assembly kit, `psys-fleet`, `psys-surface`, `psys-git-sync`, the runtime, the harness, `psys-ledger-pg` and every engine. It only re-exports them, and no other package uses it |
+| Umbrella | `psyche-system` | Contracts, the assembly kit, `psys-fleet`, `psys-fleet-pg`, `psys-surface`, `psys-git-sync`, the runtime, the harness, `psys-ledger-pg` and every engine. It only re-exports them, and no other package uses it |
 
 [The layer check](ci.md#the-crates) lists the exact edges of every package. Inside the kernel, use goes one way: `permission → Icarus → kit`, so each part may be used only by those to its right.
 
@@ -99,6 +99,7 @@ The **Core Slot** is the contract a product core implements to connect the engin
 | `psys` | [`apps/psyche-core/`](../../apps/psyche-core/README.md) | Psyche Core | AGPL-3.0-only | Built-in Psyche Core, which assembles the engines and provides `psyche`, its short name `psys` and `psyche-terminal` |
 | `psys-kit` | [`crates/kit/`](../../crates/kit/README.md) | Core Slot | AGPL-3.0-only | The assembly kit of a core, not a work kit of Themis: privacy exclusions, background supervision, engine rights, withdrawal, memory actions, tool binding, and the measurements and job slots of a worker computer |
 | `psys-fleet` | [`crates/fleet/`](../../crates/fleet/README.md) | Phoebe | AGPL-3.0-only | Hub, roster and workers on other computers: invitations, keys, leases, late results and confirmed stops |
+| `psys-fleet-pg` | [`crates/fleet-pg/`](../../crates/fleet-pg/README.md) | Phoebe | AGPL-3.0-only | PostgreSQL ledger of the hub, which commits a transition together with the product's own record |
 | `psys-backend` | [`crates/backend/`](../../crates/backend/README.md) | Core Slot, Tethys | AGPL-3.0-only | Parts any core can use in the background: a scheduler clock, a contract for messengers and mail with a delivery ledger, and an approval relay |
 | `psys-git-sync` | [`crates/git-sync/`](../../crates/git-sync/README.md) | Core Slot | AGPL-3.0-only | Keeps branches in step with another Git host without pushing over the work of others, and merges there on the checks of the exact commit. Works without a database |
 | `psys-second-core` | [`crates/second-core/`](../../crates/second-core/README.md) | Core Slot | AGPL-3.0-only | A small product with its own memory and world. CI runs it without Psyche Core on disk |

@@ -70,6 +70,13 @@
       "path": "crates/fleet",
       "allowed_dependencies": []
     },
+    "fleet-postgres": {
+      "path": "crates/fleet-pg",
+      "allowed_dependencies": [
+        "fleet",
+        "storage-engine"
+      ]
+    },
     "surface": {
       "path": "crates/surface",
       "additional_paths": [
@@ -157,8 +164,7 @@
         "cognition-engine",
         "icarus",
         "storage-engine",
-        "assembly-kit",
-        "fleet"
+        "assembly-kit"
       ]
     },
     "umbrella": {
@@ -177,6 +183,7 @@
         "assembly-kit",
         "postgres-seat",
         "fleet",
+        "fleet-postgres",
         "surface",
         "git-sync"
       ]

@@ -1733,7 +1733,7 @@ impl Backend for App {
                 let engine = engine.clone();
                 Box::pin(async move {
                     let rules = match &engine {
-                        Some(engine) => engine.rules().await.unwrap_or_else(|cause| {
+                        Some(engine) => engine.held().await.unwrap_or_else(|cause| {
                             eprintln!("psyche: A child starts without the rules. {cause}");
                             Default::default()
                         }),

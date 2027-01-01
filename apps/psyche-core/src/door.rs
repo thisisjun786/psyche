@@ -146,7 +146,7 @@ pub(crate) fn envelope(items: &[Item], reach: Reach) -> Option<Envelope> {
     Some(whole(door, reach, &goal(items, at)?))
 }
 
-/// The rules that hold for work, as a child reads them. How the agent speaks is
+/// The person's rules for the work, as a child reads them. How the agent speaks is
 /// no part of [`Rules`], so none of it gets here.
 fn held(rules: &Rules) -> Option<String> {
     let rules: Vec<_> = rules.notes().iter().map(|note| note.text.trim()).collect();

@@ -643,7 +643,8 @@ fn a_switch_the_person_called_wrong_steers_later_messages_of_its_case() {
                 .all(|s| note.from.contains(s))
         );
         assert_eq!(note.seen, psys_types::Seen::ModelOnly);
-        // It is a hint and no rule.
+        // It is a hint and no rule, so no worker reads the words in it.
+        assert!(here.habits.held().await.unwrap().notes().is_empty());
         assert!(here.habits.list().await.unwrap().rules.is_empty());
 
         // A new process still has it, and no other case does.

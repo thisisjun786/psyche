@@ -1848,16 +1848,32 @@ impl Habits {
         self.notes(false).await.map(Rules::new)
     }
 
+    /// The corrections about the work that hold here, for a worker that does a part
+    /// of it. Questions to the person and hints stay with the conversation.
+    pub async fn held(&self) -> Result<Rules, String> {
+        let book = self.settled().await?;
+        let Some(here) = &book.case else {
+            return Ok(Rules::default());
+        };
+        let beside = self.talk.latest()?;
+        let mut notes = self.corrections(&book, here, false, beside.as_ref());
+        notes.reverse();
+        Ok(Rules::new(notes))
+    }
+
     /// How the agent was asked to speak. No work reads it.
     pub async fn voice(&self) -> Result<Voice, String> {
         self.notes(true).await.map(Voice::new)
     }
 
-    async fn notes(&self, tone: bool) -> Result<Vec<Note>, String> {
-        let book = self.settled().await?;
-        let Some((case, place)) = &book.case else {
-            return Ok(vec![]);
-        };
+    /// The corrections that hold here, the newest first.
+    fn corrections(
+        &self,
+        book: &Book,
+        (case, place): &(u64, Place),
+        tone: bool,
+        beside: Option<&SourceRef>,
+    ) -> Vec<Note> {
         // Offer every correction with every message. One that is said once sinks
         // under later turns, and the model returns to its habit.
         let mut notes = Vec::new();
@@ -1873,7 +1889,6 @@ impl Habits {
         });
         // A note is recorded once. Citing the message it stands beside makes it
         // a new one there, without a word of difference for the model.
-        let beside = self.talk.latest()?;
         // The newest corrections matter most if they do not all fit.
         for rule in rules.into_iter().rev() {
             let found = book.evaluate(&self.key, self.repetitions, place, rule);
@@ -1905,13 +1920,24 @@ impl Habits {
                     from.push(record(decided.seq));
                 }
             }
-            from.extend(beside.clone());
+            from.extend(beside.cloned());
             notes.push(Note {
                 text,
                 from,
                 seen: Seen::ModelOnly,
             });
         }
+        notes
+    }
+
+    async fn notes(&self, tone: bool) -> Result<Vec<Note>, String> {
+        let book = self.settled().await?;
+        let Some(here) = &book.case else {
+            return Ok(vec![]);
+        };
+        let (case, place) = here;
+        let beside = self.talk.latest()?;
+        let mut notes = self.corrections(&book, here, tone, beside.as_ref());
         if let Some((note, kind)) = self.question(&book).await?
             && kind.speaks() == tone
         {
@@ -1985,8 +2011,8 @@ impl Habits {
     }
 }
 
-/// Only the person's own session hears corrections. A delegated worker gets
-/// its task and nothing about the person.
+/// Only the person's own session hears corrections as they are made. A delegated
+/// worker gets its task and, if the host adds them, the ones in [`Habits::held`].
 pub struct Corrections(pub Arc<Habits>);
 
 /// The person's rules about how the agent speaks, beside each of their messages.

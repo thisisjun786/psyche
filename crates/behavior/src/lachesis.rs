@@ -160,6 +160,15 @@ impl Lachesis {
         Ok(Rules::new(notes))
     }
 
+    /// The person's rules for the work, for whoever does a part of it. What the
+    /// agent likes, asks and was hinted at is its own.
+    pub async fn held(&self) -> Result<Rules, String> {
+        match &self.habits {
+            Some(habits) => habits.held().await,
+            None => Ok(Rules::default()),
+        }
+    }
+
     /// The agent's one voice, for a conversation, a space or a notification.
     pub async fn voice(&self) -> Result<Voice, String> {
         let mut voice = Voice::default();

@@ -70,6 +70,13 @@
       "path": "crates/fleet",
       "allowed_dependencies": []
     },
+    "fleet-postgres": {
+      "path": "crates/fleet-pg",
+      "allowed_dependencies": [
+        "fleet",
+        "storage-engine"
+      ]
+    },
     "second-core": {
       "path": "crates/second-core",
       "allowed_dev_dependencies": ["storage-engine"],
@@ -135,8 +142,7 @@
         "cognition-engine",
         "icarus",
         "storage-engine",
-        "assembly-kit",
-        "fleet"
+        "assembly-kit"
       ]
     },
     "umbrella": {
@@ -153,7 +159,8 @@
         "icarus",
         "assembly-kit",
         "postgres-seat",
-        "fleet"
+        "fleet",
+        "fleet-postgres"
       ]
     },
     "mock-gateway": {

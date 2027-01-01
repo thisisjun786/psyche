@@ -26,7 +26,8 @@ pub mod theia {
     pub use psys_capture as capture;
 }
 
-// The stores: the journal of Icarus and the one ledger in PostgreSQL.
+// The stores: the journal of Icarus, and the one ledger and the hub's in PostgreSQL.
+pub use psys_fleet_pg as fleet_pg;
 pub use psys_ledger_pg as ledger_pg;
 pub use psys_session_journal as session_journal;
 

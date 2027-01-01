@@ -172,7 +172,7 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
    canonical tables. Rebuild disposable recall projections from the restored
    records. Never reuse a projection from the previous database.
    A backup ignores the [three views](#one-ledger-and-three-views), and clearing a copy drops them.
-   It ignores `psyche_fleet` too. The hub starts empty after a restore, and its
+   It ignores [`psyche_fleet`](../fleet-pg/README.md) too. The hub starts empty after a restore, and its
    computers join again. If `psyche_backend` holds schedules, deliveries or approvals,
    the backup holds them too. The restore marks their stores, and the
    [first opening](../seat-pg/README.md#schedules-deliveries-and-approvals) makes sure

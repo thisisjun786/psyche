@@ -2134,6 +2134,7 @@ dependencies = [
  "psys-cognition",
  "psys-contract",
  "psys-fleet",
+ "psys-fleet-pg",
  "psys-kit",
  "psys-ledger-pg",
  "psys-method",
@@ -2325,6 +2326,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "psys-fleet-pg"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "psys-fleet",
+ "psys-storage",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "psys-kit"
 version = "0.0.1-alpha.1"
 dependencies = [
@@ -2350,7 +2362,6 @@ name = "psys-ledger-pg"
 version = "0.0.1-alpha.1"
 dependencies = [
  "psys-backend",
- "psys-fleet",
  "psys-outlets",
  "psys-storage",
  "psys-types",

@@ -33,7 +33,6 @@ use psys_model::Clock as _;
 use psys_outlets::BoxFuture;
 use psys_types::{At, Owner};
 use std::{
-    collections::BTreeMap,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -233,10 +232,11 @@ impl Courier {
         let fires = clock.unfinished().await.map_err(failed)?;
         if !fires.is_empty() {
             let book = self.book().await?;
-            let open = book.open().await?;
-            let named: BTreeMap<_, _> = open.iter().map(|p| (Mail::id(&p.promise), p)).collect();
             for fire in fires {
-                let over = match named.get(&fire.schedule) {
+                // Someone can have called it off while an earlier one was sent.
+                let open = book.open().await?;
+                let promise = open.iter().find(|p| Mail::id(&p.promise) == fire.schedule);
+                let over = match promise {
                     Some(promise) => match self.report(&book, promise, send).await? {
                         Next::Recorded => true,
                         Next::At(at) => {

@@ -58,7 +58,7 @@ each request. The runtime supplies `run`, `message` and `permission` identifiers
 {"type":"take_back","id":2,"message":"m1"}
 {"type":"words","id":3,"run":"r1","when":"interrupt","text":"Focus on setup."}
 {"type":"words","id":4,"run":"r1","when":"follow","text":"Then summarize."}
-{"type":"prompt","id":37,"text":"Summarize it.","files":["/home/sam/plan.pdf"]}
+{"type":"prompt","id":37,"text":"Summarize it.","files":["/work/plan.pdf"]}
 {"type":"stop","id":5,"run":"r1"}
 {"type":"decision","id":6,"run":"r1","act":2,"revision":1,"permission":"p1","allow":false}
 {"type":"status","id":7}

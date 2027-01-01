@@ -61,7 +61,7 @@ fn a_message_can_be_files_alone_and_names_them_by_their_whole_path() {
         let line = format!("{line}\n");
         receive(&mut line.as_bytes()).unwrap().unwrap().is_ok()
     };
-    assert!(read(&["/home/sam/plan.pdf"], ""));
+    assert!(read(&["/work/plan.pdf"], ""));
     assert!(read(&[], "Summarize it."));
     assert!(!read(&[], " "));
     assert!(!read(&["plan.pdf"], "Summarize it."));

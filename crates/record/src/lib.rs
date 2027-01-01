@@ -173,11 +173,7 @@ impl<S: Store> Session<S> {
 
     /// The same source as Past, including lines inherited through nested forks.
     pub fn line_source(&self, item: &psys_types::Item, part: usize) -> psys_types::SourceRef {
-        let mut key = self.writer.key().clone();
-        if let Some((_, name)) = self.origins.iter().find(|(end, _)| item.seq <= *end) {
-            key.name.clone_from(name);
-        }
-        past::line_source(&identity(&key).to_string(), item.seq, part, item.revision)
+        past::source_of(self.key(), &self.origins, item.seq, part, item.revision)
     }
 
     pub async fn open(

@@ -2426,6 +2426,7 @@ version = "0.0.1-alpha.1"
 dependencies = [
  "base16ct",
  "png",
+ "proptest",
  "psys-types",
  "serde",
  "serde_json",
@@ -2476,6 +2477,7 @@ version = "0.0.1-alpha.1"
 dependencies = [
  "jsonschema",
  "libc",
+ "proptest",
  "psys-loop",
  "psys-outlets",
  "psys-permission",

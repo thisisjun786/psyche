@@ -61,7 +61,8 @@ impl Files for Shelf {
         Box::pin(async move {
             let file = file.clone();
             pool::run(self.journal()?, move |journal| {
-                Vault::beside(&journal.path).encoded(&file)
+                let text = Vault::beside(&journal.path).encoded(&file.sha256)?;
+                Ok(text.map(Arc::from))
             })
             .await
         })

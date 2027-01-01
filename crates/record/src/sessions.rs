@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::{
     FileStore, Store, StoreError,
-    file::{DirectoryLock, first_line, snapshot, sync_parent, unsure},
+    file::{DirectoryLock, first_line, private, snapshot, sync_parent, unsure},
+    files::{hex, unique},
     validate,
 };
 use psys_types::*;
@@ -15,7 +16,6 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
 pub use whole::{Entries, Launch, RebuildView};
 
@@ -76,7 +76,7 @@ pub(super) fn owner_id(owner: &Owner) -> String {
         hash.update((part.len() as u64).to_be_bytes());
         hash.update(part.as_bytes());
     }
-    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    hex(hash.finalize())
 }
 
 impl Sessions {
@@ -281,14 +281,7 @@ impl Sessions {
         let path = self.path(key);
         fs::metadata(&path)?;
         let temp = Temporary::path(&path);
-        let mut options = fs::File::options();
-        options.create_new(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&temp)?;
+        let mut file = private().create_new(true).write(true).open(&temp)?;
         let guard = Temporary(temp);
         file.write_all(title.as_bytes())?;
         file.sync_all()?;
@@ -336,26 +329,22 @@ impl Sessions {
     pub fn history(&self, key: &SessionKey) -> Result<Vec<Item>, StoreError> {
         let journal = self.journal(key)?;
         let (fallen, _) = self.related(key, &journal.items)?;
-        let mut origins = journal.origins.iter().peekable();
         let mut wiped = std::collections::HashSet::new();
         let mut items: Vec<_> = journal
             .items
             .into_iter()
             .filter_map(|mut item| {
-                while origins.next_if(|(end, _)| *end < item.seq).is_some() {}
-                let origin = origins.peek();
+                let Item { seq, revision, .. } = item;
                 // The sweep that removes a withdrawn line can still be ahead.
                 let lost = |part| {
-                    if fallen.is_empty() {
-                        return false;
-                    }
-                    let mut own = key.clone();
-                    if let Some((_, name)) = origin {
-                        own.name.clone_from(name);
-                    }
-                    let id = crate::identity(&own).to_string();
-                    let source = crate::past::line_source(&id, item.seq, part, item.revision);
-                    fallen.contains(&source)
+                    !fallen.is_empty()
+                        && fallen.contains(&crate::past::source_of(
+                            key,
+                            &journal.origins,
+                            seq,
+                            part,
+                            revision,
+                        ))
                 };
                 match &mut item.event {
                     Entry::Words(Message { text, files, .. }) => {
@@ -369,27 +358,10 @@ impl Sessions {
                             *text = crate::WITHDRAWN.into();
                         }
                     }
-                    Entry::ToolResult {
-                        text,
-                        view,
-                        from,
-                        gaps,
-                        files,
-                        ..
-                    }
-                    | Entry::LateTool {
-                        text,
-                        view,
-                        from,
-                        gaps,
-                        files,
-                        ..
-                    } => {
+                    Entry::ToolResult { from, .. } | Entry::LateTool { from, .. } => {
                         if lost(0) || from.iter().any(|s| fallen.contains(s)) {
-                            wiped.insert(item.seq);
-                            crate::erase::drop_quote((text, view, gaps, files), from, |s| {
-                                fallen.contains(s)
-                            });
+                            wiped.insert(seq);
+                            crate::erase::drop_quote(&mut item.event, |s| fallen.contains(s));
                         }
                     }
                     Entry::Note(_, n)
@@ -571,12 +543,7 @@ impl Sessions {
 pub(super) struct Temporary(pub(super) PathBuf);
 impl Temporary {
     pub(super) fn path(path: &Path) -> PathBuf {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        path.with_file_name(format!(
-            ".writing-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ))
+        path.with_file_name(unique(".writing"))
     }
 }
 impl Drop for Temporary {

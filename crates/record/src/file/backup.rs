@@ -6,15 +6,15 @@ use crate::{
     Sessions,
     erase::{Codes, Copies, Snapshot, scope},
     family::decode_key,
-    files::{Vault, hash, is_hash, named},
+    files::{Vault, base64, hash, is_hash, named},
     sessions::decode,
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::Engine;
 use psys_types::Owner;
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    os::unix::fs::DirBuilderExt,
 };
 
 #[derive(serde::Serialize, Deserialize)]
@@ -72,13 +72,7 @@ impl Sessions {
         let mut journals = vec![];
         for owner in fs::read_dir(&self.root).map_err(unsure)? {
             let owner = owner.map_err(unsure)?;
-            let name = owner.file_name();
-            if name.len() != 64
-                || !name
-                    .as_encoded_bytes()
-                    .iter()
-                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-            {
+            if !owner.file_name().to_str().is_some_and(is_hash) {
                 continue;
             }
             if !owner.file_type().map_err(unsure)?.is_dir() {
@@ -108,9 +102,9 @@ impl Sessions {
                     // The conversation goes on without an original that is
                     // gone already, and so does its copy.
                     if carried.insert(sha256.clone())
-                        && let Some(bytes) = vault.load(&sha256)?
+                        && let Some(encoded) = vault.encoded(&sha256)?
                     {
-                        backup.files.insert(sha256, STANDARD.encode(bytes));
+                        backup.files.insert(sha256, encoded);
                     }
                 }
                 journals.push(backup);
@@ -171,7 +165,7 @@ impl Sessions {
             // a withdrawn message named stays out.
             let mut kept = Vec::new();
             for (sha256, encoded) in originals {
-                let bytes = STANDARD.decode(encoded).map_err(|_| INVALID)?;
+                let bytes = base64().decode(encoded).map_err(|_| INVALID)?;
                 if !is_hash(&sha256) || hash(&bytes) != sha256 {
                     return Err(INVALID);
                 }
@@ -191,10 +185,9 @@ impl Sessions {
 }
 
 fn new_file(path: &Path) -> Result<File, StoreError> {
-    File::options()
+    private()
         .create_new(true)
         .write(true)
-        .mode(0o600)
         .open(path)
         .map_err(unsure)
 }

@@ -28,7 +28,8 @@ const TEXT: usize = 24_000;
 const LOADS_WITHIN: Duration = Duration::from_secs(30);
 
 #[derive(Deserialize)]
-#[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
+// Some models fill in the fields of the other actions too.
+#[serde(tag = "do", rename_all = "snake_case")]
 enum Request {
     Tabs,
     Open {
@@ -232,11 +233,15 @@ impl Shared {
                 let mut open = self.open.lock().await;
                 let page = open.page(tab.as_deref())?;
                 open.pages.pop();
+                let page = match Arc::try_unwrap(page) {
+                    Ok(page) => page,
+                    Err(page) => {
+                        open.pages.push(page);
+                        return Err("something still happens in this tab".into());
+                    }
+                };
                 drop(open);
-                match Arc::into_inner(page) {
-                    Some(page) => page.close().await.map_err(why)?,
-                    None => return Err("something still happens in this tab".into()),
-                }
+                page.close().await.map_err(why)?;
                 json!({"closed":true})
             }
         };
@@ -374,10 +379,7 @@ mod tests {
                 args = json!({});
             }
             args["do"] = name.clone();
-            args["tab"] = match name.as_str() {
-                Some("open" | "tabs") => Value::Null,
-                _ => json!("t"),
-            };
+            args["tab"] = json!("t");
             assert!(parse(&args.to_string()).is_ok(), "{args}");
         }
         let full = json!({"address":"a","at":{"element":"e"},"text":"t","key":"Enter","from":"e",

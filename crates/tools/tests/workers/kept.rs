@@ -181,6 +181,10 @@ fn a_second_name_only_hides_files_from_kept_folders() {
     let root = &home.session.0;
     fs::hard_link(root.join(".psyche/sessions/a/journal"), root.join("record")).unwrap();
     fs::hard_link(root.join("work/src/main.rs"), root.join("source")).unwrap();
+    use std::os::unix::fs::PermissionsExt as _;
+    let closed = root.join(".psyche/sessions/closed");
+    fs::create_dir(&closed).unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
     for access in [Access::Session, Access::Full] {
         let (text, failed) = home.run(access, "read", json!({"path":"record"}));
         assert!(failed && !text.contains("secret"), "{access:?}: {text}");

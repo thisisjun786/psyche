@@ -30,7 +30,8 @@ and one person, and every agent of that person reads the same originals.
 
 When the owner enables browser capture, Core uses `put_browser` to record the
 journal and the messages behind each look in `psyche_browser.links`. An explicit
-message withdrawal removes these originals and the journal releases the screenshots.
+message withdrawal removes these originals and releases their screenshot references
+in the same transaction. Each capture has its own holder in the file catalog.
 The last holder removes the bytes. A failed file removal stays pending for retry.
 Recorder output and references in text never create links. Older originals without
 a link remain independent.

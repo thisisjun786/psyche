@@ -18,18 +18,15 @@ pub(crate) fn browser_sources(
         .rposition(|item| matches!(item.event, Entry::Answer { .. }))
         .ok_or(unavailable)?;
     let run = entries.items[at].run;
+    // An addition to a running turn does not cancel the earlier instructions.
     let mut placed = std::collections::HashSet::new();
     for item in entries.items[..at]
         .iter()
         .rev()
         .take_while(|item| item.run == run)
     {
-        match item.event {
-            Entry::Placed(id) => {
-                placed.insert(id);
-            }
-            Entry::Answer { .. } if !placed.is_empty() => break,
-            _ => {}
+        if let Entry::Placed(id) = item.event {
+            placed.insert(id);
         }
     }
     let mut from = Vec::new();
@@ -180,7 +177,15 @@ mod tests {
             utc_offsets: vec![],
         };
         let expected = psys_kit::evidence::source(&parent, &entries.items[2], &[]);
-        assert_eq!(browser_sources(&key, &entries).unwrap(), [expected]);
+        assert_eq!(
+            browser_sources(&key, &entries).unwrap(),
+            std::slice::from_ref(&expected)
+        );
+        let mut follow = entries.items[5].clone();
+        follow.seq = 8;
+        entries.items.push(follow);
+        let later = psys_kit::evidence::source(&key, &entries.items[4], &[]);
+        assert_eq!(browser_sources(&key, &entries).unwrap(), [expected, later]);
         entries.withdrawn.insert(3);
         assert!(browser_sources(&key, &entries).is_err());
     }

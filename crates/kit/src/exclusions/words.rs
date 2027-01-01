@@ -244,7 +244,8 @@ fn task(clause: &str) -> bool {
                 | "open"
                 | "send"
                 | "bring"
-        ) || claims::work(clause)
+        ) || clause.starts_with("switch to ")
+            || claims::work(clause)
             || [
                 "\u{c918}",
                 "\u{c138}\u{c694}",
@@ -301,6 +302,7 @@ fn about(part: &str) -> About {
             && matches!(
                 w[1],
                 "refactored"
+                    | "tried"
                     | "added"
                     | "wrote"
                     | "fixed"
@@ -321,7 +323,8 @@ fn about(part: &str) -> About {
     let personal = (0..words.len()).any(|at| match words[at] {
         "i" | "i'm" | "i've" => !made,
         "my" | "our" => !ours(at),
-        "me" | "we" | "us" | "he" | "she" | "his" | "her" | "remember" => true,
+        "we" => !made,
+        "me" | "us" | "he" | "she" | "his" | "her" | "remember" => true,
         "\u{b098}" | "\u{b0b4}" | "\u{b09c}" | "\u{c800}" | "\u{c81c}" => true,
         _ => false,
     });
@@ -742,6 +745,15 @@ fn read_object(
     let label = first
         .as_ref()
         .map_or_else(|| named(detail), |(_, _, label)| (*label).to_owned());
+    // A request about which fields the program logs states no personal value.
+    if declared.is_empty()
+        && object.starts_with("the ")
+        && (verb == "log " || object.ends_with(" in logs"))
+        && !object.contains(['=', ':'])
+        && !object.contains(|c: char| c.is_ascii_digit())
+    {
+        return Ok(());
+    }
     // One instruction for two details needs both values. Take them one by one.
     let rest = detail.get(label.len()..).unwrap_or_default().trim_start();
     if let Some((join, rest)) = ["and ", "or ", "nor ", ", "]
@@ -2938,6 +2950,12 @@ mod tests {
             "The current implementation is slow. Don't keep it, rewrite it.",
             "The current implementation is slow\u{3002}Don't keep it, rewrite it\u{3002}",
             "The retry logic is broken, don't keep it. Rewrite it.",
+            "The retry loop is flaky. Don't keep it, use tokio::time::timeout instead.",
+            "I tried Redis for this. Don't keep it, switch to memcached.",
+            "We no longer need the v1 handler. Don't keep it.",
+            "I don't like the sidebar animation. Don't keep it.",
+            "Don't log the email and password.",
+            "Don't store the token or password in logs.",
             "The port is 3000. Don't keep it.",
             "Set timeout to 5000. Don't save it.",
             "Don't store my results, recompute them.",

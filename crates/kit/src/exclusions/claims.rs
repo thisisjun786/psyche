@@ -208,6 +208,7 @@ pub(super) fn work(text: &str) -> bool {
     });
     file || project(text)
         || text.contains("dead code")
+        || text.contains("::")
         || text.contains("the port ")
         || text.contains("set timeout ")
         || words(text).any(work_word)
@@ -275,6 +276,7 @@ pub(super) fn work_word(word: &str) -> bool {
             | "footer"
             | "function"
             | "functions"
+            | "handler"
             | "header"
             | "helper"
             | "helpers"
@@ -312,6 +314,7 @@ pub(super) fn work_word(word: &str) -> bool {
             | "section"
             | "sentence"
             | "server"
+            | "sidebar"
             | "slide"
             | "slides"
             | "struct"

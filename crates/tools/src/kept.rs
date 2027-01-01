@@ -162,6 +162,21 @@ impl Kept {
         if missing == 0 { real(&at) } else { Ok(at) }
     }
 
+    // Keep ordinary project shells usable by programs that launch their own
+    // sandbox. Only wrap a shell where the working tree overlaps kept paths.
+    #[doc(hidden)]
+    pub fn shell_args(&self, root: &Path) -> io::Result<Vec<OsString>> {
+        let root = root.canonicalize()?;
+        if self.free.is_some()
+            || self
+                .paths()
+                .any(|path| path.starts_with(&root) || root.starts_with(path))
+        {
+            return Ok(self.args());
+        }
+        Ok(Vec::new())
+    }
+
     #[doc(hidden)]
     #[must_use]
     pub fn args(&self) -> Vec<OsString> {
@@ -311,6 +326,13 @@ mod tests {
         fs::create_dir(temp.join("home/project")).unwrap();
         let apart = Kept::around(&temp.join("home/project"), &files, &folders).unwrap();
         assert_eq!(apart, kept);
+        assert!(
+            apart
+                .shell_args(&temp.join("home/project"))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(kept.shell_args(&temp.join("home")).unwrap(), kept.args());
         #[cfg(target_os = "macos")]
         {
             let data = Path::new("/System/Volumes/Data").join(root.strip_prefix("/").unwrap());

@@ -245,12 +245,46 @@ impl Guard {
             if info.is_file() && info.nlink() > 1 && self.hidden(&path) {
                 linked.insert(id);
             } else if info.is_dir() && visited.insert(id) {
-                for entry in std::fs::read_dir(path)? {
-                    pending.push(entry?.path());
+                match std::fs::read_dir(path) {
+                    Ok(entries) => {
+                        for entry in entries {
+                            pending.push(entry?.path());
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e),
                 }
             }
         }
         Ok(linked)
+    }
+
+    // If a private directory is unreadable, accept an ordinary linked file
+    // only when we can account for every name in the visible working tree.
+    fn all_visible(&self, id: (u64, u64), count: u64) -> io::Result<bool> {
+        let mut pending = vec![std::env::current_dir()?];
+        let mut visited = BTreeSet::new();
+        let mut found = 0;
+        while let Some(path) = pending.pop() {
+            if self.hidden(&path) {
+                continue;
+            }
+            let Ok(info) = path.symlink_metadata() else {
+                continue;
+            };
+            let identity = (info.dev(), info.ino());
+            if info.is_dir() && visited.insert(identity) {
+                if let Ok(entries) = std::fs::read_dir(path) {
+                    pending.extend(entries.flatten().map(|entry| entry.path()));
+                }
+            } else if id == identity {
+                found += 1;
+                if found == count {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     fn hidden(&self, path: &Path) -> bool {
@@ -305,7 +339,18 @@ impl Guard {
         }
         if info.is_file() && info.nlink() > 1 {
             if self.links.get().is_none() {
-                let _ = self.links.set(self.linked_records()?);
+                match self.linked_records() {
+                    Ok(links) => {
+                        let _ = self.links.set(links);
+                    }
+                    Err(error)
+                        if error.kind() == io::ErrorKind::PermissionDenied
+                            && self.all_visible(identity, info.nlink())? =>
+                    {
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error),
+                }
             }
             if self
                 .links

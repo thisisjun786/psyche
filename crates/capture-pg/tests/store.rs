@@ -657,7 +657,7 @@ async fn forgetting_a_browser_look_retries_private_files_and_spares_shared_ones(
     };
     let (files, hold) = store
         .files()
-        .put(vec![shot(b"private"), shot(b"shared")])
+        .put(vec![shot(b"private"), shot(b"shared"), shot(b"product")])
         .await
         .unwrap();
     let mut look = page("browser-1", 1, "https://example.org", "secret");
@@ -674,6 +674,7 @@ async fn forgetting_a_browser_look_retries_private_files_and_spares_shared_ones(
         .unwrap();
     let mut independent = look.clone();
     independent.files.remove(0);
+    independent.files.pop();
     other.put(&batch(vec![independent.clone()])).await.unwrap();
     independent.id = "browser-2".into();
     independent.text = r#"{"source":"capture:browser-1"}"#.into();
@@ -705,6 +706,42 @@ async fn forgetting_a_browser_look_retries_private_files_and_spares_shared_ones(
     );
     target.drop().await;
 
+    // A product may keep the same bytes under another source.
+    use psys_storage::recovery::Role;
+    client
+        .batch_execute(
+            "CREATE SCHEMA app;
+        CREATE TABLE app.chat (seat bigint,source text);
+        CREATE TABLE app.permissions ();
+        CREATE TABLE app.work ();
+        CREATE TABLE app.dates ();
+        CREATE TABLE app.files (seat bigint,source text,bucket text,sha256 text,size bigint);",
+        )
+        .await
+        .unwrap();
+    let product = Plan::new(&[
+        ("app.chat", Role::Conversation),
+        ("app.permissions", Role::Permission),
+        ("app.work", Role::Unfinished),
+        ("app.dates", Role::Schedule),
+        ("app.files", Role::Files),
+    ])
+    .unwrap();
+    product.protect_copies(&mut client).await.unwrap();
+    client
+        .execute(
+            "INSERT INTO psyche_seat.sources(seat,id,revision) VALUES($1,'independent',1)",
+            &[&seat],
+        )
+        .await
+        .unwrap();
+    client
+        .execute(
+            "INSERT INTO app.files VALUES($1,'independent','files',$2,7)",
+            &[&seat, &files[2].sha256],
+        )
+        .await
+        .unwrap();
     let tx = client.transaction().await.unwrap();
     tx.execute(
         "INSERT INTO psyche_seat.sources(seat,id,revision) VALUES($1,$2,1)",
@@ -743,6 +780,10 @@ async fn forgetting_a_browser_look_retries_private_files_and_spares_shared_ones(
         catalog.finish_browser("one", &owner).await.unwrap();
         assert!(!private.exists());
         assert_eq!(std::fs::read(&shared).unwrap(), b"shared");
+        assert_eq!(
+            std::fs::read(dir.path().join("files").join(&files[2].sha256)).unwrap(),
+            b"product"
+        );
     }
     db.drop().await;
 }

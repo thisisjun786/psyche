@@ -110,7 +110,9 @@ replaced or moved either.
 
 File tools check each file and folder they opened, so another spelling, a link
 or `..` makes no difference. A search counts a kept folder as skipped. The
-system holds the shell and everything it starts where it can:
+ordinary shell uses the host account directly in a separate project. Where
+the working tree overlaps kept paths or the shell is confined, the system
+protects the paths where it can:
 
 - macOS adds rules to the Seatbelt profile. An ordinary shell gets a profile
   that allows everything else. Programs that change their user, such as `sudo`,

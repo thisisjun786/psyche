@@ -310,6 +310,25 @@ impl Catalog {
                     pending.remove(row.get::<_, &str>(0));
                 }
             }
+            // Product file tables have the source guard installed by the
+            // recovery plan and the same object columns as the catalog.
+            let products = "SELECT format('%I.%I', n.nspname, c.relname)
+                FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+                JOIN pg_namespace n ON n.oid=c.relnamespace
+                WHERE t.tgfoid=to_regprocedure('psyche_seat.require_live_source()')
+                AND (SELECT count(*) FROM pg_attribute a WHERE a.attrelid=c.oid
+                     AND a.attname IN ('bucket','sha256','size') AND NOT a.attisdropped)=3";
+            for row in tx.query(products, &[]).await? {
+                let table: &str = row.get(0);
+                tx.batch_execute(&format!("LOCK TABLE {table} IN SHARE MODE"))
+                    .await?;
+                let names: Vec<_> = pending.iter().collect();
+                let sql =
+                    format!("SELECT sha256 FROM {table} WHERE bucket='files' AND sha256=ANY($1)");
+                for row in tx.query(&sql, &[&names]).await? {
+                    pending.remove(row.get::<_, &str>(0));
+                }
+            }
             for name in pending {
                 let held = "SELECT FROM psyche_files.objects
                     WHERE bucket='files' AND sha256=$1 AND released IS NULL LIMIT 1";

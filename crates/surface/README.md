@@ -12,7 +12,7 @@ and its boundary is [decision 0013](../../docs/decisions/0013-twelve-modules-thr
 | --- | --- |
 | `psys-surface` | The contract, in this folder |
 | [`psys-surface-browser`](../surface-browser/README.md) | Browser pages over the Chrome DevTools Protocol |
-| `psys-surface-desktop` | Planned: windows and controls of a desktop |
+| [`psys-surface-desktop`](../surface-desktop/README.md) | Windows and controls of a Mac, through a signed app |
 | `psys-capture`, `psys-capture-pg` | What was on the screen or heard by a device, and its store in PostgreSQL, in [`crates/capture/`](../capture/README.md) and [`crates/capture-pg/`](../capture-pg/README.md). Nothing records into them yet |
 
 `psys-surface-mobile` and `psys-surface-glasses` may follow. No package is
@@ -58,7 +58,8 @@ async fn send(screen: &dyn Surface) -> Result<(), Error> {
   ([0010](../../docs/decisions/0010-protect-the-act-not-the-tool.md)). Only an act
   that the product configured for approval waits for one.
 - **One hand on the keyboard.** An agent takes input on a short lease. Whoever
-  shows the screen calls `Hands::person` when the person types or clicks. The
+  shows the screen calls `Hands::person` when the person types or clicks. A desktop
+  does so by itself. The
   lease ends at once, and no agent gets a new one until the person has paused.
 - **Says what it does not know.** `Error::may_have_acted` is true when input had
   left and no answer came. Look again before repeating it
@@ -74,4 +75,9 @@ async fn send(screen: &dyn Surface) -> Result<(), Error> {
 ## What stays with the product
 
 The signed app, the consent screen and the vault for sign-ins. For macOS, Psyche
-will ship a Swift library, with `Outbox.swift`, and no app.
+ships [a Swift library](../surface-desktop/README.md#in-your-app) and no app.
+
+The vault implements `CredentialSource`. `SignInForm` takes what it keeps for a place and
+fills it in, so the secret goes from the vault to the screen and past every agent. It finds
+the fields where a secret field has the state `protected`, as on a desktop. In a browser
+name them yourself for now.

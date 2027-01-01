@@ -35,7 +35,7 @@ For a change to that original store, follow `.agents/skills/store-migration/SKIL
 
 ## Anti-patterns
 
-- **Editing or deleting a migration that ran.** Stores have it already. `scripts/ci/check_release_migrations.py` compares with the last release tag, so it does not see a change to one merged since.
+- **Editing or deleting a migration that ran.** Stores have it already. `scripts/ci/check_release_migrations.py` checks against the base of each pull request and against the previous tag at release.
 - **`CASCADE`, `DELETE` or `TRUNCATE` in a migration.** `scripts/ci/check_migration_data.py` refuses them, and any `DROP` that loses data and is not in its reviewed list.
 - **A function that touches another domain's tables.** `scripts/ci/check_domain_boundaries.py` reads the latest definition of each function and view in the migrations.
 - **Using an old object name.** `scripts/ci/check_old_names.py` takes the names from `crates/storage/postgres/renames.tsv`. It skips the oldest migrations and lists each later one that has to use an old name.

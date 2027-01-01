@@ -185,6 +185,9 @@ impl Watch {
             };
             view.rules = Some(count(|rule| rule.applies));
             view.proposed = Some(count(|rule| rule.state == RuleState::Proposed));
+            view.messages = Some(list.heard.messages);
+            view.noticed = Some(list.heard.corrections);
+            view.waiting = Some(list.heard.waiting);
             view.correction = list.rules.last().map(|rule| short(&rule.change));
         }
         if let Some(room) = room

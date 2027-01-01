@@ -267,6 +267,8 @@ impl Judge for Reranker {
             let own = |scores: Vec<f32>| {
                 let score = |score| RecallScore {
                     score: Some(score),
+                    // It is the chance of a yes.
+                    floor: Some(0.0),
                     advice: None,
                 };
                 scores.into_iter().map(score).collect()

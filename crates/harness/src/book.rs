@@ -113,9 +113,6 @@ impl Book {
         if work.trim().is_empty() || work.contains('/') {
             return Err(BookError::Name);
         }
-        seat.start(ENGINE)
-            .await
-            .map_err(|e| BookError::Unsure(e.0))?;
         let mut events: Vec<Event> = Vec::new();
         let mut times = Vec::new();
         let mut after = 0;
@@ -159,7 +156,6 @@ impl Book {
     /// The ledgers cannot be read.
     pub async fn works(seat: &dyn Commit, owner: &Owner) -> Result<Vec<String>, BookError> {
         let unsure = |e: psys_types::Unsure| BookError::Unsure(e.0);
-        seat.start(ENGINE).await.map_err(unsure)?;
         let mut works = Vec::new();
         let mut after = 0;
         loop {
@@ -210,6 +206,10 @@ impl Book {
 
     /// Two drivers at the same place ask for the same key, and one gets it.
     async fn next(&self, now: At) -> Result<Claim, BookError> {
+        self.seat
+            .start(ENGINE)
+            .await
+            .map_err(|e| BookError::Unsure(e.0))?;
         let step = Step {
             engine: ENGINE.into(),
             owner: self.owner.clone(),

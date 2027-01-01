@@ -36,7 +36,7 @@ pub enum Refusal {
 }
 
 /// Keep only the selected build active for new assignments.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tested(Versions);
 
 /// The host stores this with the outstanding job and removes it on settlement.
@@ -61,6 +61,24 @@ fn identity<'de, D: Deserializer<'de>>(input: D) -> Result<String, D::Error> {
 }
 
 impl Tested {
+    /// The app, core and worker built and integration-tested together in this
+    /// workspace. A host replacing any of them must use `rehearse` instead.
+    #[must_use]
+    pub fn bundled() -> Self {
+        let core = Version::parse(env!("CARGO_PKG_VERSION")).expect("Cargo package version");
+        Self(Versions {
+            app: core.clone(),
+            helper: core.clone(),
+            core,
+        })
+    }
+
+    /// The host supplies the app and core. Only the worker runs elsewhere.
+    #[must_use]
+    pub fn versions(&self) -> &Versions {
+        &self.0
+    }
+
     /// Run the same ordered workload on isolated copies. Start a fresh copy
     /// for Interrupt, stop after its prefix, then reopen that copy for Resume
     /// and again with the old build for Rollback. Replay from the start each

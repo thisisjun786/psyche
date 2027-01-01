@@ -13,7 +13,7 @@ use psys_kit::{
     background::Background,
     engines::{Engine, Engines, Kinds},
     exclusions::Exclusions,
-    external, forget, hands, look_back,
+    external, forget, guide, hands, look_back,
     seat::CoreSeat,
 };
 use psys_outlets::{
@@ -198,7 +198,9 @@ impl Core {
         // A grant names the real folder, and macOS reaches its temporary one through a link.
         let folder = dir.canonicalize().map_err(failure)?;
         let mut opening = opening(&key, &folder, settings.model);
-        let saved = match first(recorded.as_ref()) {
+        guide::offer(&mut opening, &manual());
+        let items = recorded.as_ref().map_or(&[][..], |saved| &saved.items);
+        let saved = match items.first().map(|item| &item.event) {
             Some(Entry::Opened(saved)) => Some(saved),
             _ => None,
         };
@@ -208,7 +210,6 @@ impl Core {
                 offer(&mut parts, &mut opening, desk);
             }
             external.serve_programs(&mut parts);
-            let items = recorded.as_ref().map_or(&[][..], |saved| &saved.items);
             for absent in rt.block_on(external.offer(&mut opening, items)) {
                 (settings.report)(&absent);
             }
@@ -234,6 +235,7 @@ impl Core {
             None => look_back::alone(sessions.clone(), key.clone()),
         };
         let hands = look_back::delete::wrap(hands, sessions.clone(), key.clone());
+        let hands = guide::wrap(hands, manual());
         #[cfg(feature = "tools")]
         let hands = external.wrap(hands, key.clone());
         parts.hands = Some(hands);
@@ -294,7 +296,7 @@ impl Core {
         let result = self.rt.block_on(self.live.say(stored, Delivery::Immediate));
         let message = result.map_err(|error| {
             self.exclusions.clear();
-            self.stopped(error)
+            stopped(&self.live, error)
         })?;
         let answer = self.answer(message)?;
         let notice = late.map(|late| late.scope).or(notice).map(str::to_owned);
@@ -317,13 +319,13 @@ impl Core {
                     let yes = (self.approve)(&call);
                     let decision = if yes { Decision::Yes } else { Decision::No };
                     let answered = self.rt.block_on(self.live.answer(id, decision));
-                    answered.map_err(|error| self.stopped(error))?;
+                    answered.map_err(|error| stopped(&self.live, error))?;
                 }
-                EventKind::Failure(cause) => return Err(self.stopped(cause)),
+                EventKind::Failure(cause) => return Err(stopped(&self.live, cause)),
                 _ => {}
             }
         }
-        Err(self.stopped("The session ended before the answer."))
+        Err(stopped(&self.live, "The session ended before the answer."))
     }
 
     fn run_of(&self, message: MessageId) -> Result<RunId, Failure> {
@@ -332,10 +334,6 @@ impl Core {
             matches!(&item.event, Entry::Words(words) if words.id == message).then_some(item.run)
         });
         found.ok_or(Failure("The message was not recorded.".into()))
-    }
-
-    fn stopped(&self, cause: impl std::fmt::Display) -> Failure {
-        stopped(&self.live, cause)
     }
 
     fn entries(&self) -> Result<Entries, Failure> {
@@ -373,7 +371,7 @@ impl Core {
         let words = self.exclusions.summary(words.into()).map_err(failure)?;
         self.rt
             .block_on(self.live.shorten(words))
-            .map_err(|error| self.stopped(error))
+            .map_err(|error| stopped(&self.live, error))
     }
 
     /// Every fact the notebook holds now, whichever session it came from.
@@ -394,7 +392,7 @@ impl Core {
         let source = forget::user_source(&self.key, &self.entries()?, seq).map_err(failure)?;
         self.rt
             .block_on(self.live.forget(source))
-            .map_err(|error| self.stopped(error))
+            .map_err(|error| stopped(&self.live, error))
     }
 
     /// Let the engines finish what is due, then release the session.
@@ -419,10 +417,6 @@ fn stopped(live: &Live, cause: impl std::fmt::Display) -> Failure {
     }
 }
 
-fn first(recorded: Option<&Entries>) -> Option<&Entry> {
-    recorded?.items.first().map(|item| &item.event)
-}
-
 fn plugs(notebook: &Notebook, tide: &Tide) -> Plugs {
     let mut plugs = Plugs::default();
     plugs.heard.push(Box::new(tide.clone()));
@@ -437,6 +431,12 @@ fn plugs(notebook: &Notebook, tide: &Tide) -> Plugs {
         session: String::new(),
     };
     assembly::assemble(plugs, instructions, Vec::new())
+}
+
+/// How the harbour log works, for the keeper who asks it.
+fn manual() -> Arc<guide::Manual> {
+    let manual = guide::Manual::new("Harbour log", env!("CARGO_PKG_VERSION"));
+    Arc::new(manual.with("facts", "my memory", include_str!("../MANUAL.md").into()))
 }
 
 #[cfg(feature = "tools")]

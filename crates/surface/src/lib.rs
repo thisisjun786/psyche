@@ -5,10 +5,12 @@
 mod act;
 mod hands;
 mod look;
+mod sign_in;
 
 pub use act::{Act, Button, Done, Error, Modifier, Target, Until};
 pub use hands::{Busy, Hands, Lease, Lost};
 pub use look::{Completeness, Dialog, Element, ElementId, Look, Missed, Picture, Shot, View, Want};
+pub use sign_in::{Credential, CredentialSource, SignInForm};
 
 use psys_outlets::BoxFuture;
 use std::time::Duration;

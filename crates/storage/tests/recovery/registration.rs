@@ -94,3 +94,44 @@ async fn records_from_before_their_sources_are_not_left_out() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_store_that_lacks_a_table_stops_the_backup_and_is_not_left_out() {
+    databases(|mut db, _, dir| async move {
+        let (log, files, _) = seed(&mut db, &dir).await;
+        install(&mut db).await;
+        let tx = db.transaction().await.unwrap();
+        schema::install_corpus(&tx).await.unwrap();
+        schema::install_capture(&tx).await.unwrap();
+        schema::install_ingest(&tx).await.unwrap();
+        tx.commit().await.unwrap();
+        db.batch_execute(
+            "INSERT INTO psyche_corpus.blobs VALUES (decode(repeat('00',32),'hex'),'kept');
+             INSERT INTO psyche_backend.rows VALUES ('one','a',1,'kept');
+             CREATE SCHEMA away",
+        )
+        .await
+        .unwrap();
+        plan().check_registration(&mut db).await.unwrap();
+        let sql = "SELECT schemaname, tablename FROM pg_tables WHERE schemaname IN
+            ('psyche_backend','psyche_files','psyche_session','psyche_corpus',
+             'psyche_capture','psyche_ingest') ORDER BY 1, 2";
+        let tables = db.query(sql, &[]).await.unwrap();
+        assert!(tables.len() >= 28, "{}", tables.len());
+        for (at, row) in tables.iter().enumerate() {
+            let (schema, table): (&str, &str) = (row.get(0), row.get(1));
+            let gone = format!("ALTER TABLE {schema}.{table} SET SCHEMA away");
+            db.batch_execute(&gone).await.unwrap();
+            refused(&mut db, &format!("missing table {schema}.{table}")).await;
+            let set = dir.0.join(format!("set{at}"));
+            let found = plan().capture(&mut db, &files, &set, &log).await;
+            assert!(found.is_err() && !set.exists(), "{schema}.{table}");
+            let back = format!("ALTER TABLE away.{table} SET SCHEMA {schema}");
+            db.batch_execute(&back).await.unwrap();
+        }
+        let set = dir.0.join("set");
+        plan().capture(&mut db, &files, &set, &log).await.unwrap();
+        assert!(set.join("psyche_corpus.blobs.copy").exists());
+    })
+    .await;
+}

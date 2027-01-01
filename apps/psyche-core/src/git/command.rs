@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `psyche git`: what the person does with the repositories of this computer.
-use super::{Server, failed, learned, outside, run};
+use super::{FILES, Server, failed, git, learned, outside, run};
 use crate::{
     cli::Exit,
+    files,
     program::Failure,
     words::{USAGE, Words, usage},
 };
-use psys_storage::forge::{Ask, Caller, Kind, router};
+use psys_storage::forge::{
+    Ask, Caller, Hub, Kind, Threshold,
+    folder::{self, Source},
+    lfs_agent, router,
+};
 use serde_json::Value;
 use std::{
     env,
@@ -69,9 +74,14 @@ Usage:
   psyche git unlink REPO
   psyche git sync REPO [BRANCH]...
                                 Bring branches in step with that other host
-  psyche git publish REPO NUMBER  Offer a pull request on GitHub too
+  psyche git publish REPO NUMBER [--confirmed-absent ID]  Offer a pull request on GitHub too
   psyche git checks REPO NUMBER   Record how its checks went there
   psyche git ask JSON           Any single question or order, as on the network
+
+A file over 8 MiB stays out of the history. In a folder from psyche git clone you
+work with the file itself, and its commits hold three lines that name it. The bytes
+are beside the large files of conversations, or in the store that
+PSYCHE_LARGE_FILES names. Git LFS works with serve and keeps its bytes there too.
 
 Nothing here needs GitHub or a network. A merge takes the exact COMMIT that pull
 show names. Its checks have to have passed, and a commit that came later blocks it
@@ -378,6 +388,18 @@ async fn act(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exi
             learned::forget(&gone).await?;
             writeln!(out, "done")?;
         }
+        "filter" => {
+            words.done()?;
+            let (folder, mut input) = (Path::new("."), io::stdin());
+            let (source, most) = (source(folder).await, Threshold::default());
+            folder::filter(folder, source.as_ref(), most, &mut input, out).await?;
+        }
+        "lfs-agent" => {
+            words.done()?;
+            let folder = Path::new(".");
+            let source = source(folder).await;
+            lfs_agent::answer(folder, source.as_ref(), io::stdin().lock(), out).await?;
+        }
         "serve" => {
             let listen = words.one("--listen")?.unwrap_or_else(|| LISTEN.into());
             words.done()?;
@@ -414,11 +436,22 @@ async fn act(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exi
         }
         "publish" | "checks" => {
             let (repo, number) = (words.name()?, number(&mut words)?);
+            let confirmed = if action == "publish" {
+                words
+                    .one("--confirmed-absent")?
+                    .map(|id| {
+                        id.parse()
+                            .map_err(|_| usage("expected a numeric attempt ID"))
+                    })
+                    .transpose()?
+            } else {
+                None
+            };
             words.done()?;
             let (server, caller) = (Server::open().await?, owner().await);
             let mut there = outside::Outside::open(&server, &caller, &repo).await?;
             if action == "publish" {
-                writeln!(out, "{}", there.publish(number).await?)?;
+                writeln!(out, "{}", there.publish(number, confirmed).await?)?;
                 return Ok(Exit::Success);
             }
             let (recorded, waiting) = there.checks(number).await?;
@@ -432,6 +465,23 @@ async fn act(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exi
     Ok(Exit::Success)
 }
 
+/// Where the large files of the folder are that Git works in. `None` if it is
+/// no folder of this installation or of this job.
+async fn source(folder: &Path) -> Option<Source> {
+    let set = async |args: &[&str]| git(folder, &[&["config"], args].concat()).await.ok();
+    if let Ok(hub) = env::var("PSYCHE_GIT_URL")
+        && set(&["--get", "remote.origin.url"]).await.as_ref() == Some(&hub)
+    {
+        let pass = set(&["--get-urlmatch", "http.extraHeader", &hub]).await?;
+        let pass = pass.strip_prefix("Authorization: Bearer ")?;
+        return Some(Source::Hub(Hub::new(hub.parse().ok()?, pass.into())));
+    }
+    let data = set(&["--local", "--get", FILES]).await?;
+    let store = files::store(Path::new(&data));
+    let store = store.inspect_err(|Failure(_, why)| eprintln!("psyche: {why}"));
+    Some(Source::Store(store.ok()?))
+}
+
 async fn create(repo: &str, kind: Kind, from: Option<&str>) -> Result<(), Failure> {
     let server = Server::open().await?;
     let mut db = server.service.connect().await.map_err(failed)?;
@@ -442,7 +492,7 @@ async fn create(repo: &str, kind: Kind, from: Option<&str>) -> Result<(), Failur
             let dir = fetched.path().join("from.git");
             let to = dir.to_string_lossy();
             let args = ["clone", "--quiet", "--bare", "--", url, &to];
-            super::git(fetched.path(), &args).await.map_err(failed)?;
+            git(fetched.path(), &args).await.map_err(failed)?;
             Some(to.into_owned())
         }
         from => from.map(ToOwned::to_owned),
@@ -479,11 +529,11 @@ async fn check(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> 
             gone.await.map_err(failed)?;
             let at = tempfile::tempdir()?;
             let work = at.path().join(&repo);
-            let copied = forge.clone_into(&mut db, &repo, Some(&pull.branch), &work);
+            let copied = server.copy(&mut db, &repo, Some(&pull.branch), &work);
             copied.await.map_err(failed)?;
             // The branch can have moved since.
             let switch = ["checkout", "--quiet", "--detach", &commit];
-            super::git(&work, &switch).await.map_err(failed)?;
+            git(&work, &switch).await.map_err(failed)?;
             // Standard output is this command's own answer.
             let ended = tokio::process::Command::new(&program[0])
                 .args(&program[1..])
@@ -525,6 +575,7 @@ async fn serve(listen: &str, out: &mut impl Write) -> Result<(), Failure> {
     let asked = async move {
         let _ = quit.wait_for(|quit| *quit).await;
     };
+    server.tidy();
     let app = router(server.service.clone(), None);
     axum::serve(listener, app)
         .with_graceful_shutdown(asked)

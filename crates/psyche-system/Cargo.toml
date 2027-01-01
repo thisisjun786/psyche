@@ -24,8 +24,8 @@ default = []
 full = [
     "behavior", "capture", "channel-mail", "channel-telegram", "cognition", "connector-runner",
     "corpus", "embed", "fleet", "git-sync", "harness", "ingest", "method", "model",
-    "model-relay", "pack-coding", "pack-general", "pg", "storage", "surface-browser", "tools",
-    "world",
+    "model-relay", "pack-coding", "pack-general", "pg", "storage", "surface-browser",
+    "surface-desktop", "tools", "world",
 ]
 
 # Pieria beside the Core Slot and Icarus
@@ -50,6 +50,7 @@ embed = ["dep:psys-embed"]
 capture = ["connector-runner", "dep:psys-capture"]
 surface = ["dep:psys-surface"]
 surface-browser = ["surface", "dep:psys-surface-browser"]
+surface-desktop = ["surface", "dep:psys-surface-desktop"]
 fleet = ["dep:psys-fleet"]
 channel = ["dep:psys-channel", "psys-backend/channel"]
 channel-mail = ["channel", "dep:psys-channel-mail"]
@@ -111,21 +112,31 @@ psys-session-journal-pg = { workspace = true, optional = true }
 psys-storage = { workspace = true, optional = true }
 psys-surface = { workspace = true, optional = true }
 psys-surface-browser = { workspace = true, optional = true }
+psys-surface-desktop = { workspace = true, optional = true }
 psys-tools = { workspace = true, optional = true }
 psys-world = { workspace = true, optional = true }
 
 [dev-dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+base64 = "0.23.1"
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+deadpool-postgres = "0.15.0"
 futures-util = "0.3"
 psys-mock-gateway = { path = "../mock-gateway" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 tempfile = "3"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tokio-postgres = "0.7.18"
 
 [[test]]
 name = "harbor"
 required-features = ["behavior", "cognition", "model", "pack-coding", "storage", "world"]
+
+[[test]]
+name = "large_files"
+required-features = ["capture-pg", "ingest-pg", "ledger-pg"]
 
 [[test]]
 name = "packs"

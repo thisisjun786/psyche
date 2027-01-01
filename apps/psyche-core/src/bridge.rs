@@ -446,6 +446,10 @@ impl Projection {
                 self.outage = Some((event.run, "model_unavailable", cause));
                 return Ok(None);
             }
+            EventKind::ModelRefused(reason) => {
+                self.outage = Some((event.run, "model_unavailable", reason.into()));
+                return Ok(None);
+            }
             EventKind::WaitingForStorage => {
                 eprintln!("{}", crate::seat::WAITING);
                 return Ok(None);

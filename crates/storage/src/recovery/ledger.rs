@@ -8,6 +8,8 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs::{File, OpenOptions},
     io::{self, BufRead, BufReader, Write},
+    ops::Deref,
+    os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -25,7 +27,24 @@ pub struct Ledger {
     file: PathBuf,
     id: Uuid,
     floor: Arc<Mutex<Sha256>>,
+    /// What the verified log says, as long as the file is the one that was read.
+    /// Only the holder of the file lock takes it or puts it back.
+    read: Arc<Mutex<Option<(Stamp, State)>>>,
     checkpoint: Option<PathBuf>,
+}
+
+/// Every event makes the log longer and moves the witness, which is compared each
+/// time. The times also show most changes by hand, such as an edit in place. Two
+/// within one tick of the file clock look like one, until the next start.
+#[derive(Debug, PartialEq, Eq)]
+struct Stamp([i64; 4], u64, u64, u64);
+
+impl Stamp {
+    fn of(file: &File) -> io::Result<Self> {
+        let m = file.metadata()?;
+        let times = [m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec()];
+        Ok(Self(times, m.len(), m.dev(), m.ino()))
+    }
 }
 
 /// The format of an `attempt` line. A reader that does not know a line's format
@@ -93,10 +112,20 @@ pub(crate) struct Locked {
     file: LedgerFile,
     witness: PathBuf,
     floor: Arc<Mutex<Sha256>>,
+    read: Arc<Mutex<Option<(Stamp, State)>>>,
     checkpoint: Option<PathBuf>,
+    /// Whether an event may be in the file and not in `state`.
+    torn: bool,
+    state: State,
+}
+
+/// Everything the events of a log say together.
+#[derive(Debug)]
+pub(crate) struct State {
     head: Sha256,
+    previous: Sha256,
     last_change: Sha256,
-    pub policies: Vec<(String, String, String)>,
+    pub policies: BTreeMap<(String, String), String>,
     pub changed_since_restore: bool,
     pub publication: Option<Sha256>,
     pub withdrawals: Vec<(String, String)>,
@@ -106,6 +135,26 @@ pub(crate) struct Locked {
     /// The first format of an attempt that this version cannot read.
     unknown: Option<String>,
     pub review: Option<Review>,
+}
+
+impl Deref for Locked {
+    type Target = State;
+    fn deref(&self) -> &State {
+        &self.state
+    }
+}
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        // The file is still locked here, so this stamp belongs to this state.
+        if !self.torn
+            && let Ok(stamp) = Stamp::of(&self.file.0)
+            && let Ok(mut read) = self.read.lock()
+        {
+            let empty = State::new(self.state.head);
+            *read = Some((stamp, std::mem::replace(&mut self.state, empty)));
+        }
+    }
 }
 
 fn decode(s: &str) -> Result<String> {
@@ -128,7 +177,98 @@ fn publish(path: &Path, head: Sha256) -> io::Result<()> {
     File::open(path.parent().unwrap())?.sync_all()
 }
 
-impl Locked {
+impl State {
+    fn new(head: Sha256) -> Self {
+        Self {
+            head,
+            previous: head,
+            last_change: head,
+            policies: BTreeMap::new(),
+            changed_since_restore: false,
+            publication: None,
+            withdrawals: Vec::new(),
+            seals: HashSet::new(),
+            cursors: BTreeMap::new(),
+            attempts: HashMap::new(),
+            unknown: None,
+            review: None,
+        }
+    }
+
+    /// Take in the next event, whether it is read back or was just written.
+    fn apply(&mut self, event: &str) -> Result<()> {
+        self.previous = self.head;
+        self.head = chain(self.head, event);
+        if !event.starts_with("restore\t") {
+            self.last_change = self.head;
+        }
+        match event.split('\t').collect::<Vec<_>>().as_slice() {
+            ["backup", value, seats @ ..] => {
+                self.seals.insert(value.parse().map_err(|_| Error::Ledger)?);
+                for item in seats {
+                    let (name, cursor) = item.split_once(':').ok_or(Error::Ledger)?;
+                    let name = decode(name)?;
+                    let cursor = cursor.parse().map_err(|_| Error::Ledger)?;
+                    self.changed_since_restore |=
+                        self.cursors.get(&name).is_none_or(|last| cursor > *last);
+                    reserve(&mut self.cursors, name, cursor);
+                }
+            }
+            // What earlier versions kept to clean the Git history after a
+            // withdrawal. It is not rewritten any more.
+            ["blob", _, _, _, _, _] => {}
+            ["forget", seat, id] => {
+                let (name, source) = (decode(seat)?, decode(id)?);
+                let cursor = source
+                    .strip_prefix("record:")
+                    .map(str::parse)
+                    .transpose()
+                    .map_err(|_| Error::Ledger)?
+                    .unwrap_or(0);
+                reserve(&mut self.cursors, name.clone(), cursor);
+                self.changed_since_restore = true;
+                self.withdrawals.push((name, source));
+            }
+            // Written before attempts had numbers. Nobody recorded how it ended.
+            ["start", key] => {
+                let key = key.parse().map_err(|_| Error::Ledger)?;
+                self.attempts
+                    .entry(key)
+                    .or_default()
+                    .insert(1, Stage::Uncertain);
+            }
+            ["attempt", FORMAT, key, number, stage, proof @ ..] => {
+                let key = key.parse().map_err(|_| Error::Ledger)?;
+                let number = number.parse().map_err(|_| Error::Ledger)?;
+                let stage = Stage::parse(stage, proof)?;
+                self.attempts.entry(key).or_default().insert(number, stage);
+            }
+            // Everything else in this ledger stays readable.
+            ["attempt", format, ..] => {
+                self.unknown.get_or_insert_with(|| format.to_string());
+            }
+            ["exclude", seat, owner, kinds] => {
+                self.changed_since_restore = true;
+                self.policies
+                    .insert((decode(seat)?, decode(owner)?), decode(kinds)?);
+            }
+            ["restore", id, receipt @ ..] => {
+                self.changed_since_restore = false;
+                self.review = Some(Review(id.parse().map_err(|_| Error::Ledger)?));
+                self.publication = match receipt {
+                    [] => None,
+                    [hash] => Some(hash.parse().map_err(|_| Error::Ledger)?),
+                    _ => return Err(Error::Ledger),
+                };
+            }
+            ["confirm", id] if self.review.is_some_and(|r| r.0.to_string() == *id) => {
+                self.review = None
+            }
+            _ => return Err(Error::Ledger),
+        }
+        Ok(())
+    }
+
     /// The attempt that arrived, or else the newest one.
     fn standing(&self, key: Sha256) -> Result<Option<(u32, &Stage)>> {
         if let Some(format) = &self.unknown {
@@ -143,7 +283,9 @@ impl Locked {
             .or_else(|| attempts.last_key_value())
             .map(|(number, stage)| (*number, stage)))
     }
+}
 
+impl Locked {
     /// Reserve the next attempt at the act `key` and return its number.
     fn start(&mut self, key: &str) -> Result<u32> {
         let key = digest(key.as_bytes());
@@ -167,7 +309,7 @@ impl Locked {
         if !free {
             return Err(Error::AlreadyStarted);
         }
-        self.write(key, number, Stage::Dispatching)
+        self.write(key, number, &Stage::Dispatching)
     }
 
     /// Record the end of an attempt. Each says more than the one before it, so
@@ -183,20 +325,20 @@ impl Locked {
             (Some(old), _) => *old != stage,
         };
         if news {
-            self.write(key, number, stage)?;
+            self.write(key, number, &stage)?;
         }
         Ok(())
     }
 
-    fn write(&mut self, key: Sha256, number: u32, stage: Stage) -> Result<()> {
+    fn write(&mut self, key: Sha256, number: u32, stage: &Stage) -> Result<()> {
         let line = stage.line();
-        self.append(&format!("attempt\t{FORMAT}\t{key}\t{number}\t{line}"))?;
-        self.attempts.entry(key).or_default().insert(number, stage);
-        Ok(())
+        self.append(&format!("attempt\t{FORMAT}\t{key}\t{number}\t{line}"))
     }
 
     fn append(&mut self, entry: &str) -> Result<()> {
         let next = chain(self.head, entry);
+        // After a failure nobody knows what is in the file. The next one reads it.
+        self.torn = true;
         self.file
             .0
             .write_all(format!("{next}\t{entry}\n").as_bytes())?;
@@ -206,23 +348,19 @@ impl Locked {
             publish(path, next)?;
         }
         *self.floor.lock().map_err(|_| Error::Ledger)? = next;
-        self.head = next;
+        self.state.apply(entry)?;
+        self.torn = false;
         Ok(())
     }
 
     // A later backup may still contain an independent record with this ID.
     // The restored branch must never allocate it again, even before a forget.
-    pub fn seal(&mut self, seal: Seal) -> Result<()> {
+    pub fn seal(&mut self, seal: &Seal) -> Result<()> {
         let mut line = format!("backup\t{}", seal.hash);
         for (name, cursor) in &seal.cursors {
             line.push_str(&format!("\t{}:{cursor}", encode_string(name.as_bytes())));
         }
-        self.append(&line)?;
-        self.seals.insert(seal.hash);
-        for (name, cursor) in seal.cursors {
-            reserve(&mut self.cursors, name, cursor);
-        }
-        Ok(())
+        self.append(&line)
     }
 
     pub fn confirm(&mut self, review: Review) -> Result<()> {
@@ -274,6 +412,7 @@ impl Ledger {
             id: ledger,
             checkpoint: None,
             floor: Arc::new(Mutex::new(digest(header.as_bytes()))),
+            read: Arc::default(),
         })
     }
 
@@ -326,6 +465,7 @@ impl Ledger {
             floor: Arc::new(Mutex::new(Sha256(
                 head.try_into().map_err(|_| Error::Ledger)?,
             ))),
+            read: Arc::default(),
             checkpoint: Some(checkpoint.into()),
         };
         log.lock()?;
@@ -338,6 +478,7 @@ impl Ledger {
             id: floor.ledger,
             checkpoint: None,
             floor: Arc::new(Mutex::new(floor.head)),
+            read: Arc::default(),
         };
         log.lock()?;
         Ok(log)
@@ -382,116 +523,16 @@ impl Ledger {
             .open(&self.file)?;
         file.try_lock().map_err(|_| Error::Busy)?;
         let file = LedgerFile(file);
-        let mut input = BufReader::new(&file.0);
-        let mut line = String::new();
-        input.read_line(&mut line)?;
-        if line != format!("psyche-recovery-v1\t{}\n", self.id()) {
-            return Err(Error::Ledger);
-        }
-        let mut head = digest(line.as_bytes());
         let floor = *self.floor.lock().map_err(|_| Error::Ledger)?;
-        let mut matched = head == floor;
-        let mut previous = head;
-        let mut last_change = head;
-        let mut withdrawals = Vec::new();
-        let mut seals = HashSet::new();
-        let mut cursors = BTreeMap::new();
-        let mut attempts = HashMap::<_, BTreeMap<_, _>>::new();
-        let mut unknown = None;
-        let mut review = None;
-        let mut publication = None;
-        let mut changed_since_restore = false;
-        let mut policies = BTreeMap::new();
-        let mut whole = line.len() as u64;
-        let mut torn = false;
-        loop {
-            line.clear();
-            if input.read_line(&mut line)? == 0 {
-                break;
+        let read = self.read.lock().map_err(|_| Error::Ledger)?.take();
+        let (state, cut) = match read {
+            Some((stamp, state)) if state.head == floor && stamp == Stamp::of(&file.0)? => {
+                (state, None)
             }
-            if !line.ends_with('\n') {
-                // A crash or a full disk cut this append short, so nobody acted on it.
-                // Had it been confirmed, the heads below would be ahead of the log.
-                torn = true;
-                break;
-            }
-            whole += line.len() as u64;
-            let (hash, event) = line
-                .strip_suffix('\n')
-                .and_then(|s| s.split_once('\t'))
-                .ok_or(Error::Ledger)?;
-            previous = head;
-            head = chain(head, event);
-            if hash != head.to_string() {
-                return Err(Error::Ledger);
-            }
-            matched |= head == floor;
-            if !event.starts_with("restore\t") {
-                last_change = head;
-            }
-            match event.split('\t').collect::<Vec<_>>().as_slice() {
-                ["backup", value, seats @ ..] => {
-                    seals.insert(value.parse().map_err(|_| Error::Ledger)?);
-                    for item in seats {
-                        let (name, cursor) = item.split_once(':').ok_or(Error::Ledger)?;
-                        let name = decode(name)?;
-                        let cursor = cursor.parse().map_err(|_| Error::Ledger)?;
-                        changed_since_restore |=
-                            cursors.get(&name).is_none_or(|last| cursor > *last);
-                        reserve(&mut cursors, name, cursor);
-                    }
-                }
-                // What earlier versions kept to clean the Git history after a
-                // withdrawal. It is not rewritten any more.
-                ["blob", _, _, _, _, _] => {}
-                ["forget", seat, id] => {
-                    let (name, source) = (decode(seat)?, decode(id)?);
-                    let cursor = source
-                        .strip_prefix("record:")
-                        .map(str::parse)
-                        .transpose()
-                        .map_err(|_| Error::Ledger)?
-                        .unwrap_or(0);
-                    reserve(&mut cursors, name.clone(), cursor);
-                    changed_since_restore = true;
-                    withdrawals.push((name, source));
-                }
-                // Written before attempts had numbers. Nobody recorded how it ended.
-                ["start", key] => {
-                    let key = key.parse().map_err(|_| Error::Ledger)?;
-                    attempts.entry(key).or_default().insert(1, Stage::Uncertain);
-                }
-                ["attempt", FORMAT, key, number, stage, proof @ ..] => {
-                    let key = key.parse().map_err(|_| Error::Ledger)?;
-                    let number = number.parse().map_err(|_| Error::Ledger)?;
-                    let stage = Stage::parse(stage, proof)?;
-                    attempts.entry(key).or_default().insert(number, stage);
-                }
-                // Everything else in this ledger stays readable.
-                ["attempt", format, ..] => {
-                    unknown.get_or_insert_with(|| format.to_string());
-                }
-                ["exclude", seat, owner, kinds] => {
-                    changed_since_restore = true;
-                    policies.insert((decode(seat)?, decode(owner)?), decode(kinds)?);
-                }
-                ["restore", id, receipt @ ..] => {
-                    changed_since_restore = false;
-                    review = Some(Review(id.parse().map_err(|_| Error::Ledger)?));
-                    publication = match receipt {
-                        [] => None,
-                        [hash] => Some(hash.parse().map_err(|_| Error::Ledger)?),
-                        _ => return Err(Error::Ledger),
-                    };
-                }
-                ["confirm", id] if review.is_some_and(|r| r.0.to_string() == *id) => review = None,
-                _ => return Err(Error::Ledger),
-            }
-        }
+            _ => self.load(&file.0, floor)?,
+        };
+        let (head, previous) = (state.head, state.previous);
         let witness = self.file.with_extension("head");
-        if !matched {
-            return Err(Error::Ledger);
-        }
         let read_head = |path: &Path| std::fs::read(path).map_err(|_| Error::Ledger);
         let seen = read_head(&witness)?;
         let retained = self.checkpoint.as_deref().map(read_head).transpose()?;
@@ -504,10 +545,10 @@ impl Ledger {
         if (behind && *oldest != previous.0) || (seen != head.0 && seen != *oldest) {
             return Err(Error::Ledger);
         }
-        if torn {
+        if let Some(whole) = cut {
             file.0.set_len(whole)?;
         }
-        if torn || behind {
+        if cut.is_some() || behind {
             file.0.sync_all()?;
         }
         if seen != head.0 {
@@ -519,24 +560,51 @@ impl Ledger {
         *self.floor.lock().map_err(|_| Error::Ledger)? = head;
         Ok(Locked {
             floor: self.floor.clone(),
+            read: self.read.clone(),
             checkpoint: self.checkpoint.clone(),
             file,
             witness,
-            head,
-            last_change,
-            changed_since_restore,
-            publication,
-            policies: policies
-                .into_iter()
-                .map(|((seat, owner), rules)| (seat, owner, rules))
-                .collect(),
-            withdrawals,
-            seals,
-            cursors,
-            attempts,
-            unknown,
-            review,
+            torn: false,
+            state,
         })
+    }
+
+    /// Read and verify the whole log, which has to contain the event `floor`.
+    /// Also tells where the log ends if an unfinished line follows it.
+    fn load(&self, file: &File, floor: Sha256) -> Result<(State, Option<u64>)> {
+        let mut input = BufReader::new(file);
+        let mut line = String::new();
+        input.read_line(&mut line)?;
+        if line != format!("psyche-recovery-v1\t{}\n", self.id()) {
+            return Err(Error::Ledger);
+        }
+        let mut state = State::new(digest(line.as_bytes()));
+        let mut matched = state.head == floor;
+        let mut whole = line.len() as u64;
+        let mut cut = None;
+        loop {
+            line.clear();
+            if input.read_line(&mut line)? == 0 {
+                break;
+            }
+            let Some(text) = line.strip_suffix('\n') else {
+                // A crash or a full disk cut this append short, so nobody acted on it.
+                // Had it been confirmed, the heads would be ahead of the log.
+                cut = Some(whole);
+                break;
+            };
+            whole += line.len() as u64;
+            let (hash, event) = text.split_once('\t').ok_or(Error::Ledger)?;
+            state.apply(event)?;
+            if hash != state.head.to_string() {
+                return Err(Error::Ledger);
+            }
+            matched |= state.head == floor;
+        }
+        if !matched {
+            return Err(Error::Ledger);
+        }
+        Ok((state, cut))
     }
 
     /// Bind once, before taking a snapshot. The lock serializes first enrollment
@@ -585,8 +653,8 @@ impl Ledger {
         Ok(self
             .lock()?
             .policies
-            .into_iter()
-            .find_map(|(s, o, kinds)| (s == seat && o == owner).then_some(kinds)))
+            .get(&(seat.to_owned(), owner.to_owned()))
+            .cloned())
     }
 
     /// Retain category choices outside old sets. Never supply the excluded values.
@@ -634,10 +702,10 @@ impl Ledger {
 
     /// Every attempt of the delivery `key`, by its number.
     pub fn attempts(&self, key: &str) -> Result<BTreeMap<u32, Stage>> {
-        let mut log = self.lock()?;
+        let log = self.lock()?;
         let key = digest(key.as_bytes());
         log.standing(key)?;
-        Ok(log.attempts.remove(&key).unwrap_or_default())
+        Ok(log.attempts.get(&key).cloned().unwrap_or_default())
     }
 
     /// Reserve an attempt before it goes out. [`Self::dispatch`] does the same

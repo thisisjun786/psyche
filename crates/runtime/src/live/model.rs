@@ -6,7 +6,7 @@ use super::{
 };
 use crate::host::session::Placement;
 use psys_loop::{Event as Input, ModelError as Failure};
-use psys_outlets::outlets::SelectNotes;
+use psys_outlets::{model::Diagnostic, outlets::SelectNotes};
 use psys_types::{Block, Cancel, Entry, ModelError, Stop};
 
 // Signed and encrypted items belong to the provider that made them. Another
@@ -426,9 +426,11 @@ impl Driver {
         // Only a provider outage on a separate summary route can be deferred.
         // Failed local protection must never trigger a foreground retry.
         let summary_outage = self.summary.is_some() && self.app.parts.summarizes();
+        let status = report.receipt.as_ref().and_then(|r| r.http_status);
+        let status = status.and_then(http_reason);
         // Another connection's outage ends only the child that uses it.
         if self.app.link.is_some() && self.summary.is_none() && report.error.is_some() {
-            self.trouble = report.diagnostic.as_ref().map(|d| d.text);
+            self.trouble = report.diagnostic.or(status).map(|d| d.text);
             report.hide_reason();
         } else if (matches!(report.error, Some(ModelError::Fatal(_))) && !summary_outage)
             || (matches!(report.error, Some(ModelError::Later { .. }))
@@ -437,11 +439,11 @@ impl Driver {
                 && !self.run.can_retry())
         {
             let stop = match &report.error {
-                Some(ModelError::Later { .. }) => Some(psys_outlets::model::Diagnostic {
+                Some(ModelError::Later { .. }) => status.or(Some(Diagnostic {
                     text: "The model retry limit was reached.",
                     resumes: None,
-                }),
-                _ => report.diagnostic,
+                })),
+                _ => report.diagnostic.or(status),
             };
             if !self.app.parts.outlive_outage {
                 self.receipt(&mut report).await?;
@@ -458,6 +460,12 @@ impl Driver {
                 },
             );
             report.hide_reason();
+        } else if self.summary.is_none()
+            && matches!(report.error, Some(ModelError::Refused(_)))
+            && let Some(reason) = report.diagnostic
+        {
+            self.feed
+                .transient(self.session.run(), EventKind::ModelRefused(reason.text));
         }
         if let Some(summary) = self.summary.take() {
             return self.finish_summary(summary, report).await;
@@ -586,4 +594,34 @@ impl Driver {
             error,
         }
     }
+}
+
+/// What an HTTP status alone says about a failure that the model cannot explain
+/// itself. The words of the provider stay out.
+fn http_reason(status: u16) -> Option<Diagnostic> {
+    let text = match status {
+        401 => {
+            "The model service did not accept the key or sign-in (HTTP 401). Check the API key, or sign in again."
+        }
+        402 => {
+            "This model service has no credits or balance left (HTTP 402). Add credits there, or choose another model."
+        }
+        403 => {
+            "The model service does not allow this account to use the model (HTTP 403). Check the rights of the key, or choose another model."
+        }
+        404 => {
+            "The model service does not know this address or model (HTTP 404). Check the address and the model name."
+        }
+        429 => {
+            "The model service turned every attempt down because its usage or rate limit is reached (HTTP 429). Wait, or choose another model."
+        }
+        500..=599 => {
+            "The model service has a problem of its own (HTTP 5xx), so the key and the settings are not the cause. Try again later, or choose another model."
+        }
+        _ => return None,
+    };
+    Some(Diagnostic {
+        text,
+        resumes: None,
+    })
 }

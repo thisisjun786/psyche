@@ -47,7 +47,11 @@ impl Behaving {
     /// Everything that waits for the end of a turn. No turn waits for it.
     pub async fn after_turn(&self, cancel: &Cancel) -> Result<(), String> {
         self.keep_word().await?;
-        self.engine.after_turn(cancel).await?;
+        if self.engine.after_turn(cancel).await?
+            && let Some(room) = &self.engine.room
+        {
+            self.postman.booked(room).await;
+        }
         if let (Some(habits), Some(mind)) = (&self.engine.habits, &self.mind) {
             use psys_model::Clock as _;
             let now = crate::live::Wall.now();

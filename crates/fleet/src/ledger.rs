@@ -23,6 +23,8 @@ pub enum Refusal {
     Invite,
     #[error("no such node")]
     NoSuchNode,
+    #[error("this worker version has not been tested with the active app and core")]
+    Untested,
     #[error("no such job")]
     NoSuchJob,
     #[error("the ID already names other work")]
@@ -243,7 +245,8 @@ impl Desk<'_> {
                 job,
                 epoch,
                 act,
-            } => self.begin(by, job, *epoch, act).await,
+                attempt,
+            } => self.begin(by, job, *epoch, act, attempt).await,
             Command::Report { by, reports } => {
                 let node = self.node_of(by).await?;
                 let mut acks = Vec::with_capacity(reports.len());
@@ -375,6 +378,7 @@ impl Desk<'_> {
             key: key.clone(),
             previous: None,
             labels: labels.clone(),
+            local: false,
             facts: facts.clone(),
             enabled: true,
             draining: false,
@@ -394,7 +398,7 @@ impl Desk<'_> {
     ) -> Result<Reply, Error> {
         named(id)?;
         named(name)?;
-        let node = match self.rows.get(Kind::Node, id).await? {
+        let mut node = match self.rows.get(Kind::Node, id).await? {
             Some(body) => {
                 let old: Node = read(&body)?;
                 if old.revoked_at.is_some() {
@@ -410,6 +414,7 @@ impl Desk<'_> {
             }
             None => self.joined(id, name, key, &Labels::new(), facts),
         };
+        node.local = true;
         self.save_node(&node).await?;
         Ok(Reply::Node(Box::new(node)))
     }
@@ -494,6 +499,20 @@ impl Desk<'_> {
 
     // Jobs, from the host's side.
 
+    fn compatible(&self, node: &Node, job: &str) -> Result<(), Refusal> {
+        if node.local {
+            return Ok(());
+        }
+        let version = node.facts.get("version").ok_or(Refusal::Untested)?;
+        let mut peer = self.policy.tested.versions().clone();
+        peer.helper = version.parse().map_err(|_| Refusal::Untested)?;
+        self.policy
+            .tested
+            .assign(&peer, &node.id, job)
+            .map(|_| ())
+            .map_err(|_| Refusal::Untested)
+    }
+
     async fn assign(&mut self, work: &NewJob) -> Result<Reply, Error> {
         named(&work.id)?;
         labelled(&work.needs)?;
@@ -514,7 +533,8 @@ impl Desk<'_> {
             return Err(Refusal::ReusedId.into());
         }
         if let Some(node) = &work.node {
-            self.node(node).await?;
+            let worker = self.node(node).await?;
+            self.compatible(&worker, &work.id)?;
         }
         let mut job = Job {
             work: work.clone(),
@@ -646,7 +666,20 @@ impl Desk<'_> {
     }
 
     async fn poll(&mut self, by: &Proof, poll: &Poll, first: bool) -> Result<Reply, Error> {
-        let node = self.node_of(by).await?;
+        let mut node = self.node_of(by).await?;
+        // Never dispatch on a version cached before a worker upgrade. Missing
+        // versions still allow renewals, reports, key rotation and stops.
+        if !node.local && node.facts.get("version") != poll.version.as_ref() {
+            node.facts.remove("version");
+            if let Some(version) = &poll.version
+                && named(version).is_ok()
+            {
+                node.facts.insert("version".into(), version.clone());
+            }
+            if first {
+                self.save_node(&node).await?;
+            }
+        }
         let mut orders = Orders {
             rotate: node.rotate,
             ..Orders::default()
@@ -679,7 +712,7 @@ impl Desk<'_> {
                 orders.stops.extend(unnamed(&job, &node.id, poll));
                 continue;
             }
-            if room == 0 {
+            if room == 0 || self.compatible(&node, &job.work.id).is_err() {
                 continue;
             }
             if self.unheard(&job, &node.id, poll, first) {
@@ -744,9 +777,11 @@ impl Desk<'_> {
         id: &str,
         epoch: u64,
         name: &str,
+        attempt: &str,
     ) -> Result<Reply, Error> {
         let node = self.node_of(by).await?;
         named(name)?;
+        named(attempt)?;
         let mut job = self.job(id).await?;
         if !holds(&job, epoch, &node.id) {
             return Err(Refusal::Stale.into());
@@ -754,18 +789,25 @@ impl Desk<'_> {
         if job.stop_at.is_some() {
             return Err(Refusal::Stopping.into());
         }
-        match job.acts.get(name) {
-            // The answer got lost. The act has not started, since it waits for one.
-            Some(act) if act.epoch == epoch && act.state == ActState::Begun => {}
-            Some(act) if act.state != ActState::NotDone => return Err(Refusal::ActedBefore.into()),
-            _ => {
-                let state = ActState::Begun;
-                job.acts.insert(name.into(), Act { epoch, state });
-                let name = name.to_owned();
-                self.note(&mut job, epoch, Event::Act { name, state })
-                    .await?;
+        if let Some(act) = job.acts.get(name) {
+            let same = act.epoch == epoch && act.attempt == attempt;
+            if same && act.state == ActState::Begun {
+                return Ok(Reply::Done);
+            }
+            if same || act.state != ActState::NotDone {
+                return Err(Refusal::ActedBefore.into());
             }
         }
+        let state = ActState::Begun;
+        let act = Act {
+            epoch,
+            attempt: attempt.into(),
+            state,
+        };
+        job.acts.insert(name.into(), act);
+        let name = name.to_owned();
+        self.note(&mut job, epoch, Event::Act { name, state })
+            .await?;
         self.save(&job).await?;
         Ok(Reply::Done)
     }

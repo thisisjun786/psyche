@@ -1,0 +1,8 @@
+{
+  "ref": "large-files-in-core-tests",
+  "kind": "Repository tests",
+  "date": "2027-01-02",
+  "finding": "psyche-system/tests/large_files.rs one_film_from_five_places_is_kept_once_and_goes_with_the_last (1, 2). psyche-core/tests/git/large.rs the_standard_git_lfs_client_leaves_three_lines_and_gets_its_files_back (2, 3). large_files_memory.rs half_a_gigabyte_goes_in_and_out_in_little_memory (4). recovery/large_files.rs a_row_follows_the_complete_file_and_never_stands_for_a_missing_one (5).",
+  "takeaway": "Conversations, mail, captures, a desk and Git share one object, and backups hold it.",
+  "limit": "CI uses a mock bucket. By hand, Git, git-lfs and ranges worked with RustFS and Versity Gateway. No hosted S3. Mail, captures and desks are tested through their stores only."
+}

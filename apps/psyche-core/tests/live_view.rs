@@ -289,6 +289,8 @@ fn engine_status_tells_the_model_what_the_screen_shows_and_changes_nothing() {
     assert_eq!(told["Lachesis"]["state"], "active");
     assert_eq!(told["Lachesis"]["rules_applied"], shown["pieria"]["rules"]);
     assert_eq!(told["Lachesis"]["corrections"], "on");
+    assert_eq!(told["Lachesis"]["messages_read"], 2);
+    assert_eq!(told["Lachesis"]["corrections_noticed"], 0);
     assert_eq!(told["Atropos"]["model"], shown["moirai"]["model"]);
     assert_eq!(told["Atropos"]["steps_done"], shown["moirai"]["done"]);
     // One turn had ended when the model asked. Two have now.
@@ -322,9 +324,14 @@ fn engine_status_tells_the_model_what_the_screen_shows_and_changes_nothing() {
     // Looking leaves the engines, the settings and the rules as they were.
     let seat = || std::fs::read_to_string(root.path().join("home/sessions/engines.json"));
     let settled = |core: &mut Core, id: u64| {
-        let seen = core.ask(&json!({"type":"debug","id":id}));
+        let mut seen = core.ask(&json!({"type":"debug","id":id}));
+        let pieria = seen["pieria"].as_object_mut().unwrap();
+        // Each message is read, whatever the model looks at.
+        for read in ["messages", "waiting", "latest"] {
+            pieria.remove(read);
+        }
         (
-            seen["pieria"].clone(),
+            pieria.clone(),
             core.ask(&json!({"type":"rules","id":id + 1}))["rules"].clone(),
         )
     };

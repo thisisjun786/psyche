@@ -228,6 +228,15 @@ fn engine_setting_is_hidden_on_creation_and_reopen() {
     setting.push_str(&format!(" password={marker}"));
     fs::write(work.join("note.txt"), "orchard visitor").unwrap();
     let expected = "orchard visitor";
+
+    // Opening an ordinary file-backed conversation reads goals. This must
+    // leave engine storage eligible for the switch to PostgreSQL.
+    let server = gateway(Format::Responses);
+    let output = run(root.path(), &server, Format::Responses, "local", "before");
+    assert!(output.status.success(), "{output:?}");
+    let engine_file = home.join("sessions/engines.json");
+    let file_snapshot = fs::read(&engine_file).unwrap();
+
     for first in [true, false] {
         let server = if first {
             gateway(Format::Responses)
@@ -251,9 +260,9 @@ fn engine_setting_is_hidden_on_creation_and_reopen() {
         for bytes in [&output.stdout, &output.stderr] {
             assert!(!String::from_utf8_lossy(bytes).contains(&marker));
         }
-        assert!(output.status.success());
+        assert!(output.status.success(), "{output:?}");
         assert!(home.join("sessions/engines.postgres").is_file());
-        assert!(!home.join("sessions/engines.json").exists());
+        assert_eq!(fs::read(&engine_file).unwrap(), file_snapshot);
         let requests = server.requests();
         assert_eq!(requests.len(), if first { 2 } else { 1 });
         assert!(requests.iter().all(|r| !r.to_string().contains(&marker)));
@@ -261,6 +270,18 @@ fn engine_setting_is_hidden_on_creation_and_reopen() {
         // The conversation is in the database, and no file of the home has the key.
         assert_eq!(check_home(&home, &marker, expected), 0);
         let stored = support::stored::sessions(&setting, &home.join("sessions"));
+        let imported = SessionKey {
+            owner: Owner::new("psyche", "local", "core").unwrap(),
+            name: "before".into(),
+        };
+        assert!(
+            stored
+                .entries(&imported)
+                .unwrap()
+                .items
+                .iter()
+                .any(|item| matches!(&item.event, Entry::Words(words) if words.text == PROMPT))
+        );
         let key = SessionKey {
             owner: Owner::new("psyche", "local", "core").unwrap(),
             name: "reading".into(),

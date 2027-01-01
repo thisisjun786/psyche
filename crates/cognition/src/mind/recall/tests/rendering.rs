@@ -603,3 +603,65 @@ fn the_guide_appears_only_with_states_from_different_times_and_never_overruns() 
         .unwrap();
     assert!(!note.text.contains("guide"));
 }
+
+/// Scores a passage by its words, on a scale with a floor of minus ten.
+struct Scale(fn(&str) -> f32);
+impl Judge for Scale {
+    fn score<'a>(
+        &'a self,
+        _: &'a str,
+        texts: &'a [String],
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<f32>, PortError>> {
+        let scores = texts.iter().map(|text| (self.0)(text)).collect();
+        Box::pin(async { Ok(scores) })
+    }
+
+    fn floor(&self) -> Option<f32> {
+        Some(-10.0)
+    }
+}
+
+#[test]
+fn a_greeting_does_not_bring_back_everything_its_speaker_ever_said() {
+    let mut lines = vec![line(1, "hello")];
+    for n in 2..=33 {
+        let mut other = line(n, &format!("The cedar shelf number {n} holds paint."));
+        other.session = format!("s{n}");
+        lines.push(other);
+    }
+    let view = load(lines, vec![]);
+    let o = owner("a");
+    let mut q = Query::new(&o, "hello", Moment(0));
+    let hits = |q: &Query<'_>| run(recall(&view, q)).unwrap();
+    // A judge that tells nothing apart adds nothing.
+    let flat = Score(vec![0.0; 33]);
+    q.judge = Some(&flat);
+    let found = hits(&q);
+    assert_eq!(found.ranking.judge, Some(Status::Complete));
+    assert_eq!(found.ranking.hits.len(), 1);
+    assert!(!found.note.is_some_and(|note| note.text.contains("cedar")));
+    // Neither does one that finds all but the greeting far off.
+    for (judge, left) in [
+        (Scale(|t| if t.contains("hello") { 5.0 } else { -9.5 }), 1),
+        // Nothing is left if even the greeting says nothing.
+        (Scale(|_| -11.0), 0),
+        // What comes close enough to the best match still helps.
+        (
+            Scale(|t| {
+                if t.contains("hello") || t.contains("number 7 ") {
+                    -2.0
+                } else {
+                    -9.0
+                }
+            }),
+            2,
+        ),
+    ] {
+        let mut q = Query::new(&o, "hello", Moment(0));
+        q.judge = Some(&judge);
+        let found = hits(&q);
+        assert_eq!(found.ranking.hits.len(), left);
+        assert_eq!(found.note.is_some(), left > 0);
+    }
+}

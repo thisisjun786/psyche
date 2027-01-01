@@ -2233,6 +2233,10 @@ dependencies = [
 name = "psyche-system"
 version = "0.0.1-alpha.1"
 dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "chrono",
+ "deadpool-postgres",
  "futures-util",
  "psys-backend",
  "psys-behavior",
@@ -2270,6 +2274,7 @@ dependencies = [
  "psys-storage",
  "psys-surface",
  "psys-surface-browser",
+ "psys-surface-desktop",
  "psys-tools",
  "psys-types",
  "psys-world",
@@ -2278,6 +2283,7 @@ dependencies = [
  "sha2 0.11.3",
  "tempfile",
  "tokio",
+ "tokio-postgres",
 ]
 
 [[package]]
@@ -2287,6 +2293,7 @@ dependencies = [
  "axum",
  "base16ct",
  "base64 0.23.1",
+ "chrono",
  "crossterm",
  "deadpool-postgres",
  "encoding_rs",
@@ -2494,6 +2501,7 @@ dependencies = [
 name = "psys-corpus"
 version = "0.0.1-alpha.1"
 dependencies = [
+ "proptest",
  "psys-outlets",
  "psys-types",
  "serde_json",
@@ -2539,6 +2547,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hmac",
  "proptest",
+ "psys-contract",
  "rcgen",
  "reqwest",
  "rusqlite",
@@ -2570,6 +2579,7 @@ name = "psys-git-sync"
 version = "0.0.1-alpha.1"
 dependencies = [
  "axum",
+ "getrandom 0.4.4",
  "reqwest",
  "rustix",
  "rustls",
@@ -2905,6 +2915,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "hmac",
+ "proptest",
  "psys-contract",
  "regex",
  "reqwest",
@@ -2951,9 +2962,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "psys-surface-desktop"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "psys-outlets",
+ "psys-surface",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "psys-tools"
 version = "0.0.1-alpha.1"
 dependencies = [
+ "encoding_rs",
  "httpdate",
  "jsonschema",
  "libc",

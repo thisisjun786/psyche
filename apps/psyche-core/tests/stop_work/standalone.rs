@@ -166,7 +166,7 @@ fn standalone_approval_memory_and_usage_survive_a_restart() {
     let opening = requests[0].body["instructions"].as_str().unwrap();
     assert!(opening.contains("You are Moirai."));
     for part in [
-        "Larnax skill aim (Official,",
+        "Themis skill aim (Official,",
         "Read the data and propose the intent",
     ] {
         assert!(!opening.contains(part));
@@ -184,7 +184,7 @@ fn standalone_approval_memory_and_usage_survive_a_restart() {
         !fresh["instructions"]
             .as_str()
             .unwrap()
-            .contains("Larnax skill aim")
+            .contains("Themis skill aim")
     );
     assert!(fresh["input"].to_string().contains(fact));
     // The recalled fact may bring the turns around it as evidence. The other

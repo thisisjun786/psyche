@@ -25,7 +25,11 @@ pub struct Kept {
 
 pub type Objects = Arc<Mutex<BTreeMap<String, Kept>>>;
 
-async fn read(State(objects): State<Objects>, Path(key): Path<String>) -> Response {
+async fn read(
+    State(objects): State<Objects>,
+    Path(key): Path<String>,
+    asked: HeaderMap,
+) -> Response {
     let Some(kept) = objects.lock().unwrap().get(&key).cloned() else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -36,6 +40,23 @@ async fn read(State(objects): State<Objects>, Path(key): Path<String>) -> Respon
     let since = kept.modified.duration_since(SystemTime::UNIX_EPOCH);
     let modified = i64::try_from(since.unwrap().as_secs()).unwrap();
     let modified = chrono::DateTime::from_timestamp(modified, 0).unwrap();
+    let size = kept.bytes.len();
+    let range = asked.get("range").map(|range| {
+        let range = range.to_str().unwrap().strip_prefix("bytes=").unwrap();
+        let (first, last) = range.split_once('-').unwrap();
+        let first: usize = first.parse().unwrap();
+        first..last.parse::<usize>().map_or(size, |last| last + 1)
+    });
+    if let Some(range) = range {
+        let place = format!("bytes {}-{}/{size}", range.start, range.end - 1);
+        let headers = [("content-range", place)];
+        return (
+            StatusCode::PARTIAL_CONTENT,
+            headers,
+            kept.bytes.slice(range),
+        )
+            .into_response();
+    }
     let headers = [
         (
             "last-modified",
@@ -83,7 +104,8 @@ async fn list(State(objects): State<Objects>) -> String {
     rows.collect()
 }
 
-pub async fn bucket() -> (LargeFiles, Objects) {
+/// The address of an empty bucket, and what it holds.
+pub async fn serve() -> (String, Objects) {
     let objects = Objects::default();
     let empty = Objects::default();
     let routes = |name: &str| {
@@ -98,6 +120,11 @@ pub async fn bucket() -> (LargeFiles, Objects) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/files", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, router).await });
+    (base, objects)
+}
+
+pub async fn bucket() -> (LargeFiles, Objects) {
+    let (base, objects) = serve().await;
     let address = Address::parse(&base).unwrap();
     let store = LargeFiles::new(address, "us-east-1", "id".into(), "secret".into());
     (store, objects)

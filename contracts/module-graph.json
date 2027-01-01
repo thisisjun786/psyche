@@ -45,7 +45,8 @@
       "Theia": [
         "psys-capture",
         "psys-surface",
-        "psys-surface-browser"
+        "psys-surface-browser",
+        "psys-surface-desktop"
       ],
       "Phoebe": [
         "psys-fleet"
@@ -325,7 +326,9 @@
       "crates": {
         "psys-fleet": {
           "path": "crates/fleet",
-          "uses": []
+          "uses": [
+            "psys-contract"
+          ]
         }
       }
     },
@@ -603,6 +606,13 @@
             "psys-outlets",
             "psys-surface"
           ]
+        },
+        "psys-surface-desktop": {
+          "path": "crates/surface-desktop",
+          "uses": [
+            "psys-outlets",
+            "psys-surface"
+          ]
         }
       }
     },
@@ -646,6 +656,7 @@
             "psys-storage",
             "psys-surface",
             "psys-surface-browser",
+            "psys-surface-desktop",
             "psys-tools",
             "psys-types",
             "psys-world"

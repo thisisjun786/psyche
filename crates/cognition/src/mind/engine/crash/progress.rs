@@ -217,8 +217,9 @@ fn draw(engine: &Engine, seat: &Seat, n: usize) {
     };
     let text = format!("Nia collected {n} kg");
     assert!(runs.first.input.contains(&text));
+    let input: Value = serde_json::from_str(&runs.first.input).unwrap();
     let answer = Json(
-        json!({"claims":[{"line":1,"text":text,"kind":"event","holder":"Nia",
+        json!({"claims":[{"line":input["new"][0]["line"],"text":text,"kind":"event","holder":"Nia",
         "about":["Nia"],"relation":["Nia","collected",format!("{n} kg")]}]})
         .to_string(),
     );
@@ -691,8 +692,9 @@ fn withdrawing_a_fact_erases_the_page_body_even_with_an_empty_model_edit() {
             panic!()
         };
         let text = format!("Nia collected {n} kg");
-        let reply =
-            json!({"claims":[{"line":1,"text":text,"kind":"fact","holder":"Nia","about":["Nia"]}]});
+        let input: Value = serde_json::from_str(&runs.first.input).unwrap();
+        let line = &input["new"][0]["line"];
+        let reply = json!({"claims":[{"line":line,"text":text,"kind":"fact","holder":"Nia","about":["Nia"]}]});
         let rows = worker
             .read(
                 &step,

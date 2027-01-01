@@ -5,7 +5,7 @@
 //! nobody names, and [`Catalog::collect`] removes that later.
 use super::{Bucket, LARGEST, LargeFiles, LargeFilesError, Reading, Sha256, StoreError, TakeError};
 use futures_util::{Stream, TryStreamExt as _};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{Mutex, MutexGuard};
@@ -218,6 +218,23 @@ impl Catalog {
     pub async fn read(&self, owner: &str, sha256: &Sha256) -> Result<Reading> {
         let size = self.size(owner, sha256).await?;
         Ok(self.files.open(Bucket::Files, sha256, size).await?)
+    }
+
+    /// Every file that this holder keeps, with its size.
+    ///
+    /// # Errors
+    /// The database does not answer.
+    pub async fn held(&self, holder: Holder<'_>) -> Result<HashMap<Sha256, u64>> {
+        let sql = "SELECT sha256,size FROM psyche_files.objects WHERE bucket='files'
+            AND kind=$1 AND owner=$2 AND holder=$3 AND released IS NULL";
+        let db = self.db().await?;
+        let kind = holder.kind.name();
+        let rows = db.query(sql, &[&kind, &holder.owner, &holder.id]).await?;
+        let entry = |row: &tokio_postgres::Row| {
+            let size: i64 = row.get(1);
+            (hash(row.get(0)), size.cast_unsigned())
+        };
+        Ok(rows.iter().map(entry).collect())
     }
 
     /// Let go of everything that this holder kept, except `live`.

@@ -30,6 +30,7 @@ full = [
 ]
 
 [dependencies]
+psys-contract.workspace = true
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"], optional = true }
 base16ct = { version = "1", features = ["alloc"] }
 getrandom = "0.4.3"

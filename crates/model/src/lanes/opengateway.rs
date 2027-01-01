@@ -258,6 +258,10 @@ impl Embed for OpenGateway {
         self.wire.dims()
     }
 
+    fn floor(&self) -> Option<f32> {
+        self.wire.floor()
+    }
+
     fn embed<'a>(
         &'a self,
         texts: &'a [String],

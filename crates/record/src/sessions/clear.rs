@@ -64,10 +64,17 @@ pub(super) fn blank(event: &mut Entry, mark: &str) -> bool {
     true
 }
 
+/// Whether something made from these sources repeats an entry that is gone.
+fn quotes(from: &[SourceRef], gone: &BTreeSet<String>) -> bool {
+    from.iter()
+        .any(|source| gone.contains(crate::past::entry_of(source)))
+}
+
 /// The entries of one journal to replace so that none of `seqs` has text. A
 /// result that only repeats one of them goes as well, with the arguments that
-/// asked for it, and so does the copy of an answer that the end of its run holds.
-/// `gone` names what was deleted in any journal and takes what goes here.
+/// asked for it. So does a note that an engine recalled from one, and the copy
+/// of an answer that the end of its run holds. `gone` names what was deleted in any
+/// journal and takes what goes here.
 fn edits(
     key: &SessionKey,
     lines: &[Json],
@@ -89,9 +96,9 @@ fn edits(
         };
         let mut item = crate::codec::decode(raw)?;
         let quoted = match &item.event {
-            Entry::ToolResult { from, .. } | Entry::LateTool { from, .. } => from
-                .iter()
-                .any(|source| gone.contains(crate::past::entry_of(source))),
+            Entry::ToolResult { from, .. } | Entry::LateTool { from, .. } => quotes(from, gone),
+            // What an engine recalled for a conversation holds the words too.
+            Entry::Note(_, note) => quotes(&note.from, gone),
             Entry::Answer { answer, .. } => {
                 for block in &answer.blocks {
                     if let Block::Call { id, .. } = block {
@@ -138,6 +145,18 @@ fn edits(
             && answers.iter().any(|answer| text.contains(answer.as_str()))
         {
             *text = WITHDRAWN.into();
+        } else if let Entry::Shortened(shortened) = &mut item.event {
+            // Notes that were kept beside a summary are copies of their own.
+            let mut edited = false;
+            for note in &mut shortened.notes {
+                if !note.text.is_empty() && quotes(&note.from, gone) {
+                    note.text.clear();
+                    edited = true;
+                }
+            }
+            if !edited {
+                continue;
+            }
         } else {
             continue;
         }
@@ -219,8 +238,9 @@ fn arguments(item: &Item, wanted: impl Fn(&str) -> bool) -> Vec<(u64, String, St
 
 impl Sessions {
     /// Delete the text of these entries for good, and of their copies: in every
-    /// fork, and in a result of any conversation that quotes them. Returns the entries of `key` that have no text any more. Structure
-    /// such as a permission or the end of a run is left alone.
+    /// fork, and in a result or a recalled note of any conversation that quotes them.
+    /// Returns the entries of `key` that have no text any more. Structure such as
+    /// a permission or the end of a run is left alone.
     ///
     /// # Errors
     /// Fails if a journal that holds a copy cannot be changed now. Repeating the
@@ -272,9 +292,12 @@ impl Sessions {
         first: impl Fn(&[(u64, String)], &str, u64) -> String,
         gone: &mut BTreeSet<String>,
     ) -> Result<(), StoreError> {
-        // A journal that cannot be read shows its text to nobody.
-        let Ok(origins) = self.origins(holder) else {
-            return Ok(());
+        // A damaged or newer journal shows its text to nobody, and would stand in
+        // the way of every deletion. Any other failure can pass, and the text is
+        // still there, so the caller has to hear of it.
+        let origins = match self.origins(holder) {
+            Err(StoreError::Damaged { .. } | StoreError::Newer { .. }) => return Ok(()),
+            origins => origins?,
         };
         let here: BTreeSet<u64> = roots
             .iter()
@@ -284,8 +307,9 @@ impl Sessions {
             .collect();
         if here.is_empty() {
             // Most journals quote nothing of it. Leave their writers alone.
-            let Ok(lines) = self.journals.lines(holder) else {
-                return Ok(());
+            let lines = match self.journals.lines(holder) {
+                Err(StoreError::Damaged { .. } | StoreError::Newer { .. }) => return Ok(()),
+                lines => lines?,
             };
             let found = edits(holder, &lines, &here, &mut gone.clone());
             if !found.is_ok_and(|changes| !changes.is_empty()) {
@@ -399,3 +423,6 @@ pub(super) fn hide(items: &mut [Item]) -> BTreeSet<u64> {
     })
     .collect()
 }
+
+#[cfg(test)]
+mod tests;

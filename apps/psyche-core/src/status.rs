@@ -99,6 +99,10 @@ impl Sources {
                 filled(json!({
                     "state": "active", "base_rules": "on",
                     "corrections": if view.rules.is_some() { "on" } else { "off" },
+                    "messages_read": view.messages,
+                    "corrections_noticed": view.noticed,
+                    "messages_to_judge": view.waiting,
+                    "latest_correction": view.correction,
                     "rules_applied": view.rules, "rules_to_approve": view.proposed,
                     "check_ins": view.initiative.map_or(json!("off"), |now| json!(now)),
                     "last_call": view.latest.as_ref().map(call),

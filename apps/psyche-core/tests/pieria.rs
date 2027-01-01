@@ -62,6 +62,40 @@ fn command_to(root: &Path, writer: &str) -> Command {
     command
 }
 
+/// Whether a judge is asked what a message meant. That follows every message,
+/// so tests of other judgments leave it out.
+fn reading(body: &Value) -> bool {
+    body.to_string()
+        .contains("What does this sentence ask about the agent's own")
+}
+
+/// The reply to such a request in which the message meant nothing for later,
+/// except that `judge` can say otherwise of the question with this text.
+fn read_as(body: &Value, judge: impl Fn(&str) -> Option<Value>) -> Reply {
+    let asked = body["input"][0]["content"].to_string();
+    let questions = body["text"]["format"]["schema"]["properties"].as_object();
+    let answers: serde_json::Map<_, _> = questions
+        .unwrap()
+        .iter()
+        .map(|(name, shape)| {
+            let own = asked.split(&format!("{name}:")).nth(1).unwrap_or(&asked);
+            let next = name[1..].parse::<usize>().unwrap() + 1;
+            let own = own.split(&format!("q{next}:")).next().unwrap();
+            let plain = match shape["properties"].get("yes") {
+                Some(_) => json!({"yes":0.05}),
+                None => {
+                    json!({"choice":shape["properties"]["choice"]["enum"][2],"confidence":0.95})
+                }
+            };
+            (name.clone(), judge(own).unwrap_or(plain))
+        })
+        .collect();
+    Reply::Raw(message(&json!({
+        "type":"message","role":"assistant",
+        "content":[{"type":"output_text","text":Value::Object(answers).to_string()}]
+    })))
+}
+
 /// Answer the conversation as usual and each private judgment with `judge`,
 /// which reads the question text and fills in every requested field.
 fn judging(judge: impl Fn(&str, &str) -> Value + Send + Sync + 'static) -> MockGateway {
@@ -80,6 +114,12 @@ fn judging_while(
         }
         if !alive.load(Ordering::Relaxed) {
             return Reply::Busy(0);
+        }
+        if reading(&request.body) {
+            let lasts = json!({"choice":"standing instruction","confidence":0.95});
+            return read_as(&request.body, |question| {
+                question.contains("From now on,").then(|| lasts.clone())
+            });
         }
         let input = request.body["input"].to_string();
         let questions = format["schema"]["properties"].as_object().unwrap();
@@ -106,7 +146,7 @@ fn judging_while(
 fn private(gateway: &MockGateway) -> Vec<Value> {
     let requests = gateway.requests().into_iter().map(|r| r.body.clone());
     requests
-        .filter(|body| body["text"]["format"]["type"] == "json_schema")
+        .filter(|body| body["text"]["format"]["type"] == "json_schema" && !reading(body))
         .collect()
 }
 

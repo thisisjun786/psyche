@@ -13,7 +13,7 @@ use psys_session_journal::{
     },
 };
 use psys_tools::mcp::{Flight, Servers};
-use psys_types::{ActResult, Entry, Item, Opening, SessionKey};
+use psys_types::{ActResult, Entry, Item, Opening, SessionKey, structured};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -49,6 +49,16 @@ impl External {
         opening.grant.tools.extend(names);
         opening.tools.extend(tools);
         absent
+    }
+
+    /// Whether the name begins with one of these servers. Only the server itself
+    /// knows its tools, and it may not run yet.
+    #[must_use]
+    pub fn serves(&self, tool: &str) -> bool {
+        let server = tool.split_once(structured::BETWEEN).map(|(name, _)| name);
+        tool == CALL
+            || tool == FIND
+            || server.is_some_and(|name| self.0.servers().any(|one| one.name == name))
     }
 
     /// The tools that [`Server::read_only`] names.

@@ -181,3 +181,20 @@ def test_a_bad_revision_is_a_usage_error(repo: Path):
     proc = _run(repo, "no-such-rev", "HEAD")
     assert proc.returncode == 2, proc.stdout + proc.stderr
     assert "check_migration_numbers:" in proc.stderr
+
+
+def test_each_product_schema_has_its_own_ceiling_and_sequence(repo: Path):
+    root = "crates/storage/migrations"
+    base = _commit(repo, {f"{root}/recall/009.sql": "SELECT 1;", f"{root}/seat/001.sql": "SELECT 2;"})
+    head = _commit(repo, {f"{root}/seat/002_next.sql": "SELECT 3;", f"{root}/new/001.sql": "SELECT 4;"})
+    proc = _run(repo, base, head)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+    bad = _commit(repo, {
+        f"{root}/recall/008_late.sql": "SELECT 5;",
+        f"{root}/seat/002.sql": "SELECT 6;",
+    })
+    proc = _run(repo, base, bad)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert f"{root}/recall/008_late.sql is numbered 008, at or below 009" in proc.stdout
+    assert f"{root}/seat/002.sql and {root}/seat/002_next.sql share the number 002" in proc.stdout

@@ -33,6 +33,7 @@ members = [
     "crates/fleet-pg",
     "crates/surface",
     "crates/surface-browser",
+    "crates/surface-desktop",
     "crates/git-sync",
     "crates/harness",
     "crates/channel",
@@ -82,6 +83,7 @@ psys-fleet = { path = "crates/fleet", version = "=0.0.1-alpha.1", default-featur
 psys-fleet-pg = { path = "crates/fleet-pg", version = "=0.0.1-alpha.1" }
 psys-surface = { path = "crates/surface", version = "=0.0.1-alpha.1" }
 psys-surface-browser = { path = "crates/surface-browser", version = "=0.0.1-alpha.1" }
+psys-surface-desktop = { path = "crates/surface-desktop", version = "=0.0.1-alpha.1" }
 psys-git-sync = { path = "crates/git-sync", version = "=0.0.1-alpha.1" }
 psys-harness = { path = "crates/harness", version = "=0.0.1-alpha.1" }
 psys-behavior = { path = "crates/behavior", version = "=0.0.1-alpha.1" }

@@ -156,6 +156,9 @@ pub enum EventKind {
         /// When the gateway expects to answer again, if it said so.
         resumes: Option<psys_types::At>,
     },
+    /// The model service turned this request down for good, so asking again
+    /// does not help. The end of the run follows. A fixed text.
+    ModelRefused(&'static str),
     /// The turn cannot go on before another process releases engine storage.
     WaitingForStorage,
     Failure(String),

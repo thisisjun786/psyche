@@ -25,8 +25,8 @@ use serde_json::Value;
 use super::{
     anthropic::Anthropic,
     failure::{
-        classify, http_failure, invalid_wire, later, limited, malformed, service_diagnostic,
-        unexplained,
+        classify, http_failure, invalid_wire, later, limited, malformed, refusal,
+        service_diagnostic, unexplained,
     },
     hub::{Hub, hub_diagnostic},
     responses::{Responses, responses_diagnostic},
@@ -261,6 +261,7 @@ impl Model for Gateway {
                 .or_else(|| service_diagnostic(reason))
                 .or_else(|| hub_diagnostic(reason))
                 .or_else(|| subscription_diagnostic(reason)),
+            ModelError::Refused(reason) => Some(refusal(reason)),
             error => responses_diagnostic(error).map(|text| Diagnostic {
                 text,
                 resumes: None,

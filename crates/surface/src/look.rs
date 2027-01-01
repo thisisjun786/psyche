@@ -127,6 +127,8 @@ pub enum Missed {
     Drawn { areas: usize },
     /// Closed parts whose words are in the elements and not in the text.
     Closed { parts: usize },
+    /// Rows of a list outside the view. Scroll there to read them.
+    Scrolled { left: usize },
     /// A dialog holds up the page.
     Dialog,
     /// This browser or system cannot give this part.

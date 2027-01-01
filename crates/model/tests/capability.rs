@@ -105,6 +105,9 @@ impl Embed for Vectors {
     fn dims(&self) -> usize {
         4
     }
+    fn floor(&self) -> Option<f32> {
+        Some(0.4)
+    }
     fn embed<'a>(
         &'a self,
         texts: &'a [String],
@@ -132,6 +135,7 @@ async fn an_embedding_model_behind_a_gate_keeps_to_its_record() {
     let gate = Gate::new(Vectors(AtomicUsize::new(0)), Arc::new(record));
     let (texts, cancel) = (["one".to_owned()], Cancel::default());
     assert!(gate.embed(&texts, Use::Asked, &cancel).await.is_err());
+    assert_eq!(gate.floor(), Some(0.4));
     let inner = |gate: &Gate<Vectors>| gate.admit(&[]).unwrap().0.load(Ordering::Relaxed);
     assert_eq!(inner(&gate), 0);
     assert!(gate.embed(&texts, Use::Stored, &cancel).await.is_ok());

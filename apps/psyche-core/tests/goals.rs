@@ -250,7 +250,7 @@ fn a_door_that_only_looks_reads_and_gives_a_child_no_more_than_that() {
         assert!(told(5).contains(part), "{part}: {}", told(5));
         assert!(told(8).contains(part), "{part}: {}", told(8));
     }
-    assert!(!told(5).contains("Larnax skill"));
+    assert!(!told(5).contains("Themis skill"));
 }
 
 #[test]

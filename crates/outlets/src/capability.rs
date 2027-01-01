@@ -499,6 +499,9 @@ impl<T: crate::Embed> crate::Embed for Gate<T> {
     fn dims(&self) -> usize {
         self.inner.dims()
     }
+    fn floor(&self) -> Option<f32> {
+        self.inner.floor()
+    }
     fn embed<'a>(
         &'a self,
         texts: &'a [String],
@@ -536,6 +539,9 @@ impl<T: crate::Rerank> crate::Rerank for Gate<T> {
     }
     fn reads(&self, query: &str, documents: &[String]) -> bool {
         self.inner.reads(query, documents)
+    }
+    fn floor(&self) -> Option<f32> {
+        self.inner.floor()
     }
     fn rerank<'a>(
         &'a self,

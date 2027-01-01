@@ -1,11 +1,7 @@
-"""Keep one issue open per workflow while its nightly run on the trunk is red.
+"""Track scheduled failures in one issue per workflow and close it on recovery.
 
-Usage: nightly_issue.py <run id>   (GH_TOKEN, REPO; the Nightly CI report workflow runs it after each nightly run)
-
-A failed nightly run of a workflow (CI, Release) opens that workflow's issue (title()), or comments on it when it is
-open, naming the failed jobs. A passed nightly run of the same workflow closes it; another workflow's run leaves it. The
-nightly runs carry the macOS checks a push to the trunk and a pull request skip (docs/development/ci.md). The issue
-names the branch the night ran on; one opened while the trunk was still named dev is commented on and closed too.
+The nightly loop explorer reporter passes a run ID and sets GH_TOKEN and REPO.
+Auto-revert also uses these helpers for scheduled CI runs.
 """
 
 from __future__ import annotations
@@ -23,6 +19,7 @@ FORMER_TRUNK = "dev"
 
 
 def title(workflow: str, branch: str) -> str:
+    workflow = workflow.removeprefix("Nightly ")
     return f"CI: the nightly {workflow} run on {branch} is red"
 
 
@@ -56,6 +53,8 @@ def report(api: Api, repo: str, run_id: int) -> str:
     run = api(f"repos/{repo}/actions/runs/{run_id}")
     if run["event"] != "schedule":
         return "not a nightly run"
+    if run["conclusion"] not in ("failure", "timed_out", "success"):
+        return "no failure or recovery"
     if run["conclusion"] == "success":
         issue = _open_issue(api, repo, *titles(run["name"], run["head_branch"]))
         if issue is None:
@@ -76,7 +75,6 @@ def nightly_failure(api: Api, repo: str, run: dict) -> tuple[str, int]:
     failed = sorted(job["name"] for job in jobs if job.get("conclusion") in ("failure", "timed_out", "cancelled"))
     text = f"{link} ended `{run['conclusion']}`. Failed: " + (", ".join(f"`{name}`" for name in failed) or "none named")
     return record_failure(api, repo, names[0], text,
-                          "A release tag waits until a nightly run passes (docs/development/ci.md). "
                           "This issue closes itself on the next green nightly run.",
                           f"A nightly run on {run['head_branch']} passes.", also=names[1:])
 

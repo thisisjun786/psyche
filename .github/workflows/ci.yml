@@ -93,10 +93,8 @@ jobs:
           scripts/ci/check_ported_notices.py
           scripts/ci/check_old_names.py
           SCANS
-      - name: Store migration numbers
-        run: python3 scripts/ci/check_migration_numbers.py --base HEAD^1
-      - name: Store migrations remove no data
-        run: python3 scripts/ci/check_migration_data.py --base HEAD^1
+      - name: Check applied migrations, numbers and data retention
+        run: python3 scripts/ci/check_release_migrations.py --base HEAD^1
       - name: Coding skills stay in crates/packs/psys-pack-coding/skills once
         run: python3 scripts/ci/check_skill_homes.py
       - name: Every script of a pack has a test or a listed reason
@@ -439,6 +437,10 @@ jobs:
         env:
           PSYCHE_RECOVERY_TEST_URL: postgresql://postgres@127.0.0.1/postgres
         run: cargo test --locked -p psys --test git -- --include-ignored
+      - name: Keep a file of every place once
+        env:
+          PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
+        run: cargo test --locked -p psyche-system --features capture-pg,ingest-pg,ledger-pg --test large_files -- --ignored
       - name: Live through a year of memories, their archive and withdrawals
         env:
           PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres

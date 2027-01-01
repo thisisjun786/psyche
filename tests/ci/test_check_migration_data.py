@@ -309,3 +309,15 @@ def test_a_bad_revision_is_a_usage_error(repo: Path):
     proc = _run(repo, "no-such-rev", "HEAD")
     assert proc.returncode == 2, proc.stdout + proc.stderr
     assert "check_migration_data:" in proc.stderr
+
+
+@pytest.mark.parametrize("name", ["001.sql", "001_init.sql"])
+def test_another_schema_with_the_same_filename_is_still_new(repo: Path, name: str):
+    root = "crates/storage/migrations"
+    base = _commit(repo, {f"{root}/seat/{name}": "SELECT 1;"})
+    path = f"{root}/new/{name}"
+    head = _commit(repo, {path: "-- new schema\nDROP TABLE records;"})
+    proc = _run(repo, base, head)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert f"::error file={path},line=2::" in proc.stdout
+    assert "DROP TABLE" in proc.stdout

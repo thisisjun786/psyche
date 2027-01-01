@@ -131,12 +131,10 @@ fn dense_sessions_have_room_for_a_fact_per_line_and_resume_at_the_output_budget(
             let schema: Value = serde_json::from_str(&run.shape.schema.0).unwrap();
             let rows = input["new"].as_array().unwrap();
             assert_eq!(rows.len(), size);
-            let limit = schema["properties"]["claims"]["maxItems"].as_u64().unwrap();
+            let limit = input["limit"].as_u64().unwrap();
             assert!(limit >= rows.len() as u64);
-            assert!(
-                run.instructions
-                    .contains(&format!("At most {limit} claims"))
-            );
+            let most = schema["properties"]["claims"]["maxItems"].as_u64().unwrap();
+            assert!(most >= limit);
             let items = rows
                 .iter()
                 .map(|row| {
@@ -565,5 +563,134 @@ fn every_kind_of_request_carries_only_its_own_settings() {
     ] {
         assert_eq!(run.call, Some(call));
         assert_eq!(CallProfile::of(&run), profile(call));
+    }
+}
+
+/// Turns of one conversation, each with the compaction before it.
+struct Turns(Vec<(Stretch, u64)>);
+
+impl Past for Turns {
+    fn ended<'a>(&'a self, _: &'a Owner) -> BoxFuture<'a, Result<Vec<(SourceRef, At)>, Unsure>> {
+        let turns = self.0.iter().enumerate();
+        let ended = turns.map(|(n, (talk, _))| (talk.source.clone(), At(n as u64 + 1)));
+        let ended = ended.collect();
+        Box::pin(async { Ok(ended) })
+    }
+    fn stretch<'a>(
+        &'a self,
+        _: &'a Owner,
+        source: &'a SourceRef,
+    ) -> BoxFuture<'a, Result<Option<Stretch>, Unsure>> {
+        let found = self.0.iter().find(|(talk, _)| talk.source == *source);
+        let found = found.map(|(talk, _)| talk.clone());
+        Box::pin(async { Ok(found) })
+    }
+    fn grouped_stretches<'a>(
+        &'a self,
+        _: &'a Owner,
+        sources: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<GroupedStretch>, Unsure>> {
+        let wanted = self.0.iter().filter(|(t, _)| sources.contains(&t.source));
+        let found = wanted.map(|(talk, cut)| GroupedStretch {
+            stretch: talk.clone(),
+            groups: (1..=talk.lines.len() as u64)
+                .map(|n| LineGroup {
+                    after_cut: *cut,
+                    exchange: n,
+                })
+                .collect(),
+        });
+        let found = found.collect();
+        Box::pin(async { Ok(found) })
+    }
+}
+
+#[test]
+fn a_short_reply_is_read_with_the_lines_just_before_it() {
+    const OFFER: &str = "Shall I move the orchid to the hall?";
+    let said = |n, session: &str, lines: &[(By, &str)]| {
+        let lines = lines.iter().map(|(by, text)| (by.clone(), (*text).into()));
+        let mut talk = talk(n, lines.collect());
+        talk.session = session.into();
+        talk
+    };
+    let first = said(
+        1,
+        "s",
+        &[
+            (By::Person, "The cellar is dark."),
+            (By::Person, "My orchid wilts."),
+            (By::Agent, OFFER),
+        ],
+    );
+    let elsewhere = said(2, "t", &[(By::Person, "Buy milk.")]);
+    let reply = said(3, "s", &[(By::Person, "Yes, do that")]);
+    let input = |run: &Private| -> Value { serde_json::from_str(&run.input).unwrap() };
+    let context = |run: &Private| -> Vec<String> {
+        let input = input(run);
+        let rows = input["context_only"].as_array().unwrap().iter();
+        rows.map(|row| row["text"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    for (cut, withdrawn, expected) in [
+        (0, None, &["My orchid wilts.", OFFER][..]),
+        // A compaction put a summary in the place of the earlier turn.
+        (2, None, &[]),
+        (
+            0,
+            Some("line-1-2"),
+            &["The cellar is dark.", "My orchid wilts."],
+        ),
+        (0, Some("talk-1"), &[]),
+    ] {
+        let dir = Scratch::new();
+        let seat = Arc::new(Seat::open(&dir.0));
+        block(seat.start(NAME)).unwrap();
+        let turns = vec![
+            (first.clone(), 0),
+            (elsewhere.clone(), 0),
+            (reply.clone(), cut),
+        ];
+        let engine = Engine::new(
+            seat.clone(),
+            Arc::new(Turns(turns)),
+            Arc::new(MemoryView::default()),
+            "offline".into(),
+        );
+        if let Some(id) = withdrawn {
+            seat.withdraw(id);
+        }
+        let (step, run) = forms(&engine, 3).pop().unwrap();
+        assert_eq!(context(&run), expected, "{cut} {withdrawn:?}");
+        let new = input(&run)["new"].clone();
+        assert_eq!(new.as_array().unwrap().len(), 1);
+        assert_eq!(new[0]["text"], "Yes, do that");
+        if expected.len() != 2 || withdrawn.is_some() {
+            continue;
+        }
+        // It only explains. A statement must cite the reply itself.
+        let text = "Nia agreed to move the orchid to the hall.";
+        let item = |line: &Value| json!({"line":line,"holder":"Nia","kind":"event","text":text});
+        let answer = json!({"claims":[item(&json!(1)), item(&new[0]["line"])]});
+        let rows = engine
+            .read(
+                &step,
+                &[Asked {
+                    run: &run,
+                    answer: &Json(answer.to_string()),
+                }],
+            )
+            .unwrap();
+        let drawn: Vec<_> = rows.iter().filter(|p| p.kind == kind::CLAIM).collect();
+        assert_eq!(drawn.len(), 1);
+        assert_eq!(drawn[0].made_from[0].id, "line-3-0");
+        // Forgetting the earlier turn while the model reads stops the step.
+        for id in ["talk-1", "line-1-1", "line-1-2"] {
+            assert!(step.basis.iter().any(|source| source.id == id), "{id}");
+        }
+        let held = lease(&seat, step, NOW);
+        seat.withdraw("talk-1");
+        let refused = block(seat.commit(held, rows)).unwrap();
+        assert_eq!(refused, Committed::Refused(Refusal::Withdrawn));
     }
 }

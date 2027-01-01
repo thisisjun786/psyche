@@ -153,6 +153,14 @@ fn surviving_command_after_separate_host_and_worker_deaths() {
     };
     let before = probe(&hands, &id);
     assert_eq!(tree::started(pid).unwrap(), start);
+    // The worker lives on, but a dead host leaves the folder to other sessions.
+    let folder = fs::File::open(&session.0).unwrap();
+    let freed = Instant::now() + Duration::from_secs(2);
+    while folder.try_lock().is_err() {
+        assert!(Instant::now() < freed, "the folder stays locked");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    folder.unlock().unwrap();
     // SAFETY: the fixture's worker is waiting for our command.
     assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGKILL) }, 0);
     let end = Instant::now() + Duration::from_secs(5);
@@ -160,7 +168,6 @@ fn surviving_command_after_separate_host_and_worker_deaths() {
         assert!(Instant::now() < end);
         std::thread::yield_now();
     }
-    let folder = fs::File::open(&session.0).unwrap();
     folder.try_lock().unwrap();
     let mut outsider = Command::new("cat")
         .env("PSYCHE_LAUNCH", &nonce)

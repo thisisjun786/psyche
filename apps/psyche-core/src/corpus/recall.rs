@@ -131,6 +131,10 @@ impl Embed for TellingEmbed {
         self.model.dims()
     }
 
+    fn floor(&self) -> Option<f32> {
+        self.model.floor()
+    }
+
     fn space(&self) -> Space {
         self.model.space()
     }
@@ -202,6 +206,10 @@ impl Judge for TellingJudge {
 
     fn reads(&self, question: &str, passages: &[Passage]) -> bool {
         self.judge.reads(question, passages)
+    }
+
+    fn floor(&self) -> Option<f32> {
+        self.judge.floor()
     }
 
     fn score_recall<'a>(

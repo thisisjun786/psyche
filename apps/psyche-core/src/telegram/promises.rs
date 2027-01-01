@@ -384,7 +384,7 @@ impl Courier {
         }
         let delivery = if waiting {
             let hold = Inbound::Hold(held);
-            super::lock(&self.chats).deliver(target, hold);
+            super::lock(&self.chats).deliver(target, None, hold);
             let mut channels = Channels::default();
             let saying = Saying {
                 channel: Channel(self.gateway.bot.clone()),

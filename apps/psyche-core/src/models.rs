@@ -289,6 +289,10 @@ impl Embed for Stopping {
         self.model.dims()
     }
 
+    fn floor(&self) -> Option<f32> {
+        self.model.floor()
+    }
+
     fn embed<'a>(
         &'a self,
         texts: &'a [String],
@@ -335,6 +339,10 @@ impl<R: Rerank> Rerank for Shortlist<R> {
 
     fn reads(&self, query: &str, documents: &[String]) -> bool {
         self.0.reads(query, documents)
+    }
+
+    fn floor(&self) -> Option<f32> {
+        self.0.floor()
     }
 
     fn rerank<'a>(

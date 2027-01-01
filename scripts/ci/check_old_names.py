@@ -57,6 +57,8 @@ RULES = [
     # See docs/development/modules.md for the engine names.
     Rule("engine", re.compile(r"(?i)\b(context|memory|brain|refine|refiner|goal|work|policy|dream) engine\b"),
          "name the domain or the module"),
+    Rule("shown name", re.compile(r'"[^"\n]*\b(?:Larnax (?:skill|procedure)|RIYA received a different model")'),
+         "a person reads this text: the modules are Themis and Rhea"),
     Rule("placeholder", re.compile(r"HERMES_SKILL_DIR|HERMES_SESSION_ID"),
          "use the skill directory and session ID supplied by the host"),
     Rule("home", re.compile(r"\bHERMES_[A-Z]|\$\{?hermes_home\b|~/\.hermes\b|(?<![\w.])\.hermes/"),
@@ -287,6 +289,7 @@ GUIDES = {
     "crates/mock-gateway/README.md": ("Rhea",),
     "crates/surface/README.md": ("Theia",),
     "crates/surface-browser/README.md": ("Theia",),
+    "crates/surface-desktop/README.md": ("Theia",),
     "crates/fleet/README.md": ("Phoebe",),
     "crates/backend/README.md": ("Tethys",),
     "crates/contract/README.md": ("Core Slot",),

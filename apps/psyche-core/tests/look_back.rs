@@ -8,7 +8,8 @@ mod rpc;
 mod support;
 
 use psys_outlets::Store;
-use psys_types::{Block, Entry, Format, Item, Owner, SessionKey};
+use psys_session_journal::Session;
+use psys_types::{Block, Entry, Format, Item, Note, Owner, RunId, Seen, SessionKey};
 use rpc::Rpc;
 use serde_json::{Value, json};
 use std::{
@@ -65,6 +66,34 @@ impl Scene {
             .env("ICARUS_BASE_URL", gateway.base_url())
             .env("ICARUS_API_KEY", "fixture-only");
         command
+    }
+
+    /// What memory adds to a conversation when it recalls these words of another.
+    fn recall(&self, into: &str, from: &str, seq: u64) {
+        let sessions = psys_session_journal::Sessions::at(self.root().join("home/sessions"));
+        let gate = psys_kit::hands::gate();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let open = |name: &str| {
+            let store = sessions.resume(&key(name)).unwrap();
+            rt.block_on(Session::open(key(name), RunId(1), &gate, store))
+                .unwrap()
+        };
+        let original = open(from);
+        let item = original.items().unwrap().iter().find(|i| i.seq == seq);
+        let item = item.unwrap();
+        let Entry::Words(words) = &item.event else {
+            panic!("{item:?}")
+        };
+        let note = Note {
+            text: format!("Heard earlier: {}", words.text),
+            from: vec![original.line_source(item, 0)],
+            seen: Seen::ModelOnly,
+        };
+        let mut session = open(into);
+        let last = session.items().unwrap().last().unwrap().run;
+        session.enter_run(&key(into), last, &gate).unwrap();
+        rt.block_on(session.record(Entry::Note("moirai.heard".into(), note)))
+            .unwrap();
     }
 
     /// One message in a process of its own, after a summary if `compact`.
@@ -371,6 +400,11 @@ fn the_model_deletes_messages_of_this_and_an_earlier_conversation() {
         &[search, text("A door.")],
     );
     assert!(result(&sent[1]).contains(OLD));
+    // Memory brought the words into one more conversation, which the model reads.
+    scene.turn("heard", false, "Hello.", &[text("Hello.")]);
+    scene.recall("heard", "old", old);
+    let sent = scene.turn("heard", false, "And now?", &[text("Nothing.")]);
+    assert!(sent[0].to_string().contains(OLD));
     let answer = scene
         .items("old")
         .iter()
@@ -417,7 +451,7 @@ fn the_model_deletes_messages_of_this_and_an_earlier_conversation() {
         assert!(!kept.contains("arigold"), "{}", path.display());
     }
     assert_eq!(order("old"), before);
-    for session in ["work", "old"] {
+    for session in ["work", "old", "heard"] {
         let sent = scene.turn(
             session,
             false,

@@ -169,7 +169,7 @@ impl Pinned {
             let _ = write!(hash, "{byte:02x}");
         }
         let (name, layer) = (&self.summary().name, self.layer);
-        format!("Larnax skill {name} ({layer:?}, {hash})\n{}", self.body())
+        format!("Themis skill {name} ({layer:?}, {hash})\n{}", self.body())
     }
 
     /// The folder's name as the host gave it. It can be written differently

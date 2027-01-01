@@ -14,8 +14,20 @@ use tokio::{
 };
 use tokio_tungstenite::{accept_async, client_async, tungstenite::Message};
 
+/// A frame in the page, and how much of it the browser gives.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum Inner {
+    /// Its elements are there, and nothing runs in its document.
+    Refused,
+    /// It runs in a process of its own, so the page's tree of frames leaves it out.
+    Elsewhere,
+    /// The same, and nobody sees it.
+    Hidden,
+}
+
 #[derive(Default)]
 pub struct State {
+    tab: String,
     address: String,
     loads: u32,
     sessions: u32,
@@ -31,6 +43,12 @@ pub struct State {
     pub die_at: Option<&'static str>,
     /// The person starts to type while this command is answered.
     pub person_at: Option<(&'static str, Hands)>,
+    pub inner: Option<Inner>,
+    /// The tab is gone and its ID can be used again before the answer arrives.
+    pub closing: Option<(
+        tokio::sync::oneshot::Sender<()>,
+        tokio::sync::oneshot::Receiver<()>,
+    )>,
 }
 
 pub type Light = Arc<Mutex<State>>;
@@ -39,6 +57,7 @@ pub async fn serve() -> (SocketAddr, Light) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let light = Light::default();
+    light.lock().unwrap().tab = address.to_string();
     let state = light.clone();
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
@@ -86,6 +105,13 @@ async fn answer(mut stream: TcpStream, address: SocketAddr, state: Light) {
             }
             state.reply(method, &command["params"])
         };
+        if method == "Target.closeTarget" {
+            let closing = state.lock().unwrap().closing.take();
+            if let Some((gone, resume)) = closing {
+                gone.send(()).unwrap();
+                resume.await.unwrap();
+            }
+        }
         let mut reply = match reply {
             Some(result) => json!({"result": result}),
             None => json!({"error": {"code": -32601, "message": "no such method"}}),
@@ -132,14 +158,20 @@ impl State {
     fn reply(&mut self, method: &str, params: &Value) -> Option<Value> {
         let value = |value: Value| Some(json!({"result": {"value": value}}));
         match method {
-            "Target.createTarget" => Some(json!({"targetId": "T"})),
+            "Target.createTarget" => Some(json!({"targetId": self.tab})),
+            "Target.closeTarget" => Some(json!({"success": true})),
             "Target.attachToTarget" => {
                 self.sessions += 1;
                 Some(json!({"sessionId": format!("S{}", self.sessions)}))
             }
             "Page.getFrameTree" => {
                 let loader = format!("LID-{:010}", self.loads);
-                Some(json!({"frameTree": {"frame": {"id": "F", "loaderId": loader}}}))
+                let mut tree = json!({"frame": {"id": "F", "loaderId": loader}});
+                if self.inner == Some(Inner::Refused) {
+                    tree["childFrames"] = json!([{"frame":
+                        {"id": "G", "loaderId": "LID-inner", "url": "http://light/inner"}}]);
+                }
+                Some(json!({"frameTree": tree}))
             }
             "Page.navigate" => {
                 *self = Self {
@@ -161,12 +193,24 @@ impl State {
             })),
             "DOM.getDocument" => {
                 let text = |text: &str| json!([{"nodeName": "#text", "nodeValue": text}]);
-                Some(json!({"root": {"nodeName": "#document", "children": [
+                let mut root = json!({"nodeName": "#document", "children": [
                     {"nodeName": "H1", "backendNodeId": 4, "children": text("Order")},
                     {"nodeName": "INPUT", "backendNodeId": 5, "attributes": ["placeholder", "City", "value", "Seoul"]},
                     {"nodeName": "BUTTON", "backendNodeId": 6, "children": text("Send")},
-                ]}}))
+                ]});
+                if let Some(inner) = self.inner {
+                    let mut frame = holder();
+                    if inner == Inner::Refused {
+                        frame["contentDocument"] = json!({"nodeName": "#document", "children": [
+                            {"nodeName": "BUTTON", "backendNodeId": 8, "children": text("Inner")},
+                        ]});
+                    }
+                    root["children"].as_array_mut()?.push(frame);
+                }
+                Some(json!({"root": root}))
             }
+            "DOM.getFrameOwner" => Some(json!({"backendNodeId": 7})),
+            "DOM.describeNode" => Some(json!({"node": holder()})),
             "DOM.scrollIntoViewIfNeeded" => Some(json!({})),
             "DOM.getContentQuads" => {
                 let top = params["backendNodeId"].as_i64()? * 20;
@@ -187,6 +231,13 @@ impl State {
             // A look asks about fields and an act about one.
             "Runtime.callFunctionOn" if params["arguments"][0]["objectId"] == 5 => {
                 value(json!([{"value": self.city, "state": null}]))
+            }
+            "Runtime.callFunctionOn"
+                if params["functionDeclaration"]
+                    .as_str()?
+                    .contains("checkVisibility") =>
+            {
+                value(json!(self.inner != Some(Inner::Hidden)))
             }
             "Runtime.callFunctionOn" => {
                 self.all = params["arguments"][0]["value"] == true;
@@ -214,4 +265,10 @@ impl State {
             _ => None,
         }
     }
+}
+
+/// The element that holds the inner frame.
+fn holder() -> Value {
+    json!({"nodeName": "IFRAME", "backendNodeId": 7, "frameId": "G",
+        "attributes": ["src", "http://light/inner"]})
 }

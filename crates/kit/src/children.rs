@@ -10,11 +10,12 @@ use psys_outlets::model::{
 use psys_outlets::store::StoreError;
 use psys_record::tools::{Effect, Gone, Identity, Pending, Reopened, Survivors, Tools};
 use psys_record::{Begun, Sessions};
-use psys_runtime::{ChildHands, Error};
 /// The worker contract any core shares: the request, its modes and the result.
 pub use psys_runtime::{
-    ChildModel, WorkerAct, WorkerMode, WorkerModel, WorkerReceipt, WorkerSpec, WorkerUsage,
+    ChildConnection, ChildConnections, ChildModel, WorkerAct, WorkerMode, WorkerModel,
+    WorkerReceipt, WorkerSpec, WorkerUsage,
 };
+use psys_runtime::{ChildHands, Error};
 use psys_tools::{Access, Hands};
 use psys_types::{Call, Cancel, ChildGrant, SessionKey};
 use std::fs::{self, File};

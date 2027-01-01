@@ -10,7 +10,7 @@ use crate::{
 };
 use psys_outlets::{
     Json,
-    commit::{Claimed, Committed, RecordReader, StepKey},
+    commit::{Claimed, Commit, Committed, RecordReader, StepKey},
     outlets::SourceRef,
     run::CallProfile,
     seat_test::{Bench, block},

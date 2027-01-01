@@ -430,6 +430,7 @@ fn late_outcomes_follow_the_uninformed_answer_across_every_reopen() {
                     },
                     grant: grant(),
                     carry: None,
+                    route: None,
                 })
             } else {
                 Entry::Question {
@@ -814,6 +815,7 @@ fn seeded_whitespace_across_every_entry_kind() {
                     },
                     grant: grant(),
                     carry: None,
+                    route: None,
                 }),
                 Entry::ChildSettled(ChildSettled {
                     call_id: "child".into(),
@@ -970,6 +972,7 @@ fn duplicate_child_settlement_never_reaches_disk_even_after_reopen() {
         child,
         grant: grant(),
         carry: None,
+        route: None,
     })))
     .unwrap();
     let settled = Entry::ChildSettled(ChildSettled {

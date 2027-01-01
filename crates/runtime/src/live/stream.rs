@@ -44,6 +44,13 @@ pub(super) struct Report {
 }
 
 impl Report {
+    /// The provider's own words about an error stay private.
+    pub fn hide_reason(&mut self) {
+        if let Some(ModelError::Fatal(reason)) = &mut self.error {
+            *reason = super::Module::Gateway.cause().into_owned();
+        }
+    }
+
     fn new() -> Self {
         Self {
             refused: vec![],

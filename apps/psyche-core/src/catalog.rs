@@ -161,7 +161,7 @@ impl Look {
             None => crate::config::model(None).map_or(self.now.format, |c| c.format),
         };
         let plan = calls.plan(format, &example, "", None, self.now.max_output);
-        let accepts = plan.ok().map(|plan| plan.checker());
+        let plan = plan.ok();
         let windows = self.windows.through(calls.chat_endpoint());
         let models = complete([now, own].into_iter().flatten(), offered);
         let models = models.into_iter().map(|model| ModelView {
@@ -171,7 +171,9 @@ impl Look {
                 .filter(|level| {
                     let listed = model.efforts.as_ref();
                     listed.is_none_or(|levels| levels.iter().any(|one| one == level))
-                        && accepts.as_ref().is_none_or(|ok| ok(&model.id, level, None))
+                        && plan
+                            .as_ref()
+                            .is_none_or(|plan| plan.takes(&plan.chat, &model.id, level, None))
                 })
                 .map(str::to_owned)
                 .collect(),

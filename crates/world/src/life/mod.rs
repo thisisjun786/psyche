@@ -43,6 +43,8 @@ pub(crate) struct Entry<'a> {
     pub seq: Seq,
     /// World time of receipt, even when an earlier record is later withdrawn.
     pub at: ledger::Ms,
+    /// World time with this record. It never goes back.
+    pub now: ledger::Ms,
     /// The step key. Plans and matters are named after it.
     pub key: &'a str,
     pub body: &'a Body,
@@ -110,10 +112,12 @@ impl Life {
         if record.seq <= self.seq {
             return Err(WorkerError("unordered world records".into()));
         }
+        let now = self.now.max(record.proposal.at.0);
         if let Some(body) = body(record)? {
             let entry = Entry {
                 seq: record.seq,
                 at: record.proposal.at.0,
+                now,
                 key: &record.key.0,
                 body: &body,
             };
@@ -136,17 +140,12 @@ impl Life {
             judge::turn_back(self, setting, stood, entry.at);
         }
         self.seq = record.seq;
-        self.now = self.now.max(record.proposal.at.0);
+        self.now = now;
         // Records come in the order of World time. A step left behind came back when the line
         // that had called it off was taken back, and its hour is over. An instant is judged once.
         for day in self.days.values_mut() {
             day.tries
                 .retain(|a| a.at >= self.now && self.judged != Some(a.at));
-        }
-        for plan in self.plans.values_mut() {
-            if plan.trail.last() == Some(&record.seq) {
-                plan.changed = self.now;
-            }
         }
         Ok(())
     }

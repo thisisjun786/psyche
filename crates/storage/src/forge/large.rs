@@ -290,13 +290,11 @@ impl Forge {
     }
 
     /// Put the bytes in place of the pointers that a fresh checkout holds. Those
-    /// of Git LFS go where its client finds them.
-    pub(super) async fn fill(&self, repo: &str, work: &Path) -> Result<()> {
+    /// of Git LFS are for its own client.
+    pub(super) async fn fill(&self, work: &Path) -> Result<()> {
         let Some(large) = &self.large else {
             return Ok(());
         };
-        let held = large.catalog.held(Large::holder(repo)).await?;
-        let beside = Beside::of(work)?;
         let names = git(work, &["ls-files", "-z"], b"")?;
         for name in String::from_utf8(names).map_err(|_| invalid())?.split('\0') {
             let path = work.join(name);
@@ -306,24 +304,19 @@ impl Forge {
             if name.is_empty() || !about.is_file() || about.len() > pointer::LONGEST {
                 continue;
             }
-            let Some(pointer) = Pointer::parse(&fs::read(&path)?) else {
+            let pointer = Pointer::parse(&fs::read(&path)?);
+            let Some(pointer) = pointer.filter(|pointer| pointer.stored().is_some()) else {
                 continue;
             };
-            let lfs = pointer.stored().is_none();
-            let to = if lfs { beside.lfs(&pointer) } else { path };
-            if lfs && (!held.contains_key(&pointer.named()?) || to.exists()) {
-                continue;
-            }
-            fs::create_dir_all(to.parent().ok_or_else(invalid)?)?;
             // The pointer stays until the bytes are complete.
-            let partial = to.with_file_name(format!(".{}", uuid::Uuid::new_v4()));
+            let partial = path.with_file_name(format!(".{}", uuid::Uuid::new_v4()));
             let mut file = tokio::fs::File::create_new(&partial).await?;
             if let Err(error) = large.read(&pointer, &mut file).await {
                 fs::remove_file(partial)?;
                 return Err(error);
             }
             fs::set_permissions(&partial, about.permissions())?;
-            fs::rename(partial, to)?;
+            fs::rename(partial, path)?;
         }
         Ok(())
     }

@@ -10,7 +10,7 @@ use crate::{
 use psys_storage::forge::{
     Ask, Caller, Hub, Kind, Threshold,
     folder::{self, Source},
-    router,
+    lfs_agent, router,
 };
 use serde_json::Value;
 use std::{
@@ -391,6 +391,12 @@ async fn act(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exi
             let (folder, mut input) = (Path::new("."), io::stdin());
             let (source, most) = (source(folder).await, Threshold::default());
             folder::filter(folder, source.as_ref(), most, &mut input, out).await?;
+        }
+        "lfs-agent" => {
+            words.done()?;
+            let folder = Path::new(".");
+            let source = source(folder).await;
+            lfs_agent::answer(folder, source.as_ref(), io::stdin().lock(), out).await?;
         }
         "serve" => {
             let listen = words.one("--listen")?.unwrap_or_else(|| LISTEN.into());

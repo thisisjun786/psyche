@@ -284,6 +284,19 @@ fn the_standard_git_lfs_client_leaves_three_lines_and_gets_its_files_back() {
         here.plain("theirs", &["pull", "-q"]);
         assert_eq!(here.holds("theirs/other.mov"), named(&other));
 
+        // Older and newer versions come as they are asked for, with no server.
+        here.git(&["clone", "app", "versions"]);
+        let newer = self::film(9);
+        here.commit("work", "film.mov", &newer);
+        here.git(&["push", "work"]);
+        here.git(&["clone", "app", "versions"]);
+        here.plain("versions", &["merge", "-q", "--ff-only", "origin/main"]);
+        assert_eq!(here.holds("versions/film.mov"), named(&newer));
+        here.git(&["clone", "app", "latest"]);
+        here.plain("latest", &["checkout", "-q", "HEAD~1"]);
+        assert_eq!(here.holds("latest/film.mov"), named(&film));
+        assert_eq!(here.plain("latest", &["status", "--porcelain"]), "");
+
         // A job elsewhere gets them with its pass.
         let (_hub, _worker) = fleet(&here);
         let to = here.at("job");

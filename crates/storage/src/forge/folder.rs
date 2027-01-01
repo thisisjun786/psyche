@@ -60,9 +60,9 @@ impl Beside {
         path.starts_with(&self.own.0)
     }
 
-    /// Where Git LFS looks for the bytes of a pointer.
-    pub fn lfs(&self, pointer: &Pointer) -> PathBuf {
-        pointer.object(&self.lfs)
+    /// Where Git LFS keeps files that are on their way, and clears old ones out.
+    pub fn lfs_waiting(&self) -> PathBuf {
+        self.lfs.with_file_name("tmp")
     }
 }
 
@@ -99,13 +99,27 @@ pub enum Source {
     Hub(Hub),
 }
 
+impl Source {
+    /// The bytes behind a pointer of either form.
+    pub(super) async fn open(&self, pointer: &Pointer) -> Result<Bytes> {
+        let reading = match self {
+            Self::Store(store) => {
+                let sha256 = pointer.named()?;
+                store.open(Bucket::Files, &sha256, pointer.size).await
+            }
+            Self::Hub(hub) => hub.open(pointer).await,
+        };
+        Ok(Bytes::Reading(reading.map_err(gone)?))
+    }
+}
+
 struct Filter<'a> {
     folder: &'a Path,
     source: Option<&'a Source>,
     threshold: Threshold,
 }
 
-enum Bytes {
+pub(super) enum Bytes {
     File(fs::File),
     Reading(Reading),
 }
@@ -168,22 +182,18 @@ impl Filter<'_> {
         let Some(pointer) = Pointer::parse(&start) else {
             return Ok(None);
         };
-        let Some((sha256, size)) = pointer.stored() else {
+        if pointer.stored().is_none() {
             return Ok(None);
-        };
+        }
         if let Some(file) = Beside::of(self.folder)?.own.open(&pointer)? {
             return Ok(Some(Bytes::File(file)));
         }
-        let reading = match source {
-            Source::Store(store) => store.open(Bucket::Files, &sha256, size).await,
-            Source::Hub(hub) => hub.open(&pointer).await,
-        };
-        Ok(Some(Bytes::Reading(reading.map_err(gone)?)))
+        source.open(&pointer).await.map(Some)
     }
 }
 
 impl Bytes {
-    async fn next(&mut self) -> Result<Option<Vec<u8>>> {
+    pub(super) async fn next(&mut self) -> Result<Option<Vec<u8>>> {
         match self {
             Self::File(file) => {
                 let mut chunk = vec![0; CHUNK];

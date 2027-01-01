@@ -15,7 +15,7 @@ use crate::{
 };
 pub use command::{HELP, execute};
 use psys_storage::{
-    forge::{Caller, Forge, ForgeError, Service, Threshold, folder},
+    forge::{Caller, Forge, ForgeError, Service, Threshold, folder, lfs_agent},
     large_files::catalog::Catalog,
     recovery::Ledger,
 };
@@ -170,9 +170,9 @@ impl Server {
         git(folder, &["add", "--update"]).await?;
         let lfs = ["config", "--get-regexp", r"^filter\.lfs\.(clean|process)$"];
         if git(folder, &lfs).await.is_ok() {
-            // Its bytes are there. For a person without Git LFS its pointers
-            // stay, as Git would take the files for changes.
-            let _ = run(folder, &["lfs", "checkout"]).await;
+            // For a person without Git LFS its pointers stay. So do those of
+            // files that the repository came without.
+            let _ = run(folder, &["lfs", "pull"]).await;
         }
         Ok(())
     }
@@ -249,7 +249,13 @@ async fn large(folder: &Path) -> Result<(), ForgeError> {
     let data = files::folder().map_err(invalid)?;
     let data = std::path::absolute(data)?;
     git(folder, &["config", FILES, &data.to_string_lossy()]).await?;
-    Ok(folder::prepare(folder, &filter()?)?)
+    folder::prepare(folder, &filter()?)?;
+    let program = env::current_exe()?;
+    Ok(lfs_agent::prepare(
+        folder,
+        &program.to_string_lossy(),
+        "git lfs-agent",
+    )?)
 }
 
 /// The command of this program that Git runs as its filter.

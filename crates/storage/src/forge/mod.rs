@@ -24,6 +24,8 @@ mod large;
 #[cfg(unix)]
 mod lfs;
 #[cfg(unix)]
+pub mod lfs_agent;
+#[cfg(unix)]
 mod passes;
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) mod pointer;
@@ -400,7 +402,8 @@ impl Forge {
     }
 
     /// Export a standalone copy, on `branch` or the trunk, with the large files
-    /// themselves in place of their pointers. The core must authorize releasing
+    /// themselves in place of their pointers. Those of Git LFS stay pointers until
+    /// its client runs, see [`lfs_agent`]. The core must authorize releasing
     /// the bytes.
     #[cfg(unix)]
     pub async fn clone_into(
@@ -417,7 +420,7 @@ impl Forge {
         }
         let copy = dest.to_owned();
         area::aside(move || Ok(clone(&area.dir, &copy, &branch)?)).await?;
-        let filled = self.fill(repo, dest).await;
+        let filled = self.fill(dest).await;
         if filled.is_err() {
             // A copy with pointers left in it would look complete.
             fs::remove_dir_all(dest)?;

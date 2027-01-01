@@ -149,7 +149,9 @@ in the Git data of the folder until `take` brings them to the store, or go to th
 another computer at once.
 
 The server also answers the batch interface of standard Git LFS, so `git lfs` keeps
-its bytes in the same store. Its pointers keep their own form.
+its bytes in the same store. Its pointers keep their own form. In a folder that
+`forge::lfs_agent::prepare` set up, its client gets every version from the store
+without a server, through `forge::lfs_agent::answer` in the program of the host.
 
 ## Move a job to another computer
 

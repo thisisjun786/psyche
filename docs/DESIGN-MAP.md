@@ -206,7 +206,7 @@
 
 허브와 바깥으로 접속하는 워커를 잇고 조건에 맞는 컴퓨터에 작업을 임대한다
 
-- **Live paths:** `crates/fleet/`
+- **Live paths:** `crates/fleet/`, `crates/fleet-pg/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |

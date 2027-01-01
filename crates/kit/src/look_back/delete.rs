@@ -184,7 +184,7 @@ fn delete(sessions: &Sessions, key: &SessionKey, places: &[Place]) -> Result<Act
     let mut text = String::new();
     if !done.is_empty() {
         text = format!(
-            "Deleted the text and files of {} for good, with every copy in a fork. A memory or \
+            "Deleted the text and files of {} for good, with every copy in a fork or a search result. A memory or \
              summary that was written from them in other words can remain, and so can an old backup.",
             done.join(", ")
         );

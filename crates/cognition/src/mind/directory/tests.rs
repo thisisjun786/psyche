@@ -364,3 +364,33 @@ fn the_directory_outlives_every_view_and_two_writers_lose_nothing() {
     let again = Directory::new(Arc::new(reopened), owner());
     assert_eq!(block(again.book()).unwrap(), book);
 }
+
+#[test]
+fn of_writers_who_ask_for_the_same_at_once_one_wins() {
+    let f = Fixture::new();
+    let (nia, taken) = (person("Nia", &["slack:U1"]), &person("Sam", &["mail:sam"]));
+    let asked = std::thread::scope(|scope| {
+        let writers = [0; 4].map(|_| {
+            scope.spawn(|| {
+                let id = until(|| block(f.directory().propose(&nia, NOW)));
+                let added = loop {
+                    match block(f.directory().add(taken, NOW)) {
+                        Err(Error::Store(_)) => std::thread::yield_now(),
+                        added => break added.is_ok(),
+                    }
+                };
+                (id, added)
+            })
+        });
+        writers.map(|writer| writer.join().unwrap())
+    });
+    assert!(asked.iter().all(|(id, _)| *id == asked[0].0), "{asked:?}");
+    assert_eq!(asked.iter().filter(|(_, added)| *added).count(), 1);
+    let book = f.book();
+    assert_eq!((book.pending.len(), book.entries.len()), (1, 1));
+    // Adding what the model proposed answers the proposal too.
+    block(f.directory().add(&nia, NOW)).unwrap();
+    let twice = refused(block(f.directory().add(&nia, NOW)));
+    assert_eq!(twice, Refused::Taken(f.book().of("slack:U1").unwrap().id));
+    assert!(f.book().pending.is_empty());
+}

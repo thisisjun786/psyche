@@ -3,7 +3,7 @@
 //! up and proposes links with a tool. Only `psyche directory` confirms one.
 use crate::{cli::Exit, config, live::Wall, pieria::Product, program::Failure};
 use psys_cognition::mind::{
-    directory::{self as book, Directory, Entry, Error, Kind, Link, Pending, Refused},
+    directory::{self as book, Directory, Entry, Error, Kind, Link, Pending},
     engine::NAME as MEMORY,
 };
 use psys_kit::{hands::DIRECTORY, seat::CoreSeat};
@@ -223,18 +223,7 @@ async fn run(directory: &Directory, request: Request) -> Result<Vec<Value>, Erro
             directory.decline(id, now()).await?;
             vec![json!({"proposal":id,"declined":true})]
         }
-        Request::Add(link) => {
-            let taken = |book: &book::Book| {
-                let mut accounts = link.accounts.iter();
-                accounts.find_map(|account| book.of(account).map(|entry| entry.id))
-            };
-            // A name for a new entry must not take an old one over unasked.
-            if let Some(id) = taken(&directory.book().await?) {
-                return Err(Refused::Taken(id).into());
-            }
-            let id = directory.propose(&link, now()).await?;
-            vec![shown(&directory.confirm(id, now()).await?)]
-        }
+        Request::Add(link) => vec![shown(&directory.add(&link, now()).await?)],
         Request::Split(id, name, accounts) => {
             // No source names an account before messages are collected.
             let unknown: &book::AccountOf<'_> = &|_| None;

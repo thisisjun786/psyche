@@ -6,7 +6,10 @@
 use super::*;
 use crate::{MASKED_ARGUMENTS, WITHDRAWN};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    sync::{Arc, Mutex, PoisonError},
+};
 
 /// Whether the text of this entry was deleted.
 pub(crate) fn cleared(item: &Item) -> bool {
@@ -64,17 +67,18 @@ pub(super) fn blank(event: &mut Entry, mark: &str) -> bool {
 /// The entries of one journal to replace so that none of `seqs` has text. A
 /// result that only repeats one of them goes as well, with the arguments that
 /// asked for it, and so does the copy of an answer that the end of its run holds.
+/// `gone` names what was deleted in any journal and takes what goes here.
 fn edits(
     key: &SessionKey,
     lines: &[Json],
     seqs: &BTreeSet<u64>,
+    gone: &mut BTreeSet<String>,
 ) -> Result<Vec<(u64, Json)>, StoreError> {
     let origins = validate(key, lines)?.origins;
     let mut changes = BTreeMap::new();
     let mut calls = HashMap::<String, u64>::new();
     let mut asked = Vec::new();
     let mut masked = HashSet::<(u64, String, String)>::new();
-    let mut gone = HashSet::new();
     let mut answered: HashMap<RunId, Vec<String>> = HashMap::new();
     for (index, line) in lines.iter().enumerate() {
         let seq = index as u64 + 1;
@@ -106,7 +110,10 @@ fn edits(
             asked.push((*call, id.clone()));
         }
         if seqs.contains(&seq) || quoted {
+            let source = crate::past::source_of(key, &origins, seq, 0, item.revision);
+            let entry = crate::past::entry_of(&source).to_owned();
             if cleared(&item) {
+                gone.insert(entry);
                 continue;
             }
             if let Entry::Answer { answer, .. } = &item.event {
@@ -122,8 +129,7 @@ fn edits(
             if !blank(&mut item.event, WITHDRAWN) {
                 continue;
             }
-            let source = crate::past::source_of(key, &origins, seq, 0, item.revision);
-            gone.insert(crate::past::entry_of(&source).to_owned());
+            gone.insert(entry);
             item.revision += 1;
         } else if let Entry::Ended {
             answer: Some(text), ..
@@ -212,8 +218,8 @@ fn arguments(item: &Item, wanted: impl Fn(&str) -> bool) -> Vec<(u64, String, St
 }
 
 impl Sessions {
-    /// Delete the text of these entries for good, and of their copies in every
-    /// fork. Returns the entries of `key` that have no text any more. Structure
+    /// Delete the text of these entries for good, and of their copies: in every
+    /// fork, and in a result of any conversation that quotes them. Returns the entries of `key` that have no text any more. Structure
     /// such as a permission or the end of a run is left alone.
     ///
     /// # Errors
@@ -231,13 +237,19 @@ impl Sessions {
             let root = first(&own, &key.name, seq);
             roots.entry(root).or_default().insert(seq);
         }
+        let mut gone = BTreeSet::new();
         let mut done = BTreeSet::new();
         let mut waiting = vec![key.clone()];
         // A fork can appear meanwhile. It was published before the edit of the
         // journal it copied, so the next look at the list finds it.
         while !waiting.is_empty() {
             for holder in waiting {
-                self.clear_copy(&holder, &roots, first)?;
+                let known = gone.len();
+                self.clear_copy(&holder, &roots, first, &mut gone)?;
+                if gone.len() > known {
+                    // A journal before this one can quote what went here.
+                    done.clear();
+                }
                 done.insert(holder.name);
             }
             waiting = self.keys(&key.owner)?;
@@ -258,6 +270,7 @@ impl Sessions {
         holder: &SessionKey,
         roots: &BTreeMap<String, BTreeSet<u64>>,
         first: impl Fn(&[(u64, String)], &str, u64) -> String,
+        gone: &mut BTreeSet<String>,
     ) -> Result<(), StoreError> {
         // A journal that cannot be read shows its text to nobody.
         let Ok(origins) = self.origins(holder) else {
@@ -270,11 +283,25 @@ impl Sessions {
             .map(|(_, seq)| seq)
             .collect();
         if here.is_empty() {
-            return Ok(());
+            // Most journals quote nothing of it. Leave their writers alone.
+            let Ok(lines) = self.journals.lines(holder) else {
+                return Ok(());
+            };
+            let found = edits(holder, &lines, &here, &mut gone.clone());
+            if !found.is_ok_and(|changes| !changes.is_empty()) {
+                return Ok(());
+            }
         }
         let target = holder.clone();
-        let change = Box::new(move |lines: &[Json]| edits(&target, lines, &here));
-        self.journals.edit(holder, change)?;
+        let shared = Arc::new(Mutex::new(std::mem::take(gone)));
+        let held = shared.clone();
+        let change = Box::new(move |lines: &[Json]| {
+            let mut gone = held.lock().unwrap_or_else(PoisonError::into_inner);
+            edits(&target, lines, &here, &mut gone)
+        });
+        let edited = self.journals.edit(holder, change);
+        *gone = std::mem::take(&mut *shared.lock().unwrap_or_else(PoisonError::into_inner));
+        edited?;
         Ok(())
     }
 

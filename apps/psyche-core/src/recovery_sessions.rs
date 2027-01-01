@@ -68,7 +68,6 @@ fn budget_files(
     for journal in journals {
         names.insert(budget_name(&journal.key().map_err(|_| invalid())?));
     }
-    let named = names.clone();
     if database {
         for entry in fs::read_dir(dir)? {
             names.extend(entry?.file_name().into_string().ok());
@@ -96,9 +95,9 @@ fn budget_files(
             Ok(snapshot) => {
                 budgets.insert(name, snapshot);
             }
-            Err(_) if named.contains(&name) => return Err(budget_error()),
-            // Nothing says that this one belongs to a conversation.
-            Err(_) => {}
+            // No journal here names those of conversations in the database, so
+            // one that cannot be read may hold what one of them spent.
+            Err(_) => return Err(budget_error()),
         }
     }
     Ok(budgets)

@@ -67,7 +67,7 @@ the hub itself as the worker's link. That needs no token and no network.
 | --- | --- |
 | [`ledger`](src/ledger.rs) | Every rule, as one function `apply` over an open transaction. `Ledger` is the store |
 | [`hub`](src/hub.rs) | The owner's commands, waiting polls, and receipts for the host |
-| [`sqlite`](src/sqlite.rs) | The ledger in one file. PostgreSQL is in [`psys-ledger-pg`](../seat-pg/README.md#the-hubs-ledger) |
+| [`sqlite`](src/sqlite.rs) | The ledger in one file. PostgreSQL is in [`psys-fleet-pg`](../fleet-pg/README.md) |
 | [`http`](src/http.rs) | The hub's five routes and the worker's link to them |
 | [`tls`](src/tls.rs) | The certificate that the hub makes for itself |
 | [`tunnel`](src/tunnel.rs) | A local address through which a program on a worker reaches the hub |
@@ -157,8 +157,8 @@ and there are three ways to take it over:
 
 | The host's journal is | Use | Guarantee |
 | --- | --- | --- |
-| In the same PostgreSQL database | `FleetLedger::with_journal` | Every transition commits with the host's record, or neither does |
-| In a transaction the host has open | `psys_ledger_pg::fleet::apply_in` | The assignment commits with the host's own change, or neither does |
+| In the same PostgreSQL database | `psys_fleet_pg::FleetLedger::with_journal` | Every transition commits with the host's record, or neither does |
+| In a transaction the host has open | `psys_fleet_pg::apply_in` | The assignment commits with the host's own change, or neither does |
 | Anywhere else | `Hub::deliver` with an `Inbox` | Each receipt arrives at least once. The host records `Receipt::id` with its change and ignores a known ID |
 
 `Hub::assign` is idempotent by the job's ID, so a host may repeat it after an unknown outcome. The same ID

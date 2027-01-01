@@ -518,13 +518,14 @@ async fn recovery_keeps_spent_and_unsettled_budgets_with_their_journals() {
     drop(budget.begin(Task::Judgment).unwrap());
     worker.finish(charge, Completion::Completed);
     drop(budget);
-    let unrelated = budget_name(&index::key("no journal"));
+    let unrelated = budget_name(&index::key("in the database"));
     fs::write(dir.join(&unrelated), "unrelated").unwrap();
+    assert!(sessions.capture().is_err());
+    fs::remove_file(dir.join(unrelated)).unwrap();
     let (bytes, guard) = sessions.capture().unwrap();
     drop(guard);
     let dest = root.path().join("restored");
     sessions.restore(Some(&bytes), &dest, &[], &[]).unwrap();
-    assert!(!dest.join(unrelated).exists());
     let restored = open(&dest, &spent);
     let totals = restored.totals(Task::Memory);
     assert_eq!(

@@ -26,6 +26,7 @@ psyche-system = "=0.0.1-alpha.1"
 | `theia::capture` | `psys-capture` | **Theia**: the originals of what was on a screen or heard, and the contract of their store |
 | `ledger_pg` | `psys-ledger-pg` | The PostgreSQL adapter for the one ledger, its receipts and withdrawals |
 | `session_journal_pg` | `psys-session-journal-pg` | The PostgreSQL store of the conversations |
+| `fleet_pg` | `psys-fleet-pg` | The PostgreSQL ledger of Phoebe's hub |
 | `themis` | `psys-method` | **Themis** selects reviewed methods and pins their versions |
 | `rhea` | `psys-model` | **Rhea** carries model calls to the provider and account the core chose |
 

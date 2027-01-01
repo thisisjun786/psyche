@@ -361,6 +361,15 @@ fn the_model_deletes_messages_of_this_and_an_earlier_conversation() {
         )
     };
     let (old, here) = (words("old", OLD), words("work", again));
+    // A conversation that only looked for it holds a copy of its own.
+    let search = call("delete_messages", json!({"find":"marigold"}));
+    let sent = scene.turn(
+        "search",
+        false,
+        "What do I open?",
+        &[search, text("A door.")],
+    );
+    assert!(result(&sent[1]).contains(OLD));
     let answer = scene
         .items("old")
         .iter()

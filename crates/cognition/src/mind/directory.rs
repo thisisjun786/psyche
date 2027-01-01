@@ -303,6 +303,23 @@ fn fits(text: &str) -> bool {
     !text.trim().is_empty() && text.chars().count() <= TEXT && !text.contains(char::is_control)
 }
 
+fn valid(link: &Link) -> Result<(), Refused> {
+    let named = link.name.iter().chain(&link.accounts);
+    let why = link.why.is_empty() || fits(&link.why);
+    if !why || !named.map(String::as_str).all(fits) || link.accounts.len() > ACCOUNTS {
+        return Err(Refused::TooLong);
+    }
+    if link.entry.is_some()
+        && link.accounts.is_empty()
+        && link.member_of.is_empty()
+        && link.name.is_none()
+        && link.kind.is_none()
+    {
+        return Err(Refused::Empty);
+    }
+    Ok(())
+}
+
 fn row(kind: &str, body: &impl Serialize, at: At) -> Result<Proposal, Unsure> {
     let body = serde_json::to_string(body).map_err(|_| Unsure("invalid directory".into()))?;
     Ok(Proposal {
@@ -383,7 +400,7 @@ impl Directory {
         Ok(book)
     }
 
-    /// Make one change on top of everything before it.
+    /// Make one change on top of everything before it. Without records it stays as it is.
     async fn change<T>(
         &self,
         now: At,
@@ -392,6 +409,9 @@ impl Directory {
         for _ in 0..RACES {
             let book = self.book().await?;
             let (made, rows) = make(&book)?;
+            if rows.is_empty() {
+                return Ok((book.next.max(1), made));
+            }
             let step = Step {
                 engine: NAME.into(),
                 owner: self.owner.clone(),
@@ -428,31 +448,46 @@ impl Directory {
     /// # Errors
     /// [`Refused`] if it could not be confirmed either.
     pub async fn propose(&self, link: &Link, now: At) -> Result<u64, Error> {
-        let named = link.name.iter().chain(&link.accounts);
-        let why = link.why.is_empty() || fits(&link.why);
-        if !why || !named.map(String::as_str).all(fits) || link.accounts.len() > ACCOUNTS {
-            return Err(Refused::TooLong.into());
-        }
-        if link.entry.is_some()
-            && link.accounts.is_empty()
-            && link.member_of.is_empty()
-            && link.name.is_none()
-            && link.kind.is_none()
-        {
-            return Err(Refused::Empty.into());
-        }
-        let waits = |book: &Book| {
-            let mut pending = book.pending.iter();
-            pending.find(|p| p.link == *link).map(|p| p.id)
-        };
-        if let Some(id) = waits(&self.book().await?) {
-            return Ok(id);
-        }
+        valid(link)?;
         let made = self.change(now, |book| {
-            book.apply(link, book.next.max(1))?;
-            Ok(((), vec![row(PROPOSED, link, now)?]))
+            if let Some(waits) = book.pending.iter().find(|p| p.link == *link) {
+                return Ok((waits.id, vec![]));
+            }
+            let id = book.next.max(1);
+            book.apply(link, id)?;
+            Ok((id, vec![row(PROPOSED, link, now)?]))
         });
-        Ok(made.await?.0)
+        Ok(made.await?.1)
+    }
+
+    /// The owner names a new entry. It takes no account from another one.
+    ///
+    /// # Errors
+    /// [`Refused`] if an account is taken or the link does not fit.
+    pub async fn add(&self, link: &Link, now: At) -> Result<Entry, Error> {
+        valid(link)?;
+        let made = self.change(now, |book| {
+            let mut accounts = link.accounts.iter();
+            if let Some(entry) = accounts.find_map(|account| book.of(account)) {
+                return Err(Refused::Taken(entry.id).into());
+            }
+            let step = book.next.max(1);
+            let mut entry = book.apply(link, step)?;
+            if !link.accounts.is_empty() {
+                entry.ties.insert(step, entry.accounts.clone());
+            }
+            let mut rows = vec![row(ENTRY, &entry, now)?];
+            // The model may have asked for the same.
+            for waits in book.pending.iter().filter(|p| p.link == *link) {
+                let decided = Decided {
+                    proposal: waits.id,
+                    accepted: true,
+                };
+                rows.push(row(DECIDED, &decided, now)?);
+            }
+            Ok((entry, rows))
+        });
+        Ok(made.await?.1)
     }
 
     /// The owner says that it is so.

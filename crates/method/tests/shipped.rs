@@ -1,5 +1,5 @@
 //! Rules of the skills, kits and scenarios Psyche ships as files. No crate loads the whole catalog, so a broken name
-//! or link would otherwise reach a host unseen.
+//! or link would otherwise reach a host unseen. Each pack has to stand alone, and all of them have to fit together.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -10,7 +10,7 @@ use serde_norway::Value;
 
 type Files = BTreeMap<String, String>;
 
-fn shipped() -> Files {
+fn shipped(packs: &[String]) -> Files {
     fn walk(root: &Path, dir: &Path, files: &mut Files) {
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -28,10 +28,43 @@ fn shipped() -> Files {
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Files::new();
-    for folder in ["skills", "kits", "scenarios", "workflows"] {
-        walk(root, &root.join(folder), &mut files);
+    walk(root, &root.join("workflows"), &mut files);
+    for pack in packs {
+        let root = root.join("../packs").join(pack);
+        for folder in ["skills", "kits", "scenarios"] {
+            let folder = root.join(folder);
+            if folder.is_dir() {
+                let before = files.len();
+                let mut own = Files::new();
+                walk(&root, &folder, &mut own);
+                let count = own.len();
+                files.extend(own);
+                assert_eq!(
+                    files.len(),
+                    before + count,
+                    "{pack} repeats a path of another pack"
+                );
+            }
+        }
     }
     files
+}
+
+/// Every pack in the tree, so a new one is checked without an edit here.
+fn packs() -> Vec<String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packs");
+    let mut packs: Vec<_> = fs::read_dir(root)
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.path().join("Cargo.toml").is_file())
+        .map(|entry| entry.file_name().into_string().unwrap())
+        .collect();
+    packs.sort();
+    packs
+}
+
+fn together() -> Files {
+    shipped(&packs())
 }
 
 fn yaml(files: &Files, path: &str) -> Value {
@@ -158,6 +191,10 @@ fn resolve(page: &str, link: &str) -> Option<String> {
 
 fn principle_faults(files: &Files) -> Vec<String> {
     let mut faults = Vec::new();
+    // The coding pack owns them.
+    if !files.contains_key("kits/code/manifest.yaml") {
+        return faults;
+    }
     let principles: Vec<&str> = skills(files)
         .into_iter()
         .filter(|name| name.starts_with("principle-"))
@@ -198,7 +235,9 @@ fn scenario_faults(files: &Files, kits: &[Manifest]) -> Vec<String> {
         kits,
         how: &parts("how"),
         what: &parts("what"),
-        retired: &files["scenarios/retired.txt"],
+        retired: files
+            .get("scenarios/retired.txt")
+            .map_or("", String::as_str),
     };
     for path in files.keys() {
         let Some(id) = path
@@ -226,7 +265,7 @@ fn faults(files: &Files) -> Vec<String> {
 
 #[test]
 fn the_shipped_library_holds_together() {
-    let files = shipped();
+    let files = together();
     assert!(
         kits(&files, &mut Vec::new()).len() >= 7
             && files.contains_key("scenarios/book-korail-train.yaml")
@@ -234,9 +273,31 @@ fn the_shipped_library_holds_together() {
     assert_eq!(faults(&files), Vec::<String>::new());
 }
 
+/// A product can choose one pack alone. No page may then point into another.
+/// Only a list of what a kit never gives may name a skill that is elsewhere.
+#[test]
+fn each_pack_stands_alone() {
+    let all = together();
+    let known = skills(&all);
+    assert!(packs().len() >= 2);
+    for pack in packs() {
+        let files = shipped(std::slice::from_ref(&pack));
+        let kits = kits(&files, &mut Vec::new());
+        let elsewhere: Vec<_> = kits
+            .iter()
+            .flat_map(|kit| kit.skills.never.iter().map(|name| (&kit.kind, name)))
+            .filter(|(_, name)| known.contains(name.as_str()))
+            .map(|(kind, name)| format!("{kind}: {name} is no skill"))
+            .collect();
+        let mut found = faults(&files);
+        found.retain(|fault| !elsewhere.contains(fault));
+        assert_eq!(found, Vec::<String>::new(), "{pack}");
+    }
+}
+
 #[test]
 fn each_broken_rule_is_named() {
-    let whole = shipped();
+    let whole = together();
     // (file, text to replace, replacement, fault). An empty text to replace appends.
     let edits = [
         (
@@ -383,7 +444,7 @@ fn each_broken_rule_is_named() {
 
 #[test]
 fn a_requested_skill_can_supply_a_check() {
-    let mut files = shipped();
+    let mut files = together();
     let kit = files.get_mut("kits/image/manifest.yaml").unwrap();
     *kit = kit.replacen(", image-judge]", "]", 1).replacen(
         "on_request: []",

@@ -2,6 +2,8 @@
 //! A host registers one procedure per opening. Selection only narrows the
 //! host's inventory. Bodies returned here belong to the opening journal.
 use crate::Error;
+use crate::compose::WorkKit;
+use crate::pack::Packs;
 
 #[derive(Clone, Copy)]
 pub enum Procedure<'a> {
@@ -17,29 +19,68 @@ pub struct Registration<'a> {
     pub instructions: &'a str,
 }
 
-const CODE: &str = include_str!("../kits/code/working.md");
-
 macro_rules! parts {
-    ($folder:literal, $kind:literal, $key:expr, $($name:literal),+) => {
-        match $key {
-            $($name => include_str!(concat!("../workflows/", $folder, "/", $name, ".md")),)+
-            name => return Err(Error::Unknown($kind, name.into())),
+    ($keys:ident, $find:ident, $folder:literal, $($name:literal),+ $(,)?) => {
+        /// The keys of `workflows/index.yaml` on this axis.
+        pub(crate) const $keys: &[&str] = &[$($name),+];
+        fn $find(key: &str) -> Option<&'static str> {
+            Some(match key {
+                $($name => include_str!(concat!("../workflows/", $folder, "/", $name, ".md")),)+
+                _ => return None,
+            })
         }
     };
 }
+
+// How a request is sorted. These parts belong to no subject, so both packs and
+// every scenario can refer to them.
+parts!(
+    HOW,
+    how_part,
+    "how",
+    "write",
+    "work-on",
+    "proceed",
+    "investigate",
+    "find-cause",
+    "organize",
+    "review",
+    "verify",
+    "sharpen",
+    "watch"
+);
+parts!(
+    WHAT,
+    what_part,
+    "what",
+    "code",
+    "document",
+    "draft",
+    "media",
+    "operations",
+    "plan",
+    "record",
+    "topic"
+);
 
 impl Registration<'_> {
     /// Whether every name in it exists, before any session selects it.
     ///
     /// # Errors
     /// The same as [`pin`](Self::pin), which names an unknown method, target or kit.
-    pub fn check(&self) -> Result<(), Error> {
-        self.pin(&[], &[]).map(drop)
+    pub fn check(&self, packs: &Packs) -> Result<(), Error> {
+        self.pin(packs, &[], &[]).map(drop)
     }
 
     /// Missing capabilities or tools disable a procedure. A malformed
     /// registration is a configuration error, never a fallback to another kit.
-    pub fn pin(&self, declared: &[String], available: &[&str]) -> Result<Option<String>, Error> {
+    /// The text of a kit comes from `packs`.
+    pub fn pin(
+        &self,
+        packs: &Packs,
+        declared: &[String],
+        available: &[&str],
+    ) -> Result<Option<String>, Error> {
         use Procedure::*;
         if self.capability.trim().is_empty()
             || self.tools.is_empty()
@@ -51,67 +92,36 @@ impl Registration<'_> {
         {
             return Err(Error::Invalid("procedure requirements"));
         }
+        let unknown = |what, name: &str| Error::Unknown(what, name.into());
         // Validate the selected procedure even when its tools are unavailable.
+        let mut needs = Vec::new();
         let mut body = match self.procedure {
             Conversation(how, what) | Goal(how, what) => {
-                let method = parts!(
-                    "how",
-                    "workflow method",
-                    how,
-                    "write",
-                    "work-on",
-                    "proceed",
-                    "investigate",
-                    "find-cause",
-                    "organize",
-                    "review",
-                    "verify",
-                    "sharpen",
-                    "watch"
-                );
-                let target = parts!(
-                    "what",
-                    "workflow target",
-                    what,
-                    "code",
-                    "document",
-                    "draft",
-                    "media",
-                    "operations",
-                    "plan",
-                    "record",
-                    "topic"
-                );
+                let method = how_part(how).ok_or_else(|| unknown("workflow method", how))?;
+                let target = what_part(what).ok_or_else(|| unknown("workflow target", what))?;
                 let mut body = format!("{}\n\n{}", criteria(method)?, criteria(target)?);
                 if what == "code" && how == "work-on" {
+                    let kit = packs.kit("code").ok_or_else(|| unknown("kit", "code"))?;
                     body.push_str("\n\n");
-                    body.push_str(CODE.trim());
+                    body.push_str(WorkKit::packed(kit)?.opening());
                 }
                 body
             }
-            Worker("code") => format!(
-                "{}\n\n{}",
-                CODE.trim(),
-                include_str!("../kits/code/handoff.md").trim()
-            ),
-            Worker("browser") => include_str!("../kits/browser/working.md").trim().into(),
-            Worker("operations") => include_str!("../kits/operations/working.md").trim().into(),
-            Worker("research") => include_str!("../kits/research/working.md").trim().into(),
-            Worker(id) if !id.trim().is_empty() && !self.instructions.trim().is_empty() => {
-                String::new()
-            }
-            // A kit of the product's own needs a name and instructions.
-            Worker(id) if !id.trim().is_empty() => {
-                return Err(Error::Unknown(
-                    "worker kind without instructions",
-                    id.into(),
-                ));
-            }
-            Worker(_) => return Err(Error::Invalid("worker kind")),
+            Worker(id) if id.trim().is_empty() => return Err(Error::Invalid("worker kind")),
+            Worker(id) => match packs.kit(id) {
+                Some(kit) => {
+                    let kit = WorkKit::packed(kit)?;
+                    needs.clone_from(&kit.needs);
+                    kit.run().into()
+                }
+                // A kit of the product's own needs a name and instructions.
+                None if self.instructions.trim().is_empty() => {
+                    return Err(unknown("worker kind without instructions", id));
+                }
+                None => String::new(),
+            },
         };
-        let kind = match self.procedure {
-            Conversation(_, target) | Goal(_, target) | Worker(target) => target,
-        };
+        let (Conversation(_, kind) | Goal(_, kind) | Worker(kind)) = self.procedure;
         let (capability, minimum): (_, &[&str]) = match kind {
             "code" => ("coding", &["read", "edit", "shell"]),
             "operations" => ("operations", &["read", "shell"]),
@@ -124,6 +134,7 @@ impl Registration<'_> {
             || !minimum
                 .iter()
                 .all(|name| self.tools.iter().any(|t| t == name))
+            || !needs.iter().all(|name| self.tools.contains(name))
             || !self.tools.iter().all(|t| available.contains(&t.as_str()))
         {
             return Ok(None);

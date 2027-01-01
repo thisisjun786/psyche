@@ -34,6 +34,8 @@ ALLOWED = {
     "psys-masking": set(),
     "psys-contract": set(),
     "psys-method": {"psys-types"},
+    "psys-pack-coding": {"psys-method"},
+    "psys-pack-general": {"psys-method"},
     "psys-storage": {"psys-contract"},
     "psys-fleet": set(),
     "psys-mock-gateway": set(),
@@ -41,8 +43,8 @@ ALLOWED = {
     "psys-kit": {"psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-session-journal", "psys-runtime", "psys-tools"},
     "psys-backend": {"psys-types", "psys-outlets", "psys-permission"},
     "psys-second-core": {"psys-fleet", "psys-types", "psys-outlets", "psys-session-journal", "psys-runtime", "psys-kit", "psys-backend"},
-    "psyche-system": {"psys-fleet", "psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-backend", "psys-kit", "psys-session-journal", "psys-ledger-pg", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-model"},
-    "psys": {"psys-fleet", "psys-backend", "psys-kit", "psys-types", "psys-outlets", "psys-model", "psys-model-relay", "psys-session-journal", "psys-permission", "psys-runtime", "psys-ledger-pg", "psys-tools", "psys-cognition", "psys-behavior", "psys-world", "psys-contract", "psys-method", "psys-storage", "psys-embed", "psys-recall-pg"},
+    "psyche-system": {"psys-fleet", "psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-backend", "psys-kit", "psys-session-journal", "psys-ledger-pg", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-model"},
+    "psys": {"psys-fleet", "psys-backend", "psys-kit", "psys-types", "psys-outlets", "psys-model", "psys-model-relay", "psys-session-journal", "psys-permission", "psys-runtime", "psys-ledger-pg", "psys-tools", "psys-cognition", "psys-behavior", "psys-world", "psys-contract", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-storage", "psys-embed", "psys-recall-pg"},
 }
 REQUIRED = {"psys-types", "psys-loop", "psys-outlets", "psys-permission", "psys-model", "psys-session-journal"}
 # These never see one another. Adding such an edge to ALLOWED is an error too.
@@ -52,8 +54,9 @@ SEPARATE = {"psys-behavior", "psys-cognition", "psys-world", "psys-model", "psys
 WITHOUT_ENGINES = {"psys-kit", "psys-second-core"}
 # Tests may use these. A normal or build dependency on them is still an error.
 DEV_ONLY = {"psys": {"psys-mock-gateway"}, "psyche-system": {"psys-mock-gateway"}, "psys-kit": {"psys-world"},
-            # Moving work needs a store. Only the test of the second core supplies one.
-            "psys-second-core": {"psys-contract", "psys-storage"}}
+            "psys-pack-coding": {"psys-types"},
+            # Moving work needs a store, and `packs:` needs methods. Only the tests of the second core supply them.
+            "psys-second-core": {"psys-contract", "psys-storage", "psys-method", "psys-pack-coding", "psys-pack-general"}}
 
 
 def packages(root: Path) -> list[dict]:

@@ -21,6 +21,16 @@ pub use psys_runtime as icarus;
 pub use psys_storage as mnemosyne;
 pub use psys_world as clotho;
 
+/// The official packs this core was built with, one for each feature
+/// `pack-<name>`. Hand them to [`themis::pack::Packs::choose`].
+#[cfg(any(feature = "pack-coding", feature = "pack-general"))]
+pub mod packs {
+    #[cfg(feature = "pack-coding")]
+    pub use psys_pack_coding as coding;
+    #[cfg(feature = "pack-general")]
+    pub use psys_pack_general as general;
+}
+
 // The stores: the journal of Icarus and the one ledger in PostgreSQL.
 pub use psys_ledger_pg as ledger_pg;
 pub use psys_session_journal as session_journal;

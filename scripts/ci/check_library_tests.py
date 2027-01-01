@@ -1,4 +1,4 @@
-"""Every script a skill in crates/method/skills ships has a test, or a line in UNTESTED that says why not.
+"""Every script a skill of an official pack (crates/packs/*/skills) ships has a test, or a line in UNTESTED that says why not.
 
 A script is a code file under a skill's scripts/ folder (a known extension, or no extension and a
 shebang) that is not a test, a test helper or a file in a test/ folder. It has a test when a test
@@ -13,17 +13,18 @@ import re
 import sys
 from pathlib import Path
 
-SKILLS = Path(__file__).resolve().parents[2] / "crates" / "method" / "skills"
+ROOT = Path(__file__).resolve().parents[2]
+PACKS = ROOT / "crates" / "packs"
 CODE = {".mjs", ".js", ".ts", ".sh", ".py", ".lean"}
 QUOTED = re.compile(r"""["'`]([^"'`\s]+)["'`]""")
 TEST = re.compile(r"\.test\.")
 TEST_SUPPORT = re.compile(r"\.test(-helper)?\.")
 
-# Paths relative to crates/method/skills.
+# Paths relative to crates/packs.
 UNTESTED = {
-    "follow-playbook/scripts/worktree-audit.sh":
+    "psys-pack-coding/skills/follow-playbook/scripts/worktree-audit.sh":
         "reads the live worktrees, pull requests and chat transcripts of the machine it runs on",
-    "show-me-your-work/scripts/log.sh":
+    "psys-pack-coding/skills/show-me-your-work/scripts/log.sh":
         "a short shell helper that appends one escaped row; it had no test in v0.0.1-alpha.1",
 }
 
@@ -49,10 +50,10 @@ def _named(path: Path, files: dict[str, list[Path]]) -> set[Path]:
     return named
 
 
-def untested(skills: Path = SKILLS) -> list[str]:
-    """The scripts under ``skills`` that no test reaches, as paths relative to ``skills``."""
+def untested(packs: Path = PACKS) -> list[str]:
+    """The scripts of the packs that no test reaches, as paths relative to ``packs``."""
     found: list[str] = []
-    for folder in sorted(skills.glob("*/scripts")):
+    for folder in sorted(packs.glob("*/skills/*/scripts")):
         every = [p.resolve() for p in folder.rglob("*") if p.is_file() and "node_modules" not in p.parts]
         files: dict[str, list[Path]] = {}
         for p in every:
@@ -64,16 +65,16 @@ def untested(skills: Path = SKILLS) -> list[str]:
                 if p.is_file():
                     reached.add(p)
                     todo.append(p)
-        found += [str(p.relative_to(skills.resolve())) for p in every
+        found += [str(p.relative_to(packs.resolve())) for p in every
                   if not _is_test_support(p, folder.resolve()) and _is_script(p) and p not in reached]
     return sorted(found)
 
 
-def problems(skills: Path = SKILLS, listed: dict[str, str] = UNTESTED) -> list[str]:
-    missing = untested(skills)
-    out = [f"crates/method/skills/{s}: no test names it. Add a test, or list it with the reason in "
+def problems(packs: Path = PACKS, listed: dict[str, str] = UNTESTED) -> list[str]:
+    missing = untested(packs)
+    out = [f"crates/packs/{s}: no test names it. Add a test, or list it with the reason in "
            f"UNTESTED of scripts/ci/check_library_tests.py" for s in missing if s not in listed]
-    out += [f"crates/method/skills/{s}: listed in UNTESTED but it has a test or is gone. Remove the line"
+    out += [f"crates/packs/{s}: listed in UNTESTED but it has a test or is gone. Remove the line"
             for s in listed if s not in missing]
     return out
 

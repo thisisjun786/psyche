@@ -1,0 +1,8 @@
+{
+  "ref": "large-files-in-core-tests",
+  "kind": "Repository tests",
+  "date": "2027-01-02",
+  "finding": "crates/psyche-system/tests/large_files.rs one_film_from_five_places_is_kept_once_and_goes_with_the_last (1, 2). apps/psyche-core/tests/git/large.rs runs the psyche command on a local folder and on a mock bucket: the_standard_git_lfs_client_leaves_three_lines_and_gets_its_files_back and a_working_folder_shows_a_large_file_and_its_history_keeps_three_lines (2, 3). signed_addresses_take_and_give_large_files_whole_and_in_ranges (2). large_files_memory.rs half_a_gigabyte_goes_in_and_out_in_little_memory (4). recovery/large_files.rs a_row_follows_the_complete_file_and_never_stands_for_a_missing_one (5).",
+  "takeaway": "Conversations, mail, captures, a desk and Git share one object, and a backup brings back the files of Git and of fleet jobs.",
+  "limit": "CI uses a mock bucket. By hand, psyche git, git-lfs 3.5.1 and a Range read also worked with RustFS and Versity Gateway, which check signatures. No hosted S3 service was used. Mail, captures and the desk are tested through their stores, as Psyche Core has no screen for them."
+}

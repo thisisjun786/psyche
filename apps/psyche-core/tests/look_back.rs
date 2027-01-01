@@ -347,6 +347,93 @@ fn a_withdrawn_message_leaves_no_trace_in_searches_pages_restarts_or_forks() {
 }
 
 #[test]
+fn the_model_deletes_messages_of_this_and_an_earlier_conversation() {
+    const OLD: &str = "My locker combination is marigold-seventeen today.";
+    let scene = Scene::new();
+    scene.turn("old", false, OLD, &[text("I noted marigold-seventeen.")]);
+    scene.turn("old", false, "The ferry leaves at nine.", &[text("OK.")]);
+    let again = "As I said, marigold-seventeen opens the locker.";
+    scene.turn("work", false, again, &[text("Thanks.")]);
+    let words = |session: &str, text: &str| {
+        seq_of(
+            &scene.items(session),
+            |event| matches!(event, Entry::Words(words) if words.text == text),
+        )
+    };
+    let (old, here) = (words("old", OLD), words("work", again));
+    // A conversation that only looked for it holds a copy of its own.
+    let search = call("delete_messages", json!({"find":"marigold"}));
+    let sent = scene.turn(
+        "search",
+        false,
+        "What do I open?",
+        &[search, text("A door.")],
+    );
+    assert!(result(&sent[1]).contains(OLD));
+    let answer = scene
+        .items("old")
+        .iter()
+        .find(|item| format!("{:?}", item.event).contains("I noted"))
+        .unwrap()
+        .seq;
+    let order = |session: &str| {
+        let items = scene.items(session);
+        items.iter().map(|item| item.seq).collect::<Vec<_>>()
+    };
+    let before = order("old");
+    let sent = scene.turn(
+        "work",
+        false,
+        "Clean up the locker thing in every conversation, please.",
+        &[
+            call("delete_messages", json!({"find":"marigold"})),
+            call(
+                "delete_messages",
+                json!({"delete":[{"seq":here},{"session":"old","seq":old},
+                    {"session":"old","seq":answer},{"session":"old","seq":9999}]}),
+            ),
+            text("I deleted them."),
+        ],
+    );
+    assert!(tools(&sent[0]).contains(&"delete_messages"));
+    let found = result(&sent[1]);
+    for place in [
+        format!("this conversation | seq {here} "),
+        format!("session \"old\" | seq {old} "),
+        format!("session \"old\" | seq {answer} "),
+    ] {
+        assert!(found.contains(&place), "{place}: {found}");
+    }
+    let done = result(&sent[2]);
+    // The very next request of the open conversation is without them.
+    assert!(!sent[2].to_string().contains("arigold"), "{}", sent[2]);
+    let (deleted, failed) = done.split_once("Not deleted:").unwrap();
+    assert!(deleted.contains(&format!("seq {here}")) && deleted.contains("session \"old\""));
+    assert!(failed.contains("seq 9999") && !failed.contains(&format!("seq {old} ")));
+    // The words are in no file, and the order of what happened stays.
+    for path in scene.journals() {
+        let kept = String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned();
+        assert!(!kept.contains("arigold"), "{}", path.display());
+    }
+    assert_eq!(order("old"), before);
+    for session in ["work", "old"] {
+        let sent = scene.turn(
+            session,
+            false,
+            "What is left?",
+            &[
+                call("delete_messages", json!({"find":"ferry"})),
+                call("delete_messages", json!({"find":"combination is"})),
+                text("The ferry."),
+            ],
+        );
+        assert!(!format!("{sent:?}").contains("arigold"));
+        assert!(result(&sent[1]).contains("The ferry leaves at nine."));
+        assert!(result(&sent[2]).contains("No message has these words"));
+    }
+}
+
+#[test]
 fn a_large_korean_result_is_read_whole_in_bounded_pages() {
     let scene = Scene::new();
     let whole: String = (0..4_000)

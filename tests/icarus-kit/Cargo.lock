@@ -1018,6 +1018,7 @@ dependencies = [
 name = "psys-method"
 version = "0.0.1-alpha.1"
 dependencies = [
+ "psys-outlets",
  "psys-types",
  "regex",
  "serde",

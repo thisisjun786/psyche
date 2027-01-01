@@ -9,14 +9,14 @@ mod plan;
 mod slice;
 
 pub use book::{Book, BookError, ENGINE, KIND};
-pub use evidence::{Ending, Fault, Handed, Outcome, Reports, Slot, Why, digest};
+pub use evidence::{Ending, Fault, Outcome, Reports, Why};
 pub use ledger::{
     Assignment, Blocker, CardView, Event, Halt, Input, Ledger, Refusal, Standing, State,
 };
-pub use plan::{Card, Plan, PlanError, Step};
+pub use plan::{Plan, PlanError};
 pub use psys_outlets::envelope::{
-    Act, Ask, Criterion, Envelope, EvidenceChecker, Finding, Method, Place, Proof, Reach, Route,
-    Target, Verdict, Wider,
+    Act, Ask, Card, Criterion, Envelope, EvidenceChecker, Finding, Handed, Method, Place, Proof,
+    Reach, Route, Slot, Step, Target, Verdict, Wider, digest,
 };
 pub use psys_types::Door;
 pub use slice::{MAX_SKILLS, Page, Slice, TooManySkills};

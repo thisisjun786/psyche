@@ -26,10 +26,14 @@ use psys_outlets::{
         Answer, Cx, Ended, EndedIn, Heard, HeardIn, Look, Note, Opening, OpeningIn, Outlet, Plug,
         PlugError, Seen, Shortening, ShorteningIn, SourceRef,
     },
+    past::Past,
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -63,15 +67,32 @@ fn stopped(cx: &Cx) -> bool {
     cx.now >= cx.deadline || cx.cancel.is_cancelled()
 }
 
-// A dyn RecordReader cannot be directly coerced to an unrelated trait object.
-struct Seat<'a>(&'a dyn RecordReader);
+/// What no note may quote: a source that the seat withdrew, or a line whose text
+/// was deleted from the conversation after the view read it.
+struct Seat<'a> {
+    records: &'a dyn RecordReader,
+    past: &'a dyn Past,
+    owner: &'a Owner,
+    /// Whether a check met a deleted line. The next follow takes it out of the view.
+    deleted: AtomicBool,
+}
 
 impl Withdrawals for Seat<'_> {
     fn fallen<'a>(
         &'a self,
         refs: &'a [SourceRef],
     ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
-        RecordReader::fallen(self.0, refs)
+        Box::pin(async move {
+            let mut fallen = RecordReader::fallen(self.records, refs).await?;
+            let gone = self.past.gone(self.owner, refs).await?;
+            self.deleted.fetch_or(!gone.is_empty(), Ordering::Relaxed);
+            for source in gone {
+                if !fallen.contains(&source) {
+                    fallen.push(source);
+                }
+            }
+            Ok(fallen)
+        })
     }
 }
 
@@ -218,7 +239,12 @@ impl Engine {
             covered.extend_from_slice(&given);
             &covered
         };
-        let seat = Seat(self.seat.as_ref());
+        let seat = Seat {
+            records: self.seat.as_ref(),
+            past: self.past.as_ref(),
+            owner,
+            deleted: AtomicBool::new(false),
+        };
         for attempt in 0..2 {
             let current = self
                 .follow_ended(owner, &cx.cancel, Some(NoteBudget { deadline, embed_by }))
@@ -404,12 +430,13 @@ impl Engine {
                 Ok(None) => {}
                 Err(_)
                     if attempt == 0
-                        && !self
-                            .seat
-                            .fallen_since(mark.withdrawal, 1)
-                            .await
-                            .map_err(|e| PlugError(e.0))?
-                            .is_empty() => {}
+                        && (seat.deleted.load(Ordering::Relaxed)
+                            || !self
+                                .seat
+                                .fallen_since(mark.withdrawal, 1)
+                                .await
+                                .map_err(|e| PlugError(e.0))?
+                                .is_empty()) => {}
                 Err(e) => return Err(e),
             }
             if stopped(cx) || crate::mind::now() >= deadline {

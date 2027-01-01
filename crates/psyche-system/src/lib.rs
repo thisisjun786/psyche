@@ -54,10 +54,11 @@ pub mod tethys {
 // Runs the programs of Tethys and Theia that come from outside.
 pub use psys_connector_runner as connector_runner;
 
-// The stores: the journal of Icarus, and the one ledger and the hub's in PostgreSQL.
+// The stores: the journal of Icarus, and it, the one ledger and the hub's in PostgreSQL.
 pub use psys_fleet_pg as fleet_pg;
 pub use psys_ledger_pg as ledger_pg;
 pub use psys_session_journal as session_journal;
+pub use psys_session_journal_pg as session_journal_pg;
 
 // The names of `0.0.1-alpha.1`. They stay until `0.1.0`.
 /// The older name of [`lachesis`].

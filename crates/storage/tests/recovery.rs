@@ -1648,6 +1648,7 @@ async fn check_corpus(mut source: Client, mut target: Client, dir: Temp) {
     let tx = source.transaction().await.unwrap();
     psys_storage::schema::install_corpus(&tx).await.unwrap();
     psys_storage::schema::install_ingest(&tx).await.unwrap();
+    psys_storage::schema::install_session(&tx).await.unwrap();
     tx.commit().await.unwrap();
     // An installation that never collected has the same archive as before.
     let before = dir.0.join("before");
@@ -1682,7 +1683,11 @@ async fn check_corpus(mut source: Client, mut target: Client, dir: Temp) {
              INSERT INTO psyche_ingest.messages(room,message,sent_ms,latest)
               SELECT id,'first',10,1 FROM psyche_ingest.rooms;
              INSERT INTO psyche_ingest.versions(message,version,at_ms,read_ms,deleted,sender,body)
-              SELECT id,1,10,20,false,'bob','hello' FROM psyche_ingest.messages",
+              SELECT id,1,10,20,false,'bob','hello' FROM psyche_ingest.messages;
+             INSERT INTO psyche_session.sessions(store,owner,name,session,last)
+              VALUES ('home',repeat('a',64),'talk','{}',1);
+             INSERT INTO psyche_session.lines(session,seq,body)
+              SELECT id,1,'{\"note\":\"a line\"}' FROM psyche_session.sessions",
         )
         .await
         .unwrap();
@@ -1709,6 +1714,8 @@ async fn check_corpus(mut source: Client, mut target: Client, dir: Temp) {
         "psyche_ingest.rooms",
         "psyche_ingest.messages",
         "psyche_ingest.versions",
+        "psyche_session.sessions",
+        "psyche_session.lines",
     ] {
         let sql =
             format!("SELECT count(*), md5(string_agg(t::text,'' ORDER BY t::text)) FROM {table} t");

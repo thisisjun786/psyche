@@ -4,7 +4,7 @@ use psys_outlets::{
     store::StoreError,
 };
 use psys_permission::{Gate, Rules};
-use psys_session_journal::{FileStore, Session, Sessions};
+use psys_session_journal::{FileStore, Session, SessionStore, Sessions};
 use psys_types::*;
 use std::{collections::HashMap, env, fs, io::Write, path::PathBuf, process};
 
@@ -169,11 +169,11 @@ async fn new_names_leave_room_for_recovery_but_whole_legacy_files_still_open() {
     );
 }
 
-async fn start(db: &Sessions) -> Session<FileStore> {
+async fn start(db: &Sessions) -> Session<SessionStore> {
     start_format(db, Format::Messages).await
 }
 
-async fn start_format(db: &Sessions, format: Format) -> Session<FileStore> {
+async fn start_format(db: &Sessions, format: Format) -> Session<SessionStore> {
     let gate = Gate::new(Box::new(Deny));
     assert!(db.resume(&key()).is_err());
     let mut s = Session::open(key(), RunId(3), &gate, db.create(&key()).unwrap())
@@ -213,7 +213,7 @@ fn settings(format: Format) -> Opening {
     }
 }
 
-async fn write_conversation(s: &mut Session<FileStore>, opening: Opening) {
+async fn write_conversation(s: &mut Session<SessionStore>, opening: Opening) {
     s.record_batch_at(
         At(10),
         vec![
@@ -665,7 +665,7 @@ async fn fork_keeps_affinity_and_cut_positions_without_recovery_data() {
 async fn a_trace_names_the_first_home_of_every_line() {
     let folder = Folder::new("trace");
     let db = Sessions::at(&folder.0);
-    let mut session = start(&db).await;
+    let session = start(&db).await;
     let first = db.trace(&key()).unwrap();
     assert_eq!(first.inherited, 0);
     assert_eq!(first.items, session.items().unwrap());
@@ -674,15 +674,15 @@ async fn a_trace_names_the_first_home_of_every_line() {
     assert_eq!(copied.inherited, 11);
     let (own, other) = (&first.items[1], &copied.items[1]);
     assert_eq!(copied.source(other, 0), first.source(own, 0));
-    let before = db.written(&key()).unwrap();
-    assert!(before.at().0 > 0);
-    session.note("one more line").await.unwrap();
-    assert!(db.written(&key()).unwrap().len > before.len);
+    drop(session);
+    // One that was written to just now has no edition that could be trusted.
+    let editions = db.editions(&key().owner).unwrap();
+    assert!(editions.contains(&(key().name, None)));
     let missing = SessionKey {
         name: "missing".into(),
         ..key()
     };
-    assert!(db.written(&missing).is_err() && db.trace(&missing).is_err());
+    assert!(db.trace(&missing).is_err());
 }
 
 #[tokio::test]
@@ -908,14 +908,14 @@ async fn a_forgotten_line_is_forgotten_in_the_fork_too() {
     );
 }
 
-async fn resume(db: &Sessions, key: &SessionKey) -> Session<FileStore> {
+async fn resume(db: &Sessions, key: &SessionKey) -> Session<SessionStore> {
     let gate = Gate::new(Box::new(Deny));
     Session::open(key.clone(), RunId(3), &gate, db.resume(key).unwrap())
         .await
         .unwrap()
 }
 
-async fn say(s: &mut Session<FileStore>, id: u64, text: &str) -> u64 {
+async fn say(s: &mut Session<SessionStore>, id: u64, text: &str) -> u64 {
     let items = s
         .record_batch(vec![
             Entry::Words(Message {
@@ -931,7 +931,7 @@ async fn say(s: &mut Session<FileStore>, id: u64, text: &str) -> u64 {
     items[1].seq
 }
 
-async fn finish(s: &mut Session<FileStore>) {
+async fn finish(s: &mut Session<SessionStore>) {
     s.record(Entry::Ended {
         why: "done".into(),
         answer: None,
@@ -1163,7 +1163,7 @@ async fn a_saved_answer_needs_release_before_history_recall_or_fork() {
     assert!(!format!("{:?}", db.entries(&copy).unwrap().items).contains("held text"));
 }
 
-async fn reply(s: &mut Session<FileStore>, text: &str) {
+async fn reply(s: &mut Session<SessionStore>, text: &str) {
     s.record(Entry::Answer {
         request: 9,
         attempt: 1,
@@ -1257,7 +1257,7 @@ async fn a_forgotten_message_takes_the_replies_that_saw_it() {
     assert_eq!(said(&past_lines(&db, "third").await), ["What next?"]);
 }
 
-async fn hand_off(s: &mut Session<FileStore>) {
+async fn hand_off(s: &mut Session<SessionStore>) {
     let cut = s.items().unwrap().last().unwrap().seq;
     s.record(Entry::Shortened(Shortened {
         cut,
@@ -1384,7 +1384,7 @@ async fn what_a_run_depends_on_is_saved_beside_the_words_and_copied_by_a_fork() 
         expected.push(arrival);
     }
     let last = s.items().unwrap().last().unwrap().seq;
-    let read = |s: &Session<FileStore>| -> Vec<Arrival> {
+    let read = |s: &Session<SessionStore>| -> Vec<Arrival> {
         let items = s.items().unwrap().iter();
         items.filter_map(|item| s.arrival(item).unwrap()).collect()
     };

@@ -69,6 +69,7 @@ psys-runtime.workspace = true
 deadpool-postgres = "0.15.0"
 tokio-postgres = "0.7.18"
 psys-recall-pg.workspace = true
+psys-session-journal-pg.workspace = true
 psys-ledger-pg.workspace = true
 psys-storage.workspace = true
 psys-tools.workspace = true

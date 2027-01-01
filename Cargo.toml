@@ -18,6 +18,7 @@ members = [
     "crates/model",
     "crates/model-relay",
     "crates/record",
+    "crates/session-journal-pg",
     "crates/behavior",
     "crates/capture",
     "crates/capture-pg",
@@ -63,6 +64,7 @@ psys-outlets = { path = "crates/outlets", version = "=0.0.1-alpha.1" }
 psys-contract = { path = "crates/contract", version = "=0.0.1-alpha.1" }
 psys-permission = { path = "crates/permission", version = "=0.0.1-alpha.1" }
 psys-session-journal = { path = "crates/record", version = "=0.0.1-alpha.1" }
+psys-session-journal-pg = { path = "crates/session-journal-pg", version = "=0.0.1-alpha.1" }
 psys-loop = { path = "crates/loop", version = "=0.0.1-alpha.1" }
 psys-model = { path = "crates/model", version = "=0.0.1-alpha.1" }
 psys-model-relay = { path = "crates/model-relay", version = "=0.0.1-alpha.1" }

@@ -104,6 +104,18 @@ async fn a_conversation_is_collected_once_and_can_be_rated() {
         let db = connect(&url).await;
         let steps = "SELECT count(*) FROM psyche_corpus.steps WHERE stream LIKE 'session/%'";
         let after_one = number(&db, steps).await;
+        // The conversation itself is in PostgreSQL and in no file, and every one of
+        // its answers arrived.
+        let answers = "SELECT count(*) FROM psyche_session.lines WHERE body LIKE '%DONE%'";
+        assert!(number(&db, answers).await >= 1);
+        let owners = fs::read_dir(home.join("sessions")).unwrap();
+        // "talk" in hex, which is what its file would be called.
+        let file =
+            |entry: std::io::Result<fs::DirEntry>| entry.unwrap().path().join("s74616c6b.jsonl");
+        assert!(owners.map(file).all(|file| !file.exists()));
+        let collected = "SELECT count(*) FROM psyche_corpus.steps
+            WHERE stream LIKE 'session/%' AND kind='answer'";
+        assert_eq!(number(&db, collected).await, 1);
         let row = db
             .query_one(
                 "SELECT s.route, s.model, e.origin, e.root = e.id
@@ -127,7 +139,7 @@ async fn a_conversation_is_collected_once_and_can_be_rated() {
         let finished: serde_json::Value = serde_json::from_slice(&finished).unwrap();
         let (_, last) = finished.as_object().unwrap().iter().next().unwrap();
         let end = "SELECT max(position) FROM psyche_corpus.steps WHERE stream LIKE 'session/%'";
-        assert_eq!(last[2], number(&db, end).await);
+        assert_eq!(last[1], number(&db, end).await);
         // The next turn adds its own steps and repeats none.
         let second = talk(psyche(home, &gateway, &url), "And now?");
         assert!(second.status.success(), "{second:?}");
@@ -159,6 +171,17 @@ async fn a_conversation_is_collected_once_and_can_be_rated() {
         let doctor = doctor.arg("doctor").output().unwrap();
         let text = String::from_utf8(doctor.stdout).unwrap();
         assert!(!text.contains("collection"), "{text}");
+        // A conversation that was never collected is no secret of the store.
+        db.batch_execute(
+            "TRUNCATE psyche_corpus.steps, psyche_corpus.refs, psyche_corpus.signals;
+             UPDATE psyche_session.lines SET body=regexp_replace(body,'\"at\":\\d+','\"at\":1000')",
+        )
+        .await
+        .unwrap();
+        let mut doctor = psyche(home, &gateway, &url);
+        let doctor = doctor.arg("doctor").output().unwrap();
+        let text = String::from_utf8(doctor.stdout).unwrap();
+        assert!(text.contains("behind the conversations"), "{text}");
     })
     .await;
 }

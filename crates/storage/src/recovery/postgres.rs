@@ -105,6 +105,12 @@ impl Table {
         filter: &str,
         file: Option<File>,
     ) -> Result<Sha256> {
+        if super::SESSIONS.contains(&self.name.as_str()) {
+            see_every_session(tx, true).await?;
+            let hash = self.copy_out(tx, columns, filter, file).await?;
+            see_every_session(tx, false).await?;
+            return Ok(hash);
+        }
         if !super::BACKEND.contains(&self.name.as_str()) {
             return self.copy_out(tx, columns, filter, file).await;
         }
@@ -339,6 +345,9 @@ impl Plan {
         if manifest.has_any(&super::CAPTURE) {
             crate::schema::install_capture(tx).await.map_err(refused)?;
         }
+        if manifest.has_any(&super::SESSIONS) {
+            crate::schema::install_session(tx).await.map_err(refused)?;
+        }
         if manifest.has_any(&super::INGEST) {
             crate::schema::install_ingest(tx).await.map_err(refused)?;
         }
@@ -471,6 +480,13 @@ impl Plan {
             // owner is free of it until the import is complete.
             guard_backend(tx, false).await?;
         }
+        let sessions = self
+            .tables
+            .iter()
+            .any(|t| super::SESSIONS.contains(&t.name.as_str()));
+        if sessions {
+            guard_sessions(tx, false).await?;
+        }
         for (t, part) in self.tables.iter().zip(&manifest.tables) {
             if t.schema(tx).await? != part.schema {
                 return Err(Error::Mismatch(t.name.clone()));
@@ -596,6 +612,9 @@ impl Plan {
             .await?;
             guard_backend(tx, true).await?;
         }
+        if sessions {
+            guard_sessions(tx, true).await?;
+        }
         Ok(())
     }
 
@@ -668,7 +687,15 @@ async fn has_rows(tx: &Transaction<'_>, tables: &[&str]) -> Result<bool> {
         .map(|table| format!("EXISTS (SELECT FROM {table})"))
         .collect();
     let sql = format!("SELECT {}", any.join(" OR "));
-    Ok(tx.query_one(&*sql, &[]).await?.get(0))
+    let sessions = tables == super::SESSIONS;
+    if sessions {
+        see_every_session(tx, true).await?;
+    }
+    let found = tx.query_one(&*sql, &[]).await?.get(0);
+    if sessions {
+        see_every_session(tx, false).await?;
+    }
+    Ok(found)
 }
 
 async fn has_memories(tx: &Transaction<'_>) -> Result<bool> {
@@ -689,6 +716,27 @@ async fn see_every_store(tx: &Transaction<'_>, on: bool) -> Result<()> {
         &[&on],
     )
     .await?;
+    Ok(())
+}
+
+/// The same for the conversations, which have one policy for all.
+async fn see_every_session(tx: &Transaction<'_>, on: bool) -> Result<()> {
+    tx.execute(
+        "SELECT set_config('psyche_session.every_store', CASE WHEN $1 THEN 'on' ELSE '' END, true),
+                set_config('row_security', CASE WHEN $1 THEN 'on' ELSE 'off' END, true)",
+        &[&on],
+    )
+    .await?;
+    Ok(())
+}
+
+/// COPY refuses to fill a table whose policy binds the writer.
+async fn guard_sessions(tx: &Transaction<'_>, on: bool) -> Result<()> {
+    let force = if on { "FORCE" } else { "NO FORCE" };
+    for table in super::SESSIONS {
+        let sql = format!("ALTER TABLE {table} {force} ROW LEVEL SECURITY");
+        tx.batch_execute(&sql).await?;
+    }
     Ok(())
 }
 

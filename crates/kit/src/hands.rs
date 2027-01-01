@@ -3,6 +3,7 @@
 use crate::boundary::Workspace;
 use crate::external::{self, ReadOnly};
 use crate::slots::Slot;
+use psys_outlets::envelope::{self, Place, Reach};
 use psys_outlets::{BoxFuture, Relevance};
 use psys_permission::{Gate, Rules};
 use psys_runtime::{Reason, WorkerMode, WorkerSpec};
@@ -47,6 +48,10 @@ pub fn workspace_tools() -> Vec<psys_types::Tool> {
     tools
 }
 
+/// Looks up which accounts are one person, team or organization, and proposes
+/// links between them. The core serves it.
+pub const DIRECTORY: &str = "directory";
+
 /// Use the same read set as the worker when recording model proposals. Ending
 /// the session's own background work counts as a read, so plan mode allows it.
 #[must_use]
@@ -58,7 +63,11 @@ pub fn classify(name: &str) -> Kind {
             name,
             crate::contexts::OPEN
                 | crate::external::FIND
+                // It only proposes. The person links outside of it.
+                | DIRECTORY
                 | crate::look_back::LOOK_BACK
+                // The conversation asked for it, and a repeat changes nothing.
+                | crate::look_back::delete::DELETE_MESSAGES
                 | crate::persona::PERSONA
                 | crate::status::STATUS
                 | crate::work_list::LIST
@@ -129,6 +138,18 @@ impl PlanMode {
     pub fn set(&self, on: bool) {
         self.0.store(on, Ordering::Release);
     }
+
+    /// Whether work with this reach runs in plan mode. It does unless the work
+    /// may change things where it stands.
+    #[must_use]
+    pub const fn needed(reach: Reach) -> bool {
+        !matches!(reach.place(envelope::Act::Write), Place::Here)
+    }
+
+    /// How far the work of this session reaches now.
+    fn reach(&self) -> Reach {
+        if self.on() { Reach::Look } else { Reach::Act }
+    }
 }
 
 /// Whether a delegation leaves everything as it is. An omitted mode inherits
@@ -162,12 +183,17 @@ impl Policy {
 
     /// Whether nothing the person says could allow this call now.
     fn barred(&self, call: &Call) -> bool {
+        // A tool that is no read may do anything.
+        let act = match call.act.kind {
+            Kind::Read => envelope::Act::Read,
+            Kind::Outward | Kind::Child => envelope::Act::Outward,
+        };
         let program = call.tool == psys_runtime::CODE_TOOL;
         self.tools
             .as_ref()
             .is_some_and(|tools| !tools.contains(&call.tool))
             || call.act.kind != self.read_only.kind(&call.tool, &call.args)
-            || (self.plan.on() && call.act.kind != Kind::Read && !program && !only_looks(call))
+            || (self.plan.reach().place(act) != Place::Here && !program && !only_looks(call))
     }
 
     fn stays(&self, call: &Call) -> bool {
@@ -535,6 +561,53 @@ mod tests {
         ("shell", r#"{"command":"rm -rf ~"}"#),
         ("remember", r#"{"quote":"a"}"#),
     ];
+
+    /// Nobody is asked, and neither an answer nor an allowance from the launch
+    /// opens a door that only looks.
+    #[test]
+    fn a_door_that_looks_runs_reads_alone_and_the_door_that_acts_adds_no_question() {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = crate::fixture::key("parent");
+        for door in psys_types::Door::ALL {
+            let looks = PlanMode::needed(Reach::of(door));
+            assert_eq!(looks, door.only_reads(), "{door:?}");
+            let gate = |allow: &[&str]| {
+                live_gate(
+                    parent.clone(),
+                    allow.iter().map(|name| (*name).into()).collect(),
+                    PlanMode::new(looks),
+                    None,
+                    Some(Workspace::at(temp.path()).unwrap()),
+                )
+            };
+            let decide = |gate: Gate, (tool, args): (&str, &str)| {
+                gate.decide(&parent, RunId(1), call(tool, args), None)
+            };
+            for (tool, args) in [
+                ("read", r#"{"path":"a"}"#),
+                ("grep", r#"{"pattern":"fn main"}"#),
+                ("find", r#"{"pattern":"*.rs"}"#),
+                ("ls", r#"{"path":"."}"#),
+            ] {
+                let decision = decide(gate(&[]), (tool, args));
+                assert!(matches!(decision, Decision::Allowed(_)), "{door:?} {tool}");
+            }
+            for work in FREE.into_iter().filter(|(tool, _)| *tool != "read") {
+                let decision = decide(gate(&[]), work);
+                // A child may start and meets the same gate.
+                if looks && work.0 != "delegate" {
+                    assert!(matches!(decision, Decision::Denied), "{door:?} {work:?}");
+                    let listed = decide(gate(&["all"]), work);
+                    assert!(matches!(listed, Decision::Denied), "{door:?} {work:?}");
+                } else {
+                    assert!(
+                        matches!(decision, Decision::Allowed(_)),
+                        "{door:?} {work:?}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_workspace_gate_asks_once_for_exactly_the_calls_that_cross() {

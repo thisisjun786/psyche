@@ -97,6 +97,25 @@ before sending them. On replay or when discarding a note, call `restore` with
 the retained notes. The host checks their sources before each request and resets
 the prefix on withdrawal. The worker cannot authorize an action.
 
+## Deleted lines
+
+A host deletes a message in its journal without telling the memory. Before a
+note quotes anything, the engine and `Recall` ask `Past::gone` about all of its
+sources in one lookup and leave out every line that was deleted or
+replaced. Pass the conversations to `Recall::with_past` if it runs without the engine. The next
+follow then takes the line out of the view. What a memory says in its own words stays.
+
+## The directory of people
+
+[`mind::directory`](src/mind/directory.rs) keeps which accounts are one person, team,
+organization or other group. Two accounts are never joined by code. `propose`
+records a link with its reason, `confirm` is for the owner alone, and `decline`
+settles it. Whoever concludes something from two accounts being one names
+`Book::basis` in `made_from`. `split` takes them apart and withdraws those
+conclusions, and the ones that rest on sources of an account from each side.
+What rests on one side stays. The entries are ledger records under the engine name
+`directory`, so a backup holds them and no rebuilt view can lose them.
+
 ## Personal and workspace memory
 
 One owner has one ledger and two layers in it. `claim::Layer::Personal` holds

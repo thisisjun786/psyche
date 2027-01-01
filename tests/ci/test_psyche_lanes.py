@@ -29,7 +29,7 @@ from scripts.ci import psyche_lanes
         ([".agents/skills/store-migration/SKILL.md"], False, False, False, False, False, False),
         (["crates/method/AGENTS.md"], False, False, False, False, False, False),
         (["crates/permission/README.md"], True, False, False, False, False, True),
-        (["crates/record/README.md"], True, False, False, False, False, False),
+        (["crates/record/README.md"], True, False, False, True, False, False),
         (["apps/psyche-core/README.md"], True, False, False, False, False, False),
         (["crates/storage/README.md"], True, False, True, True, False, False),
         (["docs/decisions/0008-licence-boundary.md"], False, False, False, False, False, True),
@@ -61,6 +61,7 @@ from scripts.ci import psyche_lanes
         (["crates/recall-pg/src/lib.rs"], True, False, True, True, False, False),
         (["crates/corpus-pg/src/lib.rs"], True, False, True, True, False, False),
         (["crates/corpus/src/journal.rs"], True, False, False, True, False, False),
+        (["crates/session-journal-pg/src/lib.rs"], True, False, True, True, False, False),
         (["crates/ingest-pg/src/lib.rs"], True, False, False, True, False, False),
         (["crates/ingest/src/lib.rs"], True, False, False, False, False, False),
         (["crates/cognition/src/moirai/mod.rs"], True, False, False, True, False, False),
@@ -198,8 +199,8 @@ def test_cli_fails_open_when_git_diff_fails(tmp_path, monkeypatch) -> None:
 def test_every_live_workspace_member_selects_its_direct_lanes():
     root = Path(__file__).resolve().parents[2]
     members = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["members"]
-    storage = {"crates/storage", "crates/seat-pg", "crates/recall-pg", "crates/corpus-pg"}
-    direct_db = storage | {"crates/corpus", "crates/capture", "crates/capture-pg", "crates/ingest-pg", "crates/cognition", "crates/mind-cli", "crates/fleet", "crates/fleet-pg", "apps/psyche-core"}
+    storage = {"crates/storage", "crates/seat-pg", "crates/recall-pg", "crates/session-journal-pg", "crates/corpus-pg"}
+    direct_db = storage | {"crates/corpus", "crates/capture", "crates/capture-pg", "crates/ingest-pg", "crates/cognition", "crates/mind-cli", "crates/fleet", "crates/fleet-pg", "crates/record", "apps/psyche-core"}
     for member in members:
         decision = psyche_lanes.classify([f"{member}/Cargo.toml"])
         assert decision.rust_workspace, member

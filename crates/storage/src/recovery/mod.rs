@@ -37,6 +37,9 @@ const MEMORIES: &str = "psyche_seat.memories";
 /// Schedules, deliveries and approvals, then the sources that they came from.
 /// An installation has them only if a product keeps them in PostgreSQL.
 const BACKEND: [&str; 2] = ["psyche_backend.rows", "psyche_backend.links"];
+/// The conversations of an installation that keeps them in PostgreSQL. They come
+/// back as they were: nothing derived can rebuild them.
+const SESSIONS: [&str; 2] = ["psyche_session.sessions", "psyche_session.lines"];
 /// What the Git server adds to the repositories, in foreign-key order. A backup
 /// has these once the server was opened, and an older one has none.
 const FORGE: [&str; 7] = [
@@ -89,11 +92,17 @@ struct Optional {
     role: Option<Role>,
 }
 
-const OPTIONAL: [Optional; 4] = [
+const OPTIONAL: [Optional; 5] = [
     Optional {
         tables: &CORPUS,
         local: &["psyche_corpus.migrations"],
         lock: crate::schema::CORPUS_LOCK,
+        role: None,
+    },
+    Optional {
+        tables: &SESSIONS,
+        local: &["psyche_session.migrations"],
+        lock: crate::schema::SESSION_LOCK,
         role: None,
     },
     Optional {

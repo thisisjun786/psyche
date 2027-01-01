@@ -32,30 +32,17 @@ fn first_line(text: &str) -> Option<String> {
 impl Sessions {
     /// Every session of the owner, by name. This opens no journal.
     pub fn keys(&self, owner: &Owner) -> Result<Vec<SessionKey>, StoreError> {
-        let dir = match fs::read_dir(self.root.join(owner_id(owner))) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
-            other => other.map_err(unsure)?,
-        };
-        let mut keys = Vec::new();
-        for file in dir {
-            let path = file.map_err(unsure)?.path();
-            if let Some(name) = decode(&path) {
-                keys.push(SessionKey {
-                    owner: owner.clone(),
-                    name,
-                });
-            }
-        }
-        keys.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(keys)
+        let names = self.journals.list(owner)?.into_iter();
+        Ok(names
+            .map(|(name, _)| SessionKey {
+                owner: owner.clone(),
+                name,
+            })
+            .collect())
     }
 
     fn info(&self, key: SessionKey, items: Option<&[Item]>) -> SessionInfo {
-        let title = match fs::read_to_string(self.path(&key).with_extension("title")) {
-            Ok(value) => Ok(Some(value)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
-        };
+        let title = self.journals.title(&key);
         let damaged = items.is_none() || title.is_err();
         let items = items.unwrap_or_default();
         let last = items.last();
@@ -124,7 +111,7 @@ impl Sessions {
                     Entry::ChildStarted(start) if start.child.owner == *owner => {
                         delegated.insert(start.child.name.clone());
                     }
-                    Entry::Words(message) => {
+                    Entry::Words(message) if !crate::cleared(item) => {
                         let line = first_line(&message.text);
                         facts
                             .words

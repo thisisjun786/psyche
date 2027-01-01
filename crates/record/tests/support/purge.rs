@@ -134,7 +134,7 @@ async fn erasure_preserves_identity_approval_and_the_live_writer_across_replacem
     })
     .await
     .unwrap();
-    let identity = |s: &Session<FileStore>| {
+    let identity = |s: &Session<SessionStore>| {
         s.items()
             .unwrap()
             .iter()
@@ -493,7 +493,7 @@ async fn a_split_echo_is_erased_without_changing_user_words_or_recovery_state() 
 
 const TEST_CALL: &str = r#"{"command":"cargo test -p login"}"#;
 
-async fn withdraw(s: &mut Session<FileStore>, seq: u64) {
+async fn withdraw(s: &mut Session<SessionStore>, seq: u64) {
     let item = s.items().unwrap().iter().find(|i| i.seq == seq).unwrap();
     let source = s.line_source(item, 0);
     s.record(Entry::Withdrawn {
@@ -505,7 +505,7 @@ async fn withdraw(s: &mut Session<FileStore>, seq: u64) {
 }
 
 /// What the tool would receive for the given arguments.
-fn passed(s: &Session<FileStore>, args: &str) -> String {
+fn passed(s: &Session<SessionStore>, args: &str) -> String {
     let mut call = Call {
         act: Act {
             id: 0,
@@ -557,7 +557,7 @@ async fn a_restated_phrase_runs_again_now_and_after_every_restart() {
     // Another withdrawal sweeps the whole journal, and keeps the phrase.
     let unrelated = say(&mut s, 4, OLD).await - 1;
     withdraw(&mut s, unrelated).await;
-    let kept = |s: &Session<FileStore>| {
+    let kept = |s: &Session<SessionStore>| {
         s.items().unwrap().iter().any(|i| {
             i.seq == ran
                 && matches!(&i.event, Entry::Answer { answer, .. }

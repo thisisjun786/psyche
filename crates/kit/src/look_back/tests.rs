@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::fixture::{gate, key};
-use psys_session_journal::{FileStore, Session};
+use psys_session_journal::{Session, SessionStore};
 use psys_types::{
     Anchors, Answer, ChildGrant, Delivery, Format, Lane, Limits, Message, MessageId, Note, Opening,
     RunId, Shortened, Stop,
 };
 
-type Journal = Session<FileStore>;
+type Journal = Session<SessionStore>;
 
 fn opening(name: &str) -> Entry {
     Entry::Opened(Box::new(Opening {

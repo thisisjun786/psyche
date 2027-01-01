@@ -21,9 +21,10 @@ use psys_outlets::{
     Cancel, Owner,
     commit::RecordReader,
     corpus::{Address, Episode, EpisodeKind, Lineage, Module, Origin, Signal},
+    store::StoreError,
 };
 use psys_runtime::drive::receipts::{FileReceipts, Mark};
-use psys_session_journal::{Sessions, Trace, Written};
+use psys_session_journal::{Sessions, Trace, journals::Edition};
 use psys_types::{Entry, Item, SessionKey};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -133,6 +134,7 @@ impl Collection {
             seat: place.seat,
             source,
             read: HashMap::new(),
+            editions: HashMap::new(),
             lineages: HashMap::new(),
             receipts: HashMap::new(),
             finished,
@@ -204,7 +206,9 @@ struct Tail {
     seat: String,
     source: Source,
     /// The state that each journal was read in.
-    read: HashMap<SessionKey, Written>,
+    read: HashMap<SessionKey, Edition>,
+    /// The state of each journal as this round began, for every owner it met.
+    editions: HashMap<Owner, HashMap<String, Option<Edition>>>,
     lineages: HashMap<SessionKey, Lineage>,
     receipts: HashMap<Owner, Mark>,
     finished: Finished,
@@ -212,18 +216,48 @@ struct Tail {
 
 type Done = Result<(), Fault>;
 
+/// Why one session was not recorded.
+enum Stopped {
+    /// Its journal did not answer. The others can go on.
+    Unread(String),
+    Store(Fault),
+}
+
+impl From<Fault> for Stopped {
+    fn from(fault: Fault) -> Self {
+        Self::Store(fault)
+    }
+}
+
+fn unread(cause: &StoreError) -> String {
+    match cause {
+        StoreError::Unsure(why) => format!("a conversation cannot be read: {why}"),
+        other => format!("a conversation cannot be read: {other:?}"),
+    }
+}
+
 impl Tail {
     /// Bring everything up to date, or only this session and what the engines
     /// did. One journal that cannot be read holds up no other.
     async fn follow(&mut self, only: Option<&SessionKey>) -> Done {
         let mut owners = HashSet::from([self.source.current.owner.clone()]);
+        self.editions.clear();
         let mut keys = match only {
             Some(key) => vec![key.clone()],
-            None => self.keys(&owners),
+            None => self.keys().await?,
         };
         let mut seen: HashSet<_> = keys.iter().cloned().collect();
+        let mut unread = None;
         while let Some(key) = keys.pop() {
-            for child in self.session(&key).await? {
+            let children = match self.session(&key).await {
+                Ok(children) => children,
+                Err(Stopped::Unread(why)) => {
+                    unread.get_or_insert(why);
+                    continue;
+                }
+                Err(Stopped::Store(fault)) => return Err(fault),
+            };
+            for child in children {
                 if seen.insert(child.clone()) {
                     keys.push(child);
                 }
@@ -238,36 +272,65 @@ impl Tail {
         for owner in &owners {
             self.calls(owner).await?;
         }
-        Ok(())
+        unread.map_or(Ok(()), |why| Err(Fault::Unavailable(why)))
     }
 
-    /// The oldest first, so that the newest is taken from the end.
-    fn keys(&self, owners: &HashSet<Owner>) -> Vec<SessionKey> {
-        let sessions = &self.source.sessions;
-        let keys = owners.iter().filter_map(|owner| sessions.keys(owner).ok());
-        let mut keys: Vec<_> = keys.flatten().collect();
-        keys.sort_by_cached_key(|key| sessions.written(key).unwrap_or_default());
-        keys
+    /// The conversations of this owner. This one is taken from the end first.
+    async fn keys(&mut self) -> Result<Vec<SessionKey>, Fault> {
+        let current = self.source.current.clone();
+        let names = self.editions(&current.owner).await?.keys().cloned();
+        let mut keys: Vec<_> = names
+            .map(|name| SessionKey {
+                name,
+                owner: current.owner.clone(),
+            })
+            .collect();
+        keys.sort_by(|a, b| (*a == current, &a.name).cmp(&(*b == current, &b.name)));
+        Ok(keys)
+    }
+
+    async fn editions(
+        &mut self,
+        owner: &Owner,
+    ) -> Result<&HashMap<String, Option<Edition>>, Fault> {
+        if !self.editions.contains_key(owner) {
+            let (sessions, of) = (self.source.sessions.clone(), owner.clone());
+            let listed = tokio::task::spawn_blocking(move || sessions.editions(&of)).await;
+            let listed = listed.map_err(|cause| Fault::Unavailable(cause.to_string()))?;
+            let listed = listed.map_err(|cause| Fault::Unavailable(unread(&cause)))?;
+            self.editions
+                .insert(owner.clone(), listed.into_iter().collect());
+        }
+        Ok(&self.editions[owner])
     }
 
     /// Record the new lines of one session. Returns the tasks it gave away.
-    async fn session(&mut self, key: &SessionKey) -> Result<Vec<SessionKey>, Fault> {
-        let Ok(written) = self.source.sessions.written(key) else {
-            return Ok(Vec::new());
-        };
-        if self.read.get(key) == Some(&written) {
+    async fn session(&mut self, key: &SessionKey) -> Result<Vec<SessionKey>, Stopped> {
+        // Asked before the lines are read. A write in between shows as a change
+        // next time.
+        let editions = self.editions(&key.owner).await?;
+        let edition = editions.get(&key.name).cloned().flatten();
+        if edition.is_some() && self.read.get(key) == edition.as_ref() {
             return Ok(Vec::new());
         }
         let stream = episode_id(&self.seat, key);
         let reached = self.store.reached(&stream).await?;
-        if *key != self.source.current && self.finished.has(&stream, written, reached) {
-            self.read.insert(key.clone(), written);
+        if *key != self.source.current
+            && let Some(edition) = &edition
+            && self.finished.has(&stream, edition, reached)
+        {
+            self.read.insert(key.clone(), edition.clone());
             return Ok(Vec::new());
         }
-        let Some(trace) = self.trace(key).await else {
-            // Damaged. Another turn can repair it, and its time changes then.
-            self.read.insert(key.clone(), written);
-            return Ok(Vec::new());
+        let trace = match self.trace(key).await {
+            Ok(trace) => trace,
+            Err(StoreError::Damaged { .. } | StoreError::Newer { .. }) => {
+                // Another turn can repair it, and its edition changes then.
+                self.read
+                    .extend(edition.map(|edition| (key.clone(), edition)));
+                return Ok(Vec::new());
+            }
+            Err(cause) => return Err(Stopped::Unread(unread(&cause))),
         };
         let parent = self.parent(&trace).await;
         let source = |item: &psys_types::Item, part| trace.source(item, part);
@@ -289,8 +352,10 @@ impl Tail {
             self.collector.keep(self.store.as_ref(), batch).await?;
             after = last.or(after);
         }
-        self.finished.note(stream, written, after);
-        self.read.insert(key.clone(), written);
+        if let Some(edition) = edition {
+            self.finished.note(stream, edition.clone(), after);
+            self.read.insert(key.clone(), edition);
+        }
         let children = trace.items.iter().filter_map(|item| match &item.event {
             Entry::ChildStarted(child) => Some(child.child.clone()),
             _ => None,
@@ -300,10 +365,11 @@ impl Tail {
 
     // Reading and checking a long journal takes a while, and the conversation
     // runs on the same threads.
-    async fn trace(&self, key: &SessionKey) -> Option<Trace> {
+    async fn trace(&self, key: &SessionKey) -> Result<Trace, StoreError> {
         let (sessions, key) = (self.source.sessions.clone(), key.clone());
         let read = tokio::task::spawn_blocking(move || sessions.trace(&key));
-        read.await.ok()?.ok()
+        let read = read.await;
+        read.unwrap_or_else(|cause| Err(StoreError::Unsure(cause.to_string())))
     }
 
     /// The lineage of the conversation above this task.
@@ -438,9 +504,8 @@ fn episode_of(
 #[derive(Default)]
 struct Finished {
     path: PathBuf,
-    /// When each was last written to, its length, and the last of its lines
-    /// that is a step.
-    all: BTreeMap<String, (u64, u64, Option<u64>)>,
+    /// The edition of each, and the last of its lines that is a step.
+    all: BTreeMap<String, (Edition, Option<u64>)>,
     changed: bool,
 }
 
@@ -457,14 +522,19 @@ impl Finished {
     }
 
     /// The store is asked too, because it can come from an older backup.
-    fn has(&self, stream: &str, written: Written, reached: Option<Reached>) -> bool {
+    fn has(&self, stream: &str, edition: &str, reached: Option<Reached>) -> bool {
         let position = reached.map(|last| last.position);
-        self.all.get(stream) == Some(&(written.nanos, written.len, position))
+        self.all
+            .get(stream)
+            .is_some_and(|(read, last)| read == edition && *last == position)
     }
 
-    fn note(&mut self, stream: String, written: Written, position: Option<u64>) {
-        let now = (written.nanos, written.len, position);
-        self.changed |= self.all.insert(stream, now) != Some(now);
+    fn note(&mut self, stream: String, edition: Edition, position: Option<u64>) {
+        let now = (edition, position);
+        if self.all.get(&stream) != Some(&now) {
+            self.all.insert(stream, now);
+            self.changed = true;
+        }
     }
 
     fn save(&mut self) {
@@ -541,7 +611,7 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
         return Err(Failure::new(Exit::Config, why));
     }
     let dir = folder(rating.sessions)?;
-    let sessions = Sessions::at(&dir);
+    let sessions = crate::journals::of(&dir)?;
     let app = crate::live::App::command();
     let rows = app.list(&dir)?;
     let id = crate::listing::resolve(&rows, rating.session.as_deref())
@@ -607,28 +677,45 @@ async fn place(dir: &Path) -> Result<Option<(Arc<dyn psys_kit::seat::CoreSeat>, 
 }
 
 /// What `psyche doctor` says about the collection, if there is anything to say.
-pub(crate) async fn overdue(place: &Place, dir: &Path, owner: &Owner) -> Option<String> {
-    let sessions = Sessions::at(dir);
-    let keys = sessions.keys(owner).ok()?;
-    let newest = keys
-        .into_iter()
-        .filter_map(|key| Some((sessions.written(&key).ok()?, key)))
-        .max_by_key(|(at, _)| *at)?;
-    let (written, key) = newest;
-    let store = PgCorpus::new(place.config.clone());
-    let reached = match store.reached(&episode_id(&place.seat, &key)).await {
-        Ok(reached) => reached,
-        Err(Fault::Unavailable(why) | Fault::Refused(why)) => {
-            return Some(format!("the collection for training takes nothing ({why})"));
-        }
+/// `sessions` are the conversations where this folder keeps them.
+pub(crate) async fn overdue(
+    place: &Place,
+    sessions: &Sessions,
+    dir: &Path,
+    owner: &Owner,
+) -> Option<String> {
+    let nothing = |why| Some(format!("the collection for training takes nothing ({why})"));
+    let editions = match sessions.editions(owner) {
+        Ok(editions) => editions,
+        Err(cause) => return nothing(unread(&cause)),
     };
-    let waited = Wall.now().0.saturating_sub(written.at().0);
-    let stream = episode_id(&place.seat, &key);
-    let missing = !Finished::at(dir).has(&stream, written, reached);
-    (missing && waited > LATE_MS).then(|| {
-        "the collection for training is behind the last conversation. The next one brings it up to date"
-            .into()
-    })
+    let store = PgCorpus::new(place.config.clone());
+    let finished = Finished::at(dir);
+    for (name, edition) in editions {
+        let key = SessionKey {
+            name,
+            owner: owner.clone(),
+        };
+        let stream = episode_id(&place.seat, &key);
+        let reached = match store.reached(&stream).await {
+            Ok(reached) => reached,
+            Err(Fault::Unavailable(why) | Fault::Refused(why)) => return nothing(why),
+        };
+        if edition.is_some_and(|edition| finished.has(&stream, &edition, reached)) {
+            continue;
+        }
+        // A damaged one is never collected, and the list of sessions says so.
+        let last = match sessions.trace(&key) {
+            Ok(trace) => trace.items.last().map(|item| item.at),
+            Err(StoreError::Damaged { .. } | StoreError::Newer { .. }) => None,
+            Err(cause) => return nothing(unread(&cause)),
+        };
+        if last.is_some_and(|at| Wall.now().0.saturating_sub(at.0) > LATE_MS) {
+            let why = "the collection for training is behind the conversations. The next one brings it up to date";
+            return Some(why.into());
+        }
+    }
+    None
 }
 
 /// A session that is open brings its lines over at least once in this time.
@@ -648,19 +735,16 @@ mod tests {
                 recorded: psys_types::At(u64::MAX),
             })
         };
-        let wrote = |nanos, len| Written { nanos, len };
         let mut finished = Finished::at(dir.path());
         // The store has the first page and nothing says that it was the last.
-        assert!(!finished.has("s", wrote(5, 50), reached(128)));
-        finished.note("s".into(), wrote(5, 50), Some(300));
+        assert!(!finished.has("s", "1/5", reached(128)));
+        finished.note("s".into(), "1/5".into(), Some(300));
         finished.save();
         let again = Finished::at(dir.path());
-        assert!(again.has("s", wrote(5, 50), reached(300)));
+        assert!(again.has("s", "1/5", reached(300)));
         // A store from an older backup, and a journal that went on.
-        assert!(!again.has("s", wrote(5, 50), reached(128)));
-        assert!(!again.has("s", wrote(6, 60), reached(300)));
-        // Also within one tick of the clock.
-        assert!(!again.has("s", wrote(5, 60), reached(300)));
+        assert!(!again.has("s", "1/5", reached(128)));
+        assert!(!again.has("s", "1/6", reached(300)));
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 

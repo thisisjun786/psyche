@@ -6,7 +6,7 @@ This folder holds only constitutional boundary decisions (safety, balance betwee
 
 | Record | Decision | Status |
 | --- | --- | --- |
-| [0001](0001-forget-originals-keep-later-understanding.md) | Originals are kept, and the model tidies up with plain deletion tools | Accepted, rewritten 2027-01-01. Today's code is stricter |
+| [0001](0001-forget-originals-keep-later-understanding.md) | Originals are kept, and the model tidies up with plain deletion tools | Accepted, rewritten 2027-01-01. Built for conversations. Engine records are still stricter |
 | [0002](0002-approve-the-exact-act.md) | Approval covers one exact act, and preparation needs none | Accepted |
 | [0003](0003-core-proves-completion.md) | A result is done when the core has checked its evidence | Accepted |
 | [0004](0004-check-before-retry.md) | An unknown outcome is checked before it is repeated | Accepted |

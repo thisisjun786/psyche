@@ -62,6 +62,19 @@ struct Wait {
 
 type Place = (String, u64, u64);
 
+/// What became of a record.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Noted {
+    Now,
+    /// It was there before, or its original is withdrawn.
+    Settled,
+    /// Another process is at it, or was when it ended. Nobody knows yet whether it stands.
+    Busy,
+}
+
+/// How long one may take to write a record.
+const HOLD: u64 = 60_000;
+
 impl Research {
     #[must_use]
     pub fn new(
@@ -195,14 +208,17 @@ impl Research {
                     return wait(HOUR, false);
                 }
             };
-            self.note(place, stage, more, from, now).await?;
+            // The provider has the only copy until the record stands.
+            if self.note(place, stage, more, from, now).await? == Noted::Busy {
+                return Ok(Some(now.0 + HOLD));
+            }
         }
         // The provider keeps neither the document nor the answer longer than needed.
         match self.provider.forget(&ticket, cancel).await {
             Ok(()) => {
                 let forgotten = self.note(place, "forgotten", json!({}), vec![], now);
-                forgotten.await?;
-                Ok(None)
+                let busy = forgotten.await? == Noted::Busy;
+                Ok(busy.then_some(now.0 + HOLD))
             }
             Err(DelayedError::Cancelled) => Ok(None),
             Err(DelayedError::Later { after_ms }) => wait(after_ms.unwrap_or(LOOK_AGAIN), true),
@@ -224,7 +240,7 @@ impl Research {
         let place = (pinned.id.clone(), pinned.number, count);
         // Another process that got here first holds the key, and this one leaves it alone.
         let begun = self.write(&place, "begun", json!({}), pinned.sources(), vec![], now);
-        if !begun.await? {
+        if begun.await? != Noted::Now {
             return Ok(Some(now.0 + LOOK_AGAIN));
         }
         let input = json!({"question":question,"title":pinned.title,"address":pinned.address,
@@ -264,13 +280,11 @@ impl Research {
         more: Value,
         from: Vec<SourceRef>,
         now: At,
-    ) -> Result<(), WorkerError> {
+    ) -> Result<Noted, WorkerError> {
         let basis = from.clone();
-        self.write(place, stage, more, basis, from, now).await?;
-        Ok(())
+        self.write(place, stage, more, basis, from, now).await
     }
 
-    /// `false` if this was noted before or its original is withdrawn.
     async fn write(
         &self,
         place: &Place,
@@ -279,7 +293,7 @@ impl Research {
         basis: Vec<SourceRef>,
         made_from: Vec<SourceRef>,
         now: At,
-    ) -> Result<bool, WorkerError> {
+    ) -> Result<Noted, WorkerError> {
         let unsure = |e: psys_outlets::commit::Unsure| WorkerError(e.0);
         let (id, number, count) = place;
         let step = Step {
@@ -293,15 +307,14 @@ impl Research {
         if let (Some(body), Value::Object(more)) = (body.as_object_mut(), more) {
             body.extend(more);
         }
-        let claim = match self.seat.claim(step, now, 60_000, u8::MAX).await {
+        let claim = match self.seat.claim(step, now, HOLD, u8::MAX).await {
             Ok(Claimed::Yours(claim)) => claim,
             Ok(Claimed::GiveUp(claim)) => {
                 self.seat.release(claim).await.map_err(unsure)?;
-                return Ok(false);
+                return Ok(Noted::Busy);
             }
-            Ok(Claimed::Already | Claimed::Held(_) | Claimed::No(Refusal::Withdrawn)) => {
-                return Ok(false);
-            }
+            Ok(Claimed::Held(_)) => return Ok(Noted::Busy),
+            Ok(Claimed::Already | Claimed::No(Refusal::Withdrawn)) => return Ok(Noted::Settled),
             Ok(Claimed::No(why)) => return Err(WorkerError(format!("refused: {why:?}"))),
             Err(error) => return Err(unsure(error)),
         };
@@ -312,8 +325,10 @@ impl Research {
             made_from,
         };
         match self.seat.commit(claim, vec![proposal]).await {
-            Ok(Committed::Written(_)) => Ok(true),
-            Ok(Committed::Already(_) | Committed::Refused(Refusal::Withdrawn)) => Ok(false),
+            Ok(Committed::Written(_)) => Ok(Noted::Now),
+            Ok(Committed::Already(_) | Committed::Refused(Refusal::Withdrawn)) => {
+                Ok(Noted::Settled)
+            }
             Ok(Committed::Refused(why)) => Err(WorkerError(format!("refused: {why:?}"))),
             Err(error) => Err(unsure(error)),
         }

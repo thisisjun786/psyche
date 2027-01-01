@@ -147,7 +147,8 @@ fn a_hand_in_that_may_have_arrived_is_never_repeated() {
     open_question(seat, &desk, "crane");
     let cut = research(seat, &slow, 3);
     let place = ("crane".to_owned(), 1, 1);
-    assert!(block(cut.write(&place, "begun", json!({}), vec![], vec![], At(3 * DAY))).unwrap());
+    let begun = cut.write(&place, "begun", json!({}), vec![], vec![], At(3 * DAY));
+    assert!(block(begun).unwrap() == Noted::Now);
     for now in [3 * DAY + 1, 3 * DAY + HOUR, 9 * DAY] {
         go(&research(seat, &slow, 3), now);
     }
@@ -246,4 +247,42 @@ fn a_provider_that_asks_for_time_gets_it_however_often_the_board_looks() {
     place.withdraw("external/ferry");
     assert_eq!(go(&research, start + HOUR + 1), None);
     assert_eq!(*slow.forgotten.lock().unwrap(), ["t1"]);
+}
+
+#[test]
+fn the_provider_keeps_an_answer_until_its_record_stands() {
+    let place = place();
+    let (seat, desk, slow) = (
+        &place.1,
+        Arc::new(Desk::default()),
+        Arc::new(Slow::default()),
+    );
+    work(seat, &board(seat, &desk), &|_| panic!());
+    open_question(seat, &desk, "ferry");
+    slow.submits.lock().unwrap().push_back(ticket("t1"));
+    go(&research(seat, &slow, 2), 1_000);
+    // Another process claimed the record of the answer and was cut off there.
+    let from = block(reader(seat).sources("ferry")).unwrap();
+    let step = Step {
+        engine: "space/lab".into(),
+        owner: owner(),
+        key: StepKey("research/ferry/1/1/answer".into()),
+        basis: from,
+        seen: None,
+    };
+    let held = block(seat.claim(step, At(2_000), HOLD, 3)).unwrap();
+    assert!(matches!(held, Claimed::Yours(_)));
+    let done = || {
+        Ok(Progress::Done {
+            text: "Deep enough.".into(),
+            usage: Default::default(),
+        })
+    };
+    slow.looks.lock().unwrap().extend([done(), done()]);
+    let again = go(&research(seat, &slow, 2), 3_000).unwrap();
+    assert!(slow.forgotten.lock().unwrap().is_empty());
+    assert_eq!(go(&research(seat, &slow, 2), again), None);
+    assert_eq!(*slow.forgotten.lock().unwrap(), ["t1"]);
+    let pinned = block(reader(seat).pinned()).unwrap();
+    assert_eq!(pinned[0].answer.as_ref().unwrap().1, "Deep enough.");
 }

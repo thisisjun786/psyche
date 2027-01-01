@@ -23,6 +23,8 @@ use tokio::runtime::Handle;
 #[derive(Clone, Debug)]
 pub struct Originals {
     catalog: Arc<Catalog>,
+    /// Names the session folder in the catalog.
+    journal: Arc<str>,
     runtime: Handle,
 }
 
@@ -53,22 +55,26 @@ pub fn owner_key(owner: &Owner) -> String {
     psys_storage::large_files::name_of(&parts)
 }
 
-fn conversations(owner: &str) -> Holder<'_> {
+fn conversations<'a>(journal: &'a str, owner: &'a str) -> Holder<'a> {
     Holder {
         kind: Kind::Conversation,
         owner,
-        // All conversations of an owner share their originals, as forks do.
-        id: "",
+        // All conversations of an owner in one session folder share their originals, as forks do. Another folder on
+        // the same database knows nothing of them and lets go only of its own.
+        id: journal,
     }
 }
 
 impl Originals {
+    /// `journal` is the identity of the session folder, the same at every opening.
+    ///
     /// # Panics
     /// Outside of a Tokio runtime.
     #[must_use]
-    pub fn new(catalog: Arc<Catalog>) -> Self {
+    pub fn new(catalog: Arc<Catalog>, journal: &str) -> Self {
         Self {
             catalog,
+            journal: journal.into(),
             runtime: Handle::current(),
         }
     }
@@ -101,10 +107,11 @@ impl Library for Originals {
         live: Vec<String>,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         let (catalog, owner) = (Arc::clone(&self.catalog), owner_key(owner));
+        let journal = Arc::clone(&self.journal);
         Box::pin(self.run(async move {
             // A saved tail can hold other digests than those of files.
             let live: Vec<Sha256> = live.iter().filter_map(|hash| hash.parse().ok()).collect();
-            let kept = catalog.keep(conversations(&owner), &live).await;
+            let kept = catalog.keep(conversations(&journal, &owner), &live).await;
             kept.map(drop).map_err(|error| unsure(&error))
         }))
     }
@@ -137,10 +144,11 @@ impl Own {
         bytes: &mut (impl futures_util::Stream<Item = io::Result<Vec<u8>>> + Unpin),
     ) -> Result<FileRef, StoreError> {
         let about = About { mime, name };
-        let added = self
-            .originals
-            .catalog
-            .add(conversations(&self.owner), about, bytes);
+        let added = self.originals.catalog.add(
+            conversations(&self.originals.journal, &self.owner),
+            about,
+            bytes,
+        );
         let (sha256, size) = added.await.map_err(|error| unsure(&error))?;
         Ok(FileRef {
             sha256: sha256.to_string(),

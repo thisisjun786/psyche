@@ -38,11 +38,11 @@ fn person(name: &str) -> Owner {
     Owner::new("files", name, "agent").unwrap()
 }
 
-async fn originals(root: &Path) -> Originals {
+async fn originals(root: &Path, journal: &str) -> Originals {
     client().await;
     let files = Arc::new(LargeFiles::built_in(root.to_owned()));
     let catalog = Catalog::open(config(), files).await.unwrap();
-    Originals::new(Arc::new(catalog))
+    Originals::new(Arc::new(catalog), journal)
 }
 
 async fn opened(files: &dyn Files, file: &FileRef) -> io::Result<Option<Vec<u8>>> {
@@ -60,7 +60,7 @@ async fn opened(files: &dyn Files, file: &FileRef) -> io::Result<Option<Vec<u8>>
 #[ignore = "requires isolated PostgreSQL"]
 async fn an_owner_reads_back_what_came_in_pieces_and_nobody_else_does() {
     let root = tempfile::tempdir().unwrap();
-    let originals = originals(root.path()).await;
+    let originals = originals(root.path(), "one").await;
     let (ann, bob) = (person(&name("ann")), person(&name("bob")));
     let (of_ann, of_bob) = (originals.of(&ann), originals.of(&bob));
     let whole: Vec<u8> = (0..20).flat_map(piece).collect();
@@ -92,6 +92,15 @@ async fn an_owner_reads_back_what_came_in_pieces_and_nobody_else_does() {
     originals.keep(&ann, live).await.unwrap();
     assert!(of_ann.load(&files[0]).await.unwrap().is_none());
     assert!(of_bob.load(&files[0]).await.unwrap().is_some());
+    assert!(of_ann.load(film).await.unwrap().is_some());
+
+    // Another session folder of the same person on this database has the film
+    // too. It finds nothing that it needs and lets go of its own alone.
+    let second = self::originals(root.path(), "two").await;
+    let of_second = second.of(&ann);
+    let again = of_second.add("a.mp4", "video/mp4", Box::new(Film(0, None)));
+    again.await.unwrap().1.commit();
+    second.keep(&ann, vec![]).await.unwrap();
     assert!(of_ann.load(film).await.unwrap().is_some());
 
     let path = root.path().join("files").join(&film.sha256);

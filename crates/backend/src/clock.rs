@@ -5,12 +5,8 @@
 //! no restart, second hub or change of the clocks hands out a slot twice. A fire
 //! stays in [`Clock::unfinished`] until the product says it is done. After a
 //! crash the product looks there and decides from its own journal.
-use crate::{
-    Error, again,
-    cron::Cron,
-    named,
-    store::{Change, Store, clear, list, read},
-};
+use crate::{Error, cron::Cron};
+use psys_outlets::rows::{Change, RowStore as Store, again, clear, list, named, read};
 use psys_types::At;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -286,7 +282,7 @@ impl<'a> Clock<'a> {
         {
             return Err(Error::Invalid("catch up with 1 to 1000 slots"));
         }
-        again!(self.put_once(id, &plan, now))
+        again!(Error, self.put_once(id, &plan, now))
     }
 
     async fn put_once(&self, id: &str, plan: &Plan, now: At) -> Result<Schedule, Error> {
@@ -346,7 +342,7 @@ impl<'a> Clock<'a> {
             }
             Ok(new)
         };
-        again!(once())
+        again!(Error, once())
     }
 
     /// Wake no more until [`Self::resume`].
@@ -380,6 +376,17 @@ impl<'a> Clock<'a> {
             }
         })
         .await
+    }
+
+    /// After a restore: slots that passed since the backup were handed out then.
+    pub(crate) async fn settle_restored(&self, now: At) -> Result<(), Error> {
+        for schedule in self.schedules().await? {
+            if schedule.standing == Standing::Active {
+                self.pause(&schedule.id).await?;
+                self.resume(&schedule.id, now).await?;
+            }
+        }
+        Ok(())
     }
 
     /// End a schedule for good. Fires that were already handed out stay.
@@ -419,7 +426,7 @@ impl<'a> Clock<'a> {
     /// # Errors
     /// Fails if the store does. After [`Error::Unsure`] look at [`Self::unfinished`].
     pub async fn poll(&self, now: At) -> Result<Woken, Error> {
-        again!(self.poll_once(now))
+        again!(Error, self.poll_once(now))
     }
 
     async fn poll_once(&self, now: At) -> Result<Woken, Error> {
@@ -463,6 +470,6 @@ impl<'a> Clock<'a> {
     /// # Errors
     /// Fails if the store does.
     pub async fn finish(&self, fire: &str) -> Result<(), Error> {
-        clear(self.store, &format!("{FIRES}{fire}")).await
+        Ok(clear(self.store, &format!("{FIRES}{fire}")).await?)
     }
 }

@@ -310,7 +310,8 @@ pub(crate) async fn select_for_chat(
     // The folder is bound. A session that never uses the index must not keep
     // others from it.
     gate.unlock().map_err(unavailable)?;
-    let library = crate::files::originals(config.clone(), dir, recovery_data()?).await?;
+    let library =
+        crate::files::originals(config.clone(), &journal.id, dir, recovery_data()?).await?;
     let views = Views::postgres(&config, seat.product_seat_id());
     let index = RecallIndex::new(config, journal.id.clone(), seat.product_seat_id(), gate)?;
     // An enrolled seat refuses withdrawal without a log, including when

@@ -7,9 +7,12 @@ pub mod channel;
 pub mod clock;
 mod cron;
 pub mod delivery;
+mod restored;
 pub mod store;
 
 use approval::Ending;
+use psys_outlets::rows::RowError;
+pub use restored::Restored;
 
 /// Why nothing happened. Only [`Error::Unsure`] leaves that open.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -60,27 +63,26 @@ pub enum Error {
     AlreadyResolved(Ending),
 }
 
-const LONGEST_ID: usize = 512;
-
-fn named(id: &str) -> Result<(), Error> {
-    if id.trim().is_empty() || id.len() > LONGEST_ID || id.contains(char::is_control) {
-        return Err(Error::Invalid(
-            "an ID needs 1 to 512 bytes without control characters",
-        ));
-    }
-    Ok(())
-}
-
-/// Read again and repeat while another writer was faster.
-macro_rules! again {
-    ($once:expr) => {{
-        let mut tries = 0;
-        loop {
-            match $once.await {
-                Err($crate::Error::Conflict) if tries < 16 => tries += 1,
-                done => break done,
-            }
+impl From<RowError> for Error {
+    fn from(error: RowError) -> Self {
+        match error {
+            RowError::Conflict => Self::Conflict,
+            RowError::Unsure(why) => Self::Unsure(why),
+            RowError::Damaged(key) => Self::Damaged(key),
+            RowError::Invalid(why) => Self::Invalid(why),
         }
-    }};
+    }
 }
-use again;
+
+/// For a part that answers a store, such as [`Restored`].
+impl From<Error> for RowError {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Conflict => Self::Conflict,
+            Error::Unsure(why) => Self::Unsure(why),
+            Error::Damaged(key) => Self::Damaged(key),
+            Error::Invalid(why) => Self::Invalid(why),
+            other => Self::Unsure(other.to_string()),
+        }
+    }
+}

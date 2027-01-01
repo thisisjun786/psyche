@@ -62,6 +62,7 @@ fn data(sessions: &Path, recovery: Option<PathBuf>) -> PathBuf {
 /// The originals of every conversation in this session folder.
 pub(crate) async fn originals(
     config: Config,
+    journal: &str,
     sessions: &Path,
     recovery: Option<PathBuf>,
 ) -> Result<Arc<Originals>, Failure> {
@@ -89,7 +90,7 @@ pub(crate) async fn originals(
             let _ = collect(&config, &catalog).await;
         });
     }
-    Ok(Arc::new(Originals::new(catalog)))
+    Ok(Arc::new(Originals::new(catalog, journal)))
 }
 
 async fn collect(config: &Config, catalog: &Catalog) -> Result<usize, Error> {

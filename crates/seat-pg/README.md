@@ -24,8 +24,9 @@ entry and publishing the marker can leave an unused empty journal.
 ## Originals of conversations
 
 `files::Originals` connects `Sessions::with_library` to the
-[large-file store](../storage/README.md#large-files). It keeps one holder per owner,
-so an owner never reads the files of another.
+[large-file store](../storage/README.md#large-files). It keeps one holder per owner and
+session folder. An owner never reads the files of another, and a folder lets go
+only of its own.
 
 ## Withdrawal
 
@@ -97,7 +98,7 @@ lease could give out a fencing number twice.
 ## Schedules, deliveries and approvals
 
 [`backend`](src/backend.rs) keeps the records of [`psys-backend`](../backend/README.md) in
-the schema `psyche_backend`. `PgStore` has a connection of its own, and several programs
+the schema `psyche_backend`. It knows them only as [`rows`](../outlets/src/rows.rs). `PgStore` has a connection of its own, and several programs
 can share one store. `PgStore::within` or `TxStore::new` gives the same rows inside a
 transaction the product has open, so that a message is recorded exactly if the
 product's own change is. Nothing is sent through it before that commit.
@@ -110,7 +111,7 @@ each update and again on a restored database:
 PgStore::migrate(owner.clone()).await?;
 PgStore::grant(owner, "harbor", "harbor_app").await?;
 // The program itself, with its own login:
-let store = PgStore::open(app, "harbor").await?;
+let store = PgStore::open(app, "harbor", &psys_backend::Restored).await?;
 ```
 
 Row security limits every login, also the owner, to the store that the connection
@@ -132,7 +133,8 @@ of these records in its own transaction. Their IDs cannot be used again. A recor
 nobody tied to a source stays, so tie each one that repeats a person's words.
 
 A backup holds these records and their sources. It is older than what happened after
-it, so the first `open` of each store on a restored database settles this:
+it, so the first `open` of each store on a restored database hands the rows to the
+`Settle` that the core passed in. `psys_backend::Restored` settles this:
 
 - What was still to be sent becomes `Unknown`. `Channels::deliver` then looks for it
   first, and if the provider cannot tell, a person decides.

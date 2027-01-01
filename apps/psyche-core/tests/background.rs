@@ -149,7 +149,7 @@ struct Request {
 impl Request {
     fn accept(server: &TcpListener) -> Self {
         let deadline = Instant::now() + LIMIT;
-        let mut stream = loop {
+        let stream = loop {
             match server.accept() {
                 Ok((stream, _)) => break stream,
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {
@@ -159,6 +159,10 @@ impl Request {
                 Err(e) => panic!("{e}"),
             }
         };
+        Self::read(stream)
+    }
+
+    fn read(mut stream: TcpStream) -> Self {
         stream.set_nonblocking(false).unwrap();
         stream.set_read_timeout(Some(LIMIT)).unwrap();
         stream.set_write_timeout(Some(LIMIT)).unwrap();
@@ -811,4 +815,137 @@ mod compacted {
         assert_eq!(batches[0], [FIRST, &tutorial]);
         assert_eq!(batches[1], [SECOND]);
     }
+}
+
+/// Answer whatever a run asks until it exits. Its conversation goes on once `ready`.
+fn serve(server: &TcpListener, mut run: Run, ready: impl Fn() -> bool) -> Vec<(String, Value)> {
+    let deadline = Instant::now() + 2 * LIMIT;
+    let mut asked = vec![];
+    let mut chat = None;
+    while run.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "no exit after {asked:?}");
+        if chat.is_some() && ready() {
+            chat.take().map(|chat: Request| chat.answer("DONE"));
+        }
+        let Ok((stream, _)) = server.accept() else {
+            thread::sleep(Duration::from_millis(5));
+            continue;
+        };
+        let request = Request::read(stream);
+        let Some(label) = request.body["text"]["format"]["name"].as_str() else {
+            chat = Some(request);
+            continue;
+        };
+        let label = label.to_owned();
+        // Lachesis asks its own questions, and no answer changes nothing.
+        let input = match &*label {
+            "form_draw" | "moirai_reading" => request.input(&label),
+            _ => Value::Null,
+        };
+        let answer = match &*label {
+            "form_draw" => {
+                let lines = input["new"].as_array().unwrap().iter();
+                let told = lines.filter(|line| line["text"].as_str().unwrap().starts_with("Mira"));
+                let claims = told.map(|line| {
+                    json!({"line":line["line"],"text":line["text"],"holder":line["speaker"],
+                        "kind":"event","about":["Mira"]})
+                });
+                json!({"claims": claims.collect::<Vec<_>>()})
+            }
+            "moirai_reading" => json!({"readings":[{"about":["Mira"],
+                "guess":"Mira may want a quieter life.","because":"The move.",
+                "sources":[input["claims"][0]["id"]],"replaces":null}]}),
+            _ => json!({}),
+        };
+        request.answer(&answer.to_string());
+        asked.push((label, input));
+    }
+    run.success(LIMIT);
+    asked
+}
+
+/// Move every conversation into the past, as if nobody had come back since.
+fn backdate(sessions: &Path, ms: u64) {
+    use sha2::{Digest, Sha256};
+    for owner in std::fs::read_dir(sessions).unwrap() {
+        let owner = owner.unwrap().path();
+        if !owner.is_dir() {
+            continue;
+        }
+        for file in std::fs::read_dir(owner).unwrap() {
+            let file = file.unwrap().path();
+            if file.extension().is_none_or(|kind| kind != "jsonl") {
+                continue;
+            }
+            let mut moved = String::new();
+            for line in std::fs::read_to_string(&file).unwrap().lines() {
+                const AT: &str = r#"\"at\":"#;
+                let (body, _) = line.rsplit_once(r#","sha256":""#).unwrap();
+                let mut parts = body.split(AT);
+                let mut body = parts.next().unwrap().to_owned();
+                for part in parts {
+                    let end = part.find(|c: char| !c.is_ascii_digit()).unwrap();
+                    let at: u64 = part[..end].parse().unwrap();
+                    body += &format!("{AT}{}{}", at - ms, &part[end..]);
+                }
+                let sum = Sha256::digest(format!("{body}}}"));
+                let sum = base16ct::lower::encode_string(&sum);
+                moved += &format!("{body},\"sha256\":\"{sum}\"}}\n");
+            }
+            std::fs::write(file, moved).unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_short_run_under_the_persons_name_is_reflected_on_by_the_next_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join("work")).unwrap();
+    let sessions = root.join("sessions");
+    let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    server.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/v1", server.local_addr().unwrap());
+    let talk = |name: &str, text: &str, ready: &dyn Fn() -> bool| {
+        let memory = (Memory::Mind, true);
+        let run = Run::start(root, &url, name, "pieria,moirai", memory, text);
+        serve(&server, run, ready)
+    };
+    let of = |asked: Vec<(String, Value)>, label: &str| -> Vec<Value> {
+        let found = asked.into_iter().filter(|(one, _)| one == label);
+        found.map(|(_, input)| input).collect()
+    };
+    talk("name", "Please call me Mira.", &|| true);
+    for (name, text) in [
+        ("flat", "Mira sold the flat in town."),
+        ("coast", "Mira moved to the coast."),
+    ] {
+        let asked = talk(name, text, &|| true);
+        assert!(asked.iter().all(|(label, _)| label != "moirai_reading"));
+        let drawn = of(asked, "form_draw");
+        assert_eq!(drawn[0]["new"][0]["speaker"], "Mira");
+    }
+
+    backdate(&sessions, 11 * 60 * 1_000);
+    let page = r#"\"kind\":\"page\""#;
+    let drawn = || {
+        let kept = std::fs::read_to_string(sessions.join("engines.json")).unwrap();
+        kept.contains(page)
+    };
+    assert!(!drawn());
+    // The conversation is held until the page is there, so a second rest
+    // cannot be what brought it.
+    let asked = talk("later", "Hello", &drawn);
+    let readings = of(asked, "moirai_reading");
+    assert_eq!(readings.len(), 1);
+    assert_eq!(readings[0]["claims"][0]["holder"], "Mira");
+
+    let owner = Owner::new("psyche", "local", "core").unwrap();
+    let seat = FileSeat::open(sessions.join("engines.json")).unwrap();
+    let rows = seat.read("moirai", &owner, 0, usize::MAX).await.unwrap();
+    let claims = rows.iter().filter(|row| row.proposal.kind == kind::CLAIM);
+    let kinds: Vec<_> = claims
+        .map(|row| serde_json::from_str::<Value>(&row.proposal.body.0).unwrap()["kind"].clone())
+        .collect();
+    assert_eq!(kinds, ["event", "event", "reading", "page"]);
 }

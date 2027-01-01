@@ -17,7 +17,7 @@ pub(super) struct Candidate<'a> {
 }
 
 pub(super) fn candidates<'a>(
-    (agent, person): (&str, &str),
+    (agent, person): (&str, [&str; 2]),
     last: Option<Moment>,
     rows: &'a [Kept],
     ledger: &'a [Record],
@@ -60,7 +60,7 @@ pub(super) fn candidates<'a>(
             || c.fiction
             || c.text.trim().is_empty()
             || !c.visible_to(agent)
-            || !((reading && c.about.iter().any(|name| name == person)) || changed)
+            || !((reading && c.about.iter().any(|name| person.contains(&&**name))) || changed)
         {
             continue;
         }

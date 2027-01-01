@@ -131,6 +131,24 @@ is not offered again. The noticed pair lives in memory. After a restart
 the next recall finds it again. Until then the note shows both statements
 with their dates.
 
+## Reflect once the conversation rests
+
+`thought::reflections()` lists what is built on settled statements, in order:
+`Concept` links names, `Reading` keeps a tentative impression and `Page`
+writes the account of a subject. `Concept` settles a typed alias and a plain
+"Mina is also known as Mimi" in code and asks a model only about a doubtful
+pair. `mind-cli` registers the same list.
+
+Psyche Core runs them in that order once ten minutes passed since the last
+exchange in the journal, whichever process had it. A command that ended
+early leaves them to the next one. Each kind asks a model at most four times
+per rest and process, and the rest of a backlog follows later. `Period` stays off.
+
+Pass the name that the person goes by to `Engine::with_person_label`. Psyche
+Core takes it from Lachesis ("Call me Mira") when a session opens.
+New lines and statements carry it, and statements stored before it are read
+under it. The name never changes who owns a record.
+
 ## Bring memories outside a conversation
 
 `Engine::personal` returns the person's standing statements about themselves,

@@ -259,6 +259,63 @@ fn opening_keeps_a_reading_about_the_confirmed_person_label() {
 }
 
 #[test]
+fn a_label_learned_later_keeps_earlier_memories_of_the_person() {
+    use crate::mind::{claim::Kind, thought::reflections};
+    use psys_outlets::outlets::{Opening, OpeningIn};
+    let (_dir, seat, worker) = setup();
+    let owner = owner();
+    advance(&seat, &worker);
+    let id = snapshot(&seat).rows[0].seq;
+    let holder = |worker: &Engine| {
+        block(worker.follow(&owner, &Cancel::default())).unwrap();
+        let rows = block(worker.standing_claims(&owner, &[id])).unwrap();
+        rows[&id].claim.holder.clone()
+    };
+    assert_eq!(holder(&worker), owner.person());
+    // The index still has the lines under the earlier label.
+    let mut worker = worker.with_person_label(owner.clone(), "Mira".into());
+    assert_eq!(holder(&worker), "Mira");
+    for thought in reflections() {
+        worker = worker.with_thought(thought);
+    }
+    let todo = block(worker.next(&owner, NOW)).expect("the lines still match the journal");
+    let (Todo::Ask(step, _) | Todo::Ready(step, _)) = todo.expect("something to reflect on");
+    assert!(step.key.0.starts_with("think/1/"), "{step:?}");
+    // An impression under either name belongs to the opening.
+    let first: crate::mind::claim::Claim =
+        serde_json::from_str(&snapshot(&seat).rows[0].proposal.body.0).unwrap();
+    for (n, name) in [owner.person(), "Mira"].into_iter().enumerate() {
+        let mut claim = first.clone();
+        claim.kind = Kind::Reading;
+        claim.holder = owner.agent().into();
+        claim.about = vec![name.into()];
+        claim.text = format!("Impression {n} of {name}");
+        let step = block(worker.ledger(&owner)).unwrap().step(
+            &owner,
+            format!("think/1/label/{n}"),
+            claim.rests_on(),
+        );
+        write(
+            &seat,
+            step,
+            vec![super::super::ledger::claim_record(&claim)],
+        );
+    }
+    let input = OpeningIn {
+        owner: owner.clone(),
+        session: "label".into(),
+    };
+    let cx = Cx {
+        now: NOW,
+        utc_offset_min: None,
+        deadline: At(4000),
+        cancel: Cancel::default(),
+    };
+    let notes = block(Plug::<Opening>::at(&worker, &input, &cx)).unwrap();
+    assert!(notes[0].text.contains("Impression 0") && notes[0].text.contains("Impression 1"));
+}
+
+#[test]
 fn private_batches_do_not_stall_or_enter_later_thoughts() {
     use crate::mind::{
         claim::{Claim, Kind, Ref, Visibility},

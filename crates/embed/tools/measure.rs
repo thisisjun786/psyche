@@ -33,6 +33,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let questions = [QUESTION.to_owned()];
     let cancel = Cancel::default();
     for name in [
+        "exp-models/dragonkue-KoEn-E5-Tiny",
         "BAAI/bge-small-en-v1.5",
         "sentence-transformers/all-MiniLM-L6-v2",
         "sentence-transformers/all-MiniLM-L12-v2",

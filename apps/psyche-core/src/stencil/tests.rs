@@ -164,19 +164,45 @@ mod reranking {
         }
     }
 
+    /// A model that reads no memory of this test, such as an English one.
+    struct Foreign;
+    impl Judge for Foreign {
+        fn score<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a [String],
+            _: &'a Cancel,
+        ) -> BoxFuture<'a, Result<Vec<f32>, PortError>> {
+            panic!("its scores mean nothing")
+        }
+        fn reads(&self, _: &str, _: &[Passage]) -> bool {
+            false
+        }
+    }
+
     async fn order(server: &MockGateway, local: bool) -> Result<Vec<f32>, PortError> {
+        let local = local.then(|| Arc::new(Local) as Arc<dyn Judge>);
+        ranked(&reranker(server, local), None).await
+    }
+
+    fn reranker(server: &MockGateway, local: Option<Arc<dyn Judge>>) -> Arc<dyn Judge> {
         let url = server.base_url();
         let pass = read(&[(KEYS[1], VALUE), ("STENCIL_CLOUD_URL", &url)]);
         let pass = pass.ok().unwrap().unwrap();
         let judge = pass.judge(Arc::new(Nobody), Arc::new(Nobody)).unwrap();
         let models = RecallModels {
             embed: None,
-            judge: local.then(|| Arc::new(Local) as _),
+            judge: local,
         };
-        let judge = pass.rerank(models, judge).judge.unwrap();
+        pass.rerank(models, judge).judge.unwrap()
+    }
+
+    /// Scores that count for `left` more, or for an unknown time.
+    async fn ranked(judge: &Arc<dyn Judge>, left: Option<Duration>) -> Result<Vec<f32>, PortError> {
         assert_eq!(judge.candidate_limit(), 32);
         let owner = Owner::new("a", "b", "c").unwrap();
-        let query = Query::new(&owner, "Where is the cat?", Moment(1));
+        let mut query = Query::new(&owner, "Where is the cat?", Moment(1));
+        query.score_by = left.map(|left| std::time::Instant::now() + left);
         let passages: Vec<_> = (0..32)
             .map(|n| Passage {
                 text: format!("Passage {n}"),
@@ -215,5 +241,46 @@ mod reranking {
         }
         let server = MockGateway::answering(|_| Reply::Limited(30));
         assert!(order(&server, false).await.is_err());
+    }
+
+    fn slow(millis: u64) -> MockGateway {
+        MockGateway::answering(move |r| {
+            std::thread::sleep(Duration::from_millis(millis));
+            lanes::stencil(r, |_, _| Some(vec![0.75, 0.25]), |_| 0.0)
+        })
+    }
+
+    #[tokio::test]
+    async fn a_usual_answer_of_the_pass_is_not_cut_by_a_quick_local_one() {
+        let server = slow(700);
+        let judge = reranker(&server, Some(Arc::new(Local)));
+        let left = Some(Duration::from_millis(1300));
+        assert_eq!(ranked(&judge, left).await, Ok(vec![0.75; 32]));
+    }
+
+    #[tokio::test]
+    async fn a_silent_pass_leaves_the_local_order_while_it_still_counts() {
+        let server = MockGateway::answering(|_| Reply::Hold(vec![]));
+        let judge = reranker(&server, Some(Arc::new(Local)));
+        let left = Duration::from_millis(1300);
+        for _ in 0..2 {
+            let started = std::time::Instant::now();
+            assert_eq!(ranked(&judge, Some(left)).await, Ok(vec![0.5; 32]));
+            assert!(started.elapsed() < left);
+        }
+        // It rests after the first silence.
+        assert_eq!(server.requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_model_that_cannot_read_the_memories_is_never_asked() {
+        let left = Some(Duration::from_millis(1300));
+        let server = slow(0);
+        let judge = reranker(&server, Some(Arc::new(Foreign)));
+        assert_eq!(ranked(&judge, left).await, Ok(vec![0.75; 32]));
+        // Recall then keeps the order it had.
+        let server = MockGateway::answering(|_| Reply::Limited(30));
+        let judge = reranker(&server, Some(Arc::new(Foreign)));
+        assert!(ranked(&judge, left).await.is_err());
     }
 }

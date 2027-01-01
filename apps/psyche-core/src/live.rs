@@ -1463,6 +1463,7 @@ impl Backend for App {
             seat.clone(),
             key.owner.clone(),
             moirai,
+            working,
         );
         let mut mind = None;
         let past: Arc<dyn psys_outlets::past::Past> = Arc::new(db.clone());
@@ -1636,12 +1637,14 @@ impl Backend for App {
         }
         if let Some(talk) = village.talk {
             // Neither the day nor news from the village is raised while the
-            // person works. A casual message brings what is missing.
+            // person works. A casual message brings what is missing. The plug
+            // stays in a run that only works, which still needs its engine.
             plugs.heard.push(Box::new(psys_behavior::space::Offstage {
                 plug: assembly::Within {
                     key: key.clone(),
                     plug: talk,
                 },
+                working,
             }));
             crate::clotho::require(&mut plugs);
         }

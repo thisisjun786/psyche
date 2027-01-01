@@ -244,3 +244,137 @@ fn meaning_counts_more_than_age() {
     assert_eq!(kept([0.6, 0.1, 0.4]), "line/5/0");
     assert_eq!(kept([0.7, 0.1, 0.4]), "line/1/0");
 }
+
+const RULE: &str = "The release always waits for the harbour master.";
+const PLAN: &str = "The next step is to paint the old boat house.";
+const LAST: &str = "Nobody has ordered the blue paint so far.";
+
+/// An answer as a provider sends it: hidden thinking before, between and after
+/// the words, and one message with two parts.
+fn reasoned() -> Answer {
+    let opaque = |raw: serde_json::Value| Block::Opaque {
+        provider: psys_types::Format::Responses.name().into(),
+        model: "m".into(),
+        raw: psys_types::Json(raw.to_string()),
+    };
+    let hidden = || opaque(serde_json::json!({"type":"reasoning","summary":[]}));
+    Answer {
+        blocks: vec![
+            hidden(),
+            Block::Text(RULE.into()),
+            hidden(),
+            opaque(
+                serde_json::json!({"type":"message","role":"assistant","content":[
+                    {"type":"output_text","text":PLAN},
+                    {"type":"output_text","text":LAST},
+                ]}),
+            ),
+        ],
+        end: Some(Stop::Done),
+        native_stop: None,
+    }
+}
+
+#[test]
+fn a_quotation_counts_only_what_its_reader_could_see() {
+    let items = journal(vec![Entry::Answer {
+        request: 1,
+        attempt: 1,
+        answer: reasoned(),
+    }]);
+    let found: Vec<_> = turns(&items, 1, &source)
+        .into_iter()
+        .map(|turn| (turn.text, turn.from[0].id.clone()))
+        .collect();
+    let expect = [(RULE, "line/1/0"), (PLAN, "line/1/1"), (LAST, "line/1/2")];
+    assert_eq!(found, expect.map(|(text, id)| (text.into(), id.to_owned())));
+}
+
+/// The sources come from the past that a memory reads, and the withdrawal goes
+/// through the journal, so both have to count the same way.
+#[tokio::test]
+async fn withdrawing_a_line_takes_its_quotation_out_of_the_summary() {
+    use crate::live::events::equiv_tests::{key, opening};
+    use psys_outlets::past::{Past, What};
+    struct Deny;
+    impl psys_permission::Rules for Deny {
+        fn may(&self, _: &psys_types::SessionKey, _: &psys_types::Call, _: bool) -> Option<bool> {
+            Some(false)
+        }
+    }
+    for lost in [RULE, PLAN, LAST] {
+        let root = tempfile::tempdir().unwrap();
+        let db = psys_record::Sessions::at(root.path());
+        let key = key("talk");
+        let gate = psys_permission::Gate::new(Box::new(Deny));
+        let store = db.create(&key).unwrap();
+        let mut session = psys_record::Session::open(key.clone(), RunId(1), &gate, store)
+            .await
+            .unwrap();
+        let id = MessageId(1);
+        let words = "Please write down what you know.".to_owned();
+        for entry in [
+            Entry::Opened(Box::new(opening(&key, "/work", vec![]))),
+            Entry::Words(Message {
+                id,
+                text: words.clone(),
+                delivery: Delivery::Immediate,
+                files: vec![],
+            }),
+            Entry::Placed(id),
+            Entry::Answer {
+                request: 1,
+                attempt: 1,
+                answer: reasoned(),
+            },
+            Entry::Ended {
+                why: "done".into(),
+                answer: None,
+            },
+        ] {
+            session.record(entry).await.unwrap();
+        }
+
+        let (run, _) = db.ended(&key.owner).await.unwrap().remove(0);
+        let stretch = db.stretch(&key.owner, &run).await.unwrap().unwrap();
+        let line = |line: &psys_outlets::past::Line| match &line.what {
+            What::Said { text, .. } if text == lost => Some(line.source.clone()),
+            _ => None,
+        };
+        let gone = stretch.lines.iter().find_map(line).unwrap();
+
+        let items = session.items().unwrap().to_vec();
+        let through = items.last().unwrap().seq;
+        let of = |item: &Item, part| session.line_source(item, part);
+        let scored = Scored(
+            turns(&items, through, &of)
+                .into_iter()
+                .map(|turn| (turn, 0.5))
+                .collect(),
+        );
+        let mut summary = cut(through);
+        summary.reason = "context full".into();
+        summary.notes = scored.notes(&items, through, ROOM, &of);
+        assert_eq!(summary.notes.len(), 4);
+        session.record(Entry::Shortened(summary)).await.unwrap();
+
+        let withdrawn = Entry::Withdrawn {
+            source: gone.clone(),
+        };
+        session.record(withdrawn).await.unwrap();
+        session.purge_withdrawals(&[gone]).await.unwrap();
+        let notes = session
+            .items()
+            .unwrap()
+            .iter()
+            .find_map(|item| match &item.event {
+                Entry::Shortened(summary) => Some(&summary.notes),
+                _ => None,
+            });
+        let notes: String = notes.unwrap().iter().map(|note| &*note.text).collect();
+        for text in [RULE, PLAN, LAST] {
+            assert_eq!(notes.contains(text), text != lost, "{lost}: {notes}");
+        }
+        assert!(notes.contains(&words), "{notes}");
+    }
+}

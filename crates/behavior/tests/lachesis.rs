@@ -571,6 +571,36 @@ fn a_closer_way_of_speaking_is_checked_once_or_shifts_by_temper() {
 }
 
 #[test]
+fn the_agents_own_tool_shows_work_its_preferences_and_no_mood() {
+    block(async {
+        let desk = Desk::new();
+        let judge = Script::always(0.0);
+        let here = Agent::open(&desk, "one", &judge, settings("ada", None)).await;
+        let feel = || Tidy::Feel {
+            shade: Shade::Tense,
+            strongly: true,
+        };
+        let persona = here.engine.persona.clone().unwrap();
+        // A change still counts, and only its answer leaves the mood out.
+        let told = persona.tidy_at_work(feel()).await.unwrap();
+        assert!(!told.contains("You feel"), "{told}");
+        here.tidy(Tidy::Closeness { warmer: false }).await.unwrap();
+        let text = "I like small functions".to_owned();
+        here.tidy(Tidy::Prefer { text: text.clone() })
+            .await
+            .unwrap();
+        let talk = here.tidy(Tidy::Show).await.unwrap();
+        assert!(
+            talk.contains("You feel clearly tense.") && talk.contains(&text),
+            "{talk}"
+        );
+        let work = persona.tidy_at_work(Tidy::Show).await.unwrap();
+        assert!(work.starts_with("You like (item ") && work.ends_with(&text));
+        assert_eq!(work.lines().count(), 1, "{work}");
+    });
+}
+
+#[test]
 fn own_preferences_help_work_and_can_be_dropped() {
     block(async {
         let desk = Desk::new();

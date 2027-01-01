@@ -28,6 +28,7 @@ fn status(s: &Status) -> &'static str {
         Status::Complete => "complete",
         Status::Late => "late",
         Status::Failed(_) => "failed",
+        Status::Skipped => "skipped",
     }
 }
 

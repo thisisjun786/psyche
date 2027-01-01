@@ -142,17 +142,21 @@ impl OpenGateway {
         let mut vectors = Vec::with_capacity(texts.len());
         let mut left = &texts[..];
         while !left.is_empty() {
-            let mut bytes = 0;
-            let fits = |text: &&String| {
-                bytes += text.len();
-                bytes <= BYTES
-            };
-            let count = left.iter().take(TEXTS).take_while(fits).count();
-            let (part, later) = left.split_at(count);
+            let (part, later) = left.split_at(Self::fitting(left));
             vectors.extend(self.send(part, purpose, wait, cancel).await?);
             left = later;
         }
         Ok(vectors)
+    }
+
+    /// How many of these texts go into the next request.
+    fn fitting(texts: &[String]) -> usize {
+        let mut bytes = 0;
+        let fits = |text: &&String| {
+            bytes += text.len();
+            bytes <= BYTES
+        };
+        texts.iter().take(TEXTS).take_while(fits).count()
     }
 
     async fn send(
@@ -254,5 +258,37 @@ impl Embed for OpenGateway {
         let question = purpose == Use::Asked && texts.len() == 1;
         let wait = if question { QUICK } else { BULK };
         Box::pin(async move { Ok(self.vectors(texts, purpose, wait, cancel).await?) })
+    }
+
+    fn embed_each<'a>(
+        &'a self,
+        texts: &'a [String],
+        cancel: &'a Cancel,
+        ready: &'a mut (dyn FnMut(usize, Vec<f32>) + Send),
+    ) -> BoxFuture<'a, Result<(), PortError>> {
+        Box::pin(async move {
+            let texts: Vec<_> = texts
+                .iter()
+                .map(|t| self.prepared(t, Use::Stored))
+                .collect();
+            let (mut from, mut failed) = (0, None);
+            while from < texts.len() {
+                let part = &texts[from..];
+                let part = &part[..Self::fitting(part)];
+                match self.send(part, Use::Stored, BULK, cancel).await {
+                    Ok(vectors) => {
+                        for (place, vector) in (from..).zip(vectors) {
+                            ready(place, vector);
+                        }
+                    }
+                    Err(Fault::Cancelled) => return Err(Fault::Cancelled.into()),
+                    // The service can refuse one part for what it says. After
+                    // any other failure it rests, and the later parts are not sent.
+                    Err(fault) => failed = failed.or(Some(fault)),
+                }
+                from += part.len();
+            }
+            failed.map_or(Ok(()), |fault| Err(fault.into()))
+        })
     }
 }

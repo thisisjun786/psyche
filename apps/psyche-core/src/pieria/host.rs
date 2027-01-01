@@ -112,12 +112,12 @@ impl Talk {
 
 impl Conversation for Talk {
     fn parent(&self) -> Option<String> {
-        let entries = self.db.entries(&self.key).ok()?;
+        let entries = self.db.current(&self.key).ok()?;
         entries.origins.last().map(|(_, key)| key.name.clone())
     }
 
     fn latest(&self) -> Result<Option<SourceRef>, String> {
-        let entries = self.db.entries(&self.key).map_err(unreadable)?;
+        let entries = self.db.current(&self.key).map_err(unreadable)?;
         let last = entries.items.iter().rfind(words);
         Ok(last.map(|item| psys_kit::evidence::source(&self.key, item, &entries.origins)))
     }

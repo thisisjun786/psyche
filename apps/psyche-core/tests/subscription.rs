@@ -12,6 +12,7 @@ use std::{
     path::Path,
     process::{Command, Output},
 };
+use support::ahead::{RESET, date};
 
 const KEY: &str = "another-provider-credential";
 const MASKED_FILE: &str = "The key is another-provider-credential.";
@@ -122,7 +123,7 @@ fn call(id: &str, tool: &str, input: Value) -> Value {
 }
 
 fn limited() -> Value {
-    json!({"limits":{"status":"rejected","resetsAt":4_102_444_800_u64,"rateLimitType":"five_hour"},
+    json!({"limits":{"status":"rejected","resetsAt":*RESET,"rateLimitType":"five_hour"},
         "error":{"api_error_status":429,"api_error":"usage_limit_reached"}})
 }
 
@@ -218,7 +219,8 @@ fn a_limit_moves_to_the_next_account_and_then_stops_with_a_plain_reason() {
         let (_, stderr) = streams(&output);
         assert_eq!(output.status.code(), Some(1), "{stderr}");
         assert!(stderr.contains("Every configured subscription sign-in has reached its limit"));
-        assert!(stderr.contains("First reset: 2100-01-01 00:00"), "{stderr}");
+        let reset = format!("First reset: {} 00:00", date(*RESET));
+        assert!(stderr.contains(&reset), "{stderr}");
         assert!(!stderr.contains("label") && !stderr.contains("example.invalid"));
         // A later process remembers the limit and asks nobody.
         assert_eq!(setup.log("request").len(), requests);
@@ -265,7 +267,8 @@ fn a_reached_limit_leaves_the_session_open_and_names_the_reset() {
         assert_eq!(error["code"], "model_unavailable");
         let cause = error["cause"].as_str().unwrap();
         assert!(cause.contains("has reached its limit"), "{cause}");
-        assert!(cause.contains("First reset: 2100-01-01 00:00"), "{cause}");
+        let reset = format!("First reset: {} 00:00", date(*RESET));
+        assert!(cause.contains(&reset), "{cause}");
         assert!(!cause.contains("label") && !cause.contains("example.invalid"));
     }
     ask(json!({"type":"status","id":3}));
@@ -326,7 +329,8 @@ fn accounts_tell_a_limit_from_a_failed_sign_in() {
     let shown = accounts();
     let mut lines = shown.lines();
     let work = lines.next().unwrap();
-    assert!(work.starts_with("claude  work-label  limit reached, resets 2100-01-01"));
+    let reset = format!("claude  work-label  limit reached, resets {}", date(*RESET));
+    assert!(work.starts_with(&reset));
     let again = "claude  home-label  sign in again; number 2 in order";
     assert_eq!(lines.next(), Some(again));
     let login = ["login", "claude", "home-label"];

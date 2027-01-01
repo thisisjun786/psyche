@@ -427,3 +427,24 @@ async fn a_long_line_at_an_end_does_not_push_out_the_short_ones() {
     }
     assert!(short.len() < 2 * ROOM);
 }
+
+#[tokio::test]
+async fn a_long_warning_of_a_log_stays_whole_with_its_explanation() {
+    let warning = format!(
+        "warning: {}the target is crates/late\n",
+        "words, ".repeat(2000)
+    );
+    let notes: String = (0..6)
+        .map(|n| format!("  note {n} explains it\n"))
+        .collect();
+    let body: String = (0..900).map(|n| format!("step {n} went on\n")).collect();
+    let text = format!("{body}{warning}{notes}\n{body}");
+    let call = ("shell", r#"{"command":"cargo build"}"#);
+    let scorer = Scorer::new(|count| Some(vec![0.1; count]));
+    let gaps = folded(Some(&scorer), call, &text).await;
+    let short = output::without(&text, &gaps, |_| "…".into());
+    assert!(
+        !gaps.is_empty() && short.contains(&(warning + &notes)),
+        "{short}"
+    );
+}

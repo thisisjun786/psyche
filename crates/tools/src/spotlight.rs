@@ -80,7 +80,7 @@ pub async fn fold(
     if left < SHORT || !matches!(kind, Source::Other | Source::Known(Kind::Log)) {
         return first;
     }
-    let asked = Asked::of(text, &first);
+    let asked = Asked::of(text, &first, kind != Source::Other);
     if left <= MOST {
         let request = RelevanceRequest {
             focus: focus.clone(),
@@ -184,6 +184,8 @@ struct Asked {
     lines: Vec<Range<usize>>,
     /// Both ends of the text, as lines and as pieces.
     ends: Vec<bool>,
+    /// Errors with the explanation around them.
+    errors: Vec<bool>,
     /// Lines that an earlier look has already left out.
     out: Vec<bool>,
     items: Vec<usize>,
@@ -192,7 +194,7 @@ struct Asked {
 }
 
 impl Asked {
-    fn of(text: &str, left_out: &[Range<usize>]) -> Self {
+    fn of(text: &str, left_out: &[Range<usize>], log: bool) -> Self {
         let lines = pieces(text);
         let mut both = ends(lines.len());
         // A long line at an end must not take the place of the short ones there.
@@ -201,6 +203,17 @@ impl Asked {
             if end && let Ok(at) = lines.binary_search_by_key(&line.start, |line| line.start) {
                 both[at] |= lines[at] == *line;
             }
+        }
+        let mut errors = vec![false; lines.len()];
+        if log {
+            // A long warning is one message, so all its pieces stay.
+            let mut marked = vec![false; whole.len()];
+            show_errors(text, &whole, &mut marked);
+            for (line, error) in lines.iter().zip(&mut errors) {
+                *error = marked[whole.partition_point(|whole| whole.end <= line.start)];
+            }
+        } else {
+            show_errors(text, &lines, &mut errors);
         }
         let gone = |line: &Range<usize>| {
             let next = left_out.partition_point(|gap| gap.end <= line.start);
@@ -216,6 +229,7 @@ impl Asked {
         Self {
             lines,
             ends: both,
+            errors,
             out,
             items,
             size,
@@ -244,11 +258,13 @@ impl Asked {
         for (shown, end) in shown.iter_mut().zip(&self.ends) {
             *shown |= end;
         }
-        let mut errors = vec![false; self.lines.len()];
-        show_errors(text, &self.lines, &mut errors);
-        let marked = self.lines.iter().zip(&errors).filter(|(_, error)| **error);
+        let marked = self
+            .lines
+            .iter()
+            .zip(&self.errors)
+            .filter(|(_, error)| **error);
         if log || marked.map(|(line, _)| line.len()).sum::<usize>() <= *room.start() {
-            for (shown, error) in shown.iter_mut().zip(errors) {
+            for (shown, error) in shown.iter_mut().zip(&self.errors) {
                 *shown |= error;
             }
         }

@@ -154,6 +154,18 @@ fn available(here: &Here<'_>) -> Result<Available, Failure> {
     Ok(all)
 }
 
+/// Lasts until the last step of the run is gone, also if nobody waits for the run any more.
+struct Lock {
+    file: Option<File>,
+    ending: step::Ending,
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        self.ending.hold(self.file.take());
+    }
+}
+
 impl Scenarios {
     /// # Errors
     /// The external tool servers cannot be read.
@@ -175,6 +187,7 @@ impl Scenarios {
             steps: Steps {
                 sessions: root.join("steps"),
                 model: here.model.clone(),
+                ending: Default::default(),
             },
         })
     }
@@ -371,7 +384,7 @@ impl Scenarios {
     }
 
     /// One program drives a run. `None` while another one does.
-    fn lock(&self, run: &str) -> Result<Option<File>, String> {
+    fn lock(&self, run: &str) -> Result<Option<Lock>, String> {
         std::fs::create_dir_all(&self.locks).map_err(failed)?;
         let path = self.locks.join(&sha256(run.as_bytes())[..32]);
         let options = File::options()
@@ -380,7 +393,10 @@ impl Scenarios {
             .write(true)
             .open(path);
         let file = options.map_err(failed)?;
-        Ok(file.try_lock().is_ok().then_some(file))
+        Ok(file.try_lock().is_ok().then(|| Lock {
+            file: Some(file),
+            ending: self.steps.ending.clone(),
+        }))
     }
 
     /// Begin a run of the version that is on and go through it.
@@ -507,6 +523,7 @@ impl Scenarios {
             () = watching => {}
             () = cancel.cancelled() => {}
         }
+        self.steps.ending.over().await;
     }
 
     async fn all(&self) -> Result<Value, String> {
@@ -720,5 +737,9 @@ impl Serves for Desk {
     fn effect<'a>(&'a self, args: &str) -> Option<BoxFuture<'a, Took>> {
         screens::parse::<Request>(TOOL, args).ok()?;
         Some(Box::pin(async { Took::Unknown }))
+    }
+
+    fn ended(&self) -> BoxFuture<'static, bool> {
+        self.0.steps.ending.over()
     }
 }

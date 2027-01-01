@@ -443,6 +443,9 @@ impl Scenarios {
                 }
             }
         };
+        if ended.is_none() {
+            self.steps.ending.over().await;
+        }
         let took = start.elapsed().as_millis();
         progress.worked_ms += u64::try_from(took).unwrap_or(u64::MAX);
         progress.tokens += tokens.load(Ordering::Relaxed);

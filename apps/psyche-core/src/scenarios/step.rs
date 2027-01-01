@@ -2,17 +2,20 @@
 //! One step of a scenario, done by this program itself in a conversation of its own. A step that
 //! only reads or thinks runs in plan mode, which changes nothing.
 use psys_method::studio::{Look, Looked, Probe};
+use psys_outlets::BoxFuture;
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
+    os::unix::process::ExitStatusExt as _,
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{ExitStatus, Stdio},
     sync::atomic::{AtomicU64, Ordering},
 };
 use tokio::{
     io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader},
     process::{Child, Command},
+    sync::watch,
 };
 
 /// Set for the conversation of a step, which gets no scenarios of its own.
@@ -46,16 +49,79 @@ pub(super) struct Steps {
     pub sessions: PathBuf,
     /// The model and effort of the conversation that runs them, empty where it names none.
     pub model: (String, String),
+    pub ending: Ending,
+}
+
+#[derive(Default)]
+struct Left {
+    /// Programs that were asked to stop and have not ended.
+    open: usize,
+    /// One of them ended without a word about its tools.
+    unsure: bool,
+}
+
+/// The steps that nobody waits for any more, until their programs are gone.
+#[derive(Clone, Default)]
+pub(super) struct Ending(watch::Sender<Left>);
+
+impl Ending {
+    /// Wait until they are gone, and say whether their tools are too.
+    pub fn over(&self) -> BoxFuture<'static, bool> {
+        let mut left = self.0.subscribe();
+        Box::pin(async move {
+            let over = left.wait_for(|left| left.open == 0).await;
+            over.is_ok_and(|left| !left.unsure)
+        })
+    }
+
+    /// Keep `held` until they are gone.
+    pub fn hold(&self, held: impl Send + 'static) {
+        if self.0.borrow().open == 0 {
+            return;
+        }
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let over = self.over();
+            runtime.spawn(async move {
+                over.await;
+                drop(held);
+            });
+        }
+    }
+}
+
+/// Whether the program said that its tools are gone. It exits with 1 if it could not stop them.
+fn clean(status: ExitStatus) -> bool {
+    // The signal ends it only before it began.
+    status.signal() == Some(Signal::TERM.as_raw()) || status.code().is_some_and(|code| code != 1)
 }
 
 /// Asks the program to stop when nobody waits for it any more. It stops its own tools first.
-struct Running(Child);
+struct Running {
+    /// Here until the drop.
+    child: Option<Child>,
+    ending: Ending,
+}
 
 impl Drop for Running {
     fn drop(&mut self) {
-        let id = self.0.id().and_then(|id| i32::try_from(id).ok());
-        if let Some(pid) = id.and_then(Pid::from_raw) {
-            let _ = kill_process(pid, Signal::TERM);
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        let id = child.id().and_then(|id| i32::try_from(id).ok());
+        let Some(pid) = id.and_then(Pid::from_raw) else {
+            return;
+        };
+        let _ = kill_process(pid, Signal::TERM);
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let ending = self.ending.clone();
+            ending.0.send_modify(|left| left.open += 1);
+            runtime.spawn(async move {
+                let gone = child.wait().await.is_ok_and(clean);
+                ending.0.send_modify(|left| {
+                    left.open -= 1;
+                    left.unsure |= !gone;
+                });
+            });
         }
     }
 }
@@ -117,7 +183,11 @@ impl Steps {
         ask: &Ask<'_>,
         tokens: &AtomicU64,
     ) -> Ended {
-        match self.ran(folder, session, ask, tokens).await {
+        let ran = self.ran(folder, session, ask, tokens).await;
+        if ran.is_err() {
+            self.ending.over().await;
+        }
+        match ran {
             Ok(ended) => ended,
             Err(error) if ask.acts => Ended::Unknown(error.to_string()),
             Err(error) => Ended::Failed(error.to_string()),
@@ -131,17 +201,16 @@ impl Steps {
         ask: &Ask<'_>,
         tokens: &AtomicU64,
     ) -> std::io::Result<Ended> {
-        let child = match self.command(folder, session, ask)?.spawn() {
+        let mut child = match self.command(folder, session, ask)?.spawn() {
             Ok(child) => child,
             // Nothing ran.
             Err(error) => return Ok(Ended::Failed(format!("the step did not start: {error}"))),
         };
-        let mut child = Running(child);
-        let pipes = (
-            child.0.stdin.take(),
-            child.0.stdout.take(),
-            child.0.stderr.take(),
-        );
+        let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+        let mut running = Running {
+            child: Some(child),
+            ending: self.ending.clone(),
+        };
         let (Some(mut stdin), Some(stdout), Some(mut stderr)) = pipes else {
             unreachable!("all three are pipes")
         };
@@ -172,7 +241,10 @@ impl Steps {
         let mut said = Vec::new();
         let (read, _, ()) = tokio::join!(reading, stderr.read_to_end(&mut said), asking);
         read?;
-        let status = child.0.wait().await?;
+        let Some(child) = &mut running.child else {
+            unreachable!("only the drop takes it")
+        };
+        let status = child.wait().await?;
         let said = String::from_utf8_lossy(&said);
         for line in said.lines().filter(|line| !line.ends_with(" ready")) {
             cause += line;

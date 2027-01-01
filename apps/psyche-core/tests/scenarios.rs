@@ -507,3 +507,33 @@ fn a_tool_of_a_connected_server_counts_as_an_act_while_the_scenario_runs() {
     let run: Value = serde_json::from_slice(&ran.stdout).unwrap();
     assert_eq!(run["standing"]["waiting"]["step"], "book", "{run}");
 }
+
+#[test]
+fn a_stop_is_told_only_after_the_step_and_its_tools_are_gone() {
+    let here = Here::new(true);
+    made(
+        &here,
+        json!({"id":"weekly","name":"Count","tools":["shell"],
+            "steps":[{"id":"count","task":"Count the ferries.","uses":"shell","gives":["count"]}],
+            "until":[{"artifact":"count"}]}),
+        0,
+    );
+    let running = || {
+        let all = Command::new("ps").args(["-eo", "args"]).output().unwrap();
+        let steps = here.store().join("steps").display().to_string();
+        String::from_utf8_lossy(&all.stdout).contains(&steps)
+    };
+    let gateway = gateway(vec![json!({"do":"start","id":"weekly"})], 3);
+    let mut rpc = here.talk(&gateway);
+    let run = rpc.prompt("Start it.");
+    let end = Instant::now() + Duration::from_secs(20);
+    while !here.root().join("work/count").exists() {
+        assert!(Instant::now() < end, "the step did not start");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(running());
+    rpc.send(json!({"type":"stop","id":3,"run":run}));
+    rpc.until("stopped");
+    assert!(!running());
+    rpc.finish(130);
+}

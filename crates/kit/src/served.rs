@@ -25,7 +25,8 @@ pub trait Serves: Send + Sync {
     fn kind(&self, args: &str) -> Kind;
 
     /// The whole work of one call. Nothing may happen before it is polled, and
-    /// dropping it must leave nothing running.
+    /// dropping it must end everything it started, at the latest when
+    /// [`ended`](Self::ended) answers.
     ///
     /// # Errors
     /// Says what is wrong with the arguments. The call is refused then.
@@ -34,6 +35,12 @@ pub trait Serves: Send + Sync {
     /// Whether a call that was cut off took effect. This changes nothing.
     /// `None` if the arguments cannot have been this tool's.
     fn effect<'a>(&'a self, args: &str) -> Option<BoxFuture<'a, Effect>>;
+
+    /// Wait for what dropped work still has to end, and say whether it is
+    /// certain that nothing of it runs on. A stop asks this.
+    fn ended(&self) -> BoxFuture<'static, bool> {
+        Box::pin(std::future::ready(true))
+    }
 }
 
 /// Serve the tool `name` beside the session's others.
@@ -106,7 +113,8 @@ impl Tools for ServedTools {
                     identity: local.identity(),
                 },
                 work: Work {
-                    _local: local,
+                    local,
+                    serves: self.serves.clone(),
                     // Nothing runs before the release polls it.
                     result: Some(work),
                 },
@@ -155,7 +163,8 @@ impl Pending for Waiting {
 }
 
 struct Work {
-    _local: Local,
+    local: Local,
+    serves: Arc<dyn Serves>,
     result: Option<BoxFuture<'static, ActResult>>,
 }
 
@@ -173,10 +182,17 @@ impl Running for Work {
     }
 
     fn stop(self: Box<Self>) -> BoxFuture<'static, Stopped> {
-        drop(self);
-        Box::pin(async {
+        let Self {
+            local,
+            serves,
+            result,
+        } = *self;
+        drop(result);
+        Box::pin(async move {
+            let gone = serves.ended().await;
+            drop(local);
             Stopped {
-                gone: true,
+                gone,
                 text: String::new(),
             }
         })

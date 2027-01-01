@@ -283,7 +283,12 @@ fn a_summarized_file_comes_back_once_and_goes_with_its_message() {
     assert_eq!(count(&sent[1], &plan()), 1);
     assert!(result(&sent[1]).contains("[plan.pdf · PDF · still attached]"));
 
-    let replies = [text("They sent a plan."), look(), text("I have it again.")];
+    let replies = [
+        text("They sent a plan."),
+        look(),
+        look(),
+        text("I have it again."),
+    ];
     let sent = scene.turn("work", MODEL, true, &replies);
     assert_eq!(count(&sent[1], &plan()), 0);
     let listed = format!("plan.pdf · PDF · entry {said}");
@@ -291,6 +296,9 @@ fn a_summarized_file_comes_back_once_and_goes_with_its_message() {
     assert_eq!(count(&sent[2], &plan()), 1);
     assert!(result(&sent[2]).contains("[file: plan.pdf · PDF]"));
     extends(&sent[1], &sent[2]);
+    // Another look finds the copy that the first one brought.
+    assert_eq!(count(&sent[3], &plan()), 1);
+    assert!(result(&sent[3]).contains("[plan.pdf · PDF · still attached]"));
     // It is the same original, and the result names where it came from.
     assert_eq!(scene.originals().len(), 1);
     let quoted = |item: &Item| {

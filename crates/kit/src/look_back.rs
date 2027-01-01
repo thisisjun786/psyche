@@ -15,14 +15,14 @@ use psys_record::{
     tools::{Effect, Gone, Identity, Pending, Reopened, Tools},
 };
 use psys_types::{
-    ActResult, Block, Entry, FileRef, How, Item, Json, Seen, SessionKey, SourceRef, Tool,
+    ActResult, Block, Entry, FileRef, How, Item, Json, Message, Seen, SessionKey, SourceRef, Tool,
     output::{LOOK_BACK as NAME, WITHDRAWN, kept},
 };
 use serde::Deserialize;
 use serde_json::json;
 use std::{
     borrow::Cow,
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     ops::Range,
     sync::Arc,
 };
@@ -175,8 +175,6 @@ struct Original<'a> {
     /// Whether the next request no longer shows all of it.
     hidden: bool,
     files: &'a [FileRef],
-    /// Whether a summary took its files out of the request.
-    detached: bool,
 }
 
 impl<'a> View<'a> {
@@ -221,16 +219,32 @@ impl<'a> View<'a> {
                 text,
                 hidden: at <= self.cut || !whole,
                 files,
-                detached: at <= self.cut,
             });
         }
-        Record { view: self, all }
+        // An earlier result of this tool can hold a file as well.
+        let shown = self.trace.originals().filter(|(at, _)| *at > self.cut);
+        let attached = shown
+            .flat_map(|(_, item)| match &item.event {
+                Entry::Words(Message { files, .. })
+                | Entry::ToolResult { files, .. }
+                | Entry::LateTool { files, .. } => files.as_slice(),
+                _ => &[],
+            })
+            .map(|file| file.sha256.as_str())
+            .collect();
+        Record {
+            view: self,
+            all,
+            attached,
+        }
     }
 }
 
 struct Record<'a> {
     view: &'a View<'a>,
     all: Vec<Original<'a>>,
+    /// Hashes of the files that no summary took out of the request.
+    attached: HashSet<&'a str>,
 }
 
 impl Record<'_> {
@@ -263,15 +277,14 @@ impl Record<'_> {
         }
         let mut text = format!("{head}]\n{}", &item.text[range]);
         // The first page brings the files, and one that is still there stays.
-        let files = match item.detached && offset == 0 {
-            true => item.files.to_vec(),
-            false => {
-                for file in item.files.iter().filter(|_| offset == 0) {
-                    text.push_str(&format!("\n[{} · still attached]", describe(file)));
-                }
-                vec![]
+        let mut files = Vec::new();
+        for file in item.files.iter().filter(|_| offset == 0) {
+            if self.attached.contains(file.sha256.as_str()) {
+                text.push_str(&format!("\n[{} · still attached]", describe(file)));
+            } else {
+                files.push(file.clone());
             }
-        };
+        }
         Ok(ActResult::Quoted {
             text,
             from: self.sources(item),

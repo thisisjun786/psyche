@@ -148,23 +148,24 @@ impl Filter<'_> {
         let (pointer, new) = own.add(start.as_slice().chain(content))?;
         let text = pointer.text();
         let path = own.0.join(&pointer.sha256);
-        if new {
-            // Git asks again about a file that it only thinks has changed.
-            let index = format!(":0:{name}");
-            let there = git(self.folder, &["rev-parse", "--verify", &index], b"").ok();
-            let id = |bytes: &[u8]| git(self.folder, &["hash-object", "--stdin"], bytes).ok();
-            if there.is_some() && there == id(text.as_bytes()) {
-                // What nobody put here came from the store.
+        // Git asks again about a file that it only thinks has changed.
+        let index = format!(":0:{name}");
+        let there = git(self.folder, &["rev-parse", "--verify", &index], b"").ok();
+        let id = |bytes: &[u8]| git(self.folder, &["hash-object", "--stdin"], bytes).ok();
+        let at = path.to_str().ok_or_else(invalid)?;
+        let whole = ["hash-object", "--no-filters", "--", at];
+        if there.is_some() && there == git(self.folder, &whole, b"").ok() {
+            // The history has the whole file already, from before or from elsewhere.
+            // Another file can still wait here with the same bytes.
+            if new {
                 fs::remove_file(path)?;
-                return Ok(Some(text));
             }
-            let at = path.to_str().ok_or_else(invalid)?;
-            let whole = ["hash-object", "--no-filters", "--", at];
-            if there.is_some() && there == git(self.folder, &whole, b"").ok() {
-                // The history has the whole file already, from before or from elsewhere.
-                fs::remove_file(path)?;
-                return Ok(None);
-            }
+            return Ok(None);
+        }
+        if new && there.is_some() && there == id(text.as_bytes()) {
+            // What nobody put here came from the store.
+            fs::remove_file(path)?;
+            return Ok(Some(text));
         }
         if let Source::Hub(hub) = source {
             hub.send(&pointer, &path).await?;
@@ -428,6 +429,10 @@ mod tests {
         // Git adds it and then asks again. The only copy stays.
         index(&text(&edited));
         assert_eq!(clean(&edited).await, Some(text(&edited)));
+        assert_eq!(waiting(), 1);
+        // A file that the history has whole stays so beside another one like it.
+        index(&edited);
+        assert_eq!(clean(&edited).await, None);
         assert_eq!(waiting(), 1);
 
         assert_eq!(smudge(&text(&edited)).await, Some(edited));

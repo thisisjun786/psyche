@@ -236,7 +236,7 @@ pub fn help() -> String {
     for (name, about) in MENU {
         text += &format!("\n/{name} - {about}");
     }
-    text + "\n\nThe doors /fw, /fu, /fg and /fc work too, with or without text. Add sw for a swarm or vs for an arena, as in /fwsw. While nothing runs, the slash is optional."
+    text + "\n\nThe doors /dw, /du, /dg and /dc work too, with or without text. Add sw for a swarm or vs for an arena, as in /dwsw."
 }
 
 #[cfg(test)]
@@ -332,6 +332,7 @@ mod tests {
             ("/interrupt a\nb", Command::Say("a\nb".into())),
             ("/follow then b", Command::Follow("then b".into())),
             ("/compact names", Command::Line("/compact names".into())),
+            ("/dw why?\nslow", Command::Line("/dw why?\nslow".into())),
             ("/fw why?\nslow", Command::Line("/fw why?\nslow".into())),
             ("/fcvs both", Command::Line("/fcvs both".into())),
             ("/yes 1 2 3 4", Command::Unknown),

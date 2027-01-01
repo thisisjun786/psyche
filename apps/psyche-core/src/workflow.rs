@@ -5,9 +5,9 @@
 use crate::lines::door_skills;
 use crate::protocol::{MapAction, SkillView, WorkMode};
 use psys_kit::hands::PlanMode;
-use psys_method::{Asset, DOORS, Layer, Library, Package, Publisher};
+use psys_method::{Asset, Layer, Library, Package, Publisher};
 use psys_runtime::{Error, Live};
-use psys_types::{Note, Seen};
+use psys_types::{Door, Note, Seen};
 use rustix::fs::{Mode, OFlags};
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -71,8 +71,8 @@ impl Workflow {
         let mut offered = library.offered(DOMAIN);
         // The doors come first, in the order work goes through them.
         offered.sort_by_key(|skill| {
-            let door = |name: &&str| *name == skill.summary().name;
-            DOORS.iter().position(door).unwrap_or(DOORS.len())
+            let door = Door::parse(&skill.summary().name);
+            (door.is_none(), door)
         });
         let skills = offered.iter().map(|skill| SkillView {
             name: skill.summary().name.clone(),
@@ -84,10 +84,10 @@ impl Workflow {
 
     /// Pin the skill the person named and give its body to the model once.
     /// `devkit/bug-fix` opens one playbook of a skill that carries some, and
-    /// `fwsw` is the door `fw` together with the skill that its ending adds.
+    /// `dwsw` is the door `dw` together with the skill that its ending adds.
     ///
     /// The doors that only look also turn on plan mode, whichever layer their
-    /// text comes from. Only the bundled `fg` ends it: a project's page must
+    /// text comes from. Only the bundled `dg` ends it: a project's page must
     /// not lift a restriction.
     pub async fn use_skill(&self, live: &Live, name: &str) -> Result<Added, Error> {
         const UNKNOWN: Error = Error::Invalid("Unknown skill. Use /skills to list them.");
@@ -95,7 +95,7 @@ impl Workflow {
         let find = |name: &str| library.on_request(DOMAIN, name).map_err(|_| UNKNOWN);
         let door = door_skills(name);
         let (base, playbook) = match (door, name.split_once('/')) {
-            (Some((door, _)), _) => (door, None),
+            (Some((door, _)), _) => (door.name(), None),
             (None, Some((base, playbook))) => (base, Some(playbook)),
             (None, None) => (name, None),
         };
@@ -125,8 +125,8 @@ impl Workflow {
         }
         add(live, "skill", text).await?;
         let mode = match door {
-            Some(("fw" | "fu" | "fc", _)) => WorkMode::Plan,
-            Some(("fg", _)) if bundled => WorkMode::Default,
+            Some((door, _)) if door.only_reads() => WorkMode::Plan,
+            Some((Door::Dg, _)) if bundled => WorkMode::Default,
             _ => self.mode(),
         };
         let changed = mode != self.mode();
@@ -277,7 +277,7 @@ mod tests {
             assert_eq!(skills.iter().filter(|s| s.name == name).count(), 1);
         }
         let first: Vec<_> = skills[..4].iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(first, DOORS);
+        assert_eq!(first, Door::ALL.map(Door::name));
         assert_eq!(skipped, 3, "other, large and linked");
         for name in ["aim", "devkit", "interrogate", "swarm"] {
             assert!(skills.iter().any(|s| s.name == name && !s.project));

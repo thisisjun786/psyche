@@ -12,6 +12,7 @@ categories = ["artificial-intelligence", "development-tools"]
 publish = true
 
 [dependencies]
+psys-types.workspace = true
 regex = "1.13.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.149", features = ["preserve_order"] }

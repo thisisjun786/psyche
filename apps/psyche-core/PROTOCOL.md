@@ -86,7 +86,7 @@ each request. The runtime supplies `run`, `message` and `permission` identifiers
 {"type":"set_mode","id":24,"mode":"plan"}
 {"type":"skills","id":25}
 {"type":"use_skill","id":26,"skill":"tdd"}
-{"type":"use_skill","id":27,"skill":"fw","text":"Why is startup slow?"}
+{"type":"use_skill","id":27,"skill":"dw","text":"Why is startup slow?"}
 {"type":"map","id":28,"action":"status"}
 {"type":"map","id":29,"action":"check"}
 {"type":"map","id":30,"action":{"brief":{"card":"berths/waiting-list"}}}
@@ -450,8 +450,8 @@ something, and the child gets the same limits. `skills` lists what the person ca
 folder, which replaces a bundled one of the same name. `skipped` counts folders
 there without a valid one. Send `use_skill` only for a name the person chose.
 With `text` it sends that message once the skill is in, and `accepted` follows
-as for a `prompt`. `fw`, `fu` and `fc` also turn on plan mode and the bundled
-`fg` ends it. Each of the four can end with `sw` or `vs`, such as `fwsw`, which
+as for a `prompt`. `dw`, `du` and `dc` also turn on plan mode and the bundled
+`dg` ends it. Their old names `fw`, `fu`, `fc` and `fg` do the same. Each can end with `sw` or `vs`, such as `dwsw`, which
 also loads `swarm` or `arena`. `skill_added` then repeats that name, and
 `project` is true if either page came from the working folder. A `mode` event with the same `id` follows when it changed.
 

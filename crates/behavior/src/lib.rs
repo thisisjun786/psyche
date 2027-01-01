@@ -22,6 +22,7 @@ pub mod initiative;
 mod judge;
 pub mod lachesis;
 mod log;
+pub mod notices;
 pub mod parts;
 pub mod people;
 pub mod persona;

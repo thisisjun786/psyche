@@ -130,7 +130,9 @@ fn compile_boundaries() {
         ),
         (
             "tools",
-            format!("{CORE}\npub fn go(b: psys_record::Begun) {{ psys_tools::run(b, |_| {{}}); }}"),
+            format!(
+                "{CORE}\npub fn go(b: psys_session_journal::Begun) {{ psys_tools::run(b, |_| {{}}); }}"
+            ),
             "E0433",
             "psys_tools",
         ),

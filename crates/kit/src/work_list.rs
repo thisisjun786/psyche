@@ -5,8 +5,8 @@
 //! wording, so a greeting or a single step never has open work. The journal
 //! holds each list as an ordinary call, which also carries it over a restart.
 use crate::evidence;
-use psys_record::{Entries, Sessions, tools::Tools};
 use psys_runtime::advice::{Context, Unfinished};
+use psys_session_journal::{Entries, Sessions, tools::Tools};
 use psys_types::{
     ActResult, Block, Entry, How, Item, Json, RunId, SessionKey, SourceRef, Stop, Tool,
 };

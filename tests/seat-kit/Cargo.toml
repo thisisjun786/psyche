@@ -22,7 +22,7 @@ tempfile = "3"
 
 [dev-dependencies]
 psys-runtime = { path = "../../crates/runtime" }
-psys-seat-pg = { path = "../../crates/seat-pg" }
+psys-ledger-pg = { path = "../../crates/seat-pg" }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "net", "time"] }
 tokio-postgres = "0.7"

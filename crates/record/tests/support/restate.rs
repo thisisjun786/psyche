@@ -3,7 +3,7 @@
 //! the real sweep of the files.
 use super::*;
 use cases::check;
-use psys_record::WITHDRAWN;
+use psys_session_journal::WITHDRAWN;
 
 const SAID: [&str; 3] = [
     "the vault opens with heliotrope",

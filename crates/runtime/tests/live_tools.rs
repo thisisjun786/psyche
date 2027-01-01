@@ -51,8 +51,8 @@ use psys_outlets::{
     store::{Opened, StoreError, Writer},
 };
 use psys_permission::{Gate, Rules};
-use psys_record::{Begun, FileStore, tools::*};
 use psys_runtime::{Decision, EventKind, Events, How, Icarus, Parts, Reason, Status};
+use psys_session_journal::{Begun, FileStore, tools::*};
 use psys_types::{How as Outcome, *};
 use std::{
     fs,

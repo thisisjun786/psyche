@@ -40,6 +40,15 @@ cargo test --locked -p psys-model --lib keychain -- --include-ignored
 cargo test --locked -p psys --test keychain -- --include-ignored
 ```
 
+Four ignored tests call real services and spend from an account. CI has no keys and runs the same paths against mock servers. Each test names the keys it needs and how many requests it sends:
+
+```sh
+cargo test --locked -p psys --test stencil the_real_pass -- --ignored --nocapture
+cargo test --locked -p psys --test opengateway the_real_models -- --ignored --nocapture
+cargo test --locked -p psys --test spotlight the_real_model -- --ignored --nocapture
+cargo test --locked -p psys-tools --lib the_real_pass -- --ignored
+```
+
 ## Checks that are missing
 
 | Check | Why |

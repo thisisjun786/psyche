@@ -809,7 +809,7 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
 
 /// What the person reads when a promise is booked: what and when, and where.
 pub fn booked_lines(due_ms: u64, text: &str, arrives: Arrives) -> [String; 2] {
-    let offset = psys_record::utc_offset_min(psys_types::At(due_ms));
+    let offset = psys_session_journal::utc_offset_min(psys_types::At(due_ms));
     let zone = jiff::tz::Offset::from_seconds(offset.unwrap_or(0) * 60);
     let time = jiff::Timestamp::from_millisecond(i64::try_from(due_ms).unwrap_or(i64::MAX));
     let when = match (time, zone) {

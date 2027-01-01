@@ -8,7 +8,7 @@ mod originals;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use psys_outlets::{media::Attachment, store::StoreError};
 use psys_permission::{Gate, Rules};
-use psys_record::{FileStore, Session, Sessions, WITHDRAWN};
+use psys_session_journal::{FileStore, Session, Sessions, WITHDRAWN};
 use psys_types::*;
 use std::{
     fs,

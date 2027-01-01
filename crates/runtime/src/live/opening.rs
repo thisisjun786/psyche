@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{driver::Driver, workers::Workers, *};
 use crate::host::session::opening_batch;
-use psys_record::Session;
+use psys_session_journal::Session;
 use psys_types::{Cancel, Entry, Item};
 
 #[path = "recovery.rs"]
@@ -218,7 +218,7 @@ impl Driver {
                     .read()
                     .iter()
                     .rev()
-                    .filter(|line| line.0.contains(psys_record::arrival::REQUIRES))
+                    .filter(|line| line.0.contains(psys_session_journal::arrival::REQUIRES))
                 {
                     let raw: serde_json::Value = serde_json::from_str(&line.0)
                         .map_err(|_| Error::Invalid("invalid journal metadata"))?;

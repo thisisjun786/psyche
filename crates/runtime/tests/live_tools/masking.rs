@@ -5,7 +5,7 @@ use super::*;
 use serde_json::{Value, json};
 use std::sync::Mutex;
 
-const WITHHELD: &str = psys_record::MASKED_ARGUMENTS;
+const WITHHELD: &str = psys_session_journal::MASKED_ARGUMENTS;
 const MALFORMED: &str = r#"{"name":"#;
 
 type Turn = Vec<(&'static str, String)>;

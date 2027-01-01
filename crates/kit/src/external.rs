@@ -6,14 +6,14 @@
 //! grants nothing, and what it says about its own tools changes no approval.
 use crate::actions::{Local, gone};
 use psys_outlets::BoxFuture;
-use psys_record::{
+use psys_runtime::Parts;
+use psys_session_journal::{
     Begun,
     tools::{
         Effect, Gone, Identity, Launched, Pending, Release, Reopened, Running, Stopped, Survivors,
         Tools,
     },
 };
-use psys_runtime::Parts;
 pub use psys_tools::mcp::{CALL, FIND, Link, Server, shown};
 use psys_tools::mcp::{Flight, Servers, called};
 use psys_types::{ActResult, Entry, Item, Kind, Opening, SessionKey, structured};

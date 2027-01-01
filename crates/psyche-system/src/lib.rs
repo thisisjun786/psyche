@@ -11,16 +11,30 @@ pub use psys_outlets as outlets;
 pub use psys_permission as permission;
 pub use psys_types as types;
 
-// The engines.
-pub use psys_behavior as pieria;
-pub use psys_cognition as moirai;
-pub use psys_method as larnax;
-pub use psys_model as riya;
+// The modules.
+pub use psys_behavior as lachesis;
+pub use psys_cognition as atropos;
+pub use psys_fleet as phoebe;
+pub use psys_method as themis;
+pub use psys_model as rhea;
 pub use psys_runtime as icarus;
 pub use psys_storage as mnemosyne;
 pub use psys_world as clotho;
-/// The name of [`clotho`] before Brand v1.1.
-pub use psys_world as cradle;
 
-// Icarus keeps its journal through these stores.
-pub use psys_record as record;
+// The stores: the journal of Icarus and the one ledger in PostgreSQL.
+pub use psys_ledger_pg as ledger_pg;
+pub use psys_session_journal as session_journal;
+
+// The names of `0.0.1-alpha.1`. They stay until `0.1.0`.
+/// The older name of [`lachesis`].
+pub use psys_behavior as pieria;
+/// The older name of [`atropos`].
+pub use psys_cognition as moirai;
+/// The older name of [`themis`].
+pub use psys_method as larnax;
+/// The older name of [`rhea`].
+pub use psys_model as riya;
+/// The older name of [`session_journal`].
+pub use psys_session_journal as record;
+/// The older name of [`clotho`].
+pub use psys_world as cradle;

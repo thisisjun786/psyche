@@ -2,8 +2,8 @@
 use super::*;
 use psys_cognition::mind::recall::MemoryView;
 use psys_outlets::outlets::Outlet;
-use psys_record::Session;
 use psys_runtime::drive::seat::FileSeat;
+use psys_session_journal::Session;
 use psys_types::*;
 
 const ROSES: &str = "The roses grow by the west gate.";

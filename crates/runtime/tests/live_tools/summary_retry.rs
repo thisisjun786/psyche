@@ -251,10 +251,14 @@ async fn kill_in_summary_backoff_resumes_only_the_remaining_delay() {
                 .status().unwrap();
             assert_eq!(status.code(), Some(87));
             let gate = Gate::new(Box::new(Policy { ask: false }));
-            let saved =
-                psys_record::Session::open(key(), RunId(1), &gate, FileStore::open(&path).unwrap())
-                    .await
-                    .unwrap();
+            let saved = psys_session_journal::Session::open(
+                key(),
+                RunId(1),
+                &gate,
+                FileStore::open(&path).unwrap(),
+            )
+            .await
+            .unwrap();
             let items = saved.items().unwrap().to_vec();
             let marker = items.last().unwrap();
             assert!(matches!(

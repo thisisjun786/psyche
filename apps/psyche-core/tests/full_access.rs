@@ -3,7 +3,7 @@
 //! provider's requests. Every reply is scripted.
 mod support;
 
-use psys_record::Sessions;
+use psys_session_journal::Sessions;
 use psys_types::{Entry, How, Item, Owner, SessionKey};
 use serde_json::{Value, json};
 use std::fs;

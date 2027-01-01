@@ -15,7 +15,7 @@ use psys_outlets::{
         Role, Wire,
     },
 };
-use psys_record::Sessions;
+use psys_session_journal::Sessions;
 use psys_types::{Cancel, SessionKey};
 use sha2::{Digest, Sha256};
 use std::{

@@ -9,7 +9,7 @@ use crate::{
 use psys_kit::provider_auth::{Request, SignIns};
 use psys_model::{ClientStep, Provider, Subscription, chatgpt::AuthError, keychain::Entry};
 use psys_outlets::BoxFuture;
-use psys_record::tools::Effect;
+use psys_session_journal::tools::Effect;
 use psys_types::{Cancel, ModelError};
 use std::{
     collections::BTreeMap,

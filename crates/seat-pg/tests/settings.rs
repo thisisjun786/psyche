@@ -2,8 +2,8 @@
 mod common;
 
 use common::{client, config, name};
+use psys_ledger_pg::PostgresSeat;
 use psys_outlets::commit::{Claimed, Commit, Step, StepKey, Unsure};
-use psys_seat_pg::PostgresSeat;
 use psys_types::{At, Owner};
 use tokio::sync::Mutex;
 use tokio::time::{Duration, timeout};

@@ -6,7 +6,7 @@ use psys_outlets::{
     wire::{affinity, front, wire},
 };
 use psys_permission::{Gate, Rules};
-use psys_record::{FileStore, Session};
+use psys_session_journal::{FileStore, Session};
 use psys_types::*;
 use std::{fs, path::PathBuf};
 

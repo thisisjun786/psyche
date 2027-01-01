@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::support::{Gateway, binary};
 use psys_cognition::moirai::Remember;
+use psys_ledger_pg::{Journal, PostgresSeat, local_config};
 use psys_outlets::{
     commit::Commit,
     past::{By, Past, What},
 };
-use psys_record::{Entries, Sessions, SummaryPage};
-use psys_seat_pg::{Journal, PostgresSeat, local_config};
+use psys_session_journal::{Entries, Sessions, SummaryPage};
 use psys_storage::recovery::Ledger;
 use psys_types::{Entry, Owner, SessionKey};
 use serde_json::{Value, json};
@@ -269,10 +269,14 @@ impl<'a> Core<'a> {
             .resume(&who)
             .unwrap();
         let gate = Gate::new(Box::new(Deny));
-        let mut session =
-            psys_record::Session::open(who, entries.items.last().unwrap().run, &gate, file)
-                .await
-                .unwrap();
+        let mut session = psys_session_journal::Session::open(
+            who,
+            entries.items.last().unwrap().run,
+            &gate,
+            file,
+        )
+        .await
+        .unwrap();
         session
             .record(Entry::Note(
                 "peer.card".into(),

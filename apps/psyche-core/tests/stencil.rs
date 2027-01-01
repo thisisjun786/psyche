@@ -16,7 +16,7 @@ use psys_outlets::{
         Judgment, JudgmentProvider, JudgmentQuestion, JudgmentResponse, JudgmentScope,
         JudgmentUsage, Primitive, ProviderError, SourceCheck,
     },
-    model::Model,
+    model::{Model, Piece},
     receipt::{LaneReceipt, Outcome},
 };
 use psys_types::{Affinity, Block, ConversationItem, Lane, Request as Prompt, Role, Usage};
@@ -737,6 +737,25 @@ async fn spotlight_can_have_an_address_of_its_own() {
     assert!(other.requests().is_empty());
 }
 
+fn prompt(model: &str, text: &str, max_output: u32) -> Prompt {
+    let lane = Lane("chat".into());
+    Prompt {
+        model: model.into(),
+        effort: String::new(),
+        thinking: None,
+        max_output,
+        affinity: Affinity::Lane(lane.clone()),
+        lane,
+        tools: vec![],
+        instructions: Default::default(),
+        messages: vec![ConversationItem {
+            role: Role::User,
+            blocks: vec![Block::Text(text.into())],
+        }],
+        shape: None,
+    }
+}
+
 #[tokio::test]
 async fn the_three_writing_models_answer_a_client_that_names_itself() {
     let server = server();
@@ -744,23 +763,7 @@ async fn the_three_writing_models_answer_a_client_that_names_itself() {
         .chat("same".into(), Arc::new(Still), |_| {})
         .unwrap();
     for model in CHAT_MODELS {
-        let lane = Lane("chat".into());
-        let prompt = Prompt {
-            model: model.into(),
-            effort: String::new(),
-            thinking: None,
-            max_output: 256,
-            affinity: Affinity::Lane(lane.clone()),
-            lane,
-            tools: vec![],
-            instructions: Default::default(),
-            messages: vec![ConversationItem {
-                role: Role::User,
-                blocks: vec![Block::Text("Hi.".into())],
-            }],
-            shape: None,
-        };
-        let wire = gateway.wire(&prompt).unwrap();
+        let wire = gateway.wire(&prompt(model, "Hi.", 256)).unwrap();
         let cancel = Cancel::default();
         let mut stream = gateway.send(&wire, &cancel).await.unwrap();
         let pieces = psys_model::collect(stream.as_mut(), &cancel, |_| Ok(()))
@@ -775,5 +778,79 @@ async fn the_three_writing_models_answer_a_client_that_names_itself() {
         assert_eq!(request.path, "/v1/chat/completions");
         assert!(request.headers["user-agent"].starts_with("psyche/"));
         assert_eq!(request.headers["authorization"], format!("Bearer {KEY}"));
+    }
+}
+
+/// Every part once against the real service. It prints what each send used and
+/// never the key.
+#[tokio::test]
+#[ignore = "sends six requests to Stencil Cloud with the key in STENCIL_API_KEY"]
+async fn the_real_pass_answers_with_every_part_and_reports_its_use() {
+    let real = Cloud::from_env().unwrap().expect("STENCIL_API_KEY");
+    let cancel = Cancel::default();
+    let book: Arc<Mutex<Vec<LaneReceipt>>> = Arc::default();
+    let sink = book.clone();
+    let receipts = Arc::new(move |receipt| sink.lock().unwrap().push(receipt));
+
+    // More questions than Jev takes at once go to Gemini Decision.
+    let usual = Usual::new();
+    let judge = real.judge(usual.clone()).unwrap();
+    let judge = judge.reporting("pass", Arc::new(Still), receipts.clone());
+    let ask = |id| match id % 2 {
+        0 => question(id, "Is seven a prime number?", Primitive::Noul),
+        _ => question(id, "Is eight a prime number?", Primitive::Noul),
+    };
+    for (count, expected) in [(2, JEV), (33, GEMINI_DECISION)] {
+        let asked: Vec<_> = (0..count).map(ask).collect();
+        let response = judge.send(&asked, &cancel).await;
+        assert_eq!(model(&response), Some(expected));
+        let answers = response.answers.unwrap();
+        assert_eq!(answers.len(), asked.len());
+        for (id, answer) in answers {
+            let Judgment::Noul { yes } = answer else {
+                panic!("{answer:?}")
+            };
+            assert_eq!(yes > 0.5, id % 2 == 0, "{expected} {id}: {yes}");
+        }
+    }
+    assert_eq!(usual.count(), 0, "the usual judge had to answer");
+
+    let spotlight = real.spotlight(Arc::new(Still), receipts).unwrap();
+    let lines = log(&[
+        "Compiling a",
+        "error[E0308]: mismatched types",
+        "Compiling b",
+    ]);
+    let scores = spotlight.score(&lines, &cancel).await.unwrap();
+    assert!(scores[1] > scores[0] && scores[1] > scores[2], "{scores:?}");
+    for receipt in book.lock().unwrap().iter() {
+        assert_eq!(receipt.outcome, Outcome::Completed);
+        assert!(receipt.input_tokens.is_some_and(|tokens| tokens > 0));
+        println!(
+            "{} input {:?} output {:?} cost {:?}",
+            receipt.requested_model, receipt.input_tokens, receipt.output_tokens, receipt.cost_usd
+        );
+    }
+
+    let chat = real.chat("smoke".into(), Arc::new(Still), |_| {}).unwrap();
+    for name in CHAT_MODELS {
+        let wire = chat.wire(&prompt(name, "Reply with the word ready.", 2048));
+        let wire = wire.unwrap();
+        let mut stream = chat.send(&wire, &cancel).await.unwrap();
+        let pieces = psys_model::collect(stream.as_mut(), &cancel, |_| Ok(()));
+        let pieces = pieces.await.unwrap();
+        let text = pieces.iter().filter_map(|piece| match piece {
+            Piece::Text(text) => Some(text.as_str()),
+            _ => None,
+        });
+        let text = text.collect::<String>();
+        assert!(text.to_lowercase().contains("ready"), "{name}: {text}");
+        let used = pieces.iter().rev().find_map(|piece| match piece {
+            Piece::Usage(usage) => Some(usage),
+            _ => None,
+        });
+        let used = used.expect(name);
+        assert!(used.output.is_some_and(|tokens| tokens > 0), "{name}");
+        println!("{name} input {:?} output {:?}", used.input, used.output);
     }
 }

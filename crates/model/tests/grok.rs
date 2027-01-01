@@ -2,7 +2,10 @@
 //! The official Grok client lane against a scripted client. Nothing here signs
 //! in, reads a credential or reaches a provider.
 #![cfg(unix)]
+#[allow(dead_code)]
+mod ahead;
 
+use ahead::{RESET, date};
 use psys_model::{Clock, Gateway, Provider, SignIn, Subscription, subscription_diagnostic};
 use psys_outlets::{
     Cancel,
@@ -37,7 +40,7 @@ struct Fixture {
 fn billing(used: f64, cap: u64) -> Value {
     json!({"config":{"creditUsagePercent":used, "onDemandCap":{"val":cap},
         "prepaidBalance":{"val":0},
-        "currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":"2100-01-01T00:00:00Z"}}})
+        "currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":format!("{}T00:00:00Z", date(*RESET))}}})
 }
 
 fn account(replies: Value) -> Value {
@@ -183,10 +186,9 @@ fn stopped(error: ModelError) -> (String, Option<At>) {
 async fn a_plain_answer_streams_and_the_conversation_stays_out_of_the_arguments() {
     let fixture = Fixture::one(json!([{"text":["Hel","lo"]}]));
     let mut request = request();
-    request.messages[0].blocks.push(Block::Image {
-        mime: "image/png".into(),
-        base64: "YQ==".into(),
-    });
+    request.messages[0]
+        .blocks
+        .push(Block::inline_image("image/png", "YQ=="));
     let pieces = ask(&fixture.open(&["first"]), &request).await.unwrap();
     assert_eq!(pieces[0], Piece::Text("Hel".into()));
     assert_eq!(pieces[1], Piece::Text("lo".into()));
@@ -534,7 +536,7 @@ async fn a_spent_account_hands_over_and_the_last_one_stops_with_its_reset() {
     let error = ask(&fixture.open(&accounts), &request()).await.unwrap_err();
     let (text, resumes) = stopped(error);
     assert!(text.contains("reached its limit"));
-    assert_eq!(resumes, Some(At(4_102_444_800_000)));
+    assert_eq!(resumes, Some(At(*RESET * 1000)));
     assert_eq!(fixture.asked(), ["first", "second", "second"]);
     ask(&gateway, &request()).await.unwrap_err();
     assert_eq!(fixture.asked().len(), 3);

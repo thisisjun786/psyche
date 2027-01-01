@@ -40,6 +40,7 @@ fn words(id: u64) -> Entry {
         id: MessageId(id),
         delivery: Delivery::Immediate,
         text: "Where are the roses?".into(),
+        files: vec![],
     })
 }
 
@@ -117,6 +118,51 @@ async fn notes_from_a_legacy_child_journal_were_not_told_to_the_person() {
         .await
         .unwrap();
     assert!(talks.told().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn only_an_answer_that_ended_its_turn_was_given() {
+    let answer = |text: &str, stop| Entry::Answer {
+        request: 1,
+        attempt: 1,
+        answer: Answer {
+            blocks: vec![Block::Text(text.into())],
+            end: Some(stop),
+            native_stop: None,
+        },
+    };
+    let text = "I'll remind you in 20 minutes.";
+    for (stop, why, given) in [
+        (Stop::Done, Some("Answer"), true),
+        (Stop::CutOff, Some("Answer"), false),
+        (Stop::CutOff, Some("ModelFailed"), false),
+        (Stop::Done, Some("Stopped"), false),
+        (Stop::Done, None, false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Sessions::at(dir.path());
+        let key = index::key("garden");
+        let (mut s, _) = open(&db, key.clone(), 1).await;
+        let earlier = vec![
+            words(1),
+            answer("In the garden.", Stop::Done),
+            end("Answer"),
+        ];
+        s.record_batch(earlier).await.unwrap();
+        drop(s);
+        let (mut s, _) = open(&db, key.clone(), 2).await;
+        let mut batch = vec![words(2), answer(text, stop.clone())];
+        batch.extend(why.map(end));
+        s.record_batch(batch).await.unwrap();
+        let talk = crate::pieria::host::Talk {
+            db,
+            exclusions: psys_kit::exclusions::Exclusions::open(dir.path(), &key.owner, &[])
+                .unwrap(),
+            key,
+        };
+        let said = talk.exchange().unwrap().map(|said| said.answer);
+        assert_eq!(said, given.then(|| text.into()), "{stop:?} {why:?}");
+    }
 }
 
 #[tokio::test]

@@ -54,14 +54,20 @@ pub(crate) struct Behaving {
 }
 
 impl Behaving {
-    /// Everything that waits for the end of a turn. No turn waits for it.
-    pub async fn after_turn(&self, cancel: &Cancel) -> Result<(), String> {
+    /// Book what the last answer promised. Doing it again books nothing new.
+    pub async fn keep_word(&self) -> Result<(), String> {
         if let Some(room) = &self.engine.room
             && let Some(said) = self.talk.exchange()?
         {
             let answer = (said.answer.as_str(), said.at);
             room.keep_word(answer, &said.asked, &said.sources).await?;
         }
+        Ok(())
+    }
+
+    /// Everything that waits for the end of a turn. No turn waits for it.
+    pub async fn after_turn(&self, cancel: &Cancel) -> Result<(), String> {
+        self.keep_word().await?;
         self.engine.after_turn(cancel).await?;
         if let (Some(habits), Some(mind)) = (&self.engine.habits, &self.mind) {
             use psys_model::Clock as _;

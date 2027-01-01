@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::{
     FileStore, Store, StoreError,
-    file::{DirectoryLock, snapshot, sync_parent, unsure},
+    file::{DirectoryLock, first_line, snapshot, sync_parent, unsure},
     validate,
 };
 use psys_types::*;
+mod overview;
 mod shown;
 mod whole;
+pub use overview::Overview;
 use sha2::{Digest, Sha256};
 pub use shown::Shown;
 use std::{
@@ -145,24 +147,6 @@ impl Sessions {
             Err(fs::TryLockError::Error(error)) => Err(error),
         }
     }
-    pub(super) fn keys(&self, owner: &Owner) -> Result<Vec<SessionKey>, StoreError> {
-        let dir = match fs::read_dir(self.root.join(owner_id(owner))) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
-            other => other.map_err(unsure)?,
-        };
-        let mut keys = Vec::new();
-        for file in dir {
-            let path = file.map_err(unsure)?.path();
-            if let Some(name) = decode(&path) {
-                keys.push(SessionKey {
-                    owner: owner.clone(),
-                    name,
-                });
-            }
-        }
-        keys.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(keys)
-    }
     pub(super) fn journal(&self, key: &SessionKey) -> Result<crate::Validated, StoreError> {
         let lines = snapshot(&self.path(key), key)?;
         let mut journal = validate(key, &lines)?;
@@ -292,39 +276,6 @@ impl Sessions {
             && run.any(|i| matches!(i.event, Entry::Words(_))))
     }
 
-    pub fn list(&self, owner: &Owner) -> Result<Vec<SessionInfo>, StoreError> {
-        let mut result = Vec::new();
-        for key in self.keys(owner)? {
-            let title = match fs::read_to_string(self.path(&key).with_extension("title")) {
-                Ok(value) => Ok(Some(value)),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-                Err(e) => Err(e),
-            };
-            let snapshot = self.items(&key);
-            let damaged = snapshot.is_err() || title.is_err();
-            let items = snapshot.unwrap_or_default();
-            let last = items.last();
-            let ended = last.and_then(|last| {
-                items
-                    .iter()
-                    .rev()
-                    .filter(|i| i.run == last.run)
-                    .find_map(|i| match &i.event {
-                        Entry::Ended { why, .. } => Some(why.clone()),
-                        _ => None,
-                    })
-            });
-            result.push(SessionInfo {
-                key,
-                title: title.unwrap_or_default(),
-                started: items.first().map(|i| i.at),
-                last: last.map(|i| i.at),
-                ended,
-                damaged,
-            });
-        }
-        Ok(result)
-    }
     pub fn set_title(&self, key: &SessionKey, title: &str) -> io::Result<()> {
         let _guard = self.writing()?;
         let path = self.path(key);
@@ -344,10 +295,26 @@ impl Sessions {
         fs::rename(&guard.0, path.with_extension("title"))?;
         sync_parent(&path)
     }
-    /// The folder this session opened with. Reads only its own journal.
+    /// The folder this session opened with. This reads only the first batch, so
+    /// it does not notice damage behind it.
     pub fn folder(&self, key: &SessionKey) -> Result<Option<String>, StoreError> {
-        Ok(match self.items(key)?.into_iter().next().map(|i| i.event) {
-            Some(Entry::Opened(opening)) => Some(opening.grant.folder),
+        let Some(line) = first_line(&self.path(key), key)? else {
+            return Ok(None);
+        };
+        let bad = StoreError::Damaged { seq: 1 };
+        let line: serde_json::Value = serde_json::from_str(&line.0).map_err(|_| bad.clone())?;
+        let Some(item) = line.get("item") else {
+            return Ok(None);
+        };
+        let item = crate::codec::decode(item).map_err(|error| match error {
+            StoreError::Damaged { .. } => bad.clone(),
+            other => other,
+        })?;
+        if !crate::entries::State::default().check(key, &item, &[], &[], false) {
+            return Err(bad);
+        }
+        Ok(match item.event {
+            Entry::Opened(opening) => Some(opening.grant.folder),
             _ => None,
         })
     }
@@ -386,8 +353,13 @@ impl Sessions {
                     fallen.contains(&source)
                 };
                 match &mut item.event {
-                    Entry::Words(Message { text, .. })
-                    | Entry::ChildSettled(ChildSettled { result: text, .. }) => {
+                    Entry::Words(Message { text, files, .. }) => {
+                        if lost(0) {
+                            *text = crate::WITHDRAWN.into();
+                            files.clear();
+                        }
+                    }
+                    Entry::ChildSettled(ChildSettled { result: text, .. }) => {
                         if lost(0) {
                             *text = crate::WITHDRAWN.into();
                         }

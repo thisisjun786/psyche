@@ -328,3 +328,34 @@ pub fn stencil(
         _ => refuse(404, "not_found"),
     }
 }
+
+/// An OpenGateway answer for its Korean embedding model. It refuses what the
+/// service refuses and a request that does not name its client. `vector` gets
+/// each text with its prefix.
+pub fn opengateway(request: &Request, vector: impl Fn(&str) -> [f32; 2]) -> Reply {
+    let refused = |status, why: &str| {
+        let body = json!({"error":{"message":why,"type":"invalid_request_error"}});
+        Reply::Status(status, body.to_string())
+    };
+    let named = request.headers.get("user-agent");
+    if !named.is_some_and(|client| client.starts_with("psyche/")) {
+        return refused(403, "blocked");
+    }
+    let Some(dims @ (2048 | 4096)) = request.body["dimensions"].as_u64() else {
+        return refused(400, "dimensions must be 2048 or 4096");
+    };
+    let rows = texts(&request.body["input"]).into_iter().enumerate();
+    let mut rows: Vec<_> = rows
+        .map(|(index, text)| {
+            let mut row = vec![0.0; dims as usize];
+            row[..2].copy_from_slice(&vector(text));
+            json!({"object":"embedding","index":index,"embedding":row})
+        })
+        .collect();
+    // The index counts, not the order.
+    rows.reverse();
+    ok(&json!({
+        "object":"list","model":request.body["model"],"data":rows,
+        "usage":{"prompt_tokens":3,"total_tokens":3},
+    }))
+}

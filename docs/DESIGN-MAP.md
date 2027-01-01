@@ -3,21 +3,21 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 71 items — 대담 필요 0 · 겉핥기 0 · 구현 중 18 · 구현 전 4 · 검증됨 49
+- **Totals:** 73 items — 대담 필요 0 · 겉핥기 0 · 구현 중 19 · 구현 전 3 · 검증됨 51
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 0 | 8 | 2 | 20 | 30 |
-| P1 | 0 | 8 | 1 | 29 | 38 |
+| P0 | 0 | 7 | 2 | 21 | 30 |
+| P1 | 0 | 10 | 0 | 30 | 40 |
 | P2 | 0 | 2 | 1 | 0 | 3 |
 
 ## Status by Milestone
 
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
-| 0.0.1 · First release | 49 / 68 | 19 | 프시케가 단독으로 실행되는 첫 버전 |
+| 0.0.1 · First release | 51 / 70 | 19 | 프시케가 단독으로 실행되는 첫 버전 |
 | 0.1.0 · Next | 0 / 0 | 0 | 0.0.1 다음에 나오는 버전 |
 | Later | 0 / 3 | 3 | 하고 싶지만 아직 버전을 정하지 않은 일 |
 | Rolling | 0 / 0 | 0 | 끝나는 시점 없이 계속하는 유지 관리 |
@@ -72,8 +72,9 @@
 | `icarus/judgment-budget-slot` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 배경 작업에 밀리지 않는 판정 전용 자리 | 아트로포스가 긴 기억 정리를 하는 동안에도 회상 근거 검사는 기다리지 않고 바로 실행된다. |
 | `icarus/kv-context-injection` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | KV 캐시를 지키는 배경 주입과 압축 모델 선택 | 며칠 만에 긴 대화로 돌아왔다. 중요한 사실은 압축 뒤에도 남고, 새로 생긴 일만 대화 끝에 짧게 덧붙는다. |
 | `icarus/progress-completion-loop` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 이카루스 진행 판단과 완료 근거 유지 | 테스트를 고치며 여러 번 실패하는 것은 정상이다. 같은 자리에서 맴돌 때만 방향을 바꾸라고 알리고, 요구사항마다 확인한 근거를 끝까지 남긴다. |
-| `icarus/native-code-mode-and-mcp` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 이카루스 네이티브 코드모드와 공용 외부 MCP 도구 연결 | LINA나 프시케 코어에 외부 MCP와 수십 개 도구가 붙어도 모든 AI가 짧은 코드 한 번으로 여러 도구를 묶어 안전하게 실행한다. |
+| `icarus/native-code-mode-and-mcp` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 이카루스 네이티브 코드모드와 공용 외부 MCP 도구 연결 | LINA나 프시케 코어에 외부 MCP와 수십 개 도구가 붙어도 모든 AI가 짧은 코드 한 번으로 여러 도구를 묶어 안전하게 실행한다. |
 | `icarus/worker-placement-and-transport` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 워커 배치·격리·부하 조절과 작업 자료 옮기기 | 그래픽카드가 필요한 일은 그 카드가 있는 서버로 간다. 서버가 바쁘면 다른 곳으로 넘기고, 코드와 큰 파일이 함께 옮겨져 멈춘 곳부터 이어진다. |
+| `icarus/conversation-media-attachments` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 대화에 사진·PDF·녹음 파일 첨부 | 보고서 PDF를 붙여 질문하고 며칠 뒤 다른 모델로 이어 간다. 새 모델이 못 읽는 파일은 이름만 남고 대화는 멈추지 않는다. |
 
 ### 라케시스 (Lachesis (Moirai · Behavior)) — `module`
 
@@ -85,7 +86,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `pieria/role-prompt-assembly` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 턴별 컨텍스트 조립 · 근거 선별과 전달 확인 | 긴 대화에서도 방금 고친 수치와 오늘 약속한 보고를 먼저 챙긴다. 이번 답에 담지 못한 기억은 다음 질문에 필요하면 다시 고를 수 있다. |
 | `pieria/harness-instruction-layers` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 하네스 지시 5계층 · 라르낙스 절차와 작업 키트로 KV 캐시 접두부 고정 | 상담 봇에는 개발 지시가 없다. 개발 도우미가 계획 모드로 바꾸고 새 작업 절차를 읽어도 모델에 보내는 고정 지시와 도구 목록은 한 바이트도 바뀌지 않는다. |
-| `pieria/online-action-selection` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 직접 답변 · 범위를 좁힌 판정 · 3단계 먼저 말 걸기 | 여러 에이전트가 동시에 안부를 건네려 해도 약속한 보고는 제때 도착한다. 새 기회를 찾으면 원본을 건드리지 않고 확인한 근거와 임시 초안을 보여 준다. |
+| `pieria/online-action-selection` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 직접 답변 · 범위를 좁힌 판정 · 3단계 먼저 말 걸기 | 여러 에이전트가 동시에 안부를 건네려 해도 약속한 보고는 제때 도착한다. 새 기회를 찾으면 원본을 건드리지 않고 확인한 근거와 임시 초안을 보여 준다. |
 | `pieria/behavior-adaptation` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 정정 학습 · 적용 범위와 담당 인격·실행 워커 분리 | 정산표 양식을 한 번 고치면 그 표만 바뀐다. 다른 정산에서도 같은 수정이 반복되면 승인을 받아 다음 정산에 적용한다. 워커에게는 사적인 대화를 넘기지 않는다. |
 | `pieria/public-persona-benchmark` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공개 대화·페르소나·먼저 말 걸기 벤치로 라케시스 평가 | 사용자가 몇 턴 전에 에이전트를 바로잡았다. 라케시스를 켜면 페르소나를 유지하고 정정을 따르며, 도움이 될 때만 먼저 말한다. |
 | `pieria/irreplaceable-role` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 라케시스만의 대체 불가능한 역할 재정의 | 같은 정정을 몇 번 받으면 승인된 습관으로 익히고, 약속이나 마감이 있을 때만 먼저 말을 건다. 확신이 없으면 조용히 있는다. |
@@ -161,7 +162,8 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | `riya/multimodal-auxiliary-lanes` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | embed·rerank·decision·image 통합 레인 | 제품이 하나의 RIYA 로그인과 예산으로 회상을 임베딩·재정렬하고, 판정 모델에 묻고, 마스크를 씌운 이미지를 편집한다. |
 | `riya/product-neutral-ui-adapter` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 역할을 정하지 않는 공급자·모델 어댑터 | 한 제품은 모델 설정을 숨기고 모델을 고정한다. 다른 제품은 모두 보여 준다. 둘 다 같은 RIYA 어댑터를 수정 없이 쓴다. |
 | `riya/remote-worker-model-proxy` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 원격 워커를 위한 사설망 모델 중계 | 빌드 서버에는 로그인도 키도 없다. 그래도 그 서버의 에이전트는 사설망으로 허브에 물어 내 구독과 API 키로 답을 받고, 사용량은 허브 한 곳에 모인다. |
-| `riya/omp-pass-stencil-accessory` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | OMP Pass(Stencil Cloud) 선택 연동 · 장애 시 기본 경로로 계속 | 긴 빌드 기록에서 핵심 줄만 골라 읽던 중 Stencil 한도가 끝난다. 작업은 멈추지 않고 원래 방식으로 이어지고, 접힌 원문도 다시 볼 수 있다. |
+| `riya/omp-pass-stencil-accessory` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | OMP Pass(Stencil Cloud) 선택 연동 · 장애 시 기본 경로로 계속 | 긴 빌드 기록에서 핵심 줄만 골라 읽던 중 Stencil 한도가 끝난다. 작업은 멈추지 않고 원래 방식으로 이어지고, 접힌 원문도 다시 볼 수 있다. |
+| `riya/opengateway-korean-embedding` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | OpenGateway 한국어 임베딩 선택 연동 · 장애 시 로컬·키워드로 계속 | 키를 넣은 사용자가 한국어로 옛 대화를 묻는다. 뜻으로 찾던 중 서비스가 끊겨도 키워드로 계속 찾고, 돌아오면 빠진 벡터만 채운다. |
 
 ### 횡단 개념 · 원칙 (Platform Pillars) — `pillar`
 

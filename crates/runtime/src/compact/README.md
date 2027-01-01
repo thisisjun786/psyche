@@ -69,6 +69,15 @@ It gets the journal, the cut and a character limit, and names a source for
 each note. Notes without a source, with withdrawn text or over the limit are
 left out. The rest falls with its source like any other note.
 
+`Parts::relevance` fills the room that these leave. While the summary is
+written, the host's scorer judges what the person and the model wrote before the
+cut, at most the newest 256 KiB. A passage counts `0.82 * score + 0.18 * recency`,
+and a long one slightly less. The best stay word for word in at most 8,000
+characters, each with its own line and everything its turn had
+read as sources. A withdrawal that arrives in between is checked again before
+the cut. The cut waits at most five seconds from the start of the summary call,
+and without scores it is the usual one.
+
 ## Comparing arrangements
 
 `compare::record` reads one finished journal and returns the cache read, cache

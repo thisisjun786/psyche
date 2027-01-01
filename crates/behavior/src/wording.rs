@@ -50,18 +50,23 @@ pub(crate) fn related(a: &str, b: &str) -> bool {
 /// the same conversation it repeats the other one unless both were asked for.
 pub(crate) fn restates(a: &str, b: &str, together: bool) -> bool {
     let matter = |text: &str| -> BTreeSet<String> {
-        let words = text.to_lowercase();
-        let words = words.split(|c: char| !c.is_alphanumeric());
-        let words = words.filter(|w| !w.is_empty() && !w.contains(char::is_numeric));
-        words
-            .filter(|w| !SMALL.contains(w))
-            .map(str::to_owned)
+        let low = text.to_lowercase();
+        let words = low.split(|c: char| !c.is_alphanumeric() && c != ':');
+        let words: Vec<&str> = words
+            .map(|w| w.trim_matches(':'))
+            .filter(|w| !w.is_empty())
+            .collect();
+        (0..words.len())
+            .filter(|at| !SMALL.contains(&words[*at]) && !when(&words, *at))
+            .map(|at| words[at].to_owned())
             .collect()
     };
+    let digits = |text: &str| -> String { text.chars().filter(char::is_ascii_digit).collect() };
     // Korean joins particles to a word, as in "회의" and "회의를".
     let alike = |a: &String, b: &String| {
         a == b
-            || (!a.is_ascii() && !b.is_ascii() && a.chars().count().min(b.chars().count()) > 1)
+            || (!(a.is_ascii() && b.is_ascii()) && a.chars().count().min(b.chars().count()) > 1)
+                && digits(a) == digits(b)
                 && (a.starts_with(b.as_str()) || b.starts_with(a.as_str()))
     };
     let within = |a: &BTreeSet<String>, b: &BTreeSet<String>| {
@@ -97,6 +102,59 @@ pub(crate) fn restates(a: &str, b: &str, together: bool) -> bool {
     } else {
         same(&own, &other)
     }
+}
+
+/// Whether this word only says when. "3pm", "20 minutes" and "on Friday" do,
+/// but "AA123" and "order 123" name the matter.
+fn when(words: &[&str], at: usize) -> bool {
+    const UNITS: [&str; 16] = [
+        "am", "pm", "minute", "minutes", "min", "mins", "hour", "hours", "hr", "hrs", "day",
+        "days", "week", "weeks", "시", "분",
+    ];
+    const WEEK: [&str; 7] = [
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+    ];
+    let word = words[at];
+    let before = at.checked_sub(1).map_or("", |at| words[at]);
+    let after = words.get(at + 1).copied().unwrap_or_default();
+    let dotted =
+        |at: usize| matches!(words.get(at), Some(&("a" | "p"))) && words.get(at + 1) == Some(&"m");
+    if WEEK.contains(&word) {
+        return ["on", "this"].contains(&before) || after == "at";
+    }
+    if word == "p" {
+        return dotted(at);
+    }
+    let rest = word.trim_start_matches(|c: char| c.is_ascii_digit());
+    if rest.len() == word.len() {
+        return false;
+    }
+    if rest.is_empty() {
+        let short = word.parse::<u8>().is_ok_and(|n| n <= 24);
+        return UNITS.contains(&after)
+            || after.starts_with("시간")
+            || dotted(at + 1)
+            || after == "o"
+            || (short && ["at", "by", "around"].contains(&before))
+            || ["utc", "gmt"].contains(&before);
+    }
+    UNITS.contains(&rest)
+        || ["p", "a"].contains(&rest) && after == "m"
+        || rest.starts_with(':')
+        || ["시", "분", "일", "주일"].iter().any(|unit| {
+            rest.strip_prefix(unit).is_some_and(|end| {
+                [
+                    "", "에", "간", "반", "쯤", "뒤", "뒤에", "후", "후에", "까지",
+                ]
+                .contains(&end)
+            })
+        })
 }
 
 /// Words of a promise that are not about its matter.
@@ -167,6 +225,12 @@ const SMALL: &[&str] = &[
     "minutes",
     "hour",
     "hours",
+    "days",
+    "weeks",
+    "min",
+    "mins",
+    "half",
+    "noon",
     "o",
     "clock",
     "오늘",

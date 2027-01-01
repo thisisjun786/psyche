@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The model. Making the bytes and sending them are apart, so that the bytes can be tested without a model.
-use crate::{At, BoxFuture, Cancel};
+use crate::{At, BoxFuture, Cancel, media::Reads};
 pub use psys_types::{
     Affinity, Answer, Block, ConversationItem as Message, Format, HttpFailure, Instructions,
     ModelError, Piece, Receipt, Request, Reset, Role, Shortened, Stop, Tool, Usage, Wire,
@@ -23,6 +23,11 @@ pub trait Model: Send + Sync {
     fn wire_after(&self, request: &Request, _prior: Option<&Receipt>) -> Result<Wire, ModelError> {
         self.wire(request)
     }
+    /// What files this model takes here besides text. A file it does not take
+    /// is refused before it is recorded. A wrapper passes this call through.
+    fn reads(&self, _model: &str) -> Reads {
+        Reads::NOTHING
+    }
     /// Explain an error of this model from its own list of fixed texts. Other
     /// errors can carry provider text and must stay unexplained. A wrapper
     /// passes this call through.
@@ -42,6 +47,9 @@ impl<M: Model + ?Sized> Model for std::sync::Arc<M> {
     }
     fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
         (**self).wire_after(request, prior)
+    }
+    fn reads(&self, model: &str) -> Reads {
+        (**self).reads(model)
     }
     fn diagnostic(&self, error: &ModelError) -> Option<Diagnostic> {
         (**self).diagnostic(error)

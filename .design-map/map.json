@@ -842,7 +842,7 @@
         "제품의 루틴 뜻·메신저 종류·승인 화면을 공용 부품에 넣는 구현",
         "승인 답이 늦거나 연결이 끊겼을 때 허락한 것으로 처리하거나, 평소 코딩에 새 승인을 더하는 구현"
       ],
-      "current_gap": "시계·채널 계약·전달 장부·승인 전달은 crates/backend에 있고 두 번째 제품에서 완료 기준 8개를 시험했다. 텔레그램은 알림만 계약을 쓴다. 허브와 실제 원격 워커 연결이 남았다(#574).",
+      "current_gap": "시계·채널·전달 장부·승인은 crates/backend에, PostgreSQL 저장은 crates/seat-pg에 있고 완료 기준 8개를 시험했다. 텔레그램은 알림만 계약을 쓴다. 허브와 실제 원격 워커 연결이 남았다(#574).",
       "evidence": [],
       "decision_lines": [
         {
@@ -1934,7 +1934,7 @@
         "0005",
         "0010"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "LINA나 프시케 코어에 외부 MCP와 수십 개 도구가 붙어도 모든 AI가 짧은 코드 한 번으로 여러 도구를 묶어 안전하게 실행한다.",
       "must_keep": [
@@ -1948,7 +1948,7 @@
         "외부 MCP 도구 수십 개 스키마를 매 턴 고정 접두부에 통째로 쏟아부어 토큰을 낭비하는 구현",
         "특정 모델 전용 기능에 의존하거나 Psyche Core에만 묶어 다른 코어가 못 쓰는 구현"
       ],
-      "current_gap": "외부 MCP 공용 연결과 find_tools, QuickJS 격리 워커 기반 네이티브 run_code가 동작한다. run_code 안에서도 외부 MCP를 코어 허가를 거쳐 부르고, 구조화 결과·동시 호출·세션 한정 보관함을 쓴다. 완료 증거 정리와 실제 외부 서버 실사용 확인이 남았다.",
+      "current_gap": "실제 외부 MCP 서버로는 확인하지 않았다. 실제 모델의 run_code 시범은 #573 이전 안내문으로 했고, 고친 안내문으로는 다시 하지 않았다.",
       "evidence": [],
       "decision_lines": [],
       "target_repo": "thisisjun786/psyche",
@@ -1966,7 +1966,12 @@
         "격리 워커 run_code가 여러 도구 호출을 묶어 실행하며 권한·중단·시간제한·네트워크 차단을 지킨다 (test)",
         "두 번째 코어(second-core)가 Psyche Core 없이 공용 규약만으로 코드모드와 MCP를 켤 수 있다 (test)"
       ],
-      "issues": []
+      "issues": [],
+      "proof": {
+        "commit": "89728c68cb315579c5038090e33ed67871e0f7db",
+        "checked_at": "2027-01-01",
+        "evidence": "mcp, external, script, code_mode, external_programs and independent: 45 tests passed on Linux. The second core also passed without Psyche Core on disk. Local fixture MCP servers, scripted models."
+      }
     },
     {
       "id": "icarus/worker-placement-and-transport",
@@ -2040,6 +2045,79 @@
         "외부 저장소의 최신 커밋과 일치하는 CI 결과만 근거로 병합하고, 옛 커밋의 성공은 쓰지 않는다 (test)"
       ],
       "issues": []
+    },
+    {
+      "id": "icarus/conversation-media-attachments",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "first-release",
+      "engine": "icarus",
+      "title": "대화에 사진·PDF·녹음 파일 첨부",
+      "en_title": "Conversation media attachments",
+      "refs": [],
+      "adrs": [
+        "0001",
+        "0005",
+        "0008",
+        "0010"
+      ],
+      "status": "in_progress",
+      "dialogue": "aligned",
+      "scene": "보고서 PDF를 붙여 질문하고 며칠 뒤 다른 모델로 이어 간다. 새 모델이 못 읽는 파일은 이름만 남고 대화는 멈추지 않는다.",
+      "must_keep": [
+        "기록에는 해시·크기·형식·이름만 남기고 원본은 소유자 폴더에 한 번만 둔다",
+        "철회하면 글과 첨부를 모든 갈래에서 함께 지우고, 아무도 쓰지 않는 원본도 지운다",
+        "보내기 직전에만 원본을 채워 다시 시작한 뒤에도 보낸 바이트가 같다",
+        "공급자 문서나 시험으로 확인한 경로와 형식만 지원으로 표시한다"
+      ],
+      "not_enough": [
+        "새 첨부를 기록한 뒤에야 모델이 못 읽는다고 알려 이후 대화가 계속 실패하는 구성",
+        "원본을 글자로 바꿔 기록 파일에 그대로 넣는 구성",
+        "철회한 파일이 백업 복원이나 갈래에서 되살아나는 구성",
+        "못 읽는 과거 첨부 때문에 모델을 바꾼 대화가 멈추는 구성"
+      ],
+      "current_gap": "실제 공급자로는 시험하지 않았다. read 도구의 파일 반환, 텔레그램 수신, look_back 다시 붙이기, 영상 판정은 다음 PR에서 한다.",
+      "evidence": [
+        "review-conversation-media-routes"
+      ],
+      "decision_lines": [
+        {
+          "name": "원본 위치",
+          "line": "원본은 소유자의 대화 기록 옆 files 폴더에 해시 이름으로 둔다. 통로는 outlets, 구현은 record가 맡는다."
+        },
+        {
+          "name": "못 읽는 파일",
+          "line": "새 첨부는 기록 전에 이유와 읽을 수 있는 모델을 알리고 거절한다. 과거 첨부는 짧은 고정 문구로 바꾼다."
+        },
+        {
+          "name": "분량",
+          "line": "한 요청의 첨부는 45 MiB까지다. 넘으면 가장 새로운 파일부터 싣고 나머지는 문구로 남긴다."
+        },
+        {
+          "name": "영상",
+          "line": "대화에는 영상을 싣지 않는다. 영상은 전용 판정 레인에서 다룬다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/types/",
+        "crates/outlets/",
+        "crates/record/",
+        "crates/runtime/src/live/",
+        "crates/model/",
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "다시 시작한 뒤에도 같은 첨부가 든 요청의 바이트가 같다 (test)",
+        "철회하면 갈라진 대화에서도 첨부가 사라지고 마지막 참조가 없어지면 원본이 지워진다 (test)",
+        "백업 뒤 철회한 파일은 복원해도 돌아오지 않는다 (test)",
+        "파일을 못 읽는 모델로 바꿔도 대화가 이어지고, 새 첨부는 기록 전에 거절된다 (test)",
+        "read 도구와 텔레그램으로 받은 파일도 같은 규칙으로 보관하고 보낸다 (test)"
+      ],
+      "issues": [
+        634
+      ]
     },
     {
       "id": "pieria/role-prompt-assembly",
@@ -2246,7 +2324,7 @@
         "0003",
         "0005"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "여러 에이전트가 동시에 안부를 건네려 해도 약속한 보고는 제때 도착한다. 새 기회를 찾으면 원본을 건드리지 않고 확인한 근거와 임시 초안을 보여 준다.",
       "must_keep": [
@@ -2331,7 +2409,12 @@
       ],
       "issues": [
         324
-      ]
+      ],
+      "proof": {
+        "commit": "89728c68cb315579c5038090e33ed67871e0f7db",
+        "checked_at": "2027-01-01",
+        "evidence": "direct, contacts, online_action, initiative and advice: 47 tests passed on Linux, one live-model test skipped. Scripted judges only. Group turns are tested in the engine, not in a live room."
+      }
     },
     {
       "id": "pieria/behavior-adaptation",
@@ -4664,7 +4747,7 @@
         "0008",
         "0010"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "긴 빌드 기록에서 핵심 줄만 골라 읽던 중 Stencil 한도가 끝난다. 작업은 멈추지 않고 원래 방식으로 이어지고, 접힌 원문도 다시 볼 수 있다.",
       "must_keep": [
@@ -4680,7 +4763,7 @@
         "기본 판정기 대신 일반 글쓰기 모델로 폴백하거나 로컬 재정렬기를 없애는 구현",
         "원문 없이 발췌만 남기거나 사용자의 취소까지 장애로 보고 다시 호출하는 구현"
       ],
-      "current_gap": "판정·기억 재정렬·웹 검색·`web_fetch` 발췌를 코어에 이었고, 장애 폴백을 모의 서버로 확인했다. 접은 웹 원문은 주소로 다시 읽는다. `look_back` 원문 보존과 압축 발췌, 도구 출력 접기 배선, 대화 LLM 배선, 실제 API 시험과 짝비교는 남았다.",
+      "current_gap": "판정·재정렬·웹 검색·발췌·도구 출력 접기(`look_back` 원문 보존)·압축 발췌·경로 순위를 코어에 이었다. 모의 서버 시험과 실제 API 조정, 소규모 짝비교를 마쳤다. 대화 LLM 배선과 큰 짝비교는 남았다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -4700,6 +4783,10 @@
           "line": "`whiskers-1.0.0`으로 긴 도구 출력을 핵심 줄로 접고, 압축 때 원문 그대로 발췌하며, 기억 후보를 2차로 재정렬한다. 로컬 재정렬기는 유지한다."
         },
         {
+          "name": "② 파일 발췌(`read`의 `about`)",
+          "line": "`about`을 준 `read`만 256 KiB까지 읽어 핵심 줄을 보인다. 안 주면 원문 그대로다. 점수가 없으면 평소 쪽을 보이며, 편집할 파일에는 쓰지 않는다."
+        },
+        {
           "name": "③ 웹 검색",
           "line": "Parallel Web Search `/v1/search`를 먼저 쓰고 실패하면 기존 DuckDuckGo 검색으로 자동 폴백한다."
         },
@@ -4716,6 +4803,8 @@
       "live_paths": [
         "crates/outlets/",
         "crates/model/",
+        "crates/record/",
+        "crates/runtime/",
         "crates/tools/",
         "crates/kit/",
         "crates/mock-gateway/",
@@ -4733,6 +4822,76 @@
       ],
       "issues": [
         599
+      ]
+    },
+    {
+      "id": "riya/opengateway-korean-embedding",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "first-release",
+      "engine": "riya",
+      "title": "OpenGateway 한국어 임베딩 선택 연동 · 장애 시 로컬·키워드로 계속",
+      "en_title": "Optional OpenGateway Korean embeddings with a fail-open fallback",
+      "refs": [],
+      "adrs": [
+        "0001",
+        "0005",
+        "0008",
+        "0010"
+      ],
+      "status": "in_progress",
+      "dialogue": "aligned",
+      "scene": "키를 넣은 사용자가 한국어로 옛 대화를 묻는다. 뜻으로 찾던 중 서비스가 끊겨도 키워드로 계속 찾고, 돌아오면 빠진 벡터만 채운다.",
+      "must_keep": [
+        "키가 없으면 아무것도 보내지 않고 로컬 all-MiniLM-L6-v2를 그대로 쓴다",
+        "세션을 열 때 원격과 로컬 중 하나를 고르고, 한 저장소에 모델이나 차원이 다른 벡터를 섞지 않는다",
+        "실행 중 장애는 키워드 회상으로 잇고 쿨다운 뒤 빠진 벡터를 채운다(Fail-open)",
+        "키는 로그·결과·오류에 드러내지 않고, 남이 읽을 수 있는 키 파일은 거부한다"
+      ],
+      "not_enough": [
+        "장애 때 로컬 384차원 벡터를 원격 벡터 저장소에 몰래 넣는 구현",
+        "짧은 장애마다 색인을 로컬로 다시 만들었다가 원격으로 또 만드는 구현",
+        "새 크레이트·계층 간선을 만들거나 엔진이 OpenGateway를 직접 아는 구현"
+      ],
+      "current_gap": "연결·선택·폴백·소유자별 차원을 구현하고 모의 서버와 PostgreSQL 18로 시험했다. 한국어 회상 품질의 짝비교와 이 연결 코드의 실제 API 확인은 남았다.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "연결 자리",
+          "line": "어댑터는 `crates/model/src/lanes/opengateway.rs`, 선택과 키는 `apps/psyche-core/src/opengateway.rs`에 둔다. 엔진은 `Embed` 포트만 안다."
+        },
+        {
+          "name": "차원",
+          "line": "서비스는 2048·4096만 받는다. 저장 공간이 절반이고 halfvec 색인 상한 4,000 안에 드는 2048을 기본으로 한다."
+        },
+        {
+          "name": "소유자별 차원",
+          "line": "PostgreSQL 회상 색인은 DB가 아니라 소유자마다 모델과 차원을 묶는다. 다른 차원의 쓰기는 거부하고 모델을 바꾸면 그 소유자만 다시 만든다."
+        },
+        {
+          "name": "장애 때 색인 유지",
+          "line": "이미 원격 벡터를 담은 색인은 서비스가 없어도 지우지 않고 키워드로 찾는다. 나머지는 그 세션에 로컬 모델을 쓴다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/model/",
+        "crates/recall-pg/",
+        "crates/storage/",
+        "crates/mock-gateway/",
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "2048·4096 벡터가 배치로 나뉘어도 순서대로 오고 질문에만 지시문이 붙는다 (test)",
+        "401·403·404·429·500·시간 초과·깨진 응답에도 세션이 이어지고 쿨다운 동안 더 보내지 않는다 (test)",
+        "메모리 색인과 PostgreSQL에서 384·2048·4096 벡터가 한 소유자 안에 섞이지 않는다 (test)",
+        "장애 동안 원격 색인이 그대로 남고 복구 뒤 빠진 벡터만 채운다 (test)",
+        "키 파일이 0644이면 거부하고 키를 어디에도 드러내지 않는다 (test)",
+        "같은 한국어 질문으로 로컬과 원격의 회상 품질을 짝비교한다 (test)"
+      ],
+      "issues": [
+        637
       ]
     },
     {

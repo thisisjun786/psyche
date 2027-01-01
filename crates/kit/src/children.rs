@@ -4,17 +4,19 @@
 use crate::boundary::Workspace;
 use crate::hands::{self, Coding};
 use psys_outlets::BoxFuture;
+use psys_outlets::media::Reads;
 use psys_outlets::model::{
     Affinity, Answering, Block, Diagnostic, Model, ModelError, Receipt, Request, Wire,
 };
 use psys_outlets::store::StoreError;
 use psys_record::tools::{Effect, Gone, Identity, Pending, Reopened, Survivors, Tools};
 use psys_record::{Begun, Sessions};
-use psys_runtime::{ChildHands, Error};
 /// The worker contract any core shares: the request, its modes and the result.
 pub use psys_runtime::{
-    ChildModel, WorkerAct, WorkerMode, WorkerModel, WorkerReceipt, WorkerSpec, WorkerUsage,
+    ChildConnection, ChildConnections, ChildModel, WorkerAct, WorkerMode, WorkerModel,
+    WorkerReceipt, WorkerSpec, WorkerUsage,
 };
+use psys_runtime::{ChildHands, Error};
 use psys_tools::{Access, Hands};
 use psys_types::{Call, Cancel, ChildGrant, SessionKey};
 use std::fs::{self, File};
@@ -32,8 +34,7 @@ use std::sync::Arc;
 /// Fails if the parent's journal or a worker's existing journal is unreadable.
 pub fn receipts(db: &Sessions, parent: &SessionKey) -> Result<Vec<WorkerReceipt>, StoreError> {
     let items = db.entries(parent)?.items;
-    let known: std::collections::HashSet<_> =
-        db.list(&parent.owner)?.into_iter().map(|i| i.key).collect();
+    let known: std::collections::HashSet<_> = db.keys(&parent.owner)?.into_iter().collect();
     WorkerReceipt::started(&items)
         .map(|(seq, start)| {
             // A parent can stop before the worker's own session opens.
@@ -77,6 +78,10 @@ impl<M: Model> Model for ChildGuidance<M> {
             }
         }
         self.gateway.wire_after(&child, prior)
+    }
+
+    fn reads(&self, model: &str) -> Reads {
+        self.gateway.reads(model)
     }
 
     fn diagnostic(&self, error: &ModelError) -> Option<Diagnostic> {

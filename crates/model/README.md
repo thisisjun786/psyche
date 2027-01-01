@@ -331,6 +331,12 @@ behind its `requests` feature.
    preserves the previous bytes through the last complete message, including
    that message boundary. An identical retry can pass this check.
 
+`Model::reads` names the file types the route of a model takes.
+[`src/live/reading.rs`](src/live/reading.rs) lists a pair of route and type only
+when the provider documents it or a test of the client covers it. Every other
+pair counts as unsupported. The host fills in the Base64 of a file right before
+`Model::wire`, so a receipt and a journal hold only its hash.
+
 For a private run, `replay::private_request` builds a request from the run's
 instructions, input and answer schema. It uses lane affinity. The optional
 read-only lookups default to an empty list.
@@ -531,6 +537,23 @@ can record receipts for each one. It allows 60 seconds per send. Meter the `Gate
 the budget and leave `JudgmentRunner::with_budget` unset, or each send counts
 twice. A closed budget arrives as `ProviderError::BudgetDeferred`. It never
 reports `GatewayOutage`.
+
+## OpenGateway
+
+[`lanes::OpenGateway`](src/lanes/opengateway.rs) is an `Embed` for
+`sionic-ai/comsat-embed-ko-8b-preview`. It needs no probe record, because it only
+offers the two sizes that the service takes, 2,048 and 4,096. The default is
+2,048. It takes half the room, and pgvector can index it as `halfvec`, which ends
+at 4,000. A question gets the prefix that the
+[publisher requires](https://huggingface.co/sionic-ai/comsat-embed-ko-8b-preview#usage).
+The model reads 8,192 tokens, so only the first 8,000 bytes of a text are sent. One
+request holds up to 64 texts and 128 KiB.
+
+`OpenGateway::ready` tells a host whether the service answers, before it binds an
+index. Every failure is an error at once, and clones then send nothing until the
+pause ends. The adapter never answers with vectors of another model. What replaces
+it is the host's choice, described in its
+[README](../../apps/psyche-core/README.md#opengateway).
 
 ## Stencil Cloud
 

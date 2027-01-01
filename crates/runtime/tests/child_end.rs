@@ -132,6 +132,7 @@ async fn seed(path: &Path, wake: bool) -> Session<FileStore> {
             child: key(route),
             grant: opening.grant.clone(),
             carry: None,
+            route: None,
         }));
     }
     entries.extend([
@@ -146,6 +147,7 @@ async fn seed(path: &Path, wake: bool) -> Session<FileStore> {
             id: MessageId(18),
             delivery: Delivery::Immediate,
             text: "Any news?".into(),
+            files: vec![],
         }));
     }
     session.record_batch(entries).await.unwrap();

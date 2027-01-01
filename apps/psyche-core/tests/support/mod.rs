@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#[allow(dead_code)]
+pub mod ahead;
+
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;

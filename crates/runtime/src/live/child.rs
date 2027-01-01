@@ -14,6 +14,8 @@ pub(super) struct Job {
     pub act: Act,
     pub start: ChildStarted,
     pub opening: Opening,
+    /// Set for a connection other than the parent's.
+    pub(super) link: Option<super::Link>,
     /// Its instructions replace the parent's prefix.
     pub dedicated: bool,
     /// The call chose a kit or runs a program, so the product's worker kit does
@@ -174,6 +176,7 @@ impl Job {
         app.dedicated = self.dedicated;
         app.script = self.script.take();
         app.origin = std::mem::take(&mut self.origin);
+        app.link = self.link.take();
         app.task_sources = std::mem::take(&mut self.sources);
         app.hands = if grant.tools.is_empty() {
             None
@@ -199,6 +202,7 @@ impl Job {
         driver.published = driver.opened;
         driver.publish()?;
         driver.session.guard_child(self.parent_filter.clone());
+        driver.parent_filter = Some(self.parent_filter.clone());
         let items = driver.session.items()?.to_vec();
         // Opening has already checked the original launch. Do not run
         // the child again if that check left a worker outstanding.

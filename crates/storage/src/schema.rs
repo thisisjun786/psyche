@@ -20,6 +20,9 @@ const SEAT: [&str; 7] = [
 /// own, because a product can use it without a seat.
 const FLEET: [&str; 1] = [include_str!("../migrations/fleet/001.sql")];
 
+/// The records of a product's clock, deliveries and approvals. Append only.
+const BACKEND: [&str; 1] = [include_str!("../migrations/backend/001.sql")];
+
 /// Withdraw source `$2` of seat `$1` with everything made from it. The caller
 /// holds the seat row. Returns how many sources this call withdrew.
 pub const WITHDRAW: &str = include_str!("../migrations/withdraw.sql");
@@ -39,8 +42,8 @@ pub enum Error {
     Unknown,
     #[error("the PostgreSQL fleet schema is newer than this version or incomplete")]
     Fleet,
-    #[error("embedding dimension differs from existing view")]
-    Dimensions,
+    #[error("the PostgreSQL backend schema is newer than this version or incomplete")]
+    Backend,
     #[error(transparent)]
     Database(#[from] tokio_postgres::Error),
 }
@@ -84,6 +87,36 @@ pub async fn install(tx: &Transaction<'_>) -> Result<(), Error> {
     Ok(())
 }
 
+/// Run the steps that `schema` lacks. False if its history is newer than `steps`
+/// or has a gap.
+async fn upgrade(tx: &Transaction<'_>, schema: &str, steps: &[&str]) -> Result<bool, Error> {
+    let mut done: Vec<i32> = Vec::new();
+    if holds(
+        tx,
+        format!("to_regclass('{schema}.migrations') IS NOT NULL"),
+    )
+    .await?
+    {
+        let sql = format!("SELECT version FROM {schema}.migrations ORDER BY version");
+        done.extend(
+            tx.query(&*sql, &[])
+                .await?
+                .iter()
+                .map(|row| row.get::<_, i32>(0)),
+        );
+    }
+    let known: Vec<i32> = (1..).take(steps.len()).collect();
+    if !known.starts_with(&done) {
+        return Ok(false);
+    }
+    for (version, sql) in known.iter().zip(steps).skip(done.len()) {
+        tx.batch_execute(sql).await?;
+        let sql = format!("INSERT INTO {schema}.migrations VALUES ($1)");
+        tx.execute(&*sql, &[version]).await?;
+    }
+    Ok(true)
+}
+
 /// Bring the hub's ledger up to this version. Concurrent callers wait for each
 /// other. Nothing changes until the caller commits.
 pub async fn install_fleet(tx: &Transaction<'_>) -> Result<(), Error> {
@@ -93,22 +126,21 @@ pub async fn install_fleet(tx: &Transaction<'_>) -> Result<(), Error> {
          CREATE TABLE IF NOT EXISTS psyche_fleet.migrations (version integer PRIMARY KEY)",
     )
     .await?;
-    let sql = "SELECT version FROM psyche_fleet.migrations ORDER BY version";
-    let done = tx.query(sql, &[]).await?;
-    let done: Vec<i32> = done.iter().map(|row| row.get(0)).collect();
-    let steps: Vec<(i32, &str)> = (1..).zip(FLEET).collect();
-    if done.len() > steps.len() || done.iter().zip(&steps).any(|(have, (n, _))| have != n) {
-        return Err(Error::Fleet);
-    }
-    for (version, sql) in &steps[done.len()..] {
-        tx.batch_execute(sql).await?;
-        tx.execute(
-            "INSERT INTO psyche_fleet.migrations VALUES ($1)",
-            &[version],
-        )
-        .await?;
-    }
-    Ok(())
+    let current = upgrade(tx, "psyche_fleet", &FLEET).await?;
+    current.then_some(()).ok_or(Error::Fleet)
+}
+
+/// Bring the records of the shared backend parts up to this version. Concurrent
+/// callers wait for each other. Nothing changes until the caller commits.
+pub async fn install_backend(tx: &Transaction<'_>) -> Result<(), Error> {
+    tx.batch_execute(
+        "SELECT pg_advisory_xact_lock(1886615909, 1650549605);
+         CREATE SCHEMA IF NOT EXISTS psyche_backend;
+         CREATE TABLE IF NOT EXISTS psyche_backend.migrations (version integer PRIMARY KEY)",
+    )
+    .await?;
+    let current = upgrade(tx, "psyche_backend", &BACKEND).await?;
+    current.then_some(()).ok_or(Error::Backend)
 }
 
 // Installations of the recall view kept no version numbers. Look for what each
@@ -184,29 +216,8 @@ pub async fn install_projection(tx: &Transaction<'_>, engine: &str) -> Result<Pr
     let schema = projection.schema;
     tx.execute("SELECT pg_advisory_xact_lock(1886615920, $1)", &[&lock])
         .await?;
-    let mut done = Vec::new();
-    if holds(
-        tx,
-        format!("to_regclass('{schema}.migrations') IS NOT NULL"),
-    )
-    .await?
-    {
-        let sql = format!("SELECT version FROM {schema}.migrations ORDER BY version");
-        done.extend(
-            tx.query(&*sql, &[])
-                .await?
-                .iter()
-                .map(|row| row.get::<_, i32>(0)),
-        );
-    }
-    let known: Vec<i32> = (1..).take(steps.len()).collect();
-    if done.len() > known.len() || !known.starts_with(&done) {
+    if !upgrade(tx, schema, steps).await? {
         return Err(Error::Projection(schema));
-    }
-    for (version, sql) in known.iter().zip(steps).skip(done.len()) {
-        tx.batch_execute(sql).await?;
-        let sql = format!("INSERT INTO {schema}.migrations VALUES ($1)");
-        tx.execute(&*sql, &[version]).await?;
     }
     Ok(projection)
 }
@@ -301,8 +312,8 @@ pub async fn recall_dims(
     Ok(None)
 }
 
-/// Install or upgrade the recall view. One database keeps one embedding width
-/// from its first vector on.
+/// Install or upgrade the recall view. `dims` is the width of owners that have
+/// vectors and named none. Only the first installation stores it.
 pub async fn install_recall(tx: &Transaction<'_>, dims: i32) -> Result<Recall, Error> {
     tx.batch_execute(
         "SELECT pg_catalog.pg_advisory_xact_lock(733621904);
@@ -346,23 +357,11 @@ pub async fn install_recall(tx: &Transaction<'_>, dims: i32) -> Result<Recall, E
         tx.batch_execute(include_str!("../migrations/recall/013_atropos.sql"))
             .await?;
     }
-    let stored: i32 = tx
-        .query_one("SELECT dims FROM psyche_atropos.config", &[])
-        .await?
-        .get(0);
-    // An index without a single vector has not committed to a width yet.
-    if dims != stored
-        && tx
-            .execute(
-                "UPDATE psyche_atropos.config SET dims=$1
-                 WHERE NOT EXISTS (SELECT FROM psyche_atropos.docs WHERE embedding IS NOT NULL)
-                 AND NOT EXISTS (SELECT FROM psyche_atropos.marks WHERE embedding_model IS NOT NULL)",
-                &[&dims],
-            )
-            .await?
-            != 1
-    {
-        return Err(Error::Dimensions);
+    let own_widths = "EXISTS(SELECT FROM pg_catalog.pg_attribute
+        WHERE attrelid='psyche_atropos.marks'::regclass AND attname='embedding_dims' AND NOT attisdropped)";
+    if !holds(tx, own_widths).await? {
+        tx.batch_execute(include_str!("../migrations/recall/014_owner_width.sql"))
+            .await?;
     }
     Ok(Recall {
         vector_schema,

@@ -2,13 +2,16 @@
 //! The owner's OMP Pass, an accessory from Stencil Cloud. Without a key this
 //! program does what it always did. A key that cannot be used costs one line of
 //! warning and never the session.
-use crate::models::RecallModels;
+use crate::{
+    accessory::{self, Keys},
+    models::RecallModels,
+};
 use psys_cognition::mind::{
     ports::{Judge, PortError},
     recall::{Passage, Query, RecallScore},
 };
 use psys_kit::hands::WebAccess;
-use psys_model::{judgment::FailoverJudge, keychain::Entry, stencil::Cloud};
+use psys_model::{judgment::FailoverJudge, stencil::Cloud};
 use psys_outlets::{
     BoxFuture, Cancel, Relevance,
     budget::Allowance,
@@ -17,7 +20,6 @@ use psys_outlets::{
 };
 use std::{
     ffi::OsString,
-    path::{Path, PathBuf},
     sync::{Arc, OnceLock},
     time::Duration,
 };
@@ -52,7 +54,8 @@ pub(crate) struct Pass {
 pub(crate) fn pass() -> Option<&'static Pass> {
     static PASS: OnceLock<Option<Pass>> = OnceLock::new();
     let read = || {
-        let pass = Pass::read(|name| std::env::var_os(name), &in_keychain);
+        let keychain = || accessory::in_keychain(ACCOUNT);
+        let pass = Pass::read(|name| std::env::var_os(name), &keychain);
         let pass = pass.unwrap_or_else(|why| {
             crate::report()(&format!(
                 "the OMP Pass is not used, because {why}. Everything goes on without it"
@@ -66,11 +69,6 @@ pub(crate) fn pass() -> Option<&'static Pass> {
     PASS.get_or_init(read).as_ref()
 }
 
-fn in_keychain() -> Result<String, String> {
-    let entry = Entry::for_account(ACCOUNT).map_err(|why| why.to_string())?;
-    entry.key().map_err(|why| why.to_string())
-}
-
 impl Pass {
     /// `Ok(None)` without a key.
     ///
@@ -80,23 +78,14 @@ impl Pass {
         env: impl Fn(&str) -> Option<OsString>,
         keychain: &dyn Fn() -> Result<String, String>,
     ) -> Result<Option<Self>, String> {
-        let set = |name: &str| {
-            let value = env(name)?.into_string().ok()?;
-            Some(value.trim().to_owned()).filter(|value| !value.is_empty())
+        let set = |name: &str| accessory::set(&env, name);
+        let on = |name: &str| accessory::on(&env, name);
+        let keys = Keys {
+            names: KEYS,
+            file: FILE,
+            keychain: KEYCHAIN,
         };
-        let on = |name: &str| {
-            let value = set(name).unwrap_or_default().to_ascii_lowercase();
-            !matches!(value.as_str(), "0" | "off" | "false" | "no")
-        };
-        let named = KEYS.into_iter().find_map(|name| Some((name, set(name)?)));
-        let file = env("HOME").map(|home| PathBuf::from(home).join(FILE));
-        let (place, key) = if let Some((name, key)) = named {
-            (name.to_owned(), key)
-        } else if let Some(file) = file.filter(|file| file.exists()) {
-            (format!("~/{FILE}"), reference(&file)?)
-        } else if set(KEYCHAIN).is_some() && on(KEYCHAIN) {
-            ("the keychain".to_owned(), keychain()?)
-        } else {
+        let Some((place, key)) = keys.find(&env, keychain)? else {
             return Ok(None);
         };
         let unusable = |_| format!("{place} holds no usable key");
@@ -146,28 +135,22 @@ impl Pass {
         models
     }
 
+    /// Scores lines, paths and earlier turns. `None` if the owner turned that off.
+    pub fn relevance(&self) -> Option<Arc<dyn Relevance>> {
+        if !self.spotlight {
+            return None;
+        }
+        let clock = Arc::new(crate::live::Wall);
+        let spotlight = self.cloud.spotlight(clock, Arc::new(|_| {})).ok()?;
+        Some(Arc::new(spotlight))
+    }
+
     fn web(&self) -> WebAccess {
-        let spotlight = || {
-            let clock = Arc::new(crate::live::Wall);
-            let spotlight = self.cloud.spotlight(clock, Arc::new(|_| {})).ok()?;
-            Some(Arc::new(spotlight) as Arc<dyn Relevance>)
-        };
         let search = || psys_tools::StencilSearch::with_key(self.hidden());
         WebAccess {
             search: self.search.then(search).flatten(),
-            relevance: self.spotlight.then(spotlight).flatten(),
+            relevance: self.relevance(),
         }
-    }
-}
-
-/// Nobody but the owner may read the file.
-fn reference(file: &Path) -> Result<String, String> {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = file.metadata().map(|found| found.permissions().mode());
-    match (mode, file.to_str()) {
-        (Ok(mode), Some(path)) if mode & 0o077 == 0 => Ok(format!("RIYA_FILE:{path}")),
-        (Ok(_), Some(_)) => Err(format!("others can read ~/{FILE}. Run chmod 600 on it")),
-        _ => Err(format!("~/{FILE} cannot be read")),
     }
 }
 

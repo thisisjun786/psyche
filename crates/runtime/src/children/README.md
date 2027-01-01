@@ -60,7 +60,8 @@ number of earlier ones gives the run that must end before the new call settles,
 so a crash between the two journals never passes an old end off as the new
 result. The runtime refuses a child that still works, whose last outcome is
 unknown, that another conversation started or that a fork copied, and a call
-that also asks for other tools or another folder. The parent can then start a
+that also asks for other tools or another folder. It also refuses a child whose
+recorded connection the host can no longer open. The parent can then start a
 fresh child.
 
 ```rust

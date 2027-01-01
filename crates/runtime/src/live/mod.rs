@@ -14,10 +14,13 @@ mod forget;
 mod guards;
 pub use guards::WorkGuards;
 mod journal;
+mod media;
 pub use forget::{SessionSeat, forget_message};
 use journal::Journal;
 mod model;
 mod opening;
+mod outline;
+pub use outline::{Outline, Printed, Shown};
 mod progress;
 mod publication;
 use psys_record::publication::Publication;
@@ -38,6 +41,7 @@ pub use events::{Event, EventKind, Reason};
 use psys_outlets::{
     BoxFuture, Store,
     commit::{Commit, RecordReader},
+    media::Attachment,
     model::Model,
     store::{Opened, StoreError, Writer},
 };
@@ -84,6 +88,9 @@ pub enum Error {
     Busy,
     Invalid(&'static str),
     Failure(String),
+    /// Attached files cannot go along. Nothing was recorded, and the text says
+    /// why to the person who attached them.
+    Files(String),
 }
 impl From<StoreError> for Error {
     fn from(e: StoreError) -> Self {
@@ -119,7 +126,7 @@ impl std::fmt::Display for Error {
             Self::Closed => f.write_str("The session is closed."),
             Self::Busy => f.write_str("The session is still working."),
             Self::Invalid(reason) => write!(f, "The session cannot continue because of {reason}."),
-            Self::Failure(text) => f.write_str(text),
+            Self::Failure(text) | Self::Files(text) => f.write_str(text),
             Self::Store(StoreError::Taken) => f.write_str("Another writer holds the session."),
             Self::Store(StoreError::Damaged { seq }) => {
                 write!(f, "The session journal is damaged at entry {seq}.")
@@ -208,6 +215,13 @@ pub struct Parts {
     /// Exact words to keep beside each summary, within an eighth of the window
     /// that all such notes share. None keeps none.
     pub excerpts: Option<Arc<crate::compact::Excerpts>>,
+    /// Scores earlier turns while a summary of them is written. The best stay
+    /// beside it word for word, in the same room as `excerpts` and each with its
+    /// sources. None, or a scorer without an answer, leaves the summary alone.
+    pub relevance: Option<Arc<dyn psys_outlets::Relevance>>,
+    /// Chooses what the model sees of a finished tool's output. None shows all
+    /// that fits.
+    pub outline: Option<Arc<dyn Outline>>,
     pub gate: Gate,
     pub hands: Option<Arc<dyn Tools>>,
     /// Create a fresh adapter bound to this child's key and restricted root.
@@ -223,6 +237,8 @@ pub struct Parts {
     pub program_hands: Option<Arc<ChildHands>>,
     /// Resolves the model and effort a delegation hints at. None ignores hints.
     pub child_model: Option<Arc<crate::children::ChildModel>>,
+    /// Opens the other connections that `child_model` names.
+    pub child_connection: Option<Arc<crate::children::ChildConnections>>,
     /// A separately assembled worker opening, never the parent's transcript.
     pub worker: Option<crate::children::worker::Worker>,
     /// Openings that a delegation can choose with `kit`, in place of `worker`.
@@ -282,6 +298,8 @@ impl Parts {
             known_window: None,
             early_summary: true,
             excerpts: None,
+            relevance: None,
+            outline: None,
             gate,
             hands: None,
             child_hands: None,
@@ -289,6 +307,7 @@ impl Parts {
             program_tools: |_| false,
             program_hands: None,
             child_model: None,
+            child_connection: None,
             worker: None,
             kit_workers: Default::default(),
             child_carry: None,
@@ -361,7 +380,18 @@ pub struct Icarus {
     hands: Option<Arc<dyn Tools>>,
     /// What may be left of the commands of a child's parent.
     above: Option<workers::Left>,
+    /// A child's own connection, in place of the parent's.
+    link: Option<Link>,
 }
+
+#[derive(Clone)]
+struct Link {
+    name: String,
+    connection: crate::children::ChildConnection,
+    /// What the parent's connection speaks. A summary may still go there.
+    home: Format,
+}
+
 impl Icarus {
     pub fn new(parts: Parts) -> Self {
         let private = Arc::new(PrivateHost::new(
@@ -384,6 +414,7 @@ impl Icarus {
             origin: Default::default(),
             task_sources: Vec::new(),
             hands: parts.hands.clone(),
+            link: None,
             parts: Arc::new(parts),
             private,
         }
@@ -404,6 +435,23 @@ impl Icarus {
     }
     pub fn private_host(&self) -> &PrivateHost {
         &self.private
+    }
+    /// The connection that answers this session.
+    fn model(&self, session: &SessionKey) -> Arc<dyn Model> {
+        match &self.link {
+            Some(link) => link.connection.model.clone(),
+            None => self.parts.model_for(session),
+        }
+    }
+    fn window(&self, session: &SessionKey, model: &str) -> Option<u64> {
+        match &self.link {
+            Some(link) => self
+                .parts
+                .context_window
+                .or(link.connection.window)
+                .filter(|n| *n > 0),
+            None => self.parts.window(session, model),
+        }
     }
     pub async fn open(
         &self,
@@ -686,7 +734,7 @@ impl StopSignal {
 enum Command {
     Resume(Reply<Status>),
     Worker(Module, bool, Reply<u32>),
-    Say(String, Delivery, Reply<MessageId>),
+    Say(String, Vec<Attachment>, Delivery, Reply<MessageId>),
     Answer(QuestionId, Decision, Reply<Status>),
     Stop(Arc<StopSignal>, Reply<Stopped>),
     StopChild(String, Reply<Status>),
@@ -833,7 +881,21 @@ impl Live {
         text: impl Into<String>,
         delivery: Delivery,
     ) -> Result<MessageId, Error> {
-        self.request(|reply| Command::Say(text.into(), delivery, reply))
+        self.say_with(text, vec![], delivery).await
+    }
+    /// Say something about files. If the current model cannot read one of
+    /// them, or a request could not hold them, nothing is saved or recorded
+    /// and `Error::Files` names the reason for the person.
+    ///
+    /// # Errors
+    /// Also fails as [`Self::say`] does.
+    pub async fn say_with(
+        &self,
+        text: impl Into<String>,
+        files: Vec<Attachment>,
+        delivery: Delivery,
+    ) -> Result<MessageId, Error> {
+        self.request(|reply| Command::Say(text.into(), files, delivery, reply))
             .await
     }
     pub async fn answer(&self, id: QuestionId, decision: Decision) -> Result<Status, Error> {

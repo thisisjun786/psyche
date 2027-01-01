@@ -5,12 +5,16 @@ The tables belong to [Mnemosyne](../storage/README.md). Migration numbers below
 are those in [the recall folder](../storage/migrations/recall).
 
 Pass a `deadpool_postgres::Pool` and the embedding dimension to
-`PgView::new(pool, dims).await`. Use one embedding model per database.
+`PgView::new(pool, dims).await`. Each owner has one embedding model.
 The first connection needs permission to create the `psyche_atropos` schema
 and the `vector` extension in `public` if absent. An existing installation
 can be in another schema. The connection needs usage on that schema.
-Later opens reject a different dimension once the database holds a vector.
-To change models, replay the journal in a fresh database.
+Owners in one database can use different models and dimensions. An owner's
+first binding or vector settles both. `bind_embedding` then answers
+`RebuildRequired` for any other, and a write of another dimension fails.
+To change an owner's model, `clear` the owner and replay its journal.
+Searches compare every vector of the owner without an index, so the limits of
+pgvector's indexes do not apply and up to 16,000 dimensions work.
 Record numbers and withdrawals belong to one seat journal. If a database
 holds several, name the journal with `with_journal(id)`. Each keeps its own rows.
 The pool and database must be trusted. The host authenticates the owner.
@@ -35,6 +39,8 @@ journal markers retain a numeric revision to prevent stale replays.
 Migration 013 renames the schema from `psyche_recall` to `psyche_atropos` and
 keeps every row. If an older program has since built `psyche_recall` again, the
 next opening drops it.
+
+Migration 014 gives each owner its own embedding dimension. Existing rows keep theirs.
 
 Migration 012 keeps peer entries outside search. The pool role should be a
 non-superuser without `BYPASSRLS`. Forced row security uses the authenticated

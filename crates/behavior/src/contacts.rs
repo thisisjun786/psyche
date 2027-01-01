@@ -764,21 +764,22 @@ impl Room {
         self.view().await
     }
 
-    /// Cancel the latest promise this agent spoke. Without a name for it, only
-    /// one that its last answer made.
+    /// Cancel the latest promise this agent spoke, one of this conversation
+    /// first. Without a name for it, only one that its last answer here made.
     async fn call_off(&self, named: bool) -> Result<(), &'static str> {
         let answered = self.talk.answered();
         let answered = answered.map_err(|_| "Cannot read this conversation.")?;
         let answered = answered.unwrap_or_default();
         let room = self.load().await?;
+        let here = |p: &SavedPromise| p.session.as_ref() == Some(&self.key.name);
         let open = room.promises.values().filter(|p| {
             let said = p.text.lines().next().unwrap_or_default();
             p.spoken
                 && p.agent == self.agent.agent()
                 && !room.posted.contains(&p.promise)
-                && (named || answered.contains(said))
+                && (named || (here(p) && answered.contains(said)))
         });
-        let latest = open.max_by_key(|p| room.accepted[&p.promise]);
+        let latest = open.max_by_key(|p| (here(p), room.accepted[&p.promise]));
         if let Some(promise) = latest {
             self.cancel(&promise.promise).await?;
         }

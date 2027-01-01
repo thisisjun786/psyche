@@ -90,6 +90,13 @@ impl Files {
         self.0.lock().unwrap().next.is_some()
     }
 
+    /// The message that these names belong to was refused.
+    pub fn discard_pending(&self) {
+        let mut files = self.0.lock().unwrap();
+        files.next = None;
+        files.instructions.clear();
+    }
+
     pub fn restore(&self, lines: &[Json]) -> Result<(), StoreError> {
         let mut files = self.0.lock().unwrap();
         for (i, line) in lines.iter().enumerate() {

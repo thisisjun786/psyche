@@ -695,6 +695,7 @@ mod compacted {
                 id: MessageId(id),
                 delivery: Delivery::Immediate,
                 text: text.into(),
+                files: vec![],
             })
         };
         let items = journal

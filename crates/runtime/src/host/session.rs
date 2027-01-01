@@ -753,6 +753,7 @@ mod selection_tests {
             id: MessageId(id),
             delivery: Delivery::Immediate,
             text: format!("ask {id}"),
+            files: vec![],
         })
     }
 

@@ -2,7 +2,10 @@
 //! The official Antigravity client against a scripted stand-in. Nothing here
 //! signs in, reads a credential or reaches a provider.
 #![cfg(unix)]
+#[allow(dead_code)]
+mod ahead;
 
+use ahead::RESET;
 use psys_model::{Clock, Gateway, Provider, SignIn, Subscription, settle, subscription_diagnostic};
 use psys_outlets::{
     Cancel,
@@ -579,7 +582,7 @@ async fn a_spent_plan_hands_over_and_the_last_one_stops_with_its_reset() {
     let error = ask(&gateway, &request()).await.err().unwrap();
     let (text, resumes) = stopped(error);
     assert!(text.contains("Extra usage stays off"));
-    assert_eq!(resumes, Some(At(4_102_444_800_000)));
+    assert_eq!(resumes, Some(At(*RESET * 1000)));
     assert!(
         fixture
             .log("request")

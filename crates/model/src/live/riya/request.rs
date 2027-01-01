@@ -103,6 +103,19 @@ fn message(item: &Value) -> Result<Value, ModelError> {
                 }
                 json!({"type":"image_url","image_url":{"url":url}})
             }
+            ("user", "input_file") => {
+                let data = string(&part["file_data"])?;
+                if !data.starts_with("data:application/pdf;base64,") {
+                    return Err(invalid());
+                }
+                json!({"type":"file","file":{"filename":string(&part["filename"])?,"file_data":data}})
+            }
+            ("user", "input_audio") => {
+                let url = string(&part["audio_url"])?;
+                // The only format that both OpenAI and Google document here.
+                let data = url.strip_prefix("data:audio/wav;base64,").ok_or_else(invalid)?;
+                json!({"type":"input_audio","input_audio":{"data":data,"format":"wav"}})
+            }
             _ => return Err(invalid()),
         });
     }
@@ -317,6 +330,35 @@ mod tests {
     }
 
     #[test]
+    fn a_document_and_a_recording_take_their_chat_forms() {
+        let media = |name: &str, mime: &str| Block::Media {
+            file: FileRef {
+                sha256: "0".repeat(64),
+                size: 1,
+                mime: mime.into(),
+                name: name.into(),
+            },
+            data: Some("YQ==".into()),
+        };
+        let mut r = request();
+        r.messages[0].blocks = vec![
+            media("a.pdf", "application/pdf"),
+            media("a.wav", "audio/wav"),
+        ];
+        let body: Value = serde_json::from_slice(&chat_body(&encode(&r)).unwrap()).unwrap();
+        assert_eq!(
+            body["messages"][1]["content"],
+            json!([
+                {"type":"file","file":{"filename":"a.pdf","file_data":"data:application/pdf;base64,YQ=="}},
+                {"type":"input_audio","input_audio":{"data":"YQ==","format":"wav"}}
+            ])
+        );
+        // Nothing tells the provider what this is, so it must not guess.
+        r.messages[0].blocks = vec![media("a.mp3", "audio/mpeg")];
+        assert!(chat_body(&encode(&r)).is_err());
+    }
+
+    #[test]
     fn none_effort_disables_deepseek_thinking_without_a_chat_reasoning_effort() {
         let mut r = request();
         r.effort = "none".into();
@@ -466,10 +508,9 @@ mod tests {
             about: "Read a file".into(),
             schema: Json(r#"{"type":"object"}"#.into()),
         });
-        r.messages[0].blocks.push(Block::Image {
-            mime: "image/png".into(),
-            base64: "YQ==".into(),
-        });
+        r.messages[0]
+            .blocks
+            .push(Block::inline_image("image/png", "YQ=="));
         let text = opaque(
             &r,
             json!({

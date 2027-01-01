@@ -2,7 +2,7 @@
 use deadpool_postgres::{Manager, Pool};
 use psys_cognition::mind::{
     claim::{Claim, Kind, Moment, Quote, Ref, Relation, Span, Standing, Verdict, Why},
-    ports::{Batch, Item, Mark, STALE_MARK, Said, Scope, View},
+    ports::{Batch, EmbeddingSpace, Item, Mark, STALE_MARK, Said, Scope, View},
 };
 use psys_outlets::Owner;
 use psys_recall_pg::PgView;
@@ -20,6 +20,8 @@ mod peers;
 mod period;
 #[path = "view/recovery.rs"]
 pub mod recovery;
+#[path = "view/widths.rs"]
+mod widths;
 
 fn pool() -> Pool {
     let cfg = std::env::var("DATABASE_URL").unwrap().parse().unwrap();
@@ -212,8 +214,12 @@ async fn replay_restores_history_and_withdrawals_without_crossing_owners() {
     };
     view.clear(other).await.unwrap();
     view.apply(other, &batch).await.unwrap();
-    // A stored vector settles the width of the whole database.
-    assert!(PgView::new(pool.clone(), 3).await.is_err());
+    // A stored vector settles the width of its owner.
+    let wide = PgView::new(pool.clone(), 3).await.unwrap();
+    assert_eq!(
+        wide.bind_embedding(other, "wide", 3).await.unwrap(),
+        EmbeddingSpace::RebuildRequired
+    );
     let mut previous = None;
     for _ in 0..2 {
         view.clear(a).await.unwrap();

@@ -45,12 +45,18 @@ pub(super) struct Driver {
     pub(super) summary: Option<compact::Summary>,
     /// The next summary, prepared while the conversation goes on.
     pub(super) early: Option<compact::Early>,
+    /// Scores for the turns that the next cut replaces.
+    pub(super) quotes: Option<compact::Quotes>,
+    /// What the parent of a child session has withdrawn.
+    pub(super) parent_filter: Option<psys_record::WithdrawalFilter>,
     /// A request that has no room left and waits for `early`.
     pub(super) waiting: Option<u64>,
     /// The person asked for a summary before the next answer, with this focus.
     pub(super) compact: Option<String>,
     pub(super) wake: Option<(Instant, u64)>,
     pub(super) answer: Option<String>,
+    /// The last known reason why a child's own connection failed.
+    pub(super) trouble: Option<&'static str>,
     /// Indexed by act id, never by a reusable provider call id.
     /// Why the answer that proposed a call made it unusable.
     pub(super) refused: HashMap<u64, &'static str>,
@@ -403,6 +409,14 @@ impl Driver {
             };
             let mut answer = if self.run.why == Why::Answer {
                 self.answer.take()
+            } else if let Some(link) = &self.app.link
+                && matches!(self.run.why, Why::ModelFailed | Why::MalformedStream)
+            {
+                let why = self.trouble.unwrap_or("Its model did not answer.");
+                Some(format!(
+                    "The child's connection {} failed. {why}",
+                    link.name
+                ))
             } else {
                 None
             };

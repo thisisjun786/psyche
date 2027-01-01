@@ -6,11 +6,12 @@ use crate::{
     Error, again,
     delivery::{Deliveries, Delivery, Found, Sent, State},
     named,
-    store::{Change, Store, list, read},
+    store::{Change, Store, clear, list, read},
 };
 use psys_outlets::BoxFuture;
 use psys_types::At;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -61,15 +62,62 @@ pub struct Inbound {
     pub sent_ms: u64,
 }
 
+/// Words that stay with the product. A ledger holds only where they are and
+/// what they were, so withdrawing the original leaves no copy behind.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Payload {
+    /// What [`Payloads`] opens the words by.
+    pub handle: String,
+    /// SHA-256 of the words, in lowercase hexadecimal digits.
+    pub sha256: String,
+}
+
+impl Payload {
+    /// Refer to `text`, which the product keeps under `handle`.
+    #[must_use]
+    pub fn of(handle: impl Into<String>, text: &str) -> Self {
+        Self {
+            handle: handle.into(),
+            sha256: sha256(text.as_bytes()),
+        }
+    }
+
+    #[must_use]
+    pub fn matches(&self, text: &str) -> bool {
+        self.sha256 == sha256(text.as_bytes())
+    }
+}
+
+pub(crate) fn sha256(bytes: &[u8]) -> String {
+    base16ct::lower::encode_string(&Sha256::digest(bytes))
+}
+
+/// The product's own store of words.
+pub trait Payloads: Send + Sync {
+    /// The words behind a handle. `None` once they were withdrawn, which cancels
+    /// the delivery. Answer an error while nobody can tell.
+    fn open<'a>(&'a self, handle: &'a str) -> BoxFuture<'a, Result<Option<String>, String>>;
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Outbound {
     pub place: Place,
+    /// Empty in the ledger if there is a `payload`. A channel gets the words.
     pub text: String,
     pub attachments: Vec<Attachment>,
     pub reply_to: Option<String>,
     /// Ask for no sound where the channel can do that.
     pub silent: bool,
+    /// One line above the message, for mail. The ledger holds it until the
+    /// delivery ends, so it should say nothing that may be withdrawn.
+    // Left out while unset. The digest of an earlier message has to stay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    /// Keep the words out of the ledger. Then `text` has to be empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<Payload>,
 }
 
 impl Outbound {
@@ -81,7 +129,43 @@ impl Outbound {
             attachments: Vec::new(),
             reply_to: None,
             silent: false,
+            subject: None,
+            payload: None,
         }
+    }
+
+    /// A message whose words stay with the product.
+    #[must_use]
+    pub fn referring(place: Place, payload: Payload) -> Self {
+        Self {
+            payload: Some(payload),
+            ..Self::text(place, "")
+        }
+    }
+
+    #[must_use]
+    pub fn with_subject(mut self, subject: impl Into<String>) -> Self {
+        self.subject = Some(subject.into());
+        self
+    }
+
+    pub(crate) fn check(&self) -> Result<(), Error> {
+        if let Some(subject) = &self.subject
+            && subject.contains(char::is_control)
+        {
+            return Err(Error::Invalid("a subject is one line"));
+        }
+        if let Some(payload) = &self.payload {
+            named(&payload.handle)?;
+            let hex = |b: u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
+            if payload.sha256.len() != 64 || !payload.sha256.bytes().all(hex) {
+                return Err(Error::Invalid("a payload needs its SHA-256"));
+            }
+            if !self.text.is_empty() {
+                return Err(Error::Invalid("a message has a text or a payload"));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -99,7 +183,8 @@ pub trait Sends: Send + Sync {
     /// Answer [`Sent::Unknown`] unless it is certain what happened.
     fn send<'a>(&'a self, id: &'a str, message: &'a Outbound) -> BoxFuture<'a, Sent>;
     /// Find out whether an earlier attempt arrived. Many providers cannot tell,
-    /// and then [`Found::Unknown`] is the right answer.
+    /// and then [`Found::Unknown`] is the right answer. The words of a payload
+    /// that is gone are missing here.
     fn look_up<'a>(&'a self, id: &'a str, message: &'a Outbound) -> BoxFuture<'a, Found>;
 }
 
@@ -122,6 +207,14 @@ pub struct Channels {
     senders: BTreeMap<String, Arc<dyn Sends>>,
     receivers: BTreeMap<String, Arc<dyn Receives>>,
     filters: Vec<Filter>,
+    payloads: Option<Arc<dyn Payloads>>,
+}
+
+/// A message as it can go out now.
+enum Words {
+    Ready(Box<Outbound>),
+    Withdrawn,
+    Altered,
 }
 
 /// Channel names become part of keys, so they hold no separator.
@@ -133,34 +226,53 @@ fn channel_name(name: &str) -> Result<(), Error> {
     Ok(())
 }
 
+fn register<T>(taken: &mut BTreeMap<String, T>, name: String, channel: T) -> Result<(), Error> {
+    channel_name(&name)?;
+    if taken.contains_key(&name) {
+        return Err(Error::Invalid("this channel name is taken"));
+    }
+    taken.insert(name, channel);
+    Ok(())
+}
+
 impl Channels {
     /// # Errors
     /// Refuses a name that is taken or unusable.
     pub fn add_sender(&mut self, sender: Arc<dyn Sends>) -> Result<(), Error> {
-        let name = sender.name().to_owned();
-        channel_name(&name)?;
-        if self.senders.contains_key(&name) {
-            return Err(Error::Invalid("this channel name is taken"));
-        }
-        self.senders.insert(name, sender);
-        Ok(())
+        register(&mut self.senders, sender.name().to_owned(), sender)
     }
 
     /// # Errors
     /// Refuses a name that is taken or unusable.
     pub fn add_receiver(&mut self, receiver: Arc<dyn Receives>) -> Result<(), Error> {
-        let name = receiver.name().to_owned();
-        channel_name(&name)?;
-        if self.receivers.contains_key(&name) {
-            return Err(Error::Invalid("this channel name is taken"));
-        }
-        self.receivers.insert(name, receiver);
-        Ok(())
+        register(&mut self.receivers, receiver.name().to_owned(), receiver)
     }
 
     /// Every filter has to agree before a message is taken in.
     pub fn add_filter(&mut self, filter: impl Fn(&Inbound) -> bool + Send + Sync + 'static) {
         self.filters.push(Box::new(filter));
+    }
+
+    /// Where to open the words of messages that only refer to them.
+    pub fn set_payloads(&mut self, payloads: Arc<dyn Payloads>) {
+        self.payloads = Some(payloads);
+    }
+
+    async fn words(&self, message: &Outbound) -> Result<Words, Error> {
+        let Some(payload) = &message.payload else {
+            return Ok(Words::Ready(Box::new(message.clone())));
+        };
+        let store = self.payloads.as_ref();
+        let store = store.ok_or(Error::Invalid("this message needs a store of payloads"))?;
+        let text = store.open(&payload.handle).await.map_err(Error::Payload)?;
+        Ok(match text {
+            None => Words::Withdrawn,
+            Some(text) if !payload.matches(&text) => Words::Altered,
+            Some(text) => Words::Ready(Box::new(Outbound {
+                text,
+                ..message.clone()
+            })),
+        })
     }
 
     /// Ask one channel for what is new and take it in.
@@ -243,8 +355,10 @@ impl Channels {
     ///
     /// If an earlier attempt may have arrived, this looks for it first. It sends
     /// again only when the channel is certain that it did not. Otherwise the
-    /// delivery stays [`State::Unknown`]. Dropping this future midway leaves the
-    /// delivery in flight, which [`Deliveries::recover`] turns into unknown.
+    /// delivery stays [`State::Unknown`]. Words that were withdrawn end it as
+    /// [`State::Cancelled`] and changed ones as [`State::Altered`], both unsent.
+    /// Dropping this future midway leaves the delivery in flight, which
+    /// [`Deliveries::recover`] turns into unknown.
     ///
     /// # Errors
     /// Fails if the delivery cannot be sent now, or the store fails.
@@ -259,15 +373,27 @@ impl Channels {
             .senders
             .get(name)
             .ok_or_else(|| Error::NoChannel(name.clone()))?;
+        let mut words = self.words(&message).await?;
         if matches!(delivery.state, State::Unknown { .. }) {
-            let found = sender.look_up(id, &message).await;
+            let known = match &words {
+                Words::Ready(whole) => whole,
+                Words::Withdrawn | Words::Altered => &message,
+            };
+            let found = sender.look_up(id, known).await;
             delivery = ledger.resolve(id, delivery.attempts, found, now).await?;
             if delivery.state != State::Pending {
                 return Ok(delivery);
             }
+            // They can be withdrawn or changed while the channel looks.
+            words = self.words(&message).await?;
         }
+        let message = match words {
+            Words::Ready(message) => message,
+            Words::Withdrawn => return ledger.cancel(id, now).await,
+            Words::Altered => return ledger.altered(id, now).await,
+        };
         let attempt = ledger.claim(id, now).await?;
-        let sent = sender.send(id, &attempt.message).await;
+        let sent = sender.send(id, &message).await;
         ledger.settle(id, attempt.number, sent, now).await
     }
 }
@@ -287,16 +413,7 @@ pub async fn waiting(store: &dyn Store) -> Result<Vec<Inbound>, Error> {
 /// # Errors
 /// Fails if the store does.
 pub async fn handled(store: &dyn Store, channel: &str, id: &str) -> Result<(), Error> {
-    let key = format!("{WAITING}{channel}/{id}");
-    let once = async || match store.get(&key).await? {
-        Some(row) => {
-            store
-                .commit(vec![Change::remove(key.clone(), row.version)])
-                .await
-        }
-        None => Ok(()),
-    };
-    again!(once())
+    clear(store, &format!("{WAITING}{channel}/{id}")).await
 }
 
 /// Drop the IDs of handled messages that came before `before`. A provider that

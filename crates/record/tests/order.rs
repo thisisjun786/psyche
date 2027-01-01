@@ -83,6 +83,7 @@ fn words(id: u64) -> Entry {
         id: MessageId(id),
         delivery: Delivery::Immediate,
         text: "wait, one more thing".into(),
+        files: vec![],
     })
 }
 fn calls(ids: &[&str]) -> Entry {
@@ -131,6 +132,7 @@ fn started(id: &str) -> Entry {
         child: key("child"),
         grant: grant(),
         carry: None,
+        route: None,
     })
 }
 fn settled(id: &str) -> Entry {

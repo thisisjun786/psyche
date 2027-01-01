@@ -71,6 +71,7 @@ fn words(id: u64, text: &str) -> Entry {
         id: MessageId(id),
         delivery: Delivery::Boundary,
         text: text.into(),
+        files: vec![],
     })
 }
 
@@ -209,12 +210,12 @@ fn round_trip(format: Format) {
 
     // The second read finishes first. It must wait for the first result.
     let second = Entry::ToolResult {
-        gaps: Vec::new(),
         id: "call_a".into(),
         text: r#"missing {"dsn":"private\u002dfixture-value-long-enough"}"#.into(),
         how: How::Failed,
         view: 0..usize::MAX,
         from: vec![],
+        gaps: vec![],
     };
     assert_eq!(
         block(session.record(second.clone())),
@@ -223,12 +224,12 @@ fn round_trip(format: Format) {
     let follow_up = words(2, "Include the dates.");
     let cutoff = "found ".len() + output.len();
     block(session.record(Entry::ToolResult {
-        gaps: Vec::new(),
         id: "call_z".into(),
         text: format!("found {output} end-of-page"),
         how: How::Done,
         view: 0..cutoff,
         from: vec![],
+        gaps: vec![],
     }))
     .unwrap();
     block(session.record(follow_up.clone())).unwrap();
@@ -430,6 +431,7 @@ fn late_outcomes_follow_the_uninformed_answer_across_every_reopen() {
                     },
                     grant: grant(),
                     carry: None,
+                    route: None,
                 })
             } else {
                 Entry::Question {
@@ -485,12 +487,12 @@ fn late_outcomes_follow_the_uninformed_answer_across_every_reopen() {
                     yes: false,
                 });
                 append(Entry::ToolResult {
-                    gaps: Vec::new(),
                     id: call_id,
                     text: "denied".into(),
                     how: How::Blocked,
                     view: 0..6,
                     from: vec![],
+                    gaps: vec![],
                 });
             }
             let blocks = vec![Block::Text("Still waiting.".into())];
@@ -576,12 +578,12 @@ fn two_runs(file: &Journal, format: Format, older: bool) -> (Session<FileStore>,
     let mut s = start(file, format);
     block(s.record(call("c1"))).unwrap();
     let cut = block(s.record(Entry::ToolResult {
-        gaps: Vec::new(),
         id: "c1".into(),
         text: "old result".into(),
         how: How::Unknown,
         view: 0..10,
         from: vec![],
+        gaps: vec![],
     }))
     .unwrap()
     .seq;
@@ -619,12 +621,12 @@ fn protected_result_view_survives_restart_on_both_wires() {
         let file = Journal::new("protected");
         let mut session = start(&file, format);
         let result = Entry::ToolResult {
-            gaps: Vec::new(),
             id: "a".into(),
             text: "αkeep tail".into(),
             view: 0..11,
             how: How::Unknown,
             from: vec![],
+            gaps: vec![],
         };
         block(session.record_batch(vec![
             Entry::Answer {
@@ -799,12 +801,12 @@ fn seeded_whitespace_across_every_entry_kind() {
                 question("{}".into()),
                 Entry::Pending { id: "late".into() },
                 Entry::ToolResult {
-                    gaps: Vec::new(),
                     id: "now".into(),
                     text: format!("{value} azure"),
                     how: How::Cut,
                     view: 0..usize::MAX,
                     from: vec![],
+                    gaps: vec![],
                 },
                 Entry::ChildStarted(ChildStarted {
                     call_id: "child".into(),
@@ -814,6 +816,7 @@ fn seeded_whitespace_across_every_entry_kind() {
                     },
                     grant: grant(),
                     carry: None,
+                    route: None,
                 }),
                 Entry::ChildSettled(ChildSettled {
                     call_id: "child".into(),
@@ -822,12 +825,12 @@ fn seeded_whitespace_across_every_entry_kind() {
                 }),
                 Entry::QuestionClosed { id, yes: false },
                 Entry::LateTool {
-                    gaps: Vec::new(),
                     id: "late".into(),
                     text: value.clone(),
                     view: 0..usize::MAX,
                     how: How::Blocked,
                     from: vec![],
+                    gaps: vec![],
                 },
                 Entry::Retrying {
                     after_ms: 0,
@@ -915,12 +918,12 @@ fn interrupted_output_is_kept_at_every_character_boundary() {
                         },
                     },
                     Entry::ToolResult {
-                        gaps: Vec::new(),
                         id: "call".into(),
                         text: output,
                         how,
                         view: 0..usize::MAX,
                         from: vec![],
+                        gaps: vec![],
                     },
                 ]))
                 .unwrap();
@@ -970,6 +973,7 @@ fn duplicate_child_settlement_never_reaches_disk_even_after_reopen() {
         child,
         grant: grant(),
         carry: None,
+        route: None,
     })))
     .unwrap();
     let settled = Entry::ChildSettled(ChildSettled {

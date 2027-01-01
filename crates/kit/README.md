@@ -85,6 +85,7 @@ for the person go through [`Report`](src/lib.rs) and hold no conversation text.
 | [`hands`](src/hands.rs), [`children`](src/children.rs) | Bind the session's and each child's tools to a trusted worker program, switch plan mode, read workers' receipts |
 | [`judgments`](src/judgments.rs) | Ask a judge for advice without letting it stop a conversation |
 | [`glance`](src/glance.rs) | Name what a tool call works on in a few words for a status line, such as `node --test` or the file it edits. It leaves out environment values and anything that could be a credential |
+| [`outline`](src/outline.rs) | Show the model less of a long tool result. Pass `Folded` as `Parts::outline`, with a scorer or without. A successful build log folds on this computer, and a scorer chooses the lines of other output and the order of long path lists. It works only in sessions with `look_back` |
 | [`look_back`](src/look_back.rs) | Let the model search and page through the originals behind its summaries and shortened results, in its own session only. Add `tool()` to a new session's opening and grant, and pass `wrap` or `alone` as its tools. The runtime then names it wherever text is left out. Each result carries the lines it repeats, and a withdrawal of any of them empties it |
 | [`status`](src/status.rs) | Let the model read how the engines are when it is asked. The product describes the tool and answers it |
 | [`work_list`](src/work_list.rs) | Let the model keep a list of what a longer request still needs. Add `tool()` to the opening and pass `outstanding` to `Parts::unfinished`. Open items hold an answer at most twice and stay beside a summary. Without a list nothing is ever held |
@@ -138,8 +139,10 @@ assembles them from the crates under `crates/` alone.
    With `background` the parent works on meanwhile and each result reaches it as
    a message. `hands::tools` adds `task_output` and `task_stop`, which also serve
    commands in the background. Without them such a command is refused.
-3. Set `Parts::child_model` to follow model hints. Return `None` to keep the
-   parent's settings. Without it, hints are recorded and ignored.
+3. Set `Parts::child_model` to follow model hints. Return a reason to keep the
+   parent's settings, which the parent then reads beside the result. Without it,
+   hints are recorded and ignored. `Parts::child_connection` opens any other
+   connection that a hint leads to.
 4. Stop one worker with `Live::stop_child` and its session. Stopping the parent
    stops all of them. Both wait until the worker's processes have ended.
 5. Read `children::receipts` for each worker's summary, outcome, model, token

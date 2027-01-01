@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Long tool output, earlier turns and paths with an OMP Pass, in the installed
+//! program against a local server. Whatever the pass answers, the session goes
+//! on, the journal keeps every byte and no sent byte changes.
+#[path = "stop_work/rpc.rs"]
+#[expect(dead_code)]
+mod rpc;
+mod support;
+
+use psys_mock_gateway::{MockGateway, Reply, Request, lanes};
+use psys_types::{Entry, Format, Item, Owner, SessionKey};
+use rpc::Rpc;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
+use support::Gateway;
+
+const NEEDLE: &str = "listener bound to port 48713 포트";
+
+fn call(tool: &str, args: Value) -> String {
+    rpc::reply(Format::Responses, Some(("call", tool, args)))
+}
+
+fn text(words: &str) -> String {
+    let event = json!({"type":"response.completed","response":{"output":[{
+        "type":"message","role":"assistant","content":[{"type":"output_text","text":words}]
+    }]}});
+    format!("data: {event}\n\n")
+}
+
+struct Scene {
+    root: tempfile::TempDir,
+    pass: Option<MockGateway>,
+}
+
+impl Scene {
+    fn new(pass: Option<MockGateway>) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("work")).unwrap();
+        Self { root, pass }
+    }
+
+    fn work(&self) -> std::path::PathBuf {
+        self.root.path().join("work")
+    }
+
+    fn open(&self, gateway: &Gateway) -> Rpc {
+        let mut command = support::binary();
+        command
+            .env_remove("PSYCHE_PRESET")
+            .current_dir(self.work())
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("PSYCHE_HOME", self.root.path().join("home"))
+            .env("PSYCHE_ENGINES", "none")
+            .env("PSYCHE_FORMAT", "openai-responses")
+            .env("ICARUS_BASE_URL", gateway.base_url())
+            .env("ICARUS_API_KEY", "fixture-only")
+            .args(["rpc", "--session", "work", "--model", "fixture"]);
+        if let Some(pass) = &self.pass {
+            command
+                .env("STENCIL_API_KEY", "stencil-pass-0001")
+                .env("STENCIL_CLOUD_URL", pass.base_url());
+        }
+        let rpc = Rpc::spawn(&mut command);
+        rpc.until("ready");
+        rpc
+    }
+
+    fn turn(&self, compact: bool, words: &str, replies: &[String]) -> Vec<Value> {
+        let gateway = Gateway::new(replies.to_vec());
+        let mut rpc = self.open(&gateway);
+        if compact {
+            rpc.send(json!({"type":"compact","id":2}));
+            rpc.until("compact_planned");
+        }
+        rpc.prompt(words);
+        loop {
+            let event = rpc.next_event(Instant::now() + Duration::from_secs(20));
+            match event["type"].as_str() {
+                Some("done") => break,
+                Some("error" | "failure") => panic!("{event}"),
+                _ => {}
+            }
+        }
+        rpc.finish(0);
+        let sent = gateway.requests();
+        assert_eq!(sent.len(), replies.len());
+        sent
+    }
+
+    fn items(&self) -> Vec<Item> {
+        let sessions = psys_record::Sessions::at(self.root.path().join("home/sessions"));
+        let owner = Owner::new("psyche", "local", "core").unwrap();
+        let name = "work".into();
+        sessions.entries(&SessionKey { owner, name }).unwrap().items
+    }
+
+    /// The bodies that Spotlight got.
+    fn asked(&self) -> Vec<Value> {
+        let requests = self.pass.iter().flat_map(MockGateway::requests);
+        requests
+            .filter(|request| request.path == "/v1/spotlight")
+            .map(|request| request.body)
+            .collect()
+    }
+}
+
+/// Everything but Spotlight fails here, which the session must survive too.
+fn pass(score: fn(&str) -> f64) -> MockGateway {
+    MockGateway::answering(move |request: &Request| lanes::stencil(request, |_, _| None, score))
+}
+
+fn report(folder: &Path) -> String {
+    let mut lines: Vec<String> = (0..500)
+        .map(|n| format!("step {n}: copied one more ordinary asset"))
+        .collect();
+    lines.insert(250, NEEDLE.into());
+    let text = lines.join("\n") + "\n";
+    fs::write(folder.join("report.txt"), &text).unwrap();
+    fs::write(
+        folder.join("report.sh"),
+        "while read -r l; do echo \"$l\"; done < report.txt\n",
+    )
+    .unwrap();
+    text
+}
+
+/// What the last tool call of a request answered.
+fn result(request: &Value) -> String {
+    let input = request["input"].as_array().unwrap().iter().rev();
+    let mut outputs = input.filter(|item| item["type"] == "function_call_output");
+    let output = outputs.next().unwrap()["output"].as_str().unwrap();
+    let (_, rest) = output.split_once(">>>\n").unwrap();
+    rest.rsplit_once("\n<<<").unwrap().0.into()
+}
+
+fn extends(before: &Value, after: &Value) {
+    let input = |request: &Value| {
+        let items = request["input"].as_array().unwrap().iter();
+        items.map(Value::to_string).collect::<Vec<_>>()
+    };
+    let (before, after) = (input(before), input(after));
+    assert!(after.len() > before.len() && after.starts_with(&before));
+}
+
+fn kept(items: &[Item]) -> (u64, String, Vec<std::ops::Range<usize>>) {
+    let mut found = items.iter().filter_map(|item| match &item.event {
+        Entry::ToolResult { text, gaps, .. } => Some((item.seq, text.clone(), gaps.clone())),
+        _ => None,
+    });
+    found.next().unwrap()
+}
+
+#[test]
+fn a_long_result_keeps_its_scored_lines_and_the_rest_reads_back_exactly() {
+    let scene = Scene::new(Some(pass(|line| f64::from(line.contains("port")))));
+    let whole = report(&scene.work());
+    let sent = scene.turn(
+        false,
+        "Which port does it use?",
+        &[
+            call("shell", json!({"command":"sh report.sh"})),
+            text("48713."),
+        ],
+    );
+    let shown = result(&sent[1]);
+    assert!(shown.contains(NEEDLE), "{shown}");
+    assert!(shown.starts_with("step 0:") && shown.contains("step 499:"));
+    assert!(shown.len() < whole.len() / 2, "{}", shown.len());
+    let asked = scene.asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["state"]["task"], "Which port does it use?");
+
+    let (seq, saved, gaps) = kept(&scene.items());
+    assert!(saved.contains(whole.trim_end()) && !gaps.is_empty());
+    let gap = gaps.iter().max_by_key(|gap| gap.len()).unwrap();
+    assert!(shown.contains(&format!(
+        "Use look_back with seq {seq} and offset {}",
+        gap.start
+    )));
+    let limit = gap.len().min(8000);
+    let read = json!({"seq":seq,"offset":gap.start,"limit":limit});
+    let again = scene.turn(
+        false,
+        "Show what was left out.",
+        &[call("look_back", read), text("Here.")],
+    );
+    // Reopened and asked again, the shortened result has the same bytes.
+    extends(&sent[1], &again[0]);
+    extends(&again[0], &again[1]);
+    let page = result(&again[1]);
+    let (_, part) = page.split_once("]\n").unwrap();
+    assert_eq!(part, &saved[gap.start..gap.start + limit]);
+    // What was read back is never scored or shortened again.
+    assert_eq!(scene.asked().len(), 1);
+}
+
+/// What `read` shows of a log of `lines` lines with the needle in line 2500.
+fn read_log(pass: Option<MockGateway>, lines: usize, args: Value) -> (Scene, String, String) {
+    let scene = Scene::new(pass);
+    let mut log: Vec<String> = (1..=lines)
+        .map(|n| format!("step {n}: copied one more ordinary asset"))
+        .collect();
+    log[2499] = NEEDLE.into();
+    let log = log.join("\n") + "\n";
+    fs::write(scene.work().join("app.log"), &log).unwrap();
+    let replies = [call("read", args), text("Read.")];
+    let shown = result(&scene.turn(false, "Which port does it use?", &replies)[1]);
+    (scene, log, shown)
+}
+
+fn port() -> Option<MockGateway> {
+    Some(pass(|line| f64::from(line.contains("port"))))
+}
+
+#[test]
+fn a_read_about_something_shows_its_lines_and_the_rest_reads_back() {
+    let about = json!({"path":"app.log","about":"the listening port"});
+    let (scene, log, shown) = read_log(port(), 4000, about.clone());
+    assert!(shown.contains(NEEDLE), "{shown}");
+    assert!(shown.starts_with("step 1:") && shown.contains("step 4000:"));
+    assert!(shown.len() < 16 * 1024, "{}", shown.len());
+    let asked = scene.asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["state"]["intent"], "the listening port");
+
+    let (seq, saved, gaps) = kept(&scene.items());
+    assert!(saved == log && !gaps.is_empty());
+    let gap = gaps[0].clone();
+    assert!(shown.contains(&format!(
+        "Use look_back with seq {seq} and offset {}",
+        gap.start
+    )));
+    let limit = gap.len().min(8000);
+    let read = json!({"seq":seq,"offset":gap.start,"limit":limit});
+    let replies = [call("look_back", read), text("Here.")];
+    let page = result(&scene.turn(false, "Show the rest.", &replies)[1]);
+    let (_, part) = page.split_once("]\n").unwrap();
+    assert_eq!(part, &log[gap.start..gap.start + limit]);
+
+    // A longer file says where to go on, and the next part is about the same.
+    let (scene, log, shown) = read_log(port(), 9000, about);
+    let (_, saved, _) = kept(&scene.items());
+    let (part, next) = saved.rsplit_once("[next offset: ").unwrap();
+    assert!(log.starts_with(part) && saved.len() <= 256 * 1024);
+    assert!(shown.contains(NEEDLE) && shown.ends_with(&format!("[next offset: {next}")));
+    let next: usize = next.strip_suffix(']').unwrap().parse().unwrap();
+    assert_eq!(part.lines().count() + 1, next);
+}
+
+#[test]
+fn a_read_without_about_or_without_an_answer_is_the_ordinary_one() {
+    let about = json!({"path":"app.log","about":"the listening port"});
+    let plain = json!({"path":"app.log"});
+    let saved = |scene: &Scene| {
+        let (_, text, gaps) = kept(&scene.items());
+        (text, gaps.len())
+    };
+    let (scene, log, usual) = read_log(None, 4000, plain.clone());
+    let recorded = saved(&scene);
+    let (page, next) = recorded.0.rsplit_once('\n').unwrap();
+    assert!(log.starts_with(page) && next == "[next offset: 2001]");
+
+    let (scene, _, shown) = read_log(port(), 4000, plain);
+    assert_eq!((saved(&scene), shown), (recorded.clone(), usual.clone()));
+    assert!(scene.asked().is_empty());
+
+    let broken = || MockGateway::answering(|_: &Request| Reply::Status(503, "{}".into()));
+    let silent = || MockGateway::answering(|_: &Request| Reply::Hold(vec![]));
+    for (pass, asks) in [(None, 0), (Some(broken()), 1), (Some(silent()), 1)] {
+        let (scene, _, shown) = read_log(pass, 4000, about.clone());
+        assert_eq!(scene.asked().len(), asks);
+        assert_eq!((saved(&scene), shown), (recorded.clone(), usual.clone()));
+    }
+}
+
+#[test]
+fn every_failure_of_the_pass_shows_the_result_as_without_it() {
+    let show = |pass: Option<MockGateway>| {
+        let scene = Scene::new(pass);
+        report(&scene.work());
+        let replies = [
+            call("shell", json!({"command":"sh report.sh"})),
+            text("Read."),
+        ];
+        let shown = result(&scene.turn(false, "Read it.", &replies)[1]);
+        let asked = scene.asked().len();
+        (shown, kept(&scene.items()).2, asked)
+    };
+    let (usual, none, _) = show(None);
+    assert!(usual.contains(NEEDLE) && none.is_empty());
+    std::thread::scope(|scope| {
+        for status in [401, 402, 403, 429, 500, 503, 200] {
+            let usual = &usual;
+            let show = &show;
+            scope.spawn(move || {
+                let reply = move |_: &Request| match status {
+                    429 => Reply::Limited(30),
+                    _ => Reply::Status(status, "{}".into()),
+                };
+                let (shown, gaps, asked) = show(Some(MockGateway::answering(reply)));
+                assert_eq!(&shown, usual, "{status}");
+                assert_eq!((gaps.len(), asked), (0, 1), "{status}");
+            });
+        }
+        scope.spawn(|| {
+            let silent = MockGateway::answering(|_| Reply::Hold(vec![]));
+            assert_eq!(show(Some(silent)), (usual.clone(), vec![], 1));
+        });
+    });
+}
+
+#[test]
+fn paths_and_earlier_turns_come_by_what_the_work_needs() {
+    const SAID: &str = "Remember this: the harbour gate opens at nine, never earlier.";
+    let score = |line: &str| f64::from(line.contains("harbour"));
+    let scene = Scene::new(Some(pass(score)));
+    for n in 0..80 {
+        fs::write(scene.work().join(format!("note_{n:02}.txt")), "").unwrap();
+    }
+    fs::write(scene.work().join("zz_harbour.txt"), "").unwrap();
+    let sent = scene.turn(
+        false,
+        SAID,
+        &[call("find", json!({"pattern":".txt"})), text("Found.")],
+    );
+    let shown = result(&sent[1]);
+    let mut lines = shown.lines();
+    assert!(lines.next().unwrap().starts_with("[All paths found"));
+    assert!(lines.next().unwrap().ends_with("zz_harbour.txt"));
+    assert_eq!(lines.count(), 80);
+
+    let sent = scene.turn(true, "Go on.", &[text("A short handoff."), text("Fine.")]);
+    let request = sent[1].to_string();
+    assert!(
+        request.contains("A short handoff.") && request.contains(SAID),
+        "{request}"
+    );
+
+    // Without its words, no copy stays in a request or on the disk.
+    let items = scene.items();
+    let words = |item: &&Item| matches!(&item.event, Entry::Words(m) if m.text == SAID);
+    let seq = items.iter().find(words).unwrap().seq;
+    let gateway = Gateway::new(vec![]);
+    let mut rpc = scene.open(&gateway);
+    rpc.send(json!({"type":"forget","id":9,"seq":seq}));
+    rpc.until("forgotten");
+    rpc.finish(0);
+    assert!(!format!("{:?}", scene.items()).contains("opens at nine"));
+    let last = &scene.turn(false, "And now?", &[text("Fine.")])[0];
+    assert!(!last.to_string().contains("opens at nine"));
+}

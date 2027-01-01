@@ -122,6 +122,7 @@ async fn short_password_preserves_words_in_journal_and_request() {
                 id: MessageId(1),
                 delivery: Delivery::Immediate,
                 text: words.into(),
+                files: vec![],
             }),
             Entry::Placed(MessageId(1)),
         ])

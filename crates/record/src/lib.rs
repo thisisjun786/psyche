@@ -3,23 +3,27 @@
 #![forbid(unsafe_code)]
 
 pub mod arrival;
+#[cfg(test)]
+#[path = "../tests/support/cases.rs"]
+mod cases;
 mod codec;
 mod entries;
 mod erase;
 mod events;
 mod family;
 mod file;
+mod files;
 mod past;
 mod pieces;
 pub mod publication;
 mod sessions;
 mod text;
 mod trace;
-pub use sessions::{Entries, Launch, RebuildView, SessionInfo, Sessions, Shown};
+pub use sessions::{Entries, Launch, Overview, RebuildView, SessionInfo, Sessions, Shown};
 pub use text::{MASKED_ARGUMENTS, mask_answer};
 pub use trace::{SummaryId, SummaryNode, SummaryPage, SummaryTrace};
 pub mod tools;
-pub use erase::{WITHDRAWN, WithdrawalFilter};
+pub use erase::{WITHDRAWN, WithdrawalFilter, cover, quotes};
 pub use file::FileStore;
 #[cfg(unix)]
 pub use file::JournalBackup;
@@ -33,6 +37,7 @@ use std::collections::{HashMap, HashSet};
 #[derive(Debug)]
 pub struct Begun {
     allowed: Allowed,
+    outlined: bool,
 }
 
 impl Begun {
@@ -44,6 +49,16 @@ impl Begun {
     }
     pub fn run(&self) -> RunId {
         self.allowed.run()
+    }
+    /// Say that an outline will look at the result before the model does.
+    #[must_use]
+    pub fn for_outline(mut self, outlined: bool) -> Self {
+        self.outlined = outlined;
+        self
+    }
+    /// Whether a tool may return more than usual for the outline to shorten.
+    pub fn outlined(&self) -> bool {
+        self.outlined
     }
 }
 
@@ -383,6 +398,12 @@ impl<S: Store> Session<S> {
     pub fn key(&self) -> &SessionKey {
         self.writer.key()
     }
+    /// Where the originals of attached files are. `None` if this store keeps
+    /// no such place.
+    #[must_use]
+    pub fn files(&self) -> Option<std::sync::Arc<dyn psys_outlets::store::Files>> {
+        self.writer.files().cloned()
+    }
     pub fn run(&self) -> RunId {
         self.run
     }
@@ -488,6 +509,12 @@ impl<S: Store> Session<S> {
         });
         self.append(entry).await.map_err(Refused::Store)?;
         self.begun.extend(batch.into_iter().map(|key| (key, None)));
-        Ok(all.into_iter().map(|allowed| Begun { allowed }).collect())
+        Ok(all
+            .into_iter()
+            .map(|allowed| Begun {
+                allowed,
+                outlined: false,
+            })
+            .collect())
     }
 }

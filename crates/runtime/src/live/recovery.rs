@@ -133,7 +133,7 @@ impl Driver {
                         if m.delivery == Delivery::Boundary && m.text == text)
             });
             if !retry {
-                self.say(text, Delivery::Boundary).await?;
+                self.say(text, vec![], Delivery::Boundary).await?;
             }
         }
         let interrupted = self.run.interrupting();
@@ -184,7 +184,7 @@ impl Driver {
             self.effects().await?;
         }
         if let Some((text, delivery)) = first {
-            self.say(text, delivery).await?;
+            self.say(text, vec![], delivery).await?;
         }
         Ok(())
     }

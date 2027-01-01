@@ -386,3 +386,77 @@ fn free_advice_can_rank_or_stay_silent_without_a_random_fallback() {
         assert_eq!(turns.speakers(), ["reed", "fern"]);
     }
 }
+
+#[test]
+fn whoever_is_named_in_full_is_called_and_nobody_else() {
+    // Names inside names, with symbols, and Hangul with and without a final consonant.
+    let names = [
+        "Mina",
+        "Mina Jo",
+        "Jo Lee",
+        "Jo",
+        "Mina Jo Lee",
+        "@neo",
+        "neo",
+        "R2-D2",
+        "D2",
+        "O'Neil",
+        "Neil",
+        "민준",
+        "수아",
+        "수아 민준",
+        "(quiet)",
+        "Lee",
+    ];
+    let mut callings = 0;
+    for case in 0..3000 {
+        let mut dice = crate::support::Dice::new(case);
+        let mut people: Vec<Character> = vec![];
+        for n in 0..2 + dice.below(6) {
+            let mut person = setting().cast[0].clone();
+            person.id = format!("p{n}");
+            person.name = (*dice.pick(&names)).into();
+            people.push(person);
+        }
+        let mut text = String::new();
+        let mut expected: Vec<&str> = vec![];
+        for _ in 0..dice.below(6) {
+            // No name begins or goes on across this.
+            text.push_str(dice.pick(&["", "well ... ", "hey / "]));
+            let person = dice.pick(&people);
+            let name = person.name.as_str();
+            let written: String = match dice.below(3) {
+                0 => name.to_uppercase(),
+                1 => name.replace(' ', "  \n"),
+                _ => name.into(),
+            };
+            let vocative = match name.chars().last() {
+                Some('준') => "아",
+                Some('아') => "야",
+                _ => "",
+            };
+            let (ending, address) = *dice.pick(&[
+                ("", true),
+                ("!", true),
+                (",", true),
+                (vocative, true),
+                ("는", false),
+                ("x", false),
+                ("에게", false),
+            ]);
+            text.push_str(&written);
+            text.push_str(ending);
+            text.push_str(" / ");
+            let alone = people.iter().filter(|p| p.name == name).count() == 1;
+            if address && alone && !expected.contains(&person.id.as_str()) {
+                expected.push(&person.id);
+            }
+        }
+        let cast: Vec<_> = people.iter().collect();
+        let called = mentions::resolve(&text, &cast);
+        let who: Vec<_> = people.iter().map(|p| (&p.id, &p.name)).collect();
+        assert_eq!(called, expected, "case {case}: {text:?} {who:?}");
+        callings += called.len();
+    }
+    assert!(callings > 1000, "{callings}");
+}

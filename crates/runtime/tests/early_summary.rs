@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A summary prepared while the conversation goes on, against one it waits for.
+#[path = "../../record/tests/support/cases.rs"]
+mod cases;
+
 use psys_outlets::{
     BoxFuture,
     model::{Answering, Model},
@@ -698,4 +701,231 @@ async fn the_record_shows_cache_output_and_quality_of_two_summary_models_togethe
     let line = cheap.json();
     assert_eq!((&line["right"], &line["asked"]), (&1.into(), &2.into()));
     assert_eq!(line["summaries"]["read"], 0);
+}
+
+/// Scores what mentions the word `gate` highest.
+#[derive(Default)]
+struct Scorer {
+    silent: bool,
+    /// Never comes to an end.
+    stuck: bool,
+    asked: Mutex<Vec<psys_outlets::RelevanceRequest>>,
+}
+
+impl psys_outlets::Relevance for Scorer {
+    fn name(&self) -> &str {
+        "scripted"
+    }
+
+    fn score<'a>(
+        &'a self,
+        request: &'a psys_outlets::RelevanceRequest,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Option<Vec<f32>>> {
+        self.asked.lock().unwrap().push(request.clone());
+        let score = |text: &String| if text.contains("gate") { 1.0 } else { 0.0 };
+        let scores = request.items.iter().map(score).collect();
+        Box::pin(async move {
+            if self.stuck {
+                std::future::pending::<()>().await;
+            }
+            (!self.silent).then_some(scores)
+        })
+    }
+}
+
+#[tokio::test]
+async fn scored_turns_stand_beside_a_summary_word_for_word_until_withdrawn() {
+    const SAID: &str = "They said: the gate code is heron-41, and the gate is green.";
+    for early in [true, false] {
+        let scorer = Arc::new(Scorer::default());
+        let mut talk = open(meter(0, 99), 64, |parts| {
+            parts.early_summary = early;
+            parts.relevance = Some(scorer.clone());
+        })
+        .await;
+        let (first, _) = talk.say(SAID).await;
+        talk.say(&long("Begin.", 900)).await;
+        talk.say(&long("second", 700)).await;
+        if early {
+            talk.beside().await;
+        }
+        talk.say(&long("third", 400)).await;
+        talk.say("fourth").await;
+        let request = talk.last_request();
+        assert_eq!(request.matches(SAID).count(), 1, "{early} {request}");
+        let cuts = talk.cuts().await;
+        let notes = &cuts.last().unwrap().notes;
+        assert!(notes.iter().all(|note| !note.from.is_empty()));
+        assert!(notes[0].text.ends_with(SAID) && notes[0].from == [source(first)]);
+        let size: usize = notes.iter().map(|note| note.text.chars().count()).sum();
+        assert!(size <= WINDOW as usize / 8 / 4);
+        // One question for each cut, however often its call is repeated.
+        assert_eq!(scorer.asked.lock().unwrap().len(), cuts.len());
+
+        talk.live.forget(source(first)).await.unwrap();
+        talk.say("fifth").await;
+        let request = talk.last_request();
+        assert!(!request.contains("green"));
+        let left = format!("{:?}", talk.items().await);
+        assert!(!left.contains("green"));
+        for note in talk.cuts().await.iter().flat_map(|cut| &cut.notes) {
+            assert!(note.text.is_empty() || !note.from.contains(&source(first)));
+        }
+        talk.live.close().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_scorer_without_an_answer_leaves_the_usual_summary() {
+    let cuts = async |scorer: Option<Arc<Scorer>>| {
+        let mut talk = open(meter(0, 99), 64, |parts| {
+            parts.relevance = scorer.map(|scorer| scorer as _);
+        })
+        .await;
+        talk.begin().await;
+        talk.beside().await;
+        talk.say(&long("third", 400)).await;
+        assert_eq!(talk.say("Which code?").await.1, "heron-41");
+        talk.live.close().await.unwrap();
+        talk.cuts().await
+    };
+    let silent = Arc::new(Scorer {
+        silent: true,
+        ..Scorer::default()
+    });
+    let usual = cuts(None).await;
+    assert_eq!(usual, cuts(Some(silent.clone())).await);
+    assert!(!usual.is_empty() && usual.iter().all(|cut| cut.notes.is_empty()));
+    assert!(!silent.asked.lock().unwrap().is_empty());
+}
+
+/// An answer can repeat withdrawn words in its own way, which nobody can find.
+#[tokio::test]
+async fn nothing_goes_to_the_scorer_after_a_withdrawal() {
+    for early in [true, false] {
+        let scorer = Arc::new(Scorer::default());
+        let mut talk = open(meter(0, 99), 64, |parts| {
+            parts.early_summary = early;
+            parts.relevance = Some(scorer.clone());
+        })
+        .await;
+        let (first, _) = talk.say("The gate code is a secret between us.").await;
+        talk.live.forget(source(first)).await.unwrap();
+        talk.begin().await;
+        if early {
+            talk.beside().await;
+        }
+        talk.say(&long("third", 400)).await;
+        talk.say("fourth").await;
+        let cuts = talk.cuts().await;
+        assert!(!cuts.is_empty() && cuts.iter().all(|cut| cut.notes.is_empty()));
+        assert!(scorer.asked.lock().unwrap().is_empty(), "{early}");
+        talk.live.close().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_stop_while_scores_are_awaited_keeps_the_receipt_of_the_summary() {
+    let scorer = Arc::new(Scorer {
+        stuck: true,
+        ..Scorer::default()
+    });
+    let mut talk = open(meter(0, 99), 64, |parts| {
+        parts.early_summary = false;
+        parts.relevance = Some(scorer.clone());
+    })
+    .await;
+    talk.begin().await;
+    let third = long("third", 400);
+    talk.live.say(&third, Delivery::Immediate).await.unwrap();
+    timeout(WAIT, async {
+        while talk.summary_calls() == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // The summary has ended, and only the scores are missing.
+    talk.waits().await;
+    timeout(Duration::from_secs(2), talk.live.stop())
+        .await
+        .unwrap()
+        .unwrap();
+    talk.live.close().await.unwrap();
+    assert!(talk.cuts().await.is_empty());
+    let items = talk.items().await;
+    let paid = items.iter().filter(|i| matches!(i.event, Entry::Used(_)));
+    assert_eq!(paid.count(), talk.model.sent.lock().unwrap().len());
+}
+
+/// The live driver, with a summary call that ends at any moment. The other
+/// tests hold it at chosen places.
+#[test]
+fn any_order_of_words_withdrawals_and_summaries_keeps_what_stands_and_nothing_else() {
+    let run = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let prepared = std::cell::Cell::new(0);
+    cases::check(24, |from| {
+        run.block_on(async {
+            let mut talk = open(meter(from.pick(12) as u64, 999), 64, |_| {}).await;
+            // The marker of each message, its ID and whether it stands.
+            let mut said: Vec<(String, MessageId, bool)> = vec![];
+            for n in 0..5 + from.pick(8) {
+                if from.pick(4) == 0 && !said.is_empty() {
+                    let gone = from.pick(said.len());
+                    let (_, id, stands) = &mut said[gone];
+                    if std::mem::take(stands) {
+                        talk.live.forget(source(*id)).await.unwrap();
+                    }
+                }
+                // The first one holds a fact that the summary repeats.
+                let marker = if n == 0 {
+                    CODE.into()
+                } else {
+                    format!("mark-{n};")
+                };
+                let size = [20, 350, 750][from.pick(3)];
+                let (id, _) = talk.say(&long(&marker, size)).await;
+                said.push((marker.clone(), id, true));
+                // The call for a summary can come after it, and reads less.
+                let sent = talk.model.sent.lock().unwrap().clone();
+                let request = sent.iter().rfind(|(asked, _)| asked.starts_with(&marker));
+                let request = &request.expect("no request with the newest message").1;
+                let mut last = 0;
+                for (marker, _, stands) in &said {
+                    let found: Vec<_> = request.match_indices(marker.as_str()).collect();
+                    if !stands {
+                        assert_eq!(found, [], "{marker} came back");
+                    }
+                    // A cut leaves out the earliest messages and no others. The
+                    // fact can be in the summary, so it says nothing of the rest.
+                    if marker == CODE {
+                        continue;
+                    }
+                    if let Some((at, _)) = found.last() {
+                        assert!(last <= *at, "{marker} is out of order");
+                        last = *at;
+                    } else {
+                        assert!(!stands || last == 0, "{marker} is lost");
+                    }
+                }
+            }
+            talk.live.close().await.unwrap();
+            for cut in talk.cuts().await {
+                prepared.set(prepared.get() + usize::from(cut.reason == PREPARED));
+                for (marker, _, stands) in &said {
+                    let notes = cut.notes.iter().map(|note| &note.text);
+                    let kept = notes
+                        .chain([&cut.summary])
+                        .any(|text| text.contains(marker));
+                    assert!(*stands || !kept, "{marker} stays in a summary");
+                }
+            }
+        });
+    });
+    assert!(prepared.get() > 0);
 }

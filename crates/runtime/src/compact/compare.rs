@@ -266,6 +266,7 @@ fn a_probe_is_answered_only_after_it_was_placed() {
             id: MessageId(id),
             text: text.into(),
             delivery: Delivery::Immediate,
+            files: vec![],
         })
     };
     let answer = |text: &str| Entry::Answer {

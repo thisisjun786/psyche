@@ -2,6 +2,7 @@
 //! One model send. Only a matching terminal piece makes its blocks replayable.
 use psys_outlets::model::{Diagnostic, Model};
 use psys_outlets::script::ScriptStep;
+use psys_outlets::store::Files;
 use psys_outlets::usage;
 use psys_types::{
     Answer, Block, Cancel, Format, ModelError, Piece, Receipt, Request, Reset, Stop, Usage,
@@ -17,6 +18,8 @@ pub(super) struct Attempt {
     pub health: crate::RunHealth,
     pub model: Arc<dyn Model>,
     pub request: Request,
+    /// The originals of its files.
+    pub files: Option<Arc<dyn Files>>,
     pub format: Format,
     pub reset: Option<Reset>,
     pub number: u64,
@@ -44,6 +47,13 @@ pub(super) struct Report {
 }
 
 impl Report {
+    /// The provider's own words about an error stay private.
+    pub fn hide_reason(&mut self) {
+        if let Some(ModelError::Fatal(reason)) = &mut self.error {
+            *reason = super::Module::Gateway.cause().into_owned();
+        }
+    }
+
     fn new() -> Self {
         Self {
             refused: vec![],
@@ -84,6 +94,13 @@ impl Attempt {
             return report;
         }
         crate::host::outbound::drop_private_items(&mut self.request);
+        let reads = self.model.reads(&self.request.model);
+        if let Err(error) =
+            super::media::fill(&mut self.request, reads, self.files.as_deref()).await
+        {
+            report.error = Some(error);
+            return report;
+        }
         let wire = match self
             .model
             .wire_after(&self.request, self.breakpoint.as_ref())

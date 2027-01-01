@@ -10,6 +10,7 @@ mod current;
 #[cfg(any(test, feature = "evaluation-clock"))]
 mod evaluation;
 pub(crate) mod judgments;
+mod routes;
 pub(crate) mod switch;
 mod tiers;
 use crate::calls::Calls;
@@ -248,7 +249,7 @@ impl App {
     pub fn format_of(&self, dir: &Path, session: &str) -> Option<&'static str> {
         crate::recovery_sessions::ready(dir).ok()?;
         let key = index::session(&self.product().ok()?.owner, session);
-        let entries = Sessions::at(dir).entries(&key).ok()?;
+        let entries = Sessions::at(dir).current(&key).ok()?;
         Some(recorded(&entries.items)?.format.name())
     }
 
@@ -936,6 +937,11 @@ impl Backend for App {
         {
             hidden.push(key.to_owned());
         }
+        if let Some(service) = crate::opengateway::service()
+            && config::mask_credential(service.hidden())
+        {
+            hidden.push(service.hidden().to_owned());
+        }
         let setting = std::env::var_os(crate::database::SETTING);
         let named = options
             .session
@@ -1062,6 +1068,9 @@ impl Backend for App {
                     opening.max_output,
                 )
                 .map_err(|e| Failure::new(Exit::Config, e))?;
+            if items.is_empty() {
+                routes::describe(&plan, &mut opening);
+            }
             let behavior = if items.is_empty() && pieria && options.instructions.is_none() {
                 let goal = matches!(start, Start::Run(_));
                 Some(product.behavior(&opening.tools, goal, village_on)?)
@@ -1230,6 +1239,8 @@ impl Backend for App {
         let parent = key.clone();
         let writer = Arc::downgrade(&store.file);
         let sessions = db.clone();
+        // Every connection of this session gets the same guidance and leaves
+        // out the same private details.
         let wrap = {
             let (exclusions, db, key) = (exclusions.clone(), db.clone(), key.clone());
             let affinity = opening.affinity.clone();
@@ -1302,6 +1313,8 @@ impl Backend for App {
         parts.outlive_outage = outlive_outage;
         // It also has no later request that a prepared summary could serve.
         parts.early_summary = outlive_outage;
+        parts.relevance = crate::stencil::pass().and_then(crate::stencil::Pass::relevance);
+        parts.outline = Some(Arc::new(psys_kit::outline::Folded(parts.relevance.clone())));
         parts.private_model = Some(tiers.periodic());
         if pieria {
             parts.selector = Some(Arc::new(crate::pieria::evidence::Selection {
@@ -1320,6 +1333,7 @@ impl Backend for App {
         let read_only = external.read_only();
         parts.classify_call = Some(Arc::new(move |tool, args| read_only.kind(tool, args)));
         parts.child_model = Some(contexts.efforts(connections.worker_model()));
+        parts.child_connection = Some(connections.child_connection());
         if self.bridge_scope.is_none() {
             parts.guards = Some(psys_runtime::WorkGuards {
                 edits: |tool| matches!(tool, "write" | "edit"),
@@ -1461,26 +1475,44 @@ impl Backend for App {
             let workspace = crate::memory::workspace::scope(&db, &opening.grant.folder)
                 .ok_or_else(|| Failure::new(Exit::Session, "session has no folder"))?;
             if switch_or("PSYCHE_MIND", true)? {
-                let models = match &self.models {
-                    Some(models) => models.clone(),
+                let own = |remote| {
                     // A typed judge takes the place of the local one.
-                    None => {
-                        let local = RecallModels::local(judgments.is_none())?;
-                        match crate::stencil::pass().zip(pass_judge) {
-                            Some((pass, judge)) => pass.rerank(local, judge),
-                            None => local,
-                        }
-                    }
+                    let local = RecallModels::local(judgments.is_none(), remote)?;
+                    Ok::<_, Failure>(match crate::stencil::pass().zip(pass_judge.clone()) {
+                        Some((pass, judge)) => pass.rerank(local, judge),
+                        None => local,
+                    })
                 };
                 // Without PostgreSQL the index lives in this process.
-                let kept = durable.as_ref().and_then(|index| {
-                    match rt.block_on(index.attach(&key.owner, models.embed.as_deref())) {
-                        Ok(view) => Some((index, view)),
-                        Err(cause) => {
-                            eprintln!("psyche: {cause}. This session builds its own in memory");
-                            None
-                        }
+                let attach = |models: &RecallModels| {
+                    let index = durable.as_ref()?;
+                    let view = rt.block_on(index.attach(&key.owner, models.embed.as_deref()));
+                    Some(view.map(|view| (index, view)))
+                };
+                let remote = match &self.models {
+                    Some(_) => None,
+                    None => rt.block_on(crate::opengateway::chosen(durable.as_deref(), &key.owner)),
+                };
+                let chosen = remote.is_some();
+                let mut models = match &self.models {
+                    Some(models) => models.clone(),
+                    None => own(remote)?,
+                };
+                let mut kept = attach(&models);
+                if chosen && matches!(kept, Some(Err(crate::recall::IN_USE))) {
+                    // An open session still uses the local model. Join its index
+                    // instead of sending every memory for one of our own.
+                    let local = own(None)?;
+                    if let Some(Ok(joined)) = attach(&local) {
+                        (models, kept) = (local, Some(Ok(joined)));
                     }
+                }
+                let kept = kept.and_then(|kept| {
+                    let cause = kept.as_ref().err().copied();
+                    if let Some(cause) = cause {
+                        eprintln!("psyche: {cause}. This session builds its own in memory");
+                    }
+                    kept.ok()
                 });
                 let view: Arc<dyn View> = match &kept {
                     Some((_, view)) => view.clone(),
@@ -1781,11 +1813,18 @@ impl Backend for App {
         if !active && let Some(text) = map_note {
             notes.push((crate::map::NOTE, text));
         }
-        let delayed = if !active && (update.is_some() || !notes.is_empty()) {
-            first.take()
+        // The files of this message are refused or saved by the open session.
+        let attachments = if with_words {
+            std::mem::take(&mut folder.attachments)
         } else {
-            None
+            Vec::new()
         };
+        let delayed =
+            if !attachments.is_empty() || !active && (update.is_some() || !notes.is_empty()) {
+                first.take()
+            } else {
+                None
+            };
         let live = rt
             .block_on(
                 app.open_with_health(key.clone(), opening, how, first, |health| {
@@ -1879,7 +1918,7 @@ impl Backend for App {
                 .map_err(|e| runtime_failure(e, &hidden))?;
         }
         if let Some((words, delivery)) = delayed {
-            rt.block_on(live.say(words, delivery))
+            rt.block_on(live.say_with(words, attachments, delivery))
                 .map_err(|e| runtime_failure(e, &hidden))?;
         }
         if let Some(name) = options.name {
@@ -1921,7 +1960,7 @@ impl Backend for App {
             },
             interrupted,
         )
-        .map(|bridge| bridge.with_files(folder.files, requested, erase))
+        .map(|bridge| bridge.with_files(folder.files, requested, erase, folder.attachments))
     }
 }
 

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use super::{EmbeddingSpace, Item, Mark, Owner, PgView, Said, Unsure, peers, unsure, write};
+use super::{EmbeddingSpace, Item, Mark, Owner, PgView, Row, Said, Unsure, peers, unsure, write};
+use deadpool_postgres::Transaction;
+use psys_outlets::embed::Space;
 use serde_json::json;
 use std::collections::HashSet;
 
@@ -14,30 +16,23 @@ impl PgView {
             return Ok(EmbeddingSpace::RebuildRequired);
         }
         // A bound owner needs no write lock, even while a follower is filling a page.
-        if let Some(row) = self
-            .rows(
-                "SELECT embedding_model FROM psyche_atropos.marks
-            WHERE owner=$1 AND embedding_model IS NOT NULL",
-                &[&owner],
-            )
-            .await?
-            .first()
-        {
-            return if row.get::<_, &str>(0) == name {
-                Ok(EmbeddingSpace::Compatible)
+        if let Some(space) = self.space(&owner).await? {
+            return Ok(if space.name == name && space.dims == dims {
+                EmbeddingSpace::Compatible
             } else {
-                Ok(EmbeddingSpace::RebuildRequired)
-            };
+                EmbeddingSpace::RebuildRequired
+            });
         }
         let mut client = self.pool.get().await.map_err(unsure)?;
         let tx = client.transaction().await.map_err(unsure)?;
         tx.query_one(write::LOCK, &[&owner]).await.map_err(unsure)?;
         if tx
             .execute(
-                "UPDATE psyche_atropos.marks SET embedding_model=$2 WHERE owner=$1 AND
-            (embedding_model=$2 OR (embedding_model IS NULL AND NOT EXISTS (
+                "UPDATE psyche_atropos.marks SET embedding_model=$2,embedding_dims=$3
+            WHERE owner=$1 AND ((embedding_model=$2 AND embedding_dims=$3) OR
+            (embedding_model IS NULL AND NOT EXISTS (
                 SELECT FROM psyche_atropos.docs WHERE owner=$1 AND embedding IS NOT NULL)))",
-                &[&owner, &name],
+                &[&owner, &name, &self.dims],
             )
             .await
             .map_err(unsure)?
@@ -49,6 +44,54 @@ impl PgView {
         tx.commit().await.map_err(unsure)?;
         Ok(EmbeddingSpace::Compatible)
     }
+
+    /// The space that holds this owner's vectors, if a model was bound to it.
+    pub async fn bound(&self, owner: &Owner) -> Result<Option<Space>, Unsure> {
+        self.space(&self.key(owner)).await
+    }
+
+    async fn space(&self, owner: &str) -> Result<Option<Space>, Unsure> {
+        let rows = self
+            .rows(
+                "SELECT embedding_model,
+                    coalesce(embedding_dims,(SELECT dims FROM psyche_atropos.config))
+                 FROM psyche_atropos.marks WHERE owner=$1 AND embedding_model IS NOT NULL",
+                &[&owner],
+            )
+            .await?;
+        let space = |row: &Row| {
+            Ok(Space {
+                name: row.get(0),
+                dims: usize::try_from(row.get::<_, i32>(1)).map_err(unsure)?,
+            })
+        };
+        rows.first().map(space).transpose()
+    }
+
+    /// Settle the owner's width with the first vector and refuse any other. The
+    /// caller holds the owner's lock.
+    pub(super) async fn settle_width(
+        &self,
+        tx: &Transaction<'_>,
+        owner: &str,
+    ) -> Result<(), Unsure> {
+        let settled = tx
+            .execute(
+                "UPDATE psyche_atropos.marks SET embedding_dims=$2
+                 WHERE owner=$1 AND $2=coalesce(embedding_dims,
+                    CASE WHEN embedding_model IS NOT NULL OR EXISTS (
+                        SELECT FROM psyche_atropos.docs WHERE owner=$1 AND embedding IS NOT NULL)
+                    THEN (SELECT dims FROM psyche_atropos.config) END,$2)",
+                &[&owner, &self.dims],
+            )
+            .await
+            .map_err(unsure)?;
+        if settled != 1 {
+            return Err(unsure("the owner's vectors have another dimension"));
+        }
+        Ok(())
+    }
+
     pub(super) async fn fill(
         &self,
         identity: &Owner,
@@ -95,6 +138,7 @@ impl PgView {
             values.extend_from_slice(v);
         }
         if !keys.is_empty() {
+            self.settle_width(&tx, &owner).await?;
             tx.execute(
                 &*include_str!("fill.sql").replace("@vector@", &self.vector_schema),
                 &[&owner, &json!(keys), &values, &self.dims],

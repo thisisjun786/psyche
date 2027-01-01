@@ -3,7 +3,7 @@
 use super::fallen;
 use psys_outlets::replay::replay;
 use psys_outlets::{commit::Commit, store::StoreError};
-use psys_record::{Session, Store};
+use psys_record::{Session, Store, cover, quotes};
 use psys_types::*;
 use std::collections::BTreeSet;
 
@@ -83,6 +83,7 @@ impl Withdrawals {
                     && let Entry::Words(m) = &mut item.event
                 {
                     arrivals.insert(source, item.seq);
+                    m.files.clear();
                     result
                         .words
                         .push(std::mem::replace(&mut m.text, WITHDRAWN.into()));
@@ -132,53 +133,9 @@ impl Withdrawals {
     }
 
     pub(crate) fn redact(&self, text: &mut String) {
-        if self.words.is_empty() {
-            return;
-        }
-        let mut spans = Vec::new();
-        for original in &self.words {
-            spans.extend(copies(text, original));
-        }
-        // Match only against the input, never against an inserted placeholder.
-        spans.sort_unstable();
-        let mut out = String::new();
-        let mut end = 0;
-        for (start, next) in spans {
-            if start >= end {
-                out.push_str(&text[end..start]);
-                out.push_str(WITHDRAWN);
-            }
-            end = end.max(next);
-        }
-        if end > 0 {
-            out.push_str(&text[end..]);
-            *text = out;
-        }
+        let spans = quotes(text, self.words.iter().map(String::as_str));
+        cover(text, &spans);
     }
-}
-
-/// A short message like "east" is not a copy inside "northeast".
-pub(crate) fn copies<'a>(
-    text: &'a str,
-    original: &'a str,
-) -> impl Iterator<Item = (usize, usize)> + 'a {
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    text.match_indices(original)
-        .filter_map(move |(start, value)| {
-            let end = start + value.len();
-            let before = &text[..start];
-            let after = &text[end..];
-            if value.is_empty()
-                || (before.ends_with(word) && value.starts_with(word))
-                || (after.starts_with(word) && value.ends_with(word))
-                || before.rfind('[').is_some_and(|i| {
-                    start - i < WITHDRAWN.len() && text[i..].starts_with(WITHDRAWN)
-                })
-            {
-                return None;
-            }
-            Some((start, end))
-        })
 }
 
 #[test]
@@ -193,6 +150,17 @@ fn direct_copies_keep_word_boundaries_and_existing_placeholders() {
         text,
         format!("northeast: {WITHDRAWN}, {WITHDRAWN} and {WITHDRAWN} {WITHDRAWN}")
     );
+}
+
+#[test]
+fn a_copy_that_shares_text_with_a_rejected_one_is_still_removed() {
+    let mut text = "x1234-1234-1234 and 1234-1234-1234".to_owned();
+    Withdrawals {
+        words: vec!["1234-1234".into()],
+        ..Default::default()
+    }
+    .redact(&mut text);
+    assert_eq!(text, format!("x1234-{WITHDRAWN} and {WITHDRAWN}"));
 }
 
 pub(crate) fn known(items: &[Item]) -> Gone {

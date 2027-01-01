@@ -270,8 +270,9 @@ enum Wording {
     Kept,
     /// Fixed by an approval, if enough corrections still stand behind it.
     Approved,
-    /// Fixed for an approval that an earlier version recorded without words.
-    Restored,
+    /// Fixed without counting corrections. An earlier version recorded the
+    /// approval without words, or the person picked this rule over another.
+    Settled,
 }
 
 /// An approved rule as an original of its own. It outlives the corrections
@@ -811,7 +812,7 @@ impl Habits {
                 && rule.place.recipient == at.1
             {
                 let at = (rule.rule.clone(), at.1.clone());
-                self.stand(&at, Standing::Approved, Wording::Restored)
+                self.stand(&at, Standing::Approved, Wording::Settled)
                     .await?;
             }
         }
@@ -1355,7 +1356,7 @@ impl Habits {
             let ruled = kept.as_ref().is_some_and(|words| words.version > 0);
             let words = match wording {
                 Wording::Kept => kept,
-                Wording::Approved | Wording::Restored => Some(book.approved(rule)),
+                Wording::Approved | Wording::Settled => Some(book.approved(rule)),
             };
             if old.is_some_and(|old| old.standing == standing && old.words == words) {
                 return Ok(());
@@ -1505,7 +1506,15 @@ impl Habits {
             let Some(first) = speech::first(message) else {
                 return Ok(false);
             };
-            let loser = if first { other } else { rule };
+            let (winner, loser) = if first { (rule, other) } else { (other, rule) };
+            // The pick approves it. Until now it may have held in its own case
+            // only, and then a new conversation would follow neither.
+            let at = (winner.rule.clone(), winner.place.recipient.clone());
+            let held = book.standing.get(&at).map(|old| old.standing);
+            if held != Some(Standing::Approved) {
+                self.stand(&at, Standing::Approved, Wording::Settled)
+                    .await?;
+            }
             self.decide(&loser.rule, Decision::Suspend, None).await?;
             return Ok(true);
         }

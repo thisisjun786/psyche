@@ -74,6 +74,7 @@ fn words(id: u64, text: &str) -> Entry {
         id: MessageId(id),
         delivery: Delivery::Immediate,
         text: text.into(),
+        files: vec![],
     })
 }
 fn text(s: &str) -> Block {
@@ -404,6 +405,7 @@ async fn queued_words_survive_a_crash_and_child_settlement_only_appends() {
         },
         grant: settings().grant,
         carry: None,
+        route: None,
     };
     for event in [
         Entry::Opened(Box::new(settings())),

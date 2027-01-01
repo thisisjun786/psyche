@@ -38,9 +38,9 @@ pub enum Kind {
 }
 
 static ERROR: LazyLock<Regex> = LazyLock::new(|| {
-    let words = r"(?i:\b(?:errors?|fail(?:s|ed|ure|ures|ing)?|panic(?:s|ked)?|fatal|\w*exception|traceback|abort(?:ed)?|assert\w*|undefined|unresolved|segmentation fault|core dumped|killed|denied|cannot|could not|unable to|not found|no such|timed? ?out)\b)";
+    let words = r"(?i:\b(?:errors?|fail(?:s|ed|ure|ures|ing)?|panic(?:s|ked)?|fatal|\w*exception|traceback|abort(?:ed)?|assert\w*|undefined|unresolved|segmentation fault|core dumped|killed|denied|warn(?:ings?)?|cannot|could not|unable to|not found|no such|timed? ?out)\b)";
     let codes = r"\b(?:[A-Z][A-Za-z]*Error|E\d{3,}|TS\d{3,}|FAIL)";
-    let others = r"오류|에러|실패|错误|失败|エラー|失敗|✗|✘|✖|❌";
+    let others = r"오류|에러|실패|错误|失败|エラー|失敗|✗|✘|✖|✕|❌";
     Regex::new(&format!("{words}|{codes}|{others}")).expect("a fixed expression")
 });
 static PASSED: LazyLock<Regex> = LazyLock::new(|| {
@@ -49,11 +49,51 @@ static PASSED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(r"^\s*(?:{rust}|{others})\s*$")).expect("a fixed expression")
 });
 
-/// Whether a line of a log can say what went wrong. The name of a test that
-/// passed may speak of errors all it likes.
+/// A test that passed or one more package that a build got to. This is stricter
+/// than [`PASSED`], because it hides lines next to a failure.
+static ROUTINE: LazyLock<Regex> = LazyLock::new(|| {
+    let rust = r"test \S.* \.\.\. ok";
+    let others = r"(?:PASS|✓|✔) .*|ok\s+(?:\d+(?: - .*)?|\S+\s+(?:[\d.]+s|\(cached\)))";
+    let steps = "Compiling|Checking|Downloading|Downloaded|Documenting|Installing|Fresh";
+    let cargo = format!(r"(?:{steps}) \S+ v\d\S*(?: \([^()]*\))?");
+    Regex::new(&format!(r"^\s*(?:{rust}|{others}|{cargo})\s*$")).expect("a fixed expression")
+});
+
+fn is_routine(line: &str) -> bool {
+    ROUTINE.is_match(line) && !is_error(line)
+}
+
+/// Whether a line of a log can say what went wrong or warns of it. The name of
+/// a test that passed may speak of errors all it likes.
 #[must_use]
 pub fn is_error(line: &str) -> bool {
     ERROR.is_match(line) && !PASSED.is_match(line)
+}
+
+static FAILED: LazyLock<Regex> = LazyLock::new(|| {
+    let marks = r"^\s*(?:FAIL(?:ED)?\b|--- FAIL|[✗✘✖✕×❌]|error(?:\[\w+\])?:|Traceback )";
+    let counts = r"\b[1-9]\d* (?:tests? )?(?:failed|failures?|failing|errors?)\b";
+    let others = r"test result: FAILED|\.\.\. FAILED|panicked at|BUILD FAIL|\berror TS\d";
+    Regex::new(&format!("{marks}|{counts}|{others}")).expect("a fixed expression")
+});
+
+/// Whether a build or a test run says that it failed. The shell can still end
+/// well, as in `cargo test; echo done`.
+pub(crate) fn failed(log: &str) -> bool {
+    log.lines()
+        .any(|line| FAILED.is_match(line) && !PASSED.is_match(line))
+}
+
+/// The parts of a failed log that cannot explain the failure: tests that passed
+/// and packages that were built. Every other line stays, whatever it says.
+pub(crate) fn fold_failed(log: &str) -> Vec<Range<usize>> {
+    let lines = lines(log);
+    let mut shown = ends(lines.len());
+    for (shown, line) in shown.iter_mut().zip(&lines) {
+        let line = &log[line.clone()];
+        *shown |= !is_routine(line);
+    }
+    gaps(log, &lines, shown)
 }
 
 /// A rough count that is too high for prose rather than too low.
@@ -101,6 +141,12 @@ pub fn fold(kind: Kind, failed: bool, text: &str) -> Vec<Range<usize>> {
             }
         }
     }
+    show_errors(text, &lines, &mut shown);
+    gaps(text, &lines, shown)
+}
+
+/// Show every error with the explanation around it.
+pub(crate) fn show_errors(text: &str, lines: &[Range<usize>], shown: &mut [bool]) {
     let blank = |at: usize| text[lines[at].clone()].trim().is_empty();
     for (at, line) in lines.iter().enumerate() {
         if !is_error(&text[line.clone()]) {
@@ -113,7 +159,6 @@ pub fn fold(kind: Kind, failed: bool, text: &str) -> Vec<Range<usize>> {
             shown[next] = true;
         }
     }
-    gaps(text, &lines, shown)
 }
 
 /// The lines that every fold keeps.

@@ -203,13 +203,7 @@ fn text(option: &Capability, model: &str) -> Request {
     };
     let mut blocks = vec![Block::Text(question.into())];
     if *option == Capability::Vision {
-        blocks.insert(
-            0,
-            Block::Image {
-                mime: "image/png".into(),
-                base64: PICTURE.into(),
-            },
-        );
+        blocks.insert(0, Block::inline_image("image/png", PICTURE));
     }
     let tools = (*option == Capability::Tools).then(|| Tool {
         name: "record_code".into(),

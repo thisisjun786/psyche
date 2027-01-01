@@ -6,6 +6,7 @@ mod failure;
 mod hub;
 mod lend;
 mod probe;
+mod reading;
 mod responses;
 mod riya;
 mod sse;

@@ -22,6 +22,7 @@ use std::sync::{
 mod backup;
 #[cfg(unix)]
 pub use backup::JournalBackup;
+mod originals;
 mod pool;
 mod purge;
 
@@ -44,7 +45,7 @@ struct Batch {
 pub struct FileStore(Arc<Mutex<Journal>>);
 
 // A child between fork and exec can retain the descriptor after drop.
-pub(super) struct DirectoryLock(pub(super) File);
+pub(crate) struct DirectoryLock(pub(crate) File);
 
 impl Drop for DirectoryLock {
     fn drop(&mut self) {
@@ -65,11 +66,11 @@ struct Journal {
     after: u64,
 }
 
-pub(super) fn unsure(error: impl ToString) -> StoreError {
+pub(crate) fn unsure(error: impl ToString) -> StoreError {
     StoreError::Unsure(error.to_string())
 }
 
-pub(super) fn sync_parent(path: &Path) -> io::Result<()> {
+pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         let parent = path
@@ -188,6 +189,29 @@ impl Drop for Journal {
     }
 }
 
+/// Discover saved tails under the writer lock. A short write during
+/// recovery cannot supersede an earlier, possibly confirmed batch.
+pub(crate) fn tails(path: &Path) -> io::Result<Vec<(u64, PathBuf)>> {
+    let mut prefix = path.file_name().unwrap().to_owned();
+    prefix.push(".torn.");
+    let mut tails = Vec::new();
+    for child in std::fs::read_dir(path.parent().unwrap())? {
+        let child = child?;
+        let name = child.file_name();
+        if let Some(bytes) = name
+            .as_encoded_bytes()
+            .strip_prefix(prefix.as_encoded_bytes())
+            && let Ok(digits) = std::str::from_utf8(bytes)
+            && let Ok(id) = digits.parse::<u64>()
+            && digits == id.to_string()
+        {
+            tails.push((id, child.path()));
+        }
+    }
+    tails.sort_unstable_by_key(|(id, _)| *id);
+    Ok(tails)
+}
+
 impl Journal {
     // A locked descriptor can outlive its directory entry. Check both before
     // touching the journal and after the sync, before acknowledging success.
@@ -212,31 +236,8 @@ impl Journal {
         })
     }
 
-    // Discover saved tails under the writer lock. A short write during
-    // recovery cannot supersede an earlier, possibly confirmed batch.
-    fn tails(path: &Path) -> io::Result<Vec<(u64, PathBuf)>> {
-        let mut prefix = path.file_name().unwrap().to_owned();
-        prefix.push(".torn.");
-        let mut tails = Vec::new();
-        for child in std::fs::read_dir(path.parent().unwrap())? {
-            let child = child?;
-            let name = child.file_name();
-            if let Some(bytes) = name
-                .as_encoded_bytes()
-                .strip_prefix(prefix.as_encoded_bytes())
-                && let Ok(digits) = std::str::from_utf8(bytes)
-                && let Ok(id) = digits.parse::<u64>()
-                && digits == id.to_string()
-            {
-                tails.push((id, child.path()));
-            }
-        }
-        tails.sort_unstable_by_key(|(id, _)| *id);
-        Ok(tails)
-    }
-
     fn doubtful_tail(&self) -> io::Result<Option<u64>> {
-        for (id, path) in Self::tails(&self.path)?.into_iter().rev() {
+        for (id, path) in tails(&self.path)?.into_iter().rev() {
             let tail = std::fs::read(path)?;
             if tail.ends_with(b"\n")
                 || verified(&tail)
@@ -256,7 +257,7 @@ impl Journal {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let first = match Self::tails(&self.path)?.last() {
+        let first = match tails(&self.path)?.last() {
             Some((n, _)) => n
                 .checked_add(1)
                 .ok_or_else(|| io::Error::other("tail numbers exhausted"))?,
@@ -305,6 +306,11 @@ impl Journal {
         self.key = Some(key.clone());
         self.fence = Some(fence);
         self.after = lines.len() as u64;
+        if let Some(db) = &self.directory {
+            // A failure leaves an original too many and its mark, so the next
+            // opening tries again. This session does not depend on it.
+            let _ = crate::files::Vault::beside(&self.path).recover(db, &key.owner);
+        }
         Ok(Opened {
             writer: Writer::issue(key, fence).with_doubtful_tail(doubtful_tail),
             lines,
@@ -313,10 +319,18 @@ impl Journal {
     }
 }
 
-pub(super) fn snapshot(path: &Path, key: &SessionKey) -> Result<Vec<Json>, StoreError> {
+pub(crate) fn snapshot(path: &Path, key: &SessionKey) -> Result<Vec<Json>, StoreError> {
     let file = File::open(path).map_err(unsure)?;
     let len = file.metadata().map_err(unsure)?.len();
     Ok(scan(file.take(len), key, None, None)?.0)
+}
+
+/// The first journal line, without reading past the batch that holds it.
+pub(super) fn first_line(path: &Path, key: &SessionKey) -> Result<Option<Json>, StoreError> {
+    let mut batch = Vec::new();
+    let mut reader = BufReader::new(File::open(path).map_err(unsure)?);
+    reader.read_until(b'\n', &mut batch).map_err(unsure)?;
+    Ok(scan(&batch[..], key, None, None)?.0.into_iter().next())
 }
 
 fn scan(
@@ -432,7 +446,11 @@ impl Journal {
     }
 }
 
-fn encode_batch(key: &SessionKey, after: u64, lines: &[Json]) -> Result<Vec<u8>, StoreError> {
+pub(super) fn encode_batch(
+    key: &SessionKey,
+    after: u64,
+    lines: &[Json],
+) -> Result<Vec<u8>, StoreError> {
     // One physical line commits the whole batch. Escaped strings preserve
     // every input byte, even line breaks between JSON tokens.
     let batch = json!({
@@ -453,9 +471,14 @@ fn encode_batch(key: &SessionKey, after: u64, lines: &[Json]) -> Result<Vec<u8>,
 impl Store for FileStore {
     fn open(&self, key: SessionKey) -> BoxFuture<'_, Result<Opened, StoreError>> {
         let purge = Arc::new(purge::Eraser(Arc::downgrade(&self.0)));
+        let originals = Arc::new(originals::Shelf(Arc::downgrade(&self.0)));
         Box::pin(pool::run(self.0.clone(), move |journal| {
             let mut opened = journal.open(key)?;
             opened.writer = opened.writer.with_purge(purge);
+            // A lone journal has no folder that belongs to its owner.
+            if journal.directory.is_some() {
+                opened.writer = opened.writer.with_files(originals);
+            }
             Ok(opened)
         }))
     }

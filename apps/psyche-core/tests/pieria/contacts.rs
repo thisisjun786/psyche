@@ -167,6 +167,25 @@ fn silence_backs_off_and_a_request_to_stop_cancels_what_waits() {
 }
 
 #[test]
+fn a_quick_cancel_reaches_a_promise_that_is_not_booked_yet() {
+    for (words, promised) in [("Cancel that", 0), ("Thanks, that is all.", 1)] {
+        let mut desk = Desk::new(9, HOUR);
+        let text = "Sure! I'll remind you in 20 minutes.";
+        let promise = message(&json!({
+            "type":"message","role":"assistant","content":[{"type":"output_text","text":text}]
+        }));
+        desk.writer = Gateway::new([vec![promise], vec![answer(); 5]].concat());
+        let mut rpc = desk.open("ada");
+        rpc.say("Remind me about the tea");
+        rpc.say(words);
+        // The review of either turn can end after the words were read.
+        assert!(rpc.silent("report"));
+        assert_eq!(room(&mut rpc)["promised"], promised, "{words}");
+        rpc.close();
+    }
+}
+
+#[test]
 fn a_request_for_quiet_never_loosens_a_stop_sent_at_the_same_time() {
     let desk = Desk::new(9, 1);
     let (mut ada, mut ben) = (desk.open("ada"), desk.open("ben"));

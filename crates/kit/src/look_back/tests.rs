@@ -37,7 +37,7 @@ fn opening(name: &str) -> Entry {
     }))
 }
 
-async fn open(db: &Sessions, name: &str) -> Journal {
+pub(super) async fn open(db: &Sessions, name: &str) -> Journal {
     let store = db.create(&key(name)).unwrap();
     let mut s = Session::open(key(name), RunId(1), &gate(), store)
         .await
@@ -47,19 +47,20 @@ async fn open(db: &Sessions, name: &str) -> Journal {
 }
 
 /// The seq of the words.
-async fn say(s: &mut Journal, id: u64, text: &str) -> u64 {
+pub(super) async fn say(s: &mut Journal, id: u64, text: &str) -> u64 {
     let id = MessageId(id);
     let words = Entry::Words(Message {
         id,
         delivery: Delivery::Immediate,
         text: text.into(),
+        files: vec![],
     });
     let seq = s.record(words).await.unwrap().seq;
     s.record(Entry::Placed(id)).await.unwrap();
     seq
 }
 
-fn answer_of(blocks: Vec<Block>, end: Stop) -> Entry {
+pub(super) fn answer_of(blocks: Vec<Block>, end: Stop) -> Entry {
     Entry::Answer {
         request: 1,
         attempt: 1,
@@ -72,7 +73,7 @@ fn answer_of(blocks: Vec<Block>, end: Stop) -> Entry {
 }
 
 /// The seq of the result.
-async fn ran(s: &mut Journal, id: &str, tool: &str, how: How, result: ActResult) -> u64 {
+pub(super) async fn ran(s: &mut Journal, id: &str, tool: &str, how: How, result: ActResult) -> u64 {
     let call = Block::Call {
         id: id.into(),
         item_id: None,
@@ -96,7 +97,7 @@ async fn ran(s: &mut Journal, id: &str, tool: &str, how: How, result: ActResult)
     s.record(result).await.unwrap().seq
 }
 
-async fn shorten(s: &mut Journal) {
+pub(super) async fn shorten(s: &mut Journal) {
     let unknown = |item: &Item| match &item.event {
         Entry::ToolResult { id, how, .. } => (*how == How::Unknown).then(|| id.clone()),
         _ => None,

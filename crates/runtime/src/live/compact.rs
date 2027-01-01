@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod cost;
 mod early;
+mod quotes;
 
 use self::cost::Costs;
 use super::{Commit, Error, driver::Driver, stream::Report};
@@ -14,6 +15,8 @@ use psys_types::{
     Block, ConversationItem, Entry, Format, Item, ModelError, Receipt, Request, Reset, Role,
     Shortened, SourceRef, Stop,
 };
+pub(super) use quotes::Quotes;
+use quotes::Scored;
 use std::{borrow::Cow, collections::BTreeSet};
 
 // Work backwards so a long opening cannot crowd out the last exchange.
@@ -29,7 +32,7 @@ fn extract(messages: &[ConversationItem]) -> String {
                     Role::Assistant => ("Assistant", text),
                 },
                 Block::Result { text, .. } => ("Result", text),
-                Block::Call { .. } | Block::Image { .. } | Block::Opaque { .. } => continue,
+                Block::Call { .. } | Block::Media { .. } | Block::Opaque { .. } => continue,
             };
             if text.trim().is_empty() {
                 continue;
@@ -77,19 +80,32 @@ fn sources(prefix: &[Item]) -> Vec<SourceRef> {
 impl Driver {
     /// Exact words first, then open work, each within its part of `chars`. The
     /// plugs share what is left. Every kind of cut goes through here.
-    fn keep_beside(&self, summary: &mut Shortened, chars: usize) -> Result<(), Error> {
+    fn keep_beside(
+        &self,
+        summary: &mut Shortened,
+        scored: Option<Scored>,
+        chars: usize,
+    ) -> Result<(), Error> {
+        let choose = self.app.parts.excerpts.as_ref();
         // A child gets no notes, see `shorten_with`.
-        if let Some(choose) = self.app.parts.excerpts.as_ref().filter(|_| !self.app.child) {
+        if !self.app.child && (choose.is_some() || scored.is_some()) {
             let mut items = self.session.items()?.to_vec();
             history::Withdrawals::project(&self.session, &mut items);
-            let chars = chars / 4;
-            let notes = choose(crate::compact::ExcerptsIn {
-                items: &items,
-                cut: summary.cut,
-                chars,
-                source: &|item, part| self.session.line_source(item, part),
-            });
-            crate::compact::keep_excerpts(summary, notes, &items, chars);
+            let source = |item: &Item, part| self.session.line_source(item, part);
+            let mut room = chars / 4;
+            if let Some(choose) = choose {
+                let notes = choose(crate::compact::ExcerptsIn {
+                    items: &items,
+                    cut: summary.cut,
+                    chars: room,
+                    source: &source,
+                });
+                room = crate::compact::keep_excerpts(summary, notes, &items, room);
+            }
+            if let Some(scored) = scored {
+                let notes = scored.notes(&items, summary.cut, room, &source);
+                crate::compact::keep_excerpts(summary, notes, &items, room);
+            }
         }
         self.preserve_work(summary, chars / 2)
     }
@@ -109,7 +125,7 @@ impl Driver {
         let items = self.session.items()?;
         let opened = super::delegation::settings(items)?;
         let model = super::opening::current(opened, items).model;
-        Ok(match self.app.parts.window(self.session.key(), &model) {
+        Ok(match self.app.window(self.session.key(), &model) {
             Some(window) => usize::try_from(window / 8)
                 .unwrap_or(usize::MAX)
                 .min(crate::host::session::BESIDE_SUMMARY),
@@ -140,7 +156,7 @@ impl Driver {
             marked: true,
         };
         let chars = self.beside_summary(false)?;
-        self.keep_beside(&mut summary, chars)?;
+        self.keep_beside(&mut summary, None, chars)?;
         self.replace(summary, vec![], chars).await?;
         // These words are the summary the person wants.
         self.compact = None;
@@ -159,6 +175,7 @@ impl Driver {
         if !self.app.child {
             self.app.shelf.lock().expect("shelf").shorten(cut);
         }
+        self.quotes = None;
         // It would replace text that this cut has already replaced.
         self.discard_early();
         Ok(())
@@ -183,6 +200,12 @@ impl Driver {
             Some(seat) => seat.cause(error),
             None => error,
         })
+        .map(|(format, mut request, reset)| {
+            // A file that this model gets only by name must not count as one.
+            let reads = self.app.model(self.session.key()).reads(&request.model);
+            psys_outlets::media::admit(&mut request.messages, reads);
+            (format, request, reset)
+        })
     }
 }
 
@@ -193,7 +216,7 @@ pub(super) fn plan_summary(
     request: Request,
     asked: Option<&str>,
 ) -> Result<(Request, Option<Summary>), Error> {
-    let known = app.parts.window(session, &request.model);
+    let known = app.window(session, &request.model);
     // A person can ask for a summary even if nobody knows the window.
     let Some(window) = known.or(asked.map(|_| USUAL_WINDOW)) else {
         return Ok((request, None));
@@ -278,7 +301,9 @@ impl Driver {
             return self.no_room(attempt).await;
         };
         self.discard_early();
+        let through = recovery.through;
         self.summary = Some(Summary::Overflow(Box::new(recovery), receipt));
+        self.quote(through)?;
         self.launch_model(format, prompt, reset, Some(&items))?;
         Ok(())
     }
@@ -492,7 +517,24 @@ impl Driver {
         overflow: bool,
     ) -> Result<bool, Error> {
         let chars = self.beside_summary(overflow)?;
-        self.keep_beside(&mut shortened, chars)?;
+        let scored = match self.quotes.take() {
+            // Its time ran beside the summary, so this rarely waits.
+            Some(quotes) => tokio::select! {
+                biased;
+                () = self.stop.token.cancelled() => {
+                    // The summary is lost, but its call is paid for.
+                    for entry in batch {
+                        if let Entry::Used(receipt) = entry {
+                            self.cut_receipt = Some(*receipt);
+                        }
+                    }
+                    return Ok(false);
+                }
+                scored = quotes.scores() => scored,
+            },
+            None => None,
+        };
+        self.keep_beside(&mut shortened, scored, chars)?;
         match self.replace(shortened, batch, chars).await {
             Err(crate::host::session::Error::Cancelled) if self.stop.token.is_cancelled() => {
                 return Ok(false);

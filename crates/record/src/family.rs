@@ -4,8 +4,8 @@
 
 use psys_outlets::store::StoreError;
 use psys_types::{
-    Anchors, ChildFirst, ChildGrant, ChildHow, ChildSettled, ChildStarted, Json, Limits, Note,
-    Owner, Seen, SessionKey, Shortened, SourceRef,
+    Anchors, ChildFirst, ChildGrant, ChildHow, ChildRoute, ChildSettled, ChildStarted, Format,
+    Json, Limits, Note, Owner, Seen, SessionKey, Shortened, SourceRef,
 };
 use serde_json::{Value, json};
 
@@ -170,7 +170,40 @@ pub(super) fn encode_child_started(x: &ChildStarted) -> Value {
     if let Some(carry) = &x.carry {
         v["carry"] = json!(carry.0);
     }
+    if let Some(route) = &x.route {
+        v["route"] = encode_route(route);
+    }
     v
+}
+
+fn encode_route(x: &ChildRoute) -> Value {
+    let mut v = json!({"format": x.format.name(), "model": x.model, "effort": x.effort});
+    for (name, value) in [
+        ("thinking", x.thinking.as_ref().map(|thinking| &thinking.0)),
+        ("connection", x.connection.as_ref()),
+        ("fallback", x.fallback.as_ref()),
+    ] {
+        if let Some(value) = value {
+            v[name] = json!(value);
+        }
+    }
+    v
+}
+
+fn decode_route(v: &Value) -> Result<ChildRoute, StoreError> {
+    let optional = |name: &str| v.get(name).map(string).transpose();
+    let format = text(&v["format"])?;
+    Ok(ChildRoute {
+        format: [Format::Messages, Format::Responses]
+            .into_iter()
+            .find(|known| known.name() == format)
+            .ok_or(DAMAGED)?,
+        model: string(&v["model"])?,
+        effort: string(&v["effort"])?,
+        thinking: optional("thinking")?.map(Json),
+        connection: optional("connection")?,
+        fallback: optional("fallback")?,
+    })
 }
 
 pub(super) fn decode_child_started(v: &Value) -> Result<ChildStarted, StoreError> {
@@ -182,6 +215,7 @@ pub(super) fn decode_child_started(v: &Value) -> Result<ChildStarted, StoreError
             .get("carry")
             .map(|carry| string(carry).map(Json))
             .transpose()?,
+        route: v.get("route").map(decode_route).transpose()?,
     })
 }
 
@@ -258,6 +292,7 @@ mod tests {
                 },
             },
             carry: None,
+            route: None,
         }
     }
 
@@ -296,6 +331,30 @@ mod tests {
         }
         let mut damaged = old;
         damaged["carry"] = json!({"b": 1});
+        assert_eq!(decode_child_started(&damaged), Err(DAMAGED));
+    }
+
+    #[test]
+    fn a_child_start_keeps_its_model_and_connection() {
+        let mut start = started();
+        let mut route = ChildRoute {
+            format: Format::Responses,
+            model: "small".into(),
+            effort: String::new(),
+            thinking: None,
+            connection: None,
+            fallback: None,
+        };
+        start.route = Some(route.clone());
+        round_trip(&start, encode_child_started, decode_child_started);
+        route.format = Format::Messages;
+        route.thinking = Some(Json("{\"b\": 1}".into()));
+        route.connection = Some("other".into());
+        route.fallback = Some("why".into());
+        start.route = Some(route);
+        round_trip(&start, encode_child_started, decode_child_started);
+        let mut damaged = encode_child_started(&start);
+        damaged["route"]["format"] = json!("unknown");
         assert_eq!(decode_child_started(&damaged), Err(DAMAGED));
     }
 

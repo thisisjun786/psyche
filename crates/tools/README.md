@@ -51,6 +51,27 @@ can appear even when `grep` cannot read the contents. Both tools report
 permission-denied paths they had to skip in one line. A skipped directory
 counts once. `read` and `grep` allow appends to the same regular file while opening it.
 
+## Reading a long document or log
+
+`read` returns the exact lines of a file. A call can also say in `about` what it
+looks for. Use that for long documents and logs only, **never before an edit**:
+lines can be missing, and an edit needs them exactly. With a scorer, **the text of
+the file goes to that service**, which is Stencil Spotlight with an OMP Pass.
+A call without `about` never sends a file anywhere and returns what it always did.
+
+With `about` and a scorer, one call covers up to 256 KiB of whole lines from
+`offset`, or `limit` lines if the call gives a limit. A text under 8 KiB comes back
+whole. From a longer one the model sees the lines that matter for `about`, chosen
+as for [other long output](#folding-long-output). The journal keeps all the text
+that was read, and `look_back` reads a gap. If the file goes on, the last line
+names the next offset. In a log of many megabytes, find the place with `grep` first
+and give its line as `offset`.
+
+Without a scorer, without its answer, in a session that has withdrawn something,
+without `look_back`, inside a `run_code` program, or if a single line is longer than
+256 KiB, the call returns the ordinary page. Only UTF-8 text can be read at all, so
+PDF, sound and video files are refused as before.
+
 ## Kept paths
 
 A session folder can be a home folder that also holds the worker and the
@@ -126,9 +147,8 @@ offset. A single longer line is cut.
 
 A call can say in `about` what it looks for. If the host gave
 `Hands::with_relevance` a scorer, a text of 8 KiB or more then comes back as the
-lines that matter for that, in about a fifth of its size and at most 32 KiB of
-chosen lines. The first three and last four lines always stay. Marks name the
-line numbers left out, and a call without `about` reads them from the page again,
+lines that matter for that, about 6 KiB of them with what stands next to each.
+The first three and last four lines always stay. Marks name the line numbers left out, and a call without `about` reads them from the page again,
 so the journal holds only the lines that were returned. At most 256 KiB are
 scored at once. The worker reads the page and the host scores it, so the worker
 never learns the scorer's key. The scorer gets the address without its query.
@@ -136,7 +156,8 @@ Without a scorer, without scores within six seconds or for a shorter text, the
 call returns the ordinary page.
 
 `web_search` returns up to eight titles, addresses and excerpts of at most 2500
-characters. A page that a service names twice is listed once. The results come
+characters. Stencil Cloud is asked for 8,000 characters in all, so that it picks the
+passages itself. A page that a service names twice is listed once. The results come
 from the first of these that applies.
 
 1. The host's own service. Pass `Hands::with_search` the address of one that
@@ -166,8 +187,24 @@ call fails with its reason and the session goes on.
 reader can do without. It needs no network and changes nothing itself. In a
 build or test log it keeps every line that can name an error with the lines
 around it, the first three lines and the last four. Reports, edits, diffs and
-pull requests stay whole up to 12,000 tokens, and a failed result always does. A
-fold that saves fewer than 100 tokens is dropped. No tool uses it yet.
+pull requests stay whole up to 12,000 tokens, and a result of a failed call
+always does. A fold that saves fewer than 100 tokens is dropped.
+
+[`spotlight`](src/spotlight.rs) decides for a finished call. It reads from the
+command whether the output is a log, a file, a change or something else. A log
+folds as above. If it says that something failed although the shell ended well, as
+in `cargo test; echo done`, it loses only tests that passed and packages that were
+built, and nobody scores it. If at least 8 KiB of a log or of other output are
+left, a scorer of the host judges up to 256 KiB of its lines within five seconds.
+JSON and other lines of more than 1 KiB are judged in pieces of about 200 bytes.
+The best 6 KiB stay, and up to 12 KiB if many lines score high, as they do when
+someone wants a whole list. Both ends stay whatever their score is, and so does
+every error of a log. In other output, where the word can stand on every line,
+errors stay while they fit in another 6 KiB. A file stays whole unless a `read`
+said what it is `about`, and then shows its ordinary page if it got no scores. Without a scorer or an
+answer nothing more is left out, except that output too long for one view then
+shows both ends. `order` puts 50 or more paths of `find` in the order of their
+scores, unless the list says that it is not complete. The caller keeps the whole text and says how to read a gap.
 
 ## External tool servers
 

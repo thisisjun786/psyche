@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Deterministic request bytes from the recorded conversation. Nothing here
 //! sends them. A gateway names the [`Dialect`] of the route it chose.
+use crate::media;
 use psys_types::*;
 use serde_json::{Value, json, value::RawValue};
 use sha2::{Digest, Sha256};
@@ -357,12 +358,28 @@ fn tool_output(text: &str) -> String {
     out
 }
 
+/// The runtime puts text in place of what a model cannot take. Anything that
+/// still gets here must not fail a whole conversation.
+fn absent(file: &FileRef, loaded: bool) -> Block {
+    let why = if loaded {
+        media::Absent::Unsupported
+    } else {
+        media::Absent::Missing
+    };
+    Block::Text(media::placeholder(file, why))
+}
+
 /// One block in the Messages format.
 pub fn messages_block(block: &Block) -> Result<String, ModelError> {
     Ok(match block {
         Block::Text(text) => json!({"type":"text","text":text}).to_string(),
-        Block::Image { mime, base64 } => {
-            json!({"type":"image","source":{"type":"base64","media_type":mime,"data":base64}})
+        Block::Media { file, data } => {
+            let kind = match (media::Kind::of(&file.mime), data) {
+                (Some(media::Kind::Image), Some(_)) => "image",
+                (Some(media::Kind::Pdf), Some(_)) => "document",
+                _ => return messages_block(&absent(file, data.is_some())),
+            };
+            json!({"type":kind,"source":{"type":"base64","media_type":file.mime,"data":data.as_deref()}})
                 .to_string()
         }
         Block::Call { id, tool, args, .. } => format!(
@@ -383,9 +400,22 @@ pub fn messages_block(block: &Block) -> Result<String, ModelError> {
 pub fn responses_block(block: &Block) -> Result<String, ModelError> {
     Ok(match block {
         Block::Text(text) => json!({"type":"input_text","text":text}).to_string(),
-        Block::Image { mime, base64 } => {
-            json!({"type":"input_image","image_url":format!("data:{mime};base64,{base64}")})
-                .to_string()
+        Block::Media { file, data } => {
+            let url = data
+                .as_ref()
+                .map(|data| format!("data:{};base64,{data}", file.mime));
+            match (media::Kind::of(&file.mime), url) {
+                (Some(media::Kind::Image), Some(url)) => {
+                    json!({"type":"input_image","image_url":url}).to_string()
+                }
+                (Some(media::Kind::Pdf), Some(url)) => {
+                    json!({"type":"input_file","filename":file.name,"file_data":url}).to_string()
+                }
+                (Some(media::Kind::Audio), Some(url)) => {
+                    json!({"type":"input_audio","audio_url":url}).to_string()
+                }
+                (_, url) => responses_block(&absent(file, url.is_some()))?,
+            }
         }
         Block::Call {
             id,
@@ -483,7 +513,7 @@ pub fn encode(
                     let encoded = messages_block(block)?;
                     let cacheable = match block {
                         Block::Text(text) => !text.is_empty(),
-                        Block::Image { .. } => message.role == Role::User,
+                        Block::Media { .. } => message.role == Role::User,
                         Block::Call { .. } | Block::Result { .. } => true,
                         Block::Opaque { .. } => false,
                     };
@@ -495,7 +525,7 @@ pub fn encode(
                     }
                     content.push(encoded)
                 }
-                Format::Responses if matches!(block, Block::Text(_) | Block::Image { .. }) => {
+                Format::Responses if matches!(block, Block::Text(_) | Block::Media { .. }) => {
                     content.push(match block {
                         Block::Text(text) if subscription && message.role == Role::Assistant => {
                             json!({"type":"output_text","text":text}).to_string()

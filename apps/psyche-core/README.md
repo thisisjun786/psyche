@@ -857,14 +857,30 @@ conversation, because the conversation is recorded. In the full screen, `/login`
 
 In a new session the model can `delegate` a named task. Each child
 uses its own journal and the parent's model, unless the request names another
-model you configured on the same connection. The child can use file, web and
+one. The model can choose among those in `PSYCHE_CALL_KINDS` and those of every
+subscription signed in on this computer, so a ChatGPT conversation can hand a
+review to `claude-opus-5-6`. A new session lists its choices in the description
+of `delegate` and keeps that list. Psyche reads only settings and local
+sign-in files for it and asks no provider. `connection/model`, such as
+`claude/claude-opus-5-6`, picks one of several connections that have the same
+model. The name of a key's connection ends in a short code for its address, so a
+child never goes on at another address. `PSYCHE_GATEWAY` keeps the conversation
+on one provider, but a child can still use another. All children count in the
+usage of the conversation.
+
+If a model is unknown, signed out, at its limit or does not take the requested
+effort, the child runs on the parent's model. The result then says what was
+requested, why it was not available and which model ran. If a connection fails
+later, only that child fails. The side panel shows a child's model if it is not
+the conversation's own. The child can use file, web and
 shell tools and starts in its granted directory. It cannot delegate, change
 memory or ask for permission. The task must also grant the tool.
 
 Each result names the child's session. The model can pass that name as
 `resume` in a later `delegate` call, and the same child goes on with everything
-it has read. It keeps its folder, tools and model. A child that still works, or
-that belongs to another conversation, cannot be continued.
+it has read. It keeps its folder, tools, model and connection. A child that still
+works, that belongs to another conversation or whose connection is no longer
+available cannot be continued.
 
 The model can also let a child or a command work in the background and go on
 meanwhile. It reads such work with `task_output` and ends it with `task_stop`.
@@ -925,16 +941,52 @@ A key that cannot be used costs one line of warning. The session goes on.
 | Setting | Default | What the pass does, and what happens without it |
 | --- | --- | --- |
 | `PSYCHE_STENCIL_JUDGMENT` | on | Answers typed judgments and orders the 32 best memories. The usual model judges, and the local reranker orders. |
-| `PSYCHE_STENCIL_SPOTLIGHT` | on | Picks the lines of a long page that `web_fetch` asked `about`. The ordinary page comes back. |
+| `PSYCHE_STENCIL_SPOTLIGHT` | on | Picks the lines of a long page or file that `web_fetch` or `read` asked `about`, and the parts of long tool output, earlier turns and paths described [below](#shorter-tool-output). The ordinary text comes back. |
 | `PSYCHE_STENCIL_SEARCH` | on | Searches first for `web_search`. DuckDuckGo searches. |
 | `PSYCHE_STENCIL_WAIT_MS` | 1200 | How long recall may wait for the pass, 1 to 60000 milliseconds |
 
 Set one of the first three to `0` to turn off that part alone. Judgments
 send the questions and the passages they are about, such as memories, to Stencil
-Cloud. Spotlight sends the text of the page and `about`, and search sends the query. The
+Cloud. Spotlight sends the text of the page and `about`. If the model gives `read` an
+`about`, it also sends up to 256 KiB of that local file. A `read` without it sends nothing. For the session it sends
+long output of `shell`, `grep` and MCP tools, long lists of `find`, and earlier turns
+when a summary replaces them, each with your last message, the last answer and the
+last calls. Once something was withdrawn in a session, tool output stays on this
+computer. Search sends the query. The
 local reranker runs beside the pass. Once its order is ready, it gives the pass at
 most 300 ms from the start of the comparison. A `PSYCHE_JUDGMENT_*` route always comes before the pass. The key goes to
 Stencil Cloud only, never to a page that `web_fetch` reads.
+
+### Shorter tool output
+
+A session with `look_back` shows the model less of some results. The journal keeps
+every byte, and each gap names the place where `look_back` reads the rest. This
+happens once, before the result is recorded. What a request has already carried
+never changes, so the provider's cache still fits.
+
+- The log of a build, test or install command that succeeded folds on this
+  computer, with or without an OMP Pass. Its first three and last four lines stay,
+  and so does every error or warning with its explanation.
+- With an OMP Pass, Spotlight picks the lines that matter from other output of
+  `shell`, `grep` and MCP tools between 8 and 256 KiB, usually 6 KiB of them and at
+  most 12. Both ends stay whatever their score is, and so do errors, unless they
+  are most of the text. A list of 50 or more paths from `find` starts with the likely ones.
+- A log that reports a failure loses only the tests that passed and the packages
+  that were built. Spotlight never sees it.
+- A `read` that says what it is `about` covers up to 256 KiB and shows the lines
+  that matter for that. It is for long documents and logs, never for a file to edit.
+  See [the details](../../crates/tools/README.md#reading-a-long-document-or-log).
+- Failed results, any other `read`, a command that prints a file, and the calls of a
+  `run_code` program stay as they are. A diff or a pull request stays whole up to
+  about 12,000 tokens.
+- When a summary replaces earlier turns, Spotlight picks up to 8,000
+  characters of exact quotations to stand beside it. Each names its sources. If you withdraw one
+  of them, the quotation goes too. After a withdrawal, a session asks the pass for
+  no more quotations and sends it no more output.
+
+A result waits at most five seconds for the pass. Without an answer it shows what it
+would have shown before. If it is too long for one request, both ends show. A `read` shows its
+ordinary page instead.
 
 ### Engine status
 
@@ -967,6 +1019,28 @@ digits, hyphens or underscores.
 `run` prints the final answer once. `--file`, `--stdin` and text contribute
 in argument order, separated by newlines. Use `--jsonl` for streamed events.
 `--file` accepts absolute paths and paths relative to the working directory.
+
+Text files join the message. A picture, PDF or recording is attached instead,
+and the message gets a line such as `[attached: plan.pdf]`. `chat` sends
+attachments with your first message. The files of one message can hold up to
+45 MiB, or less on some routes. If the model cannot read a file, the run stops
+before anything is recorded and names models that can. No route takes video.
+
+| Route | Reads |
+| --- | --- |
+| Claude API | PNG, JPEG, GIF, WebP, PDF |
+| OpenAI API | The same. GPT-6.3 Astra also reads WAV, MP3, M4A and Ogg |
+| Gemini over Chat Completions | PNG, JPEG, WebP, WAV |
+| xAI API | PNG, JPEG, WebP |
+| ChatGPT over HTTP, and the `claude`, `grok` and `agy` clients | Pictures |
+| Any other route or model | Text only |
+
+Longer conversations send the newest files that fit and describe the rest.
+After a change to a model that cannot read a past file, the conversation goes
+on with `[plan.pdf · PDF · unsupported by this model]` in its place. The page
+limit of a PDF and the length limit of a recording are the provider's own and
+are not checked before sending. If one refuses a file for that reason, open the
+session in `chat` and use `/forget` on that message to go on.
 
 Reads in the folder need no approval. `--allow write,shell` permits those tools to pass
 the caller's permission check. `--allow all` covers every tool. Both grants
@@ -1223,7 +1297,10 @@ answer has to mention. Every question goes through the room and then to the same
 model at the same effort by itself, which sees all of the evidence and improves its
 answer for as long as another call brings it closer to the cost of the room. Cost is money
 where the provider reports it and tokens otherwise. Each line shows for both sides the
-missed conditions, the points without a found quote and what was spent.
+missed conditions, the points without a found quote and what was `spent`: `calls`, `tokens`,
+`cost_micros`, the kinds of tokens as `input`, `cached_read`, `cache_write` and `output`, and
+the wall time in `elapsed_ms`. `input` leaves out both cache counts. A kind that the provider
+never reported is `null`, and a send without a report adds nothing.
 `alone_cost_share` is the cost of the single model as a share of the room's. From 0.8
 to 1.25 the case is `comparable`. The last line adds up the results and costs of those cases
 only, with the cost of the whole run in `spent`. `--max-calls` counts every call that is sent, retries included,
@@ -1882,7 +1959,8 @@ another person's or agent's words never arrive.
 
 Atropos finds memories by words, links and time. Two local models add search
 by meaning and rerank the best matches. They run on the CPU and send nothing
-anywhere. Download them once, about 183 MB:
+anywhere. With a key, [OpenGateway](#opengateway) takes the place of the
+embedding model. Download the local ones once, about 183 MB:
 
 ```sh
 psyche models fetch
@@ -1913,25 +1991,62 @@ The background worker does the rest, and words find those memories until then.
 Atropos reaches a model only through the `Embed` and `Judge` ports. A host can
 pass its own implementation, for example a client for a remote embedding
 endpoint, to [`App::with_recall_models`](src/live.rs). That replaces the
-settings above. Core has no remote provider itself, and such a client sends
-memory text to its endpoint.
+settings above and OpenGateway. Such a client sends memory text to its endpoint.
 
 The [PostgreSQL index](../../crates/recall-pg/README.md) needs the `vector`
 extension, which the managed server includes. Session folders that share a
-database have separate rows. The first session with another model of the same
-vector size embeds the folder again. A session builds its own index in memory,
+database have separate rows and can use different models. The first session with
+another model, or another vector size, embeds the folder again. A session builds its own index in memory,
 and says so on stderr, in these cases:
 
 - The extension or the index is not available.
-- The database already holds vectors of another size. To change the size, close
-  all sessions and drop the `psyche_atropos` schema. The next open builds it again.
-- Another open session uses the index with another model.
+- Another open session uses the index with another model. One that chose
+  OpenGateway instead joins an index of the local model.
 
 Forgetting a message erases it from this index before Psyche confirms the
 removal, also when the session does not use memory. Backups leave the index out.
 
 Both defaults are trained on English. Their build needs the ONNX Runtime
 archive described in the [model guide](../../crates/embed/README.md#reproduce).
+
+### OpenGateway
+
+OpenGateway serves `sionic-ai/comsat-embed-ko-8b-preview`, an embedding model
+trained for Korean search. Without a key nothing is sent there and the local model
+works as before. The first of these holds the key:
+
+1. `PSYCHE_KEY_OPENGATEWAY` or `OPENGATEWAY_API_KEY`, as the key itself or a
+   `RIYA_FILE:` or `RIYA_KEYCHAIN:` reference
+2. The file `~/.config/psyche/opengateway.key`, which only you may read (`chmod 600`)
+3. The keychain account `opengateway`, only with `PSYCHE_OPENGATEWAY_KEYCHAIN=1`
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `OPENGATEWAY_BASE_URL` | `https://apis.opengateway.ai` | Another server, with or without a final `/v1` |
+| `PSYCHE_OPENGATEWAY_MODEL` | `sionic-ai/comsat-embed-ko-8b-preview` | Another model there |
+| `PSYCHE_OPENGATEWAY_DIMENSIONS` | 2048 | Numbers in a vector, 2048 or 4096. The larger takes twice the room |
+
+A key sends the text of your memories and questions to OpenGateway. Set
+`PSYCHE_EMBED_MODEL` to a local model or `off` to keep them here despite a key.
+These requests do not count toward the budgets of Psyche. With the file seat, each
+session embeds earlier conversations again, so prefer `PSYCHE_SEAT_POSTGRES`,
+which sends each memory once.
+
+Opening a session asks the service with one word and waits at most three seconds.
+Its vectors cannot be compared with those of the local model, so the answer decides
+for the whole session:
+
+- It answers. The session uses it. A PostgreSQL index of the local model starts
+  over, unless another open session still uses that index. Then this one joins it.
+- It does not answer. The session uses the local model and says so on stderr. A
+  PostgreSQL index that already holds vectors of OpenGateway stays as it is, and
+  words find memories until the service is back.
+
+If the service fails later, words still find memories, and the next update of the
+index adds the missing vectors. After a refused key or an unknown model Psyche asks
+again after six hours, after other failures when the service says or in one minute.
+A question waits at most 450 ms for its vector. Keep the key in the file if some of
+your sessions do not see the setting. Otherwise each change embeds the folder again.
 
 ### Memory worker
 

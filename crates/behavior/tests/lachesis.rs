@@ -415,34 +415,46 @@ fn a_recurring_taste_is_asked_about_once_and_a_yes_makes_it_a_rule() {
 #[test]
 fn an_unclear_conflict_is_asked_about_once_and_the_pick_settles_it() {
     block(async {
-        let desk = Desk::new();
-        let judge = Script::new(|q| {
-            let clash = q.prompt.contains("conflict");
-            let same = q.prompt.contains("exactly the same thing");
-            Ok(Judgment::Noul {
-                yes: if clash && !same { 1.0 } else { 0.0 },
-            })
-        });
-        let one = Agent::open(&desk, "one", &judge, settings("ada", None)).await;
-        one.say("From now on, use tabs in lists").await;
-        one.rule("Use spaces in lists", Kind::Method).await;
-        let two = Agent::open(&desk, "two", &judge, settings("ada", None)).await;
-        two.rule("Use spaces in lists", Kind::Method).await;
-        *two.talk.answered.lock().unwrap() = Some("Noted.".into());
-        two.engine.after_turn(&Cancel::default()).await.unwrap();
-        let notes = texts_of(&two.say("List this").await);
-        let ask = notes
-            .iter()
-            .find(|n| n.starts_with("Two requests"))
-            .unwrap();
-        assert!(ask.contains("1. Use spaces in lists 2. From now on, use tabs in lists"));
-        let asked =
-            "Which one holds: 1. Use spaces in lists, or 2. From now on, use tabs in lists?";
-        *two.talk.answered.lock().unwrap() = Some(asked.into());
-        two.say("1").await;
-        *two.talk.answered.lock().unwrap() = Some("Good.".into());
-        let notes = texts_of(&two.say("List that").await);
-        assert!(notes.iter().all(|n| !n.contains("tabs")), "{notes:?}");
+        for (pick, holds, gone) in [("1", "spaces", "tabs"), ("2", "tabs", "spaces")] {
+            let desk = Desk::new();
+            let judge = Script::new(|q| {
+                let clash = q.prompt.contains("conflict");
+                let same = q.prompt.contains("exactly the same thing");
+                Ok(Judgment::Noul {
+                    yes: if clash && !same { 1.0 } else { 0.0 },
+                })
+            });
+            let one = Agent::open(&desk, "one", &judge, settings("ada", None)).await;
+            one.say("From now on, use tabs in lists").await;
+            one.rule("Use spaces in lists", Kind::Method).await;
+            let two = Agent::open(&desk, "two", &judge, settings("ada", None)).await;
+            two.rule("Use spaces in lists", Kind::Method).await;
+            *two.talk.answered.lock().unwrap() = Some("Noted.".into());
+            two.engine.after_turn(&Cancel::default()).await.unwrap();
+            let notes = texts_of(&two.say("List this").await);
+            let ask = notes
+                .iter()
+                .find(|n| n.starts_with("Two requests"))
+                .unwrap();
+            assert!(ask.contains("1. Use spaces in lists 2. From now on, use tabs in lists"));
+            let asked =
+                "Which one holds: 1. Use spaces in lists, or 2. From now on, use tabs in lists?";
+            *two.talk.answered.lock().unwrap() = Some(asked.into());
+            two.say(pick).await;
+            *two.talk.answered.lock().unwrap() = Some("Good.".into());
+            let notes = texts_of(&two.say("List that").await);
+            assert!(notes.iter().all(|n| !n.contains(gone)), "{notes:?}");
+            // The pick also holds in a conversation that never heard of either.
+            let three = Agent::open(&desk, "three", &judge, settings("ada", None)).await;
+            *three.talk.answered.lock().unwrap() = Some("Hello!".into());
+            let notes = texts_of(&three.say("List these").await);
+            assert!(notes.iter().any(|n| n.contains(holds)), "{pick}: {notes:?}");
+            assert!(
+                notes
+                    .iter()
+                    .all(|n| !n.contains(gone) && !n.starts_with("Two"))
+            );
+        }
     });
 }
 
@@ -644,6 +656,41 @@ fn a_spoken_promise_is_booked_once_and_kept_whatever_the_mood_for_contact() {
                 assert!(notify && due_ms == NOON + 20 * MINUTE);
                 assert!(text.contains("remind you") && text.contains("about the tea"));
             }
+        }
+    });
+}
+
+#[test]
+fn calling_off_a_promise_takes_the_one_of_this_conversation() {
+    block(async {
+        for words in ["Cancel that", "Cancel the reminder"] {
+            let desk = Desk::new();
+            let script = Script::away();
+            let one = Agent::open(&desk, "one", &script, settings("ada", None)).await;
+            let two = Agent::open(&desk, "two", &script, settings("ada", None)).await;
+            let answer = "I'll remind you in 20 minutes.";
+            for (agent, source, said) in [
+                (&one, "one/answer", NOON),
+                (&two, "two/answer", NOON + 5 * MINUTE),
+            ] {
+                let room = agent.engine.room.as_ref().unwrap();
+                let from = [line(source)];
+                let booked = room.keep_word((answer, At(said)), "", &from).await;
+                assert_eq!(booked.unwrap(), 1);
+                *agent.talk.answered.lock().unwrap() = Some(answer.into());
+            }
+            let room = one.engine.room.as_ref().unwrap();
+            room.heard(words).await.unwrap();
+            if words == "Cancel that" {
+                // Its own is gone, so there is nothing left to mean.
+                room.heard(words).await.unwrap();
+            }
+            let seen = shown(&desk, &two, NOON + HOUR).await;
+            let due = NOON + 25 * MINUTE;
+            assert!(
+                matches!(&*seen, [Notice::Report { due_ms, .. }] if *due_ms == due),
+                "{words}: {seen:?}"
+            );
         }
     });
 }

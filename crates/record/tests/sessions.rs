@@ -87,6 +87,8 @@ fn receipt() -> Receipt {
         retry_after_ms: None,
     }
 }
+#[path = "support/cases.rs"]
+mod cases;
 #[path = "support/entries.rs"]
 mod entries;
 #[path = "support/free_text.rs"]
@@ -97,6 +99,8 @@ mod offset;
 mod purge;
 #[path = "support/quote.rs"]
 mod quote;
+#[path = "support/restate.rs"]
+mod restate;
 #[path = "support/review.rs"]
 mod review;
 #[path = "support/shown.rs"]
@@ -217,6 +221,7 @@ async fn write_conversation(s: &mut Session<FileStore>, opening: Opening) {
                 id: MessageId(1),
                 text: "original".into(),
                 delivery: Delivery::Immediate,
+                files: vec![],
             }),
             Entry::Placed(MessageId(1)),
             note("private", 1, Seen::ModelOnly),
@@ -816,6 +821,7 @@ async fn say(s: &mut Session<FileStore>, id: u64, text: &str) -> u64 {
                 id: MessageId(id),
                 delivery: Delivery::Immediate,
                 text: text.into(),
+                files: vec![],
             }),
             Entry::Placed(MessageId(id)),
         ])

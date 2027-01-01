@@ -296,6 +296,8 @@ impl Driver {
             cut_receipt: None,
             summary: None,
             early: None,
+            quotes: None,
+            parent_filter: None,
             waiting: None,
             compact: None,
             wake: None,
@@ -310,6 +312,7 @@ impl Driver {
                 }
                 _ => None,
             }),
+            trouble: None,
             refused: Default::default(),
             allowed: Default::default(),
             projector: Default::default(),

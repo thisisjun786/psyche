@@ -25,6 +25,7 @@ async fn pages_follow_handoffs_then_placed_originals_across_a_fork() {
         id: delayed,
         delivery: Delivery::Immediate,
         text: "delayed".into(),
+        files: vec![],
     }))
     .await
     .unwrap();
@@ -559,6 +560,7 @@ async fn extraction_groups_follow_placement_and_keep_the_call_with_its_result() 
         id: delayed,
         delivery: Delivery::Immediate,
         text: "queued".into(),
+        files: vec![],
     }))
     .await
     .unwrap();

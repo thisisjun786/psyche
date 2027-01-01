@@ -27,6 +27,7 @@ pub mod host;
 #[cfg(feature = "requests")]
 pub mod image;
 pub mod judgment;
+pub mod media;
 pub mod model;
 #[path = "engine.rs"]
 pub mod outlets;

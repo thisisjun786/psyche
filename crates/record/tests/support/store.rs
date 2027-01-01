@@ -246,6 +246,9 @@ pub async fn clearing(db: &Sessions, holds: impl Fn(&str) -> bool) {
     let count = db.entries(&main).unwrap().items.len();
     assert!(holds(OLD) && holds("It is violet."));
 
+    // An attempt to open it again fails and does not stand in the way.
+    let again = db.resume(&main).unwrap();
+    assert!(open(again, main.clone(), 5).await.is_err());
     let cleared = db.clear(&main, &[ask, answer, 1, 999]).unwrap();
     assert_eq!(cleared, [ask, answer]);
     // The open session has the words until it asks, and then no more.

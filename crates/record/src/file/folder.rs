@@ -30,8 +30,9 @@ const PATIENCE: Duration = Duration::from_secs(3);
 pub(crate) struct Folder {
     root: PathBuf,
     /// The journals that this process has open, so that an edit reaches one
-    /// without its writer giving up the lock.
-    live: Mutex<HashMap<PathBuf, Weak<Mutex<Journal>>>>,
+    /// without its writer giving up the lock. One file can have more than one:
+    /// an attempt to open a running conversation again is here until it fails.
+    live: Mutex<HashMap<PathBuf, Vec<Weak<Mutex<Journal>>>>>,
 }
 
 pub(crate) fn path(root: &Path, key: &SessionKey) -> PathBuf {
@@ -76,6 +77,21 @@ impl Folder {
         path(&self.root, key)
     }
 
+    /// The open journal of a file: the one that holds the lock, or else the newest.
+    fn live(&self, path: &Path) -> Result<Option<Arc<Mutex<Journal>>>, StoreError> {
+        let mut open: Vec<_> = {
+            let live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
+            let journals = live.get(path).into_iter().flatten();
+            journals.filter_map(Weak::upgrade).collect()
+        };
+        for journal in &open {
+            if journal.lock().map_err(unsure)?.locked {
+                return Ok(Some(journal.clone()));
+            }
+        }
+        Ok(open.pop())
+    }
+
     // A snapshot holds the root exclusively until the host has also taken
     // its database snapshot. Ordinary writers still run concurrently.
     fn writing(&self) -> io::Result<Option<DirectoryLock>> {
@@ -91,8 +107,12 @@ impl Folder {
 
     fn keep(&self, key: &SessionKey, store: FileStore) -> SessionStore {
         let mut live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
-        live.retain(|_, journal| journal.strong_count() > 0);
-        live.insert(self.path(key), Arc::downgrade(&store.0));
+        live.retain(|_, journals| {
+            journals.retain(|journal| journal.strong_count() > 0);
+            !journals.is_empty()
+        });
+        let journals = live.entry(self.path(key)).or_default();
+        journals.push(Arc::downgrade(&store.0));
         SessionStore::new(store)
     }
 }
@@ -217,11 +237,7 @@ impl Journals for Folder {
             }
         };
         let path = self.path(key);
-        let live = {
-            let live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
-            live.get(&path).and_then(Weak::upgrade)
-        };
-        let handle = match live {
+        let handle = match self.live(&path)? {
             Some(handle) => handle,
             None => FileStore::options(&path, false, false).map_err(unsure)?.0,
         };

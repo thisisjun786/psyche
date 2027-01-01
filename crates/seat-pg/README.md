@@ -93,9 +93,46 @@ can share one store. `PgStore::within` or `TxStore::new` gives the same rows ins
 transaction the product has open, so that a message is recorded exactly if the
 product's own change is. Nothing is sent through it before that commit.
 
-A backup leaves this schema out, because a restored delivery would go out twice.
-After a restore, declare the schedules again. If the product's restored journal
-asks for a delivery again, send it through `LedgerReceipts`, which remembers what went out.
+One program that owns its database needs no setup, since opening a store installs
+the tables. To run with a login that owns nothing, do this once as the owner, after
+each update and again on a restored database:
+
+```rust,ignore
+PgStore::migrate(owner.clone()).await?;
+PgStore::grant(owner, "harbor", "harbor_app").await?;
+// The program itself, with its own login:
+let store = PgStore::open(app, "harbor").await?;
+```
+
+Row security limits every login, also the owner, to the store that the connection
+or `TxStore` names. A login without a grant for that name sees and changes nothing.
+Only superusers and logins with `BYPASSRLS` are outside of this, so `grant` refuses
+them. Earlier grants made by hand need `grant` once, too.
+
+`made_from` ties a schedule, delivery, approval or waiting message to a live source
+of the seat. Call it before the record is made, or in the same transaction:
+
+```rust,ignore
+seat.register_source(&letter).await?;
+store.made_from(Subject::Delivery("reply-7"), seat.product_seat_id(), &letter.id).await?;
+Deliveries::new(&store).enqueue("reply-7", &message, now).await?;
+```
+
+The withdrawal of the source, or of anything that it was made from, removes every row
+of these records in its own transaction. Their IDs cannot be used again. A record that
+nobody tied to a source stays, so tie each one that repeats a person's words.
+
+A backup holds these records and their sources. It is older than what happened after
+it, so the first `open` of each store on a restored database settles this:
+
+- What was still to be sent becomes `Unknown`. `Channels::deliver` then looks for it
+  first, and if the provider cannot tell, a person decides.
+- Schedules go on with their next slot. A single time that passed follows its misfire rule.
+- Open questions and given permissions are dropped. The core asks again.
+
+Open the store before the first `TxStore` on a restored database. If the product's
+restored journal asks for a delivery that the backup does not know, send it through
+`LedgerReceipts`, which remembers what went out.
 
 ## Product source references
 

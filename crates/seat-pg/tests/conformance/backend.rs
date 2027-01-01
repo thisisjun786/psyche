@@ -18,16 +18,16 @@ use std::{
 };
 use tokio_postgres::{Client, Config, NoTls};
 
-const NOW: At = At(1_000);
+pub const NOW: At = At(1_000);
 
-struct Lab {
-    admin: Client,
-    database: String,
-    config: Config,
+pub struct Lab {
+    pub admin: Client,
+    pub database: String,
+    pub config: Config,
 }
 
 impl Lab {
-    async fn new() -> Self {
+    pub async fn new() -> Self {
         let admin = client().await;
         let database = name("backend");
         let sql = format!("CREATE DATABASE {database}");
@@ -40,21 +40,22 @@ impl Lab {
             config,
         }
     }
-    async fn client(&self) -> Client {
+    pub async fn client(&self) -> Client {
         let (db, driver) = self.config.connect(NoTls).await.unwrap();
         tokio::spawn(driver);
         db
     }
-    async fn store(&self, name: &str) -> PgStore {
+    pub async fn store(&self, name: &str) -> PgStore {
         PgStore::open(self.config.clone(), name).await.unwrap()
     }
-    async fn close(self) {
+    pub async fn close(self) -> Client {
         let sql = format!("DROP DATABASE {} WITH (FORCE)", self.database);
         self.admin.batch_execute(&sql).await.unwrap();
+        self.admin
     }
 }
 
-fn message(text: &str) -> Outbound {
+pub fn message(text: &str) -> Outbound {
     let place = Place {
         channel: "post".into(),
         room: "harbour".into(),
@@ -63,7 +64,7 @@ fn message(text: &str) -> Outbound {
     Outbound::text(place, text)
 }
 
-fn change(key: &str, expect: u64, body: Option<&str>) -> Change {
+pub fn change(key: &str, expect: u64, body: Option<&str>) -> Change {
     Change {
         key: key.into(),
         expect,
@@ -333,7 +334,7 @@ async fn a_lost_connection_is_replaced_and_a_newer_schema_refused() {
     // The first call may still meet the dead connection.
     let _ = store.get("a").await;
     assert_eq!(store.get("a").await.unwrap().unwrap().body, "1");
-    db.batch_execute("INSERT INTO psyche_backend.migrations VALUES (2)")
+    db.batch_execute("INSERT INTO psyche_backend.migrations VALUES (3)")
         .await
         .unwrap();
     assert!(PgStore::open(lab.config.clone(), "one").await.is_err());

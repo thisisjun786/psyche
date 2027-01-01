@@ -2,6 +2,8 @@
 #[path = "conformance/backend.rs"]
 mod backend;
 mod common;
+#[path = "conformance/records.rs"]
+mod records;
 use common::{client, config, name};
 use psys_outlets::{BoxFuture, commit::Commit, seat_test};
 use psys_outlets::{driver_seat_test as driver, seat::DriverSeat};

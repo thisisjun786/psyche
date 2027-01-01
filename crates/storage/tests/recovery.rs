@@ -1313,11 +1313,11 @@ async fn unsupported_seat_history_stops_restore_before_import() {
         for (sql, history) in [
             (
                 "DELETE FROM psyche_seat.migrations WHERE version=3",
-                "[1, 2, 4, 5, 6, 7]",
+                "[1, 2, 4, 5, 6, 7, 8]",
             ),
             (
-                "INSERT INTO psyche_seat.migrations VALUES (3),(8)",
-                "[1, 2, 3, 4, 5, 6, 7, 8]",
+                "INSERT INTO psyche_seat.migrations VALUES (3),(9)",
+                "[1, 2, 3, 4, 5, 6, 7, 8, 9]",
             ),
             (
                 "DELETE FROM psyche_seat.migrations WHERE version>5; DROP TABLE psyche_product.history",
@@ -1338,7 +1338,7 @@ async fn unsupported_seat_history_stops_restore_before_import() {
             assert!(
                 message.contains("unsupported seat schema")
                     && message.contains(history)
-                    && message.contains("expected [1, 2, 3, 4, 5, 6, 7]"),
+                    && message.contains("expected [1, 2, 3, 4, 5, 6, 7, 8]"),
                 "{message}"
             );
             assert!(

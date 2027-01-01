@@ -449,7 +449,7 @@ mod tests {
         assert!(away.contains("session storage did not answer"), "{away}");
         let moved = "Session file was deleted or moved. Saving stopped.";
         assert_eq!(unsure(moved), moved);
-        let other = unsure("/home/plum/journal: denied");
+        let other = unsure("/srv/plum/journal: denied");
         assert!(other.contains("session store") && !other.contains("plum"));
         assert!(shown(StoreError::Damaged { seq: 7 }).contains("entry 7"));
         assert_eq!(Failure::from(io::Error::other("plum")).1, "I/O failed");

@@ -18,9 +18,10 @@ mod files;
 mod history;
 #[cfg(unix)]
 mod issues;
+mod large;
 #[cfg(unix)]
 mod passes;
-#[cfg(unix)]
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) mod pointer;
 #[cfg(unix)]
 mod pulls;
@@ -42,6 +43,7 @@ pub use changed_tests::{ChangedTest, TestChange};
 pub use files::{Change, Entry, Text};
 #[cfg(unix)]
 pub use issues::{Issue, Remark};
+pub use large::Threshold;
 #[cfg(unix)]
 pub use passes::Caller;
 #[cfg(unix)]
@@ -69,6 +71,7 @@ pub use worktree::Worktree;
 pub struct Forge {
     root: PathBuf,
     log: Option<Ledger>,
+    large: Option<large::Large>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -333,7 +336,11 @@ impl Forge {
     /// Without the ledger of its backups, an installation keeps everything that
     /// is pushed. Copies of withdrawn words need [`Self::new`].
     pub fn open(root: PathBuf, log: Option<Ledger>) -> Self {
-        Self { root, log }
+        Self {
+            root,
+            log,
+            large: None,
+        }
     }
 
     pub fn new(root: PathBuf, log: Ledger) -> Self {
@@ -386,8 +393,9 @@ impl Forge {
         })
     }
 
-    /// Export a standalone copy, on `branch` or the trunk. The core must
-    /// authorize releasing the bytes.
+    /// Export a standalone copy, on `branch` or the trunk, with the large files
+    /// themselves in place of their pointers. The core must authorize releasing
+    /// the bytes.
     #[cfg(unix)]
     pub async fn clone_into(
         &self,
@@ -401,8 +409,14 @@ impl Forge {
         if area::tip(&area.dir, &branch).is_none() {
             return Err(ForgeError::Missing(format!("branch {branch}")));
         }
-        let dest = dest.to_owned();
-        area::aside(move || Ok(clone(&area.dir, &dest, &branch)?)).await
+        let copy = dest.to_owned();
+        area::aside(move || Ok(clone(&area.dir, &copy, &branch)?)).await?;
+        let filled = self.fill(dest).await;
+        if filled.is_err() {
+            // A copy with pointers left in it would look complete.
+            fs::remove_dir_all(dest)?;
+        }
+        Ok(filled?)
     }
 }
 

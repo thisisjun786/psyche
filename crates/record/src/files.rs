@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Originals of attached files and of those a tool returned, one folder for each owner. A journal names
-//! them by hash. The records of an owner decide which ones stay, so a crash
-//! can leave an original too many but never a record without its original.
+//! them by hash. New ones go to the library of the host instead, if it has one, and the folder then only
+//! keeps track of unfinished work. The records of an owner decide which ones stay, so a crash can leave
+//! an original too many but never a record without its original.
 use crate::{
     Sessions, codec,
     file::{DirectoryLock, private, settled, sync_parent, tails, unsure},
     sessions::Temporary,
 };
 use base64::{Engine, engine::general_purpose};
-use psys_outlets::store::{Hold, StoreError};
+use psys_outlets::store::{Hold, Library, StoreError};
 use psys_types::{Entry, FileRef, Json, Message, Owner};
 use sha2::{Digest, Sha256};
 use std::{
@@ -74,7 +75,50 @@ pub(crate) fn named(lines: &[Json]) -> Result<HashSet<String>, StoreError> {
     Ok(found)
 }
 
-pub(crate) struct Vault(PathBuf);
+pub(crate) struct Vault(PathBuf, Option<Shelf>);
+
+/// The place of one owner in the library.
+pub(crate) struct Shelf {
+    library: Arc<dyn Library>,
+    owner: Owner,
+}
+
+impl Shelf {
+    pub fn new(library: Arc<dyn Library>, owner: Owner) -> Self {
+        Self { library, owner }
+    }
+}
+
+/// Wait for work that goes on elsewhere. A thread of its own polls it. One of an async runtime would queue the work
+/// behind itself, where no other thread can take it.
+fn wait<T: Send>(work: impl Future<Output = T> + Send) -> T {
+    let done = std::thread::scope(|threads| threads.spawn(|| poll(work)).join());
+    done.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+fn poll<T>(work: impl Future<Output = T>) -> T {
+    struct Wake(std::thread::Thread);
+    impl std::task::Wake for Wake {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let waker = Arc::new(Wake(std::thread::current())).into();
+    let mut context = std::task::Context::from_waker(&waker);
+    let mut work = std::pin::pin!(work);
+    loop {
+        match work.as_mut().poll(&mut context) {
+            std::task::Poll::Ready(done) => return done,
+            std::task::Poll::Pending => std::thread::park(),
+        }
+    }
+}
+
+/// Everything in a text that could be the hash of an original.
+fn hashes(text: &str) -> impl Iterator<Item = String> {
+    let words = text.split(|c: char| !c.is_ascii_hexdigit());
+    words.filter(|word| is_hash(word)).map(ToOwned::to_owned)
+}
 
 /// Nobody else adds or deletes an original while this lives.
 pub(crate) struct Sweep<'a> {
@@ -82,9 +126,51 @@ pub(crate) struct Sweep<'a> {
     _lock: DirectoryLock,
 }
 
-struct Kept {
+pub(crate) struct Kept {
     mark: PathBuf,
     _lock: DirectoryLock,
+}
+
+/// An original that is being written, under no name yet.
+pub(crate) struct Arriving {
+    temp: Temporary,
+    file: File,
+    digest: Sha256,
+    size: u64,
+}
+
+impl Arriving {
+    pub fn write(&mut self, piece: &[u8]) -> Result<(), StoreError> {
+        self.digest.update(piece);
+        self.size += piece.len() as u64;
+        self.file.write_all(piece).map_err(unsure)
+    }
+}
+
+/// An original that is being read.
+pub(crate) struct Leaving {
+    file: File,
+    sha256: String,
+    digest: Sha256,
+    left: u64,
+}
+
+impl Leaving {
+    /// The last piece comes only once the whole matches its name.
+    pub fn next(&mut self) -> io::Result<Option<Vec<u8>>> {
+        const PIECE: u64 = 64 << 10;
+        if self.left == 0 {
+            return Ok(None);
+        }
+        let mut piece = vec![0; self.left.min(PIECE) as usize];
+        self.file.read_exact(&mut piece)?;
+        self.digest.update(&piece);
+        self.left -= piece.len() as u64;
+        if self.left == 0 && hex(self.digest.clone().finalize()) != self.sha256 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(Some(piece))
+    }
 }
 
 impl Hold for Kept {
@@ -129,7 +215,13 @@ fn read(file: File, mut each: impl FnMut(&[u8])) -> io::Result<String> {
 impl Vault {
     /// The folder of an owner's journals holds the one for their originals.
     pub fn beside(journal: &Path) -> Self {
-        Self(journal.with_file_name(FOLDER))
+        Self(journal.with_file_name(FOLDER), None)
+    }
+
+    /// Keep new originals in the library from here on.
+    pub fn sharing(mut self, shelf: Option<Shelf>) -> Self {
+        self.1 = shelf;
+        self
     }
 
     pub fn exists(&self) -> bool {
@@ -214,14 +306,65 @@ impl Vault {
         sync_parent(&path)
     }
 
-    /// Save originals, and keep every sweep away until the hold goes.
-    pub fn put(&self, files: &[(String, Arc<[u8]>)]) -> Result<Box<dyn Hold>, StoreError> {
+    /// Keep every sweep away until the hold goes, here and in the library.
+    pub fn keep(&self) -> Result<Kept, StoreError> {
         self.create()?;
         let lock = self.lock(false, PATIENCE)?;
-        let kept = Kept {
+        Ok(Kept {
             mark: self.mark()?,
             _lock: lock,
+        })
+    }
+
+    pub fn arrive(&self) -> Result<Arriving, StoreError> {
+        let temp = Temporary(self.0.join(unique(".writing")));
+        let mut options = private();
+        let file = options.create_new(true).write(true).open(&temp.0);
+        Ok(Arriving {
+            file: file.map_err(unsure)?,
+            temp,
+            digest: Sha256::new(),
+            size: 0,
+        })
+    }
+
+    /// Name what has arrived by its hash.
+    pub fn settle(&self, arriving: Arriving) -> Result<(String, u64), StoreError> {
+        let sha256 = hex(arriving.digest.finalize());
+        let path = self.0.join(&sha256);
+        arriving.file.sync_all().map_err(unsure)?;
+        fs::rename(&arriving.temp.0, &path).map_err(unsure)?;
+        sync_parent(&path).map_err(unsure)?;
+        Ok((sha256, arriving.size))
+    }
+
+    /// Whether the original is here and matches its hash.
+    pub fn intact(&self, sha256: &str) -> io::Result<bool> {
+        let Some(file) = self.open(sha256)? else {
+            return Ok(false);
         };
+        Ok(read(file, |_| ())? == sha256)
+    }
+
+    /// Start to read an original. `None` if it is not here.
+    pub fn leave(&self, file: &FileRef) -> io::Result<Option<Leaving>> {
+        let Some(found) = self.open(&file.sha256)? else {
+            return Ok(None);
+        };
+        if found.metadata()?.len() != file.size {
+            return Ok(None);
+        }
+        Ok(Some(Leaving {
+            file: found,
+            sha256: file.sha256.clone(),
+            digest: Sha256::new(),
+            left: file.size,
+        }))
+    }
+
+    /// Save originals, and keep every sweep away until the hold goes.
+    pub fn put(&self, files: &[(String, Arc<[u8]>)]) -> Result<Box<dyn Hold>, StoreError> {
+        let kept = self.keep()?;
         for (sha256, bytes) in files {
             self.write(sha256, bytes).map_err(unsure)?;
         }
@@ -254,8 +397,14 @@ impl Vault {
         Ok((found == sha256).then_some(text))
     }
 
-    /// Whether the original is there. Only loading it checks the contents.
+    /// Whether the original should be there. Only loading it checks the
+    /// contents, and only loading it asks the library: a request that finds the
+    /// original gone says so in its place.
     pub fn holds(&self, file: &FileRef) -> bool {
+        is_hash(&file.sha256) && (self.1.is_some() || self.here(file))
+    }
+
+    fn here(&self, file: &FileRef) -> bool {
         is_hash(&file.sha256)
             && self
                 .0
@@ -266,6 +415,9 @@ impl Vault {
 
     /// Call before reading the journals that decide what stays.
     pub fn sweep(&self) -> Result<Option<Sweep<'_>>, StoreError> {
+        if self.1.is_some() {
+            self.create()?;
+        }
         self.begin(PATIENCE)
     }
 
@@ -316,39 +468,19 @@ impl Sweep<'_> {
         journal: &Path,
         live: &mut HashSet<String>,
     ) -> Result<(), StoreError> {
-        let tails = tails(journal).map_err(unsure)?;
-        if tails.is_empty() {
-            return Ok(());
-        }
-        let originals = self.originals().map_err(unsure)?;
-        for (_, tail) in tails {
+        for (_, tail) in tails(journal).map_err(unsure)? {
             let raw = fs::read(tail).map_err(unsure)?;
-            let raw = String::from_utf8_lossy(&raw);
-            live.extend(
-                originals
-                    .iter()
-                    .filter(|sha256| raw.contains(*sha256))
-                    .cloned(),
-            );
+            live.extend(hashes(&String::from_utf8_lossy(&raw)));
         }
         Ok(())
-    }
-
-    fn originals(&self) -> io::Result<Vec<String>> {
-        let mut names = Vec::new();
-        for entry in fs::read_dir(&self.vault.0)? {
-            if let Ok(name) = entry?.file_name().into_string()
-                && is_hash(&name)
-            {
-                names.push(name);
-            }
-        }
-        Ok(names)
     }
 
     /// Delete every original that is not live, then all marks. The caller has
     /// synced the records.
     pub fn finish(self, live: &HashSet<String>) -> Result<(), StoreError> {
+        if let Some(Shelf { library, owner }) = &self.vault.1 {
+            wait(library.keep(owner, live.iter().cloned().collect()))?;
+        }
         // Keep the marks until the last original is gone. They bring the next
         // opening here if this is cut off.
         let clear = |marks: bool| -> io::Result<()> {
@@ -383,7 +515,7 @@ mod tests {
             let size = (parts * (48 << 10) + around).saturating_sub(4);
             let bytes: Vec<u8> = (0..size).map(|n| (n * 31) as u8 ^ seed).collect();
             let root = tempfile::tempdir().unwrap();
-            let vault = Vault(root.path().join("files"));
+            let vault = Vault(root.path().join("files"), None);
             let sha256 = hash(&bytes);
             vault.put(&[(sha256.clone(), bytes.clone().into())]).unwrap().commit();
             let whole = general_purpose::STANDARD.encode(&bytes);

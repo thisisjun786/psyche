@@ -1,10 +1,20 @@
 //! Mnemosyne stores blobs by SHA-256 in a local folder or an S3-compatible store that the host supplies. Psyche reads
 //! and writes the folder itself. It moves the bytes of an external store only through presigned URLs.
+//!
+//! [`LargeFiles`] knows only bytes. [`catalog`] records in PostgreSQL who holds which of them, [`transfer`] gives out
+//! signed addresses and [`input`] keeps copies near the jobs of a worker.
+
+pub mod catalog;
+pub mod input;
+mod reading;
+pub mod transfer;
+
+pub use reading::Reading;
 
 use std::collections::HashSet;
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::{self, FromStr};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -26,6 +36,10 @@ use uuid::Uuid;
 
 const ADDRESS_LIFE: Duration = Duration::from_secs(3600);
 const PARTIAL: &str = "partial";
+/// Most that one piece of a streamed file takes in memory.
+pub const CHUNK: usize = 64 * 1024;
+/// The largest object. S3 takes no more in one upload.
+pub const LARGEST: u64 = 5 << 30;
 const CALL_LIMIT: Duration = Duration::from_secs(30);
 /// For the bytes of one object, which can be many gigabytes. A signed address lasts as long.
 const TRANSFER_LIMIT: Duration = ADDRESS_LIFE;
@@ -68,6 +82,17 @@ impl fmt::Display for Sha256 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&base16ct::lower::encode_string(&self.0))
     }
+}
+
+/// A short name for a key of several parts. Two different keys never share it.
+#[must_use]
+pub fn name_of(parts: &[&str]) -> String {
+    let mut hash = sha2::Sha256::new();
+    for part in parts {
+        hash.update((part.len() as u64).to_be_bytes());
+        hash.update(part.as_bytes());
+    }
+    Sha256(hash.finalize().into()).to_string()
 }
 
 impl<'de> Deserialize<'de> for Sha256 {
@@ -116,6 +141,11 @@ impl Address {
             .to_owned();
         endpoint.path_segments_mut().ok()?.pop();
         Some(Self { endpoint, bucket })
+    }
+
+    #[must_use]
+    pub fn is_http(&self) -> bool {
+        matches!(self.endpoint.scheme(), "http" | "https")
     }
 
     fn name(&self, bucket: Bucket) -> String {
@@ -208,8 +238,12 @@ pub enum TakeError {
     Interrupted,
     #[error("the bytes are not the expected size and sha256")]
     Differs,
+    #[error("a large file holds at most 5 GiB")]
+    TooLarge,
     #[error(transparent)]
     Folder(#[from] io::Error),
+    #[error(transparent)]
+    Store(#[from] LargeFilesError),
 }
 
 /// Why bytes could not move in or out of a store under their sha256.
@@ -231,7 +265,36 @@ impl From<io::Error> for StoreError {
 
 type Bytes = BoxStream<'static, io::Result<Vec<u8>>>;
 
+/// Bytes on their way into the store, without a name. Dropping it removes them.
 struct Partial(PathBuf);
+
+/// Write `bytes` to a new file in `folder` and sync it. At most `limit` bytes.
+async fn spool<B: AsRef<[u8]>, E>(
+    folder: &Path,
+    limit: u64,
+    bytes: &mut (impl Stream<Item = Result<B, E>> + Unpin),
+) -> Result<(Partial, Sha256, u64), TakeError> {
+    let partial = Partial(folder.join(Uuid::new_v4().to_string()));
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(&partial.0).await?;
+    let (mut hasher, mut written) = (sha2::Sha256::new(), 0);
+    while let Some(chunk) = bytes.next().await {
+        let chunk = chunk.map_err(|_| TakeError::Interrupted)?;
+        let chunk = chunk.as_ref();
+        written += chunk.len() as u64;
+        if written > limit {
+            return Err(TakeError::TooLarge);
+        }
+        hasher.update(chunk);
+        file.write_all(chunk).await?;
+    }
+    // On disk before it has its name, so a crash cannot leave a short file under a sha256.
+    file.sync_all().await?;
+    Ok((partial, Sha256(hasher.finalize().into()), written))
+}
 
 impl Drop for Partial {
     fn drop(&mut self) {
@@ -282,6 +345,25 @@ impl LargeFiles {
             Backend::S3(_) => Ok(()),
             Backend::BuiltIn(built_in) => built_in.clear_partial().await,
         }
+    }
+
+    /// Removes uploads that stopped longer than a day ago, also while others run. No transfer takes that long.
+    pub async fn clear_abandoned(&self) -> io::Result<()> {
+        const DAY: Duration = Duration::from_secs(24 * 3600);
+        let Backend::BuiltIn(built_in) = &self.backend else {
+            return Ok(());
+        };
+        let mut entries = match fs::read_dir(built_in.root.join(PARTIAL)).await {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            entries => entries?,
+        };
+        while let Some(entry) = entries.next_entry().await? {
+            let since = entry.metadata().await?.modified()?.elapsed();
+            if since.is_ok_and(|since| since > DAY) {
+                fs::remove_file(entry.path()).await?;
+            }
+        }
+        Ok(())
     }
 
     fn lock_pinned(&self) -> std::sync::MutexGuard<'_, HashSet<Sha256>> {
@@ -409,8 +491,26 @@ impl LargeFiles {
         size: u64,
         to: &Self,
     ) -> Result<(), StoreError> {
-        let bytes = self.get(bucket, sha256).await?;
+        let bytes = self.get(bucket, sha256, size).await?;
         to.put(bucket, sha256, size, bytes).await
+    }
+
+    /// Copy every object that `to` lacks, such as after a restore into a folder next to an external store. Returns how
+    /// many were copied.
+    pub async fn copy_missing(&self, to: &Self) -> Result<usize, StoreError> {
+        let mut copied = 0;
+        for bucket in [Bucket::Files, Bucket::Brain] {
+            for object in self.list(bucket).await? {
+                let Ok(sha256) = object.key.parse() else {
+                    continue;
+                };
+                if !to.holds(bucket, &sha256, object.size).await? {
+                    self.copy(bucket, &sha256, object.size, to).await?;
+                    copied += 1;
+                }
+            }
+        }
+        Ok(copied)
     }
 
     /// Write an object to `out` and check it. On an error `out` holds bytes
@@ -423,34 +523,72 @@ impl LargeFiles {
         size: u64,
         out: &mut (impl AsyncWrite + Unpin),
     ) -> Result<(), StoreError> {
-        let mut bytes = self.get(bucket, sha256).await?;
-        let (mut hasher, mut written) = (sha2::Sha256::new(), 0);
-        while let Some(chunk) = bytes.next().await {
-            let chunk = chunk?;
-            written += chunk.len() as u64;
-            if written > size {
-                break;
-            }
-            hasher.update(&chunk);
+        let mut reading = self.open(bucket, sha256, size).await?;
+        while let Some(chunk) = reading.next().await? {
             out.write_all(&chunk).await?;
-        }
-        if written != size || hasher.finalize()[..] != sha256.0 {
-            return Err(StoreError::Differs(*sha256));
         }
         Ok(())
     }
 
-    async fn get(&self, bucket: Bucket, sha256: &Sha256) -> Result<Bytes, StoreError> {
+    /// Read an object piece by piece. The last piece comes only once the whole matches its size and hash, so a reader
+    /// that gets to the end has the exact bytes.
+    pub async fn open(
+        &self,
+        bucket: Bucket,
+        sha256: &Sha256,
+        size: u64,
+    ) -> Result<Reading, StoreError> {
+        Ok(Reading::new(
+            self.get(bucket, sha256, size).await?,
+            *sha256,
+            size,
+        ))
+    }
+
+    /// Put bytes of unknown hash into either kind of store, and name them by what they turn out to be.
+    pub async fn add<B: AsRef<[u8]>, E>(
+        &self,
+        bucket: Bucket,
+        bytes: &mut (impl Stream<Item = Result<B, E>> + Unpin),
+    ) -> Result<(Sha256, u64), TakeError> {
+        match &self.backend {
+            Backend::BuiltIn(built_in) => {
+                let folder = built_in.partial().await?;
+                let (partial, sha256, size) = spool(&folder, LARGEST, bytes).await?;
+                built_in.publish(bucket, &sha256, partial).await?;
+                Ok((sha256, size))
+            }
+            Backend::S3(_) => {
+                // The signature of an upload names the hash, so the bytes wait on disk until it is known.
+                let (partial, sha256, size) = spool(&std::env::temp_dir(), LARGEST, bytes).await?;
+                let file = File::open(&partial.0).await?;
+                match self.store(bucket, &sha256, size, file).await {
+                    Ok(()) => Ok((sha256, size)),
+                    Err(StoreError::Store(error)) => Err(error.into()),
+                    Err(StoreError::Differs(_) | StoreError::Missing(_)) => Err(TakeError::Differs),
+                }
+            }
+        }
+    }
+
+    async fn get(&self, bucket: Bucket, sha256: &Sha256, size: u64) -> Result<Bytes, StoreError> {
         match &self.backend {
             Backend::BuiltIn(built_in) => {
                 let found = built_in.open(bucket, sha256).await?;
-                Ok(chunks(found.ok_or(StoreError::Missing(*sha256))?.0))
+                let (file, kept) = found.ok_or(StoreError::Missing(*sha256))?;
+                if kept != size {
+                    return Err(StoreError::Differs(*sha256));
+                }
+                Ok(chunks(file))
             }
             Backend::S3(s3) => {
                 let url = s3.sign("GET", s3.address.object(bucket, &sha256.to_string()), &[]);
                 let request = s3.client.get(url).timeout(TRANSFER_LIMIT);
                 let answer = request.send().await.map_err(LargeFilesError::from)?;
                 match answer.status() {
+                    StatusCode::OK if answer.content_length().is_some_and(|len| len != size) => {
+                        Err(StoreError::Differs(*sha256))
+                    }
                     StatusCode::OK => Ok(answer
                         .bytes_stream()
                         .map(|chunk| chunk.map(Into::into).map_err(io::Error::other))
@@ -474,7 +612,8 @@ impl LargeFiles {
                 match built_in.take(bucket, sha256, size, &mut bytes).await {
                     Ok(()) => Ok(()),
                     Err(TakeError::Folder(error)) => Err(error.into()),
-                    Err(TakeError::Interrupted | TakeError::Differs) => {
+                    Err(TakeError::Store(error)) => Err(error.into()),
+                    Err(TakeError::Interrupted | TakeError::Differs | TakeError::TooLarge) => {
                         Err(StoreError::Differs(*sha256))
                     }
                 }
@@ -511,6 +650,26 @@ impl LargeFiles {
         }
     }
 
+    /// When an object last arrived, in seconds since 1970. `None` if it is not there or the store does not say.
+    pub async fn modified(
+        &self,
+        bucket: Bucket,
+        sha256: &Sha256,
+    ) -> Result<Option<i64>, LargeFilesError> {
+        match &self.backend {
+            Backend::S3(s3) => s3.modified(bucket, sha256).await,
+            Backend::BuiltIn(built_in) => match fs::metadata(built_in.object(bucket, sha256)).await
+            {
+                Ok(kept) => {
+                    let since = kept.modified()?.duration_since(std::time::UNIX_EPOCH);
+                    Ok(since.ok().map(|since| since.as_secs().cast_signed()))
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error.into()),
+            },
+        }
+    }
+
     pub async fn delete(&self, bucket: Bucket, key: &str) -> Result<(), LargeFilesError> {
         match &self.backend {
             Backend::S3(s3) => s3.delete(bucket, key).await,
@@ -526,6 +685,29 @@ impl LargeFiles {
 }
 
 impl S3 {
+    async fn modified(
+        &self,
+        bucket: Bucket,
+        sha256: &Sha256,
+    ) -> Result<Option<i64>, LargeFilesError> {
+        let url = self.sign(
+            "HEAD",
+            self.address.object(bucket, &sha256.to_string()),
+            &[],
+        );
+        let answer = self.client.head(url).send().await?;
+        if answer.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let answer = answer.error_for_status()?;
+        let modified = answer
+            .headers()
+            .get("last-modified")
+            .and_then(|value| value.to_str().ok());
+        let modified = modified.and_then(|text| chrono::DateTime::parse_from_rfc2822(text).ok());
+        Ok(modified.map(|at| at.timestamp()))
+    }
+
     async fn holds(
         &self,
         bucket: Bucket,
@@ -622,29 +804,28 @@ impl BuiltIn {
         size: u64,
         bytes: &mut (impl Stream<Item = Result<B, E>> + Unpin),
     ) -> Result<(), TakeError> {
-        let folder = self.root.join(PARTIAL);
-        fs::create_dir_all(&folder).await?;
-        let partial = Partial(folder.join(Uuid::new_v4().to_string()));
-        let mut file = File::create(&partial.0).await?;
-        let (mut hasher, mut written) = (sha2::Sha256::new(), 0);
-        while let Some(chunk) = bytes.next().await {
-            let chunk = chunk.map_err(|_| TakeError::Interrupted)?;
-            let chunk = chunk.as_ref();
-            written += chunk.len() as u64;
-            if written > size {
-                return Err(TakeError::Differs);
-            }
-            hasher.update(chunk);
-            file.write_all(chunk).await?;
-        }
-        if written != size || hasher.finalize()[..] != sha256.0 {
+        let folder = self.partial().await?;
+        let (partial, found, written) = match spool(&folder, size, bytes).await {
+            Err(TakeError::TooLarge) => return Err(TakeError::Differs),
+            result => result?,
+        };
+        if written != size || found != *sha256 {
             return Err(TakeError::Differs);
         }
-        // On disk before it has its name, so a crash cannot leave a short file under a sha256.
-        file.sync_all().await?;
+        Ok(self.publish(bucket, sha256, partial).await?)
+    }
+
+    async fn partial(&self) -> io::Result<PathBuf> {
+        let folder = self.root.join(PARTIAL);
+        fs::create_dir_all(&folder).await?;
+        Ok(folder)
+    }
+
+    /// Give synced bytes the name that they were checked against.
+    async fn publish(&self, bucket: Bucket, sha256: &Sha256, partial: Partial) -> io::Result<()> {
         fs::create_dir_all(self.root.join(bucket.folder())).await?;
         fs::rename(&partial.0, self.object(bucket, sha256)).await?;
-        Ok(self.lasting(bucket).await?)
+        self.lasting(bucket).await
     }
 
     /// Puts the names in `bucket` on disk. A power loss keeps a name, and a folder made for it, only once the folder
@@ -690,7 +871,7 @@ impl BuiltIn {
 
 fn chunks(file: File) -> Bytes {
     futures_util::stream::try_unfold(file, |mut file| async {
-        let mut chunk = vec![0; 256 * 1024];
+        let mut chunk = vec![0; CHUNK];
         let read = file.read(&mut chunk).await?;
         chunk.truncate(read);
         Ok((read > 0).then_some((chunk, file)))

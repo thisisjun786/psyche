@@ -809,6 +809,7 @@ when thinking is unset. Explicit `off` and `minimal` are rejected before
 sending. Choose `default` to leave the effort to the provider. The official
 Antigravity and Grok clients take only thinking levels, so extraction uses
 `low` there too, and an explicit `off` or token budget is rejected at the start.
+So is a level that a client does not offer: `minimal` on Claude, `minimal` or `max` on Antigravity.
 
 An extra `background` entry applies to every kind except `chat`. Each empty
 field takes the value from `background`, then the default above. Without the
@@ -968,6 +969,8 @@ Take the number from `/history`. The kind is `method`, `tone`, `greeting`, `pers
 `promise` or `ambiguous`. Only a method can reach another recipient, after a
 separate approval. Delegated workers never receive corrections or the agent's
 name, voice and specialty.
+
+##### When agents speak first
 
 Promised reports are on without a setting. Agents never speak first unless
 `PSYCHE_CONTACTS` allows check-ins or temporary drafts. `PSYCHE_CONTACTS=off` turns
@@ -1445,6 +1448,22 @@ A result waits at most five seconds for the pass. Without an answer it shows wha
 would have shown before. If it is too long for one request, both ends show. A `read` shows its
 ordinary page instead.
 
+### Ask how Psyche works
+
+Ask in a conversation how to use, set up or fix Psyche. The model looks it up with
+`product_guide`, in the manual of the version that is running. The tool changes
+nothing, works in plan mode and needs no approval, and no turn carries the manual
+unless the model asks. Programs and people read the same text in a terminal:
+
+```sh
+psyche guide                 # the topics
+psyche guide fleet           # one of them
+```
+
+The text comes from the help of the commands and from this file, as they were when
+the program was built. A product that lists its `tools` offers it only if the list
+names it.
+
 ### Engine status
 
 The model can read the state of its own engines with `engine_status`: this
@@ -1454,6 +1473,8 @@ tool changes nothing and needs no approval, and no turn carries the state unless
 the model asks. The full screen adds one line on its own only when an engine
 fails several times in a row or gives up on a step. A product
 that lists its `tools` offers it only if the list names it.
+
+### Sessions, files and grants
 
 Resume the parent to collect an interrupted child's answer. Child journals
 are excluded from `sessions`, `resume`, `run` by ID and `fork`. New

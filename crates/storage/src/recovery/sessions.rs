@@ -76,11 +76,16 @@ impl Plan {
             fallen.extend(tx.query(
                 "SELECT s.name,f.id FROM psyche_seat.sources f JOIN psyche_seat.seats s ON s.id=f.seat WHERE f.fallen IS NOT NULL", &[]
             ).await?.into_iter().map(|row| (row.get::<_,String>(0),row.get::<_,String>(1))));
+            let policies: Vec<_> = guard
+                .policies
+                .iter()
+                .map(|((seat, owner), kinds)| (seat.clone(), owner.clone(), kinds.clone()))
+                .collect();
             adapter.restore(
                 manifest.sessions.as_deref(),
                 &dest.join("sessions"),
                 &fallen,
-                &guard.policies,
+                &policies,
             )?;
         }
         Ok(())

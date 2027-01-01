@@ -673,3 +673,53 @@ fn a_setting_for_coralbricks_never_stops_a_session_whose_spare_cannot_take_it() 
         assert_eq!(spare.profile.effort, "low");
     }
 }
+
+/// Whatever the owner sets for whatever kind of call, a session either does not
+/// start or has only routes that their clients take.
+#[test]
+fn no_setting_reaches_a_client_that_refuses_it_before_it_starts() {
+    let clients = [
+        ("antigravity", Format::Messages),
+        ("chatgpt", Format::Responses),
+        ("claude", Format::Messages),
+        ("codex", Format::Responses),
+        ("grok", Format::Messages),
+        ("grok-direct", Format::Responses),
+    ];
+    let words = [
+        "default", "off", "minimal", "low", "medium", "high", "xhigh", "max",
+    ];
+    let mut settings: Vec<_> = words.into_iter().map(|word| json!(word)).collect();
+    settings.extend([json!({"budget_tokens":2048}), json!({"budget_tokens":0})]);
+    let kinds = CallKind::ALL.map(CallKind::name);
+    let mut refused = 0;
+    for (client, format) in clients {
+        let mut taken = 0;
+        let tables = kinds.iter().chain([&"background"]).flat_map(|kind| {
+            let one = |set: &Value| Some(json!({*kind:{"thinking":set}}));
+            settings.iter().map(one)
+        });
+        for table in [None].into_iter().chain(tables) {
+            let why = format!("{client} {table:?}");
+            let plan = subscribed(client, table.clone(), &[])
+                .and_then(|calls| plan_on(&calls, format, false));
+            let plan = match plan {
+                Ok(plan) => plan,
+                Err(error) => {
+                    assert!(table.is_some(), "{client} does not start: {error}");
+                    refused += 1;
+                    continue;
+                }
+            };
+            taken += 1;
+            for route in plan.routes() {
+                let (profile, endpoint) = (&route.profile, &route.endpoint);
+                let (effort, thinking) = (&profile.effort, profile.thinking.as_ref());
+                let fits = plan.takes(endpoint, &profile.model, effort, thinking);
+                assert!(fits, "{why}: {profile:?}");
+            }
+        }
+        assert!(taken > 30, "{client}: only {taken} taken");
+    }
+    assert!(refused > 20, "only {refused} refused");
+}

@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "psys-channel-mail"
+description = "Outgoing mail for agent products: sends a message over SMTP and looks for it in the Sent folder before anything is sent again"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "mail", "smtp", "imap", "messaging"]
+categories = ["email"]
+publish = true
+
+[dependencies]
+lettre = { version = "0.11.27", default-features = false, features = ["aws-lc-rs", "builder", "smtp-transport", "tokio1-rustls", "webpki-roots"] }
+psys-channel.workspace = true
+psys-outlets = { workspace = true, features = ["rows"] }
+serde_json = "1"
+tokio = { version = "1", features = ["io-util", "net", "time"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws-lc-rs", "tls12"] }
+webpki-roots = "1"
+
+[dev-dependencies]
+psys-backend = { path = "../backend" }
+psys-types = { path = "../types" }
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

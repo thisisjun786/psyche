@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Telegram as a channel of the shared contract. Buttons, formatting and
 //! progress messages are Telegram's own and stay in the outbox.
-use super::api::{Bot, Error, UNREACHABLE};
-use psys_backend::{
-    channel::{Outbound, Place, Sends},
-    delivery::{Found, Receipt, Sent},
-};
+use crate::api::{Bot, Error, UNREACHABLE};
+use psys_channel::{Found, Outbound, Place, Receipt, Sends, Sent};
 use psys_outlets::BoxFuture;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -60,7 +57,7 @@ impl Sends for Channel {
             match self.0.call("sendMessage", &arguments).await {
                 Ok(sent) => Sent::Delivered(Receipt {
                     message: sent["message_id"].to_string(),
-                    at_ms: super::state::now_ms(),
+                    at_ms: crate::state::now_ms(),
                 }),
                 Err(Error::Wait(time)) => Sent::Refused {
                     reason: "too many messages".into(),
@@ -92,7 +89,7 @@ impl Sends for Channel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::telegram::route::Scope;
+    use crate::route::Scope;
     use psys_backend::{
         channel::Channels,
         delivery::{Deliveries, State},

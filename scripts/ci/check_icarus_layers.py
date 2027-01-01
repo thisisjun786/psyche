@@ -50,10 +50,13 @@ ALLOWED = {
     "psys-mock-gateway": set(),
     "psys-mind-cli": {"psys-outlets", "psys-model", "psys-runtime", "psys-cognition", "psys-embed", "psys-recall-pg"},
     "psys-kit": {"psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-session-journal", "psys-runtime", "psys-tools"},
-    "psys-backend": {"psys-types", "psys-outlets", "psys-permission"},
+    "psys-channel": {"psys-outlets"},
+    "psys-channel-telegram": {"psys-outlets", "psys-channel"},
+    "psys-channel-mail": {"psys-outlets", "psys-channel"},
+    "psys-backend": {"psys-types", "psys-outlets", "psys-permission", "psys-channel"},
     "psys-second-core": {"psys-harness", "psys-fleet", "psys-types", "psys-outlets", "psys-session-journal", "psys-runtime", "psys-kit", "psys-backend"},
-    "psyche-system": {"psys-harness", "psys-capture", "psys-corpus", "psys-fleet", "psys-fleet-pg", "psys-git-sync", "psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-backend", "psys-kit", "psys-session-journal", "psys-ledger-pg", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-model", "psys-surface", "psys-surface-browser"},
-    "psys": {"psys-harness", "psys-fleet", "psys-git-sync", "psys-backend", "psys-kit", "psys-types", "psys-outlets", "psys-model", "psys-model-relay", "psys-session-journal", "psys-permission", "psys-runtime", "psys-ledger-pg", "psys-tools", "psys-cognition", "psys-behavior", "psys-world", "psys-contract", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-storage", "psys-embed", "psys-recall-pg", "psys-corpus", "psys-corpus-pg"},
+    "psyche-system": {"psys-corpus", "psys-channel", "psys-channel-telegram", "psys-channel-mail", "psys-harness", "psys-capture", "psys-fleet", "psys-fleet-pg", "psys-git-sync", "psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-backend", "psys-kit", "psys-session-journal", "psys-ledger-pg", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-model", "psys-surface", "psys-surface-browser"},
+    "psys": {"psys-channel-telegram", "psys-harness", "psys-fleet", "psys-git-sync", "psys-backend", "psys-kit", "psys-types", "psys-outlets", "psys-model", "psys-model-relay", "psys-session-journal", "psys-permission", "psys-runtime", "psys-ledger-pg", "psys-tools", "psys-cognition", "psys-behavior", "psys-world", "psys-contract", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-storage", "psys-embed", "psys-recall-pg", "psys-corpus", "psys-corpus-pg"},
 }
 REQUIRED = {"psys-types", "psys-loop", "psys-outlets", "psys-permission", "psys-model", "psys-session-journal"}
 # These never see one another. Adding such an edge to ALLOWED is an error too.
@@ -66,6 +69,8 @@ KERNEL = {"psys-runtime", "psys-harness"}
 WITHOUT_ENGINES = {"psys-kit", "psys-second-core"}
 # Tests may use these. A normal or build dependency on them is still an error.
 DEV_ONLY = {"psys": {"psys-mock-gateway"}, "psyche-system": {"psys-mock-gateway"}, "psys-kit": {"psys-world"},
+            # Their tests deliver through the real ledger.
+            "psys-channel-telegram": {"psys-backend", "psys-types"}, "psys-channel-mail": {"psys-backend", "psys-types"},
             # The store knows only rows. Its tests fill them with the real parts.
             "psys-ledger-pg": {"psys-backend"},
             "psys-pack-coding": {"psys-types"},

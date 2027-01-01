@@ -26,6 +26,7 @@
 //! too, before it goes out. Before a delivery is sent its row is brought up to that
 //! ledger, which no restore takes back.
 use crate::{Error, channel::Outbound};
+pub use psys_channel::{Found, Receipt, Sent};
 use psys_outlets::{
     commit::Unsure,
     delivery::{Attempts, Stage, Standing},
@@ -38,51 +39,12 @@ const ITEMS: &str = "delivery/item/";
 const OPEN: &str = "delivery/open/";
 const NOTICES: &str = "delivery/notice/";
 
-/// The provider's proof that a message arrived.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Receipt {
-    /// The provider's ID of the message.
-    pub message: String,
-    pub at_ms: u64,
-}
-
-impl Receipt {
-    /// From the ledger of attempts.
-    fn proved(proof: String, now: At) -> Self {
-        serde_json::from_str(&proof).unwrap_or(Self {
-            message: proof,
-            at_ms: now.0,
-        })
-    }
-}
-
-/// The result of one attempt.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Sent {
-    Delivered(Receipt),
-    /// It certainly did not arrive. `retry_after_ms` is `None` if trying again is useless.
-    Refused {
-        reason: String,
-        retry_after_ms: Option<u64>,
-    },
-    /// The connection broke or the answer was unclear.
-    Unknown {
-        reason: String,
-    },
-}
-
-/// What a look at the provider showed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Found {
-    Delivered(Receipt),
-    /// It certainly did not arrive, and no longer can.
-    Absent,
-    /// Something else stands there under this ID. The delivery ends, and nothing
-    /// is sent over it.
-    Altered,
-    /// The provider cannot tell, or did not answer.
-    Unknown,
+/// A receipt from the ledger of attempts.
+fn proved(proof: String, now: At) -> Receipt {
+    serde_json::from_str(&proof).unwrap_or(Receipt {
+        message: proof,
+        at_ms: now.0,
+    })
 }
 
 /// `Planned`, `Dispatching`, `Uncertain`, `Delivered` and `Failed` are the states
@@ -247,7 +209,7 @@ impl<'a> Deliveries<'a> {
         };
         let standing = ledger.standing(id).await.map_err(unrecorded)?;
         Ok(match standing.map(|last| last.stage) {
-            Some(Stage::Delivered(proof)) => Some(Receipt::proved(proof, now)),
+            Some(Stage::Delivered(proof)) => Some(proved(proof, now)),
             _ => None,
         })
     }
@@ -348,7 +310,7 @@ impl<'a> Deliveries<'a> {
                     return Ok(delivery);
                 };
                 delivery.attempts = delivery.attempts.max(attempt);
-                delivery.state = State::Delivered(Receipt::proved(proof, now));
+                delivery.state = State::Delivered(proved(proof, now));
                 return self.save(version, false, delivery, now).await;
             }
             // Whoever sends it right now records the end.
@@ -362,7 +324,7 @@ impl<'a> Deliveries<'a> {
             let uncertain = matches!(delivery.state, State::Uncertain { .. });
             let (state, attempts) = match standing.stage {
                 Stage::Delivered(proof) => {
-                    let receipt = Receipt::proved(proof, now);
+                    let receipt = proved(proof, now);
                     (Some(State::Delivered(receipt)), at.max(had))
                 }
                 // The row knows this attempt, and what was decided about it stands.

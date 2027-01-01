@@ -36,6 +36,8 @@ EXPECTED_MODULES = frozenset({
     "packs",
     "umbrella",
     "capture",
+    "channel",
+    "channel-adapters",
 })
 
 _SCRIPT_SCANS = (

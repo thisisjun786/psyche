@@ -776,3 +776,27 @@ async fn nothing_is_read_in_behind_the_back_of_an_upgrade() {
     lab.end().await;
     target.end().await;
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL"]
+async fn a_pool_of_one_connection_is_enough() {
+    let lab = Lab::new().await;
+    let one = Pool::builder(Manager::new(lab.config.clone(), NoTls))
+        .max_size(1)
+        .build()
+        .unwrap();
+    let work = async {
+        PgIngest::open(one.clone(), "ann", lab.files()).await?;
+        let store = PgIngest::open(one.clone(), "ann", lab.files()).await?;
+        store.exclude(&room("spam"), true).await?;
+        keep(&store, vec![Event::Message(message("a", 10, "one"))], 20).await?;
+        let found = page(&store, "inbox", 0, 100).await.messages;
+        store.history(found[0].id).await?;
+        assert_eq!(store.delete(&[found[0].id]).await?, 1);
+        Ok::<_, Error>(())
+    };
+    let wait = std::time::Duration::from_secs(20);
+    tokio::time::timeout(wait, work).await.unwrap().unwrap();
+    one.close();
+    lab.end().await;
+}

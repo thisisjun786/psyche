@@ -104,12 +104,13 @@ impl PgIngest {
     /// this login may not read for this person.
     pub async fn open(pool: Pool, holder: &str, files: Arc<LargeFiles>) -> Result<Self, Error> {
         check_id(holder)?;
-        let db = pool.get().await.map_err(unreachable)?;
+        // One connection at a time, since the pool may hold only one.
+        let mut db = pool.get().await.map_err(unreachable)?;
         if !schema::ingest_ready(&db).await.map_err(refused)? {
             drop(db);
             Self::migrate(&pool).await?;
+            db = pool.get().await.map_err(unreachable)?;
         }
-        let db = pool.get().await.map_err(unreachable)?;
         // Without a grant every query would find an empty store.
         let sql = "SELECT pg_has_role(CURRENT_USER,c.relowner,'USAGE')
                        OR psyche_ingest.allowed(CURRENT_USER,$1)

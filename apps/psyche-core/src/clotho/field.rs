@@ -54,15 +54,20 @@ fn pieces(gist: &str, answer: &str) -> Vec<(&'static str, String)> {
     all
 }
 
+/// Whether a later version leaves nothing to say about this one. A later one that brings no
+/// news does not take away what this one brought.
+fn overtakes(other: &Pinned, pinned: &Pinned) -> bool {
+    let silent = other.grasp.as_ref().is_some_and(|(_, grasp)| !grasp.news);
+    other.id == pinned.id && other.number > pinned.number && !silent
+}
+
 impl Field {
     /// One pass over the whole board.
     pub async fn pass(&self) -> Result<(), WorkerError> {
         self.forget().await?;
         let all = self.board.pinned().await?;
         for pinned in &all {
-            let newest = !all
-                .iter()
-                .any(|other| other.id == pinned.id && other.number > pinned.number);
+            let newest = !all.iter().any(|other| overtakes(other, pinned));
             self.remember(pinned).await?;
             self.offer(pinned, newest).await?;
         }
@@ -132,7 +137,8 @@ impl Field {
         let Some(notices) = self.notices.as_ref().filter(|_| newest) else {
             return Ok(());
         };
-        let gist = pinned.grasp.as_ref().map(|(_, grasp)| grasp.gist.as_str());
+        let told = pinned.grasp.as_ref().filter(|(_, grasp)| grasp.news);
+        let gist = told.map(|(_, grasp)| grasp.gist.as_str());
         let answer = pinned.answer.as_ref().map(|(_, text)| text.as_str());
         let about = format!("{}/{}", self.space, pinned.id);
         for (what, text) in pieces(gist.unwrap_or_default(), answer.unwrap_or_default()) {

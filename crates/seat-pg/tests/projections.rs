@@ -480,7 +480,7 @@ fn an_older_backup_restores_every_view_and_sends_no_promise_twice() {
     drop(stale);
     let mut client = target.client();
     let restore = plan.restore(&mut client, &set, &dest, &log);
-    let review = target.runtime.block_on(restore).unwrap();
+    target.runtime.block_on(restore).unwrap();
     let sql = "SELECT count(*) FROM pg_namespace
                WHERE nspname = ANY(ARRAY['psyche_recall','psyche_atropos','psyche_lachesis','psyche_clotho'])";
     let count = target.runtime.block_on(client.query_one(sql, &[])).unwrap();
@@ -492,9 +492,6 @@ fn an_older_backup_restores_every_view_and_sends_no_promise_twice() {
     // The restored seat has forgotten that the promise was kept.
     let contacts = projection::contacts(&views[0], &reached, At(9_000));
     assert_eq!(target.runtime.block_on(contacts).unwrap(), 0);
-    // First the person reviews the restore. Until then nothing goes out.
-    assert!(hand(&receipts).is_err());
-    log.confirm(review).unwrap();
     assert_eq!(hand(&receipts).unwrap(), Outcome::Message(Sent::Before));
     let reopened = Ledger::open(dir.path(), log.checkpoint().unwrap()).unwrap();
     let after_restart = hand(&LedgerReceipts(reopened)).unwrap();

@@ -93,7 +93,9 @@ impl Scene {
         let mut command = support::binary();
         command.envs(set.iter().copied());
         if !asks {
-            command.env_remove("PSYCHE_PRESET");
+            command
+                .env_remove("PSYCHE_PRESET")
+                .env_remove("PSYCHE_APPROVALS");
         }
         command
             .current_dir(self.work.join(within))

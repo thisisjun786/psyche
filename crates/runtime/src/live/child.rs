@@ -231,7 +231,10 @@ impl Job {
             )
             .map_err(|_| Error::Invalid("child does not match start"))?;
         let now = stream::now_ms();
-        let remaining = self.expires.saturating_sub(now).min(grant.limits.ms);
+        let remaining = self
+            .expires
+            .saturating_sub(now)
+            .min(grant.limits.effective().ms);
         let initial = *control.borrow_and_update();
         // Only dedicated workers can reuse a different recorded prefix.
         // Older journals may contain the parent's private instructions or notes.

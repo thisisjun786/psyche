@@ -11,6 +11,7 @@ mod boundaries;
 mod branches;
 mod cutoff;
 mod inspection;
+mod korean;
 mod lineage;
 mod origins;
 mod search;
@@ -101,6 +102,7 @@ pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
     boundaries::compare(view, owner).await;
     boundaries::citations(view, owner).await;
     boundaries::revisions(view, owner).await;
+    korean::check(view, owner).await;
     lineage::aliases(view, owner).await;
     lineage::editions(view, owner).await;
     lineage::replay(view, owner).await;

@@ -9,8 +9,8 @@ use psys_outlets::{
     BoxFuture,
     model::{Answering, Model},
     script::{
-        MAX_BATCH, MAX_CHANGES, RunningScript, ScriptCall, ScriptReply, ScriptStep, Scripts,
-        StoreChanges, Stored,
+        MAX_BATCH, RunningScript, ScriptCall, ScriptReply, ScriptStep, Scripts, StoreChanges,
+        Stored,
     },
     store::StoreError,
 };
@@ -465,20 +465,32 @@ async fn a_failed_program_names_the_changes_it_made() {
 }
 
 #[tokio::test]
-async fn calls_over_a_limit_never_run() {
-    let batches = [&["stow"; MAX_BATCH][..], &["stow"], &["look"]];
-    let (scene, end) = Scene::run(Program::new(&batches, summary)).await;
-    assert_eq!(end.how, ChildHow::Done);
-    let launched = scene.launched();
-    let stowed = launched.iter().filter(|tool| *tool == "stow").count();
-    assert_eq!((stowed, launched.len()), (MAX_CHANGES, MAX_CHANGES + 1));
-    let over = &scene.program.seen()[MAX_BATCH];
-    assert!(over.text.contains("limit"));
-    assert_eq!(over.fault.as_ref().unwrap().code, "limit_reached");
+async fn a_program_makes_as_many_calls_as_its_work_needs() {
+    // More calls than the 128 that were once the most, in more turns than that as well.
+    let batch = ["look"; MAX_BATCH];
+    for (batches, calls) in [(vec![&batch[..]; 9], 144), (vec![&["stow"][..]; 140], 140)] {
+        let (scene, end) = Scene::run(Program::new(&batches, summary)).await;
+        assert_eq!(end.how, ChildHow::Done, "{}", end.result);
+        assert_eq!(scene.launched().len(), calls);
+        let seen = scene.program.seen();
+        assert_eq!(seen.len(), calls);
+        assert!(seen.iter().all(|reply| reply.ok));
+    }
+}
 
-    // 9 batches of 16 reads are 144 calls, and 128 of them run.
-    let (scene, _) = Scene::run(Program::new(&[&["look"; MAX_BATCH][..]; 9], summary)).await;
-    assert_eq!(scene.launched().len(), 128);
+#[tokio::test]
+async fn a_program_whose_steps_all_fail_ends_and_one_success_lets_it_go_on() {
+    let (scene, end) = Scene::run(Program::new(&[&["spill"][..]; 80], summary)).await;
+    assert_eq!(end.how, ChildHow::Failed);
+    assert!(end.result.contains("last 50 steps"), "{}", end.result);
+    assert_eq!(scene.launched().len(), 50);
+    assert_eq!(scene.program.ended.load(Ordering::SeqCst), 1);
+
+    let mut batches = vec![&["spill"][..]; 80];
+    batches[40] = &["look"];
+    let (scene, end) = Scene::run(Program::new(&batches, summary)).await;
+    assert_eq!(end.how, ChildHow::Done, "{}", end.result);
+    assert_eq!(scene.launched().len(), 80);
 }
 
 #[tokio::test]

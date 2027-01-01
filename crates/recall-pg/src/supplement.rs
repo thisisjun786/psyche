@@ -112,7 +112,7 @@ impl PgView {
             tx.execute(
                 "INSERT INTO psyche_atropos.docs(owner,ref,body,known,uttered,names,evidence,parents,words)
                  SELECT $1,b->'source',b,(b->>'at')::bigint,(b->>'at')::bigint,'{}','{}','{}',
-                        to_tsvector('simple',b->>'text')
+                        psyche_atropos.search_words(b->>'text')
                  FROM unnest($2::jsonb[]) b WHERE NOT EXISTS (
                      SELECT FROM psyche_atropos.falls WHERE owner=$1 AND ref->>'id'=b#>>'{source,id}')
                  ON CONFLICT (owner,ref) DO NOTHING",

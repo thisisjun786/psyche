@@ -117,6 +117,17 @@ fn an_unnamed_thing_leads_to_where_it_went() {
 }
 
 #[test]
+fn a_korean_particle_does_not_hide_an_unnamed_thing() {
+    let view = store(&[
+        "여권은 초록 상자에 있다.",
+        "상자 옆에 초록 의자가 있다.",
+        "초록 상자를 다락으로 옮겼다.",
+    ]);
+    let result = ask(&view, "여권은 어디 있어?");
+    assert!(position(&result, 3).is_some());
+}
+
+#[test]
 fn each_part_of_the_question_gets_its_entry_before_more_of_the_same() {
     let view = store(&[
         "Rowing on the canal, 4 kilometres of rowing.",

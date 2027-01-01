@@ -747,13 +747,16 @@ fn check(setting: &Setting) -> Result<(), WorkerError> {
     {
         return refuse("character id");
     }
-    if setting.cast.iter().any(|c| {
-        !places.contains(c.home.as_str())
-            || c.wakes >= 1440
-            || c.sleeps >= 1440
-            || c.wakes == c.sleeps
-    }) {
-        return refuse("home or hours of a character");
+    for c in &setting.cast {
+        if !places.contains(c.home.as_str()) {
+            let (id, home) = (&c.id, &c.home);
+            return refuse(&format!(
+                "{id:?} has the home {home:?}, which is not in places"
+            ));
+        }
+        if c.wakes >= 1440 || c.sleeps >= 1440 || c.wakes == c.sleeps {
+            return refuse(&format!("the hours of {:?}", c.id));
+        }
     }
     let windows = setting.places.iter().flat_map(|p| &p.open);
     if windows

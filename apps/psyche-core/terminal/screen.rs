@@ -2097,9 +2097,12 @@ mod tests {
         ] {
             assert!(wide.contains(text), "{text}: {wide}");
         }
-        for name in ["Icarus", "Larnax", "RIYA", "Clotho", "Cradle"] {
+        for name in ["Icarus", "Larnax", "RIYA", "Cradle", "Moirai", "Pieria"] {
             assert!(!wide.contains(name));
         }
+        // An engine that is off keeps its row.
+        let row = wide.lines().find(|line| line.contains("Clotho"));
+        assert!(row.is_some_and(|row| row.contains("off")), "{wide}");
         assert!(shown(&mut screen, 90, 28).contains("Atropos  \u{25cf} running \u{b7} 3 done"));
         let short = shown(&mut screen, 90, 8);
         assert!(short.contains("Working with 2 agents") && !short.contains("Atropos"));

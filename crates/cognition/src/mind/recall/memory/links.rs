@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{Body, Claim, HashSet, Hit, Index, Item, Ref, Scope, search::best, sequence};
+use crate::mind::korean::stem;
 
 fn names(claim: &Claim) -> impl Iterator<Item = &str> {
     claim.about.iter().map(String::as_str).chain(
@@ -10,8 +11,9 @@ fn names(claim: &Claim) -> impl Iterator<Item = &str> {
     )
 }
 
+/// The same for every way to write a name, whatever Korean particle follows it.
 pub(super) fn key(name: &str) -> String {
-    name.trim().to_lowercase()
+    stem(&name.trim().to_lowercase()).to_owned()
 }
 
 impl Index {

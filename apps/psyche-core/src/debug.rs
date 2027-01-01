@@ -17,7 +17,7 @@ use std::{
 /// The names the engines have in the seat and in their receipts.
 const MOIRAI: &str = "moirai";
 const PIERIA: &str = "pieria";
-const CLOTHO: &str = "world";
+pub(crate) const WORLD: &str = "world";
 
 /// How much of the end of a receipt file one view reads.
 const TAIL: u64 = 256 * 1024;
@@ -30,8 +30,16 @@ const FAILURES: u32 = 2;
 /// The model of each engine that runs in this process.
 pub(crate) struct Models {
     pub moirai: Option<String>,
-    pub clotho: Option<String>,
+    pub clotho: Option<Clotho>,
     pub pieria: bool,
+}
+
+/// What of Clotho runs here: the village or the space that watches the work.
+pub(crate) struct Clotho {
+    /// Its name in the seat and in the receipts.
+    pub engine: String,
+    pub owner: Owner,
+    pub model: String,
 }
 
 /// When the turns of this session ended.
@@ -78,7 +86,7 @@ pub(crate) struct Watch {
 pub(crate) struct Last {
     pieria: Mutex<PieriaView>,
     /// The steps an engine had finished, and the give-ups in a row after them.
-    given_up: Mutex<BTreeMap<&'static str, (u64, u32)>>,
+    given_up: Mutex<BTreeMap<String, (u64, u32)>>,
 }
 
 impl Watch {
@@ -102,16 +110,15 @@ impl Watch {
                 latest: latest(&mine, MOIRAI),
             })
         });
-        let cradle = self.models.clotho.as_ref().map(|model| {
-            let now = self.activities.of(CLOTHO).unwrap_or_default();
+        let cradle = self.models.clotho.as_ref().map(|clotho| {
+            let now = self.activities.of(&clotho.engine).unwrap_or_default();
             let (state, reason) = state(now);
-            let world = crate::clotho::owner(&self.owner);
             Box::new(ClothoView {
                 state,
                 reason,
-                model: model.clone(),
+                model: clotho.model.clone(),
                 done: now.steps,
-                latest: latest(&read(&world), CLOTHO),
+                latest: latest(&read(&clotho.owner), &clotho.engine),
             })
         });
         let pieria = if self.models.pieria {
@@ -132,13 +139,11 @@ impl Watch {
 
     /// One line about the engines that keep failing. `None` while all is well.
     pub async fn advisory(&self) -> Option<String> {
-        let world = crate::clotho::owner(&self.owner);
         let mut lines = Vec::new();
-        for (name, engine, owner, runs) in [
-            ("Atropos", MOIRAI, &self.owner, self.models.moirai.is_some()),
-            ("Clotho", CLOTHO, &world, self.models.clotho.is_some()),
-        ] {
-            if runs {
+        let memory = self.models.moirai.as_ref().map(|_| (MOIRAI, &self.owner));
+        let clotho = self.models.clotho.as_ref().map(|c| (&*c.engine, &c.owner));
+        for (name, runs) in [("Atropos", memory), ("Clotho", clotho)] {
+            if let Some((engine, owner)) = runs {
                 let now = self.activities.of(engine).unwrap_or_default();
                 let given_up = self.given_up(engine, owner, now.steps).await;
                 lines.extend(trouble(name, now, given_up));
@@ -149,7 +154,7 @@ impl Watch {
 
     /// The seat counts the steps that ended without a usable answer. Each one
     /// also ends as a step here, so an unchanged count needs no second read.
-    async fn given_up(&self, engine: &'static str, owner: &Owner, steps: u64) -> u32 {
+    async fn given_up(&self, engine: &str, owner: &Owner, steps: u64) -> u32 {
         let last = self.last.given_up.lock();
         let last = last.ok().and_then(|all| all.get(engine).copied());
         if let Some((at, count)) = last
@@ -161,7 +166,7 @@ impl Watch {
         match tokio::time::timeout(PATIENCE, read).await {
             Ok(Ok(count)) => {
                 if let Ok(mut all) = self.last.given_up.lock() {
-                    all.insert(engine, (steps, count));
+                    all.insert(engine.into(), (steps, count));
                 }
                 count
             }

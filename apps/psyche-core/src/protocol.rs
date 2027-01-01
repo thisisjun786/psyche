@@ -356,7 +356,7 @@ pub struct GoalStep {
     pub needs: Vec<String>,
     /// Lines that end in `(test)`, `(check)`, `(file)` or `(receipt)`.
     pub done_when: Vec<String>,
-    /// Skills whose pages go with the step, at most two.
+    /// Skills whose pages go with the step.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<String>,
 }

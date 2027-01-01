@@ -8,7 +8,7 @@ use super::*;
 use crate::children::script::CODE_TOOL;
 use psys_loop::Event as Input;
 use psys_outlets::script::{
-    Fault, MAX_BATCH, RunningScript, ScriptCall, ScriptReply, ScriptStep, StoreChanges,
+    Fault, MAX_BATCH, RunningScript, ScriptReply, ScriptStep, StoreChanges,
 };
 use psys_outlets::signature;
 use psys_types::{Answer, Block, Call, ChildGrant, Entry, How as Outcome, Item, Stop, structured};

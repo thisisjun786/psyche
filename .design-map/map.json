@@ -171,7 +171,8 @@
       "alias": "Phoebe (Gaia · Fleet)",
       "role": "허브와 바깥으로 접속하는 워커를 잇고 조건에 맞는 컴퓨터에 작업을 임대한다",
       "live_paths": [
-        "crates/fleet/"
+        "crates/fleet/",
+        "crates/fleet-pg/"
       ],
       "ignore_paths": []
     },
@@ -847,7 +848,8 @@
         "crates/seat-pg/",
         "crates/second-core/",
         "apps/psyche-core/",
-        "crates/fleet/"
+        "crates/fleet/",
+        "crates/fleet-pg/"
       ],
       "ignore_paths": [],
       "done_when": [

@@ -35,7 +35,8 @@ pub mod tethys {
     pub use psys_channel_telegram as channel_telegram;
 }
 
-// The stores: the journal of Icarus and the one ledger in PostgreSQL.
+// The stores: the journal of Icarus, and the one ledger and the hub's in PostgreSQL.
+pub use psys_fleet_pg as fleet_pg;
 pub use psys_ledger_pg as ledger_pg;
 pub use psys_session_journal as session_journal;
 

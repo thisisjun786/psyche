@@ -27,6 +27,7 @@ psyche-system = "=0.0.1-alpha.1"
 | `tethys::channel` | `psys-channel` | **Tethys**: the contract for the messengers and mail an agent talks through |
 | `tethys::channel_telegram`, `tethys::channel_mail` | `psys-channel-telegram`, `psys-channel-mail` | Telegram, and mail that is sent over SMTP and looked up in the Sent folder |
 | `ledger_pg` | `psys-ledger-pg` | The PostgreSQL adapter for the one ledger, its receipts and withdrawals |
+| `fleet_pg` | `psys-fleet-pg` | The PostgreSQL ledger of Phoebe's hub |
 | `themis` | `psys-method` | **Themis** selects reviewed methods and pins their versions |
 | `rhea` | `psys-model` | **Rhea** carries model calls to the provider and account the core chose |
 

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#![forbid(unsafe_code)]
 //! The hub's ledger in PostgreSQL, next to the journal of the product.
 //!
 //! A transition of a job and the product's own record of it must not come

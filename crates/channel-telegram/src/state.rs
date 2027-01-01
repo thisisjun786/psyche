@@ -206,7 +206,7 @@ impl State {
     }
 
     /// Claim immediately before handling, never while dispatching to a queue.
-    /// A stop and the removal of the jobs it cancels must be one write.
+    /// Claiming /new and removing the jobs it cancels must be one write.
     pub fn start(&mut self, id: i64, cancel: &[i64]) -> io::Result<bool> {
         let Some(item) = self.saved.inbox.get_mut(&id) else {
             return Ok(false);
@@ -230,10 +230,19 @@ impl State {
     }
 
     pub fn complete(&mut self, id: i64) -> io::Result<()> {
-        if let Some(item) = self.saved.inbox.remove(&id)
+        self.complete_many(&[id])
+    }
+
+    /// Finish a stop and the updates it cancelled in one write.
+    pub fn complete_many(&mut self, ids: &[i64]) -> io::Result<()> {
+        let removed: Vec<_> = ids
+            .iter()
+            .filter_map(|id| self.saved.inbox.remove_entry(id))
+            .collect();
+        if !removed.is_empty()
             && let Err(error) = self.save()
         {
-            self.saved.inbox.insert(id, item);
+            self.saved.inbox.extend(removed);
             return Err(error);
         }
         Ok(())
@@ -398,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn claiming_a_stop_also_cancels_queued_work_across_a_crash() {
+    fn claiming_a_new_session_also_cancels_queued_work_across_a_crash() {
         let root = tempfile::tempdir().unwrap();
         let mut state = State::open(root.path()).unwrap();
         let batch = (41..=44)

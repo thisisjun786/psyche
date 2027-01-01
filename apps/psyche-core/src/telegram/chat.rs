@@ -202,6 +202,11 @@ pub struct Worker {
     generation: u64,
     next: u64,
     jobs: VecDeque<Queued>,
+    /// Wait for the next disk attempt without blocking Core events or /stop.
+    retry: Option<Instant>,
+    deferred: VecDeque<(Option<i64>, Inbound)>,
+    /// Stops already acted on. Retry only their inbox write.
+    cancelled: Vec<i64>,
     live: Live,
     /// Processes that are still ending, by session.
     ending: Vec<(String, JoinHandle<()>)>,
@@ -223,51 +228,8 @@ pub async fn run(
     let (out, queue) = unbounded_channel();
     let sender = tokio::spawn(outbox::run(gateway.clone(), scope, queue));
     let (lives, mut events) = unbounded_channel();
-    let mut worker = Worker {
-        gateway,
-        scope,
-        inbound,
-        out,
-        lives,
-        generation: 0,
-        next: 0,
-        jobs: VecDeque::new(),
-        live: Live::default(),
-        ending: Vec::new(),
-        model: None,
-        planning: false,
-        album: None,
-        early: Vec::new(),
-        used: Instant::now(),
-    };
-    loop {
-        let idle = worker.used + worker.gateway.idle;
-        tokio::select! {
-            message = worker.inbound.recv() => match message {
-                Some((id, message)) => worker.hear(id, message).await,
-                None => break,
-            },
-            Some((generation, life)) = events.recv() => {
-                // A session that was left can still have something to say.
-                if generation == worker.generation {
-                    worker.observe(life);
-                }
-            }
-            jobs = arrived(&mut worker.jobs) => {
-                if let Some((Some(id), _)) = worker.jobs.pop_front() {
-                    worker.gateway.complete(id);
-                }
-                for job in jobs.into_iter().rev() {
-                    let job = worker.settled(job);
-                    worker.jobs.push_front((None, job));
-                }
-                worker.used = Instant::now();
-                worker.typing();
-            }
-            () = tokio::time::sleep_until(idle), if worker.idle() => worker.leave(End::Idle, ""),
-        }
-        worker.pump().await;
-    }
+    let mut worker = Worker::new(gateway, scope, inbound, out, lives);
+    worker.serve(&mut events).await;
     if worker.live.run.is_some() {
         worker.say("The gateway stopped, and this work with it. Send a message once it is back.");
     }
@@ -374,6 +336,91 @@ fn answered(event: &Event) -> Option<u64> {
 }
 
 impl Worker {
+    fn new(
+        gateway: Arc<Gateway>,
+        scope: Scope,
+        inbound: UnboundedReceiver<(Option<i64>, Inbound)>,
+        out: UnboundedSender<Out>,
+        lives: UnboundedSender<(u64, Life)>,
+    ) -> Self {
+        Self {
+            gateway,
+            scope,
+            inbound,
+            out,
+            lives,
+            generation: 0,
+            next: 0,
+            jobs: VecDeque::new(),
+            retry: None,
+            deferred: VecDeque::new(),
+            cancelled: Vec::new(),
+            live: Live::default(),
+            ending: Vec::new(),
+            model: None,
+            planning: false,
+            album: None,
+            early: Vec::new(),
+            used: Instant::now(),
+        }
+    }
+
+    async fn serve(&mut self, events: &mut UnboundedReceiver<(u64, Life)>) {
+        loop {
+            let idle = self.used + self.gateway.idle;
+            tokio::select! {
+                message = self.inbound.recv() => match message {
+                    Some((update, message)) => {
+                        if !matches!(&message, Inbound::File(sent) if !sent.addressed) {
+                            self.used = Instant::now();
+                            if update.is_some() {
+                                self.post(Out::Contact);
+                            }
+                        }
+                        if matches!(message, Inbound::Text(Command::Stop)) {
+                            self.stop(update);
+                        } else {
+                            self.deferred.push_back((update, message));
+                        }
+                    }
+                    None => break,
+                },
+                () = tokio::time::sleep_until(self.retry.unwrap_or(idle)), if self.retry.is_some() => {
+                    self.retry = None;
+                    self.save_stops();
+                }
+                // Drain deferred messages even when there is no more traffic.
+                () = std::future::ready(()), if self.retry.is_none() && !self.deferred.is_empty() => {}
+                Some((generation, life)) = events.recv() => {
+                    // A session that was left can still have something to say.
+                    if generation == self.generation {
+                        self.observe(life);
+                    }
+                }
+                jobs = arrived(&mut self.jobs) => {
+                    if let Some((Some(id), _)) = self.jobs.pop_front() {
+                        self.gateway.complete(id);
+                    }
+                    for job in jobs.into_iter().rev() {
+                        let job = self.settled(job);
+                        self.jobs.push_front((None, job));
+                    }
+                    self.used = Instant::now();
+                    self.typing();
+                }
+                () = tokio::time::sleep_until(idle), if self.idle() => self.leave(End::Idle, ""),
+            }
+            if self.retry.is_none()
+                && let Some((id, message)) = self.deferred.pop_front()
+            {
+                self.hear(id, message).await;
+            }
+            if self.retry.is_none() {
+                self.pump();
+            }
+        }
+    }
+
     fn post(&self, out: Out) {
         // The outbox outlives the worker.
         let _ = self.out.send(out);
@@ -499,7 +546,7 @@ impl Worker {
     }
 
     /// Send the next job once Core has answered the last one.
-    async fn pump(&mut self) {
+    fn pump(&mut self) {
         if matches!(
             self.jobs.front().map(|(_, job)| job),
             None | Some(Job::Wait { .. })
@@ -514,7 +561,11 @@ impl Worker {
             let Some((update, job)) = self.jobs.pop_front_if(wait) else {
                 return;
             };
-            if !self.start(update, &[]).await {
+            if !self.start(update, &[]) {
+                if self.retry.is_some() {
+                    self.jobs.push_front((update, job));
+                    return;
+                }
                 continue;
             }
             if update.is_some() && matches!(job, Job::Aloud(_)) && !self.gateway.voice.speaks() {
@@ -597,35 +648,24 @@ impl Worker {
         }
     }
 
-    async fn start(&self, update: Option<i64>, cancel: &[i64]) -> bool {
+    fn start(&mut self, update: Option<i64>, cancel: &[i64]) -> bool {
         let Some(id) = update else { return true };
-        loop {
-            let result = self.gateway.state().start(id, cancel);
-            match result {
-                Ok(started) => return started,
-                Err(error) => self
-                    .gateway
+        match self.gateway.state().start(id, cancel) {
+            Ok(started) => started,
+            Err(error) => {
+                self.gateway
                     .bot
-                    .log(&format!("cannot start Telegram update {id}: {error}")),
+                    .log(&format!("cannot start Telegram update {id}: {error}"));
+                self.retry = Some(Instant::now() + super::FLUSH);
+                false
             }
-            // Keep this job in place until it is durable or the gateway closes.
-            if self.inbound.is_closed() {
-                return false;
-            }
-            tokio::time::sleep(super::FLUSH).await;
         }
     }
 
     async fn hear(&mut self, update: Option<i64>, message: Inbound) {
-        if !matches!(&message, Inbound::File(sent) if !sent.addressed) {
-            self.used = Instant::now();
-            if update.is_some() {
-                self.post(Out::Contact);
-            }
-        }
         // A prompt can wait behind a file, a report or another request. Claim
         // it only when pump can actually hand it to Core.
-        let cancel: Vec<_> = if matches!(message, Inbound::Text(Command::Stop | Command::New)) {
+        let cancel: Vec<_> = if matches!(message, Inbound::Text(Command::New)) {
             self.jobs.iter().filter_map(|(id, _)| *id).collect()
         } else {
             Vec::new()
@@ -641,7 +681,12 @@ impl Worker {
             Inbound::Text(Command::Voice(Voice::Once(text))) => {
                 return self.queue(update, Job::Aloud(text));
             }
-            _ if !self.start(update, &cancel).await => return,
+            _ if !self.start(update, &cancel) => {
+                if self.retry.is_some() {
+                    self.deferred.push_front((update, message));
+                }
+                return;
+            }
             Inbound::Text(Command::Voice(wish)) => self.voice(wish),
             Inbound::File(sent) => return self.file(update, sent),
             Inbound::Sticker => self.note("Psyche does not read stickers."),
@@ -650,7 +695,7 @@ impl Worker {
                 .push_back((None, Job::Wait { jobs, works: false })),
             Inbound::Press { id, token, allow } => self.press(id, &token, allow),
             Inbound::Text(Command::New) => self.new_session(),
-            Inbound::Text(Command::Stop) => self.stop(),
+            Inbound::Text(Command::Stop) => unreachable!("handled on arrival"),
             Inbound::Text(Command::Sessions) => self.list().await,
             Inbound::Text(Command::Resume(chosen)) if chosen.is_empty() => self.list().await,
             Inbound::Text(Command::Resume(chosen)) => self.resume(&chosen).await,
@@ -804,8 +849,47 @@ impl Worker {
         self.say(format!("{before}New session `{id}`."));
     }
 
-    fn stop(&mut self) {
-        let dropped = self.drop_jobs();
+    fn save_stops(&mut self) {
+        if self.cancelled.is_empty() {
+            return;
+        }
+        match self.gateway.state().complete_many(&self.cancelled) {
+            Ok(()) => self.cancelled.clear(),
+            Err(error) => {
+                self.gateway
+                    .bot
+                    .log(&format!("cannot save Telegram stop: {error}"));
+                self.retry
+                    .get_or_insert_with(|| Instant::now() + super::FLUSH);
+            }
+        }
+    }
+
+    fn stop(&mut self, update: Option<i64>) {
+        self.cancelled.extend(update);
+        self.cancelled
+            .extend(self.jobs.iter_mut().filter_map(|(id, _)| id.take()));
+        let before = self.deferred.len();
+        self.deferred.retain(|(id, message)| {
+            if matches!(
+                message,
+                Inbound::File(_)
+                    | Inbound::Text(
+                        Command::Say(_)
+                            | Command::Follow(_)
+                            | Command::Line(_)
+                            | Command::Voice(Voice::Once(_))
+                    )
+            ) {
+                self.cancelled.extend(*id);
+                return false;
+            }
+            true
+        });
+        let dropped = self.drop_jobs() + before - self.deferred.len();
+        // Make one attempt before acting. Disk failure must never delay a stop
+        // until the next retry, or cause a second stop on recovery.
+        self.save_stops();
         let run = self.live.run.clone();
         match (run, self.live.stopping) {
             (Some(run), None) => {
@@ -1353,6 +1437,86 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_does_not_wait_for_a_failed_inbox_write() {
+        use crate::telegram::{Bot, State};
+        use std::{fs, sync::Mutex, time::Duration};
+        use tokio::time::timeout;
+
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("telegram");
+        let hidden = home.path().join("unavailable");
+        let mut state = State::open(&folder).unwrap();
+        state
+            .received((41..=43).map(|id| json!({"update_id":id})).collect())
+            .unwrap();
+        let gateway = Arc::new(Gateway {
+            bot: Arc::new(Bot::new("http://127.0.0.1", "12345:test-only_KEY").unwrap()),
+            voice: crate::voice::Voice::open(|_| None, |_| {}),
+            state: Mutex::new(state),
+            program: PathBuf::new(),
+            folder: folder.clone(),
+            sessions: folder.join("sessions"),
+            incoming: folder.join("incoming"),
+            paths: vec![],
+            idle: Duration::from_secs(600),
+            ready: tokio::sync::Notify::new(),
+        });
+        let (send, inbound) = unbounded_channel();
+        let (out, mut notes) = unbounded_channel();
+        let (lives, mut events) = unbounded_channel();
+        let mut worker = Worker::new(gateway, Scope::Private(1), inbound, out, lives);
+        worker.begin("running".into());
+        fs::rename(&folder, &hidden).unwrap();
+        for (id, command) in [
+            (41, Command::Help),
+            (42, Command::Follow("later".into())),
+            (43, Command::Stop),
+        ] {
+            assert!(send.send((Some(id), Inbound::Text(command))).is_ok());
+        }
+        assert!(
+            timeout(Duration::from_secs(1), worker.serve(&mut events))
+                .await
+                .is_err()
+        );
+        assert!(worker.live.stopping.is_some());
+        assert!(worker.jobs.is_empty());
+        assert_eq!(worker.gateway.state().waiting().len(), 3);
+        let event = Event::Text {
+            run: "running".into(),
+            text: "last words".into(),
+        };
+        assert!(worker.lives.send((0, Life::Event(Box::new(event)))).is_ok());
+        assert!(
+            timeout(Duration::from_secs(1), worker.serve(&mut events))
+                .await
+                .is_err()
+        );
+        assert_eq!(worker.live.partial, "last words");
+        fs::rename(&hidden, &folder).unwrap();
+        assert!(
+            timeout(super::super::FLUSH * 2, worker.serve(&mut events))
+                .await
+                .is_err()
+        );
+        assert!(
+            worker.live.stopping.is_some(),
+            "a second stop would kill the process"
+        );
+        assert!(worker.jobs.is_empty());
+        assert!(worker.gateway.state().waiting().is_empty());
+        let mut help_count = 0;
+        while let Ok(out) = notes.try_recv() {
+            if matches!(out, Out::Note(text) if text == help()) {
+                help_count += 1;
+            }
+        }
+        assert_eq!(help_count, 1);
+        drop(worker);
+        assert!(State::open(&folder).unwrap().waiting().is_empty());
+    }
 
     #[test]
     fn a_question_shows_the_whole_action_or_attaches_it() {

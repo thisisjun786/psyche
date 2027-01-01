@@ -57,6 +57,7 @@ struct Meter {
     gate: Semaphore,
     delay: Duration,
     endings: Mutex<VecDeque<Ending>>,
+    delete_on_reply: Mutex<Option<(Live, MessageId)>>,
     /// Serves nothing from a cache and forgets the place.
     cheap: &'static str,
 }
@@ -105,6 +106,16 @@ impl Model for Meter {
             let answer = if asked.starts_with(HANDOFF) {
                 tokio::time::sleep(self.delay).await;
                 self.gate.acquire().await.unwrap().forget();
+                let deletion = self.delete_on_reply.lock().unwrap().take();
+                if let Some((live, id)) = deletion {
+                    // Enqueue while the model is returning its last piece,
+                    // after the writer has already checked the command queue.
+                    tokio::select! {
+                        biased;
+                        _ = live.forget(source(id)) => panic!("unexpected immediate reply"),
+                        _ = std::future::ready(()) => {}
+                    }
+                }
                 let ending = self.endings.lock().unwrap().pop_front();
                 match ending.unwrap_or(Ending::Words) {
                     Ending::Fail => return Err(ModelError::Later { after_ms: None }),
@@ -191,6 +202,7 @@ fn meter(delay: u64, permits: usize) -> Meter {
         gate: Semaphore::new(permits),
         delay: Duration::from_millis(delay),
         endings: Mutex::default(),
+        delete_on_reply: Mutex::default(),
         cheap: "cheap",
     }
 }
@@ -1055,5 +1067,21 @@ async fn a_new_summary_model_starts_at_the_first_piece_after_a_stop() {
         first.contains(CODE) && !first.contains("HANDOFF"),
         "{first}"
     );
+    talk.live.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_deletion_queued_with_the_final_piece_precedes_the_next_chat() {
+    let mut talk = open(meter(0, 4), 64, |parts| parts.early_summary = false).await;
+    let (first, _) = talk.say(PLACE).await;
+    let (second, _) = talk.say(CODE).await;
+    talk.live.shorten("Stale directions".into()).await.unwrap();
+    talk.live.forget(source(first)).await.unwrap();
+    *talk.model.delete_on_reply.lock().unwrap() = Some((talk.live.clone(), second));
+    assert_eq!(talk.say("Which code?").await.1, "Noted.");
+    assert_eq!(talk.summary_calls(), 2);
+    for (_, prompt) in &talk.model.sent.lock().unwrap()[3..] {
+        assert!(!prompt.contains(CODE) && !prompt.contains(PLACE));
+    }
     talk.live.close().await.unwrap();
 }

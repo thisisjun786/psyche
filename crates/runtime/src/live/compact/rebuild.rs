@@ -75,10 +75,17 @@ impl Driver {
             };
             self.end_early().await?;
             if let Some(replacement) = self.rebuild(&view, seat).await? {
-                return view
+                let ready = view
                     .finish(&mut self.session, seat, replacement)
                     .await
-                    .map_err(failure);
+                    .map_err(failure)?;
+                // A withdrawal can arrive while saving the last piece or
+                // publishing the cut. Do not hand out that stale request.
+                tokio::select! {
+                    biased;
+                    change = self.inbox.withdrawal() => self.interrupt_rebuild(change).await?,
+                    () = std::future::ready(()) => return Ok(ready),
+                }
             }
             self.sync_withdrawals(None).await?;
         }
@@ -198,6 +205,18 @@ impl Driver {
         }
     }
 
+    async fn interrupt_rebuild(
+        &mut self,
+        change: Option<(SourceRef, crate::live::Reply<()>)>,
+    ) -> Result<(), Error> {
+        let Some((source, reply)) = change else {
+            // Let the driver drain through the queued stop or close.
+            self.stop.token.cancel();
+            return Err(forget::stopped());
+        };
+        self.withdraw(source, reply).await
+    }
+
     async fn ask_piece(
         &mut self,
         format: Format,
@@ -229,12 +248,7 @@ impl Driver {
                 cancel.cancel();
                 let mut interrupted = sent.await;
                 self.receipt(&mut interrupted).await?;
-                let Some((source, reply)) = withdrawal else {
-                    // Let the driver drain through the queued stop or close.
-                    self.stop.token.cancel();
-                    return Err(forget::stopped());
-                };
-                self.withdraw(source, reply).await?;
+                self.interrupt_rebuild(withdrawal).await?;
                 return Ok(None);
             }
             report = &mut sent => report,

@@ -148,10 +148,18 @@ impl Session {
     }
 
     pub fn waiting(&self) -> bool {
-        self.name.is_empty()
-            || self.history.is_some()
-            || self.sending.is_some()
-            || !matches!(self.close, Close::Idle)
+        self.starting() || self.sending.is_some() || !matches!(self.close, Close::Idle)
+    }
+
+    /// The core has not greeted the screen yet, or has not sent the earlier
+    /// messages. Nothing can be sent until then.
+    pub fn starting(&self) -> bool {
+        self.name.is_empty() || self.history.is_some()
+    }
+
+    /// Whether a line can go out now.
+    pub fn accepts(&self) -> bool {
+        !self.waiting() && self.stopping.is_none() && self.queue.is_empty()
     }
 
     pub fn question(&mut self) -> Option<&mut Question> {
@@ -371,11 +379,7 @@ impl Session {
 
     /// `when` matters only while a run goes on.
     pub fn submit(&mut self, text: &str, when: When) -> Option<Request> {
-        if self.waiting()
-            || self.stopping.is_some()
-            || !self.queue.is_empty()
-            || text.trim().is_empty()
-        {
+        if !self.accepts() || text.trim().is_empty() {
             return None;
         }
         let id = self.id();

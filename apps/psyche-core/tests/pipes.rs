@@ -293,6 +293,41 @@ fn bare_decision_needs_exactly_one_live_question() {
 }
 
 #[test]
+fn leaving_right_after_the_answer_waits_for_the_run_to_end() {
+    // The answer is on the screen, and the end of its run is still on its way.
+    for word in ["/exit\n", "/quit\n", "/close\n"] {
+        let [first, rest, done] = answer();
+        let prompt = commands(PROMPT).take(1);
+        let inputs = prompt.chain([first, rest, Input::Line(word.into()), done]);
+        let mut closed = 0;
+        let runtime = |request| match request {
+            Request::Close { id } => {
+                closed += 1;
+                vec![Event::Closed { id }]
+            }
+            request => accept(request),
+        };
+        let (out, _) = script(Mode::Chat, inputs, runtime, Exit::Success);
+        assert_eq!(closed, 1);
+        let text = String::from_utf8(out.bytes).unwrap();
+        assert!(text.ends_with("Session closed\n"), "{text}");
+        assert!(!text.contains("wait for the run"), "{text}");
+    }
+}
+
+#[test]
+fn leaving_is_refused_while_a_question_is_open() {
+    let inputs = commands(PROMPT).take(1).chain([
+        Input::live(question()),
+        Input::Line("/exit\n".into()),
+        Input::Eof,
+    ]);
+    let (out, _) = script(Mode::Chat, inputs, accept, Exit::NeedsAnswer);
+    let text = String::from_utf8(out.bytes).unwrap();
+    assert!(text.contains("wait for the run to finish"), "{text}");
+}
+
+#[test]
 fn interactive_eof_keeps_the_unanswered_question_visible() {
     let inputs = commands(PROMPT)
         .take(1)

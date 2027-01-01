@@ -21,6 +21,7 @@ use crossterm::{
 };
 use psys::protocol::{Request, When};
 use psys_model::Provider;
+use std::collections::VecDeque;
 use std::io::{self, Write};
 
 /// From this width the board stands beside the conversation.
@@ -90,6 +91,8 @@ pub struct Screen {
     /// A `/resume` line that waits for a fresh list, because another window may
     /// have started the conversation since.
     pub lookup: Option<String>,
+    /// Lines entered while the conversation was still opening, oldest first.
+    pub held: VecDeque<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -208,7 +211,7 @@ impl Frame {
 
 impl Screen {
     fn opening(&self) -> bool {
-        self.session.log.empty() && self.session.run.is_none()
+        self.session.log.empty() && self.session.run.is_none() && self.held.is_empty()
     }
 
     /// Whether the board stands beside the conversation.
@@ -368,14 +371,15 @@ impl Screen {
     /// Messages that wait for the end of the work, the next one first.
     fn tray(&self, cols: usize) -> Vec<Line> {
         const LABEL: &str = "Queued: ";
-        let queued = &self.session.queued;
+        let sent = self.session.queued.iter().map(|queued| &queued.text);
+        let queued: Vec<_> = sent.chain(&self.held).collect();
         let mut rows: Vec<_> = queued
             .iter()
             .take(TRAY)
             .enumerate()
-            .map(|(n, queued)| {
+            .map(|(n, text)| {
                 let label = if n == 0 { LABEL } else { "        " };
-                let text = queued.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
                 Line::new(Ink::Muted, label).with(Ink::Text, text)
             })
             .collect();
@@ -1099,6 +1103,38 @@ impl Screen {
         }
     }
 
+    /// Enter the next line that waited for the conversation to open.
+    pub fn release(&mut self) -> Option<Request> {
+        if !self.session.accepts() {
+            return None;
+        }
+        let text = self.held.pop_front()?;
+        match self.line(&text) {
+            Outcome::Sent(request) => Some(request),
+            Outcome::Done => None,
+            Outcome::Kept => {
+                self.restore(text);
+                None
+            }
+        }
+    }
+
+    /// Put a line back in front of what was typed since.
+    fn restore(&mut self, mut text: String) {
+        if !self.editor.text().is_empty() {
+            text = format!("{text}\n{}", self.editor.text());
+        }
+        self.editor.set(&text);
+    }
+
+    /// Everything that was written here and never sent.
+    pub fn draft(mut self) -> Editor {
+        while let Some(text) = self.held.pop_back() {
+            self.restore(text);
+        }
+        self.editor
+    }
+
     pub fn paste(&mut self, text: &str) {
         if self.session.question().is_none() && self.picker.is_some() {
             self.with_picker(|picker, _| picker.paste(text));
@@ -1179,6 +1215,12 @@ impl Screen {
             }
             Enter => {
                 let text = self.editor.text().to_owned();
+                // A later line never overtakes an earlier one.
+                if (self.session.starting() || !self.held.is_empty()) && !text.trim().is_empty() {
+                    self.held.push_back(text);
+                    self.editor.clear();
+                    return None;
+                }
                 let sent = match self.line(&text) {
                     Outcome::Sent(request) => Some(request),
                     Outcome::Done => None,
@@ -2263,6 +2305,49 @@ mod tests {
 
     fn shown(screen: &mut Screen, cols: usize, height: usize) -> String {
         painted(&screen.frame(cols, height), cols).join("\n")
+    }
+
+    #[test]
+    fn lines_entered_while_opening_go_out_in_order_once_it_is_open() {
+        use serde_json::json;
+        let mut screen = Screen::default();
+        assert!(enter(&mut screen, "First").is_none());
+        assert!(enter(&mut screen, "/model plum").is_none());
+        assert!(screen.editor.text().is_empty());
+        assert!(shown(&mut screen, 100, 24).contains("Queued: First"));
+        assert!(screen.release().is_none());
+
+        let hello = json!({"type":"ready","version":1,"session":"s","resumed":true});
+        let hello = serde_json::from_value(hello).unwrap();
+        let asked = screen.session.receive(hello).unwrap().unwrap();
+        // The earlier messages come first.
+        assert!(enter(&mut screen, "Third").is_none() && screen.release().is_none());
+        tell(
+            &mut screen,
+            json!({"type":"history","id":asked.id(),"messages":[],"list":[]}),
+        );
+        let sent = screen.release().unwrap();
+        assert!(matches!(&sent, Request::Prompt { text, .. } if text == "First"));
+        assert!(screen.release().is_none());
+        tell(
+            &mut screen,
+            json!({"type":"accepted","id":sent.id(),"run":"r","message":"1"}),
+        );
+        // A line that is refused returns to the composer with its reason.
+        screen.editor.set("rest");
+        assert!(screen.release().is_none());
+        assert_eq!(screen.editor.text(), "/model plum\nrest");
+        assert!(shown(&mut screen, 100, 24).contains("wait for the run to finish"));
+        assert!(matches!(screen.release(), Some(Request::Words { text, .. }) if text == "Third"));
+    }
+
+    #[test]
+    fn a_conversation_that_never_opens_gives_its_lines_back() {
+        let mut screen = Screen::default();
+        enter(&mut screen, "First");
+        enter(&mut screen, "Second");
+        screen.editor.set("rest");
+        assert_eq!(screen.draft().text(), "First\nSecond\nrest");
     }
 
     #[test]

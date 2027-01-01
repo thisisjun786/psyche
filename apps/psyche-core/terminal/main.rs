@@ -31,11 +31,13 @@ use crossterm::{
     style::ResetColor,
     terminal::{self, DisableLineWrap, EnableLineWrap, EnterAlternateScreen, LeaveAlternateScreen},
 };
+use editor::Editor;
 use files::Files;
 use psys::protocol::{Event, Request};
 use screen::{Finished, Frame, Job, Screen};
 use session::{Close, Next};
 use std::{
+    collections::VecDeque,
     env,
     fs::File,
     io::{self, BufRead, BufReader, IsTerminal, Read, Seek, Write},
@@ -290,6 +292,11 @@ fn drive(
             }
             dirty = true;
         }
+        let before = app.held.len();
+        if let Some(request) = app.release() {
+            send(input, request)?;
+        }
+        dirty |= app.held.len() != before;
         if let Some(request) = app.session.upkeep(app.debug) {
             send(input, request)?;
         }
@@ -528,11 +535,15 @@ fn run() -> io::Result<()> {
     let mut switched = false;
     let mut debug = DEFAULT_DEBUG;
     let mut sidebar = None;
+    // What was written for the conversation that opens next.
+    let mut draft = (VecDeque::new(), Editor::default());
     let last = loop {
         let mut app = Screen {
             folder: short_path(&env::current_dir()?, env::home_dir().as_deref()),
             debug,
             sidebar,
+            held: draft.0,
+            editor: draft.1,
             recent: sessions::load(&core, Path::new(".")).unwrap_or_default(),
             ..Screen::default()
         };
@@ -561,8 +572,8 @@ fn run() -> io::Result<()> {
         drop(input);
         debug = app.debug;
         sidebar = app.sidebar;
-        let name = app.session.name;
-        let fatal = app.session.fatal;
+        let name = std::mem::take(&mut app.session.name);
+        let fatal = app.session.fatal.take();
         let next = match result {
             Ok(next) => next,
             Err(error) if name.is_empty() && error.kind() != io::ErrorKind::Interrupted => {
@@ -573,6 +584,8 @@ fn run() -> io::Result<()> {
                     return Err(io::Error::other(cause));
                 };
                 news = Some(Err(format!("Cannot open {id}: {cause}")));
+                // It was meant for the other conversation, so only show it.
+                draft = (VecDeque::new(), app.draft());
                 switched = false;
                 continue;
             }
@@ -583,8 +596,10 @@ fn run() -> io::Result<()> {
         };
         child.wait()?;
         switched = true;
+        let spoken = app.session.spoken;
+        draft = (app.held, app.editor);
         session = match next {
-            Next::Exit => break app.session.spoken.then_some(name),
+            Next::Exit => break spoken.then_some(name),
             Next::New => None,
             Next::Open(id) => Some(id),
             Next::Fork(to) => Some(match sessions::fork(&core, &name, to) {

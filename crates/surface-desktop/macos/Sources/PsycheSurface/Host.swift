@@ -46,7 +46,11 @@ public final class Host: Sendable {
                 }
                 continue
             }
-            if request.ask == .credential {
+            if request.ask == .stop {
+                // It must not wait for the act that it stops.
+                person.tookOver()
+                line.send(Success(id: request.id, ok: true))
+            } else if request.ask == .credential {
                 Task { [line, credentials] in
                     await Self.answer(request, on: line) {
                         guard let credentials else { throw Fail.unsupported("credentials") }

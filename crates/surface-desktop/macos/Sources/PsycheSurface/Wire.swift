@@ -7,6 +7,8 @@ let wireVersion = 1
 struct Request: Decodable {
     enum Ask: String, Decodable {
         case hello, windows, look, act, focus, credential
+        /// The person took over, and the asking side heard it first.
+        case stop
     }
     var id: UInt64
     var ask: Ask

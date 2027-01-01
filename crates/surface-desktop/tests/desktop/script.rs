@@ -22,6 +22,8 @@ pub struct Form {
     pub picture: Option<PathBuf>,
     /// Parts of the screen that do not answer.
     pub unread: Vec<String>,
+    /// Work on the next act until the other side stops it.
+    pub slow: bool,
     /// Take the next act and never answer it.
     pub silent: bool,
 }
@@ -65,10 +67,23 @@ pub fn start(version: u64) -> (App, DuplexStream) {
     };
     tokio::spawn(async move {
         let mut lines = BufReader::new(from).lines();
+        let mut under_way = None;
         while let Ok(Some(line)) = lines.next_line().await {
             let request: Value = serde_json::from_str(&line).unwrap();
             let id = &request["id"];
             let mut form = form.lock().await;
+            if form.slow && request["ask"] == "act" {
+                under_way = Some(id.clone());
+                continue;
+            }
+            if request["ask"] == "stop" {
+                form.person += 1;
+                say.send(json!({"event": "person", "count": form.person}))
+                    .unwrap();
+                let error = json!({"kind": "yielded", "begun": true});
+                say.send(json!({"id": under_way.take(), "error": error}))
+                    .unwrap();
+            }
             match form.answer(&request, version) {
                 Some(Ok(ok)) => say.send(json!({"id": id, "ok": ok})).unwrap(),
                 Some(Err(error)) => say.send(json!({"id": id, "error": error})).unwrap(),
@@ -108,6 +123,7 @@ impl Form {
             }
             "act" => self.act(&request["act"]),
             "focus" => Ok(json!({"dialog": null})),
+            "stop" => Ok(json!(true)),
             _ => Err(json!({"kind": "unsupported", "message": "this request"})),
         })
     }

@@ -38,8 +38,8 @@ actor Desktop {
             guard let window = request.window else { throw Fail.refused("no window was named") }
             try await bringForward(try open(window), Input(person, since: request.person ?? person.count))
             return ActDone()
-        case .credential:
-            throw Fail.unsupported("credentials")
+        case .credential, .stop:
+            throw Fail.unsupported("this request here")
         }
     }
 

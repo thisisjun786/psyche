@@ -102,6 +102,16 @@ final class Person: @unchecked Sendable {
         if event.getIntegerValueField(.eventSourceUserData) != ownInput { noticed() }
     }
 
+    /// Counts at once, whatever came before.
+    func tookOver() {
+        let count = lock.withLock {
+            state.last = .now
+            state.count += 1
+            return state.count
+        }
+        tell(count)
+    }
+
     /// A moving pointer sends hundreds of events. One in 50 ms is enough.
     func noticed() {
         let count: UInt64? = lock.withLock {

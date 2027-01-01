@@ -175,6 +175,24 @@ async fn the_app_stops_what_left_before_the_news_came() {
 }
 
 #[tokio::test]
+async fn a_product_that_sees_the_person_stops_the_act_under_way() {
+    let (app, desktop) = script::open().await;
+    let screen = desktop.window(WindowId(1));
+    let city = find(&look(&screen).await, "textbox", "City").clone();
+    let lease = desktop.hands().take("Mara").unwrap();
+    app.form.lock().await.slow = true;
+    let person = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        desktop.hands().person();
+    };
+    let typing = enter(&city, "a long text");
+    let (stopped, ()) = tokio::join!(screen.act(&lease, &typing), person);
+    let why = Lost::Person;
+    assert_eq!(stopped, Err(Error::Yielded { why, begun: true }));
+    assert!(app.form.lock().await.acts.is_empty());
+}
+
+#[tokio::test]
 async fn an_app_that_goes_away_leaves_the_act_open_and_the_rest_closed() {
     let (app, desktop) = script::open().await;
     let screen = desktop.window(WindowId(1));

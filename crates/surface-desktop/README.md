@@ -66,7 +66,8 @@ if let Some(button) = look.elements.iter().find(|e| e.role == "button" && e.name
 - **One keyboard for all windows.** All screens of a `Desktop` share one lease. It ends by
   itself when the person types, clicks, scrolls or moves the pointer. The app checks once
   more right before each input, so nothing slips through while the news is on its way. It
-  counts that something happened and never what.
+  counts that something happened and never what. A product that notices the person in
+  another way calls `Hands::person`, and that stops an act under way too.
 - **The pointer stays where it is if it can.** A single click on an element presses it
   through Accessibility, even behind other windows. Other clicks and scrolling
   move the pointer and bring the window to the front.

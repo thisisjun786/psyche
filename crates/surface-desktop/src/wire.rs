@@ -166,6 +166,16 @@ impl Link {
         lock(&self.state).person
     }
 
+    /// Says that the person took over, which this side heard elsewhere. The app
+    /// stops the act under way, and that act brings the answer.
+    pub fn stop(&self) {
+        let mut state = lock(&self.state);
+        state.last += 1;
+        let line = json!({"id": state.last, "ask": "stop"});
+        // An app that is gone sends nothing more either.
+        self.out.send(format!("{line}\n")).ok();
+    }
+
     pub async fn ask<T: DeserializeOwned>(
         &self,
         ask: &str,

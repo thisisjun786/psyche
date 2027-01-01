@@ -17,6 +17,16 @@ import Testing
         try Input(person, since: person.count).may()
     }
 
+    @Test func aStopFromTheOtherSideEndsTheActUnderWay() throws {
+        let person = Person { _ in }
+        person.noticed()
+        let input = Input(person, since: person.count)
+        try input.may()
+        // Right after other news too.
+        person.tookOver()
+        #expect(throws: Fail.yielded(begun: true)) { try input.may() }
+    }
+
     @Test func aDialogThatWasOpenBeforeProvesNothing() {
         let (old, new) = (Node.app(1), Node.app(2))
         #expect(!Desktop.opened(old, before: old))

@@ -15,7 +15,7 @@ mod route;
 mod state;
 mod text;
 
-use crate::{cli::Exit, config, program::Failure, signals};
+use crate::{cli::Exit, config, program::Failure, signals, voice::Voice};
 use api::{Backoff, Bot, Error, Update, User};
 use chat::{Inbound, Sent};
 use promises::Courier;
@@ -77,6 +77,7 @@ struct Options {
 /// What every chat shares.
 struct Gateway {
     bot: Arc<Bot>,
+    voice: Voice,
     state: Mutex<State>,
     program: PathBuf,
     /// Where new sessions work.
@@ -189,7 +190,9 @@ pub fn execute(args: &[String]) -> Result<Exit, Failure> {
     let incoming = home.join("telegram/incoming");
     files::prepare(&incoming)?;
     let courier = promising()?;
+    let voice = Voice::open(|name| std::env::var_os(name), |line| bot.log(line));
     let gateway = Gateway {
+        voice,
         bot: Arc::new(bot),
         state: Mutex::new(state),
         program: std::env::current_exe()?,
@@ -402,12 +405,14 @@ fn admit(update: Update, allowed: &BTreeSet<i64>, me: &User) -> Option<(Scope, I
     if let Some(file) = message.file() {
         // Only one picture of an album has the words that name the bot.
         let album = message.media_group_id;
+        let voice = message.voice.is_some();
         return (text.is_some() || album.is_some()).then(|| {
             let sent = Sent {
                 file,
                 addressed: text.is_some(),
                 text: text.unwrap_or_default(),
                 album,
+                voice,
             };
             (scope, Inbound::File(sent))
         });

@@ -123,6 +123,36 @@ Models read the same kinds of files as with `psyche run --file`, so none takes v
 yet. If a file cannot be loaded or the model cannot read it, the bot says so and
 nothing is sent. The session keeps the file, and the copy from Telegram is deleted.
 
+### Voice messages
+
+With the key of a speech service, the gateway writes your voice messages down, shows
+you what it heard and gives the words to the model. The recording itself stays in
+Telegram. Without a key, or if the service fails, the model gets the recording as
+described above.
+
+Answers come as text. `/voice audio` switches a chat or topic to voice messages,
+`/voice text` switches back and `/voice` shows the setting, which survives a restart.
+`/voice MESSAGE` says only the answer to that message aloud. An answer with code,
+tables or links comes as text too, and a very long one only as text. If speech fails,
+the text arrives instead.
+
+What you say never approves an action. While a question is open, a voice message
+leaves it open and waits behind it. Use the buttons.
+
+| Setting | Meaning |
+|---|---|
+| `PSYCHE_KEY_CORALBRICKS_PAYG` | CoralBricks, paid by use, for both directions |
+| `PSYCHE_KEY_SONIOX` or `SONIOX_API_KEY` | Soniox, to write voice messages down |
+| `PSYCHE_KEY_ELEVENLABS` or `ELEVENLABS_API_KEY` | ElevenLabs, to say answers. It also needs the ID of a voice in `PSYCHE_ELEVENLABS_VOICE` |
+| `PSYCHE_VOICE_LISTEN` | `qwen3-asr-1.7b-value`, `cohere-transcribe-2.0-value` (more accurate), `soniox` or `off`. By default the first one with a key |
+| `PSYCHE_VOICE_SPEAK` | `coralbricks`, `elevenlabs` or `off`. By default the first one with a key |
+| `PSYCHE_CORALBRICKS_VOICE` | Another voice than `Sohee` |
+
+The recordings and answers go to the service you chose. A wrong setting is reported
+at the start and turns off only what it is about.
+
+### Promised reports
+
 If the agent promises to report back at a clear time, the report comes to the
 same chat or topic, also when the session has closed or the gateway was restarted
 meanwhile. Write `/sethome` in a private chat, a group or a topic to make it the home

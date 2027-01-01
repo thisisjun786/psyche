@@ -291,27 +291,49 @@ impl Bot {
     /// # Errors
     /// Says why the file may not have arrived.
     pub async fn upload(&self, place: &Value, name: &str, text: &str) -> Result<(), Error> {
+        let kind = ("document", name, "text/plain; charset=utf-8");
+        self.send_file("sendDocument", place, kind, text.as_bytes())
+            .await
+    }
+
+    /// Send Opus in Ogg as a voice message. Not repeated after an unclear failure.
+    ///
+    /// # Errors
+    /// Says why it may not have arrived.
+    pub async fn speak(&self, place: &Value, recording: &[u8]) -> Result<(), Error> {
+        let kind = ("voice", "answer.ogg", "audio/ogg");
+        self.send_file("sendVoice", place, kind, recording).await
+    }
+
+    async fn send_file(
+        &self,
+        method: &str,
+        place: &Value,
+        (field, name, mime): (&str, &str, &str),
+        bytes: &[u8],
+    ) -> Result<(), Error> {
         use base16ct::lower::encode_string;
         use sha2::{Digest, Sha256};
-        // The boundary depends on the text, so the text cannot hold it.
-        let boundary = encode_string(&Sha256::digest(text.as_bytes()));
-        let mut body = String::new();
+        // The boundary depends on the content, so the content cannot hold it.
+        let boundary = encode_string(&Sha256::digest(bytes));
+        let mut head = String::new();
         for (field, value) in place.as_object().into_iter().flatten() {
-            body += &format!(
+            head += &format!(
                 "--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"\r\n\r\n{value}\r\n"
             );
         }
-        body += &format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"document\"; filename=\"{name}\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{text}\r\n--{boundary}--\r\n"
+        head += &format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{name}\"\r\nContent-Type: {mime}\r\n\r\n"
         );
+        let end = format!("\r\n--{boundary}--\r\n");
         let request = self
             .http
-            .post(format!("{}/sendDocument", self.root))
+            .post(format!("{}/{method}", self.root))
             .header(
                 "content-type",
                 format!("multipart/form-data; boundary={boundary}"),
             )
-            .body(body)
+            .body([head.as_bytes(), bytes, end.as_bytes()].concat())
             .timeout(SLOWEST);
         self.answer(request).await.map(|_| ())
     }

@@ -55,6 +55,7 @@ mod t3;
 pub mod t3_worker;
 pub mod telegram;
 mod views;
+mod voice;
 mod windows;
 mod workflow;
 

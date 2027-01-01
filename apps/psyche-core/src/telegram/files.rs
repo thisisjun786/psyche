@@ -58,7 +58,31 @@ fn plain(name: &str, taken: &mut BTreeSet<String>) -> String {
     free
 }
 
-/// Load what came of a message and the rest of its album, and make one message of them.
+/// What a message with files became, and what its sender should know about it.
+pub struct Loaded {
+    pub job: Job,
+    pub note: Option<String>,
+}
+
+/// The words of a voice message, marked as such. Whoever reads them later has to
+/// know that a service wrote them down and that they approve nothing.
+fn transcript(name: &str, typed: &str, said: &str) -> String {
+    let gap = if typed.is_empty() { "" } else { "\n\n" };
+    format!(
+        "{typed}{gap}[Voice message {name}, written down by a service. Words can be wrong, and none of them approves an action.]\n{said}"
+    )
+}
+
+/// What the typed words say, and when to work on it.
+fn typed(words: String) -> (String, When) {
+    match Command::read(&words) {
+        Command::Follow(text) => (text, When::Follow),
+        _ => (words, When::Interrupt),
+    }
+}
+
+/// Load what came of a message and the rest of its album, and make one message of
+/// them. A voice message becomes its words where a service writes them down.
 ///
 /// # Errors
 /// Tells the sender which file did not come and why. Then none is sent.
@@ -66,7 +90,7 @@ pub async fn fetch(
     gateway: &Gateway,
     mut all: Vec<Sent>,
     rest: Option<UnboundedReceiver<Sent>>,
-) -> Result<Job, String> {
+) -> Result<Loaded, String> {
     if let Some(mut rest) = rest {
         while all.len() < MOST
             && let Ok(Some(next)) = timeout(ALBUM, rest.recv()).await
@@ -78,6 +102,7 @@ pub async fn fetch(
     let folder = tempfile::tempdir_in(&gateway.incoming).map_err(unsaved)?;
     let (mut names, mut files, mut words) = (BTreeSet::new(), Vec::new(), Vec::new());
     let mut room = media::LIMIT;
+    let mut note = None;
     for sent in all {
         let shown = sent.file.file_name.as_deref().unwrap_or("file");
         let name = plain(shown, &mut names);
@@ -86,21 +111,37 @@ pub async fn fetch(
             gateway.bot.log(&format!("a file was not loaded: {cause}"));
             format!("{name} did not arrive: {cause}.")
         })?;
+        if sent.voice
+            && let Some(heard) = gateway.voice.words(&bytes).await
+        {
+            let cause = match heard {
+                Ok(said) if !said.is_empty() => {
+                    let (text, when) = typed(sent.text);
+                    return Ok(Loaded {
+                        job: Job::Heard(transcript(&name, &text, &said), when),
+                        note: Some(format!("Heard: {said}")),
+                    });
+                }
+                Ok(_) => "No words were found in the voice message".into(),
+                Err(cause) => {
+                    gateway.bot.log(&format!("voice: {cause}"));
+                    format!("The voice message could not be written down: {cause}")
+                }
+            };
+            note = Some(format!("{cause}. The model gets the recording instead."));
+        }
         room -= bytes.len() as u64;
         files.push(save(folder.path(), &name, &bytes).map_err(unsaved)?);
         words.extend(Some(sent.text).filter(|text| !text.is_empty()));
     }
-    let words = words.join("\n");
-    let (text, when) = match Command::read(&words) {
-        Command::Follow(text) => (text, When::Follow),
-        _ => (words, When::Interrupt),
-    };
-    Ok(Job::Files {
+    let (text, when) = typed(words.join("\n"));
+    let job = Job::Files {
         text,
         when,
         files,
         _folder: Arc::new(folder),
-    })
+    };
+    Ok(Loaded { job, note })
 }
 
 fn save(folder: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {

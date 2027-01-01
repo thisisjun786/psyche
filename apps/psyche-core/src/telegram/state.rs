@@ -3,7 +3,7 @@
 use super::route::Scope;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::{self, Write},
     os::unix::fs::{DirBuilderExt, PermissionsExt},
@@ -32,6 +32,9 @@ struct Saved {
     /// Where reports go that were promised outside Telegram.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     home: Option<String>,
+    /// The chats whose answers are said aloud. All others get text.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    aloud: BTreeSet<String>,
 }
 
 /// What other programs can see of the gateway.
@@ -174,6 +177,25 @@ impl State {
         }
         saved
     }
+
+    /// Whether answers in this chat are said aloud.
+    pub fn aloud(&self, scope: Scope) -> bool {
+        self.saved.aloud.contains(&scope.key())
+    }
+
+    pub fn set_aloud(&mut self, scope: Scope, on: bool) -> io::Result<()> {
+        let before = self.saved.aloud.clone();
+        if on {
+            self.saved.aloud.insert(scope.key());
+        } else {
+            self.saved.aloud.remove(&scope.key());
+        }
+        let saved = self.save();
+        if saved.is_err() {
+            self.saved.aloud = before;
+        }
+        saved
+    }
 }
 
 #[cfg(test)]
@@ -199,6 +221,9 @@ mod tests {
         let (home, running) = (false, true);
         assert_eq!(standing(&folder), Standing { home, running });
         state.set_home(Scope::Topic(-2, 3)).unwrap();
+        for (scope, on) in [(1, true), (2, true), (2, false)] {
+            state.set_aloud(Scope::Private(scope), on).unwrap();
+        }
         drop(state);
         let (home, running) = (true, false);
         assert_eq!(standing(&folder), Standing { home, running });
@@ -207,6 +232,8 @@ mod tests {
         state.serve(7);
         assert_eq!(state.offset(), Some(42));
         assert_eq!(state.home(), Some(Scope::Topic(-2, 3)));
+        let aloud = [1, 2, 3].map(|chat| state.aloud(Scope::Private(chat)));
+        assert_eq!(aloud, [true, false, false]);
         assert_eq!(state.route("dm:1"), Some(route("a")));
         assert_eq!(state.route("topic:-2:3"), Some(route("b")));
         assert_eq!(state.route("topic:-2:4"), None);

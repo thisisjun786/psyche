@@ -252,6 +252,10 @@ impl Snapshot {
                     ..
                 } = &mut item.event
                 {
+                    // No comparison finds a file, unlike the text of the result.
+                    if self.losses.contains_key(&seq) {
+                        files.clear();
+                    }
                     let arguments = quotes.open.remove(id);
                     let gone = |source: &SourceRef| self.markers.contains_key(source);
                     if from

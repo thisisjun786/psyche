@@ -429,3 +429,30 @@ async fn a_file_of_a_result_is_kept_like_any_other_and_falls_with_what_it_repeat
     assert_eq!(returned_files(&restored, "fork"), ["a.png"]);
     assert_eq!(kept(dest.path()), picture);
 }
+
+#[tokio::test]
+async fn a_withdrawn_result_takes_its_file_and_every_copy_with_it() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Sessions::at(root.path());
+    let mut session = create(&db, "main").await;
+    let plan = returned(&mut session, "read", attachment("plan.pdf", PDF), vec![]).await;
+    let again = attachment("plan.pdf", PDF);
+    returned(&mut session, "look_back", again, vec![plan.clone()]).await;
+    returned(&mut session, "read", attachment("a.png", PNG), vec![]).await;
+    let last = session.items().unwrap().last().unwrap().seq;
+    db.fork(&key("main"), last, "fork").await.unwrap();
+    assert_eq!(kept(root.path()).len(), 2);
+
+    session.purge_withdrawals(&[plan]).await.unwrap();
+    // The open session and the journals on disk agree.
+    let named = session.items().unwrap().iter().any(
+        |item| matches!(&item.event, Entry::ToolResult { files, .. } if files.iter().any(|file| file.name == "plan.pdf")),
+    );
+    assert!(!named);
+    for name in ["main", "fork"] {
+        assert_eq!(returned_files(&db, name), ["a.png"], "{name}");
+    }
+    assert_eq!(kept(root.path()).len(), 1);
+    let backup = serde_json::to_string(&db.backup_journals().unwrap()).unwrap();
+    assert!(!backup.contains(&STANDARD.encode(PDF)));
+}

@@ -159,17 +159,18 @@ impl Request {
                 Err(e) => panic!("{e}"),
             }
         };
-        Self::read(stream)
+        Self::read(stream).unwrap()
     }
 
-    fn read(mut stream: TcpStream) -> Self {
+    /// `None` if the run hung up, as it does on a call it no longer needs.
+    fn read(mut stream: TcpStream) -> Option<Self> {
         stream.set_nonblocking(false).unwrap();
         stream.set_read_timeout(Some(LIMIT)).unwrap();
         stream.set_write_timeout(Some(LIMIT)).unwrap();
         let mut input = BufReader::new(&mut stream);
         let mut length = None;
         for line in input.by_ref().lines() {
-            let line = line.unwrap();
+            let line = line.ok()?;
             if line.is_empty() {
                 break;
             }
@@ -179,10 +180,10 @@ impl Request {
                 length = Some(value.trim().parse::<usize>().unwrap());
             }
         }
-        let mut bytes = vec![0; length.unwrap()];
-        input.read_exact(&mut bytes).unwrap();
+        let mut bytes = vec![0; length?];
+        input.read_exact(&mut bytes).ok()?;
         let body = serde_json::from_slice(&bytes).unwrap();
-        Self { stream, body }
+        Some(Self { stream, body })
     }
 
     fn input(&self, stage: &str) -> Value {
@@ -193,13 +194,16 @@ impl Request {
         serde_json::from_str(text.as_str().unwrap()).unwrap()
     }
 
-    fn reply(mut self, status: &str, mime: &str, body: &str) {
+    fn reply(self, status: &str, mime: &str, body: &str) {
+        self.try_reply(status, mime, body).unwrap();
+    }
+
+    fn try_reply(mut self, status: &str, mime: &str, body: &str) -> std::io::Result<()> {
         write!(
             self.stream,
             "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         )
-        .unwrap();
     }
 
     fn answer(self, text: &str) {
@@ -824,14 +828,19 @@ fn serve(server: &TcpListener, mut run: Run, ready: impl Fn() -> bool) -> Vec<(S
     let mut chat = None;
     while run.child.try_wait().unwrap().is_none() {
         assert!(Instant::now() < deadline, "no exit after {asked:?}");
-        if chat.is_some() && ready() {
-            chat.take().map(|chat: Request| chat.answer("DONE"));
+        if chat.is_some()
+            && ready()
+            && let Some(chat) = chat.take()
+        {
+            Request::answer(chat, "DONE");
         }
         let Ok((stream, _)) = server.accept() else {
             thread::sleep(Duration::from_millis(5));
             continue;
         };
-        let request = Request::read(stream);
+        let Some(request) = Request::read(stream) else {
+            continue;
+        };
         let Some(label) = request.body["text"]["format"]["name"].as_str() else {
             chat = Some(request);
             continue;
@@ -857,7 +866,9 @@ fn serve(server: &TcpListener, mut run: Run, ready: impl Fn() -> bool) -> Vec<(S
                 "sources":[input["claims"][0]["id"]],"replaces":null}]}),
             _ => json!({}),
         };
-        request.answer(&answer.to_string());
+        let answer = event(&answer.to_string());
+        let sent = request.try_reply("200 OK", "text/event-stream", &answer);
+        assert!(sent.is_ok() || input.is_null(), "{label}: {sent:?}");
         asked.push((label, input));
     }
     run.success(LIMIT);

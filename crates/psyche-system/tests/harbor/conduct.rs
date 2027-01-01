@@ -204,8 +204,13 @@ impl Lifecycle for Tide {
     }
 }
 
-/// Hands each message to the engine before the model reads it.
-struct Ears(Lachesis, Arc<Talk>);
+/// Hands each message to the engine and then collects what it has to say. Plugs
+/// run side by side, so separate ones could miss a habit stated just now.
+struct Ears {
+    engine: Lachesis,
+    talk: Arc<Talk>,
+    plugs: Plugs,
+}
 
 impl Plug<Heard> for Ears {
     fn name(&self) -> &str {
@@ -214,14 +219,18 @@ impl Plug<Heard> for Ears {
     fn at<'a>(
         &'a self,
         input: &'a HeardIn,
-        _: &'a Cx,
+        cx: &'a Cx,
     ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
         Box::pin(async move {
-            let source = self.1.latest().map_err(PlugError)?;
+            let source = self.talk.latest().map_err(PlugError)?;
             let source = source.ok_or(PlugError("nothing was said".into()))?;
-            let heard = self.0.heard(&source, &input.words).await;
+            let heard = self.engine.heard(&source, &input.words).await;
             heard.map_err(|cause| PlugError(cause.into()))?;
-            Ok(vec![])
+            let mut notes = vec![];
+            for plug in &self.plugs.heard {
+                notes.extend(plug.at(input, cx).await?);
+            }
+            Ok(notes)
         })
     }
 }
@@ -278,10 +287,16 @@ impl Shift {
         let questions = Questions::new(store, tower.clone(), owner("mara"), "quay", &[]);
         questions.open().await.unwrap();
         let mut plugs = Plugs::default();
-        plugs
-            .heard
-            .push(Box::new(Ears(engine.clone(), talk.clone())));
         engine.register(&mut plugs, true);
+        let ears = Ears {
+            engine: engine.clone(),
+            talk: talk.clone(),
+            plugs,
+        };
+        let plugs = Plugs {
+            heard: vec![Box::new(ears)],
+            ..Plugs::default()
+        };
         Self {
             core: Core::on(root, provider, seat, plugs).await,
             tower,

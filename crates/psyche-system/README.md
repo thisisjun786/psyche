@@ -25,6 +25,7 @@ psyche-system = "=0.0.1-alpha.1"
 | `mnemosyne` | `psys-storage` | **Mnemosyne** keeps the database schemas, the Git server, backups and large files |
 | `theia::capture` | `psys-capture` | **Theia**: the originals of what was on a screen or heard, and the contract of their store |
 | `ledger_pg` | `psys-ledger-pg` | The PostgreSQL adapter for the one ledger, its receipts and withdrawals |
+| `fleet_pg` | `psys-fleet-pg` | The PostgreSQL ledger of Phoebe's hub |
 | `corpus` | `psys-corpus` | **Mnemosyne** collects what agents did and how people took it, to teach models later |
 | `themis` | `psys-method` | **Themis** selects reviewed methods and pins their versions |
 | `rhea` | `psys-model` | **Rhea** carries model calls to the provider and account the core chose |

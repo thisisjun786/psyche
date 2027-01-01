@@ -197,7 +197,7 @@ def test_every_live_workspace_member_selects_its_direct_lanes():
     root = Path(__file__).resolve().parents[2]
     members = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["members"]
     storage = {"crates/storage", "crates/seat-pg", "crates/recall-pg", "crates/corpus-pg"}
-    direct_db = storage | {"crates/corpus", "crates/capture", "crates/capture-pg", "crates/cognition", "crates/mind-cli", "crates/fleet", "apps/psyche-core"}
+    direct_db = storage | {"crates/corpus", "crates/capture", "crates/capture-pg", "crates/cognition", "crates/mind-cli", "crates/fleet", "crates/fleet-pg", "apps/psyche-core"}
     for member in members:
         decision = psyche_lanes.classify([f"{member}/Cargo.toml"])
         assert decision.rust_workspace, member

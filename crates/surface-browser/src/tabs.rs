@@ -33,6 +33,11 @@ impl Shared {
         tabs.entry(tab.into()).or_default().clone()
     }
 
+    /// Check after taking the turn. A close ahead of us may have retired this tab.
+    pub fn current(&self, tab: &str) -> bool {
+        tabs().get(tab).is_some_and(|shared| shared.same(self))
+    }
+
     /// The tab is closed. A light browser may give its id to a new one.
     pub fn forget(&self, tab: &str) {
         let mut tabs = tabs();

@@ -44,6 +44,11 @@ pub struct State {
     /// The person starts to type while this command is answered.
     pub person_at: Option<(&'static str, Hands)>,
     pub inner: Option<Inner>,
+    /// The tab is gone and its ID can be used again before the answer arrives.
+    pub closing: Option<(
+        tokio::sync::oneshot::Sender<()>,
+        tokio::sync::oneshot::Receiver<()>,
+    )>,
 }
 
 pub type Light = Arc<Mutex<State>>;
@@ -100,6 +105,13 @@ async fn answer(mut stream: TcpStream, address: SocketAddr, state: Light) {
             }
             state.reply(method, &command["params"])
         };
+        if method == "Target.closeTarget" {
+            let closing = state.lock().unwrap().closing.take();
+            if let Some((gone, resume)) = closing {
+                gone.send(()).unwrap();
+                resume.await.unwrap();
+            }
+        }
         let mut reply = match reply {
             Some(result) => json!({"result": result}),
             None => json!({"error": {"code": -32601, "message": "no such method"}}),

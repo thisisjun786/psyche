@@ -157,6 +157,10 @@ impl Page {
     /// # Errors
     /// The browser refused or is gone.
     pub async fn close(self) -> Result<(), Error> {
+        let _turn = self.shared.turn.lock().await;
+        if !self.shared.current(&self.tab) {
+            return Err(Error::Closed);
+        }
         let target = json!({"targetId": self.tab});
         self.link.wire.ask("Target.closeTarget", target).await?;
         self.link.forget(&self.tab, &self.shared);

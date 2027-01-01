@@ -119,10 +119,17 @@ impl Browser {
     /// # Errors
     /// No such tab is open.
     pub async fn page(&self, tab: &str) -> Result<Page, Error> {
-        let shared = Shared::of(tab);
-        let page = Page::attach(self.link.clone(), tab, shared.clone()).await?;
-        self.link.used().insert(tab.into(), shared);
-        Ok(page)
+        loop {
+            let shared = Shared::of(tab);
+            let _turn = shared.turn.lock().await;
+            // A close may have finished while we waited. Use the new tab's keyboard.
+            if !shared.current(tab) {
+                continue;
+            }
+            let page = Page::attach(self.link.clone(), tab, shared.clone()).await?;
+            self.link.used().insert(tab.into(), shared.clone());
+            return Ok(page);
+        }
     }
 
     /// Every cookie of the browser.

@@ -816,6 +816,35 @@ async fn connections_to_one_tab_share_its_keyboard() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn reusing_a_tab_before_close_answers_still_has_one_keyboard() {
+    let (address, light) = light::serve().await;
+    let endpoint = format!("ws://{address}/session");
+    let (_one, page) = lit(address, &endpoint).await;
+    let (_old, stale) = lit(address, &endpoint).await;
+    let other = Browser::connect(&endpoint).await.unwrap();
+    let (gone, closed) = tokio::sync::oneshot::channel();
+    let (resume, wait) = tokio::sync::oneshot::channel();
+    light.lock().unwrap().closing = Some((gone, wait));
+    let tab = page.tab().to_owned();
+    let closing = tokio::spawn(page.close());
+    closed.await.unwrap();
+    // Start attaching during the gap between closing the tab and receiving the reply.
+    let mut attaching = std::pin::pin!(other.page(&tab));
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(attaching.as_mut().poll(&mut cx).is_pending());
+    resume.send(()).unwrap();
+    closing.await.unwrap().unwrap();
+    let first = attaching.await.unwrap();
+    let _lease = first.hands().take("Mara").unwrap();
+    let (_new, second) = lit(address, &endpoint).await;
+    assert_eq!(
+        second.hands().take("Ben").unwrap_err(),
+        Busy::Agent("Mara".into())
+    );
+    assert_eq!(stale.close().await, Err(Error::Closed));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_short_tab_id_also_holds_behind_a_relay() {
     let (address, _) = light::serve().await;
     let (_one, page) = lit(address, &format!("ws://{address}/session")).await;

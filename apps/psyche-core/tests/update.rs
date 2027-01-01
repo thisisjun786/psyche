@@ -221,7 +221,7 @@ impl Installation {
     async fn populate(&self) {
         let started = success(self.psyche(&["start"]));
         assert_eq!(started, "database ready\ncore ready");
-        let db = self.db("psyche").await;
+        let mut db = self.db("psyche").await;
         db.batch_execute(
             "CREATE SCHEMA lab;
              CREATE TABLE lab.chat(seat bigint, source text, message text);

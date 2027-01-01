@@ -7,6 +7,10 @@
 //! - `POST /forge/ask`: any [`Ask`] as JSON
 //!
 //! A pass is the password of Git, under any name, or a bearer token.
+#![expect(
+    clippy::result_large_err,
+    reason = "a refusal is the answer itself, made once for a request"
+)]
 use super::{
     Ask, Caller, ForgeError, Service,
     area::{aside, branch_name, tip},

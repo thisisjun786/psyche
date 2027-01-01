@@ -2130,6 +2130,7 @@ dependencies = [
  "futures-util",
  "psys-backend",
  "psys-behavior",
+ "psys-capture",
  "psys-cognition",
  "psys-contract",
  "psys-fleet",
@@ -2233,6 +2234,35 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+]
+
+[[package]]
+name = "psys-capture"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "proptest",
+ "psys-outlets",
+ "psys-types",
+ "thiserror",
+ "url",
+]
+
+[[package]]
+name = "psys-capture-pg"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "base64 0.23.1",
+ "deadpool-postgres",
+ "futures-util",
+ "psys-capture",
+ "psys-outlets",
+ "psys-storage",
+ "psys-types",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+ "tokio-postgres",
 ]
 
 [[package]]

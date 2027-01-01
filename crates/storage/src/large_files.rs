@@ -19,7 +19,7 @@ use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Deserializer};
 use sha2::Digest as _;
 use tokio::fs::{self, File};
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::io::{AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::sync::{OwnedRwLockReadGuard, RwLock};
 use url::Url;
 use uuid::Uuid;
@@ -386,6 +386,21 @@ impl LargeFiles {
         self.put(bucket, sha256, size, chunks(file)).await
     }
 
+    /// Put bytes that are already in memory into either kind of store.
+    ///
+    /// # Errors
+    /// The store does not answer, or the bytes have another hash.
+    pub async fn store_bytes(
+        &self,
+        bucket: Bucket,
+        sha256: &Sha256,
+        bytes: &[u8],
+    ) -> Result<(), StoreError> {
+        let whole = bytes.to_vec();
+        let once = futures_util::stream::once(async { Ok(whole) }).boxed();
+        self.put(bucket, sha256, bytes.len() as u64, once).await
+    }
+
     /// Copy an object straight into another store, which checks its hash.
     pub async fn copy(
         &self,
@@ -406,7 +421,7 @@ impl LargeFiles {
         bucket: Bucket,
         sha256: &Sha256,
         size: u64,
-        out: &mut File,
+        out: &mut (impl AsyncWrite + Unpin),
     ) -> Result<(), StoreError> {
         let mut bytes = self.get(bucket, sha256).await?;
         let (mut hasher, mut written) = (sha2::Sha256::new(), 0);

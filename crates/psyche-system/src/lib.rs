@@ -20,8 +20,9 @@ pub use psys_model as rhea;
 pub use psys_runtime as icarus;
 pub use psys_storage as mnemosyne;
 pub use psys_world as clotho;
-/// Sees and operates screens.
+/// Sees and operates screens, and keeps what a device sees and hears.
 pub mod theia {
+    pub use psys_capture as capture;
     pub use psys_surface as surface;
     #[cfg(feature = "surface-browser")]
     pub use psys_surface_browser as surface_browser;

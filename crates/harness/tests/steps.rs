@@ -458,6 +458,20 @@ fn a_card_without_a_step_is_named_first_and_its_state_is_read_from_the_evidence(
 }
 
 #[test]
+fn a_second_look_that_was_left_out_does_not_hold_a_proved_card_back() {
+    let mut plan = cards();
+    let line = "The total matches the table (test)";
+    plan.steps[3] = plan.steps[3].clone().done_when(line).card("harbour/costs");
+    let mut ledger = Ledger::new(plan).unwrap();
+    run(&mut ledger, "research", Ending::Done, prices(GOOD));
+    ledger.skip("proofread", "one check is enough").unwrap();
+    assert!(!ledger.cards()[0].proved(), "a skip proves nothing");
+    let letter = written(&ledger, Verdict::Met);
+    run(&mut ledger, "write", Ending::Done, letter);
+    assert!(ledger.cards()[0].proved());
+}
+
+#[test]
 fn a_ledger_that_skips_a_line_is_not_read() {
     let ledger = ready_to_send();
     let mut events = ledger.events().to_vec();

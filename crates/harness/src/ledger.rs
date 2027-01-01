@@ -467,9 +467,11 @@ impl Ledger {
                 self.steps()
                     .filter(|step| step.card.as_ref() == Some(&card.id))
                     .filter(|step| step.criteria.contains(line))
-                    .all(|step| {
-                        self.state_of(step, &usable) == State::Done
-                            && self.records[&step.id].reports.proves(line)
+                    .all(|step| match self.state_of(step, &usable) {
+                        State::Done => self.records[&step.id].reports.proves(line),
+                        // A step that has to run owes the same line.
+                        State::Skipped(_) => step.optional,
+                        _ => false,
                     })
             };
             let lines = card.done_when.iter().map(|line| Criterion::read(line));

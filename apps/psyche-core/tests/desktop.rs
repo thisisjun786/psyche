@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering::SeqCst},
     time::{Duration, Instant},
 };
 use support::Gateway;
@@ -213,8 +214,18 @@ fn the_agent_lets_go_when_the_app_or_the_client_sees_the_person() {
             start.elapsed()
         );
         // Part of the text has gone out, and the next key does not follow it while the person
-        // is there.
-        rpc.until("done");
+        // is there. They stay until then, however slow this computer is.
+        let over = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !over.load(SeqCst) && start.elapsed() < Duration::from_secs(60) {
+                    fs::write(here.root().join("moved"), "").unwrap();
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+            });
+            rpc.until("done");
+            over.store(true, SeqCst);
+        });
         let [slow, next] = answers(&gateway).try_into().unwrap();
         assert!(slow.contains("Look before you repeat it"), "{slow}");
         assert!(next.contains("the person is using"), "{next}");

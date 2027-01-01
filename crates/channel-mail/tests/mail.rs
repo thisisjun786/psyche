@@ -8,7 +8,10 @@ use psys_backend::{
 use psys_channel_mail::{Login, Mail, Security, SentFolder, Server, Settings};
 use psys_outlets::BoxFuture;
 use psys_types::At;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpListener,
@@ -31,6 +34,8 @@ struct World {
     takes: Mutex<Takes>,
     /// The server files what it takes.
     files: bool,
+    /// An IMAP4rev2 server: marks only when asked, and the newer search answer.
+    newer: AtomicBool,
     /// Every message that reached the SMTP server whole.
     came: Mutex<Vec<String>>,
     sent: Mutex<Vec<String>>,
@@ -127,7 +132,10 @@ async fn imap_session(
         let (tag, command) = line.split_once(' ').unwrap();
         world.asked.lock().unwrap().push(command.trim_end().into());
         let mut answer = String::new();
-        if command.starts_with("LIST") {
+        let newer = world.newer.load(Ordering::Relaxed);
+        if newer && command.trim_end() == "LIST \"\" \"*\"" {
+            answer = "* LIST () \"/\" Sent\r\n".into();
+        } else if command.starts_with("LIST") {
             answer = "* LIST (\\HasNoChildren) \"/\" INBOX\r\n\
                 * LIST (\\Sent) \"/\" {11}\r\n&vPSwuA- \"x\r\n"
                 .into();
@@ -136,7 +144,11 @@ async fn imap_session(
             let sent = world.sent.lock().unwrap();
             let found = sent.iter().position(|mail| mail.contains(id));
             let found = found.map_or_else(String::new, |at| format!(" {}", at + 1));
-            answer = format!("* SEARCH{found}\r\n");
+            answer = match (newer, &*found) {
+                (true, "") => format!("* ESEARCH (TAG \"{tag}\") UID\r\n"),
+                (true, _) => format!("* ESEARCH (TAG \"{tag}\") UID ALL{found}\r\n"),
+                (false, _) => format!("* SEARCH{found}\r\n"),
+            };
         } else if command.starts_with("APPEND") {
             world.sent.lock().unwrap().push(command.into());
         }
@@ -152,6 +164,7 @@ async fn account(takes: Takes, files: bool) -> (Arc<World>, Settings) {
     let world = Arc::new(World {
         takes: Mutex::new(takes),
         files,
+        newer: AtomicBool::new(false),
         came: Mutex::default(),
         sent: Mutex::default(),
         asked: Mutex::default(),
@@ -260,6 +273,19 @@ async fn a_lost_answer_is_looked_up_and_never_sent_again() {
     let state = ledger.deliver(2).await;
     assert!(matches!(state, State::Confirmed(_)), "{state:?}");
     assert_eq!(world.came.lock().unwrap().len(), 1, "sent twice");
+}
+
+#[tokio::test]
+async fn a_newer_server_is_understood_too() {
+    for (takes, arrived) in [(Takes::Silently, true), (Takes::Nothing, false)] {
+        let (world, settings) = account(takes, true).await;
+        world.newer.store(true, Ordering::Relaxed);
+        let ledger = Ledger::with(settings, &letter("Three jars")).await;
+        ledger.deliver(1).await;
+        let state = ledger.deliver(2).await;
+        assert_eq!(matches!(state, State::Confirmed(_)), arrived, "{state:?}");
+        assert_eq!(world.came.lock().unwrap().len(), 1);
+    }
 }
 
 #[tokio::test]

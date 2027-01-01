@@ -69,6 +69,16 @@ fn marked_as_sent(line: &str) -> Option<String> {
     marked.then(|| token(rest)).flatten().map(|(name, _)| name)
 }
 
+/// Whether a line of a search names a message. IMAP4rev2 answers with `ESEARCH`,
+/// which also repeats the tag and leaves `ALL` out when there is nothing.
+fn found_any(line: &str) -> bool {
+    if let Some(found) = line.strip_prefix("* ESEARCH") {
+        return found.split(' ').any(|word| word == "ALL");
+    }
+    let found = line.strip_prefix("* SEARCH");
+    found.is_some_and(|found| found.bytes().any(|b| b.is_ascii_digit()))
+}
+
 async fn encrypt(stream: Box<dyn Stream>, host: &str) -> Result<Box<dyn Stream>, String> {
     let roots = RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
@@ -203,7 +213,13 @@ impl Session {
             return Ok(name.to_owned());
         }
         let folders = self.command("LIST \"\" \"*\"", &[]).await?;
-        let found = folders.iter().find_map(|line| marked_as_sent(line));
+        let mut found = folders.iter().find_map(|line| marked_as_sent(line));
+        if found.is_none() {
+            // Some servers tell the marks only when asked, and others refuse the question.
+            let asked = self.command("LIST \"\" \"*\" RETURN (SPECIAL-USE)", &[]);
+            let folders = asked.await.unwrap_or_default();
+            found = folders.iter().find_map(|line| marked_as_sent(line));
+        }
         found.ok_or_else(|| "the mail server marks no Sent folder, so it has to be named".into())
     }
 
@@ -215,10 +231,7 @@ impl Session {
         let wanted = quoted(message_id);
         let parts = [Part::Text(&wanted)];
         let told = self.command("UID SEARCH HEADER Message-ID ", &parts);
-        Ok(told.await?.iter().any(|line| {
-            let found = line.strip_prefix("* SEARCH");
-            found.is_some_and(|found| found.bytes().any(|b| b.is_ascii_digit()))
-        }))
+        Ok(told.await?.iter().any(|line| found_any(line)))
     }
 
     pub async fn append(&mut self, folder: &str, mail: &[u8]) -> Result<(), String> {
@@ -231,6 +244,16 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_kinds_of_search_answers_are_read() {
+        for line in ["* SEARCH 42", r#"* ESEARCH (TAG "p3") UID ALL 42"#] {
+            assert!(found_any(line), "{line}");
+        }
+        for line in ["* SEARCH", r#"* ESEARCH (TAG "p3") UID"#, "* 42 EXISTS"] {
+            assert!(!found_any(line), "{line}");
+        }
+    }
 
     #[test]
     fn the_folder_with_the_mark_is_found_however_it_is_written() {

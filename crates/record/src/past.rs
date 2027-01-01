@@ -384,7 +384,7 @@ fn stretches(
             Entry::Words(m) => add(
                 0,
                 What::Said {
-                    by: By::Person,
+                    by: By::wrote(&m),
                     text: m.text,
                 },
             ),

@@ -87,12 +87,21 @@ impl Controller {
     /// started. The message then joins that run.
     pub fn joined(&self, request: Request) -> Request {
         match (request, &self.active) {
-            (Request::Prompt { id, text, files }, Some(run)) if self.own => Request::Words {
+            (
+                Request::Prompt {
+                    id,
+                    text,
+                    files,
+                    speaker,
+                },
+                Some(run),
+            ) if self.own => Request::Words {
                 id,
                 run: run.clone(),
                 when: When::Interrupt,
                 text,
                 files,
+                speaker,
             },
             (request, _) => request,
         }

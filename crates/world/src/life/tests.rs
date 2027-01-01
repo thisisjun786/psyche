@@ -40,6 +40,7 @@ fn a_body_reads_back_as_it_was_recorded() {
             }],
         }],
         proposed: vec![],
+        joined: vec![],
     });
     let recorded = record(1, "meet/1/kite+reed/close", at(0, 14, 0), &close);
     assert_eq!(super::body(&recorded).unwrap(), Some(close));
@@ -185,6 +186,7 @@ fn long_history(setting: &Setting, events: usize) -> Vec<Record> {
                 agents: [pair.0.into(), pair.1.into()],
                 why: Meaning::Everyday,
                 sought_by: None,
+                joined: vec![],
             };
             let body = match n % 3 {
                 0 => Body::In(In {

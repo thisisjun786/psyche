@@ -169,6 +169,7 @@ fn lines(name: &str, plan: &Written) -> Vec<Json> {
                 text: LINES[*text].into(),
                 delivery: Delivery::Immediate,
                 files: vec![],
+                speaker: None,
             }))),
             Turn::Used => events.push(Some(receipt())),
             Turn::Changed => events.push(Some(Entry::ModelChanged {

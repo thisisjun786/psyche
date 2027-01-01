@@ -71,6 +71,7 @@ fn arrive(items: &mut Vec<Item>, s: &str) -> MessageId {
             delivery: Delivery::Immediate,
             text: s.into(),
             files: vec![],
+            speaker: None,
         }),
     );
     id
@@ -1715,6 +1716,7 @@ fn files_come_before_their_words_and_a_summary_keeps_only_their_names() {
             text: text.into(),
             delivery: Delivery::Immediate,
             files,
+            speaker: None,
         })
     };
     let mut items = journal();

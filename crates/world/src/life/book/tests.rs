@@ -177,6 +177,7 @@ pub(in crate::life) fn history() -> Pages {
                 agents: ["fern".into(), "kite".into()],
                 why: Meaning::Everyday,
                 sought_by: None,
+                joined: vec![],
             },
             what: Some("They compared watches.".into()),
         }),

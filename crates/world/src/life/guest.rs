@@ -153,6 +153,7 @@ pub(super) fn call(
             (true, false) => Meaning::Sought,
         },
         sought_by: Some(visitor.to_owned()),
+        joined: vec![],
     })
 }
 
@@ -160,7 +161,7 @@ pub(super) fn call(
 pub(super) fn arrive(at: Ms, encounter: Option<&Encounter>) -> Body {
     let sight = |e: &Encounter| Sight {
         place: e.place.clone(),
-        agents: e.agents.to_vec(),
+        agents: e.people().cloned().collect(),
     };
     Body::Tick(Tick {
         at,

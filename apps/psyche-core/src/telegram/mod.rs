@@ -10,7 +10,7 @@ mod files;
 mod outbox;
 mod promises;
 
-use crate::{cli::Exit, config, program::Failure, signals::Stops, voice::Voice};
+use crate::{cli::Exit, config, program::Failure, protocol::Speaker, signals::Stops, voice::Voice};
 use api::{Backoff, Bot, Error, Update, User};
 use chat::{Inbound, Sent};
 use promises::Courier;
@@ -385,6 +385,7 @@ fn admit(update: Update, allowed: &BTreeSet<i64>, me: &User) -> Option<(Scope, I
         return None;
     }
     let scope = Scope::of(&message)?;
+    let speaker = speaker(&message, allowed);
     let text = route::addressed(&message, scope, me);
     if let Some(file) = message.file() {
         // Only one picture of an album has the words that name the bot.
@@ -397,6 +398,7 @@ fn admit(update: Update, allowed: &BTreeSet<i64>, me: &User) -> Option<(Scope, I
                 text: text.unwrap_or_default(),
                 album,
                 voice,
+                speaker,
             };
             (scope, Inbound::File(sent))
         });
@@ -405,7 +407,21 @@ fn admit(update: Update, allowed: &BTreeSet<i64>, me: &User) -> Option<(Scope, I
     if message.sticker.is_some() {
         return Some((scope, Inbound::Sticker));
     }
-    (!text.is_empty()).then_some((scope, Inbound::Text(route::Command::read(&text))))
+    (!text.is_empty()).then_some((scope, Inbound::Text(route::Command::read(&text), speaker)))
+}
+
+/// Who wrote this, unless the chat has only one person. Where a single account
+/// may use the bot it is the owner's. Among several nobody here can tell.
+fn speaker(message: &api::Message, allowed: &BTreeSet<i64>) -> Option<Speaker> {
+    if message.chat.kind == "private" {
+        return None;
+    }
+    let from = message.from.as_ref()?;
+    Some(Speaker {
+        name: from.name(),
+        id: from.id.to_string(),
+        owner: allowed.len() == 1,
+    })
 }
 
 struct Chats {
@@ -578,13 +594,15 @@ mod tests {
             gateway: gateway.clone(),
             allowed: BTreeSet::from([5]),
             me: Some(User {
+                first_name: String::new(),
+                last_name: String::new(),
                 id: 9,
                 username: "plum_bot".into(),
             }),
             open: HashMap::from([(scope, closed)]),
             workers: JoinSet::new(),
         };
-        chats.deliver(scope, Some(43), Inbound::Text(route::Command::Help));
+        chats.deliver(scope, Some(43), Inbound::Text(route::Command::Help, None));
         chats.open.clear();
         chats.workers.join_next().await.unwrap().unwrap();
         let state = gateway.state();
@@ -602,6 +620,8 @@ mod tests {
     #[test]
     fn strangers_and_other_buttons_are_dropped() {
         let me = User {
+            first_name: String::new(),
+            last_name: String::new(),
             id: 9,
             username: "plum_bot".into(),
         };

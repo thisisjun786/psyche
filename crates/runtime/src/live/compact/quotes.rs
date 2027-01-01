@@ -44,6 +44,8 @@ const EACH: usize = 3;
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Speaker {
     Person,
+    /// One of several people in a chat, by name and ID.
+    Named(String),
     Model,
     /// By its name.
     Tool(String),
@@ -172,6 +174,7 @@ impl Scored {
 fn quotation(turn: &Turn) -> Note {
     let who = match &turn.speaker {
         Speaker::Person => "The person wrote",
+        Speaker::Named(name) => &format!("{name} wrote"),
         Speaker::Model => "You wrote",
         Speaker::Tool(name) => &format!("The {name} tool printed"),
         Speaker::Child => "A child session reported",
@@ -195,7 +198,7 @@ fn turns(
     let words: HashMap<_, _> = items
         .iter()
         .filter_map(|item| match &item.event {
-            Entry::Words(message) => Some((message.id, (item, &message.text))),
+            Entry::Words(message) => Some((message.id, (item, message))),
             _ => None,
         })
         .collect();
@@ -214,7 +217,7 @@ fn turns(
     for item in items.iter().take_while(|item| item.seq <= cut) {
         match &item.event {
             Entry::Placed(id) => {
-                let Some((item, text)) = words.get(id) else {
+                let Some((item, message)) = words.get(id) else {
                     continue;
                 };
                 if std::mem::take(&mut answered) {
@@ -223,7 +226,9 @@ fn turns(
                 let from = source(item, 0);
                 read.insert(from.clone());
                 if !gone.contains(&from) {
-                    passages((item.seq, 0), &Speaker::Person, text, &[from], &mut turns);
+                    let named = message.speaker.as_ref();
+                    let who = named.map_or(Speaker::Person, |by| Speaker::Named(by.label()));
+                    passages((item.seq, 0), &who, &message.text, &[from], &mut turns);
                 }
             }
             Entry::Note(_, note) => read.extend(note.from.iter().cloned()),

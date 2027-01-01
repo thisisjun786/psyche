@@ -384,11 +384,13 @@ fn command(root: &Path, telegram: &Telegram, model: &str) -> Command {
 
 impl Psyche {
     fn start(root: &Path, telegram: &Telegram, model: &str) -> Self {
+        Self::open_to(&OWNER.to_string(), root, telegram, model)
+    }
+
+    /// Start it for several users, separated by commas.
+    fn open_to(users: &str, root: &Path, telegram: &Telegram, model: &str) -> Self {
         let mut command = command(root, telegram, model);
-        let child = command
-            .args(["--allow-user", &OWNER.to_string()])
-            .spawn()
-            .unwrap();
+        let child = command.args(["--allow-user", users]).spawn().unwrap();
         Self { child }
     }
 
@@ -544,6 +546,48 @@ fn each_chat_and_topic_keeps_its_own_session_over_a_restart() {
     let calls = telegram.calls();
     assert!(calls.iter().all(|(_, call)| call["chat_id"] != STRANGER));
     psyche.stop();
+}
+
+#[test]
+fn several_people_in_one_group_never_read_as_one() {
+    let root = tempfile::tempdir().unwrap();
+    let telegram = Telegram::new();
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let model = {
+        let seen = seen.clone();
+        model(move |request| {
+            let mut seen = seen.lock().unwrap();
+            seen.push(request["input"].to_string());
+            says(&format!("answer-{}", seen.len()))
+        })
+    };
+    let friend = 7;
+    let users = format!("{OWNER},{friend}");
+    let psyche = Psyche::open_to(&users, root.path(), &telegram, &model);
+    let say = |chat: &Value, id: i64, name: [&str; 2], text: &str| {
+        let mut message = json!({"message_id": 1, "text": text,
+            "from": {"id": id, "first_name": name[0], "last_name": name[1]}});
+        place(&mut message, chat);
+        telegram.update(json!({"message": message}));
+    };
+    say(&topic(1), OWNER, ["Mina", "Park"], "I like pears.");
+    let (after, _) = telegram.text(0, "answer-1");
+    // The same name on another account is another person.
+    say(&topic(1), friend, ["Mina", "Park"], "I hate pears.");
+    let (after, _) = telegram.text(after, "answer-2");
+    say(&private(), OWNER, ["Mina", "Park"], "Alone here.");
+    telegram.text(after, "answer-3");
+    psyche.stop();
+
+    let seen = seen.lock().unwrap();
+    for line in [
+        "[From Mina Park (5)]\\nI like pears.",
+        "[From Mina Park (7)]\\nI hate pears.",
+    ] {
+        assert!(seen[1].contains(line), "{}", seen[1]);
+    }
+    // A chat with one person stays as it was.
+    assert!(seen[2].contains("Alone here.") && !seen[2].contains("[From"));
 }
 
 #[test]

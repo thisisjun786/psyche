@@ -265,6 +265,9 @@ fn a_change_says_what_took_whose_place_and_what_is_gone() {
     let last = &pinned.last().unwrap().grasp.as_ref().unwrap().1;
     assert_eq!(last.facts[0].replaces.as_deref(), Some(MONDAY));
     assert_eq!(last.ended, [note]);
+    // The desk never moves its date, as a file that was put back does not. It still came later.
+    let at: Vec<_> = pinned.iter().map(|pinned| pinned.at.0).collect();
+    assert_eq!(at, [7, 9, 10]);
     // The next question starts from what stands now.
     desk.write("ferry", &format!("{TUESDAY} {BERTH} Done."));
     let asked = work(seat, &board, &|_| grasped(json!([])));

@@ -123,6 +123,15 @@ impl Fixture {
         (engine, view)
     }
 
+    /// Every claim that nothing took the place of.
+    fn current(&self) -> Vec<String> {
+        let (_, view) = self.engine();
+        let edits = crate::mind::edit::Edits(self.seat.clone());
+        let listing = block(edits.list(&owner(), &*view, 0)).unwrap().claims;
+        let current = listing.into_iter().filter(|k| k.replaced_by.is_none());
+        current.map(|k| k.claim.text).collect()
+    }
+
     fn ask(&self, question: &str) -> String {
         self.ask_about(question, None)
     }
@@ -224,36 +233,60 @@ fn a_change_answers_for_now_and_keeps_what_was_true_then() {
     );
 }
 
+const FRIDAY: &str = "The ferry to Oslo leaves on Friday.";
+
+/// Each space counts for itself.
+fn of(space: &str, mut version: Version) -> Version {
+    let id = &version.source.id;
+    version.source.id = id.replace("ferry/", &format!("ferry/{space}/"));
+    version
+}
+
 #[test]
 fn two_spaces_that_watch_one_original_end_up_with_one_answer() {
     let f = Fixture::new();
-    // Each space counts for itself. The second one joined later and is slower.
-    let of = |space: &str, mut version: Version| {
-        version.source.id = version
-            .source
-            .id
-            .replace("ferry/", &format!("ferry/{space}/"));
-        version
-    };
-    const FRIDAY: &str = "The ferry to Oslo leaves on Friday.";
     f.promote(&of("a", version(1, 1, &[(MONDAY, None)], &[])));
     f.promote(&of("a", version(2, 3, &[(TUESDAY, Some(MONDAY))], &[])));
     f.promote(&of("a", version(3, 5, &[(FRIDAY, Some(TUESDAY))], &[])));
     f.promote(&of("b", version(1, 3, &[(TUESDAY, None)], &[])));
+    // The slow space may stop here. What it told is history at once.
+    assert_eq!(f.current(), [FRIDAY]);
     f.promote(&of("b", version(2, 5, &[(FRIDAY, Some(TUESDAY))], &[])));
-    let current = || {
-        let (_, view) = f.engine();
-        let edits = crate::mind::edit::Edits(f.seat.clone());
-        let listing = block(edits.list(&owner(), &*view, 0)).unwrap().claims;
-        let current = listing.into_iter().filter(|k| k.replaced_by.is_none());
-        current.map(|k| k.claim.text).collect::<Vec<_>>()
-    };
-    assert_eq!(current(), [FRIDAY]);
+    assert_eq!(f.current(), [FRIDAY]);
     // Text that only one of them met under this number is not lost.
     f.promote(&of("b", version(3, 6, &[(BERTH, None)], &[])));
-    assert_eq!(current(), [FRIDAY, BERTH]);
+    assert_eq!(f.current(), [FRIDAY, BERTH]);
     f.forget("external/ferry");
     assert!(f.rows().is_empty());
+}
+
+#[test]
+fn a_slow_space_never_undoes_what_a_faster_one_saw() {
+    // The faster one skipped Tuesday.
+    let f = Fixture::new();
+    f.promote(&of("a", version(1, 1, &[(MONDAY, None)], &[])));
+    f.promote(&of("a", version(2, 5, &[(FRIDAY, Some(MONDAY))], &[])));
+    f.promote(&of("b", version(1, 1, &[(MONDAY, None)], &[])));
+    assert_eq!(f.current(), [FRIDAY]);
+    f.promote(&of("b", version(2, 3, &[(TUESDAY, Some(MONDAY))], &[])));
+    assert_eq!(f.current(), [FRIDAY]);
+
+    // It saw Monday come back.
+    let f = Fixture::new();
+    f.promote(&of("a", version(1, 1, &[(MONDAY, None)], &[])));
+    f.promote(&of("a", version(2, 3, &[(TUESDAY, Some(MONDAY))], &[])));
+    f.promote(&of("a", version(3, 5, &[(MONDAY, Some(TUESDAY))], &[])));
+    f.promote(&of("b", version(1, 1, &[(MONDAY, None)], &[])));
+    f.promote(&of("b", version(2, 3, &[(TUESDAY, Some(MONDAY))], &[])));
+    f.promote(&of("b", version(3, 4, &[], &[TUESDAY, MONDAY])));
+    assert_eq!(f.current(), [MONDAY]);
+
+    // It saw the line go.
+    let f = Fixture::new();
+    f.promote(&of("a", version(1, 1, &[(BERTH, None)], &[])));
+    f.promote(&of("a", version(2, 5, &[], &[BERTH])));
+    f.promote(&of("b", version(1, 1, &[(BERTH, None)], &[])));
+    assert!(!f.current().contains(&BERTH.to_owned()));
 }
 
 #[test]

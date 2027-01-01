@@ -513,8 +513,12 @@ impl Board {
             };
             let number = numbers(&seen.finished, id).max().unwrap_or_default() + 1;
             let sources = vec![root(id), version(self.space.id(), id, number)];
+            // An older file that was put back keeps its old date, but it came after the last one.
+            let last = seen.state.of(id).next_back();
+            let back = last.is_some_and(|last| original.at <= last.at);
+            let at = if back { now } else { original.at };
             let body = json!({"id":id,"place":place,"number":number,"address":original.address,
-                "title":original.title,"at":original.at.0,"version":version_name,
+                "title":original.title,"at":at.0,"version":version_name,
                 "text":original.text});
             let proposal = Proposal {
                 kind: "space_material".into(),

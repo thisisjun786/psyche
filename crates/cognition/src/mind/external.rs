@@ -87,8 +87,10 @@ struct State {
     /// The records of each step that holds claims.
     written: HashMap<String, Vec<(u64, Claim)>>,
     /// The claims whose place was taken, by the verdict that says so.
-    replaced: BTreeMap<u64, u64>,
+    replaced: BTreeMap<u64, (u64, Verdict)>,
     records: HashSet<u64>,
+    /// Which space wrote each claim, and since when it holds.
+    seen: HashMap<u64, (String, Moment)>,
 }
 
 impl State {
@@ -113,6 +115,9 @@ impl State {
                     text: claim.text.clone(),
                 });
             }
+            if let Some(from) = claim.held.from {
+                self.seen.insert(row.seq, (space_of(&row.key.0), from));
+            }
             let written = self.written.entry(row.key.0).or_default();
             written.push((row.seq, claim));
         } else if row.proposal.kind == kind::VERDICT && row.key.0.starts_with("external/") {
@@ -120,7 +125,7 @@ impl State {
             let earlier = verdict.earlier.id.strip_prefix("record:");
             if let Some(earlier) = earlier.and_then(|seq| seq.parse().ok()) {
                 self.records.insert(row.seq);
-                self.replaced.insert(row.seq, earlier);
+                self.replaced.insert(row.seq, (earlier, verdict));
             }
         }
         Ok(())
@@ -131,8 +136,49 @@ impl State {
     fn standing<'a>(&'a self, root: &'a str, text: &'a str) -> impl Iterator<Item = u64> + 'a {
         let said = self.said.iter();
         let same = said.filter(move |said| said.root == root && said.text == text);
-        let holds = |seq: &u64| !self.replaced.values().any(|gone| gone == seq);
+        let holds = |seq: &u64| !self.replaced.values().any(|(gone, _)| gone == seq);
         same.map(|said| said.seq).filter(holds)
+    }
+
+    /// Since when this claim holds, if another space took it from a later version than this one.
+    /// The versions of one space come in their order.
+    fn newer(&self, seq: u64, version: &Version) -> Option<Moment> {
+        let (space, from) = self.seen.get(&seq)?;
+        let later = *from > moment(version.at) && *space != space_of(&words_key(&version.source));
+        later.then_some(*from)
+    }
+
+    /// What a faster space already saw in the place of these words. This slower one then tells
+    /// history and not what holds now.
+    fn overtaken(&self, version: &Version, own: u64, texts: &[&str]) -> Option<Verdict> {
+        let said = self.said.iter().filter(|said| {
+            said.seq != own && said.root == version.root.id && texts.contains(&&*said.text)
+        });
+        let said: Vec<_> = said.map(|said| said.seq).collect();
+        let replaced = self
+            .replaced
+            .values()
+            .filter(|(gone, _)| said.contains(gone));
+        let replaced = replaced.filter_map(|(_, verdict)| {
+            let later = verdict.later.id.strip_prefix("record:")?.parse().ok()?;
+            Some((later, verdict.standing))
+        });
+        let same = said
+            .iter()
+            .map(|seq| (*seq, Standing::Replaces(Why::Changed)));
+        let newer = replaced.chain(same).filter_map(|(later, standing)| {
+            let since = self.newer(later, version)?;
+            Some((since, later, standing))
+        });
+        // Of equals the last counts: the same words say more than what replaced them.
+        let (since, later, standing) = newer.max_by_key(|(since, ..)| *since)?;
+        Some(Verdict {
+            earlier: record(own),
+            later: record(later),
+            standing,
+            boundary: Some(since),
+            learned_at: since,
+        })
     }
 }
 
@@ -158,6 +204,13 @@ fn escaped(id: &str) -> String {
 fn words_key(source: &SourceRef) -> String {
     let id = escaped(&source.id);
     format!("form/external/{id}/{}/0", source.revision)
+}
+
+/// The space whose version a step of [`words_key`] tells.
+fn space_of(key: &str) -> String {
+    key.rsplit_once("%2F")
+        .map_or(key, |(space, _)| space)
+        .to_owned()
 }
 
 fn links_key(source: &SourceRef) -> String {
@@ -386,6 +439,7 @@ impl Originals {
         }
         for quote in &version.ended {
             let old: Vec<_> = (state.standing(&version.root.id, quote))
+                .filter(|old| state.newer(*old, version).is_none())
                 .map(record)
                 .collect();
             if old.is_empty() {
@@ -410,28 +464,7 @@ impl Originals {
     ) -> Result<(Vec<SourceRef>, Vec<Proposal>), Unsure> {
         let (mut basis, mut proposals) = (vec![], vec![]);
         for (seq, claim) in state.written.get(words).into_iter().flatten() {
-            let mut earlier = vec![];
-            if claim.derived_from.is_empty() {
-                let fact = version.facts.iter().find(|fact| fact.quote == claim.text);
-                let old = fact.and_then(|fact| fact.replaces.as_ref());
-                let old = old.filter(|old| **old != claim.text);
-                // Another space that watches the same original may have said the same.
-                let old = old.into_iter().chain([&claim.text]);
-                let old = old.flat_map(|text| state.standing(&version.root.id, text));
-                let old = old.filter(|old| old < seq);
-                earlier.extend(old.map(|old| (record(old), Why::Changed)));
-            } else {
-                let old = claim.derived_from.iter().cloned();
-                earlier.extend(old.map(|old| (old, Why::Ended)));
-            }
-            for (earlier, why) in earlier {
-                let verdict = Verdict {
-                    earlier,
-                    later: record(*seq),
-                    standing: Standing::Replaces(why),
-                    boundary: Some(moment(version.at)),
-                    learned_at: moment(now),
-                };
+            let mut tell = |verdict: Verdict| {
                 basis.extend(verdict.rests_on());
                 proposals.push(Proposal {
                     kind: kind::VERDICT.into(),
@@ -439,6 +472,37 @@ impl Originals {
                     made_from: verdict.rests_on(),
                     body: body(&verdict)?,
                 });
+                Ok::<_, Unsure>(())
+            };
+            let mut earlier = vec![];
+            if claim.derived_from.is_empty() {
+                let fact = version.facts.iter().find(|fact| fact.quote == claim.text);
+                let old = fact.and_then(|fact| fact.replaces.as_ref());
+                let old = old.filter(|old| **old != claim.text);
+                // Another space that watches the same original may have said the same.
+                let texts: Vec<&str> = old.into_iter().chain([&claim.text]).map(|t| &**t).collect();
+                if let Some(verdict) = state.overtaken(version, *seq, &texts) {
+                    tell(Verdict {
+                        learned_at: moment(now),
+                        ..verdict
+                    })?;
+                }
+                let old = texts.into_iter();
+                let old = old.flat_map(|text| state.standing(&version.root.id, text));
+                let old = old.filter(|old| old < seq && state.newer(*old, version).is_none());
+                earlier.extend(old.map(|old| (record(old), Why::Changed)));
+            } else {
+                let old = claim.derived_from.iter().cloned();
+                earlier.extend(old.map(|old| (old, Why::Ended)));
+            }
+            for (earlier, why) in earlier {
+                tell(Verdict {
+                    earlier,
+                    later: record(*seq),
+                    standing: Standing::Replaces(why),
+                    boundary: Some(moment(version.at)),
+                    learned_at: moment(now),
+                })?;
             }
         }
         Ok((basis, proposals))

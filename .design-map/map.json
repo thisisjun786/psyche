@@ -1313,9 +1313,9 @@
         688
       ],
       "proof": {
-        "commit": "1c129181e5f168f6ee66afbf613a801fe4ce54e3",
+        "commit": "7465b50bdec92f09f0f7538f84f31d43d6ed7cca",
         "checked_at": "2027-01-02",
-        "evidence": "27 Git sync and 8 client tests passed, including closed offers, push receipts, torn writes, merge checks, the post-sync head and retrying a confirmed missing offer."
+        "evidence": "28 Git sync tests passed, including lost and closed offers on reused branches, push receipts, torn writes and merge checks. The client tests cover the post-sync head and retry by attempt ID."
       }
     },
     {

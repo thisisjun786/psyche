@@ -3,6 +3,7 @@
 //! "How far were the canal, hill and lake runs?" needs one entry for each.
 //! Overall similarity prefers several entries about the best matching part.
 use super::{Path, Query, Ranked, Ranking, Status, bridge::hydrate, until, wording};
+use crate::mind::korean::stem;
 use std::time::Instant;
 
 /// Hits to look through. A part no hit here mentions stays open.
@@ -44,10 +45,10 @@ pub(super) async fn credit(
         let words: std::collections::HashSet<_> = said
             .text
             .split(|c: char| !c.is_alphanumeric())
-            .map(str::to_lowercase)
+            .map(|word| stem(&word.to_lowercase()).to_owned())
             .collect();
         let before = open.len();
-        open.retain(|forms| !forms.iter().any(|form| words.contains(form)));
+        open.retain(|forms| !forms.iter().any(|form| words.contains(stem(form))));
         if open.len() < before {
             rank += 1;
             hit.ranks.insert(Path::Cover, rank);

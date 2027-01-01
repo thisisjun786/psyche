@@ -7,14 +7,15 @@ implements `Embed` and `LocalJudge` implements `Rerank`, the contracts of
 [remote models](../model/README.md#embed-rerank-and-image-lanes) share.
 `RankJudge` in [`psys-cognition`](../cognition/README.md) lets recall use either reranker.
 The defaults are `exp-models/dragonkue-KoEn-E5-Tiny`, an int8 encoder for
-Korean and English, and `cross-encoder/ms-marco-MiniLM-L6-v2`. They need the
-least disk space in their role. The other models below remain available by ID.
-`PREVIOUS_EMBED` names the earlier default, `sentence-transformers/all-MiniLM-L6-v2`.
+Korean and English, and `hindsight-ai/hs-rerank-1`, which reads every script.
+The other models below remain available by ID. `PREVIOUS_EMBED` and
+`PREVIOUS_JUDGE` name the earlier defaults, `sentence-transformers/all-MiniLM-L6-v2`
+and `cross-encoder/ms-marco-MiniLM-L6-v2`.
 
-The default judge was trained on English. Its `Rerank::reads` is false when a
+The earlier judge was trained on English. Its `Rerank::reads` is false when a
 query or document has letters outside the Latin script, such as Hangul, and
 recall then keeps its own order. It cannot tell other languages in Latin script
-from English. hs-rerank-1 reads every script.
+from English.
 
 ## Provision and open
 
@@ -93,7 +94,7 @@ license is separate from each model license.
 
 Only compare scores from the same source and row or column. The larger
 MiniLM encoder scored higher than the small one, and hs-rerank-1 higher than the
-default judge. BAAI uses a different scoring protocol. These figures come from
+earlier default judge. BAAI uses a different scoring protocol. These figures come from
 the publishers and do not establish the quality of the local ONNX exports.
 
 ## Local measurements

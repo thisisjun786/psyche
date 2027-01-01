@@ -56,7 +56,42 @@ async fn earlier_documents_are_traversable_without_replay() {
     }
     asking_during_the_rename_finds_the_view(&pool, &migrations).await;
     vectors_outlive_the_shadow_upgrade(&pool, &migrations).await;
+    korean_rows_from_before_are_found(&pool).await;
     an_older_pgvector_still_gets_a_shadow(&pool).await;
+}
+
+/// Rows from before the particle rules get new search keys and keep the rest.
+async fn korean_rows_from_before_are_found(pool: &Pool) {
+    let owner = Owner::new("p", "korean", "a").unwrap();
+    PgView::new(pool.clone(), 2).await.unwrap();
+    let db = pool.get().await.unwrap();
+    db.batch_execute(
+        r#"DROP FUNCTION psyche_atropos.search_words(text);
+           DROP FUNCTION psyche_atropos.stem(text);
+           INSERT INTO psyche_atropos.marks(owner,record) VALUES('["p","korean","a"]',1);
+           INSERT INTO psyche_atropos.docs(owner,ref,seq,body,known,names,evidence,parents,words)
+           SELECT '["p","korean","a"]','{"id":"record:1","revision":1}',1,body,1,'{프시케를}','{}','{}',
+                  to_tsvector('simple',body->>'text')
+           FROM (SELECT '{"kind":"fact","about":["프시케를"],"text":"어제 프시케를 켰다."}'::jsonb AS body) b"#,
+    )
+    .await
+    .unwrap();
+    let body = "SELECT body::text,known FROM psyche_atropos.docs WHERE owner LIKE '%korean%'";
+    let before = db.query_one(body, &[]).await.unwrap();
+    for _ in 0..2 {
+        let view = PgView::new(pool.clone(), 2).await.unwrap();
+        let scope = Default::default();
+        let words = view.by_words(&owner, "프시케가", scope, 9).await.unwrap();
+        let name = ["프시케".to_owned()];
+        let links = view.by_links(&owner, &[], &name, scope, 9).await.unwrap();
+        assert_eq!((words.len(), links.len()), (1, 1));
+        let after = db.query_one(body, &[]).await.unwrap();
+        assert_eq!(before.get::<_, String>(0), after.get::<_, String>(0));
+        assert_eq!(before.get::<_, i64>(1), after.get::<_, i64>(1));
+    }
+    db.batch_execute("DROP SCHEMA psyche_atropos CASCADE")
+        .await
+        .unwrap();
 }
 
 /// pgvector before 0.7 has no `halfvec`. The shadow then takes full numbers, and

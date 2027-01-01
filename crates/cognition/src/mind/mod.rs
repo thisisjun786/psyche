@@ -12,6 +12,7 @@ pub mod external;
 pub mod form;
 pub mod hygiene;
 pub mod hypothesis;
+pub mod korean;
 pub mod page;
 pub mod period;
 pub mod ports;

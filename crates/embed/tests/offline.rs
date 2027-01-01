@@ -88,7 +88,14 @@ fn defaults_serve_korean_and_english() {
     let asked = block_on(embed.embed(&stored[..1], Use::Asked, &cancel)).unwrap();
     assert!(dot(&asked[0], &rows[0]) < 0.9999);
 
-    assert!(judge.reads("Where are the keys?", &stored[4..]));
-    assert!(!judge.reads("Where are the keys?", &stored));
-    assert!(!judge.reads("열쇠는 어디에 있어?", &stored[4..]));
+    // It reads both languages, and is weak when the answer is in the other one.
+    for (question, answer) in [
+        ("우리 고양이를 뭐라고 불러?", 0),
+        ("프로젝트를 언제까지 끝내야 해?", 2),
+        ("Where did we leave the extra keys?", 4),
+    ] {
+        assert!(judge.reads(question, &stored));
+        let ranking = block_on(judge.rerank(question, &stored, Some(1), &cancel)).unwrap();
+        assert_eq!(ranking[0].index, answer, "{question}");
+    }
 }

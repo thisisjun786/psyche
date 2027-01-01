@@ -6070,7 +6070,7 @@
         },
         {
           "name": "rerank 레인",
-          "line": "rerank는 로컬 ONNX 교차 인코더 ms-marco-MiniLM-L6-v2와 원격 /rerank API를 다루며, 질의와 문서에 대해 순위 점수를 돌려준다."
+          "line": "rerank는 로컬 ONNX 교차 인코더 hs-rerank-1(여러 언어)과 원격 /rerank API를 다루며, 질의와 문서에 대해 순위 점수를 돌려준다."
         },
         {
           "name": "decision 레인",
@@ -6295,7 +6295,8 @@
       "current_gap": "실제 API 왕복은 확인했다. `look_back`을 거듭 읽는 문제는 안내 문구와 횟수 제한으로 고치고 모의 시험으로 확인했다. 실제 모델로 켜고 끈 짝비교는 다시 재야 한다.",
       "evidence": [
         "omp-pass-live-smoke",
-        "spotlight-look-back-guard"
+        "spotlight-look-back-guard",
+        "korean-recall-pairs"
       ],
       "decision_lines": [
         {

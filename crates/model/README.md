@@ -241,7 +241,6 @@ here. Image trials read the returned pixels: an edit has to change the picture,
 a mask has to protect its side and every reference has to show. To add another
 implementation, provide [`Subject`](../outlets/src/capability.rs).
 
-Only `JudgmentGateway::verified` still binds a record, if a host asks for it.
 Psyche Core does not.
 
 A record holds the lane, route kind, protocol, client version, model, your name

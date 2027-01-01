@@ -74,7 +74,8 @@ fn include(first: &mut First, path: &Path, mut file: File) -> io::Result<()> {
     }
     let attached: u64 = first.files.iter().map(|f| f.bytes.len() as u64).sum();
     let room = media::LIMIT - attached;
-    file.take(room + 1 - bytes.len() as u64)
+    // The head alone can already be more than there is room for.
+    file.take((room + 1).saturating_sub(bytes.len() as u64))
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > room {
         return Err(invalid("attached files exceed 45 MiB"));
@@ -219,6 +220,20 @@ mod tests {
         fs::write(dir.path().join("broken.png"), [0xff, 0, 1]).unwrap();
         let error = read("broken.png").unwrap_err().to_string();
         assert!(error.contains("image"), "{error}");
+    }
+
+    #[test]
+    fn a_second_file_is_refused_when_the_first_leaves_less_than_its_head() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, size) in [("full.pdf", media::LIMIT), ("next.pdf", 4096)] {
+            let path = dir.path().join(name);
+            fs::write(&path, b"%PDF-1.7").unwrap();
+            let file = File::options().write(true).open(path).unwrap();
+            file.set_len(size).unwrap();
+        }
+        let parts = ["full.pdf", "next.pdf"].map(|name| Input::File(name.into()));
+        let error = super::first_message(&parts, dir.path(), io::empty()).unwrap_err();
+        assert!(error.to_string().contains("exceed 45 MiB"), "{error}");
     }
 
     #[test]

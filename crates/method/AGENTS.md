@@ -1,6 +1,6 @@
-# Larnax (`psys-method`)
+# Themis (`psys-method`)
 
-Start with the [standalone library](README.md#standalone-library) for method selection, review and kit checks. The [Larnax guide](LIBRARY-GUIDE.md) covers authoring decisions for hosts.
+Start with the [standalone library](README.md#standalone-library) for method selection, review and kit checks. The [Themis guide](LIBRARY-GUIDE.md) covers authoring decisions for hosts.
 
 ## Where to look
 

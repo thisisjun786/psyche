@@ -1,5 +1,5 @@
-// Record what the pinned design-map toolkit says about this fixture.
-// Usage: node record.mjs <toolkit checkout at 2a935767973ed2a197b73e2ef9b2da1b78d09f30>
+// Record what the pinned t3-daedalus toolkit says about this fixture.
+// Usage: node record.mjs <checkout of t3-daedalus@242f7bd9357c47bd04815b42732d51c8a53b08a0>
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';

@@ -1,18 +1,20 @@
 # 0012. Atropos knows, Lachesis acts, Clotho is the living field, and one ledger keeps all three
 
-**Final and locked, partly built** · 2027-01-01 · [Decision index](README.md) · Partially supersedes [0005](0005-psyche-proposes-core-commits.md) and amends [0006](0006-lina-is-built-on-psyche.md)
+**Final and locked, partly built** · 2027-01-01 · [Decision index](README.md) · Partially supersedes [0005](0005-psyche-proposes-core-commits.md) and amends [0006](0006-lina-is-built-on-psyche.md) · Amended by [0013](0013-twelve-modules-three-axes-four-layers.md)
 
-The architecture and the names of Psyche System Brand v1.1 are both settled. [What is built](#what-is-built) says how far the code has come.
+**Brand v1.2 in [0013](0013-twelve-modules-three-axes-four-layers.md) replaces the axes and module names below.** Gaia grows to six modules, Larnax is called Themis and RIYA is called Rhea. Pieria gains Daedalus. The boundaries between Atropos, Lachesis and Clotho, and the one ledger, stand as written here. The zone for daily life, once called the living zone, is the life zone.
+
+The architecture and the names of Psyche System Brand v1.1 were both settled here. [What is built](#what-is-built) says how far the code has come.
 
 ## The names
 
-Psyche has three axes.
+Psyche has three axes. This is how v1.1 filled them. It called the first one `HOST`, which v1.2 renamed.
 
 | Axis | What it holds |
 | --- | --- |
-| **`PIERIA · HOST`** | The replaceable **`CORE SLOT`**, filled by Psyche Core unless a product brings its own, and the shared agent runtime **`ICARUS`**: session loop, tool execution and background workers. Also the contracts, the safety baseline, the hub for several servers, the scheduler clock and connections to messengers |
+| **`PIERIA · KERNEL`** | The replaceable **`CORE SLOT`**, filled by Psyche Core unless a product brings its own, and the shared agent runtime **`ICARUS`**: session loop, tool execution and background workers. Also the contracts, the safety baseline and the scheduler clock. The hub for several servers and connections to messengers were here too and are now Phoebe and Tethys in Gaia |
 | **`MOIRAI · AGENT ENGINES`** | **`CLOTHO`**, **`LACHESIS`** and **`ATROPOS`**, which run on the Icarus runtime |
-| **`GAIA · FOUNDATION ENGINES`** | **`MNEMOSYNE`** for storage, **`LARNAX`** for methods and **`RIYA`**, the model gateway |
+| **`GAIA · FOUNDATION ENGINES`** | **`MNEMOSYNE`** for storage, **`LARNAX`** for methods, now Themis, and **`RIYA`**, the model gateway, now Rhea |
 
 Three engines change their names, and two of the old names move up to an axis.
 
@@ -24,11 +26,11 @@ Three engines change their names, and two of the old names move up to an axis.
 
 | Name | Until v1.1 | From v1.1 |
 | --- | --- | --- |
-| **Pieria** | The behavior engine | The host layer |
+| **Pieria** | The behavior engine | The host layer, called the kernel from v1.2 |
 | **Moirai** | The memory and cognition engine | The bundle of the three agent engines |
-| **Gaia** | Not used | The bundle of the three foundation engines |
+| **Gaia** | Not used | The bundle of the foundation engines, three then and six from v1.2 |
 
-Icarus, Mnemosyne, Larnax, RIYA, Core Slot and Psyche Core keep their names. Package names such as `psys-behavior` describe a role, so this map leaves them alone.
+Icarus, Mnemosyne, Core Slot and Psyche Core keep their names. Larnax and RIYA kept theirs until v1.2. Package names such as `psys-behavior` describe a role, so this map leaves them alone.
 
 Until the code changes, an identifier `cradle`, `pieria` or `moirai` in a command, setting, module or stored record means the engine in the first table. Applied migrations never change, so they keep the old names for good. Records before this one also use the old names.
 
@@ -40,9 +42,9 @@ A person tells a companion that work has worn them out. The next day the compani
 | --- | --- | --- |
 | Atropos | What do I know? | Facts, past experience and the exact words, what other people like, the factual history of a relationship, when something was true, its source, corrections and what was forgotten |
 | Lachesis | How do I judge and act now? | Rules and habits, when to speak or stay silent, reporting and tone, persona, its own tastes and growth, mood, forms of address and closeness to each counterpart, person or agent. A Core picks which of these it turns on |
-| Clotho | What happens around me? | The living field: a domain zone where agents watch real material for change, a living zone for daily life, and the events in both |
+| Clotho | What happens around me? | The living field: a domain zone where agents watch real material for change, a life zone for daily life, and the events in both |
 
-Atropos holds no mood, closeness, taste of the agent itself or command about conduct. **Lachesis is the only voice and one person throughout**: a single persona, mood and growth runs through conversation, the domain zone, the living zone and notifications. The Core still commits every record ([0005](0005-psyche-proposes-core-commits.md)).
+Atropos holds no mood, closeness, taste of the agent itself or command about conduct. **Lachesis is the only voice and one person throughout**: a single persona, mood and growth runs through conversation, the domain zone, the life zone and notifications. The Core still commits every record ([0005](0005-psyche-proposes-core-commits.md)).
 
 **Core** is the word for whatever attaches the engines, whether Psyche Core or a product's own.
 
@@ -81,39 +83,39 @@ An agent does not step out of a village to go to work. It lives in one field wit
 | Zone | `Reality` | What happens there |
 | --- | --- | --- |
 | **Domain zone**, the workroom | `Real` | Agents quietly watch the material of their field for change, gather what they find on a temporary board and promote what is worth keeping to Atropos, the brain |
-| **Living zone**, daily life | `Fiction` | Ordinary days, meetings and events. The village is its first theme |
+| **Life zone**, daily life | `Fiction` | Ordinary days, meetings and events. The village is its first theme |
 
 Clotho is a thin kernel under both, and a Core attaches the spaces it needs.
 
-- **Each space has its own settings:** its reality, fixed when it is created, a protocol, its own switch, a withdrawal policy and a policy for missed time. Turning daily life off leaves the domain zone running.
-- **Withdrawal follows the space.** An event in the living zone stays and names its influences only as `basis`. In the domain zone, whatever was derived from a deleted source goes with it.
-- **Four protocols:** `observe` notices change without calling a model, `blind_round` collects independent opinions and compares their evidence, `turns` runs a dialogue, and `draft_critique_revise` lets each author revise a private draft after critique.
+- **Each space has its own settings:** its reality, fixed when it is created, a protocol, its own switch, a setting for what follows a deletion and a policy for missed time. Turning daily life off leaves the domain zone running.
+- **A deletion does not rewind a space.** An event in the life zone stays and names its influences only as `basis`. In the domain zone, the model tidies up what came from a deleted source when the conversation calls for it ([0001](0001-forget-originals-keep-later-understanding.md)).
+- **Four protocols:** `observe` calls no model while nothing changes, and a change in a real space gets one cheap call that says what it is about, `blind_round` collects independent opinions and compares their evidence, `turns` runs a dialogue, and `draft_critique_revise` lets each author revise a private draft after critique.
 - **Clotho has no persona of its own.** A scene reads Lachesis and Atropos once at its start and updates them once at its end. Mood, growth and closeness to each person and agent go on from there.
-- **Agreement in a space is a proposal.** Icarus runs tools, Larnax holds fixed verification procedures, the shared scheduler keeps time, and the Core owns goals, permission and final approval.
+- **Agreement in a space is a proposal.** Icarus runs tools, Daedalus tracks the steps of the work, Themis holds fixed verification procedures, the shared scheduler keeps time, and the Core owns what a goal means, permission and final approval.
 
 ### From the domain zone to the brain
 
-- **The outside original is the source.** A promoted memory names the original material itself in `made_from`, with its address and version, never Clotho's digest of it. The board appears only as `basis`. Forgetting the original therefore reaches the memory, as [0001](0001-forget-originals-keep-later-understanding.md) requires.
-- **A change is not a withdrawal.** When the original changes, the earlier content keeps the time in which it held and the new content is added. When a person says "Forget this", the original, its copies on the board and the memories made from them are all deleted.
+- **The outside original is the source.** A promoted memory names the original material itself in `made_from`, with its address and version, never Clotho's digest of it. The board appears only as `basis`. An answer can therefore lead back to the material itself.
+- **A change is not a deletion.** When the original changes, the earlier content keeps the time in which it held and the new content is added. When a person says "Forget this", the model deletes what they mean with plain tools, on the board and in memory.
 - **Watching runs in the background in two tiers.** A fast, low-cost background model, such as CoralBricks Value, does the everyday watching and sorting. Deep research runs as a delayed batch, such as a Flex tier.
 
 ### An agent's world is treated as real
 
-The agent's mood and everyday experience from real conversation carry into the living zone, and what happened there comes up in casual talk without being asked for. Work details and sensitive information do not cross.
+The agent's mood and everyday experience from real conversation carry into the life zone, and what happened there comes up in casual talk without being asked for. Work details and sensitive information do not cross.
 
-An event of the living zone is never raised during focused work, is never a reason to notify a person, and never touches a judgment about work, its quality or its deadline. It keeps its `fiction` mark, so it cannot be recalled as a fact about work.
+An event of the life zone is never raised during focused work, is never a reason to notify a person, and never touches a judgment about work, its quality or its deadline. It keeps its `fiction` mark, so it cannot be recalled as a fact about work.
 
 ### No more competing rooms
 
-`psyche advise`, a room whose members answer alone and then compare evidence, was built as the first room about real work. This record once made it a gate: the kernel would grow only if that room beat a single strong model at equal cost. That gate is gone. The planned retest on ten cases and any expansion of competing advisory rooms are stopped. The command stays as it is, and the effort goes into the domain zone and the living zone.
+`psyche advise`, a room whose members answer alone and then compare evidence, was built as the first room about real work. This record once made it a gate: the kernel would grow only if that room beat a single strong model at equal cost. That gate is gone. The planned retest on ten cases and any expansion of competing advisory rooms are stopped. The command stays as it is, and the effort goes into the domain zone and the life zone.
 
 ## One ledger, three views
 
-`psyche_seat` stays the only canonical ledger. Each engine gets its own schema that can be dropped and rebuilt from it: `psyche_atropos`, `psyche_lachesis` and `psyche_clotho`.
+`psyche_seat` stays the only canonical ledger. The [stores of originals](0013-twelve-modules-three-axes-four-layers.md#in-kept-used) stand beside it. Each engine gets its own schema that can be dropped and rebuilt from it: `psyche_atropos`, `psyche_lachesis` and `psyche_clotho`.
 
 - No SQL joins these three schemas. One `PROJECTIONS` list names them, so backup skips them and restore rebuilds them. A file-based seat keeps the same views in memory.
 - **Read freely, decide in your own domain.** Through the Core, an engine may read another's conclusions as hints when it judges. It writes only its own domain, and marks the hint as `basis`, never as `made_from`, so no cycle of derivation can form.
-- **An approved rule is its own record** with its text, scope and version. It does not vanish when the correction that prompted it is forgotten.
+- **An approved rule is its own record** with its text, scope and version. It does not vanish when the correction that prompted it is deleted.
 - **Mood and closeness are stored as changes** with the version of the decay rule, and computed when read. Clotho's initial setting, `life_setting`, is in the ledger too.
 - **An outward promise is delivered through `Ledger::dispatch`**, whose receipts survive a restore. An older backup cannot send it twice.
 
@@ -134,7 +136,7 @@ Ownership has four scopes:
 4. The initial persona is a starting point and is never locked against growth. A clear request applies at once. Only an ambiguous conflict between rules is asked about, once.
 5. As an agent and a person grow close, warmth comes first. Before moving to casual speech or a closer form of address, the agent checks lightly in conversation. Nothing in the system locks this: an easygoing agent may shift by itself, and the person can correct it in plain words.
 6. A spoken promise with a clear time is scheduled by itself and is easy to cancel. Lachesis never holds back a direct schedule or a promised report.
-7. "Forget this" gets no cascade engine for mood and closeness. The model has plain tools for memory, mood and closeness, and tidies up with judgment. [0001](0001-forget-originals-keep-later-understanding.md) still removes the original and its direct copies.
+7. "Forget this" gets no cascade engine. The model has plain tools for messages, memory, mood and closeness, and tidies up with judgment ([0001](0001-forget-originals-keep-later-understanding.md)).
 
 ## Alternatives
 
@@ -144,7 +146,7 @@ Ownership has four scopes:
 
 **Split Clotho into a village and a competing advisory room.** Each part would have a clear purpose. But the agent would be one person in the village and another at work, and a debate that starts only when asked notices nothing in between.
 
-**Name Clotho's digest as the source of a promoted memory.** It is at hand and short. Forgetting the original would then leave the memory standing.
+**Name Clotho's digest as the source of a promoted memory.** It is at hand and short. An answer could then show only a retelling, and nobody could check it against the material.
 
 **Sort alerts into urgent, periodic and silent.** The rule would be easy to test. The same news matters differently depending on the moment and the person, and a fixed class cannot learn that.
 
@@ -152,7 +154,7 @@ Ownership has four scopes:
 
 **Keep daily life in the field and real life apart.** Nothing could leak. The agent would then act as if a hard day had never happened, and its world would be scenery.
 
-**Give each engine its own database.** Isolation would be complete. Backup, restore and withdrawal would have to agree across three stores.
+**Give each engine its own database.** Isolation would be complete. Backup and restore would have to agree across three stores.
 
 **Let engines read only the originals.** They would be independent, but each would interpret the same words again and they could disagree.
 
@@ -172,10 +174,10 @@ Two parts of 0005 no longer hold: that affection, friendship, moods and tastes a
 | Lachesis and Atropos | Split. [`crates/behavior/`](../../crates/behavior/README.md) owns rules, persona, mood, closeness, address and promises, and [`crates/cognition/`](../../crates/cognition/README.md) keeps memory only. `Rules` and `Voice` are separate types, and an approved rule is a record of its own |
 | What a Core declares | Built. [Psyche Core](../../apps/psyche-core/README.md#what-a-core-declaration-does) starts the engines, behavior parts, check-ins and spaces that a product declares. What a room concludes is read with `psyche space` and does not yet reach the agent by itself |
 | One ledger, three views | Built. Real conversations fill the three schemas, and the file seat keeps the same views in memory. Records from earlier versions stay as they are and are read into the same rows |
-| Clotho | The [kernel](../../crates/world/README.md), the four protocols, the living zone and `psyche advise` run. Clotho keeps no persona. How people in the field speak, and how close they are, comes from Lachesis, and `cradle.json` only says how someone starts out. A talk in the living zone can change mood, closeness and, rarely, a taste |
+| Clotho | The [kernel](../../crates/world/README.md), the four protocols, the life zone and `psyche advise` run. Clotho keeps no persona. How people in the field speak, and how close they are, comes from Lachesis, and `cradle.json` only says how someone starts out. A talk in the life zone can change mood, closeness and, rarely, a taste |
 | Domain zone | Built for documents. A declared real space with the protocol `observe` [follows the folder of the conversation](../../apps/psyche-core/README.md#a-space-that-watches-your-documents), gathers what changed on a board and promotes exact words to Atropos with the document as their source. A cheap background model reads, and a delayed batch takes longer questions. Web pages and other sources are not connected |
 | Domain alerts | Built. News from a watched space waits in one queue, and Lachesis weighs when to tell it, with the rhythm and the feedback that the person gives in words |
 
 `0.0.1` includes a first connection of the domain zone, from watching to gathering, and one Lachesis persona and mood throughout the field. The [design map](../../.design-map/map.json) holds the mechanisms, tests and research, and its cards for this record are open to implementation.
 
-A later change must not let mood reach work, must not give Clotho a voice of its own, must not decide a Core's behavior parts from the kind of product, must not name Clotho's digest as the source of a memory, must not let one space's switch or withdrawal policy govern another, and must not make a projection the only copy of anything.
+A later change must not let mood reach work, must not give Clotho a voice of its own, must not decide a Core's behavior parts from the kind of product, must not name Clotho's digest as the source of a memory, must not let one space's switch or settings govern another, and must not make a projection the only copy of anything.

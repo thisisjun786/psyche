@@ -1,6 +1,6 @@
 # 0002. Approval covers one exact act, and preparation needs none
 
-**Accepted** · [Decision index](README.md)
+**Accepted** · Which acts need an approval is set by [0010](0010-protect-the-act-not-the-tool.md): destroying a whole system, and the outward acts a product names · [Decision index](README.md)
 
 ## The choice
 

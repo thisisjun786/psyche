@@ -1,6 +1,8 @@
 # 0011. Psyche runs on several servers through one hub and outbound workers
 
-**Accepted, partly built** · 2027-01-01 · [Decision index](README.md) · Partially supersedes [0006](0006-lina-is-built-on-psyche.md)
+**Accepted, partly built** · 2027-01-01 · [Decision index](README.md) · Partially supersedes [0006](0006-lina-is-built-on-psyche.md) · Amended by [0013](0013-twelve-modules-three-axes-four-layers.md)
+
+The hub and its workers are now the module Phoebe, messengers and mail are Tethys, Git sync and merging are part of the Core Slot, and RIYA is called Rhea.
 
 ## The choice
 
@@ -8,7 +10,7 @@ A developer starts Psyche on a laptop. A month later they add a build server and
 
 Psyche does. **Psyche is a multi-server agent system. It starts on one computer and grows when a worker server is attached.** Record 0006 gave the joining of computers to the product. Every product would then write the same registration, assignment and stop again, so its own question now gives the answer: another product needs them unchanged.
 
-**One hub decides, and workers carry out.** The hub keeps the durable journal, approvals, stops and [RIYA](../../model-gateway/README.md). A worker opens the connection to the hub, needs no inbound port, and returns its results as proposals. On a single computer, hub and worker are the same machine and nothing has to be configured.
+**One hub decides, and workers carry out.** The hub keeps the durable journal, approvals, stops and [Rhea](../../model-gateway/README.md). A worker opens the connection to the hub, needs no inbound port, and returns its results as proposals. On a single computer, hub and worker are the same machine and nothing has to be configured.
 
 **Only a machine that someone designates as a worker takes part.** Psyche does not sort machines into personal computers and servers. A laptop can be a worker, and a server that nobody designated is left alone.
 
@@ -17,22 +19,23 @@ Psyche does. **Psyche is a multi-server agent system. It starts on one computer 
 | Psyche | The product |
 | --- | --- |
 | Registering workers, their keys and the roster of them | Accounts, teams and sign-in |
-| Assigning a job to one worker, moving it and stopping it | Goals, always-on work and completion review |
-| Placement, load, isolated slots and moving code, files and state | Agent roles, personas and who gets which work |
+| Assigning a job to one worker, moving it and stopping it | What a goal means, always-on work and final acceptance |
+| Placement by the labels a job `needs` or by the one computer that `NewJob.node` names, load, isolated slots and moving code, files and state | Agent roles, personas and who gets which work |
 | Git sync, reading CI results and merging | What a project's work is for |
 | Model calls for workers | Which models and accounts may be used |
 | A clock that wakes work on time | What a routine means and when it should run |
-| A contract for outside messengers and mail, with proof of delivery | Which messengers exist, and what is said there |
+| A contract for outside messengers and mail, with proof of delivery, and reading messages in without sending (Tethys) | Which messengers exist, and what is said there |
+| Seeing and operating screens, and storing what was captured (Theia, Mnemosyne) | The signed app, the consent screen and whether capture is on |
 | Carrying an approval request to a person and the answer back | The screen where the person answers, and push |
 
-Daily life capture, the personal vault, web, glasses and phone apps, desktop helpers, mini tools, remote display and settings history also stay with the product. The [design map](../../.design-map/map.json) holds the mechanisms and their tests.
+The personal vault, web, glasses and phone apps, signed desktop helpers, mini tools, remote display and settings history also stay with the product. The library for capture moved to Psyche with [0013](0013-twelve-modules-three-axes-four-layers.md#in-kept-used). The [design map](../../.design-map/map.json) holds the mechanisms and their tests.
 
 ## What holds on every machine
 
 - **Psyche proposes, the core commits** ([0005](0005-psyche-proposes-core-commits.md)). A worker never commits a record or approves its own act.
 - **A job has one holder.** When a lease ends and the job moves, the hub refuses a late result from the earlier holder as the job's result. It is kept to compare, because an outside act may have happened ([0004](0004-check-before-retry.md)).
 - **Stop means ended.** A worker that cannot be reached is shown as stopping until its end is confirmed.
-- **Model access stays private.** Workers reach RIYA over a private network, such as a LAN or Tailscale, and never over the public internet. Each holds a short-lived token of its own. Provider keys and sign-ins stay on the hub, and the core still chooses the model and the account. A subscription serves only the workers of the person who owns it.
+- **Model access stays private.** Workers reach Rhea over a private network, such as a LAN or Tailscale, and never over the public internet. Each holds a short-lived token of its own. Provider keys and sign-ins stay on the hub, and the core still chooses the model and the account. A subscription serves only the workers of the person who owns it.
 - **Attaching a worker adds no prompt and no block** ([0010](0010-protect-the-act-not-the-tool.md)). The outbound network gate for a task is off until an owner turns it on.
 - **Every core gets the same parts.** What several products can use lives under `crates/`, which never depends on `apps/psyche-core/` ([0009](0009-agpl-dual-license-and-cla.md)).
 

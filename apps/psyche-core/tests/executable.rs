@@ -98,8 +98,8 @@ fn help_names_the_engines_and_explains_which_ones_are_selectable() {
         "Atropos",
         "Clotho",
         "Mnemosyne",
-        "Larnax",
-        "RIYA",
+        "Themis",
+        "Rhea",
         "Core Slot",
         "Outlet",
         "Plug",
@@ -107,7 +107,7 @@ fn help_names_the_engines_and_explains_which_ones_are_selectable() {
         assert!(help.contains(term), "missing {term}");
     }
     assert!(help.contains("Select from lachesis, atropos and clotho"));
-    for old in ["Pieria", "Moirai", "Cradle"] {
+    for old in ["Pieria", "Moirai", "Cradle", "Larnax"] {
         assert!(!help.contains(old), "{old}");
     }
     assert!(!help.contains("Disable all engines"));

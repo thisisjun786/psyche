@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "psyche-system"
-description = "Psyche, a system of agent engines: the core slot and all seven engines in one dependency"
+description = "Psyche, a system of agent engines: the core slot and every module in one dependency"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

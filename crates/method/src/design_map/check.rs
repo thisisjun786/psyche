@@ -650,19 +650,27 @@ impl Check<'_> {
         let Some(checks) = array(v).filter(|all| (2..=8).contains(&all.len())) else {
             return self.fail(format!("{label}: must have 2..8 entries"));
         };
+        let mut any_test = false;
         for check in checks {
             self.text(Some(check), bullet, label);
             let Some(text) = check.as_str() else { continue };
             let tested = text.ends_with("(test)");
-            if mechanism && !tested {
+            let filed = text.ends_with("(file)");
+            any_test |= tested;
+            if mechanism && !tested && !filed {
                 self.fail(format!(
-                    "{label}: mechanism checks must end with \"(test)\": {text}"
+                    "{label}: mechanism checks must end with \"(test)\" or \"(file)\": {text}"
                 ));
-            } else if pillar && !tested && !text.ends_with("(check)") {
+            } else if pillar && !tested && !filed && !text.ends_with("(check)") {
                 self.fail(format!(
-                    "{label}: pillar checks must end with \"(test)\" or \"(check)\": {text}"
+                    "{label}: pillar checks must end with \"(test)\", \"(check)\", or \"(file)\": {text}"
                 ));
             }
+        }
+        if mechanism && !any_test {
+            self.fail(format!(
+                "{label}: mechanism must include at least one \"(test)\" check"
+            ));
         }
     }
 

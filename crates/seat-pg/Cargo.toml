@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "psys-seat-pg"
-description = "PostgreSQL session storage and commit Outlets for Psyche agents"
+description = "PostgreSQL adapter for the canonical agent ledger, receipts and withdrawals"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

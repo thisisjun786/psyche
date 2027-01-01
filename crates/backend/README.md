@@ -7,7 +7,7 @@ uses them unchanged ([0011](../../docs/decisions/0011-one-hub-many-workers.md)).
 | Part | Psyche does | The product does |
 | --- | --- | --- |
 | [`clock`](src/clock.rs) | Wakes on time, once for each slot, with a receipt | Says what a schedule means and runs it |
-| [`channel`](src/channel.rs), [`delivery`](src/delivery.rs) | Takes messages in once, sends each once and keeps the proof | Chooses the messengers, the words, and who is told what |
+| [`channel`](src/channel.rs), [`delivery`](src/delivery.rs), part of **Tethys** | Takes messages in once, sends each once and keeps the proof | Chooses the messengers, the words, and who is told what |
 | [`approval`](src/approval.rs) | Carries one exact act to a person's screens and one answer back | Draws the card, signs people in and pushes |
 
 All three keep their records in a [`Store`](src/store.rs). `FileStore` is a folder

@@ -12,7 +12,7 @@ This directory holds the commands, the terminal, T3 and the presets.
 Icarus runs the session. The `--engines` option selects Lachesis (instructions),
 Atropos (memory) and Clotho (daily life). Type their names in lower case.
 They were called `Pieria`, `Moirai` and `Cradle` ([names](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names)). The older names still work in lower case, and records keep them. The [module map](../../docs/development/modules.md)
-also covers Mnemosyne (storage), Larnax (methods) and RIYA (the model gateway).
+also covers Mnemosyne (storage), Themis (methods) and Rhea (the model gateway).
 See the [licence](../../LICENSE).
 From the repository root, use the pinned Rust toolchain to install and
 start the command interface. Put Cargo's install directory on your `PATH`.
@@ -22,8 +22,8 @@ cargo install --locked --path crates/tools && cargo install --locked --path apps
 ```
 
 This also installs `psys`, a short name that starts the `psyche` beside it.
-After the first upload to crates.io, install both packages by their exact version
-instead, because Cargo never picks an alpha by itself:
+You can also install the published alpha from crates.io, by its exact
+version, because Cargo never picks an alpha by itself:
 `cargo install --locked psys@0.0.1-alpha.1 psys-tools@0.0.1-alpha.1`.
 
 To pack everything in one folder, with PostgreSQL and the notices, see
@@ -63,7 +63,7 @@ between them. `PSYCHE_GATEWAY` keeps to one, and `PSYCHE_MODEL` replaces the
 model. For a compatible external gateway, set `ICARUS_BASE_URL`,
 `ICARUS_API_KEY`, `PSYCHE_MODEL` and a [request format](#model-settings).
 Missing required settings cause exit 3. For the built-in gateway, see
-[RIYA](../../model-gateway/README.md). `psyche --version` works without
+[Rhea](../../model-gateway/README.md). `psyche --version` works without
 settings. `sessions`, `cache` and `fork` work offline.
 
 Run the library and integration tests from the repository root.
@@ -550,7 +550,7 @@ The core sends chat and delegated turns to the session model. Set
 account for memory, world activity, periodic checks and summaries. The
 default is `deepseek-flash-latest`, or the small model of the subscription that
 serves the conversation. With a [CoralBricks](#coralbricks) key, its Value tier
-comes first. An unavailable route never switches to the chat model. With RIYA, both profiles must support Chat Completions.
+comes first. An unavailable route never switches to the chat model. With Rhea, both profiles must support Chat Completions.
 To give one kind of work its own model or provider, see
 [Settings for each kind of call](#settings-for-each-kind-of-call).
 
@@ -2053,7 +2053,7 @@ cargo run --locked -p psys --example memory-eval -- --live
 Live mode makes two calls per arm and question to Experiential
 (`deepseek-flash-latest`, high reasoning, 2,048 output tokens per call).
 The [evaluation client](evaluation/experiential.rs) sends them through
-[RIYA](../../model-gateway/README.md) with the key in `EXPERIENTIAL_API_KEY`, or
+[Rhea](../../model-gateway/README.md) with the key in `EXPERIENTIAL_API_KEY`, or
 that of the matching Experiential provider in `~/.omp/agent/models.yml`. Either
 value may be a `RIYA_FILE:` or `RIYA_KEYCHAIN:` reference. It retries a temporary
 failure once. Keep credentials out of commands and reports.

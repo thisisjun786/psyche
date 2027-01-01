@@ -126,7 +126,7 @@ fn the_bytes_that_can_begin_a_match_cover_every_character() {
 fn whole(record: &Record<'_>, seq: u64, limit: usize) -> String {
     let (mut text, mut offset) = (String::new(), Some(0));
     while let Some(at) = offset {
-        let Ok(ActResult::Quoted { text: page, .. }) = record.read(seq, at, limit) else {
+        let Ok(ActResult::Quoted { text: page, .. }) = record.read(seq, at, Some(limit)) else {
             panic!("no page at {at}")
         };
         let (head, part) = page.split_once("]\n").unwrap();
@@ -210,7 +210,7 @@ fn gaps_split_a_result_exactly_and_a_withdrawal_leaves_none_of_its_words_in_any_
             all.sort_by_key(|part| part.start);
             let mut joined = String::new();
             for part in all {
-                let read = found.record().read(item.seq, part.start, part.len());
+                let read = found.record().read(item.seq, part.start, Some(part.len()));
                 let Ok(ActResult::Quoted { text: read, .. }) = read else {
                     panic!("{read:?}")
                 };
@@ -221,7 +221,10 @@ fn gaps_split_a_result_exactly_and_a_withdrawal_leaves_none_of_its_words_in_any_
             assert_eq!(whole(&found.record(), item.seq, limit), text);
 
             // A slice that the model has read goes as well.
-            let slice = found.record().read(line, from.pick(said.len()), 4).unwrap();
+            let slice = found
+                .record()
+                .read(line, from.pick(said.len()), Some(4))
+                .unwrap();
             let slice = ran(&mut s, "slice", LOOK_BACK, How::Done, slice).await;
             let source = s.line_source(&s.items().unwrap()[line as usize - 1], 0);
             s.record(Entry::Withdrawn {
@@ -242,7 +245,7 @@ fn gaps_split_a_result_exactly_and_a_withdrawal_leaves_none_of_its_words_in_any_
             assert!(matches!(slice, Entry::ToolResult { text, .. } if text == WITHDRAWN));
             let found = View::new(db.current(&key).unwrap(), &key);
             let record = found.record();
-            assert!(record.read(line, 0, PAGE).is_err());
+            assert!(record.read(line, 0, None).is_err());
             if after != WITHDRAWN {
                 assert_eq!(whole(&record, item.seq, limit), after);
             }

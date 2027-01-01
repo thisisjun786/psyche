@@ -209,10 +209,12 @@ impl Wire<'_> {
                 "toolCall":{"toolCallId":id,"title":title,"status":"pending","rawInput":serde_json::from_str::<Value>(arguments).ok()},
                 "options":[{"optionId":"allow","name":"Yes","kind":"allow_once"},{"optionId":"deny","name":"No","kind":"reject_once"}]}),
             ),
+            // Clients with one button for consent, such as T3 Code, fill in a
+            // choice named "allow". They cancel a form with a yes-or-no field.
             Mcp => (
                 "elicitation/create",
                 json!({"message":format!("Session {session}. {title}"),
-                "requestedSchema":{"type":"object","properties":{"allow":{"type":"boolean","title":"Confirm this action"}},"required":["allow"]}}),
+                "requestedSchema":{"type":"object","properties":{"decision":{"type":"string","title":"Decision","enum":["allow","deny"],"enumNames":["Allow once","Deny"]}},"required":["decision"]}}),
             ),
         };
         let mut params = params;
@@ -230,7 +232,7 @@ impl Wire<'_> {
                 result["outcome"]["outcome"] == "selected"
                     && result["outcome"]["optionId"] == "allow"
             }
-            Mcp => result["action"] == "accept" && result["content"]["allow"] == true,
+            Mcp => result["action"] == "accept" && result["content"]["decision"] == "allow",
         }
     }
 }

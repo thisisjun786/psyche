@@ -1040,8 +1040,8 @@ A long conversation is shortened to a summary, and large tool results are shown
 in part. The journal keeps every original. With `look_back` the model can search
 the parts that are no longer shown and read any of them exactly, page by page.
 It needs no approval, reads only the conversation it runs in, and never returns
-private notes or hidden reasoning. What it returns enters neither memory nor
-another search. If you withdraw a message, every result that repeated it is
+private notes or hidden reasoning. A page that the conversation still shows is
+not sent twice. What it returns enters neither memory nor another search. If you withdraw a message, every result that repeated it is
 emptied as a whole, and so are the words the model searched for.
 
 A conversation opened before this tool existed keeps the tools it has. A product
@@ -1256,7 +1256,10 @@ that can take hours. Psyche Core does not use it yet.
 ### Shorter tool output
 
 A session with `look_back` shows the model less of some results. The journal keeps
-every byte, and each gap names the place where `look_back` reads the rest. This
+every byte, and each gap names its place. The first one asks the model to answer
+from what is shown and to call `look_back` only for a detail that is missing. From
+one message of yours to the next, it reads up to three separate places of such a result.
+Searching and reading on from a page have no limit. Shortening
 happens once, before the result is recorded. What a request has already carried
 never changes, so the provider's cache still fits.
 

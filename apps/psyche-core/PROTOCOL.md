@@ -631,7 +631,9 @@ allow one ACP action and decline one MCP action.
 ```
 
 Use optionId deny to refuse in ACP. In MCP approval requires action
-accept and content `{"allow":true}`. Without elicitation Core refuses
+accept and content `{"decision":"allow"}`. The form offers `allow` and `deny`
+as choices, because T3 Code turns its Approve button into the choice named
+`allow` and cancels a form it cannot fill in. Without elicitation Core refuses
 the action. Unknown outcomes require a separate retry decision. A reply
 cannot replace arguments, grant future permission, invoke a shell or
 delegate further. Revocation and directory identity are checked again

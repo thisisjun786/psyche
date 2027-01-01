@@ -214,27 +214,45 @@ impl<'a> Display<'a> {
             let all = text.len();
             return Some(format!("[{all} bytes of output omitted.{}]", read(0)).into());
         };
+        // Naming the tool at every gap invites a model to read them all again,
+        // which costs more than the gaps save. The first one says it for all.
+        let mut told = false;
+        let mut left_out = |bytes: usize, what: &str, offset: usize| {
+            if !(gapped && self.look_back && from.is_empty()) {
+                return format!("[{bytes} {what}.{}]", read(offset));
+            }
+            if core::mem::replace(&mut told, true) {
+                return format!("[{bytes} {what}, from offset {offset}.]");
+            }
+            format!(
+                "[{bytes} {what}. The parts likely to matter are shown. Answer from them. Only if \
+                 a needed detail is missing, call {LOOK_BACK} once with a short query or with seq \
+                 {} and offset {offset}.]",
+                item.seq
+            )
+        };
         let (before, after) = (first.start, text.len() - last.end);
         let mut out = String::new();
         if before > 0 {
-            out = format!("[{before} earlier bytes of output omitted.{}]\n", read(0));
+            out = left_out(before, "earlier bytes of output omitted", 0);
+            out.push('\n');
         }
         for (index, part) in parts.iter().enumerate() {
             if index > 0 {
                 let from = parts[index - 1].end;
-                out.push_str(&format!(
-                    "\n[{} bytes of output omitted here.{}]\n",
+                out.push('\n');
+                out.push_str(&left_out(
                     part.start - from,
-                    read(from)
+                    "bytes of output omitted here",
+                    from,
                 ));
+                out.push('\n');
             }
             out.push_str(text.get(part.clone())?);
         }
         if after > 0 {
-            out.push_str(&format!(
-                "\n[{after} more bytes of output omitted.{}]",
-                read(last.end)
-            ));
+            out.push('\n');
+            out.push_str(&left_out(after, "more bytes of output omitted", last.end));
         }
         Some(Cow::Owned(out))
     }
@@ -488,9 +506,17 @@ mod tests {
             shown(false, None, &item),
             "ab\n[3 bytes of output omitted here.]\nfg\n[1 bytes of output omitted here.]\nij"
         );
-        assert!(shown(true, None, &item).starts_with(
-            "ab\n[3 bytes of output omitted here. Use look_back with seq 7 and offset 2 to read them.]\nfg"
-        ));
+        // Only the first gap says what the tool is for. The others give their place.
+        assert_eq!(
+            shown(true, None, &item),
+            "ab\n[3 bytes of output omitted here. The parts likely to matter are shown. Answer \
+             from them. Only if a needed detail is missing, call look_back once with a short \
+             query or with seq 7 and offset 2.]\nfg\n[1 bytes of output omitted here, from \
+             offset 7.]\nij"
+        );
+        let edges = shown(true, None, &with(&[1..3, 6..8], 1..8));
+        assert!(edges.starts_with("[3 earlier bytes of output omitted. The parts"));
+        assert!(edges.ends_with("\ndef\n[4 more bytes of output omitted, from offset 6.]"));
         // Gaps at the edges join what the view leaves out.
         assert_eq!(
             shown(false, None, &with(&[1..3, 6..8], 1..8)),

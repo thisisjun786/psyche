@@ -5,6 +5,10 @@
 //! The journal still holds every original, so this tool searches them and
 //! pages through one exactly. It reads this session alone. A result names the
 //! lines it repeats, and a withdrawal of any of them removes it as a whole.
+//!
+//! Every request carries each page again. A page that is still shown is not
+//! repeated, and a result that was shortened a moment ago is not read back gap
+//! by gap. A search and reading on from a page stay open without a limit.
 pub mod delete;
 
 use crate::evidence;
@@ -39,6 +43,8 @@ const MATCHES: usize = 10;
 const PER_ITEM: usize = 3;
 const AROUND: usize = 200;
 const QUERY: usize = 500;
+/// How many separate places of one shortened result a turn may read.
+const PLACES: usize = 3;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -62,7 +68,7 @@ pub fn tool() -> Tool {
         about: "Find and read the exact text of earlier parts of this conversation that a summary \
             replaced, and of tool results that were shortened. Give a query to search, or the seq \
             of a match to read that message or result, which attaches its files again. Text that \
-            is still shown needs no call."
+            is still shown, also by an earlier call, needs no call."
             .into(),
         schema: Json(
             json!({"type":"object","additionalProperties":false,"properties":{
@@ -149,11 +155,9 @@ fn answer(entries: Entries, key: &SessionKey, asked: Arguments) -> Result<ActRes
             Ok(view.record().search(query, offset))
         }
         (None | Some(""), Some(seq)) => {
-            let limit = asked
-                .limit
-                .map_or(PAGE, |n| usize::try_from(n).unwrap_or(MOST));
+            let limit = asked.limit.map(|n| usize::try_from(n).unwrap_or(MOST));
             let view = View::new(entries, key);
-            view.record().read(seq, offset, limit.clamp(1, MOST))
+            view.record().read(seq, offset, limit)
         }
         _ => Err("Give either a query to search or the seq of one item to read.".into()),
     }
@@ -179,7 +183,21 @@ struct Original<'a> {
     text: Cow<'a, str>,
     /// Whether the next request no longer shows all of it.
     hidden: bool,
+    /// What the next request leaves out of a result that no summary replaced.
+    gaps: &'a [Range<usize>],
+    /// The part that the next request shows, apart from the gaps.
+    view: Range<usize>,
     files: &'a [FileRef],
+}
+
+/// A page that an earlier call returned.
+struct Page {
+    seq: u64,
+    range: Range<usize>,
+    /// Whether the next request still shows it.
+    shown: bool,
+    /// Whether the person has said nothing since.
+    recent: bool,
 }
 
 impl<'a> View<'a> {
@@ -214,20 +232,22 @@ impl<'a> View<'a> {
             let Some((tool, text, files)) = content(item, &mut calls) else {
                 continue;
             };
-            let whole = match &item.event {
-                Entry::ToolResult {
-                    text, view, gaps, ..
+            let (gaps, view) = match &item.event {
+                Entry::ToolResult { view, gaps, .. } | Entry::LateTool { view, gaps, .. }
+                    if at > self.cut =>
+                {
+                    let view = self.views.get(&item.seq).unwrap_or(view);
+                    (gaps.as_slice(), view.start..view.end.min(text.len()))
                 }
-                | Entry::LateTool {
-                    text, view, gaps, ..
-                } => kept(self.views.get(&item.seq).unwrap_or(view), gaps) >= text.len(),
-                _ => true,
+                _ => (&[][..], 0..text.len()),
             };
             all.push(Original {
                 item,
                 tool,
                 text,
-                hidden: at <= self.cut || !whole,
+                hidden: at <= self.cut || !self.whole(item),
+                gaps,
+                view,
                 files,
             });
         }
@@ -248,14 +268,69 @@ impl<'a> View<'a> {
         Record {
             view: self,
             all,
+            pages: self.pages(),
             attached,
         }
     }
+
+    /// Whether the view of a result leaves nothing out.
+    fn whole(&self, item: &Item) -> bool {
+        match &item.event {
+            Entry::ToolResult {
+                text, view, gaps, ..
+            }
+            | Entry::LateTool {
+                text, view, gaps, ..
+            } => kept(self.views.get(&item.seq).unwrap_or(view), gaps) >= text.len(),
+            _ => true,
+        }
+    }
+
+    /// The pages that this tool has returned. A withdrawn one is gone.
+    fn pages(&self) -> Vec<Page> {
+        let mut reads = HashSet::new();
+        let mut pages: Vec<Page> = Vec::new();
+        for (at, item) in self.trace.originals() {
+            match &item.event {
+                Entry::Words(_) => pages.iter_mut().for_each(|page| page.recent = false),
+                Entry::Answer { answer, .. } => {
+                    reads.extend(answer.blocks.iter().filter_map(|block| match block {
+                        Block::Call { id, tool, args, .. } if tool == LOOK_BACK => {
+                            let asked = serde_json::from_str::<Arguments>(&args.0).ok()?;
+                            asked.seq.map(|_| id.as_str())
+                        }
+                        _ => None,
+                    }));
+                }
+                Entry::ToolResult { id, text, .. } if reads.remove(id.as_str()) => {
+                    let shown = at > self.cut && self.whole(item);
+                    pages.extend(head(text).map(|(seq, range)| Page {
+                        seq,
+                        range,
+                        shown,
+                        recent: true,
+                    }));
+                }
+                _ => {}
+            }
+        }
+        pages
+    }
+}
+
+/// Which item and which of its bytes a page holds, by its first line.
+fn head(page: &str) -> Option<(u64, Range<usize>)> {
+    let line = page.lines().next()?.strip_prefix("[seq ")?;
+    let (seq, rest) = line.split_once(" | ")?;
+    let (range, _) = rest.split_once("| bytes ")?.1.split_once(" of ")?;
+    let (start, end) = range.split_once('-')?;
+    Some((seq.parse().ok()?, start.parse().ok()?..end.parse().ok()?))
 }
 
 struct Record<'a> {
     view: &'a View<'a>,
     all: Vec<Original<'a>>,
+    pages: Vec<Page>,
     /// Hashes of the files that no summary took out of the request.
     attached: HashSet<&'a str>,
 }
@@ -266,7 +341,37 @@ impl Record<'_> {
         sources(self.view.key, item.item, &self.view.origins)
     }
 
-    fn read(&self, seq: u64, offset: usize, limit: usize) -> Result<ActResult, String> {
+    /// Why this page is not returned, if it is not.
+    fn refusal(&self, item: &Original<'_>, range: &Range<usize>) -> Option<String> {
+        let seq = item.item.seq;
+        let pages = || self.pages.iter().filter(|page| page.seq == seq);
+        let repeats = |page: &Page| {
+            page.shown && page.range.start <= range.start && range.end <= page.range.end
+        };
+        // The first page is also how a file comes back.
+        let files = range.start == 0 && !item.files.is_empty();
+        if !files && pages().any(repeats) {
+            return Some(format!(
+                "Bytes {}-{} of item {seq} are already shown by an earlier {LOOK_BACK} result. \
+                 Answer from it, or search with a query for what is missing.",
+                range.start, range.end
+            ));
+        }
+        let goes_on = |range: &Range<usize>| pages().any(|page| page.range.end == range.start);
+        let places = pages().filter(|page| page.recent && !goes_on(&page.range));
+        if !item.gaps.is_empty() && !goes_on(range) && places.count() >= PLACES {
+            return Some(format!(
+                "{PLACES} places of item {seq} were read since the last message, and its shortened \
+                 result is still shown. Answer from these. If a detail is still missing, search \
+                 with a query for it, or read on from the end of a page."
+            ));
+        }
+        None
+    }
+
+    /// Without a `limit`, a page that starts in a gap ends with it, because what
+    /// follows is still shown.
+    fn read(&self, seq: u64, offset: usize, limit: Option<usize>) -> Result<ActResult, String> {
         // Say the same of private, withdrawn and missing items.
         let Some(item) = self.all.iter().find(|item| item.item.seq == seq) else {
             return Err(format!(
@@ -277,7 +382,16 @@ impl Record<'_> {
         if offset > size || (offset == size && size > 0) {
             return Err(format!("Item {seq} ends at byte {size}."));
         }
-        let range = page(&item.text, offset, limit);
+        let mut range = page(&item.text, offset, limit.unwrap_or(PAGE).clamp(1, MOST));
+        let gap = item.gaps.iter().find(|gap| gap.contains(&range.start));
+        let gap = gap
+            .filter(|gap| limit.is_none() && gap.end <= range.end && item.view.contains(&gap.end));
+        if let Some(gap) = gap {
+            range.end = gap.end;
+        }
+        if let Some(refusal) = self.refusal(item, &range) {
+            return Ok(ActResult::Completed(refusal));
+        }
         let mut head = format!(
             "[seq {seq} | {} | bytes {}-{} of {size} | remaining: {}",
             item.label(),
@@ -285,7 +399,9 @@ impl Record<'_> {
             range.end,
             size - range.end
         );
-        if range.end < size {
+        if gap.is_some() {
+            head.push_str(" | what follows is still shown");
+        } else if range.end < size {
             head.push_str(&format!(" | next_offset: {}", range.end));
         }
         let mut text = format!("{head}]\n{}", &item.text[range]);

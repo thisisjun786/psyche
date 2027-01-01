@@ -615,3 +615,61 @@ fn background_work_prefers_value_and_keeps_the_usual_model_as_its_spare() {
         );
     }
 }
+
+/// Calls on this subscription, as the gateway setting alone chooses it.
+fn subscribed(gateway: &str, table: Option<Value>, services: &[Service]) -> Result<Calls, String> {
+    let lookup = |name: &str| {
+        Ok(match name {
+            SETTING => table.as_ref().map(Value::to_string),
+            "PSYCHE_GATEWAY" => Some(format!("{gateway}-subscription")),
+            "HOME" => Some("/nowhere".into()),
+            _ => None,
+        })
+    };
+    Calls::read_with(lookup, services)
+}
+
+#[test]
+fn clients_without_a_switch_for_thinking_extract_at_low_and_refuse_an_explicit_off() {
+    for client in ["antigravity", "grok"] {
+        let plan = |table| plan_on(&subscribed(client, table, &[])?, Format::Messages, false);
+        let usual = plan(None).unwrap();
+        // None of them is a setting that the client refuses before it starts.
+        for route in usual.routes() {
+            let (profile, endpoint) = (&route.profile, &route.endpoint);
+            let (effort, thinking) = (&profile.effort, profile.thinking.as_ref());
+            assert!(usual.takes(endpoint, &profile.model, effort, thinking));
+        }
+        let extract = &usual.route(CallKind::Extract).profile;
+        assert_eq!((&*extract.effort, &extract.thinking), ("low", &None));
+        for (chosen, effort) in [("default", ""), ("high", "high")] {
+            let plan = plan(Some(json!({"extract":{"thinking":chosen}}))).unwrap();
+            assert_eq!(plan.route(CallKind::Extract).profile.effort, effort);
+        }
+        for chosen in [json!("off"), json!({"budget_tokens":2048})] {
+            let error = plan(Some(json!({"extract":{"thinking":chosen}})));
+            let error = error.err().unwrap();
+            assert!(
+                error.contains("extract") && error.contains("low or default"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_setting_for_coralbricks_never_stops_a_session_whose_spare_cannot_take_it() {
+    use crate::cloud::tests::bricks;
+    for table in [
+        json!({"extract":{"thinking":"off"}}),
+        json!({"background":{"thinking":"off"}}),
+    ] {
+        let calls = subscribed("antigravity", Some(table), &[bricks()]).unwrap();
+        let plan = plan_on(&calls, Format::Messages, false).unwrap();
+        let route = plan.route(CallKind::Extract);
+        assert_eq!(route.profile.effort, "none");
+        let spare = route.spare.as_ref().unwrap();
+        assert_eq!(spare.profile.model, "gemini-4-hydrogen");
+        assert_eq!(spare.profile.effort, "low");
+    }
+}

@@ -10,6 +10,7 @@ use serde_json::json;
 use std::time::Duration;
 
 const URL: &str = "https://api.elevenlabs.io";
+const PLACE: &str = "PSYCHE_ELEVENLABS_URL";
 const KEYS: [&str; 2] = ["PSYCHE_KEY_ELEVENLABS", "ELEVENLABS_API_KEY"];
 
 /// The most characters that a model takes at once.
@@ -42,7 +43,7 @@ impl ElevenSpeak {
     /// # Errors
     /// Fails if there is a key that cannot be used.
     pub fn open(lookup: impl Fn(&str) -> Option<String>) -> Result<Option<Self>, PortError> {
-        let settings = found(&KEYS, lookup, URL, Self::MODEL);
+        let settings = found(&KEYS, PLACE, lookup, URL, Self::MODEL);
         settings.as_ref().map(Self::new).transpose()
     }
 

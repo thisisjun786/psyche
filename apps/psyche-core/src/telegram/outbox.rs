@@ -2,6 +2,7 @@
 //! Everything sent to one chat, in order. Telegram's limits and a lost
 //! connection only delay this task, never the conversation behind it.
 use super::{
+    Gateway,
     api::{Backoff, Bot, Error},
     channel::Channel,
     route::Scope,
@@ -12,7 +13,11 @@ use psys_backend::{
     delivery::Sent,
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{sync::mpsc::UnboundedReceiver, time::Instant};
 
 /// Telegram allows about one message per second in a chat.
@@ -25,6 +30,8 @@ const QUESTION: usize = text::LIMIT - 96;
 pub enum Out {
     /// Markdown from the model or the gateway.
     Say(String),
+    /// An answer to say aloud. What speech cannot carry comes as text.
+    Speak(String),
     /// Exactly this text, without a sound.
     Note(String),
     /// Replace the text of the one progress message, or remove it.
@@ -47,7 +54,11 @@ pub struct Question {
     pub deny: &'static str,
 }
 
+/// More than this takes minutes to hear, and longer to find something in.
+const SPOKEN: usize = 3000;
+
 struct Outbox {
+    gateway: Arc<Gateway>,
     bot: Arc<Bot>,
     scope: Scope,
     /// The message with the buttons of each open question.
@@ -64,9 +75,10 @@ fn with(mut place: Value, more: Value) -> Value {
     place
 }
 
-pub async fn run(bot: Arc<Bot>, scope: Scope, mut queue: UnboundedReceiver<Out>) {
+pub async fn run(gateway: Arc<Gateway>, scope: Scope, mut queue: UnboundedReceiver<Out>) {
     let mut outbox = Outbox {
-        bot,
+        bot: gateway.bot.clone(),
+        gateway,
         scope,
         questions: HashMap::new(),
         bubble: None,
@@ -75,13 +87,22 @@ pub async fn run(bot: Arc<Bot>, scope: Scope, mut queue: UnboundedReceiver<Out>)
     };
     let mut typing = false;
     let mut next_typing = Instant::now();
+    // What came while an answer was being said.
+    let mut early = VecDeque::new();
     loop {
+        let next = async {
+            match early.pop_front() {
+                Some(out) => Some(out),
+                None => queue.recv().await,
+            }
+        };
         tokio::select! {
-            out = queue.recv() => match out {
+            out = next => match out {
                 Some(Out::Typing(on)) => {
                     typing = on;
                     next_typing = Instant::now();
                 }
+                Some(Out::Speak(answer)) => outbox.speak(answer, &mut queue, &mut early).await,
                 Some(out) => outbox.send(out).await,
                 None => return,
             },
@@ -106,7 +127,7 @@ impl Outbox {
 
     async fn send(&mut self, out: Out) {
         match out {
-            Out::Say(markdown) => {
+            Out::Say(markdown) | Out::Speak(markdown) => {
                 for part in text::chunks(&markdown, text::LIMIT) {
                     self.post(&part, json!({})).await;
                 }
@@ -137,6 +158,61 @@ impl Outbox {
                 }
             }
             Out::Typing(_) => {}
+        }
+    }
+
+    /// Say an answer aloud. It comes as text if that fails, or if the gateway stops
+    /// meanwhile, so no answer is lost.
+    async fn speak(
+        &mut self,
+        answer: String,
+        queue: &mut UnboundedReceiver<Out>,
+        early: &mut VecDeque<Out>,
+    ) {
+        let (words, whole) = text::spoken(&answer);
+        if !self.gateway.voice.speaks() || words.is_empty() || words.chars().count() > SPOKEN {
+            return self.send(Out::Say(answer)).await;
+        }
+        if !whole {
+            self.send(Out::Say(answer.clone())).await;
+        }
+        let gateway = self.gateway.clone();
+        let place = self.scope.place();
+        let said = async {
+            let clip = match gateway.voice.say(&words).await {
+                Some(Ok(clip)) => clip,
+                Some(Err(cause)) => return Err(cause.to_string()),
+                None => return Err("There is no speech service".into()),
+            };
+            loop {
+                match gateway.bot.speak(&place, &clip.bytes).await {
+                    Err(Error::Wait(time)) => tokio::time::sleep(time).await,
+                    // It may have arrived. An answer that comes twice is better
+                    // than a lost one.
+                    done => return done.map_err(|error| error.to_string()),
+                }
+            }
+        };
+        let mut said = std::pin::pin!(said);
+        let done = loop {
+            tokio::select! {
+                done = &mut said => break done,
+                out = queue.recv() => match out {
+                    Some(out) => early.push_back(out),
+                    None => break Err("the gateway is stopping".into()),
+                },
+            }
+        };
+        if let Err(cause) = done {
+            self.bot
+                .log(&format!("an answer was not said aloud: {cause}"));
+            if whole {
+                self.send(Out::Say(answer)).await;
+            }
+            self.send(Out::Note(format!(
+                "This answer could not be said aloud: {cause}."
+            )))
+            .await;
         }
     }
 

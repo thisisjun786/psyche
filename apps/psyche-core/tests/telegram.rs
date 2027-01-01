@@ -8,6 +8,8 @@ mod support;
 mod files;
 #[path = "telegram/promises.rs"]
 mod promises;
+#[path = "telegram/voice.rs"]
+mod voice;
 
 use serde_json::{Value, json};
 use std::{

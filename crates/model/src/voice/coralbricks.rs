@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 const URL: &str = "https://inference.coralbricks.ai/v1";
+const PLACE: &str = "PSYCHE_CORALBRICKS_VOICE_URL";
 /// Only the key that is paid by use. The key of a subscription stays out.
 const KEYS: [&str; 1] = ["PSYCHE_KEY_CORALBRICKS_PAYG"];
 /// The limit of the OpenAI endpoint that this one follows. CoralBricks
@@ -39,7 +40,7 @@ impl CoralSpeak {
     /// # Errors
     /// Fails if there is a key that cannot be used.
     pub fn open(lookup: impl Fn(&str) -> Option<String>) -> Result<Option<Self>, PortError> {
-        let settings = found(&KEYS, lookup, URL, Self::MODEL);
+        let settings = found(&KEYS, PLACE, lookup, URL, Self::MODEL);
         settings.as_ref().map(Self::new).transpose()
     }
 
@@ -114,7 +115,7 @@ impl CoralListen {
         model: &str,
         lookup: impl Fn(&str) -> Option<String>,
     ) -> Result<Option<Self>, PortError> {
-        let settings = found(&KEYS, lookup, URL, model);
+        let settings = found(&KEYS, PLACE, lookup, URL, model);
         settings.as_ref().map(Self::new).transpose()
     }
 

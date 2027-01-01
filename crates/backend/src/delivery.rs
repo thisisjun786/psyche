@@ -20,13 +20,12 @@
 //!   After a crash the same notice comes again, and the unique key drops it.
 use crate::{
     Error, again,
-    channel::Outbound,
+    channel::{Outbound, sha256},
     named,
     store::{Change, Store, list, read},
 };
 use psys_types::At;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 const ITEMS: &str = "delivery/item/";
 const OPEN: &str = "delivery/open/";
@@ -62,6 +61,9 @@ pub enum Found {
     Delivered(Receipt),
     /// It certainly did not arrive, and no longer can.
     Absent,
+    /// Something else stands there under this ID. The delivery ends, and nothing
+    /// is sent over it.
+    Altered,
     /// The provider cannot tell, or did not answer.
     Unknown,
 }
@@ -80,14 +82,31 @@ pub enum State {
     Unknown {
         reason: String,
     },
+    /// Withdrawn before it was sent, or before it was sent again.
+    Cancelled,
+    /// The messenger or the product holds other content than was recorded.
+    Altered {
+        reason: String,
+    },
 }
 
 impl State {
+    /// How a delivery that is over ended, with the word for its notice.
+    fn end(&self) -> Option<(&'static str, Result<Receipt, String>)> {
+        match self {
+            Self::Confirmed(receipt) => Some(("confirmed", Ok(receipt.clone()))),
+            Self::Failed {
+                reason,
+                retry_ms: None,
+            } => Some(("failed", Err(reason.clone()))),
+            Self::Cancelled => Some(("cancelled", Err("cancelled".into()))),
+            Self::Altered { reason } => Some(("altered", Err(reason.clone()))),
+            Self::Pending | Self::InFlight | Self::Failed { .. } | Self::Unknown { .. } => None,
+        }
+    }
+
     fn open(&self) -> bool {
-        !matches!(
-            self,
-            Self::Confirmed(_) | Self::Failed { retry_ms: None, .. }
-        )
+        self.end().is_none()
     }
 }
 
@@ -125,7 +144,7 @@ pub struct Notice {
 
 fn digest(message: &Outbound) -> Result<String, Error> {
     let text = serde_json::to_vec(message).map_err(|_| Error::Invalid("unreadable message"))?;
-    Ok(base16ct::lower::encode_string(&Sha256::digest(text)))
+    Ok(sha256(&text))
 }
 
 #[derive(Clone, Copy)]
@@ -143,9 +162,11 @@ impl<'a> Deliveries<'a> {
     /// returns the delivery that exists.
     ///
     /// # Errors
-    /// Refuses an ID that already names another message.
+    /// Refuses an ID that already names another message, and a message that
+    /// contradicts itself.
     pub async fn enqueue(&self, id: &str, message: &Outbound, now: At) -> Result<Delivery, Error> {
         named(id)?;
+        message.check()?;
         let digest = digest(message)?;
         let once = async || {
             if let Some(old) = self.get(id).await? {
@@ -215,23 +236,14 @@ impl<'a> Deliveries<'a> {
             }
             delivery.state = state;
             delivery.changed_ms = now.0;
-            let end = match &delivery.state {
-                State::Confirmed(receipt) => Some(Ok(receipt.clone())),
-                State::Failed {
-                    reason,
-                    retry_ms: None,
-                } => Some(Err(reason.clone())),
-                _ => None,
-            };
             let mut changes = Vec::new();
-            if let Some(end) = end {
+            if let Some((ended, end)) = delivery.state.end() {
                 delivery.message = None;
                 if was_open {
                     changes.push(Change::remove(format!("{OPEN}{id}"), 1));
                 }
                 let notice = format!("{NOTICES}{id}");
                 let old = self.store.get(&notice).await?.map_or(0, |row| row.version);
-                let ended = if end.is_ok() { "confirmed" } else { "failed" };
                 let told = Notice {
                     key: format!("{id}#{ended}"),
                     delivery: id.to_owned(),
@@ -265,7 +277,10 @@ impl<'a> Deliveries<'a> {
             } => Err(Error::NotYet(*at)),
             State::InFlight => Err(Error::InFlight),
             State::Unknown { .. } => Err(Error::CheckFirst),
-            State::Confirmed(_) | State::Failed { .. } => Err(Error::Finished),
+            State::Confirmed(_)
+            | State::Failed { .. }
+            | State::Cancelled
+            | State::Altered { .. } => Err(Error::Finished),
         });
         let delivery = delivery.await?;
         let message = delivery
@@ -280,8 +295,9 @@ impl<'a> Deliveries<'a> {
     /// Record what came of an attempt.
     ///
     /// Proof of arrival counts from any attempt, however late, because it says
-    /// that the message is there. The first receipt stays. Any other result
-    /// counts only for the attempt that is under way.
+    /// that the message is there. The first receipt stays, and a receipt says
+    /// nothing against [`State::Altered`]. Any other result counts only for the
+    /// attempt that is under way.
     ///
     /// # Errors
     /// Fails if there is no such delivery or the store does.
@@ -298,7 +314,11 @@ impl<'a> Deliveries<'a> {
             }
             let current = delivery.state == State::InFlight && delivery.attempts == attempt;
             Ok(match &sent {
-                Sent::Delivered(_) if matches!(delivery.state, State::Confirmed(_)) => None,
+                Sent::Delivered(_)
+                    if matches!(delivery.state, State::Confirmed(_) | State::Altered { .. }) =>
+                {
+                    None
+                }
                 Sent::Delivered(receipt) => Some(State::Confirmed(receipt.clone())),
                 _ if !current => None,
                 Sent::Refused {
@@ -332,16 +352,62 @@ impl<'a> Deliveries<'a> {
                 self.settle(id, attempt, Sent::Delivered(receipt), now)
                     .await
             }
-            Found::Absent => {
+            Found::Absent | Found::Altered => {
+                let next = if found == Found::Absent {
+                    State::Pending
+                } else {
+                    let reason = "the messenger holds other content under this ID".into();
+                    State::Altered { reason }
+                };
                 self.change(id, now, |delivery| {
                     let same = delivery.attempts == attempt;
                     let unknown = matches!(delivery.state, State::Unknown { .. });
-                    Ok((same && unknown).then_some(State::Pending))
+                    Ok((same && unknown).then(|| next.clone()))
                 })
                 .await
             }
             Found::Unknown => self.get(id).await?.ok_or(Error::NoSuch),
         }
+    }
+
+    /// Take back a delivery that is not on its way. Its words leave the ledger
+    /// and it never goes out. The ID stays taken. Cancelling again is harmless.
+    ///
+    /// If an earlier attempt may have arrived and a receipt for it comes after
+    /// all, the delivery becomes [`State::Confirmed`].
+    ///
+    /// # Errors
+    /// [`Error::InFlight`] or [`Error::CheckFirst`] if the message may already be
+    /// there, and [`Error::Finished`] after another end.
+    pub async fn cancel(&self, id: &str, now: At) -> Result<Delivery, Error> {
+        self.end_unsent(id, now, &State::Cancelled).await
+    }
+
+    /// The words behind a payload are not the ones that were recorded. The
+    /// delivery ends unsent.
+    ///
+    /// # Errors
+    /// As for [`Self::cancel`].
+    pub async fn altered(&self, id: &str, now: At) -> Result<Delivery, Error> {
+        let reason = "the payload is not the one that was recorded".into();
+        self.end_unsent(id, now, &State::Altered { reason }).await
+    }
+
+    async fn end_unsent(&self, id: &str, now: At, end: &State) -> Result<Delivery, Error> {
+        self.change(id, now, |delivery| match &delivery.state {
+            state if state == end => Ok(None),
+            State::Pending
+            | State::Failed {
+                retry_ms: Some(_), ..
+            } => Ok(Some(end.clone())),
+            State::InFlight => Err(Error::InFlight),
+            State::Unknown { .. } => Err(Error::CheckFirst),
+            State::Confirmed(_)
+            | State::Failed { .. }
+            | State::Cancelled
+            | State::Altered { .. } => Err(Error::Finished),
+        })
+        .await
     }
 
     /// A person or an explicit product rule accepts that an unknown message may

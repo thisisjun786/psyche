@@ -28,6 +28,8 @@ const HOUR: u64 = 60 * 60 * 1000;
 const REVISION: u8 = 1;
 /// The shortest subscription window, for a limit without a reset time.
 const WINDOW: u64 = 5 * HOUR;
+/// No window is longer than a month, so a later reset was misread.
+const LONGEST: u64 = 35 * 24 * HOUR;
 /// Sign-ins this close in room count as equal.
 const SIMILAR: f64 = 0.10;
 /// Room that a weekly reset is about to renew is spent first.
@@ -47,7 +49,42 @@ pub(in crate::live) struct Window {
     pub weekly: bool,
 }
 
+/// A reported reset time in milliseconds, whichever unit it arrived in. A past
+/// one stays, since it says that the window is over. `None` if no unit makes
+/// sense of it: believing it would close the account for good.
+fn believable(at: u64, now: u64) -> Option<u64> {
+    let latest = now.saturating_add(LONGEST);
+    [at, at / 1000, at.saturating_mul(1000)]
+        .into_iter()
+        .find(|at| (now + 1..=latest).contains(at))
+        .or((at <= now).then_some(at))
+}
+
+impl Window {
+    /// `None` if the used share is no number, because that says nothing.
+    fn checked(mut self) -> Option<Self> {
+        self.used.is_finite().then(|| {
+            self.used = self.used.clamp(0.0, 1.0);
+            self
+        })
+    }
+}
+
+/// Windows from a file. One that cannot be read must not cost the others or the
+/// limits beside it. Earlier versions wrote a share that is no number as null.
+fn readable<'de, D: serde::Deserializer<'de>>(
+    file: D,
+) -> Result<BTreeMap<String, Window>, D::Error> {
+    let windows = BTreeMap::<String, serde_json::Value>::deserialize(file)?;
+    let read = |window| serde_json::from_value::<Window>(window).ok()?.checked();
+    Ok(windows
+        .into_iter()
+        .filter_map(|(name, window)| Some((name, read(window)?)))
+        .collect())
+}
+
 /// What a connection learned about a sign-in, before or after a request.
+#[cfg_attr(test, derive(Clone, Debug))]
 pub(in crate::live) enum Report {
     /// The room left in one window.
     Headroom {
@@ -89,6 +126,7 @@ impl From<ModelError> for Halt {
 struct Known {
     /// Reset times by model family. An empty family covers every model.
     limits: BTreeMap<String, u64>,
+    #[serde(deserialize_with = "readable")]
     windows: BTreeMap<String, Window>,
     /// The windows past whose end the account pays. The [`Cutoff`] closes
     /// these when somebody asks, so a new setting counts at once.
@@ -157,6 +195,25 @@ impl Known {
         self.revision = REVISION;
     }
 
+    /// Replace times that nobody should have believed, from an earlier version
+    /// or a clock that ran ahead. The shortest window since the file was written
+    /// stands in for them, so that a closed account does not open at once.
+    /// Counting from now instead would move that time with every look.
+    fn heal(&mut self, now: u64, written: Option<u64>) {
+        if self.read_at > now.saturating_add(FRESH) {
+            self.read_at = 0;
+        }
+        let written = written.filter(|at| *at <= now.saturating_add(FRESH));
+        let instead = written.unwrap_or(self.read_at) + WINDOW;
+        let resets = self
+            .windows
+            .values_mut()
+            .filter_map(|w| w.reset_at.as_mut());
+        for at in self.limits.values_mut().chain(resets) {
+            *at = believable(*at, now).unwrap_or(instead);
+        }
+    }
+
     /// The windows that a request to this model draws from and still count.
     fn windows(&self, model: &str, now: u64) -> impl Iterator<Item = &Window> {
         self.windows.values().filter(move |window| {
@@ -213,6 +270,13 @@ fn load(file: &Path) -> Option<Known> {
     let mut known: Known = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
     known.upgrade();
     Some(known)
+}
+
+/// When the file last changed, in milliseconds since 1970.
+fn written(file: &Path) -> Option<u64> {
+    let changed = std::fs::metadata(file).ok()?.modified().ok()?;
+    let since = changed.duration_since(std::time::UNIX_EPOCH).ok()?;
+    u64::try_from(since.as_millis()).ok()
 }
 
 fn save(file: &Path, known: &Known) -> std::io::Result<()> {
@@ -301,6 +365,7 @@ impl Slot {
             }
             *known = read;
         }
+        known.heal(clock::now(), self.file.as_deref().and_then(written));
         known
     }
 
@@ -373,7 +438,8 @@ impl Slot {
         let now = clock::now();
         let current = |known: &Known| owner.is_none() || known.owner.as_deref() == owner;
         let limit = |family: Option<String>, reset_at: Option<u64>| {
-            let until = reset_at.filter(|at| *at > now).unwrap_or(now + WINDOW);
+            let until = reset_at.and_then(|at| believable(at, now));
+            let until = until.filter(|at| *at > now).unwrap_or(now + WINDOW);
             self.change(|known| {
                 if !current(known) {
                     return;
@@ -390,6 +456,10 @@ impl Slot {
                 window,
                 payable,
             } => {
+                let Some(mut window) = window.checked() else {
+                    return;
+                };
+                window.reset_at = window.reset_at.and_then(|at| believable(at, now));
                 let timed = window.reset_at.is_some_and(|at| at > now);
                 // Without a time to open again, a cutoff counts as a limit.
                 let early = payable && !timed && window.used >= self.cutoff.fraction();
@@ -581,22 +651,29 @@ impl Slots {
         let now = clock::now();
         let open = || {
             let slots = self.slots.iter().enumerate();
-            slots
+            let mut ready: Vec<_> = slots
                 .filter(|(i, _)| !tried.contains(i))
                 .filter(|(_, slot)| slot.limited(model).is_none())
                 .map(|(i, slot)| (i, slot.known().clone()))
-                .collect::<Vec<_>>()
+                .collect();
+            if ready.iter().any(|(_, known)| !known.signed_out) {
+                ready.retain(|(_, known)| !known.signed_out);
+            }
+            ready
+        };
+        let vacant = |ready: &mut Vec<(usize, Known)>| {
+            if ready.iter().any(|(i, _)| !self.slots[*i].full()) {
+                ready.retain(|(i, _)| !self.slots[*i].full());
+            }
         };
         let mut ready = open();
-        if ready.iter().any(|(_, known)| !known.signed_out) {
-            ready.retain(|(_, known)| !known.signed_out);
-        } else {
+        if ready.iter().all(|(_, known)| known.signed_out) {
             return ready.first().map(|(i, _)| *i);
         }
         let preferred = self.preferred(model);
         // Only a conversation without a sign-in of its own avoids a full one.
-        if preferred.is_none() && ready.iter().any(|(i, _)| !self.slots[*i].full()) {
-            ready.retain(|(i, _)| !self.slots[*i].full());
+        if preferred.is_none() {
+            vacant(&mut ready);
         }
         let settled = |i: usize| Some(i) == preferred || (preferred.is_none() && i < self.ranked);
         // A session whose own sign-in closed also follows the person's order.
@@ -616,12 +693,7 @@ impl Slots {
             all(reads.collect()).await;
             // A reading can also show that a limit is already reached.
             ready = open();
-            if ready.iter().any(|(_, known)| !known.signed_out) {
-                ready.retain(|(_, known)| !known.signed_out);
-            }
-            if ready.iter().any(|(i, _)| !self.slots[*i].full()) {
-                ready.retain(|(i, _)| !self.slots[*i].full());
-            }
+            vacant(&mut ready);
         }
         let room = |known: &Known| known.room(model, now);
         let most = ready.iter().map(|(_, k)| room(k)).fold(0.0, f64::max);
@@ -712,5 +784,7 @@ async fn all(mut reads: Vec<BoxFuture<'_, ()>>) {
     .await;
 }
 
+#[cfg(test)]
+mod properties;
 #[cfg(test)]
 mod tests;

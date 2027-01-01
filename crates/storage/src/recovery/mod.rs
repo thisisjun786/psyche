@@ -63,7 +63,7 @@ pub enum Error {
     Object(#[from] crate::large_files::LargeFilesError),
 }
 
-fn digest(bytes: &[u8]) -> Sha256 {
+pub(crate) fn digest(bytes: &[u8]) -> Sha256 {
     Sha256(sha2::Sha256::digest(bytes).into())
 }
 

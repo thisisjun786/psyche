@@ -534,6 +534,9 @@ impl<T: crate::Rerank> crate::Rerank for Gate<T> {
     fn cap(&self) -> usize {
         self.inner.cap()
     }
+    fn reads(&self, query: &str, documents: &[String]) -> bool {
+        self.inner.reads(query, documents)
+    }
     fn rerank<'a>(
         &'a self,
         query: &'a str,

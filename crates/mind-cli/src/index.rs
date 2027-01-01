@@ -2,7 +2,7 @@
 //! The view is disposable. Vectors are local to a ledger and a named model.
 use crate::ledger::{Ledger, reference};
 use anyhow::{Result, anyhow, ensure};
-use psys_cognition::mind::ports::{Batch, Embed, EmbeddingSpace, Use, View};
+use psys_cognition::mind::ports::{Batch, Embed, EmbeddingSpace, RankJudge, Use, View};
 use psys_embed::{LocalEmbed, LocalJudge};
 use psys_outlets::{Cancel, Owner};
 use rusqlite::{OptionalExtension, params};
@@ -62,12 +62,10 @@ impl Models {
         }
         Ok(Arc::new(LocalEmbed::open(&self.cache, &self.embed)?))
     }
-    pub fn judge(&self) -> Result<Option<LocalJudge>> {
-        Ok(self
-            .judge
-            .as_ref()
-            .map(|id| LocalJudge::open(&self.cache, id))
-            .transpose()?)
+    pub fn judge(&self) -> Result<Option<RankJudge>> {
+        let open = |id: &String| LocalJudge::open(&self.cache, id);
+        let model = self.judge.as_ref().map(open).transpose()?;
+        Ok(model.map(|model| RankJudge(Arc::new(model))))
     }
 }
 

@@ -33,6 +33,9 @@ pub struct Code {
     /// Where the history of a shallow clone stops.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shallow: Vec<String>,
+    /// Git LFS content that the code points to and no file of the parcel holds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub large: Vec<Blob>,
 }
 
 /// A file to put back. Its name is relative to the folder it came from.
@@ -81,7 +84,9 @@ impl Parcel {
     /// Everything it names, in order. The same content can appear twice.
     pub fn blobs(&self) -> impl Iterator<Item = &Blob> {
         let files = self.files.iter().chain(&self.session).map(|a| &a.blob);
-        self.code.iter().map(|code| &code.bundle).chain(files)
+        let code = self.code.iter();
+        code.flat_map(|code| std::iter::once(&code.bundle).chain(&code.large))
+            .chain(files)
     }
 
     /// Check a parcel before using any part of it, on both ends.
@@ -133,7 +138,8 @@ impl Parcel {
                 return Err(Refusal::ParcelTooLarge);
             }
         }
-        if self.files.len() + self.session.len() > limits.files {
+        let large = self.code.as_ref().map_or(0, |code| code.large.len());
+        if self.files.len() + self.session.len() + large > limits.files {
             return Err(Refusal::ParcelTooLarge);
         }
         Ok(())

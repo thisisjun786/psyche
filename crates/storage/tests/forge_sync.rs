@@ -206,6 +206,34 @@ fn a_push_never_replaces_what_it_did_not_expect() {
 }
 
 #[test]
+fn settings_cannot_widen_a_push_or_a_rebase() {
+    let yard = Yard::new();
+    let (ours, theirs) = (yard.clone_as("ours"), yard.clone_as("theirs"));
+    for (name, value) in [
+        ("push.followTags", "true"),
+        ("push.recurseSubmodules", "on-demand"),
+        ("rebase.updateRefs", "true"),
+    ] {
+        git(&ours, &["config", name, value]);
+    }
+    let checkout = open(&ours);
+    let old = checkout.fetch("main").unwrap();
+    let first = commit(&ours, "a.txt", "a");
+    git(&ours, &["branch", "other"]);
+    git(&ours, &["tag", "--annotate", "-m", "Mine", "v1"]);
+    commit(&ours, "b.txt", "b");
+    commit(&theirs, "c.txt", "c");
+    git(&theirs, &["push", "--quiet", "origin", "HEAD:main"]);
+    let moved = checkout.push("main", Some(&old));
+    assert!(matches!(moved, Err(PushError::Moved { .. })), "{moved:?}");
+    let newest = checkout.fetch("main").unwrap();
+    checkout.rebase("main").unwrap();
+    assert_eq!(git(&ours, &["rev-parse", "other"]), first);
+    checkout.push("main", Some(&newest)).unwrap();
+    assert_eq!(git(&yard.origin(), &["tag"]), "");
+}
+
+#[test]
 fn a_failed_push_says_whether_anything_changed() {
     let yard = Yard::new();
     let ours = yard.clone_as("ours");

@@ -101,13 +101,14 @@ pub async fn pack(
         inside(contents.work, name).await?;
     }
     let mut files = contents.files.to_vec();
-    let mut pointers = Vec::new();
-    let code = if contents.work.join(".git").exists() {
+    let (mut pointers, mut large) = (Vec::new(), Vec::new());
+    let mut code = if contents.work.join(".git").exists() {
         let bundle = scratch.0.join("code.bundle");
         let (work, out) = (contents.work.to_owned(), bundle.clone());
         let apart = files.clone();
         let taken = blocking(move || snapshot::take(&work, &apart, &out)).await??;
         files.retain(|name| !taken.held.contains(name));
+        large.clone_from(&taken.large);
         for (name, pointer) in &taken.pointers {
             // A checkout can hold the pointer instead of the content.
             if let Ok(path) = inside(contents.work, name).await
@@ -149,6 +150,19 @@ pub async fn pack(
         Some((folder, names)) => attach(folder, names).await?,
         None => Vec::new(),
     };
+    if let Some(code) = &mut code {
+        for (path, pointer) in large {
+            if files.iter().any(|file| names(&pointer, &file.blob)) {
+                continue;
+            }
+            let blob = measure(&path).await?;
+            if !names(&pointer, &blob) {
+                return Err(TransportError::Damaged(pointer.sha256));
+            }
+            sources.push((path, blob.clone()));
+            code.large.push(blob);
+        }
+    }
     let parcel = Parcel {
         job: contents.job.into(),
         notes: contents.notes.clone(),
@@ -219,8 +233,13 @@ pub async fn unpack(
     if let Some(code) = &parcel.code {
         let bundle = scratch.0.join("code.bundle");
         write(store, &code.bundle, &bundle, false).await?;
-        let (code, work) = (code.clone(), work.clone());
-        blocking(move || snapshot::restore(&bundle, &code, &work)).await??;
+        let (code, to) = (code.clone(), work.clone());
+        let large = code.large.clone();
+        blocking(move || snapshot::restore(&bundle, &code, &to)).await??;
+        for blob in &large {
+            let object = object(&work, blob).await?;
+            write(store, blob, &object, false).await?;
+        }
     } else {
         private(&work).await?;
     }
@@ -228,14 +247,13 @@ pub async fn unpack(
         for file in attached {
             let pointer = match &parcel.code {
                 Some(_) if folder == &work => pointed(folder, file).await?,
-                _ => None,
+                _ => false,
             };
             let path = beside(folder, &file.name).await?;
             write(store, &file.blob, &path, file.executable).await?;
-            if let Some(object) = pointer.map(|pointer| pointer.object(&work)) {
+            if pointer {
                 // Without it, Git LFS could not push what was not pushed yet.
-                fs::create_dir_all(object.parent().unwrap_or(&work)).await?;
-                fs::copy(&path, &object).await?;
+                fs::copy(&path, object(&work, &file.blob).await?).await?;
             }
         }
     }
@@ -299,19 +317,30 @@ fn names(pointer: &Pointer, blob: &Blob) -> bool {
 
 /// Make room for a file that the code only points to. Nothing else in the code
 /// gives way, and only for the very bytes that the pointer names.
-async fn pointed(work: &Path, file: &Attachment) -> Result<Option<Pointer>> {
+async fn pointed(work: &Path, file: &Attachment) -> Result<bool> {
     let Ok(path) = inside(work, &file.name).await else {
-        return Ok(None);
+        return Ok(false);
     };
     if fs::metadata(&path).await?.len() > LONGEST {
-        return Ok(None);
+        return Ok(false);
     }
     let pointer = Pointer::parse(&fs::read(&path).await?);
-    let pointer = pointer.filter(|pointer| names(pointer, &file.blob));
-    if pointer.is_some() {
+    let pointed = pointer.is_some_and(|pointer| names(&pointer, &file.blob));
+    if pointed {
         fs::remove_file(&path).await?;
     }
-    Ok(pointer)
+    Ok(pointed)
+}
+
+/// The place of Git LFS for these bytes in a restored checkout.
+async fn object(work: &Path, blob: &Blob) -> io::Result<PathBuf> {
+    let pointer = Pointer {
+        sha256: blob.sha256.clone(),
+        size: blob.size,
+    };
+    let object = pointer.object(&work.join(".git/lfs/objects"));
+    fs::create_dir_all(object.parent().unwrap_or(work)).await?;
+    Ok(object)
 }
 
 /// An ordinary file that is reached without a link.

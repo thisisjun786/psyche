@@ -96,9 +96,9 @@ damaged or interrupted parcel leaves nothing at the destination.
   `Slot::finish_sent` keeps the old folder if it still has any that were not pushed.
 - Ignored files travel only when `Contents::files` names them. A named file that Git
   tracks travels once, with the code.
-- The content of Git LFS files in the current files travels too, named or not, and
-  counts towards the limits. Content that only older commits point to, or that the
-  checkout never fetched, does not.
+- Git LFS content travels too, named or not, and counts towards the limits: of the
+  current files, the staged ones, the last commit and every commit that no remote
+  has. What the checkout never fetched does not travel.
 - Remotes, Git settings and the contents of submodules do not travel, so set the
   remote again.
 - Every object is checked against its SHA-256 and size. Absolute paths, `..`

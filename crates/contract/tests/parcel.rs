@@ -25,6 +25,7 @@ fn parcel() -> Parcel {
             head: "12".repeat(20),
             uncommitted: None,
             shallow: vec![],
+            large: vec![],
         }),
         files: vec![file("models/a.bin", 20)],
         session: vec![file("journal.jsonl", 5)],

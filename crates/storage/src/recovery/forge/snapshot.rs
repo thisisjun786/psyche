@@ -43,6 +43,9 @@ pub(crate) struct Taken {
     pub(crate) held: Vec<String>,
     /// Files whose bytes the code only points to.
     pub(crate) pointers: Vec<(String, Pointer)>,
+    /// The bytes of Git LFS that may be on no server: what the index, the last
+    /// commit and the commits of no remote point to, and where they are.
+    pub(crate) large: Vec<(PathBuf, Pointer)>,
 }
 
 impl Taken {
@@ -53,6 +56,7 @@ impl Taken {
             head: self.head,
             uncommitted: self.uncommitted,
             shallow: self.shallow,
+            large: Vec::new(),
         }
     }
 }
@@ -78,23 +82,60 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
     text(command)
 }
 
-/// The file with the person's own ignore rules. Everything else here runs
-/// without their settings, but what they ignore must not travel.
-fn ignore_rules(work: &Path) -> Option<PathBuf> {
+/// A path in the person's own settings. Everything else here runs without them.
+fn setting(work: &Path, name: &str) -> Option<String> {
     let asked = Command::new("git")
         .current_dir(work)
-        .args(["config", "--path", "--get", "core.excludesFile"])
+        .args(["config", "--path", "--get", name])
         .env_remove("GIT_DIR")
         .output()
         .ok()?;
-    if asked.status.success() {
-        let path = String::from_utf8(asked.stdout).ok()?;
-        return Some(work.join(path.trim_end_matches('\n')));
+    let path = String::from_utf8(asked.stdout).ok()?;
+    let found = asked.status.success();
+    found.then(|| path.trim_end_matches('\n').into())
+}
+
+/// The file with the person's own ignore rules. What they ignore must not travel.
+fn ignore_rules(work: &Path) -> Option<PathBuf> {
+    if let Some(path) = setting(work, "core.excludesFile") {
+        return Some(work.join(path));
     }
     let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
     let config = set("XDG_CONFIG_HOME").map(PathBuf::from);
     let config = config.or_else(|| Some(PathBuf::from(set("HOME")?).join(".config")));
     Some(config?.join("git/ignore"))
+}
+
+/// What Git LFS keeps in this repository and a server may not have.
+fn large(work: &Path, git: impl Fn(&[&str]) -> Command) -> Result<Vec<(PathBuf, Pointer)>> {
+    let shared = text(git(&["rev-parse", "--git-common-dir"]))?;
+    let shared = work.join(shared);
+    let objects = match setting(work, "lfs.storage") {
+        Some(moved) => shared.join(moved).join("objects"),
+        None => shared.join("lfs/objects"),
+    };
+    if !objects.is_dir() {
+        return Ok(Vec::new());
+    }
+    let pointers = pointer::among(
+        git,
+        &[
+            &["ls-files", "--format=%(objectname)"],
+            &["ls-tree", "-r", "--format=%(objectname)", "HEAD"],
+            &[
+                "rev-list",
+                "--objects",
+                "--no-object-names",
+                "HEAD",
+                "--not",
+                "--remotes",
+            ],
+        ],
+    )?;
+    let here = pointers
+        .into_iter()
+        .map(|pointer| (pointer.object(&objects), pointer));
+    Ok(here.filter(|(path, _)| path.is_file()).collect())
 }
 
 /// Write the bundle to `out`, a new file in a private scratch folder. What is
@@ -167,6 +208,8 @@ pub(crate) fn take(work: &Path, apart: &[String], out: &Path) -> Result<Taken> {
     };
     let staged = |args: &[&str]| text(indexed(args));
     let index_tree = staged(&["write-tree"])?;
+    // Before the index takes up the files as they are now.
+    let large = large(work, indexed)?;
     let mut add = vec!["-c".to_owned(), "advice.addEmbeddedRepo=false".into()];
     if let Some(rules) = ignore_rules(work) {
         add.extend([
@@ -251,6 +294,7 @@ pub(crate) fn take(work: &Path, apart: &[String], out: &Path) -> Result<Taken> {
         shallow,
         held,
         pointers,
+        large,
     })
 }
 

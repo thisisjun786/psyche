@@ -2,6 +2,7 @@
 //! Files that Git only points to. Git LFS commits a few lines that name the
 //! bytes, and keeps the bytes themselves outside the history.
 use super::{Error, output};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -9,7 +10,7 @@ use std::process::Command;
 pub(crate) const LONGEST: u64 = 1024;
 
 /// What a pointer says about the bytes it stands for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Pointer {
     pub sha256: String,
     pub size: u64,
@@ -35,47 +36,68 @@ impl Pointer {
     }
 
     /// Where Git LFS looks for the bytes, such as to send them with a push.
-    pub fn object(&self, work: &Path) -> PathBuf {
-        let folder = work.join(".git/lfs/objects");
+    /// `objects` is its folder, `.git/lfs/objects` unless someone moved it.
+    pub fn object(&self, objects: &Path) -> PathBuf {
         let (first, second) = (&self.sha256[..2], &self.sha256[2..4]);
-        folder.join(first).join(second).join(&self.sha256)
+        objects.join(first).join(second).join(&self.sha256)
     }
 }
 
 /// Every pointer in the index that `git` asks about, with its name.
 pub(super) fn find(git: impl Fn(&[&str]) -> Command) -> Result<Vec<(String, Pointer)>, Error> {
+    let list = ["ls-files", "-s", "-z", "--", ":(top,attr:filter=lfs)"];
+    let list = String::from_utf8(output(git(&list), b"")?).map_err(|_| super::invalid())?;
+    // `<mode> <id> <stage>\t<path>`
+    let (ids, names): (Vec<_>, Vec<_>) = list
+        .split('\0')
+        .filter_map(|entry| entry.split_once('\t'))
+        .filter_map(|(about, name)| Some((about.split(' ').nth(1)?, name.to_owned())))
+        .unzip();
+    let found = names.into_iter().zip(read(git, &ids)?);
+    Ok(found
+        .filter_map(|(name, pointer)| Some((name, pointer?)))
+        .collect())
+}
+
+/// Every pointer in the objects that `git` lists for these arguments.
+pub(super) fn among(
+    git: impl Fn(&[&str]) -> Command,
+    lists: &[&[&str]],
+) -> Result<BTreeSet<Pointer>, Error> {
+    let mut ids = BTreeSet::new();
+    for list in lists {
+        let list = String::from_utf8(output(git(list), b"")?).map_err(|_| super::invalid())?;
+        ids.extend(list.lines().map(ToOwned::to_owned));
+    }
+    let ids: Vec<_> = ids.iter().map(String::as_str).collect();
+    Ok(read(git, &ids)?.into_iter().flatten().collect())
+}
+
+/// What each of these objects points to, in order.
+fn read(git: impl Fn(&[&str]) -> Command, ids: &[&str]) -> Result<Vec<Option<Pointer>>, Error> {
     let ask = |args: &[&str], ids: &[&str]| {
         let lines: String = ids.iter().map(|id| format!("{id}\n")).collect();
         output(git(args), lines.as_bytes())
     };
-    let list = ["ls-files", "-s", "-z", "--", ":(top,attr:filter=lfs)"];
-    let list = String::from_utf8(output(git(&list), b"")?).map_err(|_| super::invalid())?;
-    // `<mode> <id> <stage>\t<path>`
-    let files: Vec<(&str, &str)> = list
-        .split('\0')
-        .filter_map(|entry| entry.split_once('\t'))
-        .filter_map(|(about, name)| Some((about.split(' ').nth(1)?, name)))
-        .collect();
-    let mut found = Vec::new();
-    let ids: Vec<_> = files.iter().map(|(id, _)| *id).collect();
-    let sizes = ask(&["cat-file", "--batch-check=%(objectsize)"], &ids)?;
-    let sizes = String::from_utf8_lossy(&sizes).into_owned();
-    let short: Vec<_> = files
-        .iter()
-        .zip(sizes.lines())
-        .filter_map(|(file, size)| Some((file, size.parse::<usize>().ok()?)))
+    let about = "--batch-check=%(objecttype) %(objectsize)";
+    let about = ask(&["cat-file", about], ids)?;
+    let about = String::from_utf8_lossy(&about).into_owned();
+    let mut found = vec![None; ids.len()];
+    // An object that is missing here, such as in a partial clone, has no size.
+    let short: Vec<(usize, usize)> = about
+        .lines()
+        .enumerate()
+        .filter_map(|(n, line)| Some((n, line.strip_prefix("blob ")?.parse().ok()?)))
         .filter(|(_, size)| *size as u64 <= LONGEST)
         .collect();
-    let ids: Vec<_> = short.iter().map(|((id, _), _)| *id).collect();
-    let text = ask(&["cat-file", "--batch=%(objectsize)"], &ids)?;
+    let wanted: Vec<_> = short.iter().map(|(n, _)| ids[*n]).collect();
+    let text = ask(&["cat-file", "--batch=%(objectsize)"], &wanted)?;
     let mut rest = text.as_slice();
-    for ((_, name), size) in short {
+    for (n, size) in short {
         // `<size>\n<content>\n`
         let start = size.to_string().len() + 1;
         let content = rest.get(start..start + size).ok_or_else(super::invalid)?;
-        if let Some(pointer) = Pointer::parse(content) {
-            found.push(((*name).to_owned(), pointer));
-        }
+        found[n] = Pointer::parse(content);
         rest = rest.get(start + size + 1..).ok_or_else(super::invalid)?;
     }
     Ok(found)

@@ -176,7 +176,16 @@ impl Checkout {
         self.clean()?;
         let onto = self.tracking(branch);
         self.commit(&onto)?;
-        self.change(&["rebase", "--quiet", "--no-autostash", &onto], &onto)
+        // Settings can also move other branches or fold commits together.
+        let args = [
+            "rebase",
+            "--quiet",
+            "--no-autostash",
+            "--no-autosquash",
+            "--no-update-refs",
+            &onto,
+        ];
+        self.change(&args, &onto)
     }
 
     /// Merge the last fetched `branch` into the checkout.
@@ -240,7 +249,10 @@ impl Checkout {
         let pushed = self.git(&[
             "push",
             "--quiet",
+            // Settings can add tags and submodules to what is pushed.
             "--no-tags",
+            "--no-follow-tags",
+            "--no-recurse-submodules",
             &lease,
             &self.remote,
             &refspec,

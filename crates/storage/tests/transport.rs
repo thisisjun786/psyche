@@ -432,6 +432,25 @@ async fn the_content_of_lfs_files_travels_and_replaces_only_its_pointer() {
     let object = objects.join(&sha256[..2]).join(&sha256[2..4]).join(&sha256);
     assert!(fs::read(object).unwrap() == content);
 
+    // It can go on from there, still with its content.
+    let contents = Contents {
+        job: "tide",
+        notes: &notes(),
+        work: &moved.work,
+        files: &[],
+        session: None,
+    };
+    let next = pack(&store, contents, &LIMITS).await.unwrap().parcel;
+    let third = unpack(&store, &next, &desk.at("third"), &LIMITS)
+        .await
+        .unwrap();
+    for name in [named, unnamed] {
+        assert!(
+            fs::read(third.work.join(name)).unwrap() == content,
+            "{name}"
+        );
+    }
+
     // Other bytes do not take the place of the pointer.
     let mut changed = parcel.clone();
     changed.files[0].blob = changed.code.as_ref().unwrap().bundle.clone();
@@ -447,6 +466,69 @@ async fn the_content_of_lfs_files_travels_and_replaces_only_its_pointer() {
         matches!(result, Err(TransportError::Damaged(_))),
         "{result:?}"
     );
+}
+
+/// Git LFS keeps what was staged or committed once, even if no file shows it.
+#[tokio::test]
+async fn lfs_content_that_no_file_shows_travels_unless_a_remote_has_it() {
+    use sha2::Digest as _;
+    for moved_store in [false, true] {
+        let desk = Desk::new();
+        let work = desk.at("work");
+        fs::write(work.join(".gitattributes"), "*.weights filter=lfs -text\n").unwrap();
+        let mut objects = work.join(".git/lfs/objects");
+        if moved_store {
+            objects = desk.at("lfs/objects");
+            let to = desk.at("lfs");
+            git(&work, &["config", "lfs.storage", to.to_str().unwrap()]);
+        }
+        // Stage as the filter of Git LFS does.
+        let stage = |content: &str| {
+            let sha256: String = sha2::Sha256::digest(content)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            let object = objects.join(&sha256[..2]).join(&sha256[2..4]).join(&sha256);
+            fs::create_dir_all(object.parent().unwrap()).unwrap();
+            fs::write(object, content).unwrap();
+            let pointer = format!(
+                "version https://git-lfs.github.com/spec/v1\noid sha256:{sha256}\nsize {}\n",
+                content.len()
+            );
+            fs::write(work.join("a.weights"), pointer).unwrap();
+            git(&work, &["add", "--all"]);
+            sha256
+        };
+        let commit = || git(&work, &["commit", "--quiet", "-m", "Weights"]);
+        stage("on the server");
+        commit();
+        git(&work, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        let mut expected = vec![stage("in an older commit")];
+        commit();
+        expected.push(stage("in the last commit"));
+        commit();
+        expected.push(stage("only staged"));
+        fs::remove_file(work.join("a.weights")).unwrap();
+        expected.sort();
+
+        let store = desk.store("store");
+        let parcel = desk.pack(&store, &[]).await.unwrap();
+        let large = &parcel.code.as_ref().unwrap().large;
+        let large: Vec<_> = large.iter().map(|blob| blob.sha256.clone()).collect();
+        assert_eq!(large, expected);
+        let moved = unpack(&store, &parcel, &desk.at("job"), &LIMITS)
+            .await
+            .unwrap();
+        for sha256 in &expected {
+            let object = Path::new(&sha256[..2]).join(&sha256[2..4]).join(sha256);
+            let arrived = moved.work.join(".git/lfs/objects").join(&object);
+            assert_eq!(
+                fs::read(arrived).unwrap(),
+                fs::read(objects.join(&object)).unwrap()
+            );
+        }
+        assert_eq!(status(&moved.work), status(&work));
+    }
 }
 
 #[tokio::test]

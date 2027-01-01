@@ -100,3 +100,88 @@ fn a_proposed_link_counts_once_the_person_confirms_it() {
     let names: Vec<_> = names.iter().map(|e| e["name"].clone()).collect();
     assert_eq!(names, ["Nia", "Crew", "Niall"]);
 }
+
+/// A database of its own on the test server.
+fn database(name: &str) -> String {
+    let admin = std::env::var("PSYCHE_RECOVERY_TEST_URL").unwrap();
+    let (mut config, name) = (admin.clone(), format!("{name}_{}", std::process::id()));
+    sql(&admin, &format!("CREATE DATABASE {name}"));
+    config.push_str(&format!(" dbname={name}"));
+    config
+}
+
+fn sql(config: &str, text: &str) -> Vec<Vec<Option<String>>> {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let (client, connection) = tokio_postgres::connect(config, tokio_postgres::NoTls)
+            .await
+            .unwrap();
+        tokio::spawn(connection);
+        let rows = client.simple_query(text).await.unwrap();
+        rows.iter()
+            .filter_map(|row| match row {
+                tokio_postgres::SimpleQueryMessage::Row(row) => Some(
+                    (0..row.len())
+                        .map(|i| row.get(i).map(str::to_owned))
+                        .collect(),
+                ),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+#[test]
+#[ignore = "requires an isolated PostgreSQL test server"]
+fn a_conversation_and_the_directory_stay_when_every_view_is_dropped() {
+    let config = database("directory");
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let psyche = |args: &[&str]| {
+        let gateway = Gateway::new(vec![done()]);
+        let out = command(root)
+            .env("PSYCHE_SEAT_POSTGRES", &config)
+            .env("PSYCHE_ENGINES", "moirai")
+            .env("PSYCHE_FORMAT", "openai-responses")
+            .env("ICARUS_BASE_URL", gateway.base_url())
+            .env("ICARUS_API_KEY", "local")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let said = String::from_utf8(out.stdout).unwrap();
+        (said, gateway.requests())
+    };
+    let ask = |words| ["run", "--model", "fixture", "--session", "talk", words];
+    psyche(&ask("The ferry leaves at nine."));
+    let added = ["directory", "add", "organization", "Harbor", "slack:T1"];
+    psyche(&added);
+    let listed = psyche(&["directory"]).0;
+    assert!(listed.contains("Harbor"));
+
+    let words =
+        "SELECT count(*) FROM psyche_session.lines WHERE body LIKE '%ferry leaves at nine%'";
+    let kept = sql(&config, words);
+    assert_ne!(kept, [[Some("0".to_owned())]]);
+    let mut files = vec![root.join("home/sessions")];
+    while let Some(path) = files.pop() {
+        if path.is_dir() {
+            files.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+        } else {
+            assert!(
+                path.extension().is_none_or(|end| end != "jsonl"),
+                "{}",
+                path.display()
+            );
+        }
+    }
+
+    for view in ["psyche_atropos", "psyche_lachesis", "psyche_clotho"] {
+        sql(&config, &format!("DROP SCHEMA IF EXISTS {view} CASCADE"));
+    }
+    assert_eq!(psyche(&["directory"]).0, listed);
+    // The conversation goes on with the same words.
+    let (_, sent) = psyche(&ask("When was that?"));
+    assert!(sent[0].to_string().contains("The ferry leaves at nine."));
+    assert_eq!(sql(&config, words), kept);
+}

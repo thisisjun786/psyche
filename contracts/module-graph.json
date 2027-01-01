@@ -60,6 +60,12 @@
         "icarus"
       ]
     },
+    "capture": {
+      "path": "crates/capture",
+      "allowed_dependencies": [
+        "contracts"
+      ]
+    },
     "fleet": {
       "path": "crates/fleet",
       "allowed_dependencies": []
@@ -121,10 +127,12 @@
       "path": "crates/seat-pg",
       "additional_paths": [
         "crates/recall-pg",
-        "crates/session-journal-pg"
+        "crates/session-journal-pg",
+        "crates/capture-pg"
       ],
       "allowed_dependencies": [
         "contracts",
+        "capture",
         "cognition-engine",
         "icarus",
         "storage-engine",
@@ -137,6 +145,7 @@
       "allowed_dev_dependencies": ["mock-gateway"],
       "allowed_dependencies": [
         "contracts",
+        "capture",
         "storage-engine",
         "behavior-engine",
         "cognition-engine",

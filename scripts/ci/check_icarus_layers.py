@@ -32,6 +32,8 @@ ALLOWED = {
     "psys-session-journal-pg": {"psys-types", "psys-outlets", "psys-session-journal", "psys-storage"},
     "psys-recall-pg": {"psys-outlets", "psys-cognition", "psys-storage"},
     "psys-embed": {"psys-outlets"},
+    "psys-capture": {"psys-types", "psys-outlets"},
+    "psys-capture-pg": {"psys-types", "psys-outlets", "psys-capture", "psys-storage"},
     "psys-masking": set(),
     "psys-contract": set(),
     "psys-method": {"psys-types"},
@@ -42,7 +44,7 @@ ALLOWED = {
     "psys-kit": {"psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-session-journal", "psys-runtime", "psys-tools"},
     "psys-backend": {"psys-types", "psys-outlets", "psys-permission"},
     "psys-second-core": {"psys-fleet", "psys-types", "psys-outlets", "psys-session-journal", "psys-runtime", "psys-kit", "psys-backend"},
-    "psyche-system": {"psys-fleet", "psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-backend", "psys-kit", "psys-session-journal", "psys-session-journal-pg", "psys-ledger-pg", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-model"},
+    "psyche-system": {"psys-capture", "psys-fleet", "psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-backend", "psys-kit", "psys-session-journal", "psys-session-journal-pg", "psys-ledger-pg", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-model"},
     "psys": {"psys-fleet", "psys-backend", "psys-kit", "psys-types", "psys-outlets", "psys-model", "psys-model-relay", "psys-session-journal", "psys-session-journal-pg", "psys-permission", "psys-runtime", "psys-ledger-pg", "psys-tools", "psys-cognition", "psys-behavior", "psys-world", "psys-contract", "psys-method", "psys-storage", "psys-embed", "psys-recall-pg"},
 }
 REQUIRED = {"psys-types", "psys-loop", "psys-outlets", "psys-permission", "psys-model", "psys-session-journal"}

@@ -8,10 +8,19 @@ use tokio_postgres::{Client, Config, NoTls};
 
 const WAIT: Duration = Duration::from_secs(8);
 
+const SILENT: &str = "session storage did not answer";
+
+/// Whether the database could not be reached or refused, so that the same request
+/// can succeed later.
+#[must_use]
+pub fn away(error: &StoreError) -> bool {
+    matches!(error, StoreError::Unsure(cause) if cause.starts_with(SILENT))
+}
+
 /// The driver's text can quote a line, so only the code goes on.
 pub(crate) fn failed(error: tokio_postgres::Error) -> StoreError {
     let code = error.code().map_or("connection", |code| code.code());
-    StoreError::Unsure(format!("session storage did not answer ({code})"))
+    StoreError::Unsure(format!("{SILENT} ({code})"))
 }
 
 /// A fault of this crate or of the rows, not of the connection.
@@ -64,7 +73,7 @@ impl Link {
                 owner: None,
             })
         };
-        let late = || StoreError::Unsure("session storage did not answer in time".into());
+        let late = || StoreError::Unsure(format!("{SILENT} in time"));
         tokio::time::timeout(WAIT, connect)
             .await
             .unwrap_or_else(|_| Err(late()))

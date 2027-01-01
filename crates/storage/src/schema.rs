@@ -31,6 +31,16 @@ const BACKEND: [&str; 2] = [
 /// installation keeps them here or as files.
 const SESSION: [&str; 1] = [include_str!("../migrations/session/001.sql")];
 
+/// Held while the tables of conversations are installed, and by an upgrade that found none.
+pub(crate) const SESSION_LOCK: &str = "SELECT pg_advisory_xact_lock(1886615909, 1936028526)";
+
+/// Originals of what a device captured. Append only. An installation has them
+/// only if its owner turned capture on.
+const CAPTURE: [&str; 1] = [include_str!("../migrations/capture/001.sql")];
+
+/// Held while the tables of captures are installed, and by an upgrade that found none.
+pub(crate) const CAPTURE_LOCK: &str = "SELECT pg_advisory_xact_lock(1886615909, 1667330164)";
+
 /// Withdraw source `$2` of seat `$1` with everything made from it. The caller
 /// holds the seat row. Returns how many sources this call withdrew.
 pub const WITHDRAW: &str = include_str!("../migrations/withdraw.sql");
@@ -54,6 +64,8 @@ pub enum Error {
     Backend,
     #[error("the PostgreSQL session schema is newer than this version or incomplete")]
     Session,
+    #[error("the PostgreSQL capture schema is newer than this version or incomplete")]
+    Capture,
     #[error("this login does not exist, or row security cannot hold it to one store")]
     Login,
     #[error(transparent)]
@@ -161,14 +173,30 @@ pub async fn install_backend(tx: &Transaction<'_>) -> Result<(), Error> {
 /// # Errors
 /// Fails if a newer version made the tables or PostgreSQL refuses.
 pub async fn install_session(tx: &Transaction<'_>) -> Result<(), Error> {
+    tx.batch_execute(SESSION_LOCK).await?;
     tx.batch_execute(
-        "SELECT pg_advisory_xact_lock(1886615909, 1936028526);
-         CREATE SCHEMA IF NOT EXISTS psyche_session;
+        "CREATE SCHEMA IF NOT EXISTS psyche_session;
          CREATE TABLE IF NOT EXISTS psyche_session.migrations (version integer PRIMARY KEY)",
     )
     .await?;
     let current = upgrade(tx, "psyche_session", &SESSION).await?;
     current.then_some(()).ok_or(Error::Session)
+}
+
+/// Bring the originals of captures up to this version. Concurrent callers wait for
+/// each other. Nothing changes until the caller commits.
+///
+/// # Errors
+/// Fails if a newer version made the tables or PostgreSQL refuses.
+pub async fn install_capture(tx: &Transaction<'_>) -> Result<(), Error> {
+    tx.batch_execute(CAPTURE_LOCK).await?;
+    tx.batch_execute(
+        "CREATE SCHEMA IF NOT EXISTS psyche_capture;
+         CREATE TABLE IF NOT EXISTS psyche_capture.migrations (version integer PRIMARY KEY)",
+    )
+    .await?;
+    let current = upgrade(tx, "psyche_capture", &CAPTURE).await?;
+    current.then_some(()).ok_or(Error::Capture)
 }
 
 /// Whether the backend tables are at this version, without changing anything. A

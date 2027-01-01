@@ -6,8 +6,8 @@ The storage engine owns every PostgreSQL table of an installation: its migration
 
 ## Contents
 
-- `migrations/`: the tables of the [seat](migrations/seat), the [conversations](migrations/session), the views of Atropos ([recall](migrations/recall)), [Lachesis](migrations/lachesis) and [Clotho](migrations/clotho), the [hub's ledger](migrations/fleet), the records of the [shared backend parts](migrations/backend), the withdrawal walk (`withdraw.sql`) and the search terms of a memory (`memory_terms.sql`).
-- `src/schema.rs`: the one place that installs those tables, on a new database or from any earlier version. `PostgresSeat` and `PgView` call it when they open.
+- `migrations/`: the tables of the [seat](migrations/seat), the [conversations](migrations/session), the views of Atropos ([recall](migrations/recall)), [Lachesis](migrations/lachesis) and [Clotho](migrations/clotho), the [hub's ledger](migrations/fleet), the records of the [shared backend parts](migrations/backend), the [originals of captures](migrations/capture), the withdrawal walk (`withdraw.sql`) and the search terms of a memory (`memory_terms.sql`).
+- `src/schema.rs`: the one place that installs those tables, on a new database or from any earlier version. `PostgresSeat`, `PgJournals`, `PgView` and `PgCapture` call it when they open.
 - `src/products.rs`: [tables that a product registers](#product-owned-postgresql-schemas).
 - `src/recovery/`: [backup, restore and upgrade rehearsal](#recovering-a-postgresql-installation).
 - `src/wal.rs`: the checkpoint requested after a withdrawal ([limits](#what-forgetting-leaves-behind)).
@@ -29,7 +29,8 @@ The storage engine owns every PostgreSQL table of an installation: its migration
 includes both tables, and a restore brings them back as they were at that moment,
 together with the ledger. What was deleted from a conversation after the
 backup returns with it
-([0001](../../docs/decisions/0001-forget-originals-keep-later-understanding.md)).
+([0001](../../docs/decisions/0001-forget-originals-keep-later-understanding.md)). A source
+that the ledger withdrew leaves its conversation again at the next opening.
 No engine may rebuild or drop this schema.
 
 ## One ledger and three views
@@ -187,7 +188,8 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
    computers join again. If `psyche_backend` holds schedules, deliveries or approvals,
    the backup holds them too. The restore marks their stores, and the
    [first opening](../seat-pg/README.md#schedules-deliveries-and-approvals) makes sure
-   that nothing goes out for a second time.
+   that nothing goes out for a second time. If `psyche_capture` holds a row, the backup
+   holds its tables and every file that an original there names.
    Install the complete plan with `plan.protect_copies(&mut db).await?`
    after product migration and again after restoring a fresh target, before
    admitting writers. It checks existing copies and installs triggers to

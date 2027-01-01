@@ -55,6 +55,12 @@ impl Lab {
     }
 }
 
+async fn migrate(db: &mut Client) {
+    let tx = db.transaction().await.unwrap();
+    psys_storage::schema::install(&tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
 /// Every row as text, whoever it belongs to.
 fn dump(lab: &Lab) -> String {
     let config = lab.config.clone();
@@ -279,11 +285,6 @@ async fn file_journals_move_in_whole_and_none_is_lost() {
 #[ignore = "requires an isolated PostgreSQL test server"]
 async fn a_backup_brings_every_conversation_back() {
     let (lab, target) = (Lab::new().await, Lab::new().await);
-    let migrate = async |db: &mut Client| {
-        let tx = db.transaction().await.unwrap();
-        psys_storage::schema::install(&tx).await.unwrap();
-        tx.commit().await.unwrap();
-    };
     let mut source = connect(&lab.config).await;
     migrate(&mut source).await;
     let sets = tempfile::tempdir().unwrap();
@@ -337,4 +338,39 @@ async fn a_backup_brings_every_conversation_back() {
     drop(create(&db, key("new")).await);
     lab.close().await;
     target.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires an isolated PostgreSQL test server"]
+async fn no_conversation_starts_while_an_upgrade_copies_the_database() {
+    for kept_before in [false, true] {
+        let (lab, trial) = (Lab::new().await, Lab::new().await);
+        if kept_before {
+            // The tables are there without a row.
+            lab.journals().sessions().list(&store::owner()).unwrap();
+        }
+        let (mut source, mut clean) = (connect(&lab.config).await, connect(&trial.config).await);
+        migrate(&mut source).await;
+        migrate(&mut clean).await;
+        let sets = tempfile::tempdir().unwrap();
+        let log = Ledger::create(sets.path()).unwrap();
+        log.enroll(&mut source).await.unwrap();
+        let large = LargeFiles::built_in(sets.path().join("files"));
+        let set = sets.path().join("set");
+        let journals = lab.journals();
+        let started = Plan::new(&[])
+            .unwrap()
+            .upgrade(&mut source, &mut clean, &large, &set, &log, async |_| {
+                let writer = tokio::spawn(async move {
+                    drop(create(&journals.sessions(), key("first")).await);
+                });
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                assert!(!writer.is_finished(), "the backup lacks this conversation");
+                Ok(())
+            })
+            .await;
+        started.unwrap();
+        lab.close().await;
+        trial.close().await;
+    }
 }

@@ -371,3 +371,22 @@ def test_wait_is_bounded(actions, monkeypatch):
     monkeypatch.setattr(ci.time, "sleep", lambda seconds: None)
     with pytest.raises(Unproved, match="30 minutes"):
         ci.probe("o/r", "main", TARGET, "rust")
+
+
+@pytest.mark.parametrize("other", [ERROR, ERROR.replace("8:2", "9:2"), NEXTEST, ""])
+def test_sibling_partitions_must_prove_one_identical_compiler_error(actions, other):
+    rows = [job("Rust workspace", "Test workspace"), dict(job("Rust workspace (2/4)", "Lint workspace"), id=32)]
+    actions[JOBS] = {"jobs": rows, "total_count": len(rows)}
+    actions["/actions/jobs/32/logs"] = CHECKOUT + other
+    if other != ERROR:
+        with pytest.raises(Unproved):
+            ci.signature("o/r", 17, 1, "rust-workspace")
+        return
+    first = ci.signature("o/r", 17, 1, "rust-workspace")
+    rows.reverse()
+    assert ci.probe("o/r", "main", TARGET, "rust-workspace") == first
+    actions["/actions/jobs/32/logs"] = CHECKOUT.replace(TARGET, HEAD) + ERROR
+    with pytest.raises(Unproved):
+        ci.probe("o/r", "main", TARGET, "rust-workspace")
+    actions[JOBS] = {"jobs": [rows[1]], "total_count": 1}
+    assert ci.signature("o/r", 17, 1, "rust-workspace") != first

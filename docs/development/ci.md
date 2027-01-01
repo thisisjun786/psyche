@@ -20,7 +20,9 @@ The PostgreSQL seat tests use three fresh servers. One runs storage and recall,
 another runs recovery and Git, and the third runs the year of memory activity
 and the remaining CLI suites. Tests that share a server keep their original order.
 The required gates wait for every partition. Automatic recovery checks the
-same partition and failure on both attempts.
+same partitions and failures on both attempts. Multiple partitions can
+identify one failure only when each reports the same single compiler error
+at the same source location.
 
 ## Store migrations
 

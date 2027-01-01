@@ -114,12 +114,17 @@ type Answer = Result<Value, Fail>;
 struct State {
     last: u64,
     closed: bool,
-    pending: HashMap<u64, oneshot::Sender<Answer>>,
+    pending: HashMap<u64, Pending>,
     /// Acts that nobody waits for and that the app has not ended yet.
     left: watch::Sender<Left>,
     /// The last news of the person. It goes along with every input, so that the
     /// app can tell whether this side has heard it.
     person: u64,
+}
+
+struct Pending {
+    act: bool,
+    answer: oneshot::Sender<Answer>,
 }
 
 #[derive(Default)]
@@ -212,6 +217,10 @@ impl Link {
 
     fn send(&self, ask: &str, params: Value, act: bool) -> Result<Waiting, Fail> {
         let (sender, answer) = oneshot::channel();
+        let pending = Pending {
+            act,
+            answer: sender,
+        };
         let mut state = lock(&self.state);
         if state.closed {
             return Err(Fail::Closed);
@@ -226,7 +235,7 @@ impl Link {
         request.insert("ask".into(), ask.into());
         let line = format!("{}\n", Value::Object(request));
         self.out.send(line).map_err(|_| Fail::Closed)?;
-        state.pending.insert(id, sender);
+        state.pending.insert(id, pending);
         Ok(Waiting {
             id,
             act,
@@ -335,14 +344,18 @@ async fn listen(from: impl AsyncRead + Unpin, state: Shared, hands: Hands) {
         state.left.send_if_modified(|left| left.acts.remove(&id));
         if let Some(pending) = state.pending.remove(&id) {
             // Nobody waits any longer when the caller has given up.
-            pending.send(answer).ok();
+            pending.answer.send(answer).ok();
         }
     }
     let mut state = lock(&state);
     state.closed = true;
-    state.pending.clear();
-    // What it was doing may go on, so the acts that are left stay.
-    state.left.send_modify(|left| left.closed = true);
+    let lost = std::mem::take(&mut state.pending);
+    // What it was doing may go on, also if someone still waited for it.
+    state.left.send_modify(|left| {
+        let acts = lost.iter().filter(|(_, pending)| pending.act);
+        left.acts.extend(acts.map(|(id, _)| id));
+        left.closed = true;
+    });
 }
 
 #[cfg(test)]
@@ -384,5 +397,19 @@ mod tests {
             }
             assert_eq!(link.still().await, answers);
         }
+    }
+
+    #[tokio::test]
+    async fn an_act_that_is_lost_with_the_app_may_go_on() {
+        let (ours, app) = tokio::io::duplex(1 << 12);
+        let (from, to) = tokio::io::split(ours);
+        let link = Link::new(from, to, Hands::default());
+        let act = link.act::<Value>("act", json!({}), PATIENCE, || false);
+        let (lost, ()) = tokio::join!(act, async {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            drop(app);
+        });
+        assert!(matches!(lost, Err(Fail::Lost)));
+        assert!(!link.still().await);
     }
 }

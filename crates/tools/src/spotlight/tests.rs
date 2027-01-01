@@ -97,7 +97,8 @@ async fn folded(
     call: (&str, &str),
     text: &str,
 ) -> Vec<Range<usize>> {
-    fold(scorer, call, text, &focus(), &Cancel::default()).await
+    let gaps = fold(scorer, call, text, &focus(), &Cancel::default()).await;
+    gaps.unwrap_or_default()
 }
 
 fn check(text: &str, gaps: &[Range<usize>], log: bool) {
@@ -316,7 +317,8 @@ async fn a_file_is_scored_only_for_a_reader_who_said_what_it_is_about() {
     let long = text.repeat(3);
     assert!(long.len() > psys_types::output::VIEW && long.len() < MOST);
     for scorer in [None, Some(&Scorer::new(|_| None) as &dyn Relevance)] {
-        assert!(folded(scorer, call, &long).await.is_empty());
+        let gaps = fold(scorer, call, &long, &focus(), &Cancel::default()).await;
+        assert_eq!(gaps, None);
     }
     let page = ordinary(args, &long).unwrap();
     let (kept, next) = page.split_at(page.rfind('\n').unwrap() + 1);

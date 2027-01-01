@@ -85,32 +85,35 @@ pub fn ordinary(args: &str, text: &str) -> Option<String> {
 }
 
 /// The parts of a successful result that a model can do without at first.
-/// Nothing leaves this computer without a `scorer`.
+/// Nothing leaves this computer without a `scorer`. `None` means that a `read`
+/// with a subject got no scores, which is not the same as scores that keep it all.
 pub async fn fold(
     scorer: Option<&dyn Relevance>,
     (tool, args): (&str, &str),
     text: &str,
     focus: &Focus,
     cancel: &Cancel,
-) -> Vec<Range<usize>> {
+) -> Option<Vec<Range<usize>>> {
     let kind = source(tool, args);
     let first = match kind {
-        Source::File => return Vec::new(),
+        Source::File => return Some(Vec::new()),
         // The explanation of a failure can be long, so all of it stays, and no
         // score is asked for that could hide a part of it.
         Source::Known(Kind::Log) if output::failed(text) => {
-            return worth(text, output::fold_failed(text));
+            return Some(worth(text, output::fold_failed(text)));
         }
         Source::Known(kind) => worth(text, output::fold(kind, false, text)),
         Source::Other => Vec::new(),
     };
-    let Some(scorer) = scorer else { return first };
+    let subject = subject(tool, args);
+    let Some(scorer) = scorer else {
+        return subject.is_none().then_some(first);
+    };
     let left = psys_types::output::kept(&(0..text.len()), &first);
     if left < SHORT || !matches!(kind, Source::Other | Source::Known(Kind::Log)) {
-        return first;
+        return Some(first);
     }
     let asked = Asked::of(text, &first, kind != Source::Other);
-    let subject = subject(tool, args);
     if left <= MOST {
         let mut focus = focus.clone();
         let probe = match &subject {
@@ -129,16 +132,18 @@ pub async fn fold(
             probe,
         };
         if let Some(scores) = scores(scorer, &request, cancel).await {
-            return asked.fold(text, &scores, ROOM..=2 * ROOM, kind != Source::Other);
+            return Some(asked.fold(text, &scores, ROOM..=2 * ROOM, kind != Source::Other));
         }
     }
-    // A request cannot carry all of it anyway. Both ends say more than one, but
-    // a file without scores reads as usual.
-    if subject.is_none() && left > psys_types::output::VIEW {
-        let room = (asked.size / 5).clamp(SHORT / 2, psys_types::output::VIEW * 2 / 3);
-        return asked.fold(text, &by_place(asked.items.len()), room..=room, true);
+    if subject.is_some() {
+        return None;
     }
-    first
+    // A request cannot carry all of it anyway. Both ends say more than one.
+    if left > psys_types::output::VIEW {
+        let room = (asked.size / 5).clamp(SHORT / 2, psys_types::output::VIEW * 2 / 3);
+        return Some(asked.fold(text, &by_place(asked.items.len()), room..=room, true));
+    }
+    Some(first)
 }
 
 /// The paths that `find` listed with the ones that seem to matter first, or

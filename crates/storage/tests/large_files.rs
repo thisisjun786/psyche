@@ -154,7 +154,9 @@ async fn a_signed_address_moves_one_object_in_one_direction() {
 
     assert_eq!(get(&down.url).await.status(), StatusCode::NOT_FOUND);
     // Neither address stands for the other, for other bytes or for another name.
-    assert_eq!(put(&down.url, &bytes).await, StatusCode::FORBIDDEN);
+    // The address alone decides that. The server does not read on, so a long
+    // body could still be on its way when the connection ends.
+    assert_eq!(put(&down.url, b"film").await, StatusCode::FORBIDDEN);
     assert_eq!(get(&up.url).await.status(), StatusCode::FORBIDDEN);
     for (from, to) in [
         ("size=200000", "size=200001"),
@@ -165,7 +167,7 @@ async fn a_signed_address_moves_one_object_in_one_direction() {
     ] {
         let changed = up.url.as_str().replacen(from, to, 1).parse().unwrap();
         assert_ne!(up.url, changed);
-        assert_eq!(put(&changed, &bytes).await, StatusCode::FORBIDDEN, "{to}");
+        assert_eq!(put(&changed, b"film").await, StatusCode::FORBIDDEN, "{to}");
     }
     let wrong = film(4, bytes.len());
     for other in [&wrong[..], &bytes[..199_999], &[&bytes[..], b"!"].concat()] {

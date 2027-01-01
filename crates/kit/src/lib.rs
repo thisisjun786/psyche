@@ -21,6 +21,7 @@ pub mod external;
 pub mod forge;
 pub mod forget;
 pub mod glance;
+pub mod guide;
 pub mod hands;
 pub mod judgments;
 pub mod look_back;

@@ -302,7 +302,7 @@ impl Client {
         };
         let options = reply["configOptions"].take();
         if find(&options, option).is_none_or(|found| found["currentValue"] != value) {
-            return Err(fatal("RIYA received a different model").into());
+            return Err(fatal("Rhea received a different model").into());
         }
         Ok(Ok(()))
     }

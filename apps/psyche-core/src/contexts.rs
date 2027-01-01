@@ -55,6 +55,7 @@ fn check(
         memory::TOOLS.contains(&name)
             || [
                 psys_kit::status::STATUS,
+                psys_kit::guide::GUIDE,
                 psys_kit::persona::PERSONA,
                 psys_kit::forge::TOOL,
                 psys_kit::originals::TOOL,

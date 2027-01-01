@@ -448,7 +448,7 @@ impl Session {
         let started = client.call("thread/start", thread).await?;
         let started = started.map_err(|_| Halt::from(fatal(CLIENT)))?;
         if started["model"] != turn.model.as_str() || started["modelProvider"] != "openai" {
-            return Err(ModelError::Fatal("RIYA received a different model".into()).into());
+            return Err(ModelError::Fatal("Rhea received a different model".into()).into());
         }
         let thread = started["thread"]["id"].as_str();
         let thread = thread.ok_or_else(|| Halt::from(fatal(CLIENT)))?.to_owned();
@@ -585,7 +585,7 @@ impl Session {
             // Psyche shortens conversations, and the journal still holds this one.
             "thread/compacted" => Err(ModelError::TooLong.into()),
             "model/rerouted" => {
-                Err(ModelError::Fatal("RIYA received a different model".into()).into())
+                Err(ModelError::Fatal("Rhea received a different model".into()).into())
             }
             "account/updated" if params.auth_mode.as_deref() != Some("chatgpt") => {
                 self.slot.report(Report::AuthError);

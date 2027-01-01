@@ -665,7 +665,7 @@ async fn other_failures_keep_their_meaning_and_hide_the_reply() {
         ),
         (
             json!({"end":{"modelUsage":{"grok-4-fast":{}}}}),
-            ModelError::Fatal("RIYA received a different model".into()),
+            ModelError::Fatal("Rhea received a different model".into()),
         ),
     ] {
         let fixture = Fixture::one(json!([reply]));

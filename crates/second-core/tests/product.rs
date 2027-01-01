@@ -396,6 +396,36 @@ fn a_handoff_leaves_out_what_the_person_excluded() {
     assert!(!stored(dir.path()).contains("55281974"));
 }
 
+#[test]
+fn the_model_looks_up_this_product_in_its_own_manual() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Arc::new(Provider::default());
+    let mut core = open(dir.path(), "monday", &provider).unwrap();
+    let topic = ("product_guide", json!({"topic":"facts"}).to_string());
+    *provider.calls.lock().unwrap() = vec![topic];
+    // Nobody approves anything here, and a read needs no approval.
+    core.say("What do you remember?").unwrap();
+    let chats = provider.chats();
+    let [before, after] = &chats[..] else {
+        panic!("{chats:?}");
+    };
+    let [before, after] = [before, after].map(|sent| serde_json::from_str::<Value>(sent).unwrap());
+    assert!(
+        before["tools"]
+            .to_string()
+            .contains("Look up how Harbour log, ")
+    );
+    assert_eq!(before["tools"], after["tools"]);
+    assert_eq!(before["system"], after["system"]);
+    let first = format!("Harbour log {}, manual: facts", env!("CARGO_PKG_VERSION"));
+    let messages = after["messages"].to_string();
+    assert!(
+        messages.contains(&first) && messages.contains("The notebook keeps"),
+        "{messages}"
+    );
+    core.close().unwrap();
+}
+
 /// Without the feature `tools` no optional part of Psyche is linked. The core still
 /// starts, talks, remembers, stops and goes on, and offers only what it keeps itself.
 #[cfg(not(feature = "tools"))]
@@ -409,7 +439,7 @@ fn a_core_without_optional_parts_runs_from_boot_to_close() {
     let sent: Value = serde_json::from_str(&provider.last_chat()).unwrap();
     let tools = sent["tools"].as_array().unwrap().iter();
     let names: Vec<_> = tools.map(|tool| tool["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["delete_messages", "look_back"]);
+    assert_eq!(names, ["delete_messages", "look_back", "product_guide"]);
     core.close().unwrap();
 
     let mut core = open(dir.path(), "bare", &provider).unwrap();

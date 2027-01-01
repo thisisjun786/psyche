@@ -466,7 +466,7 @@ impl Run {
             && !models.is_empty()
             && !models.keys().any(|name| same_model(&self.model, name))
         {
-            return Err(fatal("RIYA received a different model").into());
+            return Err(fatal("Rhea received a different model").into());
         }
         let counts = &end["usage"];
         self.thought.tokens = counts["reasoning_tokens"].as_u64();

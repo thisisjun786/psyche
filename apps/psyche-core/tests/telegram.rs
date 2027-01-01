@@ -593,8 +593,8 @@ fn a_door_needs_no_slash_only_while_nothing_runs() {
                 gate.pass();
                 return says("first");
             }
-            let door = input.contains("Larnax skill dw (") && input.contains("skill swarm (");
-            let kept = !input.contains("Larnax skill dg (");
+            let door = input.contains("Themis skill dw (") && input.contains("skill swarm (");
+            let kept = !input.contains("Themis skill dg (");
             says(if door && kept { "RIGHT" } else { "WRONG" })
         })
     };

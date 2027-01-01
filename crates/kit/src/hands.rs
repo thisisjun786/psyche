@@ -41,6 +41,7 @@ pub fn classify(name: &str) -> Kind {
                 | crate::external::FIND
                 // It only proposes. The person links outside of it.
                 | DIRECTORY
+                | crate::guide::GUIDE
                 | crate::look_back::LOOK_BACK
                 // The conversation asked for it, and a repeat changes nothing.
                 | crate::look_back::delete::DELETE_MESSAGES

@@ -638,3 +638,43 @@ fn a_setting_for_coralbricks_never_stops_a_session_whose_spare_cannot_take_it() 
         assert_eq!(spare.profile.effort, "low");
     }
 }
+
+/// Whatever the owner sets for whatever kind of call, the session starts and the
+/// value reaches the provider, which alone says whether it takes it.
+#[test]
+fn every_thinking_setting_starts_and_goes_out_as_chosen() {
+    let clients = [
+        ("antigravity", Format::Messages),
+        ("chatgpt", Format::Responses),
+        ("claude", Format::Messages),
+        ("codex", Format::Responses),
+        ("grok", Format::Messages),
+        ("grok-direct", Format::Responses),
+    ];
+    let words = [
+        "default", "off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+    ];
+    let mut settings: Vec<_> = words.into_iter().map(|word| json!(word)).collect();
+    settings.extend([json!({"budget_tokens":2048}), json!({"budget_tokens":0})]);
+    for (client, format) in clients {
+        for call in CallKind::ALL {
+            for set in &settings {
+                let why = format!("{client} {} {set}", call.name());
+                let calls = subscribed(client, Some(json!({call.name():{"thinking":set}})), &[]);
+                let calls = calls.expect(&why);
+                let plan = plan_on(&calls, format, false).expect(&why);
+                let chosen = match set {
+                    Value::String(word) => Thinking::parse(word).unwrap(),
+                    set => Thinking::BudgetTokens(set["budget_tokens"].as_u64().unwrap() as u32),
+                };
+                let sent = if call == CallKind::Chat {
+                    calls.chat_thinking().expect(&why)
+                } else {
+                    let profile = &plan.route(call).profile;
+                    (profile.effort.clone(), profile.thinking.clone())
+                };
+                assert_eq!(sent, chosen.settings(), "{why}");
+            }
+        }
+    }
+}

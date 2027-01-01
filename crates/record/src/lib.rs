@@ -2,6 +2,10 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+// The tests in here use the helpers of those outside.
+#[cfg(test)]
+extern crate self as psys_session_journal;
+
 pub mod arrival;
 #[cfg(test)]
 #[path = "../tests/support/cases.rs"]

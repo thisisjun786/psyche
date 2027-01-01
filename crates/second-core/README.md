@@ -6,7 +6,7 @@ is talking. It exists to prove that a product can replace
 [Psyche Core](../../apps/psyche-core/README.md) and keep its safeguards.
 
 It uses the [assembly kit](../kit/README.md), the runtime and the contracts. Its
-tests add the [shared backend parts](../backend/README.md). Its
+tests add the [shared backend parts](../backend/README.md) and the [step machine](../harness/README.md). Its
 memory ([`notebook`](src/notebook.rs)) and its world ([`tide`](src/tide.rs)) are its
 own engines, both required. It links none of the engines or the model
 gateway in this repository. The caller supplies a `Model`.
@@ -18,6 +18,7 @@ gateway in this repository. The caller supplies a `Model`.
 | An engine with a worker and a Plug | [`notebook.rs`](src/notebook.rs) |
 | Programs over the keeper's files, run in [its own worker](src/bin/harbour-worker.rs) | `Desk` in [`lib.rs`](src/lib.rs) |
 | An engine that follows a schedule | [`tide.rs`](src/tide.rs) |
+| Work of several steps on the [shared step machine](../harness/README.md) | [`tests/voyage.rs`](tests/voyage.rs) |
 | Boats that work as [workers](../fleet/README.md) on other computers | [`tests/outpost.rs`](tests/outpost.rs) |
 | A morning report through the [shared clock and messenger channels](../backend/README.md) | [`routine.rs`](tests/signals/routine.rs), beside the core in its tests |
 
@@ -37,6 +38,8 @@ gateway in this repository. The caller supplies a `Model`.
 - A report that a crash interrupted arrives once, and a second product runs its
   own routine and messenger on the same parts.
 - A question about one act reaches two screens, and ordinary file work asks none.
+- Work of several steps goes on after its process is killed. Finished steps do not run
+  again, and a warning that may have gone out is looked up first.
 - Three computers share its jobs. A job goes to the one with the right card, a
   busy one takes no more, and a moved job goes on with its code, files and session until
   it is merged ([test](tests/workers.rs)). These tests also use storage.

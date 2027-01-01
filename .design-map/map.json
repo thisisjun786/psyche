@@ -69,6 +69,7 @@
       "alias": "Daedalus (Pieria · L1)",
       "role": "여러 단계 작업의 원장·의존성·유일한 단계 상태 기계·증거 자리를 맡는다. 수락 가능까지만 알리고 목표는 코어가 닫는다",
       "live_paths": [
+        "crates/harness/",
         "crates/method/src/design_map/"
       ],
       "ignore_paths": []
@@ -245,6 +246,7 @@
         "honcho"
       ],
       "adrs": [
+        "0001",
         "0005"
       ],
       "status": "verified",
@@ -255,7 +257,7 @@
         "답변 준비 시 자기카드와 대상 카드를 허용 세션·기준 시각(as_of)과 함께 분리 주입한다",
         "LLM 2단계 기억 추론(Dreamer: 사실→연역 결론→반복 패턴 귀납)을 배경 작업으로 돌린다",
         "연역·귀납 두 단계 모두 성공해야 커서를 전진시키고 부분 실패는 재시도 가능하게 남긴다",
-        "세션 제거 시 복사본과 그 복사본에 의존한 연역 결론만 연쇄 무효화한다"
+        "지금 코드는 세션 제거 시 복사본과 그에 의존한 연역 결론만 무효화한다. 새 작업의 의무는 아니다(0001)"
       ],
       "not_enough": [
         "단순 텍스트 노트나 정적 JSON 필드 한 줄 저장으로 피어카드를 흉내 내는 구현",
@@ -311,7 +313,7 @@
         "답변 준비 단계가 자기카드와 대상 카드를 허용 세션·기준 시각과 함께 분리 전달한다 (test)",
         "2단계 LLM 추론에서 1단계만 성공하면 기록은 남기되 커서는 전진하지 않는다 (test)",
         "관찰을 끈 동료의 타인 관찰은 제외되고 본인 관찰만 영수증에 남는다 (test)",
-        "세션 제거 시 복사본과 의존 연역 결론만 무효화되고 무관한 결론은 유지된다 (test)",
+        "세션 제거 시 무관한 결론은 유지된다. 복사본과 의존 결론의 무효화는 기존 동작이며 새 의무가 아니다(0001) (test)",
         "자식 세션과 권한 승인 질문에는 피어카드·사적 추론이 섞이지 않는다 (test)",
         "같은 원문을 여러 번 요약하고 전달해도 근거는 한 건이며 높은 확신도는 사용자 확인으로 바뀌지 않는다 (test)",
         "같은 장소를 자주 방문해도 취향은 그대로이고 계기가 담긴 사건이 들어오면 그 출처와 함께 바뀐다 (test)"
@@ -1265,7 +1267,7 @@
         688
       ],
       "proof": {
-        "commit": "97bd3bf245b98aca1258b506c2ce7eabca6c15db",
+        "commit": "204dc20548490e329d530dad96c8769db1c2498a",
         "checked_at": "2027-01-01",
         "evidence": "second-core `workers` merges, refuses a late commit and asks again after a lost answer. `psys-git-sync` tests pass with no PostgreSQL in its tree. GitHub was a local stand-in."
       }
@@ -2388,14 +2390,14 @@
       "scene": "보고서 PDF를 붙여 질문하고 며칠 뒤 다른 모델로 이어 간다. 새 모델이 못 읽는 파일은 이름만 남고 대화는 멈추지 않는다.",
       "must_keep": [
         "기록에는 해시·크기·형식·이름만 남기고 원본은 소유자 폴더에 한 번만 둔다",
-        "철회하면 글과 첨부를 모든 갈래에서 함께 지우고, 아무도 쓰지 않는 원본도 지운다",
+        "철회하면 모든 갈래의 글·첨부와 안 쓰는 원본까지 지우는 지금 동작은 그대로 둔다. 새 작업의 의무는 아니다(0001)",
         "보내기 직전에만 원본을 채워 다시 시작한 뒤에도 보낸 바이트가 같다",
         "공급자 문서나 시험으로 확인한 경로와 형식만 지원으로 표시한다"
       ],
       "not_enough": [
         "새 첨부를 기록한 뒤에야 모델이 못 읽는다고 알려 이후 대화가 계속 실패하는 구성",
         "원본을 글자로 바꿔 기록 파일에 그대로 넣는 구성",
-        "철회한 파일이 백업 복원이나 갈래에서 되살아나는 구성",
+        "철회한 파일이 이어지는 대화의 모델 입력에 계속 실리는 구성",
         "못 읽는 과거 첨부 때문에 모델을 바꾼 대화가 멈추는 구성"
       ],
       "current_gap": "실제 공급자로는 시험하지 않았다. 대본으로 답하는 모의 모델로만 확인했다.",
@@ -2440,8 +2442,8 @@
       "ignore_paths": [],
       "done_when": [
         "다시 시작한 뒤에도 같은 첨부가 든 요청의 바이트가 같다 (test)",
-        "철회하면 갈라진 대화에서도 첨부가 사라지고 마지막 참조가 없어지면 원본이 지워진다 (test)",
-        "백업 뒤 철회한 파일은 복원해도 돌아오지 않는다 (test)",
+        "철회하면 갈라진 대화에서도 첨부가 사라지고 마지막 참조가 없어지면 원본이 지워진다. 기존 동작이다(0001) (test)",
+        "백업 뒤 철회한 파일은 복원해도 돌아오지 않는다. 기존 동작이며 새 의무가 아니다(0001) (test)",
         "파일을 못 읽는 모델로 바꿔도 대화가 이어지고, 새 첨부는 기록 전에 거절된다 (test)",
         "read 도구와 텔레그램으로 받은 파일도 같은 규칙으로 보관하고 보낸다 (test)"
       ],
@@ -2463,7 +2465,7 @@
         "0003",
         "0013"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "\"조사만 해 줘\"와 \"끝까지 만들어 줘\"가 처음부터 다른 권한과 멈출 지점을 갖고 출발한다.",
       "must_keep": [
@@ -2477,7 +2479,7 @@
         "하위 작업이 원래 목표와 멈출 조건을 모른 채 지시 한 줄만 받는 구현",
         "도어를 열 때마다 승인 확인을 새로 붙여 평소 코딩을 늦추는 구현"
       ],
-      "current_gap": "네 도어 `dw`·`du`·`dg`·`dc`는 공용 타입 `Door`이고 코어가 읽기 전용 모드를 켠다. 옛 이름도 열린다. 봉투의 형식과 상속 규칙은 `outlets::envelope`에 있지만 아직 아무도 쓰지 않는다.",
+      "current_gap": "봉투 형식과 상속 규칙은 `outlets::envelope`에 있고 `crates/harness`가 쓴다. 도구 실행과는 아직 잇지 않았다. 프시케 코어의 도어는 지금도 읽기 전용 모드를 쓰고, 확인용 임시 사본은 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -2491,6 +2493,7 @@
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
+        "crates/harness/",
         "crates/method/",
         "crates/types/",
         "crates/contract/",
@@ -2505,7 +2508,9 @@
         "실행 도어로 시작한 평소 코딩 작업에 추가 확인은 0건이다 (test)",
         "완료 기준의 파일 증거와 시험 증거를 서로 바꿔 내면 통과하지 않는다 (test)"
       ],
-      "issues": []
+      "issues": [
+        691
+      ]
     },
     {
       "id": "daedalus/map-and-goal-ledger",
@@ -2521,7 +2526,7 @@
         "0005",
         "0013"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "큰 목표를 며칠에 걸쳐 진행해도 어떤 카드가 끝났고 무엇이 남았는지 원장 하나로 바로 안다.",
       "must_keep": [
@@ -2534,7 +2539,7 @@
         "증거가 차면 원장이 스스로 목표를 완료로 바꾸는 구현",
         "지도와 원장에 상태를 따로 적어 서로 어긋나는 구현"
       ],
-      "current_gap": "지도를 읽고 고치는 코드는 `crates/method/src/design_map/`에 있다. 목표 원장은 없고 바깥 도구가 대신한다.",
+      "current_gap": "목표 원장과 카드 대조는 `crates/harness`에 있다. 지도 코드는 아직 `crates/method`에 있고, 지도 파일을 원장에 넣어 주는 명령은 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -2544,6 +2549,7 @@
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
+        "crates/harness/",
         "crates/method/",
         "crates/seat-pg/",
         "apps/psyche-core/"
@@ -2555,7 +2561,9 @@
         "세션을 끝내고 다른 세션에서 열어도 진행과 증거가 같다 (test)",
         "카드의 상태를 바꾸면 지도와 원장이 같은 값을 보여 준다 (test)"
       ],
-      "issues": []
+      "issues": [
+        692
+      ]
     },
     {
       "id": "daedalus/step-state-machine",
@@ -2572,7 +2580,7 @@
         "0005",
         "0013"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "다섯 단계 작업이 셋째에서 끊겨도 앞의 둘은 다시 하지 않고, 결과를 모르는 발송은 확인부터 한다.",
       "must_keep": [
@@ -2586,7 +2594,7 @@
         "재시작할 때 모든 단계를 처음부터 다시 하거나 끊긴 단계를 성공으로 보는 구현",
         "프시케 코어의 작업 흐름과 새 상태 기계를 나란히 남겨 두 곳이 다르게 판단하는 구현"
       ],
-      "current_gap": "프시케 코어의 `workflow.rs`에 한 대용 단계 실행이 있다. 어느 코어나 쓰는 공용 부품이 아니고 워커 작업과도 이어지지 않는다.",
+      "current_gap": "단계 판단은 `crates/harness` 하나가 한다. second-core와 프시케 코어의 파일 작업이 쓴다. 대화 중 목표를 여는 명령과 원격 워커 작업은 아직 잇지 않았다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -2600,6 +2608,7 @@
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
+        "crates/harness/",
         "apps/psyche-core/",
         "crates/outlets/",
         "crates/runtime/",
@@ -2613,7 +2622,14 @@
         "중단을 누르면 실행 중인 단계가 끝난 것이 확인된 뒤에만 멈춤으로 바뀐다 (test)",
         "second-core와 프시케 코어가 같은 상태 기계로 서로 다른 순서의 작업을 끝낸다 (test)"
       ],
-      "issues": []
+      "issues": [
+        690
+      ],
+      "proof": {
+        "commit": "5bf38f6747fa7d3efcd213e2b039c8f8f3b7aef7",
+        "checked_at": "2027-01-01",
+        "evidence": "20 psys-harness tests, 138 of psys-outlets, 29 of second-core and psyche-system, 28 of Psyche Core's file work passed. voyage.rs kills its process in step three and goes on."
+      }
     },
     {
       "id": "pieria/role-prompt-assembly",
@@ -3249,7 +3265,7 @@
         },
         {
           "name": "잊어줘는 도구만 열어 둔다 (C-1)",
-          "line": "기억·기분·친밀도를 다루는 표준 도구만 열고 모델이 자연스럽게 판단해 정리한다. 원문과 직접 복사본은 0001대로 지운다."
+          "line": "기억·기분·친밀도를 다루는 표준 도구만 열고 모델이 자연스럽게 판단해 정리한다. 복사본까지 따라 지우는 것은 의무가 아니다(0001)."
         },
         {
           "name": "말로 한 약속",
@@ -4617,9 +4633,9 @@
         298
       ],
       "proof": {
-        "commit": "97bd3bf245b98aca1258b506c2ce7eabca6c15db",
+        "commit": "204dc20548490e329d530dad96c8769db1c2498a",
         "checked_at": "2027-01-01",
-        "evidence": "PG 18: app `git` 7, `maintenance` 3, storage `recovery` 46 passed. Workspace 4871 passed, 153 skipped. GitHub was a local stand-in. Git LFS objects are not served yet."
+        "evidence": "CI merged this commit into c58df7169. PG 18: app `git` 7, `maintenance` 3, `recovery` 46 passed. Workspace: 4877 of 4877 passed. GitHub was a local stand-in. Git LFS objects are not served yet."
       }
     },
     {
@@ -5213,7 +5229,7 @@
         "0003",
         "0013"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "검수 단계를 건너뛴 보고서가 오면 무엇을 왜 건너뛰었는지 먼저 보이고, 꼭 필요한 단계면 수락되지 않는다.",
       "must_keep": [
@@ -5226,7 +5242,7 @@
         "모델이 건너뛴 사실을 말해 줄 때만 알 수 있는 구현",
         "건너뛸 수 없는 단계까지 이유만 적으면 통과시키는 구현"
       ],
-      "current_gap": "플레이북에 단계 순서는 있지만 필수 여부가 형식으로 없다. 건너뛴 단계를 기록하는 자리도 없다.",
+      "current_gap": "건너뛴 이유와 필수 여부는 `crates/harness`가 기록하고 판단한다. 어느 단계가 필수인지 테미스의 방법에 적는 형식은 아직 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -5236,6 +5252,7 @@
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
+        "crates/harness/",
         "crates/method/",
         "crates/outlets/",
         "apps/psyche-core/"
@@ -5247,7 +5264,9 @@
         "모델이 말하지 않아도 증거가 없는 단계는 건너뛴 것으로 드러난다 (test)",
         "모든 단계를 마친 평소 작업에는 추가 확인이 0건이다 (test)"
       ],
-      "issues": []
+      "issues": [
+        693
+      ]
     },
     {
       "id": "larnax/handed-output",
@@ -5262,7 +5281,7 @@
         "0003",
         "0013"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "조사 단계가 넘긴 표에 출처 칸이 비어 있으면 글쓰기 단계가 시작되기 전에 어느 칸인지 알려 준다.",
       "must_keep": [
@@ -5275,7 +5294,7 @@
         "앞 단계의 긴 대화를 통째로 넘기고 다음 단계가 알아서 찾게 하는 구현",
         "형식만 맞으면 내용 확인 없이 완료로 보는 구현"
       ],
-      "current_gap": "키트의 필수 확인은 통과 여부만 본다. 단계 사이에 넘기는 결과물의 형식을 적는 곳이 없다.",
+      "current_gap": "빠진 칸 확인과 다음 단계 전달은 `crates/harness`가 한다. 넘길 형식을 테미스의 방법에 적고 검증하는 일은 아직 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -5285,6 +5304,7 @@
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
+        "crates/harness/",
         "crates/method/",
         "crates/outlets/",
         "apps/psyche-core/"
@@ -5295,7 +5315,9 @@
         "형식이 맞는 결과물은 이름과 판본으로 다음 단계에 전해지고 대화 전체는 넘어가지 않는다 (test)",
         "형식은 맞고 내용 확인이 실패하면 두 결과가 따로 기록된다 (test)"
       ],
-      "issues": []
+      "issues": [
+        694
+      ]
     },
     {
       "id": "larnax/scenario-studio",
@@ -5889,7 +5911,7 @@
         "키 없음·402·403·429·시간 초과·장애에도 보조 4종은 기존 기본 경로로 잇는다(Fail-open). 대화 LLM은 몰래 바꾸지 않는다",
         "소유자가 키를 넣어야 켜지고 기능마다 따로 끌 수 있다. 키가 없거나 끈 기능은 Stencil을 호출하지 않는다",
         "판정·발췌·재정렬은 조언이다. 권한·승인·완료를 정하지 않으며 LINA의 기본 판정기(Clef)는 건드리지 않는다",
-        "Spotlight가 줄인 도구 출력은 원문을 보존해 `look_back`으로 다시 본다. 원문이 철회되면 발췌도 함께 철회한다(0001)",
+        "Spotlight가 줄인 도구 출력은 원문을 보존해 `look_back`으로 다시 본다. 원문과 발췌를 함께 철회하는 것은 기존 동작이다(0001)",
         "키는 로그·결과·오류에 드러내지 않는다. 검색 요청의 키는 `web_search`에서만 쓴다"
       ],
       "not_enough": [
@@ -5952,7 +5974,7 @@
         "보조 4종과 LLM 3종이 모의 서버에서 정해진 경로·모델·헤더로 왕복하고 위험 이미지 헤더는 보내지 않는다 (test)",
         "키 없음·잘못된 키·402·403·429·시간 초과·장애에도 보조 4종은 기본 경로로 잇고 세션이 멈추지 않는다 (test)",
         "LLM 3종이 한도나 장애를 만나면 이유를 알리고 세션을 열어 두며 모델이 저절로 바뀌는 일은 0건이다 (test)",
-        "접힌 도구 출력의 원문을 `look_back`으로 그대로 읽고 원문을 철회하면 발췌도 사라진다 (test)",
+        "접힌 도구 출력의 원문을 `look_back`으로 그대로 읽는다. 원문을 철회하면 발췌도 사라지는 것은 기존 동작이다(0001) (test)",
         "검색 결과·오류·로그에 키가 나오지 않고 사용자가 취소하면 폴백 호출도 하지 않는다 (test)",
         "실제 API 스모크에서 보조 4종과 LLM 3종의 응답과 사용량을 확인한다 (test)",
         "같은 모델·추론량으로 Spotlight를 켜고 끈 짝비교에서 토큰이 줄고 정확도는 떨어지지 않는다 (test)",
@@ -5985,7 +6007,7 @@
         "원격 주 색인과 로컬 384차원 그림자 색인을 별도 표에 두고 모델·차원·빈칸을 따로 추적한다",
         "평소에는 주 색인만, 실패·시간 초과·키 없음일 때는 그림자만 찾는다. 복구 뒤 빠진 벡터만 채운다",
         "키는 로그·결과·오류에 드러내지 않고, 남이 읽을 수 있는 키 파일은 거부한다",
-        "기억을 철회하면 두 색인의 벡터를 같은 트랜잭션에서 지운다(0001)"
+        "기억을 철회하면 두 색인의 벡터를 같은 트랜잭션에서 지운다. 기존 동작이며 새 의무가 아니다(0001)"
       ],
       "not_enough": [
         "장애 때 로컬 384차원 벡터를 원격 벡터 저장소에 몰래 넣는 구현",
@@ -6043,7 +6065,7 @@
         637
       ],
       "proof": {
-        "commit": "3ad1dc9a037a0b488784cf5c885e0b4dc6bc8607",
+        "commit": "5677afa256f79997bbaa1f61e5785a222badaa5d",
         "checked_at": "2027-01-01",
         "evidence": "opengateway tests passed on macOS; CI runs the PostgreSQL suites. Live, 24 Korean questions: remote 2048 found 19 first, 24 in five; local 384 found 16 and 22. MRR 0.896 to 0.772."
       }

@@ -45,11 +45,15 @@ const READ: &str = r"(markup => {
 /// The name of that world. The browser makes it once for each document.
 const WORLD: &str = "psyche";
 
+/// The browser keeps a handle on each element that an act resolves, under this name.
+pub const HANDLES: &str = "psyche";
+
 /// One tab of a browser.
 pub struct Page {
     pub(crate) link: Arc<Link>,
     pub(crate) hands: Hands,
     pub(crate) condition: watch::Receiver<Condition>,
+    pub(crate) turn: tokio::sync::Mutex<()>,
     session: String,
     tab: String,
 }
@@ -69,6 +73,7 @@ impl Page {
             condition: link.wire.attach(&session),
             link,
             hands,
+            turn: tokio::sync::Mutex::default(),
             session,
             tab: tab.into(),
         };
@@ -116,6 +121,15 @@ impl Page {
         reply.get(Some(&self.condition)).await
     }
 
+    /// Send this without waiting for its answer.
+    pub(crate) fn tell(&self, method: &'static str, params: Value) {
+        // A page that is gone has nothing left to be told.
+        self.link
+            .wire
+            .send(Some(&self.session), method, params)
+            .ok();
+    }
+
     /// Send all of these at once and then wait for the answers.
     pub(crate) async fn ask_all(
         &self,
@@ -157,7 +171,8 @@ impl Page {
     }
 
     pub(crate) async fn run(&self, world: Option<i64>, script: String) -> Result<Value, Fail> {
-        let mut params = json!({"expression": script, "returnByValue": true});
+        let mut params =
+            json!({"expression": script, "returnByValue": true, "objectGroup": HANDLES});
         if let Some(world) = world {
             params["contextId"] = world.into();
         }

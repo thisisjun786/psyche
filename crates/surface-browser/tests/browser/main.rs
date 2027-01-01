@@ -151,8 +151,15 @@ async fn a_light_browser_takes_the_same_order_and_says_what_it_cannot_tell() {
         ]
     );
 
-    // A command without an answer may have worked. It left exactly once.
+    // An act leaves no handle behind in the browser.
     let lease = page.hands().take("Mara").unwrap();
+    let order = look(&page).await;
+    let city = find(&order, "textbox", "City");
+    page.act(&lease, &enter(city, "Jeju", true)).await.unwrap();
+    look(&page).await;
+    assert_eq!(light.lock().unwrap().handles, 0);
+
+    // A command without an answer may have worked. It left exactly once.
     light.lock().unwrap().heard.clear();
     light.lock().unwrap().die_at = Some("Input.insertText");
     let text = Act::Type {
@@ -414,7 +421,14 @@ async fn nothing_changes_once_the_person_takes_over_during_an_act() {
     };
     let types = |element: &Element| enter(element, "Jeju", true);
     type Make<'a> = &'a dyn Fn(&Element) -> Act;
-    let acts: [(Make, &str); 3] = [
+    let scroll = |element: &Element| Act::Scroll {
+        at: Some(Target::Element(element.id.clone())),
+        right: 0.0,
+        down: 100.0,
+    };
+    let acts: [(Make, &str); 5] = [
+        (&click, "Page.getFrameTree"),
+        (&scroll, "Page.getFrameTree"),
         (&choose, "DOM.resolveNode"),
         (&types, "DOM.resolveNode"),
         (&click, "DOM.getContentQuads"),
@@ -441,10 +455,13 @@ async fn nothing_changes_once_the_person_takes_over_during_an_act() {
             }
         );
         let heard = &light.lock().unwrap().heard;
-        assert!(heard.iter().any(|command| command == at));
-        let input =
-            |command: &String| command.starts_with("Input.") || command == "Runtime.callFunctionOn";
-        assert!(!heard.iter().any(input), "{heard:?}");
+        let taken = heard.iter().position(|command| command == at).unwrap();
+        let input = |command: &String| {
+            command.starts_with("Input.")
+                || command == "Runtime.callFunctionOn"
+                || command == "DOM.scrollIntoViewIfNeeded"
+        };
+        assert!(!heard[taken..].iter().any(input), "{heard:?}");
     }
 }
 

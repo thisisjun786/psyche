@@ -2,7 +2,7 @@
 //! Does the acts on one tab.
 use crate::{
     keys,
-    page::{Page, result},
+    page::{HANDLES, Page, result},
     read::parse,
     wire::{Fail, PATIENCE},
 };
@@ -76,6 +76,19 @@ struct Node {
     frame: String,
 }
 
+/// Releases what an act held on to, also when nobody waits for the act any
+/// longer. The browser would keep those elements until the page is left.
+struct Handles<'a>(&'a Page);
+
+impl Drop for Handles<'_> {
+    fn drop(&mut self) {
+        self.0.tell(
+            "Runtime.releaseObjectGroup",
+            json!({"objectGroup": HANDLES}),
+        );
+    }
+}
+
 /// Where a move in the history ends.
 enum Goal {
     Entry(i64),
@@ -113,6 +126,9 @@ impl Page {
             self.may(lease, false)?;
             return self.close_dialog(*accept, text.as_deref()).await;
         }
+        // One act at a time, since the end of an act releases every handle.
+        let _turn = self.turn.lock().await;
+        let _handles = Handles(self);
         let open = self.condition.borrow().dialog.clone();
         if let Some(dialog) = open {
             return Err(Error::Dialog(dialog));
@@ -154,7 +170,7 @@ impl Page {
                 self.arrive(&Goal::AnotherDocument(before)).await
             }
             Act::Click { at, button, count } => {
-                let (x, y) = self.point(at).await?;
+                let (x, y) = self.point(lease, at).await?;
                 self.click(lease, (x, y), *button, *count).await
             }
             Act::Type {
@@ -170,7 +186,7 @@ impl Page {
             }
             Act::Scroll { at, right, down } => {
                 let (x, y) = match at {
-                    Some(at) => self.point(at).await?,
+                    Some(at) => self.point(lease, at).await?,
                     None => {
                         let (width, height, ..) = self.view().await?;
                         (width / 2.0, height / 2.0)
@@ -344,7 +360,7 @@ impl Page {
     }
 
     async fn object(&self, node: i64, world: Option<i64>) -> Result<Value, Fail> {
-        let mut params = json!({"backendNodeId": node});
+        let mut params = json!({"backendNodeId": node, "objectGroup": HANDLES});
         if let Some(world) = world {
             params["executionContextId"] = world.into();
         }
@@ -363,7 +379,7 @@ impl Page {
         let frames = self.frames().await?;
         let mut frame = frames.first().ok_or(Fail::Closed)?;
         loop {
-            let mut params = json!({"expression": FOCUSED});
+            let mut params = json!({"expression": FOCUSED, "objectGroup": HANDLES});
             if let Some(world) = self.world(&frame.id).await? {
                 params["contextId"] = world.into();
             }
@@ -410,7 +426,7 @@ impl Page {
         arguments: Value,
     ) -> Result<Value, Fail> {
         let params = json!({"objectId": object, "functionDeclaration": function,
-            "arguments": arguments, "returnByValue": true});
+            "arguments": arguments, "returnByValue": true, "objectGroup": HANDLES});
         result(self.ask("Runtime.callFunctionOn", params).await?)
     }
 
@@ -428,13 +444,15 @@ impl Page {
     }
 
     /// Where to put the pointer. An element is brought into view first.
-    async fn point(&self, at: &Target) -> Result<(f64, f64), Error> {
+    async fn point(&self, lease: &Lease, at: &Target) -> Result<(f64, f64), Error> {
         let id = match at {
             Target::Point { x, y } => return Ok((*x, *y)),
             Target::Element(id) => id,
         };
         let node = self.node(id).await?;
         let params = json!({"backendNodeId": node.id});
+        // This already moves the page under the person.
+        self.may(lease, false)?;
         match self.ask("DOM.scrollIntoViewIfNeeded", params.clone()).await {
             Ok(_) | Err(Fail::Unsupported(_)) => {}
             Err(fail) => return Err(about_node(fail)),

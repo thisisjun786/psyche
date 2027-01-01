@@ -22,6 +22,8 @@ pub struct State {
     all: bool,
     said: String,
     cookies: Vec<Value>,
+    /// Handles on elements that nobody has released.
+    pub handles: u32,
     /// Commands that it heard, in their order.
     pub heard: Vec<String>,
     /// Take this command and end the connection without an answer.
@@ -113,6 +115,7 @@ impl State {
                     said: "Nothing yet".into(),
                     cookies: std::mem::take(&mut self.cookies),
                     heard: std::mem::take(&mut self.heard),
+                    person_at: self.person_at.take(),
                     ..Self::default()
                 };
                 Some(json!({"frameId": "F"}))
@@ -137,7 +140,14 @@ impl State {
             "Page.getLayoutMetrics" => Some(
                 json!({"cssLayoutViewport": {"clientWidth": 800, "clientHeight": 600, "pageX": 0, "pageY": 0}}),
             ),
-            "DOM.resolveNode" => Some(json!({"object": {"objectId": params["backendNodeId"]}})),
+            "DOM.resolveNode" => {
+                self.handles += 1;
+                Some(json!({"object": {"objectId": params["backendNodeId"]}}))
+            }
+            "Runtime.releaseObjectGroup" => {
+                self.handles = 0;
+                Some(json!({}))
+            }
             "Runtime.callFunctionOn" => {
                 self.all = params["arguments"][0]["value"] == true;
                 value(json!(""))

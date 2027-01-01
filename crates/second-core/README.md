@@ -47,6 +47,8 @@ gateway in this repository. The caller supplies a `Model`.
   one ([test](tests/methods.rs)).
 - A weekly [scenario](../method/README.md#scenario-studio) sends what was agreed, asks about the rest and
   stops at the next slot once it is off ([test](tests/studio.rs)). Only these two tests use Themis.
+- Without the feature `tools` no optional part of Psyche is linked. The core still starts, talks,
+  remembers, closes and goes on, and its model gets only the tools that look back.
 - The source stays within 1,000 lines and names no part of Psyche Core.
 
 The tests script the model provider and read the exact bytes it would receive.
@@ -54,6 +56,7 @@ They call no live model.
 
 ```sh
 cargo test --locked -p psys-second-core
+cargo test --locked -p psys-second-core --no-default-features
 python3 scripts/ci/check_ported_notices.py --test-second-core
 ```
 

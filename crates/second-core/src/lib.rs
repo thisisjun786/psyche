@@ -11,11 +11,9 @@ use notebook::Notebook;
 use psys_kit::{
     Report, assembly,
     background::Background,
-    code_mode,
     engines::{Engine, Engines, Kinds},
     exclusions::Exclusions,
-    external::External,
-    forget, hands, look_back,
+    external, forget, hands, look_back,
     seat::CoreSeat,
 };
 use psys_outlets::{
@@ -28,15 +26,12 @@ use psys_runtime::{
     drive::seat::FileSeat,
     host::{dispatch::Dispatcher, private::PrivateHost},
 };
-use psys_session_journal::{Entries, Sessions, tools::Tools};
+use psys_session_journal::{Entries, Sessions};
 use psys_types::{
     Call, ChildGrant, Delivery, Entry, Format, Lane, Limits, MessageId, Opening, Owner, RunId,
     SessionKey,
 };
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::Path, sync::Arc};
 use tide::Tide;
 
 /// What this product says to the person when something goes wrong.
@@ -70,21 +65,24 @@ pub struct Settings {
     pub turns: Vec<u64>,
     pub report: Report,
     /// Tool servers of the harbour office. Without one the model gets no such tool.
+    #[cfg(feature = "tools")]
     pub servers: Vec<psys_kit::external::Server>,
     /// Ask the keeper about one call. Nothing outward runs without a yes.
     pub approve: Arc<dyn Fn(&Call) -> bool + Send + Sync>,
     /// Files the keeper can work with.
+    #[cfg(feature = "tools")]
     pub desk: Option<Desk>,
 }
 
 /// The harbour's files, which the model reaches one call or one program at a time.
+#[cfg(feature = "tools")]
 #[derive(Clone)]
 pub struct Desk {
     /// Runs `read` and `write` once they are allowed.
-    pub hands: Arc<dyn Tools>,
+    pub hands: Arc<dyn psys_session_journal::tools::Tools>,
     /// This product's own program that runs what the model writes, unless the
     /// person turned that off.
-    pub worker: PathBuf,
+    pub worker: std::path::PathBuf,
 }
 
 /// Which engine may write what, and which part of a run stops with it.
@@ -169,14 +167,19 @@ impl Core {
         let tide = Tide::new(seat.clone(), settings.turns, settings.model.clone());
         let guarded = exclusions.wrap(key.clone(), sessions.clone(), key.clone(), model.clone());
         let files = sessions.clone();
-        let external = External::new(settings.servers, dir).map_err(Failure)?;
+        #[cfg(feature = "tools")]
+        let external = external::External::new(settings.servers, dir).map_err(Failure)?;
+        #[cfg(feature = "tools")]
+        let read_only = external.read_only();
+        #[cfg(not(feature = "tools"))]
+        let read_only = external::ReadOnly::default();
         let gate = hands::external_gate(
             key.clone(),
             Vec::new(),
             hands::PlanMode::default(),
             None,
             None,
-            external.read_only(),
+            read_only.clone(),
         );
         let mut parts = Parts::new(Arc::new(guarded), gate, move |key| {
             match files.resume(key) {
@@ -199,20 +202,25 @@ impl Core {
             Some(Entry::Opened(saved)) => Some(saved),
             _ => None,
         };
-        if let Some(desk) = &settings.desk {
-            offer(&mut parts, &mut opening, desk);
-        }
-        external.serve_programs(&mut parts);
-        let items = recorded.as_ref().map_or(&[][..], |saved| &saved.items);
-        for absent in rt.block_on(external.offer(&mut opening, items)) {
-            (settings.report)(&absent);
-        }
-        if let Some(desk) = settings.desk {
-            let programs = code_mode::wanted(true).map_err(Failure)?;
-            if programs && saved.is_none_or(|saved| code_mode::offered(saved)) {
-                code_mode::offer(&mut opening, in_programs);
-                code_mode::enable(&mut parts, &desk.worker)
-                    .map_err(|cause| Failure(format!("{cause:?}")))?;
+        #[cfg(feature = "tools")]
+        {
+            if let Some(desk) = &settings.desk {
+                offer(&mut parts, &mut opening, desk);
+            }
+            external.serve_programs(&mut parts);
+            let items = recorded.as_ref().map_or(&[][..], |saved| &saved.items);
+            for absent in rt.block_on(external.offer(&mut opening, items)) {
+                (settings.report)(&absent);
+            }
+            if let Some(desk) = settings.desk {
+                use psys_kit::code_mode;
+                let programs = code_mode::wanted(true).map_err(Failure)?;
+                if programs && saved.is_none_or(|saved| code_mode::offered(saved)) {
+                    // A program may also use what the harbour's servers offer.
+                    code_mode::offer(&mut opening, |tool| usable(tool) || external::is(tool));
+                    code_mode::enable(&mut parts, &desk.worker)
+                        .map_err(|cause| Failure(format!("{cause:?}")))?;
+                }
             }
         }
         // A saved conversation keeps the tools it opened with.
@@ -226,9 +234,10 @@ impl Core {
             None => look_back::alone(sessions.clone(), key.clone()),
         };
         let hands = look_back::delete::wrap(hands, sessions.clone(), key.clone());
-        parts.hands = Some(external.wrap(hands, key.clone()));
+        #[cfg(feature = "tools")]
+        let hands = external.wrap(hands, key.clone());
+        parts.hands = Some(hands);
         parts.classify = hands::classify;
-        let read_only = external.read_only();
         parts.classify_call = Some(Arc::new(move |tool, args| read_only.kind(tool, args)));
 
         let app = Icarus::new(parts);
@@ -430,15 +439,12 @@ fn plugs(notebook: &Notebook, tide: &Tide) -> Plugs {
     assembly::assemble(plugs, instructions, Vec::new())
 }
 
+#[cfg(feature = "tools")]
 fn usable(tool: &str) -> bool {
     matches!(tool, "read" | "write")
 }
 
-/// A program of the model may also use what the harbour's servers offer.
-fn in_programs(tool: &str) -> bool {
-    usable(tool) || psys_kit::external::is(tool)
-}
-
+#[cfg(feature = "tools")]
 /// Give the session its files.
 fn offer(parts: &mut Parts, opening: &mut Opening, desk: &Desk) {
     let files = hands::tools(hands::access(false));

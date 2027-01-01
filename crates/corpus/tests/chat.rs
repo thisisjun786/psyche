@@ -315,6 +315,7 @@ impl Talk {
                     grant: grant(),
                     carry: None,
                     route: None,
+                    brief: None,
                 }));
             }
             if self.roll(2) == 0 {

@@ -499,7 +499,7 @@ async fn a_part_left_out_of_a_recent_result_can_be_searched_and_read_alone() {
         .into_owned();
     for gap in &gaps {
         assert!(!shown.contains(&log[gap.clone()]));
-        assert!(shown.contains(&format!("seq {} and offset {}", item.seq, gap.start)));
+        assert!(shown.contains(&format!("offset {}", gap.start)));
         let args = json!({"seq":item.seq,"offset":gap.start,"limit":gap.len()});
         let read = text(&db, "work", args);
         assert!(
@@ -509,6 +509,172 @@ async fn a_part_left_out_of_a_recent_result_can_be_searched_and_read_alone() {
     }
     // Nothing was summarized, yet the hidden part is found.
     assert!(text(&db, "work", json!({"query":"사과"})).contains(&format!("seq {}", item.seq)));
+}
+
+/// One folded result of 200 lines, and the offset of each of its five gaps.
+async fn folded(s: &mut Journal) -> (u64, String, Vec<Range<usize>>) {
+    let log: String = (0..200).map(|n| format!("line {n:03} of it\n")).collect();
+    let line = log.len() / 200;
+    let gaps: Vec<_> = (0..5)
+        .map(|n| (n * 40 + 10) * line..(n * 40 + 40) * line)
+        .collect();
+    let call = Block::Call {
+        id: "build".into(),
+        item_id: None,
+        tool: "shell".into(),
+        args: Json("{}".into()),
+    };
+    s.record(answer_of(vec![call], Stop::Calls)).await.unwrap();
+    let result = Entry::ToolResult {
+        id: "build".into(),
+        view: 0..usize::MAX,
+        text: log.clone(),
+        how: How::Done,
+        from: vec![],
+        gaps: gaps.clone(),
+        files: vec![],
+    };
+    (s.record(result).await.unwrap().seq, log, gaps)
+}
+
+/// Ask, and record the call with its answer as a session does.
+async fn looked(
+    db: &Sessions,
+    s: &mut Journal,
+    id: &str,
+    args: serde_json::Value,
+) -> (u64, String) {
+    let call = Block::Call {
+        id: id.into(),
+        item_id: None,
+        tool: LOOK_BACK.into(),
+        args: Json(args.to_string()),
+    };
+    s.record(answer_of(vec![call], Stop::Calls)).await.unwrap();
+    let (text, from) = match ask(db, "work", args).unwrap() {
+        ActResult::Quoted { text, from, .. } => (text, from),
+        ActResult::Completed(text) => (text, vec![]),
+        other => panic!("{other:?}"),
+    };
+    let result = Entry::ToolResult {
+        id: id.into(),
+        view: 0..usize::MAX,
+        text: text.clone(),
+        how: How::Done,
+        from,
+        gaps: vec![],
+        files: vec![],
+    };
+    (s.record(result).await.unwrap().seq, text)
+}
+
+#[tokio::test]
+async fn a_page_that_is_still_shown_is_not_repeated_and_one_that_is_gone_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Sessions::at(dir.path());
+    let mut s = open(&db, "work").await;
+    say(&mut s, 1, "Look.").await;
+    let (seq, log, gaps) = folded(&mut s).await;
+    let read = json!({"seq":seq,"offset":gaps[0].start});
+    let (_, first) = looked(&db, &mut s, "one", read.clone()).await;
+    // Without a limit the page ends with the gap. The rest is on screen.
+    assert!(first.ends_with(&format!("]\n{}", &log[gaps[0].clone()])));
+    assert!(first.contains("| what follows is still shown]") && !first.contains("next_offset"));
+
+    // The same page and a part of it, also after another message.
+    let part = json!({"seq":seq,"offset":gaps[0].start + 5,"limit":20});
+    for (message, id, again) in [(2, "two", read.clone()), (3, "three", part)] {
+        let (_, text) = looked(&db, &mut s, id, again).await;
+        assert!(text.contains("already shown") && text.len() < 200, "{text}");
+        say(&mut s, message, "And?").await;
+    }
+    // A page that reaches further brings something new.
+    let wide = json!({"seq":seq,"offset":gaps[0].start,"limit":gaps[0].len() + 1});
+    assert!(text(&db, "work", wide).starts_with("[seq "));
+    // A summary takes the page out of the request, so it can be read again.
+    shorten(&mut s).await;
+    assert!(text(&db, "work", read).contains(&log[gaps[0].clone()]));
+}
+
+#[tokio::test]
+async fn a_withdrawn_page_counts_for_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Sessions::at(dir.path());
+    let mut s = open(&db, "work").await;
+    say(&mut s, 1, "Look.").await;
+    let (seq, log, gaps) = folded(&mut s).await;
+    let read = json!({"seq":seq,"offset":gaps[0].start});
+    let (page, _) = looked(&db, &mut s, "one", read.clone()).await;
+    drop(s);
+    let record = db.current(&key("work")).unwrap();
+    let mut entries = record;
+    for item in &mut entries.items {
+        if let (true, Entry::ToolResult { text, .. }) = (item.seq == page, &mut item.event) {
+            *text = WITHDRAWN.into();
+        }
+    }
+    let asked = serde_json::from_value(read).unwrap();
+    let Ok(ActResult::Quoted { text, .. }) = answer(entries, &key("work"), asked) else {
+        panic!("refused")
+    };
+    assert!(text.contains(&log[gaps[0].clone()]));
+}
+
+/// What a model did that read every gap: it paid for each page on every request.
+#[tokio::test]
+async fn a_turn_reads_three_places_of_a_shortened_result_and_can_still_get_all_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Sessions::at(dir.path());
+    let mut s = open(&db, "work").await;
+    say(&mut s, 1, "Look.").await;
+    let (seq, log, gaps) = folded(&mut s).await;
+    let at = |gap: &Range<usize>| json!({"seq":seq,"offset":gap.start});
+    for (n, gap) in gaps[..PLACES].iter().enumerate() {
+        let (_, page) = looked(&db, &mut s, &format!("gap{n}"), at(gap)).await;
+        assert!(page.ends_with(&log[gap.clone()]), "{page}");
+    }
+    for n in 0..4 {
+        let (_, text) = looked(&db, &mut s, &format!("more{n}"), at(&gaps[3])).await;
+        assert!(text.starts_with("3 places") && text.len() < 300, "{text}");
+    }
+    // Reading on from a page is no place of its own.
+    let record = db.current(&key("work")).unwrap();
+    assert_eq!(View::new(record, &key("work")).record().pages.len(), PLACES);
+    // A search finds the missing detail, and reading on has no limit.
+    let (_, found) = looked(&db, &mut s, "find", json!({"query":"line 145"})).await;
+    assert!(found.contains("line 145 of it"), "{found}");
+    let mut next = gaps[2].end;
+    for n in 0.. {
+        let args = json!({"seq":seq,"offset":next,"limit":300});
+        let (_, page) = looked(&db, &mut s, &format!("on{n}"), args).await;
+        let (head, part) = page.split_once("]\n").unwrap();
+        assert!(log[next..].starts_with(part), "{head}");
+        next += part.len();
+        if !head.contains("next_offset") {
+            break;
+        }
+    }
+    assert_eq!(next, log.len());
+    // The next message starts over.
+    say(&mut s, 2, "Show me the second one.").await;
+    let fresh = json!({"seq":seq,"offset":gaps[0].start - 30,"limit":60});
+    assert!(text(&db, "work", fresh).starts_with("[seq "));
+}
+
+#[tokio::test]
+async fn a_result_that_was_not_shortened_has_no_limit_on_its_places() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Sessions::at(dir.path());
+    let mut s = open(&db, "work").await;
+    say(&mut s, 1, "Look.").await;
+    let whole = ActResult::Completed("0123456789".repeat(100));
+    let seq = ran(&mut s, "log", "shell", How::Done, whole).await;
+    shorten(&mut s).await;
+    for n in 0..9 {
+        let args = json!({"seq":seq,"offset":n * 100,"limit":50});
+        let (_, page) = looked(&db, &mut s, &format!("p{n}"), args).await;
+        assert!(page.starts_with("[seq "), "{page}");
+    }
 }
 
 #[tokio::test]

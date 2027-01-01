@@ -9,6 +9,33 @@ use std::{
 
 unsafe extern "C" {
     fn fork() -> i32;
+    fn setsid() -> i32;
+    fn signal(signal: i32, handler: usize) -> usize;
+}
+
+/// A helper that outlives its parent, leaves its session and ignores a polite
+/// request to end, as a build server of a coding agent does.
+fn detach() {
+    // SAFETY: single-threaded fixture with no other live runtime.
+    let child = unsafe { fork() };
+    assert!(child >= 0);
+    if child > 0 {
+        while !fs::read("detached").is_ok_and(|pid| !pid.is_empty()) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        return;
+    }
+    // SAFETY: as above. 15 is SIGTERM and 1 is SIG_IGN.
+    let helper = unsafe {
+        setsid();
+        signal(15, 1);
+        fork()
+    };
+    if helper == 0 {
+        fs::write("detached", process::id().to_string()).unwrap();
+        thread::sleep(Duration::from_secs(60));
+    }
+    process::exit(0);
 }
 
 fn field<'a>(frame: &'a str, key: &str) -> &'a str {
@@ -26,7 +53,7 @@ fn main() {
     io::stdin().read_to_string(&mut frame).unwrap();
     let id = field(&frame, "id");
     let task = field(&frame, "task");
-    let path = if task == "patch" {
+    let path = if task.starts_with("patch") {
         "change.diff"
     } else {
         "review.md"
@@ -48,6 +75,11 @@ fn main() {
                 | "extra"
                 | "wait"
                 | "patch"
+                | "patch-wrong"
+                | "patch-changed"
+                | "patch-missing"
+                | "patch-report"
+                | "patch-wait"
                 | "no-receipt"
                 | "duplicate"
                 | "wrong-path"
@@ -61,6 +93,13 @@ fn main() {
             io::ErrorKind::PermissionDenied
         );
     }
+    if task == "patch-wait" {
+        detach();
+    }
+    let (patch, task) = match task.strip_prefix("patch-") {
+        Some(rest) => (true, rest),
+        None => (task == "patch", task),
+    };
     if task == "wait" {
         // SAFETY: single-threaded fixture with no other live runtime.
         let child = unsafe { fork() };
@@ -76,9 +115,10 @@ fn main() {
             r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"id":"{id}","percent":{percent}}}}}"#
         );
     }
-    let text = match task {
-        "patch" => "--- a/file\n+++ b/file\n@@ -1 +1 @@\n-before\n+after\n",
-        _ => "Check the empty branch.",
+    let text = if patch {
+        "--- a/file\n+++ b/file\n@@ -1 +1 @@\n-before\n+after\n"
+    } else {
+        "Check the empty branch."
     };
     if task != "missing" {
         fs::write(path, if task == "changed" { "different" } else { text }).unwrap();
@@ -88,6 +128,8 @@ fn main() {
     }
     let path = if task == "wrong-path" {
         "change.diff"
+    } else if task == "report" {
+        "review.md"
     } else {
         path
     };

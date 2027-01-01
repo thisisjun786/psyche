@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Which conversation a message belongs to, and what it asks for.
-use super::{
+use crate::{
     api::{Chat, Message, User},
     channel,
 };
-use psys_backend::channel::Place;
+use psys_channel::Place;
 use serde_json::{Value, json};
 
 /// Telegram's menu of commands, also the text of `/help`.

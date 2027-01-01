@@ -4,21 +4,17 @@
 //! One loop asks Telegram for updates and never waits for anything else. Each
 //! chat or topic has a worker with its own session and `psyche rpc` process,
 //! and an outbox that respects Telegram's limits.
-mod api;
-mod channel;
 mod chat;
 mod core;
 mod files;
 mod outbox;
 mod promises;
-mod route;
-mod state;
-mod text;
 
 use crate::{cli::Exit, config, program::Failure, signals, voice::Voice};
 use api::{Backoff, Bot, Error, Update, User};
 use chat::{Inbound, Sent};
 use promises::Courier;
+use psys_channel_telegram::{api, channel, route, state, text};
 use psys_model::keychain::{Entry, KeychainError};
 use psys_types::Owner;
 use route::Scope;

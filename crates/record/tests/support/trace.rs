@@ -264,6 +264,7 @@ async fn call(s: &mut Session<FileStore>, value: &str) -> Item {
         how: How::Done,
         from: vec![],
         gaps: Vec::new(),
+        files: Vec::new(),
     })
     .await
     .unwrap()
@@ -404,6 +405,7 @@ async fn late_execution_owns_only_the_completed_call_even_across_a_handoff() {
             view: 0..4,
             from: vec![],
             gaps: Vec::new(),
+            files: Vec::new(),
         })
         .await
         .unwrap();

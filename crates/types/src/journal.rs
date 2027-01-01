@@ -65,6 +65,8 @@ pub enum Entry {
         from: Vec<crate::SourceRef>,
         /// As in `ToolResult`.
         gaps: Vec<core::ops::Range<usize>>,
+        /// As in `ToolResult`.
+        files: Vec<crate::FileRef>,
     },
     Note(String, Note),
     Answer {
@@ -86,6 +88,8 @@ pub enum Entry {
         /// Parts of `view` that a request leaves out, in order and apart from
         /// each other. The text keeps them. The writer clips them to `view`.
         gaps: Vec<core::ops::Range<usize>>,
+        /// Files that the model gets with the text. They go when it does.
+        files: Vec<crate::FileRef>,
     },
     Question {
         why: QuestionWhy,
@@ -145,11 +149,19 @@ impl crate::ActResult {
     /// Record the complete output. The journal masks it before applying bounds.
     pub fn into_entry(self, id: String) -> Entry {
         let mut from = Vec::new();
+        let mut files = Vec::new();
         let (how, text) = match self {
-            Self::Quoted { text, from: lines } => {
+            Self::Quoted {
+                text,
+                from: lines,
+                files: named,
+            } => {
                 from = lines;
+                files = named;
                 (How::Done, text)
             }
+            // Only the writer of the journal can save the contents.
+            Self::Attached { text, .. } => (How::Done, text),
             Self::Blocked => (How::Blocked, "Permission denied.".into()),
             Self::Completed(text) => (How::Done, text),
             Self::Failed(text) => (How::Failed, text),
@@ -164,6 +176,7 @@ impl crate::ActResult {
             view: 0..usize::MAX,
             from,
             gaps: Vec::new(),
+            files,
         }
     }
 }

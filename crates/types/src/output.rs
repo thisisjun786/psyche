@@ -366,6 +366,7 @@ mod tests {
                     })
                     .collect(),
                 gaps: Vec::new(),
+                files: Vec::new(),
             },
         }
     }

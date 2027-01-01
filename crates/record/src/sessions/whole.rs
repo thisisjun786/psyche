@@ -177,6 +177,7 @@ impl Sessions {
                     view,
                     from,
                     gaps,
+                    files,
                     ..
                 }
                 | Entry::LateTool {
@@ -184,11 +185,13 @@ impl Sessions {
                     view,
                     from,
                     gaps,
+                    files,
                     ..
                 } if lost(0) || depends(from) => {
                     text.clear();
                     *view = 0..0;
                     gaps.clear();
+                    files.clear();
                 }
                 Entry::ChildSettled(c) if lost(0) => c.result.clear(),
                 Entry::Answer { answer, .. } if missing => {

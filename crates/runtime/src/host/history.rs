@@ -95,6 +95,7 @@ impl Withdrawals {
                 view,
                 from,
                 gaps,
+                files,
                 ..
             }
             | Entry::LateTool {
@@ -102,6 +103,7 @@ impl Withdrawals {
                 view,
                 from,
                 gaps,
+                files,
                 ..
             } = &mut item.event
                 && !survives(from, &gone)
@@ -109,6 +111,7 @@ impl Withdrawals {
                 *text = WITHDRAWN.into();
                 *view = 0..text.len();
                 gaps.clear();
+                files.clear();
                 emptied.insert(item.seq);
             }
             // A cut can have recorded a range of the text that was there.

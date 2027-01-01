@@ -1230,6 +1230,42 @@ fn only_a_search_gets_the_key_of_stencil_and_no_result_repeats_it() {
 }
 
 #[test]
+fn a_read_returns_a_picture_whole_and_never_as_text() {
+    let session = Session::new();
+    // Longer than any text, so that only a file can arrive whole.
+    let mut picture = b"\x89PNG\r\n\x1a\n\0".to_vec();
+    picture.resize(psys_tools::output::MAX_BYTES + 5000, 0xff);
+    fs::write(session.0.join("rose.png"), &picture).unwrap();
+    let mut worker = session.gate("read", json!({"path":"rose.png"}));
+    worker.release().unwrap();
+    assert_eq!(finish(&mut worker), "");
+    assert!(worker.take_file().is_some_and(|bytes| bytes == picture));
+
+    // A stop in the middle leaves no part of it behind.
+    let mut worker = session.gate("read", json!({"path":"rose.png"}));
+    worker.release().unwrap();
+    while worker.live.text(8).is_empty() {
+        assert!(worker.poll().unwrap().is_none());
+    }
+    worker.interrupt("Stopped").unwrap();
+    assert_eq!(worker.partial(), "");
+    assert!(worker.take_file().is_none());
+
+    // The same rules hold for the path, and a name alone makes no picture.
+    for path in ["/etc/hostname.png", "../rose.png", "missing.png"] {
+        assert!(run(&session, Access::Session, "read", json!({"path":path})).1);
+    }
+    fs::write(session.0.join("pointer.png"), "version 1\n").unwrap();
+    let (text, failed) = run(
+        &session,
+        Access::Session,
+        "read",
+        json!({"path":"pointer.png"}),
+    );
+    assert_eq!((&*text, failed), ("version 1\n", false));
+}
+
+#[test]
 fn a_read_goes_further_only_for_a_scorer_and_a_stated_subject() {
     let session = Session::new();
     let text: String = (1..=5000).map(|n| format!("line {n}\n")).collect();

@@ -207,6 +207,7 @@ fn a_withdrawal_shows_no_byte_that_a_view_or_gap_left_out() {
             view,
             from: vec![],
             gaps,
+            files: vec![],
         };
         copies.scrub(&mut event);
         let Entry::ToolResult {

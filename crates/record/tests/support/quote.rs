@@ -29,6 +29,7 @@ fn found(id: &str, text: &str, from: Vec<SourceRef>) -> Entry {
         view: 0..usize::MAX,
         from,
         gaps: Vec::new(),
+        files: Vec::new(),
     }
 }
 

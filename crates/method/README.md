@@ -129,7 +129,7 @@ A step is required unless it says `optional: true`. It needs only steps above it
 | Draft an issue, then note its number. An open gate refuses both | `issue`, `link_issue` |
 | Turn a card's `done_when` lines into [kit checks](src/kit.rs), then mark it verified from the evidence | `checks`, `verify` |
 
-[Psyche Core](../../apps/psyche-core/README.md#work-from-a-design-map) offers these as `/map` commands. The `psyche-design-map` program does the same for one checkout, except `verify`, which needs the evidence of a run. It needs no model, network or other program:
+[Psyche Core](../../apps/psyche-core/README.md#work-from-a-design-map) offers these as `/map` commands. The `psyche-design-map` program does the same for one checkout, except `verify`, which needs the evidence of a run. It needs no model or network. With Git installed, `check` also looks up the commits and tests that verified cards name:
 
 ```sh
 cargo run -p psys-method --bin psyche-design-map -- check
@@ -138,7 +138,15 @@ cargo run -p psys-method --bin psyche-design-map -- brief <id> --agent
 
 Each `done_when` line says how it is proved. A mechanism line ends in `(test)` or `(file)`, and at least one ends in `(test)`. A pillar line may also end in `(check)`. `verify` takes a `(file)` line only with the bytes of that file and any other line only with a passed judgment.
 
-The format and output follow the [`t3-daedalus`](https://github.com/thisisjun786/t3-daedalus) toolkit at `t3-daedalus@242f7bd9357c47bd04815b42732d51c8a53b08a0` (v0.2.2). [`tests/design_map/`](tests/design_map/) holds a map from an unrelated product with that toolkit's recorded output and refusals. Two points are stricter: a `proof` is checked in full on every card that has one, and briefs and summaries come only from a map that passes. [CI](../../docs/development/ci.md#design-map) uses the native binary and local workflows. The web viewer and project hub remain optional toolkit features.
+The format and output follow the [`t3-daedalus`](https://github.com/thisisjun786/t3-daedalus) toolkit at `t3-daedalus@242f7bd9357c47bd04815b42732d51c8a53b08a0` (v0.2.2). [`tests/design_map/`](tests/design_map/) holds a map from an unrelated product with that toolkit's recorded output and refusals. These points are stricter:
+
+- A `proof` is checked in full on every card that has one. It may not report a failed check or name a commit that does not exist.
+- A verified or started card names at least one issue.
+- In a `(test)` line of a verified card, a snake_case name at the end must be a test in the code, and any other must appear there.
+- Briefs and summaries come only from a map that passes.
+
+A host looks up commits and code through `has_commit` and `has_code` of `Checkout`. One that cannot tell leaves them out, and nothing is refused on a guess.
+ [CI](../../docs/development/ci.md#design-map) uses the native binary and local workflows. The web viewer and project hub remain optional toolkit features.
 
 ## Files for hosts
 

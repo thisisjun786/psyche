@@ -25,6 +25,19 @@ trap 'rm -rf "$temp"' EXIT
 
 cli=(cargo run --locked --quiet -p psys-method --bin psyche-design-map --)
 "${cli[@]}" check --dir "$root"
+# A shallow checkout cannot tell whether a proof names a real commit, so ask its origin.
+if [[ $(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null) == true ]]; then
+  commits=$(grep -oE '"commit": *"[0-9a-f]{40}"' "$root/.design-map/map.json" | grep -oE '[0-9a-f]{40}' | sort -u || true)
+  if [[ -n $commits ]]; then
+    git init --quiet --bare "$temp/commits"
+    # shellcheck disable=SC2086 # one argument for each commit
+    git -C "$temp/commits" fetch --quiet --depth=1 --filter=tree:0 \
+      "$(git -C "$root" remote get-url origin)" $commits || {
+      echo "Cannot confirm every proof commit of the design map at origin." >&2
+      exit 1
+    }
+  fi
+fi
 doc="$temp/DESIGN-MAP.md"
 if [[ $publish == true ]]; then
   doc=docs/DESIGN-MAP.md

@@ -90,6 +90,33 @@ def test_the_renderer_and_verifier_use_the_same_checkout(tmp_path, option, publi
     assert verify == ["check", "--dir", root, "--check-doc", "--doc", doc]
 
 
+@pytest.mark.parametrize("invented", [False, True])
+def test_a_shallow_checkout_asks_its_origin_for_the_proof_commits(tmp_path, invented):
+    def git(*args):
+        return subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t", "-c", "commit.gpgsign=false", *args],
+            check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    origin, root = tmp_path / "origin", tmp_path / "shallow"
+    git("init", "--quiet", str(origin))
+    git("-C", str(origin), "commit", "--quiet", "--allow-empty", "-m", "proved")
+    proved = git("-C", str(origin), "rev-parse", "HEAD")
+    (origin / ".design-map").mkdir()
+    proof = {"commit": "1" * 40 if invented else proved}
+    (origin / ".design-map/map.json").write_text(json.dumps({"items": [{"proof": proof}]}, indent=2))
+    git("-C", str(origin), "add", ".")
+    git("-C", str(origin), "commit", "--quiet", "-m", "later")
+    git("clone", "--quiet", "--depth=1", origin.as_uri(), str(root))
+    result = subprocess.run(
+        ["bash", "-c", 'cargo() { :; }; source "$0" --root "$1"',
+         str(ROOT / "scripts/ci/check_design_map.sh"), str(root)],
+        env={**os.environ, "RUNNER_TEMP": str(tmp_path)}, text=True, capture_output=True,
+    )
+    assert result.returncode == int(invented), result.stderr
+    assert ("Cannot confirm every proof commit" in result.stderr) == invented
+
+
 @pytest.mark.parametrize("args", [["--root"], ["--repo", "--write-doc"], ["--unknown"]])
 def test_bad_arguments_never_fall_back_to_the_current_checkout(args):
     result = subprocess.run(

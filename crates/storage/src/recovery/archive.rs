@@ -109,6 +109,11 @@ impl Plan {
                      FROM {},jsonb_array_elements(files) f",
                     t.name
                 )
+            } else if t.name == super::INGEST[4] {
+                format!(
+                    "SELECT DISTINCT 'files',sha256,size FROM {} WHERE sha256 IS NOT NULL",
+                    t.name
+                )
             } else {
                 continue;
             };

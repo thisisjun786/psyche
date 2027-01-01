@@ -40,6 +40,8 @@ These three only group modules. The module is the unit that is replaced, owns re
 | Hub, workers on other computers, job leases and stops (Phoebe) | `crates/fleet/`, `crates/fleet-pg/` (tables in `crates/storage/migrations/fleet/`) |
 | Scheduler clock, approval relay and delivery ledger (Tethys) | `crates/backend/` |
 | Messengers and outgoing mail (Tethys) | `crates/channel/`, `crates/channel-telegram/`, `crates/channel-mail/` |
+| Reading messages in without sending (Tethys) | `crates/ingest/`, `crates/ingest-pg/` |
+| Connector programs of the owner, for Tethys and Theia | `crates/connector-runner/` |
 | Seeing and operating screens (Theia) | `crates/surface/`, browser pages in `crates/surface-browser/` |
 | Originals of what was on a screen or heard, and their PostgreSQL store (Theia, Mnemosyne) | `crates/capture/`, `crates/capture-pg/` (tables in `crates/storage/migrations/capture/`) |
 | Steps and evidence of a goal (Daedalus) | `crates/harness/` (design maps are still in `crates/method/src/design_map/`) |
@@ -74,7 +76,7 @@ During local iteration, stay fast with crate-scoped builds instead of rebuilding
 - Type-check a single crate: `cargo check -p <crate>`
 - Run unit tests for one crate: `cargo nextest run -p <crate>` (or `cargo test -p <crate>`)
 - Cache compilations locally when installed: `RUSTC_WRAPPER=sccache`
-- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 39 workspace crates and doctests.
+- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 42 workspace crates and doctests.
 
 See [current gaps](docs/development/not-running-yet.md) for builds and checks that do not run yet.
 

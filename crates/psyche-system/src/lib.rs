@@ -46,7 +46,11 @@ pub mod tethys {
     pub use psys_channel as channel;
     pub use psys_channel_mail as channel_mail;
     pub use psys_channel_telegram as channel_telegram;
+    pub use psys_ingest as ingest;
 }
+
+// Runs the programs of Tethys and Theia that come from outside.
+pub use psys_connector_runner as connector_runner;
 
 // The stores: the journal of Icarus, and the one ledger and the hub's in PostgreSQL.
 pub use psys_fleet_pg as fleet_pg;

@@ -113,13 +113,16 @@ def test_retry_to_output(green, tmp_path, monkeypatch, case):
     ("rust-kits-icarus", "rust", "Test Icarus kit", NEXTEST),
     ("rust-kits-storage", "rust", "Test seat kit", NEXTEST),
     ("postgres-seat-run", "postgres-seat", POSTGRES_STEP, LIBTEST),
+    ("postgres-update-run", "postgres-seat", "Start, kill and stop the managed server",
+     "     Running tests/server.rs (target/update/build/debug/build/psys-storage/abc123/out/server-abc123)\n"
+     "test server::restore ... FAILED"),
     ("postgres-seat-run", "postgres-seat", "Rehearse storage recovery and local Git restoration",
      "     Running tests/recovery.rs (target/debug/build/psys-storage/abc123/out/recovery-abc123)\n"
      "test forge::restore ... FAILED"),
     ("postgres-seat-run:2", "postgres-seat", "Verify live withdrawal and recovery of a pre-withdrawal snapshot",
      "     Running tests/safety.rs (target/debug/deps/safety-abc123)\n"
      "test old_snapshot_cannot_revive_a_withdrawn_message ... FAILED"),
-], ids=["checks", "toolbox", "workspace", "partition", "shared-build", "icarus", "storage", "postgres", "recovery", "withdrawal"])
+], ids=["checks", "toolbox", "workspace", "partition", "shared-build", "icarus", "storage", "postgres", "update", "recovery", "withdrawal"])
 @pytest.mark.parametrize("changed", [False, True], ids=["repeated", "different"])
 def test_retry_requires_the_same_failure(green, tmp_path, monkeypatch, lane_id, gate_id, step, log, changed):
     workflow = YAML(typ="safe").load(WORKFLOWS / "ci.yml")["jobs"]

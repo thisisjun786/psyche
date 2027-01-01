@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -46,6 +47,14 @@ def _latest(api: Api, repo: str, event: str) -> dict | None:
     raise ValueError("Cannot establish the latest main result within GitHub's search limit.")
 
 
+def _newer(api: Api, repo: str, previous: dict, candidate: dict) -> bool:
+    pair = f"{previous['head_sha']}...{candidate['head_sha']}"
+    order = api(f"repos/{repo}/compare/{pair}?per_page=1")["status"]
+    if order not in ("ahead", "behind"):
+        raise ValueError("Cannot order the main CI commits.")
+    return order == "ahead"
+
+
 def _latest_main(api: Api, repo: str) -> dict:
     push = _latest(api, repo, "push")
     full = _latest(api, repo, "workflow_dispatch")
@@ -53,13 +62,32 @@ def _latest_main(api: Api, repo: str) -> dict:
         raise ValueError("No completed main CI result. Run CI on main.")
     if push and full and push["head_sha"] != full["head_sha"]:
         # A late dispatch or rerun of an older commit must not supersede a newer push.
-        pair = f"{push['head_sha']}...{full['head_sha']}"
-        order = api(f"repos/{repo}/compare/{pair}?per_page=1")["status"]
-        if order not in ("ahead", "behind"):
-            raise ValueError("Cannot order the main CI commits.")
-        if order == "ahead":
+        if _newer(api, repo, push, full):
             return full
     return push or full
+
+
+def _wait_for_replacement(api: Api, repo: str, run: dict) -> dict:
+    # Leave time for the rest of Checks within its ten-minute budget.
+    path = f"repos/{repo}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=100"
+    for _ in range(12):
+        if run["event"] != "push" or run["conclusion"] != "cancelled":
+            break
+        pending = any(
+            row["run_number"] > run["run_number"] and row["status"] != "completed"
+            for row in api(path)["workflow_runs"]
+        )
+        if pending:
+            time.sleep(30)
+        # The newer run may have finished between requests. A rerun can
+        # also hide the cancellation from the completed history.
+        latest = _latest_main(api, repo)
+        if latest["head_sha"] != run["head_sha"] and not _newer(api, repo, run, latest):
+            break
+        run = latest
+        if not pending:
+            break
+    return run
 
 
 def _push_result(api: Api, repo: str, run: dict) -> str:
@@ -122,6 +150,8 @@ def check(api: Api, repo: str, event: dict) -> str:
     if snapshot["base"]["ref"] != "main" or not base or not head:
         raise ValueError("Expected a pull request targeting main with base and head commits.")
     run = _latest_main(api, repo)
+    if event["action"] != "labeled" or event["label"]["name"] != FIX:
+        run = _wait_for_replacement(api, repo, run)
     sha = run["head_sha"]
     if not revert_status.SHA.fullmatch(sha):
         raise ValueError("Missing main CI commit.")

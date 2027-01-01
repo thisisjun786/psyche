@@ -145,6 +145,7 @@ def test_cli_writes_github_output_and_irreversible_summary(tmp_path, monkeypatch
         "rust_kits_icarus": "false",
         "rust_kits_storage": "false",
         "postgres": "false",
+        "postgres_update": "false",
         "toolbox": "false",
         "irreversible": "true",
     }
@@ -174,6 +175,7 @@ def test_cli_stdin_mode_matches_scope_canary_contract(monkeypatch, capsys) -> No
         "rust_kits_icarus": "false",
         "rust_kits_storage": "false",
         "postgres": "false",
+        "postgres_update": "false",
         "toolbox": "false",
         "irreversible": "false",
     }
@@ -195,6 +197,7 @@ def test_cli_fails_open_when_git_diff_fails(tmp_path, monkeypatch) -> None:
         "rust_kits_icarus": "true",
         "rust_kits_storage": "true",
         "postgres": "true",
+        "postgres_update": "true",
         "toolbox": "true",
         "irreversible": "false",
     }
@@ -375,3 +378,18 @@ def test_direct_database_sources_and_fixtures_select_postgres():
                 if not psyche_lanes.classify([path]).postgres:
                     missing.append(path)
     assert not missing, sorted(missing)
+
+
+def test_only_isolated_seat_tests_can_drop_the_update_from_a_postgres_run():
+    from itertools import product
+
+    extra = ["README.md", ".design-map/map.json", "apps/psyche-core/tests/update.rs",
+             "apps/psyche-core/tests/gateway_keys.rs", "crates/storage/migrations/seat/001.sql",
+             "scripts/release/archive.py", "Cargo.toml", "unknown.rs"]
+    for prefix, path in product(psyche_lanes.SEAT_ONLY_TESTS, extra):
+        seat = prefix + "example.rs" if prefix.endswith("/") else prefix
+        expected = path not in {"README.md", ".design-map/map.json"}
+        for paths in ([seat, path], [path, seat, path]):
+            decision = psyche_lanes.classify(paths)
+            assert decision.postgres and decision.postgres_update == expected, paths
+            assert psyche_lanes.classify(paths, event="push").postgres_update

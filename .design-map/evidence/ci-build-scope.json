@@ -1,0 +1,9 @@
+{
+  "ref": "thisisjun786/psyche issue 38",
+  "kind": "Actions jobs and local nextest inventory",
+  "date": "2027-01-02",
+  "finding": "PR run 53208059592 built 335 test binaries on each runner in 221, 283, 218 and 300 seconds. Main run 53209564962 spent 145 seconds building and 298 seconds testing the memory lifecycle. The next two steps took 71 and 40 seconds. The update job had 28 seconds left packing after its test build, then spent 22 seconds building the database harness.",
+  "takeaway": "All 5,335 tests selected once across 247, 247, 88 and 88 binaries. The full archive was 4.33 GB.",
+  "limit": "One PR and one main run on different revisions. The inventory checks selection, not elapsed time. Both CLI PostgreSQL runners missed their caches.",
+  "url": "https://github.com/thisisjun786/psyche/actions/runs/53209564962"
+}

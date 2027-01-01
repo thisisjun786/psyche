@@ -76,6 +76,23 @@ fn run_id(job: &Job, epoch: u64) -> Option<TokenId> {
     Some(TokenId::of(&format!("{node}/{epoch}/{}", job.work.id)))
 }
 
+/// What the present run of a job may use. `None` if the job has no loan.
+fn granted(job: &Job) -> Option<(TokenId, Grant)> {
+    let (loan, run) = (Loan::of(&job.work.payload)?, job.runs.get(&job.epoch)?);
+    let grant = Grant {
+        worker: run.node.clone(),
+        // The relay knows a request by its run and its own ID. A run that starts
+        // over may use the same IDs again.
+        run: format!("{}.{}", job.work.id, job.epoch),
+        models: loan.models,
+        accounts: loan.accounts,
+        max_tokens: loan.max_tokens,
+        max_concurrent: loan.max_concurrent,
+        expires_at_ms: run.claimed_at + LONGEST_HOURS * 3_600_000,
+    };
+    Some((run_id(job, job.epoch)?, grant))
+}
+
 /// Add the model tokens that each run used.
 pub fn used(folder: &Path, job: &Job, shown: &mut Value) -> Result<(), Failure> {
     if Loan::of(&job.work.payload).is_none() {
@@ -155,21 +172,7 @@ impl Lender {
             Err(Error::Refused(_)) => return Ok(None),
             Err(error) => return Err(error),
         };
-        let found = (|| {
-            let (loan, run) = (Loan::of(&job.work.payload)?, job.runs.get(&job.epoch)?);
-            let expires_at_ms = run.claimed_at + LONGEST_HOURS * 3_600_000;
-            let grant = Grant {
-                worker: run.node.clone(),
-                run: job.work.id.clone(),
-                models: loan.models,
-                accounts: loan.accounts,
-                max_tokens: loan.max_tokens,
-                max_concurrent: loan.max_concurrent,
-                expires_at_ms,
-            };
-            (self.hub.now() < expires_at_ms).then_some((run_id(&job, job.epoch)?, grant))
-        })();
-        Ok(found)
+        Ok(granted(&job).filter(|(_, grant)| self.hub.now() < grant.expires_at_ms))
     }
 
     /// End the calls of every pass that has ended. Call this every second.
@@ -363,6 +366,23 @@ mod tests {
         assert_eq!(Loan::of(&lent), Some(loan));
         lent[FIELD]["more"] = json!(1);
         assert_eq!(Loan::of(&lent), None);
+    }
+
+    #[test]
+    fn a_second_run_on_the_same_computer_shares_no_requests_with_the_first() {
+        let run = json!({"node":"n","claimed_at":0,"reports":0,"ended":false});
+        let lend = json!({"models":["m"],"accounts":["a"],"max_tokens":1,"max_concurrent":1});
+        let job = |epoch: u64| -> Job {
+            let job = json!({"id":"j","payload":{"argv":["true"],"lend":lend},"phase":"running",
+                "epoch":epoch,"lease_until":0,"assigned_at":0,"stop_at":null,
+                "runs":{"1":run,"2":run},"acts":{},"result":null,"late":[],"decided":0,
+                "receipts":0});
+            serde_json::from_value(job).unwrap()
+        };
+        let [first, second] = [1, 2].map(|epoch| granted(&job(epoch)).unwrap());
+        assert_eq!(first.1.worker, second.1.worker);
+        assert_ne!(first.1.run, second.1.run);
+        assert_ne!(first.0, second.0);
     }
 
     #[test]

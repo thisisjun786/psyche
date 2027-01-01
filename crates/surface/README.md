@@ -13,7 +13,7 @@ and its boundary is [decision 0013](../../docs/decisions/0013-twelve-modules-thr
 | `psys-surface` | The contract, in this folder |
 | [`psys-surface-browser`](../surface-browser/README.md) | Browser pages over the Chrome DevTools Protocol |
 | `psys-surface-desktop` | Planned: windows and controls of a desktop |
-| `psys-capture`, `psys-capture-pg` | Planned: what was on the screen or heard by a device, and its store in PostgreSQL |
+| `psys-capture`, `psys-capture-pg` | What was on the screen or heard by a device, and its store in PostgreSQL, in [`crates/capture/`](../capture/README.md) and [`crates/capture-pg/`](../capture-pg/README.md). Nothing records into them yet |
 
 `psys-surface-mobile` and `psys-surface-glasses` may follow. No package is
 created before it has a working feature.

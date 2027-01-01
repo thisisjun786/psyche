@@ -669,6 +669,41 @@ fn instruction(direct: &str, declared: &[Declared]) -> Result<Wish, Unclear> {
     Ok(wish)
 }
 
+/// A list of fields in a software instruction names no personal values.
+/// Keep the distinction local to this object: a file name elsewhere in the
+/// prompt must not override a request about the conversation or memory.
+fn program_fields(direct: &str, verb: &str, object: &str) -> bool {
+    if !object.starts_with("the ")
+        || object.contains(['=', ':'])
+        || object.contains(|c: char| c.is_ascii_digit())
+        || object.split_whitespace().any(|w| matches!(w, "my" | "our"))
+    {
+        return false;
+    }
+    if verb == "log " {
+        return true;
+    }
+    if !matches!(verb, "save " | "store " | "keep " | "record " | "write ") {
+        return false;
+    }
+    let words: Vec<_> = object.split_whitespace().collect();
+    if let Some(at) = words
+        .iter()
+        .position(|w| matches!(*w, "in" | "into" | "on" | "to" | "for" | "as"))
+    {
+        let place = &words[at..];
+        return elsewhere(place)
+            && place
+                .iter()
+                .any(|w| matches!(*w, "database" | "db" | "disk") || claims::work_word(w));
+    }
+    words.last().is_some_and(|last| identifier(last))
+        && words.iter().any(|w| matches!(*w, "and" | "or" | "nor"))
+        && sentences(direct)
+            .iter()
+            .any(|(_, s)| task(s.trim()) && claims::work(s))
+}
+
 /// Decide what one "don't keep ..." instruction is about.
 fn read_object(
     direct: &str,
@@ -745,13 +780,7 @@ fn read_object(
     let label = first
         .as_ref()
         .map_or_else(|| named(detail), |(_, _, label)| (*label).to_owned());
-    // A request about which fields the program logs states no personal value.
-    if declared.is_empty()
-        && object.starts_with("the ")
-        && (verb == "log " || object.ends_with(" in logs"))
-        && !object.contains(['=', ':'])
-        && !object.contains(|c: char| c.is_ascii_digit())
-    {
+    if declared.is_empty() && program_fields(direct, verb, object) {
         return Ok(());
     }
     // One instruction for two details needs both values. Take them one by one.

@@ -50,6 +50,10 @@ fn unclear_exclusions_never_enter_the_journal_or_a_pending_send() {
         "My locker number is unknown, don't keep it.",
         "1234 is my room number, don't keep it.",
         "My locker is 4417 and the combo is 12-34-56, don't keep it.",
+        "Update login.rs. Don't save my username and password.",
+        "My password is BlueHorse. Don't save the username and password in the database.",
+        "Update login.rs. Don't save the username and password in your memory.",
+        "Fix auth.py. Don't remember the username and password.",
     ] {
         for file in [None, Some(words.to_owned())] {
             let text = if file.is_some() {
@@ -75,6 +79,9 @@ fn ordinary_work_is_sent_without_a_notice() {
         "This function is slow. Don't keep it.",
         "My test is failing, don't keep it.",
         "Read the password from stdin. Don't store it.",
+        "Update login.rs. Don't save the username and password in the database.",
+        "Don't store the email or password in localStorage.",
+        "Fix auth.py. Don't save the username and password.",
     ] {
         for active in [false, true] {
             let input = user.input(words.into(), None, active).unwrap();

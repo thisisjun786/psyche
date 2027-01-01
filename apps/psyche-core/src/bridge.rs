@@ -1427,6 +1427,9 @@ fn request_cause(error: Error) -> Cow<'static, str> {
         Error::Busy => "A run is in progress.".into(),
         Error::Invalid(reason) => reason.into(),
         Error::Files(reason) => reason.into(),
+        Error::Store(e) if psys_session_journal_pg::away(&e) => {
+            "The database of the conversations did not answer. Try again.".into()
+        }
         Error::Store(e) => psys_session_journal::FileStore::path_message(&e)
             .unwrap_or(REJECTED)
             .into(),

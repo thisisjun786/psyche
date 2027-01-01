@@ -57,6 +57,7 @@ These three only group modules. The module is the unit that is replaced, owns re
 | Git server: repositories, issues, pull requests, checks (Mnemosyne) | `crates/storage/src/forge/`, `apps/psyche-core/src/git/` |
 | Git sync with GitHub or another host, and merging there | `crates/git-sync/` |
 | Database migrations, PG seat store and large files (Mnemosyne) | `crates/storage/`, `crates/seat-pg/` |
+| Conversations in PostgreSQL (`psyche_session`, Mnemosyne) | `crates/session-journal-pg/` |
 | Choosing and pinning methods, request sorting (Themis) | `crates/method/` |
 | Skills, work kits and scenarios of the official packs | `crates/packs/psys-pack-coding/`, `crates/packs/psys-pack-general/` |
 | Shared schemas, masking and mock gateway | `contracts/`, `crates/masking/`, `crates/mock-gateway/` |
@@ -76,7 +77,7 @@ During local iteration, stay fast with crate-scoped builds instead of rebuilding
 - Type-check a single crate: `cargo check -p <crate>`
 - Run unit tests for one crate: `cargo nextest run -p <crate>` (or `cargo test -p <crate>`)
 - Cache compilations locally when installed: `RUSTC_WRAPPER=sccache`
-- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 42 workspace crates and doctests.
+- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 43 workspace crates and doctests.
 
 See [current gaps](docs/development/not-running-yet.md) for builds and checks that do not run yet.
 
@@ -113,7 +114,8 @@ The [workflow](.github/workflows/ci.yml) gives the full Checks and Toolbox comma
   constraint is rejected in a pull request or review without the owner's explicit approval.
 - If you see a truly large risk, write one line at the end of your report. Do not stop the work or add code for it.
 - Originals have no expiry date, and the model deletes with plain tools when the conversation calls for it
-  ([0001](docs/decisions/0001-forget-originals-keep-later-understanding.md)). Today's code is stricter. Do not extend that.
+  ([0001](docs/decisions/0001-forget-originals-keep-later-understanding.md)). `delete_messages` does this for conversations. The older
+  withdrawal of engine records is stricter. Do not extend that.
 - Products customize Psyche's open default preset with settings and never tighten it.
 - Command readers and any masking rule prevent accidents. They do not contain hostile code. Use an explicit sandbox when
   containment is wanted, and never chase obfuscated or theoretical parser bypasses at the expense of ordinary work.

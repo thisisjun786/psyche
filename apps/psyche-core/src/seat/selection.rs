@@ -3,7 +3,8 @@ use super::{FileSeat, engines};
 use crate::{cli::Exit, database, program::Failure, recall::RecallIndex, views::Views};
 use psys_kit::{exclusions::RuleLog, seat::CoreSeat};
 use psys_ledger_pg::{Journal, PostgresSeat, local_config};
-use psys_outlets::store::Library;
+use psys_session_journal::Sessions;
+use psys_session_journal_pg::Lease;
 use psys_storage::recovery::{Checkpoint, Ledger};
 use std::{
     env,
@@ -184,9 +185,9 @@ pub(crate) struct Selected {
     /// Only a folder bound to PostgreSQL has a durable recall index.
     pub index: Option<RecallIndex>,
     pub views: Views,
-    /// The large-file store, which takes the originals of conversations. Only
-    /// PostgreSQL can record who holds them.
-    pub library: Option<Arc<dyn Library>>,
+    /// The conversations, in the same place as the engine records. Over PostgreSQL
+    /// their new originals go to the large-file store, which records who holds them.
+    pub db: Sessions,
 }
 
 pub(crate) async fn select_for_chat(
@@ -202,6 +203,7 @@ pub(crate) async fn select_for_chat(
         _ => None,
     };
     let (address, lease) = managed.unzip();
+    let lease = lease.map(|held| Arc::new(held) as Lease);
     let value = address.as_deref().map(OsStr::new).or(value);
     let config = value
         .map(|value| {
@@ -257,7 +259,7 @@ pub(crate) async fn select_for_chat(
             policy: None,
             index: None,
             views: Views::memory(),
-            library: None,
+            db: Sessions::at(dir),
         });
     };
     // The address of the managed server is no secret, only a private folder.
@@ -312,6 +314,16 @@ pub(crate) async fn select_for_chat(
     gate.unlock().map_err(unavailable)?;
     let library =
         crate::files::originals(config.clone(), &journal.id, dir, recovery_data()?).await?;
+    let (folder, name, address, held) = (
+        dir.to_owned(),
+        journal.id.clone(),
+        config.clone(),
+        lease.clone(),
+    );
+    let opening =
+        tokio::task::spawn_blocking(move || crate::journals::bound(address, &name, &folder, held));
+    let db = opening.await.map_err(unavailable)??;
+    let db = db.with_library(Some(library));
     let views = Views::postgres(&config, seat.product_seat_id());
     let index = RecallIndex::new(config, journal.id.clone(), seat.product_seat_id(), gate)?;
     // An enrolled seat refuses withdrawal without a log, including when
@@ -329,7 +341,7 @@ pub(crate) async fn select_for_chat(
         policy,
         index: Some(index),
         views,
-        library: Some(library),
+        db,
     })
 }
 

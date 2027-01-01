@@ -22,8 +22,11 @@ use std::sync::{
 mod backup;
 #[cfg(unix)]
 pub use backup::JournalBackup;
+pub(crate) mod folder;
+mod moving;
+pub use moving::{FileJournal, take_file_journals};
 mod originals;
-mod pool;
+pub(crate) mod pool;
 mod purge;
 
 #[derive(Deserialize)]
@@ -64,6 +67,8 @@ struct Journal {
     key: Option<SessionKey>,
     fence: Option<u64>,
     after: u64,
+    /// Lines were replaced since the writer last read them.
+    edited: bool,
 }
 
 pub(crate) fn unsure(error: impl ToString) -> StoreError {
@@ -170,6 +175,7 @@ impl FileStore {
             key: None,
             fence: None,
             after: 0,
+            edited: false,
         }))))
     }
 }

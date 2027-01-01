@@ -358,6 +358,14 @@ jobs:
         run: cargo test --locked -p psys-ledger-pg --test migrations --test erase --test files --test conformance --test inputs --test projections --test settings --test transactions -- --ignored --test-threads=1
       - name: Commit the hub's ledger with the product's own records
         run: cargo test --locked -p psys-fleet-pg -- --ignored --test-threads=1
+      - name: Keep, fork, delete and restore conversations in PostgreSQL
+        env:
+          PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
+        run: cargo test --locked -p psys-session-journal-pg --test postgres -- --ignored
+      - name: Keep a conversation and the directory of people without any view
+        env:
+          PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
+        run: cargo test --locked -p psys --test directory -- --ignored
       - name: Keep, find, delete and restore the originals of captures
         env:
           PSYCHE_CAPTURE_TEST_URL: "host=127.0.0.1 user=postgres dbname=postgres"

@@ -198,6 +198,15 @@ impl Database {
         self.check_archive_rows().await;
     }
 
+    /// No conversation holds the withdrawn words any more.
+    pub async fn check_conversations(&self) {
+        let sql = "SELECT count(*) FROM psyche_session.lines WHERE body LIKE '%839271%'";
+        assert_eq!(
+            self.db.query_one(sql, &[]).await.unwrap().get::<_, i64>(0),
+            0
+        );
+    }
+
     pub async fn check_archive_rows(&self) {
         let row = self
             .db

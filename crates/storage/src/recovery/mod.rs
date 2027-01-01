@@ -371,13 +371,13 @@ impl Plan {
             }
         }
         postgres::configure(&tx).await?;
+        postgres::check_known(&tx).await?;
         if freeze {
             for store in absent {
                 postgres::keep_out(&tx, store).await?;
             }
         }
         let plan = self.registered(&tx, mode, None).await?;
-        postgres::check_known(&tx).await?;
         if self.set_id.is_some() {
             plan.check_inventory(&tx).await?;
             plan.check_sources(&tx, false).await?;
@@ -417,14 +417,14 @@ impl Plan {
             .write(&tx, files, set, log.id(), capture.bytes())
             .await?;
         tx.commit().await?;
-        log.capture_lock().await?.seal(seal)
+        log.capture_lock().await?.seal(&seal)
     }
 
     /// Verify every database and file part without opening the target.
     pub async fn verify(&self, set: &Path, log: &Ledger) -> Result<()> {
         // Offline hashing can take minutes. Withdrawals and dispatches only
         // need to wait for the read of the append-only seals.
-        let seals = std::mem::take(&mut log.capture_lock().await?.seals);
+        let seals = log.capture_lock().await?.seals.clone();
         self.inspect(set, &seals, self.set_id.is_none()).await?;
         log.capture_lock().await?;
         Ok(())
@@ -513,7 +513,8 @@ impl Plan {
         let (live, plan) = self.snapshot(source, true).await?;
         let mut guard = log.lock()?;
         guard.seal(
-            plan.write(&live, files, set, log.id(), capture.bytes())
+            &plan
+                .write(&live, files, set, log.id(), capture.bytes())
                 .await?,
         )?;
         let manifest = self.inspect(set, &guard.seals, true).await?;

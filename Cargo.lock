@@ -2418,6 +2418,7 @@ dependencies = [
 name = "psys-corpus"
 version = "0.0.1-alpha.1"
 dependencies = [
+ "proptest",
  "psys-outlets",
  "psys-types",
  "serde_json",
@@ -2828,6 +2829,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "hmac",
+ "proptest",
  "psys-contract",
  "regex",
  "reqwest",

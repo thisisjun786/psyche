@@ -182,6 +182,20 @@ impl Entry {
     }
 }
 
+/// Whether the login keychain lists an item that another program stored. This
+/// reads no secret, so it never opens a dialog, also while the keychain is
+/// locked. Always `false` where such a question could wait for a person.
+#[must_use]
+pub fn listed(service: &str, account: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    return store::listed(service, account);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (service, account);
+        false
+    }
+}
+
 fn usable(key: &str) -> Result<&str, KeychainError> {
     let key = key.strip_suffix('\n').unwrap_or(key);
     let key = key.strip_suffix('\r').unwrap_or(key);
@@ -201,6 +215,7 @@ mod store {
     use super::KeychainError;
     use security_framework::{
         base::Error,
+        item::{ItemClass, ItemSearchOptions},
         os::macos::keychain::{KeychainUserInteractionLock, SecKeychain},
         passwords::{delete_generic_password, get_generic_password, set_generic_password},
     };
@@ -227,6 +242,21 @@ mod store {
         SecKeychain::disable_user_interaction()
             .map(Some)
             .map_err(why)
+    }
+
+    /// Asks for neither the data nor a reference, only whether there is a match.
+    pub fn listed(service: &str, account: &str) -> bool {
+        // Someone who answers a dialog right now keeps it.
+        let asking = super::ASKING.try_lock();
+        let _quiet = asking
+            .is_ok()
+            .then(|| SecKeychain::disable_user_interaction().ok());
+        ItemSearchOptions::new()
+            .class(ItemClass::generic_password())
+            .service(service)
+            .account(account)
+            .search()
+            .is_ok()
     }
 
     pub fn get(service: &str, account: &str) -> Result<Vec<u8>, KeychainError> {

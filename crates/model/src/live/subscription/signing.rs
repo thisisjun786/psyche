@@ -288,7 +288,6 @@ fn one_time(word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     fn client(provider: Provider, script: &str) -> ClientLogin {
         let mut command = Command::new("/bin/sh");

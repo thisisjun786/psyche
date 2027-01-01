@@ -6977,7 +6977,7 @@
         "이름만 확보하려고 빈 패키지를 먼저 올리거나 C 라이브러리 연동으로 오해할 수 있는 -sys 접미사를 쓰는 상태",
         "문서마다 구 이름(agent-engine, toolbox)과 새 이름(behavior, method)이 섞여 에이전트를 헷갈리게 하는 상태"
       ],
-      "current_gap": "2026-12-30에 22개 패키지를 0.0.1-alpha.1로 배포했다. 새 이름의 상표 점검, 배포본을 설치해 도는 시험, README 그림의 v1.2 교체가 남았다.",
+      "current_gap": "2026-12-30에 22개 패키지를 0.0.1-alpha.1로 배포했다. README 그림은 v1.2로 바꿨다. 새 이름의 상표 점검과 배포본을 설치해 도는 시험이 남았다.",
       "evidence": [
         "review-crates-io-policies",
         "review-cargo-sys-packages",

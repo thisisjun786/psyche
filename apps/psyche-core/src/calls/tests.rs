@@ -542,7 +542,8 @@ fn background_work_prefers_value_and_keeps_the_usual_model_as_its_spare() {
     let read = |settings: &[(&str, String)], services: &[Service]| {
         let lookup = |name: &str| {
             let found = settings.iter().find(|(key, _)| *key == name);
-            Ok(found.map(|(_, value)| value.clone()))
+            let home = (name == "HOME").then(|| "/nowhere".to_owned());
+            Ok(found.map(|(_, value)| value.clone()).or(home))
         };
         Calls::read_with(lookup, services).unwrap()
     };

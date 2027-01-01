@@ -440,13 +440,23 @@ async fn a_chosen_provider_keeps_every_role_and_a_resting_service_says_so() {
     spec.role = Some("batch".into());
     assert!(routes.choose(&plan, &opening(), &spec).is_ok());
     let gateway = service.open("same").unwrap();
-    let bytes = br#"{"model":"deepseek-v4.1-flash-value","messages":[]}"#;
-    let wire = psys_types::Wire {
-        bytes: bytes.to_vec(),
-        plain: bytes.to_vec(),
-        ends: vec![],
-        marks: vec![],
+    let lane = psys_types::Lane("chat".into());
+    let request = psys_types::Request {
+        model: coralbricks::VALUE.into(),
+        effort: "none".into(),
+        thinking: None,
+        max_output: 16,
+        affinity: psys_types::Affinity::Lane(lane.clone()),
+        lane,
+        tools: vec![],
+        instructions: Default::default(),
+        messages: vec![psys_types::ConversationItem {
+            role: psys_types::Role::User,
+            blocks: vec![psys_types::Block::Text("Hi.".into())],
+        }],
+        shape: None,
     };
+    let wire = gateway.wire(&request).unwrap();
     let _ = gateway.send(&wire, &psys_types::Cancel::default()).await;
     let refused = routes.choose(&plan, &opening(), &spec);
     assert_eq!(refused.unwrap_err(), RESTING);

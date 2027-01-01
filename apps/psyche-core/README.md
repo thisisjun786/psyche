@@ -879,8 +879,8 @@ choose one, if it is on a connection here:
 | --- | --- | --- |
 | `light` | Simple sorting, lookups and small edits | `gpt-6-luna` |
 | `operator` | Exact file sync, settings and shell work | `gpt-6.2-sol` |
-| `scout` | Quick searches, many at once | `deepseek/deepseek-v4.1-flash` on the OMP Pass, or `deepseek-v4.1-flash-value` |
-| `batch` | Bulk work that can wait | `deepseek-v4.1-flash-value` on CoralBricks, or `deepseek/deepseek-v4.1-flash` |
+| `scout` | Quick searches, many at once | `deepseek-v4.1-flash` on the OMP Pass, or `deepseek-v4.1-flash-value` |
+| `batch` | Bulk work that can wait | `deepseek-v4.1-flash-value` on CoralBricks, or `deepseek-v4.1-flash` on the OMP Pass |
 | `builder` | Implementation, design and mixed or unclear work | `claude-opus-5-6` |
 | `reviewer` | Blind review, security, concurrency and CI | `gpt-6.3-astra` |
 | `reverser` | Reverse engineering, and work that another model refused without need | `deepseek-v4.1-flash-abliterated`, or its Value tier |
@@ -979,9 +979,9 @@ local reranker runs beside the pass. Its order stands ready while the pass takes
 recall has left of its time, up to `PSYCHE_STENCIL_WAIT_MS`. A `PSYCHE_JUDGMENT_*` route always comes before the pass. The key goes to
 Stencil Cloud only, never to a page that `web_fetch` reads.
 
-The writing models are `deepseek/deepseek-v4.1-flash`, `zai/glm-5.4` and
-`meta/muse-glimmer-1.5`. Choose one with `/model` or `--model`, also without the
-part before the slash, or set `PSYCHE_GATEWAY=omp-pass`. At a limit
+The writing models are `deepseek-v4.1-flash`, `glm-5.4` and
+`muse-glimmer-1.5`. Choose one with `/model` or `--model`, with or
+without its maker's name in front, or set `PSYCHE_GATEWAY=omp-pass`. At a limit
 or during an outage the conversation says why, and when the limit ends if the
 service told. It stays open on its model until you choose another one.
 

@@ -411,11 +411,7 @@ impl Page {
         let frames = self.frames().await?;
         let mut frame = frames.first().ok_or(Fail::Closed)?;
         loop {
-            let mut params = json!({"expression": FOCUSED, "objectGroup": HANDLES});
-            if let Some(world) = self.world(&frame.id).await? {
-                params["contextId"] = world.into();
-            }
-            let mut answer = self.ask("Runtime.evaluate", params).await?;
+            let mut answer = self.run(frame, FOCUSED, HANDLES, false).await?;
             let element = answer["result"]["objectId"].take();
             if element.is_null() {
                 return Err(Fail::Refused {

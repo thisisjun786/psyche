@@ -80,6 +80,11 @@ impl<'a> Handles<'a> {
         let group = group.into();
         Self { page, group }
     }
+
+    fn look(page: &'a Page) -> Self {
+        let look = LOOKS.fetch_add(1, Ordering::Relaxed);
+        Self::new(page, format!("{HANDLES}-look-{look}"))
+    }
 }
 
 impl Drop for Handles<'_> {
@@ -220,18 +225,53 @@ impl Page {
         }
     }
 
-    pub(crate) async fn run(&self, world: Option<i64>, script: String) -> Result<Value, Fail> {
-        let mut params =
-            json!({"expression": script, "returnByValue": true, "objectGroup": HANDLES});
+    /// Evaluate this in a frame. What it holds on to belongs to `group`.
+    pub(crate) async fn run(
+        &self,
+        frame: &Frame,
+        script: &str,
+        group: &str,
+        by_value: bool,
+    ) -> Result<Value, Fail> {
+        let mut params = json!({"returnByValue": by_value, "objectGroup": group});
+        let world = self.world(&frame.id).await?;
+        if world.is_none() && frame.parent.is_some() {
+            // Without a world this would run in the page and not in the frame.
+            params["objectId"] = self.inside(&frame.id, group).await?;
+            params["functionDeclaration"] = format!("function() {{ return {script}; }}").into();
+            return self.ask("Runtime.callFunctionOn", params).await;
+        }
+        params["expression"] = script.into();
         if let Some(world) = world {
             params["contextId"] = world.into();
         }
-        result(self.ask("Runtime.evaluate", params).await?)
+        self.ask("Runtime.evaluate", params).await
+    }
+
+    /// A handle on the document in a frame.
+    async fn inside(&self, frame: &str, group: &str) -> Result<Value, Fail> {
+        let owner = json!({"frameId": frame});
+        let owner = self.ask("DOM.getFrameOwner", owner).await?;
+        let holder = json!({"backendNodeId": owner["backendNodeId"], "depth": 0});
+        let holder = self.ask("DOM.describeNode", holder).await?;
+        let document = &holder["node"]["contentDocument"]["backendNodeId"];
+        if document.is_null() {
+            return Err(Fail::Refused {
+                code: 0,
+                message: "the browser does not open this frame".into(),
+            });
+        }
+        let params = json!({"backendNodeId": document, "objectGroup": group});
+        let mut document = self.ask("DOM.resolveNode", params).await?;
+        Ok(document["object"]["objectId"].take())
     }
 
     async fn read_frame(&self, frame: &Frame, markup: bool) -> Result<Value, Fail> {
-        let world = self.world(&frame.id).await?;
-        self.run(world, format!("{READ}({markup})")).await
+        let script = format!("{READ}({markup})");
+        // Only a frame may need a handle.
+        let handles = frame.parent.as_ref().map(|_| Handles::look(self));
+        let group = handles.as_ref().map_or(HANDLES, |handles| &handles.group);
+        result(self.run(frame, &script, group, true).await?)
     }
 
     /// One pass over the page. `None` when it moved on to another document meanwhile.
@@ -253,6 +293,12 @@ impl Page {
                     inner.insert(frame.id.as_str(), text(&read["text"]));
                 }
                 Err(Fail::Refused { .. }) => {}
+                Err(Fail::Unsupported(part)) => {
+                    let part = Missed::Unsupported { part };
+                    if !missed.contains(&part) {
+                        missed.push(part);
+                    }
+                }
                 Err(fail) => return Err(fail),
             }
         }
@@ -406,8 +452,7 @@ impl Page {
             return Ok(());
         }
         let world = self.world(&frame.id).await?;
-        let look = LOOKS.fetch_add(1, Ordering::Relaxed);
-        let handles = Handles::new(self, format!("{HANDLES}-look-{look}"));
+        let handles = Handles::look(self);
         let asked = tree.fields.iter().map(|(_, node)| {
             let mut params = json!({"backendNodeId": node, "objectGroup": handles.group});
             if let Some(world) = world {
@@ -524,6 +569,8 @@ impl Page {
             match self.read_frame(frame, false).await {
                 Ok(read) => found = text(&read["text"]).contains(words),
                 Err(Fail::Refused { .. }) => {}
+                // The words may still come elsewhere. That they are gone cannot be told.
+                Err(Fail::Unsupported(_)) if !absent => {}
                 Err(fail) => return Err(fail),
             }
         }

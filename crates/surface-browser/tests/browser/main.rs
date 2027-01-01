@@ -368,65 +368,83 @@ async fn fields_tell_what_they_hold_without_an_accessibility_tree() {
     let port = std::fs::read_to_string(profile.path().join("DevToolsActivePort")).unwrap();
     let (port, path) = port.split_once('\n').unwrap();
     let address = SocketAddr::from(([127, 0, 0, 1], port.parse().unwrap()));
-    let endpoint = light::without_tree(address, path.trim().into()).await;
-    let browser = Browser::connect(&endpoint).await.unwrap();
-    let page = browser.open().await.unwrap();
-    let lease = page.hands().take("Mara").unwrap();
-    let form = visit(&page, &lease, &format!("http://{site}/form")).await;
-    let missed = &form.completeness.missed;
-    assert!(missed.contains(&Missed::Unsupported {
-        part: "Accessibility.getFullAXTree".into()
-    }));
-    let holds = |look: &Look| {
-        let value = |role, name| find(look, role, name).value.clone().unwrap();
-        let chosen = |role, name| find(look, role, name).states.join(" ");
-        [
-            value("combobox", "Size"),
-            value("textbox", "Note"),
-            value("textbox", "Volume"),
-            chosen("checkbox", ""),
-            chosen("option", "Small"),
-            chosen("option", "Large"),
-        ]
-    };
-    assert_eq!(holds(&form), ["Small", "first", "4", "", "selected", ""]);
-    let choose = Act::Choose {
-        from: find(&form, "combobox", "Size").id.clone(),
-        option: "Large".into(),
-    };
-    for act in [
-        choose,
-        enter(find(&form, "textbox", "Note"), "second", true),
-        enter(find(&form, "textbox", "Volume"), "7", true),
-        enter(find(&form, "textbox", "Free"), "new", true),
-        click(find(&form, "checkbox", "")),
-    ] {
+    const TREE: &str = "Accessibility.getFullAXTree";
+    for hidden in [&[TREE][..], &[TREE, "Page.createIsolatedWorld"]] {
+        let endpoint = light::without(address, path.trim(), hidden).await;
+        let browser = Browser::connect(&endpoint).await.unwrap();
+        let page = browser.open().await.unwrap();
+        let lease = page.hands().take("Mara").unwrap();
+        let form = visit(&page, &lease, &format!("http://{site}/form")).await;
+        let missed = &form.completeness.missed;
+        assert!(missed.contains(&Missed::Unsupported {
+            part: "Accessibility.getFullAXTree".into()
+        }));
+        let holds = |look: &Look| {
+            let value = |role, name| find(look, role, name).value.clone().unwrap();
+            let chosen = |role, name| find(look, role, name).states.join(" ");
+            [
+                value("combobox", "Size"),
+                value("textbox", "Note"),
+                value("textbox", "Volume"),
+                chosen("checkbox", ""),
+                chosen("option", "Small"),
+                chosen("option", "Large"),
+            ]
+        };
+        assert_eq!(holds(&form), ["Small", "first", "4", "", "selected", ""]);
+        let choose = Act::Choose {
+            from: find(&form, "combobox", "Size").id.clone(),
+            option: "Large".into(),
+        };
+        for act in [
+            choose,
+            enter(find(&form, "textbox", "Note"), "second", true),
+            enter(find(&form, "textbox", "Volume"), "7", true),
+            enter(find(&form, "textbox", "Free"), "new", true),
+            click(find(&form, "checkbox", "")),
+        ] {
+            page.act(&lease, &act).await.unwrap();
+        }
+        let filled = look(&page).await;
+        assert_eq!(
+            holds(&filled),
+            ["Large", "second", "7", "checked", "", "selected"]
+        );
+        // What a text area began with is nowhere, and text that is edited in place is.
+        find(&filled, "StaticText", "new");
+        assert!(!filled.elements.iter().any(|e| e.name == "first"));
+        // A frame of the same site is read too, and its fields as well.
+        let parts = visit(&page, &lease, &format!("http://{site}/parts")).await;
+        for words in ["Inner words", "Tea"] {
+            assert_eq!(parts.text.matches(words).count(), 1, "{}", parts.text);
+        }
+        let inner = Until::Text("Inner words".into());
+        page.wait(&inner, SOON).await.unwrap();
+        let inside = find(&parts, "textbox", "Inside");
+        assert_eq!(inside.value.as_deref(), Some("old"));
+        let act = enter(inside, "new", true);
         page.act(&lease, &act).await.unwrap();
+        let parts = look(&page).await;
+        let inside = find(&parts, "textbox", "Inside");
+        assert_eq!(inside.value.as_deref(), Some("new"));
+        // The cursor is in the frame now.
+        let act = Act::Type {
+            text: "newer".into(),
+            into: None,
+            replace: true,
+        };
+        page.act(&lease, &act).await.unwrap();
+        let parts = look(&page).await;
+        let inside = find(&parts, "textbox", "Inside");
+        assert_eq!(inside.value.as_deref(), Some("newer"));
+        let frames = parts.completeness.missed.iter();
+        let frames = frames.filter(|missed| matches!(missed, Missed::Frame { .. }));
+        assert_eq!(
+            frames.count(),
+            1,
+            "only the frame of another site is missed"
+        );
     }
-    let filled = look(&page).await;
-    assert_eq!(
-        holds(&filled),
-        ["Large", "second", "7", "checked", "", "selected"]
-    );
-    // A frame of the same site is read too, and its fields as well.
-    let parts = visit(&page, &lease, &format!("http://{site}/parts")).await;
-    let inside = find(&parts, "textbox", "Inside");
-    assert_eq!(inside.value.as_deref(), Some("old"));
-    let act = enter(inside, "new", true);
-    page.act(&lease, &act).await.unwrap();
-    let parts = look(&page).await;
-    let inside = find(&parts, "textbox", "Inside");
-    assert_eq!(inside.value.as_deref(), Some("new"));
-    let frames = parts.completeness.missed.iter();
-    let frames = frames.filter(|missed| matches!(missed, Missed::Frame { .. }));
-    assert_eq!(
-        frames.count(),
-        1,
-        "only the frame of another site is missed"
-    );
-    // What a text area began with is nowhere, and text that is edited in place is.
-    find(&filled, "StaticText", "new");
-    assert!(!filled.elements.iter().any(|e| e.name == "first"));
     chromium.close().await.unwrap();
 }
 

@@ -98,8 +98,8 @@ async fn answer(mut stream: TcpStream, address: SocketAddr, state: Light) {
     }
 }
 
-/// Stands before a real browser and hides its accessibility tree.
-pub async fn without_tree(browser: SocketAddr, path: String) -> String {
+/// Stands before a real browser and does not know these methods.
+pub async fn without(browser: SocketAddr, path: &str, hidden: &'static [&'static str]) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let endpoint = format!("ws://{browser}{path}");
@@ -112,7 +112,7 @@ pub async fn without_tree(browser: SocketAddr, path: String) -> String {
             tokio::select! {
                 Some(Ok(message)) = caller.next() => {
                     let command: Value = serde_json::from_slice(&message.clone().into_data()).unwrap_or_default();
-                    if command["method"] == "Accessibility.getFullAXTree" {
+                    if hidden.iter().any(|method| command["method"] == *method) {
                         let reply = json!({"id": command["id"], "sessionId": command["sessionId"],
                             "error": {"code": -32601, "message": "no such method"}});
                         caller.send(Message::text(reply.to_string())).await.unwrap();

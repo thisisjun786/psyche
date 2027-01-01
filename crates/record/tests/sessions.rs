@@ -665,7 +665,7 @@ async fn fork_keeps_affinity_and_cut_positions_without_recovery_data() {
 async fn a_trace_names_the_first_home_of_every_line() {
     let folder = Folder::new("trace");
     let db = Sessions::at(&folder.0);
-    let session = start(&db).await;
+    let mut session = start(&db).await;
     let first = db.trace(&key()).unwrap();
     assert_eq!(first.inherited, 0);
     assert_eq!(first.items, session.items().unwrap());
@@ -674,12 +674,15 @@ async fn a_trace_names_the_first_home_of_every_line() {
     assert_eq!(copied.inherited, 11);
     let (own, other) = (&first.items[1], &copied.items[1]);
     assert_eq!(copied.source(other, 0), first.source(own, 0));
-    assert!(db.modified(&key()).unwrap().0 > 0);
+    let before = db.written(&key()).unwrap();
+    assert!(before.at().0 > 0);
+    session.note("one more line").await.unwrap();
+    assert!(db.written(&key()).unwrap().len > before.len);
     let missing = SessionKey {
         name: "missing".into(),
         ..key()
     };
-    assert!(db.modified(&missing).is_err() && db.trace(&missing).is_err());
+    assert!(db.written(&missing).is_err() && db.trace(&missing).is_err());
 }
 
 #[tokio::test]

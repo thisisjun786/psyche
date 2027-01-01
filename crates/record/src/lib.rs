@@ -20,7 +20,9 @@ pub mod publication;
 mod sessions;
 mod text;
 mod trace;
-pub use sessions::{Entries, Launch, Overview, RebuildView, SessionInfo, Sessions, Shown, Trace};
+pub use sessions::{
+    Entries, Launch, Overview, RebuildView, SessionInfo, Sessions, Shown, Trace, Written,
+};
 pub use text::{MASKED_ARGUMENTS, mask_answer};
 pub use trace::{SummaryId, SummaryNode, SummaryPage, SummaryTrace};
 pub mod tools;

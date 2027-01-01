@@ -265,6 +265,12 @@ fn silence_doubt_and_dropped_candidates_are_steps_too() {
         .collect();
     use Outcome::*;
     assert_eq!(seen, [(1, Done), (2, Dismissed), (3, Silent), (4, Unsure)]);
+    // The next reading goes on after the end of a step, also where the last
+    // record was withdrawn.
+    let batch = stream.finished(&done[..1], &records[..1], At(9));
+    let steps = &batch.observations[0].steps;
+    let ends: Vec<_> = steps.iter().map(|s| (s.address.position, s.kind)).collect();
+    assert_eq!(ends, [(1, StepKind::Decision), (2, StepKind::Stage)]);
     assert!(steps.iter().all(|step| step.module == Module::Atropos));
     assert!(!format!("{batch:?}").contains("secret"));
 }

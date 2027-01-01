@@ -112,6 +112,8 @@ impl Stream<'_> {
             let mut steps: Vec<_> = mine.iter().map(|record| self.decision(record)).collect();
             if steps.is_empty() {
                 steps.push(self.silence(*last, at));
+            } else if mine.iter().all(|record| record.seq < *last) {
+                steps.push(self.cut_short(*last, at));
             }
             for record in &mine {
                 batch.signals.extend(self.signal(record, &episode));
@@ -144,6 +146,13 @@ impl Stream<'_> {
     fn silence(&self, seq: u64, at: At) -> Step {
         let body = json!({"decision": null});
         self.step(seq, StepKind::Decision, Outcome::Silent, &body, at)
+    }
+
+    // The last record was withdrawn and an earlier one stands. Without a step
+    // here the next reading would start inside this one and find it empty.
+    fn cut_short(&self, seq: u64, at: At) -> Step {
+        let body = json!({"stage": "withdrawn"});
+        self.step(seq, StepKind::Stage, Outcome::Done, &body, at)
     }
 
     fn decision(&self, record: &Record) -> Step {

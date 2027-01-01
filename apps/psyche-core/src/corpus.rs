@@ -23,8 +23,8 @@ use psys_outlets::{
     corpus::{Address, Episode, EpisodeKind, Lineage, Module, Origin, Signal},
 };
 use psys_runtime::drive::receipts::{FileReceipts, Mark};
-use psys_session_journal::{Sessions, Trace};
-use psys_types::{At, Entry, Item, SessionKey};
+use psys_session_journal::{Sessions, Trace, Written};
+use psys_types::{Entry, Item, SessionKey};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     io::Write,
@@ -203,8 +203,8 @@ struct Tail {
     store: Arc<PgCorpus>,
     seat: String,
     source: Source,
-    /// When each journal was last written to as it was read.
-    read: HashMap<SessionKey, At>,
+    /// The state that each journal was read in.
+    read: HashMap<SessionKey, Written>,
     lineages: HashMap<SessionKey, Lineage>,
     receipts: HashMap<Owner, Mark>,
     finished: Finished,
@@ -246,27 +246,27 @@ impl Tail {
         let sessions = &self.source.sessions;
         let keys = owners.iter().filter_map(|owner| sessions.keys(owner).ok());
         let mut keys: Vec<_> = keys.flatten().collect();
-        keys.sort_by_cached_key(|key| sessions.modified(key).unwrap_or(At(0)));
+        keys.sort_by_cached_key(|key| sessions.written(key).unwrap_or_default());
         keys
     }
 
     /// Record the new lines of one session. Returns the tasks it gave away.
     async fn session(&mut self, key: &SessionKey) -> Result<Vec<SessionKey>, Fault> {
-        let Ok(modified) = self.source.sessions.modified(key) else {
+        let Ok(written) = self.source.sessions.written(key) else {
             return Ok(Vec::new());
         };
-        if self.read.get(key) == Some(&modified) {
+        if self.read.get(key) == Some(&written) {
             return Ok(Vec::new());
         }
         let stream = episode_id(&self.seat, key);
         let reached = self.store.reached(&stream).await?;
-        if *key != self.source.current && self.finished.has(&stream, modified, reached) {
-            self.read.insert(key.clone(), modified);
+        if *key != self.source.current && self.finished.has(&stream, written, reached) {
+            self.read.insert(key.clone(), written);
             return Ok(Vec::new());
         }
         let Some(trace) = self.trace(key).await else {
             // Damaged. Another turn can repair it, and its time changes then.
-            self.read.insert(key.clone(), modified);
+            self.read.insert(key.clone(), written);
             return Ok(Vec::new());
         };
         let parent = self.parent(&trace).await;
@@ -289,8 +289,8 @@ impl Tail {
             self.collector.keep(self.store.as_ref(), batch).await?;
             after = last.or(after);
         }
-        self.finished.note(stream, modified, after);
-        self.read.insert(key.clone(), modified);
+        self.finished.note(stream, written, after);
+        self.read.insert(key.clone(), written);
         let children = trace.items.iter().filter_map(|item| match &item.event {
             Entry::ChildStarted(child) => Some(child.child.clone()),
             _ => None,
@@ -438,8 +438,9 @@ fn episode_of(
 #[derive(Default)]
 struct Finished {
     path: PathBuf,
-    /// When each was last written to, and the last of its lines that is a step.
-    all: BTreeMap<String, (u64, Option<u64>)>,
+    /// When each was last written to, its length, and the last of its lines
+    /// that is a step.
+    all: BTreeMap<String, (u64, u64, Option<u64>)>,
     changed: bool,
 }
 
@@ -456,13 +457,13 @@ impl Finished {
     }
 
     /// The store is asked too, because it can come from an older backup.
-    fn has(&self, stream: &str, modified: At, reached: Option<Reached>) -> bool {
+    fn has(&self, stream: &str, written: Written, reached: Option<Reached>) -> bool {
         let position = reached.map(|last| last.position);
-        self.all.get(stream) == Some(&(modified.0, position))
+        self.all.get(stream) == Some(&(written.nanos, written.len, position))
     }
 
-    fn note(&mut self, stream: String, modified: At, position: Option<u64>) {
-        let now = (modified.0, position);
+    fn note(&mut self, stream: String, written: Written, position: Option<u64>) {
+        let now = (written.nanos, written.len, position);
         self.changed |= self.all.insert(stream, now) != Some(now);
     }
 
@@ -611,7 +612,7 @@ pub(crate) async fn overdue(place: &Place, dir: &Path, owner: &Owner) -> Option<
     let keys = sessions.keys(owner).ok()?;
     let newest = keys
         .into_iter()
-        .filter_map(|key| Some((sessions.modified(&key).ok()?, key)))
+        .filter_map(|key| Some((sessions.written(&key).ok()?, key)))
         .max_by_key(|(at, _)| *at)?;
     let (written, key) = newest;
     let store = PgCorpus::new(place.config.clone());
@@ -621,7 +622,7 @@ pub(crate) async fn overdue(place: &Place, dir: &Path, owner: &Owner) -> Option<
             return Some(format!("the collection for training takes nothing ({why})"));
         }
     };
-    let waited = Wall.now().0.saturating_sub(written.0);
+    let waited = Wall.now().0.saturating_sub(written.at().0);
     let stream = episode_id(&place.seat, &key);
     let missing = !Finished::at(dir).has(&stream, written, reached);
     (missing && waited > LATE_MS).then(|| {
@@ -647,16 +648,19 @@ mod tests {
                 recorded: At(u64::MAX),
             })
         };
+        let wrote = |nanos, len| Written { nanos, len };
         let mut finished = Finished::at(dir.path());
         // The store has the first page and nothing says that it was the last.
-        assert!(!finished.has("s", At(5), reached(128)));
-        finished.note("s".into(), At(5), Some(300));
+        assert!(!finished.has("s", wrote(5, 50), reached(128)));
+        finished.note("s".into(), wrote(5, 50), Some(300));
         finished.save();
         let again = Finished::at(dir.path());
-        assert!(again.has("s", At(5), reached(300)));
+        assert!(again.has("s", wrote(5, 50), reached(300)));
         // A store from an older backup, and a journal that went on.
-        assert!(!again.has("s", At(5), reached(128)));
-        assert!(!again.has("s", At(6), reached(300)));
+        assert!(!again.has("s", wrote(5, 50), reached(128)));
+        assert!(!again.has("s", wrote(6, 60), reached(300)));
+        // Also within one tick of the clock.
+        assert!(!again.has("s", wrote(5, 60), reached(300)));
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 

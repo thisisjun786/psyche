@@ -127,7 +127,7 @@ async fn a_conversation_is_collected_once_and_can_be_rated() {
         let finished: serde_json::Value = serde_json::from_slice(&finished).unwrap();
         let (_, last) = finished.as_object().unwrap().iter().next().unwrap();
         let end = "SELECT max(position) FROM psyche_corpus.steps WHERE stream LIKE 'session/%'";
-        assert_eq!(last[1], number(&db, end).await);
+        assert_eq!(last[2], number(&db, end).await);
         // The next turn adds its own steps and repeats none.
         let second = talk(psyche(home, &gateway, &url), "And now?");
         assert!(second.status.success(), "{second:?}");

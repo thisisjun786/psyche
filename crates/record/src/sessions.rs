@@ -43,6 +43,22 @@ pub struct SessionInfo {
     pub damaged: bool,
 }
 
+/// Tells one state of a journal from another. Two lines can come within one
+/// tick of the clock, but each makes the file longer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct Written {
+    /// Since the start of 1970.
+    pub nanos: u64,
+    pub len: u64,
+}
+
+impl Written {
+    #[must_use]
+    pub fn at(self) -> At {
+        At(self.nanos / 1_000_000)
+    }
+}
+
 /// A journal as it stands, for a reader that follows it line by line and needs
 /// no words. Withdrawn lines are in it like any other.
 /// An answer has the blocks that a person can see, as [`Trace::source`] counts them.
@@ -223,15 +239,19 @@ impl Sessions {
         })
     }
 
-    /// When something was last written to this journal. It reads no line.
+    /// When something was last written to this journal and how long it is. It
+    /// reads no line.
     ///
     /// # Errors
     /// If the journal is missing.
-    pub fn modified(&self, key: &SessionKey) -> io::Result<At> {
-        let time = fs::metadata(self.path(key))?.modified()?;
-        let since = time.duration_since(std::time::UNIX_EPOCH);
-        let ms = since.unwrap_or_default().as_millis();
-        Ok(At(u64::try_from(ms).unwrap_or(u64::MAX)))
+    pub fn written(&self, key: &SessionKey) -> io::Result<Written> {
+        let file = fs::metadata(self.path(key))?;
+        let since = file.modified()?.duration_since(std::time::UNIX_EPOCH);
+        let nanos = since.unwrap_or_default().as_nanos();
+        Ok(Written {
+            nanos: u64::try_from(nanos).unwrap_or(u64::MAX),
+            len: file.len(),
+        })
     }
 
     fn items(&self, key: &SessionKey) -> Result<Vec<Item>, StoreError> {

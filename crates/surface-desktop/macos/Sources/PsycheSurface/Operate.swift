@@ -103,8 +103,11 @@ extension Desktop {
     }
 
     /// Asks again until it holds, for about two seconds. What has gone away needs no more waiting.
-    private func settles(_ holds: () throws(Fail) -> Bool) async throws -> Bool {
-        let end = ContinuousClock.now + .seconds(2)
+    static func settles(
+        within limit: Duration = .seconds(2), on _: isolated (any Actor)? = #isolation,
+        _ holds: () throws(Fail) -> Bool
+    ) async throws -> Bool {
+        let end = ContinuousClock.now + limit
         repeat {
             do throws(Fail) {
                 if try holds() { return true }
@@ -340,11 +343,10 @@ extension Desktop {
             // The text goes in as it is, whatever keyboard the person has chosen.
             if try input.set("AXSelectedText", text as CFString, on: field) {
                 if text.isEmpty || (replace && before.text == text) { return }
-                for _ in 0..<40 {
-                    if try contents(field) != before { return }
-                    try await Task.sleep(for: .milliseconds(25))
-                }
-                throw Fail.unknown("the field took the text and shows no change")
+                // A field can go away once it is full, such as one for a code. It had the text by then.
+                let taken = try await Self.settles { () throws(Fail) in try contents(field) != before }
+                guard taken else { throw Fail.unknown("the field took the text and shows no change") }
+                return
             }
         }
         let pid = try await keyboard(for: into, scope, input)
@@ -364,7 +366,7 @@ extension Desktop {
         try await typeKeys(text, pid, input)
         // A password shows nothing but where its cursor is.
         guard into != nil, !text.isEmpty, before.0 != Contents() || before.1 != nil else { return }
-        _ = try await settles { () throws(Fail) in
+        _ = try await Self.settles { () throws(Fail) in
             let now = try field.range("AXSelectedTextRange")
             return try contents(field) != before.0 || now?.location != before.1?.location
                 || now?.length != before.1?.length
@@ -467,12 +469,12 @@ extension Desktop {
             }
             try input.perform("AXPress", on: item)
             // The menu answers at once, and the app has the choice only when it has closed.
-            let taken = try await settles { () throws(Fail) in
+            let taken = try await Self.settles { () throws(Fail) in
                 guard try self.menu(of: list) == nil else { return false }
                 let now = try shown(list)
                 return now == nil || now == wanted || now != before
             }
-            guard try taken || shown(list) == wanted else { throw Fail.unknown("the list does not show the choice") }
+            guard taken || (try? shown(list)) == wanted else { throw Fail.unknown("the list does not show the choice") }
             return
         }
         try await close(menu, of: list, input)
@@ -484,7 +486,7 @@ extension Desktop {
         try input.may()
         _ = menu.perform("AXCancel")
         // The next choice must not meet the old menu.
-        _ = try await settles { () throws(Fail) in try self.menu(of: list) == nil }
+        _ = try await Self.settles { () throws(Fail) in try self.menu(of: list) == nil }
     }
 
     /// The choice that a list shows. A menu of commands shows none.
@@ -519,6 +521,6 @@ extension Desktop {
         }
         try input.perform("AXPress", on: button)
         // A sheet stays for a moment after its answer has arrived.
-        _ = try await settles { () throws(Fail) in try dialog(over: window)?.node != node }
+        _ = try await Self.settles { () throws(Fail) in try dialog(over: window)?.node != node }
     }
 }

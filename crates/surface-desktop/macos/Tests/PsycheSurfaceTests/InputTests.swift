@@ -24,6 +24,17 @@ import Testing
         #expect(Desktop.opened(new, before: nil))
     }
 
+    @Test func aFieldThatGoesAwayAfterItsTextHasTakenIt() async throws {
+        var answers: [Fail?] = [nil, .late, .gone]
+        let taken = try await Desktop.settles { () throws(Fail) in
+            if let fail = answers.removeFirst() { throw fail }
+            return false
+        }
+        #expect(taken && answers.isEmpty)
+        let never = try await Desktop.settles(within: .milliseconds(60)) { () throws(Fail) in false }
+        #expect(!never)
+    }
+
     @Test func aMovingPointerIsToldOnce() {
         let person = Person { _ in }
         for _ in 0..<100 { person.noticed() }

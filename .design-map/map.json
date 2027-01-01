@@ -5351,7 +5351,7 @@
         "0007",
         "0013"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "코딩 제품은 코딩 팩만, 생활 비서는 일반 팩만 넣는다. 아무것도 넣지 않으면 방법은 비어 있다.",
       "must_keep": [
@@ -5389,7 +5389,12 @@
         "없는 팩 이름을 적으면 시작할 때 그 이름이 나온다 (test)",
         "키트를 열어도 승인 규칙과 도구 권한이 바뀌지 않는다 (test)"
       ],
-      "issues": []
+      "issues": [],
+      "proof": {
+        "commit": "e0401bff772ce09549d3f1071e3c2fee99266478",
+        "checked_at": "2027-01-01",
+        "evidence": "Method, pack, contract, contexts and workflow tests passed: none without a pack, the same 24 names with coding, an unknown pack named, no change to tools or approvals."
+      }
     },
     {
       "id": "riya/core-routed-gateway",

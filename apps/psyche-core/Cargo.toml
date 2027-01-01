@@ -50,6 +50,7 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "json
 psys-method.workspace = true
 psys-fleet = { workspace = true, features = ["full"] }
 psys-backend.workspace = true
+psys-git-sync.workspace = true
 psys-kit.workspace = true
 psys-model.workspace = true
 psys-model-relay.workspace = true

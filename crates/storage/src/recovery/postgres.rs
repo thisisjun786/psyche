@@ -180,7 +180,10 @@ impl Plan {
     pub(super) async fn check_inventory(&self, db: &Transaction<'_>) -> Result<()> {
         let listed = self.tables.iter().map(|t| t.name.as_str());
         let mut expected: std::collections::BTreeSet<_> = listed
-            .filter(|name| !super::BACKEND.contains(name) && !super::CAPTURE.contains(name))
+            .filter(|name| {
+                let optional = [&super::BACKEND[..], &super::FORGE, &super::CAPTURE];
+                !optional.iter().any(|tables| tables.contains(name))
+            })
             .collect();
         // The host reapplies migrations and binds local logins on the target.
         // Registered product data itself must be present in the sealed plan.
@@ -224,7 +227,9 @@ impl Plan {
             if super::CAPTURE.contains(&name) || name == "psyche_capture.migrations" {
                 continue;
             }
-            if !expected.remove(name) && !super::DISPOSABLE.contains(&name) {
+            // And these, once the Git server was opened.
+            let optional = self.forge.is_some() && super::FORGE.contains(&name);
+            if !expected.remove(name) && !super::DISPOSABLE.contains(&name) && !optional {
                 return Err(Error::Mismatch(format!("unregistered table {name}")));
             }
         }
@@ -323,19 +328,14 @@ impl Plan {
         // Report the unsupported version before touching either relation.
         configure(tx).await?;
         self.lock_tables(tx, "ACCESS EXCLUSIVE").await?;
-        if manifest
-            .tables
-            .iter()
-            .any(|t| super::BACKEND.contains(&t.name.as_str()))
-        {
+        if manifest.has_any(&super::BACKEND) {
             crate::schema::install_backend(tx).await.map_err(refused)?;
         }
-        if manifest
-            .tables
-            .iter()
-            .any(|t| super::CAPTURE.contains(&t.name.as_str()))
-        {
+        if manifest.has_any(&super::CAPTURE) {
             crate::schema::install_capture(tx).await.map_err(refused)?;
+        }
+        if manifest.has_any(&super::FORGE) {
+            crate::forge::install(tx).await?;
         }
         self.registered(tx, "ACCESS EXCLUSIVE", Some(manifest))
             .await
@@ -382,13 +382,7 @@ impl Plan {
         if manifest.is_some() && populated {
             return Err(Error::Occupied);
         }
-        if populated
-            || manifest.is_some_and(|m| {
-                m.tables
-                    .iter()
-                    .any(|t| super::BACKEND.contains(&t.name.as_str()))
-            })
-        {
+        if populated || manifest.is_some_and(|m| m.has_any(&super::BACKEND)) {
             tx.batch_execute(&format!(
                 "LOCK TABLE {} IN {mode} MODE NOWAIT",
                 super::BACKEND.join(",")
@@ -400,19 +394,32 @@ impl Plan {
                 registered: false,
             }));
         }
+        let populated = self.forge.is_some()
+            && has_forge_tables(tx).await?
+            && tx
+                .query_opt("SELECT FROM psyche_forge.areas LIMIT 1", &[])
+                .await?
+                .is_some();
+        if manifest.is_some() && populated {
+            return Err(Error::Occupied);
+        }
+        if populated || manifest.is_some_and(|m| m.has_any(&super::FORGE)) {
+            let names = super::FORGE.join(",");
+            tx.batch_execute(&format!("LOCK TABLE {names} IN {mode} MODE NOWAIT"))
+                .await?;
+            plan.tables.extend(super::FORGE.map(|name| Table {
+                name: name.to_owned(),
+                role: None,
+                registered: false,
+            }));
+        }
         // Hold writers out of empty tables too. They would fill them during an
         // upgrade, after the backup left them out.
         let populated = lock_captures(tx, mode).await? && has_capture_rows(tx).await?;
         if manifest.is_some() && populated {
             return Err(Error::Occupied);
         }
-        if populated
-            || manifest.is_some_and(|m| {
-                m.tables
-                    .iter()
-                    .any(|t| super::CAPTURE.contains(&t.name.as_str()))
-            })
-        {
+        if populated || manifest.is_some_and(|m| m.has_any(&super::CAPTURE)) {
             plan.tables.extend(super::CAPTURE.map(|name| Table {
                 name: name.to_owned(),
                 role: None,
@@ -690,6 +697,13 @@ async fn guard_backend(tx: &Transaction<'_>, on: bool) -> Result<()> {
 /// since holds the older ones.
 pub(super) async fn has_backend_tables(tx: &Transaction<'_>) -> Result<bool> {
     let sql = "SELECT to_regclass('psyche_backend.links') IS NOT NULL";
+    Ok(tx.query_one(sql, &[]).await?.get(0))
+}
+
+/// An installation that never opened the Git server since an update has the
+/// older tables only.
+pub(crate) async fn has_forge_tables(tx: &Transaction<'_>) -> Result<bool> {
+    let sql = "SELECT to_regclass('psyche_forge.versions') IS NOT NULL";
     Ok(tx.query_one(sql, &[]).await?.get(0))
 }
 

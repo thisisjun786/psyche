@@ -30,7 +30,8 @@
         "crates/kit/",
         "crates/backend/",
         "crates/second-core/",
-        "crates/psyche-system/"
+        "crates/psyche-system/",
+        "crates/git-sync/"
       ],
       "ignore_paths": []
     },
@@ -1223,7 +1224,7 @@
         "0011",
         "0013"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "다른 코어를 쓰는 제품도 작업 결과를 저장소에 올리고, 검사가 끝난 바로 그 커밋만 합친다.",
       "must_keep": [
@@ -1236,7 +1237,6 @@
         "저장소 모듈 안에 그대로 두어 병합만 필요한 제품도 DB와 백업을 함께 끌어오는 구현",
         "검사 결과를 브랜치 이름으로만 확인해 나중에 올라온 커밋까지 합치는 구현"
       ],
-      "current_gap": "동기화와 병합은 `crates/storage/src/recovery/forge/`에 있다. 므네모시네에서 떼어 독립 부품으로 옮기는 일이 남았다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -1250,8 +1250,7 @@
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
-        "crates/storage/",
-        "crates/contract/",
+        "crates/git-sync/",
         "crates/second-core/"
       ],
       "ignore_paths": [],
@@ -1261,7 +1260,14 @@
         "병합 응답이 끊기면 저장소의 실제 상태를 확인한 뒤에만 다시 시도한다 (test)",
         "PostgreSQL 없이 이 부품만 의존해도 빌드되고 동작한다 (test)"
       ],
-      "issues": []
+      "issues": [
+        688
+      ],
+      "proof": {
+        "commit": "97bd3bf245b98aca1258b506c2ce7eabca6c15db",
+        "checked_at": "2027-01-01",
+        "evidence": "second-core `workers` merges, refuses a late commit and asks again after a lost answer. `psys-git-sync` tests pass with no PostgreSQL in its tree. GitHub was a local stand-in."
+      }
     },
     {
       "id": "psyche-core/reference-assembly",
@@ -4557,7 +4563,7 @@
         "0009",
         "0011"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "에이전트가 인터넷 없이 이슈를 열고 변경을 올리면 기계 검사를 거쳐 바로 합쳐진다. 긴 연구 보고서도 같은 서버에 판본별로 쌓인다.",
       "must_keep": [
@@ -4609,7 +4615,11 @@
       "issues": [
         298
       ],
-      "current_gap": "보관·복원 부품은 `a3e2d73f2`에서 시험했다. 실행 중인 코어는 백업·복원에만 쓴다. 스마트 HTTP 서버와 이슈·병합 연결이 남았다."
+      "proof": {
+        "commit": "97bd3bf245b98aca1258b506c2ce7eabca6c15db",
+        "checked_at": "2027-01-01",
+        "evidence": "PG 18: app `git` 7, `maintenance` 3, storage `recovery` 46 passed. Workspace 4871 passed, 153 skipped. GitHub was a local stand-in. Git LFS objects are not served yet."
+      }
     },
     {
       "id": "mnemosyne/three-engine-projections",

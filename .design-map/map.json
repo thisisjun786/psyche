@@ -883,9 +883,9 @@
         576
       ],
       "proof": {
-        "commit": "1c129181e5f168f6ee66afbf613a801fe4ce54e3",
+        "commit": "bc1a2ca448d64d6080367663cd72da46203e1b81",
         "checked_at": "2027-01-02",
-        "evidence": "49 fleet and 5 PostgreSQL tests passed, covering simultaneous grants, lost replies, oversized stops and dispatch across upgrades. The second core runs a worker without Psyche Core."
+        "evidence": "All fleet tests passed, 6 of psys-fleet-pg and 2 of psyche on PostgreSQL 18: a hub moves there from its file, and files and jobs agree again after a crash between them."
       }
     },
     {
@@ -1543,9 +1543,9 @@
         281
       ],
       "proof": {
-        "commit": "dea9833036616012da2a88af43538a014d2cc1b8",
-        "checked_at": "2026-12-28",
-        "evidence": "cargo nextest run --locked --workspace passed 2115 tests, 47 skipped. 18 doctests passed. Verified parallel reviews, ancestor checks, pending receipts, stop, resume and alternate core order."
+        "commit": "bc1a2ca448d64d6080367663cd72da46203e1b81",
+        "checked_at": "2027-01-02",
+        "evidence": "Tests of crates/harness/tests/steps.rs, such as independent_steps_are_ready_together and a_crash_repeats_only_the_step_it_hit, passed with the goals of psyche and the voyage of the second core."
       }
     },
     {
@@ -1671,9 +1671,9 @@
         335
       ],
       "proof": {
-        "commit": "14c4b9568287008a2d63cfc521bd49255608a6c1",
-        "checked_at": "2027-01-01",
-        "evidence": "t3 tests passed on Linux: a linked folder, as macOS /var is, opens and reloads. T3 Code's own MCP server is accepted but never started or stored. T3 Desktop itself is not checked."
+        "commit": "bc1a2ca448d64d6080367663cd72da46203e1b81",
+        "checked_at": "2027-01-02",
+        "evidence": "5 tests with a stand-in for t3 and 12 confined ones passed. T3 Code 0.1.18 on Linux returned a correct patch and ended within a second of a stop. T3 Desktop is not checked."
       }
     },
     {
@@ -5683,9 +5683,9 @@
         718
       ],
       "proof": {
-        "commit": "f0ab501d9d9d7cc7cc18107209bdab83b325fb92",
-        "checked_at": "2027-01-01",
-        "evidence": "12 studio tests and one second-core test with the shared clock and delivery ledger passed. Five deliberate breaks, one for each done_when line, each failed a test."
+        "commit": "bc1a2ca448d64d6080367663cd72da46203e1b81",
+        "checked_at": "2027-01-02",
+        "evidence": "5 tests of psyche with its conversation tool passed: try, turn on, due runs, agreed mail only, a cut-off step. The 12 studio tests passed too. Scripted model only."
       }
     },
     {

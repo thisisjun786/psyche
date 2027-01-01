@@ -445,7 +445,7 @@ impl UsageLedger for Seen {
 }
 
 #[tokio::test]
-async fn an_offer_that_was_not_stored_does_not_use_up_the_requests_of_a_rest() {
+async fn a_rest_finishes_a_backlog_and_offers_again_what_was_not_stored() {
     let dir = tempfile::tempdir().unwrap();
     let seat: Arc<dyn CoreSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
     seat.start(engine::NAME).await.unwrap();
@@ -471,7 +471,6 @@ async fn an_offer_that_was_not_stored_does_not_use_up_the_requests_of_a_rest() {
     let mut stored = BTreeMap::new();
     while let Some(todo) = worker.next(&owner(), now).await.unwrap() {
         let (step, rows) = match todo {
-            // What needs no model does not count.
             Todo::Ready(step, rows) => (step, rows),
             Todo::Ask(offered, _) => {
                 // The first offer is lost, so the same step comes back.
@@ -502,8 +501,8 @@ async fn an_offer_that_was_not_stored_does_not_use_up_the_requests_of_a_rest() {
             .await
             .unwrap();
     }
-    // Twelve statements are one reading. Two groves wait for the next rest.
-    let expected = [("moirai_page", ASKS_PER_REST), ("moirai_reading", 1)];
+    // Twelve statements are one reading, and every grove gets its page.
+    let expected = [("moirai_page", groves.len()), ("moirai_reading", 1)];
     assert_eq!(
         stored,
         expected.map(|(label, n)| (label.to_owned(), n)).into()

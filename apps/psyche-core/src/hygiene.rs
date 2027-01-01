@@ -22,7 +22,7 @@ use psys_outlets::{
     run::{Asked, Private, Todo, Worker, WorkerError},
 };
 use psys_recall_pg::memory::{MemoryBook, Report, Settled};
-use psys_types::{At, Owner, SourceRef, StepKey, Unsure};
+use psys_types::{At, Owner, SourceRef, Unsure};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::{
@@ -45,9 +45,6 @@ const PROJECT: &str = "conversation";
 const RECENT_RUNS: usize = 32;
 /// Every conversation has to rest this long before anything is built on it.
 const REST_MS: u64 = 10 * 60 * 1_000;
-/// How often each kind of reflection may ask a model before the next
-/// conversation. The rest of a long backlog follows in later rests.
-const ASKS_PER_REST: usize = 4;
 /// An absence must not keep a conversation from opening for longer.
 const OPEN_WITHIN: Duration = Duration::from_secs(30);
 const ATTEMPTS: u32 = 3;
@@ -588,11 +585,7 @@ struct Rest {
     since: Option<u64>,
     /// The latest of everything that was learned from.
     learned: u64,
-    /// Steps handed out for each reflection. A retry has the same key and
-    /// counts once.
-    asked: [HashSet<StepKey>; 3],
-    /// Reflections that used up their requests.
-    spent: [bool; 3],
+    /// Nothing is left to build on what was said and learned so far.
     done: bool,
 }
 
@@ -679,7 +672,7 @@ impl Tended {
                 *rest = Rest {
                     since: rest.since.max(Some(talked)),
                     learned: learned.max(rest.learned),
-                    ..Rest::default()
+                    done: false,
                 };
             }
             let since = rest.since.unwrap_or(0);
@@ -687,23 +680,10 @@ impl Tended {
                 return Ok(None);
             }
         }
-        for (n, engine) in self.reflections.iter().enumerate() {
-            if self.rest().spent[n] {
-                continue;
+        for engine in &self.reflections {
+            if let Some(todo) = engine.next(owner, now).await? {
+                return Ok(Some(todo));
             }
-            let Some(todo) = engine.next(owner, now).await? else {
-                continue;
-            };
-            if let Todo::Ask(step, _) = &todo {
-                let mut rest = self.rest();
-                let asked = &mut rest.asked[n];
-                if !asked.contains(&step.key) && asked.len() == ASKS_PER_REST {
-                    rest.spent[n] = true;
-                    continue;
-                }
-                asked.insert(step.key.clone());
-            }
-            return Ok(Some(todo));
         }
         self.rest().done = true;
         Ok(None)

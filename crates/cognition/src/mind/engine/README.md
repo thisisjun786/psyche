@@ -141,8 +141,8 @@ pair. `mind-cli` registers the same list.
 
 Psyche Core runs them in that order once ten minutes passed since the last
 exchange in the journal, whichever process had it. A command that ended
-early leaves them to the next one. Each kind asks a model at most four times
-per rest and process, and the rest of a backlog follows later. `Period` stays off.
+early leaves them to the next one. A backlog is worked off without a limit on
+requests, and a new exchange pauses it until the next rest. `Period` stays off.
 
 Pass the name that the person goes by to `Engine::with_person_label`. Psyche
 Core takes it from Lachesis ("Call me Mira") when a session opens.

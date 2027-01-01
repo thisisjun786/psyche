@@ -115,7 +115,7 @@ OPTIONS for chat, run and rpc:
   --unconfined                 Run approved shell commands without the sandbox and
                                let file tools use any path. Approves nothing itself
 
-PIERIA is the host: Psyche Core fills its Core Slot and Icarus runs sessions. A Plug
+PIERIA is the kernel: Psyche Core fills its Core Slot and Icarus runs sessions. A Plug
 adds behavior at a named Outlet.
 MOIRAI is the agent engines: Lachesis supplies instructions, Atropos recalls
 memories and Clotho simulates daily life.

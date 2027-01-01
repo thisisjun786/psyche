@@ -2,12 +2,23 @@
   "version": 1,
   "entries": [
     {
+      "id": "pieria-axis-is-kernel",
+      "kind": "changed",
+      "date": "2027-01-01",
+      "title": "피에리아 축의 꼬리표를 커널로 바꾼다",
+      "was": "`PIERIA · HOST`라고 불러 서버 호스트나 코어 슬롯을 채우는 제품 호스트와 헷갈렸다.",
+      "now": "`PIERIA · KERNEL`이라 부른다. 커널 1, 엔진 2, 모듈 12다. 호스트는 제품 프로그램이나 연결된 컴퓨터를 가리킬 때만 쓴다(0013).",
+      "item_ids": [
+        "pillar/naming-positioning"
+      ]
+    },
+    {
       "id": "brand-v12-twelve-modules",
       "kind": "changed",
       "date": "2027-01-01",
-      "title": "호스트 1, 엔진 2, 모듈 12로 정리한다 (브랜드 v1.2)",
+      "title": "커널 1, 엔진 2, 모듈 12로 정리한다 (브랜드 v1.2)",
       "was": "세 축 아래 엔진 일곱 개를 두고 여러 서버와 메신저는 호스트 층이 함께 맡았다.",
-      "now": "호스트 피에리아 3모듈, 모이라이 3모듈, 가이아 6모듈이다. 라르낙스는 테미스, 리야는 레아가 된다. 교체와 기록 소유의 단위는 모듈이다(0013).",
+      "now": "커널 피에리아 3모듈, 모이라이 3모듈, 가이아 6모듈이다. 라르낙스는 테미스, 리야는 레아가 된다. 교체와 기록 소유의 단위는 모듈이다(0013).",
       "item_ids": [
         "pillar/naming-positioning",
         "core-slot/acyclic-engine-cuts"

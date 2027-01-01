@@ -20,9 +20,9 @@ Korean is allowed only in human-facing maps and decision records under `.design-
 
 ## Names
 
-The names of [Brand v1.2](docs/decisions/0013-twelve-modules-three-axes-four-layers.md#the-names) are canonical: **1 Host · 2 Engines · 12 Modules**. Use them in new code, documents and cards.
+The names of [Brand v1.2](docs/decisions/0013-twelve-modules-three-axes-four-layers.md#the-names) are canonical: **1 Kernel · 2 Engines · 12 Modules**. Use them in new code, documents and cards.
 
-- **Pieria** is the host: **Core Slot**, **Icarus** (runs a session) and **Daedalus** (steps and evidence of a goal).
+- **Pieria** is the kernel: **Core Slot**, **Icarus** (runs a session) and **Daedalus** (steps and evidence of a goal).
 - **Moirai** is the agent engine: **Clotho** (world and spaces, was Cradle), **Lachesis** (behavior and persona, was Pieria) and **Atropos** (memory, was Moirai).
 - **Gaia** is the foundation engine: **Mnemosyne** (storage), **Themis** (methods, was Larnax), **Rhea** (models, was RIYA), **Theia** (screens), **Phoebe** (several computers) and **Tethys** (messages).
 

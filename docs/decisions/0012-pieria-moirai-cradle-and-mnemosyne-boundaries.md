@@ -8,11 +8,11 @@ The architecture and the names of Psyche System Brand v1.1 were both settled her
 
 ## The names
 
-Psyche has three axes. This is how v1.1 filled them.
+Psyche has three axes. This is how v1.1 filled them. It called the first one `HOST`, which v1.2 renamed.
 
 | Axis | What it holds |
 | --- | --- |
-| **`PIERIA · HOST`** | The replaceable **`CORE SLOT`**, filled by Psyche Core unless a product brings its own, and the shared agent runtime **`ICARUS`**: session loop, tool execution and background workers. Also the contracts, the safety baseline and the scheduler clock. The hub for several servers and connections to messengers were here too and are now Phoebe and Tethys in Gaia |
+| **`PIERIA · KERNEL`** | The replaceable **`CORE SLOT`**, filled by Psyche Core unless a product brings its own, and the shared agent runtime **`ICARUS`**: session loop, tool execution and background workers. Also the contracts, the safety baseline and the scheduler clock. The hub for several servers and connections to messengers were here too and are now Phoebe and Tethys in Gaia |
 | **`MOIRAI · AGENT ENGINES`** | **`CLOTHO`**, **`LACHESIS`** and **`ATROPOS`**, which run on the Icarus runtime |
 | **`GAIA · FOUNDATION ENGINES`** | **`MNEMOSYNE`** for storage, **`LARNAX`** for methods, now Themis, and **`RIYA`**, the model gateway, now Rhea |
 
@@ -26,7 +26,7 @@ Three engines change their names, and two of the old names move up to an axis.
 
 | Name | Until v1.1 | From v1.1 |
 | --- | --- | --- |
-| **Pieria** | The behavior engine | The host layer |
+| **Pieria** | The behavior engine | The host layer, called the kernel from v1.2 |
 | **Moirai** | The memory and cognition engine | The bundle of the three agent engines |
 | **Gaia** | Not used | The bundle of the foundation engines, three then and six from v1.2 |
 

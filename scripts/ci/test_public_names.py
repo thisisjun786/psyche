@@ -8,7 +8,7 @@ import pytest
 from scripts.ci import check_old_names, check_psyche_alone
 
 TERMS = ("Icarus Pieria Moirai Cradle Mnemosyne Themis Rhea Core Slot Outlet Plug Gaia Clotho Lachesis Atropos "
-         "Daedalus Theia Phoebe Tethys 1 Host · 2 Engines · 12 Modules")
+         "Daedalus Theia Phoebe Tethys 1 Kernel · 2 Engines · 12 Modules")
 MODULES = "docs/development/modules.md"
 HEADER = "| Package | Folder | Owner | Licence | Purpose |\n| --- | --- | --- | --- | --- |"
 ROW = "| `psys-runtime` | [`crates/runtime/`](../../crates/runtime/README.md) | Icarus | AGPL-3.0-only | Host |"

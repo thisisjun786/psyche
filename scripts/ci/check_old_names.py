@@ -268,7 +268,7 @@ TERMS = ("Icarus", "Pieria", "Moirai", "Cradle", "Mnemosyne", "Themis", "Rhea", 
 # Brand v1.2 (docs/decisions/0013). TERMS keeps the group names and the one that stored records still use.
 BRAND = ("Gaia", "Clotho", "Lachesis", "Atropos")
 # The modules that v1.2 added, and the line that counts all of them.
-SYSTEM = ("Daedalus", "Theia", "Phoebe", "Tethys", "1 Host · 2 Engines · 12 Modules")
+SYSTEM = ("Daedalus", "Theia", "Phoebe", "Tethys", "1 Kernel · 2 Engines · 12 Modules")
 GUIDES = {
     "README.md": TERMS + BRAND + SYSTEM,
     MODULES: TERMS + BRAND + SYSTEM,

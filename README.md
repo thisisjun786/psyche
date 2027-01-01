@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/assets/psyche/psyche-system.svg" alt="Psyche System on three axes. Pieria is the host, with the core slot and Icarus. Moirai groups the agent engines Clotho, Lachesis and Atropos. Gaia groups the foundation engines Mnemosyne, Larnax and RIYA." width="100%"></p>
+<p align="center"><img src="docs/assets/psyche/psyche-system.svg" alt="Psyche System on three axes. Pieria is the kernel, with the core slot and Icarus. Moirai groups the agent engines Clotho, Lachesis and Atropos. Gaia groups the foundation engines Mnemosyne, Larnax and RIYA." width="100%"></p>
 
 <p align="center"><b>Everything an agent needs to run. How it works is up to you.</b></p>
 
@@ -33,11 +33,11 @@ psyche
 
 ## How it fits together
 
-<p align="center"><img src="docs/assets/psyche/structure.svg" alt="Structure of the Psyche System. On the left, Pieria is the host. It holds the core slot, filled by Psyche Core until you swap in your own, and the shared runtime Icarus. On the right, the Moirai agent engines Clotho, Lachesis and Atropos rest on the Icarus runtime. Below them are the Gaia foundation engines Mnemosyne, Larnax and RIYA." width="100%"></p>
+<p align="center"><img src="docs/assets/psyche/structure.svg" alt="Structure of the Psyche System. On the left, Pieria is the kernel. It holds the core slot, filled by Psyche Core until you swap in your own, and the shared runtime Icarus. On the right, the Moirai agent engines Clotho, Lachesis and Atropos rest on the Icarus runtime. Below them are the Gaia foundation engines Mnemosyne, Larnax and RIYA." width="100%"></p>
 
 **Psyche proposes. Core commits.** The engines think and act. The core decides what they may use, checks what comes back and makes it a record. When an engine stops, identity, permissions and records are still there.
 
-**1 Host · 2 Engines · 12 Modules.** **Pieria** is the host, **Moirai** is the agent engine and **Gaia** is the foundation engine. These three names only group the modules. The module is what you take, replace or leave out.
+**1 Kernel · 2 Engines · 12 Modules.** **Pieria** is the kernel, **Moirai** is the agent engine and **Gaia** is the foundation engine. Moirai runs on the Icarus runtime. These three names only group the modules. The module is what you take, replace or leave out.
 
 | Group | Module | What it does |
 | --- | --- | --- |

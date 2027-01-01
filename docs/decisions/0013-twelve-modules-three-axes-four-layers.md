@@ -1,4 +1,4 @@
-# 0013. One host, two engines and twelve modules, and each module is replaced by itself
+# 0013. One kernel, two engines and twelve modules, and each module is replaced by itself
 
 **Accepted, partly built** · 2027-01-01 · [Decision index](README.md) · Amends [0005](0005-psyche-proposes-core-commits.md), [0006](0006-lina-is-built-on-psyche.md), [0007](0007-release-number-names-the-contract.md), [0011](0011-one-hub-many-workers.md) and [0012](0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md)
 
@@ -6,24 +6,24 @@ This is Brand v1.2. Who owns what is settled here. The [design map](../../.desig
 
 ## The names
 
-**1 Host · 2 Engines · 12 Modules.**
+**1 Kernel · 2 Engines · 12 Modules.**
 
 | Group | Module | What it owns |
 | --- | --- | --- |
-| **`PIERIA · HOST`** | **Core Slot** | The place a product's core fills, and the floor every core stands on |
+| **`PIERIA · KERNEL`** | **Core Slot** | The place a product's core fills, and the floor every core stands on |
 | | **Icarus** (L0) | Runs one session: the loop, model calls, tools and child sessions |
 | | **Daedalus** (L1) | Runs work of several steps: its ledger, dependencies, step states and evidence slots |
-| **`MOIRAI · AGENT ENGINE`** | **Clotho** | The living field: what happens around an agent |
+| **`MOIRAI · AGENT ENGINES`** | **Clotho** | The living field: what happens around an agent |
 | | **Lachesis** | How an agent judges, speaks and acts |
 | | **Atropos** | What an agent knows, and the `directory` of people, teams and organizations |
-| **`GAIA · FOUNDATION ENGINE`** | **Mnemosyne** | Stores originals and the ledger for as long as possible, and restores them together |
+| **`GAIA · FOUNDATION ENGINES`** | **Mnemosyne** | Stores originals and the ledger for as long as possible, and restores them together |
 | | **Themis** (L2) | Methods: skills, work kits and scenarios. Was Larnax |
 | | **Rhea** | Runs remote and local models. Was RIYA |
 | | **Theia** | Sees and operates screens, and is the way in for the senses of a device |
 | | **Phoebe** | Joins computers: the hub, outbound workers, leases and placement |
 | | **Tethys** | Carries messages in and out |
 
-Engines (`Moirai`, `Gaia`) and `Pieria` are architectural grouping names. The actual unit of replacement, record ownership, and acyclic isolation is the individual module (1+ Cargo crates). Legacy code/map identifiers named `engine` refer to this module unit. Intra-host dependency flows one-way: `permission → Icarus → kit`. Each part in that line may be used by those to its right and never uses them.
+Engines (`Moirai`, `Gaia`) and `Pieria` are architectural grouping names. The actual unit of replacement, record ownership, and acyclic isolation is the individual module (1+ Cargo crates). Legacy code/map identifiers named `engine` refer to this module unit. **Moirai runs on the Icarus runtime:** its three modules think and remember in sessions that Icarus runs. Inside the kernel, dependency flows one way: `permission → Icarus → kit`. Each part in that line may be used by those to its right and never uses them.
 
 Work is built in four layers, and each rests on the one before it.
 
@@ -73,6 +73,7 @@ The code takes the two new names in a change of its own. What `0.0.1-alpha.1` pu
 | `notices` | The news that Lachesis weighs | The notice in the delivery ledger that a delivery has ended |
 | `kit`, `slot`, `pack` | `psys-kit` assembles a core. The Core Slot is where that core goes. A pack brings methods | A work kit of Themis, which is one fixed method. A job slot, which is room for a job on a worker |
 | `forge`, `backend`, `seat` | The Git server whose database is `psyche_forge`. The clock, approval relay and shared state. The ledger `psyche_seat` | `psys-git-sync`, which talks to any Git host |
+| `kernel`, `host` | The kernel is Pieria. A host is the program of a product that fills the Core Slot, or a computer that Phoebe joins | The kernel of Clotho, which runs its spaces |
 | `directory` | The people, teams and organizations that Atropos knows | The list of workers that the hub keeps, or the contacts policy of Lachesis |
 
 ## The choice

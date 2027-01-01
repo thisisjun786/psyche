@@ -2,7 +2,7 @@
 
 [Psyche](../../README.md) · [Development](README.md)
 
-**1 Host · 2 Engines · 12 Modules.** Pieria is the host, Moirai is the agent engine and Gaia is the foundation engine. They only group the modules. The module is what is replaced, owns records and stays free of cycles ([0013](../decisions/0013-twelve-modules-three-axes-four-layers.md)). The [Rust workspace](../../Cargo.toml) contains libraries and tools under `crates/` and the built-in application under `apps/psyche-core/`. The package tables follow the current manifests and show which modules share each package. Modules and the Core Slot never depend on Psyche Core. See [the licence and separation rules](../decisions/0009-agpl-dual-license-and-cla.md).
+**1 Kernel · 2 Engines · 12 Modules.** Pieria is the kernel, Moirai is the agent engine and Gaia is the foundation engine. They only group the modules. The module is what is replaced, owns records and stays free of cycles ([0013](../decisions/0013-twelve-modules-three-axes-four-layers.md)). The [Rust workspace](../../Cargo.toml) contains libraries and tools under `crates/` and the built-in application under `apps/psyche-core/`. The package tables follow the current manifests and show which modules share each package. Modules and the Core Slot never depend on Psyche Core. See [the licence and separation rules](../decisions/0009-agpl-dual-license-and-cla.md).
 
 ## First public release
 
@@ -28,9 +28,9 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 
 | Group | Module | In code today | What runs today |
 | --- | --- | --- | --- |
-| Pieria, the host | **Core Slot** | Core Slot | The contract for a product's core, the assembly kit, permission checks, the clock and the approval relay. |
-| Pieria, the host | **Icarus** | Icarus | Runs sessions, model calls, tools, compaction and child sessions. |
-| Pieria, the host | **Daedalus** | None | Planned. Design maps are read in `crates/method/src/design_map/`, and Psyche Core runs workflows itself. |
+| Pieria, the kernel | **Core Slot** | Core Slot | The contract for a product's core, the assembly kit, permission checks, the clock and the approval relay. |
+| Pieria, the kernel | **Icarus** | Icarus | Runs sessions, model calls, tools, compaction and child sessions. |
+| Pieria, the kernel | **Daedalus** | None | Planned. Design maps are read in `crates/method/src/design_map/`, and Psyche Core runs workflows itself. |
 | Moirai, the agent engine | **Lachesis** | Pieria | Compiles product definitions into instructions and supplies context to Icarus. |
 | Moirai, the agent engine | **Atropos** | Moirai | Records and recalls memories, tracks sources and ranks evidence in `crates/cognition/src/mind/` and `crates/cognition/src/moirai/`. |
 | Moirai, the agent engine | **Clotho** | Clotho, and Cradle in stored records and files | Runs separate spaces under one kernel in `crates/world/src/space/`, among them daily life and drawing through `crates/world/src/life/` and `crates/world/src/draw/`. |
@@ -54,11 +54,11 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | Applications | `psys`, `psys-second-core`, `psys-mind-cli` | Everything they assemble |
 | Umbrella | `psyche-system` | Contracts, the assembly kit, `psys-fleet`, the runtime and every engine. It only re-exports them, and no other package uses it |
 
-[The layer check](ci.md#the-crates) lists the exact edges of every package. Inside the host, use goes one way: `permission → Icarus → kit`, so each part may be used only by those to its right.
+[The layer check](ci.md#the-crates) lists the exact edges of every package. Inside the kernel, use goes one way: `permission → Icarus → kit`, so each part may be used only by those to its right.
 
 ## What always holds
 
-- **Host, engines, modules.** One host, two engines and twelve modules. A group is never a package, and each module can be replaced by itself.
+- **Kernel, engines, modules.** One kernel, two engines and twelve modules. A group is never a package, and each module can be replaced by itself.
 - **Originals and what is made from them stay apart.** Whatever is derived names its original in `made_from`. It can be dropped and built again. The original cannot.
 - **Icarus is isolated.** It names no module of Moirai or Gaia. They reach it only through Outlets and Plugs.
 - **Mnemosyne keeps three stores of originals of equal rank,** `session`, `ingest` and `capture`, beside the one ledger `psyche_seat`. They are backed up and restored together, and nothing in them expires. `ingest` and `capture` are planned.

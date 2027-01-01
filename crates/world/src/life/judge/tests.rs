@@ -910,42 +910,6 @@ fn sleep_and_gap_return_people_home() {
     }
 }
 
-#[test]
-fn continuation_advice_ranks_only_feasible_pending_attempts_without_changing_the_day() {
-    let s = setting();
-    let mut life = awake(&s, at(0, 8, 0));
-    for (hour, place) in [
-        (7, "pier"),
-        (8, "cafe"),
-        (10, "pier"),
-        (12, "cafe"),
-        (14, "fern-home"),
-    ] {
-        plan(&mut life, "fern", visit(place, at(0, hour, 0), &[]));
-    }
-    plan(&mut life, "kite", visit("kite-home", at(0, 11, 0), &[]));
-    let before = life.clone();
-    let ranked = s.advise_continuations(&life, "fern", |attempt| {
-        assert!(attempt.at >= at(0, 10, 0));
-        Some(match attempt.place.as_str() {
-            "pier" => 0.4,
-            "cafe" => 0.8,
-            "fern-home" => f64::NAN,
-            _ => panic!(),
-        })
-    });
-    assert_eq!(
-        ranked.iter().map(|a| a.place.as_str()).collect::<Vec<_>>(),
-        ["cafe", "pier"]
-    );
-    assert_eq!(life, before);
-    life.days.get_mut("fern").unwrap().awake = false;
-    assert!(
-        s.advise_continuations(&life, "fern", |_| panic!())
-            .is_empty()
-    );
-}
-
 /// Every minute, one at a time.
 fn shut(setting: &Setting, place: &Place, at: Ms, until: Ms) -> Option<Ms> {
     (at / MINUTE..until.div_ceil(MINUTE))

@@ -20,7 +20,7 @@ use super::{
     claim::{
         Claim, Kind, Moment, Quote, Ref, RevisionState, Span, Standing, Verdict, Visibility, Why,
     },
-    engine::{NAME, kind},
+    engine::{NAME, kind, record},
     ports::{Kept, View},
 };
 use psys_outlets::{
@@ -105,13 +105,6 @@ pub enum Error {
 impl From<Unsure> for Error {
     fn from(value: Unsure) -> Self {
         Self::Uncertain(value)
-    }
-}
-
-fn record(seq: u64) -> SourceRef {
-    SourceRef {
-        id: format!("record:{seq}"),
-        revision: 1,
     }
 }
 

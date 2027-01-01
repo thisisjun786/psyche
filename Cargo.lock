@@ -2223,6 +2223,7 @@ name = "psys-behavior"
 version = "0.0.1-alpha.1"
 dependencies = [
  "base16ct",
+ "proptest",
  "psys-outlets",
  "psys-types",
  "serde",
@@ -2234,6 +2235,7 @@ dependencies = [
 name = "psys-cognition"
 version = "0.0.1-alpha.1"
 dependencies = [
+ "proptest",
  "psys-outlets",
  "psys-types",
  "serde",
@@ -2582,6 +2584,7 @@ name = "psys-world"
 version = "0.0.1-alpha.1"
 dependencies = [
  "jsonschema",
+ "proptest",
  "psys-outlets",
  "serde",
  "serde_json",

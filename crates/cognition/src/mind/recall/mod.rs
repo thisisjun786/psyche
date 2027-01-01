@@ -44,7 +44,7 @@ pub use origins::{Roots, roots};
 pub use rank::{Path, Ranked, Ranking, Status};
 
 use super::{
-    claim::{Moment, Quote, Ref},
+    claim::{Moment, Quote, Ref, number, record},
     ports::{Item, Judge, Said, Scope, View},
 };
 use evidence::Evidence;
@@ -59,15 +59,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn record(seq: u64) -> Ref {
-    Ref {
-        id: format!("record:{seq}"),
-        revision: 1,
-    }
-}
-
 pub(super) fn sequence(r: &Ref) -> Option<u64> {
-    let seq = r.id.strip_prefix("record:")?.parse().ok()?;
+    let seq = number(&r.id)?;
     (record(seq) == *r).then_some(seq)
 }
 

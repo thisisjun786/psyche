@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use super::{Context, is_guess_by, record};
+use super::{Context, is_guess_by, number, record};
 use crate::mind::{
     claim::{Claim, Kind, Moment, Replaces, Span, Why},
     ports::Item,
@@ -49,11 +49,7 @@ fn subjects(c: &Claim) -> impl Iterator<Item = &str> {
 impl Context<'_> {
     fn related(&self, old: &Claim, fresh: &Claim) -> bool {
         old.derived_from.iter().any(|parent| {
-            let Some(id) = parent
-                .id
-                .strip_prefix("record:")
-                .and_then(|s| s.parse().ok())
-            else {
+            let Some(id) = number(&parent.id) else {
                 return false;
             };
             let Some(row) = self.rows.get(&id) else {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{NAME, error, record};
 use crate::mind::{
-    claim::{Claim, Kind, Moment, Ref},
+    claim::{Claim, Kind, Moment, Ref, number},
     ports::Item,
     thought::{Material, Offer},
 };
@@ -207,11 +207,7 @@ impl Ledger {
                     return Err(error("invalid withdrawal order"));
                 }
                 self.withdrawal = n;
-                if let Some(seq) = source
-                    .id
-                    .strip_prefix("record:")
-                    .and_then(|s| s.parse::<u64>().ok())
-                {
+                if let Some(seq) = number(&source.id) {
                     fallen.insert(seq);
                     if let Some(key) = self
                         .done

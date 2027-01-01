@@ -15,7 +15,7 @@ pub use history::find;
 pub use trace::{Trace, trace};
 
 use super::{
-    claim::{Claim, Kind, Moment, Ref, Replaces, Span, Standing, Verdict, Why},
+    claim::{Claim, Kind, Moment, Ref, Replaces, Span, Standing, Verdict, Why, record},
     ports::{Item, Kept},
     thought::{Material, Offer, Question, Thought},
 };
@@ -24,13 +24,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub struct Page;
-
-fn record(seq: u64) -> Ref {
-    Ref {
-        id: format!("record:{seq}"),
-        revision: 1,
-    }
-}
 
 struct Draft<'a> {
     subject: &'a str,

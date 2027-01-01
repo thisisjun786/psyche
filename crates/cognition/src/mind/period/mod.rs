@@ -14,7 +14,7 @@ pub(super) use timeline::project;
 pub use timeline::timeline;
 
 use super::{
-    claim::{Claim, Kind, Moment, Ref, Span, Standing, Verdict, Why},
+    claim::{Claim, Kind, Moment, Ref, Span, Standing, Verdict, Why, record},
     ports::{Item, Kept},
     thought::{Material, Offer, Question, Thought},
 };
@@ -36,13 +36,6 @@ enum Decision {
     Ended,
     Corrected,
     Undecided,
-}
-
-fn record(seq: u64) -> Ref {
-    Ref {
-        id: format!("record:{seq}"),
-        revision: 1,
-    }
 }
 
 fn overlaps(a: Span, b: Span) -> bool {

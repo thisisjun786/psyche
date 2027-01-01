@@ -225,26 +225,45 @@ fn an_outage_of_the_judge_never_stops_the_conversation() {
     assert!(judge.requests().len() > 3);
     // Speaking first returns with the judge, in the session that saw it fail.
     alive.store(true, Ordering::Relaxed);
-    // The judge takes one question at a time. A check-in that meets the reading
-    // of the last turn's mood is dropped, so the host offers it again.
-    let returned = (0..20).any(|_| {
-        rpc.ask(json!({"type":"check_in","text":"Hello"}));
-        let limit = Duration::from_secs(20);
-        let end = rpc.until(
-            |e| e["type"] == "check_in" || e["type"] == "check_in_dropped",
-            limit,
-        );
-        let sent = end.expect("the check-in ends")["type"] == "check_in";
-        if !sent {
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        sent
-    });
-    assert!(returned);
+    rpc.ask(json!({"type":"check_in","text":"Hello"}));
+    rpc.wait("check_in");
     rpc.close();
     let log = fs::read_to_string(log).unwrap();
     // The person learns once what is missing, and nothing blames the model.
     assert_eq!(log.matches("PSYCHE_JUDGMENT_URL").count(), 1, "{log}");
+}
+
+#[test]
+fn a_check_in_waits_for_another_judgment_that_is_on_its_way() {
+    let root = tempfile::tempdir().unwrap();
+    // The judge thinks about the mood after a turn until somebody wants to speak first.
+    let (asked, thinking) = channel();
+    let (go, wait) = channel::<()>();
+    let judge = Gateway::routed(100, move |request| {
+        let questions = serde_json::from_slice::<Value>(request).unwrap();
+        if questions["questions"].as_object().unwrap().len() > 2 {
+            asked.send(()).unwrap();
+            // Within the time that one judgment may take.
+            let _ = wait.recv_timeout(Duration::from_millis(900));
+        }
+        Some(ruling(request, true))
+    });
+    let writer = writer();
+    let mut command = judged(root.path(), &writer, &judge);
+    command.env("PSYCHE_JUDGMENT_WAIT_MS", "5000");
+    let mut rpc = Rpc::open(command, "taken");
+    rpc.say("Go on.");
+    thinking.recv_timeout(Duration::from_secs(20)).unwrap();
+    rpc.ask(json!({"type":"check_in","text":"Hello"}));
+    // Long enough to find the slot taken.
+    let dropped = rpc.until(
+        |e| e["type"] == "check_in_dropped",
+        Duration::from_millis(300),
+    );
+    assert_eq!(dropped, None);
+    go.send(()).unwrap();
+    rpc.wait("check_in");
+    rpc.close();
 }
 
 #[test]

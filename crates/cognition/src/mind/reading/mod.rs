@@ -9,7 +9,7 @@ mod tests;
 pub use history::{Change, History, history};
 
 use super::{
-    claim::{Claim, Kind, Moment, Ref},
+    claim::{Claim, Kind, Moment, number, record},
     concept::is_link,
     ports::Kept,
     thought::{Material, Offer, Question, Thought},
@@ -22,13 +22,6 @@ pub struct Reading;
 
 fn is_guess_by(claim: &Claim, holder: &str) -> bool {
     claim.kind == Kind::Reading && claim.holder == holder && !is_link(claim)
-}
-
-fn record(seq: u64) -> Ref {
-    Ref {
-        id: format!("record:{seq}"),
-        revision: 1,
-    }
 }
 
 const INSTRUCTIONS: &str = r#"Interpret the observations privately from the named observer's standpoint.

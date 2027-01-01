@@ -1,9 +1,11 @@
 //! Strict readers for host-supplied YAML. Reading grants no permissions and performs no I/O.
 mod manifest;
 mod scenario;
+mod steps;
 pub(crate) use manifest::about;
 pub use manifest::*;
 pub use scenario::*;
+pub use steps::steps;
 
 use serde_norway::Value;
 use std::collections::BTreeSet;
@@ -16,6 +18,9 @@ pub enum Error {
     Missing(&'static str),
     #[error("invalid {0}")]
     Invalid(&'static str),
+    /// A step of a method, by its ID.
+    #[error("step {0:?} {1}")]
+    Step(String, String),
 }
 type Parsed<T> = Result<T, Error>;
 use Error::Invalid;

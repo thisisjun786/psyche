@@ -19,6 +19,12 @@ const PART: usize = 1_200;
 const LEAST: usize = 24;
 /// From the start of the call. The summary usually takes longer.
 const WAIT: Duration = Duration::from_secs(5);
+/// All quotations together. In the measured conversations half of this held
+/// every turn that still mattered, and each later request carries them again.
+const ROOM: usize = 8_000;
+/// It names what a summary tends to blur. The service puts each turn behind it.
+const PROBE: &str =
+    "The turn that states a rule, a decision or unfinished work that still holds is: `";
 /// How much the meaning counts, and how much the age.
 const MEANING: f32 = 0.82;
 const RECENCY: f32 = 0.18;
@@ -59,7 +65,7 @@ impl Quotes {
             focus: crate::live::outline::focus(items),
             source: "earlier conversation".into(),
             items: turns.iter().map(|turn| turn.text.clone()).collect(),
-            probe: "Must the assistant still know these exact words to go on with the task?".into(),
+            probe: PROBE.into(),
         };
         let token = cancel.clone();
         let task = tokio::spawn(async move {
@@ -107,11 +113,16 @@ impl Scored {
             .collect();
         let last = self.0.len().saturating_sub(1).max(1) as f32;
         let mut ranked: Vec<_> = (self.0.into_iter().enumerate())
-            .map(|(age, (turn, score))| (MEANING * score + RECENCY * age as f32 / last, turn))
+            .map(|(age, (turn, score))| {
+                // A short rule takes less room than a long report of equal worth.
+                let length = (turn.text.chars().count() as f32 + 1.0).powf(0.1);
+                let worth = MEANING * score + RECENCY * age as f32 / last;
+                (worth / length, turn)
+            })
             .filter(|(_, turn)| still.get(&(turn.seq, turn.block, turn.range.start)) == Some(turn))
             .collect();
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let mut left = chars;
+        let mut left = chars.min(ROOM);
         let mut kept: Vec<_> = ranked
             .into_iter()
             .filter_map(|(_, turn)| {

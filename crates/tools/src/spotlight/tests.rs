@@ -100,13 +100,19 @@ async fn folded(
     fold(scorer, call, text, &focus(), &Cancel::default()).await
 }
 
-fn check(text: &str, gaps: &[Range<usize>]) {
+fn check(text: &str, gaps: &[Range<usize>], log: bool) {
     let whole = 0..text.len();
     assert!(valid_gaps(text, &whole, gaps));
     let mut fitted = gaps.to_vec();
     fit_gaps(text, &whole, &mut fitted);
     assert_eq!(fitted, gaps);
     let lines: Vec<_> = text.split_inclusive('\n').collect();
+    // In other output errors stay unless they would fill the room alone.
+    let ranges = crate::output::lines(text);
+    let mut errors = vec![false; ranges.len()];
+    show_errors(text, &ranges, &mut errors);
+    let all = ranges.iter().zip(errors).filter(|(_, error)| *error);
+    let log = log || all.map(|(line, _)| line.len()).sum::<usize>() <= ROOM;
     let mut from = 0;
     for (at, line) in lines.iter().enumerate() {
         let hidden = gaps
@@ -117,7 +123,7 @@ fn check(text: &str, gaps: &[Range<usize>]) {
                 .iter()
                 .any(|gap| gap.start <= from && from + line.len() <= gap.end);
         assert!(whole, "a gap cuts line {at}");
-        let kept = at < HEAD || at + TAIL >= lines.len() || is_error(line);
+        let kept = at < HEAD || at + TAIL >= lines.len() || log && is_error(line);
         assert!(!(kept && hidden), "line {at} {line:?}");
         from += line.len();
     }
@@ -155,7 +161,7 @@ async fn any_text_and_any_scores_keep_errors_both_ends_and_every_byte() {
         });
         for call in [GREP, ("shell", r#"{"command":"cargo test"}"#)] {
             let gaps = folded(Some(&scorer), call, &text).await;
-            check(&text, &gaps);
+            check(&text, &gaps, call != GREP);
             shorter += usize::from(!gaps.is_empty());
             several += usize::from(gaps.len() > 1);
         }
@@ -181,7 +187,7 @@ async fn no_score_leaves_what_this_computer_can_do_alone() {
             for call in [GREP, ("shell", r#"{"command":"cargo test"}"#)] {
                 let alone = folded(None, call, &text).await;
                 let gaps = folded(Some(&scorer), call, &text).await;
-                check(&text, &gaps);
+                check(&text, &gaps, call != GREP);
                 if text.len() <= psys_types::output::VIEW {
                     assert_eq!(gaps, alone);
                 }
@@ -224,7 +230,7 @@ async fn a_silent_scorer_costs_five_seconds_and_a_huge_text_none() {
 
     let scorer = Scorer::new(|count| Some(vec![0.5; count]));
     let huge = "port 80 is open\n".repeat(MOST / 16 + 1);
-    check(&huge, &folded(Some(&scorer), GREP, &huge).await);
+    check(&huge, &folded(Some(&scorer), GREP, &huge).await, true);
     assert_eq!(scorer.count(), 0);
 }
 
@@ -283,7 +289,7 @@ async fn warnings_of_a_build_that_went_well_stay() {
 }
 
 #[tokio::test]
-async fn a_failed_run_stays_whole_even_if_the_shell_ended_well() {
+async fn a_failed_run_keeps_all_but_its_successes_and_asks_nobody() {
     let filler = "   Compiling a crate\n".repeat(300);
     let call = ("shell", r#"{"command":"npx jest 2>&1; echo $?"}"#);
     let scorer = Scorer::new(|count| Some(vec![0.5; count]));
@@ -298,6 +304,14 @@ async fn a_failed_run_stays_whole_even_if_the_shell_ended_well() {
         let log = format!("{filler}{failure}{filler}");
         assert!(folded(None, call, &log).await.is_empty(), "{failure}");
         assert!(folded(Some(&scorer), call, &log).await.is_empty());
+        let passed = "test one::more ... ok\n".repeat(200);
+        let log = format!("{passed}{log}{passed}");
+        for scorer in [None, Some(&scorer as &dyn Relevance)] {
+            let gaps = folded(scorer, call, &log).await;
+            let short = output::without(&log, &gaps, |_| String::new());
+            assert!(short.contains(&format!("{filler}{failure}{filler}")));
+            assert!(short.len() + 8000 < log.len(), "{failure}");
+        }
     }
     assert_eq!(scorer.count(), 0);
     for fine in [
@@ -349,4 +363,88 @@ async fn paths_only_change_their_order() {
     }
     assert_eq!(fine.count(), 1);
     assert!(ask(&Scorer::new(|_| None), &text, &focus()).await.is_none());
+}
+
+#[tokio::test]
+async fn json_without_line_ends_keeps_the_record_that_matters() {
+    let record = |n: usize| {
+        let title = if n == 777 {
+            "needle 바늘"
+        } else {
+            "ordinary 기록"
+        };
+        format!(
+            r#"{{"number":{n},"title":"{title}","body":"{}"}},"#,
+            "words ".repeat(20)
+        )
+    };
+    let text: String = (0..1200).map(record).collect();
+    let scorer = Scorer::new(|count| Some(vec![0.1; count]));
+    let call = ("tracker__list", "{}");
+    folded(Some(&scorer), call, &text).await;
+    let items = scorer.asked.lock().unwrap()[0].items.clone();
+    assert!(items.iter().all(|item| item.len() <= 2 * PIECE + 4));
+    let at = items
+        .iter()
+        .position(|item| item.contains("needle"))
+        .unwrap();
+    let scorer = Scorer::new(move |count| {
+        Some(
+            (0..count)
+                .map(|n| if n == at { 1.0 } else { 0.1 })
+                .collect(),
+        )
+    });
+    let gaps = folded(Some(&scorer), call, &text).await;
+    let short = output::without(&text, &gaps, |_| "…".into());
+    assert!(
+        short.contains("needle 바늘") && short.len() < 2 * ROOM,
+        "{}",
+        short.len()
+    );
+    assert!(valid_gaps(&text, &(0..text.len()), &gaps));
+}
+
+#[tokio::test]
+async fn a_word_that_stands_on_every_line_is_no_error_to_keep() {
+    let line = |n: usize| format!("src/{n}.rs:{n}: return Err(Error::Failed)\n");
+    let text: String = (0..900).map(line).collect();
+    let scorer = Scorer::new(|count| Some((0..count).map(|n| (n == 500) as u8 as f32).collect()));
+    let gaps = folded(Some(&scorer), GREP, &text).await;
+    let short = output::without(&text, &gaps, |_| "…".into());
+    assert!(short.contains("src/500.rs") && short.len() < 2 * ROOM);
+}
+
+#[tokio::test]
+async fn a_long_line_at_an_end_does_not_push_out_the_short_ones() {
+    let long = "words, ".repeat(3000) + "\n";
+    let text = format!("first\n{long}third\nbody\nbody\nfourth last\n{long}second last\nlast\n");
+    let scorer = Scorer::new(|count| Some((0..count).map(|n| (n == 50) as u8 as f32).collect()));
+    let gaps = folded(Some(&scorer), GREP, &text).await;
+    let short = output::without(&text, &gaps, |_| "…".into());
+    for line in ["first", "third", "fourth last", "second last", "last"] {
+        assert!(short.lines().any(|shown| shown == line), "{line}");
+    }
+    assert!(short.len() < 2 * ROOM);
+}
+
+#[tokio::test]
+async fn a_long_warning_of_a_log_stays_whole_with_its_explanation() {
+    let warning = format!(
+        "warning: {}the target is crates/late\n",
+        "words, ".repeat(2000)
+    );
+    let notes: String = (0..6)
+        .map(|n| format!("  note {n} explains it\n"))
+        .collect();
+    let body: String = (0..900).map(|n| format!("step {n} went on\n")).collect();
+    let text = format!("{body}{warning}{notes}\n{body}");
+    let call = ("shell", r#"{"command":"cargo build"}"#);
+    let scorer = Scorer::new(|count| Some(vec![0.1; count]));
+    let gaps = folded(Some(&scorer), call, &text).await;
+    let short = output::without(&text, &gaps, |_| "…".into());
+    assert!(
+        !gaps.is_empty() && short.contains(&(warning + &notes)),
+        "{short}"
+    );
 }

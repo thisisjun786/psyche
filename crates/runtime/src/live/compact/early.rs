@@ -45,6 +45,17 @@ enum State {
     Ending(JoinHandle<Report>),
 }
 
+/// Whether something after `through` changed what a summary made there may say.
+fn overtaken(items: &[Item], through: u64) -> bool {
+    let mut since = items.iter().rev().take_while(|i| i.seq > through);
+    since.any(|i| {
+        matches!(
+            i.event,
+            Entry::Withdrawn { .. } | Entry::Shortened(_) | Entry::ModelChanged { .. }
+        )
+    })
+}
+
 impl Early {
     /// The end of the call. Pending forever once it has been taken.
     pub(in crate::live) async fn finished(&mut self) -> Option<Report> {
@@ -218,20 +229,10 @@ impl Driver {
             State::Ready(_) => true,
         };
         let items = self.session.items()?;
-        let changed = items
-            .iter()
-            .rev()
-            .take_while(|i| i.seq > early.reduction.through)
-            .any(|i| {
-                matches!(
-                    i.event,
-                    Entry::Withdrawn { .. } | Entry::Shortened(_) | Entry::ModelChanged { .. }
-                )
-            });
         let Some(window) = self
             .app
             .window(self.session.key(), &request.model)
-            .filter(|_| !changed)
+            .filter(|_| !overtaken(items, early.reduction.through))
         else {
             self.discard_early();
             return Ok(Step::None);
@@ -293,3 +294,6 @@ impl Driver {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod properties;

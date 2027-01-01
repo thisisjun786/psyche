@@ -137,9 +137,10 @@ impl Copy {
             .args(["rev-parse", "--show-toplevel"])
             .stderr(Stdio::null())
             .output()?;
+        let mut known = Vec::new();
         let inside = if top.status.success() {
             let top = PathBuf::from(trimmed(top.stdout)?);
-            clone(&top, &tree)?;
+            known = clone(&top, &tree)?;
             project.strip_prefix(&top).map_err(io::Error::other)?
         } else {
             let mut copy = Command::new("cp");
@@ -153,6 +154,7 @@ impl Copy {
             before: String::new(),
             tree,
         };
+        copy.track(&known)?;
         copy.before = copy.files()?;
         Ok(copy)
     }
@@ -163,8 +165,22 @@ impl Copy {
         git
     }
 
-    /// Everything that is not ignored, by a name that stays. The index of the copy
-    /// itself is left as the agent sees it.
+    /// Follow these files, also where a rule says to ignore them.
+    fn track(&self, files: &[u8]) -> io::Result<()> {
+        let mut add = self.git();
+        add.args(["update-index", "--add", "--remove", "-z", "--stdin"]);
+        let mut add = logged(&mut add)?.stdin(Stdio::piped()).spawn()?;
+        let told = add.stdin.take().ok_or_else(|| wrong("no input"))?;
+        let told = { told }.write_all(files);
+        let done = add.wait()?;
+        if !done.success() {
+            return Err(wrong(format!("git ended with {done}")));
+        }
+        told
+    }
+
+    /// Everything that is tracked or not ignored, by a name that stays. The index
+    /// of the copy itself is left as the agent sees it.
     fn files(&self) -> io::Result<String> {
         output(self.git().args(["add", "-A"]))?;
         trimmed(output(self.git().arg("write-tree"))?)
@@ -183,8 +199,9 @@ impl Copy {
 }
 
 /// The history comes by reference, so that a large one costs nothing. The copy
-/// knows no remote, and a push of the agent cannot reach the project.
-fn clone(top: &Path, tree: &Path) -> io::Result<()> {
+/// knows no remote, and a push of the agent cannot reach the project. Returns the
+/// names of the files in it, each with a zero byte after it.
+fn clone(top: &Path, tree: &Path) -> io::Result<Vec<u8>> {
     let mut clone = Command::new("git");
     for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
         clone.env_remove(name);
@@ -194,11 +211,13 @@ fn clone(top: &Path, tree: &Path) -> io::Result<()> {
     output(git(tree).args(["remote", "remove", "origin"]))?;
     let list = ["ls-files", "-z", "--cached", "--others", "--deduplicate"];
     let files = output(git(top).args(list).arg("--exclude-standard"))?;
+    let mut copied = Vec::new();
     for file in files
         .split(|byte| *byte == 0)
         .filter(|file| !file.is_empty())
     {
         use std::os::unix::ffi::OsStrExt;
+        let name = file;
         let file = Path::new(std::ffi::OsStr::from_bytes(file));
         let (from, to) = (top.join(file), tree.join(file));
         // A deleted file stays deleted, and a repository inside stays out.
@@ -216,6 +235,8 @@ fn clone(top: &Path, tree: &Path) -> io::Result<()> {
         } else {
             fs::copy(&from, &to)?;
         }
+        copied.extend_from_slice(name);
+        copied.push(0);
     }
     let mut head = git(tree);
     head.args(["rev-parse", "-q", "--verify", "HEAD"]);
@@ -223,7 +244,7 @@ fn clone(top: &Path, tree: &Path) -> io::Result<()> {
     if head.stdout(Stdio::null()).status()?.success() {
         output(git(tree).args(["reset", "-q"]))?;
     }
-    Ok(())
+    Ok(copied)
 }
 
 /// A T3 Code with data of its own. It uses the sign-ins of the user.

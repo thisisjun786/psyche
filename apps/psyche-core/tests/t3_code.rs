@@ -33,6 +33,7 @@ serve*)
   Change*) echo flood > a.txt; git add a.txt; git -c user.name=t -c user.email=t@t commit -qm x
     rm gone.txt; printf '\0\1\2' > bin; echo 2 >> new.txt; git push -q origin HEAD 2>/dev/null
     echo "$done" | sed 's/OUT/null/' ;;
+  Kept*) echo new > kept.txt; echo "$done" | sed 's/OUT/null/' ;;
   Large*) seq 200000 > large.txt; echo "$done" | sed 's/OUT/null/' ;;
   Idle*) echo "$done" | sed 's/OUT/null/' ;;
   Ask*) exit 2 ;;
@@ -145,6 +146,24 @@ fn a_change_of_t3_code_comes_back_as_a_patch_of_the_folder_as_it_is() {
     // The name belongs to the task, so that nothing runs twice by mistake.
     let twice = site.ask("patch", "change", "Change it");
     assert!(said(&twice).contains("recover"), "{}", said(&twice));
+}
+
+#[test]
+fn a_tracked_file_that_a_rule_ignores_is_in_the_patch() {
+    let site = Site::new();
+    let project = site.at("project");
+    fs::write(project.join("kept.txt"), "old\n").unwrap();
+    fs::write(project.join(".gitignore"), "key\nkept.txt\n").unwrap();
+    git(&project, &["add", "-f", "kept.txt"]);
+    // Only staged, and then also committed.
+    for id in ["staged", "committed"] {
+        let kept = site.ask("patch", id, "Kept");
+        assert!(kept.status.success(), "{}", said(&kept));
+        let patch = String::from_utf8(kept.stdout).unwrap();
+        assert!(patch.contains("-old\n+new\n"), "{patch}");
+        assert!(!patch.contains("secret"), "{patch}");
+        git(&project, &["commit", "-qm", "kept", "--allow-empty"]);
+    }
 }
 
 #[test]

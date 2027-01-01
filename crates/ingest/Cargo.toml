@@ -13,6 +13,7 @@ categories = ["asynchronous", "email"]
 publish = true
 
 [dependencies]
+mail-parser = { version = "1", features = ["full_encoding"] }
 psys-connector-runner.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -20,4 +21,4 @@ tempfile = "3"
 thiserror = "2"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

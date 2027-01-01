@@ -863,6 +863,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ac312ad587ffc81c0295a636520aff8b16a5f925c2a9f6a6b2f40453c25b1bc"
 
 [[package]]
+name = "encodify"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f92334f4c594236f80f4f6a59d60d5c800fcac843a74c773602d862fa35d5390"
+dependencies = [
+ "memchr",
+ "simdutf8",
+]
+
+[[package]]
+name = "encoding_rs"
+version = "0.8.44"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "89253175e704ab869b04f9db224d38630e0211a53841a79181deae0889e169f5"
+dependencies = [
+ "cfg-if",
+ "core_detect",
+ "multiversion_no_op",
+ "rustversion",
+ "scopeguard",
+ "simdutf8",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1148,6 +1172,17 @@ dependencies = [
  "allocator-api2",
  "equivalent",
  "foldhash",
+]
+
+[[package]]
+name = "hashify"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f1966622962302c79db357eb51f3ef711f31f484722dabda3fb1874d5edd82eb"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1719,6 +1754,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 
 [[package]]
+name = "mail-parser"
+version = "1.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4829854403a7f51f98df2a6d82eb772f808bb5e47b00bf3d553b2bbe85d76475"
+dependencies = [
+ "encodify",
+ "encoding_rs",
+ "hashify",
+ "memchr",
+ "simdutf8",
+]
+
+[[package]]
 name = "matchit"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1811,6 +1859,12 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "multiversion_no_op"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "ndarray"
@@ -2229,11 +2283,16 @@ dependencies = [
  "base64 0.23.1",
  "crossterm",
  "deadpool-postgres",
+ "futures-util",
  "jiff",
  "psys-backend",
  "psys-behavior",
+ "psys-capture",
+ "psys-capture-pg",
+ "psys-channel-mail",
  "psys-channel-telegram",
  "psys-cognition",
+ "psys-connector-runner",
  "psys-contract",
  "psys-corpus",
  "psys-corpus-pg",
@@ -2241,6 +2300,8 @@ dependencies = [
  "psys-fleet",
  "psys-git-sync",
  "psys-harness",
+ "psys-ingest",
+ "psys-ingest-pg",
  "psys-kit",
  "psys-ledger-pg",
  "psys-method",
@@ -2256,6 +2317,8 @@ dependencies = [
  "psys-session-journal",
  "psys-session-journal-pg",
  "psys-storage",
+ "psys-surface",
+ "psys-surface-browser",
  "psys-tools",
  "psys-types",
  "psys-world",
@@ -2312,8 +2375,12 @@ name = "psys-capture"
 version = "0.0.1-alpha.1"
 dependencies = [
  "proptest",
+ "psys-connector-runner",
  "psys-outlets",
  "psys-types",
+ "serde",
+ "serde_json",
+ "tempfile",
  "thiserror",
  "url",
 ]
@@ -2326,6 +2393,7 @@ dependencies = [
  "deadpool-postgres",
  "futures-util",
  "psys-capture",
+ "psys-connector-runner",
  "psys-outlets",
  "psys-storage",
  "psys-types",
@@ -2521,6 +2589,7 @@ dependencies = [
 name = "psys-ingest"
 version = "0.0.1-alpha.1"
 dependencies = [
+ "mail-parser",
  "psys-connector-runner",
  "serde",
  "serde_json",
@@ -3528,6 +3597,12 @@ name = "simd-adler32"
 version = "0.3.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
+
+[[package]]
+name = "simdutf8"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "siphasher"

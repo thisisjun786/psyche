@@ -5,7 +5,9 @@
 use psys_outlets::BoxFuture;
 use psys_types::{At, FileRef, Json};
 
+mod recorder;
 mod span;
+pub use recorder::{Recorder, Round};
 pub use span::{Span, covered, missed};
 
 /// What a device noticed.
@@ -80,6 +82,17 @@ pub struct Batch {
     /// Longer spans with the same start replace shorter ones, so a device can
     /// report again while it goes on.
     pub coverage: Vec<Coverage>,
+    /// How far the recorder has read now.
+    pub cursor: Option<Moved>,
+}
+
+/// The place up to which the recorder of a device has read, in its own words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Moved {
+    pub device: String,
+    /// The one it read from.
+    pub from: Option<String>,
+    pub to: Option<String>,
 }
 
 /// Which originals to read. Every part that is set has to match.
@@ -96,6 +109,13 @@ pub struct Query {
     pub span: Option<Span>,
     /// Go on after this one, the last original of the page before.
     pub after: Option<(At, String)>,
+}
+
+/// An original and its place in the order of arrival.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Arrival {
+    pub number: u64,
+    pub original: Original,
 }
 
 /// Which originals to delete.
@@ -115,6 +135,11 @@ pub enum Error {
     /// nothing of the batch.
     #[error("another original already has the ID {0}")]
     Changed(String),
+    /// Another round for this device was faster. Nothing of this one was kept.
+    #[error("another round moved this device on")]
+    Moved,
+    #[error(transparent)]
+    Recorder(#[from] psys_connector_runner::Error),
     /// The store did not answer. Sending the same batch again is safe.
     #[error("the capture store did not answer: {0}")]
     Unsure(String),
@@ -125,6 +150,8 @@ pub enum Error {
 pub trait Store: Send + Sync {
     /// Keep all of a batch or nothing. Returns how many originals are new.
     fn put<'a>(&'a self, batch: &'a Batch) -> BoxFuture<'a, Result<u64, Error>>;
+    /// How far the recorder of this device has read.
+    fn cursor<'a>(&'a self, device: &'a str) -> BoxFuture<'a, Result<Option<String>, Error>>;
     fn get<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<Original>, Error>>;
     /// At most `limit` originals, the latest start first.
     fn find<'a>(
@@ -132,6 +159,8 @@ pub trait Store: Send + Sync {
         query: &'a Query,
         limit: u32,
     ) -> BoxFuture<'a, Result<Vec<Original>, Error>>;
+    /// The originals that arrived after this number, oldest first. Empty at the end.
+    fn arrived(&self, after: u64, limit: u32) -> BoxFuture<'_, Result<Vec<Arrival>, Error>>;
     /// The parts of the span in which the device was capturing. [`missed`] turns
     /// them into the parts in which it was not.
     fn covered<'a>(&'a self, asked: &'a Coverage) -> BoxFuture<'a, Result<Vec<Span>, Error>>;
@@ -237,7 +266,12 @@ impl Batch {
     /// The first part that no store could keep.
     pub fn check(&self) -> Result<(), Error> {
         self.originals.iter().try_for_each(Original::check)?;
-        self.coverage.iter().try_for_each(Coverage::check)
+        self.coverage.iter().try_for_each(Coverage::check)?;
+        let Some(cursor) = &self.cursor else {
+            return Ok(());
+        };
+        name(&cursor.device)?;
+        cursor.to.as_deref().map_or(Ok(()), words)
     }
 }
 

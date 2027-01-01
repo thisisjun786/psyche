@@ -149,6 +149,21 @@ When a version replaces a sentence, the old one keeps the time it held, so a que
 finds it. Withdrawing the original removes all of its claims. Wrap the host's `Past` in
 `WithOriginals` so that evidence can be read back.
 
+### What arrives in the stores of originals
+
+`mind::external::arrivals::Arrivals` learns from a `Shelf`, a store of originals that can only be
+read: messages that were read in, or what was on a screen or heard. As with documents, a model
+points at sentences and code finds them in the text.
+
+- Several short originals go into one request. After a request a few words wait 15 minutes, so that
+  more can come along. Each shelf has at most 100 requests within 24 hours.
+- Each memory has the `OriginalRef` that it came from in `made_from`. A newer version of a message,
+  or its deletion at the source, ends what it no longer says and costs no request if nothing is new.
+- Deleting an original ends no memory. Withdrawing one does, and it is not read again.
+
+`mind::external::trace` goes the other way: from a memory back to the originals in `session`,
+`ingest` and `capture` that it was made from.
+
 ### Long documents in versions
 
 `mind::external::documents::Documents` learns from documents that somebody keeps in versions, such as research

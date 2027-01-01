@@ -36,8 +36,9 @@ while collect(&mail, &store, now_ms).await?.more {}
   its row is written. Deleting a message leaves the file there.
 - **A zero character** in text becomes U+FFFD, because PostgreSQL holds none.
 - **One person at a time.** A store is opened for one holder. The owner of the database
-  can use `PgIngest::grant` to let a login read for one person, and row security then
-  keeps it from everyone else.
+  can use `PgIngest::grant` to let a login read for a person, and row security then
+  keeps it from everyone it was not granted. A second grant adds a person, so give each
+  one a login of their own to keep them apart.
 - **Backup.** The tables and their files are in every backup of the installation once
   there is an account. A restore brings them back with the ledger. Grant logins again
   afterwards. A message that was deleted after the backup returns with it.

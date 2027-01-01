@@ -81,8 +81,9 @@ impl PgIngest {
         tx.commit().await.map_err(failed)
     }
 
-    /// As the owner, let the login `role` use the originals of `holder` and of
-    /// nobody else. Repeat this on a restored database.
+    /// As the owner, let the login `role` use the originals of `holder`, beside those
+    /// of anyone it was granted before, and of nobody else. Give each person a login
+    /// of their own to keep them apart. Repeat this on a restored database.
     ///
     /// # Errors
     /// Refuses a role that row security does not hold, such as a superuser.

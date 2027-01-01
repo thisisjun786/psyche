@@ -212,7 +212,8 @@ pub async fn ingest_ready(db: &tokio_postgres::Client) -> Result<bool, Error> {
         .ok_or(Error::Ingest)
 }
 
-/// Let an existing login use the read messages of `holder`, and of nobody else.
+/// Let an existing login use the read messages of `holder`, beside those of anyone
+/// it was granted before, and of nobody else.
 /// Repeat it on a restored database, since a backup grants no access.
 ///
 /// # Errors

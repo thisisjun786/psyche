@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use super::tick;
+use super::{closed_at, tick, trim_at_closing};
 use crate::life::{ledger::*, support::*};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -944,4 +944,77 @@ fn continuation_advice_ranks_only_feasible_pending_attempts_without_changing_the
         s.advise_continuations(&life, "fern", |_| panic!())
             .is_empty()
     );
+}
+
+/// Every minute, one at a time.
+fn shut(setting: &Setting, place: &Place, at: Ms, until: Ms) -> Option<Ms> {
+    (at / MINUTE..until.div_ceil(MINUTE))
+        .map(|minute| minute * MINUTE)
+        .find(|&at| {
+            let minute = setting.minute(at);
+            let open = |&(from, to): &(u32, u32)| {
+                let mut hours = (0..1440).map(|n| (from + n) % 1440);
+                hours
+                    .by_ref()
+                    .take_while(|&m| m != to % 1440)
+                    .any(|m| m == minute)
+            };
+            !place.open.is_empty() && !place.open.iter().any(open)
+        })
+}
+
+#[test]
+fn closing_time_cuts_only_what_a_delay_added() {
+    let mut cut = 0;
+    for case in 0..6000 {
+        let mut dice = crate::support::Dice::new(case);
+        let mut s = setting();
+        s.utc_offset_min = dice.below(1561) as i32 - 720;
+        let hours = (0..dice.below(3)).map(|_| {
+            let from = dice.below(1440) as u32;
+            (from, (from + 240 + dice.below(1199) as u32) % 1440)
+        });
+        s.places[0].open = hours.collect();
+        let place = s.places[0].clone();
+        let start = s.begin + dice.below(3 * 1440) * MINUTE + dice.below(2) * dice.below(MINUTE);
+        let end = start + 1 + dice.below(240 * MINUTE);
+        let delay = dice.below(120 * MINUTE);
+        let asked = start..end;
+        let mut visit = Attempt {
+            at: start + delay,
+            until: end + delay,
+            place: place.id.clone(),
+            what: "Read.".into(),
+            with: vec![],
+            plan: None,
+        };
+        let before = visit.clone();
+        let closes = shut(&s, &place, before.at, before.until);
+        assert_eq!(
+            closed_at(&s, &place, before.at, before.until),
+            closes,
+            "case {case}"
+        );
+        trim_at_closing(&s, &mut visit, Some(asked.clone()));
+        let late = closes.filter(|&end| end > before.at);
+        let fits = shut(&s, &place, asked.start, asked.end).is_none();
+        // A visit that never fitted the hours keeps its own end and is refused for it.
+        let until = late.filter(|_| fits).unwrap_or(before.until);
+        assert_eq!(
+            visit,
+            Attempt {
+                until,
+                ..before.clone()
+            },
+            "case {case}"
+        );
+        if visit != before {
+            assert!(
+                shut(&s, &place, visit.at, visit.until).is_none(),
+                "case {case}"
+            );
+            cut += 1;
+        }
+    }
+    assert!(cut > 100, "{cut}");
 }

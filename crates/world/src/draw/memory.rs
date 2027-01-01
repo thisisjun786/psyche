@@ -157,3 +157,6 @@ pub(crate) fn copied(body: &Value, notes: &[&str], shared: &[&str]) -> bool {
     }
     !patterns.is_empty() && visit(body, &patterns)
 }
+
+#[cfg(test)]
+mod tests;

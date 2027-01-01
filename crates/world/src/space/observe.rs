@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Notices change. There is no way from here to a model: every step is ready as it is.
-use super::{Protocol, Space, Stream, Withdrawal};
+use super::{Protocol, Space, Withdrawal};
+use crate::stream::{Fold, Stream};
 use psys_outlets::{
     At, BoxFuture, Json, Owner,
-    commit::{Commit, Proposal, Step, StepKey},
+    commit::{Commit, Proposal, Record, Step, StepKey},
     outlets::SourceRef,
     run::{Asked, Private, Todo, Worker, WorkerError},
 };
@@ -29,11 +30,31 @@ pub trait Surroundings: Send + Sync {
     }
 }
 
+/// What an observer still has of what it noticed.
+#[derive(Clone)]
+struct Noticed {
+    space: Space,
+    /// Whether any record stands.
+    made: bool,
+    /// The last state that still stands.
+    last: Option<String>,
+}
+
+impl Fold for Noticed {
+    fn add(&mut self, record: Record) -> Result<(), WorkerError> {
+        let body = super::body(&self.space, &record)?;
+        self.made = true;
+        self.last = body["sight"].as_str().map(str::to_owned);
+        Ok(())
+    }
+}
+
 pub struct Observer {
     space: Space,
     name: String,
     owner: Owner,
     seat: Arc<dyn Commit>,
+    stream: Stream<Noticed>,
     around: Arc<dyn Surroundings>,
 }
 
@@ -49,8 +70,14 @@ impl Observer {
         if space.protocol() != Protocol::Observe {
             return Err(WorkerError("this space does not observe".into()));
         }
+        let nothing = Noticed {
+            space: space.clone(),
+            made: false,
+            last: None,
+        };
         Ok(Self {
             name: space.engine(),
+            stream: Stream::new(space.engine(), owner.clone(), nothing),
             space,
             owner,
             seat,
@@ -66,17 +93,16 @@ impl Observer {
         if !fallen.map_err(|e| WorkerError(e.0))?.is_empty() {
             return Ok(None);
         }
-        let stream = Stream::read(self.seat.as_ref(), &self.name, &self.owner).await?;
-        let mut last = None;
-        for record in &stream.records {
-            let body: Value = serde_json::from_str(&record.proposal.body.0)
-                .map_err(|e| WorkerError(e.to_string()))?;
-            super::room::same_reality(&self.space, &body)?;
-            last = body["sight"].as_str().map(str::to_owned);
-        }
-        if last.as_ref() == Some(&sight.id) {
+        let seen = self.stream.read(self.seat.as_ref()).await?;
+        if seen.state.last.as_ref() == Some(&sight.id) {
             return Ok(None);
         }
+        // Counted in this space alone, so that no other space shows in what it writes. Records
+        // from before are named after a number of the whole seat, which can be the same.
+        let key = (seen.finished.len()..)
+            .map(|n| format!("change/{n}"))
+            .find(|key| !seen.finished.contains(key))
+            .ok_or_else(|| WorkerError("no step left".into()))?;
         let of = |more: Value| {
             let mut body = json!({"v":1,"space":self.space.id(),"reality":self.space.reality()});
             if let (Some(body), Value::Object(more)) = (body.as_object_mut(), more) {
@@ -86,7 +112,7 @@ impl Observer {
         };
         let mut proposals = vec![];
         // Settles the reality of the space, whatever is withdrawn later.
-        if stream.records.is_empty() {
+        if !seen.state.made {
             proposals.push(Proposal {
                 kind: "space_made".into(),
                 at: now,
@@ -105,9 +131,9 @@ impl Observer {
         let step = Step {
             engine: self.name.clone(),
             owner: self.owner.clone(),
-            key: StepKey(format!("change/{}", stream.seen)),
+            key: StepKey(key),
             basis: sight.sources.clone(),
-            seen: Some(stream.seen),
+            seen: Some(seen.last),
         };
         proposals.push(Proposal {
             kind: "space_change".into(),

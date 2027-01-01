@@ -4,7 +4,7 @@
 use super::{Attempt, Lost, Route, fetch, refused_unbilled};
 use crate::{
     judgment::same_model,
-    stencil::{Rest, headers, meaning},
+    stencil::{Notice, Rest, headers, meaning},
 };
 use psys_outlets::{
     BoxFuture, Cancel, Relevance, RelevanceRequest,
@@ -46,6 +46,13 @@ impl Spotlight {
     #[must_use]
     pub fn metered(mut self, budget: Arc<dyn Allowance>, task: Task) -> Self {
         self.route = self.route.metered(budget, task);
+        self
+    }
+
+    /// Tell this session's host once if the service refuses.
+    #[must_use]
+    pub fn noticing(mut self, notice: Notice) -> Self {
+        self.rest = self.rest.noticing(notice);
         self
     }
 

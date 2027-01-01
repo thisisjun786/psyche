@@ -125,6 +125,7 @@ fn result(id: &str) -> Entry {
         view: 0..6,
         from: vec![],
         gaps: Vec::new(),
+        repeats: Vec::new(),
         files: Vec::new(),
     }
 }
@@ -469,6 +470,7 @@ fn ready_preserves_prior_messages_across_random_arrivals_and_interruptions() {
                                     view: 0..4,
                                     from: vec![],
                                     gaps: Vec::new(),
+                                    repeats: Vec::new(),
                                     files: Vec::new(),
                                 },
                             );
@@ -759,6 +761,7 @@ fn deferred_child_and_permission_append_messages_on_both_wires() {
             view: 7..13,
             from: vec![],
             gaps: Vec::new(),
+            repeats: Vec::new(),
             files: Vec::new(),
         },
     );
@@ -805,6 +808,7 @@ fn unknown_tool_outcomes_are_required_at_the_cut_in_journal_order() {
             view: 0..9,
             from: vec![],
             gaps: Vec::new(),
+            repeats: Vec::new(),
             files: Vec::new(),
         },
     );
@@ -817,6 +821,7 @@ fn unknown_tool_outcomes_are_required_at_the_cut_in_journal_order() {
             view: 0..4,
             from: vec![],
             gaps: Vec::new(),
+            repeats: Vec::new(),
             files: Vec::new(),
         },
     );
@@ -858,6 +863,7 @@ fn a_cut_keeps_the_call_that_is_unsettled_and_not_an_earlier_one_with_its_id() {
         view: 0..text.len(),
         from: vec![],
         gaps: Vec::new(),
+        repeats: Vec::new(),
         files: Vec::new(),
     };
     for (settled, how) in [(true, How::Unknown), (false, How::Done)] {
@@ -1235,6 +1241,7 @@ fn unseen_outcomes_follow_the_answer_and_its_result_group() {
             view: 0..7,
             from: vec![],
             gaps: Vec::new(),
+            repeats: Vec::new(),
             files: Vec::new(),
         },
     );
@@ -1598,6 +1605,7 @@ fn a_large_result_recorded_in_part_names_what_was_left_out() {
             view: 0..4,
             from: vec![],
             gaps: Vec::new(),
+            repeats: Vec::new(),
             files: Vec::new(),
         },
     );
@@ -1611,6 +1619,7 @@ fn a_large_result_recorded_in_part_names_what_was_left_out() {
             view: 6..10,
             from: vec![],
             gaps: Vec::new(),
+            repeats: Vec::new(),
             files: Vec::new(),
         },
     );
@@ -1667,6 +1676,7 @@ fn gaps_replay_in_direct_and_late_results_and_leave_the_others_unchanged() {
             view: 0..10,
             from: from.clone(),
             gaps: vec![2..4, 6..9],
+            repeats: vec![],
             files: vec![],
         },
     );
@@ -1680,6 +1690,7 @@ fn gaps_replay_in_direct_and_late_results_and_leave_the_others_unchanged() {
             view: 0..6,
             from,
             gaps: vec![1..5],
+            repeats: vec![],
             files: vec![],
         },
     );

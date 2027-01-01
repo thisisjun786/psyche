@@ -284,12 +284,21 @@ impl Piece<'_> {
             let mut ranges = vec![];
             for item in &mut inputs {
                 if let Entry::ToolResult {
-                    text, view, gaps, ..
+                    text,
+                    view,
+                    gaps,
+                    repeats,
+                    ..
                 }
                 | Entry::LateTool {
-                    text, view, gaps, ..
+                    text,
+                    view,
+                    gaps,
+                    repeats,
+                    ..
                 } = &mut item.event
                 {
+                    let gaps = &psys_types::output::lasting(gaps, repeats);
                     let end = self.fold.ends.contains(&item.seq);
                     *view = psys_types::output::narrow(text, view, view, gaps, end, cap)
                         .ok_or(FoldError::Policy(Error::InvalidHistory))?;

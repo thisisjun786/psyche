@@ -1499,17 +1499,33 @@ never changes, so the provider's cache still fits.
 - A `read` that says what it is `about` covers up to 256 KiB and shows the lines
   that matter for that. It is for long documents and logs, never for a file to edit.
   See [the details](../../crates/tools/README.md#reading-a-long-document-or-log).
+- `shell`, `grep` and MCP tools also take `about`. It says what the call wants from its
+  output, and those lines stay. Without it, the scores follow your first request, your
+  latest one and the end of the model's last words.
+- A `web_fetch` with `about` keeps up to 256 KiB of the page in the journal, so
+  `look_back` reads what was left out without fetching the page again.
+- `find` with `about` describes a file instead of naming it. Then, and only then, how
+  the files begin goes to the pass. Without a pass their words decide on this computer.
+- Lines that an earlier result still shows are replaced by one line that names it,
+  on this computer alone. They come back once a summary or a withdrawal took the
+  earlier ones away, and a look at a file after an edit shows it as it is.
+- A command in the background keeps its errors when only a part of its output is shown.
 - Failed results, any other `read`, a command that prints a file, and the calls of a
   `run_code` program stay as they are. A diff or a pull request stays whole up to
   about 12,000 tokens.
 - When a summary replaces earlier turns, Spotlight picks up to 8,000
-  characters of exact quotations to stand beside it. Each names its sources. If you withdraw one
+  characters of exact quotations to stand beside it. Up to a quarter of them come from
+  failures, test results and the reports of children. Each names its sources. If you withdraw one
   of them, the quotation goes too. After a withdrawal, a session asks the pass for
   no more quotations and sends it no more output.
 
 A result waits at most five seconds for the pass. Without an answer it shows what it
 would have shown before. If it is too long for one request, both ends show. A `read` shows its
-ordinary page instead.
+ordinary page instead. If the pass refuses its key or its allowance is used up, each
+session says so once and goes on in the ordinary way.
+
+`PSYCHE_SPOTLIGHT_CONTROL=10` shows every tenth result that would be shortened whole.
+`psyche cache` then lists these as the `control` group. It is off by default.
 
 ### Ask how Psyche works
 
@@ -1914,6 +1930,10 @@ Searches through OpenGateway and lines scored by Spotlight leave one receipt for
 each send, also if it failed. `psyche cache` without `--session` lists them
 after the engines, and `--jsonl` marks them `lane_usage`. No total includes
 them, because other models at other prices did that work.
+
+It also sums up what [shorter tool output](#shorter-tool-output) spared for each
+tool, with estimated tokens before and after, and how often the model read a result
+again. `--jsonl` marks these receipts `saving`.
 
 ## Continuing after a forced end
 

@@ -88,7 +88,7 @@ fn each_use_has_its_own_switch() {
             .ok()
             .unwrap()
             .unwrap();
-        let web = pass.web(Arc::new(|_| {}));
+        let web = pass.web(Arc::new(|_| {}), Notice::new(|_| {}));
         (pass.judgment, web.relevance.is_some(), web.search.is_some())
     };
     assert_eq!(uses(&[]), (true, true, true));
@@ -193,7 +193,12 @@ mod reranking {
         let pass = read(&[(KEYS[1], VALUE), ("STENCIL_CLOUD_URL", url)]);
         let pass = pass.ok().unwrap().unwrap();
         let judge = pass
-            .judge(Arc::new(Nobody), Arc::new(Nobody), Arc::new(|_| {}))
+            .judge(
+                Arc::new(Nobody),
+                Arc::new(Nobody),
+                Arc::new(|_| {}),
+                &Notice::new(|_| {}),
+            )
             .unwrap();
         let models = RecallModels {
             judge: local,

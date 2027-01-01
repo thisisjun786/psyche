@@ -1,164 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psys_outlets::BoxFuture;
-use std::sync::Mutex;
-
-type Answer = fn(&[String]) -> Option<Vec<f32>>;
-
-/// Remembers what it was asked.
-struct Fixed(Answer, Mutex<Vec<RelevanceRequest>>);
-
-impl Relevance for Fixed {
-    fn name(&self) -> &str {
-        "fixed"
-    }
-    fn score<'a>(
-        &'a self,
-        request: &'a RelevanceRequest,
-        _: &'a Cancel,
-    ) -> BoxFuture<'a, Option<Vec<f32>>> {
-        self.1.lock().unwrap().push(request.clone());
-        Box::pin(async move { self.0(&request.items) })
-    }
-}
-
-fn find(items: &[String]) -> Option<Vec<f32>> {
-    let score = |item: &String| if item.contains("needle") { 0.9 } else { 0.1 };
-    Some(items.iter().map(score).collect())
-}
-
-/// What the model gets for this page, and what the scorer was asked.
-fn cut(answer: Answer, text: &str, offset: usize, rest: Rest) -> (String, Vec<RelevanceRequest>) {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
-        .build()
-        .unwrap();
-    let scorer = Arc::new(Fixed(answer, Mutex::default()));
-    let reader = Reader {
-        scorer: scorer.clone(),
-        runtime: runtime.handle().clone(),
-        url: "https://docs.example/guide?token=private#part".into(),
-        about: "Where is the needle?".into(),
-        offset,
-    };
-    let mut out = format!("{text}{}", note(rest));
-    reader.cut(&mut out, text.len(), &AtomicBool::new(false));
-    let asked = scorer.1.lock().unwrap().clone();
-    (out, asked)
-}
-
-fn guide() -> String {
-    let mut text = String::from("Guide\nby someone\n\n");
-    for chapter in 0..40 {
-        text += &format!("## Chapter {chapter}\n\n");
-        for line in 0..30 {
-            text += &format!("Ordinary words of chapter {chapter}, line {line}, 그리고 더.\n");
-        }
-        if chapter == 27 {
-            text += "The needle is in the third drawer.\n";
-        }
-    }
-    text + "\nThe end\n"
-}
+use crate::output::{gaps, lines, without};
 
 #[test]
-fn a_long_page_shrinks_to_what_was_asked_and_names_the_rest() {
-    let text = guide();
-    let (short, asked) = cut(find, &text, 11, Rest::default());
-    assert!(short.len() * 4 < text.len(), "{}", short.len());
-    for kept in [
-        "Guide\nby someone",
-        "## Chapter 27",
-        "third drawer",
-        "The end",
+fn what_follows_a_page_can_be_read_back() {
+    let text = "one\ntwo\n";
+    for rest in [
+        Rest::default(),
+        Rest {
+            next: Some(7),
+            cut: false,
+        },
+        Rest {
+            next: None,
+            cut: true,
+        },
     ] {
-        assert!(short.contains(kept), "{kept}");
+        let whole = text.to_owned() + &ending(rest);
+        assert_eq!(ended(&whole), (text, rest));
     }
-    // A named range is what the next call reads.
-    let marks = short.split("[… lines ").skip(1);
-    for mark in marks {
-        let (range, after) = mark.split_once(" …]\n").unwrap();
-        let (from, to) = range.split_once('-').unwrap();
-        let (from, to): (usize, usize) = (from.parse().unwrap(), to.parse().unwrap());
-        assert!(from <= to);
-        let next = text.lines().nth(to + 1 - 11);
-        assert_eq!(after.lines().next(), next);
+    // Words of a page that only look like it.
+    for text in [
+        "x [More text. Next offset: 7]\n",
+        "[More text. Next offset: x]\n",
+    ] {
+        assert_eq!(ended(text), (text, Rest::default()));
     }
-    let [request] = &asked[..] else {
-        panic!("one request")
-    };
-    assert_eq!(request.source, "https://docs.example/guide");
-    assert!(request.probe.contains("Where is the needle?"));
-    assert!(request.items.iter().all(|item| !item.is_empty()));
-}
-
-#[test]
-fn an_excerpt_of_a_part_does_not_offer_its_end_as_the_next_page() {
-    let rest = Rest {
-        next: Some(9000),
-        cut: false,
-    };
-    let (short, _) = cut(find, &guide(), 1, rest);
-    assert!(short.contains("[… lines ") && !short.contains("Next offset"));
-    assert!(short.ends_with("[Not searched: the text from line 9000 on.]\n"));
-}
-
-#[test]
-fn without_scores_the_page_is_the_ordinary_one() {
-    let text = guide().repeat(2);
-    let rest = Rest {
-        next: Some(9000),
-        cut: false,
-    };
-    let answers: [Answer; 5] = [
-        |_| None,
-        |_| Some(vec![0.5]),
-        |_| Some(vec![]),
-        |items| Some(vec![f32::NAN; items.len() + 1]),
-        |_| panic!("a broken scorer"),
-    ];
-    for answer in answers {
-        let (out, asked) = cut(answer, &text, 1, rest);
-        assert_eq!(out, page(&text, 1, rest));
-        assert_eq!(asked.len(), 1);
-    }
-    // Nobody is asked about a short page.
-    let (out, asked) = cut(find, "a needle\n", 1, rest);
-    assert_eq!(out, "a needle\n[More text. Next offset: 9000]\n");
-    assert!(asked.is_empty());
-    // One line without an end cannot be chosen from.
-    let (out, _) = cut(find, &"needle ".repeat(20_000), 1, Rest::default());
-    assert!(out.contains("[Line cut.]") && out.len() < PAGE + 200);
-}
-
-#[test]
-fn a_stopped_call_does_not_wait_for_scores() {
-    struct Never;
-    impl Relevance for Never {
-        fn name(&self) -> &str {
-            "never"
-        }
-        fn score<'a>(
-            &'a self,
-            _: &'a RelevanceRequest,
-            _: &'a Cancel,
-        ) -> BoxFuture<'a, Option<Vec<f32>>> {
-            Box::pin(std::future::pending())
-        }
-    }
-    let runtime = tokio::runtime::Builder::new_multi_thread().build().unwrap();
-    let reader = Reader {
-        scorer: Arc::new(Never),
-        runtime: runtime.handle().clone(),
-        url: "https://docs.example/".into(),
-        about: "x".into(),
-        offset: 1,
-    };
-    let (text, started) = (guide(), Instant::now());
-    let mut out = text.clone() + &note(Rest::default());
-    reader.cut(&mut out, text.len(), &AtomicBool::new(true));
-    assert_eq!(out, page(&text, 1, Rest::default()));
-    assert!(started.elapsed() < Duration::from_secs(2));
 }
 
 #[test]

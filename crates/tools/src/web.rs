@@ -136,17 +136,12 @@ fn describe(error: &Error) -> String {
 }
 
 /// Fetch one page. `offset` is the one-based line to start from. A
-/// `long` text comes with what follows it, for a host that cuts it.
-pub fn fetch(url: &str, offset: usize, long: bool) -> Result<(String, Option<Rest>), String> {
+/// `long` text is more than one page of it, for a host that cuts it.
+pub fn fetch(url: &str, offset: usize, long: bool) -> Result<String, String> {
     document(&agent(5), url, offset, long)
 }
 
-fn document(
-    agent: &Agent,
-    url: &str,
-    offset: usize,
-    long: bool,
-) -> Result<(String, Option<Rest>), String> {
+fn document(agent: &Agent, url: &str, offset: usize, long: bool) -> Result<String, String> {
     let reply = get(agent, url)?;
     let text = if reply.kind.contains("html") {
         page::text(&reply.text)
@@ -167,10 +162,11 @@ fn document(
         cut: reply.cut,
     };
     Ok(if long {
-        let (text, rest) = excerpt::piece(text, offset, excerpt::MOST, rest);
-        (text, Some(rest))
+        let most = excerpt::MOST - excerpt::ENDING;
+        let (text, rest) = excerpt::piece(text, offset, most, rest);
+        text + &excerpt::ending(rest)
     } else {
-        (excerpt::page(text, offset, rest), None)
+        excerpt::page(text, offset, rest)
     })
 }
 
@@ -320,7 +316,7 @@ mod tests {
                 true => encoding_rs::EUC_KR.encode(&text).0.into_owned(),
                 false => text.into_bytes(),
             };
-            let found = document(&agent, &serve(kind, bytes), 1, false).unwrap().0;
+            let found = document(&agent, &serve(kind, bytes), 1, false).unwrap();
             assert!(found.contains(words), "{kind}: {found}");
         }
         // An emoji is beyond both bytes of EUC-KR, and a mark decides over a header.
@@ -337,7 +333,7 @@ mod tests {
     fn a_page_of_a_development_server_is_fetched_over_plain_http() {
         let url = serve("text/html", "<p>It works.</p>");
         for url in [url.replace("127.0.0.1", "localhost"), url] {
-            let (text, _) = fetch(&url, 1, false).unwrap();
+            let text = fetch(&url, 1, false).unwrap();
             assert!(text.contains("It works."), "{text}");
         }
     }
@@ -350,7 +346,7 @@ mod tests {
         let mut offset = 1;
         let mut seen = 0;
         loop {
-            let (text, _) = document(&agent, &url, offset, false).unwrap();
+            let text = document(&agent, &url, offset, false).unwrap();
             assert!(text.len() < 48 * 1024);
             seen += text.lines().filter(|l| l.starts_with("line ")).count();
             let Some((_, next)) = text.rsplit_once("Next offset: ") else {
@@ -362,7 +358,7 @@ mod tests {
         assert!(document(&agent, &url, 6001, false).is_err());
 
         let line = serve("text/plain", "한".repeat(excerpt::PAGE));
-        let (cut, _) = document(&agent, &line, 1, false).unwrap();
+        let cut = document(&agent, &line, 1, false).unwrap();
         assert!(cut.contains("[Line cut.]"));
         let binary = document(&agent, &serve("image/png", "x"), 1, false);
         assert_eq!(binary.unwrap_err(), "the reply is not text");
@@ -373,15 +369,15 @@ mod tests {
         let agent = config().build().new_agent();
         let lines: String = (1..=30_000).map(|n| format!("line {n}\n")).collect();
         let url = serve("text/plain", lines);
-        let (long, rest) = document(&agent, &url, 3, true).unwrap();
+        let long = document(&agent, &url, 3, true).unwrap();
         assert!(long.len() <= excerpt::MOST && long.starts_with("line 3\n"));
+        let (long, rest) = excerpt::ended(&long);
         let last = long.lines().last().unwrap().strip_prefix("line ").unwrap();
         let next = last.parse::<usize>().unwrap() + 1;
-        assert_eq!(rest.unwrap().next, Some(next));
+        assert_eq!(rest.next, Some(next));
         // Cut here or there, one page is the same.
-        let (page, rest) = document(&agent, &url, 3, false).unwrap();
-        assert_eq!(rest, None);
-        assert_eq!(excerpt::page(&long, 3, Rest::default()), page);
+        let page = document(&agent, &url, 3, false).unwrap();
+        assert_eq!(excerpt::page(long, 3, Rest::default()), page);
     }
 
     #[test]

@@ -173,6 +173,7 @@ impl Talk {
                 view,
                 from,
                 gaps,
+                repeats: vec![],
                 files,
             }
         } else {
@@ -183,6 +184,7 @@ impl Talk {
                 view,
                 from,
                 gaps,
+                repeats: vec![],
                 files,
             }
         });

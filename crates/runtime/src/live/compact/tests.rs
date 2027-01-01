@@ -183,6 +183,7 @@ fn the_estimate_of_a_result_counts_the_text_that_a_request_carries() {
                 view,
                 from: vec![],
                 gaps: Vec::new(),
+                repeats: Vec::new(),
                 files: Vec::new(),
             },
         ];

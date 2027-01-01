@@ -2618,9 +2618,9 @@
         690
       ],
       "proof": {
-        "commit": "625247ab7c20339a468e25b88d82cd50af779574",
+        "commit": "5bf38f6747fa7d3efcd213e2b039c8f8f3b7aef7",
         "checked_at": "2027-01-01",
-        "evidence": "27 psys-harness tests and doctests, 29 of second-core and psyche-system, 28 of Psyche Core's file work passed. voyage.rs kills its process in step three and goes on."
+        "evidence": "20 psys-harness tests, 138 of psys-outlets, 29 of second-core and psyche-system, 28 of Psyche Core's file work passed. voyage.rs kills its process in step three and goes on."
       }
     },
     {

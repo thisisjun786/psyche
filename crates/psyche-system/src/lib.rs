@@ -16,6 +16,7 @@ pub use psys_types as types;
 pub use psys_behavior as lachesis;
 pub use psys_cognition as atropos;
 pub use psys_fleet as phoebe;
+pub use psys_harness as daedalus;
 pub use psys_method as themis;
 pub use psys_model as rhea;
 pub use psys_runtime as icarus;

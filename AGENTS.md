@@ -41,7 +41,7 @@ These three only group modules. The module is the unit that is replaced, owns re
 | Scheduler clock and approval relay, messenger channels and delivery ledger (Tethys) | `crates/backend/` |
 | Seeing and operating screens (Theia, planned) | `crates/surface/` |
 | Originals of what was on a screen or heard, and their PostgreSQL store (Theia, Mnemosyne) | `crates/capture/`, `crates/capture-pg/` (tables in `crates/storage/migrations/capture/`) |
-| Steps and evidence of a goal (Daedalus, planned), design maps | `crates/method/src/design_map/` |
+| Steps and evidence of a goal (Daedalus) | `crates/harness/` (design maps are still in `crates/method/src/design_map/`) |
 | Second core that CI runs without Psyche Core | `crates/second-core/` |
 | Umbrella package `psyche-system`: core slot and every module that has code in one dependency | `crates/psyche-system/` |
 | Runtime orchestration, compaction and child sessions (Icarus) | `crates/runtime/`, `crates/loop/`, `crates/outlets/`, `crates/types/` |
@@ -72,7 +72,7 @@ During local iteration, stay fast with crate-scoped builds instead of rebuilding
 - Type-check a single crate: `cargo check -p <crate>`
 - Run unit tests for one crate: `cargo nextest run -p <crate>` (or `cargo test -p <crate>`)
 - Cache compilations locally when installed: `RUSTC_WRAPPER=sccache`
-- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 31 workspace crates and doctests.
+- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 32 workspace crates and doctests.
 
 See [current gaps](docs/development/not-running-yet.md) for builds and checks that do not run yet.
 

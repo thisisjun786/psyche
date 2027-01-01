@@ -1,0 +1,9 @@
+{
+  "ref": "thisisjun786/psyche issue 38",
+  "kind": "Actions timings and local replay",
+  "date": "2027-01-02",
+  "finding": "Main run 53203825814 took 944s for Rust workspace, 921s for PostgreSQL seat and 602s for update with full cache hits. The Rust test build took 219s and execution took 468s. The update rehearsal spent 314s preparing two versions and 196s running the suites.",
+  "takeaway": "4 partitions covered 5,320 cases once. 3 servers split all 22 steps. Failure detection covered each shard.",
+  "limit": "Timings are from one main run before the split. The local checks verify coverage and reporting, not runner speed.",
+  "url": "https://github.com/thisisjun786/psyche/actions/runs/53203825814"
+}

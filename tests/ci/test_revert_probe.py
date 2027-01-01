@@ -113,10 +113,14 @@ def test_revert_fingerprints_follow_workflow(actions):
     jobs = YAML(typ="safe").load(workflow.read_text(encoding="utf-8-sig"))["jobs"]
     logs = {"clippy": ERROR, "nextest": NEXTEST, "test": LIBTEST, "doctest": DOCTEST}
     expected = {}
-    ctx = {"github": {"event_name": "push"}, "matrix": {"shard": 1}, "strategy": {"job-total": 1}}
-    for lane in ci.RUST_LANES:
-        expected[lane] = {}
-        for step in jobs[lane]["steps"]:
+    for key, (name, _) in ci.RUST_LANES.items():
+        lane, _, shard = key.partition(":")
+        job = jobs[lane]
+        shards = job.get("strategy", {}).get("matrix", {}).get("shard", [1])
+        ctx = {"github": {"event_name": "push"}, "matrix": {"shard": int(shard or 1)},
+               "strategy": {"job-total": len(shards)}}
+        assert gha.render(job["name"], ctx) == name
+        for step in job["steps"]:
             if not gha.condition(step.get("if"), ctx):
                 continue
             run = step.get("run", "")
@@ -132,25 +136,23 @@ def test_revert_fingerprints_follow_workflow(actions):
                 command = "clippy"
             else:
                 continue
-            expected[lane][step["name"]] = command
+            expected.setdefault(lane, {})[step["name"]] = command
+            signature = named_signature(actions, key, step["name"], logs[command])
+            assert re.fullmatch("[a-f0-9]{64}", signature), (key, step["name"])
     assert ci._RUST_STEPS == expected
-    for lane, steps in expected.items():
-        for name, command in steps.items():
-            signature = named_signature(actions, lane, name, logs[command])
-            assert re.fullmatch("[a-f0-9]{64}", signature), (lane, name)
 
 
 @pytest.mark.parametrize("lane,step,log", [
-    ("rust-workspace", "Lint workspace", ERROR),
+    ("rust-workspace:2", "Lint workspace", ERROR),
     ("rust-workspace", "Test workspace", NEXTEST),
-    ("rust-workspace", "Test workspace doctests", DOCTEST),
+    ("rust-workspace:3", "Test workspace doctests", DOCTEST),
     ("rust-kits-icarus", "Lint Icarus replay", ERROR),
     ("rust-kits-icarus", "Test Icarus replay", NEXTEST),
     ("rust-kits-icarus", "Test Icarus kit", NEXTEST),
     ("rust-kits-storage", "Test seat kit", NEXTEST),
     ("rust-kits-storage", "Test memory recovery and build the ledger verifier", NEXTEST),
     ("postgres-seat-run", POSTGRES_STEP, LIBTEST),
-    ("postgres-seat-run", "Check local engine storage selection", ERROR),
+    ("postgres-seat-run:3", "Check local engine storage selection", ERROR),
 ])
 def test_named_step_identifies_one_failure(actions, lane, step, log):
     original = named_signature(actions, lane, step, log)
@@ -227,6 +229,7 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
     ("postgres-seat-run", POSTGRES_STEP, LIBTEST + "\ntest other ... FAILED"),
     ("postgres-seat-run", POSTGRES_STEP, LIBTEST + "\ntest result: FAILED. 4 passed; 2 failed;"),
     ("postgres-seat-run", POSTGRES_STEP, LIBTEST + "\nConnection refused (os error 111)"),
+    ("postgres-seat-run:3", "Check local engine storage selection", LIBTEST + "\nConnection refused (os error 111)"),
     ("postgres-seat-run", POSTGRES_STEP, ERROR + "\n" + ERROR.replace(":8:", ":9:")),
 ])
 def test_named_step_rejects_unproved_failure(actions, lane, step, log):

@@ -6,10 +6,21 @@
 | --- | --- |
 | **Checks** | The scripts in `scripts/ci/` that can run here, and their tests |
 | **Rust** | Format, Clippy and tests for the root workspace and `tests/icarus-replay/`. `Rust umbrella` boots a core without optional parts and builds [each assembly alone](#the-features-of-the-umbrella) |
-| **PostgreSQL seat** | Storage and recall checks, including conversation order after the memory CLI withdraws a line and restarts. A second job builds the PostgreSQL that Psyche ships and [updates between two versions](#updates-and-archives) |
+| **PostgreSQL seat** | Storage and recall checks, including conversation order after the memory CLI withdraws a line and restarts. A separate job builds the PostgreSQL that Psyche ships and [updates between two versions](#updates-and-archives) |
 | **Toolbox** | Tests of the skills |
 
 Every push has its own run. A newer commit to a pull request replaces its previous run.
+
+Whenever the workspace runs, four runners use the same nextest hash partitions
+on pull requests, pushes and manual runs. Formatting and dependency checks run
+on the first, Clippy on the second and doctests on the third. The fourth runs
+its partition alone. The independent core check runs in Rust umbrella.
+
+The PostgreSQL seat tests use three fresh servers. One runs storage and recall,
+another runs recovery and Git, and the third runs the year of memory activity
+and the remaining CLI suites. Tests that share a server keep their original order.
+The required gates wait for every partition. Automatic recovery checks the
+same partition and failure on both attempts.
 
 ## Store migrations
 
@@ -55,6 +66,8 @@ from the cache while its folder is unchanged. It then runs
 `apps/psyche-core/tests/update.sh`, which builds this version and a later one
 with one more migration, updates between them and goes back. Both directions are
 interrupted at every step, for single programs and for whole archives.
+Both archives are prepared in separate directories while Cargo builds the
+test binaries. The two suites start only after all three preparations succeed.
 
 [Psyche archive](../../.github/workflows/archive.yml) builds the
 [complete archive](../../scripts/release/README.md) on Linux x86-64, Linux ARM64
@@ -197,8 +210,8 @@ script lists the exceptions with their reasons. Wire a new library instead of ad
 
 `python3 scripts/ci/check_ported_notices.py --test-second-core` copies the
 crates to a temporary folder without `apps/` and runs the tests of
-[`psys-second-core`](../../crates/second-core/README.md) there. The first shard of the
-Rust workspace job runs it. A failure means that a product can no longer
+[`psys-second-core`](../../crates/second-core/README.md) there. Rust umbrella
+runs it. A failure means that a product can no longer
 replace Psyche Core. Move what it lacks into `crates/kit/`, and keep the second
 core within 1,000 lines. `--test-engines` runs every crate the same way.
 

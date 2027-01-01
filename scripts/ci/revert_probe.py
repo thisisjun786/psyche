@@ -137,9 +137,9 @@ _RUST_STEPS = {
         "Lint workspace": "clippy",
         "Test workspace": "nextest",
         "Test workspace doctests": "doctest",
-        "Run a second core without Psyche Core on disk": "test",
     },
     "rust-umbrella": {
+        "Run a second core without Psyche Core on disk": "test",
         "Lint the parts without their options": "clippy",
         "Boot and run a core without optional parts": "nextest",
         "Test the kit and the backend without their options": "nextest",
@@ -195,13 +195,14 @@ def _fingerprint(job: str, row: dict, log: str) -> str:
     if re.search(r"(?i)no space left on device|out of memory|signal: 9|connection reset|"
                  r"operation was canceled|runner lost communication|process completed with exit code 137", log):
         raise Unproved("Possible runner failure.")
-    if job == "postgres-seat-run" and "connection refused" in log.lower():
+    lane = job.partition(":")[0]
+    if lane == "postgres-seat-run" and "connection refused" in log.lower():
         raise Unproved("Possible database outage.")
 
     # Keep source coordinates and test identities. Ignore runner clocks, TAP ordinals,
     # build hashes and nextest durations. A repeated nextest summary counts once.
     evidence = []
-    command = _RUST_STEPS.get(job, {}).get(step)
+    command = _RUST_STEPS.get(lane, {}).get(step)
     if job in ("rust", "runtime") and (legacy := re.match(r"Run cargo (clippy|test|nextest) ", step)):
         command = legacy[1]
     if command:

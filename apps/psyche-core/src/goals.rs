@@ -226,8 +226,9 @@ impl Goals {
         let text = board(&name, ledger.ledger(), desk.map()?.as_ref());
         let note = format!(
             "The person {said}\n\n{text}\nOnly the person starts a step, records its evidence or \
-             accepts the goal, with `/goal`. Tell them the exact command or file that proves a \
-             line. A child you delegate to under the name of a running step gets that step alone."
+             accepts the goal, with `/goal`. To prove a line, run its command yourself with \
+             `shell`, then tell them that exact command or the file. A child you delegate to \
+             under the name of a running step gets that step alone."
         );
         Ok((text, Some(note)))
     }
@@ -656,6 +657,7 @@ fn board(name: &str, ledger: &Ledger, map: Option<&DesignMap>) -> String {
         }
         let proved = card.lines.iter().filter(|(_, proved)| *proved).count();
         let state = state.map_or("not on the map now", Status::word);
+        let state = state.replace('_', " ");
         let _ = writeln!(
             text,
             "- {}: {state} on the map, {proved} of {} lines proved",

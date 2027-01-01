@@ -1498,8 +1498,10 @@ impl Backend for App {
             // Only a child that the model delegates to gets a copy, never a program.
             let plain = parts.child_hands.clone().expect("bound above");
             let copies = psys_kit::copies::Copies::new(
+                // Nothing is made before a child needs one, so no folder of
+                // Psyche's own is needed to open a session.
                 config::home()
-                    .map_err(|e| Failure::new(Exit::Config, e))?
+                    .unwrap_or_else(|_| dir.to_path_buf())
                     .join("copies"),
                 &affinity,
                 planning.clone(),

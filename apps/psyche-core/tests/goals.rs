@@ -391,10 +391,10 @@ fn a_goal_goes_on_in_another_conversation_until_the_person_accepts_it() {
     let map = rpc.until("map")["text"].as_str().unwrap().to_owned();
     let text = goal(&mut rpc, json!("status")).1;
     assert!(
-        text.contains(&format!("{FIRST}: in_progress on the map, 2 of 2")),
+        text.contains(&format!("{FIRST}: in progress on the map, 2 of 2")),
         "{text}\n{map}"
     );
-    assert!(map.contains("in_progress") || map.contains(FIRST), "{map}");
+    assert!(map.contains(&format!("{FIRST} (in progress")), "{map}");
 
     assert!(goal(&mut rpc, step("begin", SECOND)).0);
     turn(&mut rpc, "Go on.");

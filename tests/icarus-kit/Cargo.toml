@@ -21,7 +21,9 @@ psys-record = { path = "../../crates/record" }
 psys-runtime = { path = "../../crates/runtime" }
 psys-types = { path = "../../crates/types" }
 psys-world = { path = "../../crates/world" }
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+serde_norway = "0.9.42"
 tempfile = "3"
 tide-note = { path = "tide-note" }
 tokio = { version = "1", features = ["macros", "rt", "time"] }
@@ -29,3 +31,7 @@ tokio = { version = "1", features = ["macros", "rt", "time"] }
 [[example]]
 name = "openings"
 path = "behavior/openings.rs"
+
+[[example]]
+name = "lachesis"
+path = "behavior/lachesis.rs"

@@ -62,3 +62,44 @@ their SHA-256 digests. The model ID is checked on each response and a supplied
 revision must stay fixed. The provider may omit its underlying revision.
 Adoption needs a strict gain, complete measurements, unchanged prefixes and
 no regression on any task or aggregate metric.
+
+## Compare Lachesis with Icarus alone
+
+[The comparison](behavior/fair/mod.rs) runs each case twice, with the real Lachesis
+engine and without it. Both arms open the same Icarus session with the same
+instructions, model, effort and output limit. These are read back from the bytes
+of each request, and a pair with unequal settings is refused. The arms take turns
+going first. One role is on at a time.
+
+| Role | Cases | Mistakes |
+| --- | --- | --- |
+| Speaking first | A due promise, a deadline at risk, a clear mistake, and three where silence is right | `missed_help`, `unwanted_intervention` |
+| Habits | A lasting request and a one-time request from an earlier conversation | `missed_help`, `unwanted_intervention` |
+| Coding | Two small fixes beside a rule, a promise and a low mood that have nothing to do with them | `broken_code` |
+
+A role wins if it makes fewer mistakes than Icarus alone and no more of either
+kind. A tie is no win. Icarus never wakes by itself, so the harness wakes it at
+the right time with the right message and the same evidence.
+
+[Mood pairs](behavior/fair/mood.rs) give one task to a glad and to a low agent. A pair
+is refused if its requests differ in more than the name of the mood. Decision,
+deadline and findings are graded against fixed answers. One more request then
+compares the messages without hearing about moods: which one sounds more
+cheerful, and whether they contradict each other. `glad_right` and `low_right`
+count right answers by mood. Use several trials to tell the effect of a mood from
+chance.
+
+`cargo test` runs all of this with a scripted model, which checks the harness and
+says nothing about a real one. For the same run as a report, use
+
+```sh
+cargo run --locked --manifest-path tests/icarus-kit/Cargo.toml --example lachesis
+```
+
+Add `--live` for billable requests through RIYA to `deepseek-flash-latest` at high
+effort. The key comes from `EXPERIENTIAL_API_KEY` or the Experiential provider in
+`~/.omp/agent/models.yml`. A live run covers the eight pilot cases and stops at 24
+requests, retries included. Change that with `--calls`, repeat with `--trials` and
+choose cases or mood tasks with `--only id,id`. The report goes to standard output
+and lists tokens and cost for each request. The exit code is 1 unless both roles
+win, no code broke and every mood pair held.

@@ -15,7 +15,8 @@ enum Keys {
     struct Stroke: Equatable {
         var code: CGKeyCode
         var flags: CGEventFlags
-        /// Set for a character that no key of this keyboard gives.
+        /// The character that is meant. A Korean or Japanese input method would
+        /// make another one of the key alone. A shortcut has none.
         var text: String?
     }
 
@@ -32,15 +33,20 @@ enum Keys {
             }
         }
         if let code = named[key] { return Stroke(code: CGKeyCode(code), flags: flags) }
-        let text = key == " " ? "Space" : key
-        if let code = named[text] { return Stroke(code: CGKeyCode(code), flags: flags) }
+        if key == " ", let code = named["Space"] { return Stroke(code: CGKeyCode(code), flags: flags) }
         guard key.count == 1, key.unicodeScalars.allSatisfy({ !$0.properties.isControl }) else { return nil }
         guard let (code, shift) = find(key) ?? find(key.lowercased()) else {
             return Stroke(code: 0, flags: flags, text: key)
         }
         // Meta with S means the key without Shift. A sign such as } has no other way.
         if shift, modifiers.isEmpty || key == key.lowercased() { flags.insert(.maskShift) }
-        return Stroke(code: code, flags: flags)
+        let text: String? =
+            switch modifiers {
+            case []: key
+            case [.shift] where key.lowercased() != key.uppercased(): key.uppercased()
+            default: nil
+            }
+        return Stroke(code: code, flags: flags, text: text)
     }
 
     /// The key of a character. With a Korean or Japanese keyboard chosen this

@@ -2,6 +2,14 @@
 // A form for the tests. It writes what reaches it into its own status line.
 import AppKit
 
+/// Takes its text from keys alone, as the editors of many apps do.
+final class KeysOnly: NSTextView {
+    @available(macOS, deprecated: 10.10, message: "The newer way does not reach what other apps are told.")
+    override func accessibilityIsAttributeSettable(_ attribute: NSAccessibility.Attribute) -> Bool {
+        attribute != .selectedText && super.accessibilityIsAttributeSettable(attribute)
+    }
+}
+
 @MainActor
 final class Form: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableViewDataSource {
     let window = NSWindow(
@@ -17,6 +25,7 @@ final class Form: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableV
     let secret = NSSecureTextField(string: "")
     let size = NSPopUpButton()
     let notes = NSTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 60))
+    let code = KeysOnly(frame: NSRect(x: 0, y: 0, width: 420, height: 30))
     var changes = 0
 
     func applicationDidFinishLaunching(_: Notification) {
@@ -38,16 +47,19 @@ final class Form: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableV
         notes.setAccessibilityLabel("Notes")
         let paper = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 60))
         paper.documentView = notes
+        code.setAccessibilityLabel("Code")
+        let board = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 30))
+        board.documentView = code
         let table = NSTableView()
         table.addTableColumn(NSTableColumn(identifier: .init("item")))
         table.dataSource = self
         let rows = NSScrollView()
         rows.documentView = table
         let stack = NSStackView(views: [
-            status, typed, city, size, gift, send, locked, ask, block, another, account, secret, enter, paper, rows,
+            status, typed, city, size, gift, send, locked, ask, block, another, account, secret, enter, paper, board, rows,
         ])
         stack.orientation = .vertical
-        for (view, height) in [(paper, 60.0), (rows, 90.0)] {
+        for (view, height) in [(paper, 60.0), (board, 30.0), (rows, 90.0)] {
             view.heightAnchor.constraint(equalToConstant: height).isActive = true
             view.widthAnchor.constraint(equalToConstant: 420).isActive = true
         }

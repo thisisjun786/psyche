@@ -60,6 +60,11 @@ import Testing
         #expect(small == large)
         #expect(small.flags == .maskCommand)
         #expect(Keys.stroke("S", with: [])?.flags == .maskShift)
+        // Only a shortcut leaves the character to the keyboard.
+        #expect(Keys.stroke("z", with: [])?.text == "z")
+        #expect(Keys.stroke("z", with: [.shift])?.text == "Z")
+        #expect(Keys.stroke("1", with: [.shift])?.text == nil)
+        #expect(small.text == nil && Keys.stroke("Enter", with: [])?.text == nil)
         let sign = try #require(Keys.stroke("}", with: []))
         #expect(Keys.stroke("}", with: [.meta])?.flags == sign.flags.union(.maskCommand))
         #expect(Keys.stroke("가", with: [])?.text == "가")

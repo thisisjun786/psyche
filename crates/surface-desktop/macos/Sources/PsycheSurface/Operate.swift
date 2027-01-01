@@ -78,6 +78,13 @@ extension Desktop {
                     throw Fail.refused("there is no key \(key)")
                 }
                 let pid = try await keyboard(scope, input)
+                if let text = stroke.text, let field = try (pid.map(Node.app) ?? front())?.node("AXFocusedUIElement"),
+                    try field.get("AXNumberOfCharacters") != nil, field.settable("AXSelectedText")
+                {
+                    // At a cursor the key gives its character, past any input method.
+                    try await type(text, into: nil, replace: false, scope, input)
+                    break
+                }
                 try strike(stroke, pid, input)
                 try await arrive()
             case .scroll(let at, let right, let down):

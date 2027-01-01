@@ -126,6 +126,13 @@ async fn pointer_and_keys(mac: &Mac) {
     let gone = Until::NoText("one two\nz".into());
     screen.wait(&gone, SOON).await.unwrap();
 
+    // An editor that takes only keys. The characters arrive whatever input method is on.
+    let code = find(&first, "textbox", "Code");
+    screen.act(&lease, &middle(code)).await.unwrap();
+    screen.act(&lease, &type_on("go ")).await.unwrap();
+    screen.act(&lease, &press("z", vec![])).await.unwrap();
+    shows(&screen, "go z").await;
+
     let locked = click(find(&first, "button", "Locked"));
     assert!(matches!(
         screen.act(&lease, &locked).await,

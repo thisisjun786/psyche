@@ -206,7 +206,8 @@ Rate the last answer of a conversation, if PostgreSQL keeps its records:
 Run only:
   --wait-engines               Wait for the selected engines before exiting
   --jsonl                      Stream events instead of printing the answer text
-  --allow NAME[,NAME]          Allow listed tools this invocation
+  --allow NAME[,NAME]          Allow listed tools this invocation. An unknown name
+                               exits 2 before the model is asked
   --allow all                  Allow all tools this invocation and lift the sandbox.
                                Commands act with your full account access
 Grants cover new acts and previously approved acts confirmed never started.
@@ -240,8 +241,8 @@ Use --jsonl with cache for one JSON object per attempt. A session filter
 shows just that conversation. Omit it to include private engine calls.
 Ask 'Forget my locker number' or 'Forget the file note.txt' in this session.
 Use /history in chat to choose an exact user message, then /forget SEQ.
-Chat also accepts /model [NAME], /effort [LEVEL], /compact [NOTE] and /exit. In the
-full screen, type / to choose from every command, or /help to list them.
+In chat, /help lists the commands, such as /model [NAME], /effort [LEVEL], /compact [NOTE]
+and /exit. In the full screen, type / to choose from every command.
 Unless PSYCHE_ADAPTATION=off, chat accepts /case, /correct, /rules and /rule.
 Unless PSYCHE_CONTACTS=off, /contacts shows or changes how agents may reach you.
 With PSYCHE_DECISIONS=on, /undecided and /decide keep and settle open decisions.

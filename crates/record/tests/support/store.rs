@@ -243,6 +243,32 @@ pub async fn clearing(db: &Sessions, holds: impl Fn(&str) -> bool) {
     assert_eq!((quoted.len(), stays.len()), (2, 1), "{before:?}");
     let all = [&quoted[..], &stays[..]].concat();
     assert_eq!(db.gone(&owner(), &all).await.unwrap(), []);
+    // An engine recalled the words in another conversation, which shortened since.
+    let mut other = create(db, key("recalled")).await;
+    let (_, last) = exchange(&mut other, "what was it?", "I know.", None).await;
+    let note = |text: &str, from: &[SourceRef]| Note {
+        text: text.into(),
+        from: from.to_vec(),
+        seen: Seen::ModelOnly,
+    };
+    let (recalled, unrelated) = (note(OLD, &quoted), note("a fern", &stays));
+    for note in [&recalled, &unrelated] {
+        let entry = Entry::Note("moirai.heard".into(), note.clone());
+        other.record_at(At(90), entry).await.unwrap();
+    }
+    let shortened = Shortened {
+        views: vec![],
+        cut: last,
+        summary: "a question".into(),
+        from: vec![],
+        notes: vec![recalled, unrelated],
+        anchors: Anchors::default(),
+        reason: "manual".into(),
+        marked: true,
+    };
+    let entry = Entry::Shortened(shortened);
+    other.record_at(At(91), entry).await.unwrap();
+    drop(other);
     let count = db.entries(&main).unwrap().items.len();
     assert!(holds(OLD) && holds("It is violet."));
 
@@ -262,6 +288,13 @@ pub async fn clearing(db: &Sessions, holds: impl Fn(&str) -> bool) {
     // The ID and revision of a quotation tell that its original went, at once.
     assert_eq!(db.gone(&owner(), &all).await.unwrap(), quoted);
     assert!(!holds(OLD) && !holds("It is violet."), "no copy stays");
+    // The next request of that conversation is built from these entries.
+    let other = open(db.resume(&key("recalled")).unwrap(), key("recalled"), 9)
+        .await
+        .unwrap();
+    let held = format!("{:?}", other.items().unwrap());
+    assert!(!held.contains(OLD) && held.matches("a fern").count() == 2);
+    drop(other);
     for name in ["main", "fork"] {
         let entries = db.entries(&key(name)).unwrap();
         assert_eq!(entries.items.len(), count, "{name}");
@@ -283,6 +316,7 @@ pub async fn clearing(db: &Sessions, holds: impl Fn(&str) -> bool) {
     assert!(
         about
             .iter()
+            .filter(|o| o.info.key.name != "recalled")
             .all(|o| o.about.as_deref() == Some("keep this"))
     );
 
@@ -292,8 +326,8 @@ pub async fn clearing(db: &Sessions, holds: impl Fn(&str) -> bool) {
     assert!(!session.read().iter().any(|line| line.0.contains(OLD)));
     assert_eq!(
         past(db).await.len(),
-        1,
-        "one run, offered by its own session"
+        2,
+        "one run of each conversation, offered by its own session"
     );
 }
 

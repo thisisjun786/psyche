@@ -3,12 +3,15 @@
 //! production call site. The request travels over stdin to the worker.
 use crate::CLEANUP_UNCONFIRMED;
 use crate::Kept;
-use crate::catalog::{Access, Action, WORKER_HELLO, parse, time_limit};
+use crate::catalog::{
+    Access, Action, FOLDER_BUSY, FOLDER_FREE, WAITING, WORKER_HELLO, parse, time_limit,
+};
 use crate::idle::{self, Idle};
 use crate::output::{FILE, MAX_BYTES};
 use crate::tree;
 use psys_outlets::media::LIMIT;
 use psys_session_journal::tools::Output;
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, PipeReader, Read, Write};
 use std::os::fd::AsRawFd;
@@ -17,6 +20,14 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// How long a call may wait for another command in its folder. That command has
+/// a time limit of its own, and the person can stop either of them.
+const LONGEST_WAIT: Duration = Duration::from_secs(600);
+/// What a flood of output keeps of its start, and as much of its end.
+const KEPT_END: usize = MAX_BYTES / 2;
+/// A cut moves to the next line end within this many bytes.
+const LINE: usize = 4096;
+
 pub(crate) struct Process {
     pub(super) child: Child,
     pub start: u64,
@@ -24,20 +35,27 @@ pub(crate) struct Process {
     request: Vec<u8>,
     output: PipeReader,
     bytes: Vec<u8>,
+    /// The end of more shell output than `most`. `bytes` then holds the start.
+    tail: VecDeque<u8>,
     /// Bytes taken from the pipe, including any dropped over the limit.
     taken: usize,
     metadata: Vec<u8>,
     /// A detached process may still hold the output pipe after the worker.
     may_outlive: bool,
     diagnosis: Option<String>,
-    /// The most bytes that the worker may return.
+    /// The most bytes that the worker may return, or that are kept of a shell.
     most: usize,
+    /// A flood from a shell is shortened. Anything else over the limit stops.
+    shell: bool,
     exceeded: bool,
     failed: bool,
     pub interrupted: bool,
     pub raw_len: usize,
     limit: Option<Duration>,
     deadline: Option<Instant>,
+    /// Since when it waits for another command in the folder.
+    waiting: Option<Instant>,
+    longest_wait: Duration,
     /// The end of the output, shared with the host while the call runs.
     pub live: Output,
     /// Outlives its call, so only the end of its output is kept.
@@ -91,6 +109,12 @@ impl Process {
         }
     }
 
+    /// Change how long the call may wait for the folder.
+    #[allow(dead_code)] // Only tests cannot wait as long as a host can.
+    pub fn wait_limit(&mut self, limit: Duration) {
+        self.longest_wait = limit;
+    }
+
     /// Whether the output is a file. Only its worker says so, before the file.
     fn is_file(&self) -> bool {
         self.metadata == FILE.as_bytes()
@@ -108,9 +132,43 @@ impl Process {
             String::new()
         } else if self.background {
             self.live.text(usize::MAX)
-        } else {
+        } else if self.tail.is_empty() {
             String::from_utf8_lossy(&self.bytes).into_owned()
+        } else {
+            let (start, end) = self.ends();
+            format!(
+                "{}\n[psyche: {} bytes of output left out here]\n{}",
+                String::from_utf8_lossy(start),
+                self.taken - start.len() - end.len(),
+                String::from_utf8_lossy(&end),
+            )
         }
+    }
+
+    /// Both ends of a flood. They break between lines if the lines are short,
+    /// and never inside a character.
+    fn ends(&self) -> (&[u8], Vec<u8>) {
+        let inside = |byte: &u8| byte & 0xc0 == 0x80;
+        let start = &self.bytes[..];
+        let near = &start[start.len().saturating_sub(LINE)..];
+        let cut = match near.iter().rposition(|byte| *byte == b'\n') {
+            Some(at) => start.len() - near.len() + at,
+            // The last character may go on in what was left out.
+            None => {
+                let back = start.iter().rev().take(3).take_while(|b| inside(b)).count();
+                let lead = start.len().saturating_sub(back + 1);
+                match std::str::from_utf8(&start[lead..]) {
+                    Ok(_) => start.len(),
+                    Err(_) => lead,
+                }
+            }
+        };
+        let near = self.tail.iter().take(LINE);
+        let skip = match near.clone().position(|byte| *byte == b'\n') {
+            Some(at) => at + 1,
+            None => near.take(3).take_while(|b| inside(b)).count(),
+        };
+        (&start[..cut], self.tail.range(skip..).copied().collect())
     }
 
     pub fn partial(&self) -> String {
@@ -246,6 +304,7 @@ impl Process {
             request,
             output,
             bytes: Vec::new(),
+            tail: VecDeque::new(),
             taken: 0,
             metadata: Vec::new(),
             may_outlive: access == Access::Full && name == "shell",
@@ -256,12 +315,15 @@ impl Process {
             } else {
                 MAX_BYTES
             },
+            shell: name == "shell",
             exceeded: false,
             failed: false,
             interrupted: false,
             raw_len: 0,
             limit,
             deadline: None,
+            waiting: None,
+            longest_wait: LONGEST_WAIT,
             live: Output::default(),
             background,
             idle,
@@ -294,9 +356,23 @@ impl Process {
                 if self.background {
                     return Ok(false);
                 }
-                let keep = n.min(self.most - self.bytes.len());
+                let keep = if self.tail.is_empty() {
+                    n.min(self.most - self.bytes.len())
+                } else {
+                    0
+                };
                 self.bytes.extend_from_slice(&chunk[..keep]);
-                self.exceeded |= keep < n;
+                if keep < n && self.shell {
+                    // Closing the pipe would end the command half way.
+                    if self.tail.is_empty() {
+                        self.tail.extend(self.bytes.drain(KEPT_END..));
+                    }
+                    self.tail.extend(&chunk[keep..n]);
+                    let excess = self.tail.len().saturating_sub(KEPT_END);
+                    self.tail.drain(..excess);
+                } else {
+                    self.exceeded |= keep < n;
+                }
                 Ok(false)
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -342,6 +418,7 @@ impl Process {
                 Err(e) => return Err(e),
             }
         }
+        self.hear_folder();
         if self
             .metadata
             .windows(CLEANUP_UNCONFIRMED.len())
@@ -360,8 +437,51 @@ impl Process {
         Ok(())
     }
 
+    /// Take out what the worker says about the folder. It is not part of the
+    /// result, and no time limit runs before the call starts.
+    fn hear_folder(&mut self) {
+        if self.metadata.starts_with(FOLDER_BUSY) {
+            self.metadata.drain(..FOLDER_BUSY.len());
+            self.waiting = Some(Instant::now());
+            self.deadline = None;
+            self.live.push(format!("{WAITING}\n").as_bytes());
+        }
+        if self.waiting.is_some() && self.metadata.starts_with(FOLDER_FREE) {
+            self.metadata.drain(..FOLDER_FREE.len());
+            self.waiting = None;
+            self.deadline = self.limit.map(|duration| Instant::now() + duration);
+            self.live.push(b"The folder is free\n");
+        }
+    }
+
+    /// Wait on for the folder, or give up before the call has done anything.
+    fn wait_for_folder(&mut self, since: Instant) -> io::Result<Option<String>> {
+        if since.elapsed() < self.longest_wait {
+            std::thread::sleep(Duration::from_millis(2));
+            return Ok(None);
+        }
+        let text = self.interrupt("Stopped while waiting for the folder")?;
+        self.read_metadata()?;
+        if self.waiting.is_none() {
+            // The folder became free at the last moment.
+            self.diagnosis = Some("the wait for the folder took too long".into());
+            return Ok(Some(text));
+        }
+        self.interrupted = false;
+        self.failed = true;
+        Ok(Some(format!(
+            "Another command in this folder was still running after {} s. This call did not start and changed nothing.",
+            self.longest_wait.as_secs()
+        )))
+    }
+
     pub fn poll(&mut self) -> io::Result<Option<String>> {
         self.read_metadata()?;
+        if let Some(since) = self.waiting
+            && self.child.try_wait()?.is_none()
+        {
+            return self.wait_for_folder(since);
+        }
         if let (Some(end), Some(limit)) = (self.deadline, self.limit)
             && Instant::now() >= end
         {
@@ -396,13 +516,6 @@ impl Process {
             // detached processes can keep writing, so take only what is there.
             if !eof && self.may_outlive {
                 self.drain_waiting()?;
-                // The worker has already confirmed its cleanup, so there is
-                // nothing to stop. The dropped output must still be reported.
-                if self.exceeded {
-                    self.diagnosis = Some(format!("output limit of {} bytes", self.most));
-                    self.interrupted = true;
-                    return Ok(Some(self.partial()));
-                }
             }
             if eof && self.is_file() && status.success() {
                 return Ok(Some(String::new()));
@@ -410,6 +523,14 @@ impl Process {
             if eof || self.may_outlive {
                 let mut text = self.partial();
                 self.raw_len = text.len();
+                if !self.tail.is_empty() {
+                    // The middle is easy to miss in a text of this size.
+                    let note = format!(
+                        "\n[The command printed {} bytes. Only the start and the end were kept.]",
+                        self.taken
+                    );
+                    text.push_str(&note);
+                }
                 text.push_str(std::str::from_utf8(&self.metadata).map_err(io::Error::other)?);
                 if self.raw_len == 0 && status.success() && !text.is_empty() {
                     text = if text == "\n[exit status: 0]" {

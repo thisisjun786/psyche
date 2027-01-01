@@ -90,6 +90,16 @@ impl External {
         absent
     }
 
+    /// Whether the name begins with one of these servers. Only the server itself
+    /// knows its tools, and it may not run yet.
+    #[must_use]
+    pub fn serves(&self, tool: &str) -> bool {
+        let server = tool.split_once(structured::BETWEEN).map(|(name, _)| name);
+        tool == CALL
+            || tool == FIND
+            || server.is_some_and(|name| self.0.servers().any(|one| one.name == name))
+    }
+
     /// The tools that [`Server::read_only`] names.
     #[must_use]
     pub fn read_only(&self) -> ReadOnly {

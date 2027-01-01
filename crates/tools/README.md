@@ -2,7 +2,11 @@
 
 `psys-tools` defines the fixed catalog for a session. `read`, `find`, `grep`
 and `ls` can run together. `write`, `edit` and `shell` take an exclusive lock
-on the session directory. A host can use the same catalog for a code editor
+on the session directory. A call that finds the directory locked says so with
+`catalog::WAITING` as its live output, and its time limit starts once the
+directory is free. After ten minutes it gives up without having done anything.
+If a host dies, its worker unlocks the directory within a second, also while a
+command of that host still runs. A host can use the same catalog for a code editor
 or a document assistant. `web_search` and `web_fetch` look up current public
 documentation.
 
@@ -151,7 +155,7 @@ with a time-limit notice. `read` and `ls` report a timeout. `write` and
 `edit` check before publication and discard staged output on timeout.
 New parent directories can remain. A rename already in progress can finish.
 Checks run between chunks, directory entries and matching steps. A blocked
-system call or waiting for the session lock requires host cancellation.
+system call requires host cancellation.
 
 ## Web lookups
 
@@ -161,7 +165,9 @@ Each call still sends its query or address off the computer, even when the
 shell is confined. To keep a session offline, leave both tools out of the
 list the host records at the opening and refuse them in its gate.
 
-`web_fetch` sends one GET over https without cookies or credentials. It
+`web_fetch` sends one GET over https without cookies or credentials. A page in
+another encoding, such as EUC-KR, is read by a byte order mark, its header or
+its own `meta` tag. It
 follows at most five redirects and connects only to public addresses. HTML
 becomes plain text, other text types stay as they are and binary types are
 refused. One call returns at most 40 KiB of whole lines and names the next
@@ -313,7 +319,7 @@ their own session or process group, or ignore hangups as under `nohup`, and
 include whatever they started. The worker waits up to half a second for a
 job to detach before ending it. The call returns without waiting for a
 detached process to close the output pipe. Later writes to that pipe fail, so
-redirect a server's output to a file. A stop, time limit or output limit
+redirect a server's output to a file. A stop or time limit
 reached while the command runs still ends the whole tree, including detached
 processes. Once a call has
 returned, no later stop reaches the processes it left behind.
@@ -379,8 +385,10 @@ host has gone.
 
 The default shell limit is two minutes. The caller can choose up to thirty
 minutes. Tool data is bounded by `output::MAX_BYTES` per retained buffer.
-This is not a limit on total resident memory of a command. When output
-exceeds the limit, end the tree and report the partial result. Keep raw
+This is not a limit on total resident memory of a command. A shell command that
+prints more goes on. Its result keeps the first and the last half of the limit,
+the number of bytes left out between them and the number it printed in all.
+Other tools end over the limit with a partial result. Keep raw
 progress private. Pass `Stopped::into_result()` or the result from `finish`
 through `into_entry` to record. A confirmed stop is `Cut`, an unconfirmed
 one is `Unknown`. The record stores the full text and shows the model at most

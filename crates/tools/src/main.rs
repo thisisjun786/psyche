@@ -17,7 +17,7 @@ use psys_tools::catalog;
 use psys_tools::excerpt;
 use psys_tools::output::{FILE, MAX_BYTES};
 use psys_tools::stencil;
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::io::{self, Read, Write};
 use std::os::fd::AsFd;
 #[cfg(target_os = "linux")]
@@ -28,7 +28,7 @@ fn or_else(text: String, empty: &str) -> String {
     if text.is_empty() { empty.into() } else { text }
 }
 
-fn execute(action: Action, reach: Reach) -> Result<(String, bool), String> {
+fn execute(action: Action, reach: Reach, lock: Option<&File>) -> Result<(String, bool), String> {
     let text = match action {
         Action::Read {
             path,
@@ -69,7 +69,7 @@ fn execute(action: Action, reach: Reach) -> Result<(String, bool), String> {
             command,
             background,
             ..
-        } => return supervise(&command, background),
+        } => return supervise(&command, background, lock),
         Action::WebFetch { url, offset, .. } => {
             // Only a host that cuts the page itself asks for a long one.
             let long = std::env::var_os(excerpt::LONG).is_some();
@@ -116,9 +116,12 @@ fn mode(flag: &str) -> bool {
     std::env::args_os().nth(1).as_deref() == Some(flag.as_ref())
 }
 
+/// How long one look for the host takes, in milliseconds.
+const LOOK: i32 = 250;
+
 /// Whether the host has gone. It holds the other end of this pipe while it
-/// lives. This looks for up to a quarter of a second.
-fn abandoned() -> bool {
+/// lives. This looks for up to `time` milliseconds, or without end below zero.
+fn abandoned(time: i32) -> bool {
     let mut host = libc::pollfd {
         fd: libc::STDERR_FILENO,
         // macOS tells nothing about a closed pipe unless something is asked.
@@ -126,15 +129,51 @@ fn abandoned() -> bool {
         revents: 0,
     };
     // SAFETY: one live entry that the call only writes to.
-    let changed = unsafe { libc::poll(&raw mut host, 1, 250) };
+    let changed = unsafe { libc::poll(&raw mut host, 1, time) };
     changed > 0 && host.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0
+}
+
+/// Take the folder for a call that can change files. The host hears of a wait,
+/// so that neither a person nor a time limit takes it for a command that hangs.
+fn take_folder() -> Result<File, String> {
+    let failed = |error: io::Error| format!("cannot lock session folder: {error}");
+    let folder = File::open(".").map_err(|e| e.to_string())?;
+    match folder.try_lock() {
+        Ok(()) => return Ok(folder),
+        Err(TryLockError::WouldBlock) => {}
+        Err(TryLockError::Error(error)) => return Err(failed(error)),
+    }
+    // A host that died meanwhile no longer wants this call.
+    let tell = |note| io::stderr().write_all(note).map_err(failed);
+    tell(catalog::FOLDER_BUSY)?;
+    folder.lock().map_err(failed)?;
+    tell(catalog::FOLDER_FREE)?;
+    Ok(folder)
+}
+
+/// Free the folder once the host has died. Nobody can stop the command from
+/// there any more, so it goes on like background work and holds up no other
+/// session. Call this after the shell has started: a fork needs one thread.
+fn free_without_host(lock: Option<&File>) {
+    let Some(lock) = lock.and_then(|lock| lock.try_clone().ok()) else {
+        return;
+    };
+    // Only Linux wakes a look without end. Regular looks would count there as
+    // work of a command that hangs.
+    let time = if cfg!(target_os = "linux") { -1 } else { LOOK };
+    let watch = move || {
+        while !abandoned(time) {}
+        let _ = lock.unlock();
+    };
+    let _ = std::thread::Builder::new().spawn(watch);
 }
 
 /// Wait for the shell. In the background nothing limits it, so it ends with a
 /// host that died before it could stop the command.
-fn wait(mut shell: Child, background: bool) -> io::Result<ExitStatus> {
+fn wait(mut shell: Child, background: bool, lock: Option<&File>) -> io::Result<ExitStatus> {
+    free_without_host(lock);
     if background {
-        while !abandoned() {
+        while !abandoned(LOOK) {
             if let Some(status) = shell.try_wait()? {
                 return Ok(status);
             }
@@ -145,7 +184,11 @@ fn wait(mut shell: Child, background: bool) -> io::Result<ExitStatus> {
     shell.wait()
 }
 
-fn supervise(command: &str, background: bool) -> Result<(String, bool), String> {
+fn supervise(
+    command: &str,
+    background: bool,
+    lock: Option<&File>,
+) -> Result<(String, bool), String> {
     #[cfg(target_os = "linux")]
     // SAFETY: this worker has not started children or threads.
     if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
@@ -221,18 +264,18 @@ fn supervise(command: &str, background: bool) -> Result<(String, bool), String> 
             .spawn()
             .map_err(|e| format!("cannot run shell: {e}"))?;
         drop(writer);
-        wait(child, background).map_err(|e| format!("cannot wait for shell: {e}"))?
+        wait(child, background, lock).map_err(|e| format!("cannot wait for shell: {e}"))?
     };
     #[cfg(not(target_os = "macos"))]
     let status = if required || !kept.is_empty() {
         if required {
             shell.env("PATH", "/usr/lib/klibc/bin:/usr/bin:/bin");
         }
-        confined(shell, required, &kept, background)?
+        confined(shell, required, &kept, background, lock)?
     } else {
         shell
             .spawn()
-            .and_then(|shell| wait(shell, background))
+            .and_then(|shell| wait(shell, background, lock))
             .map_err(|e| format!("cannot run shell: {e}"))?
     };
     let cleanup = || {
@@ -280,12 +323,13 @@ fn confined(
     required: bool,
     kept: &Kept,
     background: bool,
+    lock: Option<&File>,
 ) -> Result<ExitStatus, String> {
     if required {
         confine::restrict_shell(Some(kept))?;
     }
     let shell = shell.spawn().map_err(|e| e.to_string())?;
-    wait(shell, background).map_err(|e| e.to_string())
+    wait(shell, background, lock).map_err(|e| e.to_string())
 }
 
 #[cfg(target_os = "linux")]
@@ -294,6 +338,7 @@ fn confined(
     required: bool,
     kept: &Kept,
     mut background: bool,
+    lock: Option<&File>,
 ) -> Result<ExitStatus, String> {
     // SAFETY: this standalone worker never creates threads. The child
     // inherits no runtime locks and immediately confines itself and execs.
@@ -305,6 +350,7 @@ fn confined(
         restrict(required, kept)?;
         return Err(format!("could not start shell: {}", shell.exec()));
     }
+    free_without_host(lock);
     loop {
         let mut status = 0;
         // SAFETY: wait for the foreground child only, writing a live int.
@@ -313,7 +359,7 @@ fn confined(
         if child == pid {
             return Ok(ExitStatus::from_raw(status));
         } else if child == 0 {
-            if abandoned() {
+            if abandoned(LOOK) {
                 // SAFETY: this child has not been reaped, so the id is its own.
                 unsafe { libc::kill(pid, libc::SIGKILL) };
                 background = false;
@@ -389,21 +435,17 @@ fn main() -> ExitCode {
                     ..
                 }
             );
-            let _lock = if free || catalog::is_read(name) {
+            let lock = if free || catalog::is_read(name) {
                 None
             } else {
-                let folder = File::open(".").map_err(|e| e.to_string())?;
-                folder
-                    .lock()
-                    .map_err(|e| format!("cannot lock session folder: {e}"))?;
-                Some(folder)
+                Some(take_folder()?)
             };
             let reach = if mode("--unconfined") {
                 Reach::Any
             } else {
                 Reach::Session
             };
-            execute(action, reach)
+            execute(action, reach, lock.as_ref())
         })
         .unwrap_or_else(|reason| (format!("Tool refused: {reason}"), false));
     match io::stdout().write_all(text.as_bytes()) {

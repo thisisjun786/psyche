@@ -776,6 +776,52 @@ fn settings(
     })
 }
 
+/// Refuses a grant for a tool that no session can have. A mistyped name would
+/// otherwise cost a whole answer before the act is refused.
+fn known_tools(
+    allow: &[String],
+    opening: &Opening,
+    external: &psys_kit::external::External,
+) -> Result<(), Failure> {
+    let offered: Vec<_> = opening
+        .tools
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    // A tool that is switched off here is no mistake. A script can name it always.
+    let mut known: Vec<_> = Reach::Full.tools().into_iter().map(|t| t.name).collect();
+    known.extend(crate::memory::tools().into_iter().map(|tool| tool.name));
+    known.extend(
+        [
+            psys_kit::status::STATUS,
+            psys_kit::forge::TOOL,
+            psys_kit::originals::TOOL,
+            psys_kit::browser::TOOL,
+            psys_kit::persona::PERSONA,
+            psys_kit::contexts::OPEN,
+            psys_runtime::CODE_TOOL,
+        ]
+        .map(String::from),
+    );
+    let strange = |name: &&String| {
+        *name != "all"
+            && !offered.contains(&name.as_str())
+            && !known.contains(name)
+            && !external.serves(name)
+    };
+    let Some(name) = allow.iter().find(strange) else {
+        return Ok(());
+    };
+    Err(Failure::new(
+        Exit::Usage,
+        format!(
+            "unknown tool in --allow: {}. Nothing was sent. This session has: {}",
+            name.escape_debug(),
+            offered.join(", ")
+        ),
+    ))
+}
+
 impl Backend for App {
     type Live = Bridge;
     fn list(&self, dir: &Path) -> Result<Vec<listing::Row>, Failure> {
@@ -799,11 +845,11 @@ impl Backend for App {
         let files = psys_runtime::drive::receipts::FileReceipts::at(dir);
         let owner = &self.product()?.owner;
         let mut report = files.read(owner)?;
-        let world_owner = crate::clotho::owner(owner);
-        if &world_owner != owner {
-            let world = files.read(&world_owner)?;
-            report.attempts.extend(world.attempts);
-            report.damaged += world.damaged;
+        let rooms = [Some(crate::clotho::owner(owner)), advise::owner(owner)];
+        for room in rooms.into_iter().flatten().filter(|room| room != owner) {
+            let more = files.read(&room)?;
+            report.attempts.extend(more.attempts);
+            report.damaged += more.damaged;
         }
         Ok(report)
     }
@@ -1170,6 +1216,7 @@ impl Backend for App {
                     psys_kit::code_mode::offer(&mut opening, psys_kit::code_mode::program_tool);
                 }
             }
+            known_tools(&folder.child_allow, &opening, &external)?;
             Ok::<_, Failure>((opening, (calls, plan), behavior, worker, (kits, kit)))
         };
         let mut fresh = None;

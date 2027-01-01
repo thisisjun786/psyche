@@ -118,6 +118,11 @@ impl Server {
         self.root.join("server.log")
     }
 
+    /// Whether the folder of the programs has them.
+    pub fn installed(&self) -> bool {
+        self.program("initdb").is_ok()
+    }
+
     /// Whether a database was ever created here.
     pub fn exists(&self) -> bool {
         self.data().exists()

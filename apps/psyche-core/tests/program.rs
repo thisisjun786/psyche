@@ -264,7 +264,11 @@ fn fork_resolves_a_name_and_resume_opens_only_the_selected_id() {
     assert_eq!(script.items("copy"), script.items("source"));
     assert_eq!(
         success(&script, &["sessions", "--sessions", "DIR"], ""),
-        "#\tID\tNAME\tSTARTED\tLAST\tEND\n1\tcopy\t\t1\t2\tdone\n2\tsource\tProject notes\t1\t2\tdone\n"
+        format!(
+            "#\tID\tTITLE\tSTARTED\tLAST\tEND\tFOLDER\n\
+             1\tcopy\t-\t{0}\t{0}\tdone\t-\n2\tsource\tProject notes\t{0}\t{0}\tdone\t-\n",
+            psys_session_journal::local_time(psys_types::At(1)).unwrap()
+        )
     );
     assert_eq!(
         success(&script, &["cache", "--sessions", "DIR", "copy"], ""),

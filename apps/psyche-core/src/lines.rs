@@ -4,6 +4,7 @@ use crate::protocol::{
     Arrives, Event, MapAction, Outcome, QuestionReason, Request, Role, SkillView, When, WorkMode,
     WorkPart, provider_title,
 };
+use psys_tools::catalog::WAITING;
 use psys_types::Door;
 use std::fmt;
 use std::io::{self, Write};
@@ -234,6 +235,30 @@ files: Vec::new(),
         _ => Err("unknown command"),
     }
 }
+
+/// The answer to `/help` in the line-by-line chat.
+pub const HELP: &str = "\
+Type a message and press Enter to send it. Commands:
+  /help                         Show this list
+  /stop                         Stop the current answer or work
+  /interrupt TEXT               Stop it and send new instructions
+  /follow TEXT                  Send this after the current work
+  /yes, /no                     Answer the open question
+  /status                       Show what runs, the model and the effort
+  /history                      Show the messages with their numbers
+  /forget SEQ                   Remove the message with this number
+  /model NAME, /effort LEVEL    Change the next answers
+  /compact [FOCUS]              Summarize the conversation before the next answer
+  /plan, /plan off              Only read and plan, or work again
+  /skills, /skill NAME          List the skills, or use one
+  /dw, /du, /dg, /dc [TEXT]     Look into it, clarify it, do it, or check it
+  /map                          Show the design map of this folder
+  /case, /correct, /rules, /rule
+                                Teach the agent how you like the work done
+  /undecided, /decide           Keep and settle open decisions
+  /contacts                     Show or change how agents may reach you
+  /exit                         Leave. The conversation is kept
+";
 
 /// What a door can end with, and the skill that it adds.
 const MODIFIERS: [(&str, &str); 2] = [("sw", "swarm"), ("vs", "arena")];
@@ -471,6 +496,11 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
             writeln!(out, "{}", Safe(&line))?;
         }
         Event::CompactPlanned { .. } => writeln!(out, "{COMPACT_LINE}")?,
+        Event::ToolProgress {
+            call, lines, quiet, ..
+        } if quiet.is_none() && lines.last().is_some_and(|line| line == WAITING) => {
+            writeln!(out, "[{}] {WAITING}", Safe(call))?;
+        }
         // A line-by-line view already shows the message and the `delegate` call.
         Event::Placed { .. }
         | Event::ToolProgress { .. }

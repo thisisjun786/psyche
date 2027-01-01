@@ -46,6 +46,27 @@ pub(super) fn service_diagnostic(reason: &str) -> Option<Diagnostic> {
     })
 }
 
+const UNKNOWN_MODEL: &str = "Unknown model";
+const CONTENT: &str = "Content refused";
+const INPUT: &str = "Invalid model input";
+
+/// What a person is told about a request that the service turned down.
+pub(super) fn refusal(reason: &str) -> Diagnostic {
+    let text = match reason {
+        UNKNOWN_MODEL => {
+            "The model service does not have this model. Check the model name, or choose another model."
+        }
+        INPUT => {
+            "The model service did not accept the form of this request. The model may not support a setting or an attachment."
+        }
+        _ => "The model service declined to answer this request.",
+    };
+    Diagnostic {
+        text,
+        resumes: None,
+    }
+}
+
 /// What the server asked for, in milliseconds.
 fn retry_after(value: &str) -> Option<u64> {
     if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
@@ -191,7 +212,7 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
         || message.contains("unknown model")
         || message.contains("model not found")
     {
-        return ModelError::Refused("Unknown model".into());
+        return ModelError::Refused(UNKNOWN_MODEL.into());
     }
     if matches!(
         code,
@@ -201,7 +222,11 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
             | "refusal"
             | "content_blocked"
     ) {
-        return ModelError::Refused("Content refused".into());
+        return ModelError::Refused(CONTENT.into());
+    }
+    // Some services call a wrong address an invalid request. Its input is fine.
+    if status == 404 {
+        return unexplained(status);
     }
     if matches!(
         code,
@@ -221,7 +246,7 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
             | "invalid_parameter"
             | "unsupported_parameter"
     ) {
-        return ModelError::Refused("Invalid model input".into());
+        return ModelError::Refused(INPUT.into());
     }
     if matches!(status, 408 | 425 | 429 | 500 | 502..=504 | 529)
         || matches!(
@@ -241,7 +266,7 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
     // A provider-specific code can accompany a definitive request rejection.
     // Prefer the specific diagnoses above, including context and service errors.
     if status == 400 && matches!(kind, "invalid_request_error" | "invalid_request") {
-        return ModelError::Refused("Invalid model input".into());
+        return ModelError::Refused(INPUT.into());
     }
     unexplained(status)
 }
@@ -307,6 +332,23 @@ mod tests {
         assert_eq!(told.text, LIMITED);
         assert_eq!(told.resumes, Some(psys_types::At(MAX_RETRY_MS + 1001)));
         assert!(service_diagnostic("provider text").is_none());
+    }
+
+    #[test]
+    fn a_wrong_model_or_address_is_told_apart_from_a_wrong_request() {
+        for error in [
+            json!({"code":"model_not_found"}),
+            json!({"type":"invalid_request_error","message":"Unknown model: x"}),
+        ] {
+            let ModelError::Refused(why) = classify(404, &json!({"error":error}), None) else {
+                panic!("{error}");
+            };
+            assert!(refusal(&why).text.contains("does not have this model"));
+        }
+        let address = json!({"error":{"type":"invalid_request_error","message":"Invalid URL"}});
+        assert_eq!(classify(404, &address, None), unexplained(404));
+        // No words of a provider get through.
+        assert!(!refusal("private words").text.contains("private"));
     }
 
     #[test]

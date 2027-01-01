@@ -373,8 +373,8 @@ impl Tools for Hands {
                 cancel: cancel.clone(),
                 done: Some(rx),
                 gone: false,
-                // Every other tool answers all at once.
-                output: (call.tool == "shell").then(|| process.live.clone()),
+                // A read answers all at once and never waits for the folder.
+                output: (!catalog::is_read(&call.tool)).then(|| process.live.clone()),
                 background: process.background,
             };
             let path = match catalog::parse(&call.tool, &call.args) {

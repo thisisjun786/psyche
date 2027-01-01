@@ -9,7 +9,7 @@ use super::{
 use crate::{
     cli::Exit,
     config,
-    declared::question::{Expected, Member, Question, source},
+    declared::question::{self, Expected, Member, Question, source},
     index,
     pieria::{Product, people::Cast},
     program::Failure,
@@ -97,6 +97,11 @@ fn starts(members: &[Member]) -> BTreeMap<String, Person> {
 /// The advisory room as the kernel holds it.
 fn space() -> Space {
     Space::new("advisory", Reality::Real, Protocol::BlindRound).expect("a valid space")
+}
+
+/// Whose work the room is. Its usage receipts have this owner too.
+pub(super) fn owner(person: &Owner) -> Option<Owner> {
+    Owner::new(person.product(), person.person(), "advisory")
 }
 
 /// Whether this matter was ever taken up in this space, also if it was withdrawn since.
@@ -247,7 +252,11 @@ impl Desk {
 
     /// Takes one question through the room.
     async fn room(&mut self, question: &Question, on: bool) -> Result<(String, Outcome), Failure> {
-        let matter = question.matter(ROOM, &self.walk.owner, super::Wall.now());
+        // Advice is kept. An attempt that ended without any is no reason not to ask anew.
+        let failed = self.given_up().await?;
+        let attempt = |n| question.attempted(ROOM, &self.walk.owner, super::Wall.now(), n);
+        let matter = (1..).map(attempt).find(|m| !failed.contains(&m.id));
+        let matter = matter.expect("a name that no attempt had");
         let id = matter.id.clone();
         let ids = question.members.iter().map(|m| m.id.clone()).collect();
         let room = Room::new(
@@ -280,23 +289,45 @@ impl Desk {
         Ok((id.clone(), self.outcome(&id).await?))
     }
 
-    async fn outcome(&self, matter: &str) -> Result<Outcome, Failure> {
+    /// Hands over every record of the room, from the oldest.
+    async fn each(&self, mut take: impl FnMut(Record)) -> Result<(), Failure> {
         let unreadable = |_| Failure::new(Exit::Session, "cannot read the recorded advice");
         let engine = space().engine();
-        let mut last: Option<Record> = None;
         let mut after = 0;
         loop {
             let page = self.walk.seat.read(&engine, &self.walk.owner, after, 1024);
             let page = page.await.map_err(unreadable)?;
             let Some(end) = page.last().map(|record| record.seq) else {
-                break;
+                return Ok(());
             };
             after = end;
-            let of = |record: &Record| record.key.0.split('/').next() == Some(matter);
-            last = page.into_iter().rfind(of).or(last);
+            page.into_iter().for_each(&mut take);
         }
+    }
+
+    /// The attempts that ended because the model gave no usable answer.
+    async fn given_up(&self) -> Result<BTreeSet<String>, Failure> {
+        let mut failed = BTreeSet::new();
+        let take = |record: Record| {
+            if record.proposal.kind == "space_gave_up" {
+                failed.extend(record.key.0.split('/').next().map(str::to_owned));
+            }
+        };
+        self.each(take).await?;
+        Ok(failed)
+    }
+
+    async fn outcome(&self, matter: &str) -> Result<Outcome, Failure> {
+        let mut last: Option<Record> = None;
+        let take = |record: Record| {
+            if record.key.0.split('/').next() == Some(matter) {
+                last = Some(record);
+            }
+        };
+        self.each(take).await?;
         let Some(record) = last else {
-            return Ok(Outcome::None("it was withdrawn".into()));
+            let why = "it was withdrawn. Give the question another id to ask it again";
+            return Ok(Outcome::None(why.into()));
         };
         if let Some(advice) = Advice::of(&record) {
             return Ok(Outcome::Advice(advice));
@@ -304,7 +335,7 @@ impl Desk {
         let body: Value = serde_json::from_str(&record.proposal.body.0).unwrap_or_default();
         let why = body["why"].as_str();
         Ok(Outcome::None(why.map_or_else(
-            || "the model gave no usable answer".into(),
+            || "the model gave no usable answer. Run this again to ask anew".into(),
             |why| format!("{why}. Ask one model instead"),
         )))
     }
@@ -517,8 +548,8 @@ pub fn execute(
     }
 
     let product = Product::load()?;
-    let owner = Owner::new(product.owner.product(), product.owner.person(), "advisory")
-        .ok_or_else(|| Failure::new(Exit::Config, "invalid product owner"))?;
+    let owner =
+        owner(&product.owner).ok_or_else(|| Failure::new(Exit::Config, "invalid product owner"))?;
     // A comparison starts from nothing and leaves nothing behind.
     let scratch = match request.action {
         Action::Pair(..) => Some(tempfile::tempdir()?),
@@ -541,12 +572,22 @@ pub fn execute(
         // Nothing here needs a model, so it works without one.
         let mut hidden = vec![];
         let seat = rt.block_on(crate::seat::select(&dir, database.as_deref(), &mut hidden))?;
-        if !rt.block_on(asked(seat.as_ref(), &space().engine(), &owner, matter))? {
+        let question = question::of_attempt(matter);
+        // An earlier attempt may have left opinions, so every one of them goes.
+        let mut attempts = 0;
+        loop {
+            let one = question::attempt(question, attempts + 1);
+            if !rt.block_on(asked(seat.as_ref(), &space().engine(), &owner, &one))? {
+                break;
+            }
+            let gone = rt.block_on(seat.withdraw_source(&source(ROOM, &owner, &one, "question")));
+            gone.map_err(|_| Failure::new(Exit::Session, "the withdrawal was not confirmed"))?;
+            attempts += 1;
+        }
+        if attempts == 0 {
             let why = "no such question here. Use the matter that its advice was printed with";
             return Err(Failure::new(Exit::Usage, why));
         }
-        let gone = rt.block_on(seat.withdraw_source(&source(ROOM, &owner, matter, "question")));
-        gone.map_err(|_| Failure::new(Exit::Session, "the withdrawal was not confirmed"))?;
         emit(out, &json!({"matter":matter,"withdrawn":true}))?;
         return Ok(Exit::Success);
     }
@@ -576,6 +617,8 @@ pub fn execute(
         _ => None,
     };
     let tiers = Tiers::open_up_to(&dir, &key, plan, "advisory", max_calls)?;
+    // The person asks. Failures of an earlier command are no reason to refuse.
+    tiers.budget.ask_anew(Task::World);
     let mut desk = Desk {
         cast,
         walk: Walk::new(

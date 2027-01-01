@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Read-only CLI views of sessions and recorded model usage.
 use crate::{cli::valid_session, protocol::Event};
-use psys_types::{Receipt, Reset, RunId};
-use std::io::{self, Write};
+use psys_types::{At, Receipt, Reset, RunId};
+use std::{
+    io::{self, Write},
+    path::Path,
+};
 
 #[derive(Debug)]
 pub struct Row {
@@ -30,20 +33,64 @@ pub(crate) fn ordered(rows: &[Row]) -> Vec<&Row> {
     view
 }
 
+/// The most letters of a first message, and of a folder, in the table.
+const WIDE: usize = 48;
+
+fn when(ms: u64) -> String {
+    let known = Some(At(ms)).filter(|at| at.0 > 0);
+    known
+        .and_then(psys_session_journal::local_time)
+        .unwrap_or_else(|| "-".into())
+}
+
+/// The name, or else how the conversation began. The quotes say that it is no name.
+fn title(row: &Row) -> String {
+    match (&row.title, &row.about) {
+        (Some(title), _) => title.escape_debug().to_string(),
+        (None, Some(about)) => match about.char_indices().nth(WIDE) {
+            Some((end, _)) => format!("\"{}...\"", about[..end].trim_end().escape_debug()),
+            None => format!("\"{}\"", about.escape_debug()),
+        },
+        (None, None) => "-".into(),
+    }
+}
+
+/// The end of the path, which tells folders apart. `home` is written as `~`.
+fn place(folder: Option<&str>, home: Option<&Path>) -> String {
+    let Some(folder) = folder else {
+        return "-".into();
+    };
+    let inside = home.and_then(|home| Path::new(folder).strip_prefix(home).ok());
+    let whole = match inside {
+        Some(rest) if rest.as_os_str().is_empty() => "~".into(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => folder.into(),
+    };
+    let extra = whole.chars().count().saturating_sub(WIDE);
+    let Some((start, _)) = whole.char_indices().nth(extra).filter(|_| extra > 0) else {
+        return whole.escape_debug().to_string();
+    };
+    let kept = &whole[start..];
+    let kept = kept.find('/').map_or(kept, |slash| &kept[slash..]);
+    format!("...{}", kept.escape_debug())
+}
+
 /// Keep even unreadable entries visible, with one physical line per session.
 pub fn sessions(out: &mut impl Write, rows: &[Row]) -> io::Result<()> {
-    writeln!(out, "#\tID\tNAME\tSTARTED\tLAST\tEND")?;
+    writeln!(out, "#\tID\tTITLE\tSTARTED\tLAST\tEND\tFOLDER")?;
+    let home = std::env::home_dir();
     for (index, row) in ordered(rows).into_iter().enumerate() {
         let end = if row.unusable() { "damaged" } else { &row.end };
         writeln!(
             out,
-            "{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}",
             index + 1,
             row.id.escape_debug(),
-            row.title.as_deref().unwrap_or_default().escape_debug(),
-            row.started,
-            row.last,
+            title(row),
+            when(row.started),
+            when(row.last),
             end.escape_debug(),
+            place(row.folder.as_deref(), home.as_deref()),
         )?;
     }
     out.flush()
@@ -407,8 +454,12 @@ mod tests {
         let mut out = Vec::new();
         sessions(&mut out, &rows).unwrap();
         assert_eq!(
-            out,
-            b"#\tID\tNAME\tSTARTED\tLAST\tEND\n1\tb\tMy work\t1\t3\tdone\n2\ta\t\t1\t2\tdone\n"
+            String::from_utf8(out).unwrap(),
+            format!(
+                "#\tID\tTITLE\tSTARTED\tLAST\tEND\tFOLDER\n\
+                 1\tb\tMy work\t{0}\t{0}\tdone\t-\n2\ta\t-\t{0}\t{0}\tdone\t-\n",
+                when(1)
+            )
         );
         for selector in [None, Some("1"), Some("01"), Some("b"), Some("My work")] {
             assert_eq!(resolve(&rows, selector), Ok("b"));
@@ -418,6 +469,36 @@ mod tests {
             assert!(resolve(&rows, Some(selector)).is_err());
         }
         assert!(resolve(&[], None).is_err());
+    }
+
+    #[test]
+    fn a_row_tells_a_person_when_what_and_where() {
+        // No epoch number, and no invented time where none is known.
+        let shown = when(1_893_488_400_000);
+        assert!(shown.starts_with("20") && shown.contains(':'), "{shown}");
+        assert_eq!(when(0), "-");
+
+        let mut one = row("a", None, 2);
+        one.about = Some("Fix the harbour lights".into());
+        assert_eq!(title(&one), "\"Fix the harbour lights\"");
+        one.about = Some("등".repeat(WIDE + 1));
+        assert_eq!(title(&one), format!("\"{}...\"", "등".repeat(WIDE)));
+        one.title = Some("Lights".into());
+        assert_eq!(title(&one), "Lights");
+
+        let home = Some(Path::new("/home/nia"));
+        assert_eq!(place(Some("/home/nia"), home), "~");
+        assert_eq!(place(Some("/home/nia/src/app"), home), "~/src/app");
+        assert_eq!(place(Some("/home/niall"), home), "/home/niall");
+        let deep = format!("/srv/{}/app/web", "한".repeat(60));
+        assert_eq!(place(Some(&deep), home), ".../app/web");
+        let many = format!("/srv/{}/app/web", "harbour/".repeat(9));
+        let short = place(Some(&many), home);
+        assert!(
+            short.starts_with(".../harbour/") && short.ends_with("/app/web"),
+            "{short}"
+        );
+        assert_eq!(place(None, home), "-");
     }
 
     #[test]
@@ -446,9 +527,11 @@ mod tests {
         sessions(&mut out, &rows).unwrap();
         let text = String::from_utf8(out).unwrap();
         assert_eq!(text.lines().count(), 4);
-        assert!(text.contains("1\tbad\tbroken\t1\t4\tdamaged\n"));
-        assert!(text.contains("2\t../x\\n\tx\\t\\u{1b}\t1\t3\tdamaged\n"));
-        assert!(text.ends_with("done\\r\n"));
+        let times = format!("{0}\t{0}", when(1));
+        assert!(text.contains(&format!("1\tbad\tbroken\t{times}\tdamaged\t-\n")));
+        let odd = format!("2\t../x\\n\tx\\t\\u{{1b}}\t{times}\tdamaged\t-\n");
+        assert!(text.contains(&odd));
+        assert!(text.ends_with("done\\r\t-\n"));
         for selector in [None, Some("1"), Some("bad"), Some("broken"), Some("2")] {
             assert_eq!(resolve(&rows, selector), Err("session is damaged"));
         }

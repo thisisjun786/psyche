@@ -174,6 +174,57 @@ fn run_prints_only_the_final_answer_once() {
     assert_eq!(err, "Session s1 ready\n");
 }
 
+#[test]
+fn whatever_follows_a_streamed_answer_starts_on_its_own_line() {
+    let usage: Event = serde_json::from_value(json!({"type":"usage","seq":2,"run":"r1",
+        "request":1,"attempt":1,"rejected":false,"model":"m","used":null,
+        "format":"openai-responses","account":null,"sent_ms":1,"first_ms":null,"ended_ms":2,
+        "front_length":1,"front":"ab","reset":null,"plain":5,"read":6,"written":7,
+        "output":8,"miss":null}))
+    .unwrap();
+    let [first, second, done] = answer();
+    let waiting = Event::ToolProgress {
+        run: "r1".into(),
+        call: "c1".into(),
+        lines: vec!["Waiting for another command in this folder to finish".into()],
+        quiet: None,
+    };
+    let inputs = commands(PROMPT).take(1).chain([
+        Input::Line("/help\n".into()),
+        first,
+        second,
+        // Shows nothing, so it breaks no line.
+        Input::live(Event::ToolProgress {
+            run: "r1".into(),
+            call: "c1".into(),
+            lines: vec!["12%".into()],
+            quiet: None,
+        }),
+        Input::live(Event::Text {
+            run: "r1".into(),
+            text: " on".into(),
+        }),
+        Input::live(usage),
+        Input::live(waiting),
+        done,
+        Input::Eof,
+    ]);
+    let (out, err) = script(Mode::Chat, inputs, accept, Exit::Success);
+    assert!(err.is_empty());
+    let shown = String::from_utf8(out.bytes).unwrap();
+    let (help, rest) = shown.split_once("Step 1\n").unwrap();
+    for command in ["/help", "/stop", "/model NAME", "/exit"] {
+        assert!(help.contains(command), "{help}");
+    }
+    assert!(
+        rest.starts_with(
+            "Go → on\nRequest 1 attempt 1 tokens: plain 5, cache read 6, written 7, output 8\n\
+             [c1] Waiting for another command in this folder to finish\n"
+        ),
+        "{rest}"
+    );
+}
+
 fn question() -> Event {
     Event::Permission {
         seq: 22,

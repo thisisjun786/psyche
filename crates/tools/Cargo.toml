@@ -23,6 +23,7 @@ psys-outlets = { workspace = true, features = ["signatures"] }
 psys-session-journal.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 libc = "0.2.192"
+encoding_rs = "0.8.44"
 regex = "1.13.2"
 httpdate = "1"
 jsonschema = { version = "0.66", default-features = false }

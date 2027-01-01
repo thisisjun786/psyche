@@ -205,6 +205,16 @@ mod tests {
         (dir, file, lock)
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_handle_inherited_during_spawn_does_not_extend_a_finished_write() {
+        let (_dir, file, lock) = held();
+        // Like a concurrent spawn between fork and exec, keep the same open file alive.
+        let _inherited = lock.try_clone().unwrap();
+        drop(lock);
+        assert!(Queue::join(&file.0).unwrap().try_lock().unwrap());
+    }
+
     #[test]
     fn a_wait_without_tokio_ends_when_the_lock_is_free() {
         let (_dir, file, lock) = held();

@@ -95,9 +95,17 @@ impl Snapshot {
                     }
                     continue;
                 }
-                Entry::ToolResult { text, from, .. } | Entry::LateTool { text, from, .. } => {
+                Entry::ToolResult {
+                    text, from, files, ..
+                }
+                | Entry::LateTool {
+                    text, from, files, ..
+                } => {
                     if mark(&line) {
                         copies.remember(text);
+                        copies
+                            .files
+                            .extend(files.iter().map(|file| file.sha256.clone()));
                     }
                     for r in from {
                         mark(r);
@@ -231,6 +239,7 @@ impl Snapshot {
                     view,
                     from,
                     gaps,
+                    files,
                     ..
                 }
                 | Entry::LateTool {
@@ -239,6 +248,7 @@ impl Snapshot {
                     view,
                     from,
                     gaps,
+                    files,
                     ..
                 } = &mut item.event
                 {
@@ -248,7 +258,7 @@ impl Snapshot {
                         .iter()
                         .any(|source| gone(source) || edited.contains(line_of(&source.id)))
                     {
-                        super::drop_quote((text, view, gaps), from, gone);
+                        super::drop_quote((text, view, gaps, files), from, gone);
                         quotes.gone.insert(seq);
                         quotes.arguments.extend(arguments);
                         // Its source only repeated the withdrawn words and stays. A

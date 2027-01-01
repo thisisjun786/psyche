@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Originals of attached files, one folder for each owner. A journal names
+//! Originals of attached files and of those a tool returned, one folder for each owner. A journal names
 //! them by hash. The records of an owner decide which ones stay, so a crash
 //! can leave an original too many but never a record without its original.
 use crate::{
@@ -9,7 +9,7 @@ use crate::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use psys_outlets::store::{Hold, StoreError};
-use psys_types::{Entry, FileRef, Json, Owner};
+use psys_types::{Entry, FileRef, Json, Message, Owner};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
@@ -55,9 +55,11 @@ pub(crate) fn named(lines: &[Json]) -> Result<HashSet<String>, StoreError> {
         };
         let data: serde_json::Value = serde_json::from_str(&line.0).map_err(|_| bad())?;
         if let Some(raw) = data.get("item")
-            && let Entry::Words(words) = codec::decode(raw)?.event
+            && let Entry::Words(Message { files, .. })
+            | Entry::ToolResult { files, .. }
+            | Entry::LateTool { files, .. } = codec::decode(raw)?.event
         {
-            found.extend(words.files.into_iter().map(|file| file.sha256));
+            found.extend(files.into_iter().map(|file| file.sha256));
         }
     }
     Ok(found)
@@ -225,6 +227,16 @@ impl Vault {
         }
         let bytes = read(&self.0.join(sha256)).map_err(unsure)?;
         Ok(bytes.filter(|bytes| hash(bytes) == sha256))
+    }
+
+    /// Whether the original is there. Only loading it checks the contents.
+    pub fn holds(&self, file: &FileRef) -> bool {
+        is_hash(&file.sha256)
+            && self
+                .0
+                .join(&file.sha256)
+                .symlink_metadata()
+                .is_ok_and(|found| found.is_file() && found.len() == file.size)
     }
 
     pub fn encoded(&self, file: &FileRef) -> Result<Option<Arc<str>>, StoreError> {

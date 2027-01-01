@@ -105,7 +105,9 @@ An unfinished run cannot resume with a required engine removed. Only an engine
 declared `with_worker()`, or a scheduled world, can hold back a saved answer
 until its worker reports. An engine that works only when asked never does.
 
-`Live::say_with` attaches files to a message. It refuses a file the current
+`ActResult::Attached` returns files from a tool. The runtime saves them and the
+result names them. One the model cannot take, or that would not fit, fails the call
+with the reason. `Live::say_with` attaches files to a message. It refuses a file the current
 model cannot read, or a message no request could hold, with `Error::Files`
 before anything is stored or recorded. A file already in the conversation
 never stops it: a model that cannot read one gets a line of text. Each send

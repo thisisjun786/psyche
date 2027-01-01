@@ -267,6 +267,7 @@ async fn review_recovered_result_waits_for_its_proposing_run_to_end() {
         how: How::Done,
         from: vec![],
         gaps: Vec::new(),
+        files: Vec::new(),
     })
     .await
     .unwrap();
@@ -304,5 +305,6 @@ fn result_entry() -> Entry {
         how: How::Done,
         from: vec![],
         gaps: Vec::new(),
+        files: Vec::new(),
     }
 }

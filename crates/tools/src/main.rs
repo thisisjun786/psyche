@@ -15,7 +15,7 @@ use files::Reach;
 use psys_tools::Kept;
 use psys_tools::catalog;
 use psys_tools::excerpt;
-use psys_tools::output::MAX_BYTES;
+use psys_tools::output::{FILE, MAX_BYTES};
 use psys_tools::stencil;
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -36,6 +36,13 @@ fn execute(action: Action, reach: Reach) -> Result<(String, bool), String> {
             limit,
             about,
         } => {
+            if let Some(bytes) = files::media_file(&path, reach)? {
+                // The host must know before the first byte that no text comes.
+                let told = io::stderr().write_all(FILE.as_bytes());
+                told.and_then(|()| io::stdout().write_all(&bytes))
+                    .map_err(|e| format!("cannot return the file: {e}"))?;
+                return Ok((String::new(), true));
+            }
             // Without a scorer the host gets the ordinary page.
             let long = about.is_some_and(|about| !about.trim().is_empty())
                 && std::env::var_os(excerpt::LONG).is_some();

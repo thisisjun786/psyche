@@ -188,6 +188,7 @@ fn gaps_split_a_result_exactly_and_a_withdrawal_leaves_none_of_its_words_in_any_
                     how: How::Done,
                     from: vec![],
                     gaps,
+                    files: vec![],
                 })
                 .await
                 .unwrap();

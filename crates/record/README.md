@@ -82,7 +82,7 @@ conversation and approval decisions survive erasure.
 
 ## Files of a conversation
 
-`Session::files()` keeps the files of a message. `put` stores the original as
+`Session::files()` keeps the files of a message or a tool result. `put` stores the original as
 `files/<sha256>` beside the owner's journals and returns a `Hold`, which the
 writer commits once the message is recorded. The journal keeps only the hash,
 size, type and name of a file. `load` checks the hash and returns `None` for

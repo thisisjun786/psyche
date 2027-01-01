@@ -82,7 +82,7 @@ pub(super) async fn ran(s: &mut Journal, id: &str, tool: &str, how: How, result:
     };
     s.record(answer_of(vec![call], Stop::Calls)).await.unwrap();
     let (text, from) = match result {
-        ActResult::Quoted { text, from } => (text, from),
+        ActResult::Quoted { text, from, .. } => (text, from),
         ActResult::Completed(text) => (text, vec![]),
         other => panic!("{other:?}"),
     };
@@ -93,6 +93,7 @@ pub(super) async fn ran(s: &mut Journal, id: &str, tool: &str, how: How, result:
         how,
         from,
         gaps: Vec::new(),
+        files: Vec::new(),
     };
     s.record(result).await.unwrap().seq
 }
@@ -339,7 +340,10 @@ async fn private_notes_reasoning_and_its_own_results_are_never_returned() {
     shorten(&mut s).await;
 
     let result = ask(&db, "work", json!({"query":"walrus"})).unwrap();
-    let ActResult::Quoted { text: found, from } = &result else {
+    let ActResult::Quoted {
+        text: found, from, ..
+    } = &result
+    else {
         panic!()
     };
     assert!(found.contains("open walrus") && found.contains("spoken walrus"));
@@ -481,6 +485,7 @@ async fn a_part_left_out_of_a_recent_result_can_be_searched_and_read_alone() {
         how: How::Done,
         from: vec![],
         gaps: gaps.clone(),
+        files: vec![],
     };
     let item = s.record(result).await.unwrap();
     // The marker in the request leads to exactly the bytes of its gap.

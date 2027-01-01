@@ -82,10 +82,10 @@ impl Conversation {
         self.has_words = false;
     }
 
-    fn deliver(&mut self, late: &mut Vec<String>) {
-        for message in late.drain(..) {
+    fn deliver(&mut self, late: &mut Vec<(String, &[FileRef])>) {
+        for (message, files) in late.drain(..) {
             self.flush();
-            self.words(&message, &[]);
+            self.words(&message, files);
         }
     }
 
@@ -101,6 +101,20 @@ impl Conversation {
         }));
         self.user.push(Block::Text(text.to_owned()));
         self.has_words = true;
+    }
+
+    /// Providers want the results of one answer side by side, so their files
+    /// follow the last of them.
+    fn attach(&mut self, returned: &mut Vec<(&str, &str, &[FileRef])>) {
+        for (tool, id, files) in returned.drain(..) {
+            self.user.push(Block::Text(format!(
+                "[Output of {tool} ({id}), not a message from the user:]"
+            )));
+            self.user.extend(files.iter().map(|file| Block::Media {
+                file: file.clone(),
+                data: None,
+            }));
+        }
     }
 
     fn note(&mut self, note: &Note, fallen: &HashSet<&SourceRef>) {
@@ -334,9 +348,14 @@ fn settled(end: &ChildSettled, start: Option<&Started>) -> String {
 
 /// A summary can only describe a file, so name the ones it took out of the
 /// request and the entry that holds each.
-fn summarized_files(items: &[Item], cut: u64) -> Option<Block> {
+fn summarized_files(items: &[Item], cut: u64, keep: &HashSet<u64>) -> Option<Block> {
     let mut arrived = HashMap::new();
     let mut lines = String::new();
+    let mut list = |seq, files: &[FileRef]| {
+        for file in files {
+            lines.push_str(&format!("\n- {} · entry {seq}", media::describe(file)));
+        }
+    };
     for item in items.iter().take_while(|item| item.seq <= cut) {
         match &item.event {
             Entry::Words(words) if !words.files.is_empty() => {
@@ -346,9 +365,14 @@ fn summarized_files(items: &[Item], cut: u64) -> Option<Block> {
                 let Some((seq, files)) = arrived.remove(id) else {
                     continue;
                 };
-                for file in files {
-                    lines.push_str(&format!("\n- {} · entry {seq}", media::describe(file)));
-                }
+                list(seq, files);
+            }
+            // A file that came back from the record has its own entry above,
+            // and one that the request keeps is not gone.
+            Entry::ToolResult { from, files, .. } | Entry::LateTool { from, files, .. }
+                if from.is_empty() && !keep.contains(&item.seq) =>
+            {
+                list(item.seq, files);
             }
             _ => {}
         }
@@ -360,8 +384,8 @@ fn summarized_files(items: &[Item], cut: u64) -> Option<Block> {
     })
 }
 
-fn conversation(
-    items: &[Item],
+fn conversation<'a>(
+    items: &'a [Item],
     tools: &[Tool],
     summary: Option<(&Shortened, usize)>,
     display: &output::Display<'_>,
@@ -374,6 +398,7 @@ fn conversation(
     let mut deferred = HashMap::new();
     let mut arrivals = HashMap::new();
     let mut late_messages = Vec::new();
+    let mut returned = Vec::new();
     let mut children = HashMap::new();
     let mut answering = false;
     let mut keep = HashSet::new();
@@ -383,12 +408,20 @@ fn conversation(
         }
         keep = retained(items, s)?;
         c.user.push(Block::Text(s.summary.clone()));
-        c.user.extend(summarized_files(items, s.cut));
+        c.user.extend(summarized_files(items, s.cut, &keep));
         for note in &s.notes {
             c.note(note, fallen);
         }
         c.flush();
     }
+    let attached = |item: &'a Item| match &item.event {
+        Entry::ToolResult { from, files, .. } | Entry::LateTool { from, files, .. }
+            if !withdrawn(from, fallen) =>
+        {
+            files.as_slice()
+        }
+        _ => &[],
+    };
     // The sweep that empties a quoting result can come after this request.
     let shown = |item, from: &[SourceRef]| {
         if withdrawn(from, fallen) {
@@ -495,7 +528,7 @@ fn conversation(
                     };
                     // A child can settle during a newer batch. Its recorded
                     // message follows that batch's last provider result slot.
-                    late_messages.push(message);
+                    late_messages.push((message, attached(item)));
                 }
             }
             Entry::LateTool { .. } => return Err(invalid("late result without pending call")),
@@ -528,6 +561,13 @@ fn conversation(
                         text: text.into_owned(),
                         error,
                     });
+                    let files = attached(item);
+                    if !files.is_empty() {
+                        returned.push((tool.as_str(), id.as_str(), files));
+                    }
+                }
+                if pending.is_empty() {
+                    c.attach(&mut returned);
                 }
             }
             Entry::Words(words) => {

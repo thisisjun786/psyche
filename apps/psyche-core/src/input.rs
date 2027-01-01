@@ -62,7 +62,7 @@ fn include(first: &mut First, path: &Path, mut file: File) -> io::Result<()> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let mut bytes = Vec::new();
     file.by_ref().take(HEAD).read_to_end(&mut bytes)?;
-    if Attachment::read(&name, bytes.as_slice()).is_none() {
+    if media::attach(&name, bytes.as_slice()).is_none() {
         let result = append(&mut first.text, bytes.as_slice().chain(file));
         return result.map_err(|cause| match media::promised(&name) {
             Some(kind) if cause.kind() == io::ErrorKind::InvalidData => io::Error::new(
@@ -80,8 +80,8 @@ fn include(first: &mut First, path: &Path, mut file: File) -> io::Result<()> {
     if bytes.len() as u64 > room {
         return Err(invalid("attached files exceed 45 MiB"));
     }
-    let attachment = Attachment::read(&name, bytes)
-        .ok_or_else(|| invalid("the file changed while it was read"))?;
+    let attachment =
+        media::attach(&name, bytes).ok_or_else(|| invalid("the file changed while it was read"))?;
     let line = format!("[attached: {}]", attachment.name);
     first.files.push(attachment);
     append(&mut first.text, line.as_bytes())

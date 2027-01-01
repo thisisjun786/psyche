@@ -2205,7 +2205,7 @@
         "철회한 파일이 백업 복원이나 갈래에서 되살아나는 구성",
         "못 읽는 과거 첨부 때문에 모델을 바꾼 대화가 멈추는 구성"
       ],
-      "current_gap": "실제 공급자로는 시험하지 않았다. read 도구의 파일 반환, 텔레그램 수신, look_back 다시 붙이기, 영상 판정은 다음 PR에서 한다.",
+      "current_gap": "실제 공급자로는 시험하지 않았다. 텔레그램 수신과 영상 판정은 다음 PR에서 한다.",
       "evidence": [
         "review-conversation-media-routes"
       ],
@@ -2234,6 +2234,8 @@
         "crates/record/",
         "crates/runtime/src/live/",
         "crates/model/",
+        "crates/tools/",
+        "crates/kit/src/look_back.rs",
         "apps/psyche-core/"
       ],
       "ignore_paths": [],

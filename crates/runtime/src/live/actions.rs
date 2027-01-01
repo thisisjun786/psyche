@@ -141,7 +141,9 @@ impl Driver {
             result,
             ActResult::Unknown | ActResult::Stopped { gone: false, .. }
         );
-        let entries = self.complete_slots(vec![(act, result)])?;
+        let mut replies = vec![(act, result)];
+        let hold = self.keep_files(&mut replies).await?;
+        let entries = self.complete_slots(replies)?;
         if unsure
             && let Some(w) = &mut self.workers
             && !w.reconcile(&self.session, &[act]).await?
@@ -149,7 +151,12 @@ impl Driver {
             self.transition(Input::Stop, entries).await?;
             return Ok(());
         }
-        self.transition(Input::Result { id: act.id }, entries).await
+        self.transition(Input::Result { id: act.id }, entries)
+            .await?;
+        if let Some(hold) = hold {
+            hold.commit();
+        }
+        Ok(())
     }
 
     /// Outward acts whose outcome was recorded as unknown since the last look.
@@ -334,6 +341,7 @@ impl Driver {
                     view: 0..usize::MAX,
                     from: vec![],
                     gaps: Vec::new(),
+                    files: Vec::new(),
                 });
                 continue;
             }
@@ -391,6 +399,7 @@ impl Driver {
                     view: 0..usize::MAX,
                     from: vec![],
                     gaps: Vec::new(),
+                    files: Vec::new(),
                 });
             }
         }

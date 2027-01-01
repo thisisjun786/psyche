@@ -19,6 +19,8 @@ pub use hands::Hands;
 pub use kept::Kept;
 #[doc(hidden)]
 pub use kept::location as open_location;
+/// Which files are no text. The worker builds on this crate alone.
+pub use psys_outlets::media;
 pub use stencil::StencilSearch;
 #[doc(hidden)]
 pub use tree::Background;

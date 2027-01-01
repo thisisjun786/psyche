@@ -84,6 +84,7 @@ pub(super) fn encode(item: &Item) -> Result<Value, StoreError> {
             view,
             from,
             gaps,
+            files,
         }
         | Entry::LateTool {
             id,
@@ -92,6 +93,7 @@ pub(super) fn encode(item: &Item) -> Result<Value, StoreError> {
             view,
             from,
             gaps,
+            files,
         } => {
             let mut data = json!({"id":id,"text":text,"how":match how { How::Done=>"done",How::Failed=>"failed",How::Blocked=>"blocked",How::Cut=>"cut",How::Unknown=>"unknown" },"start":view.start,"end":view.end});
             if !from.is_empty() {
@@ -101,6 +103,9 @@ pub(super) fn encode(item: &Item) -> Result<Value, StoreError> {
             if !gaps.is_empty() {
                 let pairs: Vec<_> = gaps.iter().map(|gap| [gap.start, gap.end]).collect();
                 data["gaps"] = json!(pairs);
+            }
+            if !files.is_empty() {
+                data["files"] = files.iter().map(encode_file).collect();
             }
             let late = matches!(item.event, Entry::LateTool { .. });
             (if late { "late_tool" } else { "tool_result" }, data)
@@ -154,6 +159,13 @@ pub(super) fn encode(item: &Item) -> Result<Value, StoreError> {
         json!({"v":1,"seq":item.seq,"revision":item.revision,"at":item.at.0,"run":item.run.0,"kind":kind,"data":data}),
     )
 }
+fn files(data: &Value) -> Result<Vec<FileRef>, StoreError> {
+    let Some(files) = data.get("files") else {
+        return Ok(vec![]);
+    };
+    let files = files.as_array().ok_or(BAD)?;
+    files.iter().map(decode_file).collect()
+}
 pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
     match get::<u32>(v, "v")? {
         1 => (),
@@ -175,15 +187,7 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
                 "follow_up" => Delivery::FollowUp,
                 _ => return Err(BAD),
             },
-            files: match d.get("files") {
-                None => vec![],
-                Some(files) => files
-                    .as_array()
-                    .ok_or(BAD)?
-                    .iter()
-                    .map(decode_file)
-                    .collect::<Result<_, _>>()?,
-            },
+            files: files(d)?,
         }),
         "placed" => Entry::Placed(MessageId(get(d, "id")?)),
         "pending" => Entry::Pending { id: get(d, "id")? },
@@ -217,6 +221,7 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
                     .collect(),
                 None => Vec::new(),
             };
+            let files = files(d)?;
             if kind == "late_tool" {
                 Entry::LateTool {
                     id,
@@ -225,6 +230,7 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
                     view,
                     from,
                     gaps,
+                    files,
                 }
             } else {
                 Entry::ToolResult {
@@ -234,6 +240,7 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
                     view,
                     from,
                     gaps,
+                    files,
                 }
             }
         }

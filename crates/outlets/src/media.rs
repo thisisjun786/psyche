@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the files of a message are, which of them a model reads and what
 //! stands in their place when it does not.
+pub use psys_types::Attachment;
 use psys_types::{Block, FileRef};
 use std::sync::Arc;
 
@@ -65,6 +66,13 @@ pub struct Reads {
     pub image: u64,
 }
 
+/// Why a file stays out, without what that means for whoever added it.
+enum Misfit {
+    Unreadable(String, &'static str),
+    TooLarge(String),
+    Full(String),
+}
+
 impl Reads {
     /// Text alone. Also the answer for a route nobody has confirmed.
     pub const NOTHING: Self = Self {
@@ -98,23 +106,44 @@ impl Reads {
     /// # Errors
     /// Names the file, the reason and what would read it.
     pub fn check(&self, model: &str, new: &[FileRef], held: u64) -> Result<(), String> {
+        self.fit(model, new, held).map_err(|misfit| match misfit {
+            Misfit::Unreadable(why, readers) => format!("{why} Nothing was sent. {readers}"),
+            Misfit::TooLarge(why) => format!("{why} Nothing was sent."),
+            Misfit::Full(why) => {
+                format!("{why} Nothing was sent. Start a new session or send a smaller file.")
+            }
+        })
+    }
+
+    /// The same for files that a tool returns. The text is for the model.
+    ///
+    /// # Errors
+    /// Names the file, the reason and what would read it.
+    pub fn check_returned(&self, model: &str, new: &[FileRef], held: u64) -> Result<(), String> {
+        self.fit(model, new, held).map_err(|misfit| match misfit {
+            Misfit::Unreadable(why, readers) => format!("{why} It was not attached. {readers}"),
+            Misfit::TooLarge(why) | Misfit::Full(why) => format!("{why} It was not attached."),
+        })
+    }
+
+    fn fit(&self, model: &str, new: &[FileRef], held: u64) -> Result<(), Misfit> {
         for file in new {
             let what = describe(file);
             match self.takes(file) {
                 Ok(()) => {}
                 Err(Absent::TooLarge) => {
-                    return Err(format!(
-                        "{what}: {model} takes pictures of at most {} MiB. Nothing was sent.",
+                    return Err(Misfit::TooLarge(format!(
+                        "{what}: {model} takes pictures of at most {} MiB.",
                         self.image >> 20
-                    ));
+                    )));
                 }
                 Err(_) => {
                     let kind = Kind::of(&file.mime);
-                    let readers = kind.map_or("", Kind::readers);
-                    return Err(format!(
-                        "{what}: {model} cannot read {} on this connection. Nothing was sent. {readers}",
+                    let why = format!(
+                        "{what}: {model} cannot read {} on this connection.",
                         file.mime
-                    ));
+                    );
+                    return Err(Misfit::Unreadable(why, kind.map_or("", Kind::readers)));
                 }
             }
         }
@@ -122,37 +151,39 @@ impl Reads {
             .iter()
             .fold(held, |sum, file| sum.saturating_add(file.size));
         if size > self.bytes {
-            return Err(format!(
-                "The files of this conversation would come to {} MiB, and a request to {model} holds {} MiB. Nothing was sent. Start a new session or send a smaller file.",
+            return Err(Misfit::Full(format!(
+                "The files of this conversation would come to {} MiB, and a request to {model} holds {} MiB.",
                 size.div_ceil(1 << 20),
                 self.bytes >> 20
-            ));
+            )));
         }
         Ok(())
     }
 }
 
-/// A file that a person adds to a message, before the store has it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Attachment {
-    pub name: String,
-    pub mime: String,
-    pub bytes: Arc<[u8]>,
+/// `None` if the contents are no picture, document, recording or film that is
+/// known here. The contents decide, never the name alone.
+#[must_use]
+pub fn attach(name: &str, bytes: impl Into<Arc<[u8]>>) -> Option<Attachment> {
+    let bytes = bytes.into();
+    let mime = identify(name, &bytes)?;
+    Some(Attachment {
+        name: clean(name),
+        mime: mime.into(),
+        bytes,
+    })
 }
 
-impl Attachment {
-    /// `None` if the contents are no picture, document, recording or film that
-    /// is known here. The contents decide, never the name alone.
-    #[must_use]
-    pub fn read(name: &str, bytes: impl Into<Arc<[u8]>>) -> Option<Self> {
-        let bytes = bytes.into();
-        let mime = identify(name, &bytes)?;
-        Some(Self {
-            name: clean(name),
-            mime: mime.into(),
-            bytes,
-        })
-    }
+/// Whether a file that starts with `head` is media and not text. Notes about
+/// `ID3` tags can start like a recording, so a name that promises no media
+/// needs contents that no text has.
+#[must_use]
+pub fn recognized(name: &str, head: &[u8]) -> bool {
+    let text = || {
+        !head.contains(&0)
+            && std::str::from_utf8(head).map_or_else(|e| e.error_len().is_none(), |_| true)
+    };
+    identify(name, head).is_some() && (promised(name).is_some() || !text())
 }
 
 fn extension(name: &str) -> String {
@@ -343,7 +374,7 @@ mod tests {
 
     #[test]
     fn the_contents_decide_what_a_file_is() {
-        let read = |name: &str, bytes: &[u8]| Attachment::read(name, bytes).map(|a| a.mime);
+        let read = |name: &str, bytes: &[u8]| attach(name, bytes).map(|a| a.mime);
         assert_eq!(
             read("a.txt", b"%PDF-1.7\n").as_deref(),
             Some("application/pdf")
@@ -371,10 +402,33 @@ mod tests {
     }
 
     #[test]
+    fn a_text_that_starts_like_a_recording_is_still_a_text() {
+        for (name, head) in [
+            ("tags.txt", &b"ID3 tags name a song"[..]),
+            ("LICENSE", b"GIF89a is a format"),
+            ("notes.md", "%PDF- 로 시작".as_bytes()),
+            // The head can end inside a character.
+            ("notes.md", &"ID3 태그".as_bytes()[..6]),
+            ("rose.png", b"version https://git-lfs.github.com/spec/v1"),
+            ("main.rs", b"fn main() {}"),
+        ] {
+            assert!(!recognized(name, head), "{name}");
+        }
+        for (name, head) in [
+            ("plan.pdf", &b"%PDF-1.7 plain"[..]),
+            ("download", b"%PDF-1.7 \xff\xfe"),
+            ("rose", b"\x89PNG\r\n\x1a\n"),
+            ("voice.wav", b"RIFF\0\0\0\0WAVEfmt "),
+        ] {
+            assert!(recognized(name, head), "{name}");
+        }
+    }
+
+    #[test]
     fn a_name_cannot_leave_its_line_or_bracket() {
-        let named = Attachment::read("../x/a]\n[b.pdf", &b"%PDF-"[..]).unwrap();
+        let named = attach("../x/a]\n[b.pdf", &b"%PDF-"[..]).unwrap();
         assert_eq!(named.name, "a) (b.pdf");
-        let plain = Attachment::read("보고서 (최종).pdf", &b"%PDF-"[..]).unwrap();
+        let plain = attach("보고서 (최종).pdf", &b"%PDF-"[..]).unwrap();
         assert_eq!(plain.name, "보고서 (최종).pdf");
     }
 

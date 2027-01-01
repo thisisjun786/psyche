@@ -76,7 +76,7 @@ async fn resume(db: &Sessions, name: &str) -> Session<FileStore> {
 }
 
 fn attachment(name: &str, bytes: &[u8]) -> Attachment {
-    Attachment::read(name, bytes).unwrap()
+    psys_outlets::media::attach(name, bytes).unwrap()
 }
 
 /// Say something about a file and end the exchange.
@@ -336,4 +336,96 @@ async fn a_path_cannot_stand_in_for_a_hash() {
         matches!(recorded, Err(StoreError::Damaged { .. })),
         "{recorded:?}"
     );
+}
+
+/// Let a tool return a file, or repeat one from `from`.
+async fn returned(
+    session: &mut Session<FileStore>,
+    tool: &str,
+    file: Attachment,
+    from: Vec<SourceRef>,
+) -> SourceRef {
+    let (files, hold) = session.files().unwrap().put(vec![file]).await.unwrap();
+    let id = format!("call-{}", session.read().len());
+    let call = Block::Call {
+        id: id.clone(),
+        item_id: None,
+        tool: tool.into(),
+        args: Json("{}".into()),
+    };
+    let answer = Entry::Answer {
+        request: 1,
+        attempt: 1,
+        answer: Answer {
+            blocks: vec![call],
+            end: Some(Stop::Calls),
+            native_stop: None,
+        },
+    };
+    session.record(answer).await.unwrap();
+    let result = Entry::ToolResult {
+        id,
+        text: "[a file]".into(),
+        how: How::Done,
+        view: 0..usize::MAX,
+        from,
+        gaps: vec![],
+        files,
+    };
+    let item = session.record(result).await.unwrap();
+    hold.commit();
+    session.line_source(&item, 0)
+}
+
+fn returned_files(db: &Sessions, name: &str) -> Vec<String> {
+    let items = db.history(&key(name)).unwrap().into_iter();
+    items
+        .filter_map(|item| match item.event {
+            Entry::ToolResult { files, .. } => Some(files),
+            _ => None,
+        })
+        .flatten()
+        .map(|file| file.name)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_file_of_a_result_is_kept_like_any_other_and_falls_with_what_it_repeats() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Sessions::at(root.path());
+    let mut session = create(&db, "main").await;
+    let plan = say(&mut session, "The plan.", attachment("plan.pdf", PDF)).await;
+    let again = attachment("plan.pdf", PDF);
+    returned(&mut session, "look_back", again, vec![plan.clone()]).await;
+    returned(&mut session, "read", attachment("a.png", PNG), vec![]).await;
+    assert_eq!(returned_files(&db, "main"), ["plan.pdf", "a.png"]);
+    let last = session.items().unwrap().last().unwrap().seq;
+    db.fork(&key("main"), last, "fork").await.unwrap();
+    let backup = db.backup_journals().unwrap();
+
+    session
+        .purge_withdrawals(std::slice::from_ref(&plan))
+        .await
+        .unwrap();
+    // A result that comes only now finds its source gone.
+    let late = attachment("plan.pdf", PDF);
+    returned(&mut session, "look_back", late, vec![plan.clone()]).await;
+    drop(session);
+    assert_eq!(returned_files(&db, "main"), ["a.png"]);
+    assert_eq!(returned_files(&db, "fork"), ["a.png"]);
+    let mut session = resume(&db, "main").await;
+    session
+        .purge_withdrawals(std::slice::from_ref(&plan))
+        .await
+        .unwrap();
+    let picture = kept(root.path());
+    assert_eq!(picture.len(), 1, "{picture:?}");
+
+    let dest = tempfile::tempdir().unwrap();
+    let restored = Sessions::at(dest.path());
+    restored
+        .restore_journals(backup, &[plan.id].into_iter().collect())
+        .unwrap();
+    assert_eq!(returned_files(&restored, "fork"), ["a.png"]);
+    assert_eq!(kept(dest.path()), picture);
 }

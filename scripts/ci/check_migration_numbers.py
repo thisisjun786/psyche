@@ -11,17 +11,32 @@ import argparse
 import re
 import subprocess
 import sys
-from collections import namedtuple
+from collections import defaultdict, namedtuple
+from dataclasses import dataclass
 from pathlib import Path
 
 DIR = "crates/storage/postgres/migrations"
+PRODUCT = "crates/storage/migrations"
 LEGACY_DIRS = ("storage-engine/postgres/migrations", "storage/postgres/migrations", "services/store/migrations")
 _NAME = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
+_PRODUCT_NAME = re.compile(r"^(\d{3})(?:_.+)?\.sql$")
+
+
+@dataclass(frozen=True)
+class Migration:
+    number: str
+    path: str
+    oid: str
+    series: str
+
+    @property
+    def key(self) -> tuple[str, str]:
+        return self.series, self.path.rsplit("/", 1)[-1]
+
 
 class GitError(RuntimeError):
     pass
 
-Migration = namedtuple("Migration", "number path")
 Below = namedtuple("Below", "path number highest")
 Shared = namedtuple("Shared", "number paths")
 
@@ -40,36 +55,53 @@ def _commit(repo: Path, rev: str) -> str:
         raise GitError(f"not a commit: {rev}")
     return got
 
-def _list_migrations(repo: Path, commit: str, directory: str) -> tuple[Migration, ...]:
-    out = _git(repo, "ls-tree", "-r", "--name-only", commit, "--", directory)
-    return tuple(Migration(m.group(1), p) for p in out.splitlines() if (m := _NAME.fullmatch(p.rsplit("/", 1)[-1])))
-
-def migrations_at(repo: Path, rev: str) -> tuple[Migration, ...]:
+def migrations_at(repo: Path, rev: str, *, allow_legacy: bool = True) -> tuple[Migration, ...]:
+    """One series per product schema, plus the original store under its current or former root."""
     commit = _commit(repo, rev)
-    found = _list_migrations(repo, commit, DIR)
-    if found:
-        return found
-    for legacy in LEGACY_DIRS:
-        found = _list_migrations(repo, commit, legacy)
-        if found:
-            return found
-    return ()
+    roots = (DIR, *LEGACY_DIRS) if allow_legacy else (DIR,)
+    out = _git(repo, "ls-tree", "-r", "-z", commit, "--", PRODUCT, *roots)
+    product: list[Migration] = []
+    stores: dict[str, list[Migration]] = defaultdict(list)
+    for entry in out.rstrip("\0").split("\0"):
+        if not entry:
+            continue
+        meta, path = entry.split("\t", 1)
+        _, kind, oid = meta.split()
+        if kind != "blob":
+            continue
+        folder, _, name = path.rpartition("/")
+        if folder.startswith(PRODUCT + "/"):
+            if match := _PRODUCT_NAME.fullmatch(name):
+                product.append(Migration(match[1], path, oid, folder))
+        elif match := _NAME.fullmatch(name):
+            for root in roots:
+                if path.startswith(root + "/"):
+                    stores[root].append(Migration(match[1], path, oid, DIR))
+                    break
+    original = next((stores[root] for root in roots if root in stores), [])
+    return tuple(original + product)
 
-def _filename(path: str) -> str:
-    return path.rsplit("/", 1)[-1]
+
+def ceilings(base: tuple[Migration, ...]) -> dict[str, str]:
+    highest: dict[str, str] = {}
+    for item in base:
+        highest[item.series] = max(highest.get(item.series, ""), item.number)
+    return highest
+
 
 def judge(base: tuple[Migration, ...], head: tuple[Migration, ...]) -> tuple[Below | Shared, ...]:
-    base_names = {_filename(item.path) for item in base}
-    highest = max((item.number for item in base), default=None)
-    below = tuple(sorted(
-        (Below(i.path, i.number, highest) for i in head if _filename(i.path) not in base_names and highest is not None and i.number <= highest),
-        key=lambda item: item.path,
-    ))
-    by_number: dict[str, list[str]] = {}
+    base_names = {item.key for item in base}
+    highest = ceilings(base)
+    below = []
+    by_number: dict[tuple[str, str], list[str]] = defaultdict(list)
     for item in head:
-        by_number.setdefault(item.number, []).append(item.path)
-    shared = tuple(Shared(num, tuple(sorted(paths))) for num, paths in sorted(by_number.items()) if len(paths) > 1)
-    return below + shared
+        ceiling = highest.get(item.series)
+        if item.key not in base_names and ceiling is not None and item.number <= ceiling:
+            below.append(Below(item.path, item.number, ceiling))
+        by_number[item.series, item.number].append(item.path)
+    shared = [Shared(num, tuple(sorted(paths))) for (_, num), paths in sorted(by_number.items()) if len(paths) > 1]
+    return tuple(below + shared)
+
 
 def render(finding: Below | Shared) -> str:
     if isinstance(finding, Below):
@@ -88,12 +120,17 @@ def main(argv: list[str] | None = None) -> int:
     except GitError as exc:
         print(f"check_migration_numbers: {exc}", file=sys.stderr)
         return 2
+    return check(base, head)
+
+
+def check(base: tuple[Migration, ...], head: tuple[Migration, ...]) -> int:
     if findings := judge(base, head):
         print("\n".join(render(item) for item in findings))
         return 1
-    highest = max((item.number for item in base), default="none")
-    print(f"check_migration_numbers: added migrations are above {highest}")
+    for series, highest in ceilings(base).items():
+        print(f"check_migration_numbers: {series} additions are above {highest}")
     return 0
+
 
 if __name__ == "__main__":
     sys.exit(main())

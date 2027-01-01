@@ -11,6 +11,14 @@
 
 Every push has its own run. A newer commit to a pull request replaces its previous run.
 
+## Store migrations
+
+Checks runs `python3 scripts/ci/check_release_migrations.py --base HEAD^1` on the merge commit.
+Files already on the base must keep their names and contents. New migrations must preserve
+stored data and use distinct numbers above the highest on the base. Each schema under
+`crates/storage/migrations/` has its own sequence (`001.sql` or `001_name.sql`).
+The original store under `crates/storage/postgres/migrations/` has a separate four-digit sequence.
+
 ## Design map
 
 Run `bash scripts/ci/check_design_map.sh` from the workspace root to repeat

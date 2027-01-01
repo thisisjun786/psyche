@@ -12,7 +12,7 @@ Scripts for CI, releases and local development. Their tests are in [tests/ci](..
 | Check licences and notices | `scripts/ci/check_ported_notices.py` |
 | Pack Psyche, or add a product's parts | [scripts/release](release/README.md) |
 | Watch for PostgreSQL security updates | `scripts/ci/postgres_minor.py` |
-| Check migration numbers and data changes | `scripts/ci/check_migration_numbers.py`, `scripts/ci/check_migration_data.py` |
+| Check applied migrations, numbers and data changes | `scripts/ci/check_release_migrations.py` |
 | List local checks for a change | `scripts/dev/verify_plan.py` |
 | Reserve ports for several worktrees | `scripts/dev/worktree_registry.py` |
 

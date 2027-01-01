@@ -2974,6 +2974,7 @@ dependencies = [
 name = "psys-tools"
 version = "0.0.1-alpha.1"
 dependencies = [
+ "encoding_rs",
  "httpdate",
  "jsonschema",
  "libc",

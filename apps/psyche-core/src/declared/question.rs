@@ -72,16 +72,42 @@ fn members() -> Vec<Member> {
     vec![member("first"), member("second")]
 }
 
+/// Between the name of a question and the number of its second and later attempts.
+const ATTEMPT: char = '~';
+
+/// The name of one attempt at a question. The first is the question's own.
+pub(crate) fn attempt(question: &str, number: u32) -> String {
+    match number {
+        0 | 1 => question.into(),
+        n => format!("{question}{ATTEMPT}{n}"),
+    }
+}
+
+/// The question that this attempt belongs to.
+pub(crate) fn of_attempt(matter: &str) -> &str {
+    match matter.rsplit_once(ATTEMPT) {
+        Some((question, n)) if n.parse::<u32>().is_ok() => question,
+        _ => matter,
+    }
+}
+
 impl Question {
     /// The same words make the same matter, so that asking again finds the earlier advice. Any
     /// change makes a new one.
     pub fn matter(&self, room: &str, owner: &Owner, now: At) -> Matter {
+        self.attempted(room, owner, now, 1)
+    }
+
+    /// The same matter under the name of this attempt. What an earlier one left does not
+    /// touch it.
+    pub fn attempted(&self, room: &str, owner: &Owner, now: At, number: u32) -> Matter {
         let digest = Sha256::digest(json!(self).to_string());
         let id = format!(
             "{}-{}",
             self.id,
             base16ct::lower::encode_string(&digest[..4])
         );
+        let id = attempt(&id, number);
         let source = |part: &str| SourceRef {
             id: source(room, owner, &id, part),
             revision: 1,

@@ -33,6 +33,11 @@ impl Gateway {
 
 /// Answers every kind of request with a point about the first evidence it was shown.
 fn gateway(tokens: impl Fn(&str) -> u64 + Send + 'static) -> Gateway {
+    broken_gateway(0, tokens)
+}
+
+/// The same after it did not know the model for the first `unknown` requests.
+fn broken_gateway(unknown: usize, tokens: impl Fn(&str) -> u64 + Send + 'static) -> Gateway {
     let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let url = format!("http://{}/v1", server.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(vec![]));
@@ -41,7 +46,21 @@ fn gateway(tokens: impl Fn(&str) -> u64 + Send + 'static) -> Gateway {
         for stream in server.incoming() {
             let mut stream = stream.unwrap();
             let request = received(&mut stream);
-            requests.lock().unwrap().push(request.clone());
+            let count = {
+                let mut requests = requests.lock().unwrap();
+                requests.push(request.clone());
+                requests.len()
+            };
+            if count <= unknown {
+                let body = json!({"error":{"code":"model_not_found","message":"no such model"}});
+                let body = body.to_string();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                continue;
+            }
             let name = request["text"]["format"]["name"].as_str().unwrap();
             let input = input(&request);
             let first = &input["evidence"][0];
@@ -222,6 +241,56 @@ fn the_room_advises_with_the_village_off_and_forgets_on_request() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("withdrawn"));
     assert_eq!(gateway.requests().len(), 3);
+}
+
+#[test]
+fn a_question_that_failed_is_asked_anew_and_its_usage_is_listed() {
+    for forget in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        question(home);
+        // Three tries of the first step fail for good.
+        let gateway = broken_gateway(3, |_| 100);
+        let run = |args: &[&str]| psyche(home, &gateway).args(args).output().unwrap();
+        let failed = run(&["advise", "question.json"]);
+        assert!(!failed.status.success());
+        let why = String::from_utf8(failed.stderr).unwrap();
+        assert!(
+            why.contains("gave no usable answer. Run this again"),
+            "{why}"
+        );
+        assert_eq!(gateway.requests().len(), 3);
+
+        let records = || fs::read_to_string(home.join("sessions/engines.json")).unwrap();
+        if forget {
+            let kept = records();
+            let (_, rest) = kept.split_once("\"move-").unwrap();
+            let matter = format!("move-{}", rest.split(['/', '"']).next().unwrap());
+            assert!(run(&["advise", "forget", &matter]).status.success());
+        }
+        let [told_now] = told(&run(&["advise", "question.json"])).try_into().unwrap();
+        assert_eq!(told_now["advice"]["answer"], "Leave on the 15th.");
+        let matter = told_now["matter"].as_str().unwrap();
+        assert!(matter.ends_with("~2"), "{matter}");
+        // That advice is kept like any other.
+        let [again] = told(&run(&["advise", "question.json"])).try_into().unwrap();
+        assert_eq!(again["advice"], told_now["advice"]);
+        assert_eq!(gateway.requests().len(), 6);
+
+        // Every call of the room is in the list of all usage.
+        let rows = told(&run(&["cache", "--jsonl"]));
+        let rows = rows.iter().filter(|row| row["engine"] == "space/advisory");
+        assert_eq!(rows.clone().count(), 6);
+        let sum: u64 = rows.filter_map(|row| row["output"].as_u64()).sum();
+        assert_eq!(sum, 60);
+
+        // The name of any attempt withdraws the question.
+        assert!(run(&["advise", "forget", matter]).status.success());
+        assert!(!records().contains("Leave on the 15th.") && !records().contains(FEE));
+        let gone = run(&["advise", "question.json"]);
+        assert!(String::from_utf8_lossy(&gone.stderr).contains("withdrawn"));
+        assert_eq!(gateway.requests().len(), 6);
+    }
 }
 
 #[test]

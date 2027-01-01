@@ -87,6 +87,23 @@ impl Mode {
     }
 }
 
+/// Shows one event of a chat. A streamed answer ends without a line break, and
+/// whatever follows it has to start on a line of its own. `open` says whether
+/// the last line still waits for its end.
+fn chat(event: &Event, open: &mut bool, out: &mut impl Write) -> io::Result<()> {
+    let mut shown = Vec::new();
+    lines::display(event, &mut shown)?;
+    let Some(last) = shown.last().copied() else {
+        return Ok(());
+    };
+    if *open && !matches!(event, Event::Text { .. }) && shown[0] != b'\n' {
+        writeln!(out)?;
+    }
+    out.write_all(&shown)?;
+    *open = last != b'\n';
+    out.flush()
+}
+
 fn reject(id: Option<u64>, reason: &'static str) -> Event {
     Event::Error {
         id,
@@ -130,6 +147,7 @@ pub(crate) fn drive_with_diagnostics<W: Write>(
     // The dispatcher has already assigned ID 1 to the one-shot prompt.
     let mut line_id = u64::from(once);
     let mut eof = false;
+    let mut open = false;
     let mut exit = Exit::Success;
     let mut refused = HashSet::new();
     let mut started = None;
@@ -145,6 +163,14 @@ pub(crate) fn drive_with_diagnostics<W: Write>(
                 vec![]
             }
             Input::Disconnected => return Err(io::ErrorKind::BrokenPipe.into()),
+            Input::Line(line) if mode == Mode::Chat && line.trim() == "/help" => {
+                if std::mem::take(&mut open) {
+                    writeln!(out)?;
+                }
+                write!(out, "{}", lines::HELP)?;
+                out.flush()?;
+                continue;
+            }
             Input::Live(event) | Input::Rejected(event) => vec![*event],
             Input::Shown(event, done) => {
                 shown = Some(done);
@@ -183,7 +209,10 @@ pub(crate) fn drive_with_diagnostics<W: Write>(
         };
         let mut queue = VecDeque::from(responses);
         while let Some(event) = queue.pop_front() {
-            mode.emit(&event, out, err)?;
+            match mode {
+                Mode::Chat => chat(&event, &mut open, out)?,
+                _ => mode.emit(&event, out, err)?,
+            }
             if let Some(done) = shown.take() {
                 // The sender may have ended meanwhile.
                 let _ = done.send(());

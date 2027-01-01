@@ -415,6 +415,12 @@ impl Budget {
         self.ledger.lock().unwrap().reserved = true;
     }
 
+    /// Stop counting the consecutive failures of this task before now, because a
+    /// person asked for it again. Calls, tokens and cost stay as they were used.
+    pub fn ask_anew(&self, task: Task) {
+        self.ledger.lock().unwrap().failures.remove(&task);
+    }
+
     pub fn window_seconds(&self) -> Option<NonZeroU64> {
         self.limits.window_seconds
     }
@@ -610,6 +616,18 @@ mod tests {
             budget.begin_at(Task::Memory, 65).err(),
             Some(Deferred::Retries)
         );
+        // Asking anew forgives the failures of this task and no use.
+        let again = |task| {
+            budget.ask_anew(task);
+            budget
+                .ledger
+                .lock()
+                .unwrap()
+                .admit(Task::Memory, 65, limits)
+        };
+        assert_eq!(again(Task::Summary), Err(Deferred::Retries));
+        assert_eq!(again(Task::Memory), Ok(()));
+        assert_eq!(budget.totals(Task::Memory).calls, 3);
         budget.begin_at(Task::Summary, 100).unwrap().finish(
             Charge {
                 tokens: 4,

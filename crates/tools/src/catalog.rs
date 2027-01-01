@@ -7,6 +7,12 @@ use serde_json::{Value, json};
 /// The private launch protocol is tested with the matching workspace build.
 pub const WORKER_HELLO: &[u8] =
     concat!("psyche-worker/2 ", env!("CARGO_PKG_VERSION"), "\n").as_bytes();
+/// The worker writes these to its error stream around a wait for the folder,
+/// which another command holds. Neither is written if the folder is free.
+pub const FOLDER_BUSY: &[u8] = b"\n[psyche: the folder is busy]\n";
+pub const FOLDER_FREE: &[u8] = b"\n[psyche: the folder is free]\n";
+/// The live output of a call that waits for the folder.
+pub const WAITING: &str = "Waiting for another command in this folder to finish";
 
 /// How far the session's tools reach. The host decides and tells the model.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

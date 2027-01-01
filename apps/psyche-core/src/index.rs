@@ -76,6 +76,13 @@ pub(crate) fn children(
 ) -> Result<Vec<crate::listing::ChildUsage>, Failure> {
     crate::recovery_sessions::ready(dir)?;
     let db = crate::journals::of(dir)?;
+    let keys = db.keys(owner).map_err(failure)?;
+    if let Some(name) = selected
+        && !keys.iter().any(|key| key.name == name)
+    {
+        let why = format!("session not found: {name}. List the IDs with psyche sessions");
+        return Err(Failure::new(Exit::Session, why));
+    }
     // Usage and family ties are never withdrawn, so no other session matters.
     let items = |key: &SessionKey| db.current(key).map(|all| all.items).map_err(failure);
     let started: Option<HashSet<_>> = match selected {
@@ -91,7 +98,7 @@ pub(crate) fn children(
         None => None,
     };
     let mut children = Vec::new();
-    for key in db.keys(owner).map_err(failure)? {
+    for key in keys {
         if started
             .as_ref()
             .is_some_and(|names| !names.contains(&key.name))

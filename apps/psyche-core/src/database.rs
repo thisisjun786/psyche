@@ -4,7 +4,7 @@
 //! the other. Without it, engine storage stays in a file.
 use crate::{cli::Exit, config, program::Failure};
 use psys_ledger_pg::local_config;
-use psys_storage::server::{Lease, Server};
+use psys_storage::server::{Error, Lease, Server};
 use std::{
     env,
     path::{Path, PathBuf},
@@ -69,6 +69,24 @@ fn failed(error: impl std::fmt::Display) -> Failure {
     Failure::new(Exit::Session, format!("managed database: {error}"))
 }
 
+/// Why the managed server does not run. Missing programs are the person's to add.
+pub fn unavailable(error: &Error) -> Failure {
+    let Error::Programs(folder) = error else {
+        return failed(error);
+    };
+    Failure::new(
+        Exit::Config,
+        format!(
+            "this needs PostgreSQL, and its programs are not in {}.\n\
+             Do one of these:\n  \
+             - Install Psyche from an archive that includes PostgreSQL.\n  \
+             - Set {PROGRAMS} to a folder with bin/postgres, bin/initdb and bin/pg_ctl.\n  \
+             - Set {SETTING} to the address of a PostgreSQL server that runs on this computer.",
+            folder.display()
+        ),
+    )
+}
+
 /// The folder of the managed server's programs. It is `postgres` next to the
 /// installed executable unless a setting names another one. Programs that
 /// happen to be on PATH are never used.
@@ -98,14 +116,15 @@ pub fn server_of(installed: &Path) -> Result<Server, Failure> {
 
 /// Start the managed server if needed. Returns its address and the lease.
 pub(crate) async fn lease(server: Server) -> Result<(String, Held), Failure> {
-    if !server.exists() {
+    let first = !server.exists();
+    let starting = server.clone();
+    if first && server.installed() {
         eprintln!("psyche: preparing the database for first use");
     }
-    let starting = server.clone();
     let lease = tokio::task::spawn_blocking(move || starting.lease())
         .await
         .map_err(failed)?
-        .map_err(failed)?;
+        .map_err(|error| unavailable(&error))?;
     server.create(NAME).await.map_err(failed)?;
     Ok((server.connection(NAME), Held::new(lease)))
 }

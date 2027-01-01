@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Files of the command line, from the option to the request and back out.
+#[allow(dead_code)]
 mod support;
 
 use base64::{Engine, engine::general_purpose::STANDARD};

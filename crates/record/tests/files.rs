@@ -141,7 +141,7 @@ async fn a_journal_holds_the_reference_and_the_folder_the_original() {
         panic!("one file");
     };
     assert_eq!((file.size, &*file.name), (PDF.len() as u64, "보고서.pdf"));
-    assert_eq!(kept(root.path()), [file.sha256.clone()]);
+    assert_eq!(kept(root.path()), std::slice::from_ref(&file.sha256));
     for line in resume(&db, "main").await.read() {
         assert!(!line.0.contains(&STANDARD.encode(PDF)));
     }
@@ -221,7 +221,7 @@ async fn a_restored_backup_brings_back_every_file_but_a_withdrawn_one() {
     let restored = Sessions::at(dest.path());
     let photo = files(&restored, "fork").remove(0);
     assert_eq!(photo.name, "a.png");
-    assert_eq!(kept(dest.path()), [photo.sha256.clone()]);
+    assert_eq!(kept(dest.path()), std::slice::from_ref(&photo.sha256));
     let opened = resume(&restored, "main").await;
     let loaded = opened.files().unwrap().load(&photo).await.unwrap();
     assert_eq!(loaded.as_deref(), Some(&*STANDARD.encode(PNG)));

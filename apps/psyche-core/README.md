@@ -998,8 +998,8 @@ Longer conversations send the newest files that fit and describe the rest.
 After a change to a model that cannot read a past file, the conversation goes
 on with `[plan.pdf · PDF · unsupported by this model]` in its place. The page
 limit of a PDF and the length limit of a recording are the provider's own and
-are not checked before sending. If one refuses a file for that reason, use
-`psyche forget` on that message to go on.
+are not checked before sending. If one refuses a file for that reason, open the
+session in `chat` and use `/forget` on that message to go on.
 
 Reads in the folder need no approval. `--allow write,shell` permits those tools to pass
 the caller's permission check. `--allow all` covers every tool. Both grants

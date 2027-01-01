@@ -23,6 +23,9 @@ impl PartialEq for Writer {
 }
 impl Eq for Writer {}
 
+/// The saved files, and what keeps them until their message is recorded.
+pub type Stored = (Vec<FileRef>, Box<dyn Hold>);
+
 /// A store-issued capability. The store checks the writer and sequence, applies
 /// the confirmed withdrawals and returns the current journal after syncing.
 /// Callers cannot supply replacement bytes or select a different directory.
@@ -40,10 +43,7 @@ pub trait Purge: std::fmt::Debug + Send + Sync {
 pub trait Files: std::fmt::Debug + Send + Sync {
     /// Save the originals. Until the returned hold goes, none is deleted.
     /// Commit it once the message that names them is recorded.
-    fn put(
-        &self,
-        files: Vec<Attachment>,
-    ) -> BoxFuture<'_, Result<(Vec<FileRef>, Box<dyn Hold>), StoreError>>;
+    fn put(&self, files: Vec<Attachment>) -> BoxFuture<'_, Result<Stored, StoreError>>;
     /// The unchanged original in Base64. `None` if it is gone or damaged.
     fn load<'a>(&'a self, file: &'a FileRef)
     -> BoxFuture<'a, Result<Option<Arc<str>>, StoreError>>;

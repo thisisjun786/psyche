@@ -332,7 +332,7 @@ behind its `requests` feature.
    that message boundary. An identical retry can pass this check.
 
 `Model::reads` names the file types the route of a model takes.
-[`live/reading.rs`](src/live/reading.rs) lists a pair of route and type only
+[`src/live/reading.rs`](src/live/reading.rs) lists a pair of route and type only
 when the provider documents it or a test of the client covers it. Every other
 pair counts as unsupported. The host fills in the Base64 of a file right before
 `Model::wire`, so a receipt and a journal hold only its hash.

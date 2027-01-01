@@ -20,9 +20,6 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// How long a call may wait for another command in its folder. That command has
-/// a time limit of its own, and the person can stop either of them.
-const LONGEST_WAIT: Duration = Duration::from_secs(600);
 /// What a flood of output keeps of its start, and as much of its end.
 const KEPT_END: usize = MAX_BYTES / 2;
 /// A cut moves to the next line end within this many bytes.
@@ -53,9 +50,8 @@ pub(crate) struct Process {
     pub raw_len: usize,
     limit: Option<Duration>,
     deadline: Option<Instant>,
-    /// Since when it waits for another command in the folder.
-    waiting: Option<Instant>,
-    longest_wait: Duration,
+    /// It waits for another command in the folder, for as long as that runs.
+    waiting: bool,
     /// The end of the output, shared with the host while the call runs.
     pub live: Output,
     /// Outlives its call, so only the end of its output is kept.
@@ -107,12 +103,6 @@ impl Process {
         if let Some(idle) = &mut self.idle {
             idle.limit = limit;
         }
-    }
-
-    /// Change how long the call may wait for the folder.
-    #[allow(dead_code)] // Only tests cannot wait as long as a host can.
-    pub fn wait_limit(&mut self, limit: Duration) {
-        self.longest_wait = limit;
     }
 
     /// Whether the output is a file. Only its worker says so, before the file.
@@ -322,8 +312,7 @@ impl Process {
             raw_len: 0,
             limit,
             deadline: None,
-            waiting: None,
-            longest_wait: LONGEST_WAIT,
+            waiting: false,
             live: Output::default(),
             background,
             idle,
@@ -442,45 +431,23 @@ impl Process {
     fn hear_folder(&mut self) {
         if self.metadata.starts_with(FOLDER_BUSY) {
             self.metadata.drain(..FOLDER_BUSY.len());
-            self.waiting = Some(Instant::now());
+            self.waiting = true;
             self.deadline = None;
             self.live.push(format!("{WAITING}\n").as_bytes());
         }
-        if self.waiting.is_some() && self.metadata.starts_with(FOLDER_FREE) {
+        if self.waiting && self.metadata.starts_with(FOLDER_FREE) {
             self.metadata.drain(..FOLDER_FREE.len());
-            self.waiting = None;
+            self.waiting = false;
             self.deadline = self.limit.map(|duration| Instant::now() + duration);
             self.live.push(b"The folder is free\n");
         }
     }
 
-    /// Wait on for the folder, or give up before the call has done anything.
-    fn wait_for_folder(&mut self, since: Instant) -> io::Result<Option<String>> {
-        if since.elapsed() < self.longest_wait {
-            std::thread::sleep(Duration::from_millis(2));
-            return Ok(None);
-        }
-        let text = self.interrupt("Stopped while waiting for the folder")?;
-        self.read_metadata()?;
-        if self.waiting.is_none() {
-            // The folder became free at the last moment.
-            self.diagnosis = Some("the wait for the folder took too long".into());
-            return Ok(Some(text));
-        }
-        self.interrupted = false;
-        self.failed = true;
-        Ok(Some(format!(
-            "Another command in this folder was still running after {} s. This call did not start and changed nothing.",
-            self.longest_wait.as_secs()
-        )))
-    }
-
     pub fn poll(&mut self) -> io::Result<Option<String>> {
         self.read_metadata()?;
-        if let Some(since) = self.waiting
-            && self.child.try_wait()?.is_none()
-        {
-            return self.wait_for_folder(since);
+        if self.waiting && self.child.try_wait()?.is_none() {
+            std::thread::sleep(Duration::from_millis(2));
+            return Ok(None);
         }
         if let (Some(end), Some(limit)) = (self.deadline, self.limit)
             && Instant::now() >= end

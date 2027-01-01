@@ -388,19 +388,58 @@ fn a_wait_for_the_folder_is_told_and_takes_no_time_from_the_command() {
 }
 
 #[test]
-fn a_call_that_never_got_the_folder_did_nothing() {
+fn a_call_stopped_while_it_waits_for_the_folder_did_nothing() {
     let session = Session::new();
     let folder = fs::File::open(&session.0).unwrap();
     folder.lock().unwrap();
     let mut worker = session.gate("shell", json!({"command":"touch made"}));
-    worker.wait_limit(Duration::from_millis(100));
     worker.release().unwrap();
-    let text = finish(&mut worker);
-    assert!(text.ends_with("This call did not start and changed nothing."));
-    assert!(worker.failed() && !worker.interrupted);
+    let end = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < end {
+        assert_eq!(worker.poll().unwrap(), None);
+    }
+    worker.interrupt("Stopped by user").unwrap();
     folder.unlock().unwrap();
     assert!(!tree::inspect(worker.pid(), worker.start, &worker.nonce).unwrap());
     assert!(!session.0.join("made").exists());
+}
+
+#[test]
+fn a_host_that_dies_frees_the_folder_while_its_command_goes_on() {
+    const FOLDER: &str = "PSYCHE_TEST_DYING_HOST";
+    if let Some(folder) = std::env::var_os(FOLDER) {
+        // The host, in a process of its own. It ends without stopping anything.
+        let session = Session(folder.into());
+        let command = "touch ready; while [ ! -e finish ]; do sleep 0.02; done; touch effect";
+        let mut worker = session.gate("shell", json!({"command":command}));
+        worker.release().unwrap();
+        while !session.0.join("ready").exists() {
+            assert_eq!(worker.poll().unwrap(), None);
+        }
+        std::process::exit(0);
+    }
+    let session = Session::new();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "a_host_that_dies_frees_the_folder_while_its_command_goes_on",
+        ])
+        .env(FOLDER, &session.0)
+        .status()
+        .unwrap();
+    assert!(status.success() && session.0.join("ready").exists());
+    let end = Instant::now() + Duration::from_secs(5);
+    let folder = fs::File::open(&session.0).unwrap();
+    while folder.try_lock().is_err() {
+        assert!(Instant::now() < end, "the folder stays locked");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!session.0.join("effect").exists());
+    fs::write(session.0.join("finish"), "").unwrap();
+    while !session.0.join("effect").exists() {
+        assert!(Instant::now() < end, "the command ended with its host");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]

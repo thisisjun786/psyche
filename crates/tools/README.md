@@ -4,7 +4,7 @@
 and `ls` can run together. `write`, `edit` and `shell` take an exclusive lock
 on the session directory. A call that finds the directory locked says so with
 `catalog::WAITING` as its live output, and its time limit starts once the
-directory is free. After ten minutes it gives up without having done anything.
+directory is free. It waits for as long as the other call runs or until it is stopped.
 If a host dies, its worker unlocks the directory within a second, also while a
 command of that host still runs. A host can use the same catalog for a code editor
 or a document assistant. `web_search` and `web_fetch` look up current public

@@ -491,34 +491,31 @@ fn the_agent_searches_the_originals_and_deletes_what_it_is_asked_to() {
     assert!(calls.iter().all(|call| call["call"] == "read"), "{calls:?}");
 }
 
-#[test]
-#[ignore = "requires a disposable local PostgreSQL with database creation rights and Chromium"]
-fn what_the_agent_sees_in_its_browser_becomes_an_original() {
+fn chromium() -> Option<std::path::PathBuf> {
     let named = std::env::var_os("PSYCHE_CHROMIUM").map(std::path::PathBuf::from);
-    let Some(program) = named.or_else(psys_surface_browser::chromium) else {
+    let found = named.or_else(psys_surface_browser::chromium);
+    if found.is_none() {
         assert!(
             std::env::var_os("CI").is_none() || !cfg!(target_os = "linux"),
             "CI has no Chromium"
         );
         eprintln!("no Chromium here, so nothing was tried");
-        return;
-    };
-    drop(support::binary());
-    let here = Computer::new("browser");
-    here.psyche(&["migrate"]);
-    here.connect(
-        "home",
-        &json!({"capture":{"learn":false},
-            "browser":{"program":program,"args":["--no-sandbox"]}}),
-    );
+    }
+    found
+}
+
+/// A site that answers everything with one page, and the first line of each request.
+fn site(page: String) -> (String, Arc<Mutex<Vec<String>>>) {
     let site = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}/", site.local_addr().unwrap());
+    let asked = Arc::<Mutex<Vec<String>>>::default();
+    let log = asked.clone();
     std::thread::spawn(move || {
         for stream in site.incoming() {
             let mut stream = stream.unwrap();
             let mut line = String::new();
             let _ = BufReader::new(stream.try_clone().unwrap()).read_line(&mut line);
-            let page = format!("<title>Harbour</title><p>{MONDAY}</p><button>Book</button>");
+            log.lock().unwrap().push(line.trim().into());
             let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close";
             let _ = write!(
                 stream,
@@ -527,6 +524,80 @@ fn what_the_agent_sees_in_its_browser_becomes_an_original() {
             );
         }
     });
+    (address, asked)
+}
+
+/// A page whose key handler sends a booking and then never answers the browser.
+#[test]
+#[ignore = "requires a disposable local PostgreSQL with database creation rights and Chromium"]
+fn an_act_without_an_answer_is_not_repeated_by_itself() {
+    let Some(program) = chromium() else { return };
+    drop(support::binary());
+    let here = Computer::new("unanswered");
+    here.psyche(&["migrate"]);
+    here.connect(
+        "home",
+        &json!({"browser":{"program":program,"args":["--no-sandbox"]}}),
+    );
+    let (address, asked) = site(
+        "<title>Harbour</title><script>onkeydown = () => {
+            const sent = new XMLHttpRequest();
+            sent.open('POST', '/book', false);
+            sent.send();
+            for (;;) {}
+        }</script>"
+            .into(),
+    );
+    let (gateway, _, next) = model();
+    let press = json!({"do":"act","act":{"act":"press","key":"Enter"}});
+    next.lock().unwrap().extend([
+        ("browser", json!({"do":"open","address":address})),
+        ("browser", press.clone()),
+        ("browser", press),
+    ]);
+    let mut rpc = here.talk(&gateway, "web");
+    rpc.send(json!({"type":"prompt","id":1,"text":"Book the ferry."}));
+    let end = Instant::now() + Duration::from_secs(90);
+    let mut outcomes = vec![];
+    let mut until = |kind: &str| {
+        loop {
+            let event = rpc.next_event(end);
+            assert_ne!(event["type"], "error", "{event}");
+            if event["type"] == "tool_ended" {
+                outcomes.push(event["outcome"].clone());
+            }
+            if event["type"] == kind {
+                return event;
+            }
+        }
+    };
+    // The same key again waits for the person.
+    let question = until("permission");
+    assert_eq!(question["reason"], "unknown", "{question}");
+    assert_eq!(outcomes, ["done", "unknown"]);
+    rpc.send(json!({"type":"stop","id":2,"run":question["run"]}));
+    while rpc.next_event(end)["type"] != "stopped" {}
+    rpc.finish(130);
+    let asked = asked.lock().unwrap();
+    let booked = asked.iter().filter(|line| line.starts_with("POST /book"));
+    assert_eq!(booked.count(), 1, "{asked:?}");
+}
+
+#[test]
+#[ignore = "requires a disposable local PostgreSQL with database creation rights and Chromium"]
+fn what_the_agent_sees_in_its_browser_becomes_an_original() {
+    let Some(program) = chromium() else { return };
+    drop(support::binary());
+    let here = Computer::new("browser");
+    here.psyche(&["migrate"]);
+    here.connect(
+        "home",
+        &json!({"capture":{"learn":false},
+            "browser":{"program":program,"args":["--no-sandbox"]}}),
+    );
+    let (address, _) = site(format!(
+        "<title>Harbour</title><p>{MONDAY}</p><button>Book</button>"
+    ));
     let (gateway, seen, next) = model();
     next.lock().unwrap().extend([
         ("browser", json!({"do":"open","address":address,"tab":null})),

@@ -140,10 +140,23 @@ impl Desk {
     }
 }
 
-fn why(error: psys_surface::Error) -> String {
-    match error.may_have_acted() {
-        true => format!("{error}. Look before you repeat it."),
-        false => error.to_string(),
+fn failed(error: impl ToString) -> ActResult {
+    ActResult::Failed(error.to_string())
+}
+
+/// How an act ended that gave no clean answer. One that may have sent something stays open, so
+/// that the runtime does not repeat it by itself.
+fn unfinished(act: &Act, error: &psys_surface::Error) -> ActResult {
+    if !error.may_have_acted() {
+        return failed(error);
+    }
+    let text = format!("{error}. Look before you repeat it.");
+    match act {
+        // These only fetch or move, like a web fetch, and a slow page is simply tried again.
+        Act::Navigate { .. } | Act::Back | Act::Forward | Act::Scroll { .. } => {
+            ActResult::Failed(text)
+        }
+        _ => ActResult::Stopped { gone: false, text },
     }
 }
 
@@ -162,12 +175,12 @@ impl Shared {
         Browser::launch(&launch).await
     }
 
-    async fn answer(&self, request: Request) -> Result<ActResult, String> {
+    async fn answer(&self, request: Request) -> Result<ActResult, ActResult> {
         let done = match request {
             Request::Tabs => {
                 let open = self.open.lock().await;
                 let tabs = match &open.browser {
-                    Some(browser) => browser.tabs().await.map_err(why)?,
+                    Some(browser) => browser.tabs().await.map_err(failed)?,
                     None => vec![],
                 };
                 let mine = |id: &str| open.pages.iter().any(|page| page.tab() == id);
@@ -186,12 +199,12 @@ impl Shared {
                     *open = Open::default();
                 }
                 if open.browser.is_none() {
-                    open.browser = Some(self.start().await.map_err(why)?);
+                    open.browser = Some(self.start().await.map_err(failed)?);
                 }
                 let Some(browser) = &open.browser else {
-                    return Err("the browser did not start".into());
+                    return Err(failed("the browser did not start"));
                 };
-                let page = Arc::new(browser.open().await.map_err(why)?);
+                let page = Arc::new(browser.open().await.map_err(failed)?);
                 open.pages.push(page.clone());
                 drop(open);
                 self.act(&page, &Act::Navigate { address }).await?;
@@ -204,18 +217,28 @@ impl Shared {
                 text,
                 picture,
             } => {
-                let page = self.open.lock().await.page(tab.as_deref())?;
+                let page = self
+                    .open
+                    .lock()
+                    .await
+                    .page(tab.as_deref())
+                    .map_err(failed)?;
                 let want = Want {
                     elements: Some(elements.unwrap_or(ELEMENTS)),
                     text: Some(text.unwrap_or(TEXT)),
                     markup: false,
                     picture,
                 };
-                let look = page.look(&want).await.map_err(why)?;
+                let look = page.look(&want).await.map_err(failed)?;
                 return Ok(self.seen(&page, look).await);
             }
             Request::Act { tab, act } => {
-                let page = self.open.lock().await.page(tab.as_deref())?;
+                let page = self
+                    .open
+                    .lock()
+                    .await
+                    .page(tab.as_deref())
+                    .map_err(failed)?;
                 let dialog = self.act(&page, &act).await?;
                 json!({"done":true,"dialog":dialog})
             }
@@ -224,34 +247,40 @@ impl Shared {
                 until,
                 seconds,
             } => {
-                let page = self.open.lock().await.page(tab.as_deref())?;
+                let page = self
+                    .open
+                    .lock()
+                    .await
+                    .page(tab.as_deref())
+                    .map_err(failed)?;
                 let within = Duration::from_secs(seconds.unwrap_or(30).clamp(1, 120));
-                page.wait(&until, within).await.map_err(why)?;
+                page.wait(&until, within).await.map_err(failed)?;
                 json!({"done":true})
             }
             Request::Close { tab } => {
                 let mut open = self.open.lock().await;
-                let page = open.page(tab.as_deref())?;
+                let page = open.page(tab.as_deref()).map_err(failed)?;
                 open.pages.pop();
                 let page = match Arc::try_unwrap(page) {
                     Ok(page) => page,
                     Err(page) => {
                         open.pages.push(page);
-                        return Err("something still happens in this tab".into());
+                        return Err(failed("something still happens in this tab"));
                     }
                 };
                 drop(open);
-                page.close().await.map_err(why)?;
+                page.close().await.map_err(failed)?;
                 json!({"closed":true})
             }
         };
         Ok(ActResult::Completed(done.to_string()))
     }
 
-    async fn act(&self, page: &Page, act: &Act) -> Result<Value, String> {
+    async fn act(&self, page: &Page, act: &Act) -> Result<Value, ActResult> {
         let lease = page.hands().take(&self.agent);
-        let lease = lease.map_err(|busy| busy.to_string())?;
-        let done = page.act(&lease, act).await.map_err(why)?;
+        let lease = lease.map_err(failed)?;
+        let done = page.act(&lease, act).await;
+        let done = done.map_err(|error| unfinished(act, &error))?;
         Ok(json!(done.dialog))
     }
 
@@ -349,10 +378,7 @@ impl Serves for Desk {
             let Some(shared) = shared else {
                 return ActResult::Failed("No browser is set up here.".into());
             };
-            shared
-                .answer(request)
-                .await
-                .unwrap_or_else(ActResult::Failed)
+            shared.answer(request).await.unwrap_or_else(|end| end)
         }))
     }
 
@@ -393,5 +419,29 @@ mod tests {
         }
         assert!(parse(r#"{"do":"wait","until":{"no_text":"Loading"},"seconds":3}"#).is_ok());
         assert!(parse(r#"{"do":"upload"}"#).is_err());
+    }
+
+    #[test]
+    fn an_act_without_an_answer_stays_open() {
+        use psys_surface::{Error, Lost};
+        let act = |act: Value| serde_json::from_value::<Act>(act).unwrap();
+        let cut = Error::Unknown("the connection ended".into());
+        let click = act(json!({"act":"click","at":{"element":"e"}}));
+        let open = |end: &ActResult| matches!(end, ActResult::Stopped { gone: false, .. });
+        assert!(open(&unfinished(&click, &cut)));
+        assert!(open(&unfinished(&act(json!({"act":"reload"})), &cut)));
+        let begun = |begun| Error::Yielded {
+            why: Lost::Person,
+            begun,
+        };
+        assert!(open(&unfinished(&click, &begun(true))));
+        for (act, error) in [
+            (click.clone(), begun(false)),
+            (click, Error::Gone),
+            (act(json!({"act":"navigate","address":"a"})), cut),
+        ] {
+            let end = unfinished(&act, &error);
+            assert!(matches!(end, ActResult::Failed(_)), "{act:?}");
+        }
     }
 }

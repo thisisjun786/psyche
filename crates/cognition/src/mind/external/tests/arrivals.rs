@@ -161,6 +161,22 @@ fn an_edit_takes_the_place_of_what_it_changed_and_a_deletion_ends_it() {
 }
 
 #[test]
+fn the_same_words_of_two_people_are_both_remembered() {
+    let f = Fixture::new();
+    let mut other = mail(2, 2, 1, MONDAY);
+    other.title = "Cy in Market".into();
+    let store = Arc::new(Store("ingest", vec![mail(1, 1, 1, MONDAY), other]));
+    f.arrive(&store, 100, At(9 * DAY));
+    let mut behind = f.behind(MONDAY);
+    behind.sort_by_key(ToString::to_string);
+    let of = |message| OriginalRef::Ingest {
+        message,
+        version: 1,
+    };
+    assert_eq!(behind, [of(1), of(2)]);
+}
+
+#[test]
 fn a_screen_that_shows_the_same_again_is_remembered_once() {
     let f = Fixture::new();
     let mut all = vec![screen(1, MONDAY), screen(2, MONDAY)];

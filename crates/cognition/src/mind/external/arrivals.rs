@@ -317,8 +317,10 @@ impl Arrivals {
         let (mut quiet, mut shown) = (vec![], vec![]);
         for arrival in items {
             let seen = self.seen(state, &arrival)?;
-            // The same screen again says nothing new.
-            let pieces = match seen.text.is_empty() || !read.insert(words(&seen.text)) {
+            // The same screen again says nothing new. The same words of two people do.
+            let again = matches!(arrival.original, OriginalRef::Capture { .. })
+                && !read.insert(words(&seen.text));
+            let pieces = match seen.text.is_empty() || again {
                 true => vec![],
                 false => parts(&arrival.text),
             };

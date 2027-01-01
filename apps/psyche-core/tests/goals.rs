@@ -992,6 +992,49 @@ fn a_claim_without_a_result_is_shown_as_advice_and_changes_no_answer() {
     assert_eq!(gateway.requests().len(), 8);
 }
 
+#[test]
+fn the_judge_reads_an_answer_after_it_is_out_and_only_adds_a_line() {
+    let said = |text: &str| {
+        let item = json!({"type":"message","role":"assistant",
+            "content":[{"type":"output_text","text":text}]});
+        let event = json!({"type":"response.completed","response":{"output":[item]}});
+        format!("data: {event}\n\n")
+    };
+    // The local rules know no Korean.
+    let claim = "테스트를 돌려 봤고 모두 통과했습니다.";
+    for answers in [true, false] {
+        let scene = Scene::new();
+        let judge = judge(answers);
+        let gateway = Gateway::new(vec![said(claim)]);
+        let url = judge.base_url();
+        let set = [
+            ("PSYCHE_JUDGMENT_URL", url.as_str()),
+            ("PSYCHE_JUDGMENT_MODEL", "Clef"),
+        ];
+        let mut rpc = scene.open_with(&set, &gateway, "job", false);
+        rpc.send(json!({"type":"prompt","id":IDS.fetch_add(1, Relaxed),"text":"Test it."}));
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let (mut done, mut advised) = (false, false);
+        while !done || advised != answers {
+            let event = rpc.next_event(deadline);
+            match event["type"].as_str().unwrap() {
+                "advice" => advised = event["text"].as_str().unwrap().contains("no tool result"),
+                "done" => {
+                    assert_eq!(event["answer"], claim);
+                    done = true;
+                }
+                _ => {}
+            }
+        }
+        rpc.finish(0);
+        let asked = judge
+            .requests()
+            .iter()
+            .any(|r| r.to_string().contains(claim));
+        assert!(asked && gateway.requests().len() == 1);
+    }
+}
+
 /// Every line that a test has to prove, in a goal with one step.
 fn tested(rpc: &mut Rpc) {
     let step = json!({"id":"sweep","task":"Sweep","done_when":["It works (test)"]});

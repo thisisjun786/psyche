@@ -105,7 +105,8 @@ fn only_suspect_claims_get_a_second_look() {
     }
     // A failure that was put right is ordinary work.
     assert!(!Assessment::default().recheck("Done.", &[failed, ran]));
-    assert!(Assessment::default().recheck("Done.", &[ran, failed]));
+    assert!(!Assessment::default().recheck("Done.", &[ran, failed]));
+    assert!(Assessment::default().recheck("Done.", &[failed]));
     assert!(!Assessment::default().recheck("I ran out of time.", &[]));
     assert!(Assessment::default().recheck(
         "Done.",

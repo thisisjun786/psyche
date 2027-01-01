@@ -285,7 +285,8 @@ Cancellation releases the step for a later wake with a fresh token.
 
 Set `Parts::advisor` to a local [Advisor](src/advice.rs) before `Icarus::new` to
 observe a session. Psyche Core installs [psys_kit::advisor](../kit/src/advisor.rs), which
-asks no model and shows each warning as an `advice` event. Keep callbacks local
+works from local rules and shows each warning as an `advice` event. With a judge,
+it starts a review of the answer from `assess` and adds the event when that returns. Keep callbacks local
 and nonblocking. Match any prepared judgments to the session, run and journal
 frontier. A child has its own key. The host controls who may see each warning.
 

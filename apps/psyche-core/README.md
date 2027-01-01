@@ -930,6 +930,9 @@ setting stops the start. With the route set:
 - With the default Mind engine, Atropos asks four questions about each recalled
   passage and reorders them. A passage that the judge is sure has nothing to do with the
   question is left out, so a question that no memory fits gets none. Doubt keeps it.
+- Once an answer is out, it reads the answer beside the tool calls of that turn. If it is
+  sure that the answer claims an action that no call shows, a note says so. No turn
+  waits for it, and the answer stays as it is.
 - Lachesis asks it before a check-in or draft and about a repeated correction, as
   described below. A direct question goes straight to the writing model.
 - Judgment calls share the token, cost and call limits above, but not the

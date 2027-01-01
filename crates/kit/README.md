@@ -84,7 +84,7 @@ for the person go through [`Report`](src/lib.rs) and hold no conversation text.
 | --- | --- |
 | [`core`](src/core.rs) | Settle which engines, behavior and spaces a declared Core runs. See [above](#assemble-a-declared-core) |
 | [`actions`](src/actions.rs) | Add an engine's tools, such as saving a memory, to the session's tools. The adapter checks each call against the journal first |
-| [`advisor`](src/advisor.rs) | Tell the person when a turn deserves a second look: an answer that claims work no tool result shows, a call that fails again unchanged, a turn that ended early, or a summary over an action with an unknown outcome. Pass it as `Parts::advisor`. It asks no model and changes nothing |
+| [`advisor`](src/advisor.rs) | Tell the person when a turn deserves a second look: an answer that claims work no tool result shows, a call that fails again unchanged, a turn that ended early, or a summary over an action with an unknown outcome. Pass it as `Parts::advisor`. It changes nothing. With `reviewed`, a judge also reads each answer once it is out |
 | [`boundary`](src/boundary.rs) | Tell which calls of a coding session need the person. `hands::live_gate` with a `Workspace` runs coding work at once and asks before a wipe of the computer or a home folder and before engine actions. Without one it asks before every write, command and delegation |
 | [`code_mode`](src/code_mode.rs) | Let the model call its tools from a short program, off by default. See [Programs](#programs) |
 | [`external`](src/external.rs) | Connect external tool servers and let the model look up their tools. See [below](#connect-external-tool-servers) |

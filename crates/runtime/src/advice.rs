@@ -177,9 +177,9 @@ impl Assessment {
                 "ran" | "executed" | "sent" | "saved" | "deployed" => !evidence
                     .iter()
                     .any(|e| e.how == How::Done && e.kind != Kind::Read),
-                // A failure on the way was put right if the last result is good.
+                // A failure can be ordinary, such as a search that finds nothing.
                 "done" | "completed" | "finished" => {
-                    evidence.last().is_none_or(|e| e.how != How::Done)
+                    evidence.iter().all(|e| e.how != How::Done)
                         || evidence.iter().any(|e| e.how == How::Unknown)
                 }
                 _ => false,
@@ -213,7 +213,8 @@ pub trait TurnObserver: Send + Sync {
 }
 
 /// Local, nonblocking host hooks. Use only assessments for this session and
-/// journal frontier. Do not run network calls on the session writer.
+/// journal frontier. Do not run network calls on the session writer. A host
+/// that asks a model starts that from a hook and tells its answer later.
 pub trait Advisor: Send + Sync {
     fn assess(&self, _: Context<'_>, _: &str, _: &[Evidence<'_>]) -> Assessment {
         Assessment::default()

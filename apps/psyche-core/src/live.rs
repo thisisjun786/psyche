@@ -1545,22 +1545,27 @@ impl Backend for App {
         let mut plugs = psys_outlets::outlets::Plugs::default();
         parts.seat = Some(seat.clone());
         let list = psys_kit::work_list::WorkList::new(db.clone(), key.clone(), &items);
-        parts.advisor = Some(Arc::new(psys_kit::advisor::Advisor::new(
-            db.clone(),
-            key.clone(),
-            {
-                let events = events.clone();
-                move |run, text| {
-                    let event = crate::protocol::Event::Advice {
-                        run: run.0.to_string(),
-                        text: text.into(),
-                    };
-                    // The writer never waits for a slow reader. A line that
-                    // finds no room is only advice.
-                    let _ = events.try_send(session::Input::live(event));
+        // Without a judge of its own the product asks nobody about a step or an answer.
+        let placed = judgments.is_some() || pass_judge.is_some();
+        let advisor = psys_kit::advisor::Advisor::new(db.clone(), key.clone(), {
+            let events = events.clone();
+            move |run, text| {
+                let event = crate::protocol::Event::Advice {
+                    run: run.0.to_string(),
+                    text: text.into(),
+                };
+                // The writer never waits for a slow reader. A line that
+                // finds no room is only advice. Nobody reads the events of a
+                // program that is about to end.
+                if let Err(std::sync::mpsc::TrySendError::Disconnected(_)) =
+                    events.try_send(session::Input::live(event))
+                {
+                    eprintln!("Note: {text}");
                 }
-            },
-        )));
+            }
+        });
+        let advisor = Arc::new(advisor.reviewed(placed.then(|| judge.clone())));
+        parts.advisor = Some(advisor.clone());
         parts.unfinished = Some({
             let (list, planning) = (list.clone(), planning.clone());
             Arc::new(move |cx| {
@@ -1646,8 +1651,6 @@ impl Backend for App {
             );
             parts.child_hands = Some(hands::copying(plain, dir, reach, copies)?);
         }
-        // Without a judge of its own the product asks nobody about a step.
-        let placed = judgments.is_some() || pass_judge.is_some();
         // Programs were bound above, and they hold their results whole.
         parts.child_hands =
             (parts.child_hands.take()).map(|bind| psys_kit::look_back::children(bind, db.clone()));
@@ -2503,6 +2506,7 @@ impl Backend for App {
                 resumed,
                 first: with_words,
                 background,
+                advisor,
                 pending_folder: update,
                 meter: tiers.meter.clone(),
                 exclusions,

@@ -2296,6 +2296,7 @@ dependencies = [
  "chrono",
  "crossterm",
  "deadpool-postgres",
+ "encoding_rs",
  "futures-util",
  "jiff",
  "psys-backend",

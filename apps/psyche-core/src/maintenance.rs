@@ -281,7 +281,7 @@ impl Settings {
 }
 
 const RESTORED: &str =
-    "restored; delivery paused. Run psyche restore inspect before enabling delivery";
+    "restored. Run psyche restore inspect to see which permissions and dates changed";
 
 /// A set brings its files back to the folder. Send the external store those it
 /// has lost since.

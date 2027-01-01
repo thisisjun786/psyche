@@ -69,7 +69,8 @@ fn standalone_approval_memory_and_usage_survive_a_restart() {
         cmd.env_clear()
             .current_dir(&work)
             .env("HOME", root)
-            .env("PSYCHE_PRESET", "companion");
+            .env("PSYCHE_PRESET", "companion")
+            .env("PSYCHE_APPROVALS", "every");
         cmd
     };
     let missing = local().args(["run", "Hello"]).output().unwrap();

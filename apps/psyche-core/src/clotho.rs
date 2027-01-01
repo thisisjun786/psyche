@@ -61,10 +61,13 @@ impl Character {
         other: Option<&str>,
         cast: &Cast,
         people: &mut Starts,
-    ) -> Result<Participant, &'static str> {
+    ) -> Result<Participant, String> {
         let unknown = self.character.trim().is_empty() && !cast.declares(&self.agent_id);
         if unknown || self.place.trim().is_empty() {
-            return Err("cradle.json requires character and place");
+            return Err(format!(
+                "cradle.json needs a character and a place for {:?}",
+                self.agent_id
+            ));
         }
         let person = people.add(&self.agent_id, self.character, String::new());
         match other {
@@ -103,7 +106,7 @@ enum Plan {
 }
 
 impl Plan {
-    fn activity(self, cast: &Cast, people: &mut Starts) -> Result<Activity, &'static str> {
+    fn activity(self, cast: &Cast, people: &mut Starts) -> Result<Activity, String> {
         Ok(match self {
             Self::Meet {
                 at,
@@ -179,23 +182,26 @@ struct Village {
     turns: Option<u32>,
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
 enum File {
     Planned(Vec<Plan>),
     Living(Village),
 }
 
 impl File {
-    fn read(home: &Path) -> Result<Option<Self>, &'static str> {
+    fn read(home: &Path) -> Result<Option<Self>, String> {
         let bytes = match fs::read(home.join("cradle.json")) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err("cannot read cradle.json"),
+            Err(error) => return Err(format!("cannot read cradle.json: {error}")),
         };
-        serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|_| "invalid cradle.json")
+        // Each form is read by itself, because together they would only tell that neither fits.
+        let list = bytes.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'[');
+        let file = match list {
+            true => serde_json::from_slice(&bytes).map(Self::Planned),
+            false => serde_json::from_slice(&bytes).map(Self::Living),
+        };
+        file.map(Some)
+            .map_err(|cause| format!("invalid cradle.json: {cause}"))
     }
 }
 
@@ -206,11 +212,11 @@ impl Village {
         seat: Arc<dyn Commit>,
         profile: &CallProfile,
         cast: &Cast,
-    ) -> Result<Living, &'static str> {
+    ) -> Result<Living, String> {
         let mut rules = Rules::default();
         if let Some(turns) = self.turns {
             if !(2..=100).contains(&turns) {
-                return Err("cradle.json allows 2 to 100 turns");
+                return Err("cradle.json allows 2 to 100 turns".into());
             }
             rules.turns = turns;
         }
@@ -218,7 +224,9 @@ impl Village {
         for one in &self.cast {
             let id = &one.villager.id;
             if one.character.trim().is_empty() && !cast.declares(id) {
-                return Err("cradle.json requires character for whom the product does not declare");
+                return Err(format!(
+                    "cradle.json needs a character for {id:?}, whom the product does not declare"
+                ));
             }
             let person = people.add(id, one.character.clone(), one.voice.clone());
             let of = |bond: &&Bond| bond.tie.from == *id;
@@ -241,7 +249,8 @@ impl Village {
             promises: self.promises,
             rules,
         };
-        let living = Living::new(setting, seat).map_err(|_| "invalid Clotho village")?;
+        let living =
+            Living::new(setting, seat).map_err(|cause| format!("cradle.json: {}", cause.0))?;
         Ok(living.with_voices(Arc::new(voices)))
     }
 }
@@ -422,7 +431,7 @@ impl Talk {
         profile: &CallProfile,
         talks: Arc<dyn Talks>,
         cast: &Cast,
-    ) -> Result<Option<Self>, &'static str> {
+    ) -> Result<Option<Self>, String> {
         let agent = owner.agent().to_owned();
         let Some(File::Living(village)) = File::read(home)? else {
             return Ok(None);
@@ -496,7 +505,7 @@ pub(crate) fn worker(
     talks: Option<Arc<dyn Talks>>,
     shift: Shift,
     cast: &Cast,
-) -> Result<Option<(Owner, Engine)>, &'static str> {
+) -> Result<Option<(Owner, Engine)>, String> {
     let world = self::owner(owner);
     let engine = match File::read(home)? {
         None => return Ok(None),
@@ -508,8 +517,8 @@ pub(crate) fn worker(
                 .map(|plan| plan.activity(cast, &mut people))
                 .collect::<Result<_, _>>()?;
             let voices = cast.voices(people.0, Some(world.clone()));
-            let schedule =
-                Schedule::new(world.clone(), activities).map_err(|_| "invalid Clotho schedule")?;
+            let schedule = Schedule::new(world.clone(), activities);
+            let schedule = schedule.map_err(|cause| format!("cradle.json: {}", cause.0))?;
             let world = World::new(schedule, seat, profile.model.clone());
             let world = world.with_profile(profile.clone());
             Engine::Planned(Box::new(world.with_voices(Arc::new(voices))))
@@ -616,19 +625,23 @@ mod tests {
 
         let mut unknown = village();
         unknown["cast"][0]["home"] = json!("nowhere");
-        assert_eq!(load(&unknown).err(), Some("invalid Clotho village"));
+        let why = |file: &serde_json::Value| load(file).err().expect("refused");
+        assert_eq!(
+            why(&unknown),
+            r#"cradle.json: invalid setting: "a" has the home "nowhere", which is not in places"#
+        );
         let mut misspelt = village();
         misspelt["promisses"] = json!([]);
-        assert_eq!(load(&misspelt).err(), Some("invalid cradle.json"));
+        assert!(why(&misspelt).contains("unknown field `promisses`"));
         // Neither may a person or a tie have a field that nobody reads.
         let mut misspelt = village();
         misspelt["cast"][0]["wnats"] = json!([]);
-        assert_eq!(load(&misspelt).err(), Some("invalid cradle.json"));
+        assert!(why(&misspelt).contains("`wnats`"), "{}", why(&misspelt));
         let mut tied = village();
         tied["ties"] = json!([{"from":"a","toward":"b","stance":"Old friends.","unsettled":null}]);
         assert!(load(&tied).unwrap().is_some());
         tied["ties"][0]["mood"] = json!("sour");
-        assert_eq!(load(&tied).err(), Some("invalid cradle.json"));
+        assert!(why(&tied).contains("`mood`"), "{}", why(&tied));
     }
 
     #[tokio::test]
@@ -940,7 +953,7 @@ mod tests {
             };
             assert_eq!(step.key.0, "day/a/named/first watch/1");
         }
-        assert_eq!(load(1).err(), Some("invalid Clotho schedule"));
-        assert_eq!(load(0).err(), Some("invalid Clotho schedule"));
+        assert!(load(1).err().unwrap().starts_with("cradle.json: "));
+        assert!(load(0).err().unwrap().starts_with("cradle.json: "));
     }
 }

@@ -39,14 +39,6 @@ impl Matter {
             .filter(move |e| e.to.is_empty() || e.to.iter().any(|to| to == id))
     }
 
-    /// Whether no member has seen anything that another has not.
-    pub(super) fn alike(&self, members: &[AgentId]) -> bool {
-        let of =
-            |id: &'_ AgentId| -> BTreeSet<_> { self.seen_by(id).map(|e| e.id.clone()).collect() };
-        let sets: BTreeSet<_> = members.iter().map(of).collect();
-        sets.len() < 2
-    }
-
     /// Everything that can be withdrawn of it.
     #[must_use]
     pub fn sources(&self) -> Vec<SourceRef> {

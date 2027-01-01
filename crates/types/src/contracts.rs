@@ -240,6 +240,34 @@ pub struct Limits {
     pub all_deaths: u64,
     pub ms: u64,
 }
+impl Limits {
+    /// What a conversation gets without limits of its own: as many steps and as
+    /// much time as the work takes. Failures and crashes in a row still end it.
+    pub const OPEN: Self = Self {
+        turns: u64::MAX,
+        retries: 3,
+        deaths: 3,
+        all_deaths: 10,
+        ms: u64::MAX,
+    };
+
+    /// The limits to run under. Earlier releases recorded 128 steps and five
+    /// minutes by default, for children less the steps already taken. Those
+    /// conversations run like new ones, and their records stay.
+    #[must_use]
+    pub fn effective(&self) -> Self {
+        let retired = Self {
+            turns: self.turns.min(128),
+            ms: 300_000,
+            ..Self::OPEN
+        };
+        if *self == retired {
+            Self::OPEN
+        } else {
+            self.clone()
+        }
+    }
+}
 /// Requests that share their front. The same for every run of one kind of step: never a step's own id.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Lane(pub String);

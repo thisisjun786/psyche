@@ -77,7 +77,9 @@ impl Scene {
     fn open_in(&self, within: &str, gateway: &Gateway, session: &str, asks: bool) -> Rpc {
         let mut command = support::binary();
         if !asks {
-            command.env_remove("PSYCHE_PRESET");
+            command
+                .env_remove("PSYCHE_PRESET")
+                .env_remove("PSYCHE_APPROVALS");
         }
         command
             .current_dir(self.work.join(within))

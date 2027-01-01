@@ -9,8 +9,7 @@ use crate::protocol::{GoalAction, GoalPlan};
 use psys_harness::design_map::{DesignMap, Status};
 use psys_harness::{
     Ask, Assignment, Blocker, Book, BookError, Card, Criterion, Ending, Envelope, Fault, Ledger,
-    MAX_SKILLS, Outcome, Page, Plan, Proof, Reports, Route, State, Step, TooManySkills, Verdict,
-    Why,
+    Outcome, Page, Plan, Proof, Reports, Route, State, Step, Verdict, Why,
 };
 use psys_outlets::commit::{Claimed, Commit, Committed, Proposal, Step as Seat, StepKey};
 use psys_runtime::{MAX_CHILD_NAME, WorkerSpec};
@@ -634,9 +633,6 @@ impl Desk {
     }
 
     fn pages(&self, step: &Step) -> Result<Vec<Page>, String> {
-        if step.skills.len() > MAX_SKILLS {
-            return Err(TooManySkills(step.skills.len()).to_string());
-        }
         step.skills.iter().map(|name| (self.pages)(name)).collect()
     }
 
@@ -667,8 +663,7 @@ impl Desk {
         };
         // A kit is not repeated here. This conversation opens its own.
         let slice = ledger.slice(&assignment, ask).map_err(|e| e.to_string())?;
-        let slice = slice.with(None, skills).map_err(|e| e.to_string())?;
-        Ok(slice.text())
+        Ok(slice.with(None, skills).text())
     }
 
     /// Nothing is recorded while something is missing, so the step goes on.

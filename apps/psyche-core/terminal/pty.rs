@@ -365,6 +365,7 @@ fn signing_in_and_out_keeps_the_screen_and_sends_nothing_to_the_model() {
     let mut command = support::binary();
     command
         .env_remove("PSYCHE_PRESET")
+        .env_remove("PSYCHE_APPROVALS")
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("PSYCHE_CLAUDE_CLI", &client);
     let (mut master, slave, before, mut child) =
@@ -405,7 +406,10 @@ fn start(
     args: &[&str],
 ) -> (File, Child, impl FnMut(&str) + use<>) {
     let mut command = support::binary();
-    command.env_remove("PSYCHE_PRESET").args(args);
+    command
+        .env_remove("PSYCHE_PRESET")
+        .env_remove("PSYCHE_APPROVALS")
+        .args(args);
     let (master, _slave, _, child) = attach(command, folder, root, &gateway.base_url());
     let until = reader(master.try_clone().unwrap());
     (master, child, until)
@@ -552,6 +556,7 @@ fn an_earlier_conversation_resumes_with_its_own_model_when_there_is_no_default()
     let mut command = support::binary();
     command
         .env_remove("PSYCHE_PRESET")
+        .env_remove("PSYCHE_APPROVALS")
         .env("PSYCHE_MODEL", "")
         .args(["resume", "jam"]);
     let (mut master, _slave, _, mut child) =

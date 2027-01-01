@@ -180,6 +180,30 @@ fn a_place_that_joins_later_brings_no_news_by_joining() {
     work(seat, &board(seat, &home), &never);
 }
 
+/// A program that names the versions of a folder in a new way gives the folder a new place.
+#[test]
+fn a_new_way_to_name_versions_brings_no_news_of_what_was_read() {
+    let place = place();
+    let seat = &place.1;
+    let old = Arc::new(Desk::default());
+    let never = |_: &Value| panic!("nothing changed");
+    work(seat, &board(seat, &old), &never);
+    old.write("ferry", MONDAY);
+    work(seat, &board(seat, &old), &|_| grasped(json!([])));
+
+    let new = Arc::new(Desk(Mutex::default(), "words"));
+    // The same file. Its version has another name than the one that was pinned.
+    new.write("ferry", BERTH);
+    work(seat, &board(seat, &new), &never);
+    assert_eq!(block(reader(seat).pinned()).unwrap().len(), 1);
+    new.write("ferry", TUESDAY);
+    let read = work(seat, &board(seat, &new), &|_| grasped(json!([])));
+    assert_eq!(read.len(), 1);
+    assert!(work(seat, &board(seat, &new), &never).is_empty());
+    let pinned = block(reader(seat).pinned()).unwrap();
+    assert_eq!((pinned.len(), pinned[1].number), (2, 2));
+}
+
 #[test]
 fn each_step_rings_for_whoever_reads_the_board() {
     let place = place();
@@ -373,4 +397,28 @@ fn a_board_belongs_to_real_work() {
     let desk = Arc::new(Desk::default());
     let profile = CallProfile::new("value", "none");
     assert!(Board::new(story, owner(), seat, watch, desk, profile).is_err());
+}
+
+#[test]
+fn a_version_without_news_says_so_and_asks_for_no_longer_look() {
+    let place = place();
+    let seat = &place.1;
+    let desk = Arc::new(Desk::default());
+    let board = board(seat, &desk);
+    work(seat, &board, &|_| panic!());
+    for news in [Some(true), Some(false), None] {
+        desk.write("ferry", &format!("{MONDAY} {news:?}"));
+        work(seat, &board, &|_| {
+            let mut answer = grasped(json!([]));
+            answer["research"] = json!("Is Monday a holiday?");
+            if let Some(news) = news {
+                answer["news"] = json!(news);
+            }
+            answer
+        });
+        let pinned = block(reader(seat).pinned()).unwrap();
+        let grasp = &pinned.last().unwrap().grasp.as_ref().unwrap().1;
+        assert_eq!(grasp.news, news != Some(false));
+        assert_eq!(grasp.research.is_some(), grasp.news);
+    }
 }

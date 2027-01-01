@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Let the model look after the person's provider sign-ins.
 //!
-//! Looking runs at once. Every change is an outward act that needs the person's
-//! answer to that exact call, whatever else the session allows. The product
+//! Looking runs at once. Every change is an outward act, so a session that asks
+//! before those needs the person's answer to that exact call. The product
 //! implements [`SignIns`] and keeps every credential to itself: the arguments
 //! have no place for one, and only the product's own words come back.
 use crate::served::{self, Serves};
@@ -122,7 +122,7 @@ pub fn parse(args: &str) -> Result<Request, &'static str> {
     Ok(request)
 }
 
-/// Only a change needs the person. Arguments that cannot be read do nothing.
+/// Only a change is an act. Arguments that cannot be read do nothing.
 #[must_use]
 pub fn kind(args: &str) -> Kind {
     match parse(args) {
@@ -137,7 +137,7 @@ pub fn tool() -> Tool {
     Tool {
         name: TOOL.into(),
         about: "Show or change which AI providers the person is signed in to. status lists every \
-            sign-in. The other actions ask the person first, so use them only on request. login \
+            sign-in. Use the other actions only when the person asks for it. login \
             starts the provider's own sign-in and may return a page and a code to pass on. Never \
             ask for a password, key or token, and never accept one in the conversation."
             .into(),
@@ -251,7 +251,7 @@ mod tests {
     }
 
     #[test]
-    fn looking_is_free_and_every_change_needs_an_answer_to_that_call() {
+    fn an_open_session_changes_sign_ins_and_one_that_asks_needs_an_answer_to_that_call() {
         let temp = tempfile::tempdir().unwrap();
         let (parent, child) = (crate::fixture::key("parent"), crate::fixture::key("child"));
         let run = RunId(1);
@@ -275,7 +275,8 @@ mod tests {
                 for args in CHANGES {
                     let call = call(args);
                     let decide = |answer| open.decide(&parent, run, call.clone(), answer);
-                    assert!(matches!(decide(None), Decision::Ask), "{args} {allow:?}");
+                    let asked = matches!(decide(None), Decision::Ask);
+                    assert_eq!(asked, !whole, "{args} {allow:?}");
                     assert!(!open.may_resume(&parent, &call));
                     let answer = Answer::new(&parent, run, &call);
                     assert!(matches!(decide(Some(&answer)), Decision::Allowed(_)));

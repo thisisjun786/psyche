@@ -4,7 +4,9 @@
 //! person's own switches win over the declaration, and a declared engine that is missing stops
 //! the start.
 use crate::{cli::Exit, program::Failure};
-use psys_contract::core::{CLOTHO, CheckIn, CoreDeclaration, LACHESIS, MissedTime, Reality};
+use psys_contract::core::{
+    CLOTHO, CheckIn, CoreDeclaration, LACHESIS, MissedTime, Protocol as Way, Reality, Space,
+};
 use psys_kit::{
     core::{Assembled, Switches},
     engines::{Engine, Engines},
@@ -18,7 +20,8 @@ use psys_outlets::{
 use psys_runtime::Module;
 use psys_types::At;
 use psys_world::space::{self, Missed, Protocol};
-use std::{collections::BTreeMap, env};
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeMap, env, path::Path};
 
 pub(crate) mod documents;
 pub(crate) mod folder;
@@ -167,6 +170,35 @@ impl Declared {
     }
 }
 
+/// The switch of the field in `PSYCHE_SPACES`.
+const FIELD: &str = "field";
+
+/// Whether the person left the field of the coding agent on.
+pub(crate) fn field_wanted() -> Result<bool, Failure> {
+    let named = env::var_os("PSYCHE_SPACES");
+    let named = named.as_deref().map(|text| text.to_str());
+    if named == Some(None) {
+        return Err(config("PSYCHE_SPACES must be UTF-8"));
+    }
+    Ok(switches(named.flatten())?.get(FIELD) != Some(&false))
+}
+
+/// The space in which the coding agent follows the documents of its folder. Each folder has
+/// one of its own, so that two conversations at work in different places never take the files
+/// of the other for a change.
+pub(crate) fn field(folder: &Path) -> Space {
+    let folder = Sha256::digest(folder.as_os_str().as_encoded_bytes());
+    let folder = base16ct::lower::encode_string(&folder);
+    Space {
+        id: format!("{FIELD}-{}", &folder[..12]),
+        reality: Reality::Real,
+        protocol: Way::Observe,
+        on: true,
+        withdrawal: None,
+        missed_time: MissedTime::Once,
+    }
+}
+
 /// The stream of one space.
 pub(crate) fn owner(id: &str, home: &Owner) -> Result<Owner, Failure> {
     let owner = Scope::Space { space: id }.owner(home.product(), home.person());
@@ -178,7 +210,7 @@ pub(crate) fn space(
     declared: &psys_contract::core::Space,
     turns: u32,
 ) -> Result<space::Space, Failure> {
-    use psys_contract::core::{Protocol as Way, Withdrawal};
+    use psys_contract::core::Withdrawal;
     let reality = match declared.reality {
         Reality::Real => space::Reality::Real,
         Reality::Fiction => space::Reality::Fiction,
@@ -291,7 +323,6 @@ pub(crate) async fn open(
 }
 
 fn watches(core: &CoreDeclaration) -> bool {
-    use psys_contract::core::Protocol as Way;
     let mut all = core.spaces.iter();
     all.any(|space| (space.reality, space.protocol) == (Reality::Real, Way::Observe))
 }

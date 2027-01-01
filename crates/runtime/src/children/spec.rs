@@ -270,7 +270,10 @@ impl WorkerSpec {
         {
             return None;
         }
-        grant.limits.turns = parent.limits.turns.checked_sub(turns)?;
+        // Without a limit there is nothing to take from it.
+        if parent.limits.effective().turns != u64::MAX {
+            grant.limits.turns = parent.limits.turns.checked_sub(turns)?;
+        }
         (grant.limits.turns > 0 && grant.limits.ms > 0 && grant.is_subset_of(parent))
             .then_some(grant)
     }

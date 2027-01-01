@@ -53,6 +53,7 @@ impl Scene {
         let mut command = support::binary();
         command
             .env_remove("PSYCHE_PRESET")
+            .env_remove("PSYCHE_APPROVALS")
             .current_dir(self.work())
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("PSYCHE_HOME", self.root.path().join("home"))
@@ -477,6 +478,7 @@ fn measured(spotlight: bool) -> Run {
     let mut command = support::binary();
     command
         .env_remove("PSYCHE_PRESET")
+        .env_remove("PSYCHE_APPROVALS")
         .current_dir(scene.work())
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("PSYCHE_HOME", scene.root.path().join("home"))

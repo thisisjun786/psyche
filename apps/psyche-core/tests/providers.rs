@@ -462,8 +462,9 @@ impl Agency {
         one
     }
 
-    fn settings(&self) -> [(&str, &str); 4] {
+    fn settings(&self) -> [(&str, &str); 5] {
         [
+            ("PSYCHE_APPROVALS", "workspace"),
             ("PSYCHE_PRESET", "coding"),
             ("PSYCHE_FORMAT", "openai-responses"),
             ("ICARUS_BASE_URL", &self.url),

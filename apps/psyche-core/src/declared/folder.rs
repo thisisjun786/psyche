@@ -17,8 +17,18 @@ const EVERY_MS: u64 = 10 * 60 * 1000;
 /// A larger folder is not watched. Reading it again and again would cost more than it tells.
 const MOST: usize = 20_000;
 const NAMED: usize = 20;
-/// Folders that tools fill by themselves.
-const MADE: [&str; 2] = ["target", "node_modules"];
+/// Folders that tools fill by themselves, in any case.
+const MADE: [&str; 9] = [
+    "target",
+    "node_modules",
+    "dist",
+    "build",
+    "_build",
+    "coverage",
+    "htmlcov",
+    "__pycache__",
+    "venv",
+];
 
 /// Size and time of each file, by its path in the folder.
 pub(super) type Files = BTreeMap<String, (u64, u128)>;
@@ -118,7 +128,7 @@ pub(super) fn list(root: &Path) -> Option<Files> {
                 continue;
             }
             if kind.is_dir() {
-                if !MADE.contains(&&*name) {
+                if !MADE.contains(&&*name.to_lowercase()) {
                     open.push(entry.path());
                 }
                 continue;
@@ -177,7 +187,14 @@ mod tests {
         assert_eq!(first.text, "1 files");
         folder.recorded(&first.id);
         // What tools make and what is hidden does not count as a change.
-        write("target/debug/app", "x");
+        for made in [
+            "target/debug/app",
+            "web/dist/report.html",
+            "Build/a.txt",
+            "coverage/index.html",
+        ] {
+            write(made, "x");
+        }
         write(".git/index", "x");
         let same = folder.look(At(2)).await.unwrap().unwrap();
         assert_eq!(same.id, first.id);

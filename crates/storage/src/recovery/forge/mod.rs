@@ -113,9 +113,16 @@ fn output(mut cmd: Command, input: &[u8]) -> Result<Vec<u8>> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()?;
-    let sent = child.stdin.take().unwrap().write_all(input);
-    let out = child.wait_with_output()?;
-    sent?;
+    let mut stdin = child.stdin.take().unwrap();
+    // Git answers before it has read everything. Waiting for either end alone
+    // could fill the other pipe and stop both.
+    let (sent, out) = std::thread::scope(|scope| {
+        let sent = scope.spawn(move || stdin.write_all(input));
+        let out = child.wait_with_output();
+        (sent.join(), out)
+    });
+    let out = out?;
+    sent.map_err(|_| invalid())??;
     if !out.status.success() {
         return Err(invalid());
     }

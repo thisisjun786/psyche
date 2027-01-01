@@ -7,8 +7,6 @@ use std::process::Command;
 
 /// A pointer is never longer than this.
 pub(crate) const LONGEST: u64 = 1024;
-/// So few that every question fits into the pipe before the first answer.
-const AT_ONCE: usize = 256;
 
 /// What a pointer says about the bytes it stands for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,28 +57,58 @@ pub(super) fn find(git: impl Fn(&[&str]) -> Command) -> Result<Vec<(String, Poin
         .filter_map(|(about, name)| Some((about.split(' ').nth(1)?, name)))
         .collect();
     let mut found = Vec::new();
-    for files in files.chunks(AT_ONCE) {
-        let ids: Vec<_> = files.iter().map(|(id, _)| *id).collect();
-        let sizes = ask(&["cat-file", "--batch-check=%(objectsize)"], &ids)?;
-        let sizes = String::from_utf8_lossy(&sizes).into_owned();
-        let short: Vec<_> = files
-            .iter()
-            .zip(sizes.lines())
-            .filter_map(|(file, size)| Some((file, size.parse::<usize>().ok()?)))
-            .filter(|(_, size)| *size as u64 <= LONGEST)
-            .collect();
-        let ids: Vec<_> = short.iter().map(|((id, _), _)| *id).collect();
-        let text = ask(&["cat-file", "--batch=%(objectsize)"], &ids)?;
-        let mut rest = text.as_slice();
-        for ((_, name), size) in short {
-            // `<size>\n<content>\n`
-            let start = size.to_string().len() + 1;
-            let content = rest.get(start..start + size).ok_or_else(super::invalid)?;
-            if let Some(pointer) = Pointer::parse(content) {
-                found.push(((*name).to_owned(), pointer));
-            }
-            rest = rest.get(start + size + 1..).ok_or_else(super::invalid)?;
+    let ids: Vec<_> = files.iter().map(|(id, _)| *id).collect();
+    let sizes = ask(&["cat-file", "--batch-check=%(objectsize)"], &ids)?;
+    let sizes = String::from_utf8_lossy(&sizes).into_owned();
+    let short: Vec<_> = files
+        .iter()
+        .zip(sizes.lines())
+        .filter_map(|(file, size)| Some((file, size.parse::<usize>().ok()?)))
+        .filter(|(_, size)| *size as u64 <= LONGEST)
+        .collect();
+    let ids: Vec<_> = short.iter().map(|((id, _), _)| *id).collect();
+    let text = ask(&["cat-file", "--batch=%(objectsize)"], &ids)?;
+    let mut rest = text.as_slice();
+    for ((_, name), size) in short {
+        // `<size>\n<content>\n`
+        let start = size.to_string().len() + 1;
+        let content = rest.get(start..start + size).ok_or_else(super::invalid)?;
+        if let Some(pointer) = Pointer::parse(content) {
+            found.push(((*name).to_owned(), pointer));
         }
+        rest = rest.get(start + size + 1..).ok_or_else(super::invalid)?;
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::recovery::forge::{command, git};
+
+    #[test]
+    fn more_pointers_than_a_pipe_holds_are_all_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = |n: usize| {
+            format!("version https://git-lfs.github.com/spec/v1\noid sha256:{n:064x}\nsize {n}\n")
+        };
+        let count = 3000;
+        for n in 0..count {
+            std::fs::write(dir.path().join(format!("{n:04}.bin")), text(n)).unwrap();
+        }
+        std::fs::write(dir.path().join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
+        git(dir.path(), &["init", "--quiet"], b"").unwrap();
+        git(dir.path(), &["-c", "core.fsync=none", "add", "--all"], b"").unwrap();
+        let found = find(|args| {
+            let mut git = command(dir.path());
+            git.args(args);
+            git
+        })
+        .unwrap();
+        assert_eq!(found.len(), count);
+        for (n, (name, pointer)) in found.into_iter().enumerate() {
+            assert_eq!(name, format!("{n:04}.bin"));
+            assert_eq!(Some(pointer), Pointer::parse(text(n).as_bytes()));
+        }
+    }
 }

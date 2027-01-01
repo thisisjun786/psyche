@@ -410,7 +410,9 @@ async fn the_content_of_lfs_files_travels_and_replaces_only_its_pointer() {
         fs::write(work.join(name), &content).unwrap();
         set_back(&work.join(name));
     }
-    let not_here = pointer(&"0".repeat(64), 5_000_000);
+    // As long as what it stands for, which must not be mistaken for it.
+    let not_here = pointer(&"0".repeat(64), 128);
+    assert_eq!(not_here.len(), 128);
     fs::write(work.join(absent), &not_here).unwrap();
     // Git LFS commits through a filter like this one.
     let filter = format!(

@@ -113,6 +113,7 @@ pub async fn pack(
             // A checkout can hold the pointer instead of the content.
             if let Ok(path) = inside(contents.work, name).await
                 && fs::metadata(&path).await?.len() == pointer.size
+                && read_pointer(&path).await?.as_ref() != Some(pointer)
             {
                 files.push(name.clone());
                 pointers.push((name.clone(), pointer.clone()));
@@ -315,16 +316,20 @@ fn names(pointer: &Pointer, blob: &Blob) -> bool {
     pointer.sha256 == blob.sha256 && pointer.size == blob.size
 }
 
+async fn read_pointer(path: &Path) -> io::Result<Option<Pointer>> {
+    if fs::metadata(path).await?.len() > LONGEST {
+        return Ok(None);
+    }
+    Ok(Pointer::parse(&fs::read(path).await?))
+}
+
 /// Make room for a file that the code only points to. Nothing else in the code
 /// gives way, and only for the very bytes that the pointer names.
 async fn pointed(work: &Path, file: &Attachment) -> Result<bool> {
     let Ok(path) = inside(work, &file.name).await else {
         return Ok(false);
     };
-    if fs::metadata(&path).await?.len() > LONGEST {
-        return Ok(false);
-    }
-    let pointer = Pointer::parse(&fs::read(&path).await?);
+    let pointer = read_pointer(&path).await?;
     let pointed = pointer.is_some_and(|pointer| names(&pointer, &file.blob));
     if pointed {
         fs::remove_file(&path).await?;

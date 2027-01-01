@@ -27,15 +27,30 @@ cli=(cargo run --locked --quiet -p psys-method --bin psyche-design-map --)
 "${cli[@]}" check --dir "$root"
 # A shallow checkout cannot tell whether a proof names a real commit, so ask its origin.
 if [[ $(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null) == true ]]; then
-  commits=$(grep -oE '"commit": *"[0-9a-f]{40}"' "$root/.design-map/map.json" | grep -oE '[0-9a-f]{40}' | sort -u || true)
+  # Only full SHAs of cards built in this repository, as in the native check.
+  commits=$(python3 - "$root/.design-map/map.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as file:
+    data = json.load(file)
+here = [card for card in data["items"] if card["target_repo"] == data["project"]["repo"]]
+print(*sorted({sha for card in here if len(sha := card.get("proof", {}).get("commit", "")) == 40}))
+PY
+  )
   if [[ -n $commits ]]; then
     git init --quiet --bare "$temp/commits"
-    # shellcheck disable=SC2086 # one argument for each commit
-    git -C "$temp/commits" fetch --quiet --depth=1 --filter=tree:0 \
-      "$(git -C "$root" remote get-url origin)" $commits || {
+    unconfirmed() {
       echo "Cannot confirm every proof commit of the design map at origin." >&2
       exit 1
     }
+    # shellcheck disable=SC2086 # one argument for each commit
+    git -C "$temp/commits" fetch --quiet --depth=1 --filter=tree:0 \
+      "$(git -C "$root" remote get-url origin)" $commits || unconfirmed
+    # Origin also serves trees and files by their SHA.
+    for commit in $commits; do
+      [[ $(git -C "$temp/commits" cat-file -t "$commit") == commit ]] || unconfirmed
+    done
   fi
 fi
 doc="$temp/DESIGN-MAP.md"

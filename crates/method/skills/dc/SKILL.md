@@ -1,5 +1,5 @@
 ---
-name: fc
+name: dc
 disable-model-invocation: true
 description: "Fact-check the work: audit a result, diff, benchmark or plan against evidence and give a blunt verdict. Fixes nothing."
 ---
@@ -29,4 +29,4 @@ Judge a finished result by what it does. Do not fix it.
 
 ## Reply
 
-Verdict first, in one or two sentences. Then each finding with its evidence and its effect, worst first, and what you could not check. The person decides what to fix and can start with `/fg`.
+Verdict first, in one or two sentences. Then each finding with its evidence and its effect, worst first, and what you could not check. The person decides what to fix and can start with `/dg`.

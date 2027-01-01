@@ -94,6 +94,7 @@ POSTGRES_PREFIXES: tuple[str, ...] = (
     "crates/session-journal-pg/",
     "crates/capture/",
     "crates/capture-pg/",
+    "crates/ingest-pg/",
     "crates/cognition/",
     "crates/mind-cli/",
     "crates/record/",

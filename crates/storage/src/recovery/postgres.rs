@@ -201,8 +201,7 @@ impl Plan {
         // Every engine can rebuild its projection from the seat and the journal.
         // A restored lease would hand out fencing numbers for a second time, so
         // the hub starts empty and its machines join again. `registered` adds the
-        // tables of the backend parts, of the conversations and of large files itself
-        // when they hold anything.
+        // tables of the backend parts and of large files itself when they hold anything.
         for row in db
             .query(
                 "SELECT n.nspname||'.'||c.relname,
@@ -215,8 +214,7 @@ impl Plan {
                  AND d.objid=c.oid AND d.refclassid='pg_class'::regclass
                  AND d.refobjsubid>0 AND d.deptype IN ('a','i'))))
              AND n.nspname !~ '^pg_'
-             AND n.nspname NOT IN ('information_schema', 'psyche_fleet', 'psyche_backend',
-                                   'psyche_session', 'psyche_files')
+             AND n.nspname NOT IN ('information_schema', 'psyche_fleet', 'psyche_backend', 'psyche_files')
              AND n.nspname <> ALL($1::text[])",
                 &[&crate::schema::derived()],
             )
@@ -231,7 +229,10 @@ impl Plan {
                 )));
             }
             // `registered` adds these itself when they hold anything.
-            if super::CAPTURE.contains(&name) || name == "psyche_capture.migrations" {
+            let known = |store: &super::Optional| {
+                store.tables.contains(&name) || store.local.contains(&name)
+            };
+            if super::OPTIONAL.iter().any(known) {
                 continue;
             }
             // And these, once the Git server was opened.
@@ -344,6 +345,9 @@ impl Plan {
         if manifest.has_any(&super::SESSIONS) {
             crate::schema::install_session(tx).await.map_err(refused)?;
         }
+        if manifest.has_any(&super::INGEST) {
+            crate::schema::install_ingest(tx).await.map_err(refused)?;
+        }
         if manifest.has_any(&[super::FILES]) {
             crate::schema::install_files(tx).await.map_err(refused)?;
         }
@@ -426,42 +430,21 @@ impl Plan {
                 registered: false,
             }));
         }
-        // Hold writers out of empty tables too. They would fill them during an
-        // upgrade, after the backup left them out.
-        let populated =
-            lock_found(tx, &super::SESSIONS, mode).await? && has_session_rows(tx).await?;
-        if manifest.is_some() && populated {
-            return Err(Error::Occupied);
-        }
-        if populated || manifest.is_some_and(|m| m.has_any(&super::SESSIONS)) {
-            plan.tables.extend(super::SESSIONS.map(|name| Table {
-                name: name.to_owned(),
-                role: None,
-                registered: false,
-            }));
-        }
-        let populated = lock_found(tx, &[super::FILES], mode).await? && has_files(tx).await?;
-        if manifest.is_some() && populated {
-            return Err(Error::Occupied);
-        }
-        if populated || manifest.is_some_and(|m| m.tables.iter().any(|t| t.name == super::FILES)) {
-            plan.tables.push(Table {
-                name: super::FILES.to_owned(),
-                role: Some(Role::Files),
-                registered: false,
-            });
-        }
-        let populated =
-            lock_found(tx, &super::CAPTURE, mode).await? && has_capture_rows(tx).await?;
-        if manifest.is_some() && populated {
-            return Err(Error::Occupied);
-        }
-        if populated || manifest.is_some_and(|m| m.has_any(&super::CAPTURE)) {
-            plan.tables.extend(super::CAPTURE.map(|name| Table {
-                name: name.to_owned(),
-                role: None,
-                registered: false,
-            }));
+        for store in super::OPTIONAL {
+            // Hold writers out of empty tables too. They would fill them during an
+            // upgrade, after the backup left them out.
+            let populated =
+                lock_found(tx, store.tables, mode).await? && has_rows(tx, store.tables).await?;
+            if manifest.is_some() && populated {
+                return Err(Error::Occupied);
+            }
+            if populated || manifest.is_some_and(|m| m.has_any(store.tables)) {
+                plan.tables.extend(store.tables.iter().map(|name| Table {
+                    name: (*name).to_owned(),
+                    role: store.role,
+                    registered: false,
+                }));
+            }
         }
         Ok(plan)
     }
@@ -657,9 +640,9 @@ fn refused(error: crate::schema::Error) -> Error {
     }
 }
 
-pub(super) async fn has_capture_tables(tx: &Transaction<'_>) -> Result<bool> {
-    let sql = "SELECT to_regclass('psyche_capture.originals') IS NOT NULL";
-    Ok(tx.query_one(sql, &[]).await?.get(0))
+pub(super) async fn has_tables(tx: &Transaction<'_>, tables: &[&str]) -> Result<bool> {
+    let sql = "SELECT to_regclass($1::text) IS NOT NULL";
+    Ok(tx.query_one(sql, &[&tables[0]]).await?.get(0))
 }
 
 /// Lock tables that only some databases have. False if this one has none. A query for
@@ -685,37 +668,31 @@ pub(super) async fn lock_found(tx: &Transaction<'_>, tables: &[&str], mode: &str
     Ok(locked)
 }
 
-/// Nobody turns capture on until this transaction ends.
-pub(super) async fn keep_captures_out(tx: &Transaction<'_>) -> Result<()> {
-    tx.batch_execute(crate::schema::CAPTURE_LOCK).await?;
-    absent(has_capture_tables(tx).await?)
-}
-
-/// Nobody starts keeping conversations here until this transaction ends.
-pub(super) async fn keep_sessions_out(tx: &Transaction<'_>) -> Result<()> {
-    tx.batch_execute(crate::schema::SESSION_LOCK).await?;
-    absent(has_session_tables(tx).await?)
-}
-
-/// Someone installed the tables just before the lock. This transaction cannot see
-/// their rows.
-fn absent(found: bool) -> Result<()> {
-    if found { Err(Error::Busy) } else { Ok(()) }
-}
-
-/// As [`keep_captures_out`], for the records of large files.
-pub(super) async fn keep_files_out(tx: &Transaction<'_>) -> Result<()> {
-    tx.batch_execute(crate::schema::FILES_LOCK).await?;
-    if has_files_table(tx).await? {
+/// Nobody installs this store until this transaction ends.
+pub(super) async fn keep_out(tx: &Transaction<'_>, store: &super::Optional) -> Result<()> {
+    tx.batch_execute(store.lock).await?;
+    if has_tables(tx, store.tables).await? {
+        // Someone did, just before. This transaction cannot see their rows.
         return Err(Error::Busy);
     }
     Ok(())
 }
 
-async fn has_capture_rows(tx: &Transaction<'_>) -> Result<bool> {
-    let sql = "SELECT EXISTS (SELECT FROM psyche_capture.originals)
-                   OR EXISTS (SELECT FROM psyche_capture.coverage)";
-    Ok(tx.query_one(sql, &[]).await?.get(0))
+async fn has_rows(tx: &Transaction<'_>, tables: &[&str]) -> Result<bool> {
+    let any: Vec<_> = tables
+        .iter()
+        .map(|table| format!("EXISTS (SELECT FROM {table})"))
+        .collect();
+    let sql = format!("SELECT {}", any.join(" OR "));
+    let sessions = tables == super::SESSIONS;
+    if sessions {
+        see_every_session(tx, true).await?;
+    }
+    let found = tx.query_one(&*sql, &[]).await?.get(0);
+    if sessions {
+        see_every_session(tx, false).await?;
+    }
+    Ok(found)
 }
 
 async fn has_memories(tx: &Transaction<'_>) -> Result<bool> {
@@ -760,19 +737,6 @@ async fn guard_sessions(tx: &Transaction<'_>, on: bool) -> Result<()> {
     Ok(())
 }
 
-pub(super) async fn has_session_tables(tx: &Transaction<'_>) -> Result<bool> {
-    let sql = "SELECT to_regclass('psyche_session.lines') IS NOT NULL";
-    Ok(tx.query_one(sql, &[]).await?.get(0))
-}
-
-async fn has_session_rows(tx: &Transaction<'_>) -> Result<bool> {
-    see_every_session(tx, true).await?;
-    let sql = "SELECT EXISTS (SELECT FROM psyche_session.sessions)";
-    let found = tx.query_one(sql, &[]).await?.get(0);
-    see_every_session(tx, false).await?;
-    Ok(found)
-}
-
 /// The policies and the check of a new link, off during an import. The links of
 /// withdrawn sources are in a backup to keep their IDs taken, and that check
 /// would refuse them. `check_backend_records` looks at the result instead.
@@ -793,16 +757,6 @@ async fn guard_backend(tx: &Transaction<'_>, on: bool) -> Result<()> {
 pub(super) async fn has_backend_tables(tx: &Transaction<'_>) -> Result<bool> {
     let sql = "SELECT to_regclass('psyche_backend.links') IS NOT NULL";
     Ok(tx.query_one(sql, &[]).await?.get(0))
-}
-
-pub(super) async fn has_files_table(tx: &Transaction<'_>) -> Result<bool> {
-    let sql = "SELECT to_regclass($1) IS NOT NULL";
-    Ok(tx.query_one(sql, &[&super::FILES]).await?.get(0))
-}
-
-async fn has_files(tx: &Transaction<'_>) -> Result<bool> {
-    let sql = format!("SELECT EXISTS (SELECT FROM {})", super::FILES);
-    Ok(tx.query_one(&*sql, &[]).await?.get(0))
 }
 
 /// An installation that never opened the Git server since an update has the

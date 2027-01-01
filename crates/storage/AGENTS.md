@@ -9,6 +9,7 @@ For a change to that original store, follow `.agents/skills/store-migration/SKIL
 | Task | Path |
 | --- | --- |
 | Tables of the seat, of recall and of [captures](../capture-pg/README.md) | `crates/storage/migrations/`, installed by `crates/storage/src/schema.rs` |
+| Messages that were read in (`psyche_ingest`) | `crates/storage/migrations/ingest/`, used by `crates/ingest-pg/` |
 | Tables that a product registers | `crates/storage/src/products.rs` |
 | Withdrawal and the checkpoint after it | `crates/storage/migrations/withdraw.sql`, `crates/storage/src/wal.rs` |
 | Large files in a folder or S3, their holders, signed addresses and the input cache | `crates/storage/src/large_files.rs`, `crates/storage/src/large_files/`, `crates/storage/migrations/files/` |

@@ -60,6 +60,8 @@ from scripts.ci import psyche_lanes
         (["crates/seat-pg/src/lib.rs"], True, False, True, True, False, False),
         (["crates/recall-pg/src/lib.rs"], True, False, True, True, False, False),
         (["crates/session-journal-pg/src/lib.rs"], True, False, True, True, False, False),
+        (["crates/ingest-pg/src/lib.rs"], True, False, False, True, False, False),
+        (["crates/ingest/src/lib.rs"], True, False, False, False, False, False),
         (["crates/cognition/src/moirai/mod.rs"], True, False, False, True, False, False),
         (["crates/mind-cli/src/ledger.rs"], True, False, False, True, False, False),
         (["tests/icarus-replay/src/lib.rs"], False, True, False, False, False, False),
@@ -196,7 +198,7 @@ def test_every_live_workspace_member_selects_its_direct_lanes():
     root = Path(__file__).resolve().parents[2]
     members = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["members"]
     storage = {"crates/storage", "crates/seat-pg", "crates/recall-pg", "crates/session-journal-pg"}
-    direct_db = storage | {"crates/capture", "crates/capture-pg", "crates/cognition", "crates/mind-cli", "crates/fleet", "crates/fleet-pg", "crates/record", "apps/psyche-core"}
+    direct_db = storage | {"crates/capture", "crates/capture-pg", "crates/ingest-pg", "crates/cognition", "crates/mind-cli", "crates/fleet", "crates/fleet-pg", "crates/record", "apps/psyche-core"}
     for member in members:
         decision = psyche_lanes.classify([f"{member}/Cargo.toml"])
         assert decision.rust_workspace, member

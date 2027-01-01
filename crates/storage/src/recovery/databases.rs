@@ -262,18 +262,6 @@ impl Plan {
                 }
             }
         }
-        if postgres::has_session_tables(tx).await? {
-            for table in super::SESSIONS {
-                if !self.tables.iter().any(|t| t.name == table) {
-                    names = format!("{names},{table}");
-                }
-            }
-        }
-        if postgres::has_files_table(tx).await?
-            && !self.tables.iter().any(|t| t.name == super::FILES)
-        {
-            names = format!("{names},{}", super::FILES);
-        }
         if postgres::has_forge_tables(tx).await? {
             for table in super::FORGE {
                 if !self.tables.iter().any(|t| t.name == table) {
@@ -281,9 +269,12 @@ impl Plan {
                 }
             }
         }
-        if postgres::has_capture_tables(tx).await? {
-            for table in super::CAPTURE {
-                if !self.tables.iter().any(|t| t.name == table) {
+        for store in super::OPTIONAL {
+            if !postgres::has_tables(tx, store.tables).await? {
+                continue;
+            }
+            for table in store.tables {
+                if !self.tables.iter().any(|t| t.name == *table) {
                     names = format!("{names},{table}");
                 }
             }

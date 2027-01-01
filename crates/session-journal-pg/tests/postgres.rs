@@ -295,6 +295,30 @@ async fn file_journals_move_in_whole_and_none_is_lost() {
 
 #[tokio::test]
 #[ignore = "requires an isolated PostgreSQL test server"]
+async fn every_table_is_in_the_backup_or_made_by_the_target() {
+    let lab = Lab::new().await;
+    let mut db = connect(&lab.config).await;
+    migrate(&mut db).await;
+    let plan = Plan::new(&[]).unwrap();
+    let sessions = lab.journals().sessions();
+    plan.check_registration(&mut db).await.unwrap();
+    drop(create(&sessions, key("one")).await);
+    plan.check_registration(&mut db).await.unwrap();
+    // A later version adds a table and forgets the backup.
+    db.batch_execute("CREATE TABLE psyche_session.later (id bigint)")
+        .await
+        .unwrap();
+    let missed = plan.check_registration(&mut db).await.unwrap_err();
+    assert!(
+        missed.to_string().contains("psyche_session.later"),
+        "{missed}"
+    );
+    drop(sessions);
+    lab.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL test server"]
 async fn a_backup_brings_every_conversation_back() {
     let (lab, target) = (Lab::new().await, Lab::new().await);
     let mut source = connect(&lab.config).await;

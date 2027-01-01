@@ -60,13 +60,58 @@ const FILES: &str = "psyche_files.objects";
 /// turned capture on.
 const CAPTURE: [&str; 2] = ["psyche_capture.originals", "psyche_capture.coverage"];
 
+/// The originals of messages that were read in, in foreign-key order. An
+/// installation has them only if it reads messages.
+const INGEST: [&str; 5] = [
+    "psyche_ingest.accounts",
+    "psyche_ingest.rooms",
+    "psyche_ingest.messages",
+    "psyche_ingest.versions",
+    "psyche_ingest.attachments",
+];
+
+/// Tables that an installation has only if it uses them.
+struct Optional {
+    tables: &'static [&'static str],
+    /// What a target makes for itself: its versions and the grants to its own logins.
+    local: &'static [&'static str],
+    /// Held while the tables are installed.
+    lock: &'static str,
+    role: Option<Role>,
+}
+
+const OPTIONAL: [Optional; 4] = [
+    Optional {
+        tables: &SESSIONS,
+        local: &["psyche_session.migrations"],
+        lock: crate::schema::SESSION_LOCK,
+        role: None,
+    },
+    Optional {
+        tables: &[FILES],
+        local: &["psyche_files.migrations"],
+        lock: crate::schema::FILES_LOCK,
+        role: Some(Role::Files),
+    },
+    Optional {
+        tables: &CAPTURE,
+        local: &["psyche_capture.migrations"],
+        lock: crate::schema::CAPTURE_LOCK,
+        role: None,
+    },
+    Optional {
+        tables: &INGEST,
+        local: &["psyche_ingest.migrations", "psyche_ingest.access"],
+        lock: crate::schema::INGEST_LOCK,
+        role: None,
+    },
+];
+
 /// Tables of Psyche that a set holds only if they have rows.
 fn optional(name: &str) -> bool {
     name == MEMORIES
-        || name == FILES
         || BACKEND.contains(&name)
-        || SESSIONS.contains(&name)
-        || CAPTURE.contains(&name)
+        || OPTIONAL.iter().any(|store| store.tables.contains(&name))
 }
 
 pub(crate) type Result<T> = std::result::Result<T, Error>;
@@ -260,18 +305,17 @@ impl Plan {
         // while it waits for the upgrade to let it write.
         let mode = if freeze { "EXCLUSIVE" } else { "ACCESS SHARE" };
         self.lock_tables(&tx, mode).await?;
-        let sessions = postgres::lock_found(&tx, &SESSIONS, mode).await?;
-        let captures = postgres::lock_found(&tx, &CAPTURE, mode).await?;
-        let files = postgres::lock_found(&tx, &[FILES], mode).await?;
+        let mut absent = Vec::new();
+        for store in &OPTIONAL {
+            if !postgres::lock_found(&tx, store.tables, mode).await? {
+                absent.push(store);
+            }
+        }
         postgres::configure(&tx).await?;
-        if freeze && !sessions {
-            postgres::keep_sessions_out(&tx).await?;
-        }
-        if freeze && !captures {
-            postgres::keep_captures_out(&tx).await?;
-        }
-        if freeze && !files {
-            postgres::keep_files_out(&tx).await?;
+        if freeze {
+            for store in absent {
+                postgres::keep_out(&tx, store).await?;
+            }
         }
         let plan = self.registered(&tx, mode, None).await?;
         if self.set_id.is_some() {

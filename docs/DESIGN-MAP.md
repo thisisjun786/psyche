@@ -3,13 +3,13 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 93 items — 대담 필요 1 · 겉핥기 0 · 구현 중 18 · 구현 전 6 · 검증됨 69
+- **Totals:** 93 items — 대담 필요 1 · 겉핥기 0 · 구현 중 19 · 구현 전 5 · 검증됨 69
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 0 | 6 | 3 | 32 | 41 |
+| P0 | 0 | 7 | 2 | 32 | 41 |
 | P1 | 0 | 10 | 1 | 37 | 48 |
 | P2 | 0 | 2 | 2 | 0 | 4 |
 
@@ -146,7 +146,7 @@
 
 통합 원장과 세션·수집·캡처 원문 저장소, 대용량 파일을 최대한 오래 보관하고 한 시점으로 복원한다
 
-- **Live paths:** `crates/storage/`, `crates/seat-pg/`, `crates/recall-pg/`, `crates/capture-pg/`
+- **Live paths:** `crates/storage/`, `crates/seat-pg/`, `crates/recall-pg/`, `crates/capture-pg/`, `crates/ingest-pg/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -196,7 +196,7 @@
 
 모델 없이 정해진 규칙으로 화면을 보고 조작하며 기기 감각이 들어오는 입구다. 사람이 입력하면 바로 양보한다
 
-- **Live paths:** `crates/surface/`, `crates/surface-browser/`, `crates/capture/`, `crates/capture-pg/`
+- **Live paths:** `crates/surface/`, `crates/surface-browser/`, `crates/capture/`, `crates/capture-pg/`, `crates/connector-runner/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -216,11 +216,11 @@
 
 직접 대화하는 채널과 읽기 전용 수집을 나눠 메시지를 들이고 내보내며 전달을 증명한다
 
-- **Live paths:** `crates/backend/src/channel.rs`, `crates/backend/src/delivery.rs`
+- **Live paths:** `crates/channel/`, `crates/channel-telegram/`, `crates/channel-mail/`, `crates/backend/src/channel.rs`, `crates/backend/src/delivery.rs`, `crates/ingest/`, `crates/ingest-pg/`, `crates/connector-runner/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
-| `tethys/message-gateway` | P0 | 대담 완료 | `planned` | 0.1.0 · Next | 대화 채널과 읽기 전용 수집 | 에이전트와는 텔레그램으로 이야기하고, 회사 메일함은 읽기만 한다. 읽는 쪽에서는 답장이 나갈 길이 없다. |
+| `tethys/message-gateway` | P0 | 대담 완료 | `in_progress` | 0.1.0 · Next | 대화 채널과 읽기 전용 수집 | 에이전트와는 텔레그램으로 이야기하고, 회사 메일함은 읽기만 한다. 읽는 쪽에서는 답장이 나갈 길이 없다. |
 
 ### 횡단 개념 · 원칙 (Platform Pillars) — `pillar`
 

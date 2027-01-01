@@ -2187,12 +2187,14 @@ dependencies = [
  "psys-channel-mail",
  "psys-channel-telegram",
  "psys-cognition",
+ "psys-connector-runner",
  "psys-contract",
  "psys-corpus",
  "psys-fleet",
  "psys-fleet-pg",
  "psys-git-sync",
  "psys-harness",
+ "psys-ingest",
  "psys-kit",
  "psys-ledger-pg",
  "psys-method",
@@ -2388,6 +2390,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "psys-connector-runner"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "psys-contract"
 version = "0.0.1-alpha.1"
 dependencies = [
@@ -2500,6 +2514,33 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "thiserror",
+]
+
+[[package]]
+name = "psys-ingest"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "psys-connector-runner",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "psys-ingest-pg"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "deadpool-postgres",
+ "futures-util",
+ "psys-connector-runner",
+ "psys-ingest",
+ "psys-storage",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-postgres",
 ]
 
 [[package]]

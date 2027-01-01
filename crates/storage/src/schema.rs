@@ -46,6 +46,13 @@ const CAPTURE: [&str; 1] = [include_str!("../migrations/capture/001.sql")];
 /// Held while the tables of captures are installed, and by an upgrade that found none.
 pub(crate) const CAPTURE_LOCK: &str = "SELECT pg_advisory_xact_lock(1886615909, 1667330164)";
 
+/// The originals of messages that were read in. Append only. It has a history of its
+/// own, because an installation can read nothing in.
+const INGEST: [&str; 1] = [include_str!("../migrations/ingest/001.sql")];
+
+/// Held while those tables are installed, and by an upgrade that found none.
+pub(crate) const INGEST_LOCK: &str = "SELECT pg_advisory_xact_lock(1886615909, 1768842611)";
+
 /// Withdraw source `$2` of seat `$1` with everything made from it. The caller
 /// holds the seat row. Returns how many sources this call withdrew.
 pub const WITHDRAW: &str = include_str!("../migrations/withdraw.sql");
@@ -73,6 +80,8 @@ pub enum Error {
     Files,
     #[error("the PostgreSQL capture schema is newer than this version or incomplete")]
     Capture,
+    #[error("the PostgreSQL ingest schema is newer than this version or incomplete")]
+    Ingest,
     #[error("this login does not exist, or row security cannot hold it to one store")]
     Login,
     #[error(transparent)]
@@ -181,20 +190,83 @@ pub async fn install_capture(tx: &Transaction<'_>) -> Result<(), Error> {
 pub async fn backend_ready(db: &tokio_postgres::Client) -> Result<bool, Error> {
     // `to_regclass` refuses a login without rights on the schema. The catalog
     // answers anyone, so the refusal comes from the table itself.
+    ready(db, "psyche_backend", BACKEND.len())
+        .await?
+        .ok_or(Error::Backend)
+}
+
+/// `None` if the history of `schema` is newer than `steps` or has a gap.
+async fn ready(
+    db: &tokio_postgres::Client,
+    schema: &str,
+    steps: usize,
+) -> Result<Option<bool>, Error> {
     let exists = "SELECT EXISTS (SELECT FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-        WHERE n.nspname='psyche_backend' AND c.relname='migrations')";
-    if !db.query_one(exists, &[]).await?.get::<_, bool>(0) {
-        return Ok(false);
+        WHERE n.nspname=$1 AND c.relname='migrations')";
+    if !db.query_one(exists, &[&schema]).await?.get::<_, bool>(0) {
+        return Ok(Some(false));
     }
-    let sql = "SELECT version FROM psyche_backend.migrations ORDER BY version";
-    let rows = db.query(sql, &[]).await?;
+    let sql = format!("SELECT version FROM {schema}.migrations ORDER BY version");
+    let rows = db.query(&*sql, &[]).await?;
     let done: Vec<i32> = rows.iter().map(|row| row.get(0)).collect();
-    let known: Vec<i32> = (1..).take(BACKEND.len()).collect();
-    if !known.starts_with(&done) {
-        return Err(Error::Backend);
-    }
-    Ok(done == known)
+    let known: Vec<i32> = (1..).take(steps).collect();
+    Ok(known.starts_with(&done).then(|| done == known))
+}
+
+/// Bring the originals of read messages up to this version. Concurrent callers
+/// wait for each other. Nothing changes until the caller commits.
+///
+/// # Errors
+/// Fails if a newer version made the tables or PostgreSQL refuses.
+pub async fn install_ingest(tx: &Transaction<'_>) -> Result<(), Error> {
+    tx.batch_execute(INGEST_LOCK).await?;
+    tx.batch_execute(
+        "CREATE SCHEMA IF NOT EXISTS psyche_ingest;
+         CREATE TABLE IF NOT EXISTS psyche_ingest.migrations (version integer PRIMARY KEY)",
+    )
+    .await?;
+    let current = upgrade(tx, "psyche_ingest", &INGEST).await?;
+    current.then_some(()).ok_or(Error::Ingest)
+}
+
+/// Whether the ingest tables are at this version, without changing anything. A
+/// login that was granted the originals of a person can ask.
+///
+/// # Errors
+/// Fails if a newer version made the tables or this login may not read them.
+pub async fn ingest_ready(db: &tokio_postgres::Client) -> Result<bool, Error> {
+    ready(db, "psyche_ingest", INGEST.len())
+        .await?
+        .ok_or(Error::Ingest)
+}
+
+/// Let an existing login use the read messages of `holder`, beside those of anyone
+/// it was granted before, and of nobody else.
+/// Repeat it on a restored database, since a backup grants no access.
+///
+/// # Errors
+/// [`Error::Login`] for a login that does not exist or that row security cannot
+/// hold: a superuser, one with `BYPASSRLS`, and the owner of the tables.
+pub async fn grant_ingest(tx: &Transaction<'_>, holder: &str, role: &str) -> Result<(), Error> {
+    let sql = "INSERT INTO psyche_ingest.access(principal,holder)
+        SELECT r.oid,$2 FROM pg_catalog.pg_roles r
+        JOIN pg_catalog.pg_class c ON c.oid='psyche_ingest.accounts'::regclass
+        WHERE r.rolname=$1 AND NOT r.rolsuper AND NOT r.rolbypassrls
+          AND NOT pg_has_role(r.oid,c.relowner,'USAGE')
+        ON CONFLICT (principal,holder) DO UPDATE SET holder=excluded.holder
+        RETURNING pg_catalog.quote_ident($1)";
+    let row = tx.query_opt(sql, &[&role, &holder]).await?;
+    let role: String = row.ok_or(Error::Login)?.get(0);
+    tx.batch_execute(&format!(
+        "GRANT USAGE ON SCHEMA psyche_ingest TO {role};
+         GRANT SELECT ON psyche_ingest.migrations TO {role};
+         GRANT SELECT, INSERT, UPDATE ON psyche_ingest.accounts, psyche_ingest.rooms TO {role};
+         GRANT SELECT, INSERT, UPDATE, DELETE ON psyche_ingest.messages,
+            psyche_ingest.versions, psyche_ingest.attachments TO {role}"
+    ))
+    .await?;
+    Ok(())
 }
 
 /// Let an existing login use one store of the backend tables, and nothing else

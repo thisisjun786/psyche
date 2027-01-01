@@ -132,6 +132,9 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 | `psys-fleet-pg` | `psys-fleet` and `psys-storage` |
 | `psys-corpus-pg` | The contracts, `psys-corpus` and `psys-storage` |
 | `psys-embed` | `psys-outlets` |
+| `psys-connector-runner` | None |
+| `psys-ingest` | `psys-connector-runner` |
+| `psys-ingest-pg` | `psys-ingest`, `psys-storage`. Its tests also use `psys-connector-runner` |
 | `psys-recall-pg` | `psys-outlets`, `psys-cognition` and `psys-storage` |
 | `psys-capture-pg` | The contracts, `psys-capture` and `psys-storage` |
 | `psys-model-relay` | The contracts and `psys-model` |

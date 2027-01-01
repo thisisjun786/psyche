@@ -406,6 +406,10 @@ jobs:
           cargo test --locked -p psys --test corpus -- --ignored
       - name: Check sparse pages, withdrawal plans and competing writers
         run: cargo test --locked -p psys-ledger-pg --test measure -- --ignored --nocapture --test-threads=1
+      - name: Keep, restore and separate the messages that were read in
+        env:
+          PSYCHE_INGEST_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
+        run: cargo test --locked -p psys-ingest-pg --test store -- --include-ignored
       # Each suite drops and rebuilds the recall schema, so each has its own database.
       - name: Check the recall index, its upgrades and owner isolation
         run: |

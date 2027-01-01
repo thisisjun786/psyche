@@ -29,6 +29,8 @@ psyche-system = "=0.0.1-alpha.1"
 | `ledger_pg` | `psys-ledger-pg` | The PostgreSQL adapter for the one ledger, its receipts and withdrawals |
 | `fleet_pg` | `psys-fleet-pg` | The PostgreSQL ledger of Phoebe's hub |
 | `corpus` | `psys-corpus` | **Mnemosyne** collects what agents did and how people took it, to teach models later |
+| `tethys::ingest` | `psys-ingest` | The half of **Tethys** that reads messages in and never sends |
+| `connector_runner` | `psys-connector-runner` | Runs a connector program that the owner installed |
 | `themis` | `psys-method` | **Themis** selects reviewed methods and pins their versions. It starts empty |
 | `packs::coding`, `packs::general` | `psys-pack-coding`, `psys-pack-general` | The official packs of methods, behind the features `pack-coding` and `pack-general` |
 | `theia::surface` | `psys-surface` | **Theia**: the contract for seeing and operating a screen. The feature `surface-browser` adds `theia::surface_browser` from `psys-surface-browser` for browser pages |
@@ -40,8 +42,9 @@ The names of `0.0.1-alpha.1` still work and go away in `0.1.0`. `pieria`, `moira
 
 Each module is the whole package under a shorter name, so its own guide applies.
 Depend on a single `psys-*` package instead when you need only that part. Worker
-programs, the PostgreSQL stores for captures and for `corpus`, and the parts of memory
-search stay separate: `psys-tools`, `psys-capture-pg`, `psys-corpus-pg`, `psys-recall-pg` and `psys-embed`.
+programs, the PostgreSQL stores for captures, for read messages and for `corpus`, and the
+parts of memory search stay separate: `psys-tools`, `psys-capture-pg`, `psys-ingest-pg`,
+`psys-corpus-pg`, `psys-recall-pg` and `psys-embed`.
 
 ```rust
 use psyche_system::{

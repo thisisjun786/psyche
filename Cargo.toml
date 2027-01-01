@@ -38,6 +38,9 @@ members = [
     "crates/channel-telegram",
     "crates/channel-mail",
     "crates/backend",
+    "crates/connector-runner",
+    "crates/ingest",
+    "crates/ingest-pg",
     "crates/second-core",
     "crates/psyche-system",
     "apps/psyche-core",
@@ -69,6 +72,8 @@ psys-channel = { path = "crates/channel", version = "=0.0.1-alpha.1" }
 psys-channel-telegram = { path = "crates/channel-telegram", version = "=0.0.1-alpha.1" }
 psys-channel-mail = { path = "crates/channel-mail", version = "=0.0.1-alpha.1" }
 psys-backend = { path = "crates/backend", version = "=0.0.1-alpha.1" }
+psys-connector-runner = { path = "crates/connector-runner", version = "=0.0.1-alpha.1" }
+psys-ingest = { path = "crates/ingest", version = "=0.0.1-alpha.1" }
 psys-kit = { path = "crates/kit", version = "=0.0.1-alpha.1" }
 psys-fleet = { path = "crates/fleet", version = "=0.0.1-alpha.1", default-features = false }
 psys-fleet-pg = { path = "crates/fleet-pg", version = "=0.0.1-alpha.1" }

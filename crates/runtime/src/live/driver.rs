@@ -55,6 +55,8 @@ pub(super) struct Driver {
     pub(super) compact: Option<String>,
     pub(super) wake: Option<(Instant, u64)>,
     pub(super) answer: Option<String>,
+    /// The last known reason why a child's own connection failed.
+    pub(super) trouble: Option<&'static str>,
     /// Indexed by act id, never by a reusable provider call id.
     /// Why the answer that proposed a call made it unusable.
     pub(super) refused: HashMap<u64, &'static str>,
@@ -407,6 +409,14 @@ impl Driver {
             };
             let mut answer = if self.run.why == Why::Answer {
                 self.answer.take()
+            } else if let Some(link) = &self.app.link
+                && matches!(self.run.why, Why::ModelFailed | Why::MalformedStream)
+            {
+                let why = self.trouble.unwrap_or("Its model did not answer.");
+                Some(format!(
+                    "The child's connection {} failed. {why}",
+                    link.name
+                ))
             } else {
                 None
             };

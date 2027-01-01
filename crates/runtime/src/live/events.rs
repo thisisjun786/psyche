@@ -534,4 +534,4 @@ mod tests {
 
 #[cfg(test)]
 #[path = "events_tests.rs"]
-mod equiv_tests;
+pub(super) mod equiv_tests;

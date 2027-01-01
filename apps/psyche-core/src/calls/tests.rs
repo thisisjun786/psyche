@@ -520,17 +520,18 @@ fn claude_models_that_always_think_extract_at_low_and_refuse_an_explicit_off() {
 }
 
 #[test]
-fn a_worker_may_only_use_models_on_the_conversations_connection() {
+fn each_connection_applies_its_own_rules_to_a_worker() {
     let one = at("https://one.invalid", "openai-chat", "PSYCHE_KEY_ONE");
     let plan = plan(json!({
         "background": {"model":"shared"},
         "extract": {"model":"elsewhere", "endpoint":one}
     }))
     .unwrap();
-    let models: Vec<_> = plan.chat_models().collect();
-    assert!(models.contains(&"shared") && !models.contains(&"elsewhere"));
-    let check = plan.checker();
-    assert!(check("shared", "low", None));
+    let elsewhere = &plan.route(CallKind::Extract).endpoint;
+    assert!(plan.chat.is_none() && elsewhere.is_some());
+    assert_eq!(plan.format_of(elsewhere), Format::Responses);
+    assert!(plan.takes(&plan.chat, "shared", "low", None));
     // The connection's own rules still apply to a hinted effort.
-    assert!(!check("claude-fable-5", "none", None));
+    assert!(!plan.takes(&plan.chat, "claude-fable-5", "none", None));
+    assert!(plan.takes(elsewhere, "claude-fable-5", "none", None));
 }

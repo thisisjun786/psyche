@@ -228,8 +228,8 @@ impl Contexts {
             {
                 let mut raised = spec.clone();
                 raised.effort = Some(hint.into());
-                if let Some(chosen) = choose(parent, &raised) {
-                    return Some(chosen);
+                if let Ok(chosen) = choose(parent, &raised) {
+                    return Ok(chosen);
                 }
             }
             choose(parent, spec)

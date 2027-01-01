@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A summary prepared while the conversation goes on, against one it waits for.
+#[path = "../../record/tests/support/cases.rs"]
+mod cases;
+
 use psys_outlets::{
     BoxFuture,
     model::{Answering, Model},
@@ -854,4 +857,75 @@ async fn a_stop_while_scores_are_awaited_keeps_the_receipt_of_the_summary() {
     let items = talk.items().await;
     let paid = items.iter().filter(|i| matches!(i.event, Entry::Used(_)));
     assert_eq!(paid.count(), talk.model.sent.lock().unwrap().len());
+}
+
+/// The live driver, with a summary call that ends at any moment. The other
+/// tests hold it at chosen places.
+#[test]
+fn any_order_of_words_withdrawals_and_summaries_keeps_what_stands_and_nothing_else() {
+    let run = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let prepared = std::cell::Cell::new(0);
+    cases::check(24, |from| {
+        run.block_on(async {
+            let mut talk = open(meter(from.pick(12) as u64, 999), 64, |_| {}).await;
+            // The marker of each message, its ID and whether it stands.
+            let mut said: Vec<(String, MessageId, bool)> = vec![];
+            for n in 0..5 + from.pick(8) {
+                if from.pick(4) == 0 && !said.is_empty() {
+                    let gone = from.pick(said.len());
+                    let (_, id, stands) = &mut said[gone];
+                    if std::mem::take(stands) {
+                        talk.live.forget(source(*id)).await.unwrap();
+                    }
+                }
+                // The first one holds a fact that the summary repeats.
+                let marker = if n == 0 {
+                    CODE.into()
+                } else {
+                    format!("mark-{n};")
+                };
+                let size = [20, 350, 750][from.pick(3)];
+                let (id, _) = talk.say(&long(&marker, size)).await;
+                said.push((marker.clone(), id, true));
+                // The call for a summary can come after it, and reads less.
+                let sent = talk.model.sent.lock().unwrap().clone();
+                let request = sent.iter().rfind(|(asked, _)| asked.starts_with(&marker));
+                let request = &request.expect("no request with the newest message").1;
+                let mut last = 0;
+                for (marker, _, stands) in &said {
+                    let found: Vec<_> = request.match_indices(marker.as_str()).collect();
+                    if !stands {
+                        assert_eq!(found, [], "{marker} came back");
+                    }
+                    // A cut leaves out the earliest messages and no others. The
+                    // fact can be in the summary, so it says nothing of the rest.
+                    if marker == CODE {
+                        continue;
+                    }
+                    if let Some((at, _)) = found.last() {
+                        assert!(last <= *at, "{marker} is out of order");
+                        last = *at;
+                    } else {
+                        assert!(!stands || last == 0, "{marker} is lost");
+                    }
+                }
+            }
+            talk.live.close().await.unwrap();
+            for cut in talk.cuts().await {
+                prepared.set(prepared.get() + usize::from(cut.reason == PREPARED));
+                for (marker, _, stands) in &said {
+                    let notes = cut.notes.iter().map(|note| &note.text);
+                    let kept = notes
+                        .chain([&cut.summary])
+                        .any(|text| text.contains(marker));
+                    assert!(*stands || !kept, "{marker} stays in a summary");
+                }
+            }
+        });
+    });
+    assert!(prepared.get() > 0);
 }

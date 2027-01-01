@@ -838,7 +838,12 @@ fn a_talk_settles_what_it_can_and_ends_on_a_goodbye_of_both() {
 
 #[test]
 fn a_talk_starts_closing_late_however_short_it_may_be() {
-    for (turns, first) in [
+    // At most a third of any talk and at most two lines each.
+    let any = (1..=48).map(|turns| {
+        let last = (turns / 3).min(4);
+        (turns, (last > 0).then(|| turns + 1 - last))
+    });
+    let known = [
         (2, None),
         (4, Some(4)),
         (6, Some(5)),
@@ -847,7 +852,8 @@ fn a_talk_starts_closing_late_however_short_it_may_be() {
         (12, Some(9)),
         (13, Some(10)),
         (20, Some(17)),
-    ] {
+    ];
+    for (turns, first) in known.into_iter().chain(any) {
         let mut s = setting();
         s.rules.turns = turns;
         let mut l = start(&s);

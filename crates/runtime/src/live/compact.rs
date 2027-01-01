@@ -125,7 +125,7 @@ impl Driver {
         let items = self.session.items()?;
         let opened = super::delegation::settings(items)?;
         let model = super::opening::current(opened, items).model;
-        Ok(match self.app.parts.window(self.session.key(), &model) {
+        Ok(match self.app.window(self.session.key(), &model) {
             Some(window) => usize::try_from(window / 8)
                 .unwrap_or(usize::MAX)
                 .min(crate::host::session::BESIDE_SUMMARY),
@@ -210,7 +210,7 @@ pub(super) fn plan_summary(
     request: Request,
     asked: Option<&str>,
 ) -> Result<(Request, Option<Summary>), Error> {
-    let known = app.parts.window(session, &request.model);
+    let known = app.window(session, &request.model);
     // A person can ask for a summary even if nobody knows the window.
     let Some(window) = known.or(asked.map(|_| USUAL_WINDOW)) else {
         return Ok((request, None));

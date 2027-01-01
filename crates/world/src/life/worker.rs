@@ -8,6 +8,7 @@ use crate::{
     context::{Brought, Keepsakes},
     draw::memory,
     space::Reality,
+    stream::{Seen, Stream},
     voices::{Ended, Minds, Scene, Spoke, Voices, Voicing},
 };
 use psys_outlets::{
@@ -40,7 +41,7 @@ pub trait News: Send + Sync {
 /// The step last chosen, with everything needed to read its answer.
 struct Chosen {
     step: Step,
-    life: Life,
+    book: Arc<Book>,
     due: Due,
     at: Ms,
     minds: Minds,
@@ -57,8 +58,7 @@ pub struct Living {
     voices: Voicing,
     guest: Option<Arc<dyn Guest>>,
     meetings: Option<CallProfile>,
-    // Taken out while reading. A cancelled read drops it, and the next one starts over.
-    book: Mutex<Option<Book>>,
+    stream: Stream<Book>,
     chosen: Mutex<Option<Chosen>>,
 }
 
@@ -71,15 +71,17 @@ impl Living {
     /// Refuses a setting whose names could make two step keys alike or point nowhere.
     pub fn new(setting: Setting, seat: Arc<dyn Commit>) -> Result<Self, WorkerError> {
         check(&setting)?;
+        let setting = Arc::new(setting);
+        let book = Book::new(setting.clone());
         Ok(Self {
-            setting: Arc::new(setting),
+            stream: Stream::new("world".into(), setting.owner.clone(), book),
+            setting,
             seat,
             news: None,
             memories: Keepsakes::default(),
             voices: Voicing::default(),
             guest: None,
             meetings: None,
-            book: Mutex::new(None),
             chosen: Mutex::new(None),
         })
     }
@@ -155,7 +157,7 @@ impl Living {
 
     /// The world as its records have it. Only records added since the last read are read.
     pub async fn life(&self) -> Result<Life, WorkerError> {
-        Ok(self.read_book().await?.0)
+        Ok(self.read_book().await?.state.life.clone())
     }
 
     /// What `agent` has to tell the person who comes back. `told` holds the
@@ -193,13 +195,8 @@ impl Living {
         }
     }
 
-    async fn read_book(&self) -> Result<(Life, Seq, Arc<BTreeSet<String>>), WorkerError> {
-        let held = self.book.lock().map_err(lost)?.take();
-        let mut book = held.unwrap_or_else(|| Book::new(self.setting.clone()));
-        let (life, seen) = book.read(self.seat.as_ref()).await?;
-        let finished = book.finished();
-        *self.book.lock().map_err(lost)? = Some(book);
-        Ok((life, seen, finished))
+    async fn read_book(&self) -> Result<Seen<Book>, WorkerError> {
+        self.stream.read(self.seat.as_ref()).await
     }
 
     async fn outside(
@@ -279,22 +276,23 @@ impl Living {
     }
 
     async fn choose(&self, now: At, reach: bool) -> Result<Option<Todo>, WorkerError> {
-        let (life, seen, finished) = self.read_book().await?;
+        let seen = self.read_book().await?;
+        let (life, finished) = (&seen.state.life, &seen.finished);
         if let Some(ended) = &life.ended {
             self.voices.end(&told(ended)).await?;
         }
-        let outside = self.outside(now, &finished).await?;
-        let meeting = meet::due(&self.setting, &life);
+        let outside = self.outside(now, finished).await?;
+        let meeting = meet::due(&self.setting, life);
         let time = now.0.max(life.now);
         let guest = self.guest.as_deref();
-        let words = guest::turn(&self.setting, &life, meeting.as_ref(), guest, time);
+        let words = guest::turn(&self.setting, life, meeting.as_ref(), guest, time);
         if words == Some(None) {
             return Ok(None);
         }
-        let due = clock::next(&self.setting, &life, meeting, &outside, now.0).or_else(|| {
+        let due = clock::next(&self.setting, life, meeting, &outside, now.0).or_else(|| {
             // A refused call is the host's to notice, with `receives`.
             let (visitor, resident) = guest?.visits()?;
-            let encounter = guest::call(&self.setting, &life, time, (&visitor, &resident)).ok()?;
+            let encounter = guest::call(&self.setting, life, time, (&visitor, &resident)).ok()?;
             Some(Due::Visit {
                 at: time,
                 encounter,
@@ -304,7 +302,7 @@ impl Living {
         let Some(due) = due.or(here) else {
             return Ok(None);
         };
-        let at = clock::instant(&life, &due);
+        let at = clock::instant(life, &due);
         // A finished step is due again only when a record was withdrawn. It is passed
         // over under a new key, so that nobody writes what was withdrawn a second time.
         let key = due.key();
@@ -318,11 +316,11 @@ impl Living {
             owner: self.setting.owner.clone(),
             key: StepKey(key),
             basis: vec![],
-            seen: Some(seen),
+            seen: Some(seen.last),
         };
         let mut made_from = vec![];
         let ready = match &due {
-            Due::Tick { at } => Some(Body::Tick(super::judge::tick(&self.setting, &life, *at))),
+            Due::Tick { at } => Some(Body::Tick(super::judge::tick(&self.setting, life, *at))),
             Due::Visit { at, encounter } => Some(guest::arrive(*at, Some(encounter))),
             Due::Reach { at } => Some(guest::arrive(*at, None)),
             Due::Open { at, encounter } | Due::Chat { at, encounter } => {
@@ -332,12 +330,12 @@ impl Living {
                     .map(|n| n.try_talking())
                     .transpose()?
                     .unwrap_or_default();
-                let open = meet::open(&self.setting, &life, *at, encounter, &talking);
+                let open = meet::open(&self.setting, life, *at, encounter, &talking);
                 // A light exchange that can happen is one question, with nothing to open.
                 let light = matches!(due, Due::Chat { .. }) && open.held;
                 match (light, again) {
                     (false, _) => Some(Body::Open(open)),
-                    (true, true) => Some(meet::give_up(&self.setting, &life, &due)),
+                    (true, true) => Some(meet::give_up(&self.setting, life, &due)),
                     (true, false) => None,
                 }
             }
@@ -368,33 +366,33 @@ impl Living {
             })),
             // Nobody said a word, so there is nothing to ask about.
             Due::Close { .. } if !life.meeting.as_ref().is_some_and(meet::spoken) => {
-                Some(meet::give_up(&self.setting, &life, &due))
+                Some(meet::give_up(&self.setting, life, &due))
             }
             Due::Wake { .. } | Due::Rethink { .. } | Due::Sleep { .. } if again => {
-                Some(day::give_up(&self.setting, &life, &due))
+                Some(day::give_up(&self.setting, life, &due))
             }
             Due::Turn { .. } | Due::Close { .. } if again => {
-                Some(meet::give_up(&self.setting, &life, &due))
+                Some(meet::give_up(&self.setting, life, &due))
             }
             Due::Turn { .. } => words.flatten(),
             _ => None,
         };
         if let Some(body) = ready {
-            step.basis = said(&life, &due);
+            step.basis = said(life, &due);
             step.basis.extend(made_from.iter().cloned());
             let proposal = self.proposal(&body, at, made_from)?;
             return Ok(Some(Todo::Ready(step, vec![proposal])));
         }
-        let scene = scene(&life, &due);
+        let scene = scene(life, &due);
         let voices = self.voices.begin(&scene, self.seat.as_ref()).await?;
         let brought = self
             .memories
             .bring(&self.setting.owner, &scene, At(at))
             .await?;
-        let minds = minds(&self.setting, &life, &due);
-        step.basis = said(&life, &due);
+        let minds = minds(&self.setting, life, &due);
+        step.basis = said(life, &due);
         step.basis
-            .extend(outside_words(&life, &due, &minds).into_keys().map(source));
+            .extend(outside_words(life, &due, &minds).into_keys().map(source));
         step.basis.extend(Minds::sources(&voices));
         let minds = Minds {
             voices,
@@ -404,9 +402,9 @@ impl Living {
         step.basis.dedup();
         let mut runs = match &due {
             Due::Wake { .. } | Due::Rethink { .. } | Due::Sleep { .. } => {
-                day::ask(&self.setting, &life, &due, &minds)?
+                day::ask(&self.setting, life, &due, &minds)?
             }
-            _ => meet::ask(&self.setting, &life, &due, &minds)?,
+            _ => meet::ask(&self.setting, life, &due, &minds)?,
         };
         if let Some(profile) = &self.meetings
             && matches!(due, Due::Turn { .. } | Due::Close { .. })
@@ -418,7 +416,7 @@ impl Living {
         }
         *self.chosen.lock().map_err(lost)? = Some(Chosen {
             step: step.clone(),
-            life,
+            book: seen.state.clone(),
             due,
             at,
             minds,
@@ -429,7 +427,7 @@ impl Living {
     fn answer(&self, step: &Step, asked: Option<&[Asked<'_>]>) -> Result<Proposal, WorkerError> {
         let held = self.chosen.lock().map_err(lost)?;
         let Chosen {
-            life,
+            book,
             due,
             at,
             minds: asking,
@@ -438,6 +436,7 @@ impl Living {
             .as_ref()
             .filter(|chosen| &chosen.step == step)
             .ok_or_else(|| lost(()))?;
+        let life = &book.life;
         let daily = matches!(
             due,
             Due::Wake { .. } | Due::Rethink { .. } | Due::Sleep { .. }
@@ -681,13 +680,14 @@ impl Worker for Living {
     ) -> BoxFuture<'a, Result<Option<At>, WorkerError>> {
         Box::pin(async move {
             self.owned(owner)?;
-            let (life, _, finished) = self.read_book().await?;
-            let outside = self.outside(now, &finished).await?;
-            let meeting = meet::due(&self.setting, &life);
-            if let Some(at) = guest::leaves_at(&self.setting, &life, meeting.as_ref()) {
+            let seen = self.read_book().await?;
+            let life = &seen.state.life;
+            let outside = self.outside(now, &seen.finished).await?;
+            let meeting = meet::due(&self.setting, life);
+            if let Some(at) = guest::leaves_at(&self.setting, life, meeting.as_ref()) {
                 return Ok(Some(At(at.max(now.0.saturating_add(1)))));
             }
-            Ok(clock::wake_at(&self.setting, &life, meeting.as_ref(), &outside, now.0).map(At))
+            Ok(clock::wake_at(&self.setting, life, meeting.as_ref(), &outside, now.0).map(At))
         })
     }
 

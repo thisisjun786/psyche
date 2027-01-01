@@ -154,6 +154,79 @@ fn opening(dir: &Path) -> Opening {
 struct Scene {
     dir: tempfile::TempDir,
     model: Arc<Script>,
+    /// A second provider, if the host has one.
+    other: Option<Arc<Other>>,
+}
+
+/// It serves `far` alone. A child reaches it only while `closed` is empty.
+#[derive(Default)]
+struct Other {
+    model: Arc<Script>,
+    closed: Mutex<Option<&'static str>>,
+    down: std::sync::atomic::AtomicBool,
+}
+
+impl Model for Other {
+    fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
+        assert_eq!(request.model, "far");
+        self.model.wire(request)
+    }
+    fn diagnostic(&self, _: &ModelError) -> Option<psys_outlets::model::Diagnostic> {
+        Some(psys_outlets::model::Diagnostic {
+            text: "The far account is empty.",
+            resumes: None,
+        })
+    }
+    fn send<'a>(
+        &'a self,
+        wire: &'a Wire,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
+        if self.down.load(std::sync::atomic::Ordering::Relaxed) {
+            return Box::pin(async { Err(ModelError::Fatal("private provider text".into())) });
+        }
+        self.model.send(wire, cancel)
+    }
+}
+
+/// What a host with a second provider decides about hints.
+fn route(parts: &mut Parts, other: &Arc<Other>) {
+    let known = other.clone();
+    parts.child_model = Some(Arc::new(move |parent, spec| {
+        let far = match spec.model.as_deref() {
+            None => false,
+            Some("far" | "abroad/far") => true,
+            Some(_) => return Err("model not configured"),
+        };
+        if let Some(why) = *known.closed.lock().unwrap() {
+            return Err(why);
+        }
+        if spec.effort.as_deref() == Some("ultra") {
+            return Err("unsupported effort");
+        }
+        Ok(psys_runtime::WorkerModel {
+            format: parent.format,
+            model: if far {
+                "far".into()
+            } else {
+                parent.model.clone()
+            },
+            effort: spec.effort.clone().unwrap_or_default(),
+            thinking: None,
+            connection: far.then(|| "abroad".into()),
+        })
+    }));
+    let other = other.clone();
+    parts.child_connection = Some(Arc::new(move |route| {
+        assert_eq!(route.connection.as_deref(), Some("abroad"));
+        match *other.closed.lock().unwrap() {
+            Some(why) => Err(why),
+            None => Ok(psys_runtime::ChildConnection {
+                model: other.clone(),
+                window: Some(100_000),
+            }),
+        }
+    }));
 }
 
 impl Scene {
@@ -163,7 +236,17 @@ impl Scene {
         Self {
             dir,
             model: Arc::default(),
+            other: None,
         }
+    }
+
+    fn abroad() -> (Self, Arc<Other>) {
+        let other = Arc::new(Other::default());
+        let scene = Self {
+            other: Some(other.clone()),
+            ..Self::new()
+        };
+        (scene, other)
     }
 
     fn sessions(&self) -> Sessions {
@@ -187,6 +270,9 @@ impl Scene {
                 (kit.into(), Worker { fixed, kit_tools })
             })
             .into();
+        if let Some(other) = &self.other {
+            route(&mut parts, other);
+        }
         Icarus::new(parts)
             .open(key(name), opening(self.dir.path()), Open::Either, None)
             .await
@@ -292,7 +378,7 @@ async fn a_finished_child_goes_on_with_its_history_and_its_exact_prefix() {
     assert_eq!(ends, [1, 2, 3]);
 
     // Each receipt tells only its own call, although the calls share an ID and
-    // their recorded starts are equal.
+    // the starts of the two continued ones are equal.
     let parent = scene.items("parent");
     let receipts: Vec<_> = psys_runtime::WorkerReceipt::started(&parent)
         .map(|start| psys_runtime::WorkerReceipt::read(&parent, start, &items))
@@ -300,7 +386,15 @@ async fn a_finished_child_goes_on_with_its_history_and_its_exact_prefix() {
     let starts: Vec<_> = psys_runtime::WorkerReceipt::started(&parent)
         .map(|(_, start)| start)
         .collect();
-    assert_eq!(starts[0], starts[1]);
+    assert_eq!(starts[1], starts[2]);
+    // A continued call records the model it kept. The rest is the first call's.
+    let kept = starts[1].route.as_ref().unwrap();
+    assert_eq!((kept.model.as_str(), &kept.connection), ("local", &None));
+    assert_eq!(starts[0].route, None);
+    assert_eq!(
+        (&starts[0].child, &starts[0].grant),
+        (&starts[1].child, &starts[1].grant)
+    );
     let tasks: Vec<_> = receipts
         .iter()
         .map(|r| r.spec.as_ref().unwrap().task.as_str())
@@ -440,5 +534,143 @@ async fn a_child_goes_on_only_with_the_kit_it_opened_with() {
         scene.ask(&live, json!([call])).await;
         assert!(scene.told().starts_with("true"), "{}", scene.told());
     }
+    live.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_child_runs_on_another_connection_and_stays_there() {
+    let (scene, other) = Scene::abroad();
+    let live = scene.open("parent").await;
+    let task = json!([{"name":"scout","task":"Measure","tools":[],"model":"far","effort":"high"}]);
+    scene.ask(&live, task).await;
+    let child = scene.children("parent")[0].name.clone();
+    // The other provider answered it, and the parent's saw no request of it.
+    assert_eq!(other.model.child.lock().unwrap().len(), 1);
+    assert!(scene.model.child.lock().unwrap().is_empty());
+    assert_eq!(scene.told(), format!("{FACT}\n\n[child session: {child}]"));
+    live.close().await.unwrap();
+
+    // A restart and calls without a hint do not bring it back to the parent's.
+    let live = scene.open("parent").await;
+    scene
+        .ask(
+            &live,
+            json!([{"name":"scout","task":"Again","resume":child}]),
+        )
+        .await;
+    assert!(scene.told().starts_with(&format!("true: {FACT}")));
+    assert!(!scene.told().contains("fallback"));
+    for (same, asked) in [(true, "abroad/far"), (false, "local")] {
+        let call = json!([{"name":"scout","task":"Again","resume":child,"model":asked}]);
+        scene.ask(&live, call).await;
+        let note = "[model fallback: requested 'local' unavailable (a continued child keeps its model and effort); ran on 'far']";
+        assert_eq!(scene.told().contains(note), !same, "{}", scene.told());
+    }
+    {
+        let wires = other.model.child.lock().unwrap();
+        assert_eq!(wires.len(), 4);
+        assert!(wires.windows(2).all(|p| p[0].is_continued_by(&p[1])));
+    }
+
+    // Without that connection it cannot go on. Its history goes nowhere else.
+    *other.closed.lock().unwrap() = Some("provider not signed in");
+    scene
+        .ask(
+            &live,
+            json!([{"name":"scout","task":"Again","resume":child}]),
+        )
+        .await;
+    let told = scene.told();
+    assert!(
+        told.contains("connection abroad is unavailable (provider not signed in)"),
+        "{told}"
+    );
+    assert_eq!(other.model.child.lock().unwrap().len(), 4);
+    assert!(scene.model.child.lock().unwrap().is_empty());
+    live.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_fallback_names_the_request_the_reason_and_the_model_that_ran() {
+    let (scene, other) = Scene::abroad();
+    let live = scene.open("parent").await;
+    let mut ran = 0;
+    for (hint, closed, note) in [
+        (
+            json!({"model":"far"}),
+            Some("provider not signed in"),
+            "requested 'far' unavailable (provider not signed in)",
+        ),
+        (
+            json!({"model":"nobody"}),
+            None,
+            "requested 'nobody' unavailable (model not configured)",
+        ),
+        (
+            json!({"model":"far","effort":"ultra"}),
+            None,
+            "requested 'far' at effort 'ultra' unavailable (unsupported effort)",
+        ),
+        (
+            json!({"effort":"ultra"}),
+            None,
+            "requested effort 'ultra' unavailable (unsupported effort)",
+        ),
+    ] {
+        *other.closed.lock().unwrap() = closed;
+        let mut call = json!({"name":"scout","task":"Measure","tools":[]});
+        for (name, value) in hint.as_object().unwrap() {
+            call[name] = value.clone();
+        }
+        scene.ask(&live, json!([call])).await;
+        ran += 1;
+        assert_eq!(scene.model.child.lock().unwrap().len(), ran);
+        let line = format!("{FACT}\n\n[model fallback: {note}; ran on 'local']\n\n[child session:");
+        assert!(scene.told().starts_with(&line), "{}", scene.told());
+    }
+    assert!(other.model.child.lock().unwrap().is_empty());
+    live.close().await.unwrap();
+    // The parent reads the same bytes after a restart.
+    let live = scene.open("parent").await;
+    scene
+        .ask(&live, json!([{"name":"scout","task":"Measure","tools":[]}]))
+        .await;
+    assert!(!scene.told().contains("fallback"));
+    {
+        let parents = scene.model.parent.lock().unwrap();
+        assert!(parents.windows(2).all(|p| p[0].is_continued_by(&p[1])));
+    }
+    live.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_outage_of_another_connection_ends_only_its_child() {
+    let (scene, other) = Scene::abroad();
+    other.down.store(true, std::sync::atomic::Ordering::Relaxed);
+    let live = scene.open("parent").await;
+    scene
+        .ask(
+            &live,
+            json!([{"name":"scout","task":"Measure","tools":[],"model":"far"}]),
+        )
+        .await;
+    let told = scene.told();
+    assert!(
+        told.starts_with("The child's connection abroad failed. The far account is empty."),
+        "{told}"
+    );
+    assert!(!told.contains("private provider text"));
+    assert!(scene.model.child.lock().unwrap().is_empty());
+    // The conversation goes on, and so can the child once it is back.
+    other
+        .down
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    scene
+        .ask(
+            &live,
+            json!([{"name":"scout","task":"Measure","resume":"scout"}]),
+        )
+        .await;
+    assert_eq!(other.model.child.lock().unwrap().len(), 1);
     live.close().await.unwrap();
 }

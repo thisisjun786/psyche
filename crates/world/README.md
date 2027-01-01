@@ -18,7 +18,8 @@ or an `Observer`. Every space has
 - a `reality`, `real` or `fiction`, settled when it is made. Every record of a
   room or an observer carries it. A village is always fiction.
 - its own switch. `Kernel::running` leaves out what is off, and the rest runs on
-  its own stream in the seat with its own lease and failures.
+  its own stream in the seat with its own lease and failures. `attach` refuses a
+  worker that was made for another space, so no record can carry the wrong name.
 - its own withdrawal. In a real space whatever was made from a deleted source
   goes with it. A fictional space keeps its events, names their influences as
   `basis` only and quotes none of them, not even the question or what was observed. A fictional space for drafts can ask for
@@ -47,13 +48,19 @@ compare a room with it at the same cost. `psyche advise pair` does. No further
 real room is added until this one wins that comparison
 ([0012](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md)).
 
+Every worker follows its stream through `src/stream.rs`. A wake asks the seat what
+is new and what was withdrawn, and reads the past again only when something in it
+was withdrawn. `cargo test --release -p psys-world --test speed -- --ignored
+--nocapture` measures what a wake costs with a long past.
+
 ## Who the people are
 
 Clotho keeps no persona. `Voices` is the port through which a core connects
 Lachesis and Atropos. `read` is called once before the first line of a scene and
 gives each agent a `perspective`, a `tone` and where they stand with the others.
 `ended` is called once after the end was committed and reports what happened and
-how each spoke to the other. A restart in the middle reads again, and the last
+how each spoke to the other. When a room gave a matter up, there is nothing to
+report but the end. A restart in the middle reads again, and the last
 scene may be told again under the same `scene.id`. A `Voice` names in `sources` what it
 rests on. Once one of these is withdrawn, the voice is read again before the next request. A real space is given the
 `perspective` only. Without `with_voices` people have only their names.

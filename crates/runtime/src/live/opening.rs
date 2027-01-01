@@ -312,6 +312,7 @@ impl Driver {
                 }
                 _ => None,
             }),
+            trouble: None,
             refused: Default::default(),
             allowed: Default::default(),
             projector: Default::default(),

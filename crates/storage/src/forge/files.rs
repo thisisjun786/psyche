@@ -5,6 +5,7 @@ use super::{
     Caller, Forge, ForgeError,
     area::{Area, branch_name, commit_at, line, tip},
     command, git, history, invalid, output, path as text_of,
+    pointer::Pointer,
 };
 use serde::Serialize;
 use std::path::Path;
@@ -13,6 +14,8 @@ use tokio_postgres::Client;
 type Result<T> = std::result::Result<T, ForgeError>;
 
 const REGULAR: &str = "100644";
+/// A file that is read at once is in memory. The plain routes take no larger one.
+pub(super) const MOST: u64 = 100 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Entry {
@@ -196,11 +199,32 @@ impl Forge {
         let area = self.area(db, repo).await?;
         let commit = area.at(at)?;
         let (_, version) = found(&area.dir, &commit, path).ok_or_else(|| no_file(path))?;
+        let bytes = git(&area.dir, &["cat-file", "blob", &version], b"")?;
         Ok(Text {
-            bytes: git(&area.dir, &["cat-file", "blob", &version], b"")?,
+            bytes: self.whole(path, bytes).await?,
             version,
             commit,
         })
+    }
+
+    /// The file behind a pointer, or the same bytes if they are none.
+    async fn whole(&self, path: &str, bytes: Vec<u8>) -> Result<Vec<u8>> {
+        let pointer = Pointer::parse(&bytes).filter(|pointer| pointer.stored().is_some());
+        let (Some(large), Some(pointer)) = (&self.large, pointer) else {
+            return Ok(bytes);
+        };
+        if pointer.size > MOST {
+            let why = format!(
+                "{path} has {} bytes, too many to read at once",
+                pointer.size
+            );
+            return Err(ForgeError::Invalid(why));
+        }
+        let scratch = self.scratch()?;
+        let whole = scratch.0.join("whole");
+        let mut file = tokio::fs::File::create_new(&whole).await?;
+        large.read(&pointer, &mut file).await?;
+        Ok(tokio::fs::read(whole).await?)
     }
 
     /// Save or delete one file. `expected` is the version the writer has read,
@@ -244,6 +268,13 @@ impl Forge {
         let kept = match bytes {
             None => None,
             Some(bytes) => {
+                let pointer = match &self.large {
+                    Some(large) if bytes.len() as u64 > large.threshold.bytes() => {
+                        Some(large.put(bytes).await?.text())
+                    }
+                    _ => None,
+                };
+                let bytes = pointer.as_ref().map_or(bytes, String::as_bytes);
                 let id = git(&next.dir, &["hash-object", "-w", "--stdin"], bytes)?;
                 let mode = there.map_or(REGULAR.to_owned(), |(mode, _)| mode);
                 Some((mode, history::oid(&id)?.to_owned()))

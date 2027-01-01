@@ -16,11 +16,12 @@ mod sessions;
 pub use sessions::Sessions;
 mod search;
 
-use crate::large_files::{LargeFiles, Sha256};
+use crate::large_files::{Bucket, LargeFiles, Sha256, catalog::Catalog};
 use crate::products::identifier;
 pub use ledger::{Checkpoint, Ledger, Review, Stage};
 use sha2::Digest;
 use std::{
+    collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
 };
@@ -60,6 +61,10 @@ const FORGE: [&str; 7] = [
     "psyche_forge.versions",
 ];
 
+/// Who holds which large file. Every installation that keeps any has it in its
+/// plan without naming it.
+const FILES: &str = "psyche_files.objects";
+
 /// What devices captured, and when. An installation has them only if its owner
 /// turned capture on.
 const CAPTURE: [&str; 2] = ["psyche_capture.originals", "psyche_capture.coverage"];
@@ -71,7 +76,7 @@ fn apart(name: &str) -> bool {
 
 /// Tables of Psyche that a set holds only if they have rows.
 fn optional(name: &str) -> bool {
-    name == MEMORIES || apart(name) || BACKEND.contains(&name)
+    name == MEMORIES || name == FILES || apart(name) || BACKEND.contains(&name)
 }
 
 pub(crate) type Result<T> = std::result::Result<T, Error>;
@@ -103,6 +108,8 @@ pub enum Error {
     Io(#[from] io::Error),
     #[error(transparent)]
     File(#[from] crate::large_files::TakeError),
+    #[error(transparent)]
+    Catalog(#[from] crate::large_files::catalog::CatalogError),
     #[error(transparent)]
     Object(#[from] crate::large_files::LargeFilesError),
 }
@@ -263,8 +270,9 @@ impl Plan {
         // while it waits for the upgrade to let it write.
         let mode = if freeze { "EXCLUSIVE" } else { "ACCESS SHARE" };
         self.lock_tables(&tx, mode).await?;
-        let captures = postgres::lock_store(&tx, &CAPTURE, mode).await?;
-        let corpus = postgres::lock_store(&tx, &CORPUS, mode).await?;
+        let corpus = postgres::lock_found(&tx, &CORPUS, mode).await?;
+        let captures = postgres::lock_found(&tx, &CAPTURE, mode).await?;
+        let files = postgres::lock_found(&tx, &[FILES], mode).await?;
         postgres::configure(&tx).await?;
         if freeze && !captures {
             postgres::keep_captures_out(&tx).await?;
@@ -272,12 +280,32 @@ impl Plan {
         if freeze && !corpus {
             postgres::keep_corpus_out(&tx).await?;
         }
+        if freeze && !files {
+            postgres::keep_files_out(&tx).await?;
+        }
         let plan = self.registered(&tx, mode, None).await?;
         if self.set_id.is_some() {
             plan.check_inventory(&tx).await?;
             plan.check_sources(&tx, false).await?;
         }
         Ok((tx, plan))
+    }
+
+    /// Remove large files that nothing in the installation has named for a week.
+    /// The tables of this plan and of every registered product protect what
+    /// they point to.
+    pub async fn collect(&self, db: &mut Client, catalog: &Catalog) -> Result<usize> {
+        let (tx, mut plan) = self.snapshot(db, false).await?;
+        // The catalog looks at its own rows one by one.
+        plan.tables.retain(|table| table.name != FILES);
+        let mut held = HashSet::new();
+        for key in plan.objects(&tx).await?.keys() {
+            if let (Bucket::Files, sha256) = archive::object(key)? {
+                held.insert(sha256);
+            }
+        }
+        tx.commit().await?;
+        Ok(catalog.collect(&held).await?.len())
     }
 
     /// A failed capture has no seal in the independent ledger and cannot be restored.

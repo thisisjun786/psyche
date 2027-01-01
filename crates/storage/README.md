@@ -13,7 +13,7 @@ The storage engine owns every PostgreSQL table of an installation: its migration
 - `src/recovery/`: [backup, restore and upgrade rehearsal](#recovering-a-postgresql-installation).
 - `src/wal.rs`: the checkpoint requested after a withdrawal ([limits](#what-forgetting-leaves-behind)).
 - `src/http_client.rs` constructs HTTP clients and installs the TLS provider (aws-lc-rs).
-- `src/large_files.rs`: large files by SHA-256 in a local folder or an S3-compatible store (`LargeFiles`, signed S3 addresses, GC pinning). `copy` moves an object between two stores and `read_into` writes one to a file. Both check its content.
+- `src/large_files.rs` and `src/large_files/`: [large files](#large-files) by SHA-256 in a local folder or an S3-compatible store, and who holds them (`migrations/files/`).
 - `src/transport.rs`: [moves a job](#move-a-job-to-another-computer) with its code, files and session to another computer.
 - `src/forge/`: [the Git server](#the-git-server) of an installation, with issues, pull requests, checks and research documents. Sync with another host is in [`psys-git-sync`](../git-sync/README.md).
 - `postgres/migrations/`: the published history of the store that predates Psyche Core (`NNNN_<snake_case>.sql`). Psyche does not run it. Its files are immutable, and CI replays them for stores that still use them. Restore reads its dependency tables when a host registers them.
@@ -86,6 +86,55 @@ withdrawal cover it as cover Psyche's own tables. The test
 `a_second_product_gets_the_same_backup_restore_and_forgetting` in
 [`maintenance.rs`](../../apps/psyche-core/tests/maintenance.rs) proves this
 through the `psyche` command with two products that are not Psyche.
+
+## Large files
+
+Conversations, mail, captures, desks, runs and Git repositories keep large files
+in one store, and the same content is stored once. Callers see no difference
+between the two kinds of store:
+
+| `LargeFiles` | Objects | Uploads and downloads |
+| --- | --- | --- |
+| `built_in(root)` | One file named by its SHA-256 in the folder `files`, written in `partial` until it is complete | Signed by `Transfers`, served by its router |
+| `new(address, region, key, secret)` | An S3-compatible bucket | Signed for the bucket itself |
+
+- **Streaming.** `add` and `open` move pieces of 64 KiB, so memory does not grow
+  with the file. A file holds at most 5 GiB. The last piece of a download comes
+  only if size and SHA-256 match, so a damaged file ends with an error.
+- **File first, row second.** `large_files::catalog::Catalog` records the holder of
+  a file in `psyche_files.objects` once the complete file is in the store. An
+  interrupted upload leaves no row. A file is read by the owner that holds it.
+- **Letting go.** `Catalog::keep` releases what a holder no longer names.
+  `Plan::collect` removes an object that nobody has held for seven days. Rows of
+  registered products protect what they point to. A file that is held has no expiry.
+- **Backup.** The recovery plan finds the table by itself. A set contains every
+  object that a row names.
+- **Signed addresses.** `large_files::transfer::Transfers` signs one object, size,
+  type and direction for an hour. The router answers ranges with 206 and sends
+  `nosniff` and a `sandbox` policy, so a stored page cannot act as the host.
+  The host mounts the router and decides who gets an address. Psyche Core does
+  not mount it yet.
+- **Inputs of a job.** `large_files::input::InputCache` gives a worker a stream or a
+  staged file. Jobs that ask together share one download. The least recently used
+  file makes room, never one in use. The job queue does not call it yet.
+
+### Large files in Git
+
+With `Forge::with_large_files(catalog, threshold)` a worktree commits a pointer in
+place of each file above the threshold. That is 8 MiB unless
+`Threshold::mebibytes` sets 1 to 14:
+
+```text
+large-file 1
+sha256 <64 hexadecimal digits>
+size <bytes>
+```
+
+`read`, `show` and `clone_into` return the file itself. A push uploads the files
+first and is refused if one is missing. Files that are read and written on the
+[Git server](#the-git-server) follow the same rule, up to 100 MiB at once. A Git
+client that fetches from the server gets the pointer. Standard Git LFS pointers are also
+recognized and keep their own form.
 
 ## Move a job to another computer
 
@@ -291,8 +340,8 @@ holds every branch and tag. A withdrawal cleans exact copies out of the history 
 and `version_of` and the merge receipts follow the rewritten commits. `checkout` and `write_from` are for a core that
 writes quotations itself: they record which source a file came from. Without a ledger, nothing that was pushed is ever cleaned.
 
-Keep the folder, the ledger and the archives out of reach of agents. Git LFS objects are not served yet:
-put large files in [`large_files`](src/large_files.rs). To sync with GitHub or another host, use the separate
+Keep the folder, the ledger and the archives out of reach of agents. Git LFS objects are not served yet.
+[`with_large_files`](#large-files-in-git) keeps large files out of the history. To sync with GitHub or another host, use the separate
 [`psys-git-sync`](../git-sync/README.md).
 
 ## Verification

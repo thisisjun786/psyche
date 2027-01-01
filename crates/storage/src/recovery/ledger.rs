@@ -120,6 +120,14 @@ impl Blocked {
         self.0.is_empty()
     }
 
+    /// As [`Self::contains`] for the whole of a file that is too large to hold in
+    /// memory. `start` is its first bytes, at least [`PREFIX`] unless it is shorter.
+    pub fn is(&self, start: &[u8], size: u64, hash: Sha256) -> bool {
+        let prefix = digest(&start[..start.len().min(PREFIX)]);
+        let entries = self.0.get(&prefix);
+        entries.is_some_and(|entries| entries.contains(&(size as usize, hash)))
+    }
+
     pub fn contains(&self, data: &[u8]) -> bool {
         if self.is_empty() {
             return false;

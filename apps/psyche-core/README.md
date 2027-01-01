@@ -1844,6 +1844,28 @@ wording can escape this check. Only a `forgotten` receipt confirms a removal.
 Core records the message numbers of unfinished removals in
 `withdrawals-*.json` beside the sessions. Keep that file with the folder.
 
+#### Where attached files are stored
+
+Without PostgreSQL, attached files stay in the folder of their owner beside the
+conversations. With it, new ones go to one large-file store, and the same file is
+stored once. Files from before remain readable where they are.
+
+The store is the folder `files` in the `data` folder of `PSYCHE_RECOVERY`, or next
+to the sessions folder without that setting. To use an S3-compatible bucket, set:
+
+| Variable | Value |
+| --- | --- |
+| `PSYCHE_LARGE_FILES` | The http(s) address of the bucket, such as `https://storage.example.com/files` |
+| `PSYCHE_LARGE_FILES_KEY_ID`, `PSYCHE_LARGE_FILES_SECRET` | The credentials. Both are required |
+| `PSYCHE_LARGE_FILES_REGION` | `us-east-1` unless set |
+
+Set the same values for conversations and for backup commands. A change of the
+store does not move existing files. To move them, make a backup, set the variables
+and restore it. The restore uploads what the bucket does not have.
+
+Psyche removes a file that nothing has used for seven days, after a backup or,
+without backups, when a conversation opens.
+
 ## Recover a PostgreSQL installation
 
 Core captures the default `PSYCHE_HOME/sessions` directory together with

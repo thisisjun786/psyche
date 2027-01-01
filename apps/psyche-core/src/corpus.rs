@@ -645,7 +645,7 @@ mod tests {
             Some(Reached {
                 position,
                 // Long after the last line, as in a later start.
-                recorded: At(u64::MAX),
+                recorded: psys_types::At(u64::MAX),
             })
         };
         let wrote = |nanos, len| Written { nanos, len };

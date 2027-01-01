@@ -33,6 +33,12 @@ const CORPUS: [&str; 1] = [include_str!("../migrations/corpus/001.sql")];
 /// Held while the tables of the corpus are installed, and by an upgrade that found none.
 pub(crate) const CORPUS_LOCK: &str = "SELECT pg_advisory_xact_lock(1886615909, 1668248176)";
 
+/// Who holds which large file. Append only.
+const FILES: [&str; 1] = [include_str!("../migrations/files/001.sql")];
+
+/// Held while those records are installed, and by an upgrade that found none.
+pub(crate) const FILES_LOCK: &str = "SELECT pg_advisory_xact_lock(1886615909, 1718185075)";
+
 /// Originals of what a device captured. Append only. An installation has them
 /// only if its owner turned capture on.
 const CAPTURE: [&str; 1] = [include_str!("../migrations/capture/001.sql")];
@@ -63,6 +69,8 @@ pub enum Error {
     Backend,
     #[error("the PostgreSQL corpus schema is newer than this version or incomplete")]
     Corpus,
+    #[error("the PostgreSQL records of large files are newer than this version or incomplete")]
+    Files,
     #[error("the PostgreSQL capture schema is newer than this version or incomplete")]
     Capture,
     #[error("this login does not exist, or row security cannot hold it to one store")]
@@ -134,6 +142,19 @@ pub async fn install_backend(tx: &Transaction<'_>) -> Result<(), Error> {
     .await?;
     let current = upgrade(tx, "psyche_backend", &BACKEND).await?;
     current.then_some(()).ok_or(Error::Backend)
+}
+
+/// Bring the records of large files up to this version. Concurrent callers wait
+/// for each other. Nothing changes until the caller commits.
+pub async fn install_files(tx: &Transaction<'_>) -> Result<(), Error> {
+    tx.batch_execute(FILES_LOCK).await?;
+    tx.batch_execute(
+        "CREATE SCHEMA IF NOT EXISTS psyche_files;
+         CREATE TABLE IF NOT EXISTS psyche_files.migrations (version integer PRIMARY KEY)",
+    )
+    .await?;
+    let current = upgrade(tx, "psyche_files", &FILES).await?;
+    current.then_some(()).ok_or(Error::Files)
 }
 
 /// Bring the originals of captures up to this version. Concurrent callers wait for

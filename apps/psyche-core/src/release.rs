@@ -29,10 +29,7 @@ use crate::{
     update::{self, at, copy, digest, reached, rename, sync},
 };
 use psys::database::{Database, MANAGED, PROGRAMS, SETTING, programs, server_of};
-use psys_storage::{
-    large_files::LargeFiles,
-    recovery::{Databases, Error, Ledger},
-};
+use psys_storage::recovery::{Databases, Error, Ledger};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
@@ -460,7 +457,7 @@ impl Release<'_> {
         to: &str,
     ) -> Result<String> {
         let mut sets = self.settings.backups(session.log.clone())?;
-        let files = LargeFiles::built_in(self.settings.data.clone());
+        let files = psys::files::store(&self.settings.data).map_err(|e| e.1)?;
         let mut trial = self.client(session, rehearsal).await?;
         sets.clear(&mut trial).await?;
         reached();

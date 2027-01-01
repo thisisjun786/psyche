@@ -25,7 +25,6 @@ use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::sync::Arc;
 
 pub mod compose;
-pub mod design_map;
 pub mod format;
 pub mod kit;
 pub mod pack;

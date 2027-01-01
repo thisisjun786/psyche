@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#[path = "delegation/brief.rs"]
+mod brief;
 mod common;
 #[path = "delegation/parallel.rs"]
 mod parallel;

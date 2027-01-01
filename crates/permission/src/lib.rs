@@ -30,6 +30,16 @@ pub trait Rules: Send + Sync {
         false
     }
 
+    /// Whether the parent's own rights cover this call of its child. A host that
+    /// binds a child to a place of its own, such as a disposable copy, can judge
+    /// the call by what it does there. By default the parent could make it itself.
+    fn may_lend(&self, parent: &SessionKey, _child: &SessionKey, call: &Call) -> Option<bool> {
+        match self.may(parent, call, false) {
+            None if self.standing_grant(parent, call) => self.may(parent, call, true),
+            other => other,
+        }
+    }
+
     /// Does this invocation independently grant a previously approved,
     /// unstarted action? Interactive hosts ask again by default.
     fn may_resume(&self, _who: &SessionKey, _call: &Call) -> bool {
@@ -215,10 +225,7 @@ impl Gate {
         {
             return Some(false);
         }
-        match self.rules.may(parent, call, false) {
-            None if self.rules.standing_grant(parent, call) => self.rules.may(parent, call, true),
-            other => other,
-        }
+        self.rules.may_lend(parent, child, call)
     }
 
     /// A recovered child needs both a current resume grant and ordinary

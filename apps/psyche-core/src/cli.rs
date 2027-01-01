@@ -568,10 +568,9 @@ fn skill_instructions(name: &str) -> Result<String, &'static str> {
     let product = crate::pieria::Product::load().map_err(
         |_| "cannot read the product whose packs hold the skill. Leave out --skill to see why",
     )?;
-    let skill = psys_method::Library::new(&product.packs)
-        .and_then(|library| library.on_request("conversation", name))
-        .map_err(|_| "unknown or unavailable Themis skill")?;
-    Ok(skill.instructions())
+    let folder = std::env::current_dir().map_err(|_| "cannot read the working folder")?;
+    crate::workflow::instructions(&product.packs, &folder, name)
+        .map_err(|_| "unknown or unavailable skill. Use /skills in a conversation to list them")
 }
 
 fn allowed_tools(value: &str) -> Result<Vec<String>, &'static str> {

@@ -172,6 +172,12 @@ impl Pinned {
         format!("Themis skill {name} ({layer:?}, {hash})\n{}", self.body())
     }
 
+    /// The folder's name as the host gave it. It can be written differently
+    /// from the name of the skill.
+    pub fn folder(&self) -> &str {
+        &self.revision.package.folder
+    }
+
     pub fn preferred_uppercase(&self) -> bool {
         self.revision.package.preferred_uppercase
     }

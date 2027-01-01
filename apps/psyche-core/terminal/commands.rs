@@ -125,7 +125,7 @@ pub const GROUPS: &[(&str, &[Command])] = &[
         &[
             command("/plan", "[off]", "Only read and plan", Idle),
             command("/skills", "", "List the skills", Always),
-            command("/skill", "[NAME]", "Give the model a skill", Idle),
+            command("/skill", "[NAME [TEXT]]", "Give the model a skill", Idle),
             command("/map", "[ACTION]", "Show the design map", Always),
             command("/goal", "[ACTION]", "Show or move on a goal", Always),
         ],

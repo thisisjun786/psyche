@@ -596,6 +596,34 @@ async fn a_page_that_is_still_shown_is_not_repeated_and_one_that_is_gone_is() {
     assert!(text(&db, "work", read).contains(&log[gaps[0].clone()]));
 }
 
+/// An overflow can narrow the view to the end of a result and keep its gaps.
+#[tokio::test]
+async fn a_gap_before_the_view_leads_on_to_what_is_hidden_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Sessions::at(dir.path());
+    let mut s = open(&db, "work").await;
+    say(&mut s, 1, "Look.").await;
+    let (seq, log, gaps) = folded(&mut s).await;
+    let narrowed = Entry::Shortened(Shortened {
+        cut: seq - 2,
+        summary: "A handoff.".into(),
+        from: vec![],
+        notes: vec![],
+        anchors: Anchors::default(),
+        reason: "budget".into(),
+        views: vec![(seq, gaps[2].end..log.len())],
+        marked: true,
+    });
+    s.record(narrowed).await.unwrap();
+    let read = |at: usize| text(&db, "work", json!({"seq":seq,"offset":at}));
+    let hidden = read(gaps[0].start);
+    assert!(!hidden.contains("still shown"), "{hidden}");
+    assert!(hidden.ends_with(&log[gaps[0].start..]));
+    let shown = read(gaps[3].start);
+    assert!(shown.contains("| what follows is still shown]"), "{shown}");
+    assert!(shown.ends_with(&log[gaps[3].clone()]));
+}
+
 #[tokio::test]
 async fn a_withdrawn_page_counts_for_nothing() {
     let dir = tempfile::tempdir().unwrap();

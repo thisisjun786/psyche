@@ -183,8 +183,8 @@ struct Original<'a> {
     hidden: bool,
     /// What the next request leaves out of a result that no summary replaced.
     gaps: &'a [Range<usize>],
-    /// Where the next request stops showing it.
-    end: usize,
+    /// The part that the next request shows, apart from the gaps.
+    view: Range<usize>,
     files: &'a [FileRef],
 }
 
@@ -230,14 +230,14 @@ impl<'a> View<'a> {
             let Some((tool, text, files)) = content(item, &mut calls) else {
                 continue;
             };
-            let (gaps, end) = match &item.event {
+            let (gaps, view) = match &item.event {
                 Entry::ToolResult { view, gaps, .. } | Entry::LateTool { view, gaps, .. }
                     if at > self.cut =>
                 {
                     let view = self.views.get(&item.seq).unwrap_or(view);
-                    (gaps.as_slice(), view.end.min(text.len()))
+                    (gaps.as_slice(), view.start..view.end.min(text.len()))
                 }
-                _ => (&[][..], text.len()),
+                _ => (&[][..], 0..text.len()),
             };
             all.push(Original {
                 item,
@@ -245,7 +245,7 @@ impl<'a> View<'a> {
                 text,
                 hidden: at <= self.cut || !self.whole(item),
                 gaps,
-                end,
+                view,
                 files,
             });
         }
@@ -382,7 +382,8 @@ impl Record<'_> {
         }
         let mut range = page(&item.text, offset, limit.unwrap_or(PAGE).clamp(1, MOST));
         let gap = item.gaps.iter().find(|gap| gap.contains(&range.start));
-        let gap = gap.filter(|gap| limit.is_none() && gap.end <= range.end && gap.end < item.end);
+        let gap = gap
+            .filter(|gap| limit.is_none() && gap.end <= range.end && item.view.contains(&gap.end));
         if let Some(gap) = gap {
             range.end = gap.end;
         }

@@ -23,7 +23,9 @@ fn start(root: &Path, telegram: &Telegram, model: &str) -> Psyche {
 /// it has read about.
 fn agent() -> String {
     model(|request| {
-        if last(request).contains("Remind me") {
+        // The note about a report quotes the request behind it.
+        let words = last(request);
+        if words.contains("Remind me") && !words.contains("was posted to the person") {
             return says("I'll remind you about the tea in 1 minute.");
         }
         let input = request["input"].to_string();

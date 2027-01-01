@@ -23,6 +23,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 psys-harness.workspace = true
 psys-fleet = { workspace = true, features = ["full"] }
 psys-backend.workspace = true
+psys-git-sync = { path = "../git-sync" }
 psys-contract = { path = "../contract" }
 psys-storage = { path = "../storage" }
 tempfile = "3"

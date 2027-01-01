@@ -281,20 +281,37 @@ impl Raw {
     }
 }
 
-/// The words on the screen, one line for each element that has no others below it.
+/// The words on the screen, one line for each element that shows some.
+///
+/// Fields and controls show their own even with other elements inside, such as
+/// a link in a note. Everything else with elements inside only holds them.
 pub fn text(elements: &[Element]) -> String {
     let mut lines = Vec::new();
+    // The depth and the words of each field or control around this element.
+    let mut around: Vec<(usize, &str)> = Vec::new();
     for (at, element) in elements.iter().enumerate() {
-        let next = elements.get(at + 1);
-        if next.is_some_and(|next| next.depth > element.depth) {
-            continue;
+        while around
+            .last()
+            .is_some_and(|(depth, _)| *depth >= element.depth)
+        {
+            around.pop();
         }
-        let shown = match (&*element.role, &element.value) {
-            ("textbox" | "searchbox" | "combobox", Some(value)) => value,
-            _ => &element.name,
+        let (shown, own) = match (&*element.role, &element.value) {
+            ("textbox" | "searchbox" | "combobox", Some(value)) => (value, true),
+            ("button" | "link" | "checkbox" | "radio" | "switch" | "tab" | "menuitem", _) => {
+                (&element.name, true)
+            }
+            _ => (&element.name, false),
         };
-        if !shown.is_empty() {
+        let next = elements.get(at + 1);
+        let holds = next.is_some_and(|next| next.depth > element.depth);
+        let told = element.role == "StaticText"
+            && around.iter().any(|(_, words)| words.contains(&**shown));
+        if !shown.is_empty() && !told && (own || !holds) {
             lines.push(shown.as_str());
+        }
+        if own {
+            around.push((element.depth, shown));
         }
     }
     lines.join("\n")
@@ -349,6 +366,24 @@ mod tests {
         );
         assert_eq!(look.text, "Seoul\n••\nSend\nGift\nNothing yet");
         assert_eq!(look, raw().look(&Want::default()));
+    }
+
+    #[test]
+    fn a_field_and_a_button_show_their_words_around_what_is_inside() {
+        let raw: Raw = serde_json::from_value(json!({"elements": [
+            {"id": "1", "depth": 0, "role": "AXWindow", "title": "Mail"},
+            {"id": "2", "depth": 1, "role": "AXTextArea", "value": "See the plan today"},
+            {"id": "3", "depth": 2, "role": "AXStaticText", "value": "See"},
+            {"id": "4", "depth": 2, "role": "AXLink", "title": "the plan"},
+            {"id": "5", "depth": 1, "role": "AXButton", "title": "Send"},
+            {"id": "6", "depth": 2, "role": "AXImage"},
+            {"id": "7", "depth": 1, "role": "AXStaticText", "value": "See"},
+        ]}))
+        .unwrap();
+        assert_eq!(
+            text(&raw.elements()),
+            "See the plan today\nthe plan\nSend\nSee"
+        );
     }
 
     #[test]

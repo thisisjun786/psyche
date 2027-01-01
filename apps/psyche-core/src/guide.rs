@@ -52,6 +52,8 @@ const SOURCES: &[Source] = &[
         None, &["Context and privacy", "Use a detail for one answer"]),
     ("skills", "skills, doors, plan mode and design maps",
         None, &["Use a reviewed skill", "Work from a design map"]),
+    ("goals", "open a goal and close it with evidence",
+        None, &["Open a goal"]),
     ("tools", "tool servers, mail, screens, browser, programs",
         None, &["External tool servers", "Accounts, screens and a browser", "Programs that call tools"]),
     ("tools/output", "why long tool output is shortened",

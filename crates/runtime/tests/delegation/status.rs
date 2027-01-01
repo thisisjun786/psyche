@@ -244,6 +244,7 @@ async fn a_product_gets_its_own_field_back_unread_even_after_a_restart() {
         plain: vec![],
         ends: vec![],
         marks: vec![],
+        once: false,
     });
     let mut parts = with_plug(assemble(dir.path(), model), &returned);
     parts.child_carry = Some(Arc::new(|_, _| panic!("the record already has it")));

@@ -26,6 +26,7 @@ pub(crate) fn keep(
         plain: vec![],
         ends: vec![],
         marks: vec![],
+        once: false,
     };
     let attempt = Attempt {
         engine: engine.into(),

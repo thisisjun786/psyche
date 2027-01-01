@@ -396,6 +396,8 @@ pub struct Wire {
     pub ends: Vec<usize>,
     /// Where each mark stands, as places in `plain`. Empty when the format has none.
     pub marks: Vec<usize>,
+    /// Whether this belongs to a run of its own rather than to a session. Nothing continues it after its final answer.
+    pub once: bool,
 }
 impl Wire {
     /// Condition 0-2 for two requests that follow each other. The CI test calls this and nothing of its own.

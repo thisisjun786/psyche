@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Deterministic request bytes from the recorded conversation. Nothing here
 //! sends them. A gateway names the [`Dialect`] of the route it chose.
-use crate::media;
+use crate::{delayed::DelayedWork, media};
 use psys_types::*;
 use serde_json::{Value, json, value::RawValue};
 use sha2::{Digest, Sha256};
@@ -47,9 +47,25 @@ pub fn cache_key(request: &Request) -> String {
     shared_key(request, &sorted_tools(request))
 }
 
+/// The same for delayed work, whose kind of question is named by its
+/// instructions alone. `None` without any, as nothing would be shared.
+pub fn delayed_cache_key(work: &DelayedWork) -> Option<String> {
+    (!work.instructions.is_empty())
+        .then(|| key_of(["delayed", &work.model, &work.instructions], &[]))
+}
+
 fn shared_key(request: &Request, tools: &[&Tool]) -> String {
+    let front = [
+        &*request.lane.0,
+        &request.model,
+        &request.instructions.fixed,
+    ];
+    key_of(front, tools)
+}
+
+fn key_of(front: [&str; 3], tools: &[&Tool]) -> String {
     let mut hash = Sha256::new();
-    for value in [&request.lane.0, &request.model, &request.instructions.fixed] {
+    for value in front {
         field(&mut hash, value.as_bytes());
     }
     for tool in tools {
@@ -615,5 +631,6 @@ pub fn encode(
         plain,
         ends,
         marks,
+        once: matches!(request.affinity, Affinity::Lane(_)),
     })
 }

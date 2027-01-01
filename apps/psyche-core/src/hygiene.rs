@@ -45,6 +45,9 @@ const PROJECT: &str = "conversation";
 const RECENT_RUNS: usize = 32;
 /// Every conversation has to rest this long before anything is built on it.
 const REST_MS: u64 = 10 * 60 * 1_000;
+/// An open conversation has to be quiet this long before its last short turns
+/// are read for memories, all in one request.
+pub(crate) const PAUSE_MS: u64 = 5 * 60 * 1_000;
 /// An absence must not keep a conversation from opening for longer.
 const OPEN_WITHIN: Duration = Duration::from_secs(30);
 const ATTEMPTS: u32 = 3;
@@ -732,10 +735,11 @@ impl Worker for Tended {
 
     fn wake_at<'a>(
         &'a self,
-        _: &'a Owner,
-        _: At,
+        owner: &'a Owner,
+        now: At,
     ) -> BoxFuture<'a, Result<Option<At>, WorkerError>> {
         Box::pin(async move {
+            let turns = self.engine.wake_at(owner, now).await?;
             let reflection = {
                 let rest = self.rest();
                 let since = rest.since.filter(|_| !rest.done);
@@ -743,7 +747,8 @@ impl Worker for Tended {
             };
             let upkeep = self.hygiene.as_ref().and_then(|h| h.wake_at());
             let learning = self.arrivals.iter().filter_map(Arrivals::wake_at);
-            Ok(reflection.into_iter().chain(upkeep).chain(learning).min())
+            let reflection = reflection.into_iter().chain(turns);
+            Ok(reflection.chain(upkeep).chain(learning).min())
         })
     }
 

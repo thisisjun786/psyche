@@ -3893,13 +3893,14 @@
         "인용문을 없애면서 원문 연결까지 끊어 철회한 말과 관련된 기억을 찾지 못하는 구현",
         "호출 수만 줄이고 회상·정답률 하락이나 생각 토큰이 계속 나가는 것을 확인하지 않는 구현"
       ],
-      "current_gap": "오프라인 테스트는 묶음 처리, 철회, 반복 연결, 읽기 시점 비교를 확인한다. 실사용 토큰과 LongMemEval_S 회상·정확도 짝비교는 남아 있다.",
+      "current_gap": "오프라인 테스트는 짧은 차례 10개의 1회 추출, 철회, 재시작, 읽기 시점 비교를 확인한다. 실사용 토큰과 LongMemEval_S 회상·정확도 짝비교는 남아 있다.",
       "evidence": [
         "moirai-ingestion-honcho",
         "moirai-ingestion-hindsight",
         "moirai-ingestion-baseline",
         "moirai-selective-offline",
         "moirai-leaf-offline",
+        "moirai-batch-offline",
         "moirai-read-time-offline"
       ],
       "decision_lines": [
@@ -5897,7 +5898,7 @@
         "매 턴 새 프로세스로 전체 대화를 재전송하거나 타 기기 OAuth 토큰을 복제·풀링하거나 한도 팝업을 띄우는 구현",
         "추가 과금·종량제·`[1m]`·빠른 모드를 제품이 켠 설정 없이 프시케가 미리 거절하는 구현"
       ],
-      "current_gap": "Codex의 빠른 모드를 켜는 설정은 아직 없다. 실제 구독 계정과 Google 왕복은 실행하지 않았다.",
+      "current_gap": "Codex의 빠른 모드를 켜는 설정은 아직 없다. 실제 구독 계정과 Google 왕복은 실행하지 않았다. Grok 세션 이어 쓰기는 공식 CLI와 로컬 서버로만 확인했다.",
       "evidence": [
         "review-ailoy-cli-models",
         "review-claude-agent-sdk-rs",

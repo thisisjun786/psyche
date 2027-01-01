@@ -91,7 +91,7 @@ pub(super) struct Run {
 pub(super) struct SyncState(Mutex<HashMap<Owner, Arc<Progress>>>);
 
 #[derive(Default)]
-struct Progress {
+pub(super) struct Progress {
     mark: Mark,
     revisions: revisions::Revisions,
     joint: bool,
@@ -99,6 +99,18 @@ struct Progress {
     stretches: HashMap<SourceRef, journal::Position>,
     next_place: HashMap<String, u64>,
     witness: Option<Ref>,
+}
+
+impl Progress {
+    /// The conversation that a run belongs to.
+    pub fn session(&self, run: &SourceRef) -> Option<&str> {
+        self.stretches.get(run).map(|run| run.session.as_str())
+    }
+
+    /// Whether this line is still said. `fallen` was withdrawn.
+    pub fn stands(&self, line: &Ref, fallen: &HashSet<String>) -> bool {
+        self.revisions.originals.stands(line, fallen)
+    }
 }
 
 /// How many slots have no vector.

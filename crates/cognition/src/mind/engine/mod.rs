@@ -123,6 +123,32 @@ impl Work {
     }
 }
 
+/// Tells whether a conversation of this owner is open in some process.
+type Open = dyn Fn(&Owner, &str) -> bool + Send + Sync;
+
+#[derive(Clone)]
+struct Pause {
+    ms: u64,
+    open: Arc<Open>,
+}
+
+/// Ended runs that one look left for later.
+#[derive(Clone, Copy)]
+pub struct Waiting {
+    pub runs: usize,
+    /// When the first of them are read.
+    pub due: At,
+    /// When the look began. Runs that ended since then are not counted.
+    pub seen: At,
+}
+
+/// One look for work. Without a time nothing waits.
+#[derive(Default)]
+struct Look {
+    now: Option<At>,
+    waiting: Option<Waiting>,
+}
+
 type LiveJudge = dyn Fn(
         &psys_outlets::outlets::HeardIn,
         &psys_outlets::outlets::Cx,
@@ -154,6 +180,10 @@ pub struct Engine {
     thoughts: Vec<Arc<dyn Thought>>,
     profiles: Profiles,
     sources: ExtractSourceFilter,
+    /// How long the last runs of an open conversation wait for more.
+    pause: Option<Pause>,
+    /// What the last look left for later, by owner.
+    waiting: Arc<Mutex<HashMap<Owner, Waiting>>>,
     /// Tells which messages hold a rule that the person withdrew.
     withdrawn: Option<Arc<Withdrawn>>,
     person_label: Option<(Owner, String)>,
@@ -178,6 +208,8 @@ impl Engine {
             view,
             profiles: Profiles::new(&model),
             sources: ExtractSourceFilter::default(),
+            pause: None,
+            waiting: Arc::default(),
             withdrawn: None,
             person_label: None,
             embed: None,
@@ -223,6 +255,27 @@ impl Engine {
     pub fn with_extract_sources(mut self, filter: ExtractSourceFilter) -> Self {
         self.sources = filter;
         self
+    }
+
+    /// Read several short runs of a conversation in one extraction. While it is
+    /// `open`, [`Worker::next`] leaves its last runs for later, until it has
+    /// been quiet for `ms`, they fill a request or a summary replaces them. Until
+    /// then recall finds their words as they were said. [`Engine::ready`] never
+    /// waits. Without this setting each run is read on its own.
+    pub fn with_pause(
+        mut self,
+        ms: u64,
+        open: impl Fn(&Owner, &str) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        let open: Arc<Open> = Arc::new(open);
+        self.pause = Some(Pause { ms, open });
+        self
+    }
+
+    /// The ended runs that the last [`Worker::next`] left for later.
+    pub fn waiting(&self, owner: &Owner) -> Option<Waiting> {
+        let waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        waiting.get(owner).copied()
     }
 
     /// Never volunteer a rule that the person withdrew. `withdrew` tells
@@ -469,6 +522,17 @@ impl Engine {
         width: usize,
         blocked: &HashSet<StepKey>,
     ) -> Result<(Vec<Todo>, Followed), WorkerError> {
+        self.ready_at(owner, width, blocked, &mut Look::default())
+            .await
+    }
+
+    async fn ready_at(
+        &self,
+        owner: &Owner,
+        width: usize,
+        blocked: &HashSet<StepKey>,
+        look: &mut Look,
+    ) -> Result<(Vec<Todo>, Followed), WorkerError> {
         if width == 0 {
             return Ok((Vec::new(), Followed::default()));
         }
@@ -510,7 +574,7 @@ impl Engine {
         }
         if pairs.0.is_empty() && work.len() < width {
             work.extend(
-                self.form(owner, &mut ledger, ended, width - work.len())
+                self.form(owner, &mut ledger, ended, width - work.len(), look)
                     .await?,
             );
         }
@@ -628,9 +692,30 @@ impl Worker for Engine {
     fn next<'a>(
         &'a self,
         owner: &'a Owner,
-        _now: At,
+        now: At,
     ) -> BoxFuture<'a, Result<Option<Todo>, WorkerError>> {
-        Box::pin(async move { Ok(self.ready(owner, 1).await?.pop()) })
+        Box::pin(async move {
+            let mut look = Look {
+                now: Some(now),
+                waiting: None,
+            };
+            let none = HashSet::new();
+            let (mut ready, _) = self.ready_at(owner, 1, &none, &mut look).await?;
+            let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+            match look.waiting {
+                Some(left) => waiting.insert(owner.clone(), left),
+                None => waiting.remove(owner),
+            };
+            Ok(ready.pop())
+        })
+    }
+
+    fn wake_at<'a>(
+        &'a self,
+        owner: &'a Owner,
+        _: At,
+    ) -> BoxFuture<'a, Result<Option<At>, WorkerError>> {
+        Box::pin(async move { Ok(self.waiting(owner).map(|left| left.due)) })
     }
 
     fn read(&self, step: &Step, asked: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {

@@ -6,6 +6,7 @@ pub(super) fn missing(
     ledger: &Ledger,
     id: &str,
     lines: &[Said],
+    elsewhere: &dyn Fn(&Ref) -> bool,
 ) -> Result<Vec<(String, Coverage)>, WorkerError> {
     let mut draws = Vec::new();
     let mut settled = HashSet::new();
@@ -22,7 +23,9 @@ pub(super) fn missing(
             resume.entry(source.clone()).or_insert(end);
             continue;
         }
-        let lost = |r: &Ref| !live.contains(r);
+        // Lines of the runs that were read with this one are not in `lines`.
+        let many = super::runs::together(&row.key, &row.proposal.body)?.is_some();
+        let lost = |r: &Ref| !live.contains(r) && !(many && elsewhere(r));
         if !report.ids.iter().any(lost) {
             settled.extend(report.ids);
             continue;

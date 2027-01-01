@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import time
+import uuid
 
 ROOT = sys.argv[1]
 ARGS = sys.argv[2:]
@@ -60,7 +61,19 @@ def hang():
         time.sleep(1)
 
 
+def session():
+    # The real client refuses a name that is taken or unknown.
+    resumed = "--resume" in ARGS
+    name = ARGS[ARGS.index("--resume" if resumed else "--session-id") + 1]
+    path = os.path.join(os.environ["GROK_HOME"], uuid.UUID(name).hex)
+    if os.path.exists(path) != resumed:
+        say({"type": "error", "message": "Couldn't open the session"})
+        sys.exit(1)
+    return path
+
+
 def answer():
+    saved = session()
     prompt = ARGS[ARGS.index("--prompt-file") + 1]
     with open(prompt, encoding="utf-8") as file:
         blocks = json.load(file)
@@ -101,6 +114,11 @@ def answer():
     end = {"type": "end", "stopReason": "end_turn", "usage": usage}
     end["modelUsage"] = {ARGS[ARGS.index("--model") + 1] + "-0709": {}}
     say({**end, **reply.get("end", {})})
+    # The client saves the session only after it has answered.
+    if not reply.get("unsaved"):
+        time.sleep(0.1)
+        with open(saved, "w", encoding="utf-8") as file:
+            file.write("saved")
 
 
 if ARGS[:1] == ["agent"]:

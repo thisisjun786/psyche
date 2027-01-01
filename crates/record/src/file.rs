@@ -23,6 +23,8 @@ mod backup;
 #[cfg(unix)]
 pub use backup::JournalBackup;
 pub(crate) mod folder;
+mod moving;
+pub use moving::{FileJournal, take_file_journals};
 mod originals;
 mod pool;
 mod purge;

@@ -103,6 +103,12 @@ impl Table {
         filter: &str,
         file: Option<File>,
     ) -> Result<Sha256> {
+        if super::SESSIONS.contains(&self.name.as_str()) {
+            see_every_session(tx, true).await?;
+            let hash = self.copy_out(tx, columns, filter, file).await?;
+            see_every_session(tx, false).await?;
+            return Ok(hash);
+        }
         if !super::BACKEND.contains(&self.name.as_str()) {
             return self.copy_out(tx, columns, filter, file).await;
         }
@@ -180,7 +186,7 @@ impl Plan {
     pub(super) async fn check_inventory(&self, db: &Transaction<'_>) -> Result<()> {
         let listed = self.tables.iter().map(|t| t.name.as_str());
         let mut expected: std::collections::BTreeSet<_> = listed
-            .filter(|name| !super::BACKEND.contains(name))
+            .filter(|name| !super::BACKEND.contains(name) && !super::SESSIONS.contains(name))
             .collect();
         // The host reapplies migrations and binds local logins on the target.
         // Registered product data itself must be present in the sealed plan.
@@ -193,7 +199,8 @@ impl Plan {
         // Every engine can rebuild its projection from the seat and the journal.
         // A restored lease would hand out fencing numbers for a second time, so
         // the hub starts empty and its machines join again. `registered` adds the
-        // tables of the backend parts itself when they hold anything.
+        // tables of the backend parts and of the conversations itself when they
+        // hold anything.
         for row in db
             .query(
                 "SELECT n.nspname||'.'||c.relname,
@@ -206,7 +213,8 @@ impl Plan {
                  AND d.objid=c.oid AND d.refclassid='pg_class'::regclass
                  AND d.refobjsubid>0 AND d.deptype IN ('a','i'))))
              AND n.nspname !~ '^pg_'
-             AND n.nspname NOT IN ('information_schema', 'psyche_fleet', 'psyche_backend')
+             AND n.nspname NOT IN ('information_schema', 'psyche_fleet', 'psyche_backend',
+                                   'psyche_session')
              AND n.nspname <> ALL($1::text[])",
                 &[&crate::schema::derived()],
             )
@@ -331,6 +339,18 @@ impl Plan {
                     error => Error::Mismatch(error.to_string()),
                 })?;
         }
+        if manifest
+            .tables
+            .iter()
+            .any(|t| super::SESSIONS.contains(&t.name.as_str()))
+        {
+            crate::schema::install_session(tx)
+                .await
+                .map_err(|error| match error {
+                    crate::schema::Error::Database(error) => error.into(),
+                    error => Error::Mismatch(error.to_string()),
+                })?;
+        }
         self.registered(tx, "ACCESS EXCLUSIVE", Some(manifest))
             .await
     }
@@ -394,6 +414,28 @@ impl Plan {
                 registered: false,
             }));
         }
+        let populated = has_session_rows(tx).await?;
+        if manifest.is_some() && populated {
+            return Err(Error::Occupied);
+        }
+        if populated
+            || manifest.is_some_and(|m| {
+                m.tables
+                    .iter()
+                    .any(|t| super::SESSIONS.contains(&t.name.as_str()))
+            })
+        {
+            tx.batch_execute(&format!(
+                "LOCK TABLE {} IN {mode} MODE NOWAIT",
+                super::SESSIONS.join(",")
+            ))
+            .await?;
+            plan.tables.extend(super::SESSIONS.map(|name| Table {
+                name: name.to_owned(),
+                role: None,
+                registered: false,
+            }));
+        }
         Ok(plan)
     }
 
@@ -424,6 +466,13 @@ impl Plan {
             // COPY refuses to fill a table whose policy binds the writer. The
             // owner is free of it until the import is complete.
             guard_backend(tx, false).await?;
+        }
+        let sessions = self
+            .tables
+            .iter()
+            .any(|t| super::SESSIONS.contains(&t.name.as_str()));
+        if sessions {
+            guard_sessions(tx, false).await?;
         }
         for (t, part) in self.tables.iter().zip(&manifest.tables) {
             if t.schema(tx).await? != part.schema {
@@ -550,6 +599,9 @@ impl Plan {
             .await?;
             guard_backend(tx, true).await?;
         }
+        if sessions {
+            guard_sessions(tx, true).await?;
+        }
         Ok(())
     }
 
@@ -590,6 +642,43 @@ async fn see_every_store(tx: &Transaction<'_>, on: bool) -> Result<()> {
     )
     .await?;
     Ok(())
+}
+
+/// The same for the conversations, which have one policy for all.
+async fn see_every_session(tx: &Transaction<'_>, on: bool) -> Result<()> {
+    tx.execute(
+        "SELECT set_config('psyche_session.every_store', CASE WHEN $1 THEN 'on' ELSE '' END, true),
+                set_config('row_security', CASE WHEN $1 THEN 'on' ELSE 'off' END, true)",
+        &[&on],
+    )
+    .await?;
+    Ok(())
+}
+
+/// COPY refuses to fill a table whose policy binds the writer.
+async fn guard_sessions(tx: &Transaction<'_>, on: bool) -> Result<()> {
+    let force = if on { "FORCE" } else { "NO FORCE" };
+    for table in super::SESSIONS {
+        let sql = format!("ALTER TABLE {table} {force} ROW LEVEL SECURITY");
+        tx.batch_execute(&sql).await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn has_session_tables(tx: &Transaction<'_>) -> Result<bool> {
+    let sql = "SELECT to_regclass('psyche_session.lines') IS NOT NULL";
+    Ok(tx.query_one(sql, &[]).await?.get(0))
+}
+
+async fn has_session_rows(tx: &Transaction<'_>) -> Result<bool> {
+    if !has_session_tables(tx).await? {
+        return Ok(false);
+    }
+    see_every_session(tx, true).await?;
+    let sql = "SELECT EXISTS (SELECT FROM psyche_session.sessions)";
+    let found = tx.query_one(sql, &[]).await?.get(0);
+    see_every_session(tx, false).await?;
+    Ok(found)
 }
 
 /// The policies and the check of a new link, off during an import. The links of

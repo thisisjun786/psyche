@@ -2529,6 +2529,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "psys-session-journal-pg"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "psys-outlets",
+ "psys-permission",
+ "psys-session-journal",
+ "psys-storage",
+ "psys-types",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+ "tokio-postgres",
+ "uuid",
+]
+
+[[package]]
 name = "psys-storage"
 version = "0.0.1-alpha.1"
 dependencies = [

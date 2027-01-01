@@ -266,7 +266,10 @@ impl Plan {
                         return Err(Error::Registration);
                     }
                     t.role
-                } else if *name == super::MEMORIES || super::BACKEND.contains(name) {
+                } else if *name == super::MEMORIES
+                    || super::BACKEND.contains(name)
+                    || super::SESSIONS.contains(name)
+                {
                     None
                 } else {
                     if !crate::products::relation(name) {

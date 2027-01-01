@@ -17,12 +17,15 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError, Weak},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// A second write within one tick of the file clock can leave the time and length as they
 /// were. Files changed this recently are read again. FAT has the coarsest clock, two seconds.
 const TICK: Duration = Duration::from_secs(2);
+
+/// How long an edit waits for a fork or a purge of the same owner.
+const PATIENCE: Duration = Duration::from_secs(3);
 
 pub(crate) struct Folder {
     root: PathBuf,
@@ -202,6 +205,17 @@ impl Journals for Folder {
 
     fn edit(&self, key: &SessionKey, change: Editing) -> Result<usize, StoreError> {
         let _guard = self.writing().map_err(unsure)?;
+        // A fork that read the old words is published before this goes on.
+        let sessions = Sessions::at(&self.root);
+        let until = Instant::now() + PATIENCE;
+        let _publication = loop {
+            match sessions.publication_lock(key) {
+                Err(StoreError::Taken) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                other => break other?,
+            }
+        };
         let path = self.path(key);
         let live = {
             let live = self.live.lock().unwrap_or_else(PoisonError::into_inner);

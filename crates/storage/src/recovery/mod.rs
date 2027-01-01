@@ -36,6 +36,9 @@ const MEMORIES: &str = "psyche_seat.memories";
 /// Schedules, deliveries and approvals, then the sources that they came from.
 /// An installation has them only if a product keeps them in PostgreSQL.
 const BACKEND: [&str; 2] = ["psyche_backend.rows", "psyche_backend.links"];
+/// The conversations of an installation that keeps them in PostgreSQL. They come
+/// back as they were: nothing derived can rebuild them.
+const SESSIONS: [&str; 2] = ["psyche_session.sessions", "psyche_session.lines"];
 
 type Result<T> = std::result::Result<T, Error>;
 

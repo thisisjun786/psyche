@@ -64,8 +64,9 @@ async fn a_withdrawal_wipes_slices_of_every_line_it_changes_and_the_words_search
     };
     let echo = s.record(echo).await.unwrap().seq;
     let kept = say(&mut s, 3, "the lamp is green").await - 1;
-    let line =
-        |s: &Session<SessionStore>, seq: u64| s.line_source(&s.items().unwrap()[seq as usize - 1], 0);
+    let line = |s: &Session<SessionStore>, seq: u64| {
+        s.line_source(&s.items().unwrap()[seq as usize - 1], 0)
+    };
     let (words, echo, lamp) = (line(&s, said), line(&s, echo), line(&s, kept));
     let query = r#"{"query":"heliotrope sev"}"#;
     let first = s

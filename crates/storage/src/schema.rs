@@ -27,6 +27,10 @@ const BACKEND: [&str; 2] = [
     include_str!("../migrations/backend/002.sql"),
 ];
 
+/// The conversations. Append only. They have a history of their own, because an
+/// installation keeps them here or as files.
+const SESSION: [&str; 1] = [include_str!("../migrations/session/001.sql")];
+
 /// Withdraw source `$2` of seat `$1` with everything made from it. The caller
 /// holds the seat row. Returns how many sources this call withdrew.
 pub const WITHDRAW: &str = include_str!("../migrations/withdraw.sql");
@@ -48,6 +52,8 @@ pub enum Error {
     Fleet,
     #[error("the PostgreSQL backend schema is newer than this version or incomplete")]
     Backend,
+    #[error("the PostgreSQL session schema is newer than this version or incomplete")]
+    Session,
     #[error("this login does not exist, or row security cannot hold it to one store")]
     Login,
     #[error(transparent)]
@@ -147,6 +153,22 @@ pub async fn install_backend(tx: &Transaction<'_>) -> Result<(), Error> {
     .await?;
     let current = upgrade(tx, "psyche_backend", &BACKEND).await?;
     current.then_some(()).ok_or(Error::Backend)
+}
+
+/// Bring the tables of the conversations up to this version. Concurrent callers
+/// wait for each other. Nothing changes until the caller commits.
+///
+/// # Errors
+/// Fails if a newer version made the tables or PostgreSQL refuses.
+pub async fn install_session(tx: &Transaction<'_>) -> Result<(), Error> {
+    tx.batch_execute(
+        "SELECT pg_advisory_xact_lock(1886615909, 1936028526);
+         CREATE SCHEMA IF NOT EXISTS psyche_session;
+         CREATE TABLE IF NOT EXISTS psyche_session.migrations (version integer PRIMARY KEY)",
+    )
+    .await?;
+    let current = upgrade(tx, "psyche_session", &SESSION).await?;
+    current.then_some(()).ok_or(Error::Session)
 }
 
 /// Whether the backend tables are at this version, without changing anything. A

@@ -4,10 +4,7 @@
 //! handoff and a resume stay as they were. The raised revision tells every
 //! later reader that a quotation of the earlier one no longer stands.
 use super::*;
-use crate::{
-    MASKED_ARGUMENTS, WITHDRAWN,
-    files::{Vault, named},
-};
+use crate::{MASKED_ARGUMENTS, WITHDRAWN};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -145,25 +142,17 @@ impl Sessions {
             let root = first(&own, &key.name, seq);
             roots.entry(root).or_default().insert(seq);
         }
-        let mut others = self.keys(&key.owner)?;
-        others.retain(|other| other != key);
-        for holder in std::iter::once(key.clone()).chain(others) {
-            // A journal that cannot be read shows its text to nobody.
-            let Ok(origins) = self.origins(&holder) else {
-                continue;
-            };
-            let here: BTreeSet<u64> = roots
-                .iter()
-                .flat_map(|(root, seqs)| seqs.iter().map(move |seq| (root, *seq)))
-                .filter(|(root, seq)| first(&origins, &holder.name, *seq) == **root)
-                .map(|(_, seq)| seq)
-                .collect();
-            if here.is_empty() {
-                continue;
+        let mut done = BTreeSet::new();
+        let mut waiting = vec![key.clone()];
+        // A fork can appear meanwhile. It was published before the edit of the
+        // journal it copied, so the next look at the list finds it.
+        while !waiting.is_empty() {
+            for holder in waiting {
+                self.clear_copy(&holder, &roots, &first)?;
+                done.insert(holder.name);
             }
-            let target = holder.clone();
-            self.journals
-                .edit(&holder, Box::new(move |lines| edits(&target, lines, &here)))?;
+            waiting = self.keys(&key.owner)?;
+            waiting.retain(|other| !done.contains(&other.name));
         }
         self.drop_files(&key.owner);
         let wanted: HashSet<_> = seqs.iter().copied().collect();
@@ -173,6 +162,31 @@ impl Sessions {
             .filter(|item| cleared(item) && wanted.contains(&item.seq))
             .map(|item| item.seq)
             .collect())
+    }
+
+    fn clear_copy(
+        &self,
+        holder: &SessionKey,
+        roots: &BTreeMap<String, BTreeSet<u64>>,
+        first: impl Fn(&[(u64, String)], &str, u64) -> String,
+    ) -> Result<(), StoreError> {
+        // A journal that cannot be read shows its text to nobody.
+        let Ok(origins) = self.origins(holder) else {
+            return Ok(());
+        };
+        let here: BTreeSet<u64> = roots
+            .iter()
+            .flat_map(|(root, seqs)| seqs.iter().map(move |seq| (root, *seq)))
+            .filter(|(root, seq)| first(&origins, &holder.name, *seq) == **root)
+            .map(|(_, seq)| seq)
+            .collect();
+        if here.is_empty() {
+            return Ok(());
+        }
+        let target = holder.clone();
+        let change = Box::new(move |lines: &[Json]| edits(&target, lines, &here));
+        self.journals.edit(holder, change)?;
+        Ok(())
     }
 
     /// The copied ranges that the first line of a journal names.
@@ -191,21 +205,17 @@ impl Sessions {
     /// Delete originals of files that no entry names any more. One that stays
     /// for now goes with the next sweep.
     fn drop_files(&self, owner: &Owner) {
-        let beside = self.root.join(owner_id(owner)).join("journal");
-        let vault = Vault::beside(&beside);
-        let Ok(Some(sweep)) = vault.sweep() else {
+        let originals = crate::Originals::of(&self.root, owner);
+        let Ok(Some(leftovers)) = originals.leftovers() else {
             return;
         };
-        let live = || -> Result<HashSet<String>, StoreError> {
-            let mut live = HashSet::new();
-            for key in self.keys(owner)? {
-                live.extend(named(&self.journals.lines(&key)?)?);
-                sweep.spare_tails(&self.path(&key), &mut live)?;
-            }
-            Ok(live)
-        };
-        if let Ok(live) = live() {
-            let _ = sweep.finish(&live);
+        let read = |key: SessionKey| Ok((self.journals.lines(&key)?, key));
+        let journals = self.keys(owner).and_then(|keys| {
+            let journals = keys.into_iter().map(read);
+            journals.collect::<Result<Vec<_>, StoreError>>()
+        });
+        if let Ok(journals) = journals {
+            let _ = leftovers.clear(journals.iter().map(|(lines, key)| (key, &lines[..])));
         }
     }
 

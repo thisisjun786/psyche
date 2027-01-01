@@ -67,6 +67,12 @@ pub(super) fn decode(path: &Path) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
+/// The name of an owner's folder: a SHA-256 digest in hex.
+#[must_use]
+pub fn owner_digest(owner: &Owner) -> String {
+    owner_id(owner)
+}
+
 pub(super) fn owner_id(owner: &Owner) -> String {
     let mut hash = Sha256::new();
     for part in [owner.product(), owner.person(), owner.agent()] {

@@ -1192,24 +1192,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "psys-fleet"
-version = "0.0.1-alpha.1"
-dependencies = [
- "base16ct",
- "getrandom 0.4.4",
- "serde",
- "serde_json",
- "sha2",
- "thiserror",
-]
-
-[[package]]
 name = "psys-ledger-pg"
 version = "0.0.1-alpha.1"
 dependencies = [
  "base64 0.23.1",
  "futures-util",
- "psys-fleet",
  "psys-outlets",
  "psys-storage",
  "psys-types",

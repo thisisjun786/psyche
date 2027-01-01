@@ -7524,7 +7524,8 @@
         "레포마다 CI 스크립트를 복붙해 버전이 갈라지거나, main에서 스킵 누락이 나도 분류 규칙이 개선되지 않는 구성"
       ],
       "evidence": [
-        "delivery-gate-runs"
+        "delivery-gate-runs",
+        "ci-partitions"
       ],
       "decision_lines": [
         {
@@ -7575,6 +7576,7 @@
         "apps/psyche-core/tests/forget.rs",
         "apps/psyche-core/tests/gateway_keys.rs",
         "apps/psyche-core/tests/support/postgres.rs",
+        "apps/psyche-core/tests/update.sh",
         "docs/development/ci.md",
         "AGENTS.md",
         ".design-map/POLICY.md",

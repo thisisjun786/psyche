@@ -8,13 +8,16 @@ from scripts.ci.nightly_issue import Api
 from scripts.ci.revert_search import Unproved
 
 JOBS = ("Checks", "Rust", "PostgreSQL seat", "Toolbox")
-# ci.yml dispatches all six jobs with only=rust. Each reports through a required gate.
+# Push and dispatch keep the original name for the first partition.
+# A retry must identify the same partition, not just the same summary.
 RUST_LANES = {
     "rust-workspace": ("Rust workspace", "Rust"),
+    **{f"rust-workspace:{n}": (f"Rust workspace ({n}/4)", "Rust") for n in (2, 3, 4)},
     "rust-umbrella": ("Rust umbrella", "Rust"),
     "rust-kits-icarus": ("Rust kits (icarus)", "Rust"),
     "rust-kits-storage": ("Rust kits (storage)", "Rust"),
     "postgres-seat-run": ("PostgreSQL seat run", "PostgreSQL seat"),
+    **{f"postgres-seat-run:{n}": (f"PostgreSQL seat run ({n}/3)", "PostgreSQL seat") for n in (2, 3)},
     "postgres-update-run": ("PostgreSQL update run", "PostgreSQL seat"),
 }
 AUXILIARY_JOBS = frozenset({"Changes"} | {name for name, _ in RUST_LANES.values()})

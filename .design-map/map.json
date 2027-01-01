@@ -2212,15 +2212,16 @@
         "요약을 배경에서 만드는 동안 대화가 멈추지 않고, 그 사이 생긴 말과 철회가 적용 결과에 빠짐없이 반영된다 (test)",
         "H-K4는 멈춘 시간, 버린 요약의 비용, 적용 뒤 캐시 읽기를 동기 압축과 같은 대화에서 비교한다 (test)",
         "끝나지 않은 일은 압축 뒤에도 출처와 함께 남고, 끝내거나 철회하면 빠진다 (test)",
-        "삭제 뒤 남은 원문만 다시 요약하며 길면 나누고, 요약 호출이 실패할 때만 발췌로 대체한다 (test)"
+        "삭제 뒤 남은 원문만 다시 요약하며 길면 나누고, 요약 호출이 실패할 때만 발췌로 대체한다 (test)",
+        "재요약 중에 다시 지우면 진행 중인 요청을 취소하며, 재개 시 다른 요약 모델의 중간 결과를 이어 쓰지 않는다 (test)"
       ],
       "issues": [
         605
       ],
       "proof": {
-        "commit": "63815b9977f681d2b8a10f843759e414cd54fd78",
+        "commit": "1ebd682479ed5984fdd832776ed2220a30317f14",
         "checked_at": "2027-01-02",
-        "evidence": "Scripted live tests passed for deletion, model routing, smaller pieces after an oversized request and excerpt fallback."
+        "evidence": "Scripted live tests passed for splitting and fallback. All 17 early_summary tests passed, including a second deletion during a rebuild and resuming with a new model."
       }
     },
     {

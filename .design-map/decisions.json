@@ -2,6 +2,45 @@
   "version": 1,
   "entries": [
     {
+      "id": "mnemosyne-three-axes",
+      "kind": "changed",
+      "date": "2027-01-01",
+      "title": "므네모시네는 DB, Git 서버, 대용량 파일의 세 축이다",
+      "was": "세션은 파일, Git 보관은 백업에만 쓰이는 부품, 첨부는 기능마다 따로였다. 원문 DB와 전달 장부는 0.1.0 일이었다.",
+      "now": "PostgreSQL 하나, 내장 로컬 중앙 Git 서버, 통합 대용량 파일 저장소를 모두 0.0.1에서 실제 실행 경로까지 잇는다(0013).",
+      "item_ids": [
+        "mnemosyne/original-stores",
+        "mnemosyne/local-git-forge",
+        "mnemosyne/unified-large-files",
+        "mnemosyne/learning-corpus",
+        "mnemosyne/restore-safe-delivery",
+        "core-slot/forge-adapter"
+      ]
+    },
+    {
+      "id": "research-documents-one-way",
+      "kind": "changed",
+      "date": "2027-01-01",
+      "title": "장문 연구 문서는 Git에, 짧은 핵심은 아트로포스에 둔다",
+      "was": "LINA는 같은 마크다운을 DB와 Git 사이에서 10초마다 양방향으로 맞췄다.",
+      "now": "문서는 Git 서버에서 판본을 관리한다. 아트로포스에는 추출한 조각과 색인만 커밋 판본 링크와 함께 올린다. 되돌아가는 동기화는 없다.",
+      "item_ids": [
+        "mnemosyne/local-git-forge",
+        "mnemosyne/original-stores"
+      ]
+    },
+    {
+      "id": "backup-policy-separate",
+      "kind": "decided",
+      "date": "2027-01-01",
+      "title": "자동 백업의 기본값과 주기는 따로 정한다",
+      "now": "이번에는 백업할 표의 등록과 복원 경계만 맞춘다. 발송 장부의 다섯 상태는 복원으로 되감지 않는다.",
+      "item_ids": [
+        "mnemosyne/pg-single-backup",
+        "mnemosyne/restore-safe-delivery"
+      ]
+    },
+    {
       "id": "pieria-axis-is-kernel",
       "kind": "changed",
       "date": "2027-01-01",

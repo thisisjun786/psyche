@@ -61,7 +61,9 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 - **Kernel, engines, modules.** One kernel, two engines and twelve modules. A group is never a package, and each module can be replaced by itself.
 - **Originals and what is made from them stay apart.** Whatever is derived names its original in `made_from`. It can be dropped and built again. The original cannot.
 - **Icarus is isolated.** It names no module of Moirai or Gaia. They reach it only through Outlets and Plugs.
-- **Mnemosyne keeps three stores of originals of equal rank,** `session`, `ingest` and `capture`, beside the one ledger `psyche_seat`. They are backed up and restored together, and nothing in them expires. `ingest` and `capture` are planned.
+- **Mnemosyne keeps three stores of originals of equal rank,** `session`, `ingest` and `capture`, beside the one ledger `psyche_seat`. They are backed up and restored together, and nothing in them expires. The three PostgreSQL schemas are planned for `0.0.1`. Today the session journal is a file.
+- **Mnemosyne has three axes,** all due in `0.0.1`: one PostgreSQL database, an embedded local central Git server, and one store for large files on a local folder or S3. Today `crates/storage/` has the parts for Git repositories and large files, and the running core uses the Git parts only to back up and restore ([0013](../decisions/0013-twelve-modules-three-axes-four-layers.md#mnemosyne-stands-on-three-axes)).
+- **Long research documents live in Git.** Atropos holds short pieces and the search index, with a link to the exact commit. Nothing syncs back.
 - **Tethys delivers safely across a restore.** Talking (`channel`) and reading in (`ingest`) are separate. A delivery is `planned`, `dispatching`, and then `uncertain`, `delivered` or `failed`. A restore never winds this back. The ledger of today has other states, and the card `mnemosyne/restore-safe-delivery` brings it here.
 - **Phoebe's workers only connect out.** No worker needs an open port, commits a record or approves an act.
 - **Theia sees and operates screens without a model,** and gives way at once when the person uses the keyboard or pointer. Planned.

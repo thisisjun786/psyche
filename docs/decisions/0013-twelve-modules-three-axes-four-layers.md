@@ -119,7 +119,7 @@ What reaches Psyche from outside passes three stages. Each stage has one owner.
 
 | Store | What it holds | What sets it apart |
 | --- | --- | --- |
-| `session` | The original of each session | Its address has a prefix of its own. The existing `record:` stays for what the ledger derives |
+| `session` (`psyche_session`) | The original of each session | Its address has a prefix of its own. The existing `record:` stays for what the ledger derives |
 | `ingest` (`psyche_ingest`) | Messages that were read in | Notes edits and deletions at the source, and keeps the earlier versions |
 | `capture` (`psyche_capture`) | What was on the screen and heard by a device | The original, with the window title and the full address, and an index by app, site and time |
 
@@ -141,6 +141,20 @@ Each is a package of its own, and none sits above another. The ledger of Mnemosy
 - **Clotho** watches what is going on now.
 - **Atropos** reads all three stores through `OriginalRef` and names them in `made_from`, so an answer can lead back to the original.
 - **Lachesis** asks the core for `now()`, which answers from `spans`, and stores no copy.
+
+### Mnemosyne stands on three axes
+
+All three belong to `0.0.1`, and each counts as built only when the core, the command line, agents and workers really use it.
+
+1. **One PostgreSQL database.** It holds the three stores of originals, the ledger `psyche_seat`, the views of the three agent engines, supporting tables and the seven tables of `psyche_corpus`. The model deletes with plain tools.
+2. **An embedded local central Git server,** written in Rust. Its code moves here from LINA. It speaks smart HTTP and keeps issues, pull requests, machine checks and merges fast and local. Syncing with GitHub, checks by GitHub Actions and the address of another forge are optional.
+3. **One store for large files.** A local folder and S3 keep the same contract. Git commits only the standard pointer of three lines. Transfers stream, with signed addresses for S3, and attachments of conversations, mail, captures and desks all go there.
+
+**Long research documents live in Git, and Atropos holds what was learned from them.** A document or report is written and versioned in a repository of the Git server. Atropos gets short pieces, such as an argument, a fact, a decision or a relation, and the search index, each with a link to the exact commit (`made_from`, `Version`). This goes one way. Nothing syncs text back and forth between the database and Git.
+
+**What exists only once is kept in the canonical layer.** The `directory` and anything a person edited directly are originals. They never live only in a view that a restore drops and builds again.
+
+**How often to back up is a separate decision.** Automatic backups, their schedule and how long they are kept are not settled here. The schemas, the registration of every table and the delivery ledger that a restore never winds back fit together from the start.
 
 ### One directory for people, teams and organizations
 
@@ -203,4 +217,4 @@ Five older records change in part. Each one says where.
 
 Today the packages are those of the [module map](../development/modules.md). None of the new packages above exists yet, and the two renames are still to come. Their work is in `psys-method`, `psys-storage` and `psys-backend` or still to be written. Until the code moves, its modules and settings use the old names, and the pictures in the README show v1.1.
 
-A later change must not let a group name become a package, must not let Daedalus or Themis close a goal, must not put a model's judgment into Gaia, must not join two entries of the directory without the owner, must not give originals an expiry date, and must not let a restore repeat a delivery.
+A later change must not let a group name become a package, must not let Daedalus or Themis close a goal, must not put a model's judgment into Gaia, must not join two entries of the directory without the owner, must not give originals an expiry date, must not sync research documents both ways, and must not let a restore repeat a delivery.

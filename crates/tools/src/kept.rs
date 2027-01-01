@@ -8,6 +8,8 @@ use std::path::{Component, Path, PathBuf};
 
 const FILE: &str = "--keep-file";
 const FOLDER: &str = "--keep-folder";
+const FROZEN: &str = "--freeze-folder";
+const FREE: &str = "--free-folder";
 
 /// What a worker must protect. The host resolves it before the launch, and the
 /// worker enforces it for file tools and for the shell it starts.
@@ -17,6 +19,11 @@ pub struct Kept {
     files: BTreeSet<PathBuf>,
     /// Folders that nothing may read or change.
     folders: BTreeSet<PathBuf>,
+    /// Folders that a shell may read and not change, such as the original of a
+    /// copy that it works in.
+    frozen: BTreeSet<PathBuf>,
+    /// The one folder that stays open to changes, also within a frozen one.
+    free: Option<PathBuf>,
 }
 
 impl Kept {
@@ -48,9 +55,37 @@ impl Kept {
         Ok(kept)
     }
 
+    /// Also keep a shell from changing `folders`, except for what lies beneath
+    /// `free`. The call fails where the system cannot hold it. File tools with
+    /// session access reach neither.
+    ///
+    /// # Errors
+    ///
+    /// Fails if a path cannot be resolved.
+    pub fn freezing(mut self, folders: &[PathBuf], free: &Path) -> io::Result<Self> {
+        for folder in folders {
+            self.frozen.insert(real(&folder.canonicalize()?)?);
+        }
+        // One within another says nothing new, and its siblings are not free.
+        let all = self.frozen.clone();
+        (self.frozen).retain(|path| !path.ancestors().skip(1).any(|above| all.contains(above)));
+        self.free = Some(real(&free.canonicalize()?)?);
+        Ok(self)
+    }
+
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.files.is_empty() && self.folders.is_empty()
+        self.files.is_empty() && self.folders.is_empty() && self.frozen.is_empty()
+    }
+
+    #[doc(hidden)]
+    pub fn frozen(&self) -> impl Iterator<Item = &Path> {
+        self.frozen.iter().map(PathBuf::as_path)
+    }
+
+    #[doc(hidden)]
+    pub fn free(&self) -> Option<&Path> {
+        self.free.as_deref()
     }
 
     #[doc(hidden)]
@@ -64,7 +99,7 @@ impl Kept {
     }
 
     fn paths(&self) -> impl Iterator<Item = &Path> {
-        self.files().chain(self.folders())
+        self.files().chain(self.folders()).chain(self.frozen())
     }
 
     /// Every folder above a kept path, outermost first. Moving one away would
@@ -117,6 +152,8 @@ impl Kept {
         self.files()
             .flat_map(|path| flagged(FILE, path))
             .chain(self.folders().flat_map(|path| flagged(FOLDER, path)))
+            .chain(self.frozen().flat_map(|path| flagged(FROZEN, path)))
+            .chain(self.free().into_iter().flat_map(|path| flagged(FREE, path)))
             .collect()
     }
 
@@ -129,6 +166,11 @@ impl Kept {
                 &mut kept.files
             } else if arg == FOLDER {
                 &mut kept.folders
+            } else if arg == FROZEN {
+                &mut kept.frozen
+            } else if arg == FREE {
+                kept.free = args.next().map(PathBuf::from);
+                continue;
             } else {
                 continue;
             };
@@ -236,6 +278,12 @@ mod tests {
         assert!(kept.folders().eq([root.join("home/state/sessions")]));
         assert!(kept.above().contains(root.join("home/bin").as_path()));
         assert_eq!(Kept::from_args(kept.args().into_iter()), kept);
+        let held = (kept.clone())
+            .freezing(&[temp.join("home")], &temp.join("home/state"))
+            .unwrap();
+        assert!(held.frozen().eq([root.join("home")]));
+        assert_eq!(held.free(), Some(root.join("home/state").as_path()));
+        assert_eq!(Kept::from_args(held.args().into_iter()), held);
         // Nothing beneath the folder needs protection of its own.
         fs::create_dir(temp.join("home/project")).unwrap();
         let apart = Kept::around(&temp.join("home/project"), &files, &folders).unwrap();

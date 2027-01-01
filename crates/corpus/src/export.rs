@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Chooses what to take out for training. The collection stays as it is, so the
 //! same one gives a different result to each set of criteria.
-use crate::print::Print;
+use crate::{
+    print::{Print, hex},
+    sha256,
+    terms::restricted,
+};
 use psys_outlets::{
     BoxFuture, Owner,
-    corpus::{Module, Observation, Origin, Original, Reaction, Signal, Step, StepKind, Target},
+    corpus::{
+        Address, Episode, Module, Observation, Origin, Original, Reaction, Signal, Step, StepKind,
+        Target,
+    },
     outlets::SourceRef,
 };
 use serde_json::{Value, json};
@@ -27,7 +34,16 @@ pub enum Found {
 
 /// Where the originals stand. A host answers from its journals and files.
 pub trait Originals: Send + Sync {
+    /// For the call of a tool, the words are its arguments as JSON.
     fn find<'a>(&'a self, store: Original, source: &'a SourceRef) -> BoxFuture<'a, Found>;
+
+    /// The request of a model call as it was sent, at least up to the front that
+    /// its receipt has the hash of. [`journal::front`](crate::journal::front)
+    /// makes it again from a journal. [`Found::Here`] is the answer of a host
+    /// that cannot tell, and the call then counts as not checked.
+    fn prompt<'a>(&'a self, _episode: &'a Episode, _call: &'a Step) -> BoxFuture<'a, Found> {
+        Box::pin(async { Found::Here })
+    }
 }
 
 /// What to take. The default is the work of people, agents and engines in real
@@ -43,6 +59,10 @@ pub struct Criteria {
     pub generation: u32,
     /// The connections whose answers may be used. `None` allows every one.
     pub routes: Option<BTreeSet<String>>,
+    /// Leave out what came from a provider that lets no other model learn from
+    /// its answers, and from a model without a name ([`restricted`]). Every
+    /// file for training is made with this.
+    pub learnable: bool,
 }
 
 impl Default for Criteria {
@@ -53,6 +73,7 @@ impl Default for Criteria {
             origins: [Origin::Person, Origin::Agent, Origin::Engine].into(),
             generation: 0,
             routes: None,
+            learnable: false,
         }
     }
 }
@@ -69,7 +90,7 @@ impl Criteria {
         let origins: BTreeSet<_> = self.origins.iter().map(|origin| origin.name()).collect();
         json!({
             "owners": owners, "modules": modules, "origins": origins,
-            "generation": self.generation, "routes": self.routes,
+            "generation": self.generation, "routes": self.routes, "learnable": self.learnable,
         })
     }
 
@@ -88,11 +109,21 @@ impl Criteria {
         Ok(())
     }
 
-    fn allows(&self, step: &Step) -> bool {
-        match (&self.routes, &step.call) {
-            (Some(routes), Some(call)) => routes.contains(call.route()),
-            _ => true,
-        }
+    /// Whether the answer in this step may be used.
+    #[must_use]
+    pub fn allows(&self, step: &Step) -> bool {
+        let Some(call) = &step.call else {
+            return true;
+        };
+        let routes = self.routes.as_ref();
+        routes.is_none_or(|routes| routes.contains(call.route()))
+            && !(self.learnable && restricted(step))
+    }
+
+    /// Whether any answer can be refused for who gave it.
+    #[must_use]
+    pub fn chooses_models(&self) -> bool {
+        self.learnable || self.routes.is_some()
     }
 }
 
@@ -103,7 +134,12 @@ pub enum Reason {
     Origin,
     Generation,
     Module,
+    /// It came from a connection or model that is not allowed.
     Route,
+    /// The request is not the one that the receipt has the hash of.
+    Front,
+    /// A text that is kept here is not the one that was put in.
+    Altered,
     /// Its original is not there any more.
     Gone,
     /// Its original changed since.
@@ -119,10 +155,61 @@ impl Reason {
             Self::Generation => "generation",
             Self::Module => "module",
             Self::Route => "route",
+            Self::Front => "front",
+            Self::Altered => "altered",
             Self::Gone => "gone",
             Self::Changed => "changed",
         }
     }
+}
+
+/// One episode as a store has it, before anything is chosen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Seen {
+    pub observation: Observation,
+    /// All that were said about it, in any order.
+    pub signals: Vec<Signal>,
+    /// Steps with a kept text that no longer has its hash.
+    pub altered: BTreeSet<Address>,
+    /// Tasks that were given away and answered by a model that is not allowed
+    /// ([`barred`]).
+    pub barred: BTreeSet<String>,
+}
+
+impl Seen {
+    /// An episode that stands for itself.
+    #[must_use]
+    pub fn alone(observation: Observation) -> Self {
+        Self {
+            observation,
+            signals: Vec::new(),
+            altered: BTreeSet::new(),
+            barred: BTreeSet::new(),
+        }
+    }
+}
+
+/// The episodes with an answer in `refused`, and every one that gave a task to
+/// one of them, however deep. `given` has pairs of an episode and its task.
+#[must_use]
+pub fn barred(mut refused: BTreeSet<String>, given: &[(String, String)]) -> BTreeSet<String> {
+    loop {
+        let more = given.iter().filter(|(_, task)| refused.contains(task));
+        let more: Vec<_> = more.map(|(episode, _)| episode.clone()).collect();
+        let before = refused.len();
+        refused.extend(more);
+        if refused.len() == before {
+            return refused;
+        }
+    }
+}
+
+/// How many requests were compared with the hash in their receipt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Fronts {
+    pub checked: u64,
+    /// Taken, but the receipt had no hash or the host could not tell.
+    pub unchecked: u64,
 }
 
 /// A step with the words that it refers to, in the order of its references.
@@ -138,6 +225,8 @@ pub struct Told {
 pub struct Example {
     pub episode: psys_outlets::corpus::Episode,
     pub steps: Vec<Told>,
+    /// Turns that something was left out of. What they say is not whole.
+    pub gaps: BTreeSet<Option<u64>>,
     /// The last word on each thing that was taken somehow.
     pub signals: Vec<Signal>,
 }
@@ -199,6 +288,7 @@ pub struct Export {
     pub examples: Vec<Example>,
     /// Steps that stayed out, by the first reason for it.
     pub left_out: BTreeMap<Reason, u64>,
+    pub fronts: Fronts,
 }
 
 impl Export {
@@ -226,39 +316,61 @@ impl Export {
         Ok(())
     }
 
-    /// Take from one episode what `criteria` allow. `signals` are all that were
-    /// said about it, in any order.
-    pub async fn take(
-        &mut self,
-        criteria: &Criteria,
-        seen: Observation,
-        signals: Vec<Signal>,
-        originals: &dyn Originals,
-    ) {
+    /// Take from one episode what `criteria` allow.
+    pub async fn take(&mut self, criteria: &Criteria, seen: Seen, originals: &dyn Originals) {
+        let Seen {
+            observation: seen,
+            signals,
+            altered,
+            barred,
+        } = seen;
         if let Err(reason) = criteria.admits(&seen) {
             *self.left_out.entry(reason).or_default() += seen.steps.len() as u64;
             return;
         }
         // What a model wrote belongs to the turn that asked it. Without an
         // allowed route the whole turn stays out, and not only the call.
-        let calls = seen.steps.iter();
-        let refused: BTreeSet<Option<u64>> = calls
-            .filter(|step| step.kind == StepKind::Model && !criteria.allows(step))
-            .map(|step| step.turn)
-            .collect();
-        let mut steps = Vec::new();
+        let mut refused = refused(criteria, &seen.steps, &barred);
+        // The same holds for an answer to a request that is not the one sent.
+        let mut gone = BTreeSet::new();
+        for step in &seen.steps {
+            if step.kind != StepKind::Model
+                || refused.contains_key(&step.turn)
+                || !criteria.modules.contains(&step.module)
+            {
+                continue;
+            }
+            match front(&seen.episode, step, originals).await {
+                Front::Same => self.fronts.checked += 1,
+                Front::Unknown => self.fronts.unchecked += 1,
+                Front::Other => _ = refused.insert(step.turn, Reason::Front),
+                Front::Gone => _ = gone.insert(step.address.clone()),
+            }
+        }
+        let (mut steps, mut gaps) = (Vec::new(), BTreeSet::new());
         for step in seen.steps {
-            let asked = step.kind != StepKind::Judgment && refused.contains(&step.turn);
+            let turn = refused.get(&step.turn).filter(|_| !step.kind.advises());
             let words = if !criteria.modules.contains(&step.module) {
                 Err(Reason::Module)
-            } else if asked || !criteria.allows(&step) {
+            } else if let Some(reason) = turn {
+                Err(*reason)
+            } else if !criteria.allows(&step) {
                 Err(Reason::Route)
+            } else if altered.contains(&step.address) {
+                Err(Reason::Altered)
+            } else if gone.contains(&step.address) {
+                Err(Reason::Gone)
             } else {
                 words(&step, originals).await
             };
             match words {
                 Ok(words) => steps.push(Told { step, words }),
-                Err(reason) => *self.left_out.entry(reason).or_default() += 1,
+                Err(reason) => {
+                    *self.left_out.entry(reason).or_default() += 1;
+                    if !step.kind.advises() {
+                        gaps.insert(step.turn);
+                    }
+                }
             }
         }
         if steps.is_empty() {
@@ -268,7 +380,84 @@ impl Export {
             episode: seen.episode,
             signals: latest(signals, &steps),
             steps,
+            gaps,
         });
+    }
+}
+
+/// The turns with an answer that may not be used: of their own model, or of a
+/// task that they gave away and then read the result of.
+fn refused(
+    criteria: &Criteria,
+    steps: &[Step],
+    barred: &BTreeSet<String>,
+) -> BTreeMap<Option<u64>, Reason> {
+    let mut refused = BTreeMap::new();
+    let mut calls = BTreeSet::new();
+    for step in steps {
+        if step.kind == StepKind::Model && !criteria.allows(step) {
+            refused.insert(step.turn, Reason::Route);
+        }
+        if barred.is_empty() {
+            continue;
+        }
+        let facts = facts(step);
+        let given = facts["stage"] == "delegated"
+            && facts["episode"]
+                .as_str()
+                .is_some_and(|id| barred.contains(id));
+        if given {
+            refused.insert(step.turn, Reason::Route);
+            calls.extend(facts["call"].as_str().map(str::to_owned));
+        }
+    }
+    for step in steps.iter().filter(|step| step.kind == StepKind::Tool) {
+        if (facts(step)["call"].as_str()).is_some_and(|call| calls.contains(call)) {
+            refused.insert(step.turn, Reason::Route);
+        }
+    }
+    refused
+}
+
+/// The short facts of a step.
+pub(crate) fn facts(step: &Step) -> Value {
+    serde_json::from_str(&step.body.0).unwrap_or_default()
+}
+
+enum Front {
+    Same,
+    Other,
+    Gone,
+    Unknown,
+}
+
+async fn front(episode: &Episode, call: &Step, originals: &dyn Originals) -> Front {
+    let facts = facts(call);
+    let len = facts["front_len"].as_u64().filter(|len| *len > 0);
+    let Some((len, sent)) = len.zip(facts["front"].as_str()) else {
+        return Front::Unknown;
+    };
+    // A call that keeps its own request needs no journal for it.
+    let own = call.refs.iter().find_map(|one| match &one.target {
+        Target::Text(text) if one.role == "prompt" => Some(text.clone()),
+        _ => None,
+    });
+    let found = match own {
+        Some(text) => Found::Text(text),
+        None => originals.prompt(episode, call).await,
+    };
+    match found {
+        Found::Text(text) => {
+            let front = usize::try_from(len).ok();
+            let front = front.and_then(|len| text.as_bytes().get(..len));
+            match front.is_some_and(|front| hex(&sha256(front)) == sent) {
+                true => Front::Same,
+                false => Front::Other,
+            }
+        }
+        Found::Here => Front::Unknown,
+        Found::Gone => Front::Gone,
+        Found::Changed => Front::Other,
     }
 }
 

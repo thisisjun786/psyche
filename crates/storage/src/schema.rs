@@ -122,7 +122,7 @@ stores! {
     CORPUS {
         schema: "psyche_corpus",
         lock: 1668248176,
-        steps: ["corpus/001.sql"],
+        steps: ["corpus/001.sql", "corpus/002.sql"],
         tables: ["scopes", "blobs", "episodes", "steps", "refs", "signals", "datasets"],
         local: [],
         role: None,

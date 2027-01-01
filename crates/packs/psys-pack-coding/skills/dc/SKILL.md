@@ -23,7 +23,7 @@ Judge a finished result by what it does. Do not fix it.
 
 ## Rules
 
-- Do not edit the subject, not even an obvious slip. Commands that only read or test are fine. When a check needs a tool that is blocked, name the check that is still open.
+- Do not edit the subject, not even an obvious slip. You only read here. To run a test, a build or a trial change, give it to a subagent with `delegate` and `mode: edit`: it works in a disposable copy of the folder, and the original stays as it is. Name a check that even the copy cannot do as still open.
 - Agreement between reviewers is not evidence. One proven defect outweighs any number of approvals.
 - A clean result is a valid result. Do not pad it with style remarks.
 

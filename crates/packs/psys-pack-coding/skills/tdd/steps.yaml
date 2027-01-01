@@ -1,0 +1,14 @@
+# The order of a fix that starts with a failing test, for a goal with a ledger.
+steps:
+  - id: red
+    task: Write the smallest test that shows the wrong behavior, and run it before you touch the fix
+    done_when: ["The new test fails for the reason the bug gives"]
+  - id: green
+    task: Make the smallest change to the product code that lets the new test pass
+    needs: [red]
+    done_when: ["The new test and the tests next to it pass (test)"]
+  - id: tidy
+    task: Clean up what the change left behind without changing behavior
+    needs: [green]
+    optional: true
+    done_when: ["The same tests still pass (test)"]

@@ -118,6 +118,11 @@ impl Journal {
         Ok(self.db.history(&self.key)?)
     }
 
+    /// Everything that the model was told, with the notes that history leaves out.
+    fn entries(&self) -> Result<Vec<Item>, Error> {
+        Ok(self.db.entries(&self.key)?.items)
+    }
+
     fn latest(&self) -> Result<Option<(RunId, MessageId)>, Error> {
         Ok(self
             .history()?
@@ -1038,6 +1043,10 @@ impl Bridge {
                 let (ok, text) = self.workflow()?.map(&self.live, action).await;
                 Event::Map { id, ok, text }
             }
+            Request::Goal { action, .. } => {
+                let (ok, text) = self.workflow()?.goal(&self.live, *action).await;
+                Event::Goal { id, ok, text }
+            }
             Request::Close { .. } => Event::Closed { id },
             Request::SetCase { .. }
             | Request::Correct { .. }
@@ -1230,6 +1239,15 @@ impl Bridge {
             closed = result
                 .inspect_err(|_| self.exclusions.take_back(None))
                 .map_err(Error::Invalid)?;
+        }
+        // Another conversation may have gone on with a goal or closed it. Words
+        // in an active run go on with what that run knows.
+        if let Some(workflow) = &self.workflow
+            && self.journal.active(&self.live, u64::MAX)?.is_none()
+        {
+            workflow
+                .follow_goals(&self.live, &self.journal.entries()?)
+                .await;
         }
         let files = std::mem::take(&mut *self.attachments.lock().expect("attached files"));
         let message = self

@@ -117,38 +117,6 @@ A step is required unless it says `optional: true`. It needs only steps above it
 - A scenario has as many steps as it needs. A limit of zero, or one left out, is no limit. A core asks `Limits::reached` whether a run has come to one.
 - The core runs the steps, enforces the limits the person set and keeps the clock. [One test](../second-core/tests/studio.rs) joins it with the shared clock, the delivery ledger and Daedalus.
 
-## Design map
-
-[`design_map`](src/design_map/mod.rs) reads the `.design-map/` folder of any repository: cards with acceptance criteria, a decision feed and evidence. The host implements `Checkout` to choose which files it may read. `DesignMap::load` returns only a map that passes every check, and each edit returns a new checked map for the host to review and write.
-
-| Need | Call |
-| --- | --- |
-| Print a card for a person or an implementer | `brief` with `Format::Issue` or `Format::Agent` |
-| Render the committed summary | `summary` |
-| Show the state in a terminal, or tell an agent what the map asks of it | `overview`, `guide` |
-| Record a settled point or an open gate in the feed and on its cards | `record`, then save in the order of `writes` |
-| Draft an issue, then note its number. An open gate refuses both | `issue`, `link_issue` |
-| Turn a card's `done_when` lines into [kit checks](src/kit.rs), then mark it verified from the evidence | `checks`, `verify` |
-
-[Psyche Core](../../apps/psyche-core/README.md#work-from-a-design-map) offers these as `/map` commands. The `psyche-design-map` program does the same for one checkout, except `verify`, which needs the evidence of a run. It needs no model or network. With Git installed, `check` also looks up the commits and tests that verified cards name:
-
-```sh
-cargo run -p psys-method --bin psyche-design-map -- check
-cargo run -p psys-method --bin psyche-design-map -- brief <id> --agent
-```
-
-Each `done_when` line says how it is proved. A mechanism line ends in `(test)` or `(file)`, and at least one ends in `(test)`. A pillar line may also end in `(check)`. `verify` takes a `(file)` line only with the bytes of that file and any other line only with a passed judgment.
-
-The format and output follow the [`t3-daedalus`](https://github.com/thisisjun786/t3-daedalus) toolkit at `t3-daedalus@242f7bd9357c47bd04815b42732d51c8a53b08a0` (v0.2.2). [`tests/design_map/`](tests/design_map/) holds a map from an unrelated product with that toolkit's recorded output and refusals. These points are stricter:
-
-- A `proof` is checked in full on every card that has one. It may not report a failed check or name a commit that does not exist.
-- A verified or started card names at least one issue.
-- In a `(test)` line of a verified card, a snake_case name at the end must be a test in the code, and any other must appear there.
-- Briefs and summaries come only from a map that passes.
-
-A host looks up commits and code through `has_commit` and `has_code` of `Checkout`. One that cannot tell leaves them out, and nothing is refused on a guess.
- [CI](../../docs/development/ci.md#design-map) uses the native binary and local workflows. The web viewer and project hub remain optional toolkit features.
-
 ## Files for hosts
 
 These files describe how a host can route requests and prepare worker runs. The packs compile in only what a conversation can open, and no crate loads this whole catalog or provide an application server. Review changes to shared workflows and kits through a pull request. Keep release files immutable at runtime and store private settings separately. Review third-party kits and obtain the owner's approval before installing them in an isolated environment.

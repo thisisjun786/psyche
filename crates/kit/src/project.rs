@@ -18,6 +18,15 @@ pub fn id(folder: &str) -> String {
         .into()
 }
 
+/// The top of the checkout that holds this folder, or the folder itself. Each
+/// worktree has its own.
+#[must_use]
+pub fn top(folder: &Path) -> PathBuf {
+    let folder = real(folder);
+    let top = folder.ancestors().find(|dir| dir.join(".git").exists());
+    top.unwrap_or(&folder).into()
+}
+
 /// The folders under which an earlier version may have kept records of this
 /// project, since it told every folder apart: this one as given and as it
 /// really is, and the main folder and every worktree of its repository.
@@ -88,6 +97,9 @@ mod tests {
         assert_eq!(name("main"), name("main/src"));
         assert_eq!(name("main"), name("side"));
         assert_ne!(name("main"), name("other"));
+        for (folder, of) in [("main/src", "main"), ("side", "side"), ("other", "other")] {
+            assert_eq!(top(&at(folder)), at(of));
+        }
         assert_eq!(name("other"), name("other"));
 
         assert_eq!(folders(&text("side")), [text("main"), text("side")]);

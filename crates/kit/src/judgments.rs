@@ -39,13 +39,18 @@ pub trait JudgmentObserver: Send + Sync {
 
 /// Hands every judgment of one conversation to a collection, also those that
 /// came back with doubt or without an answer. No record has them otherwise.
+/// A host [tells](Self::tell) it about other calls that leave no record.
 pub struct Witness {
     corpus: Arc<dyn Corpus>,
     find: Box<dyn Fn() -> Episode + Send + Sync>,
     episode: OnceLock<Episode>,
     stream: String,
     next: AtomicU64,
+    place: Option<Box<Place>>,
 }
+
+/// Where the original of a source stands.
+type Place = dyn Fn(&SourceRef) -> Target + Send + Sync;
 
 impl Witness {
     /// `process` is a name that no other run of a program has, because a
@@ -64,6 +69,67 @@ impl Witness {
             find: Box::new(find),
             episode: OnceLock::new(),
             next: AtomicU64::new(0),
+            place: None,
+        }
+    }
+
+    /// Name what each question was made from as well. A prompt is a copy, and
+    /// an export has to know when somebody deletes the original.
+    #[must_use]
+    pub fn placing(mut self, place: impl Fn(&SourceRef) -> Target + Send + Sync + 'static) -> Self {
+        self.place = Some(Box::new(place));
+        self
+    }
+
+    /// The references to what an answer was made from.
+    pub fn made_from<'a>(
+        &'a self,
+        sources: &'a [SourceRef],
+    ) -> impl Iterator<Item = Reference> + 'a {
+        let places = self.place.iter();
+        places.flat_map(move |place| {
+            sources.iter().map(move |source| Reference {
+                role: "made_from".into(),
+                target: place(source),
+            })
+        })
+    }
+
+    /// One call of a model that only advises and is no judgment, such as an
+    /// embedding or a ranking.
+    pub fn tell(
+        &self,
+        (module, kind): (Module, StepKind),
+        called: Called,
+        outcome: Outcome,
+        body: &serde_json::Value,
+        refs: Vec<Reference>,
+    ) {
+        self.observe(vec![Step {
+            address: self.address(),
+            module,
+            kind,
+            turn: None,
+            call: Some(called),
+            outcome,
+            body: Json(body.to_string()),
+            refs,
+            at: crate::background::wall(),
+        }]);
+    }
+
+    fn observe(&self, steps: Vec<Step>) {
+        self.corpus.observe(Observation {
+            episode: self.episode.get_or_init(&self.find).clone(),
+            steps,
+        });
+    }
+
+    fn address(&self) -> Address {
+        Address {
+            stream: self.stream.clone(),
+            position: self.next.fetch_add(1, Ordering::Relaxed),
+            revision: 1,
         }
     }
 
@@ -73,6 +139,7 @@ impl Witness {
         question: &JudgmentQuestion,
         answer: Result<&JudgmentOutcome, JudgmentError>,
         called: Called,
+        sources: &[SourceRef],
     ) -> Step {
         let (kind, options) = match &question.primitive {
             Primitive::Choice { options } => ("choice", serde_json::json!(options)),
@@ -94,22 +161,20 @@ impl Witness {
             "about": question.scope.visibility_scope, "needed": question.min_confidence,
             "asked_model": question.scope.model_path,
         });
+        let mut refs = vec![Reference {
+            role: "prompt".into(),
+            target: Target::Text(question.prompt.clone()),
+        }];
+        refs.extend(self.made_from(sources));
         Step {
-            address: Address {
-                stream: self.stream.clone(),
-                position: self.next.fetch_add(1, Ordering::Relaxed),
-                revision: 1,
-            },
+            address: self.address(),
             module,
             kind: StepKind::Judgment,
             turn: None,
             call: Some(called),
             outcome,
             body: Json(body.to_string()),
-            refs: vec![Reference {
-                role: "prompt".into(),
-                target: Target::Text(question.prompt.clone()),
-            }],
+            refs,
             at: question.scope.reference_timestamp,
         }
     }
@@ -171,6 +236,7 @@ struct Seen<J> {
     module: Module,
     route: String,
     spent: Spent,
+    sources: Vec<SourceRef>,
 }
 
 impl<J> Seen<J> {
@@ -184,16 +250,13 @@ impl<J> Seen<J> {
                 Ok(all) => all.get(at).unwrap_or(&Err(FallbackReason::Transient)),
                 Err(why) => {
                     let called = self.spent.called(question, &self.route);
-                    return witness.step(self.module, question, Err(*why), called);
+                    return witness.step(self.module, question, Err(*why), called, &self.sources);
                 }
             };
             let called = self.spent.called(question, &self.route);
-            witness.step(self.module, question, Ok(answer), called)
+            witness.step(self.module, question, Ok(answer), called, &self.sources)
         });
-        witness.corpus.observe(Observation {
-            episode: witness.episode.get_or_init(&witness.find).clone(),
-            steps: steps.collect(),
-        });
+        witness.observe(steps.collect());
     }
 }
 
@@ -513,17 +576,19 @@ impl Route {
         deadline: At,
         sources: Vec<SourceRef>,
     ) -> (JudgmentScope, impl JudgmentOutlet + use<>) {
+        let told = sources.clone();
         let (scope, judge, spent) = self.bare(visibility, revision, now, deadline, sources);
-        (scope, self.seen(judge, Module::Atropos, spent))
+        (scope, self.seen(judge, Module::Atropos, spent, told))
     }
 
-    fn seen<J>(&self, judge: J, module: Module, spent: Spent) -> Seen<J> {
+    fn seen<J>(&self, judge: J, module: Module, spent: Spent, sources: Vec<SourceRef>) -> Seen<J> {
         Seen {
             judge,
             witness: self.witness.clone(),
             module,
             route: self.provider.route().into(),
             spent,
+            sources,
         }
     }
 
@@ -609,11 +674,12 @@ impl Judge {
     ) -> (JudgmentScope, Box<dyn JudgmentOutlet>) {
         let now = crate::background::wall();
         let after = |ms| At(now.0.saturating_add(ms));
+        let told = sources.clone();
         match self {
             Self::Dedicated(route) => {
                 let (scope, runner, spent) =
                     route.bare(visibility, now.0, now, after(10_000), sources);
-                let judge = route.seen(Patient(runner), Module::Lachesis, spent);
+                let judge = route.seen(Patient(runner), Module::Lachesis, spent, told);
                 (scope, Box::new(judge))
             }
             Self::Model {
@@ -644,6 +710,7 @@ impl Judge {
                     module: Module::Lachesis,
                     route: judge.route().into(),
                     spent,
+                    sources: told,
                 };
                 (scope, Box::new(judge))
             }
@@ -761,15 +828,20 @@ mod tests {
         };
         Seen {
             judge: Answered(answers),
-            witness: Some(Arc::new(Witness::new(
-                told.clone(),
-                "session/1",
-                move || episode.clone(),
-                "run-1",
-            ))),
+            witness: Some(Arc::new(
+                Witness::new(told.clone(), "session/1", move || episode.clone(), "run-1").placing(
+                    |source| {
+                        Target::Original(psys_outlets::corpus::Original::Session, source.clone())
+                    },
+                ),
+            )),
             module: Module::Lachesis,
             route: "asked-route".into(),
             spent: Spent::default(),
+            sources: vec![SourceRef {
+                id: "line/1".into(),
+                revision: 2,
+            }],
         }
     }
 
@@ -810,6 +882,11 @@ mod tests {
         // No send says anything about this one, so it has what was asked.
         assert_eq!(called(1), ("asked-route".into(), "judge".into()));
         assert!(steps.iter().all(|step| step.module == Module::Lachesis));
+        // Each says what it was made from beside the copy of its prompt.
+        for step in steps {
+            let roles: Vec<_> = step.refs.iter().map(|one| &*one.role).collect();
+            assert_eq!(roles, ["prompt", "made_from"]);
+        }
     }
 
     #[tokio::test]

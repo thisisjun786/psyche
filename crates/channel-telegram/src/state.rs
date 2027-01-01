@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What must survive a restart: the last update and each chat's session.
+//! The durable inbox, missing delivery receipts and each chat's session.
 use crate::route::Scope;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
@@ -22,12 +23,24 @@ pub struct Route {
     pub folder: PathBuf,
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Pending {
+    update: Value,
+    /// A crash after this point must never repeat an action.
+    started: bool,
+}
+
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Saved {
     /// Update numbers belong to one bot.
     bot: i64,
     last_update_id: Option<i64>,
     last_update_ms: u64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    inbox: BTreeMap<i64, Pending>,
+    /// A send without a receipt, including a crash while the request was in flight.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    unconfirmed: BTreeSet<String>,
     sessions: BTreeMap<String, Route>,
     /// Where reports go that were promised outside Telegram.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -123,7 +136,7 @@ impl State {
         file.write_all(b"\n")?;
         file.as_file().sync_all()?;
         file.persist(&self.path)?;
-        Ok(())
+        File::open(folder)?.sync_all()
     }
 
     /// Update numbers of another bot mean nothing here.
@@ -131,6 +144,8 @@ impl State {
         if self.saved.bot != bot {
             self.saved.bot = bot;
             self.saved.last_update_id = None;
+            self.saved.inbox.clear();
+            self.saved.unconfirmed.clear();
         }
     }
 
@@ -143,17 +158,123 @@ impl State {
             .map(|last| last + 1)
     }
 
-    /// Record an update before acting on it. A crash can then lose one
-    /// message, but no restart repeats an action.
-    pub fn received(&mut self, update: i64) -> io::Result<()> {
-        let before = (self.saved.last_update_id, self.saved.last_update_ms);
-        self.saved.last_update_id = Some(update);
-        self.saved.last_update_ms = now_ms();
-        let saved = self.save();
-        if saved.is_err() {
-            (self.saved.last_update_id, self.saved.last_update_ms) = before;
+    /// Commit the batch and its offset together. Return inbox keys and updates in order.
+    /// Only the wire offset follows Telegram when it starts numbering anew.
+    pub fn received(&mut self, updates: Vec<Value>) -> io::Result<Vec<(i64, Value)>> {
+        let offset = self.offset();
+        let mut batch = BTreeMap::new();
+        for update in updates {
+            if let Some(id) = update["update_id"].as_i64()
+                && offset.is_none_or(|next| id >= next)
+            {
+                batch.entry(id).or_insert(update);
+            }
         }
-        saved
+        let Some(&last) = batch.keys().next_back() else {
+            return Ok(Vec::new());
+        };
+        let before = (self.saved.last_update_id, self.saved.last_update_ms);
+        self.saved.last_update_id = Some(last);
+        self.saved.last_update_ms = now_ms();
+        // An old job can still own its key when Telegram reuses its update_id.
+        // Keep both jobs distinct and ordered, including across another restart.
+        let mut entries = Vec::with_capacity(batch.len());
+        for (id, update) in batch {
+            let key = self
+                .saved
+                .inbox
+                .last_key_value()
+                .map_or(id, |(&previous, _)| id.max(previous + 1));
+            self.saved.inbox.insert(
+                key,
+                Pending {
+                    update: update.clone(),
+                    started: false,
+                },
+            );
+            entries.push((key, update));
+        }
+        if let Err(error) = self.save() {
+            (self.saved.last_update_id, self.saved.last_update_ms) = before;
+            for (id, _) in &entries {
+                self.saved.inbox.remove(id);
+            }
+            return Err(error);
+        }
+        Ok(entries)
+    }
+
+    /// Only work that never started can be resumed without checking its effects.
+    pub fn waiting(&self) -> Vec<(i64, Value)> {
+        self.saved
+            .inbox
+            .iter()
+            .filter(|(_, item)| !item.started)
+            .map(|(&id, item)| (id, item.update.clone()))
+            .collect()
+    }
+
+    /// Claim immediately before handling, never while dispatching to a queue.
+    /// Claiming /new and removing the jobs it cancels must be one write.
+    pub fn start(&mut self, id: i64, cancel: &[i64]) -> io::Result<bool> {
+        let Some(item) = self.saved.inbox.get_mut(&id) else {
+            return Ok(false);
+        };
+        if item.started {
+            return Ok(false);
+        }
+        item.started = true;
+        let cancelled: Vec<_> = cancel
+            .iter()
+            .filter_map(|other| self.saved.inbox.remove_entry(other))
+            .collect();
+        if let Err(error) = self.save() {
+            self.saved.inbox.extend(cancelled);
+            if let Some(item) = self.saved.inbox.get_mut(&id) {
+                item.started = false;
+            }
+            return Err(error);
+        }
+        Ok(true)
+    }
+
+    pub fn complete(&mut self, id: i64) -> io::Result<()> {
+        self.complete_many(&[id])
+    }
+
+    /// Finish a stop and the updates it cancelled in one write.
+    pub fn complete_many(&mut self, ids: &[i64]) -> io::Result<()> {
+        let removed: Vec<_> = ids
+            .iter()
+            .filter_map(|id| self.saved.inbox.remove_entry(id))
+            .collect();
+        if !removed.is_empty()
+            && let Err(error) = self.save()
+        {
+            self.saved.inbox.extend(removed);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// One ordered outbox owns this flag for each chat or topic.
+    /// Return whether the flag changed.
+    pub fn set_unconfirmed(&mut self, scope: Scope, on: bool) -> io::Result<bool> {
+        let key = scope.key();
+        let changed = if on {
+            self.saved.unconfirmed.insert(key.clone())
+        } else {
+            self.saved.unconfirmed.remove(&key)
+        };
+        if changed && let Err(error) = self.save() {
+            if on {
+                self.saved.unconfirmed.remove(&key);
+            } else {
+                self.saved.unconfirmed.insert(key);
+            }
+            return Err(error);
+        }
+        Ok(changed)
     }
 
     pub fn route(&self, scope: &str) -> Option<Route> {
@@ -214,7 +335,9 @@ mod tests {
         assert!(State::open(&folder).is_err(), "one gateway at a time");
         state.serve(7);
         assert_eq!(state.offset(), None);
-        state.received(41).unwrap();
+        state
+            .received(vec![serde_json::json!({"update_id": 41})])
+            .unwrap();
         state.set_route("dm:1".into(), route("a")).unwrap();
         state.set_route("topic:-2:3".into(), route("b")).unwrap();
         assert_eq!(state.home(), None);
@@ -247,6 +370,129 @@ mod tests {
         state.serve(8);
         assert_eq!(state.offset(), None);
         assert_eq!(state.route("dm:1"), Some(route("a")));
+    }
+
+    #[test]
+    fn reused_update_numbers_do_not_hide_messages_or_replace_pending_work() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = State::open(root.path()).unwrap();
+        let batch = |text| {
+            (41..=42)
+                .map(|id| serde_json::json!({"update_id":id,"message":text}))
+                .collect()
+        };
+        state.received(batch("old")).unwrap();
+        assert!(state.start(41, &[]).unwrap());
+        state.saved.last_update_ms -= OFFSET_LASTS_MS;
+        let new = state.received(batch("new")).unwrap();
+        assert_eq!(new.len(), 2);
+        assert!(state.received(batch("new")).unwrap().is_empty());
+        state.complete(41).unwrap();
+        drop(state);
+        let state = State::open(root.path()).unwrap();
+        assert_eq!(state.offset(), Some(43));
+        let waiting = state.waiting();
+        assert_eq!(waiting[0].1["message"], "old");
+        assert_eq!(&waiting[1..], new);
+        assert_eq!(new[0].1["update_id"], 41);
+        assert_eq!(new[1].1["update_id"], 42);
+    }
+
+    #[test]
+    fn only_unstarted_updates_survive_for_dispatch_at_every_crash_point() {
+        for completed in 0..=3 {
+            for started in completed..=3 {
+                let root = tempfile::tempdir().unwrap();
+                let mut state = State::open(root.path()).unwrap();
+                state.serve(7);
+                let batch = || {
+                    [43, 42, 41, 42]
+                        .map(|id| serde_json::json!({"update_id":id, "message": id}))
+                        .to_vec()
+                };
+                assert_eq!(state.received(batch()).unwrap().len(), 3);
+                for id in 41..41 + started {
+                    assert!(state.start(id, &[]).unwrap());
+                    if id < 41 + completed {
+                        state.complete(id).unwrap();
+                    }
+                }
+                drop(state);
+                let mut state = State::open(root.path()).unwrap();
+                state.serve(7);
+                assert_eq!(state.offset(), Some(44));
+                assert!(state.received(batch()).unwrap().is_empty());
+                let ids: Vec<_> = state
+                    .waiting()
+                    .into_iter()
+                    .map(|(id, update)| {
+                        assert_eq!(update["message"], id);
+                        id
+                    })
+                    .collect();
+                assert_eq!(ids, (41 + started..44).collect::<Vec<_>>());
+                for id in 41..41 + started {
+                    assert!(!state.start(id, &[]).unwrap());
+                }
+                assert_eq!(state.saved.inbox.len() as i64, 3 - completed);
+                state.serve(8);
+                assert!(state.waiting().is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn claiming_a_new_session_also_cancels_queued_work_across_a_crash() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = State::open(root.path()).unwrap();
+        let batch = (41..=44)
+            .map(|id| serde_json::json!({"update_id":id}))
+            .collect();
+        state.received(batch).unwrap();
+        let path = state.path.clone();
+        state.path = root.path().join("missing/state.json");
+        assert!(state.start(43, &[41, 42]).is_err());
+        assert_eq!(state.waiting().len(), 4);
+        state.path = path;
+        assert!(state.start(43, &[41, 42]).unwrap());
+        drop(state);
+        let state = State::open(root.path()).unwrap();
+        assert_eq!(state.waiting(), [(44, serde_json::json!({"update_id":44}))]);
+    }
+
+    #[test]
+    fn failed_writes_neither_acknowledge_nor_claim_work() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = State::open(root.path()).unwrap();
+        let path = state.path.clone();
+        let batch = || vec![serde_json::json!({"update_id":41})];
+        state.path = root.path().join("missing/state.json");
+        assert!(state.received(batch()).is_err());
+        assert_eq!(state.offset(), None);
+        assert!(state.waiting().is_empty());
+        state.path = path;
+        let pending = state.received(batch()).unwrap();
+        state.path = root.path().join("missing/state.json");
+        assert!(state.start(41, &[]).is_err());
+        assert_eq!(state.waiting(), pending);
+    }
+
+    #[test]
+    fn only_the_same_bot_and_topic_get_a_missing_receipt() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = State::open(root.path()).unwrap();
+        let topic = Scope::Topic(-7, 3);
+        state.serve(7);
+        assert!(state.set_unconfirmed(topic, true).unwrap());
+        drop(state);
+        let mut state = State::open(root.path()).unwrap();
+        state.serve(7);
+        assert!(!state.set_unconfirmed(Scope::Topic(-7, 4), false).unwrap());
+        assert!(state.set_unconfirmed(topic, false).unwrap());
+        assert!(!state.set_unconfirmed(topic, false).unwrap());
+        assert!(state.set_unconfirmed(topic, true).unwrap());
+        state.serve(8);
+        assert!(!state.set_unconfirmed(topic, false).unwrap());
     }
 
     #[test]

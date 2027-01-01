@@ -112,6 +112,12 @@ ordinary ones: `psyche resume ID` continues them on the computer. `/resume ID` d
 the reverse and keeps the session's own folder. Only one program can hold a session.
 The gateway lets go of it after 10 quiet minutes, or as `--idle-minutes N` says.
 
+After a restart, the gateway picks up messages it saved but had not started.
+It never starts a message again if work on it may already have begun.
+If Telegram stops answering during a send, the answer stays in the session.
+The gateway tells you next time you write in that chat or topic that it could
+not confirm delivery. It does not send the answer again.
+
 Send `/help` for the commands. A message sent during work redirects it at once,
 `/follow TEXT` waits until the work is done and `/stop` ends it. Permission questions have
 buttons. A long action arrives as a file, so read it before you allow it.
@@ -133,8 +139,9 @@ described above.
 Answers come as text. `/voice audio` switches a chat or topic to voice messages,
 `/voice text` switches back and `/voice` shows the setting, which survives a restart.
 `/voice MESSAGE` says only the answer to that message aloud. An answer with code,
-tables or links comes as text too, and a very long one only as text. If speech fails,
-the text arrives instead.
+tables or links comes as text too, and a very long one only as text. If recording fails
+or Telegram refuses the voice message, the text arrives instead. A missing
+receipt for a voice message never triggers a second copy as text.
 
 What you say never approves an action. While a question is open, a voice message
 leaves it open and waits behind it. Use the buttons.

@@ -6564,6 +6564,11 @@
         "0013"
       ],
       "status": "in_progress",
+      "proof": {
+        "commit": "703f74ef4fd7dfae1c33f3fe47a442481f28a0b5",
+        "checked_at": "2027-01-02",
+        "evidence": "Telegram regression tests passed. The server received one sendMessage after cutting the reply. No text followed an uncertain voice send. Updates 41 to 43 ran once in order across two restarts."
+      },
       "dialogue": "aligned",
       "scene": "에이전트와는 텔레그램으로 이야기하고, 회사 메일함은 읽기만 한다. 읽는 쪽에서는 답장이 나갈 길이 없다.",
       "must_keep": [
@@ -6621,6 +6626,7 @@
       ],
       "ignore_paths": [],
       "done_when": [
+        "텔레그램은 응답이 끊기면 재발송 없이 다음 대화에 알리고, 묶음 저장 직후 재시작해도 미착수분만 한 번씩 처리한다 (test)",
         "수집용으로 연결한 계정에서는 어떤 경로로도 메시지가 나가지 않는다 (test)",
         "처리한 대화의 본문은 다시 읽을 수 있고 같은 메시지가 또 와도 한 번만 처리된다 (test)",
         "원본에서 고치거나 지운 메시지는 그 표시가 남고 이전 판본도 읽을 수 있다 (test)",

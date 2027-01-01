@@ -163,6 +163,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_answer_without_a_receipt_is_unknown_and_not_a_delivery() {
+        let message = Outbound::text(Scope::Private(5).address(), "Three jars");
+        for reply in [
+            r#"{"ok":true,"result":{}}"#,
+            r#"{"ok":true,"result":true}"#,
+            r#"{"ok":false}"#,
+            r#"{"ok":false,"error_code":502}"#,
+            "<html>",
+        ] {
+            let (bot, seen) = server(Some(reply));
+            let state = deliver(&bot, &message, 3).await;
+            assert!(
+                matches!(state, State::Uncertain { .. }),
+                "{reply}: {state:?}"
+            );
+            assert_eq!(seen.lock().unwrap().len(), 1, "{reply}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_cut_line_is_unknown_and_no_line_is_a_plain_failure() {
         let message = Outbound::text(Scope::Private(5).address(), "Three jars");
         let (bot, seen) = server(None);

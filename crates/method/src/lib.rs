@@ -31,9 +31,9 @@ mod harness;
 pub mod kit;
 mod package;
 pub mod start;
-pub use harness::DOORS;
 use package::normalize;
 pub use package::{Asset, Draft, Package, Summary};
+use psys_types::Door;
 
 pub type Hash = [u8; 32];
 
@@ -255,6 +255,7 @@ impl Library {
         self.catalog(domain)
             .into_iter()
             .map(|summary| summary.name.as_str())
+            .map(|name| Door::parse(name).map_or(name, |door| door.name()))
             .chain(harness::BUNDLED.iter().map(|skill| skill.name))
             .collect::<BTreeSet<_>>()
             .into_iter()
@@ -273,9 +274,22 @@ impl Library {
 
     /// The host received a name directly from the person. Never use this
     /// entry point for model-proposed calls or text found in a document. A
-    /// layer the host places above the release also replaces these skills.
+    /// layer the host places above the release also replaces these skills. A
+    /// door opens by either of its names, and a replacement may carry either.
+    /// On the same layer the current name wins over the old one.
     pub fn on_request(&self, domain: &str, name: &str) -> Result<Pinned, Error> {
-        let name = normalize(name);
+        let mut name = normalize(name);
+        if let Some(door) = Door::parse(&name) {
+            let rank = |name| {
+                let layers = self.published.get(name)?;
+                PRECEDENCE.iter().position(|l| layers.contains_key(l))
+            };
+            let names = [door.name(), door.old_name()];
+            let best = names
+                .into_iter()
+                .min_by_key(|name| rank(*name).unwrap_or(PRECEDENCE.len()));
+            name = best.unwrap_or(door.name()).into();
+        }
         let Some(bundled) = harness::find(&name) else {
             return self.select(domain, &name);
         };

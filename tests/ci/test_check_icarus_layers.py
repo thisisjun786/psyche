@@ -114,15 +114,14 @@ def test_forbidden_seat_pg_edges(workspace: Path, owner: str, peer: str) -> None
     assert any(f"{package(owner)} -> {package(peer)} as other" in error for error in errors)
 
 
-@pytest.mark.parametrize("name", ["recall-pg", "embed"])
-def test_mind_backends_can_use_outlets_and_cognition_only(workspace: Path, name: str) -> None:
+def test_the_recall_store_can_use_outlets_and_cognition_only(workspace: Path) -> None:
     crate(workspace / "crates/runtime", "psys-runtime")
     crate(workspace / "crates/cognition", "psys-cognition")
-    crate(workspace / f"crates/{name}", package(name),
+    crate(workspace / "crates/recall-pg", "psys-recall-pg",
           'psys-outlets = { path = "../outlets" }\npsys-cognition = { path = "../cognition" }')
     assert check_icarus_layers.check_repo(workspace) == []
-    add(workspace, name, 'other = { package = "psys-runtime", path = "../runtime" }')
-    assert any(f"{package(name)} -> psys-runtime as other" in error
+    add(workspace, "recall-pg", 'other = { package = "psys-runtime", path = "../runtime" }')
+    assert any("psys-recall-pg -> psys-runtime as other" in error
                for error in check_icarus_layers.check_repo(workspace))
 
 
@@ -239,7 +238,7 @@ def test_an_unlisted_crate_fails_even_without_dependencies(workspace: Path) -> N
     assert "psys-newcomer: list this crate in ALLOWED" in errors[0]
 
 
-SEPARATE = ["behavior", "cognition", "world", "model", "storage", "method", "runtime"]
+SEPARATE = ["behavior", "cognition", "world", "model", "embed", "storage", "method", "runtime"]
 
 
 @pytest.mark.parametrize("owner,peer", [(a, b) for a in SEPARATE for b in SEPARATE if a != b])
@@ -325,7 +324,7 @@ def test_the_list_itself_cannot_give_the_kit_an_engine(
         f"{owner} -> psys-world: remove this edge from ALLOWED. A product brings its own engines."]
 
 
-@pytest.mark.parametrize("name", ["masking", "contract", "method", "storage", "mock-gateway"])
+@pytest.mark.parametrize("name", ["masking", "contract", "storage", "mock-gateway"])
 def test_self_contained_crates_use_no_other_workspace_crate(workspace: Path, name: str) -> None:
     if name != "masking":
         crate(workspace / "crates" / name, package(name))
@@ -333,3 +332,13 @@ def test_self_contained_crates_use_no_other_workspace_crate(workspace: Path, nam
     add(workspace, name, "psys-types.workspace = true")
     errors = check_icarus_layers.check_repo(workspace)
     assert any(f"{package(name)} -> psys-types" in error for error in errors)
+
+
+def test_methods_use_the_shared_types_and_nothing_else(workspace: Path) -> None:
+    crate(workspace / "crates/method", "psys-method")
+    add(workspace, "method", "psys-types.workspace = true")
+    assert check_icarus_layers.check_repo(workspace) == []
+    add(workspace, "method", 'psys-outlets = { path = "../outlets" }')
+    errors = check_icarus_layers.check_repo(workspace)
+    assert any("psys-method -> psys-outlets" in error for error in errors)
+    assert not any("psys-method -> psys-types" in error for error in errors)

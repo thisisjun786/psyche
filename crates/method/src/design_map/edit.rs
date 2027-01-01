@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use super::{Checkout, Decision, DecisionKind, DesignMap, Error, Proof, typed};
-use crate::kit::{Assembly, Check, Evidence};
+use crate::kit::{Check, Evidence};
 
 fn pretty(value: &Value) -> String {
     format!("{value:#}\n")
@@ -164,36 +164,36 @@ impl DesignMap {
         )
     }
 
-    /// The checks a work kit must require for this card. Name the kit after
-    /// the card so evidence for one card never completes another.
+    /// The checks a work kit must require for this card. A `(file)` line needs
+    /// the bytes of the file it describes, recorded under the whole line. Any
+    /// other line needs a judgment. Neither stands in for the other.
     pub fn checks(&self, id: &str) -> Result<Vec<Check<'_>>, Error> {
         let item = self.item(id)?;
         Ok(item
             .done_when
             .iter()
-            .map(|c| Check::KitJudgment(c))
+            .map(|line| match line.ends_with("(file)") {
+                true => Check::NonEmptyArtifact(line),
+                false => Check::KitJudgment(line),
+            })
             .collect())
     }
 
-    /// Mark a card verified once every `done_when` check passed in this run.
+    /// Mark a card verified once the evidence passes every `done_when` check.
+    /// Its `kit_id` is the card's ID, so evidence for one card never completes
+    /// another.
     /// `remaining` states a known limit. Without it the old gap is dropped.
     pub fn verify(
         &self,
         checkout: &dyn Checkout,
         id: &str,
-        run: &Assembly<'_>,
         evidence: &Evidence<'_>,
         proof: &Proof,
         remaining: Option<&str>,
     ) -> Result<Self, Error> {
         self.aligned(id)?;
-        let required = self.checks(id)?;
-        if run.kit.id != id
-            || !required
-                .iter()
-                .all(|check| run.kit.required.contains(check))
-            || !run.blockers(evidence).is_empty()
-        {
+        let passed = |check: Check<'_>| check.passed(evidence) == Some(true);
+        if evidence.kit_id != id || !self.checks(id)?.into_iter().all(passed) {
             return Err(Error::Unverified(id.into()));
         }
         let mut map = self.raw_map.clone();

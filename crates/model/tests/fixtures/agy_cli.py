@@ -12,6 +12,7 @@ provider, is appended to FOLDER/log.jsonl.
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -193,7 +194,8 @@ class Session:
             with urllib.request.urlopen(web, timeout=limit) as stream:
                 assert stream.headers["Content-Type"] == "text/event-stream"
                 data = [line for line in stream.read().decode().splitlines() if line.startswith("data: ")]
-        except TimeoutError:
+        except (TimeoutError, socket.timeout):
+            # They are one error only since Python 3.10, and macOS ships 3.9.
             data = []
         if not data:
             self.update("tool_call_update", **call, status="failed")

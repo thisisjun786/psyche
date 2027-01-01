@@ -32,10 +32,11 @@ Call `Library::on_request` only for a person's explicit request. It also opens
 the [bundled skills](src/harness.rs), which stay outside the default catalog and
 need no files on disk. `Library::offered` lists all of them for a person.
 
-- The doors in `DOORS`: [fw](skills/fw/SKILL.md) finds out,
-  [fu](skills/fu/SKILL.md) firms up a request, [fg](skills/fg/SKILL.md) finishes
-  agreed work and [fc](skills/fc/SKILL.md) fact-checks a result. A host can map
-  each to a command and a permission mode.
+- The doors in [`Door`](../types/src/door.rs): [dw](skills/dw/SKILL.md) finds out,
+  [du](skills/du/SKILL.md) firms up a request, [dg](skills/dg/SKILL.md) finishes
+  agreed work and [dc](skills/dc/SKILL.md) fact-checks a result. A host can map
+  each to a command and a permission mode. Their old names `fw`, `fu`, `fg` and
+  `fc` open the same pages, and a user or team skill of either name replaces one.
 - [devkit](skills/devkit/SKILL.md) indexes the playbooks. `Pinned::resource`
   opens one by name, such as [bug-fix](skills/follow-playbook/playbooks/bug-fix.md).
 - Shorter pages for one job each, such as `cook`, `verdict` and `redteam`.
@@ -69,7 +70,7 @@ The model chooses. No call sorts a message before the answer, and no tool depend
 | Show the state in a terminal, or tell an agent what the map asks of it | `overview`, `guide` |
 | Record a settled point or an open gate in the feed and on its cards | `record`, then save in the order of `writes` |
 | Draft an issue, then note its number. An open gate refuses both | `issue`, `link_issue` |
-| Require a card's `done_when` lines from a work [kit](src/kit.rs), then mark it verified | `checks`, `verify` |
+| Turn a card's `done_when` lines into [kit checks](src/kit.rs), then mark it verified from the evidence | `checks`, `verify` |
 
 [Psyche Core](../../apps/psyche-core/README.md#work-from-a-design-map) offers these as `/map` commands. The `psyche-design-map` program does the same for one checkout, except `verify`, which needs the evidence of a run. It needs no model, network or other program:
 
@@ -78,7 +79,7 @@ cargo run -p psys-method --bin psyche-design-map -- check
 cargo run -p psys-method --bin psyche-design-map -- brief <id> --agent
 ```
 
-Each `done_when` line says how it is proved. A mechanism line ends in `(test)` or `(file)`, and at least one ends in `(test)`. A pillar line may also end in `(check)`.
+Each `done_when` line says how it is proved. A mechanism line ends in `(test)` or `(file)`, and at least one ends in `(test)`. A pillar line may also end in `(check)`. `verify` takes a `(file)` line only with the bytes of that file and any other line only with a passed judgment.
 
 The format and output follow the [`t3-daedalus`](https://github.com/thisisjun786/t3-daedalus) toolkit at `t3-daedalus@242f7bd9357c47bd04815b42732d51c8a53b08a0` (v0.2.2). [`tests/design_map/`](tests/design_map/) holds a map from an unrelated product with that toolkit's recorded output and refusals. Two points are stricter: a `proof` is checked in full on every card that has one, and briefs and summaries come only from a map that passes. [CI](../../docs/development/ci.md#design-map) uses the native binary and local workflows. The web viewer and project hub remain optional toolkit features.
 

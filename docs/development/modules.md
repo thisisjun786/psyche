@@ -14,6 +14,8 @@ The packages carry their public names and version `0.0.1-alpha.1`. On 2026-12-30
 | The command line with its terminal app | `psys` for `psyche`, `psyche-terminal` and the short name `psys`, and `psys-tools` of the same version for the `psyche-worker` they need |
 | A single engine or part | Its own `psys-*` package from the tables below |
 
+The [package rules](../decisions/0013-twelve-modules-three-axes-four-layers.md#package-names) list the names that are still to come and the two that change.
+
 `psys-second-core` and `psys-mock-gateway` serve tests and set `publish = false`.
 
 1. Before each release that adds a name, record the GitHub and crates.io checks for it and the trademark review in each target country. Include Rhea, Themis and potential confusion with Psyche Network and SnoutData Psyche. An available name is not a reservation.
@@ -59,12 +61,12 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 - **Host, engines, modules.** One host, two engines and twelve modules. A group is never a package, and each module can be replaced by itself.
 - **Originals and what is made from them stay apart.** Whatever is derived names its original in `made_from`. It can be dropped and built again. The original cannot.
 - **Icarus is isolated.** It names no module of Moirai or Gaia. They reach it only through Outlets and Plugs.
-- **Mnemosyne keeps three stores of originals of equal rank,** `record`, `ingest` and `capture`, beside the one ledger `psyche_seat`. They are backed up, restored and withdrawn together. `ingest` and `capture` are planned.
+- **Mnemosyne keeps three stores of originals of equal rank,** `session`, `ingest` and `capture`, beside the one ledger `psyche_seat`. They are backed up, restored and withdrawn together. `ingest` and `capture` are planned.
 - **Tethys delivers safely across a restore.** Talking (`channel`) and reading in (`ingest`) are separate. A delivery is `planned`, `dispatching`, and then `uncertain`, `delivered` or `failed`. A restore never winds this back. The ledger of today has other states, and the card `mnemosyne/restore-safe-delivery` brings it here.
 - **Phoebe's workers only connect out.** No worker needs an open port, commits a record or approves an act.
 - **Theia sees and operates screens without a model,** and gives way at once when the person uses the keyboard or pointer. Planned.
 - **Daedalus runs the steps, Themis supplies the methods.** Neither imports the other, and neither closes a goal.
-- **Plugins from outside run in one shared runner,** as programs of their own with a cleared environment, limits and versioned JSON Lines. The owner installs a program and names its path. Planned.
+- **Plugins from outside run in one shared connector runner,** as programs of their own with a cleared environment, limits and versioned JSON Lines. The owner installs a program and names its path. Planned.
 
 ## How work in steps runs
 
@@ -72,7 +74,7 @@ This is the shape that Daedalus and Themis are built to. Psyche Core's workflows
 
 1. **Run a step.** A step starts when the steps it depends on have their evidence. One state machine holds the state of every step.
 2. **Stop and pick up again.** A stop ends the running step. After a crash, work goes on from the last step with evidence. A step with an outside act and no receipt is `outcome_unknown`, and it is [checked before it is tried again](../decisions/0004-check-before-retry.md).
-3. **Prove it by machine.** A step names its evidence before it starts: a test run, a file or a receipt. The worker's own report is not evidence ([0003](../decisions/0003-core-proves-completion.md)).
+3. **Prove it by machine.** A step returns `Reports` and ends in an `Outcome`. A step names its evidence before it starts: a test run, a file or a receipt. The worker's own report is not evidence ([0003](../decisions/0003-core-proves-completion.md)).
 4. **Send a failure back.** The failed check and its output go to the step that caused it. A lesson worth keeping becomes a proposal for a skill, which is tested before it is used again.
 5. **Accept.** When all evidence is there, the goal can be accepted. The core decides.
 
@@ -90,7 +92,7 @@ The **Core Slot** is the contract a product core implements to connect the engin
 | Package | Folder | Owner | Licence | Purpose |
 | --- | --- | --- | --- | --- |
 | `psys` | [`apps/psyche-core/`](../../apps/psyche-core/README.md) | Psyche Core | AGPL-3.0-only | Built-in Psyche Core, which assembles the engines and provides `psyche`, its short name `psys` and `psyche-terminal` |
-| `psys-kit` | [`crates/kit/`](../../crates/kit/README.md) | Core Slot | AGPL-3.0-only | Assembly any core can use: privacy exclusions, background supervision, engine rights, withdrawal, memory actions, tool binding, and the measurements and job slots of a worker computer |
+| `psys-kit` | [`crates/kit/`](../../crates/kit/README.md) | Core Slot | AGPL-3.0-only | The assembly kit of a core, not a work kit of Themis: privacy exclusions, background supervision, engine rights, withdrawal, memory actions, tool binding, and the measurements and job slots of a worker computer |
 | `psys-fleet` | [`crates/fleet/`](../../crates/fleet/README.md) | Phoebe | AGPL-3.0-only | Hub, roster and workers on other computers: invitations, keys, leases, late results and confirmed stops |
 | `psys-backend` | [`crates/backend/`](../../crates/backend/README.md) | Core Slot, Tethys | AGPL-3.0-only | Parts any core can use in the background: a scheduler clock, a contract for messengers and mail with a delivery ledger, and an approval relay |
 | `psys-second-core` | [`crates/second-core/`](../../crates/second-core/README.md) | Core Slot | AGPL-3.0-only | A small product with its own memory and world. CI runs it without Psyche Core on disk |
@@ -108,7 +110,7 @@ Shared schemas and the module graph live in [`contracts/`](../../contracts/READM
 | `psys-runtime` | [`crates/runtime/`](../../crates/runtime/README.md) | Icarus | AGPL-3.0-only | Combines the loop, Outlets, journal, permissions and tools. It holds [child sessions](../../crates/runtime/src/children/README.md) and [compaction](../../crates/runtime/src/compact/README.md) |
 | `psys-types` | [`crates/types/`](../../crates/types/README.md) | Core Slot | AGPL-3.0-only | Shared identities, calls, journal entries, child recovery and model data |
 | `psys-loop` | [`crates/loop/`](../../crates/loop/README.md) | Icarus | AGPL-3.0-only | State transitions for run events and host effects |
-| `psys-record` | [`crates/record/`](../../crates/record/README.md) | Icarus | AGPL-3.0-only | File-backed session journals, crash recovery and durable approval records |
+| `psys-record` | [`crates/record/`](../../crates/record/README.md) | Icarus | AGPL-3.0-only | The session journal of Icarus: files, crash recovery and durable approval records. Will be `psys-session-journal` |
 | `psys-model` | [`crates/model/`](../../crates/model/README.md) | Rhea | AGPL-3.0-only | Rhea transport, subscriptions, stream collection, the budget ledger and judgments |
 | `psys-model-relay` | [`crates/model-relay/`](../../crates/model-relay/README.md) | Rhea | AGPL-3.0-only | Answers model calls of worker computers on a private network, with short-lived tokens, budgets and receipts |
 | `psys-tools` | [`crates/tools/`](../../crates/tools/README.md) | Icarus | AGPL-3.0-only | Tool runner and `psyche-worker` helper |
@@ -124,10 +126,10 @@ Code that only the runtime uses is a module of `psys-runtime`. Two small package
 | `psys-cognition` | [`crates/cognition/`](../../crates/cognition/README.md) | Atropos | AGPL-3.0-only | Atropos memory ledger, worker, ontology and recall |
 | `psys-mind-cli` | [`crates/mind-cli/`](../../crates/mind-cli/README.md) | Atropos | AGPL-3.0-only | The `psyche-mind` command for working with a local memory ledger |
 | `psys-recall-pg` | [`crates/recall-pg/`](../../crates/recall-pg/README.md) | Atropos, Mnemosyne | AGPL-3.0-only | PostgreSQL and pgvector recall store for Atropos |
-| `psys-embed` | [`crates/embed/`](../../crates/embed/README.md) | Atropos | AGPL-3.0-only | Embedding client for recall indexing |
+| `psys-embed` | [`crates/embed/`](../../crates/embed/README.md) | Atropos | AGPL-3.0-only | Embeds and reranks text on this computer for recall |
 | `psys-world` | [`crates/world/`](../../crates/world/README.md) | Clotho | AGPL-3.0-only | Clotho kernel for spaces, rooms, simulation and drawing worker |
 | `psys-storage` | [`crates/storage/`](../../crates/storage/README.md) | Mnemosyne | AGPL-3.0-only | Mnemosyne storage and recovery, large files, moving a job between computers, and Git sync with merge checks |
-| `psys-seat-pg` | [`crates/seat-pg/`](../../crates/seat-pg/README.md) | Mnemosyne | AGPL-3.0-only | PostgreSQL session storage and commit Outlets |
+| `psys-seat-pg` | [`crates/seat-pg/`](../../crates/seat-pg/README.md) | Mnemosyne | AGPL-3.0-only | PostgreSQL adapter for the canonical ledger, its receipts and withdrawals. Will be `psys-ledger-pg` |
 | `psys-method` | [`crates/method/`](../../crates/method/README.md) | Daedalus, Themis | AGPL-3.0-only | Themis method selection, package review, kit checks and the design map |
 | `psys-mock-gateway` | [`crates/mock-gateway/`](../../crates/mock-gateway/README.md) | Rhea | AGPL-3.0-only | Local HTTP server for deterministic model tests |
 
@@ -153,6 +155,6 @@ The code follows [0005](../decisions/0005-psyche-proposes-core-commits.md) and t
 | **Lachesis** | Approved rules, outreach, persona, an agent's own tastes, mood, closeness, forms of address and growth |
 | **Clotho** | Spaces, their initial setting and the events in them |
 | **Mnemosyne** | One canonical ledger, `psyche_seat`, and a rebuildable schema for each of the three agent engines: `psyche_atropos`, `psyche_lachesis` and `psyche_clotho` |
-| **Mnemosyne**, originals | `record` for sessions, `ingest` for messages that were read in and `capture` for screens and devices ([0013](../decisions/0013-twelve-modules-three-axes-four-layers.md#in-kept-used)) |
+| **Mnemosyne**, originals | `session` for sessions, `ingest` for messages that were read in and `capture` for screens and devices ([0013](../decisions/0013-twelve-modules-three-axes-four-layers.md#in-kept-used)) |
 
 A module may read another's conclusions through the core as hints. It writes only its own records.

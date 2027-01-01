@@ -1155,7 +1155,7 @@
         "교체·기록 소유·격리의 단위는 묶음이 아니라 모듈 하나다. 모듈은 서로를 직접 가져다 쓰지 않는다",
         "호스트 안의 의존은 `permission → Icarus → kit` 한 방향이다. 뒤의 것만 앞의 것을 쓴다",
         "다이달로스와 테미스는 서로 가져다 쓰지 않고 코어가 둘을 잇는다",
-        "공개 경로는 12모듈 이름으로 평평하게 두고, 알파 때의 옛 별칭은 0.1.0까지 유지한다"
+        "우산의 기능 스위치는 역할명, 공개 경로는 모듈 이름으로 둔다. 알파 때의 옛 별칭은 0.1.0까지 유지한다"
       ],
       "not_enough": [
         "피에리아·모이라이·가이아 이름으로 패키지를 만들어 한 묶음을 통째로 갈아 끼우게 하는 구현",
@@ -1172,6 +1172,14 @@
         {
           "name": "옛 이름",
           "line": "저장된 식별자, 적용된 마이그레이션, `/riya/v1/`, 카드 주소는 바꾸지 않는다."
+        },
+        {
+          "name": "패키지 개명은 두 개뿐",
+          "line": "`psys-record`는 `psys-session-journal`, `psys-seat-pg`는 `psys-ledger-pg`가 된다. 나머지 25개는 그대로 두고 옛 배포본도 내리지 않는다."
+        },
+        {
+          "name": "둘로 나뉜 모듈",
+          "line": "`tethys::channel`과 `::ingest`, `theia::surface`와 `::capture`로 연다. `connector_runner`와 `session_journal`은 맨 위에 둔다."
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -1197,7 +1205,7 @@
       "milestone": "next",
       "engine": "core-slot",
       "title": "공용 Git 동기화·병합 어댑터",
-      "en_title": "Shared Git sync and merge adapter (psys-forge)",
+      "en_title": "Shared Git sync and merge adapter (psys-git-sync)",
       "refs": [],
       "adrs": [
         "0002",
@@ -1209,7 +1217,7 @@
       "dialogue": "aligned",
       "scene": "다른 코어를 쓰는 제품도 작업 결과를 저장소에 올리고, 검사가 끝난 바로 그 커밋만 합친다.",
       "must_keep": [
-        "Git 동기화와 병합은 어느 코어나 쓰는 코어 슬롯 부품 `psys-forge`로 둔다",
+        "Git 동기화와 병합은 어느 코어나 쓰는 코어 슬롯 부품 `psys-git-sync`로 둔다",
         "병합은 검사를 통과한 정확한 커밋에만 한다. 그 뒤 커밋이 바뀌면 다시 확인한다",
         "밀어 넣기나 병합의 결과를 모르면 저장소를 먼저 확인하고 다시 시도한다(0004)",
         "GitHub는 어댑터 하나다. 일반 Git만 있는 저장소도 같은 계약으로 쓴다"
@@ -1224,6 +1232,10 @@
         {
           "name": "코어 슬롯의 바닥 (0013)",
           "line": "기록 확정, 승인 검증, 증거 발행, 시계, 영수증과 평가 실행기 옆에 공용 Git 어댑터를 둔다."
+        },
+        {
+          "name": "이름",
+          "line": "므네모시네의 Git 서버 DB `psyche_forge`와 헷갈리지 않게 `psys-git-sync`라고 부른다."
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -2551,6 +2563,10 @@
       "current_gap": "프시케 코어의 `workflow.rs`에 한 대용 단계 실행이 있다. 어느 코어나 쓰는 공용 부품이 아니고 워커 작업과도 이어지지 않는다.",
       "evidence": [],
       "decision_lines": [
+        {
+          "name": "보고와 결과의 이름",
+          "line": "단계는 `Reports`를 내고 `Outcome`으로 끝난다. 화면용 보고서, 전달 영수증, `contract::handoff::Outcome`과는 다른 것이다."
+        },
         {
           "name": "이음매",
           "line": "코어가 봉투를 주고, 다이달로스가 단계를 진행하고, 이카루스가 실행하고, 코어가 수락한다."
@@ -4162,7 +4178,7 @@
       "milestone": "first-release",
       "engine": "cradle",
       "title": "살아있는 현장 커널 · 도메인 구역과 생활 구역",
-      "en_title": "Clotho as one living field with a domain zone and a living zone",
+      "en_title": "Clotho as one living field with a domain zone and a life zone",
       "refs": [
         "concordia",
         "generative-agents"
@@ -5842,6 +5858,10 @@
         {
           "name": "자동 가리기",
           "line": "0010대로 기본으로 꺼 둔다."
+        },
+        {
+          "name": "읽은 범위의 이름",
+          "line": "화면 한 번을 얼마나 읽었는지는 `completeness`, 캡처가 이어진 시간 범위는 `capture.coverage`라고 부른다."
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -5951,6 +5971,10 @@
           "line": "입구는 들이기만 하고, 므네모시네가 쌓고, 모이라이 세 모듈이 쓴다."
         },
         {
+          "name": "수집기는 모듈로 시작",
+          "line": "디스코드·아이메시지·메일·슬랙·캘린더는 `psys-ingest` 안의 모듈로 둔다. 무겁거나 OS에 묶일 때만 패키지로 나눈다."
+        },
+        {
           "name": "플러그인 1단계",
           "line": "소유자가 지정한 로컬 실행까지만 만든다. 설치와 배포의 표준은 실제로 써 본 뒤에 정한다."
         },
@@ -5959,7 +5983,7 @@
           "line": "사람·팀·조직의 계정 묶기는 후보만 제안하고 소유자가 확인한 뒤 잇는다. 나누면 양쪽 근거에 걸친 파생 결론도 정리한다."
         },
         {
-          "name": "실행기는 함께 쓴다",
+          "name": "실행기는 `psys-connector-runner`",
           "line": "`channel`·`ingest`·`surface`·`capture`가 같은 실행기를 쓴다."
         }
       ],

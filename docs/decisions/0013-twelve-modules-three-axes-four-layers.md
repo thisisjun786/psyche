@@ -38,16 +38,42 @@ Work is built in four layers, and each rests on the one before it.
 
 ### Package names
 
-| Kind | Pattern | Names |
+| Kind | Pattern | New names |
 | --- | --- | --- |
-| A part that stands alone | `psys-<role>` | `psys-harness`, `psys-forge`, `psys-channel`, `psys-ingest`, `psys-surface`, `psys-capture` |
-| One platform or service of a family | `psys-<family>-<target>` | `psys-surface-browser`, `psys-surface-desktop`, `psys-channel-telegram`, `psys-channel-mail`, `psys-ingest-discord`, `psys-ingest-imessage`, `psys-ingest-mail`, `psys-ingest-slack`, `psys-ingest-calendar` |
-| A PostgreSQL adapter | `psys-<target>-pg` | `psys-seat-pg`, `psys-recall-pg`, `psys-fleet-pg`, `psys-ingest-pg`, `psys-capture-pg` |
+| A part that stands alone | `psys-<role>` | `psys-harness` (Daedalus), `psys-git-sync` (Core Slot), `psys-connector-runner` (shared by Tethys and Theia), `psys-channel` and `psys-ingest` (Tethys), `psys-surface` and `psys-capture` (Theia) |
+| One platform or service of a family | `psys-<family>-<target>` | `psys-surface-browser`, `psys-surface-desktop`, `psys-channel-telegram`, `psys-channel-mail` |
+| A PostgreSQL adapter | `psys-<target>-pg` | `psys-ingest-pg`, `psys-capture-pg`, `psys-fleet-pg` |
 | An official pack | `psys-pack-<domain>` | `psys-pack-coding`, `psys-pack-general` |
 
-`psys-surface-mobile`, `psys-surface-glasses` and `psys-record-pg` follow when there is code for them. A package is created with its first working feature and never to hold a name.
+**A package is created with its first working feature and never to hold a name.** `psys-surface-mobile` and `psys-surface-glasses` follow when they are needed. The readers for Discord, iMessage, mail, Slack and calendars start as modules inside `psys-ingest`. One becomes a package when it brings a heavy dependency or needs one operating system.
 
-`psyche-system` exposes the modules side by side under their names: `psyche_system::lachesis`, `::daedalus`, `::theia`, `::tethys` and so on. `pieria`, `moirai` and `gaia` group modules in documents only. The aliases that `0.0.1-alpha.1` published stay until `0.1.0` and are then removed.
+**Two of the 27 packages of today are renamed, and 25 keep their names.**
+
+| Today | Final name | Why |
+| --- | --- | --- |
+| `psys-record` | `psys-session-journal` | It is the session journal of Icarus. It is not a store of originals |
+| `psys-seat-pg` | `psys-ledger-pg` | It is the adapter for the one ledger, its receipts and withdrawals |
+
+The code takes the two new names in a change of its own. What `0.0.1-alpha.1` published under the old ones is not yanked.
+
+`psyche-system` offers every module in one dependency.
+
+- **Its features are named by role,** which is the package name without `psys-`: `channel`, `ingest`, `capture`, `surface-browser`, `git-sync`, `pack-coding`. A new brand name never breaks a product's manifest.
+- **Its paths are named by module:** `psyche_system::daedalus`, `::lachesis`, `::atropos`, `::clotho`, `::mnemosyne`, `::themis`, `::rhea` and `::phoebe`. A module with two halves has both below it: `::tethys::channel` and `::tethys::ingest`, `::theia::surface` and `::theia::capture`. `connector_runner` and `session_journal` stand at the top.
+- The aliases that `0.0.1-alpha.1` published stay until `0.1.0` and are then removed. `pieria` and `moirai` are never used again for something else. Like `gaia`, they group modules in documents only.
+
+### Words that are easy to confuse
+
+| Word | Means | Is not |
+| --- | --- | --- |
+| `session`, `ingest`, `capture` | The three stores of originals | `record`, which means a row of `psyche_seat.records` and its address `record:`, derived from the ledger |
+| `Reports`, `Outcome` | What a step of Daedalus tells and how it ended | A report document that a product shows, a delivery receipt, or `contract::handoff::Outcome`, which ends work handed to another app |
+| `completeness` | How much of a screen one look of Theia could read | `capture.coverage`, the stretches of time that were captured |
+| `surface` | What Theia operates | The `surface` in `approval.rs`, where a person answers an approval |
+| `notices` | The news that Lachesis weighs | The notice in the delivery ledger that a delivery has ended |
+| `kit`, `slot`, `pack` | `psys-kit` assembles a core. The Core Slot is where that core goes. A pack brings methods | A work kit of Themis, which is one fixed method. A job slot, which is room for a job on a worker |
+| `forge`, `backend`, `seat` | The Git server whose database is `psyche_forge`. The clock, approval relay and shared state. The ledger `psyche_seat` | `psys-git-sync`, which talks to any Git host |
+| `directory` | The people, teams and organizations that Atropos knows | The list of workers that the hub keeps, or the contacts policy of Lachesis |
 
 ## The choice
 
@@ -63,11 +89,11 @@ These belong to the slot, so no product has to write them and none can lose them
 - issuing an `EvidenceRef` for a checked result ([0003](0003-core-proves-completion.md))
 - the clock and schedules
 - the runners for receipts, traces, diagnosis and evaluation
-- the shared adapter for Git sync and merging, `psys-forge`
+- the shared adapter for Git sync and merging, `psys-git-sync`
 
 ### Who closes a goal
 
-The core holds what a goal means, its priority, who answers for it and the final acceptance. Daedalus, in `psys-harness`, holds the ledger of the work, the dependencies, **the only state machine for steps** and the slots for evidence. It reports at most that a goal **can be accepted**. It never closes one.
+The core holds what a goal means, its priority, who answers for it and the final acceptance. Daedalus, in `psys-harness`, holds the ledger of the work, the dependencies, **the only state machine for steps** and the slots for evidence. Its steps return `Reports` and end in an `Outcome`. It says at most that a goal **can be accepted**. It never closes one.
 
 A step whose outcome nobody knows stays `outcome_unknown` and is checked before it runs again ([0004](0004-check-before-retry.md)). A failure goes back to the step that caused it with its evidence. It never counts as progress.
 
@@ -82,21 +108,21 @@ What reaches Psyche from outside passes three stages. Each stage has one owner.
 **1. The way in moves data and judges nothing.** It owns no store of originals.
 
 - **Tethys has two separate halves.** `channel` is the direct conversation: messages to the agent, approval cards, notices and mail it sends. A body is deleted once it is handled, a duplicate is ignored, and a ledger of five states that a restore never winds back proves each delivery. `ingest` only reads messages that were meant for the person. Originals are kept, edits and deletions are followed, rooms can be left out, and it states what it has covered and what it has not.
-- **Theia sees and operates screens by fixed rules, without a model.** It is open by default ([0010](0010-protect-the-act-not-the-tool.md)). One agent holds the keyboard and pointer on a short lease, and gives way at once when the person types or clicks.
+- **Theia sees and operates screens by fixed rules, without a model.** It is open by default ([0010](0010-protect-the-act-not-the-tool.md)). One agent holds the keyboard and pointer on a short lease, and gives way at once when the person types or clicks. Each look states its `completeness`, so that a page read in part never passes for a whole one.
   - The browser host may be written in TypeScript, the one exception to Rust. The browser behind it is a plug: Chromium through Playwright, or a light one that speaks the DevTools protocol, such as Blood Browser.
   - A browser agent from elsewhere is an external worker of Icarus with a kit or skill from Themis.
-  - On macOS Psyche ships a Swift library only. The signed app, the consent screen and the vault stay with the product.
+  - On macOS Psyche ships a Swift library only, which includes `Outbox.swift`. The signed app, the consent screen and the vault stay with the product.
 - **The senses of a device** enter through Theia too.
 
 **2. Mnemosyne keeps three stores of originals, equal in rank,** beside the one ledger `psyche_seat`.
 
 | Store | What it holds | What sets it apart |
 | --- | --- | --- |
-| `record` | The original of each session | Its address has a prefix of its own. The existing `record:` stays for what the ledger derives |
+| `session` | The original of each session | Its address has a prefix of its own. The existing `record:` stays for what the ledger derives |
 | `ingest` (`psyche_ingest`) | Messages that were read in | Follows edits and deletions at the source |
 | `capture` (`psyche_capture`) | What was on the screen and heard by a device | Two tiers: the original, and a permanent table of identifiers. After 30 days the body, the window title and the full address are deleted. The name of the app or site and the time stay |
 
-All three are backed up, restored and withdrawn together with the ledger. Automatic masking stays off, as [0010](0010-protect-the-act-not-the-tool.md) says.
+Each is a package of its own, and none sits above another. The ledger of Mnemosyne ties their sources and withdrawals together, so all three are backed up, restored and withdrawn with it. Automatic masking stays off, as [0010](0010-protect-the-act-not-the-tool.md) says.
 
 `capture` writes nothing until six things hold:
 
@@ -115,13 +141,13 @@ All three are backed up, restored and withdrawn together with the ledger. Automa
 
 ### One directory for people, teams and organizations
 
-Atropos keeps the `directory`, which says that accounts and senders across `record`, `ingest` and `capture` belong to one person, team or organization. Each entry has a `kind`, such as `person`, `team`, `organization` or `other`, and the directory also holds its outside accounts and who belongs to what.
+Atropos keeps the `directory`, which says that accounts and senders across `session`, `ingest` and `capture` belong to one person, team or organization. Each entry has a `kind`, such as `person`, `team`, `organization` or `other`, and the directory also holds its outside accounts and who belongs to what.
 
 **It never merges by itself.** It proposes a match, and the owner confirms it before the two are joined. When the owner splits them again, every conclusion that rests on evidence from both sides is cleared up too.
 
 ### Plugins from outside run beside Psyche
 
-One runner serves `channel`, `ingest`, `surface` and `capture`. A plugin for another messenger, a recorder or a pair of glasses runs as a program of its own:
+One **connector runner**, `psys-connector-runner`, serves `channel`, `ingest`, `surface` and `capture`. A plugin for another messenger, a recorder or a pair of glasses runs as a program of its own:
 
 - in a separate process group, after `env_clear()`, with only the variables that `pass_env` lists
 - with versioned JSON Lines on standard input and output, and its `stderr` discarded
@@ -172,6 +198,6 @@ Phoebe places a job by the labels it `needs`. `NewJob.node` may name one compute
 
 Five older records change in part. Each one says where.
 
-Today the packages are those of the [module map](../development/modules.md). `psys-harness`, `psys-forge`, `psys-surface`, `psys-channel`, `psys-ingest`, `psys-capture` and the packs do not exist yet. Their work is in `psys-method`, `psys-storage` and `psys-backend` or still to be written. Until the code moves, its modules and settings use the old names, and the pictures in the README show v1.1.
+Today the packages are those of the [module map](../development/modules.md). None of the new packages above exists yet, and the two renames are still to come. Their work is in `psys-method`, `psys-storage` and `psys-backend` or still to be written. Until the code moves, its modules and settings use the old names, and the pictures in the README show v1.1.
 
 A later change must not let a group name become a package, must not let Daedalus or Themis close a goal, must not put a model's judgment into Gaia, must not join two entries of the directory without the owner, must not bring an expired original back, and must not let a restore repeat a delivery.

@@ -27,8 +27,8 @@
       "id": "package-naming-four-rules",
       "kind": "decided",
       "date": "2027-01-01",
-      "title": "패키지 이름은 네 가지 규칙으로 짓는다",
-      "now": "단독은 `psys-역할`, 플랫폼은 `psys-계열-대상`, DB는 `psys-대상-pg`, 공식 팩은 `psys-pack-분야`다. 빈 패키지는 미리 만들지 않는다.",
+      "title": "패키지 이름은 네 가지 규칙으로 짓고 둘만 바꾼다",
+      "now": "`psys-역할`, `psys-계열-대상`, `psys-대상-pg`, `psys-pack-분야`다. `psys-record`와 `psys-seat-pg`만 바꾸고 빈 패키지는 만들지 않는다.",
       "item_ids": [
         "core-slot/acyclic-engine-cuts",
         "pillar/naming-positioning"
@@ -51,7 +51,7 @@
       "kind": "decided",
       "date": "2027-01-01",
       "title": "바깥 자료는 입구, 적재, 활용의 세 단계를 지난다",
-      "now": "테티스와 테이아가 들이고, 므네모시네가 세션·수집·캡처 원문을 같은 등급으로 쌓고, 클로토·아트로포스·라케시스가 쓴다.",
+      "now": "테티스와 테이아가 들이고, 므네모시네가 `session`·`ingest`·`capture` 원문을 같은 등급으로 쌓고, 클로토·아트로포스·라케시스가 쓴다.",
       "item_ids": [
         "tethys/message-gateway",
         "theia/observe-and-act"
@@ -119,6 +119,19 @@
       "item_ids": [
         "larnax/skipped-step",
         "larnax/handed-output"
+      ]
+    },
+    {
+      "id": "v12-terms-settled",
+      "kind": "decided",
+      "date": "2027-01-01",
+      "title": "헷갈리는 용어를 하나씩 정한다",
+      "now": "외부 실행기는 `connector runner`, 단계 결과는 `Reports`·`Outcome`, 화면을 읽은 정도는 `completeness`, 생활 구역은 `life zone`이라고 쓴다.",
+      "item_ids": [
+        "daedalus/step-state-machine",
+        "tethys/message-gateway",
+        "theia/observe-and-act",
+        "cradle/multi-space-kernel"
       ]
     },
     {

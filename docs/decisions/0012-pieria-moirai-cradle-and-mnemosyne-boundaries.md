@@ -2,7 +2,7 @@
 
 **Final and locked, partly built** · 2027-01-01 · [Decision index](README.md) · Partially supersedes [0005](0005-psyche-proposes-core-commits.md) and amends [0006](0006-lina-is-built-on-psyche.md) · Amended by [0013](0013-twelve-modules-three-axes-four-layers.md)
 
-**Brand v1.2 in [0013](0013-twelve-modules-three-axes-four-layers.md) replaces the axes and module names below.** Gaia grows to six modules, Larnax is called Themis and RIYA is called Rhea. Pieria gains Daedalus. The boundaries between Atropos, Lachesis and Clotho, and the one ledger, stand as written here.
+**Brand v1.2 in [0013](0013-twelve-modules-three-axes-four-layers.md) replaces the axes and module names below.** Gaia grows to six modules, Larnax is called Themis and RIYA is called Rhea. Pieria gains Daedalus. The boundaries between Atropos, Lachesis and Clotho, and the one ledger, stand as written here. The zone for daily life, once called the living zone, is the life zone.
 
 The architecture and the names of Psyche System Brand v1.1 were both settled here. [What is built](#what-is-built) says how far the code has come.
 
@@ -42,9 +42,9 @@ A person tells a companion that work has worn them out. The next day the compani
 | --- | --- | --- |
 | Atropos | What do I know? | Facts, past experience and the exact words, what other people like, the factual history of a relationship, when something was true, its source, corrections and what was forgotten |
 | Lachesis | How do I judge and act now? | Rules and habits, when to speak or stay silent, reporting and tone, persona, its own tastes and growth, mood, forms of address and closeness to each counterpart, person or agent. A Core picks which of these it turns on |
-| Clotho | What happens around me? | The living field: a domain zone where agents watch real material for change, a living zone for daily life, and the events in both |
+| Clotho | What happens around me? | The living field: a domain zone where agents watch real material for change, a life zone for daily life, and the events in both |
 
-Atropos holds no mood, closeness, taste of the agent itself or command about conduct. **Lachesis is the only voice and one person throughout**: a single persona, mood and growth runs through conversation, the domain zone, the living zone and notifications. The Core still commits every record ([0005](0005-psyche-proposes-core-commits.md)).
+Atropos holds no mood, closeness, taste of the agent itself or command about conduct. **Lachesis is the only voice and one person throughout**: a single persona, mood and growth runs through conversation, the domain zone, the life zone and notifications. The Core still commits every record ([0005](0005-psyche-proposes-core-commits.md)).
 
 **Core** is the word for whatever attaches the engines, whether Psyche Core or a product's own.
 
@@ -83,12 +83,12 @@ An agent does not step out of a village to go to work. It lives in one field wit
 | Zone | `Reality` | What happens there |
 | --- | --- | --- |
 | **Domain zone**, the workroom | `Real` | Agents quietly watch the material of their field for change, gather what they find on a temporary board and promote what is worth keeping to Atropos, the brain |
-| **Living zone**, daily life | `Fiction` | Ordinary days, meetings and events. The village is its first theme |
+| **Life zone**, daily life | `Fiction` | Ordinary days, meetings and events. The village is its first theme |
 
 Clotho is a thin kernel under both, and a Core attaches the spaces it needs.
 
 - **Each space has its own settings:** its reality, fixed when it is created, a protocol, its own switch, a withdrawal policy and a policy for missed time. Turning daily life off leaves the domain zone running.
-- **Withdrawal follows the space.** An event in the living zone stays and names its influences only as `basis`. In the domain zone, whatever was derived from a deleted source goes with it.
+- **Withdrawal follows the space.** An event in the life zone stays and names its influences only as `basis`. In the domain zone, whatever was derived from a deleted source goes with it.
 - **Four protocols:** `observe` calls no model while nothing changes, and a change in a real space gets one cheap call that says what it is about, `blind_round` collects independent opinions and compares their evidence, `turns` runs a dialogue, and `draft_critique_revise` lets each author revise a private draft after critique.
 - **Clotho has no persona of its own.** A scene reads Lachesis and Atropos once at its start and updates them once at its end. Mood, growth and closeness to each person and agent go on from there.
 - **Agreement in a space is a proposal.** Icarus runs tools, Daedalus tracks the steps of the work, Themis holds fixed verification procedures, the shared scheduler keeps time, and the Core owns what a goal means, permission and final approval.
@@ -101,13 +101,13 @@ Clotho is a thin kernel under both, and a Core attaches the spaces it needs.
 
 ### An agent's world is treated as real
 
-The agent's mood and everyday experience from real conversation carry into the living zone, and what happened there comes up in casual talk without being asked for. Work details and sensitive information do not cross.
+The agent's mood and everyday experience from real conversation carry into the life zone, and what happened there comes up in casual talk without being asked for. Work details and sensitive information do not cross.
 
-An event of the living zone is never raised during focused work, is never a reason to notify a person, and never touches a judgment about work, its quality or its deadline. It keeps its `fiction` mark, so it cannot be recalled as a fact about work.
+An event of the life zone is never raised during focused work, is never a reason to notify a person, and never touches a judgment about work, its quality or its deadline. It keeps its `fiction` mark, so it cannot be recalled as a fact about work.
 
 ### No more competing rooms
 
-`psyche advise`, a room whose members answer alone and then compare evidence, was built as the first room about real work. This record once made it a gate: the kernel would grow only if that room beat a single strong model at equal cost. That gate is gone. The planned retest on ten cases and any expansion of competing advisory rooms are stopped. The command stays as it is, and the effort goes into the domain zone and the living zone.
+`psyche advise`, a room whose members answer alone and then compare evidence, was built as the first room about real work. This record once made it a gate: the kernel would grow only if that room beat a single strong model at equal cost. That gate is gone. The planned retest on ten cases and any expansion of competing advisory rooms are stopped. The command stays as it is, and the effort goes into the domain zone and the life zone.
 
 ## One ledger, three views
 
@@ -174,7 +174,7 @@ Two parts of 0005 no longer hold: that affection, friendship, moods and tastes a
 | Lachesis and Atropos | Split. [`crates/behavior/`](../../crates/behavior/README.md) owns rules, persona, mood, closeness, address and promises, and [`crates/cognition/`](../../crates/cognition/README.md) keeps memory only. `Rules` and `Voice` are separate types, and an approved rule is a record of its own |
 | What a Core declares | Built. [Psyche Core](../../apps/psyche-core/README.md#what-a-core-declaration-does) starts the engines, behavior parts, check-ins and spaces that a product declares. What a room concludes is read with `psyche space` and does not yet reach the agent by itself |
 | One ledger, three views | Built. Real conversations fill the three schemas, and the file seat keeps the same views in memory. Records from earlier versions stay as they are and are read into the same rows |
-| Clotho | The [kernel](../../crates/world/README.md), the four protocols, the living zone and `psyche advise` run. Clotho keeps no persona. How people in the field speak, and how close they are, comes from Lachesis, and `cradle.json` only says how someone starts out. A talk in the living zone can change mood, closeness and, rarely, a taste |
+| Clotho | The [kernel](../../crates/world/README.md), the four protocols, the life zone and `psyche advise` run. Clotho keeps no persona. How people in the field speak, and how close they are, comes from Lachesis, and `cradle.json` only says how someone starts out. A talk in the life zone can change mood, closeness and, rarely, a taste |
 | Domain zone | Built for documents. A declared real space with the protocol `observe` [follows the folder of the conversation](../../apps/psyche-core/README.md#a-space-that-watches-your-documents), gathers what changed on a board and promotes exact words to Atropos with the document as their source. A cheap background model reads, and a delayed batch takes longer questions. Web pages and other sources are not connected |
 | Domain alerts | Built. News from a watched space waits in one queue, and Lachesis weighs when to tell it, with the rhythm and the feedback that the person gives in words |
 

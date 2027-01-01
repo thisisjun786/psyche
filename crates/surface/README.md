@@ -13,6 +13,7 @@ boundary is [decision 0013](../../docs/decisions/0013-twelve-modules-three-axes-
 | `psys-surface` | The contract: what was seen, what can be done, and who holds the keyboard and pointer |
 | `psys-surface-browser` | Browser pages. Its host may be written in TypeScript |
 | `psys-surface-desktop` | Windows and controls of a desktop |
+| `psys-capture`, `psys-capture-pg` | What was on the screen or heard by a device, and its store in PostgreSQL |
 
 `psys-surface-mobile` and `psys-surface-glasses` may follow. No package is
 created before it has a working feature.
@@ -21,6 +22,8 @@ created before it has a working feature.
 
 - **No model.** Theia reports what is there and does what it is told. What it
   means is for an agent to judge. If an image needs a model, Rhea runs it.
+- **Says what it missed.** Each look states its `completeness`. How much time was
+  captured is a separate measure, `capture.coverage`.
 - **Open by default.** Looking and clicking ask for nothing
   ([0010](../../docs/decisions/0010-protect-the-act-not-the-tool.md)). Only an act
   that the product configured for approval waits for one.
@@ -30,9 +33,9 @@ created before it has a working feature.
   browser that speaks the DevTools protocol is another.
 - **A browser agent from elsewhere** runs as an external worker of Icarus, with a
   kit or skill from Themis.
-- **No store of its own.** What should last goes to Mnemosyne as `capture`.
+- **No store of its own.** What should last goes to Mnemosyne's store `capture`.
 
 ## What stays with the product
 
 The signed app, the consent screen and the vault for sign-ins. For macOS, Psyche
-ships a Swift library and no app.
+ships a Swift library, with `Outbox.swift`, and no app.

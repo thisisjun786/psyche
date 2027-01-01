@@ -826,6 +826,7 @@ fn asked(
             next.session == line.session
                 && next.place == place
                 && next.text.chars().nth(preview_chars).is_some()
+                && !data.unfit.contains(&Item::Said(next.source.clone()))
                 && open(next)
         })
     };
@@ -1094,6 +1095,7 @@ pub(super) fn select(
     let selected: BTreeSet<_> = centers.iter().map(|l| &l.source).collect();
     for (i, line) in ordered.iter().enumerate() {
         if !protected.contains(&line.source)
+            && !data.unfit.contains(&Item::Said(line.source.clone()))
             && ordered[i.saturating_sub(1)..(i + 2).min(ordered.len())]
                 .iter()
                 .any(|c| c.session == line.session && selected.contains(&c.source))

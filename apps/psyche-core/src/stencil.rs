@@ -314,6 +314,7 @@ impl Judge for Reranker {
                     // It is the chance of a yes.
                     floor: Some(0.0),
                     advice: None,
+                    irrelevant: false,
                 };
                 scores.into_iter().map(score).collect()
             };

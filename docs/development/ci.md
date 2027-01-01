@@ -11,18 +11,40 @@
 
 Every push has its own run. A newer commit to a pull request replaces its previous run.
 
-Whenever the workspace runs, four runners use the same nextest hash partitions
-on pull requests, pushes and manual runs. Formatting and dependency checks run
-on the first, Clippy on the second and doctests on the third. The fourth runs
-its partition alone. The independent core check runs in Rust umbrella.
+On pull requests, pushes and manual runs, two runners build Psyche Core
+and two build all other workspace packages. Each pair splits its tests by
+nextest hash. A new package automatically joins the second group.
+Formatting, dependency checks and doctests run on the first runner, Clippy
+on the second. Rust umbrella checks the independent core.
 
-The PostgreSQL seat tests use three fresh servers. One runs storage and recall,
-another runs recovery and Git, and the third runs the year of memory activity
-and the remaining CLI suites. Tests that share a server keep their original order.
+The three PostgreSQL servers run storage and recall, recovery and local
+selection, and the year of memory activity followed by corpus tests.
+A PR changing only the independent tests in `SEAT_ONLY_TESTS` can skip the
+separate update rehearsal. The seat tests still run. Pushes, full dispatches
+and unreadable or empty diffs always select both jobs. Scope Canary reports
+a missed update separately from a missed seat test.
+
 The required gates wait for every partition. Automatic recovery checks the
 same partitions and failures on both attempts. Multiple partitions can
 identify one failure only when each reports the same single compiler error
 at the same source location.
+
+## Compare two full CI attempts
+
+Set `RUN` to the Actions run ID. For each group, read the job count, number
+of unsuccessful jobs, longest duration and elapsed span in seconds. Compare
+the same event and attempt, including the first failed attempt before a retry.
+A full run has four workspace jobs, three seat jobs and one update job.
+
+```sh
+gh api "repos/{owner}/{repo}/actions/runs/$RUN/attempts/1/jobs?per_page=100" | jq -r '
+def seconds: (.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601);
+def group: .name | sub(" [(][0-9]+/[0-9]+[)]$"; "");
+.jobs | group_by(group)[]
+| [(.[0] | group), length, (map(select(.conclusion != "success")) | length),
+   (map(seconds) | max), ((map(.completed_at) | max | fromdateiso8601) -
+                          (map(.started_at) | min | fromdateiso8601))] | @tsv'
+```
 
 ## Store migrations
 
@@ -69,7 +91,7 @@ from the cache while its folder is unchanged. It then runs
 with one more migration, updates between them and goes back. Both directions are
 interrupted at every step, for single programs and for whole archives.
 Both archives are prepared in separate directories while Cargo builds the
-test binaries. The two suites start only after all three preparations succeed.
+test binaries. CI also prepares the database unit tests during this interval. The two suites start only after all three preparations succeed.
 
 [Psyche archive](../../.github/workflows/archive.yml) builds the
 [complete archive](../../scripts/release/README.md) on Linux x86-64, Linux ARM64
@@ -108,9 +130,11 @@ cargo test --locked --release -p psys-loop --test explore -- --ignored --exact f
 
 ## When main fails
 
-Require merge commits, resolved conversations and the three checks above from GitHub Actions, with no bypass. Enable **Allow GitHub Actions to create and approve pull requests**. The device creates PRs and never approves them.
+Require merge commits, resolved conversations and the four checks above from GitHub Actions, with no bypass. Enable **Allow GitHub Actions to create and approve pull requests**. The device creates PRs and never approves them.
 
-`Checks` uses the newest completed result on `main`. A running push leaves the previous result in effect, and so does a first failure while the device is still working on it. If the device has stopped or never started without a retry, the first failure counts. A failed retry or cancellation blocks ordinary PRs. A verified full Actions bot dispatch on a newer commit can supply the result after a token merge. Probes never count. If GitHub cannot provide a result, the gate stops.
+`Checks` uses the newest completed result on `main`. A running push leaves the previous result in effect, and so does a first failure while the device is still working on it. If the device has stopped or never started without a retry, the first failure counts. A failed retry or cancellation blocks ordinary PRs. After a cancelled push,
+Checks waits up to six minutes for a newer push already queued or running and checks
+the latest completed result again. A cancellation by itself never passes. A verified full Actions bot dispatch on a newer commit can supply the result after a token merge. Probes never count. If GitHub cannot provide a result, the gate stops.
 
 An ordinary PR can finish its checks once even if `main` advances or its branch falls behind. A PR that passed before `main` turned red can still merge. The device investigates from the newest tip of `main`. An investigation stops if the branch has moved, and the new push gets its own run.
 

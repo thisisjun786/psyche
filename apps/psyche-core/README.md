@@ -500,6 +500,13 @@ A child that the agent delegates to under the name of a running step gets that
 step alone, with its skills and the kit that the conversation opened for it. When
 two goals run a step of the same name, the child is named `GOAL:STEP`.
 
+With a model that judges, which is the OMP Pass or one you set up for judgments,
+`/goal begin` also suggests which role and effort suit a child on the step. The
+judge sees the names of the open steps and what each waits for. The line is only
+advice: it starts nothing and permits nothing, and the agent may choose
+otherwise. Without such a model, or without a clear answer within two seconds,
+nothing is added.
+
 ## Choose a product
 
 The default is a [coding agent](coding/). `PSYCHE_PRESET=companion` starts the
@@ -940,7 +947,11 @@ Without them and an [OMP Pass](#omp-pass), nothing is sent. An invalid
 setting stops the start. With the route set:
 
 - With the default Mind engine, Atropos asks four questions about each recalled
-  passage and reorders them. It removes nothing.
+  passage and reorders them. A passage that the judge is sure has nothing to do with the
+  question is left out, so a question that no memory fits gets none. Doubt keeps it.
+- Once an answer is out, it reads the answer beside the tool calls of that turn. If it is
+  sure that the answer claims an action that no call shows, a note says so. No turn
+  waits for it, and the answer stays as it is.
 - Lachesis asks it before a check-in or draft and about a repeated correction, as
   described below. A direct question goes straight to the writing model.
 - Judgment calls share the token, cost and call limits above, but not the
@@ -1151,7 +1162,7 @@ include the displayed run, act, revision and permission ID.
 An approval belongs to one run, act and revision. `/stop` requests a stop.
 Wait for confirmation. When idle, `/model NAME` and `/effort LEVEL` change the next
 answers, `/compact` has the model summarize the conversation before the next one,
-and `/exit` leaves. `/help` lists the commands. The [full screen](../../terminal/README.md#commands) has more
+and `/exit` leaves. During work, `/exit` leaves once that work ends. `/help` lists the commands. The [full screen](../../terminal/README.md#commands) has more
 commands and a menu for them.
 
 ```sh
@@ -2413,6 +2424,9 @@ records on resume. A pending dispatch never authorizes a send. A damaged
 file associated with a delivery must be restored before work can continue.
 
 ### Reviewing a work plan
+
+`/goal begin` asks for this advice on the open steps of a goal and tells the agent the
+result ([placing.rs](src/live/placing.rs)). Another host can call it itself.
 
 Call [Goal::advise](src/completion/advice.rs) before `Records::orchestrate`.
 Authorize descriptive step IDs, dependency edges and worker metadata for

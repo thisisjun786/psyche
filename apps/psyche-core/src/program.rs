@@ -6,7 +6,8 @@ use crate::listing::{self, Row};
 use crate::protocol::{Event, Request};
 use crate::session::{self, Input, Mode};
 use crate::{config, input};
-use psys_outlets::media::Attachment;
+use psys_outlets::{media::Attachment, store::StoreError};
+use std::borrow::Cow;
 use std::io::{self, BufRead, Write};
 use std::path::Path;
 use std::sync::mpsc::{self, SyncSender};
@@ -33,14 +34,30 @@ impl Failure {
 impl From<io::Error> for Failure {
     fn from(error: io::Error) -> Self {
         // The live driver returns its terminal error through Connection::close.
-        // Only expose this fixed diagnostic, never arbitrary I/O details.
-        if let Some(psys_runtime::Error::Unavailable(part)) = error
-            .get_ref()
-            .and_then(|e| e.downcast_ref::<psys_runtime::Error>())
-        {
-            return Self::new(Exit::Failed, part.cause());
+        // Only expose these fixed diagnostics, never arbitrary I/O details.
+        use psys_runtime::Error;
+        let inner = error.get_ref().and_then(|e| e.downcast_ref::<Error>());
+        let cause = match inner {
+            Some(Error::Unavailable(part)) => part.cause(),
+            Some(Error::Store(error)) => lost_journal(error),
+            _ => "I/O failed".into(),
+        };
+        Self::new(Exit::Failed, cause)
+    }
+}
+
+/// Why the conversation could not be saved. The module that noticed first may
+/// have said less, or nothing.
+fn lost_journal(error: &StoreError) -> Cow<'static, str> {
+    if let Some(text) = psys_session_journal::FileStore::path_message(error) {
+        return text.into();
+    }
+    match error {
+        // The text of the operating system can name paths.
+        StoreError::Unsure(_) if !psys_session_journal_pg::away(error) => {
+            "The session store could not confirm the operation.".into()
         }
-        Self::new(Exit::Failed, "I/O failed")
+        _ => psys_runtime::Error::Store(error.clone()).to_string().into(),
     }
 }
 
@@ -430,5 +447,27 @@ fn beside_the_turn(error: &io::Error) -> Option<String> {
         Error::Unavailable(Module::Gateway) => Some("the model gateway is unavailable".into()),
         Error::Unavailable(Module::Engine(name)) => Some(format!("{name} is unavailable")),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lost_journal_is_named_without_the_details_of_the_system() {
+        let shown = |cause| {
+            let error = io::Error::other(psys_runtime::Error::Store(cause));
+            Failure::from(error).1
+        };
+        let unsure = |why: &str| shown(StoreError::Unsure(why.into()));
+        let away = unsure("session storage did not answer (connection)");
+        assert!(away.contains("session storage did not answer"), "{away}");
+        let moved = "Session file was deleted or moved. Saving stopped.";
+        assert_eq!(unsure(moved), moved);
+        let other = unsure("/srv/plum/journal: denied");
+        assert!(other.contains("session store") && !other.contains("plum"));
+        assert!(shown(StoreError::Damaged { seq: 7 }).contains("entry 7"));
+        assert_eq!(Failure::from(io::Error::other("plum")).1, "I/O failed");
     }
 }

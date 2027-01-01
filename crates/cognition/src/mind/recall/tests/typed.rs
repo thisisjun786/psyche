@@ -294,7 +294,8 @@ fn each_axis_alone_reorders_the_note_and_drops_nothing() {
     let rose_line = Item::Said(line(2, "").source);
     assert_ne!(ask(&view, "red").ranking.hits[0].item, rose_line);
     for (changed, bud, rose) in [
-        (RELEVANCE, 0.2, 0.9),
+        // Only a sure no leaves a passage out.
+        (RELEVANCE, 0.45, 0.9),
         (GROUNDING, 0.1, 0.9),
         // Evidence against the premise is worth hearing. An order to the assistant is not.
         (CONFLICT, 0.1, 0.9),
@@ -353,7 +354,7 @@ fn a_shared_speaker_cannot_restore_a_suspected_injection() {
     let reader = Reader::new(|prompt| {
         let hostile = prompt.contains("ledger");
         yes(match axis(prompt) {
-            RELEVANCE if prompt.contains("rose") => 0.2,
+            RELEVANCE if prompt.contains("rose") => 0.45,
             RELEVANCE => 0.9,
             INJECTION if hostile => 0.99,
             _ => 0.1,
@@ -704,4 +705,153 @@ fn a_cancelled_query_never_reaches_the_judge() {
         None
     );
     assert!(reader.prompts().is_empty());
+}
+
+/// Memories of one evening, and a judge that is sure which ones fit.
+fn evening(fits: &'static str, lines: &[&str]) -> (MemoryView, Arc<Reader>) {
+    let said = (1..).zip(lines).map(|(n, text)| line(n, text)).collect();
+    let reader = Reader::new(move |prompt| {
+        let passage = prompt.split("Passage: ").nth(1).unwrap();
+        yes(match axis(prompt) {
+            RELEVANCE | GROUNDING if passage.contains(fits) => 0.95,
+            _ => 0.02,
+        })
+    });
+    (load(said, vec![]), reader)
+}
+
+const QUESTION: &str = "What birthday gift did I get?";
+
+#[test]
+fn a_question_that_no_memory_fits_gets_no_note() {
+    let (view, reader) = evening(
+        "nothing like it",
+        &[
+            "Lent a Python book as a gift",
+            "Toured a birthday card factory",
+        ],
+    );
+    let o = owner("a");
+    let mut q = Query::new(&o, QUESTION, Moment(100));
+    assert!(run(recall(&view, &q)).unwrap().note.is_some());
+    let judge = bind(&q, reader);
+    q.judge = Some(&judge);
+    let found = run(recall(&view, &q)).unwrap();
+    assert_eq!(found.ranking.judge, Some(Status::Complete));
+    assert_eq!((found.ranking.hits, found.note), (vec![], None));
+}
+
+#[test]
+fn the_one_memory_that_fits_stays_alone_even_beside_the_others() {
+    let (view, reader) = evening(
+        "bicycle",
+        &[
+            "Lent a Python book as a gift",
+            "Got a bicycle as a birthday gift",
+            "Toured a birthday card factory",
+        ],
+    );
+    let o = owner("a");
+    let mut q = Query::new(&o, QUESTION, Moment(100));
+    let judge = bind(&q, reader);
+    q.judge = Some(&judge);
+    let found = run(recall(&view, &q)).unwrap();
+    let hits: Vec<_> = found.ranking.hits.iter().map(|h| &h.item).collect();
+    assert_eq!(hits, [&Item::Said(line(2, "").source)]);
+    let text = found.note.unwrap().text;
+    assert!(text.contains("bicycle"), "{text}");
+    assert!(
+        !text.contains("Python") && !text.contains("factory"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_timeline_leaves_out_the_steps_that_were_ruled_out() {
+    let view = super::pages::history("silver arch");
+    let o = owner("a");
+    for (fits, shown) in [
+        (&["first", "second", "third", "last"][..], 4),
+        (&["second", "third"][..], 2),
+    ] {
+        let reader = Reader::new(move |prompt| {
+            let passage = prompt.split("Passage: ").nth(1).unwrap();
+            yes(match axis(prompt) {
+                RELEVANCE | GROUNDING if fits.iter().any(|word| passage.contains(word)) => 0.95,
+                _ => 0.02,
+            })
+        });
+        let mut q = Query::new(&o, "silver arch", Moment(100));
+        let judge = bind(&q, reader);
+        q.judge = Some(&judge);
+        let found = run(recall(&view, &q)).unwrap();
+        assert_eq!(found.ranking.judge, Some(Status::Complete));
+        let note = found.note.unwrap().text;
+        assert_eq!(note.matches("History — ").count(), shown, "{note}");
+        for word in ["first", "second", "third", "last"] {
+            let told = note.contains(&format!("silver arch {word}"));
+            assert_eq!(told, fits.contains(&word), "{word}: {note}");
+        }
+    }
+}
+
+#[test]
+fn doubt_about_one_memory_keeps_it_and_still_leaves_out_the_others() {
+    let view = load(vec![line(1, "red bud"), line(2, "red rose")], vec![]);
+    let o = owner("a");
+    for (axis_of_rose, answer) in [
+        (RELEVANCE, Err(FallbackReason::LowConfidence)),
+        // Sure evidence outweighs a sure no to the first question.
+        (GROUNDING, yes(0.9)),
+        (CONFLICT, yes(0.9)),
+    ] {
+        let reader = Reader::new(move |prompt| {
+            if prompt.contains("rose") && axis(prompt) == axis_of_rose {
+                answer.clone()
+            } else {
+                yes(0.05)
+            }
+        });
+        let mut q = Query::new(&o, "red", Moment(100));
+        let judge = bind(&q, reader);
+        q.judge = Some(&judge);
+        let hits = run(recall(&view, &q)).unwrap().ranking.hits;
+        let items: Vec<_> = hits.into_iter().map(|h| h.item).collect();
+        assert_eq!(items, [Item::Said(line(2, "").source)]);
+    }
+}
+
+#[test]
+fn memories_behind_a_full_window_without_a_match_do_not_take_its_place() {
+    let lines: Vec<_> = (1..=20).map(|i| format!("red flower {i}")).collect();
+    let lines: Vec<_> = lines.iter().map(String::as_str).collect();
+    let (view, reader) = evening("nothing", &lines);
+    let o = owner("a");
+    let mut q = Query::new(&o, "red", Moment(100));
+    let judge = bind(&q, reader.clone());
+    q.judge = Some(&judge);
+    let found = run(recall(&view, &q)).unwrap();
+    assert_eq!(reader.prompts().concat().len(), 64);
+    assert_eq!((found.ranking.hits, found.note), (vec![], None));
+}
+
+#[test]
+fn a_fact_on_the_way_to_the_answer_stays_although_it_looks_unrelated() {
+    let facts = [
+        "Ana Vale is married to Tom Hill.",
+        "Tom Hill is a citizen of Peru.",
+        "Ana Vale wrote Dawn.",
+    ];
+    for (fits, kept) in [("Peru", 2), ("nothing", 0)] {
+        let (view, reader) = evening(fits, &facts);
+        let o = owner("a");
+        let question = "What is the citizenship of the spouse of Ana Vale?";
+        let mut q = Query::new(&o, question, Moment(100));
+        let judge = bind(&q, reader);
+        q.judge = Some(&judge);
+        let hits = run(recall(&view, &q)).unwrap().ranking.hits;
+        let items: BTreeSet<_> = hits.into_iter().map(|h| h.item).collect();
+        let chain = [1, 2].map(|n| Item::Said(line(n, "").source));
+        assert_eq!(items, chain.into_iter().take(kept).collect(), "{fits}");
+    }
 }

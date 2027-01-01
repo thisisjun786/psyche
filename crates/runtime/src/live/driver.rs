@@ -449,7 +449,11 @@ impl Driver {
             }
             if let (Some(advisor), Some(text)) = (&self.app.parts.advisor, &answer) {
                 let context = self.advice_context()?;
-                let evidence = crate::advice::results(self.session.items()?, context.run);
+                let evidence = crate::advice::results(
+                    self.session.items()?,
+                    context.run,
+                    self.app.parts.classify,
+                );
                 if advisor
                     .assess(context, text, &evidence)
                     .recheck(text, &evidence)

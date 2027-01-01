@@ -23,6 +23,17 @@ pub struct RecallAdvice {
 }
 
 impl RecallAdvice {
+    /// Whether the judge is sure that the passage has nothing to do with the
+    /// question. Doubt keeps it, and so does a sure answer that it is evidence
+    /// for an answer or against the premise.
+    fn irrelevant(&self, sure: f32) -> bool {
+        let no = |axis: Option<f32>| axis.is_none_or(|yes| yes < 0.5);
+        self.relevance
+            .is_some_and(|yes| yes < 0.5 && 1.0 - yes >= sure)
+            && no(self.grounding)
+            && no(self.premise_conflict)
+    }
+
     /// One bounded order for the judged window. It removes nothing and grants
     /// nothing. Contradicting the premise is evidence, just as answering is.
     /// Directing the assistant is not, however relevant the passage looks.
@@ -40,6 +51,9 @@ pub struct RecallScore {
     /// Any finite order. Without one for every passage, fusion decides.
     pub score: Option<f32>,
     pub advice: Option<RecallAdvice>,
+    /// The judge is sure that this has nothing to do with the question, so the
+    /// note leaves it out. A score that only orders never says so.
+    pub irrelevant: bool,
     /// The score at or below which a passage has nothing to do with the
     /// question, if anybody knows it for this judge.
     pub floor: Option<f32>,
@@ -336,6 +350,8 @@ impl Judge for TypedJudge {
                             grounding: Some(0.0),
                             ..RecallAdvice::default()
                         }),
+                        // Nobody asked whether it fits.
+                        irrelevant: false,
                     });
                 }
                 let [relevance, grounding, conflict, injection] = groups.next()?;
@@ -349,6 +365,7 @@ impl Judge for TypedJudge {
                     score: advice.order(),
                     floor: None,
                     advice: (advice != RecallAdvice::default()).then_some(advice),
+                    irrelevant: advice.irrelevant(self.min_confidence),
                 })
             };
             passages

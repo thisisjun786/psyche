@@ -17,7 +17,7 @@ use std::{
     io::{BufRead, BufReader, ErrorKind, Read, Write},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Child, Command},
+    process::{Child, Command, ExitStatus},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -235,6 +235,29 @@ fn reader(mut input: File) -> impl FnMut(&str) {
     }
 }
 
+/// Wait for a program to exit, and show its last output if it does not.
+fn ended(name: &str, child: &mut Child, mut screen: &File) -> ExitStatus {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let (mut output, mut buffer) = (Vec::new(), [0; 4096]);
+    loop {
+        let status = child.try_wait().unwrap();
+        // A full terminal would hold up the program. A closed one says nothing.
+        while let Ok(n @ 1..) = screen.read(&mut buffer) {
+            output.extend_from_slice(&buffer[..n]);
+        }
+        if let Some(status) = status {
+            return status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let output = String::from_utf8_lossy(&output).replace('\x1b', "E");
+            panic!("The {name} did not exit. Its last output: {output}");
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn losing_the_terminal_exits_even_without_a_hangup_signal() {
     let root = tempfile::tempdir().unwrap();
@@ -257,6 +280,55 @@ fn losing_the_terminal_exits_even_without_a_hangup_signal() {
 }
 
 #[test]
+fn a_message_entered_before_the_core_is_ready_goes_out_once_it_is() {
+    let root = tempfile::tempdir().unwrap();
+    let program = root.path().join("psyche-terminal");
+    fs::copy(env!("CARGO_BIN_EXE_psyche-terminal"), &program).unwrap();
+    let core = root.path().join("psyche");
+    let ready = json!({"type":"ready","version":1,"session":"slow-test","resumed":false});
+    fs::write(
+        &core,
+        format!(
+            r#"#!/bin/sh
+[ "$1" = rpc ] || exit 1
+until [ -e "$0.go" ]; do sleep 0.05; done
+echo '{ready}'
+while read -r line; do
+    id=${{line#*\"id\":}}
+    id=${{id%%[,\}}]*}}
+    case $line in
+    *'"type":"status"'*)
+        echo "{{\"type\":\"status\",\"id\":$id,\"run\":null}}" ;;
+    *'"type":"prompt"'*)
+        echo "$line" >>"$0.in"
+        echo "{{\"type\":\"accepted\",\"id\":$id,\"run\":\"r\",\"message\":\"1\"}}"
+        echo '{{"type":"done","seq":2,"run":"r","answer":"Nine plums"}}' ;;
+    *'"type":"close"'*)
+        echo "{{\"type\":\"closed\",\"id\":$id}}"
+        exit ;;
+    esac
+done
+"#
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&core, fs::Permissions::from_mode(0o755)).unwrap();
+    let (mut master, _slave, _, mut child) = open_terminal(&program, root.path(), "");
+    let mut until = reader(master.try_clone().unwrap());
+    until("What should we work on?");
+    master.write_all(b"Count plums\r").unwrap();
+    until("Queued: Count plums");
+    fs::write(root.path().join("psyche.go"), "").unwrap();
+    until("Nine plums");
+    until(IDLE);
+    let sent = fs::read_to_string(root.path().join("psyche.in")).unwrap();
+    assert_eq!(sent.matches("Count plums").count(), 1, "{sent}");
+    master.write_all(b"\x04").unwrap();
+    until("\x1b[?1049l");
+    assert!(ended("terminal", &mut child, &master).success());
+}
+
+#[test]
 fn a_core_that_crashes_leaves_its_own_reason_on_the_shell() {
     let root = tempfile::tempdir().unwrap();
     let program = root.path().join("psyche-terminal");
@@ -276,8 +348,8 @@ fn a_core_that_crashes_leaves_its_own_reason_on_the_shell() {
     let mut command = Command::new(&program);
     command.stderr(File::create(&said).unwrap());
     let (master, _slave, _, mut child) = attach(command, root.path(), root.path(), "");
-    reader(master)("\x1b[?1049l");
-    assert_eq!(child.wait().unwrap().code(), Some(1));
+    reader(master.try_clone().unwrap())("\x1b[?1049l");
+    assert_eq!(ended("terminal", &mut child, &master).code(), Some(1));
     let said = fs::read_to_string(said).unwrap();
     assert!(said.contains("the plum store is damaged"), "{said}");
     assert!(said.contains("exit status: 9"), "{said}");
@@ -342,7 +414,7 @@ fn only_a_deliberate_choice_reaches_the_real_core_and_the_terminal_is_restored()
     assert!(!requests[5].to_string().contains("private review pending"));
     master.write_all(b"\x04").unwrap();
     until("\x1b[?1049l");
-    assert!(child.wait().unwrap().success());
+    assert!(ended("terminal", &mut child, &master).success());
     assert_eq!(tcgetattr(&slave).unwrap().local_modes, before);
 }
 
@@ -394,7 +466,7 @@ fn signing_in_and_out_keeps_the_screen_and_sends_nothing_to_the_model() {
     assert!(gateway.requests().is_empty());
     master.write_all(b"\x03").unwrap();
     until("\x1b[?1049l");
-    assert!(child.wait().unwrap().success());
+    assert!(ended("terminal", &mut child, &master).success());
     assert_eq!(tcgetattr(&slave).unwrap().local_modes, before);
 }
 
@@ -448,7 +520,7 @@ fn psyche_alone_starts_afresh_and_an_earlier_conversation_is_one_step_away() {
     master.write_all(b"/exit\r").unwrap();
     until("\x1b[?1049l");
     until("Continue this conversation with: psyche resume s1");
-    assert!(child.wait().unwrap().success());
+    assert!(ended("terminal", &mut child, &master).success());
 
     // The same folder starts over and offers the earlier conversation.
     let (mut master, mut child, mut until) = open(&[]);
@@ -472,7 +544,7 @@ fn psyche_alone_starts_afresh_and_an_earlier_conversation_is_one_step_away() {
     until(IDLE);
     master.write_all(b"\x04").unwrap();
     until("\x1b[?1049l");
-    assert!(child.wait().unwrap().success());
+    assert!(ended("terminal", &mut child, &master).success());
 
     // `resume` without a name continues the latest one in the full screen.
     let (mut master, mut child, mut until) = open(&["resume"]);
@@ -483,7 +555,7 @@ fn psyche_alone_starts_afresh_and_an_earlier_conversation_is_one_step_away() {
     until(IDLE);
     master.write_all(b"\x04").unwrap();
     until("\x1b[?1049l");
-    assert!(child.wait().unwrap().success());
+    assert!(ended("terminal", &mut child, &master).success());
 
     let knows: Vec<_> = inputs(&gateway)
         .iter()
@@ -502,7 +574,7 @@ fn a_copy_opens_and_a_busy_conversation_leaves_the_screen_usable() {
     let (mut master, mut child, mut until) = open(&["chat", "--session", "jam", "Count"]);
     until("Seven plums");
     master.write_all(b"/exit\n").unwrap();
-    assert!(child.wait().unwrap().success());
+    assert!(ended("line chat", &mut child, &master).success());
 
     let (mut first, mut holder, mut seen) = open(&["resume", "jam"]);
     seen("Seven plums");
@@ -521,7 +593,7 @@ fn a_copy_opens_and_a_busy_conversation_leaves_the_screen_usable() {
     seen(IDLE);
     first.write_all(b"\x04").unwrap();
     seen("\x1b[?1049l");
-    assert!(holder.wait().unwrap().success());
+    assert!(ended("copied conversation", &mut holder, &first).success());
     // The original is free now and never saw the message to its copy.
     master.write_all(b"/resume jam\r").unwrap();
     until("Seven plums");
@@ -530,7 +602,7 @@ fn a_copy_opens_and_a_busy_conversation_leaves_the_screen_usable() {
     until("Messages");
     master.write_all(b"\x04").unwrap();
     until("\x1b[?1049l");
-    assert!(child.wait().unwrap().success());
+    assert!(ended("terminal", &mut child, &master).success());
     let owner = psys_types::Owner::new("psyche", "local", "core").unwrap();
     let name = "jam".to_owned();
     let entries = psys_session_journal::Sessions::at(root.path().join("sessions"))
@@ -551,7 +623,7 @@ fn an_earlier_conversation_resumes_with_its_own_model_when_there_is_no_default()
         open(&["chat", "--session", "jam", "--model", "own", "Count"]);
     until("Seven plums");
     master.write_all(b"/exit\n").unwrap();
-    assert!(child.wait().unwrap().success());
+    assert!(ended("line chat", &mut child, &master).success());
 
     let mut command = support::binary();
     command
@@ -569,7 +641,7 @@ fn an_earlier_conversation_resumes_with_its_own_model_when_there_is_no_default()
     until(IDLE);
     master.write_all(b"\x04").unwrap();
     until("\x1b[?1049l");
-    assert!(child.wait().unwrap().success());
+    assert!(ended("terminal", &mut child, &master).success());
     let requests = gateway.requests();
     assert!(requests.iter().all(|request| request["model"] == "own"));
 }
@@ -630,7 +702,7 @@ fn undo_by_exact_edit_preserves_surrounding_text_and_requires_approval() {
     );
     master.write_all(b"\x04").unwrap();
     until("\x1b[?1049l");
-    assert!(child.wait().unwrap().success());
+    assert!(ended("terminal", &mut child, &master).success());
     assert_eq!(tcgetattr(&slave).unwrap().local_modes, before);
 }
 
@@ -671,7 +743,7 @@ fn typing_stays_quick_and_loses_nothing_while_a_long_answer_streams() {
     until(IDLE);
     master.write_all(b"\x04").unwrap();
     until("\x1b[?1049l");
-    assert!(child.wait().unwrap().success());
+    assert!(ended("terminal", &mut child, &master).success());
     let sent = core.join().unwrap();
     assert_eq!(sent["text"], format!("{words}{burst}"));
     assert_eq!(sent["when"], "interrupt");
@@ -705,7 +777,7 @@ fn colors_are_on_by_default_and_no_color_turns_every_style_off() {
                 left = true;
             }
         }
-        assert!(child.wait().unwrap().success());
+        assert!(ended("terminal", &mut child, &master).success());
         let mut text = Vec::new();
         Unstyled::default().read(&output, &mut text);
         assert_eq!(text == output, no_color);
@@ -760,5 +832,5 @@ fn every_resize_repaints_the_whole_screen_and_keeps_unsent_text() {
     until("( Send a message");
     master.write_all(b"\x04").unwrap();
     until("\x1b[?1049l");
-    assert!(child.wait().unwrap().success());
+    assert!(ended("terminal", &mut child, &master).success());
 }

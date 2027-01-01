@@ -1177,6 +1177,14 @@ impl Bridge {
         // Cancel waiting check-ins before the message goes anywhere.
         let mut closed = None;
         if let Some(room) = &self.contacts {
+            // The review of the last turn may still be about to book the very
+            // promise that these words call off.
+            if let Some(behaving) = &self.behaving
+                && psys_behavior::promise::cancels(&text).is_some()
+                && let Err(cause) = behaving.keep_word().await
+            {
+                eprintln!("psyche: cannot book what the last answer promised ({cause})");
+            }
             let result = match room.room.heard(&text).await {
                 Ok(true) => room.view(id).await.map(Some),
                 Ok(false) => Ok(None),

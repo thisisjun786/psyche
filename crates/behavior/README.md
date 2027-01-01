@@ -99,7 +99,7 @@ A part that is off writes no record and adds no note.
 
 `persona::Persona` stores changes, never a running score. Mood and closeness are integers computed from those changes, the version of the decay rule and the time of reading, so a restored record gives the same result without a model. `Persona::tidy` lets the model look at and clear its own state. `persona::Temper` says whether the agent checks before it becomes casual.
 
-`promise::spoken` finds a promise with a clear time in an answer, in English or Korean. `contacts::Room::keep_word` books it once. `space::Focus` tells work from everyday talk, so that village life stays out of a work answer and a work rule stays out of the village.
+`promise::spoken` finds a promise with a clear time in an answer, in English or Korean. `contacts::Room::keep_word` books it once. If you book in the background, call it again before `contacts::Room::heard` whenever `promise::cancels` recognizes the message, so that a quick "Cancel that" finds the promise. `space::Focus` tells work from everyday talk, so that village life stays out of a work answer and a work rule stays out of the village.
 
 ## Keep corrections, contacts and open decisions
 

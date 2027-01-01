@@ -281,6 +281,7 @@ async fn a_withdrawal_during_the_run_reaches_results_calls_and_events() {
             Turn::Look(json!({"query":"periwinkle-n"})),
             Turn::Look(json!({"seq":said,"offset":34,"limit":17})),
             Turn::Wait(late.clone()),
+            Turn::Say("Only the acknowledgement remains."),
             Turn::Say("I cannot say."),
         ]);
         let id = live.say("Which word was it?", Delivery::Immediate).await;
@@ -294,8 +295,13 @@ async fn a_withdrawal_during_the_run_reaches_results_calls_and_events() {
         script.go.notify_one();
         ended(&mut events).await;
         let sent = script.sent();
-        assert_eq!(sent.len(), 5);
-        assert!(!sent[4].to_string().contains("eriwinkle"), "{}", sent[4]);
+        assert_eq!(sent.len(), 6);
+        assert!(!format!("{:?}", &sent[4..]).contains("eriwinkle"));
+        assert!(
+            sent[5]
+                .to_string()
+                .contains("Only the acknowledgement remains.")
+        );
         // A screen that connects now is told nothing of it either.
         let mut seen = live.events_after(0);
         let mut results = 0;

@@ -215,7 +215,9 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
    `seat.with_withdrawal_log(move |id, seat, root| log.withdraw(id, seat, root))`
    with a clone of the ledger to each writer. Call `Ledger::enroll` before the
    first capture. On restart use `Ledger::open` with the retained checkpoint.
-   A damaged or stale ledger blocks recovery. A logged withdrawal survives a
+   A damaged or stale ledger blocks recovery. The next use repairs the one event
+   that a crash or a full disk interrupted. It drops a line that was cut short and
+   keeps a whole one. A logged withdrawal survives a
    lost database acknowledgement.
 2. Register the host’s other tables with `Plan::new` in foreign key order. Supply
    schema-qualified lowercase names and roles for conversations, permissions,
@@ -236,7 +238,8 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
    `psyche_ingest` and their files are in it too, once there is an account.
    In these schemas, in `psyche_files` and in `psyche_session` a backup knows every table by name and the newest version.
    A table or version that a later program added stops the backup with its name, instead of being left out.
-   Add a new table to `src/recovery/mod.rs` with its migration.
+   Add a new table to its store in `stores!` of `src/schema.rs`, with its migration. Installation and recovery
+   read that one declaration, and a unit test compares it with the files in `migrations/`.
    Install the complete plan with `plan.protect_copies(&mut db).await?`
    after product migration and again after restoring a fresh target, before
    admitting writers. It checks existing copies and installs triggers to

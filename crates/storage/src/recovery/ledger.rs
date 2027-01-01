@@ -405,11 +405,20 @@ impl Ledger {
         let mut publication = None;
         let mut changed_since_restore = false;
         let mut policies = BTreeMap::new();
+        let mut whole = line.len() as u64;
+        let mut torn = false;
         loop {
             line.clear();
             if input.read_line(&mut line)? == 0 {
                 break;
             }
+            if !line.ends_with('\n') {
+                // A crash or a full disk cut this append short, so nobody acted on it.
+                // Had it been confirmed, the heads below would be ahead of the log.
+                torn = true;
+                break;
+            }
+            whole += line.len() as u64;
             let (hash, event) = line
                 .strip_suffix('\n')
                 .and_then(|s| s.split_once('\t'))
@@ -488,23 +497,27 @@ impl Ledger {
         }
         let read_head = |path: &Path| std::fs::read(path).map_err(|_| Error::Ledger);
         let seen = read_head(&witness)?;
-        if let Some(path) = &self.checkpoint {
-            // A crash can leave either witness one append behind. Advance
-            // only from the immediate parent of a fully validated log entry.
-            // Never repair a missing head, a fork, or a rollback of the log.
-            let retained = read_head(path)?;
-            if seen != head.0 || retained != head.0 {
-                if retained != previous.0 || (seen != previous.0 && seen != head.0) {
-                    return Err(Error::Ledger);
-                }
-                file.0.sync_all()?;
-                if seen != head.0 {
-                    publish(&witness, head)?;
-                }
-                publish(path, head)?;
-            }
-        } else if seen != head.0 {
+        let retained = self.checkpoint.as_deref().map(read_head).transpose()?;
+        // A crash can leave either witness one append behind. Advance
+        // only from the immediate parent of a fully validated log entry.
+        // Never repair a missing head, a fork, or a rollback of the log.
+        // The checkpoint is written last, so it is never ahead of the witness.
+        let oldest = retained.as_ref().unwrap_or(&seen);
+        let behind = *oldest != head.0;
+        if (behind && *oldest != previous.0) || (seen != head.0 && seen != *oldest) {
             return Err(Error::Ledger);
+        }
+        if torn {
+            file.0.set_len(whole)?;
+        }
+        if torn || behind {
+            file.0.sync_all()?;
+        }
+        if seen != head.0 {
+            publish(&witness, head)?;
+        }
+        if let Some(path) = self.checkpoint.as_deref().filter(|_| behind) {
+            publish(path, head)?;
         }
         *self.floor.lock().map_err(|_| Error::Ledger)? = head;
         Ok(Locked {

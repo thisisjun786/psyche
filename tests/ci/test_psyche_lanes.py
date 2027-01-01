@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import io
+import re
+import shlex
 import tomllib
 from pathlib import Path
 
 import pytest
+from ruamel.yaml import YAML
 
-from scripts.ci import psyche_lanes
+from scripts.ci import check_packages, psyche_lanes
 
 
 @pytest.mark.parametrize(
@@ -31,6 +34,7 @@ from scripts.ci import psyche_lanes
         (["crates/permission/README.md"], True, False, False, False, False, True),
         (["crates/record/README.md"], True, False, False, True, False, False),
         (["apps/psyche-core/README.md"], True, False, False, False, False, False),
+        (["apps/psyche-core/src/cli.rs"], True, False, False, False, False, False),
         (["crates/storage/README.md"], True, False, True, True, False, False),
         (["docs/decisions/0008-licence-boundary.md"], False, False, False, False, False, True),
         (["scripts/ci/check_doc_paths.py", "tests/ci/test_psyche_lanes.py"], False, False, False, False, False, False),
@@ -211,6 +215,14 @@ def test_every_live_workspace_member_selects_its_direct_lanes():
 
 
 @pytest.mark.parametrize("path", [
+    "apps/psyche-core/src/directory.rs",
+    "apps/psyche-core/src/forget.rs",
+    "apps/psyche-core/src/git.rs",
+    "apps/psyche-core/src/git/command.rs",
+    "apps/psyche-core/src/hygiene.rs",
+    "apps/psyche-core/src/hygiene/tests/year.rs",
+    "apps/psyche-core/src/recovery_sessions.rs",
+    "apps/psyche-core/src/recovery_sessions/tests.rs",
     "apps/psyche-core/src/live.rs",
     "apps/psyche-core/src/maintenance.rs",
     "apps/psyche-core/src/product.rs",
@@ -218,6 +230,7 @@ def test_every_live_workspace_member_selects_its_direct_lanes():
     "apps/psyche-core/tests/maintenance.rs",
     "apps/psyche-core/src/seat/selection.rs",
     "apps/psyche-core/src/seat/selection/tests.rs",
+    "apps/psyche-core/tests/support/postgres.rs",
     "apps/psyche-core/tests/gateway_keys.rs",
     "apps/psyche-core/src/originals/agent.rs",
     "apps/psyche-core/tests/originals.rs",
@@ -251,3 +264,114 @@ def test_verify_card_and_run_summary_flag_the_same_irreversible_paths():
         assert "[Test]" not in body
         assert all(path in body for path in files)
         assert "ordinary" not in body
+
+
+def test_postgres_targets_match_the_workspace_and_select_the_lane():
+    root = Path(__file__).resolve().parents[2]
+    jobs = YAML(typ="safe").load(root / ".github/workflows/ci.yml")["jobs"]
+    packages = check_packages.workspace(root) + check_packages.workspace(root / "tests/seat-kit")
+    targets = {
+        pkg["name"]: {t["name"]: Path(t["src_path"]) for t in pkg["targets"] if "test" in t["kind"]}
+        for pkg in packages
+    }
+    manifests = {Path(pkg["manifest_path"]): pkg["name"] for pkg in packages}
+    selected = {}
+    units = {}
+    for lane in ("postgres-seat-run", "postgres-update-run"):
+        for step in jobs[lane]["steps"]:
+            for line in step.get("run", "").splitlines():
+                if "cargo test" not in line:
+                    continue
+                args = shlex.split(line)
+                if "--manifest-path" in args:
+                    package = manifests[root / args[args.index("--manifest-path") + 1]]
+                else:
+                    package = args[args.index("-p") + 1]
+                names = [args[i + 1] for i, flag in enumerate(args) if flag == "--test"]
+                if "--lib" in args or "--bin" in args:
+                    unit = "lib" if "--lib" in args else args[args.index("--bin") + 1]
+                    units.setdefault((package, unit), []).append(args)
+                    continue
+                if not names:
+                    names = targets[package]
+                for name in names:
+                    path = targets[package][name].relative_to(root).as_posix()
+                    assert psyche_lanes.classify([path]).postgres, path
+                    selected.setdefault((package, name), []).append(args)
+
+    # The server crash suite needs a private container (crates/seat-pg/tests/live.sh).
+    required = {
+        (pkg["name"], target["name"])
+        for pkg in packages for target in pkg["targets"]
+        if "test" in target["kind"] and (
+            pkg["name"].endswith("-pg") or {"postgres", "postgres-tests"}.intersection(target.get("required-features", []))
+        )
+    }
+    required.discard(("psys-ledger-pg", "server"))
+    assert required <= selected.keys(), sorted(required - selected.keys())
+
+    # An exact filter can silently drop one case even when the target still runs.
+    postgres_test = re.compile(r"#\[ignore.*PostgreSQL.*\]\s+(?:async )?fn (\w+)")
+    for name, path in targets["psys"].items():
+        for case in postgres_test.findall(path.read_text()):
+            assert any(_runs_case(args, case) for args in selected.get(("psys", name), [])), (name, case)
+
+    for package, unit, src in (
+        ("psys", "lib", root / "apps/psyche-core/src"),
+        ("psys-mind-cli", "psyche-mind", root / "crates/mind-cli/src"),
+    ):
+        for path in src.rglob("*.rs"):
+            for case in postgres_test.findall(path.read_text()):
+                modules = path.relative_to(src).with_suffix("").parts
+                # Inline test modules and tests.rs share the same Rust name.
+                if "tests" not in modules:
+                    modules = (*modules, "tests")
+                full_name = "::".join((*modules, case))
+                assert any(_runs_case(args, full_name) for args in units.get((package, unit), [])), full_name
+
+
+def _runs_case(args, case):
+    if "--ignored" not in args and "--include-ignored" not in args:
+        return False
+    # CI names the target last, then supplies filters on either side of `--`.
+    for flag, width in (("--lib", 1), ("--bin", 2), ("--test", 2)):
+        if flag in args:
+            tail = args[args.index(flag) + width:]
+            break
+    else:
+        tail = args[args.index("--") + 1:]
+
+    def matches(pattern):
+        return case == pattern if "--exact" in args else pattern in case
+
+    filters = []
+    tokens = iter(tail)
+    for arg in tokens:
+        if arg == "--skip":
+            if matches(next(tokens)):
+                return False
+        elif not arg.startswith("-"):
+            filters.append(arg)
+    return not filters or any(matches(part) for part in filters)
+
+
+@pytest.mark.parametrize("target", ["--lib", "--bin psyche-mind", "--test git"])
+def test_ignored_case_must_match_the_command_filter(target):
+    assert _runs_case(shlex.split(f"{target} replay -- --ignored"), "tests::replay")
+    assert not _runs_case(shlex.split(f"{target} unrelated -- --ignored"), "tests::replay")
+    assert not _runs_case(shlex.split(f"{target} -- --ignored --skip replay"), "tests::replay")
+    assert not _runs_case(shlex.split(f"{target} replay -- --exact --ignored"), "tests::replay")
+
+
+def test_direct_database_sources_and_fixtures_select_postgres():
+    root = Path(__file__).resolve().parents[2]
+    core = root / "apps/psyche-core"
+    direct = re.compile(r"\b(?:psys_\w+_pg|tokio_postgres|deadpool_postgres)::|#\[ignore.*PostgreSQL")
+    missing = []
+    for folder in (core / "src", core / "tests"):
+        for source in folder.rglob("*.rs"):
+            if direct.search(source.read_text()):
+                path = source.relative_to(root).as_posix()
+                if not psyche_lanes.classify([path]).postgres:
+                    missing.append(path)
+    assert not missing, sorted(missing)

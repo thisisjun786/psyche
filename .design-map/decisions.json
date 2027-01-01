@@ -27,6 +27,17 @@
       ]
     },
     {
+      "id": "batch-design-map-summary",
+      "kind": "changed",
+      "date": "2027-01-02",
+      "title": "설계지도 요약은 작업 묶음 단위로 갱신한다",
+      "was": "관련 변경을 병합할 때마다 요약 봇이 별도 변경을 올려 병렬 작업의 기준점이 자주 바뀌었다.",
+      "now": "매 변경에서 임시 요약을 검증하고, 웨이브 종료나 새 대담 시작 시 총괄이 최신 main에서 한 번 수동 실행한다.",
+      "item_ids": [
+        "pillar/ci-cd-delivery-gate"
+      ]
+    },
+    {
       "id": "mnemosyne-three-axes",
       "kind": "changed",
       "date": "2027-01-01",

@@ -341,6 +341,7 @@ pub async fn install_capture(tx: &Transaction<'_>) -> Result<(), Error> {
 /// # Errors
 /// Fails if a newer version made the tables or PostgreSQL refuses.
 pub async fn install_browser(tx: &Transaction<'_>) -> Result<(), Error> {
+    FILES.install(tx).await?;
     BROWSER.install(tx).await
 }
 
@@ -370,7 +371,10 @@ pub async fn withdraw_browser(
         UPDATE psyche_browser.links l SET withdrawn=true
         FROM psyche_seat.seats s
         WHERE s.id=$1 AND l.journal=s.name AND l.sources @> ARRAY[$2::text] AND NOT l.withdrawn
-        RETURNING l.product,l.person,l.id,l.arrived)
+        RETURNING l.product,l.person,l.id,l.arrived,l.owner),
+        unheld AS (
+            DELETE FROM psyche_files.objects f USING gone g
+            WHERE f.kind='browser' AND f.owner=g.owner AND f.holder=g.arrived::text)
         DELETE FROM psyche_capture.originals o USING gone g
         WHERE (o.product,o.person,o.id,o.arrived)=(g.product,g.person,g.id,g.arrived)";
     tx.execute(sql, &[&seat, &source]).await?;

@@ -95,7 +95,6 @@ pub(crate) struct Capture {
     pub db: Sessions,
     pub key: SessionKey,
     pub journal: String,
-    pub files: Option<Arc<dyn Files>>,
 }
 
 struct Shared {
@@ -354,15 +353,11 @@ impl Shared {
         let now = Wall.now();
         let count = self.count.fetch_add(1, Ordering::Relaxed);
         let id = format!("browser-{}-{}-{count}", now.0, std::process::id());
-        // Register the picture with the journal once. Its quoted result and the
-        // capture then share the bytes and both fall with the same placed inputs.
+        // The capture transaction gives the journal access to this picture.
+        // Keep the bytes pinned until both the original and its holder commit.
         let (files, hold) = match picture {
             Some(picture) => {
-                let library = capture
-                    .files
-                    .as_ref()
-                    .ok_or("the journal cannot keep pictures")?;
-                let stored = library.put(vec![picture]).await;
+                let stored = capture.store.files().put(vec![picture]).await;
                 let (files, hold) = stored.map_err(|_| "the picture could not be stored")?;
                 (files, Some(hold))
             }

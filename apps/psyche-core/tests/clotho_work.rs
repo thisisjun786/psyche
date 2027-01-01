@@ -47,7 +47,8 @@ fn work(engines: &str, cradle: Option<String>, allow: &[&str]) -> Worked {
     let root = std::fs::canonicalize(dir.path()).unwrap();
     std::fs::create_dir(root.join("work")).unwrap();
     if let Some(text) = cradle {
-        std::fs::write(root.join("cradle.json"), text).unwrap();
+        std::fs::create_dir(root.join("home")).unwrap();
+        std::fs::write(root.join("home/cradle.json"), text).unwrap();
     }
     let gateway = Gateway::new(vec![
         response(

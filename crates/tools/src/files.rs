@@ -242,7 +242,7 @@ impl Guard {
                 other => other?,
             };
             let id = (info.dev(), info.ino());
-            if info.is_file() && info.nlink() > 1 {
+            if info.is_file() && info.nlink() > 1 && self.hidden(&path) {
                 linked.insert(id);
             } else if info.is_dir() && visited.insert(id) {
                 for entry in std::fs::read_dir(path)? {
@@ -251,6 +251,17 @@ impl Guard {
             }
         }
         Ok(linked)
+    }
+
+    fn hidden(&self, path: &Path) -> bool {
+        // A child may work inside its own disposable slot under the data folder.
+        self.kept.folders().any(|folder| {
+            path.starts_with(folder)
+                && !self
+                    .kept
+                    .free()
+                    .is_some_and(|own| own.starts_with(folder) && path.starts_with(own))
+        })
     }
 
     fn denied() -> io::Error {
@@ -268,8 +279,7 @@ impl Guard {
         }
         let path =
             psys_tools::open_location(dir)?.join(std::ffi::OsStr::from_bytes(name.to_bytes()));
-        if self.kept.files().any(|p| path == p) || self.kept.folders().any(|p| path.starts_with(p))
-        {
+        if self.kept.files().any(|p| path == p) || self.hidden(&path) {
             return Err(Self::denied());
         }
         Ok(())
@@ -285,7 +295,7 @@ impl Guard {
         let identity = (info.dev(), info.ino());
         let inside = || {
             let place = psys_tools::open_location(file)?;
-            Ok::<_, io::Error>(self.kept.folders().any(|folder| place.starts_with(folder)))
+            Ok::<_, io::Error>(self.hidden(&place))
         };
         if (change && self.files.contains(&identity))
             || self.folders.contains(&identity)

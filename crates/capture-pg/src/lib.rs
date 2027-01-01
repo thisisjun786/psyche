@@ -120,9 +120,20 @@ impl PgCapture {
         browser: Option<(&str, &[SourceRef])>,
     ) -> Result<u64, Error> {
         batch.check()?;
-        self.check_files(batch).await?;
         let mut client = connection(&self.pool).await?;
         let tx = client.transaction().await.map_err(failed)?;
+        // A withdrawal must not remove the last copy between checking a
+        // recorder's file and publishing its new reference.
+        if batch
+            .originals
+            .iter()
+            .any(|original| !original.files.is_empty())
+        {
+            tx.batch_execute("LOCK TABLE psyche_capture.originals IN ROW EXCLUSIVE MODE")
+                .await
+                .map_err(failed)?;
+            self.check_files(batch).await?;
+        }
         let link = if let Some((journal, sources)) = browser {
             schema::install_browser(&tx)
                 .await
@@ -191,9 +202,16 @@ impl PgCapture {
             if tx.execute(&insert, &values).await.map_err(failed)? == 1 {
                 if let Some((journal, ids)) = &link {
                     let pictures: Vec<_> = original.files.iter().map(|file| &file.sha256).collect();
-                    let sql = "INSERT INTO psyche_browser.links(journal,sources,product,person,id,arrived,pictures,owner)
+                    // A distinct holder makes replay of /forget independent of journal
+                    // sweeping. Other conversations may still hold these exact bytes.
+                    let sql = "WITH linked AS (INSERT INTO psyche_browser.links(journal,sources,product,person,id,arrived,pictures,owner)
                         SELECT $1,$2,product,person,id,arrived,$3,$7 FROM psyche_capture.originals
-                        WHERE product=$4 AND person=$5 AND id=$6";
+                        WHERE product=$4 AND person=$5 AND id=$6 RETURNING owner,arrived)
+                        INSERT INTO psyche_files.objects(bucket,sha256,size,kind,owner,holder,mime,name)
+                        SELECT DISTINCT 'files',f->>'sha256',(f->>'size')::bigint,'browser',l.owner,
+                            l.arrived::text,f->>'mime',f->>'name'
+                        FROM linked l, jsonb_array_elements($8::jsonb) f
+                        ON CONFLICT DO NOTHING";
                     tx.execute(
                         sql,
                         &[
@@ -204,6 +222,7 @@ impl PgCapture {
                             &self.person,
                             &original.id,
                             &self.owner,
+                            &files,
                         ],
                     )
                     .await

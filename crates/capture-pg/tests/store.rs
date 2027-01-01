@@ -746,3 +746,54 @@ async fn forgetting_a_browser_look_retries_private_files_and_spares_shared_ones(
     }
     db.drop().await;
 }
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_new_recorder_entry_after_restore_does_not_inherit_a_deleted_page() {
+    let db = Database::new().await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = db.open("jun", dir.path()).await;
+    let mut client = admin(&db.pool).await;
+    client
+        .execute("INSERT INTO psyche_seat.seats(name) VALUES ('one')", &[])
+        .await
+        .unwrap();
+    let original = page("page", 1, "https://example.org", "first");
+    let source = psys_types::SourceRef {
+        id: "line/one/1/0".into(),
+        revision: 1,
+    };
+    store
+        .put_browser(original, "one", std::slice::from_ref(&source))
+        .await
+        .unwrap();
+    assert_eq!(store.delete(&Delete::Ids(vec!["page".into()])).await, Ok(1));
+    let plan = Plan::new(&[]).unwrap();
+    let log = Ledger::create(dir.path()).unwrap();
+    log.enroll(&mut client).await.unwrap();
+    let set = dir.path().join("set");
+    let files = LargeFiles::built_in(dir.path().to_owned());
+    plan.capture(&mut client, &files, &set, &log).await.unwrap();
+    let target = Database::new().await;
+    let mut fresh = admin(&target.pool).await;
+    let restored = dir.path().join("restored");
+    plan.restore(&mut fresh, &set, &restored, &log)
+        .await
+        .unwrap();
+    let back = target.open("jun", &restored).await;
+    let next = page("page", 2, "https://example.org", "second");
+    back.put(&batch(vec![next.clone()])).await.unwrap();
+    let tx = fresh.transaction().await.unwrap();
+    let seat: i64 = tx
+        .query_one("SELECT id FROM psyche_seat.seats WHERE name='one'", &[])
+        .await
+        .unwrap()
+        .get(0);
+    schema::withdraw_browser(&tx, seat, &source.id)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(back.get("page").await.unwrap(), Some(next));
+    target.drop().await;
+    db.drop().await;
+}

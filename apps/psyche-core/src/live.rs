@@ -1286,7 +1286,6 @@ impl Backend for App {
         let pending_answer = items.last().is_some_and(|item| {
             psys_session_journal::publication::Publication::pending(journal.read(), item.run)
         });
-        let journal_files = journal.files();
         drop(journal);
         let resumed = !items.is_empty();
         let (opening, routes, behavior, worker_opening, (kit_workers, kit)) = match fresh {
@@ -1623,7 +1622,6 @@ impl Backend for App {
                     db: db.clone(),
                     key: key.clone(),
                     journal: place.seat,
-                    files: journal_files,
                 }),
         ));
         let hands = psys_kit::browser::wrap(hands, db.clone(), key.clone(), browser.clone());

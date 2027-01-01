@@ -5,7 +5,10 @@ use psys_outlets::{
     commit::*,
     seat::{Disposition, DriverSeat, SessionSeat, SourceSeat},
 };
-use psys_storage::{schema, wal};
+use psys_storage::{
+    pg::{self, Session, WAIT, bits, number},
+    schema, wal,
+};
 use psys_types::{At, Json, Owner, SourceRef};
 use std::sync::{
     Arc,
@@ -15,7 +18,7 @@ use tokio::{
     sync::Mutex,
     time::{Duration, timeout},
 };
-use tokio_postgres::{Client, Config, NoTls, Transaction};
+use tokio_postgres::{Client, Config, Transaction};
 
 pub mod backend;
 mod claim;
@@ -45,10 +48,16 @@ pub struct PostgresSeat {
     checkpoint: Arc<Checkpoint>,
 }
 
-// Keep diagnostics useful without exposing configuration, keys or record bodies.
 fn db(error: tokio_postgres::Error) -> Unsure {
-    let code = error.code().map_or("connection or protocol", |c| c.code());
-    Unsure(format!("PostgreSQL engine storage unavailable ({code})"))
+    Unsure(pg::Unavailable::from(error).0)
+}
+
+async fn connect(config: &Config) -> Result<Session> {
+    pg::connect(config).await.map_err(|error| Unsure(error.0))
+}
+
+async fn begin(client: &mut Client) -> Result<Transaction<'_>> {
+    pg::begin(client).await.map_err(|error| Unsure(error.0))
 }
 
 fn owner(who: &Owner) -> [&str; 3] {
@@ -62,21 +71,12 @@ fn invalid(step: &Step) -> bool {
         || step.basis.iter().any(|s| s.id.contains('\0'))
 }
 
-fn bits(n: u64) -> i64 {
-    i64::from_be_bytes(n.to_be_bytes())
-}
-
-fn number(n: i64) -> u64 {
-    u64::from_be_bytes(n.to_be_bytes())
-}
-
 fn refs(list: &[SourceRef]) -> (Vec<&str>, Vec<i64>) {
     list.iter()
         .map(|s| (s.id.as_str(), bits(s.revision)))
         .unzip()
 }
 
-const WAIT: Duration = Duration::from_secs(8);
 /// How long a withdrawal waits for its checkpoint. Slower ones go on alone.
 const CHECKPOINT_WAIT: Duration = Duration::from_millis(500);
 
@@ -85,56 +85,6 @@ const CHECKPOINT_WAIT: Duration = Duration::from_millis(500);
 struct Checkpoint {
     due: AtomicBool,
     running: Mutex<()>,
-}
-
-struct Session {
-    client: Client,
-    driver: tokio::task::JoinHandle<std::result::Result<(), tokio_postgres::Error>>,
-    discard: bool,
-}
-
-impl std::ops::Deref for Session {
-    type Target = Client;
-    fn deref(&self) -> &Client {
-        &self.client
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.driver.abort();
-    }
-}
-
-async fn connect(config: &Config) -> Result<Session> {
-    timeout(WAIT, async {
-        let (client, connection) = config.connect(NoTls).await.map_err(db)?;
-        let session = Session {
-            client,
-            driver: tokio::spawn(connection),
-            discard: false,
-        };
-        session
-            .batch_execute("SET lock_timeout='3s'; SET idle_in_transaction_session_timeout='30s'")
-            .await
-            .map_err(db)?;
-        Ok(session)
-    })
-    .await
-    .map_err(|_| Unsure("engine storage connection timed out".into()))?
-}
-
-async fn begin(client: &mut Client) -> Result<Transaction<'_>> {
-    let tx = client
-        .build_transaction()
-        .isolation_level(tokio_postgres::IsolationLevel::ReadCommitted)
-        .start()
-        .await
-        .map_err(db)?;
-    tx.batch_execute("SET LOCAL synchronous_commit=on")
-        .await
-        .map_err(db)?;
-    Ok(tx)
 }
 
 async fn migrate(tx: &Transaction<'_>) -> Result<()> {

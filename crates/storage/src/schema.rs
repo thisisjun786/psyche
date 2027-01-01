@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Psyche's own PostgreSQL schema. Every table starts here, and the crates that
 //! use the tables run these migrations. Products add theirs with [`crate::products`].
-use std::fmt;
+use crate::pg::{holds, upgrade};
 use tokio_postgres::Transaction;
 
 /// Records, sources, memories and the product registry, in order. Append only.
@@ -100,36 +100,6 @@ pub async fn install(tx: &Transaction<'_>) -> Result<(), Error> {
             .await?;
     }
     Ok(())
-}
-
-/// Run the steps that `schema` lacks. False if its history is newer than `steps`
-/// or has a gap.
-async fn upgrade(tx: &Transaction<'_>, schema: &str, steps: &[&str]) -> Result<bool, Error> {
-    let mut done: Vec<i32> = Vec::new();
-    if holds(
-        tx,
-        format!("to_regclass('{schema}.migrations') IS NOT NULL"),
-    )
-    .await?
-    {
-        let sql = format!("SELECT version FROM {schema}.migrations ORDER BY version");
-        done.extend(
-            tx.query(&*sql, &[])
-                .await?
-                .iter()
-                .map(|row| row.get::<_, i32>(0)),
-        );
-    }
-    let known: Vec<i32> = (1..).take(steps.len()).collect();
-    if !known.starts_with(&done) {
-        return Ok(false);
-    }
-    for (version, sql) in known.iter().zip(steps).skip(done.len()) {
-        tx.batch_execute(sql).await?;
-        let sql = format!("INSERT INTO {schema}.migrations VALUES ($1)");
-        tx.execute(&*sql, &[version]).await?;
-    }
-    Ok(true)
 }
 
 /// Bring the hub's ledger up to this version. Concurrent callers wait for each
@@ -363,10 +333,6 @@ pub struct Recall {
     /// This call added lineage. The engine has to work out the order of the
     /// existing replacements again in the same transaction.
     pub reorder: bool,
-}
-
-async fn holds(tx: &Transaction<'_>, test: impl fmt::Display) -> Result<bool, Error> {
-    Ok(tx.query_one(&*format!("SELECT {test}"), &[]).await?.get(0))
 }
 
 /// The embedding width of an installed recall view, also before its rename. It

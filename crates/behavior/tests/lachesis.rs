@@ -649,6 +649,41 @@ fn a_spoken_promise_is_booked_once_and_kept_whatever_the_mood_for_contact() {
 }
 
 #[test]
+fn calling_off_a_promise_takes_the_one_of_this_conversation() {
+    block(async {
+        for words in ["Cancel that", "Cancel the reminder"] {
+            let desk = Desk::new();
+            let script = Script::away();
+            let one = Agent::open(&desk, "one", &script, settings("ada", None)).await;
+            let two = Agent::open(&desk, "two", &script, settings("ada", None)).await;
+            let answer = "I'll remind you in 20 minutes.";
+            for (agent, source, said) in [
+                (&one, "one/answer", NOON),
+                (&two, "two/answer", NOON + 5 * MINUTE),
+            ] {
+                let room = agent.engine.room.as_ref().unwrap();
+                let from = [line(source)];
+                let booked = room.keep_word((answer, At(said)), "", &from).await;
+                assert_eq!(booked.unwrap(), 1);
+                *agent.talk.answered.lock().unwrap() = Some(answer.into());
+            }
+            let room = one.engine.room.as_ref().unwrap();
+            room.heard(words).await.unwrap();
+            if words == "Cancel that" {
+                // Its own is gone, so there is nothing left to mean.
+                room.heard(words).await.unwrap();
+            }
+            let seen = shown(&desk, &two, NOON + HOUR).await;
+            let due = NOON + 25 * MINUTE;
+            assert!(
+                matches!(&*seen, [Notice::Report { due_ms, .. }] if *due_ms == due),
+                "{words}: {seen:?}"
+            );
+        }
+    });
+}
+
+#[test]
 fn a_direct_schedule_and_a_forgotten_promise_each_keep_their_own_rule() {
     block(async {
         let desk = Desk::new();

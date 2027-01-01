@@ -59,6 +59,7 @@ fn apology() -> (String, Ms, Body) {
             agreed: vec![],
             sides: vec![side("kite", "reed"), side("reed", "kite")],
             proposed: vec![],
+            joined: vec![],
         }),
     )
 }

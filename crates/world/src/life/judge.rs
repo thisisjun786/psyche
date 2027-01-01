@@ -30,7 +30,7 @@ fn home(life: &mut Life, person: &Character, from: Ms) {
 }
 
 fn together(life: &mut Life, encounter: &Encounter, at: Ms, until: Ms) {
-    for agent in &encounter.agents {
+    for agent in encounter.people() {
         let stay = life.stays.entry(agent.clone()).or_insert_with(|| Stay {
             place: encounter.place.clone(),
             what: None,
@@ -95,8 +95,10 @@ pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>) {
         }
         Body::Open(open) => {
             if open.held {
-                let [a, b] = &open.encounter.agents;
-                life.chatted.insert(format!("{a}+{b}"), open.at);
+                let people: Vec<_> = open.encounter.people().cloned().collect();
+                for (a, b) in pairs(&people) {
+                    life.chatted.insert(format!("{a}+{b}"), open.at);
+                }
                 together(life, &open.encounter, open.at, open.at);
             }
         }
@@ -107,11 +109,11 @@ pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>) {
             {
                 let Open { at, encounter, .. } = running.open.clone();
                 // Whoever hears the other speak knows them from then on.
-                let [a, b] = &encounter.agents;
                 for t in &running.turns {
                     if t.words.as_ref().is_some_and(|w| !w.say.trim().is_empty()) {
-                        let other = if t.agent == *a { b } else { a };
-                        life.met.insert((other.clone(), t.agent.clone()));
+                        for other in encounter.others(&t.agent) {
+                            life.met.insert((other.clone(), t.agent.clone()));
+                        }
                     }
                 }
                 together(life, &encounter, at, close.until);
@@ -219,7 +221,7 @@ pub(super) fn departed(setting: &Setting, life: &Life, agent: &str, at: Ms) -> O
     let day = life.days.get(agent).filter(|d| d.awake)?;
     let stay = life.stays.get(agent)?;
     let mut talks = life.meeting.iter().map(|m| &m.open);
-    if talks.any(|o| o.held && o.encounter.agents.iter().any(|a| a == agent)) {
+    if talks.any(|o| o.held && o.encounter.people().any(|a| a == agent)) {
         return None;
     }
     let next = upcoming(day, at)?;
@@ -299,7 +301,7 @@ pub(super) fn tick(setting: &Setting, life: &Life, at: Ms) -> Tick {
             .meeting
             .as_ref()
             .map(|m| &m.open)
-            .filter(|o| o.held && o.encounter.agents.contains(agent));
+            .filter(|o| o.held && o.encounter.people().any(|a| a == agent));
         let (mut place, available) = life
             .stays
             .get(agent)
@@ -456,18 +458,51 @@ fn encounters(
         }
     }
     candidates.sort_unstable();
+    // Whoever came to see someone takes part in one talk with them and with whoever else came to
+    // see one of them. Just being there does not do, so nobody is overheard by chance.
+    let came = |(_, a, b, _, why): &(_, _, _, _, Meaning)| {
+        *why != Meaning::Everyday && sought.contains_key(&(*a, *b))
+    };
+    let mut links = BTreeMap::<_, BTreeSet<_>>::new();
+    for &(_, a, b, _, _) in candidates.iter().filter(|one| came(one)) {
+        links.entry(a).or_default().insert(b);
+        links.entry(b).or_default().insert(a);
+    }
+    // Three or more who are linked. No chance pair takes one of them out of their talk.
+    let several = |id: &AgentId| links.get(id).is_some_and(|others| others.len() > 1);
+    let grouped = |id: &AgentId| {
+        let others = links.get(id).into_iter().flatten();
+        several(id) || others.into_iter().any(|other| several(other))
+    };
     let mut taken = BTreeSet::new();
     let mut encounters = Vec::new();
-    for (_, a, b, place, why) in candidates {
-        if !taken.contains(a) && !taken.contains(b) {
-            taken.extend([a, b]);
-            encounters.push(Encounter {
-                place: place.clone(),
-                agents: [a.clone(), b.clone()],
-                why,
-                sought_by: sought.get(&(a, b)).copied().cloned(),
-            });
+    for one in &candidates {
+        let &(_, a, b, place, why) = one;
+        let apart = !came(one) && (grouped(a) || grouped(b));
+        if apart || taken.contains(a) || taken.contains(b) {
+            continue;
         }
+        taken.extend([a, b]);
+        let mut people = vec![a, b];
+        if came(one) {
+            let mut next = 0;
+            while let Some(id) = people.get(next) {
+                let others = links.get(*id).into_iter().flatten().copied();
+                people.extend(
+                    others
+                        .filter(|other| taken.insert(*other))
+                        .collect::<Vec<_>>(),
+                );
+                next += 1;
+            }
+        }
+        encounters.push(Encounter {
+            place: place.clone(),
+            agents: [a.clone(), b.clone()],
+            why,
+            sought_by: sought.get(&(a, b)).copied().cloned(),
+            joined: people.into_iter().skip(2).cloned().collect(),
+        });
     }
     encounters
 }

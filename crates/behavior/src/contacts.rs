@@ -205,6 +205,9 @@ struct SavedText {
     text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     activity: Option<String>,
+    /// The open matters that the line was written from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    grounds: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -463,6 +466,8 @@ struct Waiting {
     text: String,
     /// What the host saw the person doing when it asked.
     activity: Option<String>,
+    /// The open matters that it rests on.
+    grounds: Vec<String>,
     agent: String,
     since: At,
 }
@@ -664,7 +669,8 @@ impl Room {
         self.policy.offset(self.log.host.as_ref(), at)
     }
 
-    pub(crate) fn clock(&self, at: At) -> String {
+    /// The person's local day and time, in words.
+    pub fn clock(&self, at: At) -> String {
         self.policy.clock(self.log.host.as_ref(), at)
     }
 
@@ -728,6 +734,7 @@ impl Room {
                         agent,
                         text,
                         activity,
+                        grounds,
                     } = read(text)?;
                     match room.book.queue(&self.member(&agent)?) {
                         Some(ticket) => {
@@ -736,6 +743,7 @@ impl Room {
                                 ticket,
                                 text,
                                 activity,
+                                grounds,
                                 agent,
                                 since,
                             };
@@ -819,6 +827,20 @@ impl Room {
     pub async fn promised(&self) -> Result<Vec<Promised>, &'static str> {
         let room = self.load().await?;
         Ok(room.ledger.view(&self.log, room.preference))
+    }
+
+    /// The same, each with the record that it stands on.
+    ///
+    /// # Errors
+    /// The engine's storage could not be read.
+    pub async fn obligations(&self) -> Result<Vec<(Promised, SourceRef)>, &'static str> {
+        let room = self.load().await?;
+        let open = room.ledger.view(&self.log, room.preference).into_iter();
+        let with = |p: Promised| {
+            let accepted = record(room.ledger.accepted[&p.promise]);
+            (p, accepted)
+        };
+        Ok(open.map(with).collect())
     }
 
     /// Record what became of a report. See [`Promises::reported`].
@@ -1393,6 +1415,7 @@ impl Room {
             agent: self.agent.agent().into(),
             text: self.checked(text)?,
             activity: activity.map(|a| self.checked(a)).transpose()?,
+            grounds: vec![],
         };
         let queued = self
             .commit(|room| {
@@ -1609,7 +1632,8 @@ impl Room {
         let mut refusal = expired.then(|| "expired".to_owned());
         // The person may have excluded something since it was queued.
         let kept = |text: &String| self.checked(text).is_ok();
-        if !kept(&waiting.text) || !waiting.activity.as_ref().is_none_or(kept) {
+        let behind = waiting.activity.iter().chain(&waiting.grounds);
+        if !kept(&waiting.text) || !behind.into_iter().all(kept) {
             refusal = Some("excluded".into());
         }
         if refusal.is_none() {
@@ -1632,8 +1656,12 @@ impl Room {
                     let minutes = now.0.saturating_sub(waiting.since.0) / 60_000;
                     format!("What the person was doing {minutes} minutes ago: {activity:?}\n")
                 });
+                let grounds = match waiting.grounds.as_slice() {
+                    [] => String::new(),
+                    grounds => format!("What is open and led to it:\n- {}\n", grounds.join("\n- ")),
+                };
                 let wish = format!(
-                    "{}Check in with: {:?}",
+                    "{}{grounds}Check in with: {:?}",
                     seen.unwrap_or_default(),
                     waiting.text
                 );

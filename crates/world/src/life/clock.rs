@@ -216,7 +216,7 @@ pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>, terms
             if let Some(m) = &life.meeting
                 && m.open.meeting == c.meeting
             {
-                let agents = &m.open.encounter.agents.clone();
+                let agents: &Vec<_> = &m.open.encounter.people().cloned().collect();
                 for (n, offer) in &terms.standing {
                     if offer.plan.is_some() && (offer.over || offer.next.is_some()) {
                         for agent in agents {

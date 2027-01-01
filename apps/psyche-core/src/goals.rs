@@ -279,6 +279,16 @@ impl Goals {
         Ok(Some(self.told(desk)))
     }
 
+    /// Each open goal in one line with the step that it waits at, for a greeting.
+    pub async fn unfinished(&self) -> Result<Vec<String>, String> {
+        let Some(desk) = &self.desk else {
+            return Ok(vec![]);
+        };
+        let (open, _) = self.read(desk).await?;
+        let line = |(name, book): (&String, &Book)| waits(name, book.ledger());
+        Ok(open.iter().map(line).collect())
+    }
+
     /// The open goals as they were read last, in words for the model.
     fn told(&self, desk: &Desk) -> String {
         let open = self.cached();
@@ -1032,6 +1042,30 @@ fn words(state: &State) -> String {
 fn listed(faults: &[Fault]) -> String {
     let faults: Vec<_> = faults.iter().map(ToString::to_string).collect();
     faults.join("; ")
+}
+
+/// What a goal is for and what keeps it open.
+fn waits(name: &str, ledger: &Ledger) -> String {
+    let states = ledger.states();
+    let done = |state: &State| matches!(state, State::Done | State::Skipped(_));
+    let closed = states.iter().filter(|(_, state)| done(state)).count();
+    let waits = match ledger.standing().can_be_accepted() {
+        true => "all evidence is there, and it waits for the person to accept it".into(),
+        false => {
+            let first = |wanted: State| states.iter().find(|(_, state)| *state == wanted);
+            let next = first(State::Running).or_else(|| first(State::Ready));
+            let next = next.or_else(|| states.iter().find(|(_, state)| !done(state)));
+            next.map_or_else(
+                || "no step is left".into(),
+                |(step, state)| format!("step {step}: {}", words(state)),
+            )
+        }
+    };
+    let goal = &ledger.plan().envelope.goal;
+    format!(
+        "{name}: {goal} ({closed} of {} steps closed, {waits})",
+        states.len()
+    )
 }
 
 /// The state of a goal. What state a card is in comes from the map alone.

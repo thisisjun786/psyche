@@ -106,7 +106,10 @@ what you can do in `psyche chat`. Everyone else gets no reaction, but members of
 group can read the answers there. Telegram stores the messages of a bot on its
 servers, and they are not end-to-end encrypted.
 
-Every private chat, group and forum topic has its own session. In a group outside a
+Every private chat, group and forum topic has its own session. In a group the agent
+reads each message with the sender's name and user ID, so several allowed users never
+read as one person. Memory keeps what each of them said under that name. It takes the
+words in a group as yours only if you are the only allowed user. In a group outside a
 topic, mention the bot, reply to it or write `/command@your_bot`. The sessions are
 ordinary ones: `psyche resume ID` continues them on the computer. `/resume ID` does
 the reverse and keeps the session's own folder. Only one program can hold a session.
@@ -561,7 +564,10 @@ behavior parts, check-ins and spaces it runs. Psyche Core then starts exactly th
   the agent's own tastes. `personality` and the initial `preferences` of an agent stand in
   its opening instructions as a starting point.
 - **Check-ins.** At its time, each declared check-in becomes one line in the agent's own voice,
-  which waits like any other check-in until Lachesis judges whether to say it. Times that
+  which waits like any other check-in until Lachesis judges whether to say it. It is written only
+  when something is open: a goal, a promise that is still to be kept, a question that a real
+  room is talking about or ended in dispute, or news that was not told yet. With nothing open the
+  agent stays silent and no model is asked. Fiction gives no reason. Times that
   passed while Psyche was closed owe one line, not several. Without `PSYCHE_CONTACTS`
   only the declared check-ins and the agent's own promises are on. With it, your policy applies, quiet hours included.
   A one-shot `run` has none.
@@ -591,6 +597,15 @@ psyche space forget harbor server-move-1a2b3c4d
 
 The first command prints what the space recorded, one JSON line each. The second withdraws one
 question with everything made from it. A room's result is a proposal and changes nothing.
+
+What a real room comes to is news for the person. It waits in the same queue as
+[news from watched documents](#a-space-that-watches-your-documents), and the agent says it in the
+open conversation when Lachesis finds that it fits, or in the next one. The line names the command
+that prints all of it. A fictional room tells nothing.
+
+With `protocol: turns` and three or more agents, they talk one at a time. An agent who is called
+by name answers next. Otherwise the [judge](#model-settings) says who has something to add, and whoever
+waited longer than a full round goes first. Each sees only their own evidence and what was said aloud.
 
 ### A space that watches your documents
 

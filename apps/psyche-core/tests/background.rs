@@ -703,6 +703,7 @@ mod compacted {
                 delivery: Delivery::Immediate,
                 text: text.into(),
                 files: vec![],
+                speaker: None,
             })
         };
         let items = journal
@@ -843,6 +844,7 @@ mod compacted {
                     delivery: Delivery::Immediate,
                     text: format!("Shelf {n} holds {n} jars."),
                     files: vec![],
+                    speaker: None,
                 }),
                 Entry::Placed(MessageId(n)),
                 Entry::Ended {

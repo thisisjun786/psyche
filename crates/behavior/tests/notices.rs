@@ -456,3 +456,39 @@ fn a_promised_report_comes_on_time_whatever_becomes_of_the_news() {
         assert_eq!(world.notices.waiting().await.unwrap().len(), 1);
     });
 }
+
+#[test]
+fn a_greeting_may_mention_what_waits_but_nothing_held_back_or_asked_for_at_a_time() {
+    block(async {
+        for (answer, mentioned) in [(KEEP, 1), (HOLD, 0)] {
+            let world = World::new(script(move |_| answer, |_| "none")).await;
+            world.news("prices", "The fee rises.").await;
+            assert_eq!(world.until(5).await, []);
+            let open = world.notices.mentionable().await.unwrap();
+            assert_eq!(open.len(), mentioned, "{answer}");
+            for (_, sources) in open {
+                assert!(sources.contains(&line("external/prices")));
+            }
+        }
+        let world = World::new(Script::away()).await;
+        world.say("m1", "30분마다 정리해서 알려줘").await;
+        world.news("prices", "The fee rises.").await;
+        assert!(world.notices.mentionable().await.unwrap().is_empty());
+        assert_eq!(world.notices.waiting().await.unwrap().len(), 1);
+    });
+}
+
+#[test]
+fn a_long_piece_of_news_is_told_to_its_end() {
+    block(async {
+        let world = World::new(script(|_| TELL, |_| "none")).await;
+        let text = format!(
+            "{} Only once the contract has ended.",
+            "We leave. ".repeat(200)
+        );
+        world.news("prices", &text).await;
+        assert_eq!(world.notices.waiting().await.unwrap()[0].text, text);
+        let told = world.until(5).await;
+        assert!(told[0].1.contains("Only once the contract has ended."));
+    });
+}

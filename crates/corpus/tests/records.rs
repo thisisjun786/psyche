@@ -74,6 +74,7 @@ fn conversation() -> Vec<Item> {
             delivery: Delivery::Immediate,
             text: "a secret plan".into(),
             files: Vec::new(),
+            speaker: None,
         }),
         Entry::Used(Box::new(receipt(Some("codex")))),
         Entry::Answer {

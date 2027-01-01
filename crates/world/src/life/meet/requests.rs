@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+mod group;
+
 use super::{due, ending, schema, spoken};
 use crate::{
     draw::memory,
@@ -23,7 +25,7 @@ const TERMS: &str = "Then fill terms from these turns. The input's terms are wha
 const BEFORE: &str = "told, when given, holds your own notes of what you told them in earlier talks and of what was offered, refused, agreed or promised between you. A plan with by was put forward by that one: while its state is proposed nobody has said yes to it, and once it is open it stands. Stand by all of it. An amount, limit or promise that was yours is still yours, and theirs is theirs, whoever brings it up now. If they remember it otherwise, say how it was. Either of you may still change it, as something new. Never recite the notes.";
 
 fn scene(setting: &Setting, life: &Life, at: Ms, e: &Encounter) -> Value {
-    let people = e.agents.each_ref().map(|id| {
+    let people = e.people().map(|id| {
         let doing = life
             .stays
             .get(id)
@@ -31,15 +33,20 @@ fn scene(setting: &Setting, life: &Life, at: Ms, e: &Encounter) -> Value {
             .and_then(|s| s.what.as_deref());
         json!({"id":id,"name":setting.person(id).map(|p|&p.name),"doing":doing})
     });
+    let people: Vec<_> = people.collect();
     json!({"at":at,"place":e.place,"people":people})
 }
 
-/// Takes out each name the other of the two has no way to know. Both keep what is written from this.
+/// Takes out each name that someone else there has no way to know. All keep what is written from
+/// this.
 fn unnamed(setting: &Setting, life: &Life, e: &Encounter, turns: &[Turn], scene: &mut Value) {
-    for (i, id) in e.agents.iter().enumerate() {
+    for (i, id) in e.people().enumerate() {
         let spoke =
             |t: &Turn| t.agent == *id && t.words.as_ref().is_some_and(|w| !w.say.trim().is_empty());
-        if !turns.iter().any(spoke) && !known::knows_name(setting, life, &e.agents[1 - i], id) {
+        let known = e
+            .others(id)
+            .all(|other| known::knows_name(setting, life, other, id));
+        if !turns.iter().any(spoke) && !known {
             scene["people"][i]["name"] = Value::Null;
         }
     }
@@ -142,6 +149,9 @@ pub(super) fn runs(
     let ready = || WorkerError("meeting step needs no model".into());
     let r = life.meeting.as_ref().ok_or_else(ready)?;
     let e = &r.open.encounter;
+    if e.group() {
+        return group::runs(setting, life, step, r, minds);
+    }
     let mut common = scene(setting, life, r.open.at, e);
     let turns = r.turns.iter();
     common["turns"] = turns

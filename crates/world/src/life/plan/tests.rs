@@ -183,6 +183,7 @@ fn agreement() -> Step {
                 basis: None,
             }],
             proposed: vec![],
+            joined: vec![],
         }),
     )
 }

@@ -110,6 +110,7 @@ fn asked(id: u64, text: &str) -> [Entry; 2] {
         text: text.into(),
         delivery: psys_types::Delivery::Immediate,
         files: vec![],
+        speaker: None,
     };
     [Entry::Words(words), Entry::Placed(id)]
 }

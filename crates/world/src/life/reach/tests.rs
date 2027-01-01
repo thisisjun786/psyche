@@ -80,6 +80,7 @@ fn chat(day: u64, other: &str, what: Option<&str>) -> Step {
         agents: [other.into(), "reed".into()],
         why: Meaning::Everyday,
         sought_by: None,
+        joined: vec![],
     };
     let meeting = meeting_id(time, &encounter);
     (
@@ -718,6 +719,7 @@ fn agreed_plan(hour: u64, what: &str, plan: Option<&str>, next: Option<Next>) ->
         }],
         sides: sides.to_vec(),
         proposed: vec![],
+        joined: vec![],
     });
     (format!("meet/{time}/kite+reed/close"), time, close)
 }

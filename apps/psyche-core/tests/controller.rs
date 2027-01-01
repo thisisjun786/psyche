@@ -25,6 +25,7 @@ fn prompt(id: u64) -> Request {
         id,
         text: "Read the guide.".into(),
         files: Vec::new(),
+        speaker: None,
     }
 }
 
@@ -35,6 +36,7 @@ fn words(id: u64, run: &str, when: When) -> Request {
         when,
         text: "Focus on setup.".into(),
         files: Vec::new(),
+        speaker: None,
     }
 }
 

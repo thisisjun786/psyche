@@ -15,6 +15,8 @@ const POINTS: &str = "In points give each reason for your answer: the claim, the
 pub(super) const OPINION: &str = "Answer the question alone. Others are asked too, with other evidence. You will not see their answers, and they will not see yours before giving their own. Do not guess what they may say.";
 pub(super) const COMPARE: &str = "Compare the contributions against the evidence and give one answer. Check every point in the evidence itself. Weigh evidence and never count heads: one supported point outweighs any number of unsupported ones, and agreement proves nothing. grounded says whether the quote was found in the evidence. Look for conditions that everyone missed. Where contributions contradict each other and the evidence does not settle it, list it in disputes instead of choosing.";
 pub(super) const TURN: &str = "Take the next turn. Answer what was just said, and bring in what only you know if it matters. Name the ids of the evidence you rely on. You may disagree or change your mind when the evidence says so, never to be agreeable. Set done to true when you have nothing to add.";
+/// The same where several others listen.
+pub(super) const GROUP_TURN: &str = "Take the next turn in a talk of several people, who are listed in people. Speak only as yourself and never write a line for anyone else. Answer what was just said, and bring in what only you know if it matters. To hear from one person, call them by name. Name the ids of the evidence you rely on. You may disagree or change your mind when the evidence says so, never to be agreeable. Set done to true when you have nothing to add to what was said.";
 pub(super) const DRAFT: &str = "Write your own draft of what the question asks for. Others write theirs, and nobody sees another draft before finishing their own.";
 pub(super) const CRITIQUE: &str = "These drafts are by others. For each, by its author, say what works, what does not and why, concretely enough to act on. Never rewrite a draft, rank them or choose one.";
 pub(super) const REVISE: &str = "Revise your own draft. notes is what others said about it. Take what makes it better, leave the rest and keep it yours. In changed say briefly what you changed.";
@@ -134,7 +136,7 @@ pub(super) fn run(
         instructions.push_str(&format!("\n\nYou are {agent}."));
         let own = request
             .voice
-            .map(|voice| persona(reality, voice, request.task == TURN));
+            .map(|voice| persona(reality, voice, [TURN, GROUP_TURN].contains(&request.task)));
         if let Some(own) = own.filter(|own| !own.is_empty()) {
             instructions.push_str(&format!("\n{own}"));
         }

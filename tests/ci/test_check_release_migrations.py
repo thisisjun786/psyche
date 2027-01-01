@@ -274,3 +274,24 @@ def test_moving_released_migrations_from_legacy_dir_preserves_immutability_check
     assert renamed.returncode == 1, renamed.stdout + renamed.stderr
     assert f"::error file={legacy_dir}/0001_init.sql::" in renamed.stdout
     assert "deleted or renamed" in renamed.stdout
+
+
+@pytest.mark.parametrize("baseline", ["--base", "--tag"])
+def test_applied_files_are_immutable_within_each_schema(repo: Path, baseline: str):
+    root = "crates/storage/migrations"
+    first, second = (f"{root}/{schema}/001.sql" for schema in ("seat", "recall"))
+    named = f"{root}/seat/002_next.sql"
+    _commit(repo, {first: "SELECT 1;", second: "SELECT 1;", named: "SELECT 2;"})
+    _git(repo, "tag", "v1")
+    _commit(repo, {
+        first: None, named: "SELECT 3;", f"{root}/new/001.sql": "SELECT 1;",
+        f"{DIR}/0001_init.sql": "SELECT 4;", f"{root}/recall/002.sql": "DROP TABLE items;",
+        f"{root}/recall/002_other.sql": "SELECT 5;",
+    })
+    proc = _run(repo, baseline, "HEAD^1" if baseline == "--base" else "v1")
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert f"::error file={first}::" in proc.stdout and "deleted or renamed" in proc.stdout
+    assert f"::error file={named}::" in proc.stdout and "modified" in proc.stdout
+    assert f"::error file={DIR}/0001_init.sql::" in proc.stdout
+    assert second not in proc.stdout
+    assert "DROP TABLE" in proc.stdout and "share the number 002" in proc.stdout

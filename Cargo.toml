@@ -33,6 +33,9 @@ members = [
     "crates/surface-desktop",
     "crates/git-sync",
     "crates/harness",
+    "crates/channel",
+    "crates/channel-telegram",
+    "crates/channel-mail",
     "crates/backend",
     "crates/second-core",
     "crates/psyche-system",
@@ -61,6 +64,9 @@ psys-model = { path = "crates/model", version = "=0.0.1-alpha.1" }
 psys-model-relay = { path = "crates/model-relay", version = "=0.0.1-alpha.1" }
 psys-tools = { path = "crates/tools", version = "=0.0.1-alpha.1" }
 psys-runtime = { path = "crates/runtime", version = "=0.0.1-alpha.1" }
+psys-channel = { path = "crates/channel", version = "=0.0.1-alpha.1" }
+psys-channel-telegram = { path = "crates/channel-telegram", version = "=0.0.1-alpha.1" }
+psys-channel-mail = { path = "crates/channel-mail", version = "=0.0.1-alpha.1" }
 psys-backend = { path = "crates/backend", version = "=0.0.1-alpha.1" }
 psys-kit = { path = "crates/kit", version = "=0.0.1-alpha.1" }
 psys-fleet = { path = "crates/fleet", version = "=0.0.1-alpha.1", default-features = false }

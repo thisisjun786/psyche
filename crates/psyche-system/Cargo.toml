@@ -26,6 +26,9 @@ surface-desktop = ["dep:psys-surface-desktop"]
 psys-backend.workspace = true
 psys-behavior.workspace = true
 psys-capture.workspace = true
+psys-channel.workspace = true
+psys-channel-mail.workspace = true
+psys-channel-telegram.workspace = true
 psys-cognition.workspace = true
 psys-contract.workspace = true
 psys-fleet = { workspace = true, features = ["full"] }

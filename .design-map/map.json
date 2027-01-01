@@ -187,6 +187,9 @@
       "alias": "Tethys (Gaia · Messages)",
       "role": "직접 대화하는 채널과 읽기 전용 수집을 나눠 메시지를 들이고 내보내며 전달을 증명한다",
       "live_paths": [
+        "crates/channel/",
+        "crates/channel-telegram/",
+        "crates/channel-mail/",
         "crates/backend/src/channel.rs",
         "crates/backend/src/delivery.rs"
       ],
@@ -1600,9 +1603,10 @@
         "한쪽에서만 실행하거나 T3 Code 전용 분기를 엔진이나 코어 슬롯에 추가하는 구현",
         "프시케 코어가 이카루스 실행 경로를 우회하거나 상대가 보낸 성공 문구만으로 완료를 확정하는 구현"
       ],
-      "current_gap": "ACP는 실제 T3 Code에서 확인했다. MCP는 T3가 동의 양식을 취소해 파일 작업이 거절된다. 실제 T3 워커의 패치 회신과 하위 프로세스 종료는 Linux에서 확인해야 한다.",
+      "current_gap": "ACP와 MCP 모두 실제 T3 Code에서 동의·거절·한 세션 중단을 확인했다. 워커의 패치 회신과 중단은 Linux 격리 안에서 시험용 실행 파일로 확인했다. T3 Code 자체를 워커로 쓰는 어댑터는 아직 없다.",
       "evidence": [
-        "t3-code-round-trip"
+        "t3-code-round-trip",
+        "t3-mcp-consent-linux"
       ],
       "decision_lines": [
         {
@@ -5957,9 +5961,10 @@
         "한도나 장애 때 사용자에게 묻지 않고 대화 모델을 다른 모델로 바꾸거나 로컬 재정렬기를 없애는 구현",
         "원문 없이 발췌만 남기거나 사용자의 취소까지 장애로 보고 다시 호출하는 구현"
       ],
-      "current_gap": "실제 API 왕복은 확인했다. Spotlight 짝비교는 1쌍만 끝났다. 켜면 모델이 숨긴 곳을 `look_back`으로 거듭 읽어 절감이 사라질 수 있다. 안내 문구를 고치고 다시 재야 한다.",
+      "current_gap": "실제 API 왕복은 확인했다. `look_back`을 거듭 읽는 문제는 안내 문구와 횟수 제한으로 고치고 모의 시험으로 확인했다. 실제 모델로 켜고 끈 짝비교는 다시 재야 한다.",
       "evidence": [
-        "omp-pass-live-smoke"
+        "omp-pass-live-smoke",
+        "spotlight-look-back-guard"
       ],
       "decision_lines": [
         {
@@ -6251,7 +6256,7 @@
         "0010",
         "0013"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "에이전트와는 텔레그램으로 이야기하고, 회사 메일함은 읽기만 한다. 읽는 쪽에서는 답장이 나갈 길이 없다.",
       "must_keep": [
@@ -6267,7 +6272,7 @@
         "플러그인에 프시케의 환경 변수를 통째로 넘기거나 `stderr`를 기록에 남기는 구현",
         "실사용 전에 플러그인 장터·자동 설치·버전 관리부터 만드는 구현"
       ],
-      "current_gap": "`crates/backend`에 메신저 계약과 전달 장부가 있고 텔레그램이 붙어 있다. 읽기 전용 수집과 공통 플러그인 실행기는 없다.",
+      "current_gap": "대화 계약과 텔레그램·메일 발송이 `crates/channel*`에, 전달 장부가 `crates/backend`에 있다. 메일은 코어 설정에 없고, 수집과 플러그인 실행기도 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -6293,6 +6298,9 @@
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
+        "crates/channel/",
+        "crates/channel-telegram/",
+        "crates/channel-mail/",
         "crates/backend/",
         "crates/contract/",
         "crates/kit/",
@@ -6311,7 +6319,9 @@
         "시간이나 용량을 넘긴 플러그인은 하위 프로세스까지 끝나고 대화는 계속된다 (test)",
         "지정하지 않은 프로그램은 실행되지 않고 내려받기 시도는 0건이다 (test)"
       ],
-      "issues": []
+      "issues": [
+        699
+      ]
     },
     {
       "id": "pillar/safety-isolation",

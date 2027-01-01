@@ -17,7 +17,7 @@ use psys_types::{CallProfile, Json, Owner};
 use serde::Serialize;
 use serde_json::Value;
 pub use source::ExtractSourceFilter;
-pub(crate) use source::Lens;
+pub(crate) use source::{Acts, Lens};
 
 pub struct Model<'a> {
     pub owner: &'a Owner,

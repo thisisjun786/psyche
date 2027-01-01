@@ -342,10 +342,12 @@ async fn assemble(
     evidence.links = links;
     evidence.retire(view, query).await?;
     evidence.exclude(query)?;
-    let direct = ranking.hits[..direct]
+    let found: BTreeSet<_> = ranking.hits[..direct]
         .iter()
         .filter(|r| evidence.text(&r.item).is_some())
-        .count();
+        .map(|r| r.item.clone())
+        .collect();
+    let direct = found.len();
     ranking.hits.retain(|r| evidence.text(&r.item).is_some());
     if let Some(judge) = query.judge
         && !ranking.hits.is_empty()
@@ -381,6 +383,7 @@ async fn assemble(
                     && scores.iter().all(|s| s.score.is_none_or(f32::is_finite)) =>
             {
                 let complete = scores.iter().all(|s| s.score.is_some());
+                let floor = scores[0].floor;
                 for (hit, score) in ranking.hits.iter_mut().zip(scores) {
                     if complete {
                         hit.judged = score.score;
@@ -389,16 +392,19 @@ async fn assemble(
                 }
                 if complete {
                     ranking.hits.truncate(direct.max(passages.len()));
-                    let scored = &mut ranking.hits[..passages.len()];
+                    let judged = ranking.relevant(passages.len(), &found, floor);
+                    let scored = &mut ranking.hits[..judged];
                     scored.sort_by(|a, b| {
                         b.judged
                             .partial_cmp(&a.judged)
                             .unwrap_or(std::cmp::Ordering::Equal)
                     });
-                    let relevance = evidence.rank_support(scored);
-                    evidence.break_ties(scored, query, relevance);
-                    period::keep(scored);
-                    let rest = &mut ranking.hits[passages.len()..];
+                    if !scored.is_empty() {
+                        let relevance = evidence.rank_support(scored);
+                        evidence.break_ties(scored, query, relevance);
+                        period::keep(scored);
+                    }
+                    let rest = &mut ranking.hits[judged..];
                     evidence.break_ties(rest, query, |hit| hit.score);
                     Status::Complete
                 } else {

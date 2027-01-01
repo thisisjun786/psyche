@@ -21,8 +21,9 @@ pub(crate) struct Model {
     pub weights: &'static str,
     /// Where the repository keeps the weights.
     pub file: &'static str,
-    /// See `Embed::floor`. Measured with greetings and small talk against
-    /// stored notes on other matters, and with questions about those notes.
+    /// See `Embed::floor` and `Rerank::floor`. Measured with greetings and small
+    /// talk against stored notes on other matters, and with questions about
+    /// those notes. For a judge, no related pair of that set was below it.
     pub floor: Option<f32>,
 }
 
@@ -94,7 +95,7 @@ const MODELS: &[Model] = &[
         tokenizer: "609d8f4c067cd3950f88594c5a802616cea245823836ef5848ee4fc40aab5b6f",
         weights: "c866580692c6bf274b11ca622db4329f4cbfd6f08f96af964badc31d748ef243",
         file: ONNX,
-        floor: None,
+        floor: Some(-10.0),
     },
     Model {
         id: "cross-encoder/ms-marco-MiniLM-L6-v2",
@@ -104,7 +105,7 @@ const MODELS: &[Model] = &[
         tokenizer: BERT,
         weights: "5d3e70fd0c9ff14b9b5169a51e957b7a9c74897afd0a35ce4bd318150c1d4d4a",
         file: ONNX,
-        floor: None,
+        floor: Some(-11.0),
     },
 ];
 

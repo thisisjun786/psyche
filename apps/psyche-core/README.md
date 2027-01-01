@@ -716,7 +716,7 @@ conversation is not repeated, only what was said and learned there.
 After a conversation, a background model extracts memories from it. Set
 `PSYCHE_EXTRACT_SOURCE_FILTER` to choose what that model reads. The default is
 `without_lookups`. It leaves out searches, listings and files that the agent
-merely read, and keeps what you said and what the agent did. `all` reads those
+merely read, shows one line for any other tool, and keeps what you said. `all` reads those
 too. `person_and_actions` shortens the agent's own replies to about 40 tokens
 and keeps everything else that `without_lookups` keeps. `person_only` reads only your messages. `none` turns
 extraction off. The conversation stays searchable and `remember` works with

@@ -585,6 +585,12 @@ pub trait Judge: Send + Sync {
         true
     }
 
+    /// The score at or below which a text has nothing to do with the question.
+    /// `None` if nobody knows.
+    fn floor(&self) -> Option<f32> {
+        None
+    }
+
     /// Legacy judges receive the question and texts only. Scoped judges can verify
     /// the authenticated query before any recalled text leaves the engine, and
     /// compare an extraction with the words it cites. Recheck `sources` for
@@ -603,6 +609,7 @@ pub trait Judge: Send + Sync {
                 .into_iter()
                 .map(|score| super::recall::RecallScore {
                     score: Some(score),
+                    floor: self.floor(),
                     advice: None,
                 })
                 .collect())
@@ -645,5 +652,9 @@ impl Judge for RankJudge {
     fn reads(&self, question: &str, passages: &[super::recall::Passage]) -> bool {
         let texts: Vec<_> = passages.iter().map(|p| p.text.clone()).collect();
         self.0.reads(question, &texts)
+    }
+
+    fn floor(&self) -> Option<f32> {
+        self.0.floor()
     }
 }

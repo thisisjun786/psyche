@@ -51,6 +51,8 @@ fn settings_choose_the_size_and_a_bad_one_is_named_without_its_value() {
     let key = (KEYS.names[1], VALUE);
     let dims = |set: &[(&str, &str)]| open(set).ok().unwrap().unwrap().dims();
     assert_eq!(dims(&[key]), 2048);
+    // A far match counts as none with a remote model too.
+    assert_eq!(open(&[key]).ok().unwrap().unwrap().floor(), Some(0.2));
     assert_eq!(dims(&[key, (DIMENSIONS, "4096")]), 4096);
     for bad in [
         (DIMENSIONS, "1024"),

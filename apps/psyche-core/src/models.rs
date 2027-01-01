@@ -341,6 +341,10 @@ impl<R: Rerank> Rerank for Shortlist<R> {
         self.0.reads(query, documents)
     }
 
+    fn floor(&self) -> Option<f32> {
+        self.0.floor()
+    }
+
     fn rerank<'a>(
         &'a self,
         query: &'a str,

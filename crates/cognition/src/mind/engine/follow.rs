@@ -4,6 +4,7 @@
 use super::{Engine, NAME, record};
 use crate::mind::{
     claim::{Moment, Ref},
+    form::Acts,
     ports::{Batch, EmbeddingSpace, Item, JournalDelta, Mark, Said},
     recall::both,
 };
@@ -71,6 +72,8 @@ pub(super) struct Talk {
     pub source: SourceRef,
     pub at: Moment,
     pub lines: Vec<Said>,
+    /// What the tools in `lines` were asked to do.
+    pub acts: Acts,
     // Key by place so filtering withdrawn or covered lines cannot shift cuts.
     // Within an exchange retain the original stretch offset, independent
     // of how many other stretches were read in this pass.

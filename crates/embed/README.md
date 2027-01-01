@@ -37,6 +37,10 @@ from a small hand-made set of greetings, small talk, questions and notes, where
 unrelated notes stayed mostly below and related ones mostly above. MiniLM-L12
 has none, because nobody has measured it.
 
+The `floor` of a judge is -10 for hs-rerank-1 and -11 for ms-marco-MiniLM-L6. In a
+hand-made set of 16 related pairs, none scored below it. About half of the
+unrelated English pairs did, so it removes only what is clearly off.
+
 Vectors have 384 dimensions and unit length. Rebuild the index when changing
 models, even at equal dimensions. BGE uses the first token and adds the
 publisher's query instruction for `Use::Asked`. The MiniLM encoders average

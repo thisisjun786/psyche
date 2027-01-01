@@ -712,3 +712,38 @@ fn neither_setting_leaks_a_withdrawn_line_or_another_workspace() {
         assert_eq!(left.contains(&RULE.to_owned()), extracted);
     }
 }
+
+#[test]
+fn a_test_run_is_extracted_as_one_line_and_its_output_stays_searchable() {
+    let (_dir, seat) = started();
+    let output = format!(
+        "{}test result: FAILED. 2 failed\n",
+        "test harbor_lantern ... ok\n".repeat(3_000)
+    );
+    let talk = talk(vec![
+        What::Said {
+            by: By::Person,
+            text: PROJECT.into(),
+        },
+        What::Did {
+            tool: "shell".into(),
+            args: Json(json!({"command":"cargo test -p aurora"}).to_string()),
+            how: How::Failed,
+            text: output,
+        },
+    ]);
+    let engine = worker(&seat, &talk, ExtractSourceFilter::default(), "alpha");
+    let requests = settle(&seat, &engine);
+    assert_eq!(requests.len(), 1);
+    let input = &requests[0].input;
+    assert!(
+        input.contains("cargo test -p aurora → test result: FAILED. 2 failed"),
+        "{input}"
+    );
+    assert!(!input.contains("harbor_lantern"), "{input}");
+    let scope = crate::mind::ports::Scope::default();
+    let owner = owner();
+    let found = engine.view.by_words(&owner, "harbor_lantern", scope, 5);
+    let found = block(found).unwrap();
+    assert!(!found.is_empty());
+}

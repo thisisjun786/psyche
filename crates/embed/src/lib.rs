@@ -81,6 +81,10 @@ impl Rerank for LocalJudge {
         self.0.model.reads(query, documents)
     }
 
+    fn floor(&self) -> Option<f32> {
+        self.0.model.floor
+    }
+
     fn rerank<'a>(
         &'a self,
         query: &'a str,

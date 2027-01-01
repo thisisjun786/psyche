@@ -3,7 +3,10 @@ use super::{
     Engine, HashMap, HashSet, Moment, Owner, PAGE, Ref, Said, SourceRef, Talk, WorkerError,
     running, unsure,
 };
-use crate::mind::ports::{ACTION, SHELL_LOOKUP};
+use crate::mind::{
+    form::Acts,
+    ports::{ACTION, SHELL_LOOKUP},
+};
 use psys_outlets::{
     Cancel,
     past::{By, GroupedStretch, Stretch, What},
@@ -101,6 +104,24 @@ pub(super) fn convert(
             .ok_or_else(|| WorkerError("session too long".into()))?;
     }
     Ok(lines)
+}
+
+/// What a tool was asked to do, for the one line that an extraction shows of it.
+fn act(line: &psys_outlets::past::Line) -> Option<(Ref, String)> {
+    let What::Did { args, .. } = &line.what else {
+        return None;
+    };
+    let args = serde_json::from_str::<serde_json::Value>(&args.0).ok()?;
+    let value = |value: &serde_json::Value| match value {
+        serde_json::Value::String(text) => Some(text.clone()),
+        serde_json::Value::Number(number) => Some(number.to_string()),
+        _ => None,
+    };
+    let asked: Vec<_> = match &args["command"] {
+        serde_json::Value::String(command) => vec![command.clone()],
+        _ => args.as_object()?.values().filter_map(value).collect(),
+    };
+    Some((Ref::from(&line.source), asked.join(" · ")))
 }
 
 /// Whether every program of a shell command only prints what is stored, as in
@@ -261,6 +282,10 @@ impl Engine {
             } else {
                 HashMap::new()
             };
+            let acts = match &fresh {
+                Some(_) => Acts::new(),
+                None => stretch.lines.iter().filter_map(act).collect(),
+            };
             let lines = convert(owner, person_label, self.past_epoch, stretch, place)?;
             positions.insert(
                 source.clone(),
@@ -285,6 +310,7 @@ impl Engine {
                     source,
                     at: past_time(self.past_epoch, at),
                     lines,
+                    acts,
                 });
             }
         }

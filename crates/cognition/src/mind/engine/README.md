@@ -46,8 +46,9 @@ Pass an `ExtractSourceFilter` to `Engine::with_extract_sources`:
 
 - `WithoutLookups`, the default, shows every line in full except what a tool
   merely looked up: `find`, `grep`, `ls`, `read`, `look_back`, and a `shell`
-  command in which every program only prints. From other results it leaves out
-  lines that only list the output of a build or an install.
+  command in which every program only prints. Any other tool shows one line: what
+  it was asked to do and what came of it, such as
+  `cargo test → test result: ok. 12 passed`.
 - `All` shows every line in full.
 - `PersonAndActions` leaves out the same as `WithoutLookups` and shortens the
   agent's own replies to about 40 tokens. It keeps the opening and the end word for word around `[…]`, so
@@ -76,7 +77,9 @@ every request, and what differs, such as `limit`, is part of the input.
 
 A search by meaning drops hits below `Embed::floor` of the model that embedded
 the question, so that a greeting does not recall the nearest of everything. A
-model without a measured floor drops none.
+model without a measured floor drops none. A reranker drops what it scores at or
+below `Judge::floor`. Recall also offers it other words of the speaker it found.
+They stay only if they score closer to the best match than to that floor.
 
 ## Keep withdrawn rules out
 

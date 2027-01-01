@@ -72,6 +72,40 @@ impl Ranking {
         self.paths.values().filter(|s| **s == Status::Late).count()
     }
 
+    /// Drop what a judge found irrelevant among the first `judged` hits, and
+    /// return how many of those are left. A score at or below `floor` is
+    /// irrelevant. A hit that [`expand`] added, and the search did not find, has
+    /// to come closer to the best one found than to the floor. Without a floor
+    /// it goes only if the judge told nothing apart. A fact on the way to the
+    /// answer, and one from the period asked about, can look irrelevant alone
+    /// and stays.
+    pub(super) fn relevant(
+        &mut self,
+        judged: usize,
+        found: &BTreeSet<Item>,
+        floor: Option<f32>,
+    ) -> usize {
+        let score = |hit: &Ranked| hit.judged.unwrap_or(f32::NEG_INFINITY);
+        let top = &self.hits[..judged];
+        let best = top.iter().filter(|hit| found.contains(&hit.item));
+        let best = best.map(score).fold(f32::NEG_INFINITY, f32::max);
+        let flat = top.iter().all(|hit| hit.judged == top[0].judged);
+        let rest = self.hits.split_off(judged);
+        self.hits.retain(|hit| {
+            let needed = hit.inside || hit.ranks.contains_key(&Path::Names);
+            let fits = needed || floor.is_none_or(|floor| score(hit) > floor);
+            let added = !found.contains(&hit.item);
+            let near = floor.map_or(!flat, |floor| score(hit) >= f32::midpoint(best, floor));
+            fits && (!added || near)
+        });
+        let left = self.hits.len();
+        // If nothing of the best is relevant, what ranked behind it is not either.
+        if left > 0 {
+            self.hits.extend(rest);
+        }
+        left
+    }
+
     pub fn failed(&self) -> usize {
         self.paths
             .values()

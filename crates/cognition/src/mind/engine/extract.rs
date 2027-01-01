@@ -196,6 +196,7 @@ impl Engine {
                 continue;
             }
             let before = work.len();
+            let lens = lens.with(std::mem::take(&mut talk.acts));
             let id = talk.source.id.replace('%', "%25").replace('/', "%2F");
             let prefix = format!("{id}/{}/", talk.source.revision);
             // A later handoff can split an ended run without revising its

@@ -179,3 +179,20 @@ def test_script_suite_runs_without_exclusions_in_the_step_used_for_rollback():
     assert "python3 -m pytest scripts/ci/test_public_names.py" in commands
     assert "python3 -m pytest -n 4 --dist worksteal tests/ci/" in commands
     assert "python3 -m pytest tests/ci/scope_canary_report.py" in commands
+
+
+@pytest.mark.parametrize("event", _STAGES)
+def test_workspace_checks_run_once_and_share_the_pr_load(event):
+    job = _JOBS["rust-workspace"]
+    ctx = {"github": {"event_name": event}}
+    shards = gha.evaluate(job["strategy"]["matrix"]["shard"], ctx)
+    ctx["strategy"] = {"job-total": len(shards)}
+    steps = {step["name"]: step for step in job["steps"] if "name" in step}
+    for name, partition in (
+        ("Check dependencies", 1),
+        ("Test workspace doctests", 2),
+        ("Run a second core without Psyche Core on disk", 3),
+        ("Lint workspace", 4),
+    ):
+        active = [n for n in shards if gha.condition(steps[name].get("if"), {**ctx, "matrix": {"shard": n}})]
+        assert active == [partition if event == "pull_request" else 1], name

@@ -414,8 +414,12 @@ fn a_goal_goes_on_in_another_conversation_until_the_person_accepts_it() {
     turn(&mut rpc, "Good morning.");
     // The map alone says what state a card is in, and both show it.
     let path = scene.work.join(".design-map/map.json");
-    let text = fs::read_to_string(&path).unwrap();
-    fs::write(&path, text.replacen("\"shallow\"", "\"in_progress\"", 1)).unwrap();
+    let mut raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let cards = raw["items"].as_array_mut().unwrap();
+    let card = cards.iter_mut().find(|card| card["id"] == FIRST).unwrap();
+    card["status"] = json!("in_progress");
+    card["issues"] = json!([31]);
+    fs::write(&path, raw.to_string()).unwrap();
     rpc.send(json!({"type":"map","id":IDS.fetch_add(1, Relaxed),"action":"status"}));
     let map = rpc.until("map")["text"].as_str().unwrap().to_owned();
     let text = goal(&mut rpc, json!("status")).1;

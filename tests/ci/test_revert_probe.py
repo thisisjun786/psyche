@@ -4,11 +4,14 @@ import json
 import re
 import subprocess
 from http.client import IncompleteRead
+from pathlib import Path
 
 import pytest
+from ruamel.yaml import YAML
 
 from scripts.ci import revert_probe as ci
 from scripts.ci.revert_search import Unproved
+from tests.ci import _gha_expr as gha
 
 HEAD = "a" * 40
 TARGET = "b" * 40
@@ -103,6 +106,38 @@ def named_signature(actions, lane, step, log):
     actions[JOBS]["jobs"] = [job(ci.EXECUTION_JOBS[lane], step)]
     actions[LOG] = log
     return ci.signature("o/r", 17, 1, lane)
+
+
+def test_revert_fingerprints_follow_workflow(actions):
+    workflow = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
+    jobs = YAML(typ="safe").load(workflow.read_text(encoding="utf-8-sig"))["jobs"]
+    logs = {"clippy": ERROR, "nextest": NEXTEST, "test": LIBTEST, "doctest": DOCTEST}
+    expected = {}
+    ctx = {"github": {"event_name": "push"}, "matrix": {"shard": 1}, "strategy": {"job-total": 1}}
+    for lane in ci.RUST_LANES:
+        expected[lane] = {}
+        for step in jobs[lane]["steps"]:
+            if not gha.condition(step.get("if"), ctx):
+                continue
+            run = step.get("run", "")
+            # Both wrappers run ordinary cargo tests. The update rehearsal runs
+            # two quiet suites concurrently, so it cannot identify one binary.
+            if "--test-second-core" in run or "crash/live.sh --joint" in run:
+                command = "test"
+            elif re.search(r"\bcargo\s+nextest\s+run\b", run):
+                command = "nextest"
+            elif re.search(r"\bcargo\s+test\b", run):
+                command = "doctest" if "--doc" in run else "test"
+            elif re.search(r"\bcargo\s+clippy\b", run):
+                command = "clippy"
+            else:
+                continue
+            expected[lane][step["name"]] = command
+    assert ci._RUST_STEPS == expected
+    for lane, steps in expected.items():
+        for name, command in steps.items():
+            signature = named_signature(actions, lane, name, logs[command])
+            assert re.fullmatch("[a-f0-9]{64}", signature), (lane, name)
 
 
 @pytest.mark.parametrize("lane,step,log", [

@@ -360,7 +360,8 @@ async fn a_goal_goes_on_in_another_session_and_stays_open_until_the_core_accepts
         checked_at: "2026-02-20".into(),
         evidence: "run 3".into(),
     };
-    let next = map.verify(&folder, &board[0].0, &proof, None).unwrap();
+    let tracked = map.link_issue(&folder, DRAFT, 31).unwrap();
+    let next = tracked.verify(&folder, &board[0].0, &proof, None).unwrap();
     let path = folder.0.path().join(".design-map/map.json");
     fs::write(path, next.map_json()).unwrap();
     let book = Book::open(folder.seat(), owner(), "quay").await.unwrap();

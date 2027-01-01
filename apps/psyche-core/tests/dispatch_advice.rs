@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psys::{
-    completion::{Goal, Outcome, Status, Step, advice::*},
-    live::App,
-};
+use psys::completion::{Goal, Step, Task, advice::*};
 use psys_outlets::{At, BoxFuture, Owner, judgment::*};
 use psys_runtime::judgment::{JudgmentHost, JudgmentReceipt, JudgmentRunner};
 use psys_types::Cancel;
@@ -284,10 +281,9 @@ async fn timeout_falls_back_and_pre_cancelled_work_never_sends() {
             .unwrap()
             .unwrap(),
     );
-    let task = psys::completion::Task {
+    let task = Task {
         id: "a".into(),
         inputs: Default::default(),
-        output: Default::default(),
         cancel: cancel.clone(),
     };
     let advice = advise(&reviews(), 8, "parallel").await.unwrap();
@@ -360,56 +356,16 @@ async fn total_cost_overflow_holds_even_the_fallback() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_recommended_report_waits_for_both_verified_reviews() {
-    let dir = tempfile::tempdir().unwrap();
-    let records = App::default()
-        .work_records(&dir.path().join("sessions"))
-        .await
-        .unwrap();
+async fn a_suggestion_waits_for_every_input() {
     let advice = advise(&reviews(), 8, "parallel").await.unwrap();
-    let mut started = Vec::new();
-    for fail in [true, false] {
-        let progress = records
-            .orchestrate(
-                "reviews",
-                dir.path(),
-                reviews(),
-                Cancel::default(),
-                |mut task| {
-                    let assignment = advice.for_task(&task).unwrap();
-                    started.push(assignment.worker.id);
-                    if task.id == "report" {
-                        let saved = task.inputs.remove("a").unwrap();
-                        assert!(advice.for_task(&task).is_none());
-                        task.inputs.insert("a".into(), saved);
-                    }
-
-                    async move {
-                        let bytes = match task.id.as_str() {
-                            "a" if fail => return Outcome::Failed,
-                            "a" => b"A".to_vec(),
-                            "b" => b"B".to_vec(),
-                            "report" => [
-                                task.inputs.remove("a").unwrap(),
-                                task.inputs.remove("b").unwrap(),
-                            ]
-                            .concat(),
-                            _ => unreachable!(),
-                        };
-                        std::fs::write(task.output, bytes).unwrap();
-                        Outcome::Done
-                    }
-                },
-                |_| None,
-            )
-            .await
-            .unwrap();
-        if fail {
-            assert_eq!(progress.states["report"], Status::Blocked);
-            assert_eq!(started, ["peer", "quick"]);
-        } else {
-            assert!(progress.complete());
-            assert_eq!(started, ["peer", "quick", "peer", "staff"]);
-        }
-    }
+    let mut task = Task {
+        id: "report".into(),
+        inputs: [("a".into(), b"A".to_vec()), ("b".into(), b"B".to_vec())].into(),
+        cancel: Cancel::default(),
+    };
+    assert_eq!(advice.for_task(&task).unwrap().worker.id, "staff");
+    let saved = task.inputs.remove("a").unwrap();
+    assert!(advice.for_task(&task).is_none());
+    task.inputs.insert("a".into(), saved);
+    assert!(advice.for_task(&task).is_some());
 }

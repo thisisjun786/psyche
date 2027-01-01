@@ -2303,79 +2303,19 @@ alone leaves work incomplete. After completion, `correct` records a reason
 and returns the IDs it reissued. See the [executable cases](tests/completion.rs)
 for reopening, stale receipts and preserved history.
 
-## Run independent reviews on one computer
+## Who should do each step
 
-Use [`Records::orchestrate`](src/completion/orchestration.rs) for local
-file tasks with exact, host-supplied acceptance criteria. A print shop
-can check two proofs at once and bind them in a fixed order. The same
-plan works for a lab assembling checked measurements into a report.
-
-```rust
-use psys::{completion::{Goal, Outcome, Step}, live::App};
-use psys_types::Cancel;
-# let tmp = tempfile::tempdir().unwrap();
-# let sessions = tmp.path().join("sessions");
-# let output = tmp.path();
-# std::fs::write(output.join("front"), "Front\n").unwrap();
-# std::fs::write(output.join("back"), "Back\n").unwrap();
-# tokio::runtime::Runtime::new().unwrap().block_on(async {
-let records = App::default().work_records(&sessions).await.unwrap();
-let goal = Goal::report("book", vec![
-    Step::value("front", "Front\n"), Step::value("back", "Back\n"),
-]);
-let stop = Cancel::default();
-let progress = records.orchestrate("proofs", output, goal, stop.clone(), move |task| {
-    let source = output.join(&task.id);
-    async move {
-        if task.cancel.is_cancelled() {
-            return Outcome::Stopped;
-        }
-        let result = match task.id.as_str() {
-            "book" => std::fs::write(task.output, [
-                task.inputs["front"].as_slice(), task.inputs["back"].as_slice(),
-            ].concat()),
-            _ => std::fs::copy(source, task.output).map(|_| ()),
-        };
-        if result.is_ok() { Outcome::Done } else { Outcome::Failed }
-    }
-}, |_| None).await.unwrap();
-assert!(progress.complete());
-assert_eq!(std::fs::read(progress.path("book").unwrap()).unwrap(), b"Front\nBack\n");
-# });
-```
-
-For a custom goal, give each step a unique ID. List each input once in
-`requires` and include it in the recipe with `Part::Use`. The core checks
-the graph before starting work. It compares each staged file with the
-recipe and records a private copy. It rechecks the full chain of required
-files before starting a task and before publishing its result. Each
-worker receives only its direct inputs.
-
-The [shared step machine](../../crates/harness/README.md) decides which step
-runs next and what its ending is worth.
-
-Keep the output directory private. Workers must only prepare local files
-and honor the stop signal. Call `stop.cancel()` and await the run for
-confirmation. Resume with the same owner, work ID, goal and directory
-and a fresh stop signal. The core rechecks saved files and runs only
-missing or invalid local work and its unfinished consumers.
-
-For `send_to`, use the same trusted lookup as for ordered work. The core
-records the file before exposing its dispatch. It only queries delivery
-records on resume. A pending dispatch never authorizes a send. A damaged
-file associated with a delivery must be restored before work can continue.
-
-### Reviewing a work plan
-
-Call [Goal::advise](src/completion/advice.rs) before `Records::orchestrate`.
+Describe the work as a `Goal` and call [Goal::advise](src/completion/advice.rs)
+before handing it out. To carry out a goal over days, with its steps and
+evidence, use `psyche goal`.
 Authorize descriptive step IDs, dependency edges and worker metadata for
 the judgment scope. Recipe text, file contents and destinations stay local.
 Each registered route fixes a worker, role,
 model, tier and upper cost per step. Supply one visibility scope for the goal
 and the full budget across all steps. The recommendation covers target,
 reasoning effort and execution shape together. Check the suggestion for each
-task with `Advice::for_task` in the worker callback. Only the host chooses
-a route. The scheduler still waits for every prerequisite and verifies the files.
+step with `Advice::for_task` when it starts. It gives none before every
+prerequisite is there. Only the host chooses a route.
 
 A missing, late or uncertain estimate falls back to a sequential plan using
 a permitted standard route and medium effort if it fits. A hold gives no

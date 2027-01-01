@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use crate::mind::{
-    engine::Work,
-    thought::Question,
-};
+use crate::mind::{engine::Work, thought::Question};
 use psys_outlets::{
     Json,
     run::{CallKind, Private},

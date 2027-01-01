@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use psys::completion::{Dispatch, Part, Receipt, Records, Step};
-use psys_outlets::commit::RecordReader;
+use psys_outlets::commit::{Claimed, Commit, Committed, Proposal, RecordReader, StepKey};
 use psys_runtime::drive::seat::FileSeat;
-use psys_types::Owner;
+use psys_types::{At, Json, Owner, SourceRef};
 use std::{fs, sync::Arc};
 
 fn steps() -> Vec<Step> {
@@ -279,4 +279,48 @@ async fn replacing_the_directory_with_a_copy_during_lookup_does_not_complete_wor
     fs::remove_dir_all(&path).unwrap();
     fs::rename(&original, &path).unwrap();
     assert!(work.history().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_id_that_an_earlier_version_planned_under_keeps_its_one_meaning() {
+    let dir = tempfile::tempdir().unwrap();
+    let seat = Arc::new(FileSeat::open(dir.path().join("ledger")).unwrap());
+    seat.start("completion").await.unwrap();
+    let mut last = None;
+    for (kind, key) in [
+        ("plan", "report/edition/1"),
+        ("artifact", "report/artifact/1"),
+    ] {
+        let basis: Vec<SourceRef> = last.take().into_iter().collect();
+        let step = psys_outlets::commit::Step {
+            engine: "completion".into(),
+            owner: owner(),
+            key: StepKey(key.into()),
+            basis: basis.clone(),
+            seen: None,
+        };
+        let Claimed::Yours(claim) = seat.claim(step, At(1), 1, 3).await.unwrap() else {
+            panic!("not claimed")
+        };
+        let row = Proposal {
+            kind: kind.into(),
+            at: At(1),
+            made_from: basis,
+            body: Json("{}".into()),
+        };
+        let Committed::Written(seqs) = seat.commit(claim, vec![row]).await.unwrap() else {
+            panic!("not written")
+        };
+        last = Some(SourceRef {
+            id: format!("record:{}", seqs[0]),
+            revision: 1,
+        });
+    }
+    let records = Records::new(seat, owner());
+    let opened = records.open("report", dir.path()).await;
+    assert_eq!(opened.err(), Some("work not found"));
+    let created = records.create("report", dir.path(), steps()).await;
+    assert_eq!(created.err(), Some("work already recorded"));
+    let other = records.create("notes", dir.path(), steps()).await;
+    assert!(other.is_ok());
 }

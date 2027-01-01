@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! File and delivery evidence for host-authorized recipes and concurrent work.
+//! File and delivery evidence for host-authorized recipes.
 //! The host owns the output directory and receipt lookup. Neither a model
 //! response nor the contents of an output file can supply a receipt.
 pub mod advice;
+mod goal;
 mod ledger;
-mod orchestration;
 
-pub use orchestration::{Goal, Outcome, Progress, Status, Task};
+pub use goal::{Goal, Task};
 
 use ledger::Ledger;
 use psys_outlets::commit::Commit;

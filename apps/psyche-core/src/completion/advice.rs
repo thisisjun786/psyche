@@ -62,8 +62,8 @@ pub struct Advice<'a> {
 }
 
 impl Advice<'_> {
-    /// Look up a suggestion inside the coordinator's worker callback, after
-    /// all direct inputs have actually been verified and handed over.
+    /// Look up a suggestion when a step starts, after all its direct inputs
+    /// have actually been verified and handed over.
     pub fn for_task(&self, task: &Task) -> Option<&Assignment<'_>> {
         self.steps.get(&task.id).filter(|a| {
             !task.cancel.is_cancelled()

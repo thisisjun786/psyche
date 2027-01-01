@@ -80,9 +80,7 @@ impl Engine {
                 if shared
                     && !self.withdrew(&c.rests_on())
                     && c.rests_on() == row.proposal.made_from
-                    && c.evidence
-                        .iter()
-                        .any(|q| policy.covers(&q.line))
+                    && c.evidence.iter().any(|q| policy.covers(&q.line))
                 {
                     claims.insert(row.seq, c);
                 }
@@ -102,12 +100,7 @@ impl Engine {
             .await?
             .into_iter()
             .flat_map(|talk| talk.lines)
-            .filter(|l| {
-                l.at <= as_of
-                    && l.person
-                    && l.of.is_none()
-                    && policy.covers(&l.source)
-            })
+            .filter(|l| l.at <= as_of && l.person && l.of.is_none() && policy.covers(&l.source))
             .map(|l| (l.source.clone(), l))
             .collect();
         // Only the endpoints of a chain may be authorized experiences.

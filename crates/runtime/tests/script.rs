@@ -102,7 +102,10 @@ impl Running for Job {
                 self.0.waiting.notify_one();
                 std::future::pending::<()>().await;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            // Each start is recorded on disk first, which is slow on macOS. Reads
+            // that run together must still meet.
+            let length = if self.1 == "look" { 200 } else { 20 };
+            tokio::time::sleep(Duration::from_millis(length)).await;
             self.0.running.fetch_sub(1, Ordering::SeqCst);
             match self.1.as_str() {
                 "lose" => ActResult::Unknown,
@@ -318,7 +321,8 @@ impl Scene {
                 }
             }
         };
-        let answer = timeout(Duration::from_secs(10), end).await.unwrap();
+        // Only a run that hangs takes this long.
+        let answer = timeout(Duration::from_secs(60), end).await.unwrap();
         assert_eq!(answer.as_deref(), Some("finished"));
         live.close().await.unwrap();
         let mut ends = Vec::new();

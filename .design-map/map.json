@@ -118,6 +118,7 @@
       "live_paths": [
         "crates/storage/",
         "crates/seat-pg/",
+        "crates/session-journal-pg/",
         "crates/recall-pg/"
       ],
       "ignore_paths": []

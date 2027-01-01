@@ -69,6 +69,8 @@ pub fn take_file_journals(
                 Ok(false) | Err(StoreError::Damaged { .. } | StoreError::Newer { .. }) => {
                     kept.push(path);
                 }
+                // Another program of this version moved it meanwhile.
+                Err(_) if !path.exists() => {}
                 Err(error) => return Err(error),
             }
         }

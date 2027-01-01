@@ -47,6 +47,10 @@ pub fn workspace_tools() -> Vec<psys_types::Tool> {
     tools
 }
 
+/// Looks up which accounts are one person, team or organization, and proposes
+/// links between them. The core serves it.
+pub const DIRECTORY: &str = "directory";
+
 /// Use the same read set as the worker when recording model proposals. Ending
 /// the session's own background work counts as a read, so plan mode allows it.
 #[must_use]
@@ -58,7 +62,11 @@ pub fn classify(name: &str) -> Kind {
             name,
             crate::contexts::OPEN
                 | crate::external::FIND
+                // It only proposes. The person links outside of it.
+                | DIRECTORY
                 | crate::look_back::LOOK_BACK
+                // The conversation asked for it, and a repeat changes nothing.
+                | crate::look_back::delete::DELETE_MESSAGES
                 | crate::persona::PERSONA
                 | crate::status::STATUS
                 | crate::work_list::LIST

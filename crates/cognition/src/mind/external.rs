@@ -612,6 +612,15 @@ pub struct WithOriginals {
 }
 
 impl Past for WithOriginals {
+    /// Kept originals change through the seat, which reports them itself.
+    fn gone<'a>(
+        &'a self,
+        owner: &'a Owner,
+        sources: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+        self.talks.gone(owner, sources)
+    }
+
     fn ended<'a>(
         &'a self,
         owner: &'a Owner,

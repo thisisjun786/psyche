@@ -6,7 +6,7 @@ use crate::{Sessions, journals::Edition};
 use psys_outlets::store::StoreError;
 use psys_types::*;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, PoisonError},
 };
 
@@ -174,15 +174,19 @@ impl Sessions {
         self.journals().list(owner)
     }
 
-    /// The revision of every entry in the owner's readable journals, by session
+    /// The revision of these entries in the owner's readable journals, by session
     /// and sequence. Unchanged journals are not read again.
     pub(crate) fn revisions(
         &self,
         owner: &Owner,
+        wanted: &HashMap<String, HashSet<u64>>,
     ) -> Result<HashMap<(String, u64), u64>, StoreError> {
         let mut revisions = HashMap::new();
         for (key, journal) in self.outlined(owner, |_| false)? {
-            for item in &journal.items {
+            let Some(wanted) = wanted.get(&key.name) else {
+                continue;
+            };
+            for item in journal.items.iter().filter(|i| wanted.contains(&i.seq)) {
                 revisions.insert((key.name.clone(), item.seq), item.revision);
             }
         }

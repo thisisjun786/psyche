@@ -9,7 +9,7 @@ use psys::protocol::{self, Event, Outcome, QuestionReason, Request};
 use psys::session::Input;
 use psys_outlets::{replay::replay, store::StoreError, usage, wire};
 use psys_permission::{Gate, Rules};
-use psys_session_journal::{Session, SessionStore};
+use psys_session_journal::{FileStore, Session, SessionStore};
 use psys_types::{
     Act, Answer, Block, Call, ChildGrant, Delivery, Entry, Format, How, Item, Json, Kind, Lane,
     Limits, Message, MessageId, Opening, Owner, QuestionId, RunId, SessionKey, Stop, Usage, Wire,
@@ -82,7 +82,7 @@ impl Script {
             name: name.into(),
         };
         let runtime = Builder::new_current_thread().build()?;
-        let store = SessionStore::open(self.dir.join(name))?;
+        let store = SessionStore::new(FileStore::open(self.dir.join(name))?);
         let session = runtime
             .block_on(Session::open(key, run, &Gate::new(Box::new(Deny)), store))
             .map_err(|error| match error {

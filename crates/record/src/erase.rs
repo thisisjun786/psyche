@@ -15,7 +15,7 @@ use std::{
 
 mod rewrite;
 mod token;
-pub(crate) use rewrite::{Codes, Snapshot, scope};
+pub(crate) use rewrite::{Codes, Snapshot, reprint, scope};
 use token::Token;
 
 /// Every token a journal stores, with the number of withdrawals the journal

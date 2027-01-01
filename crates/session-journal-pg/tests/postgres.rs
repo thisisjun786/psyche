@@ -243,7 +243,14 @@ async fn file_journals_move_in_whole_and_none_is_lost() {
         .unwrap();
     assert_eq!(journals.import_files(), Err(StoreError::Taken));
     drop(held);
-    journals.import_files().unwrap();
+    // Two programs of this version can start at once.
+    let moved = std::thread::scope(|scope| {
+        let other = lab.journals();
+        let other = scope.spawn(move || other.import_files().unwrap());
+        let here = journals.import_files().unwrap();
+        [here, other.join().unwrap()]
+    });
+    assert!(moved.iter().all(|one| one.kept.is_empty()), "{moved:?}");
     let db = journals.sessions();
     // The session that nobody wrote to has no journal to move.
     assert_eq!(files.keys(&store::owner()).unwrap(), [key("empty")]);

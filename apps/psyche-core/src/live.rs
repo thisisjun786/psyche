@@ -1450,7 +1450,10 @@ impl Backend for App {
                 enabled: moirai,
             }),
         );
-        let hands = list.wrap(psys_kit::look_back::wrap(worker, db.clone(), key.clone()));
+        let worker = psys_kit::look_back::wrap(worker, db.clone(), key.clone());
+        let worker = psys_kit::look_back::delete::wrap(worker, db.clone(), key.clone());
+        let worker = crate::directory::wrap(worker, seat.clone(), key.owner.clone());
+        let hands = list.wrap(worker);
         // The engines start later. The tool finds them once they have.
         let status = Arc::new(crate::status::Status::default());
         let hands = contexts.wrap(crate::status::wrap(hands, status.clone()));
@@ -1737,8 +1740,9 @@ impl Backend for App {
                 plugs.ended.push(Box::new(engine.clone()));
                 mind = Some((engine, models));
             } else {
-                let mut recall =
-                    psys_cognition::moirai::Recall::new(seat.clone()).with_workspace(workspace);
+                let mut recall = psys_cognition::moirai::Recall::new(seat.clone())
+                    .with_past(Arc::new(db.clone()))
+                    .with_workspace(workspace);
                 if let Some(rules) = adaptation.clone() {
                     recall = recall.with_withdrawn(move |line| rules.withdrew(line));
                 }

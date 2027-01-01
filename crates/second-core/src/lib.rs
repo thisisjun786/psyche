@@ -225,6 +225,7 @@ impl Core {
             Some(hands) => look_back::wrap(hands, sessions.clone(), key.clone()),
             None => look_back::alone(sessions.clone(), key.clone()),
         };
+        let hands = look_back::delete::wrap(hands, sessions.clone(), key.clone());
         parts.hands = Some(external.wrap(hands, key.clone()));
         parts.classify = hands::classify;
         let read_only = external.read_only();
@@ -461,11 +462,14 @@ fn opening(key: &SessionKey, dir: &Path, model: String) -> Opening {
         lane: Lane("chat".into()),
         fixed: String::new(),
         tail: String::new(),
-        tools: vec![look_back::tool()],
+        tools: vec![look_back::tool(), look_back::delete::tool()],
         shape: None,
         grant: ChildGrant {
             folder: dir.display().to_string(),
-            tools: vec![look_back::LOOK_BACK.into()],
+            tools: vec![
+                look_back::LOOK_BACK.into(),
+                look_back::delete::DELETE_MESSAGES.into(),
+            ],
             limits: Limits {
                 turns: 8,
                 retries: 1,

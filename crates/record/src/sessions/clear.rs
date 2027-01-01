@@ -62,15 +62,18 @@ pub(super) fn blank(event: &mut Entry, mark: &str) -> bool {
 }
 
 /// The entries of one journal to replace so that none of `seqs` has text. A
-/// result that only repeats one of them goes as well, and so does the copy of
-/// an answer that the end of its run holds.
+/// result that only repeats one of them goes as well, with the arguments that
+/// asked for it, and so does the copy of an answer that the end of its run holds.
 fn edits(
     key: &SessionKey,
     lines: &[Json],
     seqs: &BTreeSet<u64>,
 ) -> Result<Vec<(u64, Json)>, StoreError> {
     let origins = validate(key, lines)?.origins;
-    let mut changes = Vec::new();
+    let mut changes = BTreeMap::new();
+    let mut calls = HashMap::<String, u64>::new();
+    let mut asked = Vec::new();
+    let mut masked = HashSet::<(u64, String, String)>::new();
     let mut gone = HashSet::new();
     let mut answered: HashMap<RunId, Vec<String>> = HashMap::new();
     for (index, line) in lines.iter().enumerate() {
@@ -85,8 +88,23 @@ fn edits(
             Entry::ToolResult { from, .. } | Entry::LateTool { from, .. } => from
                 .iter()
                 .any(|source| gone.contains(crate::past::entry_of(source))),
+            Entry::Answer { answer, .. } => {
+                for block in &answer.blocks {
+                    if let Block::Call { id, .. } = block {
+                        calls.insert(id.clone(), seq);
+                    }
+                }
+                false
+            }
             _ => false,
         };
+        if quoted
+            && let Entry::ToolResult { id, .. } | Entry::LateTool { id, .. } = &item.event
+            && let Some(call) = calls.get(id)
+        {
+            // A search for the words repeats them.
+            asked.push((*call, id.clone()));
+        }
         if seqs.contains(&seq) || quoted {
             if cleared(&item) {
                 continue;
@@ -100,6 +118,7 @@ fn edits(
                 });
                 answered.entry(item.run).or_default().extend(texts);
             }
+            masked.extend(arguments(&item, |_| true));
             if !blank(&mut item.event, WITHDRAWN) {
                 continue;
             }
@@ -117,9 +136,79 @@ fn edits(
             continue;
         }
         *raw = crate::codec::encode(&item)?;
-        changes.push((seq, Json(data.to_string())));
+        changes.insert(seq, Json(data.to_string()));
     }
-    Ok(changes)
+    for (seq, id) in asked {
+        let bad = || StoreError::Damaged { seq };
+        let line = changes.get(&seq).unwrap_or(&lines[seq as usize - 1]);
+        let mut data: Value = serde_json::from_str(&line.0).map_err(|_| bad())?;
+        let raw = data.get_mut("item").ok_or_else(bad)?;
+        let mut item = crate::codec::decode(raw)?;
+        masked.extend(arguments(&item, |call| call == id));
+        if let Entry::Answer { answer, .. } = &mut item.event {
+            for block in &mut answer.blocks {
+                if let Block::Call { id: call, args, .. } = block
+                    && *call == id
+                {
+                    args.0 = MASKED_ARGUMENTS.into();
+                }
+            }
+        }
+        *raw = crate::codec::encode(&item)?;
+        changes.insert(seq, Json(data.to_string()));
+    }
+    masked.retain(|(_, _, args)| args != MASKED_ARGUMENTS);
+    if masked.is_empty() {
+        return Ok(changes.into_iter().collect());
+    }
+    // The question before the call and its permission hold the arguments again.
+    for (index, line) in lines.iter().enumerate() {
+        let seq = index as u64 + 1;
+        let bad = || StoreError::Damaged { seq };
+        let line = changes.get(&seq).unwrap_or(line);
+        let mut data: Value = serde_json::from_str(&line.0).map_err(|_| bad())?;
+        let mut edited = false;
+        if let Some(raw) = data.get_mut("item") {
+            let mut item = crate::codec::decode(raw)?;
+            if let Entry::Question { call, .. } = &mut item.event
+                && masked.contains(&(item.run.0, call.tool.clone(), call.args.clone()))
+            {
+                call.args = MASKED_ARGUMENTS.into();
+                edited = true;
+                *raw = crate::codec::encode(&item)?;
+            }
+        }
+        let acts = data.get_mut("allowed").and_then(Value::as_array_mut);
+        for act in acts.into_iter().flatten() {
+            let text = |name: &str| act[name].as_str().map(str::to_owned);
+            if let (Some(run), Some(tool), Some(args)) =
+                (act["run"].as_u64(), text("tool"), text("args"))
+                && masked.contains(&(run, tool, args))
+            {
+                act["args"] = MASKED_ARGUMENTS.into();
+                crate::erase::reprint(act).ok_or_else(bad)?;
+                edited = true;
+            }
+        }
+        if edited {
+            changes.insert(seq, Json(data.to_string()));
+        }
+    }
+    Ok(changes.into_iter().collect())
+}
+
+/// The run, tool and arguments of the calls that an answer makes.
+fn arguments(item: &Item, wanted: impl Fn(&str) -> bool) -> Vec<(u64, String, String)> {
+    let Entry::Answer { answer, .. } = &item.event else {
+        return vec![];
+    };
+    let calls = answer.blocks.iter().filter_map(|block| match block {
+        Block::Call { id, tool, args, .. } if wanted(id) => {
+            Some((item.run.0, tool.clone(), args.0.clone()))
+        }
+        _ => None,
+    });
+    calls.collect()
 }
 
 impl Sessions {
@@ -246,7 +335,11 @@ impl Sessions {
         if asked.is_empty() {
             return Ok(vec![]);
         }
-        let revisions = self.revisions(owner)?;
+        let mut wanted = HashMap::<String, HashSet<u64>>::new();
+        for (_, (name, seq)) in &asked {
+            wanted.entry(name.clone()).or_default().insert(*seq);
+        }
+        let revisions = self.revisions(owner, &wanted)?;
         Ok(asked
             .into_iter()
             .filter(|(source, place)| {

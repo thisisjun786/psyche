@@ -11,11 +11,22 @@ On Unix, opening a writer removes group and other access to an existing
 journal. If the permission change fails, opening fails.
 Only trusted host code should select the store, policy and session identity.
 
+## Where journals are kept
+
+`Sessions` reads and writes through the `Journals` port. `Sessions::at(folder)`
+keeps each journal in a file. That is the light mode, which needs no database.
+[`psys-session-journal-pg`](../session-journal-pg/README.md) keeps them in
+PostgreSQL and is what Psyche Core uses for a folder that is bound to it. Both
+pass the same tests. A writer of either is a `SessionStore`, which `create`,
+`resume` and `fork` return. Attached files stay in the folder with both, and
+`backup_originals` and `restore_originals` carry those of a store that has no
+journal files. `take_file_journals` hands the files of a folder to another store.
+
 ## Session directory
 
 `Sessions::at(folder)` works for a chat client or a batch review service.
 Use `create(&key)` for a new file or `resume(&key)` for an existing one,
-then pass that `FileStore` to `Session::open` with the run and gate.
+then pass that `SessionStore` to `Session::open` with the run and gate.
 The host checks required opening hooks first. On Unix, new session roots
 and owner directories are created with mode 0700 subject to the umask.
 Existing directories retain their permissions. Choose a private root.
@@ -100,6 +111,20 @@ one of the owner's journals cannot be read, because it may name the file.
 `Sessions::backup` carries every original that a message still names. A
 restore leaves out the files of messages withdrawn since. A `FileStore` opened
 on its own path has no place for files and refuses them.
+
+## Deleting messages
+
+`Sessions::clear(&key, &[seq])` empties the text and files of these messages and
+results in this session and every fork, and returns the numbers that are gone.
+The line, its number, its time and the outcome of each call stay, so the order,
+a resumed session, a summary and a fork keep their shape. Results that
+repeated the words as a quotation go too. Nothing else follows: no memory,
+summary or later answer is looked for. It waits for a writer to finish and
+refuses nobody afterwards.
+
+A deleted line has a higher revision. `Past` leaves it out, and
+`Past::gone(&owner, &refs)` tells in one lookup which sources were deleted since a
+memory read them. Atropos asks that right before it quotes.
 
 ## Erasing withdrawn text
 

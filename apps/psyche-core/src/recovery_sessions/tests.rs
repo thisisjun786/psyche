@@ -325,12 +325,12 @@ async fn postgres_replays_later_forget_and_exclusion_from_the_tracked_ledger() {
             .unwrap()
             .is_none()
     );
-    let seat = seat::select(&dir, Some(live.as_ref()), &mut vec![])
-        .await
-        .unwrap();
+    let seat::Selected { seat, db, .. } =
+        seat::select_for_chat(&dir, Some(live.as_ref()), &mut vec![])
+            .await
+            .unwrap();
     let key = index::key("source");
     let other = index::key("unrelated");
-    let db = psys_session_journal::Sessions::at(&dir);
     let id = record(&db, &key, "later forgotten").await;
     record(&db, &other, "independent history").await;
     // The note points to an engine record, not directly to the user line.
@@ -440,26 +440,30 @@ async fn postgres_replays_later_forget_and_exclusion_from_the_tracked_ledger() {
         .await
         .unwrap();
     let dir = dest.join("sessions");
-    let restored = psys_session_journal::Sessions::at(&dir);
-    assert!(restored.entries(&key).unwrap().withdrawn.contains(&2));
+    // A conversation comes back as it was at the backup. The seat still knows
+    // that the source is withdrawn, so no engine builds on it again.
+    let seat::Selected {
+        seat, db: restored, ..
+    } = seat::select_for_chat(&dir, Some(empty.as_ref()), &mut vec![])
+        .await
+        .unwrap();
+    for key in [&key, &other] {
+        assert_eq!(restored.history(key).unwrap(), db.history(key).unwrap());
+    }
     assert!(
         restored
-            .entries(&key)
-            .unwrap()
-            .withdrawn
-            .contains(&note.seq)
-    );
-    assert!(
-        !restored
             .history(&key)
             .unwrap()
             .iter()
             .any(|i| i.seq == note.seq)
     );
-    assert_eq!(
-        restored.history(&other).unwrap(),
-        db.history(&other).unwrap()
-    );
+    let sources = [&id, "record:1"].map(|id| SourceRef {
+        id: id.to_owned(),
+        revision: 1,
+    });
+    assert_eq!(seat.fallen(&sources).await.unwrap(), sources);
+    drop(seat);
+    assert_eq!(restored.list(&key.owner).unwrap().len(), 2);
     let policy = Exclusions::open(&dir, &key.owner, &[]).unwrap();
     assert!(
         !policy

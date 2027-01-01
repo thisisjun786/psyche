@@ -165,6 +165,18 @@ Read what a space that the product declares noted or advised:
   psyche space forget ID MATTER [--sessions DIR]
                                Withdraw a question and all that was made from it
 
+Say which accounts are one person, team, organization or other group:
+  psyche directory [list] [--sessions DIR]
+                               One JSON line per entry, then what an agent proposed
+  psyche directory confirm N | decline N
+                               Answer a proposal. Nothing is linked before that
+  psyche directory add KIND NAME [ACCOUNT...]
+                               Begin an entry, such as
+                               add person Nia slack:U1 mail:nia@example.com
+  psyche directory split N NAME ACCOUNT...
+                               Give these accounts of entry N an entry of their own,
+                               and take back what was concluded from the link
+
 Look for open decisions that have waited too long:
   psyche doctor [--sessions DIR]
                                Warns after 183 days about decisions of this folder.
@@ -342,11 +354,38 @@ fn session_name(s: String) -> Result<String, &'static str> {
     Ok(s)
 }
 
-const COMMANDS: [&str; 30] = [
-    "chat", "run", "rpc", "t3", "telegram", "sessions", "resume", "fork", "cache", "login",
-    "logout", "accounts", "key", "hub", "models", "start", "stop", "status", "migrate", "backup",
-    "verify", "restore", "update", "rollback", "world", "advise", "doctor", "fleet", "worker",
+const COMMANDS: [&str; 31] = [
+    "chat",
+    "run",
+    "rpc",
+    "t3",
+    "telegram",
+    "sessions",
+    "resume",
+    "fork",
+    "cache",
+    "login",
+    "logout",
+    "accounts",
+    "key",
+    "hub",
+    "models",
+    "start",
+    "stop",
+    "status",
+    "migrate",
+    "backup",
+    "verify",
+    "restore",
+    "update",
+    "rollback",
+    "world",
+    "advise",
+    "doctor",
+    "fleet",
+    "worker",
     "space",
+    "directory",
 ];
 
 /// The help for a command line that asks for it. A person asks before anything
@@ -366,8 +405,18 @@ pub fn help(args: &[String]) -> Option<&'static str> {
         return rest.iter().any(asks).then_some(crate::hub::HELP);
     }
     let grouped = [
-        "t3", "login", "logout", "accounts", "key", "models", "backup", "restore", "world",
-        "advise", "space",
+        "t3",
+        "login",
+        "logout",
+        "accounts",
+        "key",
+        "models",
+        "backup",
+        "restore",
+        "world",
+        "advise",
+        "space",
+        "directory",
     ];
     let asked = match rest {
         [flag] => asks(flag),

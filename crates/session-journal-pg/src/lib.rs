@@ -17,9 +17,13 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
+    time::{Duration, Instant},
 };
 use tokio::{runtime::Runtime, sync::Mutex};
 use tokio_postgres::Config;
+
+/// How long a file that another program holds is waited for.
+const IMPORT_WAIT: Duration = Duration::from_secs(3);
 
 type Result<T> = std::result::Result<T, StoreError>;
 
@@ -153,15 +157,29 @@ impl PgJournals {
     /// deleted. Repeat this at every opening: without files it costs one look.
     ///
     /// # Errors
-    /// Fails with `Taken` while another program has one of the files open.
+    /// Fails with `Taken` while another program has one of the files open. One
+    /// that only moves the same files is waited for.
     pub fn import_files(&self) -> Result<Imported> {
         let mut sessions = 0;
-        let kept = take_file_journals(&self.0.folder, |journal| {
-            let taken = self.import(journal)?;
-            sessions += usize::from(taken);
-            Ok(taken)
-        })?;
-        Ok(Imported { sessions, kept })
+        let started = Instant::now();
+        loop {
+            let kept = take_file_journals(&self.0.folder, |journal| {
+                let taken = self.import(journal)?;
+                sessions += usize::from(taken);
+                Ok(taken)
+            });
+            match kept {
+                Err(StoreError::Taken) if started.elapsed() < IMPORT_WAIT => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                kept => {
+                    return Ok(Imported {
+                        sessions,
+                        kept: kept?,
+                    });
+                }
+            }
+        }
     }
 
     fn import(&self, journal: &FileJournal) -> Result<bool> {

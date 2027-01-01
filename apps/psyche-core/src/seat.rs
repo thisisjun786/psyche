@@ -67,6 +67,8 @@ pub(crate) fn engines() -> Engines {
         engine("space/", Module::CRADLE, &[Prefix("space_")]),
         // The core itself, for what a space is before anything happens in it.
         engine("clotho", Module::CRADLE, &[Prefix("clotho_")]),
+        // Who is who. It is the memory's, and nothing else can rebuild it.
+        engine("directory", Module::MOIRAI, &[Prefix("directory_")]),
         engine(
             "moirai",
             Module::MOIRAI,

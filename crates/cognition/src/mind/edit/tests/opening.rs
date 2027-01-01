@@ -327,3 +327,112 @@ fn a_restricted_claim_on_the_same_line_does_not_move_a_quote() {
         assert!(!notes[0].text.contains("Ben"));
     }
 }
+
+/// A conversation whose first line is deleted while a note about it is made.
+struct Deleting {
+    before: Stretch,
+    after: Stretch,
+    /// The checks that still find the line.
+    left: std::sync::atomic::AtomicUsize,
+    gone: std::sync::atomic::AtomicBool,
+}
+
+impl Deleting {
+    fn now(&self) -> &Stretch {
+        match self.gone.load(std::sync::atomic::Ordering::SeqCst) {
+            true => &self.after,
+            false => &self.before,
+        }
+    }
+}
+
+impl Past for Deleting {
+    fn ended<'a>(&'a self, _: &'a Owner) -> BoxFuture<'a, Result<Vec<(SourceRef, At)>, Unsure>> {
+        Box::pin(std::future::ready(Ok(vec![(
+            self.now().source.clone(),
+            At(20),
+        )])))
+    }
+
+    fn stretch<'a>(
+        &'a self,
+        _: &'a Owner,
+        id: &'a SourceRef,
+    ) -> BoxFuture<'a, Result<Option<Stretch>, Unsure>> {
+        let found = Some(self.now()).filter(|s| s.source == *id).cloned();
+        Box::pin(std::future::ready(Ok(found)))
+    }
+
+    fn gone<'a>(
+        &'a self,
+        _: &'a Owner,
+        sources: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let waited = self.left.try_update(SeqCst, SeqCst, |n| n.checked_sub(1));
+        if waited.is_err() {
+            self.gone.store(true, SeqCst);
+        }
+        let old = &self.before.lines[0].source;
+        let gone = match self.gone.load(SeqCst) {
+            true => sources.iter().filter(|s| *s == old).cloned().collect(),
+            false => vec![],
+        };
+        Box::pin(std::future::ready(Ok(gone)))
+    }
+}
+
+#[test]
+fn a_line_deleted_from_the_conversation_is_never_quoted_and_the_rest_still_is() {
+    use psys_outlets::outlets::HeardIn;
+    let mut before = run("trip", "code", "The ferry locker code is 4829.");
+    before.source = source("talk");
+    let other = run("trip", "time", "The ferry leaves at nine.");
+    before.lines.extend(other.lines);
+    let mut after = before.clone();
+    after.source.revision = 2;
+    after.lines.remove(0);
+    let mut quoted = 0;
+    // The deletion lands before the note, and then between each of its checks.
+    for left in 0..8 {
+        let f = setup(Kind::Fact);
+        f.seat.withdraw("first");
+        let past = Arc::new(Deleting {
+            before: before.clone(),
+            after: after.clone(),
+            left: left.into(),
+            gone: false.into(),
+        });
+        let view = Arc::new(MemoryView::default());
+        let engine = Engine::new(f.seat.clone(), past.clone(), view, "test".into());
+        block(engine.follow(&owner(), &Cancel::default())).unwrap();
+        let _clock = crate::mind::clock::freeze();
+        let ask = |session: &str| {
+            let heard = HeardIn {
+                owner: owner(),
+                session: session.into(),
+                words: "ferry".into(),
+            };
+            let cx = Cx {
+                now: At(100),
+                utc_offset_min: None,
+                deadline: At(3100),
+                cancel: Cancel::default(),
+            };
+            let notes = block(Plug::<Heard>::at(&engine, &heard, &cx)).unwrap();
+            notes.into_iter().map(|n| n.text).collect::<String>()
+        };
+        let first = ask("one");
+        assert!(first.contains("nine"), "{left}: {first}");
+        let deleted = past.gone.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(!deleted || !first.contains("4829"), "{left}: {first}");
+        quoted += usize::from(first.contains("4829"));
+        past.gone.store(true, std::sync::atomic::Ordering::SeqCst);
+        let later = ask("two");
+        assert!(
+            later.contains("nine") && !later.contains("4829"),
+            "{left}: {later}"
+        );
+    }
+    assert!((1..8).contains(&quoted), "{quoted}");
+}

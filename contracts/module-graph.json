@@ -120,7 +120,8 @@
     "postgres-seat": {
       "path": "crates/seat-pg",
       "additional_paths": [
-        "crates/recall-pg"
+        "crates/recall-pg",
+        "crates/session-journal-pg"
       ],
       "allowed_dependencies": [
         "contracts",

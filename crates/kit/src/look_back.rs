@@ -5,6 +5,8 @@
 //! The journal still holds every original, so this tool searches them and
 //! pages through one exactly. It reads this session alone. A result names the
 //! lines it repeats, and a withdrawal of any of them removes it as a whole.
+pub mod delete;
+
 use crate::evidence;
 use psys_outlets::{
     BoxFuture,
@@ -648,7 +650,7 @@ fn content<'a>(
                     Block::Text(text) if !text.is_empty() => parts.push(text.as_str().into()),
                     Block::Call { id, tool, args, .. } => {
                         calls.insert(id, tool);
-                        if tool != LOOK_BACK {
+                        if tool != LOOK_BACK && tool != delete::DELETE_MESSAGES {
                             parts.push(format!("[called {tool} {}]", args.0).into());
                         }
                     }
@@ -676,7 +678,7 @@ fn content<'a>(
         } => {
             files = returned;
             tool = calls.remove(id.as_str()).unwrap_or("tool");
-            if tool == LOOK_BACK || !from.is_empty() {
+            if matches!(tool, LOOK_BACK | delete::DELETE_MESSAGES) || !from.is_empty() {
                 return None;
             }
             text.as_str().into()

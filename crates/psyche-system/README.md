@@ -22,6 +22,7 @@ psyche-system = "=0.0.1-alpha.1"
 | `clotho` | `psys-world` | **Clotho** runs the field agents live and work in: spaces that watch for change, a simulated village and a room for advice |
 | `mnemosyne` | `psys-storage` | **Mnemosyne** keeps the database schemas, backups and large files |
 | `ledger_pg` | `psys-ledger-pg` | The PostgreSQL adapter for the one ledger, its receipts and withdrawals |
+| `session_journal_pg` | `psys-session-journal-pg` | The PostgreSQL store of the conversations |
 | `themis` | `psys-method` | **Themis** selects reviewed methods and pins their versions |
 | `rhea` | `psys-model` | **Rhea** carries model calls to the provider and account the core chose |
 

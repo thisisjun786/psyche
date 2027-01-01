@@ -94,6 +94,52 @@ fn heard(recall: &Recall, owner: &Owner, session: &str, words: &str) -> Vec<Note
     block(Plug::<Heard>::at(recall, &input, &cx)).unwrap()
 }
 
+/// Conversations in which these lines were deleted.
+struct Deleted(Vec<SourceRef>);
+impl Past for Deleted {
+    fn ended<'a>(&'a self, _: &'a Owner) -> BoxFuture<'a, Result<Vec<(SourceRef, At)>, Unsure>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+    fn stretch<'a>(
+        &'a self,
+        _: &'a Owner,
+        _: &'a SourceRef,
+    ) -> BoxFuture<'a, Result<Option<Stretch>, Unsure>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn gone<'a>(
+        &'a self,
+        _: &'a Owner,
+        sources: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+        let gone = sources.iter().filter(|s| self.0.contains(s)).cloned();
+        Box::pin(std::future::ready(Ok(gone.collect())))
+    }
+}
+
+#[test]
+fn a_fact_is_not_quoted_once_its_line_was_deleted() {
+    let dir = Scratch::new();
+    let seat = dir.open();
+    let owner = Owner::new("app", "person", "agent").unwrap();
+    let remember = Remember::new(seat.clone());
+    let code = said("code", By::Person, "The ferry locker code is 4829.");
+    let time = said("time", By::Person, "The ferry leaves at nine.");
+    for line in [&code, &time] {
+        let What::Said { text, .. } = &line.what else {
+            panic!()
+        };
+        block(remember.keep(&owner, line, text, SPOKEN)).unwrap();
+    }
+    let told = |deleted: Vec<SourceRef>| {
+        let recall = Recall::new(seat.clone()).with_past(Arc::new(Deleted(deleted)));
+        heard(&recall, &owner, "new", "ferry").remove(0).text
+    };
+    assert!(told(vec![]).contains("4829"));
+    let left = told(vec![code.source.clone()]);
+    assert!(left.contains("nine") && !left.contains("4829"), "{left}");
+}
+
 #[test]
 fn immediate_correction_outlives_its_withdrawn_line() {
     let dir = Scratch::new();

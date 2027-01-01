@@ -68,6 +68,7 @@ fn budget_files(
     for journal in journals {
         names.insert(budget_name(&journal.key().map_err(|_| invalid())?));
     }
+    let named = names.clone();
     if database {
         for entry in fs::read_dir(dir)? {
             names.extend(entry?.file_name().into_string().ok());
@@ -91,9 +92,14 @@ fn budget_files(
         if (meta.dev(), meta.ino()) != (opened.dev(), opened.ino()) {
             return Err(budget_error());
         }
-        let snapshot =
-            BudgetSnapshot::read(io::BufReader::new(file)).map_err(|_| budget_error())?;
-        budgets.insert(name, snapshot);
+        match BudgetSnapshot::read(io::BufReader::new(file)) {
+            Ok(snapshot) => {
+                budgets.insert(name, snapshot);
+            }
+            Err(_) if named.contains(&name) => return Err(budget_error()),
+            // Nothing says that this one belongs to a conversation.
+            Err(_) => {}
+        }
     }
     Ok(budgets)
 }

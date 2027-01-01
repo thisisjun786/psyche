@@ -71,6 +71,7 @@ RUST_KITS_STORAGE_PREFIXES: tuple[str, ...] = (
     "crates/storage/",
     "crates/seat-pg/",
     "crates/recall-pg/",
+    "crates/session-journal-pg/",
     *TOOLCHAIN_WIDE_FILES,
     *WIDE_PATHS,
 )
@@ -87,8 +88,10 @@ POSTGRES_PREFIXES: tuple[str, ...] = (
     "crates/fleet/",
     "crates/seat-pg/",
     "crates/recall-pg/",
+    "crates/session-journal-pg/",
     "crates/cognition/",
     "crates/mind-cli/",
+    "crates/record/",
     "apps/psyche-core/Cargo.toml",
     "apps/psyche-core/src/bundle.rs",
     "apps/psyche-core/src/database.rs",

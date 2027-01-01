@@ -16,6 +16,7 @@ pub mod controller;
 pub mod database;
 mod debug;
 mod declared;
+pub mod directory;
 pub mod doctor;
 mod external;
 pub mod fleet;

@@ -11,7 +11,7 @@ use psys_outlets::{
 };
 use psys_permission::{Gate, Rules};
 use psys_runtime::{EventKind, How, Icarus, Live, Parts, drive::seat::FileSeat, host::history};
-use psys_session_journal::{FileStore, Session, Sessions};
+use psys_session_journal::{Session, SessionStore, Sessions};
 use psys_types::*;
 use std::{
     env,
@@ -28,7 +28,7 @@ const OLD: &str = "withdrawn-blue-orchid";
 const LIMIT: Duration = Duration::from_secs(15);
 
 struct Interrupt {
-    store: FileStore,
+    store: SessionStore,
     armed: Arc<OnceLock<()>>,
 }
 

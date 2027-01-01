@@ -26,6 +26,7 @@ psys-outlets = { workspace = true, features = ["requests"] }
 psys-permission.workspace = true
 psys-runtime.workspace = true
 psys-session-journal.workspace = true
+psys-session-journal-pg.workspace = true
 psys-storage.workspace = true
 psys-types.workspace = true
 psys-world.workspace = true

@@ -2142,6 +2142,7 @@ dependencies = [
  "psys-permission",
  "psys-runtime",
  "psys-session-journal",
+ "psys-session-journal-pg",
  "psys-storage",
  "psys-types",
  "psys-world",

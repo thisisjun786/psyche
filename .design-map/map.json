@@ -7524,7 +7524,8 @@
       ],
       "evidence": [
         "delivery-gate-runs",
-        "ci-partitions"
+        "ci-partitions",
+        "ci-build-scope"
       ],
       "decision_lines": [
         {
@@ -7566,6 +7567,7 @@
         "scripts/ci/check_design_map.sh",
         "tests/ci/",
         "scripts/ci/psyche_lanes.py",
+        "scripts/ci/main_gate.py",
         ".github/psyche-crossings.txt",
         "docs/development/not-running-yet.md",
         "scripts/ci/auto_revert.py",

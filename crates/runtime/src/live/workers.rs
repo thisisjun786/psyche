@@ -8,7 +8,6 @@ use psys_types::{Act, ActResult, Entry, Item, Json, RunId, SessionKey, events::E
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     future::pending,
-    ops::Range,
     sync::{Arc, Mutex},
 };
 use tokio::{sync::oneshot, task::JoinHandle};
@@ -82,7 +81,7 @@ struct Worker {
     act: Act,
     identity: Option<Identity>,
     stop: Option<oneshot::Sender<()>>,
-    task: JoinHandle<(ActResult, Vec<Range<usize>>)>,
+    task: JoinHandle<(ActResult, super::outline::LeftOut)>,
 }
 
 /// Commands that lost their worker and may still run. A child shares the list
@@ -148,7 +147,7 @@ pub(super) struct Workers {
     above: Option<Left>,
     launches: LaunchIndex,
     /// Parts of the last result of each act that the model does not see.
-    left_out: HashMap<u64, Vec<Range<usize>>>,
+    left_out: HashMap<u64, super::outline::LeftOut>,
 }
 
 impl Workers {
@@ -169,8 +168,8 @@ impl Workers {
         }
     }
 
-    pub(super) fn left_out(&self, act: Act) -> &[Range<usize>] {
-        self.left_out.get(&act.id).map_or(&[], Vec::as_slice)
+    pub(super) fn left_out(&self, act: Act) -> Option<&super::outline::LeftOut> {
+        self.left_out.get(&act.id)
     }
 
     pub(super) fn left(&self) -> Left {
@@ -221,7 +220,7 @@ impl Workers {
                     let handed_over = worker.handed_over();
                     let stopped = worker.stop().await;
                     let result = if handed_over { ActResult::Unknown } else { stopped.into_result() };
-                    return (result, Vec::new());
+                    return (result, Default::default());
                 }
                 result = worker.finish() => result,
                 () = show => ActResult::Unknown,
@@ -230,10 +229,10 @@ impl Workers {
                 // A stop never waits for advice about a finished result.
                 Some(question) => tokio::select! {
                     biased;
-                    _ = cancelled => Vec::new(),
+                    _ = cancelled => Default::default(),
                     gaps = question.ask(&mut result) => gaps,
                 },
-                None => Vec::new(),
+                None => Default::default(),
             };
             (result, gaps)
         });
@@ -259,7 +258,7 @@ impl Workers {
                 result = answer => result,
                 _ = cancelled => ActResult::Interrupted,
             };
-            (result, Vec::new())
+            (result, Default::default())
         });
         self.queue.push_back(Worker {
             act,
@@ -294,7 +293,7 @@ impl Workers {
             act,
             identity: None,
             stop: None,
-            task: tokio::spawn(async move { (result, Vec::new()) }),
+            task: tokio::spawn(async move { (result, Default::default()) }),
         });
     }
 
@@ -317,7 +316,7 @@ impl Workers {
         }
         let act = first.act;
         self.queue.pop_front();
-        let (result, gaps) = result.unwrap_or((ActResult::Unknown, Vec::new()));
+        let (result, gaps) = result.unwrap_or((ActResult::Unknown, Default::default()));
         // Another run counts its acts from the start again.
         self.left_out.insert(act.id, gaps);
         (act, result)

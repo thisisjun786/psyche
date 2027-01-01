@@ -253,6 +253,20 @@ impl Rules for Policy {
     }
 }
 
+/// Knows an error by its name, as the host's own outline does.
+struct Errors;
+impl psys_runtime::Outline for Errors {
+    fn outline(&self, _: psys_runtime::Printed, _: Cancel) -> BoxFuture<'_, psys_runtime::Shown> {
+        Box::pin(async { Default::default() })
+    }
+    fn telling(&self, log: &str) -> Vec<std::ops::Range<usize>> {
+        let errors = log.match_indices("error:");
+        errors
+            .map(|(at, _)| at..log[at..].find('\n').map_or(log.len(), |end| at + end + 1))
+            .collect()
+    }
+}
+
 struct Scene {
     live: Live,
     events: Events,
@@ -321,6 +335,7 @@ impl Scene {
         let seat = psys_runtime::drive::seat::FileSeat::open(dir.join("seat")).unwrap();
         parts.seat = Some(Arc::new(seat));
         parts.hands = Some(Arc::new(Hands(shell.clone())));
+        parts.outline = Some(Arc::new(Errors));
         let own = shell.clone();
         parts.child_hands = Some(Arc::new(move |_, _| Ok(Arc::new(Hands(own.clone())))));
         parts.child_tools = |name| name == "shell";
@@ -464,6 +479,42 @@ async fn a_command_in_the_background_leaves_the_model_free() {
     s.answered("done").await;
     assert!(!build.stopped.load(SeqCst));
     assert_eq!(s.shell.launched.lock().unwrap().len(), 1);
+    s.close().await;
+}
+
+#[tokio::test]
+async fn an_early_error_stays_in_the_short_output_of_a_command_in_the_background() {
+    const CAUSE: &str = "error: the harbour gate is missing";
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Scene::open(dir.path(), How::Create, Some("go")).await;
+    let (point, id) = s.start("build").await;
+    let build = s.shell.fake("build");
+    let noise = |from: usize, to: usize| -> String {
+        (from..to).map(|n| format!("step {n} is done\n")).collect()
+    };
+    let log = format!("{}{CAUSE}\n{}", noise(0, 300), noise(300, 3000));
+    build.output.push(log.as_bytes());
+    point.call("look", "task_output", json!({"id": id}));
+    let point = s.point().await;
+    let text = point.last();
+    assert!(
+        text.contains(CAUSE) && text.contains("step 2999 is done"),
+        "{text}"
+    );
+    assert!(!text.contains("step 1000 is done") && text.len() < 10 * 1024);
+    assert!(text.contains("Only errors and the end of the output are shown."));
+    // The same holds once it has ended.
+    build.end.send_replace(Some(ActResult::Failed(log.clone())));
+    point.call("again", "task_output", json!({"id": id, "wait": 60}));
+    let point = s.point().await;
+    let text = point.last();
+    assert!(
+        text.contains(CAUSE) && text.contains("step 2999 is done"),
+        "{text}"
+    );
+    assert!(!text.contains("step 1000 is done"));
+    point.say("It failed.");
+    s.answered("It failed.").await;
     s.close().await;
 }
 

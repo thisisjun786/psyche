@@ -12,17 +12,21 @@ use psys_cognition::mind::{
     recall::{Passage, Query, RecallScore},
 };
 use psys_kit::hands::WebAccess;
-use psys_model::{judgment::FailoverJudge, stencil::Cloud};
+use psys_model::{
+    judgment::FailoverJudge,
+    stencil::{Cloud, Notice},
+};
 use psys_outlets::{
     BoxFuture, Cancel, Relevance,
     budget::Allowance,
     corpus::Called,
     judgment::{Judgment, JudgmentProvider, Primitive},
     outlets::SourceRef,
-    receipt::Receipts,
+    receipt::{Receipts, Saving, Savings},
 };
 use std::{
     ffi::OsString,
+    num::NonZeroU64,
     sync::{Arc, OnceLock},
     time::Duration,
 };
@@ -43,6 +47,40 @@ const CHAT: &str = "PSYCHE_STENCIL_CHAT";
 /// How long recall may wait for the pass, in milliseconds.
 const WAIT: &str = "PSYCHE_STENCIL_WAIT_MS";
 const USUAL_WAIT: Duration = Duration::from_millis(1200);
+
+/// Show every result with this number whole, to compare. Without it none is.
+const CONTROL: &str = "PSYCHE_SPOTLIGHT_CONTROL";
+
+/// The control group that the owner asked for, to measure shortened results.
+pub(crate) fn control() -> Option<NonZeroU64> {
+    accessory::set(|name| std::env::var_os(name), CONTROL)?
+        .parse()
+        .ok()
+}
+
+/// One line for each session that meets a refusal, and a receipt of it. All
+/// that the pass did then goes on in the ordinary way.
+pub(crate) fn refusals(savings: Savings) -> Notice {
+    Notice::new(move |status| {
+        crate::report()(&refusal(status));
+        savings(Saving::Refused {
+            service: ACCOUNT.into(),
+            status,
+        });
+    })
+}
+
+fn refusal(status: u16) -> String {
+    let why = match status {
+        401 => "its key is not accepted",
+        402 => "its allowance is used up",
+        403 => "it does not include this service",
+        _ => "it no longer offers this service",
+    };
+    format!(
+        "the OMP Pass was refused, because {why} (HTTP {status}). Long output is shortened on this computer alone and the usual model judges until it answers again"
+    )
+}
 
 /// It has no `Debug`, because it holds the key.
 pub(crate) struct Pass {
@@ -70,7 +108,9 @@ pub(crate) fn pass() -> Option<&'static Pass> {
         });
         // A key that this refused must not serve the web tools either.
         // A session then says where the receipts go.
-        let web = pass.as_ref().map(|pass| pass.web(Arc::new(|_| {})));
+        let web = pass
+            .as_ref()
+            .map(|pass| pass.web(Arc::new(|_| {}), Notice::new(|_| {})));
         psys_kit::hands::use_web(web.unwrap_or_default());
         pass
     };
@@ -135,11 +175,12 @@ impl Pass {
         usual: Arc<dyn JudgmentProvider>,
         budget: Arc<dyn Allowance>,
         receipts: Receipts,
+        refusals: &Notice,
     ) -> Option<Arc<FailoverJudge>> {
         let judge = self.judgment.then(|| self.cloud.judge(usual))?.ok()?;
         let clock = Arc::new(crate::live::Wall);
         let judge = judge.reporting(ACCOUNT, clock, receipts);
-        Some(Arc::new(judge.metered(budget)))
+        Some(Arc::new(judge.metered(budget).noticing(refusals)))
     }
 
     /// The local model stays, and as many memories are compared as before.
@@ -161,21 +202,21 @@ impl Pass {
 
     /// Scores lines, paths and earlier turns. `None` if the owner turned that off.
     /// Each send leaves its receipt with `receipts`.
-    pub fn relevance(&self, receipts: Receipts) -> Option<Arc<dyn Relevance>> {
+    pub fn relevance(&self, receipts: Receipts, refusals: Notice) -> Option<Arc<dyn Relevance>> {
         if !self.spotlight {
             return None;
         }
         let clock = Arc::new(crate::live::Wall);
         let spotlight = self.cloud.spotlight(clock, receipts).ok()?;
-        Some(Arc::new(spotlight))
+        Some(Arc::new(spotlight.noticing(refusals)))
     }
 
     /// What the web and file tools use.
-    pub fn web(&self, receipts: Receipts) -> WebAccess {
+    pub fn web(&self, receipts: Receipts, refusals: Notice) -> WebAccess {
         let search = || psys_tools::StencilSearch::with_key(self.hidden());
         WebAccess {
             search: self.search.then(search).flatten(),
-            relevance: self.relevance(receipts),
+            relevance: self.relevance(receipts, refusals),
         }
     }
 }

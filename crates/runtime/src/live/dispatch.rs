@@ -480,6 +480,7 @@ impl Driver {
                         view: 0..usize::MAX,
                         from: vec![],
                         gaps: Vec::new(),
+                        repeats: Vec::new(),
                         files: Vec::new(),
                     };
                     return self
@@ -504,6 +505,7 @@ impl Driver {
                             view: 0..usize::MAX,
                             from: vec![],
                             gaps: Vec::new(),
+                            repeats: Vec::new(),
                             files: Vec::new(),
                         }],
                     ),

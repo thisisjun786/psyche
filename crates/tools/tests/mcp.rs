@@ -383,3 +383,26 @@ async fn a_server_that_cannot_start_leaves_the_others_working() {
     assert!(text.contains(r#""unavailable":["broken:"#), "{text}");
     assert!(text.contains("the key is missing"), "{text}");
 }
+
+/// The model can say what it looks for. The server never hears of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_offered_by_name_takes_a_purpose_that_stays_here() {
+    use psys_outlets::catalog::{purpose, wants};
+    let scene = Scene::new();
+    let servers = scene.servers(Server {
+        eager: true,
+        ..Server::new("pier", scene.stdio())
+    });
+    let (tools, _) = servers.opening().await;
+    let paint = tools.iter().find(|tool| tool.name == "pier__paint_boat");
+    assert!(wants(&paint.unwrap().schema.0));
+    let args = r#"{"color":"red","about":"whether the paint is dry"}"#;
+    assert_eq!(purpose(args).as_deref(), Some("whether the paint is dry"));
+    let sent = servers
+        .call_offered("pier__paint_boat", args, &Flight::default())
+        .await;
+    assert_eq!(completed(sent), "Painted it red.");
+    let calls = scene.messages();
+    let sent = calls.iter().find(|m| m["method"] == "tools/call").unwrap();
+    assert_eq!(sent["params"]["arguments"], json!({"color":"red"}));
+}

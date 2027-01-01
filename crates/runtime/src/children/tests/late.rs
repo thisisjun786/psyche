@@ -132,6 +132,7 @@ fn late_refusal_closes_the_call_without_starting_a_child() {
             view: 0..6,
             from: vec![],
             gaps: Vec::new(),
+            repeats: Vec::new(),
             files: Vec::new(),
         },
     );
@@ -253,6 +254,7 @@ fn only_unfilled_slots_block_the_next_answer() {
             view: 0..0,
             from: vec![],
             gaps: Vec::new(),
+            repeats: Vec::new(),
             files: Vec::new(),
         },
     );

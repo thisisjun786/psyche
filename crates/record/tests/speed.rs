@@ -148,6 +148,7 @@ async fn talk(session: &mut Session<SessionStore>, of: u64) -> Vec<SourceRef> {
                 view: 0..usize::MAX,
                 from: vec![],
                 gaps: vec![],
+                repeats: vec![],
                 files: vec![],
             },
             answer(

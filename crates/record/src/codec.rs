@@ -84,6 +84,7 @@ pub(super) fn encode(item: &Item) -> Result<Value, StoreError> {
             view,
             from,
             gaps,
+            repeats,
             files,
         }
         | Entry::LateTool {
@@ -93,6 +94,7 @@ pub(super) fn encode(item: &Item) -> Result<Value, StoreError> {
             view,
             from,
             gaps,
+            repeats,
             files,
         } => {
             let mut data = json!({"id":id,"text":text,"how":match how { How::Done=>"done",How::Failed=>"failed",How::Blocked=>"blocked",How::Cut=>"cut",How::Unknown=>"unknown" },"start":view.start,"end":view.end});
@@ -103,6 +105,13 @@ pub(super) fn encode(item: &Item) -> Result<Value, StoreError> {
             if !gaps.is_empty() {
                 let pairs: Vec<_> = gaps.iter().map(|gap| [gap.start, gap.end]).collect();
                 data["gaps"] = json!(pairs);
+            }
+            if !repeats.is_empty() {
+                let parts = repeats.iter().map(|repeat| {
+                    let range = &repeat.range;
+                    json!([range.start, range.end, repeat.of, repeat.at])
+                });
+                data["repeats"] = parts.collect();
             }
             if !files.is_empty() {
                 data["files"] = files.iter().map(encode_file).collect();
@@ -221,6 +230,17 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
                     .collect(),
                 None => Vec::new(),
             };
+            let repeats = match d.get("repeats") {
+                Some(_) => get::<Vec<(usize, usize, u64, usize)>>(d, "repeats")?
+                    .into_iter()
+                    .map(|(start, end, of, at)| Repeat {
+                        range: start..end,
+                        of,
+                        at,
+                    })
+                    .collect(),
+                None => Vec::new(),
+            };
             let files = files(d)?;
             if kind == "late_tool" {
                 Entry::LateTool {
@@ -230,6 +250,7 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
                     view,
                     from,
                     gaps,
+                    repeats,
                     files,
                 }
             } else {
@@ -240,6 +261,7 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
                     view,
                     from,
                     gaps,
+                    repeats,
                     files,
                 }
             }

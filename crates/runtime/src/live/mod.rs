@@ -20,7 +20,7 @@ use journal::Journal;
 mod model;
 mod opening;
 mod outline;
-pub use outline::{Outline, Printed, Shown};
+pub use outline::{Earlier, Outline, Printed, Shown};
 mod progress;
 mod publication;
 use psys_session_journal::publication::Publication;

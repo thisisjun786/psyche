@@ -9,10 +9,12 @@ mod command;
 
 use crate::{
     catalog::{self, Action, DEFAULT_LIMIT},
-    excerpt::{ROOM, choose},
+    excerpt::{self, ROOM, choose},
     output::{self, Kind, ends, gaps, lines, show_errors, tokens},
+    repeat,
 };
 use psys_outlets::{Cancel, Focus, Relevance, RelevanceRequest};
+use psys_types::{CALL_TOOL, Repeat};
 use std::{
     ops::{Range, RangeInclusive},
     time::Duration,
@@ -45,57 +47,164 @@ enum Source {
 
 fn source(tool: &str, args: &str) -> Source {
     match tool {
-        "shell" => serde_json::from_str::<serde_json::Value>(args)
-            .ok()
-            .and_then(|args| Some(command::source(args["command"].as_str()?)))
-            .unwrap_or(Source::File),
-        "grep" => Source::Other,
-        "read" if subject(tool, args).is_some() => Source::Other,
+        "shell" => {
+            let command = serde_json::from_str::<serde_json::Value>(args)
+                .ok()
+                .and_then(|args| Some(command::source(args["command"].as_str()?)))
+                .unwrap_or(Source::File);
+            // Whoever says what they look for does not want it word for word.
+            match command {
+                Source::Known(Kind::Log) => command,
+                _ if wish(tool, args).is_some() => Source::Other,
+                _ => command,
+            }
+        }
+        "grep" | CALL_TOOL => Source::Other,
+        "read" | "web_fetch" if subject(tool, args).is_some() => Source::Other,
         // A tool of an MCP server has the name of its server in front.
         _ if tool.contains("__") => Source::Other,
         _ => Source::File,
     }
 }
 
-/// What a `read` of a long file looks for. Without it every line is wanted.
+/// What a `read` of a long file or a `web_fetch` looks for. Without it every
+/// line is wanted.
 fn subject(tool: &str, args: &str) -> Option<String> {
-    if tool != "read" {
-        return None;
-    }
-    match catalog::parse(tool, args) {
-        Ok(Action::Read { about, .. }) => about.filter(|about| !about.trim().is_empty()),
-        _ => None,
-    }
+    matches!(tool, "read" | "web_fetch")
+        .then(|| catalog::purpose(args))
+        .flatten()
 }
 
-/// What the same `read` returns without `about`. A worker reads further for a
-/// scorer, so this is for a file that got no scores. `None` if nothing changes.
-pub fn ordinary(args: &str, text: &str) -> Option<String> {
-    subject("read", args)?;
-    let Ok(Action::Read { offset, limit, .. }) = catalog::parse("read", args) else {
-        return None;
-    };
-    let limit = limit.unwrap_or(DEFAULT_LIMIT);
+/// What any other call wants from its output.
+fn wish(tool: &str, args: &str) -> Option<String> {
+    matches!(tool, "shell" | "grep" | CALL_TOOL)
+        .then(|| catalog::purpose(args))
+        .flatten()
+}
+
+/// What the same `read` or `web_fetch` returns without `about`. A worker reads
+/// further for a scorer, so this is for a text that got no scores. `None` if
+/// nothing changes.
+pub fn ordinary((tool, args): (&str, &str), text: &str) -> Option<String> {
+    subject(tool, args)?;
     // A worker that reads further never returns more than a scorer takes.
     if text.len() > MOST {
         return None;
     }
-    let end = lines(text).get(limit)?.start;
-    let page = format!(
-        "{}[next offset: {}]",
-        &text[..end],
-        offset.saturating_add(limit)
-    );
+    let page = match catalog::parse(tool, args).ok()? {
+        Action::Read { offset, limit, .. } => {
+            let limit = limit.unwrap_or(DEFAULT_LIMIT);
+            let end = lines(text).get(limit)?.start;
+            let next = offset.saturating_add(limit);
+            format!("{}[next offset: {next}]", &text[..end])
+        }
+        Action::WebFetch { offset, .. } => {
+            let (body, rest) = excerpt::ended(text);
+            excerpt::page(body, offset, rest)
+        }
+        _ => return None,
+    };
     (page != text).then_some(page)
+}
+
+/// What a finished call says about its failure or its tests, to quote it beside
+/// a summary. None for the words of a file or a change, which no scorer gets
+/// unasked, and for a success of anything but a command.
+#[must_use]
+pub fn evidence((tool, args): (&str, &str), failed: bool, text: &str) -> Vec<Range<usize>> {
+    let ours = match source(tool, args) {
+        Source::Known(Kind::Log) => true,
+        Source::Other => failed || tool == "shell",
+        _ => false,
+    };
+    if !ours {
+        return Vec::new();
+    }
+    let parts = output::telling(text);
+    if parts.is_empty() && failed {
+        // The end of a failed call names its reason.
+        let all = lines(text);
+        let last = all.len().saturating_sub(output::TAIL);
+        return (all.get(last).map(|line| line.start..text.len()))
+            .into_iter()
+            .collect();
+    }
+    parts
+}
+
+/// Lines of this result that an earlier one still shows. Whoever asks for
+/// something in a text gets the answer there and not a reference to it, and
+/// `find` lists paths in an order of its own.
+#[must_use]
+pub fn repeats((tool, args): (&str, &str), text: &str, seen: &[repeat::Seen<'_>]) -> Vec<Repeat> {
+    let asks = subject(tool, args).or_else(|| wish(tool, args)).is_some();
+    if asks || tool == "find" {
+        return Vec::new();
+    }
+    repeat::find(text, seen)
+}
+
+/// What a scorer learns about the text besides its lines.
+fn question((tool, args): (&str, &str), focus: &Focus, items: Vec<String>) -> RelevanceRequest {
+    let about = subject(tool, args).or_else(|| wish(tool, args));
+    let part = match tool {
+        "web_fetch" => "part of the page",
+        "read" => "line of the file",
+        _ => "line of the output",
+    };
+    let probe = match &about {
+        Some(about) => {
+            format!("The reader wants to know: {about}\nDoes this {part} help to answer that?")
+        }
+        None => "Does the reader need this line of the output for the task?".into(),
+    };
+    let mut focus = focus.clone();
+    if let Some(about) = about {
+        focus.intent = about;
+    }
+    let mut source = format!("{tool} {}", clip(args, 400));
+    if tool == "web_fetch"
+        && let Ok(Action::WebFetch { url, .. }) = catalog::parse(tool, args)
+    {
+        // What the work is about stays here, and so does the rest of the
+        // address. It can hold what the page's server alone may know.
+        focus = Focus {
+            intent: focus.intent,
+            ..Focus::default()
+        };
+        source = url.split(['?', '#']).next().unwrap_or_default().to_owned();
+    }
+    RelevanceRequest {
+        focus,
+        source,
+        items,
+        probe,
+    }
 }
 
 /// The parts of a successful result that a model can do without at first.
 /// Nothing leaves this computer without a `scorer`. `None` means that a `read`
-/// with a subject got no scores, which is not the same as scores that keep it all.
+/// or `web_fetch` with a subject got no scores, which is not the same as scores that keep it all.
+///
+/// What `repeats` names is left out as well. It is not among the result, and no
+/// scorer gets it again.
 pub async fn fold(
+    scorer: Option<&dyn Relevance>,
+    call: (&str, &str),
+    text: &str,
+    repeats: &[Repeat],
+    focus: &Focus,
+    cancel: &Cancel,
+) -> Option<Vec<Range<usize>>> {
+    let gaps = chosen(scorer, call, text, repeats, focus, cancel).await?;
+    Some(repeat::beside(text, gaps, repeats))
+}
+
+async fn chosen(
     scorer: Option<&dyn Relevance>,
     (tool, args): (&str, &str),
     text: &str,
+    repeats: &[Repeat],
     focus: &Focus,
     cancel: &Cancel,
 ) -> Option<Vec<Range<usize>>> {
@@ -117,32 +226,20 @@ pub async fn fold(
     if subject.is_some() && text.len() > MOST {
         return opening(scorer, (tool, args), text, focus, cancel).await;
     }
-    let left = psys_types::output::kept(&(0..text.len()), &first);
+    let mut gone = first.clone();
+    gone.extend(repeats.iter().map(|repeat| repeat.range.clone()));
+    psys_types::output::fit_gaps(text, &(0..text.len()), &mut gone);
+    let left = psys_types::output::kept(&(0..text.len()), &gone);
     if left < SHORT || !matches!(kind, Source::Other | Source::Known(Kind::Log)) {
         // Many short lines can be more than an ordinary page of a file.
-        return ordinary(args, text)
+        return ordinary((tool, args), text)
             .filter(|_| subject.is_some())
             .is_none()
             .then_some(first);
     }
-    let asked = Asked::of(text, &first, kind != Source::Other);
+    let asked = Asked::of(text, &gone, kind != Source::Other);
     if left <= MOST {
-        let mut focus = focus.clone();
-        let probe = match &subject {
-            Some(about) => {
-                focus.intent.clone_from(about);
-                format!(
-                    "The reader wants to know: {about}\nDoes this line of the file help to answer that?"
-                )
-            }
-            None => "Does the reader need this line of the output for the task?".into(),
-        };
-        let request = RelevanceRequest {
-            focus,
-            source: format!("{tool} {}", clip(args, 400)),
-            items: asked.texts(text),
-            probe,
-        };
+        let request = question((tool, args), focus, asked.texts(text));
         if let Some(scores) = scores(scorer, &request, cancel).await {
             return Some(asked.fold(text, &scores, ROOM..=2 * ROOM, kind != Source::Other));
         }
@@ -169,7 +266,7 @@ async fn opening(
     cancel: &Cancel,
 ) -> Option<Vec<Range<usize>>> {
     let end = text[..text.floor_char_boundary(MOST)].rfind('\n')? + 1;
-    let part = Box::pin(fold(Some(scorer), call, &text[..end], focus, cancel));
+    let part = Box::pin(chosen(Some(scorer), call, &text[..end], &[], focus, cancel));
     let mut gaps = part.await?;
     let last = lines(text).pop()?.start;
     if last > end {
@@ -195,10 +292,8 @@ pub async fn order(
     let aimless = [&focus.task, &focus.said, &focus.intent]
         .iter()
         .all(|words| words.trim().is_empty());
-    // `find` says at one end that paths are missing. That is no path to move.
-    let notice =
-        |line: &&&str| line.starts_with("[Partial output") || line.starts_with("[Skipped ");
-    let incomplete = paths.first().iter().chain(&paths.last()).any(notice);
+    let ends = [paths.first(), paths.last()];
+    let incomplete = ends.into_iter().flatten().any(|line| notice(line));
     if paths.len() < PATHS || text.len() > MOST || aimless || incomplete {
         return None;
     }
@@ -217,6 +312,126 @@ pub async fn order(
         out.push('\n');
     }
     Some(out)
+}
+
+/// `find` says at one end that paths are missing. That is no path.
+#[must_use]
+pub fn notice(line: &str) -> bool {
+    line.starts_with("[Partial output") || line.starts_with("[Skipped ")
+}
+
+/// The words of a description that can stand in a file, as far as every form
+/// of them is written alike.
+#[must_use]
+pub fn stems(about: &str) -> Vec<String> {
+    const COMMON: [&str; 24] = [
+        "the", "and", "for", "that", "this", "with", "from", "into", "where", "which", "what",
+        "when", "how", "are", "is", "it", "of", "in", "to", "on", "or", "an", "file", "files",
+    ];
+    let about = about.to_lowercase();
+    let words = about.split(|c: char| !c.is_alphanumeric());
+    let mut stems: Vec<String> = words
+        .filter(|word| word.chars().count() > 1 && !COMMON.contains(word))
+        .map(|word| match word.chars().count() {
+            long @ 7.. => word.chars().take((long - 3).max(4)).collect(),
+            _ => word.to_owned(),
+        })
+        .collect();
+    stems.sort_unstable();
+    stems.dedup();
+    stems
+}
+
+/// The list of a worker for a host that scores it. Each line is a path and how
+/// its file begins.
+const CANDIDATES: &str = "[Files that may fit the description, with how each begins]\n";
+/// Stands before the paths that fit a description.
+pub const DESCRIBED: &str =
+    "[Files by how well they fit the description, without hidden and generated ones]\n";
+/// Files that are scored. The words of the description put them first.
+const SCORED: usize = 1_000;
+/// Paths shown at first. A reader opens the first few.
+const LIKELY: usize = 30;
+
+/// What a worker returns for a description: its files with the likeliest first.
+/// A `long` list fits in one score and says how each of them begins.
+#[must_use]
+pub fn candidates(found: &[(usize, &str, String)], notices: &[&str], long: bool) -> String {
+    let mut out = String::from(if long { CANDIDATES } else { DESCRIBED });
+    for (at, (_, path, opening)) in found.iter().enumerate() {
+        let opening = if at < SCORED { opening.as_str() } else { "" };
+        // Leave room for the notices.
+        if long && out.len() + path.len() + opening.len() + 1024 > MOST {
+            out.push_str(&format!(
+                "[Partial output: {} files with less in common]\n",
+                found.len() - at
+            ));
+            break;
+        }
+        out.push_str(path);
+        if !opening.is_empty() {
+            out.push('\t');
+            out.push_str(opening);
+        }
+        out.push('\n');
+    }
+    for notice in notices {
+        out.push_str(notice);
+        out.push('\n');
+    }
+    out
+}
+
+/// The files of a `find` that describes them, the likeliest first, and the part
+/// of that list which is left out at first. Without a scorer or its answer they
+/// stay in the order of the worker. `None` if the text is no such list.
+pub async fn files(
+    scorer: Option<&dyn Relevance>,
+    args: &str,
+    text: &str,
+    focus: &Focus,
+    cancel: &Cancel,
+) -> Option<(String, Vec<Range<usize>>)> {
+    let about = catalog::purpose(args)?;
+    let listed = text.strip_prefix(CANDIDATES)?;
+    let (notices, files): (Vec<&str>, Vec<&str>) = listed.lines().partition(|line| notice(line));
+    let path = |file: &&str| file.split('\t').next().unwrap_or_default().to_owned();
+    let asked = files.len().min(SCORED);
+    let mut order: Vec<usize> = (0..files.len()).collect();
+    if let Some(scorer) = scorer.filter(|_| asked > 1) {
+        let request = RelevanceRequest {
+            focus: Focus {
+                intent: about.clone(),
+                ..focus.clone()
+            },
+            source: format!("find {}", clip(args, 400)),
+            items: (files[..asked].iter())
+                .map(|file| file.replacen('\t', ": ", 1))
+                .collect(),
+            probe: format!("The reader looks for this file: {about}\nIt is: `"),
+        };
+        if let Some(scores) = scores(scorer, &request, cancel).await {
+            order[..asked].sort_by(|a, b| scores[*b].total_cmp(&scores[*a]));
+        }
+    }
+    let mut out = String::from(DESCRIBED);
+    let mut gap = 0..0;
+    for (place, at) in order.iter().enumerate() {
+        if place == LIKELY {
+            gap.start = out.len();
+        }
+        out.push_str(&path(&files[*at]));
+        out.push('\n');
+    }
+    if gap.start > 0 {
+        gap.end = out.len();
+    }
+    for notice in notices {
+        out.push_str(notice);
+        out.push('\n');
+    }
+    let gaps = worth(&out, Vec::from([gap]));
+    Some((out, gaps))
 }
 
 /// Stands before paths that are not in the order the tool promises.

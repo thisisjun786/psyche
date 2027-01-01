@@ -6,7 +6,7 @@ mod lanes;
 mod recorded;
 pub use file::{FileReceipts, Mark, Report};
 pub use judgment::JudgmentReceipt;
-pub use lanes::{FileLanes, LaneReport};
+pub use lanes::{FileLanes, FileSavings, LaneReport, SavingReport};
 use psys_outlets::{
     Owner,
     commit::{Claim, Unsure},

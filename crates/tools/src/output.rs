@@ -87,6 +87,58 @@ pub(crate) fn failed(log: &str) -> bool {
         .any(|line| FAILED.is_match(line) && !PASSED.is_match(line))
 }
 
+/// How a run of tests or a build sums itself up.
+static SUMMARY: LazyLock<Regex> = LazyLock::new(|| {
+    let titles = r"^\s*(?:test result:|(?:Tests?|Test Suites|Test Files|Summary)\b.*\d|Finished `|BUILD \w+)";
+    let counts = r"^\W*\d+ (?:tests? )?(?:passed|passing|failed|failing)\b";
+    Regex::new(&format!("{titles}|{counts}")).expect("a fixed expression")
+});
+
+/// The parts of a log that say what went wrong or how it ended, apart from each
+/// other and with the most important first: failures with their explanation,
+/// then how the run sums itself up, then every other error or warning.
+#[must_use]
+pub fn telling(log: &str) -> Vec<Range<usize>> {
+    let lines = lines(log);
+    let line = |at: usize| &log[lines[at].clone()];
+    let mut taken = vec![false; lines.len()];
+    let mut parts = Vec::new();
+    let summary = |line: &str| SUMMARY.is_match(line);
+    let failed = |line: &str| FAILED.is_match(line) && !PASSED.is_match(line) && !summary(line);
+    let explained = |line: &str| is_error(line) && !summary(line);
+    for pass in 0..3 {
+        let around = pass != 1;
+        for at in 0..lines.len() {
+            let wanted = match pass {
+                0 => failed(line(at)),
+                1 => summary(line(at)),
+                _ => explained(line(at)),
+            };
+            if taken[at] || !wanted {
+                continue;
+            }
+            let mut from = at;
+            let mut to = at + 1;
+            if around {
+                while from > 0 && at - from < BEFORE && !taken[from - 1] {
+                    from -= 1;
+                }
+                // As in `show_errors`, an explanation ends with a blank line.
+                while to < lines.len()
+                    && to - at <= AFTER
+                    && !taken[to]
+                    && !line(to).trim().is_empty()
+                {
+                    to += 1;
+                }
+            }
+            taken[from..to].fill(true);
+            parts.push(lines[from].start..lines[to - 1].end);
+        }
+    }
+    parts
+}
+
 /// The parts of a failed log that cannot explain the failure: tests that passed
 /// and packages that were built. Every other line stays, whatever it says.
 pub(crate) fn fold_failed(log: &str) -> Vec<Range<usize>> {

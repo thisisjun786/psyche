@@ -62,6 +62,7 @@ fn oversized_tool_group_after_checkpoint_restart() {
                 text: text.clone(),
                 from: vec![],
                 gaps: Vec::new(),
+                repeats: Vec::new(),
                 files: Vec::new(),
             },
         ),
@@ -211,6 +212,7 @@ fn protected_batch_survives_overflow_then_withdrawal() {
                 how: How::Unknown,
                 from: vec![],
                 gaps: Vec::new(),
+                repeats: Vec::new(),
                 files: Vec::new(),
             },
         ),
@@ -278,6 +280,7 @@ fn protected_batch_survives_overflow_then_withdrawal() {
             how: How::Done,
             from: vec![],
             gaps: Vec::new(),
+            repeats: Vec::new(),
             files: Vec::new(),
         },
     ));

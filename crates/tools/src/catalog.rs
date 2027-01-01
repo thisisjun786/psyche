@@ -84,7 +84,10 @@ pub fn catalog_for(access: Access) -> Vec<Value> {
     };
     let mut root = path.clone();
     root["default"] = json!(".");
-    let search = json!({"path": root, "pattern": {"type": "string", "minLength": 1}});
+    let about = |what: &str| json!({"type": "string", "minLength": 1, "maxLength": MAX_QUERY, "description": what});
+    let purpose = about(
+        "What you need from the output, if it can be long. Only the lines that matter for it may come back at first. The output may leave this computer with it, so leave it out for secrets or private files.",
+    );
     vec![
         tool(
             "edit",
@@ -108,14 +111,25 @@ pub fn catalog_for(access: Access) -> Vec<Value> {
         ),
         tool(
             "find",
-            "Recursively list sorted relative file paths containing a literal substring.",
-            search.clone(),
-            &["pattern"],
+            "Recursively list sorted relative file paths containing a literal substring. If you know no part of the name, describe the file in about instead, and the likeliest paths come first.",
+            json!({
+                "path": root,
+                "pattern": {
+                    "type": "string", "minLength": 1,
+                    "description": "A literal part of the path. Needed unless about is given."
+                },
+                "about": about("What the file is or does. Without a pattern it looks at every file below path. The paths and openings of files may leave this computer with it, so leave it out for private folders.")
+            }),
+            &[],
         ),
         tool(
             "grep",
             "Recursively search UTF-8 lines with a regular expression such as `fn (read|write)_\\w+`. An invalid expression is searched as literal text. Return path, line number and text in path and line order.",
-            search,
+            json!({
+                "path": root,
+                "pattern": {"type": "string", "minLength": 1},
+                "about": purpose
+            }),
             &["pattern"],
         ),
         tool(
@@ -155,7 +169,8 @@ pub fn catalog_for(access: Access) -> Vec<Value> {
                 "background": {
                     "type": "boolean",
                     "description": "Return an id at once and keep the command running, such as a server or a long build. Read it with task_output, end it with task_stop. It ends with the session. Only a given timeout limits it."
-                }
+                },
+                "about": purpose
             }),
             &["command"],
         ),

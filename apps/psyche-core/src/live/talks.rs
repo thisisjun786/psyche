@@ -406,6 +406,7 @@ async fn first_end_is_stable_after_late_result_withdrawal_and_reopen() {
         how: How::Done,
         from: vec![],
         gaps: Vec::new(),
+        repeats: Vec::new(),
         files: Vec::new(),
     })
     .await

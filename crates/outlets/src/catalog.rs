@@ -66,12 +66,18 @@ pub enum Action {
     Find {
         #[serde(default = "root")]
         path: String,
-        pattern: String,
+        /// A literal part of the path. Only a search by description does without.
+        #[serde(default, deserialize_with = "given")]
+        pattern: Option<String>,
+        #[serde(default)]
+        about: Option<String>,
     },
     Grep {
         #[serde(default = "root")]
         path: String,
         pattern: String,
+        #[serde(default)]
+        about: Option<String>,
     },
     Ls {
         #[serde(default = "root")]
@@ -83,6 +89,8 @@ pub enum Action {
         timeout: Option<u64>,
         #[serde(default)]
         background: bool,
+        #[serde(default)]
+        about: Option<String>,
     },
     #[serde(rename = "web_fetch")]
     WebFetch {
@@ -189,8 +197,20 @@ pub fn parse(name: &str, args: &str) -> Result<Action, String> {
                 return Err(format!("edits[{index}].oldText must be nonempty"));
             }
         }
-        Action::Find { pattern, .. } | Action::Grep { pattern, .. } if pattern.is_empty() => {
-            return Err("pattern must be nonempty".into());
+        Action::Find { pattern, about, .. } => {
+            if pattern.as_deref().is_some_and(str::is_empty) {
+                return Err("pattern must be nonempty".into());
+            }
+            if pattern.is_none() && about.as_deref().is_none_or(|about| about.trim().is_empty()) {
+                return Err("provide a pattern, or say in about what the file is".into());
+            }
+            short(about.as_deref())?;
+        }
+        Action::Grep { pattern, about, .. } => {
+            if pattern.is_empty() {
+                return Err("pattern must be nonempty".into());
+            }
+            short(about.as_deref())?;
         }
         Action::WebFetch { url, offset, about } => {
             let host = ["https://", "http://"].iter().find_map(|scheme| {
@@ -217,7 +237,10 @@ pub fn parse(name: &str, args: &str) -> Result<Action, String> {
             }
         }
         Action::Shell {
-            command, timeout, ..
+            command,
+            timeout,
+            about,
+            ..
         } => {
             if command.trim().is_empty() || command.contains('\0') {
                 return Err("provide a nonblank command without NUL".into());
@@ -227,6 +250,7 @@ pub fn parse(name: &str, args: &str) -> Result<Action, String> {
                     "timeout must be between 1 and {MAX_TIMEOUT} seconds"
                 ));
             }
+            short(about.as_deref())?;
         }
         _ => {}
     }
@@ -238,12 +262,36 @@ pub fn parse(name: &str, args: &str) -> Result<Action, String> {
 struct Called {
     name: String,
     arguments: Value,
+    /// Words for the one who shortens the result. The tool never gets them.
+    #[serde(default, rename = "about")]
+    _about: Option<Value>,
+}
+
+/// How the optional `about` of a connected server's tool is described. A tool
+/// whose own `about` means something else never carries these words.
+pub const WANTED: &str = "What you need from the result, if it can be long. Only the lines that matter for it may come back at first. The result may leave this computer with it, so leave it out for private data. The tool itself never gets these words.";
+
+/// Whether `about` in a call of this tool only speaks of its result.
+#[must_use]
+pub fn wants(schema: &str) -> bool {
+    serde_json::from_str::<Value>(schema)
+        .is_ok_and(|schema| schema["properties"]["about"]["description"] == WANTED)
+}
+
+/// What a call says it wants from its result, in words of the model.
+#[must_use]
+pub fn purpose(args: &str) -> Option<String> {
+    let args: Value = serde_json::from_str(args).ok()?;
+    let about = args.get("about")?.as_str()?.trim();
+    (!about.is_empty()).then(|| about.to_owned())
 }
 
 /// The tool and arguments inside a call of [`CALL_TOOL`](psys_types::CALL_TOOL).
 #[must_use]
 pub fn called(args: &str) -> Option<(String, String)> {
-    let Called { name, arguments } = serde_json::from_str(args).ok()?;
+    let Called {
+        name, arguments, ..
+    } = serde_json::from_str(args).ok()?;
     match arguments {
         Value::Object(_) => Some((name, arguments.to_string())),
         // Some models send the object as text.
@@ -307,11 +355,11 @@ mod tests {
         assert_eq!(edits[1].new_text, "\n");
         assert!(matches!(
             parse("find", r#"{"pattern":"*"}"#).unwrap(),
-            Action::Find { path, pattern } if path == "." && pattern == "*"
+            Action::Find { path, pattern: Some(pattern), about: None } if path == "." && pattern == "*"
         ));
         assert!(matches!(
             parse("grep", r#"{"pattern":".*","path":"src"}"#).unwrap(),
-            Action::Grep { path, pattern } if path == "src" && pattern == ".*"
+            Action::Grep { path, pattern, .. } if path == "src" && pattern == ".*"
         ));
         assert!(matches!(parse("ls", "{}").unwrap(), Action::Ls { path } if path == "."));
         assert!(matches!(
@@ -363,6 +411,10 @@ mod tests {
             ("write", r#"{"path":"f"}"#),
             ("write", r#"{"path":"f","content":true}"#),
             ("find", r#"{"pattern":"x","limit":1}"#),
+            ("find", "{}"),
+            ("find", r#"{"about":" "}"#),
+            ("find", r#"{"pattern":"","about":"the parser"}"#),
+            ("find", r#"{"pattern":null,"about":"the parser"}"#),
             ("grep", r#"{"pattern":""}"#),
             ("shell", r#"{"command":" "}"#),
             ("shell", r#"{"command":"pwd","timeout":null}"#),
@@ -385,10 +437,32 @@ mod tests {
     }
 
     #[test]
+    fn a_call_may_say_what_it_wants_from_the_result() {
+        for (name, rest) in [
+            ("shell", r#""command":"make""#),
+            ("grep", r#""pattern":"x""#),
+            ("find", r#""pattern":"x""#),
+        ] {
+            let with = |about: &str| format!(r#"{{{rest},"about":"{about}"}}"#);
+            assert!(parse(name, &with("why it fails")).is_ok(), "{name}");
+            assert!(parse(name, &with(&"a".repeat(MAX_QUERY + 1))).is_err());
+            assert_eq!(purpose(&with(" why ")).as_deref(), Some("why"));
+            assert_eq!(purpose(&with(" ")), None);
+        }
+        assert!(parse("find", r#"{"about":"where a token is refreshed"}"#).is_ok());
+        for none in ["", "[]", "{}", r#"{"about":3}"#] {
+            assert_eq!(purpose(none), None);
+        }
+    }
+
+    #[test]
     fn a_call_names_its_tool_and_its_arguments() {
         let same = Some(("a__b".to_owned(), r#"{"x":1}"#.to_owned()));
         assert_eq!(called(r#"{"name":"a__b","arguments":{"x":1}}"#), same);
         assert_eq!(called(r#"{"name":"a__b","arguments":"{\"x\":1}"}"#), same);
+        let about = r#"{"name":"a__b","arguments":{"x":1},"about":"the newest one"}"#;
+        assert_eq!(called(about), same);
+        assert_eq!(purpose(about).as_deref(), Some("the newest one"));
         for bad in [
             "",
             "{}",

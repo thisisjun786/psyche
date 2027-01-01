@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Bounds on the part of a tool result that a model sees. The journal keeps
 //! the whole masked text, so a boundary here never loses or splits a secret.
-use crate::{Entry, How, Item, Opening, Shortened};
+use crate::{Entry, How, Item, Opening, Repeat, Shortened};
 use alloc::{borrow::Cow, collections::BTreeMap, format, string::String, vec::Vec};
 use core::ops::Range;
 
@@ -137,9 +137,39 @@ pub fn kept(range: &Range<usize>, gaps: &[Range<usize>]) -> usize {
     parts(range, gaps).iter().map(Range::len).sum()
 }
 
+/// The same for a result with lines that an earlier one shows. Such a gap
+/// stays only if its boundaries hold, because what it hides must be found
+/// again once the earlier result is gone.
+pub fn fit_repeats(
+    text: &str,
+    view: &Range<usize>,
+    gaps: &mut Vec<Range<usize>>,
+    repeats: &mut Vec<Repeat>,
+) {
+    let holds = |range: &Range<usize>| {
+        view.start <= range.start
+            && range.start < range.end
+            && range.end <= view.end
+            && text.get(range.clone()).is_some()
+    };
+    gaps.retain(|gap| holds(gap) || repeats.iter().all(|repeat| repeat.range != *gap));
+    fit_gaps(text, view, gaps);
+    repeats.retain(|repeat| holds(&repeat.range) && gaps.contains(&repeat.range));
+}
+
+/// The gaps that stay whatever a request carries.
+pub fn lasting(gaps: &[Range<usize>], repeats: &[Repeat]) -> Vec<Range<usize>> {
+    let lasts = |gap: &&Range<usize>| repeats.iter().all(|repeat| repeat.range != **gap);
+    gaps.iter().filter(lasts).cloned().collect()
+}
+
 /// How the requests of one session show its tool results.
 #[derive(Default)]
 pub struct Display<'a> {
+    /// What a request can carry, to look for the source of a repetition.
+    items: &'a [Item],
+    /// A summary stands for everything up to this line.
+    cut: u64,
     views: BTreeMap<u64, &'a Range<usize>>,
     marked: bool,
     look_back: bool,
@@ -162,12 +192,23 @@ impl<'a> Display<'a> {
                 .collect(),
             marked: summary.is_some_and(|s| s.marked),
             look_back: opening.is_some_and(looks_back),
+            items: &[],
+            cut: summary.map_or(0, |s| s.cut),
         }
     }
 
-    /// The exact text that a request carries for this result. `None` without
-    /// a result or with a view outside its text.
-    pub fn result(&self, item: &'a Item) -> Option<Cow<'a, str>> {
+    /// Leave out what a result repeats of an earlier one among `items`, the
+    /// whole session in order. Without this every repetition is shown.
+    #[must_use]
+    pub fn over(mut self, items: &'a [Item]) -> Self {
+        self.items = items;
+        self
+    }
+
+    /// The parts of this result's text that a later one need not show again:
+    /// what a request carries of it whatever else it holds. Empty for a
+    /// result that a summary or a withdrawal has replaced.
+    pub fn standing(&self, item: &Item) -> Vec<Range<usize>> {
         let (Entry::ToolResult {
             text,
             view,
@@ -183,8 +224,61 @@ impl<'a> Display<'a> {
             ..
         }) = &item.event
         else {
+            return Vec::new();
+        };
+        if item.seq <= self.cut || !from.is_empty() {
+            return Vec::new();
+        }
+        let range = self.views.get(&item.seq).copied().unwrap_or(view);
+        parts(&(range.start..range.end.min(text.len())), gaps)
+    }
+
+    /// Whether the request still carries the text that this repeats.
+    fn repeated(&self, item: &Item, text: &str, repeat: &Repeat) -> bool {
+        let Ok(at) = self.items.binary_search_by_key(&repeat.of, |item| item.seq) else {
+            return false;
+        };
+        let source = &self.items[at];
+        let (Entry::ToolResult { text: other, .. } | Entry::LateTool { text: other, .. }) =
+            &source.event
+        else {
+            return false;
+        };
+        let there = repeat.at..repeat.at.saturating_add(repeat.range.len());
+        let stands = |part: &Range<usize>| part.start <= there.start && there.end <= part.end;
+        source.seq < item.seq
+            && other.get(there.clone()).is_some()
+            && other.get(there.clone()) == text.get(repeat.range.clone())
+            && self.standing(source).iter().any(stands)
+    }
+
+    /// The exact text that a request carries for this result. `None` without
+    /// a result or with a view outside its text.
+    pub fn result(&self, item: &'a Item) -> Option<Cow<'a, str>> {
+        let (Entry::ToolResult {
+            text,
+            view,
+            from,
+            gaps,
+            repeats,
+            ..
+        }
+        | Entry::LateTool {
+            text,
+            view,
+            from,
+            gaps,
+            repeats,
+            ..
+        }) = &item.event
+        else {
             return None;
         };
+        let source = |gap: &Range<usize>| repeats.iter().find(|repeat| repeat.range == *gap);
+        let hides = |gap: &&Range<usize>| {
+            source(gap).is_none_or(|repeat| self.repeated(item, text, repeat))
+        };
+        let gaps = &gaps.iter().filter(hides).cloned().collect::<Vec<_>>();
         let narrowed = self.views.get(&item.seq).copied();
         let range = narrowed.unwrap_or(view);
         let part = text.get(range.clone())?;
@@ -241,11 +335,10 @@ impl<'a> Display<'a> {
             if index > 0 {
                 let from = parts[index - 1].end;
                 out.push('\n');
-                out.push_str(&left_out(
-                    part.start - from,
-                    "bytes of output omitted here",
-                    from,
-                ));
+                out.push_str(&match source(&(from..part.start)) {
+                    Some(repeat) => again(item.seq, from, text, repeat, self.look_back),
+                    None => left_out(part.start - from, "bytes of output omitted here", from),
+                });
                 out.push('\n');
             }
             out.push_str(text.get(part.clone())?);
@@ -256,6 +349,21 @@ impl<'a> Display<'a> {
         }
         Some(Cow::Owned(out))
     }
+}
+
+/// Stands where lines are that an earlier result of the same request shows.
+fn again(seq: u64, offset: usize, text: &str, repeat: &Repeat, look_back: bool) -> String {
+    let lines = text[repeat.range.clone()].lines().count();
+    let read = if look_back {
+        format!(", or call {LOOK_BACK} with seq {seq} and offset {offset}")
+    } else {
+        String::new()
+    };
+    format!(
+        "[{lines} lines omitted here. They are word for word as in the earlier output above with \
+         seq {}. Read them there{read}.]",
+        repeat.of
+    )
 }
 
 /// Text for the model. `recorded` is the view saved with the result and
@@ -384,6 +492,7 @@ mod tests {
                     })
                     .collect(),
                 gaps: Vec::new(),
+                repeats: Vec::new(),
                 files: Vec::new(),
             },
         }
@@ -485,6 +594,131 @@ mod tests {
         assert_eq!(parts(&(3..15), &[0..6, 9..12]), [6..9, 12..15]);
         assert_eq!(kept(&(3..15), &[0..6, 9..12]), 6);
         assert_eq!(parts(&(3..9), &[0..12]), []);
+    }
+
+    #[test]
+    fn a_repetition_is_left_out_only_while_its_source_stands() {
+        let lines: String = (0..9).map(|n| format!("line {n}\n")).collect();
+        let (first, last) = (&lines[..7], &lines[7..]);
+        let mut source = result(&format!("head\n{lines}"), 0..usize::MAX, &[]);
+        source.seq = 3;
+        if let Entry::ToolResult { view, text, .. } = &mut source.event {
+            *view = 0..text.len();
+        }
+        let mut copy = result(&format!("{lines}new"), 0..lines.len() + 3, &[]);
+        let repeat = Repeat {
+            range: 7..lines.len(),
+            of: 3,
+            at: 12,
+        };
+        if let Entry::ToolResult { gaps, repeats, .. } = &mut copy.event {
+            *gaps = alloc::vec![repeat.range.clone()];
+            *repeats = alloc::vec![repeat.clone()];
+        }
+        let whole = format!("{lines}new");
+        let items = [source, copy];
+        let shown = |items: &[Item], summary: Option<&Shortened>| {
+            let mut display = Display::new(None, summary).over(items);
+            display.look_back = true;
+            display.result(&items[1]).unwrap().into_owned()
+        };
+        let folded = shown(&items, None);
+        assert!(folded.starts_with(&format!("{first}\n[8 lines omitted here.")));
+        assert!(folded.contains("with seq 3.") && folded.contains("with seq 7 and offset 7"));
+        assert!(folded.ends_with("]\nnew") && !folded.contains(last));
+        // Nobody vouches for the source.
+        let alone = Display::new(None, None);
+        assert_eq!(alone.result(&items[1]).unwrap(), whole);
+
+        let mut cut = Shortened {
+            cut: 2,
+            summary: String::new(),
+            from: Default::default(),
+            notes: Default::default(),
+            anchors: Default::default(),
+            reason: String::new(),
+            views: Vec::new(),
+            marked: true,
+        };
+        assert_eq!(shown(&items, Some(&cut)), folded);
+        cut.views = [(3, 0..20)].into();
+        assert_eq!(shown(&items, Some(&cut)), whole);
+        cut.views.clear();
+        cut.cut = 3;
+        assert_eq!(shown(&items, Some(&cut)), whole);
+
+        // The source changed, lost the part itself, or repeats the record.
+        let altered = |change: fn(&mut Entry)| {
+            let mut items = items.clone();
+            change(&mut items[0].event);
+            shown(&items, None)
+        };
+        for change in [
+            (|event| {
+                if let Entry::ToolResult { text, view, .. } = event {
+                    *text = WITHDRAWN.into();
+                    *view = 0..text.len();
+                }
+            }) as fn(&mut Entry),
+            |event| {
+                if let Entry::ToolResult { text, .. } = event {
+                    *text = text.replace("line 5", "LINE 5");
+                }
+            },
+            |event| {
+                if let Entry::ToolResult { gaps, .. } = event {
+                    gaps.push(20..26);
+                }
+            },
+            |event| {
+                if let Entry::ToolResult { from, .. } = event {
+                    from.push(crate::SourceRef {
+                        id: "line".into(),
+                        revision: 1,
+                    });
+                }
+            },
+        ] {
+            assert_eq!(altered(change), whole);
+        }
+        assert_eq!(
+            lasting(
+                &[1..2, 7..9],
+                &[Repeat {
+                    range: 7..9,
+                    of: 3,
+                    at: 0
+                }]
+            ),
+            [1..2]
+        );
+    }
+
+    #[test]
+    fn a_repetition_that_lost_its_boundary_is_shown() {
+        let repeat = |range: Range<usize>| Repeat {
+            range,
+            of: 1,
+            at: 0,
+        };
+        let fit = |view: Range<usize>, ranges: &[Range<usize>], own: &[Range<usize>]| {
+            let mut gaps = [ranges, own].concat();
+            let mut repeats = ranges.iter().cloned().map(repeat).collect();
+            fit_repeats("0123456789", &view, &mut gaps, &mut repeats);
+            (
+                gaps,
+                repeats.into_iter().map(|r| r.range).collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            fit(0..10, &[2..4], &[6..8]),
+            (alloc::vec![2..4, 6..8], alloc::vec![2..4])
+        );
+        assert_eq!(
+            fit(3..10, &[2..4], &[6..99]),
+            (alloc::vec![6..10], alloc::vec![])
+        );
+        assert_eq!(fit(0..10, &[3..3], &[]), (alloc::vec![], alloc::vec![]));
     }
 
     #[test]

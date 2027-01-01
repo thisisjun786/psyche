@@ -51,7 +51,8 @@ names the edit and shows the closest lines. Search includes ignored files.
 `grep` takes a regular expression and searches for the literal text when the
 expression is invalid.
 `find` matches regular file names without opening the files, so a name
-can appear even when `grep` cannot read the contents. Both tools report
+can appear even when `grep` cannot read the contents. Only a call that describes
+the file in `about` [reads how each file begins](#finding-a-file-by-what-it-does). Both tools report
 permission-denied paths they had to skip in one line. A skipped directory
 counts once. `read` and `grep` allow appends to the same regular file while opening it.
 
@@ -79,7 +80,7 @@ and `DenyAll` permits none. A worker program of your own must call
 looks for. Use that for long documents and logs only, **never before an edit**:
 lines can be missing, and an edit needs them exactly. With a scorer, **the text of
 the file goes to that service**, which is Stencil Spotlight with an OMP Pass.
-A call without `about` never sends a file anywhere and returns what it always did.
+A `read` without `about` never sends a file anywhere and returns what it always did.
 
 With `about` and a scorer, one call covers up to 256 KiB of whole lines from
 `offset`, or `limit` lines if the call gives a limit. A text under 8 KiB comes back
@@ -164,6 +165,16 @@ New parent directories can remain. A rename already in progress can finish.
 Checks run between chunks, directory entries and matching steps. A blocked
 system call requires host cancellation.
 
+## Finding a file by what it does
+
+`find` with `about` describes the file instead of naming it, alone or beside a
+`pattern`. It leaves out hidden and generated files such as `target` and
+`node_modules`, reads the first bytes of the others and orders them by the words of
+the description that stand in their paths and openings. With a scorer, **up to 1,000
+paths and how each of these files begins go to that service**, and the best come
+first. The model sees the first 30, and `look_back` has the rest. Without `about`, no
+file is opened and only names are ever scored.
+
 ## Web lookups
 
 Both web tools count as reads, because they change nothing. A read-only
@@ -181,14 +192,14 @@ refused. One call returns at most 40 KiB of whole lines and names the next
 offset. A single longer line is cut.
 
 A call can say in `about` what it looks for. If the host gave
-`Hands::with_relevance` a scorer, a text of 8 KiB or more then comes back as the
-lines that matter for that, about 6 KiB of them with what stands next to each.
-The first three and last four lines always stay. Marks name the line numbers left out, and a call without `about` reads them from the page again,
-so the journal holds only the lines that were returned. At most 256 KiB are
-scored at once. The worker reads the page and the host scores it, so the worker
-never learns the scorer's key. The scorer gets the address without its query.
-Without a scorer, without scores within six seconds or for a shorter text, the
-call returns the ordinary page.
+`Hands::with_relevance` a scorer, the worker returns up to 256 KiB of the page. The
+journal keeps that text whole, and the model sees the lines that matter, chosen as
+for [other long output](#folding-long-output). `look_back` reads a gap from the
+record, so the page is not fetched again and cannot have changed. The worker reads
+the page and the host scores it, so the worker never learns the scorer's key. The
+scorer gets what the call is about and the address without its query, and nothing
+else of the work. Without a scorer, without its scores, in a session that has
+withdrawn something or without `look_back`, the call returns the ordinary page.
 
 `web_search` returns up to eight titles, addresses and excerpts of at most 2500
 characters. Stencil Cloud is asked for 8,000 characters in all, so that it picks the
@@ -238,8 +249,23 @@ every error of a log. In other output, where the word can stand on every line,
 errors stay while they fit in another 6 KiB. A file stays whole unless a `read`
 said what it is `about`, and then shows its ordinary page if it got no scores. Without a scorer or an
 answer nothing more is left out, except that output too long for one view then
-shows both ends. `order` puts 50 or more paths of `find` in the order of their
+shows both ends.
+
+`shell` and `grep` take `about` as well, and so do the tools of an external server
+whose schema has no field of that name. It says what the call wants from its output
+and leads the scores. The output of a command that prints a file or a change is
+scored only then. `order` puts 50 or more paths of `find` in the order of their
 scores, unless the list says that it is not complete. The caller keeps the whole text and says how to read a gap.
+
+[`repeat`](src/repeat.rs) finds runs of at least eight lines that an earlier result
+still shows word for word. It asks nobody, and no scorer gets these lines again. Each
+run is replaced by one line that names the earlier result. The caller passes only
+results that the next request still carries, without those of a file that was edited
+since. Calls with a purpose and the lists of `find` keep all their lines.
+
+`output::telling` names the parts of a log that say what went wrong or how it ended.
+The runtime keeps them when it cuts the output of a background command, and
+`spotlight::evidence` picks the ones that may be quoted beside a summary.
 
 ## External tool servers
 

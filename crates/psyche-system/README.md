@@ -14,28 +14,29 @@ psyche-system = "=0.0.1-alpha.1"
 | Module | Package | What it does |
 | --- | --- | --- |
 | `types`, `outlets`, `permission`, `contract`, `kit`, `backend` | `psys-types`, `psys-outlets`, `psys-permission`, `psys-contract`, `psys-kit`, `psys-backend` | The **Core Slot**: shared data, Outlets and Plugs, permission checks, product declarations, the assembly kit, and the shared clock, messenger channels and approval relay |
-| `fleet` | `psys-fleet` | **Phoebe**: a hub, the workers that connect to it, and the leases of their jobs |
+| `phoebe` | `psys-fleet` | **Phoebe**: a hub, the workers that connect to it, and the leases of their jobs |
 | `icarus` | `psys-runtime` | **Icarus** runs sessions, model calls, tools and child sessions |
-| `record` | `psys-record` | The session journal that Icarus writes |
-| `pieria` | `psys-behavior` | **Lachesis** turns an agent's definition into instructions |
-| `moirai` | `psys-cognition` | **Atropos** records and recalls memories |
+| `session_journal` | `psys-session-journal` | The session journal that Icarus writes |
+| `lachesis` | `psys-behavior` | **Lachesis** turns an agent's definition into instructions |
+| `atropos` | `psys-cognition` | **Atropos** records and recalls memories |
 | `clotho` | `psys-world` | **Clotho** runs the field agents live and work in: spaces that watch for change, a simulated village and a room for advice |
 | `mnemosyne` | `psys-storage` | **Mnemosyne** keeps the database schemas, backups and large files |
-| `larnax` | `psys-method` | **Themis** selects reviewed methods and pins their versions |
+| `ledger_pg` | `psys-ledger-pg` | The PostgreSQL adapter for the one ledger, its receipts and withdrawals |
+| `themis` | `psys-method` | **Themis** selects reviewed methods and pins their versions |
 | `theia::surface` | `psys-surface` | **Theia**: the contract for seeing and operating a screen. The feature `surface-browser` adds `theia::surface_browser` from `psys-surface-browser` for browser pages |
-| `riya` | `psys-model` | **Rhea** carries model calls to the provider and account the core chose |
+| `rhea` | `psys-model` | **Rhea** carries model calls to the provider and account the core chose |
 
-`pieria`, `moirai`, `larnax` and `riya` are the old names of Lachesis, Atropos, Themis
-and Rhea, and `cradle` is an alias of `clotho`. The new names come with the
-[code migration](../../docs/decisions/0013-twelve-modules-three-axes-four-layers.md#package-names), and the old ones stay until `0.1.0`.
+The names of `0.0.1-alpha.1` still work and go away in `0.1.0`. `pieria`, `moirai`,
+`larnax` and `riya` open `lachesis`, `atropos`, `themis` and `rhea`, `cradle` opens
+`clotho`, and `record` opens `session_journal`. `fleet` is also `phoebe`.
 
 Each module is the whole package under a shorter name, so its own guide applies.
 Depend on a single `psys-*` package instead when you need only that part. Worker
-programs and PostgreSQL adapters stay separate: `psys-tools`, `psys-seat-pg`,
+programs and the parts of memory search stay separate: `psys-tools`,
 `psys-recall-pg` and `psys-embed`.
 
 ```rust
-use psyche_system::{larnax::Library, pieria::Definition};
+use psyche_system::{lachesis::Definition, themis::Library};
 
 let methods = Library::default();
 assert!(methods.catalog("coding").iter().any(|method| method.name == "tdd"));
@@ -50,7 +51,7 @@ let harbor = Definition {
     rules: "Report local times.",
 };
 assert!(harbor.compile(&["tides"])?.contains("Skipper"));
-# Ok::<(), psyche_system::pieria::Invalid>(())
+# Ok::<(), psyche_system::lachesis::Invalid>(())
 ```
 
 [`tests/harbor.rs`](tests/harbor.rs) builds a small core with seven modules

@@ -7,7 +7,7 @@ use psys_cognition::mind::{
 };
 use psys_kit::project;
 use psys_outlets::BoxFuture;
-use psys_record::Sessions;
+use psys_session_journal::Sessions;
 use psys_types::{Owner, SessionKey, Unsure};
 use std::{
     collections::HashMap,

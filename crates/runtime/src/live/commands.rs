@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{driver::Driver, *};
 use psys_loop::{Event as Input, Run, State, Why};
-use psys_record::Session;
+use psys_session_journal::Session;
 use psys_types::{Entry, Message};
 fn respond<T>(reply: Reply<T>, result: Result<T, Error>) -> Result<(), Error> {
     let fatal = match &result {

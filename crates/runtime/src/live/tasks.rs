@@ -6,7 +6,7 @@
 use super::driver::Driver;
 use super::*;
 use psys_loop::Mark;
-use psys_record::tools::{Launched, Output, Running};
+use psys_session_journal::tools::{Launched, Output, Running};
 use psys_types::{ActResult, Block, Call, Cancel, Entry, How as Outcome, Item, Seen, Stop, Tool};
 use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, Ordering};

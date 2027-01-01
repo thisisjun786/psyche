@@ -63,7 +63,7 @@ async fn whole_journal_retains_positions_and_marks_withdrawn_copies() {
 
 #[tokio::test]
 async fn launches_keep_sequence_and_optional_time() {
-    use psys_record::{
+    use psys_session_journal::{
         Store,
         tools::{Identity, Launched},
     };

@@ -1084,7 +1084,7 @@ pub fn file_edit_preview(tool: &str, arguments: &str) -> Option<String> {
 /// Use the proposal's sequence, even when the question was reissued or revised.
 /// A missing proposal cannot be interpreted as a new act.
 pub fn permission(
-    session: &psys_record::Session<impl psys_record::Store>,
+    session: &psys_session_journal::Session<impl psys_session_journal::Store>,
     item: &Item,
 ) -> io::Result<Event> {
     let Entry::Question {

@@ -17,7 +17,7 @@ base16ct = { version = "1", features = ["alloc"] }
 psys-outlets = { workspace = true, features = ["projections", "requests"] }
 psys-contract.workspace = true
 psys-permission.workspace = true
-psys-record.workspace = true
+psys-session-journal.workspace = true
 psys-runtime.workspace = true
 psys-tools.workspace = true
 psys-types.workspace = true

@@ -60,7 +60,7 @@ impl Driver {
                     let Entry::Words(m) = &i.event else {
                         return None;
                     };
-                    (!psys_record::quotes(&spec.task, [m.text.as_str()]).is_empty())
+                    (!psys_session_journal::quotes(&spec.task, [m.text.as_str()]).is_empty())
                         .then(|| self.session.line_source(i, 0))
                 });
                 cited.collect()

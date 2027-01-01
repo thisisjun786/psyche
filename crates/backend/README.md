@@ -13,7 +13,7 @@ uses them unchanged ([0011](../../docs/decisions/0011-one-hub-many-workers.md)).
 All three keep their records in a [`Store`](src/store.rs). `FileStore` is a folder
 for one program on one computer, and `SharedStore` is the same folder for several
 programs that take turns. [`PgStore`](../seat-pg/src/backend.rs) in
-`psys-seat-pg` keeps them in PostgreSQL, also inside a transaction the product has
+`psys-ledger-pg` keeps them in PostgreSQL, also inside a transaction the product has
 open. For another database a product implements the methods of the trait.
 
 ## Clock

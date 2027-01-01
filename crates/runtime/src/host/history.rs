@@ -3,7 +3,7 @@
 use super::fallen;
 use psys_outlets::replay::replay;
 use psys_outlets::{commit::Commit, store::StoreError};
-use psys_record::{Session, Store, cover, quotes};
+use psys_session_journal::{Session, Store, cover, quotes};
 use psys_types::*;
 use std::collections::BTreeSet;
 

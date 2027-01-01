@@ -355,7 +355,7 @@ jobs:
             .
             tests/seat-kit
       - name: Check PostgreSQL migrations and seat contracts
-        run: cargo test --locked -p psys-seat-pg --test migrations --test erase --test conformance --test inputs --test projections --test settings --test transactions --test fleet -- --ignored --test-threads=1
+        run: cargo test --locked -p psys-ledger-pg --test migrations --test erase --test conformance --test inputs --test projections --test settings --test transactions --test fleet -- --ignored --test-threads=1
       - name: Rehearse the store upgrade
         run: bash crates/storage/tests/upgrade.sh
       - name: Rehearse storage recovery and local Git restoration
@@ -389,7 +389,7 @@ jobs:
           PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
         run: cargo test --locked -p psys --test safety -- --include-ignored
       - name: Check sparse pages, withdrawal plans and competing writers
-        run: cargo test --locked -p psys-seat-pg --test measure -- --ignored --nocapture --test-threads=1
+        run: cargo test --locked -p psys-ledger-pg --test measure -- --ignored --nocapture --test-threads=1
       # Each suite drops and rebuilds the recall schema, so each has its own database.
       - name: Check the recall index, its upgrades and owner isolation
         run: |

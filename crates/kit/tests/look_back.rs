@@ -9,8 +9,8 @@ use psys_outlets::{
     store::StoreError,
     wire,
 };
-use psys_record::Sessions;
 use psys_runtime::{EventKind, Events, How as Open, Icarus, Live, Parts, drive::seat::FileSeat};
+use psys_session_journal::Sessions;
 use psys_types::*;
 use serde_json::{Value, json};
 use std::{
@@ -399,9 +399,9 @@ async fn a_withdrawal_leaves_a_later_result_with_the_same_call_id_in_the_events(
             _ => {}
         }
     }
-    assert_eq!(results[0], psys_record::WITHDRAWN);
+    assert_eq!(results[0], psys_session_journal::WITHDRAWN);
     assert!(results[1].contains("The lamp is green."), "{results:?}");
-    assert_eq!(calls[0], psys_record::MASKED_ARGUMENTS);
+    assert_eq!(calls[0], psys_session_journal::MASKED_ARGUMENTS);
     assert_eq!(calls[1], r#"{"query":"lamp"}"#);
     live.close().await.unwrap();
 }

@@ -14,8 +14,8 @@ mod support;
 
 use harbor::Job;
 use psys_outlets::commit::{Record, RecordReader};
-use psys_record::Sessions;
 use psys_runtime::drive::seat::FileSeat;
+use psys_session_journal::Sessions;
 use psys_types::{Entry, How, Item, Owner, SessionKey};
 use serde_json::{Value, json};
 use std::{

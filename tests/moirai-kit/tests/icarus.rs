@@ -7,8 +7,8 @@ use psys_outlets::{
     commit::RecordReader,
     past::{Past, What},
 };
-use psys_record::Sessions;
 use psys_runtime::drive::seat::FileSeat;
+use psys_session_journal::Sessions;
 use psys_types::{Entry, SessionKey};
 use serde_json::json;
 use std::{

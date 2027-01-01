@@ -14,8 +14,8 @@ use psys_outlets::{
     store::StoreError,
     wire,
 };
-use psys_record::Sessions;
 use psys_runtime::{Decision, EventKind, Events, How as Open, Icarus, Live, Parts};
+use psys_session_journal::Sessions;
 use psys_types::*;
 use serde_json::{Value, json};
 use std::{

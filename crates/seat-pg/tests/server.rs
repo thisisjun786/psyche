@@ -3,8 +3,8 @@
 mod common;
 
 use common::{client, config, name};
+use psys_ledger_pg::PostgresSeat;
 use psys_outlets::{At, Json, Owner, commit::*, outlets::SourceRef};
-use psys_seat_pg::PostgresSeat;
 use std::{
     env,
     process::Command,

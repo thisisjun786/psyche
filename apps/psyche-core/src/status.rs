@@ -7,8 +7,8 @@ use crate::{
     windows::Windows,
 };
 use psys_kit::status::STATUS;
-use psys_record::{Sessions, tools::Tools};
 use psys_runtime::{WorkerReceipt, WorkerSpec};
+use psys_session_journal::{Sessions, tools::Tools};
 use psys_types::{ActResult, Block, ChildHow, Entry, Item, Json, SessionKey, Tool};
 use serde_json::{Map, Value, json};
 use std::{

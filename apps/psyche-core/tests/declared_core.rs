@@ -19,7 +19,7 @@ const LOAD: &str = "The old server answered 40 requests a second last week.";
 
 /// The rows of one engine's view, by section.
 async fn rows(url: &str, engine: &str) -> Vec<(String, String)> {
-    let (config, _) = psys_seat_pg::local_config(url).unwrap();
+    let (config, _) = psys_ledger_pg::local_config(url).unwrap();
     let (db, driver) = config.connect(tokio_postgres::NoTls).await.unwrap();
     tokio::spawn(driver);
     // The superuser of the test server reads past the policies that keep streams apart.
@@ -34,7 +34,7 @@ async fn rows(url: &str, engine: &str) -> Vec<(String, String)> {
 #[ignore = "requires PostgreSQL"]
 async fn a_conversation_fills_the_views_of_both_engines() {
     let base = std::env::var("PSYCHE_RECOVERY_TEST_URL").expect("disposable local PostgreSQL 18");
-    let (config, _) = psys_seat_pg::local_config(&base).unwrap();
+    let (config, _) = psys_ledger_pg::local_config(&base).unwrap();
     let (admin, driver) = config.connect(tokio_postgres::NoTls).await.unwrap();
     tokio::spawn(driver);
     let name = format!("declared_core_{}", std::process::id());
@@ -44,8 +44,8 @@ async fn a_conversation_fills_the_views_of_both_engines() {
         true => format!("{base}?dbname={name}"),
         false => format!("{base} dbname={name}"),
     };
-    let (config, _) = psys_seat_pg::local_config(&url).unwrap();
-    psys_seat_pg::PostgresSeat::prepare(config).await.unwrap();
+    let (config, _) = psys_ledger_pg::local_config(&url).unwrap();
+    psys_ledger_pg::PostgresSeat::prepare(config).await.unwrap();
 
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();

@@ -18,7 +18,7 @@ use tokio::{runtime::Handle, sync::oneshot, time::Instant};
 pub trait Clock: Send + Sync + 'static {
     fn now(&self) -> At;
     fn utc_offset_min(&self, at: At) -> Option<i32> {
-        psys_record::utc_offset_min(at)
+        psys_session_journal::utc_offset_min(at)
     }
     fn until(&self, deadline: At) -> BoxFuture<'_, ()>;
 }

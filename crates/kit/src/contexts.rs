@@ -8,8 +8,8 @@
 use crate::evidence;
 use psys_outlets::BoxFuture;
 use psys_outlets::outlets::{Cx, Instructing, OpeningIn, Plug, PlugError};
-use psys_record::Entries;
-use psys_record::tools::Tools;
+use psys_session_journal::Entries;
+use psys_session_journal::tools::Tools;
 use psys_types::{
     ActResult, Block, Entry, How, Instructions, Item, Json, Opening, RunId, SessionKey, SourceRef,
     Stop, Tool,

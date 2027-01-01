@@ -20,7 +20,7 @@ async fn a_refusal_keeps_provider_bytes_and_visible_history() {
         native_stop: None,
     };
     assert_eq!(
-        psys_record::mask_answer(&answer(&text)),
+        psys_session_journal::mask_answer(&answer(&text)),
         Some((answer(&text), vec![]))
     );
     s.record(Entry::Answer {

@@ -356,6 +356,117 @@ fn a_git_file_counts_as_kept_elsewhere_only_when_its_repository_is() {
     }
 }
 
+/// Commits can be in a repository that has no files beside it.
+#[test]
+fn repositories_without_a_checkout_are_looked_at_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let origin = origin(dir.path());
+    let slots = open(&dir.path().join("slots"), 1);
+    let commit = |repo: &Path| {
+        git(
+            repo,
+            &["commit", "--quiet", "--allow-empty", "-m", "Only here"],
+        );
+    };
+    let bare = |repo: &Path, name: &str| {
+        let args = ["init", "--quiet", "--bare", "--initial-branch=main", name];
+        git(repo, &args);
+    };
+    let submodule = |repo: &Path| {
+        let args = ["-c", "protocol.file.allow=always", "submodule", "--quiet"];
+        let url = origin.to_str().unwrap();
+        git(repo, &[&args[..], &["add", url, "lib"]].concat());
+        git(repo, &["switch", "--quiet", "-c", "with-lib"]);
+        git(repo, &["commit", "--quiet", "--all", "-m", "Library"]);
+        git(repo, &["push", "--quiet", "--force", "origin", "with-lib"]);
+    };
+    type Change<'a> = &'a dyn Fn(&Path);
+    let cases: [(&str, Change, bool); 8] = [
+        ("empty", &|repo| bare(repo, "../store.git"), false),
+        (
+            "a branch beside a HEAD without a commit",
+            &|repo| {
+                bare(repo, "../store.git");
+                git(repo, &["push", "--quiet", "../store.git", "HEAD:side"]);
+            },
+            true,
+        ),
+        (
+            "only a tag",
+            &|repo| {
+                bare(repo, "../store.git");
+                git(
+                    repo,
+                    &["push", "--quiet", "../store.git", "HEAD:refs/tags/a"],
+                );
+            },
+            true,
+        ),
+        (
+            "fetched as remote branches",
+            &|repo| {
+                bare(repo, "../store.git");
+                let store = repo.join("../store.git");
+                let all = "refs/heads/*:refs/remotes/origin/*";
+                git(&store, &["fetch", "--quiet", origin.to_str().unwrap(), all]);
+            },
+            false,
+        ),
+        (
+            "test data of the checkout",
+            &|repo| {
+                bare(repo, "data.git");
+                git(repo, &["push", "--quiet", "./data.git", "HEAD:side"]);
+                fs::write(repo.join("data.git/refs/keep"), "").unwrap();
+                git(repo, &["switch", "--quiet", "-c", "data"]);
+                git(repo, &["add", "--all", "--force"]);
+                git(repo, &["commit", "--quiet", "-m", "Data"]);
+                git(repo, &["push", "--quiet", "origin", "data"]);
+            },
+            false,
+        ),
+        (
+            "a branch beside an orphan",
+            &|repo| {
+                git(repo, &["switch", "--quiet", "-c", "side"]);
+                commit(repo);
+                git(repo, &["switch", "--quiet", "--orphan", "fresh"]);
+            },
+            true,
+        ),
+        (
+            "a submodule that is put away",
+            &|repo| {
+                submodule(repo);
+                git(repo, &["submodule", "--quiet", "deinit", "--all"]);
+            },
+            false,
+        ),
+        (
+            "a submodule that is put away with a commit",
+            &|repo| {
+                submodule(repo);
+                git(&repo.join("lib"), &["switch", "--quiet", "-c", "side"]);
+                commit(&repo.join("lib"));
+                git(&repo.join("lib"), &["switch", "--quiet", "main"]);
+                git(repo, &["submodule", "--quiet", "deinit", "--all"]);
+            },
+            true,
+        ),
+    ];
+    for (name, change, kept) in cases {
+        let slot = slots.acquire("store").unwrap();
+        change(&checkout(&slot, &origin));
+        match slot.finish().unwrap() {
+            Finished::Removed => assert!(!kept, "{name}"),
+            Finished::Kept { why, .. } => {
+                let unsent = Keep::Unsent("commits that were not pushed".into());
+                assert!(kept && why == unsent, "{name}: {why:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn results_and_marked_slots_stay_and_delivered_code_does_not() {
     let dir = tempfile::tempdir().unwrap();

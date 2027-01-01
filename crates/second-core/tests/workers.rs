@@ -7,12 +7,12 @@ use psys_contract::placement::{
     Admission, Affinity, BestFit, Gpu, GpuNeed, NodeReport, Overload, Placed, Requirements, Roster,
     Watermarks,
 };
+use psys_git_sync::checkout::Checkout;
+use psys_git_sync::landing::{Branches, CheckRun, CheckState, NotLanded, Required, land};
 use psys_kit::node;
 use psys_kit::outbound::Outbound;
 use psys_kit::slots::{Finished, Slot, Slots};
 use psys_storage::large_files::LargeFiles;
-use psys_storage::recovery::forge::landing::{Branches, CheckRun, CheckState, Required, land};
-use psys_storage::recovery::forge::sync::Checkout;
 use psys_storage::transport::{Contents, carry, pack, unpack};
 use std::collections::BTreeSet;
 use std::fs;
@@ -254,6 +254,22 @@ async fn a_job_is_placed_shed_moved_finished_and_merged() {
     let landed = land(&host, "survey", &head, &required).await.unwrap();
     assert_eq!(git(&origin, &["rev-parse", "main"]), landed.merge_commit);
     assert_eq!(git(&origin, &["show", "main:log.txt"]), "a whole sentence");
+    // Its answer was lost, so the harbour asks again and nothing merges twice.
+    let again = land(&host, "survey", &head, &required).await.unwrap();
+    assert!(again.already && !landed.already);
+    assert_eq!(again.merge_commit, landed.merge_commit);
+
+    // A commit that comes after the checks is not what they passed.
+    fs::write(moved.work.join("log.txt"), "one more sentence\n").unwrap();
+    git(&moved.work, &["commit", "--quiet", "--all", "-m", "Add"]);
+    let checked = host.checkout.push("more", None).unwrap().commit;
+    runs.lock().unwrap().push(run(&checked, CheckState::Passed));
+    fs::write(moved.work.join("log.txt"), "a late sentence\n").unwrap();
+    git(&moved.work, &["commit", "--quiet", "--all", "-m", "Late"]);
+    let late = host.checkout.push("more", Some(&checked)).unwrap().commit;
+    let moved_on = land(&host, "more", &checked, &required).await;
+    assert!(matches!(moved_on, Err(NotLanded::Moved { now }) if now == late));
+    assert_eq!(git(&origin, &["rev-parse", "main"]), landed.merge_commit);
     assert!(hub.ended("survey"));
     hub.report("shed", shed.report(|_| {}));
     assert_eq!(slot.finish_sent(&moved.work).unwrap(), Finished::Removed);

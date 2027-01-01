@@ -34,28 +34,19 @@ pub(super) fn clean(
     if dest.try_exists().map_err(|_| invalid())?
         || git(source, &["rev-parse", "--is-bare-repository"], b"")? != b"true\n"
         || git(source, &["rev-parse", "--show-object-format"], b"")? != b"sha1\n"
-        || git(source, &["symbolic-ref", "--no-recurse", "HEAD"], b"")? != b"refs/heads/main\n"
     {
         return Err(invalid());
     }
-    git(source, &["fsck", "--strict", "--no-dangling"], b"")?;
+    let trunk = git(source, &["symbolic-ref", "--no-recurse", "HEAD"], b"")?;
+    let trunk = text(&trunk)?.trim_end();
     let refs = git(
         source,
-        &[
-            "for-each-ref",
-            "--format=%(objectname) %(refname) %(symref)",
-        ],
+        &["for-each-ref", "--format=%(objectname) %(refname)"],
         b"",
     )?;
     let mut heads = Vec::new();
     for line in text(&refs)?.lines() {
-        let (id, name) = line
-            .strip_suffix(' ')
-            .and_then(|s| s.split_once(' '))
-            .ok_or_else(invalid)?;
-        if !name.starts_with("refs/heads/") {
-            return Err(invalid());
-        }
+        let (id, name) = line.split_once(' ').ok_or_else(invalid)?;
         heads.push((oid(id.as_bytes())?, name));
     }
 
@@ -69,37 +60,54 @@ pub(super) fn clean(
     let mut commits = BTreeMap::new();
     let order = git(
         source,
-        &["rev-list", "--reverse", "--topo-order", "--branches"],
+        &["rev-list", "--reverse", "--topo-order", "--all"],
         b"",
     )?;
     for id in text(&order)?.lines() {
         let raw = git(source, &["cat-file", "commit", oid(id.as_bytes())?], b"")?;
-        let (tree, mut rest) = text(&raw)?.split_once('\n').ok_or_else(invalid)?;
-        let tree = tree.strip_prefix("tree ").ok_or_else(invalid)?;
-        let root = copy.tree(oid(tree.as_bytes())?, 0)?.ok_or_else(invalid)?;
-        let mut rewritten = format!("tree {root}\n");
-        while let Some(line) = rest.strip_prefix("parent ") {
-            let (parent, tail) = line.split_once('\n').ok_or_else(invalid)?;
-            let mapped = commits.get(parent).ok_or_else(invalid)?;
-            rewritten.push_str(&format!("parent {mapped}\n"));
+        let (tree, mut rest) = first(&raw)?;
+        let tree = tree.strip_prefix(b"tree ").ok_or_else(invalid)?;
+        let root = copy.tree(oid(tree)?, 0)?.ok_or_else(invalid)?;
+        let mut rewritten = format!("tree {root}\n").into_bytes();
+        while let Some(line) = rest.strip_prefix(b"parent ") {
+            let (parent, tail) = first(line)?;
+            let mapped = commits.get(text(parent)?).ok_or_else(invalid)?;
+            rewritten.extend(format!("parent {mapped}\n").bytes());
             rest = tail;
         }
-        // Keep the forge's identity, timestamps and public message byte for byte.
-        rewritten.push_str(rest);
-        commits.insert(id, write(dest, "commit", rewritten.as_bytes())?);
+        // Keep the identity, timestamps and public message byte for byte.
+        rewritten.extend(rest);
+        commits.insert(id.to_owned(), write(dest, "commit", &rewritten)?);
     }
     for (id, name) in heads {
-        let tip = commits.get(id).ok_or_else(invalid)?;
-        git(dest, &["update-ref", name, tip], b"")?;
+        let tip = match commits.get(id) {
+            Some(tip) => tip.clone(),
+            None => tag(source, dest, id, &commits)?,
+        };
+        git(dest, &["update-ref", name, &tip], b"")?;
     }
-    if !git(dest, &["fsck", "--strict", "--unreachable"], b"")?.is_empty() {
+    git(dest, &["symbolic-ref", "HEAD", trunk], b"")?;
+    if !git(dest, &["fsck", "--connectivity-only", "--unreachable"], b"")?.is_empty() {
         return Err(invalid());
     }
-    Ok(commits
-        .into_iter()
-        .filter(|(old, new)| *old != new)
-        .map(|(old, new)| (old.to_owned(), new))
-        .collect())
+    commits.retain(|old, new| old != new);
+    Ok(commits)
+}
+
+/// The first line and what follows it.
+fn first(bytes: &[u8]) -> Result<(&[u8], &[u8])> {
+    let end = bytes.iter().position(|&b| b == b'\n').ok_or_else(invalid)?;
+    Ok((&bytes[..end], &bytes[end + 1..]))
+}
+
+/// A tag with a message of its own, on the commit it now stands for.
+fn tag(source: &Path, dest: &Path, id: &str, commits: &BTreeMap<String, String>) -> Result<String> {
+    let raw = git(source, &["cat-file", "tag", id], b"")?;
+    let (object, rest) = first(&raw)?;
+    let object = text(object.strip_prefix(b"object ").ok_or_else(invalid)?)?;
+    let object = commits.get(object).ok_or_else(invalid)?;
+    let tag = [format!("object {object}\n").as_bytes(), rest].concat();
+    write(dest, "tag", &tag)
 }
 
 struct CopyHistory<'a> {
@@ -121,11 +129,13 @@ impl CopyHistory<'_> {
             let tab = entry.iter().position(|&b| b == b'\t').ok_or_else(invalid)?;
             let (mode, old) = text(&entry[..tab])?.rsplit_once(' ').ok_or_else(invalid)?;
             let old = oid(old.as_bytes())?;
-            if !matches!(mode, "040000 tree" | "100644 blob" | "100755 blob") {
-                return Err(invalid());
+            // A nested repository is a name only. Its commit is not here.
+            if mode.ends_with(" commit") {
+                kept.extend_from_slice(raw);
+                continue;
             }
             if !self.objects.contains_key(old) {
-                let mapped = if mode == "040000 tree" {
+                let mapped = if mode.ends_with(" tree") {
                     self.tree(old, depth + 1)?
                 } else {
                     self.blob(old)?
@@ -141,7 +151,7 @@ impl CopyHistory<'_> {
         if depth != 0 && kept.is_empty() && !entries.is_empty() {
             return Ok(None);
         }
-        let new = git(self.dest, &["mktree", "-z"], &kept)?;
+        let new = git(self.dest, &["mktree", "--missing", "-z"], &kept)?;
         Ok(Some(oid(&new)?.to_owned()))
     }
 
@@ -223,18 +233,29 @@ mod tests {
         assert_eq!(git(&dest, &["show", "main:keep"], b"")?, b"independent");
         assert!(git(&dest, &["show", "review:quote"], b"").is_err());
         assert!(git(&dest, &["ls-tree", "main^"], b"")?.is_empty());
-        for id in [original, quote, old, later, tip, sub] {
-            assert!(git(&dest, &["cat-file", "-e", &id], b"").is_err());
+        for id in [&original, &quote, &old, &later, &tip, &sub] {
+            assert!(git(&dest, &["cat-file", "-e", id], b"").is_err());
         }
         assert!(git(&dest, &["fsck", "--strict", "--unreachable"], b"")?.is_empty());
-        let rejected = root.join("rejected");
-        // The target of a symlink may be cached already as a regular blob.
+        // Links, nested repositories and tags stay what they are.
         let link = commit(
-            &tree(&format!("120000 blob {safe}\tlink\n")),
+            &tree(&format!(
+                "120000 blob {safe}\tlink\n160000 commit {base}\tnested\n100644 blob {quote}\tquote\n"
+            )),
             &format!("parent {base}\n"),
         );
+        let named = write(
+            &source,
+            "tag",
+            format!("object {link}\ntype commit\ntag v1\ntagger F <f@example.org> 1700000000 +0000\n\none\n")
+                .as_bytes(),
+        )?;
         git(&source, &["update-ref", "refs/heads/main", &link], b"")?;
-        assert!(clean(&source, &rejected, &Blocked::default()).is_err());
+        git(&source, &["update-ref", "refs/tags/v1", &named], b"")?;
+        let linked = root.join("linked");
+        clean(&source, &linked, &blocked)?;
+        let list = git(&linked, &["ls-tree", "--name-only", "v1"], b"")?;
+        assert_eq!(list, b"link\nnested\n");
         std::fs::remove_dir_all(root).unwrap();
         Ok(())
     }

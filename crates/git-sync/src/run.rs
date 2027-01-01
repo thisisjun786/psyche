@@ -11,14 +11,14 @@ use std::time::{Duration, Instant};
 /// as a job of a hook, can hold its output open for ever.
 const REST: Duration = Duration::from_secs(2);
 
-pub(super) struct Output {
+pub(crate) struct Output {
     pub status: ExitStatus,
     pub text: String,
     pub errors: String,
 }
 
 /// `None` if it did not end in time. Its helpers end with it.
-pub(super) fn run(mut command: Command, limit: Duration) -> io::Result<Option<Output>> {
+pub(crate) fn run(mut command: Command, limit: Duration) -> io::Result<Option<Output>> {
     let mut child = command
         .process_group(0)
         .stdin(Stdio::null())

@@ -5,8 +5,14 @@
 //! or not the hub is serving. Nothing here runs unless somebody asks for it.
 mod lend;
 
-use crate::{cli::Exit, config, hub::Offered, program::Failure};
-use lend::{Lender, Lending, Loan};
+use crate::{
+    cli::Exit,
+    config,
+    hub::Offered,
+    program::Failure,
+    words::{USAGE, Words, usage},
+};
+use lend::{Lender, Lending, Loan, Place};
 use psys_fleet::{
     BoxFuture, Error,
     http::{HttpLink, router, serve_app},
@@ -50,9 +56,12 @@ Usage:
                                 Replace its labels
   psyche fleet assign [--id ID] [--node NODE] [--label KEY=VALUE]... [--dir DIR]
                     [--outward] [--model M]... [--account A]... [--budget TOKENS]
-                    [--concurrency N] -- PROGRAM [ARGUMENT]...
+                    [--concurrency N] [--repo REPO] [--branch B]
+                    -- PROGRAM [ARGUMENT]...
                                 Queue a program for one fitting computer.
-                                With --model and --account it may call models
+                                With --model and --account it may call models.
+                                With --repo it may clone that repository of
+                                psyche git and push one branch of it
   psyche fleet jobs [--all] [--jsonl]
                                 List open jobs, or all of them
   psyche fleet job ID             Show one job as JSON
@@ -85,87 +94,22 @@ sign-ins stay here, and the access ends with the job, or when you stop it, or
 revoke or rotate its computer. Each run may use 1000000 tokens and 4 requests at
 once unless you choose otherwise. Model calls are answered only on private
 addresses. --no-models turns them off.
+
+A job with --repo finds the repository at $PSYCHE_GIT_URL and the one branch it
+may push in $PSYCHE_GIT_BRANCH, which is job/ID unless --branch names another:
+  git clone \"$PSYCHE_GIT_URL\" work
+  git -C work push origin \"HEAD:$PSYCHE_GIT_BRANCH\"
+git needs no sign-in there, and that access ends with the job too. Review and
+merge what arrives with psyche git pull. Create the first repository before serve.
 ";
 
 const LISTEN: &str = "127.0.0.1:7433";
-const USAGE: &str = "unknown or incomplete command; see psyche fleet --help";
-
-fn usage(cause: impl Into<String>) -> Failure {
-    Failure::new(Exit::Usage, cause)
-}
 
 fn failed(error: impl std::fmt::Display) -> Failure {
     Failure::new(Exit::Failed, error.to_string())
 }
 
-/// Options and names of one command line. Each command takes what it knows and
-/// refuses the rest.
-struct Words {
-    options: Vec<(String, Option<String>)>,
-    names: Vec<String>,
-    program: Vec<String>,
-}
-
 impl Words {
-    fn parse(args: &[String], flags: &[&str]) -> Result<Self, Failure> {
-        let mut words = Self {
-            options: Vec::new(),
-            names: Vec::new(),
-            program: Vec::new(),
-        };
-        let mut args = args.iter();
-        while let Some(arg) = args.next() {
-            if arg == "--" {
-                words.program = args.cloned().collect();
-                break;
-            }
-            if !arg.starts_with("--") {
-                words.names.push(arg.clone());
-            } else if flags.contains(&arg.as_str()) {
-                words.options.push((arg.clone(), None));
-            } else {
-                let value = args.next().filter(|value| !value.starts_with("--"));
-                let value = value.ok_or_else(|| usage(format!("{arg} needs a value")))?;
-                words.options.push((arg.clone(), Some(value.clone())));
-            }
-        }
-        Ok(words)
-    }
-
-    fn flag(&mut self, name: &str) -> bool {
-        let before = self.options.len();
-        self.options.retain(|(option, _)| option != name);
-        self.options.len() < before
-    }
-
-    fn all(&mut self, name: &str) -> Vec<String> {
-        let (found, rest) = std::mem::take(&mut self.options)
-            .into_iter()
-            .partition::<Vec<_>, _>(|(option, _)| option == name);
-        self.options = rest;
-        found.into_iter().filter_map(|(_, value)| value).collect()
-    }
-
-    fn one(&mut self, name: &str) -> Result<Option<String>, Failure> {
-        let mut values = self.all(name);
-        if values.len() > 1 {
-            return Err(usage(format!("give {name} once")));
-        }
-        Ok(values.pop())
-    }
-
-    fn number(&mut self, name: &str, usual: u64) -> Result<u64, Failure> {
-        self.up_to(100_000, name, usual)
-    }
-
-    fn up_to(&mut self, most: u64, name: &str, usual: u64) -> Result<u64, Failure> {
-        let Some(value) = self.one(name)? else {
-            return Ok(usual);
-        };
-        let number = value.parse().ok().filter(|n| (1..=most).contains(n));
-        number.ok_or_else(|| usage(format!("{name} needs a positive number")))
-    }
-
     /// The models and accounts of the hub that a job may use.
     fn loan(&mut self) -> Result<Option<Loan>, Failure> {
         let (models, accounts) = (self.all("--model"), self.all("--account"));
@@ -186,22 +130,6 @@ impl Words {
 
     fn labels(&mut self) -> Result<Labels, Failure> {
         labels(&self.all("--label"))
-    }
-
-    /// Nothing may be left over.
-    fn done(self) -> Result<(), Failure> {
-        match (self.options.first(), self.names.is_empty()) {
-            (Some((option, _)), _) => Err(usage(format!("unexpected {option}"))),
-            (None, true) if self.program.is_empty() => Ok(()),
-            _ => Err(usage(USAGE)),
-        }
-    }
-
-    fn name(&mut self) -> Result<String, Failure> {
-        if self.names.is_empty() {
-            return Err(usage(USAGE));
-        }
-        Ok(self.names.remove(0))
     }
 }
 
@@ -358,6 +286,17 @@ async fn own(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exi
                 return Err(usage("name a program after --"));
             }
             let loan = words.loan()?;
+            let place = match (words.one("--repo")?, words.one("--branch")?) {
+                (None, None) => None,
+                (None, Some(_)) => return Err(usage("name the --repo of the branch")),
+                (Some(repo), branch) => Some(Place {
+                    repo,
+                    branch: branch.unwrap_or_else(|| format!("job/{id}")),
+                }),
+            };
+            if let Some(place) = &place {
+                place.check().await?;
+            }
             if loan.is_some() && !psys_model_relay::label(&id) {
                 return Err(usage(
                     "the ID of a job with models takes 1 to 64 letters, digits, dots, hyphens or underscores",
@@ -365,7 +304,7 @@ async fn own(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exi
             }
             let work = NewJob {
                 id: id.clone(),
-                payload: lend::payload(program, loan.as_ref()),
+                payload: lend::payload(program, loan.as_ref(), place.as_ref()),
                 needs: words.labels()?,
                 node: only,
                 outward: words.flag("--outward"),
@@ -423,7 +362,7 @@ async fn own(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exi
 }
 
 /// Turns true at the first request to end this program.
-fn asked_to_quit() -> io::Result<watch::Receiver<bool>> {
+pub(crate) fn asked_to_quit() -> io::Result<watch::Receiver<bool>> {
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
     let (quit, asked) = watch::channel(false);
@@ -500,6 +439,13 @@ async fn host(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
         None
     };
     let (relay, accounts) = models.unzip();
+    // Jobs without a repository work without it too.
+    let repositories = lend::repositories(&hub)
+        .await
+        .unwrap_or_else(|Failure(_, why)| {
+            eprintln!("psyche: this hub has no repositories: {why}");
+            None
+        });
     hub.wake().await.map_err(failed)?;
     let lender = Arc::new(Lender::new(hub.clone(), relay));
     let tending = hub.clone();
@@ -531,7 +477,11 @@ async fn host(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
     let _ = out.flush();
 
     let (finish, finished) = tokio::sync::oneshot::channel::<()>();
-    let app = router(hub.clone()).merge(lender.router());
+    let mut app = router(hub.clone()).merge(lender.router());
+    let _repositories = repositories.map(|(server, routes)| {
+        app = std::mem::take(&mut app).merge(routes);
+        server
+    });
     let server = tokio::spawn(async move {
         let finished = async {
             let _ = finished.await;

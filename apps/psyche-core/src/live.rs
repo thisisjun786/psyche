@@ -1081,6 +1081,7 @@ impl Backend for App {
                 tools.extend(crate::memory::tools());
             }
             tools.push(crate::status::tool());
+            tools.push(crate::guide::manual().tool());
             if crate::git::in_use() {
                 tools.push(psys_kit::forge::tool());
             }
@@ -1491,6 +1492,7 @@ impl Backend for App {
         let worker = psys_kit::look_back::wrap(worker, db.clone(), key.clone());
         let worker = psys_kit::look_back::delete::wrap(worker, db.clone(), key.clone());
         let worker = crate::directory::wrap(worker, seat.clone(), key.owner.clone());
+        let worker = psys_kit::guide::wrap(worker, crate::guide::manual());
         let hands = list.wrap(worker);
         // The engines start later. The tool finds them once they have.
         let status = Arc::new(crate::status::Status::default());

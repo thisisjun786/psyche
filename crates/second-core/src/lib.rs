@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
+pub mod manual;
 pub mod notebook;
 pub mod tide;
 
@@ -15,7 +16,7 @@ use psys_kit::{
     engines::{Engine, Engines, Kinds},
     exclusions::Exclusions,
     external::External,
-    forget, hands, look_back,
+    forget, guide, hands, look_back,
     seat::CoreSeat,
 };
 use psys_outlets::{
@@ -226,6 +227,7 @@ impl Core {
             None => look_back::alone(sessions.clone(), key.clone()),
         };
         let hands = look_back::delete::wrap(hands, sessions.clone(), key.clone());
+        let hands = guide::wrap(hands, Arc::new(manual::manual()));
         parts.hands = Some(external.wrap(hands, key.clone()));
         parts.classify = hands::classify;
         let read_only = external.read_only();
@@ -462,13 +464,18 @@ fn opening(key: &SessionKey, dir: &Path, model: String) -> Opening {
         lane: Lane("chat".into()),
         fixed: String::new(),
         tail: String::new(),
-        tools: vec![look_back::tool(), look_back::delete::tool()],
+        tools: vec![
+            look_back::tool(),
+            look_back::delete::tool(),
+            manual::manual().tool(),
+        ],
         shape: None,
         grant: ChildGrant {
             folder: dir.display().to_string(),
             tools: vec![
                 look_back::LOOK_BACK.into(),
                 look_back::delete::DELETE_MESSAGES.into(),
+                guide::GUIDE.into(),
             ],
             limits: Limits {
                 turns: 8,

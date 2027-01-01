@@ -26,6 +26,7 @@ pub mod files;
 pub mod fleet;
 mod forget;
 pub mod git;
+pub mod guide;
 pub mod guides;
 mod hands;
 pub mod hub;

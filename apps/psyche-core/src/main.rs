@@ -144,6 +144,9 @@ fn start() -> Result<Exit, Failure> {
     {
         return service::execute(&args);
     }
+    if args.first().is_some_and(|first| first == "guide") {
+        return psys::guide::execute(&args, &mut io::stdout().lock());
+    }
     if args.first().is_some_and(|first| first == "login") {
         return psys::subscription::login(&args);
     }

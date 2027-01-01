@@ -393,3 +393,33 @@ fn a_handoff_leaves_out_what_the_person_excluded() {
     core.close().unwrap();
     assert!(!stored(dir.path()).contains("55281974"));
 }
+
+#[test]
+fn the_model_looks_up_this_product_in_its_own_manual() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Arc::new(Provider::default());
+    let mut core = open(dir.path(), "monday", &provider).unwrap();
+    let topic = ("product_guide", json!({"topic":"facts"}).to_string());
+    *provider.calls.lock().unwrap() = vec![topic];
+    // Nobody approves anything here, and a read needs no approval.
+    core.say("What do you remember?").unwrap();
+    let chats = provider.chats();
+    let [before, after] = &chats[..] else {
+        panic!("{chats:?}");
+    };
+    let [before, after] = [before, after].map(|sent| serde_json::from_str::<Value>(sent).unwrap());
+    assert!(
+        before["tools"]
+            .to_string()
+            .contains("Look up how Harbour log, ")
+    );
+    assert_eq!(before["tools"], after["tools"]);
+    assert_eq!(before["system"], after["system"]);
+    let first = format!("Harbour log {}, manual: facts", env!("CARGO_PKG_VERSION"));
+    let messages = after["messages"].to_string();
+    assert!(
+        messages.contains(&first) && messages.contains("The notebook keeps"),
+        "{messages}"
+    );
+    core.close().unwrap();
+}

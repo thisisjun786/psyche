@@ -59,6 +59,7 @@ Usage:
   psyche update CANDIDATE SHA256        Back up, rehearse recovery, replace this executable or
                                        unpacked archive and migrate the database
   psyche rollback                       Go back to the version and data before the update
+  psyche guide [TOPIC]                  Show how this version of Psyche works, or its topics
   psyche -h, --help                     Show this help, also after a command
   psyche -V, --version                  Show the version
 
@@ -375,7 +376,8 @@ fn session_name(s: String) -> Result<String, &'static str> {
     Ok(s)
 }
 
-const COMMANDS: [&str; 35] = [
+const COMMANDS: [&str; 36] = [
+    "guide",
     "chat",
     "run",
     "rpc",
@@ -434,6 +436,7 @@ pub fn help(args: &[String]) -> Option<&'static str> {
         return rest.iter().any(asks).then_some(crate::hub::HELP);
     }
     let grouped = [
+        "guide",
         "t3",
         "login",
         "logout",

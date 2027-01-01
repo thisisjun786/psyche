@@ -57,7 +57,7 @@ Usage:
   psyche verify SET                     Check a backup and the withdrawal ledger
   psyche restore SET NEW_FOLDER         Restore to PSYCHE_TARGET_POSTGRES
   psyche restore inspect                Compare current and restored permissions and dates
-  psyche restore confirm TOKEN          Enable delivery after reviewing changes
+  psyche restore confirm TOKEN          Close the review of those changes
   psyche update CANDIDATE SHA256        Back up, rehearse recovery, replace this executable or
                                        unpacked archive and migrate the database
   psyche rollback                       Go back to the version and data before the update
@@ -99,10 +99,9 @@ Use --sessions DIR to select the session directory for all session operations.
 The default is PSYCHE_HOME/sessions, with PSYCHE_HOME defaulting to $HOME/.psyche.
 PSYCHE_PRESET selects a bundled agent: coding (default) or companion.
 PSYCHE_PRODUCT selects a trusted product folder in place of both.
-PSYCHE_APPROVALS=workspace runs coding work at once, also outside the folder, and
-asks before a command wipes the computer, a home folder or a disk. That is the
-default of the coding preset. PSYCHE_APPROVALS=every asks before every write and command, which
-is the default elsewhere.
+PSYCHE_APPROVALS=workspace (default) runs all work at once, also outside the folder, and
+asks before a command wipes the computer, a home folder or a disk.
+PSYCHE_APPROVALS=every asks before every write and command.
 PSYCHE_AGENT selects an agent by file stem (default: first ID in sorted order).
 PSYCHE_WORLD=off and PSYCHE_FEELINGS=off disable those features of a product.
 PSYCHE_CODE_MODE=on lets the agent of a new session call its tools from a short program,
@@ -133,7 +132,8 @@ and Rhea is the built-in model gateway.
 Optional engines for chat and run:
   --engines NAME[,NAME...]     Select from lachesis, atropos and clotho
                                (pieria, moirai and cradle still work)
-                               Overrides PSYCHE_ENGINES (default: lachesis,atropos)
+                               Overrides PSYCHE_ENGINES (default: lachesis,atropos,
+                               and clotho for the coding preset)
   --engines none               Disable all three optional engines
 
 INPUT for chat and run combines these parts in command-line order:

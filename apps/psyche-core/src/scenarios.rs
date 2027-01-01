@@ -102,6 +102,8 @@ pub(crate) struct Scenarios {
     agent: String,
     folder: PathBuf,
     available: Available,
+    /// Whether the person wants a question before every act.
+    asks: bool,
     mail: Option<connections::Mail>,
     steps: Steps,
 }
@@ -168,6 +170,7 @@ impl Scenarios {
             agent: here.product.agent.id.clone(),
             folder: here.folder.clone(),
             available: available(here)?,
+            asks: here.approvals == Approvals::Every,
             mail: here.connected.mail.clone(),
             steps: Steps {
                 sessions: root.join("steps"),
@@ -183,7 +186,7 @@ impl Scenarios {
         for name in &definition.tools {
             let server = name.split_once("__").map(|(server, _)| server);
             if server.is_some_and(|server| all.connections.contains(server)) {
-                let (effect, asks) = (Effect::Acts, true);
+                let (effect, asks) = (Effect::Acts, self.asks);
                 let acts = Tool { effect, asks };
                 all.tools.entry(name.clone()).or_insert(acts);
             }

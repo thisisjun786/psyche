@@ -511,7 +511,7 @@ const KEPT: [&str; 43] = [
 ];
 
 /// Whether a text says of itself that it is not for others.
-pub(crate) fn confided(text: &str) -> bool {
+fn confided(text: &str) -> bool {
     KEPT.iter().any(|mark| memory::holds(text, &[mark]))
 }
 

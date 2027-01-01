@@ -84,7 +84,7 @@ for the person go through [`Report`](src/lib.rs) and hold no conversation text.
 | --- | --- |
 | [`core`](src/core.rs) | Settle which engines, behavior and spaces a declared Core runs. See [above](#assemble-a-declared-core) |
 | [`actions`](src/actions.rs) | Add an engine's tools, such as saving a memory, to the session's tools. The adapter checks each call against the journal first |
-| [`boundary`](src/boundary.rs) | Tell which calls of a coding session need the person. `hands::live_gate` with a `Workspace` runs coding work at once and asks before a wipe of the computer or a home folder and before engine actions. Without one it asks before every write, command and delegation |
+| [`boundary`](src/boundary.rs) | Tell which calls of a coding session need the person. `hands::live_gate` with a `Workspace` runs all work at once and asks before a wipe of the computer or a home folder and before the outward tools that the product names in `Workspace::with_asking`. Without one it asks before every write, command and delegation |
 | [`code_mode`](src/code_mode.rs) | Let the model call its tools from a short program, off by default. See [Programs](#programs) |
 | [`external`](src/external.rs) | Connect external tool servers and let the model look up their tools. See [below](#connect-external-tool-servers) |
 | [`contexts`](src/contexts.rs) | Let the model open guidance for a kind of work at the end of the conversation, with a fixed opening and tool list. `switches` lists each change with the person's words before and after it, and Lachesis learns from a correction there in the background |
@@ -102,12 +102,12 @@ for the person go through [`Report`](src/lib.rs) and hold no conversation text.
 | [`guide`](src/guide.rs) | Let the model look up how the product works, in the manual of the running version. Fill a `Manual` with the texts that the program already carries, pass it to `offer` before a new session opens and to `wrap` in every one. `section` takes one part of a Markdown file |
 | [`work_list`](src/work_list.rs) | Let the model keep a list of what a longer request still needs. Add `tool()` to the opening and pass `outstanding` to `Parts::unfinished`. Open items hold an answer at most twice and stay beside a summary. Without a list nothing is ever held |
 | [`served`](src/served.rs) | Serve one tool from the product's own process. Its work starts after the gate released that exact call, and a stop drops it |
-| [`forge`](src/forge.rs) | Let the model use the Git server of the installation: issues, working folders, pull requests, checks, reviews and merges. The product implements `Serves`. Name `forge::TOOL` in `Workspace::with_local` if it needs no question |
+| [`forge`](src/forge.rs) | Let the model use the Git server of the installation: issues, working folders, pull requests, checks, reviews and merges. The product implements `Serves`. |
 | [`originals`](src/originals.rs) | Let the model open the originals behind a memory, search the messages and screens that are kept, and delete them when asked. The product owns the stores and answers the tool |
 | [`browser`](src/browser.rs) | Let the model look at web pages and operate them. The product implements `Serves`. Looking is a read, and opening a page or acting on it goes out |
 | [`desktop`](src/desktop.rs) | Let the model see the windows of this computer and operate them. The product implements `Serves` over its signed app. Looking is a read, and acting goes out |
 | [`scenario`](src/scenario.rs) | Let the model make, try and turn on steps that repeat without the person. The product implements `Serves` over the Scenario Studio of Themis and runs the steps. An agreement to a delivery needs the person's answer to that exact call |
-| [`provider_auth`](src/provider_auth.rs) | Let the model look at the person's provider sign-ins, and propose to sign in, sign out, pin or order them. The product implements `SignIns`. Every change needs the person's answer to that exact call, and no credential passes through |
+| [`provider_auth`](src/provider_auth.rs) | Let the model look at the person's provider sign-ins, and propose to sign in, sign out, pin or order them. The product implements `SignIns`. Without a `Workspace`, every change needs the person's answer to that exact call. No credential passes through |
 | [`seat`](src/seat.rs) | `CoreSeat`, the storage that all of the above share |
 | [`seat_test`](src/seat_test.rs) | Hide a seat's concrete type to test a core against the interface alone |
 
@@ -129,7 +129,8 @@ lines. [`psys-second-core`](../second-core/README.md) does it without Psyche Cor
 5. Call `serve_programs` to let [programs](#programs) use external tools too.
 
 A lookup counts as a read. Every external call is outward, whatever the server
-says about it, so the gate asks as it does for an engine's action. Only the tools
+says about it. A gate with a `Workspace` runs it at once, unless the product names
+the tool in `with_asking`, and a gate without one asks. Only the tools
 that you or the product list in `Server::read_only` count as reads. Those run
 without a question and in plan mode, so list only ones that change nothing.
 `named` gives the tool behind a `call_tool`, for a host that lets the person
@@ -222,7 +223,7 @@ delegated child may use.
 `PSYCHE_CODE_MODE=on` or `off` is the person's switch and wins over the product.
 
 The gate judges each call of a program by itself. A call that needs an answer
-is refused there, and the model has to make it directly. An external tool runs in
-a program if the person allowed it ahead of time or if it is in
-`Server::read_only`. See
+is refused there, and the model has to make it directly. In a session without a
+`Workspace`, an external tool runs in a program if the person allowed it ahead of
+time or if it is in `Server::read_only`. See
 [how a program runs](../runtime/LIVE.md#programs).

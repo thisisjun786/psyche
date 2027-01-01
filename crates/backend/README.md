@@ -28,9 +28,9 @@ checks it before every send and automatically skips messages already delivered.
 A permanent refusal stays final. A temporary refusal keeps its original retry
 time. An unknown outcome still needs confirmation before another attempt.
 
-The current [restore handler](src/restored.rs) still advances active schedules
-past the restore time and clears granted approvals. These two steps remain to
-be aligned with the policy.
+The [restore handler](src/restored.rs) keeps approvals as they were and holds no
+message back. It still advances active schedules past the restore time. This step
+remains to be aligned with the policy.
 
 ## Clock
 

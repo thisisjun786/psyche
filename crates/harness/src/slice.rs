@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What one worker gets: its own piece, with one kit and at most two skills.
+//! What one worker gets: its own piece, with one kit and the skills it needs.
 //! It never gets the conversation, the other steps or a list of everything there is.
 use crate::{Ask, Assignment, Envelope, Ledger, Slot, Wider};
 use std::fmt::Write;
-
-pub const MAX_SKILLS: usize = 2;
 
 /// A method page that the core took from wherever it keeps its methods.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -14,10 +12,6 @@ pub struct Page {
     pub revision: String,
     pub text: String,
 }
-
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("a worker takes at most {MAX_SKILLS} skills, not {0}")]
-pub struct TooManySkills(pub usize);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Slice {
@@ -76,15 +70,11 @@ impl Slice {
         })
     }
 
-    /// # Errors
-    /// There are more skills than a worker follows well.
-    pub fn with(mut self, kit: Option<Page>, skills: Vec<Page>) -> Result<Self, TooManySkills> {
-        if skills.len() > MAX_SKILLS {
-            return Err(TooManySkills(skills.len()));
-        }
+    #[must_use]
+    pub fn with(mut self, kit: Option<Page>, skills: Vec<Page>) -> Self {
         self.kit = kit;
         self.skills = skills;
-        Ok(self)
+        self
     }
 
     /// The same slice always gives the same text.

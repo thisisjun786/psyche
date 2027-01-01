@@ -238,7 +238,10 @@ fn pieria(view: Option<&PieriaView>) -> Vec<Line> {
     rows
 }
 
-fn clotho(view: &ClothoView, now: Duration) -> Vec<Line> {
+fn clotho(view: Option<&ClothoView>, now: Duration) -> Vec<Line> {
+    let Some(view) = view else {
+        return off();
+    };
     let step = match &view.latest {
         Some(latest) => Line::new(Ink::Text, &latest.step),
         None => Line::new(Ink::Muted, format!("{} steps", view.done)),
@@ -250,15 +253,13 @@ fn clotho(view: &ClothoView, now: Duration) -> Vec<Line> {
     ]
 }
 
-/// A village that is off leaves no trace, not even its name.
+/// All three engines, also those that are off.
 fn engines(view: &Engines, now: Duration) -> Vec<(&'static str, Vec<Line>)> {
-    let mut rows = vec![
+    vec![
         ("Atropos", moirai(view.moirai.as_deref(), now)),
         ("Lachesis", pieria(view.pieria.as_deref())),
-    ];
-    let village = view.cradle.as_deref();
-    rows.extend(village.map(|view| ("Clotho", clotho(view, now))));
-    rows
+        ("Clotho", clotho(view.cradle.as_deref(), now)),
+    ]
 }
 
 /// Every section of the board, a blank row between them.

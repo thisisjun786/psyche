@@ -27,6 +27,7 @@ fn command(root: &Path, gateway: &Gateway) -> Command {
     let mut command = support::binary();
     command
         .env_remove("PSYCHE_PRESET")
+        .env_remove("PSYCHE_APPROVALS")
         .current_dir(root.join("work"))
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("PSYCHE_HOME", root.join("home"))

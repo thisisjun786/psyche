@@ -494,7 +494,7 @@ brings some, such as `tdd`, and `steps` from your own list:
 /goal open {"name":"letter","goal":"Send the offer","steps":[{"id":"write","task":"Write it","done_when":["It is in offer.md (file)"]}]}
 ```
 
-A step `id` is one word. `skills` names up to two skills whose pages come with the
+A step `id` is one word. `skills` names the skills whose pages come with the
 step. The steps of a method bring the page of that method. A project's own skills for a
 goal are those at the top of the repository.
 
@@ -570,6 +570,9 @@ behavior parts, check-ins and spaces it runs. Psyche Core then starts exactly th
   without the others. `PSYCHE_SPACES=harbor=off,attic=on` switches single spaces, and
   `PSYCHE_WORLD=off` all fictional ones. Work, memory and the other spaces go on.
   A space that was once real cannot come back as fiction, or the other way round.
+- **The field of a coding agent.** The coding agent has one real `observe` space for its folder
+  without any declaration, so it notices what changed there. `PSYCHE_SPACES=field=off` switches
+  it off. Daily life in a village still needs `cradle.json` or a product.
 
 What a space does follows from its `protocol`. `observe` notices which files in the folder of
 the conversation changed, by name, size and time, without opening one or asking a model.
@@ -593,11 +596,16 @@ question with everything made from it. A room's result is a proposal and changes
 ### A space that watches your documents
 
 A product that declares a space with `reality: real` and `protocol: observe` has an agent that
-follows the documents in the folder of the conversation. Without such a space nothing below runs.
+follows the documents in the folder of the conversation. The coding agent does too, but it
+brings up no news by itself. News is for declared spaces only.
 
 - **What it reads.** Files ending in `md`, `markdown`, `txt`, `rst`, `adoc`, `org`, `tex`, `csv`,
   `tsv` or `html`, the first 64 KB of each and 1,000 files at most. What lay there before is the
-  starting point and no news. A deleted file is not reported. Your exclusions apply.
+  starting point and no news. A deleted file is not reported. Your exclusions apply. Text in
+  UTF-8, UTF-16 and the Korean encodings CP949 and EUC-KR is read. Any other encoding is
+  named once in a notice.
+  Another layout of the same words, such as line breaks, list marks or column widths, is no
+  change. Folders that tools fill, such as `dist`, `build`, `coverage` and `target`, are left out.
 - **The quick look.** The [background model](#model-settings) reads each changed document
   once and notes what it is about. While nothing changes, no model is called.
 - **The long look.** A question that needs more thinking goes to CoralBricks as a delayed batch, which
@@ -636,12 +644,11 @@ A server here replaces one of the same name in the product. A program runs with
 your account's rights and outside the shell sandbox, so list only ones you trust.
 
 The model finds these tools with `find_tools`, which starts or contacts the
-servers without a question. It uses them through `call_tool`, and Psyche asks
-before each call, also when coding work runs freely. For one command, allow a
+servers, and uses them through `call_tool`. Both run without a question. With
+`PSYCHE_APPROVALS=every` Psyche asks before each call, unless you allow a
 tool ahead with `--allow github__get_issue`. If a server is missing, the
 conversation goes on without it. Tools that change nothing can be listed, as in
-`"read_only": ["get_issue"]`. Psyche then runs them without a question and in plan
-mode. What a server says about its own tools is not taken for this. Child sessions
+`"read_only": ["get_issue"]`. They then also run in plan mode. What a server says about its own tools is not taken for this. Child sessions
 and the T3 bridge do not call these tools. A saved conversation keeps the tools it opened with, so start a
 fresh one after adding the first server.
 
@@ -1162,7 +1169,8 @@ times are Unix milliseconds.
 
 ### What runs without a question
 
-The coding agent works without asking. It reads, edits, runs commands, builds
+An agent works without asking, in the terminal and through T3, whether it is the
+coding agent, the companion or one of a product. It reads, edits, runs commands, builds
 and tests, looks things up, pushes and deploys, also outside the current folder,
 and hands tasks to children. When you ask, it also saves or corrects a memory in
 your own words. Psyche asks once, about that exact call, before a command that
@@ -1180,9 +1188,8 @@ accidents. It does not see what a script does or contain hostile code.
 For code you do not trust, use the setting below or a container.
 
 `PSYCHE_APPROVALS=every` asks before every write, command and delegation and
-runs commands in the sandbox described next. It is the default for the companion and
-for `PSYCHE_PRODUCT`. `PSYCHE_APPROVALS=workspace` selects the rule above there.
-The T3 bridge always asks.
+runs commands in the sandbox described next. It applies to every agent and to T3.
+`PSYCHE_APPROVALS=workspace` is the default and selects the rule above.
 
 A child cannot ask, so a call that needs an answer fails there and the parent
 has to make it.
@@ -1347,17 +1354,16 @@ and `PSYCHE_CODE_MODE=off` always turns it off.
 A program gets no further permission. Each of its calls follows the rules above, and
 one that would ask you is refused, so the model has to make it directly. Plan mode
 still allows only reads. A program can use the tools of
-[external servers](#external-tool-servers) that you allowed with `--allow` or listed
-in `read_only`. It can keep small values for the next program until the session
+[external servers](#external-tool-servers) too. It can keep small values for the next program until the session
 closes, and `/forget` also removes those made from the forgotten message.
 
 ### Sign-ins from a conversation
 
 The main agent can look at your subscriptions and stored keys with
 `provider_auth`, sign in to one, sign out of it, or choose which account new
-conversations use. Looking asks nothing and contacts no provider. Every change
-asks you first, each time, whatever `PSYCHE_APPROVALS` says. `--allow` never
-grants one, plan mode refuses it, and a child does not have the tool.
+conversations use. Looking contacts no provider. A change runs when you ask for it.
+With `PSYCHE_APPROVALS=every` it needs your answer each time, and `--allow` never
+grants one. Plan mode refuses it, and a child does not have the tool.
 
 A sign-in gives the agent only a link and a one-time code to show you, then waits
 in the background for up to 15 minutes while the session is open. No token or key
@@ -1428,8 +1434,8 @@ With `PSYCHE_APPROVALS=every`, approve the delegation in chat or use
 read and answer. Writes and commands require `run` with the corresponding
 `--allow` names, for example `--allow delegate,write` or `--allow delegate,shell`.
 
-The model can search the web with `web_search` and read a public page with
-`web_fetch`, without asking first. Queries and addresses leave your computer,
+The model can search the web with `web_search` and read a page with
+`web_fetch`, also on this computer or your network, without asking first. Queries and addresses leave your computer,
 even though the shell sandbox has no network. To keep a product offline, list
 the tools it may use under `tools` in its agent file and leave these two out.
 Set `PSYCHE_WEB_SEARCH_URL` to search with your own SearXNG-compatible service
@@ -1650,7 +1656,8 @@ without a successful command since, Psyche asks it once to check the work
 before finishing. When the same failure comes back three times with no change in
 between, or the same two or three steps keep repeating, Psyche suggests
 another approach. Editing and testing in turns does not count. Both reminders follow the recorded conversation, so cached
-instructions stay valid, and neither extends the turn limit.
+instructions stay valid. An answer may take as many steps as it needs. Only an endless
+row of failures ends it.
 
 ## Known limit with Opus through an external gateway
 
@@ -1661,7 +1668,8 @@ keep the real result. Astra did not show this in our checks.
 
 ## Engines and memory
 
-Lachesis and Atropos are on by default. Use `PSYCHE_ENGINES` to select a
+Lachesis, Atropos and Clotho are on by default for the coding agent, Lachesis and Atropos
+for the others. Use `PSYCHE_ENGINES` to select a
 comma-separated list or `none`. The `--engines` option takes precedence
 in chat and run.
 
@@ -1734,8 +1742,9 @@ loaded through `PSYCHE_PRODUCT` gets it only with `PSYCHE_PROJECT_CHECK=on`.
 
 ### Simulating a world
 
-The optional Clotho simulation is off by default. Select `--engines lachesis,atropos,clotho` to
-include it. It stays idle without a plan. For a meeting, put a JSON
+Clotho simulates nothing without a plan. An agent other than the coding one also needs
+`--engines lachesis,atropos,clotho`. A mistake in the file stops the start and names the
+field or place that is wrong. For a meeting, put a JSON
 array like this in `$PSYCHE_HOME/cradle.json`. The examples use dates in
 2030. Before trying them, replace `at` or the first `slots` value with
 the current Unix time in milliseconds. In a macOS or Linux shell, run
@@ -2260,10 +2269,9 @@ and Git. The commands never copy the environment or the settings file.
    the journals. It refuses an unrelated or modified destination.
 6. Run `psyche restore inspect` in a private terminal. A minus marks current
    permissions and dates that will disappear, a plus marks restored ones.
-   With no original database, inspect every restored row. Run the displayed
-   `psyche restore confirm TOKEN` only after review. Changed rows invalidate
-   the token. Even a rehearsal on a separate machine pauses ledger-backed
-   delivery until confirmed.
+   With no original database, it shows every restored row. The displayed
+   `psyche restore confirm TOKEN` closes the review. Approvals and delivery do
+   not wait for it: the ledger already knows what went out after the backup.
 7. Switch `PSYCHE_SEAT_POSTGRES` to the target and `data` to `NEW_FOLDER`.
    Set `sessions` to the absolute path of `NEW_FOLDER/sessions` and use
    that same directory with `--sessions`. Keep the original offline. Do
@@ -2318,8 +2326,7 @@ installed program instead.
 What was forgotten after the update stays forgotten. Other changes made after
 the update are not carried over. The command names the database and folder that
 still hold them. **Later withdrawals do not reach these copies.** Remove them
-when you no longer need them. As after every restore, delivery stays paused
-until the permissions and schedules are confirmed.
+when you no longer need them.
 
 After an interruption at any step, run the same command again. It finishes the
 change or takes it back.

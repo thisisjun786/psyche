@@ -647,8 +647,9 @@ impl<'a> Deliveries<'a> {
     }
 
     /// After a restore: each message that was still to be sent may have gone out
-    /// since the backup. The ledger of attempts knows. Where it has nothing, count
-    /// one more attempt whose result nobody knows.
+    /// since the backup. The ledger of attempts knows: what it has never seen did not
+    /// go out and may go now. Without a ledger that answers, count one more attempt
+    /// whose result nobody knows.
     pub(crate) async fn settle_restored(&self, now: At) -> Result<(), Error> {
         let open = self.open().await?;
         for delivery in &open {
@@ -659,10 +660,9 @@ impl<'a> Deliveries<'a> {
                 } => At(at.max(now.0)),
                 _ => continue,
             };
-            // An unreadable ledger must not keep the store closed. It speaks up
-            // before anything is sent.
+            // An unreadable ledger must not keep the store closed.
             let known = match self.store.attempts() {
-                Some(ledger) => matches!(ledger.standing(&delivery.id).await, Ok(Some(_))),
+                Some(ledger) => ledger.standing(&delivery.id).await.is_ok(),
                 None => false,
             };
             if !known {

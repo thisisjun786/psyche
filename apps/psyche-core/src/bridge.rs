@@ -265,8 +265,9 @@ struct Projection {
     questions: HashMap<(RunId, QuestionId), (u64, u64)>,
     /// Runs that read a message on the way.
     joined: std::collections::HashSet<RunId>,
-    /// Why the model last could not answer, until that run ends.
-    outage: Option<(RunId, String)>,
+    /// Why the model last could not answer or was asked no more, until that run ends, with
+    /// the code of the error.
+    outage: Option<(RunId, &'static str, String)>,
 }
 
 impl Projection {
@@ -359,7 +360,7 @@ impl Projection {
 
     fn single(&mut self, event: psys_runtime::Event) -> Result<Option<Event>, Error> {
         let outage = match &event.kind {
-            EventKind::Ended { .. } => self.outage.take().filter(|(run, _)| *run == event.run),
+            EventKind::Ended { .. } => self.outage.take().filter(|(run, ..)| *run == event.run),
             _ => None,
         };
         let run = event.run.0.to_string();
@@ -442,11 +443,12 @@ impl Projection {
                 return Ok(None);
             }
             EventKind::ModelUnavailable { reason, resumes } => {
-                self.outage = Some((event.run, outage_text(reason, resumes)));
+                let cause = outage_text(reason, resumes);
+                self.outage = Some((event.run, "model_unavailable", cause));
                 return Ok(None);
             }
             EventKind::ModelRefused(reason) => {
-                self.outage = Some((event.run, reason.into()));
+                self.outage = Some((event.run, "model_unavailable", reason.into()));
                 return Ok(None);
             }
             EventKind::WaitingForStorage => {
@@ -491,11 +493,11 @@ impl Projection {
                     answer: answer.unwrap_or_default(),
                 },
                 "Stopped" => Event::Stopped { seq, run },
-                "ModelFailed" if outage.is_some() => Event::Error {
+                "ModelFailed" if let Some((_, code, cause)) = outage => Event::Error {
                     id: None,
                     run: Some(run),
-                    code: "model_unavailable".into(),
-                    cause: outage.map(|(_, cause)| cause).unwrap_or_default(),
+                    code: code.into(),
+                    cause,
                 },
                 "LocalPolicyBlock" => Event::Error {
                     id: None,
@@ -520,8 +522,13 @@ impl Projection {
                 },
             },
             // Failure can precede a retry. Only Ended confirms a terminal outcome.
-            EventKind::Failure(_)
-            | EventKind::Unread { .. }
+            EventKind::Failure(cause) => {
+                if cause == psys_runtime::SPINS {
+                    self.outage = Some((event.run, "endless_failures", cause));
+                }
+                return Ok(None);
+            }
+            EventKind::Unread { .. }
             | EventKind::ToolOutput { .. }
             | EventKind::ToolStarted { .. }
             | EventKind::ToolEnded { .. } => return Ok(None),

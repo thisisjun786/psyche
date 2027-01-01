@@ -272,9 +272,9 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
    receipt distinguish a rollback from a lost commit response. Keep the
    target offline until the final search rebuild succeeds.
 4. Route notifications and sends through `Ledger::dispatch` with stable action
-   IDs. Every restore pauses both until the core shows the restored permissions
-   and dates and records the person's confirmation. `Plan::review` compares
-   registered rows and checks the resulting token under locks.
+   IDs. The ledger never goes back with a restore, so what went out stays out and
+   the rest goes on without another question. `Plan::review` shows which permissions
+   and dates a restore changed. Nothing waits for its confirmation.
    The ledger keeps one entry for each attempt, by its number and with a format
    version: `planned`, `dispatching`, `uncertain`, `delivered` or `failed`. A
    second attempt never replaces the first one. Version 2 records a permanent

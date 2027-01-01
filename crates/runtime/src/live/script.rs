@@ -8,15 +8,12 @@ use super::*;
 use crate::children::script::CODE_TOOL;
 use psys_loop::Event as Input;
 use psys_outlets::script::{
-    Fault, MAX_BATCH, MAX_CALLS, MAX_CHANGES, RunningScript, ScriptCall, ScriptReply, ScriptStep,
-    StoreChanges,
+    Fault, MAX_BATCH, RunningScript, ScriptReply, ScriptStep, StoreChanges,
 };
 use psys_outlets::signature;
 use psys_types::{Answer, Block, Call, ChildGrant, Entry, How as Outcome, Item, Stop, structured};
 use std::collections::{BTreeMap, HashSet};
 
-/// Every batch is a turn of the session, and so is the end.
-pub(super) const TURNS: u64 = MAX_CALLS as u64 + 2;
 const RESTARTED: &str = "the session restarted while it ran, and a program cannot continue";
 
 /// Bytes of a list of tools, and of a signature, in what a program is told.
@@ -258,82 +255,17 @@ impl Settled<'_> {
     }
 }
 
-/// What the program may still ask for. A call beyond it never reaches the
-/// journal, and the program can go on with what it has.
-#[derive(Clone, Default)]
-struct Budget {
-    calls: usize,
-    changes: BTreeMap<String, usize>,
-    refused: usize,
-}
-
-impl Budget {
-    /// An external tool counts under its own name, however it is called.
-    fn change(&mut self, tool: &str, args: &str) -> (usize, String) {
-        let name = risk::target(tool, args).0;
-        let made = self.changes.entry(name.clone()).or_default();
-        *made += 1;
-        (*made, name)
-    }
-
-    fn take(&mut self, calls: &[ScriptCall], parts: &Parts) -> Result<(), String> {
-        let mut next = self.clone();
-        next.calls += calls.len();
-        if next.calls > MAX_CALLS {
-            return Err(format!("The limit of {MAX_CALLS} calls is reached."));
-        }
-        for call in calls {
-            if parts.kind(&call.tool, &call.args.0) != Kind::Read {
-                let (made, name) = next.change(&call.tool, &call.args.0);
-                if made > MAX_CHANGES {
-                    return Err(format!(
-                        "The limit of {MAX_CHANGES} calls to {} is reached.",
-                        crate::compact::clip(&name, 100)
-                    ));
-                }
+/// The next step that the journal has to hold. Programs may make as many calls as they
+/// like. The gate judges each, and a stop ends them all.
+async fn advance(running: &mut dyn RunningScript, replies: Vec<ScriptReply>) -> ScriptStep {
+    match running.next(replies).await {
+        ScriptStep::Calls(calls) if calls.is_empty() || calls.len() > MAX_BATCH => {
+            ScriptStep::Failed {
+                reason: format!("it has to ask for 1 to {MAX_BATCH} calls at a time"),
+                output: String::new(),
             }
         }
-        *self = next;
-        Ok(())
-    }
-}
-
-/// The next step that the journal has to hold.
-async fn advance(
-    running: &mut dyn RunningScript,
-    mut replies: Vec<ScriptReply>,
-    mut budget: Budget,
-    parts: &Parts,
-) -> ScriptStep {
-    loop {
-        let step = running.next(std::mem::take(&mut replies)).await;
-        let ScriptStep::Calls(calls) = &step else {
-            return step;
-        };
-        if calls.is_empty() || calls.len() > MAX_BATCH || budget.refused > MAX_CALLS {
-            return ScriptStep::Failed {
-                reason: "it kept making calls over its limit".into(),
-                output: String::new(),
-            };
-        }
-        let Err(limit) = budget.take(calls, parts) else {
-            return step;
-        };
-        budget.refused += 1;
-        replies = calls
-            .iter()
-            .map(|_| ScriptReply {
-                ok: false,
-                text: format!("{limit} This call did not run."),
-                fault: Some(Fault {
-                    code: "limit_reached".into(),
-                    effect_started: Some(false),
-                    next_step: "Return what you have and go on in another program.".into(),
-                    ..Fault::default()
-                }),
-                ..ScriptReply::default()
-            })
-            .collect();
+        step => step,
     }
 }
 
@@ -458,14 +390,8 @@ impl Driver {
             .flatten()
             .map(|call| call.reply(&told))
             .collect();
-        let mut budget = Budget::default();
-        for call in batches.iter().flatten() {
-            budget.calls += 1;
-            if call.kind != Kind::Read {
-                budget.change(call.tool, call.args);
-            }
-        }
         let program = match (&self.program, &parts.scripts) {
+            _ if self.spins()? => Err(guards::PROGRAM_SPINS.to_owned()),
             (Some(program), _) => Ok(program.clone()),
             (None, _) if !batches.is_empty() => Err(RESTARTED.to_owned()),
             (None, Some(scripts)) => {
@@ -488,7 +414,7 @@ impl Driver {
                 match program {
                     Ok(program) => {
                         let mut program = program.running.lock().await;
-                        advance(&mut **program, replies, budget, &parts).await
+                        advance(&mut **program, replies).await
                     }
                     Err(reason) => failed(reason),
                 }

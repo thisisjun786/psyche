@@ -160,6 +160,9 @@ impl Client {
         }
     }
     fn question(&self, file: &str) -> Value {
+        self.asked(file, "scoped edit")
+    }
+    fn asked(&self, file: &str, content: &str) -> Value {
         let packet = self.next();
         assert_eq!(
             packet["method"],
@@ -171,7 +174,7 @@ impl Client {
             "{packet}"
         );
         assert!(packet["params"].to_string().contains(file));
-        assert!(packet["params"].to_string().contains("scoped edit"));
+        assert!(packet["params"].to_string().contains(content));
         packet["id"].clone()
     }
     fn decide(&mut self, id: &Value, allow: bool) {
@@ -270,7 +273,7 @@ fn acp_streams_text_unchanged_and_reloads_only_bridge_history() {
 }
 
 #[test]
-fn each_protocol_binds_approval_to_one_act_and_denies_shell() {
+fn each_protocol_binds_approval_to_one_act_where_a_person_wants_questions() {
     for mode in ["acp", "mcp"] {
         let root = tempfile::tempdir().unwrap();
         let shell = response(
@@ -306,9 +309,47 @@ fn each_protocol_binds_approval_to_one_act_and_denies_shell() {
         );
         assert!(!root.path().join("work/refused").exists());
         c.prompt(7, &s, "try outside");
+        let command = c.asked("outside", "touch");
+        c.decide(&command, false);
         c.finished(7, "blocked");
         assert!(!root.path().join("work/outside").exists());
-        assert!(!server.requests()[0]["tools"].to_string().contains("shell"));
+    }
+}
+
+/// Reading, writing and commands all run at once. Only wiping the home folder asks.
+#[cfg(unix)]
+#[test]
+fn an_ordinary_session_works_without_a_question_and_still_asks_before_a_wipe() {
+    let act = |id: &str, tool: &str, arguments: Value| {
+        response(json!({"type":"function_call","call_id":id,"name":tool,
+            "arguments":arguments.to_string()}))
+    };
+    for mode in ["acp", "mcp"] {
+        let root = tempfile::tempdir().unwrap();
+        let server = Gateway::new(vec![
+            write("note"),
+            act("look", "read", json!({"path":"note"})),
+            act("run", "shell", json!({"command":"cp note copy"})),
+            text("worked"),
+            act("wipe", "shell", json!({"command":"rm -rf ~"})),
+            text("kept"),
+        ]);
+        let mut program = support::binary();
+        // A mistake in this test must never reach the real home folder.
+        program
+            .env_remove("PSYCHE_APPROVALS")
+            .env("HOME", root.path().join("nobody"));
+        let offers = json!({"elicitation":{}});
+        let mut c = Client::launch(program, root.path(), &server, mode, offers, KEY);
+        let s = c.open(3, root.path());
+        c.prompt(4, &s, "copy my note");
+        c.finished(4, "worked");
+        let copy = fs::read_to_string(root.path().join("work/copy")).unwrap();
+        assert_eq!(copy, "scoped edit");
+        c.prompt(5, &s, "clean up");
+        let wipe = c.asked("rm -rf", "~");
+        c.decide(&wipe, false);
+        c.finished(5, "kept");
     }
 }
 
@@ -1020,7 +1061,10 @@ mod held {
         } else {
             bin.join("psyche")
         });
-        command.env_clear().env("PSYCHE_PRESET", "companion");
+        command
+            .env_clear()
+            .env("PSYCHE_PRESET", "companion")
+            .env("PSYCHE_APPROVALS", "every");
         if nohup {
             command.arg(bin.join("psyche"));
         }

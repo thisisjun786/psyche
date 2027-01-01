@@ -192,4 +192,23 @@ mod tests {
         assert_eq!(owner.person(), "reader");
         assert_eq!(owner.agent(), "scribe");
     }
+
+    #[test]
+    fn a_conversation_from_before_the_limits_were_opened_runs_without_them() {
+        let old = Limits {
+            turns: 128,
+            ms: 300_000,
+            ..Limits::OPEN
+        };
+        assert_eq!(old.effective(), Limits::OPEN);
+        // A child had what its parent had left.
+        let child = Limits {
+            turns: 90,
+            ..old.clone()
+        };
+        assert_eq!(child.effective(), Limits::OPEN);
+        // What a product chose by itself stays.
+        let chosen = Limits { ms: 60_000, ..old };
+        assert_eq!(chosen.effective(), chosen);
+    }
 }

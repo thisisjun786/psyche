@@ -632,15 +632,15 @@ async fn a_backup_brings_the_records_back_without_doing_anything_twice() {
     let now = At(u64::try_from(now).unwrap());
     assert!(clock.poll(now).await.unwrap().fires.is_empty());
     assert!(clock.next_wake().await.unwrap().unwrap() > now);
-    // A yes counts for what the person knew then. A no stays.
+    // Every answer stays as it was given.
     let relay = relay(&store);
     // An open question comes back open.
     let asked = relay.card(&question(2).card_id()).await.unwrap().unwrap();
     assert_eq!(asked.ending, None);
-    assert_eq!(relay.card(&question(3).card_id()).await.unwrap(), None);
+    let allowed = relay.card(&question(3).card_id()).await.unwrap().unwrap();
+    assert_eq!(allowed.ending, Some(Ending::Allowed));
     let denied = relay.card(&question(4).card_id()).await.unwrap().unwrap();
     assert_eq!(denied.ending, Some(Ending::Denied));
-    relay.ask(&question(3), NOW).await.unwrap();
     // The source is still withdrawn here, and the other store has its rows.
     let words = message("private words");
     let again = ledger.enqueue("direct-open", &words, NOW).await;
@@ -793,8 +793,7 @@ async fn a_restore_takes_back_the_records_and_not_what_was_sent() {
 
     PostgresSeat::prepare(target.config.clone()).await.unwrap();
     let mut restored = connect(&target.config).await;
-    let review = plan
-        .restore(&mut restored, &set, &folder.join("restored"), &log)
+    plan.restore(&mut restored, &set, &folder.join("restored"), &log)
         .await
         .unwrap();
     let store = open(&target.config).await;
@@ -805,7 +804,7 @@ async fn a_restore_takes_back_the_records_and_not_what_was_sent() {
     assert_eq!(lost.message, Some(message("lost")));
     assert!(matches!(lost.state, State::Uncertain { .. }));
     assert_eq!(state("morning").await, State::Delivered(receipt("morning")));
-    assert!(matches!(state("never").await, State::Uncertain { .. }));
+    assert_eq!(state("never").await, State::Planned);
     let refused = state("refused").await;
     assert!(matches!(refused, State::Failed { retry_ms: None, .. }));
     let busy = state("busy").await;
@@ -820,10 +819,6 @@ async fn a_restore_takes_back_the_records_and_not_what_was_sent() {
     for id in ["mail", "stopped", "fresh"] {
         ledger.enqueue(id, &message("4"), NOW).await.unwrap();
     }
-    // Until the person has reviewed the restore nothing new goes out either.
-    let held = channels.deliver(&*store, "fresh", NOW).await;
-    assert!(matches!(held, Err(Error::Ledger(_))), "{held:?}");
-    log.confirm(review).unwrap();
     for id in [
         "morning", "lost", "never", "mail", "stopped", "fresh", "refused",
     ] {
@@ -837,16 +832,16 @@ async fn a_restore_takes_back_the_records_and_not_what_was_sent() {
     assert_eq!(state("mail").await, State::Delivered(receipt("mail")));
     assert!(matches!(state("stopped").await, State::Uncertain { .. }));
     let arrived = || post.arrived.lock().unwrap().join(" ");
-    assert_eq!(arrived(), "morning lost mail fresh");
+    assert_eq!(arrived(), "morning lost mail never fresh");
 
     let busy = channels.deliver(&*store, "busy", At(due)).await.unwrap();
     assert_eq!(busy.state, State::Delivered(receipt("busy")));
-    assert_eq!(arrived(), "morning lost mail fresh busy");
+    assert_eq!(arrived(), "morning lost mail never fresh busy");
 
     // Only a person's word sends one again, as an attempt of its own.
     ledger.accept_duplicate("lost", NOW).await.unwrap();
     channels.deliver(&*store, "lost", NOW).await.unwrap();
-    assert_eq!(arrived(), "morning lost mail fresh busy lost");
+    assert_eq!(arrived(), "morning lost mail never fresh busy lost");
     let key = LedgerAttempts::new(log.clone(), "one").key("lost");
     let attempts = log.attempts(&key).unwrap();
     assert_eq!(attempts.len(), 2);

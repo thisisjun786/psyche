@@ -84,6 +84,7 @@ fn run(root: &Path, server: &Google, words: &str) -> Output {
     support::binary()
         .current_dir(root.join("work"))
         .env("PSYCHE_PRESET", "coding")
+        .env_remove("PSYCHE_APPROVALS")
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("PSYCHE_HOME", root.join("home"))
         .env("PSYCHE_ENGINES", "none")

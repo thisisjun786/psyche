@@ -629,13 +629,14 @@ fn a_point_counts_as_grounded_only_with_words_from_evidence_its_author_had() {
 }
 
 #[test]
-fn the_same_evidence_twice_is_no_second_opinion() {
+fn members_with_the_same_evidence_are_all_asked() {
     let place = start(&["space/advisory"]);
     let mut same = matter("move");
     same.evidence.iter_mut().for_each(|e| e.to.clear());
     let advisory = room(&place.1, advisory(), vec![same]);
-    assert!(drive(&place.1, &advisory, NOON, &reply).is_empty());
-    assert_eq!(kinds(&place.1, "space/advisory"), ["space_declined"]);
+    assert!(!drive(&place.1, &advisory, NOON, &reply).is_empty());
+    let kinds = kinds(&place.1, "space/advisory");
+    assert_eq!(kinds, ["space_made", "space_opinions", "space_advice"]);
 }
 
 #[test]

@@ -12,43 +12,12 @@ pub struct Memory {
     pub detail: String,
 }
 
-/// Words that mark a statement as a credential, whatever else it says.
-const CREDENTIALS: [&str; 11] = [
-    "password",
-    "passwords",
-    "passcode",
-    "passphrase",
-    "pin",
-    "token",
-    "credential",
-    "credentials",
-    "api key",
-    // The same in Korean: a password and a verification number.
-    "\u{c554}\u{d638}",
-    "\u{c778}\u{c99d}\u{bc88}\u{d638}",
-];
-
-/// Whether it names something exact enough that a single word of it gives it away:
-/// an address, a link, a number longer than a year or a code.
-fn identifies(text: &str) -> bool {
-    text.contains('@')
-        || text.contains("://")
-        || text.split(|c: char| !c.is_ascii_alphanumeric()).any(|run| {
-            let digits = run.bytes().filter(u8::is_ascii_digit).count();
-            let year = run.len() == 4 && (run.starts_with("19") || run.starts_with("20"));
-            digits >= 4 && !year || digits > 0 && digits < run.len() && run.len() >= 6
-        })
-}
-
 impl Memory {
     /// The most that one character is given in a step, in bytes.
     pub const MAX_BYTES: usize = 512;
 
-    /// Takes whole statements in the order given while they fit. None is ever cut.
-    ///
-    /// The check on what a character writes finds copied passages, not a single word. So a
-    /// statement that says it is secret, or that holds a credential, an address or a code,
-    /// is left out here and no request ever contains it.
+    /// Takes whole statements in the order given while they fit. None is ever cut, and none
+    /// is left out for a word in it. The host chooses what a character may be given.
     pub fn gather(statements: impl IntoIterator<Item = (SourceRef, String)>) -> Option<Self> {
         let mut memory = Self {
             sources: vec![],
@@ -57,14 +26,7 @@ impl Memory {
         for (source, text) in statements {
             let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
             let size = memory.detail.len() + usize::from(!memory.detail.is_empty()) + text.len();
-            if text.is_empty()
-                || size > Self::MAX_BYTES
-                || identifies(&text)
-                || crate::life::confided(&text)
-                || CREDENTIALS
-                    .iter()
-                    .any(|word| crate::draw::memory::holds(&text, &[word]))
-            {
+            if text.is_empty() || size > Self::MAX_BYTES {
                 continue;
             }
             if !memory.detail.is_empty() {
@@ -194,11 +156,11 @@ mod tests {
     }
 
     #[test]
-    fn a_single_word_that_gives_something_away_is_never_brought_along() {
-        for private in [
-            "The user's password is tulip.",
-            "현관 비밀번호는 튤립이다.",
-            "The PIN is the year they met.",
+    fn no_word_keeps_a_statement_out_of_daily_life() {
+        for statement in [
+            "The user forgot the door pin again and laughed.",
+            "Their token of thanks was a jar of honey.",
+            "현관 비밀번호를 또 잊어버렸다.",
             "The user keeps it secret that they are ill.",
             "The user has not told their sister about the move.",
             "아무도 모르는 이야기를 했다.",
@@ -207,16 +169,12 @@ mod tests {
             "Their number is 010-5550-1234.",
             "The locker opens with 4711.",
             "The booking code is KX72PQ.",
-        ] {
-            assert_eq!(gather(&[private]), None, "{private}");
-        }
-        for ordinary in [
             "The user has liked jazz since 1998.",
             "Runs 10 km on Sundays at 07:30.",
             "사용자는 12월 30일에 이사한다.",
             "The user can't tell green from blue.",
         ] {
-            assert_eq!(gather(&[ordinary]).unwrap().detail, ordinary);
+            assert_eq!(gather(&[statement]).unwrap().detail, statement);
         }
     }
 }

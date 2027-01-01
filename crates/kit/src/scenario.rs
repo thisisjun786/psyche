@@ -139,7 +139,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let parent = crate::fixture::key("parent");
         let gate = |plan| {
-            let whole = Workspace::at(temp.path()).unwrap().with_local(&[TOOL]);
+            let whole = Workspace::at(temp.path()).unwrap();
             let allow = vec!["all".into(), TOOL.into()];
             live_gate(
                 parent.clone(),

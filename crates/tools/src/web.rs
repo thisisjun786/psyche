@@ -7,18 +7,9 @@
 use encoding_rs::{Encoding, UTF_8};
 use regex::Regex;
 use std::io::Read;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::LazyLock;
 use std::time::Duration;
-use ureq::{
-    Agent, Error, Proxy,
-    config::Config,
-    http::Uri,
-    unversioned::{
-        resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver},
-        transport::{DefaultConnector, NextTimeout},
-    },
-};
+use ureq::{Agent, Error, Proxy};
 
 mod cloud;
 mod page;
@@ -35,61 +26,6 @@ const MAX_ABOUT: usize = 2500;
 const TIMEOUT: Duration = Duration::from_secs(25);
 const DEFAULT_SEARCH: &str = "https://html.duckduckgo.com/html/";
 
-/// Refuse names and redirects that lead into the person's own network. The
-/// check covers the very addresses that are then connected to.
-#[derive(Debug)]
-struct PublicOnly;
-
-const PRIVATE: &str = "the address is not on the public internet";
-
-impl Resolver for PublicOnly {
-    fn resolve(
-        &self,
-        uri: &Uri,
-        config: &Config,
-        timeout: NextTimeout,
-    ) -> Result<ResolvedSocketAddrs, Error> {
-        let found = DefaultResolver::default().resolve(uri, config, timeout)?;
-        if found.iter().any(|addr| !public(addr.ip())) {
-            return Err(Error::Io(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                PRIVATE,
-            )));
-        }
-        Ok(found)
-    }
-}
-
-fn public(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => public_v4(ip),
-        IpAddr::V6(ip) => public_v6(ip),
-    }
-}
-
-fn public_v4(ip: Ipv4Addr) -> bool {
-    let [a, b, c, _] = ip.octets();
-    !(ip.is_private()
-        || ip.is_loopback()
-        || ip.is_link_local()
-        || ip.is_multicast()
-        || ip.is_documentation()
-        || a == 0
-        || a >= 240
-        || (a == 100 && (64..128).contains(&b))
-        || (a == 192 && b == 0 && c == 0)
-        || (a == 198 && (18..20).contains(&b)))
-}
-
-fn public_v6(ip: Ipv6Addr) -> bool {
-    let part = ip.segments();
-    // Global unicast only, without the ranges that embed or tunnel an IPv4
-    // address, which could name a private one.
-    (part[0] & 0xe000) == 0x2000
-        && part[0] != 0x2002
-        && !(part[0] == 0x2001 && (part[1] < 0x200 || part[1] == 0xdb8))
-}
-
 fn config() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
     Agent::config_builder()
         .timeout_global(Some(TIMEOUT))
@@ -99,14 +35,12 @@ fn config() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
         .user_agent("Mozilla/5.0 (compatible; psyche)")
 }
 
-/// For addresses a model named. A job with an outbound policy goes through
-/// its proxy, which then decides which hosts are reachable.
-fn public_agent(redirects: u32) -> Agent {
-    let config = config().https_only(true).max_redirects(redirects);
-    match proxy() {
-        Some(proxy) => config.proxy(Some(proxy)).build().new_agent(),
-        None => Agent::with_parts(config.build(), DefaultConnector::new(), PublicOnly),
-    }
+/// A job with an outbound policy goes through its proxy, which then decides
+/// which hosts are reachable. Any other reaches what this computer reaches,
+/// also a development server on it.
+fn agent(redirects: u32) -> Agent {
+    let config = config().max_redirects(redirects).proxy(proxy());
+    config.build().new_agent()
 }
 
 fn proxy() -> Option<Proxy> {
@@ -193,9 +127,7 @@ fn declared(head: &[u8]) -> Option<String> {
 /// Never repeat an address. A configured one can hold a key.
 fn describe(error: &Error) -> String {
     match error {
-        Error::Io(e) if e.kind() == std::io::ErrorKind::PermissionDenied => PRIVATE.into(),
         Error::Timeout(_) => format!("no reply within {} seconds", TIMEOUT.as_secs()),
-        Error::RequireHttpsOnly(_) => "a redirect left https".into(),
         Error::TooManyRedirects | Error::RedirectFailed => "too many redirects".into(),
         Error::BadUri(_) | Error::Http(_) => "the address is invalid".into(),
         Error::Tls(_) | Error::Rustls(_) => "the secure connection failed".into(),
@@ -203,19 +135,10 @@ fn describe(error: &Error) -> String {
     }
 }
 
-/// Fetch one public page. `offset` is the one-based line to start from. A
+/// Fetch one page. `offset` is the one-based line to start from. A
 /// `long` text comes with what follows it, for a host that cuts it.
 pub fn fetch(url: &str, offset: usize, long: bool) -> Result<(String, Option<Rest>), String> {
-    let agent = public_agent(5);
-    document(&agent, &secure(url), offset, long)
-}
-
-/// Documentation links often still say http.
-fn secure(url: &str) -> String {
-    match url.get(..7) {
-        Some(scheme) if scheme.eq_ignore_ascii_case("http://") => format!("https://{}", &url[7..]),
-        _ => url.into(),
-    }
+    document(&agent(5), url, offset, long)
 }
 
 fn document(
@@ -280,18 +203,15 @@ fn search_or(
 }
 
 fn own_search(query: &str, endpoint: &str) -> Result<Vec<Hit>, String> {
-    // The host chose this address, so it may be on this computer.
-    let agent = config().max_redirects(0).proxy(proxy()).build().new_agent();
     let join = if endpoint.contains('?') { '&' } else { '?' };
     let words = encode(query);
-    let reply = get(&agent, &format!("{endpoint}{join}q={words}&format=json"))?;
+    let reply = get(&agent(0), &format!("{endpoint}{join}q={words}&format=json"))?;
     page::json_results(&reply.text)
         .ok_or_else(|| "the search service sent an unknown reply".to_owned())
 }
 
 fn public_search(query: &str) -> Result<Vec<Hit>, String> {
-    let agent = public_agent(2);
-    let reply = get(&agent, &format!("{DEFAULT_SEARCH}?q={}", encode(query)))?;
+    let reply = get(&agent(2), &format!("{DEFAULT_SEARCH}?q={}", encode(query)))?;
     page::html_results(&reply.text)
         .ok_or_else(|| "the search service refused an automated search".to_owned())
 }
@@ -367,7 +287,7 @@ mod tests {
 
     #[test]
     fn a_page_in_an_older_encoding_is_read_as_it_was_written() {
-        let agent = config().build().new_agent();
+        let agent = agent(0);
         let words = "한글 문서, 똠방각하";
         let page = |head: &str| format!("<html><head>{head}</head><body><p>{words}</p></body>");
         let meta = page(r#"<meta charset="euc-kr">"#);
@@ -414,49 +334,12 @@ mod tests {
     }
 
     #[test]
-    fn only_public_addresses_can_be_fetched() {
-        for ip in [
-            "127.0.0.1",
-            "10.1.2.3",
-            "172.16.0.1",
-            "192.168.1.1",
-            "169.254.169.254",
-            "100.64.0.1",
-            "0.0.0.0",
-            "255.255.255.255",
-            "224.0.0.1",
-            "::1",
-            "::",
-            "fe80::1",
-            "fd00::1",
-            "ff02::1",
-            "::ffff:127.0.0.1",
-            "64:ff9b::7f00:1",
-            "2002:7f00:1::",
-        ] {
-            assert!(!public(ip.parse().unwrap()), "{ip}");
+    fn a_page_of_a_development_server_is_fetched_over_plain_http() {
+        let url = serve("text/html", "<p>It works.</p>");
+        for url in [url.replace("127.0.0.1", "localhost"), url] {
+            let (text, _) = fetch(&url, 1, false).unwrap();
+            assert!(text.contains("It works."), "{text}");
         }
-        for ip in ["1.1.1.1", "93.184.216.34", "2606:4700:4700::1111"] {
-            assert!(public(ip.parse().unwrap()), "{ip}");
-        }
-        for host in ["127.0.0.1", "[::1]", "[::ffff:127.0.0.1]", "localhost"] {
-            assert_eq!(
-                fetch(&format!("https://{host}/"), 1, false).unwrap_err(),
-                PRIVATE,
-                "{host}"
-            );
-        }
-        // An http address is never fetched without encryption.
-        assert_eq!(secure("HTTP://docs.rs/a"), "https://docs.rs/a");
-        let plain = Agent::with_parts(
-            config().https_only(true).build(),
-            DefaultConnector::new(),
-            PublicOnly,
-        );
-        assert_eq!(
-            document(&plain, "http://1.1.1.1/", 1, false).unwrap_err(),
-            "a redirect left https"
-        );
     }
 
     #[test]

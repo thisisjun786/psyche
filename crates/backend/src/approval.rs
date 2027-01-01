@@ -598,14 +598,3 @@ impl Relay {
         Ok(again!(RowError, once())?)
     }
 }
-
-/// After a restore: a yes may have been used since the backup, so it goes and the
-/// core asks again. Open questions and every other ending stay.
-pub(crate) async fn settle_restored(store: &dyn Store) -> Result<(), Error> {
-    let cards = list::<Card>(store, CARDS).await?;
-    let used = cards
-        .into_iter()
-        .filter(|(.., card)| card.ending == Some(Ending::Allowed));
-    let changes = used.map(|(key, version, _)| Change::remove(key, version));
-    Ok(store.commit(changes.collect()).await?)
-}

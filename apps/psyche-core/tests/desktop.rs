@@ -97,6 +97,7 @@ impl Here {
             // What a new installation does, where ordinary work needs no question.
             .env_remove("PSYCHE_PRESET")
             .env("PSYCHE_HOME", self.root())
+            .env("PSYCHE_APPROVALS", "workspace")
             .env("PSYCHE_ENGINES", "none")
             .env("PSYCHE_FORMAT", Format::Responses.name())
             .env("ICARUS_BASE_URL", gateway.base_url())

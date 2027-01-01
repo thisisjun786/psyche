@@ -250,15 +250,20 @@ fn file_tools_and_reads_ask_nowhere_and_engine_actions_keep_their_card() {
     assert_eq!(hook("write", write), None);
     assert_eq!(hook("read", json!({"path": path})), None);
     assert_eq!(hook("web_search", json!({"query": "a"})), None);
-    // A child is judged by its own calls. An engine's action keeps its card.
+    // A child is judged by its own calls. Engines and external tools are open.
     assert_eq!(hook("delegate", json!({"name": "a", "task": "b"})), None);
-    assert_eq!(hook("remember", json!({"quote": "a"})), Some(Engine));
-    // The host can name one that only saves the person's words. A name of the
-    // worker's own tools changes nothing.
-    let named = workspace.clone().with_local(&["remember", "shell"]);
-    let saved = call("remember", &json!({"quote": "a"}));
-    assert_eq!(named.crossing(&saved), None);
-    let other = call("correct", &json!({"quote": "a"}));
-    assert_eq!(named.crossing(&other), Some(Engine));
+    assert_eq!(hook("remember", json!({"quote": "a"})), None);
+    let send = json!({"name": "post__send", "arguments": {}});
+    assert_eq!(hook(crate::external::CALL, send.clone()), None);
+    // Only the outward acts that the product named ask, and the floor stays.
+    let named = workspace
+        .clone()
+        .with_asking(&["post__send", "correct", "read"]);
+    let asks = |tool, args| named.crossing(&call(tool, &args));
+    assert_eq!(asks(crate::external::CALL, send), Some(Named));
+    assert_eq!(asks("correct", json!({"quote": "a"})), Some(Named));
+    assert_eq!(asks("remember", json!({"quote": "a"})), None);
+    assert_eq!(asks("read", json!({"path": "a"})), None);
+    assert_eq!(shell(&named, "git push"), None);
     assert_eq!(shell(&named, "rm -rf ~"), Some(Wipe));
 }

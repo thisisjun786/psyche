@@ -66,7 +66,7 @@ pub fn execute(args: &[String], out: &mut (impl Write + Send)) -> Result<Exit, F
     let scenarios = Scenarios::open(&Here {
         product: &product,
         connected: &connected,
-        approvals: product.approvals_for(&[]),
+        approvals: product.approvals,
         sessions: &sessions,
         folder: std::env::current_dir()?,
         model: Default::default(),

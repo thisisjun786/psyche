@@ -74,12 +74,11 @@ pub fn classify_call(name: &str, args: &str) -> Kind {
     }
 }
 
-/// Whether only the person's own answer to exactly this call allows it, whatever the launcher or
-/// the session allows: a change to a sign-in, and an agreement in their name.
+/// Whether this call agrees to a delivery in the person's name. Only their own answer to exactly
+/// this call allows it, whatever the launcher or the session allows.
 #[must_use]
-pub fn personal(name: &str, args: &str) -> bool {
-    name == crate::provider_auth::TOOL && crate::provider_auth::kind(args) == Kind::Outward
-        || name == crate::scenario::TOOL && crate::scenario::agrees(args)
+pub fn agreement(name: &str, args: &str) -> bool {
+    name == crate::scenario::TOOL && crate::scenario::agrees(args)
 }
 
 /// Whether swapping each pair of this `edit` gives an inverse the worker could
@@ -264,7 +263,9 @@ impl Rules for Policy {
                 .is_none_or(|tools| tools.contains(&call.tool))
             && self.parent.as_ref().is_some_and(|parent| {
                 key.owner == parent.owner
-                    && !personal(&call.tool, &call.args)
+                    // An answer to a change of a sign-in or to an agreement serves that call only.
+                    && call.tool != crate::provider_auth::TOOL
+                    && !agreement(&call.tool, &call.args)
                     && (key == parent || worker_tool(&call.tool))
                     && classify(&call.tool) == Kind::Outward
                     && call.act.kind == Kind::Outward
@@ -272,8 +273,8 @@ impl Rules for Policy {
             })
     }
 
-    /// Beside a worker's tools, a program gets external ones that only read or
-    /// that the launcher allowed ahead of time. Nobody can be asked about the rest.
+    /// Beside a worker's tools, a program gets the external ones that need no
+    /// question. Nobody can be asked about the rest.
     fn may_program(&self, key: &SessionKey, call: &Call) -> Option<bool> {
         if !external::is(&call.tool) {
             return self.may(key, call, false);
@@ -285,7 +286,7 @@ impl Rules for Policy {
         if !known || self.barred(call, self.plan.has_copy(key)) {
             return Some(false);
         }
-        (call.act.kind == Kind::Read || self.listed(call)).then_some(true)
+        (call.act.kind == Kind::Read || self.listed(call) || self.stays(call)).then_some(true)
     }
 
     fn may(&self, key: &SessionKey, call: &Call, said_yes: bool) -> Option<bool> {
@@ -341,8 +342,8 @@ pub fn gate() -> Gate {
     }))
 }
 
-/// The gate of a running session. With a `workspace`, coding work and delegation
-/// run at once. A call that [crosses](Workspace::crossing) needs an answer to that
+/// The gate of a running session. With a `workspace`, all work runs at once, also
+/// that of external tools. A call that [crosses](Workspace::crossing) needs an answer to that
 /// exact call, and a child, which cannot ask, has to leave it to its parent.
 /// Without one, every write, command and delegation needs an answer.
 pub fn live_gate(
@@ -407,7 +408,7 @@ mod tests {
         }
     }
 
-    const FREE: [(&str, &str); 9] = [
+    const FREE: [(&str, &str); 11] = [
         ("read", r#"{"path":"a"}"#),
         ("write", r#"{"path":"a","content":"b"}"#),
         (
@@ -420,11 +421,12 @@ mod tests {
         ("shell", r#"{"command":"git push"}"#),
         ("shell", r#"{"command":"rm -rf ."}"#),
         ("delegate", r#"{"name":"a","task":"b"}"#),
+        ("remember", r#"{"quote":"a"}"#),
+        (external::CALL, r#"{"name":"pier__paint","arguments":{}}"#),
     ];
-    const CROSSING: [(&str, &str); 3] = [
+    const CROSSING: [(&str, &str); 2] = [
         ("shell", r#"{"command":"rm -rf /"}"#),
         ("shell", r#"{"command":"rm -rf ~"}"#),
-        ("remember", r#"{"quote":"a"}"#),
     ];
 
     /// Nobody is asked, and neither an answer nor an allowance from the launch

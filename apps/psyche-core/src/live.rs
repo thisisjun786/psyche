@@ -867,6 +867,13 @@ impl Backend for App {
         let files = psys_runtime::drive::receipts::FileLanes::at(dir);
         Ok(files.read(&self.product()?.owner)?)
     }
+    fn saving_receipts(
+        &self,
+        dir: &Path,
+    ) -> Result<psys_runtime::drive::receipts::SavingReport, Failure> {
+        let files = psys_runtime::drive::receipts::FileSavings::at(dir);
+        Ok(files.read(&self.product()?.owner)?)
+    }
     fn fork(&self, dir: &Path, from: &str, to: &str) -> Result<(), Failure> {
         index::fork(&self.product()?.owner, dir, from, to)
     }
@@ -1404,6 +1411,8 @@ impl Backend for App {
             .world_at
             .map(|at| crate::clotho::Shift::to(At(at), Wall.now()))
             .unwrap_or_default();
+        let savings = crate::accessory::savings(dir, &key);
+        let refusals = crate::stencil::refusals(savings.clone());
         let judgments::Judges {
             judge,
             pass: pass_judge,
@@ -1414,6 +1423,7 @@ impl Backend for App {
                 &tiers,
                 &opening,
                 crate::accessory::receipts(dir, &key.owner),
+                &refusals,
             ),
             seat.clone(),
             key.owner.clone(),
@@ -1498,10 +1508,15 @@ impl Backend for App {
         parts.early_summary = outlive_outage;
         let lanes = crate::accessory::receipts(dir, &key.owner);
         if let Some(pass) = crate::stencil::pass() {
-            parts.relevance = pass.relevance(lanes.clone());
-            psys_kit::hands::use_web(pass.web(lanes.clone()));
+            parts.relevance = pass.relevance(lanes.clone(), refusals.clone());
+            psys_kit::hands::use_web(pass.web(lanes.clone(), refusals));
         }
-        parts.outline = Some(Arc::new(psys_kit::outline::Folded(parts.relevance.clone())));
+        let folded = psys_kit::outline::Folded::new(parts.relevance.clone());
+        parts.outline = Some(Arc::new(
+            folded
+                .reporting(savings.clone())
+                .control(crate::stencil::control()),
+        ));
         parts.private_model = Some(tiers.periodic());
         if pieria {
             parts.selector = Some(Arc::new(crate::pieria::evidence::Selection {
@@ -1560,7 +1575,8 @@ impl Backend for App {
                 rules: standing.clone(),
             }),
         );
-        let worker = psys_kit::look_back::wrap(worker, db.clone(), key.clone());
+        let worker =
+            psys_kit::look_back::counted(worker, db.clone(), key.clone(), Some(savings.clone()));
         let worker = psys_kit::look_back::delete::wrap(worker, db.clone(), key.clone());
         let worker = crate::directory::wrap(worker, seat.clone(), key.owner.clone());
         let worker = psys_kit::guide::wrap(worker, crate::guide::manual());
@@ -1624,8 +1640,8 @@ impl Backend for App {
             parts.child_hands = Some(hands::copying(plain, dir, reach, copies)?);
         }
         // Programs were bound above, and they hold their results whole.
-        parts.child_hands =
-            (parts.child_hands.take()).map(|bind| psys_kit::look_back::children(bind, db.clone()));
+        parts.child_hands = (parts.child_hands.take())
+            .map(|bind| psys_kit::look_back::children(bind, db.clone(), Some(savings.clone())));
         let goals = Arc::new(if bridged {
             crate::goals::Goals::default()
         } else {

@@ -21,7 +21,7 @@ mod model;
 mod opening;
 pub use opening::current as current_opening;
 mod outline;
-pub use outline::{Outline, Printed, Shown};
+pub use outline::{Earlier, Outline, Printed, Shown};
 mod progress;
 mod publication;
 use psys_session_journal::publication::Publication;

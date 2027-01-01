@@ -388,7 +388,7 @@ fn settled(end: &ChildSettled, start: Option<&Started>) -> String {
 /// their order. None for a view that fits no result.
 #[must_use]
 pub fn narrowed(items: &[Item], summary: &Shortened) -> Vec<Option<String>> {
-    let display = output::Display::new(opening(items), Some(summary));
+    let display = output::Display::new(opening(items), Some(summary)).over(items);
     let views = summary.views.iter().map(|(seq, _)| {
         let at = items.binary_search_by_key(seq, |item| item.seq).ok()?;
         display.result(&items[at]).map(Cow::into_owned)
@@ -408,7 +408,7 @@ fn opening(items: &[Item]) -> Option<&Opening> {
 #[must_use]
 pub fn results(items: &[Item]) -> HashMap<u64, String> {
     let opening = opening(items);
-    let display = output::Display::new(opening, None);
+    let display = output::Display::new(opening, None).over(items);
     let (mut tools, mut children) = (HashMap::new(), HashMap::new());
     let mut results = HashMap::new();
     for item in items {
@@ -843,7 +843,7 @@ pub fn replay(
         rest,
         &open.tools,
         summary.map(|s| (s, summary_index)),
-        &output::Display::new(Some(open), summary),
+        &output::Display::new(Some(open), summary).over(items),
         &fallen,
         0,
         (changed, &edits),

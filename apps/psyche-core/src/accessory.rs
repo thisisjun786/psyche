@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Where the key of an optional service comes from. Without one this program
 //! does what it always did.
+use psys_model::Clock;
 use psys_model::keychain::Entry;
-use psys_outlets::receipt::Receipts;
-use psys_runtime::drive::receipts::FileLanes;
-use psys_types::Owner;
+use psys_outlets::receipt::{Receipts, SavingReceipt, Savings};
+use psys_runtime::drive::receipts::{FileLanes, FileSavings};
+use psys_types::{Owner, SessionKey};
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
@@ -18,6 +19,22 @@ pub(crate) fn receipts(dir: &Path, owner: &Owner) -> Receipts {
     Arc::new(move |receipt| {
         if let Err(cause) = files.append(&owner, &receipt) {
             crate::report()(&format!("missing a usage receipt ({})", cause.0));
+        }
+    })
+}
+
+/// Where a session leaves what the shortening of its tool results spared.
+/// `psyche cache --all` sums it up. A lost one costs a line of warning only.
+pub(crate) fn savings(dir: &Path, key: &SessionKey) -> Savings {
+    let (files, key) = (FileSavings::at(dir), key.clone());
+    Arc::new(move |saving| {
+        let receipt = SavingReceipt {
+            session: key.name.clone(),
+            at_ms: crate::live::Wall.now().0,
+            saving,
+        };
+        if let Err(cause) = files.append(&key.owner, &receipt) {
+            crate::report()(&format!("missing a saving receipt ({})", cause.0));
         }
     })
 }

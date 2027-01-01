@@ -17,9 +17,9 @@ pub use children::{
     worker::Worker,
 };
 pub use live::{
-    ChildBrief, ChildCarry, ChildHands, Decision, Error, Event, EventKind, Events, How, Icarus,
-    Live, Outline, Parts, Printed, Reason, Routes, SPINS, SessionSeat, Shown, Status, Stopped,
-    SummaryModel, TASK_OUTPUT, TASK_STOP, WorkGuards, current_opening, estimate_tokens,
+    ChildBrief, ChildCarry, ChildHands, Decision, Earlier, Error, Event, EventKind, Events, How,
+    Icarus, Live, Outline, Parts, Printed, Reason, Routes, SPINS, SessionSeat, Shown, Status,
+    Stopped, SummaryModel, TASK_OUTPUT, TASK_STOP, WorkGuards, current_opening, estimate_tokens,
     forget_message, task_tools,
 };
 

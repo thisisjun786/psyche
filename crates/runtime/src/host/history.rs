@@ -95,6 +95,7 @@ impl Withdrawals {
                 view,
                 from,
                 gaps,
+                repeats,
                 files,
                 ..
             }
@@ -103,6 +104,7 @@ impl Withdrawals {
                 view,
                 from,
                 gaps,
+                repeats,
                 files,
                 ..
             } = &mut item.event
@@ -111,6 +113,7 @@ impl Withdrawals {
                 *text = WITHDRAWN.into();
                 *view = 0..text.len();
                 gaps.clear();
+                repeats.clear();
                 files.clear();
                 emptied.insert(item.seq);
             }

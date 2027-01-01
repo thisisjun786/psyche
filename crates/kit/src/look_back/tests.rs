@@ -93,6 +93,7 @@ pub(super) async fn ran(s: &mut Journal, id: &str, tool: &str, how: How, result:
         how,
         from,
         gaps: Vec::new(),
+        repeats: Vec::new(),
         files: Vec::new(),
     };
     s.record(result).await.unwrap().seq
@@ -485,6 +486,7 @@ async fn a_part_left_out_of_a_recent_result_can_be_searched_and_read_alone() {
         how: How::Done,
         from: vec![],
         gaps: gaps.clone(),
+        repeats: vec![],
         files: vec![],
     };
     let item = s.record(result).await.unwrap();
@@ -532,6 +534,7 @@ async fn folded(s: &mut Journal) -> (u64, String, Vec<Range<usize>>) {
         how: How::Done,
         from: vec![],
         gaps: gaps.clone(),
+        repeats: vec![],
         files: vec![],
     };
     (s.record(result).await.unwrap().seq, log, gaps)
@@ -563,6 +566,7 @@ async fn looked(
         how: How::Done,
         from,
         gaps: vec![],
+        repeats: vec![],
         files: vec![],
     };
     (s.record(result).await.unwrap().seq, text)
@@ -732,6 +736,7 @@ async fn a_file_beside_open_work_stays_attached_through_a_summary() {
         how,
         from: vec![],
         gaps: vec![],
+        repeats: vec![],
         files,
     };
     let read = result("read", How::Done, vec![file]);

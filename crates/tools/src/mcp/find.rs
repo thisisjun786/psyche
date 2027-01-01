@@ -3,6 +3,7 @@
 //! size and its bytes, and the definitions a task needs arrive as results.
 use super::{Fault, Listed, Server, Servers, shown};
 pub use psys_outlets::catalog::called;
+use psys_outlets::catalog::{MAX_QUERY, WANTED};
 use psys_types::{ActResult, Json, Tool, structured};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -54,7 +55,8 @@ pub fn discovery<'a>(servers: impl Iterator<Item = &'a Server>) -> Vec<Tool> {
     let call = json!({"type":"object","additionalProperties":false,
         "required":["name","arguments"],"properties":{
             "name":{"type":"string","description":"The name as find_tools gave it."},
-            "arguments":{"type":"object","description":"What the tool's own schema asks for."}}});
+            "arguments":{"type":"object","description":"What the tool's own schema asks for."},
+            "about":{"type":"string","minLength":1,"maxLength":MAX_QUERY,"description":WANTED}}});
     let tool = |name: &str, about: String, schema: Value| Tool {
         name: name.into(),
         about,

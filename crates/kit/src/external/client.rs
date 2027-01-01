@@ -148,7 +148,7 @@ impl Tools for ExternalTools {
                         .ok_or(format!("{CALL} needs a name and an object of arguments"))?;
                     Ask::Call(tool, args)
                 }
-                tool => Ask::Call(tool.into(), call.args.clone()),
+                tool => Ask::Offered(tool.into(), call.args.clone()),
             };
             let local = Local::reserve()?;
             Ok(Box::new(Request {
@@ -190,6 +190,8 @@ impl Tools for ExternalTools {
 enum Ask {
     Find(String),
     Call(String, String),
+    /// By the tool's own definition in the opening.
+    Offered(String, String),
 }
 
 /// One allowed call. Nothing is sent before the journal released it.
@@ -221,6 +223,9 @@ impl Running for Request {
             match self.ask.take() {
                 Some(Ask::Find(args)) => self.servers.find(&args).await,
                 Some(Ask::Call(tool, args)) => self.servers.call(&tool, &args, &self.flight).await,
+                Some(Ask::Offered(tool, args)) => {
+                    self.servers.call_offered(&tool, &args, &self.flight).await
+                }
                 None => ActResult::Unknown,
             }
         })

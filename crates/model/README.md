@@ -635,6 +635,11 @@ It never asks the usual judge, so its caller falls back in its own way.
 [`Relevance`](../outlets/src/relevance.rs). It makes one attempt of five seconds
 on at most 1 MiB. Any failure means no scores, and the reader keeps every line.
 
+Pass a `stencil::Notice` for each session to `Spotlight::noticing` and
+`FailoverJudge::noticing`. It hears once if the service refused its key, its plan or its
+allowance, also if an earlier session of the process met the refusal. A timeout or a
+short pause is no refusal.
+
 `Cloud::chat` opens an ordinary `Gateway` over Chat Completions for the three
 `CHAT_MODELS`. The core decides what answers after a failure. A wait of more than five
 minutes after a 429 is a used up allowance. It ends the call with a `Diagnostic` that

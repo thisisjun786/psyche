@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Read-only CLI views of sessions and recorded model usage.
 use crate::{cli::valid_session, protocol::Event};
-use psys_outlets::receipt::LaneReceipt;
+use psys_outlets::receipt::{LaneReceipt, Saving, SavingReceipt};
 use psys_types::{At, Receipt, Reset, RunId};
 use std::{
+    collections::BTreeMap,
     io::{self, Write},
     path::Path,
 };
@@ -338,6 +339,66 @@ pub(crate) fn lanes(out: &mut impl Write, sends: &[LaneReceipt], jsonl: bool) ->
         )?;
     }
     Ok(())
+}
+
+/// What shortening tool results spared, summed up for each tool. The control
+/// group was shown whole, so its row says what would have been spared.
+pub(crate) fn savings(
+    out: &mut impl Write,
+    savings: &[SavingReceipt],
+    jsonl: bool,
+) -> io::Result<()> {
+    if jsonl {
+        for saving in savings {
+            let mut row = serde_json::to_value(saving).map_err(io::Error::other)?;
+            row["type"] = "saving".into();
+            serde_json::to_writer(&mut *out, &row).map_err(io::Error::other)?;
+            writeln!(out)?;
+        }
+        return Ok(());
+    }
+    if savings.is_empty() {
+        return Ok(());
+    }
+    let mut tools = BTreeMap::<(bool, &str), [u64; 4]>::new();
+    let (mut reads, mut refused) = ([0_u64; 2], 0_u64);
+    for saving in savings {
+        match &saving.saving {
+            Saving::Fold(fold) => {
+                let sums = tools.entry((fold.control, &fold.tool)).or_default();
+                let more = [
+                    1,
+                    fold.before_tokens,
+                    fold.after_tokens,
+                    fold.repeated_bytes,
+                ];
+                for (sum, more) in sums.iter_mut().zip(more) {
+                    *sum = sum.saturating_add(more);
+                }
+            }
+            Saving::LookBack { bytes } => {
+                reads = [reads[0] + 1, reads[1].saturating_add(*bytes)];
+            }
+            Saving::Refused { .. } => refused += 1,
+        }
+    }
+    writeln!(
+        out,
+        "SHORTENED\tGROUP\tRESULTS\tTOKENS_BEFORE\tTOKENS_AFTER\tREPEATED_BYTES"
+    )?;
+    for ((control, tool), [results, before, after, repeated]) in tools {
+        let group = if control { "control" } else { "shortened" };
+        writeln!(
+            out,
+            "{}\t{group}\t{results}\t{before}\t{after}\t{repeated}",
+            tool.escape_debug()
+        )?;
+    }
+    let [reads, bytes] = reads;
+    writeln!(
+        out,
+        "read again\tresults={reads}\tbytes={bytes}\trefusals={refused}"
+    )
 }
 
 pub(crate) fn table_header(out: &mut impl Write, all: bool) -> io::Result<()> {

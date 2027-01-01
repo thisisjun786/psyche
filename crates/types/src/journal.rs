@@ -46,6 +46,17 @@ pub struct Item {
     pub event: Entry,
 }
 
+/// A part of a result that says the same as a part of an earlier one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Repeat {
+    /// Bytes of this result, which are also one of its gaps.
+    pub range: core::ops::Range<usize>,
+    /// The sequence of the earlier result.
+    pub of: u64,
+    /// Where the same bytes start in its text.
+    pub at: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Entry {
     Opened(Box<Opening>),
@@ -65,6 +76,8 @@ pub enum Entry {
         from: Vec<crate::SourceRef>,
         /// As in `ToolResult`.
         gaps: Vec<core::ops::Range<usize>>,
+        /// As in `ToolResult`.
+        repeats: Vec<Repeat>,
         /// As in `ToolResult`.
         files: Vec<crate::FileRef>,
     },
@@ -88,6 +101,10 @@ pub enum Entry {
         /// Parts of `view` that a request leaves out, in order and apart from
         /// each other. The text keeps them. The writer clips them to `view`.
         gaps: Vec<core::ops::Range<usize>>,
+        /// Those of `gaps` whose text an earlier result shows. A request leaves
+        /// them out only while it carries that text, so they come back when a
+        /// handoff or a withdrawal takes it away.
+        repeats: Vec<Repeat>,
         /// Files that the model gets with the text. They go when it does.
         files: Vec<crate::FileRef>,
     },
@@ -176,6 +193,7 @@ impl crate::ActResult {
             view: 0..usize::MAX,
             from,
             gaps: Vec::new(),
+            repeats: Vec::new(),
             files,
         }
     }

@@ -4,7 +4,10 @@ use super::*;
 use psys_cognition::mind::recall::TypedJudge;
 pub(crate) use psys_kit::judgments::{CONFIDENCE, Judge};
 use psys_kit::judgments::{Route, Witness};
-use psys_model::judgment::{FailoverJudge, JudgmentGateway};
+use psys_model::{
+    judgment::{FailoverJudge, JudgmentGateway},
+    stencil::Notice,
+};
 use psys_outlets::{BoxFuture, judgment::JudgmentProvider, receipt::Receipts};
 use psys_types::{
     Cancel,
@@ -98,7 +101,7 @@ pub(super) struct Judges {
 
 pub(super) fn judge(
     dedicated: Option<Arc<Route>>,
-    (tiers, opening, receipts): (&tiers::Tiers, &Opening, Receipts),
+    (tiers, opening, receipts, refusals): (&tiers::Tiers, &Opening, Receipts, &Notice),
     seat: Arc<dyn Commit>,
     owner: psys_types::Owner,
     witness: Option<Arc<Witness>>,
@@ -115,7 +118,7 @@ pub(super) fn judge(
     let cloud = crate::stencil::pass();
     let on_pass = |last| {
         let cloud = cloud.as_ref()?;
-        cloud.judge(last, tiers.meter.clone(), receipts.clone())
+        cloud.judge(last, tiers.meter.clone(), receipts.clone(), refusals)
     };
     let pass = on_pass(usual.clone());
     let asking = |judge| Judge::Model {

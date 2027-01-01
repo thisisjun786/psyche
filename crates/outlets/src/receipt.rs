@@ -72,5 +72,53 @@ impl LaneReceipt {
     }
 }
 
+/// What a shortened result cost and what it spared. Tokens are estimates, and
+/// nothing here holds a word of the result.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Fold {
+    pub tool: String,
+    /// What an unshortened result would have put into the conversation.
+    pub before_bytes: u64,
+    pub before_tokens: u64,
+    /// What it puts there now, without the lines that name the gaps.
+    pub after_bytes: u64,
+    pub after_tokens: u64,
+    /// Bytes left out because an earlier result still shows them.
+    pub repeated_bytes: u64,
+    /// The result was shown whole all the same, to compare how sessions go on
+    /// with and without shortening.
+    pub control: bool,
+}
+
+/// One event of the shortening of tool results in a session.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "kebab-case")]
+pub enum Saving {
+    Fold(Fold),
+    /// The model read a part of a recorded tool result again. Many of these
+    /// after few folds mean that too much was left out.
+    LookBack {
+        bytes: u64,
+    },
+    /// A service turned the host's key or allowance down, and its part of the
+    /// work goes on without it. At most one for each session.
+    Refused {
+        service: String,
+        status: u16,
+    },
+}
+
+/// The same with its session and time, as a host keeps it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct SavingReceipt {
+    pub session: String,
+    pub at_ms: u64,
+    #[serde(flatten)]
+    pub saving: Saving,
+}
+
+/// Where the events of one session go. It must not block or panic.
+pub type Savings = Arc<dyn Fn(Saving) + Send + Sync>;
+
 /// Where a gateway delivers its receipts. It must not block or panic.
 pub type Receipts = Arc<dyn Fn(LaneReceipt) + Send + Sync>;

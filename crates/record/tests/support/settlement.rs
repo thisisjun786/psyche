@@ -97,6 +97,7 @@ async fn settling_a_doubtful_tail_is_one_batch() {
         how: How::Unknown,
         from: vec![],
         gaps: Vec::new(),
+        repeats: Vec::new(),
         files: Vec::new(),
     };
     assert!(

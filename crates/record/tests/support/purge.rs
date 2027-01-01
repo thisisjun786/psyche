@@ -99,6 +99,7 @@ async fn erasure_preserves_identity_approval_and_the_live_writer_across_replacem
             view: 0..KEEP.len(),
             from: vec![],
             gaps: Vec::new(),
+            repeats: Vec::new(),
             files: Vec::new(),
         })
         .await

@@ -4,7 +4,10 @@
 //! [`Servers`] connects on first use, so a server nobody asks for never starts.
 //! It decides nothing: the host's gate has allowed a call before
 //! [`Servers::call`] sends it, and it sends each allowed call once.
-use psys_outlets::signature;
+use psys_outlets::{
+    catalog::{MAX_QUERY, WANTED},
+    signature,
+};
 use psys_types::{ActResult, Json, Tool, structured};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -270,13 +273,42 @@ impl Listed {
         signature::call(&self.name, &self.schema, SIGNATURE)
     }
 
+    /// The tool as an opening has it. It may take one more word than the server
+    /// knows, about what the model wants from the result.
     #[must_use]
     pub fn definition(&self) -> Tool {
+        let mut schema = self.schema.clone();
+        if self.lacks_about() {
+            schema["properties"]["about"] = json!({
+                "type":"string","minLength":1,"maxLength":MAX_QUERY,"description":WANTED
+            });
+        }
         Tool {
             name: self.name.clone(),
             about: self.about.clone(),
-            schema: Json(self.schema.to_string()),
+            schema: Json(schema.to_string()),
         }
+    }
+
+    /// Whether `about` means nothing to the server, so that it can speak of the
+    /// result. A schema that takes any field or has several shapes may mean it.
+    fn lacks_about(&self) -> bool {
+        const SHAPES: [&str; 8] = [
+            "$ref",
+            "allOf",
+            "anyOf",
+            "oneOf",
+            "not",
+            "if",
+            "patternProperties",
+            "maxProperties",
+        ];
+        let more = &self.schema["additionalProperties"];
+        let fields = &self.schema["properties"];
+        (fields.is_null() || fields.is_object())
+            && fields["about"].is_null()
+            && (more.is_null() || *more == false)
+            && !SHAPES.iter().any(|shape| self.schema.get(shape).is_some())
     }
 }
 
@@ -547,7 +579,17 @@ impl Servers {
     /// Only a missing connection or an expired one is set up again, since the
     /// server did nothing then. Any other loss leaves the outcome unknown.
     pub async fn call(&self, name: &str, args: &str, flight: &Flight) -> ActResult {
-        let Ok(args @ Value::Object(_)) = serde_json::from_str::<Value>(args) else {
+        self.send(name, args, false, flight).await
+    }
+
+    /// The same for a tool that the model called by its definition in the
+    /// opening. What it wants from the result stays here.
+    pub async fn call_offered(&self, name: &str, args: &str, flight: &Flight) -> ActResult {
+        self.send(name, args, true, flight).await
+    }
+
+    async fn send(&self, name: &str, args: &str, offered: bool, flight: &Flight) -> ActResult {
+        let Ok(mut args @ Value::Object(_)) = serde_json::from_str::<Value>(args) else {
             return Fault {
                 code: "invalid_arguments",
                 effect_started: Some(false),
@@ -587,6 +629,12 @@ impl Servers {
             let Some(tool) = tools.iter().find(|tool| tool.name == name) else {
                 return unknown();
             };
+            if offered
+                && tool.lacks_about()
+                && let Some(args) = args.as_object_mut()
+            {
+                args.remove("about");
+            }
             let id = self.id();
             let params = json!({"name":tool.tool,"arguments":args});
             flight.set(Some((open.clone(), id)));

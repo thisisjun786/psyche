@@ -492,6 +492,7 @@ impl<S: Store> Session<S> {
                 view,
                 from,
                 gaps,
+                repeats,
                 files,
             } if self.checked.deferred.contains(&id) => Entry::LateTool {
                 id,
@@ -500,6 +501,7 @@ impl<S: Store> Session<S> {
                 view,
                 from,
                 gaps,
+                repeats,
                 files,
             },
             other => other,
@@ -543,6 +545,7 @@ impl<S: Store> Session<S> {
                 how,
                 view,
                 gaps,
+                repeats,
                 ..
             }
             | Entry::LateTool {
@@ -550,13 +553,14 @@ impl<S: Store> Session<S> {
                 how,
                 view,
                 gaps,
+                repeats,
                 ..
             } = &mut event
             {
                 if unbounded {
                     *view = psys_types::output::view(call.map(|(_, tool)| tool), *how, text);
                 }
-                output::fit_gaps(text, view, gaps);
+                output::fit_repeats(text, view, gaps, repeats);
             }
         }
         match &mut event {

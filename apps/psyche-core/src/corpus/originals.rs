@@ -232,6 +232,7 @@ mod tests {
                 view: 0..18,
                 from: Vec::new(),
                 gaps: Vec::new(),
+                repeats: Vec::new(),
                 files: Vec::new(),
             };
             let items: Vec<_> = (1..)

@@ -1,38 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! How much of a web page one call returns: one page of whole lines or, for a
-//! reader who said what it is about, the lines that matter for that. The worker
-//! reads the page and the host scores its lines, so the worker needs no key.
-use crate::output::{ends, gaps, lines, without};
-use psys_outlets::{Cancel, Focus, Relevance, RelevanceRequest};
-use std::{
-    ops::{Range, RangeInclusive},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, RecvTimeoutError},
-    },
-    time::{Duration, Instant},
-};
-use tokio::runtime::Handle;
+//! reader who said what it is about, a longer text. The host records all of
+//! that and shows the model the lines that matter, so `look_back` reads the
+//! rest without another request. The worker needs no key of the scorer.
+use crate::output::ends;
+use std::ops::{Range, RangeInclusive};
 
 /// Text of one page of a document. It fits whole in a model's view.
 pub const PAGE: usize = 40 * 1024;
 /// The worker of a `web_fetch` or a `read` with this variable returns the text
-/// up to [`MOST`] bytes if the call says what it is about. The host then cuts it.
+/// up to [`MOST`] bytes if the call says what it is about, and that of a `find`
+/// describes its candidates. An outline of the host then cuts it.
 pub const LONG: &str = "PSYCHE_LONG_TEXT";
 /// The most text of one page or file that is scored.
 pub const MOST: usize = 256 * 1024;
-/// Shorter text is quickly read.
-const SHORT: usize = 8 * 1024;
+/// Room in it for the line that says how to go on.
+pub const ENDING: usize = 128;
 /// Text that a scorer chose. In the measured pages and listings the answer was
 /// among the best three lines, so this holds it with room for a second one.
 pub(crate) const ROOM: usize = 6 * 1024;
 /// A line with this score is part of the answer more often than not.
 const HOT: f32 = 0.2;
-/// Reading the page in order is better than waiting longer for advice.
-const WAIT: Duration = Duration::from_secs(6);
-/// Look this often whether the call was stopped.
-const TICK: Duration = Duration::from_millis(50);
 
 /// What follows a piece of a document.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -72,128 +60,35 @@ pub fn page(text: &str, first: usize, rest: Rest) -> String {
     out
 }
 
-fn ending(rest: Rest) -> String {
+const NEXT: &str = "[More text. Next offset: ";
+
+/// The line after a text that says how to go on, if there is more.
+pub fn ending(rest: Rest) -> String {
     match rest {
         Rest {
             next: Some(next), ..
-        } => format!("[More text. Next offset: {next}]\n"),
+        } => format!("{NEXT}{next}]\n"),
         Rest { cut: true, .. } => "[The rest of this large document was not read.]\n".into(),
         Rest { .. } => String::new(),
     }
 }
 
-const NOTE: &str = "\n[psyche: page text goes on at ";
-
-/// The worker leaves this for the host behind a long text.
-pub fn note(rest: Rest) -> String {
-    let next = rest.next.unwrap_or(0);
-    format!("{NOTE}{next}, cut {}]\n", rest.cut)
-}
-
-fn noted(text: &str) -> Option<Rest> {
-    let (next, cut) = text
-        .strip_prefix(NOTE)?
-        .strip_suffix("]\n")?
-        .split_once(", cut ")?;
-    let next: usize = next.parse().ok()?;
-    Some(Rest {
-        next: (next > 0).then_some(next),
-        cut: cut.parse().ok()?,
-    })
-}
-
-/// One `web_fetch` whose page the host cuts.
-pub(crate) struct Reader {
-    pub scorer: Arc<dyn Relevance>,
-    pub runtime: Handle,
-    pub url: String,
-    pub about: String,
-    pub offset: usize,
-}
-
-impl Reader {
-    /// Replace what a worker returned, `len` bytes of page and its note, with
-    /// what the model gets. Without the note it is no long page.
-    pub fn cut(&self, text: &mut String, len: usize, stopped: &AtomicBool) {
-        let Some(rest) = text.get(len..).and_then(noted) else {
-            return;
-        };
-        text.truncate(len);
-        *text = self
-            .excerpt(text, rest, stopped)
-            .unwrap_or_else(|| page(text, self.offset, rest));
+/// What [`ending`] added to a text, and the text before it.
+#[must_use]
+pub fn ended(text: &str) -> (&str, Rest) {
+    let cut = Rest {
+        next: None,
+        cut: true,
+    };
+    if let Some(body) = text.strip_suffix(&ending(cut)) {
+        return (body, cut);
     }
-
-    fn excerpt(&self, text: &str, rest: Rest, stopped: &AtomicBool) -> Option<String> {
-        if text.len() < SHORT {
-            return None;
-        }
-        let lines = lines(text);
-        let line = |at: &usize| text[lines[*at].clone()].trim_end();
-        let asked: Vec<usize> = (0..lines.len()).filter(|at| !line(at).is_empty()).collect();
-        let items = asked.iter().map(|at| line(at).to_owned()).collect();
-        let scores = self.scores(items, stopped)?;
-        if scores.len() != asked.len() {
-            return None;
-        }
-        let shown = choose(text, &lines, &asked, &scores, ROOM..=ROOM);
-        let gaps = gaps(text, &lines, shown);
-        if gaps.is_empty() {
-            return None;
-        }
-        let number = |at: usize| self.offset + lines.partition_point(|line| line.start < at);
-        let short = without(text, &gaps, |gap: &Range<usize>| {
-            format!("[… lines {}-{} …]", number(gap.start), number(gap.end) - 1)
-        });
-        // An ordinary offset would look like the way to the lines left out.
-        let after = match rest.next {
-            Some(next) => format!("[Not searched: the text from line {next} on.]\n"),
-            None => ending(rest),
-        };
-        // Lines too long to choose from. Read the page in order instead.
-        (short.len() <= PAGE).then(|| {
-            format!(
-                "[Only the lines that seem to be about your request. To read others, fetch this address without about, with the offset set to a line number.]\n{short}{after}"
-            )
-        })
-    }
-
-    /// The scorer needs the host's runtime. This thread waits for it and lets a
-    /// stopped call go at once.
-    fn scores(&self, items: Vec<String>, stopped: &AtomicBool) -> Option<Vec<f32>> {
-        // The rest of an address can hold what the page's server alone may know.
-        let source = self.url.split(['?', '#']).next().unwrap_or_default();
-        let request = RelevanceRequest {
-            focus: Focus {
-                intent: self.about.clone(),
-                ..Focus::default()
-            },
-            source: source.to_owned(),
-            items,
-            probe: format!(
-                "The reader wants to know: {}\nDoes this part of the page help to answer that?",
-                self.about
-            ),
-        };
-        let (scorer, cancel) = (self.scorer.clone(), Cancel::default());
-        let (send, scores) = mpsc::channel();
-        let token = cancel.clone();
-        self.runtime.spawn(async move {
-            let _ = send.send(scorer.score(&request, &token).await);
-        });
-        let until = Instant::now() + WAIT;
-        loop {
-            match scores.recv_timeout(TICK) {
-                Ok(scores) => return scores,
-                Err(RecvTimeoutError::Timeout)
-                    if !stopped.load(Ordering::Acquire) && Instant::now() < until => {}
-                Err(_) => {
-                    cancel.cancel();
-                    return None;
-                }
-            }
-        }
-    }
+    let next = || {
+        let (body, next) = text.strip_suffix("]\n")?.rsplit_once(NEXT)?;
+        let next = Some(next.parse().ok()?);
+        (body.is_empty() || body.ends_with('\n')).then_some((body, Rest { next, cut: false }))
+    };
+    next().unwrap_or((text, Rest::default()))
 }
 
 /// Mark the lines to show in about `room` bytes, the best scores first. The

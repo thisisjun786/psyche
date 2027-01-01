@@ -351,17 +351,110 @@ async fn psyche_receives_calls_and_returns_recorded_results() {
     let pieces = ask(&gateway, &request).await.unwrap();
     assert_eq!(pieces.last(), Some(&Piece::End(Stop::Done)));
     let launches = fixture.log("launch");
-    let document = launches[1]["blocks"][0]["text"].as_str().unwrap();
-    let document: Value = serde_json::from_str(document).unwrap();
-    assert_eq!(document["tools"][0]["name"], "read");
     assert_eq!(
-        document["conversation"][1]["content"][1]["call"]["id"],
+        document(&launches[0])["tools"][0]["name"].as_str(),
+        Some("read")
+    );
+    // The session knows the question, but not the ids that the results name.
+    let document = document(&launches[1]);
+    assert_eq!(document.as_object().unwrap().len(), 1);
+    assert_eq!(
+        document["conversation"][0]["content"][1]["call"]["id"],
         **one
     );
     assert_eq!(
-        document["conversation"][2]["content"][1]["result"],
+        document["conversation"][1]["content"][1]["result"],
         json!({"id":two,"text":format!("<<<TOOL_OUTPUT_DATA_ONLY>>>\nresult of {two}\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"),"error":true})
     );
+}
+
+fn document(launch: &Value) -> Value {
+    serde_json::from_str(launch["blocks"][0]["text"].as_str().unwrap()).unwrap()
+}
+
+/// What a flag of this launch was set to.
+fn flag(launch: &Value, name: &str) -> Option<String> {
+    let args = launch["args"].as_array().unwrap();
+    let at = args.iter().position(|arg| arg == name)?;
+    Some(args[at + 1].as_str().unwrap().into())
+}
+
+/// Ask, then record the answer and the next question.
+async fn turn(gateway: &Gateway, request: &mut Request, next: &str) {
+    let pieces = ask(gateway, request).await.unwrap();
+    let blocks = pieces.into_iter().filter_map(|piece| match piece {
+        Piece::Block(block) => Some(block),
+        _ => None,
+    });
+    let answer = said(Role::Assistant, blocks.collect());
+    let next = said(Role::User, vec![Block::Text(next.into())]);
+    request.messages.extend([answer, next]);
+}
+
+#[tokio::test]
+async fn a_session_goes_on_with_only_what_is_new() {
+    let fixture = Fixture::one(json!([{"text":["One"]},{"text":["Two"]},{"text":["Three"]}]));
+    let gateway = fixture.open(&["first"]);
+    let mut request = request();
+    turn(&gateway, &mut request, "Second question").await;
+    turn(&gateway, &mut request, "Third question").await;
+    ask(&gateway, &request).await.unwrap();
+
+    let launches = fixture.log("launch");
+    assert_eq!(launches.len(), 3);
+    let name = flag(&launches[0], "--session-id").unwrap();
+    for (launch, question) in [
+        (&launches[1], "Second question"),
+        (&launches[2], "Third question"),
+    ] {
+        assert_eq!(flag(launch, "--resume").as_ref(), Some(&name));
+        assert_eq!(flag(launch, "--session-id"), None);
+        assert_eq!(launch["scratch"], launches[0]["scratch"]);
+        assert_eq!(
+            document(launch),
+            json!({"conversation":[{"role":"user","content":[{"text":question}]}]})
+        );
+        // The rest of the request has to stay the same for the provider's cache.
+        for same in ["--system-prompt-override", "--model", "--effort", "--cwd"] {
+            assert_eq!(flag(launch, same), flag(&launches[0], same));
+        }
+        assert_eq!(launch["config"], launches[0]["config"]);
+    }
+    let folder = launches[0]["scratch"].as_str().unwrap().to_owned();
+    assert!(std::path::Path::new(&folder).exists());
+    // The client's copy of the conversation goes with the connection.
+    drop(gateway);
+    assert!(psys_model::settle(psys_model::SETTLES_WITHIN));
+    assert!(!std::path::Path::new(&folder).exists());
+}
+
+#[tokio::test]
+async fn a_changed_history_or_a_lost_session_starts_over_with_everything() {
+    let fixture = Fixture::one(json!([{"text":["One"]},{"text":["Two"]}]));
+    let gateway = fixture.open(&["first"]);
+    let mut changed = request();
+    turn(&gateway, &mut changed, "Second question").await;
+    changed.messages[0].blocks = vec![Block::Text("Shortened".into())];
+    ask(&gateway, &changed).await.unwrap();
+    let launches = fixture.log("launch");
+    assert_eq!(flag(&launches[1], "--resume"), None);
+    assert_ne!(launches[0]["scratch"], launches[1]["scratch"]);
+    let conversation = document(&launches[1])["conversation"].clone();
+    assert_eq!(conversation.as_array().unwrap().len(), 3);
+
+    let fixture = Fixture::one(json!([{"text":["One"],"unsaved":true},{"text":["Two"]}]));
+    let gateway = fixture.open(&["first"]);
+    let mut lost = request();
+    turn(&gateway, &mut lost, "Second question").await;
+    let refused = ask(&gateway, &lost).await;
+    assert!(
+        matches!(refused, Err(ModelError::Later { .. })),
+        "{refused:?}"
+    );
+    // The core asks again, and no session stands in the way any more.
+    ask(&gateway, &lost).await.unwrap();
+    let whole = document(fixture.log("launch").last().unwrap());
+    assert_eq!(whole["conversation"].as_array().unwrap().len(), 3);
 }
 
 #[tokio::test]

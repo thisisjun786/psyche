@@ -33,10 +33,17 @@ pub(super) struct Ledger {
     pub retired_thoughts: HashMap<String, RetiredThought>,
     through: Vec<u64>,
     pub withdrawal: u64,
+    /// The originals that were withdrawn, by identity.
+    pub fallen: HashSet<String>,
     finished: HashMap<String, HashSet<String>>,
     pub exhausted: HashSet<SourceRef>,
     pub forms: HashMap<String, Vec<usize>>,
     pub has_joint_link: bool,
+}
+
+/// How the identity of a run stands in a step key.
+pub(super) fn talk_key(id: &str) -> String {
+    id.replace('%', "%25").replace('/', "%2F")
 }
 
 pub(super) fn parts(key: &StepKey) -> Option<(&str, &str)> {
@@ -107,7 +114,14 @@ impl Ledger {
                     if let Some(("form", key)) = parts(&row.key)
                         && let Some((talk, _)) = key.split_once('/')
                     {
-                        self.forms.entry(talk.to_owned()).or_default().push(i);
+                        let many = super::extract::together(&row.key, &row.proposal.body)?;
+                        let Some((runs, settles)) = many else {
+                            self.forms.entry(talk.to_owned()).or_default().push(i);
+                            continue;
+                        };
+                        for run in runs.iter().filter(|_| settles) {
+                            self.forms.entry(talk_key(&run.id)).or_default().push(i);
+                        }
                     }
                 }
                 _ => {}
@@ -217,6 +231,8 @@ impl Ledger {
                     {
                         self.lost.push((n, name.to_owned()));
                     }
+                } else {
+                    self.fallen.insert(source.id);
                 }
             }
         }

@@ -521,6 +521,8 @@ impl Relay {
             plain: plain.into_bytes(),
             ends: ask.ends,
             marks: ask.marks,
+            // A hub keeps one client for each conversation, so it has no choice to make.
+            once: false,
         };
         let (events, receiver) = mpsc::channel(EVENTS);
         tokio::spawn(carry(place, lent, wire, cancel.clone(), events));

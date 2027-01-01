@@ -763,7 +763,9 @@ Memory adds at most 12,000 characters to a message, about 3,000 tokens. Set
 memory once, and again after it was shortened. What a tool printed in an earlier
 conversation is not repeated, only what was said and learned there.
 
-After a conversation, a background model extracts memories from it. Set
+A background model extracts memories from conversations. It reads the short turns
+of an open one together, once it has been quiet for five minutes or they add up to about 16K
+tokens. `--wait-engines` does not wait for that. Set
 `PSYCHE_EXTRACT_SOURCE_FILTER` to choose what that model reads. The default is
 `without_lookups`. It leaves out searches, listings and files that the agent
 merely read, shows one line for any other tool, and keeps what you said. `all` reads those

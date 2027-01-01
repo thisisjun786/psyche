@@ -11,6 +11,7 @@ fn wire(messages: &[&str], head: &str) -> Wire {
         plain,
         ends,
         marks: vec![],
+        once: false,
     }
 }
 #[test]

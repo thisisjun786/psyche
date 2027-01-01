@@ -685,6 +685,7 @@ async fn a_question_without_a_driver_records_its_own_sends() {
         plain: vec![byte],
         ends: vec![1],
         marks: vec![],
+        once: false,
     };
     let dir = fresh();
     let files = || Arc::new(FileReceipts::at(dir.path()));

@@ -1,11 +1,11 @@
 {
   "ref": "grok-build",
   "kind": "Source comparison and offline run",
-  "date": "2026-12-28",
-  "finding": "The official Grok CLI 1.0.116 (Apache-2.0) reuses its own sign-in headless and streams JSON. An empty or unknown --tools list keeps all tools, so one must be allowed and then removed. Each run reports its tools first. GROK_DISABLE_API_KEY_AUTH refuses API keys. grok agent stdio reports included usage and paid capacity without a session.",
-  "takeaway": "Drive grok -p with no tools in a private home, and confirm included usage before sending.",
+  "date": "2027-01-02",
+  "finding": "The official Grok CLI 1.0.122 (Apache-2.0) reuses its own sign-in headless and streams JSON. An empty --tools list keeps all tools, so one must be allowed and then removed. GROK_DISABLE_API_KEY_AUTH refuses API keys. --resume repeats the earlier request byte for byte under the same cache key and adds only the new message. grok agent stdio reports usage without a session.",
+  "takeaway": "Drive grok -p with no tools in a private home, resume it with only what is new, and check included usage.",
   "avoid": "Never borrow the CLI's OAuth client ID, copy its tokens or fall back to XAI_API_KEY.",
   "question": "Can a person's Grok subscription answer Psyche without paid usage while Psyche alone decides which tools run?",
-  "limit": "Real CLI run offline with fake credentials. No live xAI request or sign-in. Whether api.x.ai accepts a registered client's subscription token is unknown. Headless mode resends the whole conversation.",
+  "limit": "Real CLI run against a local server with fake credentials. No live xAI request or sign-in, so real cache reads are not measured. Whether api.x.ai accepts a registered client's subscription token is unknown.",
   "url": "https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-login/src/config.rs#L1-L400"
 }

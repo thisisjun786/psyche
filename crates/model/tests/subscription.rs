@@ -13,7 +13,8 @@ use psys_outlets::{
     usage::Measurement,
 };
 use psys_types::{
-    Affinity, At, Block, ConversationItem, Instructions, Json, Lane, Request, Role, Shape, Tool,
+    Affinity, At, Block, ConversationItem, Instructions, Json, Lane, Owner, Request, Role,
+    SessionKey, Shape, Tool,
 };
 use serde_json::{Value, json};
 use std::{
@@ -268,6 +269,41 @@ async fn one_client_serves_tool_calls_and_later_messages_without_running_a_tool(
         assert_eq!((usage.input, usage.cache_read), (Some(10), Some(3)));
         assert_eq!((usage.cache_write, usage.output), (Some(5), Some(7)));
     }
+}
+
+#[tokio::test]
+async fn a_finished_background_call_gives_way_to_a_conversation_that_waits() {
+    let fixture = Fixture::one(Value::Array(vec![text("Yes"); 11]));
+    let gateway = fixture.open(&["first"]);
+    let session = |name: &str| {
+        let mut request = request();
+        request.affinity = Affinity::Session(SessionKey {
+            owner: Owner::new("app", "person", "agent").unwrap(),
+            name: name.into(),
+        });
+        request.messages[0].blocks = vec![Block::Text(name.into())];
+        request
+    };
+    let next = || said(Role::User, vec![Block::Text("Next".into())]);
+    let mut talk = session("talk");
+    turn(&gateway, &mut talk, next()).await;
+    // More background calls than clients are kept.
+    for i in 0..5 {
+        let mut once = request();
+        once.messages[0].blocks = vec![Block::Text(format!("Background {i}"))];
+        ask(&gateway, &once).await.unwrap();
+    }
+    turn(&gateway, &mut talk, next()).await;
+    let clients = fixture.clients();
+    assert_eq!(clients.len(), 6, "the conversation kept its client");
+    assert!(alive(&clients[0]["pid"]));
+    gone(&clients[1]["pid"]).await;
+
+    // Among conversations the oldest still ends first.
+    for name in ["b", "c", "d", "e"] {
+        ask(&gateway, &session(name)).await.unwrap();
+    }
+    gone(&clients[0]["pid"]).await;
 }
 
 #[tokio::test]

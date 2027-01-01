@@ -14,6 +14,7 @@ use psys_outlets::{
     Cancel,
     delayed::{Delayed, DelayedError, DelayedWork, Progress, Ticket},
     model::{Model, ModelError, Piece, Request as Prompt},
+    wire::{cache_key, delayed_cache_key},
 };
 use psys_types::{Affinity, At, Block, ConversationItem, Lane, Role};
 use serde_json::{Value, json};
@@ -108,6 +109,11 @@ async fn value_hears_that_thinking_is_off_and_gets_no_field_it_refuses() {
         for refused in ["thinking", "reasoning", "store"] {
             assert!(request.body.get(refused).is_none(), "{refused}");
         }
+        // Requests with the same instructions share the provider's cache.
+        assert_eq!(
+            request.body["prompt_cache_key"],
+            cache_key(&prompt(VALUE, effort))
+        );
     }
     assert!(!coral.resting());
 }
@@ -195,8 +201,14 @@ async fn flex_takes_work_shows_it_and_forgets_it() {
         sent.body,
         json!({"model":STANDARD,"instructions":"Answer in one line.",
             "input":"What grows in the orchard?","max_output_tokens":2000,
-            "reasoning":{"effort":"none"},"background":true,"service_tier":"flex"})
+            "reasoning":{"effort":"none"},"background":true,"service_tier":"flex",
+            "prompt_cache_key":delayed_cache_key(&work())})
     );
+    let other = DelayedWork {
+        input: "Another question.".into(),
+        ..work()
+    };
+    assert_eq!(delayed_cache_key(&other), delayed_cache_key(&work()));
 
     for waiting in [Progress::Queued, Progress::Running] {
         let now = flex.look(&ticket, &cancel).await.unwrap();

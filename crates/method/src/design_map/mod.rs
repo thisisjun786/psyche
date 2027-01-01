@@ -14,6 +14,7 @@ mod status;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
+use psys_outlets::envelope::Card;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -164,6 +165,30 @@ impl DesignMap {
             .iter()
             .find(|item| item.id == id)
             .ok_or_else(|| Error::UnknownItem(id.into()))
+    }
+
+    /// The cards of a goal, as its ledger takes them.
+    ///
+    /// # Errors
+    /// Names every card that is not on the map.
+    pub fn cards(&self, ids: &[&str]) -> Result<Vec<Card>, Error> {
+        let missing: Vec<_> = ids
+            .iter()
+            .copied()
+            .filter(|id| self.item(id).is_err())
+            .collect();
+        if !missing.is_empty() {
+            return Err(Error::UnknownItem(missing.join(", ")));
+        }
+        ids.iter()
+            .map(|id| {
+                let item = self.item(id)?;
+                Ok(Card {
+                    id: item.id.clone(),
+                    done_when: item.done_when.clone(),
+                })
+            })
+            .collect()
     }
 
     /// An open gate outweighs whatever the card itself says.

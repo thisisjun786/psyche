@@ -18,8 +18,15 @@ import each other. The core takes a method from Themis and passes it on.
 | [`Slice`](src/slice.rs) | What one worker gets: its piece, its inputs by name and digest, one kit and at most two skills |
 | [`Book`](src/book.rs) | Saves a ledger in the core's own commit seat, so another session or computer can go on |
 
-Routes and envelopes live in `psys-outlets`, so that Themis and a core can use
-them without this package. They are exported here as well.
+Routes, envelopes and the shape of a [step and its outputs](../outlets/src/envelope/step.rs)
+live in `psys-outlets`, so that Themis and a core can use them without this
+package. They are exported here as well.
+
+A method can bring its steps: [`Pinned::steps`](../method/README.md#steps-of-a-method)
+reads and checks them, and the core puts them into a `Plan`. The cards of a goal
+come from `DesignMap::cards`, which names every card that is not on the map.
+`Ledger::board` shows each card with the state that the map has at that moment.
+[`goal.rs`](../second-core/tests/goal.rs) joins all three.
 
 ## Run a goal
 
@@ -63,7 +70,8 @@ assert!(!ledger.standing().can_be_accepted());
 
 - **Evidence moves a step.** The host reads the files itself. The worker's own
   words are kept and count for nothing. A test does not stand in for a file, nor
-  a file for a receipt.
+  a file for a receipt. `Criterion::file` and `Criterion::tested` record the kind of
+  evidence that was there, whatever the line asks for.
 - **Form and content are separate.** A missing field is a `Gap`. A well-formed
   result that fails its check is `NotMet`.
 - **A skipped step stays visible.** It keeps its reason and never reads as
@@ -90,8 +98,10 @@ Ordinary work that finishes its steps is never asked anything extra.
 | `dg` do | `Act`: the door adds no limit | |
 
 `Reach::place` says where a tool call may run. The host sorts its tools and
-provides the copy. Psyche Core does not connect this to its tools yet. There the
-reading doors still use its read-only mode.
+provides the copy. The gate of [`psys-kit`](../kit/src/hands.rs) asks it for
+every call, so in Psyche Core a door that looks runs reads and searches and
+nothing else. There is no disposable copy yet, so `dc` only reads there.
+`dg` adds no question to ordinary work.
 
 ## Keep it
 

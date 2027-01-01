@@ -260,7 +260,7 @@ impl Driver {
     /// Estimated tokens of what follows a cut.
     fn after(&self, cut: u64) -> Result<u64, Error> {
         let items = self.session.items()?;
-        let costs = Costs::new(items);
+        let costs = Costs::apart(items);
         let tail = &items[items.partition_point(|i| i.seq <= cut)..];
         Ok(tail.iter().map(|i| costs.item(i)).sum())
     }

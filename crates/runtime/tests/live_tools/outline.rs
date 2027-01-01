@@ -107,7 +107,7 @@ impl Outline for Folds {
                 told.notify_one();
                 std::future::pending::<()>().await;
             }
-            Shown::Without(vec![from..60, 120..240, 600..900])
+            Shown::without(vec![from..60, 120..240, 600..900])
         })
     }
 }

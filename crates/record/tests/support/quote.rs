@@ -29,6 +29,7 @@ fn found(id: &str, text: &str, from: Vec<SourceRef>) -> Entry {
         view: 0..usize::MAX,
         from,
         gaps: Vec::new(),
+        repeats: Vec::new(),
         files: Vec::new(),
     }
 }
@@ -472,4 +473,57 @@ async fn a_withdrawal_moves_gaps_with_the_text_and_clears_them_with_a_quote() {
     // The clean file still opens, and hides the quote everywhere else.
     drop(s);
     assert_eq!(gapped(&db.entries(&key()).unwrap().items, "quote").1, []);
+}
+
+#[tokio::test]
+async fn repeats_survive_a_reopen_and_go_with_what_the_writer_changes() {
+    let repeat = |range: std::ops::Range<usize>, at| psys_types::Repeat { range, of: 4, at };
+    let repeated = |mut result: Entry, all: Vec<psys_types::Repeat>| {
+        if let Entry::ToolResult { gaps, repeats, .. } = &mut result {
+            *gaps = all.iter().map(|repeat| repeat.range.clone()).collect();
+            *repeats = all;
+        }
+        result
+    };
+    let dir = Folder::new("repeats");
+    let db = Sessions::at(&dir.0);
+    let mut s = start(&db).await;
+    s.record_batch(vec![
+        asks("first", "read", "{}"),
+        found("first", "0123456789", vec![]),
+        asks("again", "read", "{}"),
+        // The second one ends past the text, so it is no exact copy any more.
+        repeated(
+            found("again", "x0123456789", vec![]),
+            vec![repeat(3..6, 2), repeat(8..40, 7)],
+        ),
+    ])
+    .await
+    .unwrap();
+    let lines: Vec<_> = s.read().iter().map(|line| line.0.clone()).collect();
+    let of = |id: &str| {
+        let id = format!(r#""id":"{id}""#);
+        let mut results = lines.iter().filter(|line| line.contains("tool_result"));
+        results.find(|line| line.contains(&id)).unwrap()
+    };
+    assert!(!of("first").contains("repeats"));
+    assert!(
+        of("again").contains(r#""repeats":[[3,6,4,2]]"#),
+        "{}",
+        of("again")
+    );
+    let items = s.items().unwrap().to_vec();
+    drop(s);
+    let entries = db.entries(&key()).unwrap().items;
+    assert_eq!(entries, items);
+    let kept = entries.iter().find_map(|item| match &item.event {
+        Entry::ToolResult {
+            id, gaps, repeats, ..
+        } if id == "again" => Some((gaps, repeats)),
+        _ => None,
+    });
+    let (gaps, repeats) = kept.unwrap();
+    assert_eq!(*repeats, [repeat(3..6, 2)]);
+    // What is no repetition is shown again and not hidden for good.
+    assert_eq!(gaps.len(), 1);
 }

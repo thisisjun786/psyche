@@ -17,6 +17,7 @@ use psys_tools::catalog::DEFAULT_LIMIT;
 use psys_tools::excerpt;
 use psys_tools::media;
 use psys_tools::output::MAX_BYTES;
+use psys_tools::spotlight;
 use regex::Regex;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -1137,6 +1138,8 @@ pub(crate) fn list_output(path: &str, reach: Reach) -> Result<String, String> {
 /// What a search accepts, matched against a path or one line without its end.
 enum Query<'a> {
     Name(&'a str),
+    /// Every file, apart from those that tools made or hid.
+    Any,
     Line(Regex),
 }
 
@@ -1165,28 +1168,136 @@ pub(crate) fn search_output(
     reach: Reach,
 ) -> Result<String, String> {
     result(path, |deadline| {
-        let query = Query::new(query, names)?;
-        let route = route(path, reach)?;
-        let mut start = route.start.trim_start_matches('.').to_owned();
-        let parts: Vec<_> = route.parts.iter().map(|p| p.to_str().unwrap()).collect();
-        start.push_str(&parts.join("/"));
-        let mut pending = Pending::new();
-        pending.push(&start);
-        let mut output = Output::default();
-        while let Some(base) = pending.pop() {
-            match search_path(&base, &query, reach, &mut pending, &mut output, deadline) {
-                Ok(true) => {}
-                Ok(false) => break,
-                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => output.skipped += 1,
-                Err(e) if e.kind() == io::ErrorKind::TimedOut && deadline.check().is_err() => {
-                    output.timed_out = true;
-                    break;
-                }
-                Err(e) => return Err(e),
-            }
-        }
+        let (output, pending) = walk(path, &Query::new(query, names)?, reach, deadline)?;
         Ok(output.finish(pending))
     })
+}
+
+/// A scorer reads this much of how a file begins.
+const SNIPPET: usize = 200;
+/// Files below such folders repeat what is written elsewhere.
+const MADE: [&str; 4] = ["__pycache__", "node_modules", "target", "venv"];
+
+/// The files that may fit a description, the likeliest first by the words that
+/// stand in their path and opening. A `long` list is for a host that scores it
+/// and says how each file begins. Any other names only the paths.
+pub(crate) fn described(
+    path: &str,
+    pattern: Option<&str>,
+    about: &str,
+    long: bool,
+    reach: Reach,
+) -> Result<String, String> {
+    result(path, |deadline| {
+        let query = pattern.map_or(Query::Any, Query::Name);
+        let (output, pending) = walk(path, &query, reach, deadline)?;
+        let listed = output.finish(pending);
+        let (notices, paths): (Vec<&str>, Vec<&str>) =
+            (listed.lines()).partition(|line| spotlight::notice(line));
+        if paths.is_empty() {
+            return Ok(notices.join("\n"));
+        }
+        let wanted = spotlight::stems(about);
+        let mut found: Vec<(usize, &str, String)> = (paths.into_iter())
+            .map(|path| {
+                // A file that cannot be read still has a name.
+                let opening = deadline
+                    .check()
+                    .and_then(|()| opening(path, reach, deadline))
+                    .unwrap_or_default();
+                let (name, text) = (path.to_lowercase(), opening.to_lowercase());
+                let hit = |word: &String| {
+                    3 * usize::from(name.contains(word)) + usize::from(text.contains(word))
+                };
+                let fit = wanted.iter().map(hit).sum();
+                let opening = if long {
+                    snippet(&opening)
+                } else {
+                    String::new()
+                };
+                (fit, path, opening)
+            })
+            .collect();
+        found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+        Ok(spotlight::candidates(&found, &notices, long))
+    })
+}
+
+/// How a text file begins. Empty for one of another kind.
+fn opening(path: &str, reach: Reach, deadline: Deadline) -> io::Result<String> {
+    let (parent, name) = parent(path, false, reach)?;
+    let info = named(&parent, &name, reach)?;
+    if !regular(&info) {
+        return Ok(String::new());
+    }
+    let file = open(&parent, &name, libc::O_RDONLY, reach)?;
+    same_file(&info, &descriptor_stat(&file)?)?;
+    let mut bytes = Vec::new();
+    file.take(HEAD).read_to_end(&mut bytes)?;
+    deadline.check()?;
+    if bytes.contains(&0) {
+        return Ok(String::new());
+    }
+    let whole = match std::str::from_utf8(&bytes) {
+        Ok(text) => text.len(),
+        // The end of a longer text can cut a letter.
+        Err(error) if error.error_len().is_none() => error.valid_up_to(),
+        Err(_) => 0,
+    };
+    bytes.truncate(whole);
+    Ok(String::from_utf8(bytes).unwrap_or_default())
+}
+
+/// The first words of a file on one line, without comment signs and licences.
+fn snippet(opening: &str) -> String {
+    let mut out = String::new();
+    for line in opening.lines() {
+        let line = line.trim_matches(|c: char| c.is_whitespace() || "/*#!<>-=;\"'".contains(c));
+        if line.is_empty()
+            || ["SPDX-", "Copyright", "Licensed"]
+                .iter()
+                .any(|w| line.starts_with(w))
+        {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.extend(line.chars().map(|c| if c.is_control() { ' ' } else { c }));
+        if out.len() >= SNIPPET {
+            out.truncate(out.floor_char_boundary(SNIPPET));
+            break;
+        }
+    }
+    out
+}
+
+fn walk(
+    path: &str,
+    query: &Query<'_>,
+    reach: Reach,
+    deadline: Deadline,
+) -> io::Result<(Output, Pending)> {
+    let route = route(path, reach)?;
+    let mut start = route.start.trim_start_matches('.').to_owned();
+    let parts: Vec<_> = route.parts.iter().map(|p| p.to_str().unwrap()).collect();
+    start.push_str(&parts.join("/"));
+    let mut pending = Pending::new();
+    pending.push(&start);
+    let mut output = Output::default();
+    while let Some(base) = pending.pop() {
+        match search_path(&base, query, reach, &mut pending, &mut output, deadline) {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => output.skipped += 1,
+            Err(e) if e.kind() == io::ErrorKind::TimedOut && deadline.check().is_err() => {
+                output.timed_out = true;
+                break;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok((output, pending))
 }
 
 // Return false only when the output buffer cannot accept another row.
@@ -1209,6 +1320,7 @@ fn search_path(
         if regular(&info) {
             let lines = match query {
                 Query::Name(text) => return Ok(!base.contains(text) || output.row(&[base])),
+                Query::Any => return Ok(output.row(&[base])),
                 Query::Line(lines) => lines,
             };
             let file = open(&parent, &name, libc::O_RDONLY, reach)?;
@@ -1243,7 +1355,11 @@ fn search_path(
     } else {
         "/"
     };
+    let any = matches!(query, Query::Any);
     entries(&dir, deadline, |child| {
+        if any && (child.starts_with('.') || MADE.contains(&child)) {
+            return Ok(());
+        }
         let info = match stat(&dir, &CString::new(child).unwrap()) {
             Ok(info) => info,
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
@@ -1530,7 +1646,7 @@ mod tests {
                 about["limit"] = limit.into();
             }
             let page = long(offset, limit).unwrap();
-            let page = psys_tools::spotlight::ordinary(&about.to_string(), &page).unwrap_or(page);
+            let page = spotlight::ordinary(("read", &about.to_string()), &page).unwrap_or(page);
             let plain = read(&file, offset, limit.unwrap_or(DEFAULT_LIMIT)).unwrap();
             assert!(page == plain, "{offset} {limit:?}");
         }

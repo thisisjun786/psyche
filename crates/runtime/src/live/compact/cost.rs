@@ -57,6 +57,13 @@ impl<'a> Costs<'a> {
         costs
     }
 
+    /// What each line costs once a cut may have taken what it repeats.
+    pub(super) fn apart(items: &'a [Item]) -> Self {
+        let mut costs = Self::new(items);
+        costs.display = costs.display.over(&[]);
+        costs
+    }
+
     pub(super) fn new(items: &'a [Item]) -> Self {
         let words = items
             .iter()
@@ -75,7 +82,7 @@ impl<'a> Costs<'a> {
         });
         Self {
             words,
-            display: output::Display::new(opening, summary),
+            display: output::Display::new(opening, summary).over(items),
         }
     }
 

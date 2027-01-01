@@ -121,6 +121,13 @@ pub trait Backend {
     ) -> Result<psys_runtime::drive::receipts::LaneReport, Failure> {
         Ok(Default::default())
     }
+    /// What shortening tool results spared, if the backend keeps account of it.
+    fn saving_receipts(
+        &self,
+        _dir: &Path,
+    ) -> Result<psys_runtime::drive::receipts::SavingReport, Failure> {
+        Ok(Default::default())
+    }
     fn fork(&self, dir: &Path, from: &str, to: &str) -> Result<(), Failure>;
     /// One-shot withdrawal must not restart pending work to resolve its target.
     fn forget(&self, _dir: &Path, _name: Option<&str>, _text: &str) -> Result<Event, Failure> {
@@ -240,6 +247,15 @@ pub fn execute(
                     )?;
                 }
                 listing::lanes(out, &report.sends, jsonl)?;
+                let report = backend.saving_receipts(&dir)?;
+                if report.damaged != 0 {
+                    writeln!(
+                        err,
+                        "psyche: skipped {} damaged saving receipts",
+                        report.damaged
+                    )?;
+                }
+                listing::savings(out, &report.savings, jsonl)?;
             }
             if !jsonl && !children.is_empty() {
                 summary.write(out, "total")?;

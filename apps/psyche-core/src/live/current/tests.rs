@@ -129,6 +129,7 @@ fn shell(text: &str) -> [Entry; 2] {
             from: vec![],
             view: 0..text.len(),
             gaps: Vec::new(),
+            repeats: Vec::new(),
             files: Vec::new(),
         },
     ]

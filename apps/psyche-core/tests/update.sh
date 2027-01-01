@@ -61,8 +61,10 @@ keep() {
 }
 (cd "$source" && cargo build -q -p psys -p psys-tools --bins)
 keep later
+echo "Later build ready at ${SECONDS}s"
 cargo build -q --locked -p psys -p psys-tools --bins
 keep earlier
+echo "Earlier build ready at ${SECONDS}s"
 export PSYCHE_EARLIER="$work/earlier/psyche" PSYCHE_LATER="$work/later/psyche"
 
 # The same two versions as archives of a product that added a part and a
@@ -71,29 +73,43 @@ target_name=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["t
     "$PSYCHE_POSTGRES_PROGRAMS/manifest.json")
 mkdir "$work/notices"
 echo "Not generated for this test" > "$work/notices/CRATE-NOTICES.txt"
-for version in earlier later; do
-    cp -R "$PSYCHE_POSTGRES_PROGRAMS" "$work/postgres"
-    echo "$version" > "$work/postgres/share/mark"
-    mkdir -p "$work/parts/shop"
-    echo "$version" > "$work/parts/shop/mark"
-    mkdir "$work/parts/shop/contract"
+make_archive() {
+    local version=$1 stage="$work/stage-$1"
+    mkdir "$stage"
+    cp -R "$PSYCHE_POSTGRES_PROGRAMS" "$stage/postgres"
+    echo "$version" > "$stage/postgres/share/mark"
+    mkdir -p "$stage/parts/shop"
+    echo "$version" > "$stage/parts/shop/mark"
+    mkdir "$stage/parts/shop/contract"
     printf 'format: unstable-1\nname: Print shop\nmade_for: %s\n' \
-        "$("$work/$version/psyche" --version | cut -d ' ' -f 2)" > "$work/parts/shop/contract/product.yaml"
+        "$("$work/$version/psyche" --version | cut -d ' ' -f 2)" > "$stage/parts/shop/contract/product.yaml"
     base=$(python3 scripts/release/archive.py build --target "$target_name" --programs "$work/$version" \
-        --postgres "$work/postgres" --notices "$work/notices" --out "$work/base-$version")
+        --postgres "$stage/postgres" --notices "$work/notices" --out "$stage/base")
     packed=$(python3 scripts/release/archive.py extend "$base" --name print-shop --version "$version" \
-        --parts "$work/parts" --out "$work/packed")
-    tar -xzf "$packed" -C "$work"
-    mv "$work/$(basename "$packed" .tar.gz)" "$work/$version-archive"
-    rm -r "$work/postgres" "$work/parts" "$work/base-$version"
-done
+        --parts "$stage/parts" --out "$stage/packed")
+    tar -xzf "$packed" -C "$stage"
+    mv "$stage/$(basename "$packed" .tar.gz)" "$work/$version-archive"
+    rm -r "$stage"
+    echo "$version archive ready at ${SECONDS}s"
+}
+
+# Packing reads only the stripped copies. Wait for both jobs even if one
+# fails so cleanup never races a writer.
+make_archive earlier &
+earlier_pid=$!
+make_archive later &
+later_pid=$!
+result=0
+cargo test -q --locked -p psys --bin psyche --test update --no-run || result=$?
+echo "Test build finished at ${SECONDS}s"
+wait "$earlier_pid" || result=$?
+wait "$later_pid" || result=$?
+if ((result)); then exit "$result"; fi
 export PSYCHE_EARLIER_ARCHIVE="$work/earlier-archive" PSYCHE_LATER_ARCHIVE="$work/later-archive"
 
-# Build first, then run the two suites side by side.
-cargo test -q --locked -p psys --bin psyche --test update --no-run
+# Run the two suites side by side.
 cargo test -q --locked -p psys --test update -- --ignored &
 suite=$!
-result=0
 cargo test -q --locked -p psys --bin psyche release:: -- --ignored || result=$?
 wait "$suite" || result=$?
 exit "$result"

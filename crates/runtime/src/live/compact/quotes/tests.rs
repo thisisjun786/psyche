@@ -108,11 +108,11 @@ fn quotations_are_exact_fit_their_room_and_fall_with_any_of_their_sources() {
     for _ in 0..300 {
         let mut items = talk(&mut dice);
         let through = 1 + dice.roll(items.len()) as u64;
-        let found = turns(&items, through, &source);
+        let found = turns(&items, through, &source, None);
         let score = |turn: Turn| (turn, dice.roll(1001) as f32 / 1000.0);
         let scored = Scored(found.into_iter().map(score).collect());
         let chars = dice.roll(5000);
-        let notes = Scored(scored.0.clone()).notes(&items, through, chars, &source);
+        let notes = Scored(scored.0.clone()).notes(&items, through, chars, &source, None);
         let texts = items.iter().flat_map(|item| match &item.event {
             Entry::Words(message) => vec![message.text.clone()],
             Entry::Answer { answer, .. } => (answer.blocks.iter())
@@ -155,7 +155,7 @@ fn quotations_are_exact_fit_their_room_and_fall_with_any_of_their_sources() {
             },
             ..items[0].clone()
         });
-        let notes = scored.notes(&items, through, 20_000, &source);
+        let notes = scored.notes(&items, through, 20_000, &source, None);
         assert!(notes.iter().all(|note| !note.from.contains(&gone)));
         // Even notes chosen before it cannot be recorded any more.
         crate::compact::keep_excerpts(&mut summary, notes, &items, 20_000);
@@ -198,7 +198,7 @@ fn an_answer_names_everything_its_turn_has_read() {
         message(7),
     ]);
     let ids = |turn: &Turn| turn.from.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
-    let found = turns(&items, 9, &source);
+    let found = turns(&items, 9, &source, None);
     let found: Vec<_> = found.iter().map(ids).collect();
     let expect = [
         &["line/1/0"][..],
@@ -215,10 +215,9 @@ fn meaning_counts_more_than_age() {
         seq,
         block: 0,
         range: 0..30,
-        role: Role::User,
+        speaker: Speaker::Person,
         text: "w".repeat(30),
         from: vec![],
-        speaker: None,
     };
     let events = (1..=3).flat_map(|id| {
         let id = MessageId(id * 2 - 1);
@@ -237,11 +236,11 @@ fn meaning_counts_more_than_age() {
     });
     let items = journal(events.collect());
     let kept = |scores: [f32; 3]| {
-        let mut all = turns(&items, 9, &source);
+        let mut all = turns(&items, 9, &source, None);
         assert_eq!(all[1].seq, turn(3).seq);
         let size = quotation(&all[0]).text.chars().count();
         let scored = Scored(all.drain(..).zip(scores).collect());
-        let notes = scored.notes(&items, 9, size, &source);
+        let notes = scored.notes(&items, 9, size, &source, None);
         notes[0].from[0].id.clone()
     };
     assert_eq!(kept([0.9, 0.1, 0.1]), "line/1/0");
@@ -288,7 +287,7 @@ fn a_quotation_counts_only_what_its_reader_could_see() {
         attempt: 1,
         answer: reasoned(),
     }]);
-    let found: Vec<_> = turns(&items, 1, &source)
+    let found: Vec<_> = turns(&items, 1, &source, None)
         .into_iter()
         .map(|turn| (turn.text, turn.from[0].id.clone()))
         .collect();
@@ -352,14 +351,14 @@ async fn withdraw_quoted(reply: Answer, lines: &[String], lost: &str) {
     let through = items.last().unwrap().seq;
     let of = |item: &Item, part| session.line_source(item, part);
     let scored = Scored(
-        turns(&items, through, &of)
+        turns(&items, through, &of, None)
             .into_iter()
             .map(|turn| (turn, 0.5))
             .collect(),
     );
     let mut summary = cut(through);
     summary.reason = "context full".into();
-    summary.notes = scored.notes(&items, through, ROOM, &of);
+    summary.notes = scored.notes(&items, through, ROOM, &of, None);
     assert_eq!(summary.notes.len(), 1 + lines.len());
     session.record(Entry::Shortened(summary)).await.unwrap();
 
@@ -475,7 +474,7 @@ fn a_quotation_from_a_shared_chat_names_who_wrote_it() {
         wrote(3, "Jo"),
         Entry::Placed(MessageId(3)),
     ]);
-    let found: Vec<_> = (turns(&items, 4, &source).iter())
+    let found: Vec<_> = (turns(&items, 4, &source, None).iter())
         .map(|turn| quotation(turn).text.lines().next().unwrap().to_owned())
         .collect();
     assert_eq!(
@@ -485,4 +484,155 @@ fn a_quotation_from_a_shared_chat_names_who_wrote_it() {
             "Jo (3) wrote earlier, word for word:"
         ]
     );
+}
+
+/// Quotes what a tool says about a failure, as the host's own outline does.
+struct Failures;
+impl Outline for Failures {
+    fn outline(&self, _: crate::Printed, _: Cancel) -> psys_outlets::BoxFuture<'_, crate::Shown> {
+        panic!("nobody asks")
+    }
+    fn evidence(&self, (tool, _): (&str, &str), _: bool, text: &str) -> Vec<Range<usize>> {
+        let lines = text.match_indices("error").filter(|_| tool == "shell");
+        lines
+            .map(|(at, _)| at..text[at..].find('\n').map_or(text.len(), |end| at + end))
+            .collect()
+    }
+}
+
+fn step(id: &str, tool: &str, how: How, text: &str) -> [Entry; 2] {
+    let call = Block::Call {
+        item_id: None,
+        id: id.into(),
+        tool: tool.into(),
+        args: psys_types::Json("{}".into()),
+    };
+    [
+        Entry::Answer {
+            request: 1,
+            attempt: 1,
+            answer: Answer {
+                blocks: vec![call],
+                end: Some(Stop::Calls),
+                native_stop: None,
+            },
+        },
+        Entry::ToolResult {
+            id: id.into(),
+            view: 0..usize::MAX,
+            text: text.into(),
+            how,
+            from: vec![],
+            gaps: vec![],
+            repeats: vec![],
+            files: vec![],
+        },
+    ]
+}
+
+fn heard(id: u64, text: &str) -> [Entry; 2] {
+    let id = MessageId(id);
+    let words = Message {
+        id,
+        text: text.into(),
+        delivery: Delivery::Immediate,
+        files: vec![],
+        speaker: None,
+    };
+    [Entry::Words(words), Entry::Placed(id)]
+}
+
+const ASKED: &str = "Please find out why the harbour build is red.";
+const CAUSE: &str = "error[E0308]: the tide table expects a number here";
+
+#[test]
+fn failures_of_tools_and_reports_of_children_are_quoted_with_their_sources() {
+    let report = "The leak is in pump.rs: the valve never closes after a retry.";
+    let log = format!("building the harbour\n{CAUSE}\nall other parts are fine\n");
+    let mut events = Vec::from(heard(1, ASKED));
+    events.extend(step("first", "shell", How::Failed, &log));
+    // The same failure again, a file, and an output nobody could confirm.
+    events.extend(step("second", "shell", How::Done, &log));
+    events.extend(step("file", "read", How::Done, &log));
+    events.extend(step("lost", "shell", How::Unknown, &log));
+    events.push(Entry::ChildSettled(psys_types::ChildSettled {
+        call_id: "child".into(),
+        how: ChildHow::Done,
+        result: report.into(),
+    }));
+    let items = journal(events);
+    let found = turns(&items, 99, &source, Some(&Failures));
+    let found: Vec<_> = found
+        .iter()
+        .map(|turn| (turn.seq, turn.speaker.clone(), turn.text.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (1, Speaker::Person, ASKED),
+            (6, Speaker::Tool("shell".into()), CAUSE),
+            (11, Speaker::Child, report),
+        ]
+    );
+    let all = turns(&items, 99, &source, Some(&Failures));
+    let notes: Vec<_> = all.iter().map(quotation).collect();
+    assert_eq!(
+        notes[1].text,
+        format!("The shell tool printed earlier, word for word:\n{CAUSE}")
+    );
+    assert!(
+        notes[2]
+            .text
+            .starts_with("A child session reported earlier")
+    );
+    // A result names itself and what its turn had read.
+    assert_eq!(notes[1].from[0].id, "line/6/0");
+    assert!(notes[1].from.iter().any(|from| from.id == "line/1/0"));
+
+    // All of them fall with the message that led to them.
+    let mut gone = items.clone();
+    gone.push(Item {
+        seq: 12,
+        event: Entry::Withdrawn {
+            source: source(&items[0], 0),
+        },
+        ..items[0].clone()
+    });
+    let scored = Scored(all.into_iter().map(|turn| (turn, 1.0)).collect());
+    let kept = Scored(scored.0.clone()).notes(&items, 99, 5000, &source, Some(&Failures));
+    assert_eq!(kept.len(), 3);
+    assert!(
+        scored
+            .notes(&gone, 99, 5000, &source, Some(&Failures))
+            .is_empty()
+    );
+}
+
+#[test]
+fn results_never_take_the_room_of_what_was_said() {
+    let mut events = Vec::from(heard(1, ASKED));
+    for n in 0..200 {
+        let log = format!("error {n}: {}\n", "the pump is wet ".repeat(40));
+        events.extend(step(&format!("call {n}"), "shell", How::Failed, &log));
+    }
+    let items = journal(events);
+    let mut all = turns(&items, 9999, &source, Some(&Failures));
+    assert_eq!(all.len(), 201);
+    newest(&mut all);
+    // The request is the oldest and stays, as do the newest failures.
+    assert_eq!(all[0].text, ASKED);
+    assert!(all.last().unwrap().text.starts_with("error 199:"));
+    let size = |turns: &[Turn]| turns.iter().map(|turn| turn.text.len()).sum::<usize>();
+    assert!(all.len() < 201 && size(&all[1..]) <= MOST / RESULTS);
+
+    // Even if each of them scores higher.
+    let score = |turn: Turn| {
+        let score = if turn.speaker.reports() { 1.0 } else { 0.1 };
+        (turn, score)
+    };
+    let scored = Scored(all.into_iter().map(score).collect());
+    let notes = scored.notes(&items, 9999, ROOM, &source, Some(&Failures));
+    assert!(notes[0].text.ends_with(ASKED) && notes.len() > 1);
+    let reported: usize = notes[1..].iter().map(|n| n.text.chars().count()).sum();
+    assert!(reported <= ROOM / RESULTS, "{reported}");
 }

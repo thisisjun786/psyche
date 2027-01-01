@@ -253,6 +253,7 @@ async fn write_conversation(s: &mut Session<SessionStore>, opening: Opening) {
                 how: How::Done,
                 from: vec![],
                 gaps: Vec::new(),
+                repeats: Vec::new(),
                 files: Vec::new(),
             },
             Entry::RebuildProgress {
@@ -430,6 +431,7 @@ async fn code_passes_through_arguments_results_and_the_journal_untouched() {
                 view: 0..text.len(),
                 from: vec![],
                 gaps: Vec::new(),
+                repeats: Vec::new(),
                 files: Vec::new(),
             },
         ];

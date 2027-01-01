@@ -4,7 +4,10 @@
 //! changed in between, so editing and testing in turns is never a repetition.
 //! The result is only a note. It stops no call and no run.
 use super::{Effect, FAILURES, Kind, Outcome, WorkGuards, effect};
-use std::collections::{BTreeSet, HashSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeSet, HashSet},
+};
 
 /// The longest cycle of rounds that is compared.
 const CYCLE: usize = 3;
@@ -143,14 +146,28 @@ impl Call<'_> {
     }
 
     fn same_input(&self, other: &Self) -> bool {
-        self.tool == other.tool && words(self.args).eq(words(other.args))
+        self.tool == other.tool && words(&self.acts()).eq(words(&other.acts()))
     }
 
     fn repeats(&self, other: &Self) -> bool {
         self.failed()
             && self.tool == other.tool
-            && alike(self.args, other.args)
+            && alike(&self.acts(), &other.acts())
             && same_problem(self.text, other.text)
+    }
+
+    /// The arguments without what the caller wants to read in the result. Only
+    /// a tool that looks for it does something else with other words.
+    fn acts(&self) -> Cow<'_, str> {
+        if !matches!(self.tool, "shell" | "grep") {
+            return Cow::Borrowed(self.args);
+        }
+        let fields = serde_json::from_str::<serde_json::Map<_, _>>(self.args);
+        let Some(mut fields) = fields.ok().filter(|f| f.contains_key("about")) else {
+            return Cow::Borrowed(self.args);
+        };
+        fields.remove("about");
+        Cow::Owned(serde_json::Value::Object(fields).to_string())
     }
 
     /// Whether this success may have changed what a failed call depends on.
@@ -159,7 +176,7 @@ impl Call<'_> {
             return true;
         }
         if (guards.runs)(self.tool) {
-            return effect(self.args) != Effect::Look;
+            return effect(&self.acts()) != Effect::Look;
         }
         classify(self.tool) != Kind::Read
     }
@@ -374,6 +391,14 @@ mod tests {
         ];
         assert_eq!(seen(&again[..4]), None);
         assert_eq!(seen(&again), Some(Repeat::Failure("shell")));
+        // Another wish for the output is the same call.
+        let wishes = [
+            TEST,
+            r#"{"command":"cargo test -p engine --lib","about":"which assertion broke in the lexer and why"}"#,
+            r#"{"command":"cargo test -p engine --lib","about":"the first line of any panic"}"#,
+        ];
+        let wishes = wishes.map(|args| sh(args, Failed, BROKEN));
+        assert_eq!(seen(&wishes), Some(Repeat::Failure("shell")));
         let near = [
             r#"{"command":"cd /work && cargo test -p engine --test all -- one --nocapture"}"#,
             r#"{"command":"cd /work && cargo test -p engine --test all -- two --nocapture"}"#,

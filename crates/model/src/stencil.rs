@@ -17,7 +17,7 @@ use std::{
     env,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering::Relaxed},
     },
     time::{Duration, SystemTime},
 };
@@ -263,6 +263,25 @@ pub(crate) fn billed(headers: &HeaderMap) -> Option<bool> {
     Some(!to.trim().eq_ignore_ascii_case("exempt"))
 }
 
+/// Tells the host of one session that the service turned its key, its plan or
+/// its allowance down. It speaks once, whichever part was refused first and
+/// however often, and also if an earlier session of this process met it.
+#[derive(Clone)]
+pub struct Notice {
+    told: Arc<AtomicBool>,
+    tell: Arc<dyn Fn(u16) + Send + Sync>,
+}
+
+impl Notice {
+    /// `tell` gets the status of the refusal. It must not block or panic.
+    pub fn new(tell: impl Fn(u16) + Send + Sync + 'static) -> Self {
+        Self {
+            told: Arc::default(),
+            tell: Arc::new(tell),
+        }
+    }
+}
+
 /// When a route may be asked again. Clones share it, and nobody waits for a
 /// lock to ask.
 #[derive(Clone)]
@@ -270,6 +289,10 @@ pub(crate) struct Rest {
     from: Instant,
     /// Milliseconds after `from`.
     until: Arc<AtomicU64>,
+    /// The status of the refusal that it rests after, or zero.
+    refused: Arc<AtomicU16>,
+    /// Who hears of that. Only this clone has it.
+    notice: Option<Notice>,
 }
 
 impl Default for Rest {
@@ -277,6 +300,8 @@ impl Default for Rest {
         Self {
             from: Instant::now(),
             until: Arc::default(),
+            refused: Arc::default(),
+            notice: None,
         }
     }
 }
@@ -286,8 +311,35 @@ impl Rest {
         self.from.elapsed()
     }
 
+    /// The same rest for one session, which hears of a refusal.
+    #[must_use]
+    pub fn noticing(&self, notice: Notice) -> Self {
+        Self {
+            notice: Some(notice),
+            ..self.clone()
+        }
+    }
+
     pub fn resting(&self) -> bool {
+        let resting = self.rests();
+        if resting {
+            self.notify();
+        }
+        resting
+    }
+
+    fn rests(&self) -> bool {
         self.now() < Duration::from_millis(self.until.load(Relaxed))
+    }
+
+    fn notify(&self) {
+        let status = self.refused.load(Relaxed);
+        if let Some(notice) = &self.notice
+            && status != 0
+            && !notice.told.swap(true, Relaxed)
+        {
+            (notice.tell)(status);
+        }
     }
 
     /// Stay away after a failure. No status means that no answer arrived.
@@ -299,16 +351,57 @@ impl Rest {
             Some(401 | 403 | 404) => wait.unwrap_or_default().max(CLOSED),
             _ => wait.unwrap_or(MINUTE),
         };
+        match status {
+            Some(status @ 401..=404) => self.refused.store(status, Relaxed),
+            // A lost answer does not take a refusal back that still holds.
+            _ if !self.rests() => self.refused.store(0, Relaxed),
+            _ => {}
+        }
         let until = (self.now() + pause).as_nanos().div_ceil(1_000_000);
         // A shorter pause never ends a longer one.
         self.until
             .fetch_max(u64::try_from(until).unwrap_or(u64::MAX), Relaxed);
+        self.notify();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn each_session_hears_of_a_refusal_once_and_of_nothing_else() {
+        use std::sync::Mutex;
+        let shared = Shared::default();
+        let session = || {
+            let heard = Arc::new(Mutex::new(Vec::new()));
+            let (notice, rests) = (heard.clone(), [&shared.lines, &shared.jev.rest]);
+            let notice = Notice::new(move |status| notice.lock().unwrap().push(status));
+            (heard, rests.map(|rest| rest.noticing(notice.clone())))
+        };
+        let (first, [lines, judge]) = session();
+        // A service that is slow or busy is no refusal.
+        lines.after(None, None);
+        lines.after(Some(429), None);
+        assert!(lines.resting() && first.lock().unwrap().is_empty());
+        tokio::time::advance(MINUTE).await;
+        assert!(!lines.resting());
+        lines.after(Some(403), None);
+        judge.after(Some(402), None);
+        // A later loss does not hide what still holds.
+        lines.after(None, None);
+        assert!(lines.resting() && judge.resting());
+        assert_eq!(*first.lock().unwrap(), [403]);
+        // Another session never asks, and hears it all the same.
+        let (second, [lines, _]) = session();
+        assert!(second.lock().unwrap().is_empty() && lines.resting());
+        assert_eq!(*second.lock().unwrap(), [403]);
+        // The service answers again, so there is nothing to tell.
+        tokio::time::advance(CLOSED).await;
+        let (third, [lines, _]) = session();
+        lines.after(None, None);
+        assert!(lines.resting() && third.lock().unwrap().is_empty());
+    }
 
     #[test]
     fn a_pass_needs_a_key_and_a_safe_address() {

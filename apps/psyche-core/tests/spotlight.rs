@@ -8,8 +8,8 @@ mod rpc;
 mod support;
 
 use psys_mock_gateway::{MockGateway, Reply, Request, lanes};
-use psys_outlets::receipt::{LaneReceipt, Outcome};
-use psys_runtime::drive::receipts::FileLanes;
+use psys_outlets::receipt::{LaneReceipt, Outcome, Saving};
+use psys_runtime::drive::receipts::{FileLanes, FileSavings};
 use psys_types::{Entry, Format, Item, Owner, SessionKey};
 use rpc::Rpc;
 use serde_json::{Value, json};
@@ -105,6 +105,19 @@ impl Scene {
         let owner = Owner::new("psyche", "local", "core").unwrap();
         let files = FileLanes::at(self.root.path().join("home/sessions"));
         files.read(&owner).unwrap().sends
+    }
+
+    fn savings(&self) -> Vec<Saving> {
+        let owner = Owner::new("psyche", "local", "core").unwrap();
+        let files = FileSavings::at(self.root.path().join("home/sessions"));
+        let report = files.read(&owner).unwrap();
+        assert_eq!(report.damaged, 0);
+        let all = report.savings.into_iter();
+        all.map(|receipt| {
+            assert_eq!(receipt.session, "work");
+            receipt.saving
+        })
+        .collect()
     }
 
     /// The bodies that Spotlight got.
@@ -209,6 +222,144 @@ fn a_long_result_keeps_its_scored_lines_and_the_rest_reads_back_exactly() {
     let (_, part) = page.split_once("]\n").unwrap();
     assert_eq!(part, &saved[gap.start..gap.start + limit]);
     // What was read back is never scored or shortened again.
+    assert_eq!(scene.asked().len(), 1);
+
+    // One receipt says what was spared and another what came back.
+    let savings = scene.savings();
+    let [Saving::Fold(fold), Saving::LookBack { bytes }] = &savings[..] else {
+        panic!("{savings:?}")
+    };
+    assert_eq!((&*fold.tool, fold.control), ("shell", false));
+    assert_eq!(fold.before_bytes, saved.len() as u64);
+    assert!(fold.after_bytes * 2 < fold.before_bytes);
+    assert!(fold.after_tokens * 2 < fold.before_tokens);
+    assert!(*bytes >= limit as u64);
+    let listed = |more: &[&str]| {
+        let mut command = support::binary();
+        command.env("PSYCHE_HOME", scene.root.path().join("home"));
+        let out = command.arg("cache").args(more).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let table = listed(&[]);
+    assert!(table.contains("shell\tshortened\t1\t"), "{table}");
+    assert!(table.contains("read again\tresults=1\tbytes="), "{table}");
+    let rows = listed(&["--jsonl"]);
+    let rows = rows
+        .lines()
+        .map(|row| serde_json::from_str::<Value>(row).unwrap());
+    assert_eq!(rows.filter(|row| row["type"] == "saving").count(), 2);
+}
+
+/// Lines that the model still has stand in their place. This asks nobody.
+#[test]
+fn a_file_read_again_shows_only_what_is_new_until_it_changes() {
+    let scene = Scene::new(None);
+    let file = |n: usize| format!("fn part_{n}() {{}}\n");
+    let text_of: String = (0..400).map(file).collect();
+    fs::write(scene.work().join("parts.rs"), &text_of).unwrap();
+    let read = || call("read", json!({"path":"parts.rs"}));
+    let change = json!({"path":"parts.rs","edits":[
+        {"oldText":"fn part_200() {}","newText":"fn part_200() { new() }"}
+    ]});
+    let replies = [read(), read(), call("edit", change), read(), text("Read.")];
+    let sent = scene.turn(false, "Read the parts.", &replies);
+    let [first, second, _, changed] = [1, 2, 3, 4].map(|at| result(&sent[at]));
+    assert_eq!(first, text_of);
+    assert!(second.len() < text_of.len() / 10, "{second}");
+    assert!(second.starts_with(&file(0)) && second.ends_with(&file(399)));
+    assert!(
+        second.contains("word for word as in the earlier output"),
+        "{second}"
+    );
+    // Right after the edit every line stands there as it is now.
+    let new = text_of.replace("fn part_200() {}", "fn part_200() { new() }");
+    assert_eq!(changed, new);
+    for two in sent.windows(2) {
+        extends(&two[0], &two[1]);
+    }
+    // The journal has every byte of all of them, and nobody was asked.
+    let saved: Vec<_> = scene
+        .items()
+        .into_iter()
+        .filter_map(|item| match item.event {
+            Entry::ToolResult { text, .. } if text.len() > 1000 => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(saved, [text_of.clone(), text_of.clone(), new.clone()]);
+    assert!(scene.receipts().is_empty());
+
+    // The same session opened again sends the same bytes.
+    let again = scene.turn(false, "And now?", &[text("Nothing new.")]);
+    extends(sent.last().unwrap(), &again[0]);
+
+    // After a summary the first look is gone, so the next shows every line.
+    let replies = [text("A short handoff."), read(), text("All of it.")];
+    let sent = scene.turn(true, "Read it once more.", &replies);
+    assert_eq!(result(&sent[2]), new);
+}
+
+#[test]
+fn a_find_sends_how_files_begin_only_if_its_call_describes_them() {
+    let files = |pass| {
+        let scene = Scene::new(pass);
+        for n in 0..60 {
+            let text = format!("Notes about day {n}.\n");
+            fs::write(scene.work().join(format!("day_{n:02}.txt")), text).unwrap();
+        }
+        fs::write(scene.work().join("zz.txt"), "The harbour gate.\n").unwrap();
+        scene
+    };
+    let score = |line: &str| f64::from(line.contains("harbour"));
+    let scene = files(Some(pass(score)));
+    let about = json!({"about":"when the harbour opens"});
+    let named = json!({"pattern":"day"});
+    let replies = [
+        call("find", about.clone()),
+        call("find", named),
+        text("Found."),
+    ];
+    let sent = scene.turn(false, "Look for it.", &replies);
+    let shown = result(&sent[1]);
+    let mut lines = shown.lines();
+    assert!(
+        lines.next().unwrap().starts_with("[Files by how well"),
+        "{shown}"
+    );
+    assert!(lines.next().unwrap().ends_with("zz.txt"), "{shown}");
+    assert!(!shown.contains("harbour gate"), "{shown}");
+    let asked = scene.asked();
+    assert_eq!(asked.len(), 2);
+    assert!(asked[0].to_string().contains("The harbour gate."));
+    assert_eq!(asked[0]["state"]["intent"], "when the harbour opens");
+    // A search by name sends names and no word of a file, as it always did.
+    assert!(!asked[1].to_string().contains("Notes about"));
+
+    // Without the pass the words in the files decide, on this computer.
+    let scene = files(None);
+    let sent = scene.turn(
+        false,
+        "Look for it.",
+        &[call("find", about), text("Found.")],
+    );
+    let shown = result(&sent[1]);
+    assert!(shown.lines().nth(1).unwrap().ends_with("zz.txt"), "{shown}");
+    assert!(!shown.contains("harbour gate"), "{shown}");
+}
+
+#[test]
+fn a_refused_pass_is_told_once_in_each_session() {
+    let refused = MockGateway::answering(|_: &Request| Reply::Status(403, "{}".into()));
+    let scene = Scene::new(Some(refused));
+    report(&scene.work());
+    let run = || call("shell", json!({"command":"sh report.sh"}));
+    let sent = scene.turn(false, "Read it.", &[run(), run(), text("Read.")]);
+    assert!(result(&sent[1]).contains(NEEDLE));
+    let refusals = scene.savings().into_iter().filter(
+        |saving| matches!(saving, Saving::Refused { service, status: 403 } if service == "stencil"),
+    );
+    assert_eq!(refusals.count(), 1);
     assert_eq!(scene.asked().len(), 1);
 }
 

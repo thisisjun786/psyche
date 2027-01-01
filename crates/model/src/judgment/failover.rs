@@ -4,7 +4,7 @@
 use super::{Answers, DecisionProtocol, JudgmentGateway, Seen, answers, now, wire::picture};
 use crate::{
     Clock,
-    stencil::{GEMINI_DECISION, JEV, Shared, Standing},
+    stencil::{GEMINI_DECISION, JEV, Notice, Shared, Standing},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use psys_outlets::{
@@ -100,6 +100,15 @@ impl FailoverJudge {
     #[must_use]
     pub fn reporting(self, account: &str, clock: Arc<dyn Clock>, receipts: Receipts) -> Self {
         self.each(|leg| leg.reporting(account.into(), clock.clone(), receipts.clone()))
+    }
+
+    /// Tell this session's host once if the service refuses.
+    #[must_use]
+    pub fn noticing(mut self, notice: &Notice) -> Self {
+        for leg in [&mut self.jev, &mut self.gemini] {
+            leg.standing.rest = leg.standing.rest.noticing(notice.clone());
+        }
+        self
     }
 
     /// Admit every send to the service to this budget. The usual judge has to

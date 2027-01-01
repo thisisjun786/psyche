@@ -177,6 +177,7 @@ impl Sessions {
                     view,
                     from,
                     gaps,
+                    repeats,
                     files,
                     ..
                 }
@@ -185,12 +186,14 @@ impl Sessions {
                     view,
                     from,
                     gaps,
+                    repeats,
                     files,
                     ..
                 } if lost(0) || depends(from) => {
                     text.clear();
                     *view = 0..0;
                     gaps.clear();
+                    repeats.clear();
                     files.clear();
                 }
                 Entry::ChildSettled(c) if lost(0) => c.result.clear(),

@@ -764,6 +764,7 @@ impl Connection for Live {
                 view: 0..7,
                 from: vec![],
                 gaps: Vec::new(),
+                repeats: Vec::new(),
                 files: Vec::new(),
             });
             self.emit(Event::ToolEnded {

@@ -195,3 +195,41 @@ fn a_failed_log_loses_only_what_went_well() {
     }
     assert!(fold_failed("test a ... ok\ntest b ... FAILED\n").is_empty());
 }
+
+#[test]
+fn a_log_tells_its_failures_first_then_its_result_then_other_errors() {
+    let log = "\
+building
+warning: unused import
+
+test a::works ... ok
+test a::breaks ... FAILED
+
+routine output
+thread 'a::breaks' panicked at src/a.rs:3:5:
+assertion failed: left == right
+
+more routine output
+test result: FAILED. 1 passed; 1 failed
+";
+    let parts: Vec<_> = telling(log).into_iter().map(|part| &log[part]).collect();
+    let at = |words: &str| {
+        let found = parts.iter().position(|part| part.contains(words));
+        found.unwrap_or_else(|| panic!("{words}: {parts:#?}"))
+    };
+    assert!(at("a::breaks ... FAILED") < at("test result:"));
+    assert!(at("test result:") < at("unused import"));
+    assert!(at("assertion failed") < parts.len());
+    assert!(!parts.iter().any(|part| part.contains("more routine")));
+    assert!(telling("all is well\nand stays so\n").is_empty());
+
+    // Any text gives whole characters and no byte twice.
+    let mut dice = Dice(0x51ab_90fe_2277_0c0d);
+    for _ in 0..300 {
+        let text = dice.text();
+        let mut parts = telling(&text);
+        parts.sort_by_key(|part| part.start);
+        assert!(parts.windows(2).all(|two| two[0].end <= two[1].start));
+        assert!(parts.into_iter().all(|part| text.get(part).is_some()));
+    }
+}

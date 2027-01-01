@@ -23,7 +23,16 @@ pub(super) fn uncertain(
     let mut children = HashMap::new();
     let mut outstanding = lost;
     let mut question = None;
-    let (named, args) = target(&call.tool, &call.args);
+    let (named, mut args) = target(&call.tool, &call.args);
+    // Words about the result do not change the act.
+    let wanted = (items.first()).is_some_and(|item| match &item.event {
+        Entry::Opened(opening) => (opening.tools.iter())
+            .any(|tool| tool.name == named && psys_outlets::catalog::wants(&tool.schema.0)),
+        _ => false,
+    });
+    if wanted {
+        args = args.map(unspoken);
+    }
     for item in items {
         match &item.event {
             Entry::Answer { answer, .. } if answer.end == Some(Stop::Calls) => {
@@ -54,7 +63,7 @@ pub(super) fn uncertain(
                 ..
             } => {
                 if let Some((tool, previous)) = proposals.get(&(item.run, id))
-                    && repeats((tool, &previous.0), call, (&named, args.as_ref()))
+                    && repeats((tool, &previous.0), call, (&named, args.as_ref()), wanted)
                 {
                     outstanding = true;
                     question = None;
@@ -102,16 +111,30 @@ pub(super) fn target(tool: &str, args: &str) -> (String, Option<serde_json::Valu
     (tool.into(), args)
 }
 
+/// Arguments without what the caller wants to read in the result.
+fn unspoken(mut args: serde_json::Value) -> serde_json::Value {
+    if let Some(fields) = args.as_object_mut() {
+        fields.remove("about");
+    }
+    args
+}
+
 /// Whether this call would do again what an earlier one may have done.
 pub(super) fn again(prior: &Call, call: &Call) -> bool {
     let (named, args) = target(&call.tool, &call.args);
-    repeats((&prior.tool, &prior.args), call, (&named, args.as_ref()))
+    repeats(
+        (&prior.tool, &prior.args),
+        call,
+        (&named, args.as_ref()),
+        false,
+    )
 }
 
 fn repeats(
     (tool, previous): (&str, &str),
     call: &Call,
     (named, args): (&str, Option<&serde_json::Value>),
+    wanted: bool,
 ) -> bool {
     // Once erased, the previous arguments cannot prove a different operation.
     // Ask before risking a repeat.
@@ -123,7 +146,10 @@ fn repeats(
     if tool == call.tool && previous == call.args {
         return true;
     }
-    let (prior, previous) = target(tool, previous);
+    let (prior, mut previous) = target(tool, previous);
+    if wanted {
+        previous = previous.map(unspoken);
+    }
     prior == named && same_arguments(named, previous.as_ref(), args)
 }
 
@@ -272,7 +298,7 @@ fn another_way_to_call_an_external_tool_does_not_hide_a_repeat() {
         let mut call = shell("");
         (call.tool, call.args) = (now.into(), with.into());
         let (named, args_now) = target(now, with);
-        repeats((tool, args), &call, (&named, args_now.as_ref()))
+        repeats((tool, args), &call, (&named, args_now.as_ref()), false)
     };
     let spaced = r#"{"name":"mail__send","arguments":"{ \"to\": \"ada\", \"text\": \"hi\" }"}"#;
     let ways = [
@@ -304,6 +330,27 @@ fn a_partially_withdrawn_task_cannot_rule_out_a_repeat() {
     let now = serde_json::json!({"name": "new", "task": "send report"});
     assert!(same_arguments("delegate", Some(&prior), Some(&now)));
     assert!(!same_arguments("write", Some(&prior), Some(&now)));
+}
+
+#[test]
+fn another_wish_for_the_result_does_not_hide_a_repeat() {
+    let prior = r#"{"to":"ada","about":"its number"}"#;
+    let now = |args: &str, wanted| {
+        let mut call = shell("");
+        (call.tool, call.args) = ("mail__send".into(), args.into());
+        let args = serde_json::from_str(args).ok();
+        let args: Option<serde_json::Value> = if wanted { args.map(unspoken) } else { args };
+        repeats(
+            ("mail__send", prior),
+            &call,
+            ("mail__send", args.as_ref()),
+            wanted,
+        )
+    };
+    assert!(now(r#"{"to":"ada"}"#, true) && now(r#"{"about":"when","to":"ada"}"#, true));
+    assert!(!now(r#"{"to":"bob","about":"its number"}"#, true));
+    // A tool can have a field of its own by that name.
+    assert!(!now(r#"{"about":"when","to":"ada"}"#, false));
 }
 
 #[cfg(test)]
@@ -401,6 +448,7 @@ fn an_unknown_outcome_holds_back_a_push_but_not_a_test() {
                 view: 0..0,
                 from: vec![],
                 gaps: Vec::new(),
+                repeats: Vec::new(),
                 files: Vec::new(),
             },
         ]

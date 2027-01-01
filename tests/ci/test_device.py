@@ -11,7 +11,7 @@ from ruamel.yaml import YAML
 
 from scripts.ci import device, revert_run
 from tests.ci import _gha_expr as gha
-from tests.ci.test_revert_probe import LIBTEST, NEXTEST, POSTGRES_STEP
+from tests.ci.test_revert_probe import ERROR, LIBTEST, NEXTEST, POSTGRES_STEP
 from tests.ci.test_revert_search import git, green_repo, merge  # noqa: F401
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
@@ -108,20 +108,24 @@ def test_retry_to_output(green, tmp_path, monkeypatch, case):
     ("checks", None, "Tests of the scripts", "FAILED tests/ci/test_example.py::test_goal - AssertionError"),
     ("toolbox", None, "Tests of the skills", "not ok 9 - goal\n  ---\n  duration_ms: 42\n  location: 'test.mjs:9:1'"),
     ("rust-workspace", "rust", "Test workspace", NEXTEST),
+    ("rust-workspace:4", "rust", "Test workspace", NEXTEST),
+    ("rust-workspace", "rust", "Test workspace", ERROR),
     ("rust-kits-icarus", "rust", "Test Icarus kit", NEXTEST),
     ("rust-kits-storage", "rust", "Test seat kit", NEXTEST),
     ("postgres-seat-run", "postgres-seat", POSTGRES_STEP, LIBTEST),
     ("postgres-seat-run", "postgres-seat", "Rehearse storage recovery and local Git restoration",
      "     Running tests/recovery.rs (target/debug/build/psys-storage/abc123/out/recovery-abc123)\n"
      "test forge::restore ... FAILED"),
-    ("postgres-seat-run", "postgres-seat", "Verify live withdrawal and recovery of a pre-withdrawal snapshot",
+    ("postgres-seat-run:2", "postgres-seat", "Verify live withdrawal and recovery of a pre-withdrawal snapshot",
      "     Running tests/safety.rs (target/debug/deps/safety-abc123)\n"
      "test old_snapshot_cannot_revive_a_withdrawn_message ... FAILED"),
-], ids=["checks", "toolbox", "workspace", "icarus", "storage", "postgres", "recovery", "withdrawal"])
+], ids=["checks", "toolbox", "workspace", "partition", "shared-build", "icarus", "storage", "postgres", "recovery", "withdrawal"])
 @pytest.mark.parametrize("changed", [False, True], ids=["repeated", "different"])
 def test_retry_requires_the_same_failure(green, tmp_path, monkeypatch, lane_id, gate_id, step, log, changed):
     workflow = YAML(typ="safe").load(WORKFLOWS / "ci.yml")["jobs"]
+    lane_id, _, shard = lane_id.partition(":")
     lane = workflow[lane_id]
+    shards = lane.get("strategy", {}).get("matrix", {}).get("shard", [1])
     if gate_id:
         assert lane_id in workflow[gate_id]["needs"]
     assert step in {s.get("name") for s in lane["steps"]}
@@ -135,15 +139,27 @@ def test_retry_requires_the_same_failure(green, tmp_path, monkeypatch, lane_id, 
 
     def jobs(run, attempt, target):
         result = "success" if target == green else "failure"
-        row = {"id": run * 10 + attempt, "run_id": run, "run_attempt": attempt, "head_sha": tip,
+        row = {"id": run * 100 + attempt * 10, "run_id": run, "run_attempt": attempt, "head_sha": tip,
                "status": "completed", "conclusion": result}
         failure = log
         if changed and attempt == 2:
             failure = log.replace("goal", "other").replace("restore", "other").replace("old_snapshot", "other")
         logs[row["id"]] = f"[command]/usr/bin/git log -1 --format=%H\n{target}\n" + (failure if result == "failure" else "")
         event = "push" if run == 19 else "workflow_dispatch"
-        lane_name = gha.render(lane["name"], {"github": {"event_name": event}})
+        ctx = {"github": {"event_name": event}, "matrix": {"shard": int(shard or 1)},
+               "needs": {"changes": {"outputs": {"toolbox": "true"}}},
+               "strategy": {"job-total": len(shards)}}
+        assert any(s.get("name") == step and gha.condition(s.get("if"), ctx) for s in lane["steps"])
+        lane_name = gha.render(lane["name"], ctx)
         rows = [dict(row, name=lane_name, steps=[{"name": step, "conclusion": result}])]
+        if log == ERROR:
+            for n in shards[1:]:
+                sibling = {**ctx, "matrix": {"shard": n}}
+                name = gha.render(lane["name"], sibling)
+                failed_step = "Lint workspace" if n == 2 else step
+                rows.append(dict(row, name=name, id=row["id"] + n,
+                                 steps=[{"name": failed_step, "conclusion": result}]))
+                logs[row["id"] + n] = logs[row["id"]]
         if gate_id:
             rows.append(dict(row, name=workflow[gate_id]["name"], id=row["id"] + 5))
         return rows

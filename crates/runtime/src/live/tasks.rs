@@ -4,6 +4,7 @@
 //! settles early, with a handle. Marks in the journal say which receipts are
 //! still in use, so recovery never mistakes one for finished work.
 use super::driver::Driver;
+use super::outline::{condense, condensed};
 use super::*;
 use psys_loop::Mark;
 use psys_session_journal::tools::{Launched, Output, Running};
@@ -18,9 +19,9 @@ pub const OUTPUT: &str = "task_output";
 pub const STOP: &str = "task_stop";
 // No plug can have this name, since a plug's name is lower case.
 pub(super) const NOTE: &str = "Icarus-task";
-/// The end of an output that a handle shows.
+/// The errors and the end of an output that a handle shows.
 const SHOWN: usize = 8 * 1024;
-/// The end of an output that the journal keeps for a finished command.
+/// The same that the journal keeps for a finished command.
 const SAVED: usize = 16 * 1024;
 const MAX_WAIT: u64 = 300;
 /// Silence worth telling about a command that still runs.
@@ -194,15 +195,6 @@ pub(super) fn finished(report: &str) -> bool {
     title.contains("` finished after ")
 }
 
-/// The last `limit` bytes that are whole characters.
-fn tail(text: &str, limit: usize) -> &str {
-    let mut start = text.len().saturating_sub(limit);
-    while !text.is_char_boundary(start) {
-        start += 1;
-    }
-    &text[start..]
-}
-
 /// The journal's own line for the end of a background command.
 pub(super) fn end_mark(index: usize, how: Outcome, asked: bool, text: &str) -> String {
     let how = if how == Outcome::Cut && !asked {
@@ -255,18 +247,22 @@ impl Task {
         state
     }
 
-    fn report(&self) -> String {
+    fn report(&self, outline: Option<&dyn Outline>) -> String {
         let end = self.end.borrow().clone();
         let text = match &end {
-            Some(end) => tail(&end.text, SHOWN).to_owned(),
-            None => self.output.text(SHOWN),
+            Some(end) => condense(&end.text, SHOWN, outline),
+            None => condense(&self.output.text(usize::MAX), SHOWN, outline),
         };
         if end.is_some() {
             self.told.store(true, Ordering::Release);
         }
         let whole = end.map_or(0, |end| end.text.len() as u64);
         let earlier = if self.output.total().max(whole) > text.len() as u64 {
-            " Only the end of the output is shown."
+            if condensed(&text) {
+                " Only errors and the end of the output are shown."
+            } else {
+                " Only the end of the output is shown."
+            }
         } else {
             ""
         };
@@ -551,7 +547,7 @@ impl Driver {
                 self.tasks.unproven.push(task.receipt.clone());
             }
         }
-        let text = tail(&text, SAVED).to_owned();
+        let text = condense(&text, SAVED, self.app.parts.outline.as_deref());
         let asked = task.asked.load(Ordering::Acquire);
         let mark = end_mark(index, how, asked, &text);
         self.session.note(&mark).await?;
@@ -724,6 +720,7 @@ impl Driver {
                 }
                 task.stop.cancel();
             }
+            let outline = self.app.parts.outline.clone();
             let workers = self
                 .workers
                 .as_mut()
@@ -734,7 +731,7 @@ impl Driver {
                 } else if !wait.is_zero() {
                     let _ = tokio::time::timeout(wait, task.ended()).await;
                 }
-                ActResult::Completed(task.report())
+                ActResult::Completed(task.report(outline.as_deref()))
             });
             return Ok(());
         }

@@ -112,6 +112,7 @@ fn conversation() -> Vec<Item> {
             view: 0..0,
             from: Vec::new(),
             gaps: Vec::new(),
+            repeats: Vec::new(),
             files: Vec::new(),
         },
         Entry::Retrying {

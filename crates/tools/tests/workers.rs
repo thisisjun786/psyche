@@ -1371,6 +1371,62 @@ fn a_read_goes_further_only_for_a_scorer_and_a_stated_subject() {
     assert_eq!(read(about, true), text);
 }
 
+#[test]
+fn a_find_about_something_lists_files_by_their_words_and_shows_openings_only_to_a_scorer() {
+    let session = Session::new();
+    let write = |path: &str, text: &str| {
+        let path = session.0.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "src/net.rs",
+        "// Copyright someone\n//! Tries uploads again.\n",
+    );
+    write("src/upload.rs", "//! Keeps the secret-word.\n");
+    write("src/door.rs", "fn open() {}\n");
+    write(".hidden/upload.txt", "upload");
+    write("target/upload.txt", "upload");
+    let find = |args: serde_json::Value, long: bool| {
+        let setting = [(excerpt::LONG, "1")];
+        let (text, failed) = look_up_with(&session, "find", args, &setting[..usize::from(long)]);
+        assert!(!failed, "{text}");
+        text
+    };
+    let about = json!({"about":"the upload of files"});
+    let paths = find(about.clone(), false);
+    let place = |text: &str, path: &str| text.find(path).unwrap_or_else(|| panic!("{text}"));
+    assert!(place(&paths, "src/upload.rs") < place(&paths, "src/net.rs"));
+    assert!(place(&paths, "src/net.rs") < place(&paths, "src/door.rs"));
+    assert!(
+        !paths.contains("upload.txt") && !paths.contains("secret-word"),
+        "{paths}"
+    );
+    let long = find(about, true);
+    assert!(
+        long.contains("src/upload.rs\tKeeps the secret-word."),
+        "{long}"
+    );
+    assert!(
+        long.contains("src/net.rs\t! Tries") || long.contains("src/net.rs\tTries"),
+        "{long}"
+    );
+
+    // A name narrows it, and without a description nothing is read.
+    let both = find(json!({"pattern":"net","about":"upload"}), true);
+    assert!(
+        both.contains("src/net.rs") && !both.contains("upload.rs"),
+        "{both}"
+    );
+    let name = json!({"pattern":"upload"});
+    let usual = find(name.clone(), false);
+    assert_eq!(find(name, true), usual);
+    assert!(
+        !usual.contains("secret-word") && !usual.starts_with('['),
+        "{usual}"
+    );
+}
+
 /// Run a shell command that may be silent for at most this long.
 fn quiet(session: &Session, command: &str, limit: u64) -> (String, bool) {
     let mut worker = session.gate("shell", json!({"command": command, "timeout": 4}));

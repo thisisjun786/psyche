@@ -95,6 +95,7 @@ fn batch(items: &mut Vec<Item>, calls: &[(&str, &str, How, String)]) -> Vec<u64>
             how: *how,
             from: vec![],
             gaps: Vec::new(),
+            repeats: Vec::new(),
             files: Vec::new(),
         };
         push(items, result)
@@ -257,6 +258,7 @@ fn each_handoff_states_what_is_open_now_and_repeats_no_notice() {
                 how: How::Done,
                 from: vec![],
                 gaps: Vec::new(),
+                repeats: Vec::new(),
                 files: Vec::new(),
             },
         );
@@ -333,6 +335,7 @@ fn a_result_that_came_after_the_accepted_request_is_not_called_open() {
         how: How::Done,
         from: vec![],
         gaps: Vec::new(),
+        repeats: Vec::new(),
         files: Vec::new(),
     };
     push(&mut items, late);
@@ -454,6 +457,7 @@ fn a_prepared_summary_says_only_what_is_still_open_when_it_is_used() {
         how: How::Done,
         from: vec![],
         gaps: Vec::new(),
+        repeats: Vec::new(),
         files: Vec::new(),
     };
     let settled = push(&mut items, late);

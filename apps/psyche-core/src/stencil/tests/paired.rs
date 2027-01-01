@@ -324,7 +324,12 @@ fn behind(pass: &Pass, local: Option<Arc<dyn Judge>>, book: &Arc<Book>) -> Arc<d
     let sends = book.clone();
     let receipts = Arc::new(move |receipt| sends.sends.lock().unwrap().push(receipt));
     let judge = pass
-        .judge(Arc::new(Free), Arc::new(Free), receipts)
+        .judge(
+            Arc::new(Free),
+            Arc::new(Free),
+            receipts,
+            &psys_model::stencil::Notice::new(|_| {}),
+        )
         .unwrap();
     let models = RecallModels {
         judge: local,

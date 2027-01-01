@@ -36,6 +36,7 @@ pub(super) fn blank(event: &mut Entry, mark: &str) -> bool {
             view,
             from,
             gaps,
+            repeats,
             files,
             ..
         }
@@ -44,6 +45,7 @@ pub(super) fn blank(event: &mut Entry, mark: &str) -> bool {
             view,
             from,
             gaps,
+            repeats,
             files,
             ..
         } => {
@@ -51,6 +53,7 @@ pub(super) fn blank(event: &mut Entry, mark: &str) -> bool {
             *view = 0..text.len();
             from.clear();
             gaps.clear();
+            repeats.clear();
             files.clear();
         }
         Entry::Answer { answer, .. } => {

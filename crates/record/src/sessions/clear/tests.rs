@@ -126,6 +126,7 @@ async fn quote(db: &Sessions, name: &str, ask: u64) {
             how: How::Done,
             from: vec![crate::past::source_of(&key("main"), &[], ask, 0, 1)],
             gaps: Vec::new(),
+            repeats: Vec::new(),
             files: Vec::new(),
         },
     ];

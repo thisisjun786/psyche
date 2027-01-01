@@ -6313,11 +6313,11 @@
         },
         {
           "name": "② Spotlight",
-          "line": "`whiskers-1.0.0`으로 긴 도구 출력을 핵심 줄로 접고, 압축 때 원문 그대로 발췌하며, 기억 후보를 2차로 재정렬한다. 로컬 재정렬기는 유지한다."
+          "line": "`whiskers-1.0.0`으로 긴 도구 출력을 핵심 줄로 접고 압축 때 원문 그대로 발췌한다. 기억 후보의 2차 재정렬은 Spotlight가 아니라 판정 모델 Jev가 한다. 로컬 재정렬기는 유지한다."
         },
         {
-          "name": "② 파일 발췌(`read`의 `about`)",
-          "line": "`about`을 준 `read`만 256 KiB까지 읽어 핵심 줄을 보인다. 안 주면 원문 그대로다. 점수가 없으면 평소 쪽을 보이며, 편집할 파일에는 쓰지 않는다."
+          "name": "② 목적(`about`)과 본문 전송",
+          "line": "파일 본문은 `about`을 준 `read`·`find`·`shell`만 채점에 보낸다. `web_fetch`는 원문을 먼저 기록한 뒤 줄인다. 점수가 없으면 평소 모습을 보인다."
         },
         {
           "name": "③ 웹 검색",
@@ -7523,7 +7523,8 @@
         "레포마다 CI 스크립트를 복붙해 버전이 갈라지거나, main에서 스킵 누락이 나도 분류 규칙이 개선되지 않는 구성"
       ],
       "evidence": [
-        "delivery-gate-runs"
+        "delivery-gate-runs",
+        "ci-partitions"
       ],
       "decision_lines": [
         {
@@ -7574,6 +7575,7 @@
         "apps/psyche-core/tests/forget.rs",
         "apps/psyche-core/tests/gateway_keys.rs",
         "apps/psyche-core/tests/support/postgres.rs",
+        "apps/psyche-core/tests/update.sh",
         "docs/development/ci.md",
         "AGENTS.md",
         ".design-map/POLICY.md",

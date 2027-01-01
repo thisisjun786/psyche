@@ -387,6 +387,7 @@ async fn result_of(
         view: 0..usize::MAX,
         from,
         gaps: vec![],
+        repeats: vec![],
         files,
     };
     let item = session.record(result).await.unwrap();

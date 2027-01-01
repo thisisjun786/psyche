@@ -50,6 +50,17 @@
       ]
     },
     {
+      "id": "parallel-ci-partitions",
+      "kind": "changed",
+      "date": "2027-01-02",
+      "title": "본선과 변경 요청에서 같은 묶음으로 시험을 나눈다",
+      "was": "본선은 Rust 작업 공간 전체를 한 곳에서 시험했고, 저장소 시험은 서버 한 대에서 순차 실행했다.",
+      "now": "Rust 시험은 네 묶음, 저장소 시험은 독립 서버 세 대에 나눈다. 기존 필수 검사는 모든 묶음의 성공을 요구하고 자동 복구는 같은 묶음의 같은 실패를 재확인한다.",
+      "item_ids": [
+        "pillar/ci-cd-delivery-gate"
+      ]
+    },
+    {
       "id": "batch-design-map-summary",
       "kind": "changed",
       "date": "2027-01-02",

@@ -2,6 +2,7 @@
 # out: the commercial licence can only cover code that permits it (docs/licenses.md).
 [licenses]
 allow = [
+    "0BSD",
     "Apache-2.0",
     "BSD-3-Clause",
     "CDLA-Permissive-2.0",
@@ -20,6 +21,9 @@ exceptions = [
     { crate = "psys-behavior", allow = ["AGPL-3.0-only"] },
     { crate = "psys-capture", allow = ["AGPL-3.0-only"] },
     { crate = "psys-capture-pg", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-channel", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-channel-mail", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-channel-telegram", allow = ["AGPL-3.0-only"] },
     { crate = "psys-cognition", allow = ["AGPL-3.0-only"] },
     { crate = "psys-contract", allow = ["AGPL-3.0-only"] },
     { crate = "psys-embed", allow = ["AGPL-3.0-only"] },
@@ -78,11 +82,15 @@ skip = [
     "cpufeatures",
     "crypto-common",
     "digest",
+    # 2027-01-01: lettre, which sends mail, needs 0.3, jsonschema 0.66 needs 0.2.
+    "email_address",
     # rusqlite 0.44 requires 0.3. The PostgreSQL clients still require 0.2.
     "fallible-iterator@0.3.0",
     # 2026-12-27: tokenizers 0.23 needs 0.17, jsonschema 0.66 needs 0.21.
     "fancy-regex",
     "getrandom",
+    # 2027-01-01: lettre, which sends mail, needs 8, spm_precompiled in psys-embed needs 7.
+    "nom",
     "r-efi",
     "rand",
     "rand_core",

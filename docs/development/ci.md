@@ -136,7 +136,9 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 | `psys-capture-pg` | The contracts, `psys-capture` and `psys-storage` |
 | `psys-model-relay` | The contracts and `psys-model` |
 | `psys-kit` | The contracts, `psys-contract`, `psys-permission`, `psys-session-journal`, `psys-runtime` and `psys-tools`. Its tests also use `psys-world` |
-| `psys-backend` | The contracts and `psys-permission` |
+| `psys-channel` | `psys-outlets` |
+| `psys-channel-telegram`, `psys-channel-mail` | `psys-outlets` and `psys-channel`. Their tests also use `psys-backend` and `psys-types` |
+| `psys-backend` | The contracts, `psys-permission` and `psys-channel` |
 | `psys-second-core` | The contracts, `psys-session-journal`, `psys-runtime`, `psys-harness`, `psys-kit`, `psys-backend` and `psys-fleet`. Its tests also use `psys-contract`, `psys-storage` and `psys-git-sync` |
 | `psys`, `psys-mind-cli` | The packages they assemble |
 | `psyche-system` | The contracts, `psys-permission`, `psys-session-journal`, `psys-session-journal-pg`, `psys-harness`, `psys-kit`, `psys-backend`, `psys-fleet`, `psys-fleet-pg`, `psys-git-sync`, `psys-ledger-pg` and every module that has code, which it only re-exports. Its tests also use `psys-mock-gateway` |

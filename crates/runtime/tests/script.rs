@@ -9,8 +9,8 @@ use psys_outlets::{
     BoxFuture,
     model::{Answering, Model},
     script::{
-        MAX_BATCH, MAX_CHANGES, RunningScript, ScriptCall, ScriptReply, ScriptStep, Scripts,
-        StoreChanges, Stored,
+        MAX_BATCH, RunningScript, ScriptCall, ScriptReply, ScriptStep, Scripts, StoreChanges,
+        Stored,
     },
     store::StoreError,
 };
@@ -466,19 +466,17 @@ async fn a_failed_program_names_the_changes_it_made() {
 
 #[tokio::test]
 async fn calls_over_a_limit_never_run() {
-    let batches = [&["stow"; MAX_BATCH][..], &["stow"], &["look"]];
-    let (scene, end) = Scene::run(Program::new(&batches, summary)).await;
-    assert_eq!(end.how, ChildHow::Done);
-    let launched = scene.launched();
-    let stowed = launched.iter().filter(|tool| *tool == "stow").count();
-    assert_eq!((stowed, launched.len()), (MAX_CHANGES, MAX_CHANGES + 1));
-    let over = &scene.program.seen()[MAX_BATCH];
-    assert!(over.text.contains("limit"));
-    assert_eq!(over.fault.as_ref().unwrap().code, "limit_reached");
-
-    // 9 batches of 16 reads are 144 calls, and 128 of them run.
-    let (scene, _) = Scene::run(Program::new(&[&["look"; MAX_BATCH][..]; 9], summary)).await;
-    assert_eq!(scene.launched().len(), 128);
+    // 9 batches of 16 are 144 calls, and 128 of them run. A tool that changes
+    // something has no smaller limit of its own.
+    for tool in ["look", "stow"] {
+        let batch = [tool; MAX_BATCH];
+        let (scene, end) = Scene::run(Program::new(&[&batch[..]; 9], summary)).await;
+        assert_eq!(end.how, ChildHow::Done);
+        assert_eq!(scene.launched().len(), 128);
+        let seen = scene.program.seen();
+        assert!(seen[128].text.contains("limit"));
+        assert_eq!(seen[128].fault.as_ref().unwrap().code, "limit_reached");
+    }
 }
 
 #[tokio::test]

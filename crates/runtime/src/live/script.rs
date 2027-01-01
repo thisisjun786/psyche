@@ -8,8 +8,7 @@ use super::*;
 use crate::children::script::CODE_TOOL;
 use psys_loop::Event as Input;
 use psys_outlets::script::{
-    Fault, MAX_BATCH, MAX_CALLS, MAX_CHANGES, RunningScript, ScriptCall, ScriptReply, ScriptStep,
-    StoreChanges,
+    Fault, MAX_BATCH, MAX_CALLS, RunningScript, ScriptCall, ScriptReply, ScriptStep, StoreChanges,
 };
 use psys_outlets::signature;
 use psys_types::{Answer, Block, Call, ChildGrant, Entry, How as Outcome, Item, Stop, structured};
@@ -260,40 +259,19 @@ impl Settled<'_> {
 
 /// What the program may still ask for. A call beyond it never reaches the
 /// journal, and the program can go on with what it has.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Budget {
     calls: usize,
-    changes: BTreeMap<String, usize>,
     refused: usize,
 }
 
 impl Budget {
-    /// An external tool counts under its own name, however it is called.
-    fn change(&mut self, tool: &str, args: &str) -> (usize, String) {
-        let name = risk::target(tool, args).0;
-        let made = self.changes.entry(name.clone()).or_default();
-        *made += 1;
-        (*made, name)
-    }
-
-    fn take(&mut self, calls: &[ScriptCall], parts: &Parts) -> Result<(), String> {
-        let mut next = self.clone();
-        next.calls += calls.len();
-        if next.calls > MAX_CALLS {
+    fn take(&mut self, calls: &[ScriptCall]) -> Result<(), String> {
+        let calls = self.calls + calls.len();
+        if calls > MAX_CALLS {
             return Err(format!("The limit of {MAX_CALLS} calls is reached."));
         }
-        for call in calls {
-            if parts.kind(&call.tool, &call.args.0) != Kind::Read {
-                let (made, name) = next.change(&call.tool, &call.args.0);
-                if made > MAX_CHANGES {
-                    return Err(format!(
-                        "The limit of {MAX_CHANGES} calls to {} is reached.",
-                        crate::compact::clip(&name, 100)
-                    ));
-                }
-            }
-        }
-        *self = next;
+        self.calls = calls;
         Ok(())
     }
 }
@@ -303,7 +281,6 @@ async fn advance(
     running: &mut dyn RunningScript,
     mut replies: Vec<ScriptReply>,
     mut budget: Budget,
-    parts: &Parts,
 ) -> ScriptStep {
     loop {
         let step = running.next(std::mem::take(&mut replies)).await;
@@ -316,7 +293,7 @@ async fn advance(
                 output: String::new(),
             };
         }
-        let Err(limit) = budget.take(calls, parts) else {
+        let Err(limit) = budget.take(calls) else {
             return step;
         };
         budget.refused += 1;
@@ -456,13 +433,10 @@ impl Driver {
             .flatten()
             .map(|call| call.reply(&told))
             .collect();
-        let mut budget = Budget::default();
-        for call in batches.iter().flatten() {
-            budget.calls += 1;
-            if call.kind != Kind::Read {
-                budget.change(call.tool, call.args);
-            }
-        }
+        let budget = Budget {
+            calls: batches.iter().flatten().count(),
+            ..Budget::default()
+        };
         let program = match (&self.program, &parts.scripts) {
             (Some(program), _) => Ok(program.clone()),
             (None, _) if !batches.is_empty() => Err(RESTARTED.to_owned()),
@@ -486,7 +460,7 @@ impl Driver {
                 match program {
                     Ok(program) => {
                         let mut program = program.running.lock().await;
-                        advance(&mut **program, replies, budget, &parts).await
+                        advance(&mut **program, replies, budget).await
                     }
                     Err(reason) => failed(reason),
                 }

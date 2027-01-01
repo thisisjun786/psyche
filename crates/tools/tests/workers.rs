@@ -1144,21 +1144,16 @@ fn a_search_reads_the_hosts_own_service() {
 }
 
 #[test]
-fn an_offline_lookup_fails_clearly_and_reaches_no_private_address() {
+fn a_lookup_reads_a_local_server_and_fails_clearly_without_one() {
     let session = Session::new();
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    listener.set_nonblocking(true).unwrap();
-    let target = json!({"url": format!("https://127.0.0.1:{port}/")});
-    let (text, failed) = look_up(&session, "web_fetch", target, "");
-    assert!(
-        failed && text.contains("not on the public internet"),
-        "{text}"
-    );
-    assert!(listener.accept().is_err());
-    drop(listener);
+    let (url, served) = service(r#"{"status":"up"}"#);
+    let (text, failed) = look_up(&session, "web_fetch", json!({"url": url}), "");
+    assert!(!failed && text.contains(r#"{"status":"up"}"#), "{text}");
+    served.join().unwrap();
 
-    let url = format!("http://127.0.0.1:{port}/?key=host-key");
+    // The server is gone now.
+    let (text, failed) = look_up(&session, "web_fetch", json!({"url": url}), "");
+    assert!(failed && text.contains("cannot be reached"), "{text}");
     let (text, failed) = look_up(&session, "web_search", json!({"query":"rust"}), &url);
     assert!(failed, "{text}");
     assert!(text.contains("cannot be reached") && text.contains("continue without the web"));

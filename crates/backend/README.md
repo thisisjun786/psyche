@@ -18,8 +18,8 @@ programs that take turns. [`PgStore`](../seat-pg/src/backend.rs) in
 open. For another database a product implements the methods of the trait.
 
 A restored backup is older than what happened after it. Give [`Restored`](src/restored.rs)
-to the store, and the first opening makes sure that nothing is sent, woken or
-permitted for a second time. The records come back, and only the ledger of
+to the store, and the first opening makes sure that nothing is sent or woken
+for a second time. Approvals stay as they were. The records come back, and only the ledger of
 [attempts](../outlets/src/delivery.rs) is never wound back. A store that has one
 (`PgStore::open_with_ledger`, `SharedStore::with_attempts`) asks it before every send.
 

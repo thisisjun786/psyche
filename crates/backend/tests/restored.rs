@@ -2,6 +2,7 @@
 //! Rows that came back from a backup do nothing for a second time.
 use psys_backend::{
     Error, Restored,
+    approval::{Approvers, Ending, Question, Relay, Vote},
     channel::{Channels, Outbound, Place, Sends},
     clock::{Clock, Misfire, Plan, When},
     delivery::{Deliveries, Found, Receipt, Sent, State},
@@ -13,7 +14,7 @@ use psys_outlets::{
     delivery::{Attempts, Stage, Standing},
     rows::{RowError, Settle},
 };
-use psys_types::At;
+use psys_types::{Act, At, Call, Kind, Owner, RunId, SessionKey};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -26,7 +27,7 @@ const BACKUP: At = At(1_000);
 const RESTORE: At = At(10_500);
 
 #[tokio::test]
-async fn a_restored_store_sends_wakes_and_permits_nothing_twice() {
+async fn a_restored_store_sends_and_wakes_nothing_twice() {
     let dir = tempfile::tempdir().unwrap();
     let store = FileStore::open(dir.path()).unwrap();
     let ledger = Deliveries::new(&store);
@@ -73,6 +74,50 @@ async fn a_restored_store_sends_wakes_and_permits_nothing_twice() {
     }
     assert!(clock.poll(RESTORE).await.unwrap().fires.is_empty());
     assert_eq!(clock.next_wake().await.unwrap(), Some(At(11_000)));
+}
+
+struct Everyone;
+
+impl Approvers for Everyone {
+    fn may(&self, _: &Vote, _: &Question) -> bool {
+        true
+    }
+}
+
+#[tokio::test]
+async fn an_approval_from_before_the_restore_still_stands() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(FileStore::open(dir.path()).unwrap());
+    let relay = Relay::new(store.clone(), Box::new(Everyone));
+    let who = SessionKey {
+        owner: Owner::new("harbour", "mara", "clerk").unwrap(),
+        name: "main".into(),
+    };
+    let ask = async |id: u64| {
+        let act = Act {
+            id,
+            rev: 1,
+            kind: Kind::Outward,
+        };
+        let call = Call {
+            act,
+            tool: "pay".into(),
+            args: "{}".into(),
+        };
+        let late = At(u64::MAX);
+        let question = Question::new(&who, RunId(1), &call, "Pay", false, late);
+        relay.ask(&question, BACKUP).await.unwrap()
+    };
+    let (given, open) = (ask(1).await, ask(2).await);
+    let vote = Vote::new(&given, true, "terminal", "mara");
+    relay.decide(&vote, BACKUP).await.unwrap();
+
+    Restored.settle(store.as_ref(), RESTORE).await.unwrap();
+
+    let ending = async |id: &str| relay.card(id).await.unwrap().unwrap().ending;
+    assert_eq!(ending(&given.id).await, Some(Ending::Allowed));
+    assert!(relay.answer(&given.id).await.unwrap().is_some());
+    assert_eq!(ending(&open.id).await, None);
 }
 
 #[tokio::test]
@@ -367,7 +412,9 @@ async fn the_ledger_outside_knows_what_a_backup_does_not() {
     // It certainly did not arrive, so it may go out now.
     assert!(matches!(state("refused").await, State::Failed { .. }));
     channels.deliver(&store, "refused", RESTORE).await.unwrap();
-    assert!(matches!(state("waiting").await, State::Uncertain { .. }));
+    // No attempt at this one ever began, so nobody has to look for it.
+    assert_eq!(state("waiting").await, State::Planned);
+    channels.deliver(&store, "waiting", RESTORE).await.unwrap();
     // The product's restored journal asks for these again.
     for id in ["after", "stopped"] {
         ledger.enqueue(id, &message, RESTORE).await.unwrap();
@@ -377,7 +424,7 @@ async fn the_ledger_outside_knows_what_a_backup_does_not() {
     assert!(matches!(state("stopped").await, State::Uncertain { .. }));
     assert_eq!(
         *post.arrived.lock().unwrap(),
-        ["before", "after", "refused"]
+        ["before", "after", "refused", "waiting"]
     );
 }
 

@@ -37,6 +37,7 @@ signal-hook = "0.3"
 unicode-segmentation = "1"
 unicode-width = "0.2"
 base16ct = { version = "1", features = ["alloc"] }
+encoding_rs = "0.8"
 jiff = { version = "1", default-features = false, features = ["std"] }
 psys-types.workspace = true
 psys-outlets = { workspace = true, features = ["requests"] }

@@ -85,8 +85,7 @@ that the transaction names. A database with a newer view refuses to open.
 `LedgerReceipts` sends through the withdrawal ledger, which is outside every
 backup. A restored backup therefore never repeats a promise. It answers
 `Sent::Before` only for one that is known to have arrived, and `Sent::Unconfirmed`
-for one that only began. After a restore nothing goes out until the person has
-confirmed it.
+for one that only began. A restore holds nothing else back.
 
 ## Schedules, deliveries and approvals
 
@@ -129,11 +128,11 @@ A backup holds these records and their sources. It is older than what happened a
 it, so the first `open` of each store on a restored database hands the rows to the
 `Settle` that the core passed in. `psys_backend::Restored` settles this:
 
-- What was still to be sent becomes `Uncertain`. `Channels::deliver` then looks for
-  it first, and if the provider cannot tell, a person decides.
+- What was still to be sent becomes `Uncertain`, unless the recovery ledger below can
+  tell. `Channels::deliver` then looks for it first, and if the provider cannot tell, a
+  person decides.
 - Schedules go on with their next slot. A single time that passed follows its misfire rule.
-- Open questions come back open. Given permissions are dropped, because their act may
-  have run. The core asks again.
+- Approvals come back as they were, open or given. Nobody is asked again.
 
 Open the store before the first `TxStore` on a restored database.
 
@@ -146,8 +145,8 @@ let store = PgStore::open_with_ledger(app, "harbor", &psys_backend::Restored, le
 ```
 
 Each attempt is then in that ledger too, before it goes out. After a restore, a
-message that went out since the backup is `Delivered`, one that certainly failed can
-go out, and only the rest is `Uncertain`. This also holds for a delivery that the
+message that went out since the backup is `Delivered`, one that failed for certain
+or never began can go out, and only an attempt without a known end is `Uncertain`. This also holds for a delivery that the
 backup does not know and the product's restored journal asks for again, or that a
 person approves again on a card that came back. An ID that arrived stays taken for good.
 

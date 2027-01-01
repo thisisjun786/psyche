@@ -275,7 +275,7 @@ impl Driver {
         let grant = &last.start.grant;
         if parts.external_tool.is_some()
             || !grant.tools.is_empty() && parts.child_hands.is_none()
-            || self.run.turns >= opening.grant.limits.turns
+            || self.run.turns >= opening.grant.limits.effective().turns
         {
             return Err(UNAVAILABLE.into());
         }

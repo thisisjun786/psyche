@@ -19,4 +19,4 @@ pub use psys_outlets::envelope::{
     Reach, Route, Slot, Step, Target, Verdict, Wider, digest,
 };
 pub use psys_types::Door;
-pub use slice::{MAX_SKILLS, Page, Slice, TooManySkills};
+pub use slice::{Page, Slice};

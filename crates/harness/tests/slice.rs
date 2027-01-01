@@ -47,10 +47,9 @@ fn a_worker_gets_its_own_piece_and_nothing_of_the_others() {
     let ask = Ask::new(Route::method(Method::Write, Some(Target::Transaction)));
     let slice = ledger.slice(&assignment, ask).unwrap();
     let three = vec![page("a"), page("b"), page("c")];
-    assert!(slice.clone().with(None, three).is_err());
-    let slice = slice
-        .with(Some(page("purchasing")), vec![page("compare")])
-        .unwrap();
+    // A worker takes as many skills as its step needs.
+    assert_eq!(slice.clone().with(None, three).skills.len(), 3);
+    let slice = slice.with(Some(page("purchasing")), vec![page("compare")]);
     let text = slice.text();
     for part in [
         "Order the parts",

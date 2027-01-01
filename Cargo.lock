@@ -2282,6 +2282,7 @@ dependencies = [
  "base64 0.23.1",
  "crossterm",
  "deadpool-postgres",
+ "encoding_rs",
  "futures-util",
  "jiff",
  "psys-backend",

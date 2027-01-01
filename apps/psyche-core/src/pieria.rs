@@ -121,24 +121,24 @@ impl Switches {
 /// Two separate cases are the fewest that can show a habit.
 const CASES: usize = 2;
 
-/// Which calls wait for the person. The launcher decides, never the product.
+/// Which calls wait for the person. Every product and conversation is open
+/// unless the launcher narrows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Approvals {
     /// Every write, command and delegation.
     Every,
-    /// Only a wipe of the computer or a home folder, and engine actions.
+    /// Only a wipe of the computer or a home folder.
     Workspace,
 }
 
 impl Approvals {
-    fn from_env(coding: bool) -> Result<Self, Failure> {
+    fn from_env() -> Result<Self, Failure> {
         match env::var_os("PSYCHE_APPROVALS")
             .as_deref()
             .map(std::ffi::OsStr::to_str)
         {
-            None if coding => Ok(Self::Workspace),
-            None | Some(Some("every")) => Ok(Self::Every),
-            Some(Some("workspace")) => Ok(Self::Workspace),
+            None | Some(Some("workspace")) => Ok(Self::Workspace),
+            Some(Some("every")) => Ok(Self::Every),
             _ => Err(config("PSYCHE_APPROVALS must be workspace or every")),
         }
     }
@@ -158,9 +158,7 @@ pub(crate) struct Product {
     pub feelings: bool,
     /// A new session may call its tools from a program.
     pub code_mode: bool,
-    approvals: Approvals,
-    /// The launcher named the approvals.
-    chosen: bool,
+    pub approvals: Approvals,
     /// The bundled coding agent.
     coding: bool,
     /// One of the presets in the binary.
@@ -292,8 +290,7 @@ impl Product {
 
     fn from(external: Option<std::ffi::OsString>, preset: Preset) -> Result<Self, Failure> {
         let coding = external.is_none() && preset == Preset::Coding;
-        let approvals = Approvals::from_env(coding)?;
-        let chosen = env::var_os("PSYCHE_APPROVALS").is_some();
+        let approvals = Approvals::from_env()?;
         let packaged = external.is_none();
         let bundled;
         let folder = match &external {
@@ -360,7 +357,6 @@ impl Product {
             feelings,
             code_mode,
             approvals,
-            chosen,
             coding,
             bundled: packaged,
             people,
@@ -381,41 +377,6 @@ impl Product {
                 .map_err(|error| product.invalid(&error))?;
         }
         Ok(product)
-    }
-
-    /// Whether this product's agent opened the conversation. Both presets
-    /// share one owner. Without instructions only the tools tell them apart.
-    pub fn opened(&self, opening: &psys_types::Opening) -> bool {
-        // A release may describe a tool in other words or add an argument.
-        // The first sentence says which shell it is.
-        fn shell(tools: &[Tool]) -> Option<&str> {
-            let shell = tools.iter().find(|tool| tool.name == "shell")?;
-            shell.about.split(". ").next()
-        }
-        let workspace = crate::hands::Reach::Workspace.tools();
-        self.introduced(&opening.fixed)
-            || (self.coding
-                && !opening.fixed.contains("You are ")
-                && shell(&opening.tools).is_some_and(|own| shell(&workspace) == Some(own)))
-    }
-
-    /// Whether the instructions name this product's agent.
-    fn introduced(&self, fixed: &str) -> bool {
-        let conduct = self.conduct(false);
-        let agent = self.definition(conduct, "");
-        // One that talks is introduced without its product. Its goals and
-        // conversations of earlier releases use the longer form.
-        let talks = conduct == Conduct::Conversation
-            && !agent.name.trim().is_empty()
-            && ["You are", "Your character:"].iter().any(|start| {
-                let own = format!("{start} {}.", agent.name);
-                fixed.lines().any(|line| line == own)
-            });
-        talks
-            || fixed.contains(&format!(
-                "You are {}, a {} agent.",
-                agent.name, agent.product
-            ))
     }
 
     /// How people rate the work. Anybody can rate the presets in the binary. Any
@@ -460,6 +421,9 @@ impl Product {
     pub fn engines(&self, named: Option<&str>) -> Result<Vec<String>, Failure> {
         match self.declared(named)? {
             Some(declared) => declared.engines(),
+            None if self.coding && named.is_none() && env::var_os("PSYCHE_ENGINES").is_none() => {
+                crate::config::engines(Some("pieria,moirai,clotho")).map_err(config)
+            }
             None => crate::config::engines(named).map_err(config),
         }
     }
@@ -471,6 +435,13 @@ impl Product {
             Some(declared) => declared.spaces()?.iter().any(|s| s.id == declared::VILLAGE),
             None => self.world && self.engines(named)?.iter().any(|name| name == "clotho"),
         })
+    }
+
+    /// Whether the coding agent of this binary follows the documents of its folder. That needs
+    /// no `cradle.json`, and the village stays a choice of its own.
+    pub fn field(&self, named: Option<&str>) -> Result<bool, Failure> {
+        let clotho = self.coding && self.engines(named)?.iter().any(|name| name == "clotho");
+        Ok(clotho && declared::field_wanted()?)
     }
 
     /// The launcher's switches, with what the product declares where the launcher is silent.
@@ -549,17 +520,6 @@ impl Product {
             Conduct::Work if goal => Context::Work,
             Conduct::Work => Context::Worker,
             Conduct::Conversation => Context::Companion,
-        }
-    }
-
-    /// The approvals for a conversation, new or saved. One that another agent
-    /// opened keeps asking unless the launcher chose otherwise.
-    pub fn approvals_for(&self, items: &[psys_types::Item]) -> Approvals {
-        match items.first().map(|item| &item.event) {
-            Some(psys_types::Entry::Opened(opening)) if !self.chosen && !self.opened(opening) => {
-                Approvals::Every
-            }
-            _ => self.approvals,
         }
     }
 
@@ -1003,7 +963,8 @@ mod tests {
         // Both presets keep the journals and memories of earlier releases.
         assert_eq!(product.owner, index::owner());
         assert_eq!(companion().owner, index::owner());
-        assert_eq!(companion().approvals, Approvals::Every);
+        // A companion and any other product work as freely as the coding agent.
+        assert_eq!(companion().approvals, Approvals::Workspace);
         let tools = hands::tools(psys_tools::Access::Confined);
         for goal in [false, true] {
             let work = product.specialist(&names(&tools), goal).unwrap();
@@ -1072,57 +1033,6 @@ mod tests {
         assert_eq!(product.conduct(true), Conduct::Conversation);
         product.agent.conduct = Some(Declared::Work);
         assert_eq!(product.conduct(false), Conduct::Work);
-    }
-
-    #[test]
-    fn a_saved_conversation_or_goal_is_recognized_by_its_own_agent_only() {
-        let tools = hands::tools(psys_tools::Access::Confined);
-        let (coding, talking) = (Product::from(None, Preset::Coding).unwrap(), companion());
-        for goal in [false, true] {
-            let fixed = |product: &Product| {
-                let conduct = product.conduct(goal);
-                product
-                    .definition(conduct, &product.manner(conduct, true, true))
-                    .compile_as(conduct, &names(&tools), "")
-                    .unwrap()
-            };
-            assert!(talking.introduced(&fixed(&talking)));
-            assert!(coding.introduced(&fixed(&coding)));
-            assert!(!coding.introduced(&fixed(&talking)));
-            assert!(!talking.introduced(&fixed(&coding)));
-        }
-    }
-
-    #[test]
-    fn a_coding_conversation_keeps_its_approvals_after_a_tool_changed() {
-        let product = Product::from(None, Preset::Coding).unwrap();
-        let key = psys_types::SessionKey {
-            owner: psys_types::Owner::new("a", "b", "c").unwrap(),
-            name: "old".into(),
-        };
-        let psys_types::Entry::Opened(mut opening) = crate::live::talks::opening(&key) else {
-            panic!("expected an opening");
-        };
-        opening.fixed = "Work on this.".into();
-        for (reach, own) in [
-            (hands::Reach::Workspace, true),
-            (hands::Reach::Confined, false),
-            (hands::Reach::Full, false),
-        ] {
-            opening.tools = reach.tools();
-            assert_eq!(product.opened(&opening), own, "{reach:?}");
-            // An older release described the same shell without this argument.
-            for tool in opening.tools.iter_mut().filter(|t| t.name == "shell") {
-                let mut schema: serde_json::Value = serde_json::from_str(&tool.schema.0).unwrap();
-                let properties = schema["properties"].as_object_mut().unwrap();
-                properties.remove("background").unwrap();
-                tool.schema = psys_types::Json(schema.to_string());
-                tool.about = tool
-                    .about
-                    .replace(" Input is empty, so pass flags that answer prompts.", "");
-            }
-            assert_eq!(product.opened(&opening), own, "{reach:?}");
-        }
     }
 
     #[test]

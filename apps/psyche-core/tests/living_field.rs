@@ -43,7 +43,8 @@ fn grasp(body: &Value) -> Value {
     let old = before.iter().find(|one| one["quote"] != json!(day));
     let facts = day.map(|day| json!({"quote":day,"replaces":old.map(|one| &one["number"])}));
     json!({"topic":"The ferry","gist":"When the ferry leaves.",
-        "facts":facts.into_iter().collect::<Vec<_>>(),"research":null})
+        "facts":facts.into_iter().collect::<Vec<_>>(),"research":null,
+        "news":!text.contains("Draft")})
 }
 
 /// Tells the news at once and finds nothing else worth a yes.
@@ -143,7 +144,11 @@ struct Open {
 
 impl Open {
     fn new(home: &Path, gateway: &MockGateway, session: &str) -> Self {
-        let mut child = psyche(home, gateway)
+        Self::start(psyche(home, gateway), session)
+    }
+
+    fn start(mut command: Command, session: &str) -> Self {
+        let mut child = command
             .args(["rpc", "--model", "fixture", "--session", session])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -186,6 +191,19 @@ impl Open {
         let line = json!({"type":"prompt","id":self.asked,"text":text});
         writeln!(self.stdin.as_mut().unwrap(), "{line}").unwrap();
         self.until("an answer", |event| event["type"] == "done");
+    }
+
+    /// The state of the engines, as `/debug` shows it.
+    fn debug(&mut self) -> Value {
+        self.asked += 1;
+        let line = json!({"type":"debug","id":self.asked});
+        writeln!(self.stdin.as_mut().unwrap(), "{line}").unwrap();
+        loop {
+            let event = self.lines.recv_timeout(PATIENCE).unwrap();
+            if event["type"] == "debug" {
+                return event;
+            }
+        }
     }
 
     /// Waits for the next thing the agent says by itself, which may come with an answer.
@@ -259,6 +277,20 @@ fn a_changed_document_reaches_the_memory_and_the_person_until_it_is_forgotten() 
     );
     assert_eq!(of(&seen, "space_grasp").len(), 1);
 
+    // Another layout, what a build wrote and a version that says nothing new bring none.
+    let plan = format!("Ferry\n=====\n\n*  {MONDAY}  \n");
+    write(home, &plan, 19);
+    fs::create_dir_all(home.join("work/dist")).unwrap();
+    fs::write(home.join("work/dist/report.html"), "1 chunk").unwrap();
+    let mut open = Open::new(home, &gateway, "quiet");
+    open.say("Anything else?");
+    write(home, &format!("# Ferry\n{MONDAY}\nDraft\n"), 18);
+    open.say("And now?");
+    wait("the draft", || has("space_grasp", 2));
+    assert!(open.close().is_empty(), "nothing to tell");
+    assert_eq!(of(&seen, "news").len(), 1);
+    assert_eq!(of(&seen, "space_grasp").len(), 2);
+
     // The words of the document come back in another session, with the document as their source.
     let heard = asks(home, &gateway, &seen, "second");
     assert!(heard.contains(MONDAY) && heard.contains(PLAN), "{heard}");
@@ -271,7 +303,7 @@ fn a_changed_document_reaches_the_memory_and_the_person_until_it_is_forgotten() 
     write(home, &format!("# Ferry\n{TUESDAY}\n"), 10);
     let mut open = Open::new(home, &gateway, "third");
     open.say("Good evening.");
-    wait("the second look", || has("space_grasp", 2));
+    wait("the second look", || has("space_grasp", 3));
     open.hear();
     open.close();
     let heard = asks(home, &gateway, &seen, "fourth");
@@ -291,8 +323,57 @@ fn a_changed_document_reaches_the_memory_and_the_person_until_it_is_forgotten() 
         !heard.contains(MONDAY) && !heard.contains(TUESDAY),
         "{heard}"
     );
-    assert_eq!(of(&seen, "space_grasp").len(), 2);
+    assert_eq!(of(&seen, "space_grasp").len(), 3);
     let unknown = ["space", "forget", "watch", "nothing.md"];
     let unknown = psyche(home, &gateway).args(unknown).output().unwrap();
     assert!(!unknown.status.success());
+}
+
+/// The coding agent follows its folder with nothing set up: no product, no `cradle.json` and no
+/// named engines. Daily life in a village stays off.
+#[test]
+fn the_coding_agent_follows_its_folder_without_any_setting() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    fs::create_dir_all(home.join("work/notes")).unwrap();
+    // It lay there before, just saved, and is no news.
+    write(home, "# Ferry\nNo ferry yet.\n", 0);
+    let (gateway, seen) = gateway();
+    let start = |switch: Option<&str>, session: &str| {
+        let mut command = psyche(home, &gateway);
+        command
+            .env_remove("PSYCHE_PRODUCT")
+            .env_remove("PSYCHE_AGENT");
+        if let Some(switch) = switch {
+            command.env("PSYCHE_SPACES", switch);
+        }
+        Open::start(command, session)
+    };
+
+    let mut open = start(None, "first");
+    open.say("Good morning.");
+    let state = open.debug();
+    assert_eq!(state["cradle"]["state"], "active", "{state}");
+    assert!(of(&seen, "space_grasp").is_empty());
+    write(home, &format!("# Ferry\n{MONDAY}\n"), 20);
+    open.say("I am making coffee.");
+    wait("the changed document", || {
+        let read = of(&seen, "space_grasp");
+        read.iter().any(|one| one.contains(MONDAY))
+    });
+    assert!(open.close().is_empty(), "nobody asked for news");
+    let kinds: Vec<_> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|one| one.0.clone())
+        .collect();
+    let village = |kind: &String| kind.contains("scene") || kind.contains("day");
+    assert!(!kinds.iter().any(village), "{kinds:?}");
+
+    let mut open = start(Some("field=off"), "second");
+    open.say("Good evening.");
+    let state = open.debug();
+    assert_eq!(state.get("cradle"), None, "{state}");
+    open.close();
 }

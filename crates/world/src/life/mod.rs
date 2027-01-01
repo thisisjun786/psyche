@@ -31,7 +31,6 @@ mod tests;
 mod worker;
 
 pub use guest::{Guest, Said};
-pub(crate) use known::confided;
 pub use worker::{Living, News, VILLAGE};
 
 use ledger::{Body, Life, Seq, Setting, VERSION};

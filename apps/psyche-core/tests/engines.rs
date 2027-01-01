@@ -158,7 +158,10 @@ fn invalid_active_world_stops_before_any_model_send() {
     let mut later = day.clone();
     later["slots"] = json!([3]);
     later["close"] = json!(4);
-    for plan in [json!([missing]), json!([day, later])] {
+    for (plan, why) in [
+        (json!([missing]), "missing field `name`"),
+        (json!([day, later]), "duplicate world slot"),
+    ] {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("cradle.json"), plan.to_string()).unwrap();
         let gateway = Gateway::new(vec![answer()]);
@@ -169,7 +172,11 @@ fn invalid_active_world_stops_before_any_model_send() {
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
         assert!(gateway.requests().is_empty());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("Clotho is unavailable"));
+        let told = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            told.contains("cradle.json: ") && told.contains(why),
+            "{told}"
+        );
     }
 }
 
@@ -222,7 +229,8 @@ fn an_impossible_active_village_stops_the_session() {
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
     assert!(gateway.requests().is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("Clotho is unavailable"));
+    let told = String::from_utf8_lossy(&output.stderr);
+    assert!(told.contains(r#"the home "nowhere""#), "{told}");
 }
 
 #[test]

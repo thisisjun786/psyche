@@ -181,6 +181,13 @@ impl Driver {
         if let Some(code) = self.app.script.clone() {
             return self.step_script(&code).await;
         }
+        if self.spins()? {
+            self.failure(guards::SPINS.into());
+            let error = psys_types::events::ModelError::Fatal;
+            return self
+                .transition(Input::Failed { attempt, error }, vec![])
+                .await;
+        }
         let (format, request, reset) = self.request().await?;
         if request
             .messages

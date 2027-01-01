@@ -470,9 +470,9 @@ describes its part. `model` and `effort` are hints. Core follows a model of
 `PSYCHE_CALL_KINDS` or of a subscription signed in on this computer, by its name
 or as `connection/model`. Otherwise it keeps the parent's settings and the
 result ends with a `[model fallback: ...]` line that gives the reason. A child cannot delegate, use memory tools
-or ask for permission. In `chat` and `rpc`, a child can read and answer.
-Writing or running commands requires `run` with `--allow` for both
-`delegate` and the requested tool. Immediate words leave the child running. Stop
+or ask for permission. With `PSYCHE_APPROVALS=every` a child in `chat` and `rpc`
+can only read and answer, and writing or running commands requires `run` with
+`--allow` for both `delegate` and the requested tool. Immediate words leave the child running. Stop
 applies to the parent and its children. Resume through the parent.
 
 With `background: true`, `delegate` lets the parent work on while the child
@@ -620,7 +620,9 @@ messages. The response never includes the matching message bodies.
 
 ### Decisions
 
-Core asks for each read, edit or write. The client displays the exact
+Calls run without a question, except one that would wipe the computer, a home
+folder or a disk. With `PSYCHE_APPROVALS=every` Core asks for each edit, write
+and command. The client then displays the exact
 tool and arguments from session/request_permission or elicitation/create.
 Answer with the server's fresh request ID in place of Q. The examples
 allow one ACP action and decline one MCP action.
@@ -635,8 +637,7 @@ accept and content `{"decision":"allow"}`. The form offers `allow` and `deny`
 as choices, because T3 Code turns its Approve button into the choice named
 `allow` and cancels a form it cannot fill in. Without elicitation Core refuses
 the action. Unknown outcomes require a separate retry decision. A reply
-cannot replace arguments, grant future permission, invoke a shell or
-delegate further. Revocation and directory identity are checked again
+cannot replace arguments, grant future permission or delegate further. Revocation and directory identity are checked again
 at release. An interrupted action may already have taken effect.
 Verify it before retrying. The [process tests](tests/t3.rs) exercise
 both protocols against a scripted gateway. [Issue #335](https://github.com/thisisjun786/psyche/issues/335)

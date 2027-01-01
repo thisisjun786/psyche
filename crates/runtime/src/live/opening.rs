@@ -135,7 +135,7 @@ impl Driver {
             .with_arrival(app.arrival());
         let opened = session.read().len() as u64;
         let items = session.items()?.to_vec();
-        let limits = opening.grant.limits.clone();
+        let limits = opening.grant.limits.effective();
         let mut run_id = RunId(1);
         let mut active = false;
         let mut held = None;

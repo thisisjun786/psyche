@@ -33,8 +33,9 @@ parent's catalog and `delegate` in its grant. The runtime classifies this
 call as `Kind::Child`. The gate must allow it. A request supplies `name`
 and `task`, with optional `tools` and a relative `folder` under the
 canonical parent directory. The child cannot delegate or ask a person.
-Only the parent's remaining turns are available, and the child's deadline
-runs from its recorded start, including time spent offline.
+By default the child has no deadline and no turn limit, like its parent. Where
+a product sets limits, only the parent's remaining turns are available, and a
+deadline runs from the child's recorded start, including time spent offline.
 
 Put only shared instructions in the caller's `Opening::fixed`. The child
 gets that prefix and the approved task. Session text, instruction plugs
@@ -381,8 +382,8 @@ stay in that journal. The parent gets what the program printed and returned.
 - `Parts::program_tools` and `program_hands` add tools for programs alone. A
   delegated child never gets them. The gate judges them with
   `Rules::may_program`.
-- It can make 128 calls, 16 of them to any one tool that changes something. A
-  call over the limit is refused and the program goes on.
+- It can make 128 calls. A call over the limit is refused and the program goes
+  on.
 - If the outcome of a change is unknown, the result names that call even when the
   program hides it, and the call to `run_code` counts as unknown.
 - A tool behind `call_tool` counts under its own name. `Parts::classify_call` can

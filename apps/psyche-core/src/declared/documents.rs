@@ -3,6 +3,7 @@
 //! people write for people. Code, data and hidden files are left alone.
 use super::folder;
 use psys_kit::{exclusions::Exclusions, project};
+use psys_model::Clock as _;
 use psys_outlets::{At, BoxFuture, run::WorkerError};
 use psys_world::space::board::{Materials, Original, Versions};
 use sha2::{Digest, Sha256};
@@ -10,7 +11,10 @@ use std::{
     collections::BTreeMap,
     io::Read,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 const KINDS: [&str; 10] = [
@@ -20,7 +24,7 @@ const KINDS: [&str; 10] = [
 const BYTES: u64 = 64 * 1024;
 /// More documents than these are not followed, the first ones by name are.
 const MOST: usize = 1_000;
-/// Somebody may still be writing.
+/// Somebody may still be writing a file that changed since the start.
 const SETTLED_MS: u128 = 3_000;
 
 /// Size and time of a file with the version of its text. None for no readable text.
@@ -33,6 +37,11 @@ pub(crate) struct Documents {
 
 struct Place {
     root: PathBuf,
+    /// A file from before this lay there already, however new it is.
+    since: u128,
+    /// Whether the documents that lay there were read.
+    looked: AtomicBool,
+    told: AtomicBool,
     exclusions: Exclusions,
     name: String,
 }
@@ -46,14 +55,74 @@ fn digest(parts: &[&str]) -> String {
     base16ct::lower::encode_string(&digest.finalize())[..32].into()
 }
 
+/// What a document says without how it is laid out, so that only other words make another
+/// version: no indents, line breaks, list marks, headings, emphasis or widths of table columns.
+/// The cells of a table stay apart, since a value in another column says something else.
+fn words(text: &str) -> String {
+    const MARKS: [char; 9] = [
+        '-', '*', '+', '#', '>', '\u{2022}', '\u{2023}', '\u{25e6}', '\u{b7}',
+    ];
+    let ruler = |line: &str| line.chars().all(|c| "-=:|+*_ \t".contains(c));
+    let mut words = Vec::<String>::new();
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        let mut line = line.trim();
+        if ruler(line) && !line.contains("||") && line.contains(['-', '=', '*', '_']) {
+            continue;
+        }
+        // A mark counts only with a space behind it. `-5` is a number.
+        while let Some((mark, rest)) = line.split_once(char::is_whitespace) {
+            let number = mark.strip_suffix(['.', ')']).unwrap_or_default();
+            let counts =
+                (1..=3).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_digit());
+            if !counts && !mark.chars().all(|c| MARKS.contains(&c)) {
+                break;
+            }
+            line = rest.trim_start();
+        }
+        let table = line.starts_with('|') || line.contains(" | ") || line.contains('\t');
+        let inner = line.strip_prefix('|').unwrap_or(line);
+        let inner = inner.strip_suffix('|').unwrap_or(inner);
+        for (at, cell) in inner.split(|c| table && "|\t".contains(c)).enumerate() {
+            if at > 0 {
+                words.push("|".into());
+            }
+            let plain = cell.replace(['*', '`'], "");
+            let plain = plain.split_whitespace().map(|word| word.trim_matches('_'));
+            words.extend(plain.filter(|word| !word.is_empty()).map(str::to_owned));
+        }
+    }
+    words.join(" ").replace(", ", ",")
+}
+
 /// The project that a place on a board belongs to, which is where its memories may be used.
 pub(crate) fn project_of(place: &str) -> &str {
     place.split('/').next().unwrap_or(place)
 }
 
+/// Text in the encodings that Korean and older Windows programs save: UTF-16 with its mark, and
+/// CP949, which holds EUC-KR. None for anything else.
+fn decoded(bytes: &[u8]) -> Option<String> {
+    let (encoding, bytes) = match encoding_rs::Encoding::for_bom(bytes) {
+        Some((encoding, mark)) => (encoding, &bytes[mark..]),
+        None => (encoding_rs::EUC_KR, bytes),
+    };
+    let read = |bytes| encoding.decode_without_bom_handling_and_without_replacement(bytes);
+    // The limit may have cut the last character.
+    let cut = match bytes.len() as u64 + 2 >= BYTES {
+        true => bytes.split_last().and_then(|(_, rest)| read(rest)),
+        false => None,
+    };
+    let text = read(bytes).or(cut)?;
+    (!text.contains('\0')).then(|| text.into_owned())
+}
+
 impl Place {
     fn id(&self, name: &str) -> String {
         digest(&[&self.name, name])
+    }
+
+    fn version(text: &str) -> String {
+        digest(&[&words(text)])
     }
 
     /// The text as it may be kept, without what the person excluded.
@@ -62,15 +131,33 @@ impl Place {
         let mut bytes = vec![];
         file.take(BYTES).read_to_end(&mut bytes).ok()?;
         let text = match std::str::from_utf8(&bytes) {
-            Ok(text) => text,
+            Ok(text) => text.into(),
             // The limit may have cut the last character.
             Err(e) if bytes.len() as u64 == BYTES && e.valid_up_to() + 4 > bytes.len() => {
-                std::str::from_utf8(&bytes[..e.valid_up_to()]).ok()?
+                String::from_utf8_lossy(&bytes[..e.valid_up_to()]).into_owned()
             }
-            Err(_) => return None,
+            Err(_) => match decoded(&bytes) {
+                Some(text) => text,
+                None => {
+                    self.unknown(name, &bytes);
+                    return None;
+                }
+            },
         };
-        let text = self.exclusions.receipt(text.into())?;
+        let text = self.exclusions.receipt(text)?;
         (!text.trim().is_empty()).then_some(text)
+    }
+
+    /// Say once that a document which changed here is text that nobody can read.
+    fn unknown(&self, name: &str, bytes: &[u8]) {
+        if self.looked.load(Ordering::Relaxed)
+            && !bytes.contains(&0)
+            && !self.told.swap(true, Ordering::Relaxed)
+        {
+            crate::report()(&format!(
+                "{name} changed, but its text encoding is unknown, so only its name is followed. Save it as UTF-8 to have it read."
+            ));
+        }
     }
 
     /// Names, sizes and times of the documents that may be named.
@@ -80,7 +167,8 @@ impl Place {
             let kind = Path::new(name).extension()?.to_str()?.to_lowercase();
             Some(KINDS.contains(&&*kind))
         };
-        let settled = |time: u128| u128::from(now.0).saturating_sub(time) >= SETTLED_MS;
+        let settled =
+            |time: u128| time <= self.since || u128::from(now.0).saturating_sub(time) >= SETTLED_MS;
         let files = folder::list(&self.root)?.into_iter();
         let files = files.filter(|(name, _)| kind(name) == Some(true) && may(name));
         let files = files.take(MOST);
@@ -96,6 +184,9 @@ impl Documents {
         Self {
             at: Arc::new(Place {
                 root: root.into(),
+                since: crate::live::Wall.now().0.into(),
+                looked: AtomicBool::new(false),
+                told: AtomicBool::new(false),
                 exclusions,
                 name,
             }),
@@ -121,7 +212,9 @@ impl Documents {
 
 impl Materials for Documents {
     fn place(&self) -> String {
-        self.at.name.clone()
+        // Versions were once those of the whole text. Under a name of its own the folder begins
+        // anew with these, and nothing looks changed.
+        format!("{}/words", self.at.name)
     }
 
     fn versions(&self, now: At) -> BoxFuture<'_, Result<Option<Versions>, WorkerError>> {
@@ -133,7 +226,7 @@ impl Materials for Documents {
                 let old = known.remove(&name).filter(|(was, _)| *was == is);
                 let (is, version) = old.unwrap_or_else(|| {
                     let text = at.text(&name);
-                    (is, text.map(|text| digest(&[&text])))
+                    (is, text.map(|text| Place::version(&text)))
                 });
                 if let Some(version) = &version {
                     versions.insert(at.id(&name), version.clone());
@@ -141,6 +234,7 @@ impl Materials for Documents {
                 next.insert(name, (is, version));
             }
             *known = next;
+            at.looked.store(true, Ordering::Relaxed);
             Some(versions)
         }))
     }
@@ -153,7 +247,9 @@ impl Materials for Documents {
         let (id, version) = (id.to_owned(), version.to_owned());
         Box::pin(self.read(move |at, known| {
             let (name, ((_, time), _)) = known.iter().find(|(name, _)| at.id(name) == id)?;
-            let text = at.text(name).filter(|text| digest(&[text]) == version)?;
+            let text = at
+                .text(name)
+                .filter(|text| Place::version(text) == version)?;
             let title = Path::new(name).file_stem()?.to_string_lossy().into_owned();
             Some(Original {
                 address: name.clone(),
@@ -189,13 +285,22 @@ mod tests {
         ] {
             write(name, text.as_bytes());
         }
-        write("picture.txt", &[0xff, 0xfe, 0x00]);
+        write("picture.txt", &[0xff, 0x00, 0x00]);
         let documents = Documents::new(root.path(), exclusions.clone());
         let soon = crate::live::Wall.now();
-        // Somebody may still be writing.
-        let none = documents.versions(soon).await.unwrap().unwrap();
-        assert!(none.is_empty());
         let later = At(soon.0 + 60_000);
+        // What was saved right before the start lay there already.
+        let first = documents.versions(soon).await.unwrap().unwrap();
+        assert_eq!(first.len(), 1);
+        // Somebody may still be writing what came later.
+        let path = root.path().join("notes/new.md");
+        write("notes/new.md", b"Not done");
+        let time = std::time::SystemTime::now() + std::time::Duration::from_secs(1);
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(time).unwrap();
+        assert_eq!(documents.versions(soon).await.unwrap().unwrap(), first);
+        assert_eq!(documents.versions(later).await.unwrap().unwrap().len(), 2);
+        std::fs::remove_file(path).unwrap();
         let first = documents.versions(later).await.unwrap().unwrap();
         let [(id, version)] = &first.iter().collect::<Vec<_>>()[..] else {
             panic!("{first:?}")
@@ -225,5 +330,49 @@ mod tests {
         assert_eq!(all.len(), 2);
     }
 
-    use psys_model::Clock as _;
+    #[test]
+    fn another_layout_is_no_other_version_and_other_words_are() {
+        let plain = "# Ferry\n\n- Leaves on Monday\n- Costs 5 euro, dogs half\n\n| Day | Berth |\n|---|---|\n| Mon | 4 |\n| Tue | |\n";
+        for other in [
+            "# Ferry\r\n\r\n- Leaves on Monday\r\n- Costs 5 euro, dogs half\r\n\r\n| Day | Berth |\r\n|---|---|\r\n| Mon | 4 |\r\n| Tue | |",
+            "Ferry\n=====\n\n* Leaves on\n  Monday  \n* Costs 5 euro,dogs half\n\n\n|  Day  | Berth |\n|:-----:|------:|\n|  Mon  |     4 |\n|  Tue  |       |\n",
+            "## Ferry\n1. Leaves on **Monday**\n2. Costs `5` euro, _dogs_ half\n***\nDay | Berth\n--- | ---\n| Mon | 4 |\n| Tue | |\n",
+        ] {
+            assert_eq!(words(other), words(plain), "{other}");
+        }
+        for (one, other) in [
+            ("Leaves on Monday", "Leaves on Tuesday"),
+            ("- 5 degrees", "- -5 degrees"),
+            ("- [ ] Book it", "- [x] Book it"),
+            ("| a | | 3 |", "| a | 3 | |"),
+            ("a\t\t3", "a\t3\t"),
+            ("| 1 | 23 |", "| 12 | 3 |"),
+            ("Keep it", "~~Keep it~~"),
+            ("a,1\nb,2", "a,2\nb,1"),
+        ] {
+            assert_ne!(words(one), words(other), "{one}");
+        }
+    }
+
+    #[test]
+    fn korean_text_from_older_programs_is_read_and_other_bytes_are_not() {
+        let words = "이름,금액\n홍길동,3000\n똠방각하,10\n";
+        let (cp949, _, unmapped) = encoding_rs::EUC_KR.encode(words);
+        assert!(!unmapped && std::str::from_utf8(&cp949).is_err());
+        assert_eq!(decoded(&cp949).as_deref(), Some(words));
+        let utf16: Vec<u8> = "\u{feff}이름"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(decoded(&utf16).as_deref(), Some("이름"));
+        // A long table is cut in the middle of a character.
+        let long = "가".repeat(BYTES as usize);
+        let (long, ..) = encoding_rs::EUC_KR.encode(&long);
+        let cut = [b"a", &long[..BYTES as usize - 1]].concat();
+        let read = decoded(&cut).unwrap();
+        assert_eq!(read.chars().count(), 1 + (BYTES as usize - 2) / 2);
+        for other in [&b"caf\xe9 noir"[..], b"\xff\x00\x00", b"\x80\x81 \xfe"] {
+            assert_eq!(decoded(other), None, "{other:?}");
+        }
+    }
 }

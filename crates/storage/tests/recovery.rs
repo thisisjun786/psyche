@@ -207,22 +207,18 @@ async fn check_replay(mut source: Client, mut target: Client, dir: Temp) {
         sent.fetch_add(1, Ordering::SeqCst);
         Ok(())
     };
-    for key in ["notify", "send"] {
-        assert!(matches!(
-            log.dispatch(key, send),
-            Err(Error::ReviewRequired)
-        ));
-    }
-    assert_eq!(sent.load(Ordering::SeqCst), 0);
+    // Nothing waits for the review, and what went out before stays out.
+    log.dispatch("notify", send).unwrap();
+    assert_eq!(sent.load(Ordering::SeqCst), 1);
     let log = Ledger::open(&dir.0, log.checkpoint().unwrap()).unwrap();
     assert_eq!(log.pending_review().unwrap(), Some(review));
-    log.confirm(review).unwrap();
     assert!(matches!(
         log.dispatch("sent-after-backup", send),
         Err(Error::AlreadyDelivered)
     ));
     log.dispatch("send", send).unwrap();
-    assert_eq!(sent.load(Ordering::SeqCst), 1);
+    assert_eq!(sent.load(Ordering::SeqCst), 2);
+    log.confirm(review).unwrap();
     assert!(
         plan()
             .restore(&mut target, &archive, &dir.0.join("other"), &log)

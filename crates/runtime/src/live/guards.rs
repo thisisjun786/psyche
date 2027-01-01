@@ -47,6 +47,10 @@ pub(super) fn own(name: &str) -> bool {
 }
 
 const FAILURES: u32 = 3;
+/// Steps in a row without one call that worked before a run ends by itself.
+const SPIN: usize = 50;
+pub(super) const SPINS: &str =
+    "The last 50 steps all failed, so the run ended. Say what to do next to go on.";
 /// Leave enough turns to check, repair and answer. A reminder must never
 /// turn a finished answer into a run that hit its limit.
 const SPARE_TURNS: u64 = 4;
@@ -165,7 +169,38 @@ fn reminder(name: &str, text: String) -> Entry {
     )
 }
 
+/// Whether the run only fails. A call that worked and new words from the person
+/// start the count again.
+fn spins(items: &[Item], run: RunId) -> bool {
+    let mut count = 0;
+    let mut worked = false;
+    for item in items.iter().rev().take_while(|item| item.run == run) {
+        match &item.event {
+            Entry::ToolResult { how, .. } | Entry::LateTool { how, .. } => {
+                worked |= *how == Outcome::Done;
+            }
+            Entry::ChildSettled(end) => worked |= end.how == psys_types::ChildHow::Done,
+            Entry::Words(_) => return false,
+            Entry::Answer { answer, .. } if answer.end == Some(Stop::Calls) => {
+                if worked {
+                    return false;
+                }
+                count += 1;
+                if count == SPIN {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 impl Driver {
+    pub(super) fn spins(&self) -> Result<bool, Error> {
+        Ok(spins(self.session.items()?, self.session.run()))
+    }
+
     /// Joins a request that is already due. It never causes one.
     pub(super) fn pivot(&self) -> Result<Option<Entry>, Error> {
         let Some(guards) = self.app.parts.guards.as_ref() else {

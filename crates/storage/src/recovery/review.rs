@@ -123,7 +123,7 @@ impl Plan {
             }
             // Both sets of table locks and the ledger lock are still held.
             guard.confirm(review)?;
-            return Ok("Review confirmed. Delivery may resume.".into());
+            return Ok("Review confirmed.".into());
         }
         let mut changes = before;
         for (row, count) in after {
@@ -141,7 +141,7 @@ impl Plan {
             ));
         }
         Ok(format!(
-            "{text}To enable delivery, run psyche restore confirm {token}"
+            "{text}To close this review, run psyche restore confirm {token}"
         ))
     }
 }

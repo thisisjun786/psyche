@@ -34,9 +34,8 @@ or an `Observer`. Every space has
 | `Turns` | One speaks after another, up to a limit |
 | `DraftCritiqueRevise` | Everyone drafts alone, hears notes on the draft and revises it alone |
 
-A room asks no model unless a matter is due. It declines a blind round in which
-nobody knows anything that another does not, because roles alone do not make a
-second opinion. Nobody votes. Each `Point` of an `Advice` cites evidence, code
+A room asks no model unless a matter is due. Members may share the same evidence.
+Nobody votes. Each `Point` of an `Advice` cites evidence, code
 looks up its quote, and `grounded` says whether it was found. Open
 disagreements stay in `disputes`.
 

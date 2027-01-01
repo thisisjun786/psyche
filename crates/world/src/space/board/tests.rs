@@ -380,3 +380,27 @@ fn a_board_belongs_to_real_work() {
     let profile = CallProfile::new("value", "none");
     assert!(Board::new(story, owner(), seat, watch, desk, profile).is_err());
 }
+
+#[test]
+fn a_version_without_news_says_so_and_asks_for_no_longer_look() {
+    let place = place();
+    let seat = &place.1;
+    let desk = Arc::new(Desk::default());
+    let board = board(seat, &desk);
+    work(seat, &board, &|_| panic!());
+    for news in [Some(true), Some(false), None] {
+        desk.write("ferry", &format!("{MONDAY} {news:?}"));
+        work(seat, &board, &|_| {
+            let mut answer = grasped(json!([]));
+            answer["research"] = json!("Is Monday a holiday?");
+            if let Some(news) = news {
+                answer["news"] = json!(news);
+            }
+            answer
+        });
+        let pinned = block(reader(seat).pinned()).unwrap();
+        let grasp = &pinned.last().unwrap().grasp.as_ref().unwrap().1;
+        assert_eq!(grasp.news, news != Some(false));
+        assert_eq!(grasp.research.is_some(), grasp.news);
+    }
+}

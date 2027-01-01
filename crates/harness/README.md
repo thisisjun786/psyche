@@ -15,7 +15,7 @@ import each other. The core takes a method from Themis and passes it on.
 | [`Envelope`](../outlets/src/envelope.rs) | The goal, the scope, the evidence it owes and when to stop. A piece of the work never reaches further than the whole |
 | [`Ledger`](src/ledger.rs) | The only state machine for steps. Its state comes from its events alone |
 | [`Reports`, `Outcome`](src/evidence.rs) | What a step tells when it ends, and what that is worth |
-| [`Slice`](src/slice.rs) | What one worker gets: its piece, its inputs by name and digest, one kit and at most two skills |
+| [`Slice`](src/slice.rs) | What one worker gets: its piece, its inputs by name and digest, one kit and its skills |
 | [`Book`](src/book.rs) | Saves a ledger in the core's own commit seat, so another session or computer can go on |
 
 Routes, envelopes and the shape of a [step and its outputs](../outlets/src/envelope/step.rs)

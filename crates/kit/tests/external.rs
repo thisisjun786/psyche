@@ -184,12 +184,14 @@ impl Scene {
             code_mode::offer(&mut opening, code_mode::program_tool);
         }
         let read_only = external.read_only();
+        // A product that wants to approve these two.
+        let workspace = Workspace::at(dir.path()).unwrap();
         let gate = hands::external_gate(
             key(),
             allow.iter().map(|&tool| tool.into()).collect(),
             PlanMode::default(),
             None,
-            Some(Workspace::at(dir.path()).unwrap()),
+            Some(workspace.with_asking(&["pier__paint_boat", "pier__vanish"])),
             read_only.clone(),
         );
         let mut parts = Parts::new(model.clone(), gate, move |key| {
@@ -391,7 +393,7 @@ async fn finding_tools_leaves_the_opening_and_the_tool_list_as_they_were() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_program_counts_each_external_tool_by_its_own_name() {
+async fn a_program_calls_a_tool_that_changes_something_as_often_as_it_needs() {
     let red = || json!({"color":"red"});
     let program = Program::default()
         .then(16, "pier__paint_boat", red())
@@ -418,15 +420,12 @@ async fn a_program_counts_each_external_tool_by_its_own_name() {
     let seen = seen.lock().unwrap().clone();
     assert_eq!(seen.len(), 16 + 1 + 1 + 20 + 2);
     assert!(
-        seen[..16]
+        seen[..17]
             .iter()
             .all(|r| r.ok && r.text == "Painted it red.")
     );
     let code = |at: usize| seen[at].fault.as_ref().unwrap().code.as_str();
-    assert_eq!(code(16), "limit_reached");
-    assert!(seen[16].text.contains("16 calls to pier__paint_boat"));
-    // Another tool behind the same `call_tool` still has its own room. This
-    // one is unknown to the server, which it says itself.
+    // This one is unknown to the server, which it says itself.
     assert_eq!(seen[17].fault.as_ref().unwrap().effect_started, Some(false));
     let boats = |r: &ScriptReply| r.ok && r.data.as_ref().unwrap().0.contains("gull");
     assert!(seen[18..38].iter().all(boats));
@@ -438,13 +437,13 @@ async fn a_program_counts_each_external_tool_by_its_own_name() {
     );
     assert_eq!(seen[39].text, "The dock is closed.");
     let count = |tool: &str| scene.reached().iter().filter(|name| *name == tool).count();
-    assert_eq!((count("paint_boat"), count("extra_1")), (16, 1));
+    assert_eq!((count("paint_boat"), count("extra_1")), (17, 1));
     assert_eq!((count("boats"), count("vanish")), (20, 0));
     scene.live.close().await.unwrap();
 }
 
 #[test]
-fn only_a_program_and_only_a_known_call_passes_without_the_person() {
+fn a_program_makes_every_external_call_of_an_open_session_and_known_ones_of_one_that_asks() {
     use psys_permission::Decision as Judged;
     let dir = tempfile::tempdir().unwrap();
     let mut server = server(dir.path(), 0);
@@ -457,10 +456,11 @@ fn only_a_program_and_only_a_known_call_passes_without_the_person() {
     };
     let depth = psys_kit::external::shown("pier__tide.lookup");
     let through = |tool: &str| (CALL, json!({"name":tool,"arguments":{}}).to_string());
-    let judge = |plan: bool, (tool, args): (&str, String), program: bool| {
+    let judge = |open: bool, plan: bool, (tool, args): (&str, String), program: bool| {
         let plan = PlanMode::new(plan);
         let allow = vec!["pier__paint_boat".into()];
-        let gate = hands::external_gate(key(), allow, plan, None, None, read_only.clone());
+        let open = open.then(|| Workspace::at(dir.path()).unwrap());
+        let gate = hands::external_gate(key(), allow, plan, None, open, read_only.clone());
         let act = Act {
             id: 1,
             rev: 1,
@@ -484,11 +484,17 @@ fn only_a_program_and_only_a_known_call_passes_without_the_person() {
         (("remember", "{}".to_owned()), Kind::Outward, false, false),
     ] {
         assert_eq!(read_only.kind(call.0, &call.1), kind);
-        let allowed = |plan| matches!(judge(plan, call.clone(), true), Judged::Allowed(_));
-        assert_eq!((allowed(false), allowed(true)), (free, planned), "{call:?}");
+        let allowed =
+            |open, plan| matches!(judge(open, plan, call.clone(), true), Judged::Allowed(_));
+        let asking = (allowed(false, false), allowed(false, true));
+        assert_eq!(asking, (free, planned), "{call:?}");
+        // An open session lets a program make each of them, except while planning.
+        let open = (allowed(true, false), allowed(true, true));
+        assert_eq!(open, (true, planned), "{call:?}");
         // A delegated child gets none of them, whatever was allowed.
-        for plan in [false, true] {
-            assert!(matches!(judge(plan, call.clone(), false), Judged::Denied));
+        for (open, plan) in [(false, false), (false, true), (true, false), (true, true)] {
+            let judged = judge(open, plan, call.clone(), false);
+            assert!(matches!(judged, Judged::Denied));
         }
     }
 }

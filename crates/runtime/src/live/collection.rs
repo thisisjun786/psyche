@@ -128,7 +128,7 @@ impl Driver {
             origin: Default::default(),
             sources,
             parent_filter: self.session.withdrawal_filter(),
-            expires: at.0.saturating_add(start.grant.limits.ms),
+            expires: at.0.saturating_add(start.grant.limits.effective().ms),
             book: self.children_book(items)?,
             feed: self.feed.child(
                 self.session.run(),
@@ -173,7 +173,7 @@ impl Driver {
             task: code,
             sources: Vec::new(),
             parent_filter: self.session.withdrawal_filter(),
-            expires: at.0.saturating_add(start.grant.limits.ms),
+            expires: at.0.saturating_add(start.grant.limits.effective().ms),
             book: self.children_book(items)?,
             feed: self.feed.child(
                 self.session.run(),

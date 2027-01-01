@@ -779,8 +779,7 @@ async fn a_restore_takes_back_the_records_and_not_what_was_sent() {
 
     PostgresSeat::prepare(target.config.clone()).await.unwrap();
     let mut restored = connect(&target.config).await;
-    let review = plan
-        .restore(&mut restored, &set, &folder.join("restored"), &log)
+    plan.restore(&mut restored, &set, &folder.join("restored"), &log)
         .await
         .unwrap();
     let store = open(&target.config).await;
@@ -791,7 +790,7 @@ async fn a_restore_takes_back_the_records_and_not_what_was_sent() {
     assert_eq!(lost.message, Some(message("lost")));
     assert!(matches!(lost.state, State::Uncertain { .. }));
     assert_eq!(state("morning").await, State::Delivered(receipt("morning")));
-    assert!(matches!(state("never").await, State::Uncertain { .. }));
+    assert_eq!(state("never").await, State::Planned);
 
     // The card is open again, and another yes asks for the same mail.
     let asking = relay(&store);
@@ -802,22 +801,18 @@ async fn a_restore_takes_back_the_records_and_not_what_was_sent() {
     for id in ["mail", "stopped", "fresh"] {
         ledger.enqueue(id, &message("4"), NOW).await.unwrap();
     }
-    // Until the person has reviewed the restore nothing new goes out either.
-    let held = channels.deliver(&*store, "fresh", NOW).await;
-    assert!(matches!(held, Err(Error::Ledger(_))), "{held:?}");
-    log.confirm(review).unwrap();
     for id in ["morning", "lost", "never", "mail", "stopped", "fresh"] {
         channels.deliver(&*store, id, NOW).await.unwrap();
     }
     assert_eq!(state("mail").await, State::Delivered(receipt("mail")));
     assert!(matches!(state("stopped").await, State::Uncertain { .. }));
     let arrived = || post.arrived.lock().unwrap().join(" ");
-    assert_eq!(arrived(), "morning lost mail fresh");
+    assert_eq!(arrived(), "morning lost mail never fresh");
 
     // Only a person's word sends one again, as an attempt of its own.
     ledger.accept_duplicate("lost", NOW).await.unwrap();
     channels.deliver(&*store, "lost", NOW).await.unwrap();
-    assert_eq!(arrived(), "morning lost mail fresh lost");
+    assert_eq!(arrived(), "morning lost mail never fresh lost");
     let key = LedgerAttempts::new(log.clone(), "one").key("lost");
     let attempts = log.attempts(&key).unwrap();
     assert_eq!(attempts.len(), 2);

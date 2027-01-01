@@ -283,18 +283,17 @@ fn engine_status_tells_the_model_what_the_screen_shows_and_changes_nothing() {
     let told = status_in(&requests[4]);
     let shown = core.ask(&json!({"type":"debug","id":3}));
     let spent = core.ask(&json!({"type":"status","id":4}))["tally"].clone();
-    // A village that is off is not even named.
-    let named = ["cradle", "clotho", "world"].map(|name| told.get(name));
-    assert_eq!(named, [None; 3], "{told}");
-    assert_eq!(told["pieria"]["state"], "active");
-    assert_eq!(told["pieria"]["rules_applied"], shown["pieria"]["rules"]);
-    assert_eq!(told["pieria"]["corrections"], "on");
-    assert_eq!(told["moirai"]["model"], shown["moirai"]["model"]);
-    assert_eq!(told["moirai"]["steps_done"], shown["moirai"]["done"]);
+    // Each engine goes by its name, also one that is off.
+    assert_eq!(told["Clotho"], "off", "{told}");
+    assert_eq!(told["Lachesis"]["state"], "active");
+    assert_eq!(told["Lachesis"]["rules_applied"], shown["pieria"]["rules"]);
+    assert_eq!(told["Lachesis"]["corrections"], "on");
+    assert_eq!(told["Atropos"]["model"], shown["moirai"]["model"]);
+    assert_eq!(told["Atropos"]["steps_done"], shown["moirai"]["done"]);
     // One turn had ended when the model asked. Two have now.
-    assert_eq!(told["moirai"]["turns_pending"], 1);
+    assert_eq!(told["Atropos"]["turns_pending"], 1);
     assert_eq!(shown["moirai"]["pending"], 2);
-    let icarus = &told["icarus"];
+    let icarus = &told["Icarus"];
     assert_eq!(icarus["model"], "fixture");
     // It counts the call that asked, and not the one after it.
     assert_eq!(icarus["context_tokens"], 1050);
@@ -333,7 +332,7 @@ fn engine_status_tells_the_model_what_the_screen_shows_and_changes_nothing() {
     core.until(|event| event["type"] == "done");
     assert_eq!(settled(&mut core, 8), before);
     assert_eq!(
-        status_in(gateway.requests().last().unwrap())["moirai"]["turns_pending"],
+        status_in(gateway.requests().last().unwrap())["Atropos"]["turns_pending"],
         2
     );
     // Neither the answer nor the storage behind it holds the key.
@@ -504,5 +503,32 @@ fn a_replay_keeps_two_workers_apart_when_the_provider_reuses_a_call_id() {
     core.send(&json!({"type":"replay","id":2,"after":0}));
     let replayed = core.until(|event| event["id"] == 2);
     assert_eq!(sessions(&replayed), live);
+    core.close();
+}
+
+/// No count of steps ends an answer, but one that only ever fails does not go on for good.
+#[test]
+fn an_endless_row_of_failures_ends_the_answer_and_the_next_message_goes_on() {
+    let root = tempfile::tempdir().unwrap();
+    let mut asked = 0;
+    let gateway = Gateway::routed(80, move |sent| {
+        if String::from_utf8_lossy(sent).contains("Leave it") {
+            return Some(reply(&[text("Left")]));
+        }
+        asked += 1;
+        let missing = json!({"path":format!("missing-{asked}.txt")});
+        Some(reply(&[call(&format!("c{asked}"), "read", &missing)]))
+    });
+    let mut core = Core::open(root.path(), &gateway, "none");
+    core.send(&json!({"type":"prompt","id":1,"text":"Find the plum"}));
+    let events = core.until(|event| event.to_string().contains("steps all failed"));
+    assert!(of(&events, "done").is_empty());
+    assert_eq!(gateway.requests().len(), 50);
+    core.send(&json!({"type":"prompt","id":2,"text":"Leave it"}));
+    let events = core.until(|event| event["type"] == "done");
+    let told = events
+        .iter()
+        .any(|event| event.to_string().contains("Left"));
+    assert!(told, "{events:?}");
     core.close();
 }

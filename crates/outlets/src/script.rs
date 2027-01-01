@@ -15,8 +15,6 @@ pub const MAX_CODE: usize = 64 * 1024;
 pub const MAX_OUTPUT: usize = 16 * 1024;
 /// Calls of one program, over all tools.
 pub const MAX_CALLS: usize = 128;
-/// Calls of one program to any single tool that can change something.
-pub const MAX_CHANGES: usize = 16;
 /// Calls proposed together. Reads among them run at the same time.
 pub const MAX_BATCH: usize = 16;
 /// Bytes of one key a program keeps for a later one.

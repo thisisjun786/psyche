@@ -84,6 +84,7 @@ fn printed(program: &str, args: &[&str]) -> Option<String> {
 }
 
 /// One line for each card: its memory in MiB, then its name.
+#[cfg(any(test, not(target_os = "macos")))]
 fn nvidia(text: &str) -> Vec<Gpu> {
     text.lines()
         .filter_map(|line| {
@@ -97,6 +98,7 @@ fn nvidia(text: &str) -> Vec<Gpu> {
         .collect()
 }
 
+#[cfg(not(target_os = "macos"))]
 const NVIDIA: (&str, [&str; 2]) = (
     "nvidia-smi",
     [

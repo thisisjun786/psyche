@@ -8,6 +8,7 @@ use crate::cli::{
     Exit,
     T3Protocol::{self, Acp, Mcp},
 };
+use crate::hands::Workspace;
 use crate::program::Failure;
 use crate::session::Input;
 use psys_permission::{Gate, Rules};
@@ -47,8 +48,9 @@ impl Scope {
         })
     }
 
+    /// The tools of a worker: looking, changing files and commands.
     pub fn allows(tool: &str) -> bool {
-        matches!(tool, "read" | "edit" | "write")
+        crate::hands::worker_tool(tool)
     }
     fn revoke(&self) {
         self.revoked.store(true, Ordering::Release)
@@ -56,12 +58,21 @@ impl Scope {
     fn enable(&self) {
         self.revoked.store(false, Ordering::Release)
     }
-    pub fn gate(&self, key: &SessionKey, plan: bool, tools: Option<BTreeSet<String>>) -> Gate {
+    /// With a `workspace`, calls run at once unless they cross it. Without one,
+    /// every change needs an answer.
+    pub fn gate(
+        &self,
+        key: &SessionKey,
+        plan: bool,
+        tools: Option<BTreeSet<String>>,
+        workspace: Option<Workspace>,
+    ) -> Gate {
         Gate::new(Box::new(Access {
             key: key.clone(),
             scope: self.clone(),
             plan,
             tools,
+            workspace,
         }))
     }
 }
@@ -71,6 +82,7 @@ struct Access {
     tools: Option<BTreeSet<String>>,
     key: SessionKey,
     scope: Scope,
+    workspace: Option<Workspace>,
 }
 impl Rules for Access {
     fn may(&self, key: &SessionKey, call: &Call, approved: bool) -> Option<bool> {
@@ -87,7 +99,17 @@ impl Rules for Access {
         {
             return Some(false);
         }
-        approved.then_some(true)
+        let free = match &self.workspace {
+            Some(workspace) => workspace.crossing(call).is_none(),
+            None => call.act.kind == psys_types::Kind::Read,
+        };
+        (free || approved).then_some(true)
+    }
+
+    /// An approved call that never started runs after a restart if it would run
+    /// without the question too.
+    fn may_resume(&self, key: &SessionKey, call: &Call) -> bool {
+        self.workspace.is_some() && self.may(key, call, false) == Some(true)
     }
 }
 

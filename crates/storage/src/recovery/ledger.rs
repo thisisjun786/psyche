@@ -157,9 +157,6 @@ impl Locked {
     }
 
     fn begin(&mut self, key: Sha256, number: u32) -> Result<()> {
-        if self.review.is_some() {
-            return Err(Error::ReviewRequired);
-        }
         let free = match self.standing(key)? {
             None => number > 0,
             Some((last, Stage::Failed)) => number > last,
@@ -650,8 +647,7 @@ impl Ledger {
     }
 
     /// Record how an attempt ended, or with [`Stage::Planned`] that somebody allows
-    /// the next one. Proof of arrival stays, whatever comes after it. This also
-    /// works while a restore waits for its review.
+    /// the next one. Proof of arrival stays, whatever comes after it.
     pub fn record(&self, key: &str, number: u32, stage: Stage) -> Result<()> {
         self.lock()?.settle(digest(key.as_bytes()), number, stage)
     }

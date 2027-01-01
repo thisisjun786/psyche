@@ -15,6 +15,7 @@ psys-behavior = { path = "../../crates/behavior" }
 psys-cognition = { path = "../../crates/cognition" }
 psys-model = { path = "../../crates/model" }
 psys-method = { path = "../../crates/method" }
+psys-pack-coding = { path = "../../crates/packs/psys-pack-coding" }
 psys-outlets = { path = "../../crates/outlets", features = ["requests"] }
 psys-permission = { path = "../../crates/permission" }
 psys-session-journal = { path = "../../crates/record" }

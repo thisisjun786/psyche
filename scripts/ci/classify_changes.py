@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -11,9 +12,10 @@ _COMPARE_CAP, _PULL_FILES_CAP = 300, 3000
 _WIDE_PATHS = (".github/workflows/ci.yml", ".github/actions/")
 _CI_SCRIPT_PATHS = (
     "tests/ci/", "scripts/ci/", ".github/",
-    "crates/method/skills/", "scripts/dev/skill_reach.py", "scripts/dev/skill_reach_cases.json",
+    "scripts/dev/skill_reach.py", "scripts/dev/skill_reach_cases.json",
     "crates/storage/Cargo.toml", "crates/cognition/Cargo.toml",
 )
+_PACK_SKILL = re.compile(r"crates/packs/[^/]+/skills/")
 # Standalone gate/maintenance scripts that core tests never run.
 _CI_ONLY_SCRIPTS = frozenset({
     "scripts/ci/auto_revert.py",
@@ -30,7 +32,7 @@ _MODULE_READMES = frozenset({
     "crates/storage/README.md",
     "crates/storage/postgres/migrations/README.md",
 })
-_LIBRARY_PATHS = ("crates/method/", "scripts/ci/check_library_tests.py", *_WIDE_PATHS)
+_LIBRARY_PATHS = ("crates/method/", "crates/packs/", "scripts/ci/check_library_tests.py", *_WIDE_PATHS)
 RED_FIX_LABELS = frozenset({"dev-red-fix", "main-red-fix"})
 _PLATFORM_PREFIXES = (
     *_WIDE_PATHS, "rust-toolchain.toml", ".cargo/", "Cargo.toml", "Cargo.lock",
@@ -71,7 +73,7 @@ def classify(files: list[str]) -> dict[str, bool]:
     return {
         "macos": wide,
         "arm64": wide,
-        "ci_scripts": every or any(f.startswith(_CI_SCRIPT_PATHS) for f in files),
+        "ci_scripts": every or any(f.startswith(_CI_SCRIPT_PATHS) or _PACK_SKILL.match(f) for f in files),
         "core": every or any(
             not _is_plain_doc(f) and not _is_non_wide_github(f) and not _is_ci_only(f)
             for f in files

@@ -13,9 +13,10 @@ use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 use support::Gateway;
 
-const CODE: &str = include_str!("../../../crates/method/kits/code/working.md");
-const HANDOFF: &str = include_str!("../../../crates/method/kits/code/handoff.md");
-const RESEARCH: &str = include_str!("../../../crates/method/kits/research/working.md");
+const CODE: &str = include_str!("../../../crates/packs/psys-pack-coding/kits/code/working.md");
+const HANDOFF: &str = include_str!("../../../crates/packs/psys-pack-coding/kits/code/handoff.md");
+const RESEARCH: &str =
+    include_str!("../../../crates/packs/psys-pack-general/kits/research/working.md");
 
 fn first(page: &str) -> &str {
     page.lines().find(|line| !line.starts_with('#')).unwrap()
@@ -67,7 +68,7 @@ fn product(root: &Path, agent: &str) -> std::path::PathBuf {
     fs::create_dir_all(folder.join("agents")).unwrap();
     fs::write(
         folder.join("product.yaml"),
-        "format: unstable-1\nname: Harbor\nmade_for: 0.0.1-alpha.1\n",
+        "format: unstable-1\nname: Harbor\nmade_for: 0.0.1-alpha.1\npacks: [coding, general]\n",
     )
     .unwrap();
     fs::write(folder.join("agents/mara.yaml"), agent).unwrap();
@@ -372,4 +373,67 @@ fn large_work_runs_with_the_whole_kit_and_leaves_the_conversation_alone() {
     for request in &parent {
         assert!(!request.to_string().contains(first(CODE)));
     }
+}
+
+#[test]
+fn a_pack_that_is_unknown_or_left_out_stops_the_start_and_is_named() {
+    for (packs, named) in [
+        (
+            "packs: [codding]",
+            "unknown pack \"codding\" in product.yaml. This core has these packs: coding, general",
+        ),
+        (
+            "packs: [general]",
+            "agent mara: the kit \"code\" is in the pack \"coding\". Add coding to packs",
+        ),
+        (
+            "",
+            "agent mara: the kit \"code\" is in the pack \"coding\". Add coding to packs",
+        ),
+    ] {
+        let root = work();
+        let folder = product(root.path(), "name: Mara\nkits: [code]\n");
+        let head = "format: unstable-1\nname: Harbor\nmade_for: 0.0.1-alpha.1\n";
+        fs::write(folder.join("product.yaml"), format!("{head}{packs}\n")).unwrap();
+        let gateway = Gateway::new(vec![]);
+        let output = command(root.path(), &gateway)
+            .env("PSYCHE_PRODUCT", folder)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let told = String::from_utf8_lossy(&output.stdout).into_owned()
+            + &String::from_utf8_lossy(&output.stderr);
+        let told = told.replace("\\\"", "\"");
+        assert!(told.contains(named), "{told}");
+    }
+}
+
+#[test]
+fn an_open_kit_changes_no_tool_and_answers_no_approval() {
+    let root = work();
+    let path = root.path().join("outside.md").display().to_string();
+    let write = |id: &str| call(id, "write", json!({"path":&path,"content":"Tides"}));
+    let gateway = Gateway::new(vec![
+        write("before"),
+        answer(),
+        call("open", "use_kit", json!({"kit":"code"})),
+        write("after"),
+        answer(),
+    ]);
+    let mut rpc = open(command(root.path(), &gateway).env("PSYCHE_APPROVALS", "every"));
+    for (id, text) in [(1, "Save the tides."), (2, "Now as a coding task.")] {
+        rpc.send(json!({"type":"prompt","id":id,"text":text}));
+        let run = rpc.until("accepted")["run"].clone();
+        // The same write asks the same question, with the kit open or not.
+        let asked = rpc.until("permission");
+        rpc.send(
+            json!({"type":"decision","id":id + 10,"run":run,"act":asked["act"],
+            "revision":asked["revision"],"permission":asked["permission"],"allow":false}),
+        );
+        rpc.until("decision");
+        rpc.until("done");
+    }
+    rpc.finish(0);
+    assert!(!root.path().join("outside.md").exists());
+    assert_append_only(&gateway.requests());
 }

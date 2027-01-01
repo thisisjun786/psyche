@@ -561,6 +561,7 @@ dependencies = [
  "psys-method",
  "psys-model",
  "psys-outlets",
+ "psys-pack-coding",
  "psys-permission",
  "psys-runtime",
  "psys-session-journal",
@@ -1058,6 +1059,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "psys-pack-coding"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "psys-method",
 ]
 
 [[package]]

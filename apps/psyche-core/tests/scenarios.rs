@@ -653,3 +653,22 @@ fn a_step_that_failed_after_it_acted_is_not_simply_repeated() {
     assert_eq!(waiting["step"], "count", "{run}");
     assert!(waiting["why"].to_string().contains("nobody knows"), "{run}");
 }
+
+#[test]
+fn a_relative_folder_for_sessions_is_the_one_of_the_caller() {
+    let here = Here::new(true);
+    made(
+        &here,
+        json!({"id":"weekly","name":"Ferries",
+            "steps":[{"id":"short","task":"Shorten the list.","gives":["digest"]}],
+            "until":[{"artifact":"digest"}]}),
+        1,
+    );
+    let gateway = gateway(vec![], 1);
+    let args = ["start", "weekly", "--sessions", "sessions"];
+    let mut start = here.scenario(&gateway, &args);
+    let ran = start.current_dir(here.root()).output().unwrap();
+    let run: Value = serde_json::from_slice(&ran.stdout).unwrap();
+    assert_eq!(run["standing"], "finished", "{run}");
+    assert!(!here.root().join("work/sessions").exists());
+}

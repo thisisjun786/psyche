@@ -172,12 +172,14 @@ impl Scenarios {
     pub fn open(here: &Here<'_>) -> Result<Self, Failure> {
         let owner = here.product.owner.clone();
         let person = sha256(format!("{}\0{}", owner.product(), owner.person()).as_bytes());
-        let root = here.sessions.join(format!("scenarios-{}", &person[..16]));
+        // A step runs in the folder of its scenario, where a relative path would mean another place.
+        let sessions = std::path::absolute(here.sessions)?;
+        let root = sessions.join(format!("scenarios-{}", &person[..16]));
         Ok(Self {
             store: SharedStore::at(root.clone()),
             runs: SharedStore::at(root.join("runs")),
             locks: root.join("locks"),
-            sessions: here.sessions.into(),
+            sessions,
             owner,
             agent: here.product.agent.id.clone(),
             folder: here.folder.clone(),

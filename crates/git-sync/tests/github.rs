@@ -5,7 +5,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use psys_git_sync::github::{GitHub, Offer};
-use psys_git_sync::journal::Journal;
+use psys_git_sync::journal::{Act, Journal, Kind};
 use psys_git_sync::landing::*;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -203,22 +203,32 @@ async fn a_wrong_token_or_address_merges_nothing_and_stays_secret() {
 }
 
 /// How GitHub answers a request to open a pull request, and whether it opens it.
-type Opening = Arc<Mutex<(u16, bool, Vec<Value>)>>;
+struct Replies {
+    answer: u16,
+    open: bool,
+    closed: Option<u64>,
+    posts: Vec<Value>,
+}
+
+type Opening = Arc<Mutex<Replies>>;
 
 async fn offers(answer: u16, opens: bool) -> (GitHub, Opening) {
     async fn listed(
         State(state): State<Opening>,
         Query(query): Query<HashMap<String, String>>,
     ) -> Json<Value> {
-        assert_eq!(
-            (&*query["head"], &*query["base"], &*query["state"]),
-            ("harbor:work", "main", "open")
-        );
-        let open = state.lock().unwrap().1;
-        Json(if open {
-            json!([{"number": 9}])
+        assert_eq!((&*query["head"], &*query["base"]), ("harbor:work", "main"));
+        let state = state.lock().unwrap();
+        let number = if state.open {
+            Some(9)
+        } else if query["state"] == "all" {
+            state.closed
         } else {
-            json!([])
+            None
+        };
+        Json(match number {
+            Some(n) => json!([{"number": n, "head":{"sha": HEAD}}]),
+            None => json!([]),
         })
     }
     async fn open(
@@ -226,13 +236,18 @@ async fn offers(answer: u16, opens: bool) -> (GitHub, Opening) {
         Json(body): Json<Value>,
     ) -> (StatusCode, Json<Value>) {
         let mut state = state.lock().unwrap();
-        state.2.push(body);
-        let status = StatusCode::from_u16(state.0).unwrap();
+        state.posts.push(body);
+        let status = StatusCode::from_u16(state.answer).unwrap();
         // The next request finds it.
-        state.1 |= state.0 == 201 || state.0 == 502;
+        state.open |= state.answer == 201 || state.answer == 504;
         (status, Json(json!({"number": 9, "message": "no"})))
     }
-    let state: Opening = Arc::new(Mutex::new((answer, opens, vec![])));
+    let state: Opening = Arc::new(Mutex::new(Replies {
+        answer,
+        open: opens,
+        closed: None,
+        posts: vec![],
+    }));
     let router = Router::new()
         .route("/repos/harbor/log/pulls", get(listed).post(open))
         .with_state(state.clone());
@@ -256,16 +271,98 @@ async fn a_pull_request_is_opened_once_even_if_the_answer_is_lost() {
         title: "t",
         body: "b",
     };
-    for (answer, already, asked) in [(201, false, 1), (502, false, 1), (201, true, 0)] {
+    for (answer, already, asked) in [(201, false, 1), (504, false, 1), (201, true, 0)] {
         let (host, state) = offers(answer, already).await;
         for _ in 0..2 {
             let number = host.offer(&mut journal, "log", &offer).await.unwrap();
             assert_eq!(number, 9, "{answer} {already}");
         }
-        assert_eq!(state.lock().unwrap().2.len(), asked, "{answer} {already}");
+        assert_eq!(
+            state.lock().unwrap().posts.len(),
+            asked,
+            "{answer} {already}"
+        );
         assert!(journal.unsettled("log").is_empty());
     }
     let (host, _) = offers(422, false).await;
     assert!(host.offer(&mut journal, "log", &offer).await.is_err());
     assert!(journal.unsettled("log").is_empty(), "nothing was opened");
+}
+
+#[tokio::test]
+async fn recovering_a_closed_pull_does_not_open_another_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("outward");
+    let mut journal = Journal::open(&path).unwrap();
+    let offer = Offer {
+        branch: "work",
+        commit: HEAD,
+        into: "main",
+        title: "t",
+        body: "b",
+    };
+    let (host, state) = offers(502, false).await;
+    // A previous request on this branch at the same commit is already closed.
+    state.lock().unwrap().closed = Some(8);
+    // The POST went through, but the first read could not confirm it.
+    assert!(host.offer(&mut journal, "log", &offer).await.is_err());
+    drop(journal);
+    let mut journal = Journal::open(&path).unwrap();
+    assert_eq!(journal.unsettled("log").len(), 1);
+    assert!(host.offer(&mut journal, "log", &offer).await.is_err());
+    assert_eq!(state.lock().unwrap().posts.len(), 1);
+    {
+        let mut server = state.lock().unwrap();
+        server.answer = 201;
+        server.closed = Some(9);
+    }
+    // Someone has closed it by the time we can ask again.
+    assert_eq!(host.offer(&mut journal, "log", &offer).await.unwrap(), 9);
+    assert_eq!(state.lock().unwrap().posts.len(), 1);
+    assert!(journal.unsettled("log").is_empty());
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .ends_with("\"happened\"}}\n")
+    );
+    // Only an explicit new call after reconciliation may create another one.
+    host.offer(&mut journal, "log", &offer).await.unwrap();
+    assert_eq!(state.lock().unwrap().posts.len(), 2);
+}
+
+#[tokio::test]
+async fn a_journal_without_a_previous_pull_number_checks_the_recorded_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("outward");
+    let offer = Offer {
+        branch: "work",
+        commit: HEAD,
+        into: "main",
+        title: "t",
+        body: "b",
+    };
+    let (host, state) = offers(201, false).await;
+    state.lock().unwrap().closed = Some(8);
+    for commit in [HEAD, OLD] {
+        let mut journal = Journal::open(&path).unwrap();
+        journal
+            .begin(Act {
+                kind: Kind::OpenPull,
+                place: "log".into(),
+                branch: "work".into(),
+                before: Some("main".into()),
+                commit: commit.into(),
+            })
+            .unwrap();
+        drop(journal);
+        let mut journal = Journal::open(&path).unwrap();
+        let result = host.offer(&mut journal, "log", &offer).await;
+        if commit == HEAD {
+            assert_eq!(result.unwrap(), 8);
+        } else {
+            assert!(result.is_err());
+            assert_eq!(journal.unsettled("log").len(), 1);
+        }
+        assert!(state.lock().unwrap().posts.is_empty());
+    }
 }

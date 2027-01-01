@@ -365,9 +365,12 @@ computers, as the connection itself is not encrypted. The hub of `psyche fleet s
 
 **Another host is optional.** `psyche git link app harbor/app` names a repository on GitHub, and `psyche git sync app`
 brings the main branch in step with the sign-in your `git` already has. It only adds commits there. If both sides have
-new ones, nothing is sent: theirs arrive on `outside/main` for a normal pull request here. `publish` offers a pull
-request there, and `checks` records how GitHub Actions went on its exact commit. An act whose answer was lost is
-looked up before it is tried again.
+new ones, nothing is sent. Their commits arrive on `outside/main` for a normal pull request here.
+`publish` syncs the branch and offers its resulting commit there. `checks` records how GitHub Actions went on that commit. An act whose answer was lost is
+looked up before it is tried again. If the earlier request has since been closed, you get its link.
+If GitHub still shows no matching request, check both open and closed requests yourself.
+Only after confirming that no request was created, repeat `publish` with `--confirmed-absent ID`
+using the attempt number in the message.
 
 The repositories are in `PSYCHE_HOME/git`, and their issues in the database, which is the managed one unless
 `PSYCHE_SEAT_POSTGRES` names another. Once [backups](#recover-a-postgresql-installation) are set up, they move to `git` in the live data, a link

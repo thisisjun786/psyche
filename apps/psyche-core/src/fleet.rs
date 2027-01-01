@@ -3,6 +3,7 @@
 //!
 //! Commands of the owner write to the hub's file directly, so they work whether
 //! or not the hub is serving. Nothing here runs unless somebody asks for it.
+mod inputs;
 mod lend;
 
 use crate::{
@@ -12,6 +13,7 @@ use crate::{
     program::Failure,
     words::{USAGE, Words, usage},
 };
+use inputs::{Cache, Inputs};
 use lend::{Lender, Lending, Loan, Place};
 use psys_fleet::{
     BoxFuture, Error,
@@ -42,7 +44,8 @@ use tokio::{
 pub const HELP: &str = "\
 Give work to other computers
 Usage:
-  psyche fleet serve [--listen ADDRESS] [--slots N] [--no-local] [--no-models]
+  psyche fleet serve [--listen ADDRESS] [--slots N] [--cache GIB] [--no-local]
+                    [--no-models]
                                 Answer workers and work on this computer too
   psyche fleet invite [--name NAME] [--label KEY=VALUE]... [--minutes N]
                                 Print a token that lets one computer join
@@ -56,12 +59,13 @@ Usage:
                                 Replace its labels
   psyche fleet assign [--id ID] [--node NODE] [--label KEY=VALUE]... [--dir DIR]
                     [--outward] [--model M]... [--account A]... [--budget TOKENS]
-                    [--concurrency N] [--repo REPO] [--branch B]
+                    [--concurrency N] [--repo REPO] [--branch B] [--file PATH]...
                     -- PROGRAM [ARGUMENT]...
                                 Queue a program for one fitting computer.
                                 With --model and --account it may call models.
                                 With --repo it may clone that repository of
-                                psyche git and push one branch of it
+                                psyche git and push one branch of it.
+                                With --file it finds these files at its computer
   psyche fleet jobs [--all] [--jsonl]
                                 List open jobs, or all of them
   psyche fleet job ID             Show one job as JSON
@@ -72,7 +76,8 @@ Usage:
   psyche worker join URL [--name NAME]
                                 Join a hub. Reads the token from the terminal or
                                 standard input
-  psyche worker run [--slots N] Work for that hub
+  psyche worker run [--slots N] [--cache GIB]
+                                Work for that hub
 
 A computer takes part only after someone made it join. A worker connects to its
 hub and opens no port. The hub listens on 127.0.0.1:7433 unless --listen names
@@ -101,6 +106,12 @@ may push in $PSYCHE_GIT_BRANCH, which is job/ID unless --branch names another:
   git -C work push origin \"HEAD:$PSYCHE_GIT_BRANCH\"
 git needs no sign-in there, and that access ends with the job too. Review and
 merge what arrives with psyche git pull. Create the first repository before serve.
+Files over 8 MiB come and go as files and stay out of the history.
+
+A job with --file finds each file under its own name in the folder $PSYCHE_INPUTS,
+to read. It gets them as they were at assign. A computer fetches a file once and
+keeps it for later jobs, up to 20 GiB unless --cache says otherwise. The hub lets
+go of the files when you forget the job.
 ";
 
 const LISTEN: &str = "127.0.0.1:7433";
@@ -297,20 +308,28 @@ async fn own(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exi
             if let Some(place) = &place {
                 place.check().await?;
             }
+            let paths = words.all("--file");
             if loan.is_some() && !psys_model_relay::label(&id) {
                 return Err(usage(
                     "the ID of a job with models takes 1 to 64 letters, digits, dots, hyphens or underscores",
                 ));
             }
+            let (needs, outward) = (words.labels()?, words.flag("--outward"));
+            words.done()?;
+            let given = given(&hub, &id, &paths).await?;
+            let inputs = given.as_ref().map(|(inputs, _)| inputs);
             let work = NewJob {
                 id: id.clone(),
-                payload: lend::payload(program, loan.as_ref(), place.as_ref()),
-                needs: words.labels()?,
+                payload: lend::payload(program, loan.as_ref(), place.as_ref(), inputs),
+                needs,
                 node: only,
-                outward: words.flag("--outward"),
+                outward,
             };
-            words.done()?;
-            hub.assign(work).await.map_err(failed)?;
+            let assigned = hub.assign(work).await;
+            if let (Err(Error::Refused(_)), Some((inputs, true))) = (&assigned, &given) {
+                inputs.release().await?;
+            }
+            assigned.map_err(failed)?;
             writeln!(out, "{id}")?;
         }
         "jobs" => {
@@ -353,12 +372,33 @@ async fn own(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exi
         "forget" => {
             let job = words.name()?;
             words.done()?;
+            // An open job is refused below and keeps its files.
+            let known = hub.job(&job).await.ok().filter(|job| !job.open());
+            if let Some(inputs) = known.and_then(|job| Inputs::of(&job.work.payload)) {
+                inputs.release().await?;
+            }
             hub.command(Command::Forget { job }).await.map_err(failed)?;
             writeln!(out, "done")?;
         }
         _ => return Err(usage(USAGE)),
     }
     Ok(Exit::Success)
+}
+
+/// The files of a new job, and whether they were stored for it just now. The same
+/// order given again means the same job.
+async fn given(hub: &Hub, id: &str, paths: &[String]) -> Result<Option<(Inputs, bool)>, Failure> {
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    let inputs = Inputs::store(paths).await?;
+    let known = hub.job(id).await.ok();
+    let known = known.and_then(|job| Inputs::of(&job.work.payload));
+    if let Some(known) = known.filter(|known| known.files == inputs.files) {
+        inputs.release().await?;
+        return Ok(Some((known, false)));
+    }
+    Ok(Some((inputs, true)))
 }
 
 /// Turns true at the first request to end this program.
@@ -383,10 +423,15 @@ pub(crate) fn asked_to_quit() -> io::Result<watch::Receiver<bool>> {
     Ok(asked)
 }
 
+/// Room for the files of jobs on this computer, in GiB.
+fn cache(words: &mut Words) -> Result<u64, Failure> {
+    Ok(words.up_to(1 << 20, "--cache", 20)? << 30)
+}
+
 /// Programs of a job do not get the settings of this installation.
-fn runner(hub: String, pin: Option<Digest>) -> Arc<Lending> {
+fn runner(hub: String, pin: Option<Digest>, cache: Cache) -> Arc<Lending> {
     let programs = Processes::without(&["PSYCHE_", "ICARUS_", "RIYA_"]);
-    Arc::new(Lending::new(programs, hub, pin))
+    Arc::new(Lending::new(programs, hub, pin, cache))
 }
 
 /// Shows the person what happened. The ledger keeps the jobs themselves.
@@ -411,7 +456,7 @@ impl Inbox for Screen {
 
 async fn host(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
     let listen = words.one("--listen")?.unwrap_or_else(|| LISTEN.into());
-    let slots = words.number("--slots", 2)?;
+    let (slots, room) = (words.number("--slots", 2)?, cache(&mut words)?);
     let local = !words.flag("--no-local");
     let lends = !words.flag("--no-models");
     words.done()?;
@@ -456,7 +501,8 @@ async fn host(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
         match hub.join_here(&spool).await {
             Ok(_) => {
                 let slots = slots as usize;
-                let runner = runner(lend::nearby(here), Some(certificate.pin().clone()));
+                let cache = Cache::new(folder.join("inputs/local"), room);
+                let runner = runner(lend::nearby(here), Some(certificate.pin().clone()), cache);
                 let worker = Worker::new(spool, hub.clone(), runner, slots, Pace::default());
                 Some(tokio::spawn(worker.work(quit.clone())))
             }
@@ -478,7 +524,12 @@ async fn host(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
 
     let (finish, finished) = tokio::sync::oneshot::channel::<()>();
     let mut app = router(hub.clone()).merge(lender.router());
+    match inputs::routes(hub.clone()) {
+        Ok(routes) => app = app.merge(routes),
+        Err(Failure(_, why)) => eprintln!("psyche: this hub gives no files to jobs: {why}"),
+    }
     let _repositories = repositories.map(|(server, routes)| {
+        server.tidy();
         app = std::mem::take(&mut app).merge(routes);
         server
     });
@@ -558,7 +609,7 @@ async fn attach(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure>
 }
 
 async fn labour(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
-    let slots = words.number("--slots", 1)?;
+    let (slots, room) = (words.number("--slots", 1)?, cache(&mut words)?);
     words.done()?;
     let spool = spool()?;
     let who = spool.identity().map_err(failed)?;
@@ -569,7 +620,8 @@ async fn labour(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure>
     let quit = asked_to_quit()?;
     writeln!(out, "working for {}", who.hub)?;
     out.flush()?;
-    let runner = runner(who.hub, who.pin);
+    let cache = Cache::new(folder()?.join("inputs/worker"), room);
+    let runner = runner(who.hub, who.pin, cache);
     let worker = Worker::new(spool, link, runner, slots as usize, Pace::default());
     match worker.work(quit).await.map_err(failed)? {
         Quit::Asked => Ok(Exit::Success),

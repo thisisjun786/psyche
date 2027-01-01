@@ -187,12 +187,30 @@ impl InputCache {
         sha256: &Sha256,
         size: u64,
     ) -> Result<Staged, InputError> {
+        self.stage_from(sha256, size, || store.open(bucket, sha256, size))
+            .await
+    }
+
+    /// As [`Self::stage`], for a worker that reaches the store only through what
+    /// `open` does, such as [`super::transfer::open`]. It runs only if the file is not here.
+    ///
+    /// # Errors
+    /// As [`Self::take`].
+    pub async fn stage_from<F>(
+        &self,
+        sha256: &Sha256,
+        size: u64,
+        open: impl FnOnce() -> F,
+    ) -> Result<Staged, InputError>
+    where
+        F: Future<Output = Result<Reading, StoreError>>,
+    {
         let (staged, ready) = self.hold(sha256, size)?;
         let path = staged.path();
         ready
             .get_or_try_init(|| async {
                 if !intact(&path, sha256, size).await? {
-                    fetch(store, bucket, sha256, size, &path).await?;
+                    fetch(open().await?, &path).await?;
                 }
                 Ok::<_, InputError>(())
             })
@@ -283,13 +301,7 @@ async fn intact(path: &Path, sha256: &Sha256, size: u64) -> io::Result<bool> {
     }
 }
 
-async fn fetch(
-    store: &LargeFiles,
-    bucket: Bucket,
-    sha256: &Sha256,
-    size: u64,
-    path: &Path,
-) -> Result<(), InputError> {
+async fn fetch(mut reading: Reading, path: &Path) -> Result<(), InputError> {
     let partial = super::Partial(path.with_file_name(Uuid::new_v4().to_string()));
     let mut options = File::options();
     options.write(true).create_new(true);
@@ -297,7 +309,9 @@ async fn fetch(
     #[cfg(unix)]
     options.mode(0o400);
     let mut file = options.open(&partial.0).await?;
-    store.read_into(bucket, sha256, size, &mut file).await?;
+    while let Some(chunk) = reading.next().await? {
+        file.write_all(&chunk).await?;
+    }
     file.flush().await?;
     fs::rename(&partial.0, path).await?;
     Ok(())

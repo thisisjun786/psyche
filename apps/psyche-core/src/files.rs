@@ -62,6 +62,32 @@ fn data(sessions: &Path, recovery: Option<PathBuf>) -> PathBuf {
     })
 }
 
+/// Where the large files of everything but conversations stand. It is the same
+/// place, so that a file which comes in by two ways is there once.
+pub(crate) fn folder() -> Result<PathBuf, Failure> {
+    match crate::git::recovery()? {
+        Some(set) => Ok(set.data),
+        None => crate::git::home(),
+    }
+}
+
+/// The store of this installation and the records of who holds what.
+pub(crate) async fn catalog(config: &Config) -> Result<Arc<Catalog>, Failure> {
+    let files = Arc::new(store(&folder()?)?);
+    let catalog = Catalog::open(config.clone(), files).await;
+    let catalog =
+        catalog.map_err(|error| Failure::new(Exit::Failed, format!("large files: {error}")))?;
+    Ok(Arc::new(catalog))
+}
+
+/// Remove what nobody has held for a week. With backups, each of them does that.
+pub(crate) async fn tidy(config: &Config, catalog: &Catalog) {
+    if crate::git::recovery().is_ok_and(|set| set.is_none()) {
+        // The next one tries again.
+        let _ = collect(config, catalog).await;
+    }
+}
+
 /// The large files of this session folder. With backups the operator names where they are.
 pub(crate) fn beside(sessions: &Path, recovery: Option<PathBuf>) -> Result<LargeFiles, Failure> {
     store(&data(sessions, recovery))

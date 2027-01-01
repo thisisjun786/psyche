@@ -58,6 +58,13 @@ impl Pointer {
         (form == Form::Lfs || pointer.text() == text).then_some(pointer)
     }
 
+    /// As [`Self::parse`], for a pointer that Git puts into a folder. It ends the
+    /// lines there as the person or the repository asked for.
+    pub fn checked_out(bytes: &[u8]) -> Option<Self> {
+        let plain = std::str::from_utf8(bytes).ok()?.replace("\r\n", "\n");
+        Self::parse(plain.as_bytes())
+    }
+
     pub fn own(sha256: &Sha256, size: u64) -> Self {
         Self {
             form: Form::Own,
@@ -75,6 +82,11 @@ impl Pointer {
     pub fn stored(&self) -> Option<(Sha256, u64)> {
         let sha256 = self.sha256.parse().ok()?;
         (self.form == Form::Own).then_some((sha256, self.size))
+    }
+
+    /// The hash of the bytes, in either form.
+    pub fn named(&self) -> Result<Sha256, Error> {
+        self.sha256.parse().map_err(|_| super::invalid())
     }
 
     /// Where Git LFS looks for the bytes, such as to send them with a push.
@@ -158,6 +170,10 @@ mod tests {
             text,
             format!("large-file 1\nsha256 {}\nsize 4\n", pointer.sha256)
         );
+        let windows = text.replace('\n', "\r\n");
+        assert_eq!(Pointer::parse(windows.as_bytes()), None);
+        let found = Pointer::checked_out(windows.as_bytes());
+        assert_eq!(found.as_ref(), Some(&pointer));
         assert_eq!(Pointer::parse(text.as_bytes()), Some(pointer));
         for other in [
             format!("{text}\n"),

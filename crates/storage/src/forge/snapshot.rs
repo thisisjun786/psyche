@@ -95,15 +95,34 @@ fn setting(work: &Path, name: &str) -> Option<String> {
     found.then(|| path.trim_end_matches('\n').into())
 }
 
-/// The file with the person's own ignore rules. What they ignore must not travel.
-fn ignore_rules(work: &Path) -> Option<PathBuf> {
-    if let Some(path) = setting(work, "core.excludesFile") {
-        return Some(work.join(path));
-    }
+/// Where Git looks for a file of the person's own unless a setting moved it.
+fn usual(name: &str) -> Option<PathBuf> {
     let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
     let config = set("XDG_CONFIG_HOME").map(PathBuf::from);
     let config = config.or_else(|| Some(PathBuf::from(set("HOME")?).join(".config")));
-    Some(config?.join("git/ignore"))
+    Some(config?.join("git").join(name))
+}
+
+/// The file with the person's own ignore rules. What they ignore must not travel.
+fn ignore_rules(work: &Path) -> Option<PathBuf> {
+    match setting(work, "core.excludesFile") {
+        Some(path) => Some(work.join(path)),
+        None => usual("ignore"),
+    }
+}
+
+/// The file with the person's own attributes, whatever a folder says.
+pub(super) fn attributes() -> Option<PathBuf> {
+    let asked = Command::new("git")
+        .args(["config", "--global", "--path", "--get"])
+        .arg("core.attributesFile")
+        .output();
+    let moved = asked.ok().filter(|asked| asked.status.success());
+    let moved = moved.and_then(|asked| String::from_utf8(asked.stdout).ok());
+    match moved {
+        Some(path) => Some(path.trim_end_matches('\n').into()),
+        None => usual("attributes"),
+    }
 }
 
 /// Git can be told not to look at a file again. Its changes would be lost, so
@@ -129,14 +148,18 @@ fn show_hidden(work: &Path, git: impl Fn(&[&str]) -> Command) -> Result<()> {
     Ok(())
 }
 
+/// Where Git LFS keeps what it has of a repository whose Git folder is `shared`.
+pub(super) fn lfs_objects(work: &Path, shared: &Path) -> PathBuf {
+    match setting(work, "lfs.storage") {
+        Some(moved) => shared.join(moved).join("objects"),
+        None => shared.join("lfs/objects"),
+    }
+}
+
 /// What Git LFS keeps in this repository and a server may not have.
 fn large(work: &Path, git: impl Fn(&[&str]) -> Command) -> Result<Vec<(PathBuf, Pointer)>> {
     let shared = text(git(&["rev-parse", "--git-common-dir"]))?;
-    let shared = work.join(shared);
-    let objects = match setting(work, "lfs.storage") {
-        Some(moved) => shared.join(moved).join("objects"),
-        None => shared.join("lfs/objects"),
-    };
+    let objects = lfs_objects(work, &work.join(shared));
     if !objects.is_dir() {
         return Ok(Vec::new());
     }

@@ -5,6 +5,7 @@
 //!
 //! A job shows the pass of its run. The hub looks the run up for each call, so a
 //! removed worker, a new key, a stop or the end of the run ends the pass.
+use super::inputs::{self, Brought, Cache, Inputs};
 use crate::{cli, git::Server, hub::Offered, program::Failure, subscription};
 use axum::{
     Json, Router,
@@ -27,7 +28,7 @@ use psys_fleet::{
 };
 use psys_model::relay::{HubConnection, Refusal, Refused, Route, Routes};
 use psys_model_relay::{Grant, LONGEST_HOURS, Relay, TokenId, answer, bind, spent};
-use psys_storage::forge::{Admit, Caller, router};
+use psys_storage::forge::{Admit, Caller, folder, router};
 use psys_types::{Format, ModelError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -129,8 +130,16 @@ pub async fn repositories(hub: &Arc<Hub>) -> Result<Option<(Server, Router)>, Fa
     Ok(Some((server, routes)))
 }
 
-pub fn payload(program: Program, loan: Option<&Loan>, place: Option<&Place>) -> Value {
+pub fn payload(
+    program: Program,
+    loan: Option<&Loan>,
+    place: Option<&Place>,
+    inputs: Option<&Inputs>,
+) -> Value {
     let mut payload = Value::from(program);
+    if let Some(inputs) = inputs {
+        payload[inputs::FIELD] = json!(inputs);
+    }
     if let Some(place) = place {
         payload[GIT] = json!(place);
     }
@@ -302,19 +311,29 @@ async fn call(
 }
 
 /// The worker's side: runs programs, with a way to the hub's models for a job
-/// that has a loan, and to its repository for one that names it.
+/// that has a loan, to its repository for one that names it, and with the files
+/// that it was given.
 pub struct Lending {
     programs: Arc<Processes>,
     hub: String,
     pin: Option<Digest>,
+    cache: Arc<Cache>,
+}
+
+/// What a program needs until it ends.
+struct Around {
+    _tunnel: Tunnel,
+    _inputs: Option<Brought>,
+    _attributes: Option<tempfile::NamedTempFile>,
 }
 
 impl Lending {
-    pub fn new(programs: Processes, hub: String, pin: Option<Digest>) -> Self {
+    pub fn new(programs: Processes, hub: String, pin: Option<Digest>, cache: Cache) -> Self {
         Self {
             programs: Arc::new(programs),
             hub,
             pin,
+            cache: Arc::new(cache),
         }
     }
 }
@@ -322,20 +341,26 @@ impl Lending {
 impl Runner for Lending {
     fn run(&self, mut task: Task) -> BoxFuture<'static, Ended> {
         let (loan, place) = (Loan::of(&task.payload), Place::of(&task.payload));
-        if loan.is_none() && place.is_none() {
+        let inputs = Inputs::of(&task.payload);
+        if loan.is_none() && place.is_none() && inputs.is_none() {
             return self.programs.run(task);
         }
         let (programs, hub, pin) = (self.programs.clone(), self.hub.clone(), self.pin.clone());
+        let cache = self.cache.clone();
         Box::pin(async move {
             // Nothing has started yet, so a stop needs no further proof.
             let ready = tokio::select! {
-                ready = prepare(&task, loan, place, &hub, pin.as_ref()) => ready,
+                ready = async {
+                    let tunnel = Tunnel::open(&hub, pin.as_ref()).await;
+                    let tunnel = tunnel.map_err(|error| error.to_string())?;
+                    prepare(&task, loan, place, inputs, tunnel, &cache).await
+                } => ready,
                 () = task.stopping() => {
                     return Ended::Terminated(Exit::note("it had not started"));
                 }
             };
             match ready {
-                Ok((_tunnel, program)) => {
+                Ok((_around, program)) => {
                     task.payload = program.into();
                     programs.run(task).await
                 }
@@ -359,40 +384,65 @@ async fn prepare(
     task: &Task,
     loan: Option<Loan>,
     place: Option<Place>,
-    hub: &str,
-    pin: Option<&Digest>,
-) -> Result<(Tunnel, Program), String> {
+    inputs: Option<Inputs>,
+    tunnel: Tunnel,
+    cache: &Cache,
+) -> Result<(Around, Program), String> {
     let mut payload = task.payload.clone();
     if let Some(fields) = payload.as_object_mut() {
         fields.remove(FIELD);
         fields.remove(GIT);
+        fields.remove(inputs::FIELD);
     }
     let mut program: Program = serde_json::from_value(payload)
         .map_err(|error| format!("the payload is not a program: {error}"))?;
-    let tunnel = Tunnel::open(hub, pin).await.map_err(|e| e.to_string())?;
     let token = task.pass().map_err(|e| e.to_string())?;
+    let mut around = Around {
+        _tunnel: tunnel,
+        _inputs: None,
+        _attributes: None,
+    };
+    let url = around._tunnel.url().to_owned();
+    if let Some(inputs) = inputs {
+        let brought = cache.bring(&inputs, &url, &token).await?;
+        let folder = brought.folder.path().to_string_lossy().into_owned();
+        program.env.insert("PSYCHE_INPUTS".into(), folder);
+        around._inputs = Some(brought);
+    }
     if let Some(Place { repo, branch }) = place {
-        let url = tunnel.url();
+        // Git here brings and sends the files behind pointers as well.
+        let attributes = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+        std::fs::write(&attributes, folder::attributes()).map_err(|e| e.to_string())?;
+        let file = attributes.path().to_string_lossy().into_owned();
+        let filter = crate::git::filter().map_err(|e| e.to_string())?;
+        around._attributes = Some(attributes);
         for (name, value) in [
             ("PSYCHE_GIT_URL", format!("{url}/git/{repo}.git")),
             ("PSYCHE_GIT_BRANCH", branch),
             // Git sends the pass to this address and to no other.
-            ("GIT_CONFIG_COUNT", "1".into()),
+            ("GIT_CONFIG_COUNT", "3".into()),
             ("GIT_CONFIG_KEY_0", format!("http.{url}/.extraHeader")),
             (
                 "GIT_CONFIG_VALUE_0",
                 format!("Authorization: Bearer {token}"),
             ),
+            ("GIT_CONFIG_KEY_1", "core.attributesFile".into()),
+            ("GIT_CONFIG_VALUE_1", file),
+            (
+                "GIT_CONFIG_KEY_2",
+                format!("filter.{}.process", folder::FILTER),
+            ),
+            ("GIT_CONFIG_VALUE_2", filter),
             ("GIT_TERMINAL_PROMPT", "0".into()),
         ] {
             program.env.insert(name.into(), value);
         }
     }
     let Some(loan) = loan else {
-        return Ok((tunnel, program));
+        return Ok((around, program));
     };
     let connection = HubConnection {
-        url: tunnel.url().to_owned(),
+        url,
         token,
         authority: None,
     };
@@ -411,7 +461,7 @@ async fn prepare(
     ] {
         program.env.insert(name.into(), value);
     }
-    Ok((tunnel, program))
+    Ok((around, program))
 }
 
 /// The route of the first account that the owner named for the job.
@@ -456,8 +506,8 @@ mod tests {
             max_concurrent: 1,
         };
         // A job without models looks as it always did.
-        assert_eq!(payload(program(), None, None), Value::from(program()));
-        let mut lent = payload(program(), Some(&loan), None);
+        assert_eq!(payload(program(), None, None, None), Value::from(program()));
+        let mut lent = payload(program(), Some(&loan), None, None);
         assert_eq!(Loan::of(&lent), Some(loan));
         lent[FIELD]["more"] = json!(1);
         assert_eq!(Loan::of(&lent), None);

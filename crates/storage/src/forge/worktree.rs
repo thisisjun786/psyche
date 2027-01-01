@@ -134,7 +134,7 @@ impl Worktree {
     /// Keep the bytes beside the worktree and put a pointer in their place.
     fn point(&self, file_name: &str, bytes: impl Read) -> Result<()> {
         let staged = self.staged();
-        let pointer = staged.add(bytes)?;
+        let (pointer, _) = staged.add(bytes)?;
         self.place(file_name, pointer.text().as_bytes())
     }
 
@@ -168,7 +168,7 @@ impl Worktree {
     }
 
     fn pointer(&self, bytes: &[u8]) -> Option<(&Large, Pointer)> {
-        let pointer = Pointer::parse(bytes).filter(|pointer| pointer.stored().is_some())?;
+        let pointer = Pointer::checked_out(bytes).filter(|pointer| pointer.stored().is_some())?;
         Some((self.forge.large.as_ref()?, pointer))
     }
 
@@ -271,7 +271,9 @@ impl Worktree {
         )?;
         if let Some(large) = &self.forge.large {
             // A long upload must not keep a transaction open.
-            large.bring(&dest, &self.staged()).await?;
+            let staged = self.staged();
+            let find = |pointer: &Pointer| staged.find(&pointer.stored()?.0);
+            large.bring(&self.repo, &dest, find).await?;
         }
         let tx = db.transaction().await?;
         let lock = "SELECT generation FROM psyche_forge.repositories WHERE name=$1 FOR UPDATE";

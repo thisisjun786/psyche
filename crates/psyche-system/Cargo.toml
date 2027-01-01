@@ -12,59 +12,122 @@ keywords = ["agent", "llm", "memory", "runtime", "psyche"]
 categories = ["artificial-intelligence", "asynchronous"]
 publish = true
 
+[package.metadata.docs.rs]
+all-features = true
+
+# Each feature is the role of a part, which is its package name without `psys-`.
+# Without any, a core gets the Core Slot and Icarus. No feature turns on a part that it
+# does not need.
 [features]
-# The official packs. A core that is built with one still offers it only to the
-# products that name it under `packs:`.
-pack-coding = ["dep:psys-pack-coding"]
-pack-general = ["dep:psys-pack-general"]
-# Theia for browser pages. It brings a client for the DevTools protocol.
-surface-browser = ["dep:psys-surface-browser"]
-# Theia for the windows of a desktop.
-surface-desktop = ["dep:psys-surface-desktop"]
+default = []
+# Everything below.
+full = [
+    "behavior", "capture", "channel-mail", "channel-telegram", "cognition", "connector-runner",
+    "corpus", "embed", "fleet", "git-sync", "harness", "ingest", "method", "model",
+    "model-relay", "pack-coding", "pack-general", "pg", "storage", "surface-browser",
+    "surface-desktop", "tools", "world",
+]
+
+# Pieria beside the Core Slot and Icarus
+harness = ["dep:psys-harness"]
+git-sync = ["dep:psys-git-sync"]
+tools = ["dep:psys-tools", "psys-kit/tools"]
+
+# Moirai
+behavior = ["dep:psys-behavior"]
+cognition = ["dep:psys-cognition"]
+world = ["dep:psys-world"]
+
+# Gaia
+storage = ["dep:psys-storage"]
+corpus = ["dep:psys-corpus"]
+method = ["dep:psys-method"]
+pack-coding = ["method", "dep:psys-pack-coding"]
+pack-general = ["method", "dep:psys-pack-general"]
+model = ["dep:psys-model"]
+model-relay = ["model", "dep:psys-model-relay"]
+embed = ["dep:psys-embed"]
+capture = ["connector-runner", "dep:psys-capture"]
+surface = ["dep:psys-surface"]
+surface-browser = ["surface", "dep:psys-surface-browser"]
+surface-desktop = ["surface", "dep:psys-surface-desktop"]
+fleet = ["dep:psys-fleet"]
+channel = ["dep:psys-channel", "psys-backend/channel"]
+channel-mail = ["channel", "dep:psys-channel-mail"]
+channel-telegram = ["channel", "dep:psys-channel-telegram"]
+ingest = ["connector-runner", "dep:psys-ingest"]
+connector-runner = ["dep:psys-connector-runner"]
+
+# PostgreSQL. An adapter brings the contract it serves and `storage`, which owns every
+# table. `pg` turns on all of them.
+pg = [
+    "capture-pg", "corpus-pg", "fleet-pg", "ingest-pg", "ledger-pg", "recall-pg",
+    "session-journal-pg",
+]
+capture-pg = ["capture", "storage", "dep:psys-capture-pg"]
+corpus-pg = ["corpus", "storage", "dep:psys-corpus-pg"]
+fleet-pg = ["fleet", "storage", "dep:psys-fleet-pg"]
+ingest-pg = ["ingest", "storage", "dep:psys-ingest-pg"]
+ledger-pg = ["storage", "dep:psys-ledger-pg"]
+recall-pg = ["cognition", "storage", "dep:psys-recall-pg"]
+session-journal-pg = ["storage", "dep:psys-session-journal-pg"]
 
 [dependencies]
+# The smallest core.
 psys-backend.workspace = true
-psys-behavior.workspace = true
-psys-capture.workspace = true
-psys-channel.workspace = true
-psys-channel-mail.workspace = true
-psys-channel-telegram.workspace = true
-psys-cognition.workspace = true
-psys-connector-runner.workspace = true
 psys-contract.workspace = true
-psys-corpus.workspace = true
-psys-fleet = { workspace = true, features = ["full"] }
-psys-fleet-pg.workspace = true
-psys-git-sync.workspace = true
-psys-harness.workspace = true
-psys-ingest.workspace = true
 psys-kit.workspace = true
-psys-ledger-pg.workspace = true
-psys-method.workspace = true
-psys-model.workspace = true
 psys-outlets = { workspace = true, features = ["requests"] }
-psys-pack-coding = { workspace = true, optional = true }
-psys-pack-general = { workspace = true, optional = true }
 psys-permission.workspace = true
 psys-runtime.workspace = true
 psys-session-journal.workspace = true
-psys-session-journal-pg.workspace = true
-psys-storage.workspace = true
-psys-surface.workspace = true
+psys-types.workspace = true
+
+# Each of these has a feature above.
+psys-behavior = { workspace = true, optional = true }
+psys-capture = { workspace = true, optional = true }
+psys-capture-pg = { workspace = true, optional = true }
+psys-channel = { workspace = true, optional = true }
+psys-channel-mail = { workspace = true, optional = true }
+psys-channel-telegram = { workspace = true, optional = true }
+psys-cognition = { workspace = true, optional = true }
+psys-connector-runner = { workspace = true, optional = true }
+psys-corpus = { workspace = true, optional = true }
+psys-corpus-pg = { workspace = true, optional = true }
+psys-embed = { workspace = true, optional = true }
+psys-fleet = { workspace = true, features = ["full"], optional = true }
+psys-fleet-pg = { workspace = true, optional = true }
+psys-git-sync = { workspace = true, optional = true }
+psys-harness = { workspace = true, optional = true }
+psys-ingest = { workspace = true, optional = true }
+psys-ingest-pg = { workspace = true, optional = true }
+psys-ledger-pg = { workspace = true, optional = true }
+psys-method = { workspace = true, optional = true }
+psys-model = { workspace = true, optional = true }
+psys-model-relay = { workspace = true, optional = true }
+psys-pack-coding = { workspace = true, optional = true }
+psys-pack-general = { workspace = true, optional = true }
+psys-recall-pg = { workspace = true, optional = true }
+psys-session-journal-pg = { workspace = true, optional = true }
+psys-storage = { workspace = true, optional = true }
+psys-surface = { workspace = true, optional = true }
 psys-surface-browser = { workspace = true, optional = true }
 psys-surface-desktop = { workspace = true, optional = true }
-psys-types.workspace = true
-psys-world.workspace = true
+psys-tools = { workspace = true, optional = true }
+psys-world = { workspace = true, optional = true }
 
 [dev-dependencies]
 futures-util = "0.3"
 psys-mock-gateway = { path = "../mock-gateway" }
-psys-pack-coding = { path = "../packs/psys-pack-coding" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[[test]]
+name = "harbor"
+required-features = ["behavior", "cognition", "model", "pack-coding", "storage", "world"]
 
 [[test]]
 name = "packs"

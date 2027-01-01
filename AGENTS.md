@@ -46,7 +46,7 @@ These three only group modules. The module is the unit that is replaced, owns re
 | Originals of what was on a screen or heard, and their PostgreSQL store (Theia, Mnemosyne) | `crates/capture/`, `crates/capture-pg/` (tables in `crates/storage/migrations/capture/`) |
 | Steps and evidence of a goal, design maps (Daedalus) | `crates/harness/` (design maps in `crates/harness/src/design_map/`) |
 | Second core that CI runs without Psyche Core | `crates/second-core/` |
-| Umbrella package `psyche-system`: core slot and every module that has code in one dependency | `crates/psyche-system/` |
+| Umbrella package `psyche-system`: core slot and Icarus, and a feature for every other module | `crates/psyche-system/` |
 | Runtime orchestration, compaction and child sessions (Icarus) | `crates/runtime/`, `crates/loop/`, `crates/outlets/`, `crates/types/` |
 | Session journal, permissions, model calls, tools | `crates/record/`, `crates/permission/`, `crates/model/`, `crates/tools/` |
 | Model calls of worker computers through the hub (Rhea) | `crates/model-relay/`, `crates/model/src/relay.rs` |

@@ -7,22 +7,107 @@
       "cognition-engine",
       "world-engine"
     ],
-    "separate_crates": [
-      "psys-behavior",
-      "psys-cognition",
-      "psys-embed",
-      "psys-harness",
-      "psys-ingest",
-      "psys-method",
-      "psys-model",
-      "psys-runtime",
-      "psys-storage",
-      "psys-surface",
-      "psys-world"
-    ],
-    "kernel_crates": [
-      "psys-harness",
-      "psys-runtime"
+    "separate_modules": {
+      "Icarus": [
+        "psys-loop",
+        "psys-masking",
+        "psys-runtime",
+        "psys-session-journal",
+        "psys-tools"
+      ],
+      "Daedalus": [
+        "psys-harness"
+      ],
+      "Clotho": [
+        "psys-world"
+      ],
+      "Lachesis": [
+        "psys-behavior"
+      ],
+      "Atropos": [
+        "psys-cognition"
+      ],
+      "Mnemosyne": [
+        "psys-corpus",
+        "psys-storage"
+      ],
+      "Themis": [
+        "psys-method",
+        "psys-pack-coding",
+        "psys-pack-general"
+      ],
+      "Rhea": [
+        "psys-embed",
+        "psys-mock-gateway",
+        "psys-model",
+        "psys-model-relay"
+      ],
+      "Theia": [
+        "psys-capture",
+        "psys-surface",
+        "psys-surface-browser",
+        "psys-surface-desktop"
+      ],
+      "Phoebe": [
+        "psys-fleet"
+      ],
+      "Tethys": [
+        "psys-channel",
+        "psys-channel-mail",
+        "psys-channel-telegram",
+        "psys-ingest"
+      ],
+      "Git sync": [
+        "psys-git-sync"
+      ],
+      "connector runner": [
+        "psys-connector-runner"
+      ]
+    },
+    "shared_crates": {
+      "psys-connector-runner": [
+        "Tethys",
+        "Theia"
+      ]
+    },
+    "adapters": {
+      "psys-ledger-pg": [],
+      "psys-session-journal-pg": [
+        "psys-session-journal"
+      ],
+      "psys-corpus-pg": [
+        "psys-corpus"
+      ],
+      "psys-recall-pg": [
+        "psys-cognition"
+      ],
+      "psys-fleet-pg": [
+        "psys-fleet"
+      ],
+      "psys-capture-pg": [
+        "psys-capture"
+      ],
+      "psys-ingest-pg": [
+        "psys-ingest"
+      ]
+    },
+    "core_slot": {
+      "psys-backend": [
+        "psys-channel"
+      ],
+      "psys-contract": [],
+      "psys-kit": [
+        "psys-tools"
+      ],
+      "psys-outlets": [],
+      "psys-permission": [],
+      "psys-types": []
+    },
+    "applications": [
+      "psyche-system",
+      "psys",
+      "psys-mind-cli",
+      "psys-second-core"
     ],
     "without_engines": [
       "psys-kit",
@@ -460,7 +545,6 @@
           "note": "Moving work needs a store, and `packs:` needs methods. Only its tests supply them.",
           "uses": [
             "psys-backend",
-            "psys-fleet",
             "psys-harness",
             "psys-kit",
             "psys-outlets",
@@ -470,6 +554,7 @@
           ],
           "tests_use": [
             "psys-contract",
+            "psys-fleet",
             "psys-git-sync",
             "psys-method",
             "psys-pack-coding",
@@ -537,6 +622,7 @@
             "psys-backend",
             "psys-behavior",
             "psys-capture",
+            "psys-capture-pg",
             "psys-channel",
             "psys-channel-mail",
             "psys-channel-telegram",
@@ -544,19 +630,24 @@
             "psys-connector-runner",
             "psys-contract",
             "psys-corpus",
+            "psys-corpus-pg",
+            "psys-embed",
             "psys-fleet",
             "psys-fleet-pg",
             "psys-git-sync",
             "psys-harness",
             "psys-ingest",
+            "psys-ingest-pg",
             "psys-kit",
             "psys-ledger-pg",
             "psys-method",
             "psys-model",
+            "psys-model-relay",
             "psys-outlets",
             "psys-pack-coding",
             "psys-pack-general",
             "psys-permission",
+            "psys-recall-pg",
             "psys-runtime",
             "psys-session-journal",
             "psys-session-journal-pg",
@@ -564,6 +655,7 @@
             "psys-surface",
             "psys-surface-browser",
             "psys-surface-desktop",
+            "psys-tools",
             "psys-types",
             "psys-world"
           ],

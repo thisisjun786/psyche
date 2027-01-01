@@ -10,6 +10,9 @@ uses them unchanged ([0011](../../docs/decisions/0011-one-hub-many-workers.md)).
 | [`channel`](src/channel.rs), [`delivery`](src/delivery.rs), used by the messengers and mail of **Tethys** | Takes messages in once, sends each once and keeps the proof | Chooses the messengers, the words, and who is told what |
 | [`approval`](src/approval.rs) | Carries one exact act to a person's screens and one answer back | Draws the card, signs people in and pushes |
 
+The feature `channel`, which is on by default, brings the second part and with it
+[`psys-channel`](../channel/README.md). The clock and the approval relay work without it.
+
 All three keep their records in a [`Store`](src/store.rs), the contract
 [`outlets::rows`](../outlets/src/rows.rs). `FileStore` is a folder
 for one program on one computer, and `SharedStore` is the same folder for several
@@ -116,4 +119,5 @@ This crate opens no connection.
 
 ```sh
 cargo test --locked -p psys-backend
+cargo test --locked -p psys-backend --no-default-features --tests
 ```

@@ -140,7 +140,7 @@ Code that only the runtime uses is a module of `psys-runtime`. Two small package
 | `psys-ledger-pg` | [`crates/seat-pg/`](../../crates/seat-pg/README.md) | Mnemosyne | AGPL-3.0-only | PostgreSQL adapter for the canonical ledger, its receipts and withdrawals. It was `psys-seat-pg` in `0.0.1-alpha.1` |
 | `psys-capture` | [`crates/capture/`](../../crates/capture/README.md) | Theia | AGPL-3.0-only | Originals of what was on a screen or heard by a device, the time they cover and the contract of their store |
 | `psys-capture-pg` | [`crates/capture-pg/`](../../crates/capture-pg/README.md) | Mnemosyne, Theia | AGPL-3.0-only | PostgreSQL store for those originals |
-| `psys-method` | [`crates/method/`](../../crates/method/README.md) | Daedalus, Themis | AGPL-3.0-only | Themis method selection, package review, kit checks and the design map |
+| `psys-method` | [`crates/method/`](../../crates/method/README.md) | Daedalus, Themis | AGPL-3.0-only | Themis method selection, steps of a method, package review, kit checks and the design map |
 | `psys-pack-coding` | [`crates/packs/psys-pack-coding/`](../../crates/packs/psys-pack-coding/README.md) | Themis | AGPL-3.0-only | The coding pack: skills and work kits for software |
 | `psys-pack-general` | [`crates/packs/psys-pack-general/`](../../crates/packs/psys-pack-general/README.md) | Themis | AGPL-3.0-only | The general pack: skills, work kits and scenarios for research, screens, media and everyday work |
 | `psys-mock-gateway` | [`crates/mock-gateway/`](../../crates/mock-gateway/README.md) | Rhea | AGPL-3.0-only | Local HTTP server for deterministic model tests |

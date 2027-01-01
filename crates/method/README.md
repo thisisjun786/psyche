@@ -76,6 +76,26 @@ Append the requested revision to the turn history after the opening.
 
 The model chooses. No call sorts a message before the answer, and no tool depends on an open kit.
 
+## Steps of a method
+
+A skill folder may hold a `steps.yaml`. `Pinned::steps` reads it with the method, so the hash of the pin covers it too. A method without the file has no steps.
+
+```yaml
+steps:
+  - id: research
+    task: List the prices
+    gives:
+      - name: prices
+        fields: [item, source]   # filled in, in each row
+  - id: proofread
+    task: Look for typing errors
+    needs: [research]
+    done_when: ["No typing errors are left"]
+    optional: true
+```
+
+A step is required unless it says `optional: true`. It needs only steps above it and names an output or a `done_when` line, since nothing else could prove it. One with `outward: true` also names a `(receipt)` line. A fault is reported with the ID of its step. Themis defines and checks this form. [Daedalus](../harness/README.md) decides whether the next step may start, and the core accepts the work.
+
 ## Design map
 
 [`design_map`](src/design_map/mod.rs) reads the `.design-map/` folder of any repository: cards with acceptance criteria, a decision feed and evidence. The host implements `Checkout` to choose which files it may read. `DesignMap::load` returns only a map that passes every check, and each edit returns a new checked map for the host to review and write.

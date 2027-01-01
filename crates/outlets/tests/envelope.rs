@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A door fixes how far work reaches, and a piece never reaches further.
 use psys_outlets::envelope::{
-    Act, Ask, Criterion, Envelope, Method, Place, Proof, Reach, Route, Target, Wider,
+    Act, Ask, Criterion, Envelope, Method, Place, Proof, Reach, Route, Target, Verdict, Wider,
+    digest,
 };
 use psys_types::Door;
 
@@ -127,4 +128,20 @@ fn the_ending_of_a_line_says_how_it_is_proved() {
     ] {
         assert_eq!(Criterion::read(line).proof, proof, "{line}");
     }
+}
+
+#[test]
+fn a_finding_names_the_evidence_that_was_there_and_an_empty_file_is_none() {
+    let line = Criterion::read("The report is there (file)");
+    let found = line.file(Some(b"Dear harbour"));
+    assert_eq!(found, line.met(&digest(b"Dear harbour")));
+    for nothing in [None, Some(b"".as_slice())] {
+        assert_eq!(line.file(nothing).verdict, Verdict::NotMet);
+    }
+    let run = line.tested(true, "run 12");
+    assert_eq!(
+        (run.verdict, run.criterion.proof),
+        (Verdict::Met, Proof::Test)
+    );
+    assert_ne!(run.criterion, line);
 }

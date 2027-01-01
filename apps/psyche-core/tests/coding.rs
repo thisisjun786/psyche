@@ -213,6 +213,53 @@ fn work_in_the_folder_runs_without_a_question() {
     assert!(!scene.home.path().join("log").exists());
 }
 
+/// Each door is opened by its current and its older name. A door that looks
+/// runs no change and asks nothing, and the one that acts asks nothing extra.
+#[test]
+fn a_door_that_looks_still_reads_and_the_door_that_acts_asks_nothing() {
+    for (door, acts) in [
+        ("dw", false),
+        ("du", false),
+        ("dc", false),
+        ("fw", false),
+        ("fu", false),
+        ("fc", false),
+        ("dg", true),
+        ("fg", true),
+    ] {
+        let scene = Scene::new();
+        let edit = json!({"path":"src/a.py","edits":[{"oldText":"6 * 7","newText":"6 * 9"}]});
+        let gateway = Gateway::new(vec![
+            call("read", "read", json!({"path":"src/a.py"})),
+            call("grep", "grep", json!({"pattern":"print"})),
+            call("edit", "edit", edit),
+            call("write", "write", json!({"path":"b.txt","content":"b"})),
+            shell("shell", "echo c > c.txt"),
+            answer(),
+        ]);
+        let mut rpc = scene.rpc(&gateway);
+        rpc.send(json!({"type":"use_skill","id":50,"skill":door}));
+        rpc.until("skill_added");
+        if !acts {
+            assert_eq!(rpc.until("mode")["mode"], "plan", "{door}");
+        }
+        let (asked, ended) = turn(&mut rpc, true);
+        assert!(asked.is_empty(), "{door}: {asked:?}");
+        let done = |id: &str| ended.contains(&(id.to_owned(), "done".to_owned()));
+        for id in ["read", "grep"] {
+            assert!(done(id), "{door} {id}: {ended:?}");
+        }
+        for id in ["edit", "write", "shell"] {
+            assert_eq!(done(id), acts, "{door} {id}: {ended:?}");
+        }
+        let text = fs::read_to_string(scene.work.join("src/a.py")).unwrap();
+        assert_eq!(text.contains("6 * 9"), acts, "{door}");
+        for file in ["b.txt", "c.txt"] {
+            assert_eq!(scene.work.join(file).exists(), acts, "{door} {file}");
+        }
+    }
+}
+
 #[test]
 fn links_inside_the_folder_and_a_childs_programs_work() {
     let scene = Scene::new();

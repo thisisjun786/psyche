@@ -483,6 +483,19 @@ impl Ledger {
         self.plan.cards.iter().map(view).collect()
     }
 
+    /// The cards together with their state on the map. `state` reads the map now,
+    /// because the ledger keeps no state of its own that could disagree with it.
+    #[must_use]
+    pub fn board<S>(&self, mut state: impl FnMut(&str) -> Option<S>) -> Vec<(CardView, Option<S>)> {
+        let cards = self.cards().into_iter();
+        cards
+            .map(|card| {
+                let state = state(&card.id);
+                (card, state)
+            })
+            .collect()
+    }
+
     fn steps(&self) -> impl Iterator<Item = &Step> {
         self.order.iter().map(|at| &self.plan.steps[*at])
     }

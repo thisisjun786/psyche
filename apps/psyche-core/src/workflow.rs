@@ -7,6 +7,7 @@ use crate::protocol::{MapAction, SkillView, WorkMode};
 use psys_kit::hands::PlanMode;
 use psys_method::pack::Packs;
 use psys_method::{Asset, Layer, Library, Package, Publisher};
+use psys_outlets::envelope::Reach;
 use psys_runtime::{Error, Live};
 use psys_types::{Door, Note, Seen};
 use rustix::fs::{Mode, OFlags};
@@ -128,8 +129,8 @@ impl Workflow {
         }
         add(live, "skill", text).await?;
         let mode = match door {
-            Some((door, _)) if door.only_reads() => WorkMode::Plan,
-            Some((Door::Dg, _)) if bundled => WorkMode::Default,
+            Some((door, _)) if PlanMode::needed(Reach::of(door)) => WorkMode::Plan,
+            Some(_) if bundled => WorkMode::Default,
             _ => self.mode(),
         };
         let changed = mode != self.mode();

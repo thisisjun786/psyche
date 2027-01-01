@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A worker gets its own piece of the work and nothing else.
 use psys_harness::{
-    Ask, Ending, Envelope, Ledger, Method, Page, Plan, Reports, Route, Slot, Step, Target,
+    Ask, Ending, Envelope, Ledger, Method, Page, Plan, Reach, Reports, Route, Slot, Step, Target,
+    Wider,
 };
 
 fn whole(method: Method) -> Envelope {
@@ -66,4 +67,26 @@ fn a_worker_gets_its_own_piece_and_nothing_of_the_others() {
         assert!(!text.contains(other), "{other} leaked:\n{text}");
     }
     assert_eq!(text, slice.text());
+}
+
+#[test]
+fn a_step_that_asks_for_more_than_the_goal_has_gets_no_envelope() {
+    let plan = Plan {
+        envelope: whole(Method::Diagnose).with_reach(Reach::Probe).unwrap(),
+        cards: vec![],
+        steps: vec![Step::new("look", "Find the worn part").gives(Slot::file("part"))],
+    };
+    let mut ledger = Ledger::new(plan).unwrap();
+    let assignment = ledger.start("look", |_| None).unwrap();
+    let act = Ask::new(Route::method(Method::Change, None));
+    let (asked, most) = (Reach::Act, Reach::Probe);
+    let refused = ledger.slice(&assignment, act).unwrap_err();
+    assert_eq!(refused, Wider::Reach { asked, most });
+    let mut elsewhere = Ask::new(Route::method(Method::Find, None));
+    elsewhere.scope = vec!["yard/gate".into()];
+    let refused = ledger.slice(&assignment, elsewhere).unwrap_err();
+    assert_eq!(refused, Wider::Scope("yard/gate".into()));
+    let find = Ask::new(Route::method(Method::Find, None));
+    let slice = ledger.slice(&assignment, find).unwrap();
+    assert_eq!(slice.envelope.reach, Reach::Look);
 }

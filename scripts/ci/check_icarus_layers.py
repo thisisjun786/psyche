@@ -36,7 +36,7 @@ ALLOWED = {
     "psys-capture-pg": {"psys-types", "psys-outlets", "psys-capture", "psys-storage"},
     "psys-masking": set(),
     "psys-contract": set(),
-    "psys-method": {"psys-types"},
+    "psys-method": {"psys-types", "psys-outlets"},
     "psys-pack-coding": {"psys-method"},
     "psys-pack-general": {"psys-method"},
     "psys-storage": {"psys-contract"},

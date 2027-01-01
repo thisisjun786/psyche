@@ -34,9 +34,13 @@ pub mod start;
 use pack::{Open, Packs};
 use package::normalize;
 pub use package::{Asset, Draft, Package, Summary};
+use psys_outlets::envelope::Step;
 use psys_types::Door;
 
 pub type Hash = [u8; 32];
+
+/// The file of a method that lists its steps, if it has any.
+pub const STEPS: &str = "steps.yaml";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -59,6 +63,9 @@ pub enum Error {
     Changed,
     #[error("test results failed or left required cases untested")]
     Unverified,
+    /// The steps of a method cannot be used as written.
+    #[error("{STEPS}: {0}")]
+    Steps(#[from] format::Error),
     #[error("could not read skill")]
     Read(#[from] std::io::Error),
 }
@@ -130,6 +137,20 @@ impl Pinned {
 
     pub fn resource(&self, path: &str) -> Result<Vec<u8>, Error> {
         self.revision.resource(path)
+    }
+
+    /// The steps in [`STEPS`], checked, or none when the method has no such file.
+    /// They belong to this pin: another wording of them has another hash.
+    ///
+    /// # Errors
+    /// The file changed, or a step is not valid. The error names it.
+    pub fn steps(&self) -> Result<Vec<Step>, Error> {
+        let page = match self.resource(STEPS) {
+            Err(Error::Missing) => return Ok(Vec::new()),
+            page => page?,
+        };
+        let page = String::from_utf8(page).map_err(|_| Error::Invalid("steps encoding"))?;
+        Ok(format::steps(&page)?)
     }
 
     pub fn layer(&self) -> Layer {

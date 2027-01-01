@@ -19,13 +19,17 @@ pub mod glance;
 pub mod hands;
 pub mod judgments;
 pub mod look_back;
+pub mod node;
 pub mod outline;
 pub mod persona;
 pub mod provider_auth;
 pub mod seat;
 pub mod seat_test;
+pub mod slots;
 pub mod status;
 pub mod work_list;
+
+pub use psys_tools::outbound;
 
 use std::sync::Arc;
 

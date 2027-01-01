@@ -56,12 +56,12 @@ The **Core Slot** is the contract a product core implements to connect the engin
 | Package | Folder | Owner | Licence | Purpose |
 | --- | --- | --- | --- | --- |
 | `psys` | [`apps/psyche-core/`](../../apps/psyche-core/README.md) | Psyche Core | AGPL-3.0-only | Built-in Psyche Core, which assembles the engines and provides `psyche`, its short name `psys` and `psyche-terminal` |
-| `psys-kit` | [`crates/kit/`](../../crates/kit/README.md) | Core Slot | AGPL-3.0-only | Assembly any core can use: privacy exclusions, background supervision, engine rights, withdrawal, memory actions and tool binding |
+| `psys-kit` | [`crates/kit/`](../../crates/kit/README.md) | Core Slot | AGPL-3.0-only | Assembly any core can use: privacy exclusions, background supervision, engine rights, withdrawal, memory actions, tool binding, and the measurements and job slots of a worker computer |
 | `psys-fleet` | [`crates/fleet/`](../../crates/fleet/README.md) | Core Slot | AGPL-3.0-only | Hub, roster and workers on other computers: invitations, keys, leases, late results and confirmed stops |
 | `psys-backend` | [`crates/backend/`](../../crates/backend/README.md) | Core Slot | AGPL-3.0-only | Parts any core can use in the background: a scheduler clock, a contract for messengers and mail with a delivery ledger, and an approval relay |
 | `psys-second-core` | [`crates/second-core/`](../../crates/second-core/README.md) | Core Slot | AGPL-3.0-only | A small product with its own memory and world. CI runs it without Psyche Core on disk |
 | `psyche-system` | [`crates/psyche-system/`](../../crates/psyche-system/README.md) | Core Slot | AGPL-3.0-only | One dependency for the core slot and all seven engines |
-| `psys-contract` | [`crates/contract/`](../../crates/contract/README.md) | Core Slot | AGPL-3.0-only | Product declarations including `made_for`, features, agents, world, texts and methods |
+| `psys-contract` | [`crates/contract/`](../../crates/contract/README.md) | Core Slot | AGPL-3.0-only | Product declarations including `made_for`, features, agents, world, texts and methods. Also job placement across computers, outbound policies and the parcel that moves a job |
 | `psys-outlets` | [`crates/outlets/`](../../crates/outlets/README.md) | Core Slot | AGPL-3.0-only | Outlet and Plug interfaces, private runs, models, session storage and engine commits. Its `requests` feature adds journal replay, request encoding, usage and budget contracts |
 | `psys-permission` | [`crates/permission/`](../../crates/permission/README.md) | Core Slot | AGPL-3.0-only | Checks exact outward acts and user decisions against host policy |
 
@@ -92,7 +92,7 @@ Code that only the runtime uses is a module of `psys-runtime`. Two small package
 | `psys-recall-pg` | [`crates/recall-pg/`](../../crates/recall-pg/README.md) | Atropos, Mnemosyne | AGPL-3.0-only | PostgreSQL and pgvector recall store for Atropos |
 | `psys-embed` | [`crates/embed/`](../../crates/embed/README.md) | Atropos | AGPL-3.0-only | Embedding client for recall indexing |
 | `psys-world` | [`crates/world/`](../../crates/world/README.md) | Clotho | AGPL-3.0-only | Clotho kernel for spaces, rooms, simulation and drawing worker |
-| `psys-storage` | [`crates/storage/`](../../crates/storage/README.md) | Mnemosyne | AGPL-3.0-only | Mnemosyne storage and recovery |
+| `psys-storage` | [`crates/storage/`](../../crates/storage/README.md) | Mnemosyne | AGPL-3.0-only | Mnemosyne storage and recovery, large files, moving a job between computers, and Git sync with merge checks |
 | `psys-seat-pg` | [`crates/seat-pg/`](../../crates/seat-pg/README.md) | Mnemosyne | AGPL-3.0-only | PostgreSQL session storage and commit Outlets |
 | `psys-method` | [`crates/method/`](../../crates/method/README.md) | Larnax | AGPL-3.0-only | Larnax method selection, package review, kit checks and the design map |
 | `psys-mock-gateway` | [`crates/mock-gateway/`](../../crates/mock-gateway/README.md) | RIYA | AGPL-3.0-only | Local HTTP server for deterministic model tests |

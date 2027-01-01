@@ -26,6 +26,23 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+fn gated(
+    worker: &Path,
+    root: &Path,
+    name: &str,
+    args: &str,
+    access: Access,
+    search: &[(&str, &str)],
+    kept: &Kept,
+) -> std::io::Result<Process> {
+    let command = std::process::Command::new(worker);
+    let start = process::Start {
+        command,
+        prepare: &|_| (),
+    };
+    Process::gated(start, root, name, args, access, search, kept)
+}
+
 struct Session(PathBuf);
 
 impl Session {
@@ -44,7 +61,7 @@ impl Session {
     }
 
     fn with(&self, access: Access, name: &str, args: serde_json::Value) -> Process {
-        Process::gated(
+        gated(
             Path::new(env!("CARGO_BIN_EXE_psyche-worker")),
             &self.0,
             name,
@@ -415,7 +432,7 @@ fn explicit_confinement_restricts_writes_or_refuses_to_launch() {
     let root = session.0.join("root");
     fs::create_dir(&root).unwrap();
     let args = json!({"command":"printf ok > inside && printf bad > ../outside"});
-    let mut worker = Process::gated(
+    let mut worker = gated(
         Path::new(env!("CARGO_BIN_EXE_psyche-worker")),
         &root,
         "shell",
@@ -476,7 +493,7 @@ fn confined_shell_and_children_stay_in_the_session() {
                    ! (printf bad > link) && ! ls .. && ! /usr/bin/curl --version && \
                    ! (kill -0 $PPID) && printf done || exit 1; \
                    sleep 30 & echo $! > server";
-    let mut worker = Process::gated(
+    let mut worker = gated(
         Path::new(env!("CARGO_BIN_EXE_psyche-worker")),
         &root,
         "shell",
@@ -618,7 +635,7 @@ fn an_incompatible_worker_never_gets_the_request() {
     )
     .unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
-    let result = Process::gated(
+    let result = gated(
         &path,
         &session.0,
         "shell",
@@ -1080,7 +1097,7 @@ fn look_up_with(
     args: serde_json::Value,
     search: &[(&str, &str)],
 ) -> (String, bool) {
-    let mut worker = Process::gated(
+    let mut worker = gated(
         Path::new(env!("CARGO_BIN_EXE_psyche-worker")),
         &session.0,
         name,
@@ -1193,7 +1210,7 @@ fn only_a_search_gets_the_key_of_stencil_and_no_result_repeats_it() {
         ("read", json!({"path":"a"}), false),
         ("web_search", json!({"query":"rust"}), true),
     ] {
-        let mut worker = Process::gated(
+        let mut worker = gated(
             Path::new(env!("CARGO_BIN_EXE_psyche-worker")),
             &session.0,
             name,

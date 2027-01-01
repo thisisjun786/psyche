@@ -12,14 +12,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, Utc};
-use futures_util::{Stream, StreamExt as _};
+use futures_util::{Stream, StreamExt as _, stream::BoxStream};
 use hmac::{Hmac, KeyInit, Mac};
 use regex::Regex;
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Deserializer};
 use sha2::Digest as _;
 use tokio::fs::{self, File};
-use tokio::io::AsyncWriteExt as _;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::{OwnedRwLockReadGuard, RwLock};
 use url::Url;
 use uuid::Uuid;
@@ -27,6 +27,8 @@ use uuid::Uuid;
 const ADDRESS_LIFE: Duration = Duration::from_secs(3600);
 const PARTIAL: &str = "partial";
 const CALL_LIMIT: Duration = Duration::from_secs(30);
+/// For the bytes of one object, which can be many gigabytes. A signed address lasts as long.
+const TRANSFER_LIMIT: Duration = ADDRESS_LIFE;
 static XML: LazyLock<[Regex; 5]> = LazyLock::new(|| {
     [
         r"(?s)<Contents>(.*?)</Contents>",
@@ -210,6 +212,25 @@ pub enum TakeError {
     Folder(#[from] io::Error),
 }
 
+/// Why bytes could not move in or out of a store under their sha256.
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("the store does not have {0}")]
+    Missing(Sha256),
+    #[error("the bytes of {0} are not the expected size and sha256")]
+    Differs(Sha256),
+    #[error(transparent)]
+    Store(#[from] LargeFilesError),
+}
+
+impl From<io::Error> for StoreError {
+    fn from(error: io::Error) -> Self {
+        Self::Store(error.into())
+    }
+}
+
+type Bytes = BoxStream<'static, io::Result<Vec<u8>>>;
+
 struct Partial(PathBuf);
 
 impl Drop for Partial {
@@ -351,6 +372,120 @@ impl LargeFiles {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
                 Err(error) => Err(error.into()),
             },
+        }
+    }
+
+    /// Put a file into either kind of store. The store checks its hash.
+    pub async fn store(
+        &self,
+        bucket: Bucket,
+        sha256: &Sha256,
+        size: u64,
+        file: File,
+    ) -> Result<(), StoreError> {
+        self.put(bucket, sha256, size, chunks(file)).await
+    }
+
+    /// Copy an object straight into another store, which checks its hash.
+    pub async fn copy(
+        &self,
+        bucket: Bucket,
+        sha256: &Sha256,
+        size: u64,
+        to: &Self,
+    ) -> Result<(), StoreError> {
+        let bytes = self.get(bucket, sha256).await?;
+        to.put(bucket, sha256, size, bytes).await
+    }
+
+    /// Write an object to `out` and check it. On an error `out` holds bytes
+    /// that must not be used. A folder can change after an upload, so this does
+    /// not rely on the name of the object.
+    pub async fn read_into(
+        &self,
+        bucket: Bucket,
+        sha256: &Sha256,
+        size: u64,
+        out: &mut File,
+    ) -> Result<(), StoreError> {
+        let mut bytes = self.get(bucket, sha256).await?;
+        let (mut hasher, mut written) = (sha2::Sha256::new(), 0);
+        while let Some(chunk) = bytes.next().await {
+            let chunk = chunk?;
+            written += chunk.len() as u64;
+            if written > size {
+                break;
+            }
+            hasher.update(&chunk);
+            out.write_all(&chunk).await?;
+        }
+        if written != size || hasher.finalize()[..] != sha256.0 {
+            return Err(StoreError::Differs(*sha256));
+        }
+        Ok(())
+    }
+
+    async fn get(&self, bucket: Bucket, sha256: &Sha256) -> Result<Bytes, StoreError> {
+        match &self.backend {
+            Backend::BuiltIn(built_in) => {
+                let found = built_in.open(bucket, sha256).await?;
+                Ok(chunks(found.ok_or(StoreError::Missing(*sha256))?.0))
+            }
+            Backend::S3(s3) => {
+                let url = s3.sign("GET", s3.address.object(bucket, &sha256.to_string()), &[]);
+                let request = s3.client.get(url).timeout(TRANSFER_LIMIT);
+                let answer = request.send().await.map_err(LargeFilesError::from)?;
+                match answer.status() {
+                    StatusCode::OK => Ok(answer
+                        .bytes_stream()
+                        .map(|chunk| chunk.map(Into::into).map_err(io::Error::other))
+                        .boxed()),
+                    StatusCode::NOT_FOUND => Err(StoreError::Missing(*sha256)),
+                    status => Err(LargeFilesError::Status(status).into()),
+                }
+            }
+        }
+    }
+
+    async fn put(
+        &self,
+        bucket: Bucket,
+        sha256: &Sha256,
+        size: u64,
+        mut bytes: Bytes,
+    ) -> Result<(), StoreError> {
+        match &self.backend {
+            Backend::BuiltIn(built_in) => {
+                match built_in.take(bucket, sha256, size, &mut bytes).await {
+                    Ok(()) => Ok(()),
+                    Err(TakeError::Folder(error)) => Err(error.into()),
+                    Err(TakeError::Interrupted | TakeError::Differs) => {
+                        Err(StoreError::Differs(*sha256))
+                    }
+                }
+            }
+            Backend::S3(s3) => {
+                let upload = self
+                    .upload(bucket, sha256, "application/octet-stream")
+                    .expect("an S3 store signs uploads");
+                let mut request = s3
+                    .client
+                    .put(upload.url)
+                    .timeout(TRANSFER_LIMIT)
+                    // S3 refuses an upload of unknown length.
+                    .header("content-length", size)
+                    .body(reqwest::Body::wrap_stream(bytes));
+                for (name, value) in upload.headers {
+                    request = request.header(name, value);
+                }
+                let answer = request.send().await.map_err(LargeFilesError::from)?;
+                match answer.status() {
+                    status if status.is_success() => Ok(()),
+                    // The checksum in the signature did not match the bytes.
+                    StatusCode::BAD_REQUEST => Err(StoreError::Differs(*sha256)),
+                    status => Err(LargeFilesError::Status(status).into()),
+                }
+            }
         }
     }
 
@@ -536,6 +671,16 @@ impl BuiltIn {
         }
         Ok(objects)
     }
+}
+
+fn chunks(file: File) -> Bytes {
+    futures_util::stream::try_unfold(file, |mut file| async {
+        let mut chunk = vec![0; 256 * 1024];
+        let read = file.read(&mut chunk).await?;
+        chunk.truncate(read);
+        Ok((read > 0).then_some((chunk, file)))
+    })
+    .boxed()
 }
 
 fn object(contents: &str) -> Result<Object, LargeFilesError> {

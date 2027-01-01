@@ -27,6 +27,7 @@ pub fn search(query: &str, url: &str, key: &str) -> Result<Vec<Hit>, Option<Dura
     let agent = config()
         .timeout_global(Some(TIMEOUT))
         .max_redirects(0)
+        .proxy(super::proxy())
         .user_agent(client.as_str())
         .build()
         .new_agent();

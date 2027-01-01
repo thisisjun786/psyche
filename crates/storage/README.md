@@ -12,7 +12,9 @@ The storage engine owns every PostgreSQL table of an installation: its migration
 - `src/recovery/`: [backup, restore and upgrade rehearsal](#recovering-a-postgresql-installation).
 - `src/wal.rs`: the checkpoint requested after a withdrawal ([limits](#what-forgetting-leaves-behind)).
 - `src/http_client.rs` constructs HTTP clients and installs the TLS provider (aws-lc-rs).
-- `src/large_files.rs`: large files by SHA-256 in a local folder or an S3-compatible store (`LargeFiles`, signed S3 addresses, GC pinning).
+- `src/large_files.rs`: large files by SHA-256 in a local folder or an S3-compatible store (`LargeFiles`, signed S3 addresses, GC pinning). `copy` moves an object between two stores and `read_into` writes one to a file. Both check its content.
+- `src/transport.rs`: [moves a job](#move-a-job-to-another-computer) with its code, files and session to another computer.
+- `src/recovery/forge/`: private Git repositories. `sync` works with an outside repository and `landing` [merges a proposal](#push-and-merge) on checks of its exact commit. `github` is the adapter for GitHub.
 - `postgres/migrations/`: the published history of the store that predates Psyche Core (`NNNN_<snake_case>.sql`). Psyche does not run it. Its files are immutable, and CI replays them for stores that still use them. Restore reads its dependency tables when a host registers them.
 - `postgres/compose.yaml`: pinned `pgvector/pgvector` image and container configuration for PostgreSQL.
 - `src/server.rs`: starts, holds and stops the PostgreSQL that comes with storage ([how it works](postgres/server/README.md#run-it)).
@@ -76,6 +78,46 @@ withdrawal cover it as cover Psyche's own tables. The test
 `a_second_product_gets_the_same_backup_restore_and_forgetting` in
 [`maintenance.rs`](../../apps/psyche-core/tests/maintenance.rs) proves this
 through the `psyche` command with two products that are not Psyche.
+
+## Move a job to another computer
+
+`transport::pack` stores a job's code, chosen files and session state as large
+files and returns a `Packed` whose `parcel` is plain data
+([types](../contract/README.md#place-jobs-on-several-computers)). `carry`
+copies the objects to the store of the next computer. It can be repeated
+after an interruption, and objects already there are not sent again. `unpack`
+builds the folder beside its destination and renames it into place, so a
+damaged or interrupted parcel leaves nothing at the destination.
+
+- The code travels as a Git bundle with the branch, its commits and the
+  uncommitted changes. The new folder has the same HEAD, the same staged
+  changes and the same modified files.
+- Only the current branch travels. Stashes and other branches stay behind, and
+  `Slot::finish_sent` keeps the old folder if it still has any that were not pushed.
+- Ignored files travel only when `Contents::files` names them. A named file that Git
+  tracks travels once, with the code.
+- Git LFS content travels too, named or not, and counts towards the limits: of the
+  current files, the staged ones, the last commit and every commit that no remote
+  has. What the checkout never fetched does not travel.
+- Remotes, Git settings and the contents of submodules do not travel, so set the
+  remote again.
+- Every object is checked against its SHA-256 and size. Absolute paths, `..`
+  and links that lead out of the folder are refused, as is a parcel over its
+  `ParcelLimits`.
+
+## Push and merge
+
+`sync::Checkout` runs Git in a job's folder with the settings, hooks and credentials
+Git has there, as Git LFS needs. For work you do not trust, unpack its parcel first,
+which carries no hooks and no settings. `push` replaces only the commit the caller last saw. When a push ends
+without an answer, it reads the branch on the server and reports `Unknown` if
+that settles nothing. Look before pushing again.
+
+`landing::land` merges only if every required check passed on the exact
+commit named. A success on an earlier commit does not count, and a check that is
+still running is `Pending`, not failed. It always makes a merge commit, never a
+squash, and returns a receipt with the merged commit. Work that reached the base without a merge gets none. Implement `Host` for
+another service. `GitHub` and the plain-Git `Branches` are included.
 
 ## What forgetting leaves behind
 

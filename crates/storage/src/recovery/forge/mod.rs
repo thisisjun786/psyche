@@ -2,7 +2,17 @@
 //! Local filesystem Forge. The core owns the private directories and authorizes
 //! each operation. Only mediated worktrees can publish to the catalog.
 pub(super) mod backup;
+pub mod github;
 mod history;
+pub mod landing;
+#[cfg(unix)]
+pub(crate) mod pointer;
+#[cfg(unix)]
+mod run;
+#[cfg(unix)]
+pub mod snapshot;
+#[cfg(unix)]
+pub mod sync;
 mod worktree;
 
 use super::{Error, Ledger, Result, Scratch, digest, ledger::Locked};
@@ -58,15 +68,15 @@ fn name(value: &str) -> Result<()> {
     Ok(())
 }
 
-fn git(dir: &Path, args: &[&str], input: &[u8]) -> Result<Vec<u8>> {
+/// Git without the settings, hooks and prompts of this computer.
+fn command(dir: &Path) -> Command {
     let mut cmd = Command::new("git");
     for (key, _) in std::env::vars_os() {
         if key.as_encoded_bytes().starts_with(b"GIT_") && key != "GIT_ASKPASS" {
             cmd.env_remove(key);
         }
     }
-    let mut child = cmd
-        .current_dir(dir)
+    cmd.current_dir(dir)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_ATTR_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -87,15 +97,32 @@ fn git(dir: &Path, args: &[&str], input: &[u8]) -> Result<Vec<u8>> {
             "core.attributesFile=/dev/null",
             "-c",
             "core.excludesFile=/dev/null",
-        ])
-        .args(args)
+        ]);
+    cmd
+}
+
+fn git(dir: &Path, args: &[&str], input: &[u8]) -> Result<Vec<u8>> {
+    let mut cmd = command(dir);
+    cmd.args(args);
+    output(cmd, input)
+}
+
+fn output(mut cmd: Command, input: &[u8]) -> Result<Vec<u8>> {
+    let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()?;
-    let sent = child.stdin.take().unwrap().write_all(input);
-    let out = child.wait_with_output()?;
-    sent?;
+    let mut stdin = child.stdin.take().unwrap();
+    // Git answers before it has read everything. Waiting for either end alone
+    // could fill the other pipe and stop both.
+    let (sent, out) = std::thread::scope(|scope| {
+        let sent = scope.spawn(move || stdin.write_all(input));
+        let out = child.wait_with_output();
+        (sent.join(), out)
+    });
+    let out = out?;
+    sent.map_err(|_| invalid())??;
     if !out.status.success() {
         return Err(invalid());
     }

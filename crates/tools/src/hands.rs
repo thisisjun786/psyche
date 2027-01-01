@@ -3,7 +3,8 @@ use crate::{
     catalog::{self, Access, Action},
     excerpt::{self, Reader},
     kept::Kept,
-    process::Process,
+    outbound::Outbound,
+    process::{Process, Start},
     stencil::StencilSearch,
     tree,
 };
@@ -16,6 +17,7 @@ use psys_record::{
     },
 };
 use psys_types::{ActResult, Call, Kind, SessionKey};
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::{
     Arc,
@@ -53,6 +55,8 @@ pub struct Hands {
     relevance: Option<Arc<dyn Relevance>>,
     kept: Kept,
     quiet: Duration,
+    environment: Vec<(String, OsString)>,
+    outbound: Arc<Outbound>,
 }
 
 impl Hands {
@@ -67,6 +71,8 @@ impl Hands {
             relevance: None,
             kept: Kept::default(),
             quiet: crate::idle::LIMIT,
+            environment: Vec::new(),
+            outbound: Arc::default(),
         }
     }
 
@@ -124,6 +130,19 @@ impl Hands {
     /// something the system can name before it counts as stuck.
     pub fn with_quiet_limit(mut self, limit: Duration) -> Self {
         self.quiet = limit;
+        self
+    }
+
+    /// Set these variables for every tool, such as the job's own `TMPDIR`.
+    pub fn with_environment(mut self, variables: Vec<(String, OsString)>) -> Self {
+        self.environment = variables;
+        self
+    }
+
+    /// Hold every tool of this session to one job's outbound network policy.
+    /// The default changes nothing.
+    pub fn with_outbound(mut self, outbound: Arc<Outbound>) -> Self {
+        self.outbound = outbound;
         self
     }
 
@@ -301,8 +320,15 @@ impl Tools for Hands {
                 (None, Some(settings)) => settings,
                 (None, None) => &[],
             };
+            let start = Start {
+                command: self.outbound.command(&self.worker),
+                prepare: &|command| {
+                    command.envs(self.environment.iter().map(|(name, value)| (name, value)));
+                    self.outbound.environment(command);
+                },
+            };
             let mut process = Process::gated(
-                &self.worker,
+                start,
                 &self.root,
                 &call.tool,
                 &call.args,

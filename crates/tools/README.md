@@ -51,6 +51,24 @@ can appear even when `grep` cannot read the contents. Both tools report
 permission-denied paths they had to skip in one line. A skipped directory
 counts once. `read` and `grep` allow appends to the same regular file while opening it.
 
+## Outbound gate
+
+A host can limit the addresses that one job's programs reach. The gate is off
+by default. With `OutboundPolicy::Unrestricted` a command starts unchanged.
+
+`Outbound::open` takes the policy and the trusted worker program. Pass the
+result to `Hands::with_outbound`, or start a program with `Outbound::command`.
+`AllowList` permits the named hosts and ports through a proxy on this computer,
+and `DenyAll` permits none. A worker program of your own must call
+`outbound::worker_entry()` first.
+
+- Programs have to use `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`, as Git, curl,
+  Cargo, npm and pip do. A direct connection fails.
+- It works on x86-64 and ARM64 Linux with Landlock ABI 4. Elsewhere `open`
+  refuses a restricting policy and the job does not start without its gate.
+- Landlock checks the port of the proxy and not its address, so another server
+  that listens on that same port elsewhere stays reachable.
+
 ## Reading a long document or log
 
 `read` returns the exact lines of a file. A call can also say in `about` what it

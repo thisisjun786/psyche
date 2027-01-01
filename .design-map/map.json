@@ -1992,7 +1992,7 @@
         "0010",
         "0011"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "그래픽카드가 필요한 일은 그 카드가 있는 서버로 간다. 서버가 바쁘면 다른 곳으로 넘기고, 코드와 큰 파일이 함께 옮겨져 멈춘 곳부터 이어진다.",
       "must_keep": [
@@ -2007,7 +2007,7 @@
         "네트워크 차단이나 추가 확인을 모든 작업의 기본값으로 켜 평소 설치·조회·git push를 막는 구현",
         "성공 보고만 믿고 옮긴 파일의 내용이나 CI 결과의 커밋이 맞는지 확인하지 않는 구현"
       ],
-      "current_gap": "한 컴퓨터 안의 워크트리와 로컬 워커만 있다. 능력 보고·배치·이관·원격 자료 전송은 아직 구현이 없다.",
+      "current_gap": "배치·부하 조절·격리 자리·선택형 차단·자료 전송·병합의 공용 부품은 있다. crates/fleet의 허브와 psyche worker가 이를 쓰는 조립은 아직 없고, 차단은 리눅스에서만 된다.",
       "evidence": [
         "review-actions-runner-outbound"
       ],
@@ -2032,6 +2032,7 @@
         "crates/kit/",
         "crates/contract/",
         "crates/storage/",
+        "crates/second-core/",
         "apps/psyche-core/"
       ],
       "ignore_paths": [],
@@ -2044,7 +2045,9 @@
         "코드·큰 파일·재개 상태를 다른 워커로 옮겨 멈춘 곳부터 잇고, 손상된 전송은 내용 대조로 거절한다 (test)",
         "외부 저장소의 최신 커밋과 일치하는 CI 결과만 근거로 병합하고, 옛 커밋의 성공은 쓰지 않는다 (test)"
       ],
-      "issues": []
+      "issues": [
+        572
+      ]
     },
     {
       "id": "icarus/conversation-media-attachments",

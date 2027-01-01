@@ -27,14 +27,14 @@ ALLOWED = {
     "psys-world": {"psys-types", "psys-outlets"},
     "psys-behavior": {"psys-types", "psys-outlets"},
     "psys-record": {"psys-types", "psys-outlets", "psys-permission", "psys-masking"},
-    "psys-tools": {"psys-types", "psys-outlets", "psys-record"},
+    "psys-tools": {"psys-types", "psys-outlets", "psys-record", "psys-contract"},
     "psys-seat-pg": {"psys-types", "psys-outlets", "psys-storage", "psys-fleet", "psys-backend"},
     "psys-recall-pg": {"psys-outlets", "psys-cognition", "psys-storage"},
     "psys-embed": {"psys-outlets", "psys-cognition"},
     "psys-masking": set(),
     "psys-contract": set(),
     "psys-method": set(),
-    "psys-storage": set(),
+    "psys-storage": {"psys-contract"},
     "psys-fleet": set(),
     "psys-mock-gateway": set(),
     "psys-mind-cli": {"psys-outlets", "psys-model", "psys-runtime", "psys-cognition", "psys-embed", "psys-recall-pg"},
@@ -51,7 +51,9 @@ SEPARATE = {"psys-behavior", "psys-cognition", "psys-world", "psys-model", "psys
 # proves it. Neither may bring one of these engines along.
 WITHOUT_ENGINES = {"psys-kit", "psys-second-core"}
 # Tests may use these. A normal or build dependency on them is still an error.
-DEV_ONLY = {"psys": {"psys-mock-gateway"}, "psyche-system": {"psys-mock-gateway"}, "psys-kit": {"psys-world"}}
+DEV_ONLY = {"psys": {"psys-mock-gateway"}, "psyche-system": {"psys-mock-gateway"}, "psys-kit": {"psys-world"},
+            # Moving work needs a store. Only the test of the second core supplies one.
+            "psys-second-core": {"psys-contract", "psys-storage"}}
 
 
 def packages(root: Path) -> list[dict]:

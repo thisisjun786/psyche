@@ -73,6 +73,13 @@ fn check_worker(stderr: &mut std::process::ChildStderr) -> io::Result<()> {
     Ok(())
 }
 
+/// How to start the worker.
+pub struct Start<'a> {
+    pub command: Command,
+    /// Sets the job's own variables, once those of the host are gone.
+    pub prepare: &'a dyn Fn(&mut Command),
+}
+
 impl Process {
     /// Change how long a command may show no sign of life.
     pub fn quiet_limit(&mut self, limit: Duration) {
@@ -97,8 +104,10 @@ impl Process {
         }
     }
 
+    /// `command` starts the worker. `prepare` gets the last word on its
+    /// environment, after the host's own settings are gone.
     pub fn gated(
-        worker: &Path,
+        start: Start<'_>,
         root: &Path,
         name: &str,
         args: &str,
@@ -106,6 +115,10 @@ impl Process {
         search: &[(&str, &str)],
         kept: &Kept,
     ) -> io::Result<Self> {
+        let Start {
+            mut command,
+            prepare,
+        } = start;
         let mut random = [0; 16];
         File::open("/dev/urandom")?.read_exact(&mut random)?;
         let nonce = format!("{:032x}", u128::from_be_bytes(random));
@@ -143,7 +156,6 @@ impl Process {
         if unsafe { libc::fcntl(output.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
             return Err(io::Error::last_os_error());
         }
-        let mut command = Command::new(worker);
         if access == Access::Confined || name != "shell" {
             command.env_clear();
         }
@@ -170,6 +182,7 @@ impl Process {
                 command.env_remove(name);
             }
         }
+        prepare(&mut command);
         command.env("PSYCHE_LAUNCH", &nonce);
         // They can hold a key, which not even `web_fetch` may know.
         let told = search.iter().copied().filter(|(setting, _)| match name {

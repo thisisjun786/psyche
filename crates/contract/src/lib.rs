@@ -10,6 +10,8 @@ use serde::Deserialize;
 pub mod compatibility;
 pub mod core;
 pub mod handoff;
+pub mod outbound;
+pub mod placement;
 mod read;
 
 pub use read::{Fault, StartupError, Unreadable};

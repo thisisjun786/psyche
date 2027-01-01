@@ -2,12 +2,13 @@
 //! Bind a session's tools to the installed worker and permission policy.
 use crate::boundary::Workspace;
 use crate::external::{self, ReadOnly};
+use crate::slots::Slot;
 use psys_outlets::{BoxFuture, Relevance};
 use psys_permission::{Gate, Rules};
 use psys_record::Begun;
 use psys_record::tools::{Effect, Gone, Identity, Pending, Reopened, Survivors, Tools};
 use psys_runtime::{Reason, WorkerMode, WorkerSpec};
-use psys_tools::{Access, Hands, Kept, StencilSearch, catalog};
+use psys_tools::{Access, Hands, Kept, StencilSearch, catalog, outbound::Outbound};
 use psys_types::{Call, Kind, SessionKey};
 use std::collections::BTreeSet;
 use std::io;
@@ -348,6 +349,31 @@ pub fn workspace_hands(
     let worker = checked_worker(worker, &root, dir)?;
     Ok(Arc::new(Coding::new(|| {
         Hands::new(key.clone(), root.clone(), worker.clone()).with_kept(kept.clone())
+    })))
+}
+
+/// Bind a session that works in a job's [`Slot`]. It has the tools of
+/// [`workspace_hands`], and whatever they start ends with the slot. The default
+/// `outbound` leaves the network as it is.
+///
+/// # Errors
+///
+/// As for [`hands`].
+pub fn slot_hands(
+    key: SessionKey,
+    slot: &Slot,
+    dir: &Path,
+    worker: &Path,
+    outbound: Arc<Outbound>,
+) -> Result<Arc<dyn Tools>, Unbound> {
+    let root = slot.work().canonicalize()?;
+    let kept = kept(&root, dir, worker, &[])?;
+    let worker = checked_worker(worker, &root, dir)?;
+    Ok(Arc::new(Coding::new(|| {
+        Hands::new(key.clone(), root.clone(), worker.clone())
+            .with_kept(kept.clone())
+            .with_environment(slot.environment())
+            .with_outbound(outbound.clone())
     })))
 }
 

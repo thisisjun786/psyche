@@ -8,7 +8,7 @@ use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 use ureq::{
-    Agent, Error,
+    Agent, Error, Proxy,
     config::Config,
     http::Uri,
     unversioned::{
@@ -96,6 +96,20 @@ fn config() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
         .user_agent("Mozilla/5.0 (compatible; psyche)")
 }
 
+/// For addresses a model named. A job with an outbound policy goes through
+/// its proxy, which then decides which hosts are reachable.
+fn public_agent(redirects: u32) -> Agent {
+    let config = config().https_only(true).max_redirects(redirects);
+    match proxy() {
+        Some(proxy) => config.proxy(Some(proxy)).build().new_agent(),
+        None => Agent::with_parts(config.build(), DefaultConnector::new(), PublicOnly),
+    }
+}
+
+fn proxy() -> Option<Proxy> {
+    Proxy::new(&std::env::var(psys_tools::outbound::PROXY).ok()?).ok()
+}
+
 struct Reply {
     kind: String,
     text: String,
@@ -152,11 +166,7 @@ fn describe(error: &Error) -> String {
 /// Fetch one public page. `offset` is the one-based line to start from. A
 /// `long` text comes with what follows it, for a host that cuts it.
 pub fn fetch(url: &str, offset: usize, long: bool) -> Result<(String, Option<Rest>), String> {
-    let agent = Agent::with_parts(
-        config().https_only(true).max_redirects(5).build(),
-        DefaultConnector::new(),
-        PublicOnly,
-    );
+    let agent = public_agent(5);
     document(&agent, &secure(url), offset, long)
 }
 
@@ -231,7 +241,7 @@ fn search_or(
 
 fn own_search(query: &str, endpoint: &str) -> Result<Vec<Hit>, String> {
     // The host chose this address, so it may be on this computer.
-    let agent = config().max_redirects(0).build().new_agent();
+    let agent = config().max_redirects(0).proxy(proxy()).build().new_agent();
     let join = if endpoint.contains('?') { '&' } else { '?' };
     let words = encode(query);
     let reply = get(&agent, &format!("{endpoint}{join}q={words}&format=json"))?;
@@ -240,11 +250,7 @@ fn own_search(query: &str, endpoint: &str) -> Result<Vec<Hit>, String> {
 }
 
 fn public_search(query: &str) -> Result<Vec<Hit>, String> {
-    let agent = Agent::with_parts(
-        config().https_only(true).max_redirects(2).build(),
-        DefaultConnector::new(),
-        PublicOnly,
-    );
+    let agent = public_agent(2);
     let reply = get(&agent, &format!("{DEFAULT_SEARCH}?q={}", encode(query)))?;
     page::html_results(&reply.text)
         .ok_or_else(|| "the search service refused an automated search".to_owned())

@@ -291,6 +291,15 @@ def test_only_kit_tests_may_drive_a_real_world(assembly: Path) -> None:
     assert len(errors) == 1 and "psys-second-core -> psys-world (dev)" in errors[0]
 
 
+def test_only_second_core_tests_may_use_a_store(assembly: Path) -> None:
+    crate(assembly / "crates/storage", "psys-storage")
+    add(assembly, "second-core", '[dev-dependencies]\npsys-storage = { path = "../storage" }')
+    assert check_icarus_layers.check_repo(assembly) == []
+    add(assembly, "kit", '[dev-dependencies]\npsys-storage = { path = "../storage" }')
+    errors = check_icarus_layers.check_repo(assembly)
+    assert len(errors) == 1 and "psys-kit -> psys-storage (dev)" in errors[0]
+
+
 @pytest.mark.parametrize("owner", ["model", "world", "runtime"])
 def test_no_engine_or_runtime_depends_on_the_kit(assembly: Path, owner: str) -> None:
     if owner == "world":

@@ -208,12 +208,39 @@ a restart, restore it only from trusted host storage. When a helper
 reconnects, check its authenticated identity, original versions and job
 with `accepts_report`. The host still controls permission and commits.
 
+## Place jobs on several computers
+
+[`placement`](src/placement.rs) decides where a job runs. It has no network
+and no clock, so a host feeds it what its workers report.
+
+1. Each worker sends a `NodeReport` with its `NodeCapabilities`, its
+   `NodePressure` and the jobs it holds. Pass it to `Roster::report`.
+2. `Roster::offer` takes a job and its `Requirements` (system, processor, cores,
+   memory, disk, graphics card, tags and a preferred computer). It answers
+   `Placed::On` with a computer, which a host of the [hub](../fleet/README.md)
+   passes on in `NewJob::node`, or `Placed::Waiting` with what each one lacks.
+   `Unplaced::impossible` tells a job that no computer could ever run from
+   one that waits for room.
+3. `BestFit` is the default `PlacementPolicy`. The same reports always give the
+   same answer. Supply another policy to choose differently.
+4. On the worker, `Admission` closes at the high watermark and opens again only
+   below the low one. If a worker refuses a job, call `refused`. Call
+   `requeue` for a job that has to move and `start_waiting` when a report shows
+   room. A job stays in the roster until `ended`.
+
+[`outbound`](src/outbound.rs) names the addresses a job's programs may reach.
+`OutboundPolicy::Unrestricted` is the default and changes nothing. The
+[tools](../tools/README.md#outbound-gate) enforce the others.
+
+`Parcel` in [`handoff`](src/handoff/parcel.rs) lists the code, files and session
+state of a job that moves, with the notes of a handover.
+[Storage](../storage/README.md#move-a-job-to-another-computer) packs and unpacks it.
+
 ## Hand work to another app
 
 [`handoff`](src/handoff.rs) is the contract between two apps on the same
 computer. It does not connect computers. That is the work of Psyche's
-[hub and workers](../../docs/decisions/0011-one-hub-many-workers.md), which
-are not built yet. The module sends nothing, runs nothing and grants no
+[hub and workers](../fleet/README.md). The module sends nothing, runs nothing and grants no
 permission. The host moves the frames and saves the ledgers.
 
 ```text

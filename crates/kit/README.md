@@ -83,6 +83,8 @@ for the person go through [`Report`](src/lib.rs) and hold no conversation text.
 | [`contexts`](src/contexts.rs) | Let the model open guidance for a kind of work at the end of the conversation, with a fixed opening and tool list. `switches` lists each change with the person's words before and after it, and Lachesis learns from a correction there in the background |
 | [`forget`](src/forget.rs) | Find the message a person wants withdrawn and follow an interrupted withdrawal |
 | [`hands`](src/hands.rs), [`children`](src/children.rs) | Bind the session's and each child's tools to a trusted worker program, switch plan mode, read workers' receipts |
+| [`node`](src/node.rs) | Measure a worker computer: its system, memory, disk and graphics cards (NVIDIA, AMD on Linux, Apple silicon), and how busy it is now |
+| [`slots`](src/slots.rs) | Give each job on a worker computer [a place of its own](#a-place-for-each-job) |
 | [`judgments`](src/judgments.rs) | Ask a judge for advice without letting it stop a conversation |
 | [`glance`](src/glance.rs) | Name what a tool call works on in a few words for a status line, such as `node --test` or the file it edits. It leaves out environment values and anything that could be a credential |
 | [`outline`](src/outline.rs) | Show the model less of a long tool result. Pass `Folded` as `Parts::outline`, with a scorer or without. A successful build log folds on this computer, and a scorer chooses the lines of other output and the order of long path lists. It works only in sessions with `look_back` |
@@ -148,6 +150,29 @@ assembles them from the crates under `crates/` alone.
 5. Read `children::receipts` for each worker's summary, outcome, model, token
    usage and executed tools. It is derived from the journals, so it is the same
    after a restart. The evidence says what ran, not that the result is right.
+
+## A place for each job
+
+`Slots::open` takes a private folder and a number of places. Each `acquire`
+gives a job its own `work`, `tmp` and `out` folders, readable only by the
+account, and an environment that points there. Bind the session's tools with
+`hands::slot_hands`, or start a program with `Slot::command`.
+
+- `finish` stops the job's processes and removes its folder. If the work holds
+  changes that no remote has, or files under `out`, it keeps the folder and
+  names the reason. `finish_sent` takes the checkout that
+  the host has confirmed to be elsewhere, and still keeps its stashes and other unpushed branches. `retain` keeps the folder whatever happens.
+  Bare repositories and submodules count as work too. A bare clone with its own
+  branches is kept, because nothing in it tells which commits a server has.
+- After a crash, `Slots::open` clears what the last run left by the same rules.
+  `kept` lists the folders that remain, and `discard` removes one the owner no longer needs.
+- Cleanup never follows a link and never removes anything outside the slot folder.
+- Processes are found by a marker in their environment. A program that clears its
+  environment and detaches can escape the stop. A slot separates jobs that
+  cooperate and does not contain hostile code.
+
+Pass an [outbound gate](../tools/README.md#outbound-gate) to `slot_hands` or
+`Slot::command` to limit one job's network. Other jobs are not affected.
 
 ## Programs
 

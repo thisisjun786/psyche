@@ -80,7 +80,10 @@ while time.monotonic() < end:
         _ => panic!("unexpected action"),
     };
     let mut worker = Process::gated(
-        Path::new(env!("CARGO_BIN_EXE_psyche-worker")),
+        process::Start {
+            command: Command::new(env!("CARGO_BIN_EXE_psyche-worker")),
+            prepare: &|_| (),
+        },
         Path::new("."),
         tool,
         &args.to_string(),

@@ -155,7 +155,11 @@ wants none still has to call `deliver` with an inbox that accepts everything, or
 - There is one hub. While it is away nothing new starts.
 - Records are not part of `psyche backup`. After a restore the hub starts empty and the
   computers join again, because an old copy could give out a fencing number twice.
-- Placement by load, isolated folders and moving files between machines are not here yet.
+- This crate does not choose by load. A host can feed the reports of its workers to the
+  [roster](../contract/README.md#place-jobs-on-several-computers) and name the computer in
+  `NewJob::node`. [Job slots](../kit/README.md#a-place-for-each-job) and
+  [moving a job](../storage/README.md#move-a-job-to-another-computer) are parts of their own.
+  `psyche worker` does not use any of the three yet.
 
 ```sh
 cargo test --locked -p psys-fleet

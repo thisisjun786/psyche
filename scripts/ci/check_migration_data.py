@@ -13,7 +13,7 @@ import sys
 from collections import namedtuple
 from pathlib import Path
 
-from check_migration_numbers import GitError, _commit, _git, migrations_at
+from check_migration_numbers import GitError, Migration, _git, migrations_at
 
 # Context-sensitive DROP targets that do not remove stored rows.
 DROPPED_ALONE = {
@@ -168,13 +168,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     repo = args.repo.resolve()
     try:
-        base_names = {item.path.rsplit("/", 1)[-1] for item in migrations_at(repo, args.base)}
-        head = _commit(repo, args.head)
-        added = [item.path for item in migrations_at(repo, head) if item.path.rsplit("/", 1)[-1] not in base_names]
-        found = [f for path in added for f in judge(path, _git(repo, "show", f"{head}:{path}"))]
+        return check(repo, migrations_at(repo, args.base), migrations_at(repo, args.head))
     except GitError as exc:
         print(f"check_migration_data: {exc}", file=sys.stderr)
         return 2
+
+
+def check(repo: Path, base: tuple[Migration, ...], head: tuple[Migration, ...]) -> int:
+    base_names = {item.key for item in base}
+    added = [item for item in head if item.key not in base_names]
+    found = [f for item in added for f in judge(item.path, _git(repo, "cat-file", "blob", item.oid))]
     findings = [item for item in found if not reviewed(item)]
     if findings:
         print("\n".join(render(item) for item in findings))

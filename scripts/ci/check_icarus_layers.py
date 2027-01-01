@@ -5,7 +5,7 @@
 Contracts sit at the bottom. Engines, the runtime and the harness use only them, so they
 meet nowhere but in an application or the umbrella, which only names them. The assembly kit adds to the runtime what
 every application needs and names no engine. Every crate has to be listed in
-ALLOWED."""
+contracts/module-graph.json."""
 
 import argparse
 import json
@@ -15,77 +15,7 @@ import sys
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
-ALLOWED = {
-    "psys-runtime": {"psys-types", "psys-outlets", "psys-loop", "psys-permission", "psys-session-journal"},
-    "psys-harness": {"psys-types", "psys-outlets"},
-    "psys-types": set(),
-    "psys-loop": {"psys-types"},
-    "psys-outlets": {"psys-types"},
-    "psys-permission": {"psys-types", "psys-outlets"},
-    "psys-model": {"psys-types", "psys-outlets"},
-    "psys-model-relay": {"psys-types", "psys-outlets", "psys-model"},
-    "psys-cognition": {"psys-types", "psys-outlets"},
-    "psys-world": {"psys-types", "psys-outlets"},
-    "psys-behavior": {"psys-types", "psys-outlets"},
-    "psys-session-journal": {"psys-types", "psys-outlets", "psys-permission", "psys-masking"},
-    "psys-tools": {"psys-types", "psys-outlets", "psys-session-journal", "psys-contract"},
-    "psys-ledger-pg": {"psys-types", "psys-outlets", "psys-storage"},
-    "psys-corpus": {"psys-types", "psys-outlets"},
-    "psys-corpus-pg": {"psys-types", "psys-outlets", "psys-corpus", "psys-storage"},
-    "psys-session-journal-pg": {"psys-types", "psys-outlets", "psys-session-journal", "psys-storage"},
-    "psys-recall-pg": {"psys-outlets", "psys-cognition", "psys-storage"},
-    "psys-connector-runner": set(),
-    "psys-ingest": {"psys-connector-runner"},
-    "psys-ingest-pg": {"psys-ingest", "psys-storage"},
-    "psys-embed": {"psys-outlets"},
-    "psys-capture": {"psys-types", "psys-outlets", "psys-connector-runner"},
-    "psys-capture-pg": {"psys-types", "psys-outlets", "psys-capture", "psys-storage"},
-    "psys-masking": set(),
-    "psys-contract": set(),
-    "psys-method": {"psys-types", "psys-outlets"},
-    "psys-pack-coding": {"psys-method"},
-    "psys-pack-general": {"psys-method"},
-    "psys-storage": {"psys-contract"},
-    "psys-fleet": set(),
-    "psys-fleet-pg": {"psys-fleet", "psys-storage"},
-    "psys-surface": {"psys-outlets"},
-    "psys-surface-browser": {"psys-outlets", "psys-surface"},
-    "psys-surface-desktop": {"psys-outlets", "psys-surface"},
-    "psys-git-sync": set(),
-    "psys-mock-gateway": set(),
-    "psys-mind-cli": {"psys-outlets", "psys-model", "psys-runtime", "psys-cognition", "psys-embed", "psys-recall-pg"},
-    "psys-kit": {"psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-session-journal", "psys-runtime", "psys-tools"},
-    "psys-channel": {"psys-outlets"},
-    "psys-channel-telegram": {"psys-outlets", "psys-channel"},
-    "psys-channel-mail": {"psys-outlets", "psys-channel"},
-    "psys-backend": {"psys-types", "psys-outlets", "psys-permission", "psys-channel"},
-    "psys-second-core": {"psys-harness", "psys-fleet", "psys-types", "psys-outlets", "psys-session-journal", "psys-runtime", "psys-kit", "psys-backend"},
-    "psyche-system": {"psys-channel", "psys-channel-telegram", "psys-channel-mail", "psys-harness", "psys-capture", "psys-fleet", "psys-fleet-pg", "psys-git-sync", "psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-backend", "psys-kit", "psys-session-journal", "psys-session-journal-pg", "psys-ledger-pg", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-model", "psys-surface", "psys-surface-browser", "psys-surface-desktop", "psys-connector-runner", "psys-ingest", "psys-corpus"},
-    "psys": {"psys-channel-telegram", "psys-channel-mail", "psys-connector-runner", "psys-ingest", "psys-ingest-pg", "psys-capture", "psys-capture-pg", "psys-surface", "psys-surface-browser", "psys-harness", "psys-fleet", "psys-git-sync", "psys-backend", "psys-kit", "psys-types", "psys-outlets", "psys-model", "psys-model-relay", "psys-session-journal", "psys-session-journal-pg", "psys-permission", "psys-runtime", "psys-ledger-pg", "psys-tools", "psys-cognition", "psys-behavior", "psys-world", "psys-contract", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-storage", "psys-embed", "psys-recall-pg", "psys-corpus", "psys-corpus-pg"},
-}
-REQUIRED = {"psys-types", "psys-loop", "psys-outlets", "psys-permission", "psys-model", "psys-session-journal"}
-# These never see one another. Adding such an edge to ALLOWED is an error too.
-SEPARATE = {"psys-ingest", "psys-behavior", "psys-cognition", "psys-world", "psys-model", "psys-embed", "psys-storage", "psys-method", "psys-runtime", "psys-harness",
-            "psys-surface"}
-# The modules of the kernel. A core of any product may use them.
-KERNEL = {"psys-runtime", "psys-harness"}
-# A product with engines of its own uses the kit unchanged, and the second core
-# proves it. Neither may bring one of these engines along.
-WITHOUT_ENGINES = {"psys-kit", "psys-second-core"}
-# Tests may use these. A normal or build dependency on them is still an error.
-DEV_ONLY = {"psys": {"psys-mock-gateway"}, "psyche-system": {"psys-mock-gateway"}, "psys-kit": {"psys-world"},
-            # The tests share the story that files have to pass too.
-            "psys-session-journal-pg": {"psys-permission"},
-            # Their tests deliver through the real ledger.
-            "psys-channel-telegram": {"psys-backend", "psys-types"}, "psys-channel-mail": {"psys-backend", "psys-types"},
-            # The store knows only rows. Its tests fill them with the real parts.
-            "psys-ledger-pg": {"psys-backend"},
-            # The example in its guide runs a connector.
-            "psys-ingest-pg": {"psys-connector-runner"},
-            "psys-capture-pg": {"psys-connector-runner"},
-            "psys-pack-coding": {"psys-types"},
-            # Moving work needs a store, and `packs:` needs methods. Only the tests of the second core supply them.
-            "psys-second-core": {"psys-contract", "psys-storage", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-git-sync"}}
+GRAPH = "contracts/module-graph.json"
 
 
 def packages(root: Path) -> list[dict]:
@@ -140,19 +70,29 @@ def check_repo(root: Path) -> list[str]:
     members = {pkg["name"]: pkg for pkg in workspace}
     paths = {name: Path(pkg["manifest_path"]).parent.resolve() for name, pkg in members.items()}
     errors = core_dependencies(root, workspace)
-    for name in sorted(SEPARATE):
-        for target in sorted(ALLOWED[name] & SEPARATE):
-            errors.append(f"{name} -> {target}: remove this edge from ALLOWED. Only an application may join the two.")
-    for name in sorted(WITHOUT_ENGINES):
-        for target in sorted(ALLOWED[name] & (SEPARATE - KERNEL)):
-            errors.append(f"{name} -> {target}: remove this edge from ALLOWED. A product brings its own engines.")
-    for name in sorted(members.keys() - ALLOWED.keys()):
-        errors.append(f"{name}: list this crate in ALLOWED with the workspace crates it may use.")
-    for name, allowed in ALLOWED.items():
+    graph = json.loads((root / GRAPH).read_text(encoding="utf-8"))
+    listed = {name: crate for module in graph["modules"].values() for name, crate in module["crates"].items()}
+    uses = {name: set(crate["uses"]) for name, crate in listed.items()}
+    rules = {name: set(crates) for name, crates in graph["invariants"].items()}
+    # These never see one another. Allowing such an edge is an error too.
+    separate = rules["separate_crates"]
+    for name in sorted(separate):
+        for target in sorted(uses[name] & separate):
+            errors.append(f"{name} -> {target}: remove this edge from {GRAPH}. Only an application may join the two.")
+    # A product with engines of its own uses the kit unchanged, and the second core proves it.
+    # Neither may bring an engine along. A core of any product may use the kernel.
+    for name in sorted(rules["without_engines"]):
+        for target in sorted(uses[name] & (separate - rules["kernel_crates"])):
+            errors.append(f"{name} -> {target}: remove this edge from {GRAPH}. A product brings its own engines.")
+    for name in sorted(members.keys() - listed.keys()):
+        errors.append(f"{name}: list this crate in {GRAPH} with the workspace crates it may use.")
+    for name, allowed in uses.items():
         if name not in members:
-            if name in REQUIRED:
+            if name in rules["required_crates"]:
                 errors.append(f"Add {name} to the Cargo workspace members.")
             continue
+        if paths[name] != root / listed[name]["path"]:
+            errors.append(f"{name}: write its folder {paths[name].relative_to(root)} in {GRAPH}.")
         for dep in members[name]["dependencies"]:
             # Cargo keeps the original package name even for a renamed import.
             target = dep["name"]
@@ -160,7 +100,7 @@ def check_repo(root: Path) -> list[str]:
             if path and Path(path).resolve() == paths.get(target):
                 if target in allowed:
                     continue
-                if target in DEV_ONLY.get(name, ()) and dep["kind"] == "dev":
+                if target in listed[name].get("tests_use", ()) and dep["kind"] == "dev":
                     continue
             if (not path and target not in members and dep["source"] is not None
                     and name not in {"psys-types", "psys-loop"}):
@@ -173,19 +113,19 @@ def check_repo(root: Path) -> list[str]:
             )
 
     # Include paths back through masking, even for cycles Cargo permits in tests.
-    graph = {}
-    pending = list(ALLOWED)
+    edges = {}
+    pending = list(listed)
     while pending:
         name = pending.pop()
-        if name in graph or name not in members:
+        if name in edges or name not in members:
             continue
-        graph[name] = [
+        edges[name] = [
             dep["name"] for dep in members[name]["dependencies"]
             if dep.get("path") and Path(dep["path"]).resolve() == paths.get(dep["name"])
         ]
-        pending.extend(graph[name])
+        pending.extend(edges[name])
     try:
-        TopologicalSorter(graph).prepare()
+        TopologicalSorter(edges).prepare()
     except CycleError as exc:
         errors.append("Break dependency cycle: " + " -> ".join(reversed(exc.args[1])))
     return errors

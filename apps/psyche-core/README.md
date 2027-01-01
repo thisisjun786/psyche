@@ -1095,7 +1095,7 @@ runs and no tool is offered. `ingest` and `capture` need the
 ```json
 {
   "ingest": {"accounts": [
-    {"account": "ann@harbor.example", "maildir": "/home/ann/Mail", "leave_out": ["Spam"]},
+    {"account": "ann@harbor.example", "maildir": "/srv/mail/ann", "leave_out": ["Spam"]},
     {"connector": "chat", "account": "ann", "every_seconds": 300,
      "program": {"path": "/opt/connectors/chat", "args": [], "pass_env": ["HOME"]}}
   ]},

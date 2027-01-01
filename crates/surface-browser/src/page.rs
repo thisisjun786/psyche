@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Reads one tab. `operate` does the acts.
 use crate::{
-    browser::{Link, Shared},
-    read::{Frame, Tree, accessible, closed_parts, cut, documents, frames, tagged},
+    browser::Link,
+    read::{Frame, Tree, accessible, closed_parts, cut, documents, frames, outside, tagged},
+    tabs::Shared,
     wire::{Condition, Fail, Reply, text},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -26,9 +27,10 @@ use tokio::{sync::watch, time::sleep};
 const READ: &str = r"(markup => {
   const shown = e => e.checkVisibility() || getComputedStyle(e).display === 'contents';
   const parts = [document.body ? document.body.innerText : document.documentElement?.textContent ?? ''];
-  let drawn = 0;
+  let drawn = 0, hasFrames = false;
   const walk = root => {
     for (const e of root.querySelectorAll('*')) {
+      if (e.tagName === 'IFRAME' || e.tagName === 'FRAME') hasFrames = true;
       if (e.tagName === 'CANVAS' && shown(e)) drawn++;
       if (!e.shadowRoot || !shown(e)) continue;
       for (const c of e.shadowRoot.childNodes) {
@@ -41,7 +43,7 @@ const READ: &str = r"(markup => {
   walk(document);
   const page = document.scrollingElement ?? document.documentElement;
   return {
-    address: location.href, title: document.title, state: document.readyState, drawn,
+    address: location.href, title: document.title, state: document.readyState, drawn, hasFrames,
     text: parts.filter(part => part).join('\n'),
     markup: markup ? document.documentElement?.outerHTML ?? '' : null,
     view: page && { width: innerWidth, height: innerHeight, left: scrollX, top: scrollY,
@@ -50,7 +52,10 @@ const READ: &str = r"(markup => {
 })";
 
 /// Whether an element that holds a frame can be seen in its own document.
-const SHOWN: &str = "function() { return this.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true }); }";
+const SHOWN: &str = "function() {
+  return this.clientWidth > 0 && this.clientHeight > 0 &&
+    this.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true });
+}";
 
 /// The name of that world. The browser makes it once for each document.
 const WORLD: &str = "psyche";
@@ -154,7 +159,7 @@ impl Page {
     pub async fn close(self) -> Result<(), Error> {
         let target = json!({"targetId": self.tab});
         self.link.wire.ask("Target.closeTarget", target).await?;
-        self.link.forget(&self.tab);
+        self.link.forget(&self.tab, &self.shared);
         Ok(())
     }
 
@@ -297,10 +302,14 @@ impl Page {
     async fn holder_shown(&self, frame: &str, parent: &str) -> Result<bool, Fail> {
         let owner = json!({"frameId": frame});
         let owner = self.ask("DOM.getFrameOwner", owner).await?;
+        self.node_shown(&owner["backendNodeId"], parent).await
+    }
+
+    /// Whether an element in the document of `frame` can be seen there.
+    async fn node_shown(&self, node: &Value, frame: &str) -> Result<bool, Fail> {
         let handles = Handles::look(self);
-        let mut params =
-            json!({"backendNodeId": owner["backendNodeId"], "objectGroup": handles.group});
-        if let Some(world) = self.world(parent).await? {
+        let mut params = json!({"backendNodeId": node, "objectGroup": handles.group});
+        if let Some(world) = self.world(frame).await? {
             params["executionContextId"] = world.into();
         }
         let holder = self.ask("DOM.resolveNode", params).await?;
@@ -308,6 +317,31 @@ impl Page {
             "functionDeclaration": SHOWN, "returnByValue": true});
         let seen = result(self.ask("Runtime.callFunctionOn", params).await?)?;
         Ok(seen != false)
+    }
+
+    /// Frames in other processes can be absent from both the frame tree and
+    /// the accessibility tree. Check their owners in the document itself.
+    async fn outside_frames(
+        &self,
+        frames: &[Frame],
+        shown: &[&Frame],
+    ) -> Result<Vec<Missed>, Fail> {
+        let whole = json!({"depth": -1, "pierce": true});
+        let answer = self.ask("DOM.getDocument", whole).await?;
+        let mut missing = Vec::new();
+        for (node, holder) in outside(&answer["root"], frames) {
+            if holder.parent.is_some() && !shown.iter().any(|frame| frame.id == holder.id) {
+                continue;
+            }
+            match self.node_shown(&node["backendNodeId"], &holder.id).await {
+                Ok(false) => {}
+                Ok(true) | Err(Fail::Refused { .. } | Fail::Unsupported(_)) => {
+                    missing.push(missed_frame(node));
+                }
+                Err(fail) => return Err(fail),
+            }
+        }
+        Ok(missing)
     }
 
     async fn read_frame(&self, frame: &Frame, markup: bool) -> Result<Value, Fail> {
@@ -327,17 +361,24 @@ impl Page {
         let mut missed = Vec::new();
         let first = self.read_frame(top, want.markup).await?;
         let mut words = text(&first["text"]);
+        let mut has_frames = first["hasFrames"] == true;
         let mut drawn = first["drawn"].as_u64().unwrap_or_default();
         let mut inner = HashMap::new();
         let shown = self.shown(&frames).await?;
+        // Frames whose words did not come. Their elements may come all the same.
+        let mut refused = HashSet::new();
         for frame in &shown {
-            // A frame can go while the page stays. It is then listed as missed below.
             match self.read_frame(frame, false).await {
                 Ok(read) => {
+                    has_frames |= read["hasFrames"] == true;
                     drawn += read["drawn"].as_u64().unwrap_or_default();
                     inner.insert(frame.id.as_str(), text(&read["text"]));
                 }
-                Err(Fail::Refused { .. }) => {}
+                Err(Fail::Refused { .. }) => {
+                    refused.insert(frame.id.as_str());
+                    let address = frame.address.clone();
+                    missed.push(Missed::Frame { address });
+                }
                 Err(Fail::Unsupported(part)) => {
                     let part = Missed::Unsupported { part };
                     if !missed.contains(&part) {
@@ -353,7 +394,23 @@ impl Page {
                 words.push_str(text);
             }
         }
-        let mut elements = self.elements(&frames, &mut missed).await?;
+        let mut elements = self.elements(&frames, &refused, &mut missed).await?;
+        if has_frames {
+            match self.outside_frames(&frames, &shown).await {
+                Ok(parts) => {
+                    for part in parts {
+                        if !missed.contains(&part) {
+                            missed.push(part);
+                        }
+                    }
+                }
+                Err(Fail::Unsupported(part)) => missed.push(Missed::Unsupported { part }),
+                Err(Fail::Refused { .. }) => missed.push(Missed::Frame {
+                    address: String::new(),
+                }),
+                Err(fail) => return Err(fail),
+            }
+        }
         let picture = match want.picture {
             Some(shot) => self.picture(shot, &mut missed).await?,
             None => None,
@@ -398,6 +455,8 @@ impl Page {
     async fn elements(
         &self,
         frames: &[Frame],
+        // These are listed as missed already.
+        refused: &HashSet<&str>,
         missed: &mut Vec<Missed>,
     ) -> Result<Vec<Element>, Fail> {
         let mut trees: HashMap<&str, Tree> = HashMap::new();
@@ -462,14 +521,13 @@ impl Page {
                         .insert(*place, &inside.id);
                     continue;
                 }
-                let attributes = node["attributes"].as_array().map_or(&[][..], Vec::as_slice);
-                let source = attributes.chunks(2).find(|pair| pair[0] == "src");
-                missed.push(Missed::Frame {
-                    address: source
-                        .and_then(|pair| pair.get(1))
-                        .map(text)
-                        .unwrap_or_default(),
-                });
+                if node["frameId"]
+                    .as_str()
+                    .is_some_and(|id| refused.contains(id))
+                {
+                    continue;
+                }
+                missed.push(missed_frame(&node));
             }
         }
         // Frames come after the one that holds them, so going back fills from the inside.
@@ -606,24 +664,31 @@ impl Page {
             Until::Text(words) => (words, false),
             Until::NoText(words) => (words, true),
         };
-        let mut found = text(&read["text"]).contains(words);
-        if found {
+        if text(&read["text"]).contains(words) {
             return Ok(!absent);
         }
-        for frame in self.shown(&frames).await? {
-            if found {
-                break;
-            }
+        let shown = self.shown(&frames).await?;
+        for frame in &shown {
             match self.read_frame(frame, false).await {
-                Ok(read) => found = text(&read["text"]).contains(words),
-                Err(Fail::Refused { .. }) => {}
+                Ok(read) if text(&read["text"]).contains(words) => return Ok(!absent),
+                Ok(_) => {}
                 // The words may still come elsewhere. That they are gone cannot be told.
-                Err(Fail::Unsupported(_)) if !absent => {}
+                Err(Fail::Refused { .. } | Fail::Unsupported(_)) if !absent => {}
                 Err(fail) => return Err(fail),
             }
         }
-        Ok(found != absent)
+        Ok(absent && self.outside_frames(&frames, &shown).await?.is_empty())
     }
+}
+
+fn missed_frame(node: &Value) -> Missed {
+    let attributes = node["attributes"].as_array().map_or(&[][..], Vec::as_slice);
+    let source = attributes.chunks(2).find(|pair| pair[0] == "src");
+    let address = source
+        .and_then(|pair| pair.get(1))
+        .map(text)
+        .unwrap_or_default();
+    Missed::Frame { address }
 }
 
 /// The value of a script, or what it threw.

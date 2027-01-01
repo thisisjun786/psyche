@@ -9,6 +9,7 @@ mod launch;
 mod operate;
 mod page;
 mod read;
+mod tabs;
 mod wire;
 
 pub use browser::{Browser, Cookies, Tab};

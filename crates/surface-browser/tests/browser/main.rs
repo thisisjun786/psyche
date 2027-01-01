@@ -4,7 +4,8 @@ mod light;
 mod site;
 
 use psys_surface::{
-    Act, Button, Element, Error, Lease, Look, Lost, Missed, Shot, Surface, Target, Until, Want,
+    Act, Busy, Button, Element, Error, Lease, Look, Lost, Missed, Shot, Surface, Target, Until,
+    Want,
 };
 use psys_surface_browser::{Browser, Launch, Page, chromium};
 use std::{env, net::SocketAddr, path::PathBuf, time::Duration};
@@ -182,6 +183,8 @@ async fn a_light_browser_takes_the_same_order_and_says_what_it_cannot_tell() {
     assert_eq!(light.lock().unwrap().heard, ["Input.insertText"]);
     assert_eq!(page.act(&lease, &text).await.unwrap_err(), Error::Closed);
 
+    drop(lease);
+
     // Bringing an element into view already moves the page, whatever fails next.
     let endpoint = format!("ws://{address}/session");
     for (at, acted) in [
@@ -192,7 +195,7 @@ async fn a_light_browser_takes_the_same_order_and_says_what_it_cannot_tell() {
     ] {
         light.lock().unwrap().die_at = Some(at);
         let again = Browser::connect(&endpoint).await.unwrap();
-        let again = again.page("T").await.unwrap();
+        let again = again.page(&address.to_string()).await.unwrap();
         let lease = again.hands().take("Mara").unwrap();
         let lost = again.act(&lease, &click(city)).await.unwrap_err();
         assert_eq!(lost.may_have_acted(), acted, "{at}: {lost:?}");
@@ -202,7 +205,7 @@ async fn a_light_browser_takes_the_same_order_and_says_what_it_cannot_tell() {
     light.lock().unwrap().die_at = None;
     browser.close().await.unwrap();
     let again = Browser::connect(&format!("ws://{address}/session")).await;
-    again.unwrap().page("T").await.unwrap();
+    again.unwrap().page(&address.to_string()).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -223,11 +226,21 @@ async fn a_look_reads_frames_and_shadow_parts_and_names_the_rest() {
     assert_eq!(
         seen.completeness.missed,
         [
-            Missed::Frame { address: other },
+            Missed::Frame {
+                address: other.clone()
+            },
+            Missed::Frame {
+                address: format!("{other}?overlay")
+            },
             Missed::Closed { parts: 1 },
             Missed::Drawn { areas: 1 }
         ]
     );
+
+    // What a frame of another site says is not known, so no words are surely gone.
+    let gone = Until::NoText("never there".into());
+    let waited = page.wait(&gone, Duration::from_millis(500)).await;
+    assert_eq!(waited, Err(Error::Late));
 
     page.act(&lease, &click(find(&seen, "button", "Inner")))
         .await
@@ -282,6 +295,7 @@ async fn a_frame_that_nobody_sees_has_no_words() {
     }
     let hide = click(find(&seen, "button", "Hide"));
     page.act(&lease, &hide).await.unwrap();
+    // The page also hides a frame of another site, and that one holds nothing up.
     let gone = Until::NoText("Inner words".into());
     page.wait(&gone, SOON).await.unwrap();
     let inner = Until::Text("Inner words".into());
@@ -464,8 +478,8 @@ async fn fields_tell_what_they_hold_without_an_accessibility_tree() {
         let frames = frames.filter(|missed| matches!(missed, Missed::Frame { .. }));
         assert_eq!(
             frames.count(),
-            1,
-            "only the frame of another site is missed"
+            2,
+            "only the two frames of another site are missed"
         );
     }
     chromium.close().await.unwrap();
@@ -707,6 +721,137 @@ async fn two_views_of_one_tab_take_turns() {
     // The look at the end asks about the field as well.
     let turn = ["DOM.resolveNode", "Runtime.releaseObjectGroup"];
     assert_eq!(marks, [turn, turn, turn].concat());
+}
+
+/// A page on a light browser, and the connection it came over.
+async fn lit(address: SocketAddr, endpoint: &str) -> (Browser, Page) {
+    let browser = Browser::connect(endpoint).await.unwrap();
+    let page = browser.page(&address.to_string()).await.unwrap();
+    (browser, page)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_frame_that_refuses_its_words_is_missed_once() {
+    let (address, light) = light::serve().await;
+    let (_browser, page) = lit(address, &format!("ws://{address}/session")).await;
+    let lease = page.hands().take("Mara").unwrap();
+    visit(&page, &lease, "http://light/order").await;
+    for inner in [light::Inner::Refused, light::Inner::Elsewhere] {
+        light.lock().unwrap().inner = Some(inner);
+        let seen = look(&page).await;
+        // The elements of the first one are there all the same.
+        let button = seen.elements.iter().any(|e| e.name == "Inner");
+        assert_eq!(button, inner == light::Inner::Refused);
+        let missed = seen.completeness.missed.iter();
+        let frames: Vec<_> = missed
+            .filter(|missed| matches!(missed, Missed::Frame { .. }))
+            .collect();
+        let address = "http://light/inner".into();
+        assert_eq!(frames, [&Missed::Frame { address }]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn words_are_not_gone_while_a_frame_is_missed() {
+    let (address, light) = light::serve().await;
+    let (_browser, page) = lit(address, &format!("ws://{address}/session")).await;
+    let lease = page.hands().take("Mara").unwrap();
+    visit(&page, &lease, "http://light/order").await;
+    let gone = Until::NoText("never there".into());
+    let short = Duration::from_millis(400);
+    for inner in [light::Inner::Refused, light::Inner::Elsewhere] {
+        light.lock().unwrap().inner = Some(inner);
+        assert_eq!(page.wait(&gone, short).await, Err(Error::Late));
+        // Words that are there are found without it.
+        let there = Until::Text("Nothing yet".into());
+        page.wait(&there, SOON).await.unwrap();
+    }
+    for inner in [Some(light::Inner::Hidden), None] {
+        light.lock().unwrap().inner = inner;
+        page.wait(&gone, SOON).await.unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connections_to_one_tab_share_its_keyboard() {
+    let (address, light) = light::serve().await;
+    let (one, page) = lit(address, &format!("http://{address}")).await;
+    let (other, same) = lit(address, &format!("ws://{address}/session")).await;
+    let lease = page.hands().take("Mara").unwrap();
+    let busy = same.hands().take("Ben").unwrap_err();
+    assert_eq!(busy, Busy::Agent("Mara".into()));
+
+    // The acts of both take turns.
+    let order = visit(&page, &lease, "http://light/order").await;
+    let types = enter(find(&order, "textbox", "City"), "Jeju", true);
+    light.lock().unwrap().heard.clear();
+    let (first, second) = tokio::join!(page.act(&lease, &types), same.act(&lease, &types));
+    first.unwrap();
+    second.unwrap();
+    let marks: Vec<String> = light.lock().unwrap().heard.clone();
+    let typed = marks.iter().filter(|heard| *heard == "Input.insertText");
+    assert_eq!(typed.count(), 2);
+    let first_done = marks.iter().position(|heard| heard == "Input.insertText");
+    let resolved = marks.iter().rposition(|heard| heard == "DOM.resolveNode");
+    assert!(first_done < resolved, "{marks:?}");
+
+    // A person seen over one connection ends the lease of the other.
+    same.hands().person();
+    light.lock().unwrap().heard.clear();
+    let late = page.act(&lease, &types).await.unwrap_err();
+    let why = Lost::Person;
+    assert_eq!(late, Error::Yielded { why, begun: false });
+    let heard = light.lock().unwrap().heard.clone();
+    assert!(!heard.iter().any(|heard| heard.starts_with("Input.")));
+
+    // The pause of the person holds for a connection that comes after all others have gone.
+    drop((lease, page, one, same, other));
+    let (_again, page) = lit(address, &format!("ws://{address}/session")).await;
+    assert_eq!(page.hands().take("Ben").unwrap_err(), Busy::Person);
+
+    // A tab that was closed leaves nothing to a new one under its id.
+    page.close().await.unwrap();
+    let (_new, page) = lit(address, &format!("ws://{address}/session")).await;
+    assert!(page.hands().take("Ben").is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_short_tab_id_also_holds_behind_a_relay() {
+    let (address, _) = light::serve().await;
+    let (_one, page) = lit(address, &format!("ws://{address}/session")).await;
+    let relay = light::without(address, "/session", &[]).await;
+    let (_other, same) = lit(address, &relay).await;
+    let _lease = page.hands().take("Mara").unwrap();
+    assert_eq!(
+        same.hands().take("Ben").unwrap_err(),
+        Busy::Agent("Mara".into())
+    );
+}
+
+/// A relay gives the same browser another address, and the ids of its tabs stay.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chromium_tab_has_one_keyboard_over_every_address() {
+    let profile = tempfile::tempdir().unwrap();
+    let Some(browser) = chrome(Some(profile.path().into())).await else {
+        return;
+    };
+    let port = std::fs::read_to_string(profile.path().join("DevToolsActivePort")).unwrap();
+    let (port, path) = port.split_once('\n').unwrap();
+    let address = SocketAddr::from(([127, 0, 0, 1], port.parse().unwrap()));
+    let page = browser.open().await.unwrap();
+    let lease = page.hands().take("Mara").unwrap();
+    let direct = format!("http://{address}");
+    let relayed = light::without(address, path.trim(), &[]).await;
+    for endpoint in [direct, relayed] {
+        let other = Browser::connect(&endpoint).await.unwrap();
+        let same = other.page(page.tab()).await.unwrap();
+        let busy = same.hands().take("Ben").unwrap_err();
+        assert_eq!(busy, Busy::Agent("Mara".into()));
+        let own = other.open().await.unwrap();
+        assert!(own.hands().take("Ben").is_ok());
+    }
+    drop(lease);
+    browser.close().await.unwrap();
 }
 
 /// A person signs in once. It holds after a restart and in another browser.

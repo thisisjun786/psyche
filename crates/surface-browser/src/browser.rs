@@ -3,14 +3,15 @@ use crate::{
     dial::dial,
     launch::{Launch, Running, start},
     page::Page,
+    tabs::Shared,
     wire::{Wire, text},
 };
-use psys_surface::{Error, Hands};
+use psys_surface::Error;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 use tokio::time::timeout;
@@ -24,17 +25,9 @@ pub struct Browser {
 
 pub struct Link {
     pub wire: Wire,
-    /// Whoever opens a tab shares these with everyone else who has it.
-    tabs: Mutex<HashMap<String, Shared>>,
+    /// The tabs used here. They keep their keyboard for as long as this connection lives.
+    used: Mutex<HashMap<String, Shared>>,
     running: tokio::sync::Mutex<Option<Running>>,
-}
-
-/// What all pages of one tab have in common.
-#[derive(Clone, Default)]
-pub struct Shared {
-    pub hands: Hands,
-    /// Held during an act, so that a tab does one at a time.
-    pub turn: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// An open tab.
@@ -84,7 +77,7 @@ impl Browser {
         Self {
             link: Arc::new(Link {
                 wire,
-                tabs: Mutex::default(),
+                used: Mutex::default(),
                 running: tokio::sync::Mutex::new(running),
             }),
         }
@@ -120,13 +113,16 @@ impl Browser {
         self.page(&text(&made["targetId"])).await
     }
 
-    /// Use a tab that is already open.
+    /// Use a tab that is already open. Every page of it in this process shares
+    /// one keyboard and pointer, also over another connection.
     ///
     /// # Errors
     /// No such tab is open.
     pub async fn page(&self, tab: &str) -> Result<Page, Error> {
-        let shared = self.link.tabs().entry(tab.into()).or_default().clone();
-        Page::attach(self.link.clone(), tab, shared).await
+        let shared = Shared::of(tab);
+        let page = Page::attach(self.link.clone(), tab, shared.clone()).await?;
+        self.link.used().insert(tab.into(), shared);
+        Ok(page)
     }
 
     /// Every cookie of the browser.
@@ -179,12 +175,16 @@ impl Browser {
 }
 
 impl Link {
-    fn tabs(&self) -> std::sync::MutexGuard<'_, HashMap<String, Shared>> {
-        self.tabs.lock().unwrap_or_else(PoisonError::into_inner)
+    fn used(&self) -> MutexGuard<'_, HashMap<String, Shared>> {
+        self.used.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn forget(&self, tab: &str) {
-        self.tabs().remove(tab);
+    pub fn forget(&self, tab: &str, shared: &Shared) {
+        shared.forget(tab);
+        let mut used = self.used();
+        if used.get(tab).is_some_and(|now| now.same(shared)) {
+            used.remove(tab);
+        }
     }
 }
 
